@@ -1432,13 +1432,16 @@ fn impala_scale_matrix(
 /// them.
 pub(super) fn scale_pos_matrix(
     query: &[u8],
-    freq_ratios: &[[f64; BLASTAA_SIZE]],
+    freq_ratios: impl ExactSizeIterator<Item = [f64; BLASTAA_SIZE]>,
     sbp: &PsiScoreBlk,
     scaling_factor: f64,
 ) -> (Vec<[i32; BLASTAA_SIZE]>, Option<KarlinBlk>) {
     let std_probs = crate::stats::karlin_calc::compute_std_aa_composition();
     let mut internal = InternalPssm::new(query.len());
-    internal.freq_ratios.copy_from_slice(freq_ratios);
+    assert_eq!(internal.freq_ratios.len(), freq_ratios.len());
+    for (row, ratios) in internal.freq_ratios.iter_mut().zip(freq_ratios) {
+        *row = ratios;
+    }
     convert_freq_ratios_to_pssm(&mut internal, query, sbp, &std_probs);
     let factor = 1.0;
     for (pssm, scaled) in internal.pssm.iter_mut().zip(&internal.scaled_pssm) {

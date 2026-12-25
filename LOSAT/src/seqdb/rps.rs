@@ -1018,39 +1018,39 @@ impl RpsVolumeFiles {
         Some(bounds)
     }
 
-    /// The frequency ratios of the rows `start..start + count` into `out` (28 per row): each
-    /// row takes `alphabet` integers from the `.freq` file at the `.rps` alphabet's stride,
-    /// divided by `FREQ_RATIO_SCALE` and padded with 0.0 (a 26-column `.rps` with a 28-column
-    /// `.freq` reads rows two integers early, as NCBI does). NCBI reads the rows in the file's
-    /// mapping: bytes after the file's end read as the zeros of its last page
-    /// (`file::mapped_length`; the row after the rows of a profile whose `.pin` length is above
-    /// its columns, `rps_search::profile`), and `false` is returned where a row's bytes lie past
-    /// that page (NCBI's read faults).
+    /// The frequency ratios of the rows `start..start + count` (28 per row), read from the bytes
+    /// that `bytes` holds of them (`freq_ratio_rows`; none without a `.freq` file): each row takes
+    /// `alphabet` integers from the `.freq` file at the `.rps` alphabet's stride, divided by
+    /// `FREQ_RATIO_SCALE` and padded with 0.0 (a 26-column `.rps` with a 28-column `.freq` reads
+    /// rows two integers early, as NCBI does). NCBI reads the rows in the file's mapping: bytes
+    /// after the file's end read as the zeros of its last page (`file::mapped_length`; the row
+    /// after the rows of a profile whose `.pin` length is above its columns,
+    /// `rps_search::profile`), and `None` is returned where a row's bytes lie past that page
+    /// (NCBI's read faults).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:985-1006
     /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_rps.h:83
-    pub(crate) fn freq_ratios(
+    pub(crate) fn freq_ratios<'b>(
         &self,
         start: usize,
         count: usize,
-        bytes: &mut Vec<u8>,
-        out: &mut Vec<[f64; 28]>,
-    ) -> std::io::Result<bool> {
-        out.clear();
+        bytes: &'b mut Vec<u8>,
+    ) -> std::io::Result<Option<impl ExactSizeIterator<Item = [f64; 28]> + Clone + 'b>> {
+        let row_bytes = self.alphabet * 4;
         let Some((freq, file_length)) = self.freq.as_ref() else {
-            return Ok(true);
+            return Ok(Some(freq_ratio_rows(&[], row_bytes)));
         };
         let file_length = *file_length;
         // (`bytes` only grows: a list's rows are not zeroed again for the next one.)
-        let wanted = count * self.alphabet * 4;
+        let wanted = count * row_bytes;
         if bytes.len() < wanted {
             bytes.resize(wanted, 0);
         }
         let bytes = &mut bytes[..wanted];
-        let offset = (self.rows_start() + start * self.alphabet * 4) as u64;
+        let offset = (self.rows_start() + start * row_bytes) as u64;
         let end = offset + wanted as u64;
         if end > super::file::mapped_length(file_length) {
-            return Ok(false);
+            return Ok(None);
         }
         let in_file = usize::try_from(file_length.saturating_sub(offset))
             .unwrap_or(usize::MAX)
@@ -1058,19 +1058,7 @@ impl RpsVolumeFiles {
         let (read, zeros) = bytes.split_at_mut(in_file);
         freq.read_at(read, offset)?;
         zeros.fill(0);
-        // Each row is written where it stays (its zeros, then its ratios over them), not built
-        // aside and copied in.
-        out.reserve(count);
-        for row in bytes.chunks_exact(self.alphabet * 4) {
-            out.push([0.0; 28]);
-            let Some(ratios) = out.last_mut() else {
-                break;
-            };
-            for (ratio, value) in ratios.iter_mut().zip(row.as_chunks::<4>().0) {
-                *ratio = f64::from(i32::from_le_bytes(*value)) / 1_000_000_000.0;
-            }
-        }
-        Ok(true)
+        Ok(Some(freq_ratio_rows(bytes, row_bytes)))
     }
 
     /// Every hit of the table names a position whose word lies in the concatenated rows
@@ -1272,6 +1260,23 @@ fn mmap_fail_message(shown: &[u8], extension: &str) -> Vec<u8> {
         extension.as_bytes(),
     ]
     .concat()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:985-1006
+/// The frequency-ratio rows of `bytes` (little-endian integers, `row_bytes` a row), each made
+/// when it is read: its integers over `FREQ_RATIO_SCALE`, then 0.0 up to column 28. A reader
+/// that passes over the rows twice clones the iterator, so no `f64` copy of the profile stays.
+fn freq_ratio_rows(
+    bytes: &[u8],
+    row_bytes: usize,
+) -> impl ExactSizeIterator<Item = [f64; 28]> + Clone + '_ {
+    bytes.chunks_exact(row_bytes).map(|row| {
+        let mut ratios = [0.0; 28];
+        for (ratio, value) in ratios.iter_mut().zip(row.as_chunks::<4>().0) {
+            *ratio = f64::from(i32::from_le_bytes(*value)) / 1_000_000_000.0;
+        }
+        ratios
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:294-301, 341-348, 391-398, 440-447, 489-496

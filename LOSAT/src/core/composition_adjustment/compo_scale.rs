@@ -102,22 +102,24 @@ pub(crate) struct PosMatrixInfo {
 
 impl PosMatrixInfo {
     /// `s_MatrixInfoInit` for a position-based search: the query `query` (NCBIstdaa, as the
-    /// search holds it: O as X), the PSSM's frequency ratios `freq_ratios` (28 per position, 0.0
-    /// where the PSSM has none), the score block `sbp` (the search matrix's), the scaling factor
-    /// `scale_factor` (`SCALING_FACTOR`, 32) and the search's `kbp_psi[0]` (`kbp_psi`: the PSSM
-    /// file's ungapped values, or `kbp_std`'s), which stays where the factor-1 PSSM has no score
-    /// frequencies (`Blast_ScoreFreqNew` NULL, review S1 of PS4b). `None` when the factor-1 PSSM
-    /// has score frequencies but no Karlin-Altschul parameters (NCBI goes on with a Lambda of -1).
+    /// search holds it: O as X), the PSSM's frequency ratios `freq_ratios` (a row of 28 per
+    /// position, 0.0 where the PSSM has none; the rows are read twice, the second time from a
+    /// clone of the iterator, so a source that converts its rows needs no copy of them), the
+    /// score block `sbp` (the search matrix's), the scaling factor `scale_factor`
+    /// (`SCALING_FACTOR`, 32) and the search's `kbp_psi[0]` (`kbp_psi`: the PSSM file's ungapped
+    /// values, or `kbp_std`'s), which stays where the factor-1 PSSM has no score frequencies
+    /// (`Blast_ScoreFreqNew` NULL, review S1 of PS4b). `None` when the factor-1 PSSM has score
+    /// frequencies but no Karlin-Altschul parameters (NCBI goes on with a Lambda of -1).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2215-2227
     pub(crate) fn new(
         query: &[u8],
-        freq_ratios: &[[f64; BLASTAA_SIZE]],
+        freq_ratios: impl ExactSizeIterator<Item = [f64; BLASTAA_SIZE]> + Clone,
         sbp: &PsiScoreBlk,
         scale_factor: f64,
         kbp_psi: crate::core::psi::KarlinBlk,
     ) -> Option<Self> {
-        let start_freq_ratios = pos_based_start_freq_ratios(query, freq_ratios, sbp);
+        let start_freq_ratios = pos_based_start_freq_ratios(query, freq_ratios.clone(), sbp);
         let scaled =
             crate::core::psi::scale_pos_matrix(query, freq_ratios, sbp, scale_factor, kbp_psi);
         if !(scaled.kbp_psi.lambda > 0.0 && scaled.kbp_psi.k > 0.0) {
@@ -139,7 +141,7 @@ impl PosMatrixInfo {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:606-631
 fn pos_based_start_freq_ratios(
     query: &[u8],
-    freq_ratios: &[[f64; BLASTAA_SIZE]],
+    freq_ratios: impl Iterator<Item = [f64; BLASTAA_SIZE]>,
     sbp: &PsiScoreBlk,
 ) -> Vec<[f64; BLASTAA_SIZE]> {
     let standard_prob = crate::stats::karlin_calc::compute_std_aa_composition();

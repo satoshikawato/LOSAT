@@ -305,14 +305,14 @@ pub(crate) struct PosScaledMatrix {
     pub(crate) gapped_k: f64,
 }
 
-/// `s_ScalePosMatrix` for `query` (NCBIstdaa), the PSSM's frequency ratios `freq_ratios` (28
-/// rows each) and the score block `sbp`, scaled by `scaling_factor` (`SCALING_FACTOR`, 32);
-/// `kbp_psi` is the search's `kbp_psi[0]` (`PsiBlastSetupScoreBlock`'s), which the redo's copy
-/// holds before the call.
+/// `s_ScalePosMatrix` for `query` (NCBIstdaa), the PSSM's frequency ratios `freq_ratios` (a
+/// row of 28 per position) and the score block `sbp`, scaled by `scaling_factor`
+/// (`SCALING_FACTOR`, 32); `kbp_psi` is the search's `kbp_psi[0]` (`PsiBlastSetupScoreBlock`'s),
+/// which the redo's copy holds before the call.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2215-2227
 pub(crate) fn scale_pos_matrix(
     query: &[u8],
-    freq_ratios: &[[f64; BLASTAA_SIZE]],
+    freq_ratios: impl ExactSizeIterator<Item = [f64; BLASTAA_SIZE]>,
     sbp: &PsiScoreBlk,
     scaling_factor: f64,
     kbp_psi: KarlinBlk,

@@ -93,7 +93,7 @@ fn the_matrix_information_of_the_tk_pssm_is_ncbis() {
     assert_eq!(sbp.ideal_k, 0.13395614448848181);
     let info = PosMatrixInfo::new(
         &query,
-        &search.freq_ratios,
+        search.freq_ratios.iter().copied(),
         &sbp,
         32.0,
         file_ungapped(&search),
@@ -143,7 +143,8 @@ fn a_factor_1_pssm_without_score_frequencies_keeps_the_files_block() {
     let kbp_psi = file_ungapped(&search);
     assert_eq!(kbp_psi.lambda, 0.31673860011845001);
     assert_eq!(kbp_psi.k, 0.13910107343338302);
-    let info = PosMatrixInfo::new(&query, &search.freq_ratios, &sbp, 32.0, kbp_psi).unwrap();
+    let ratios = search.freq_ratios.iter().copied();
+    let info = PosMatrixInfo::new(&query, ratios, &sbp, 32.0, kbp_psi).unwrap();
     assert_eq!(info.ungapped_lambda, 0.31673860011845001 / 32.0);
     assert_eq!(info.gapped_k, 0.042574710048176159);
 }

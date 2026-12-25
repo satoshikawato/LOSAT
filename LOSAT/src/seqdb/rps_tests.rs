@@ -397,14 +397,14 @@ fn write_freq(base: &Path, columns: usize) {
 #[test]
 fn the_freq_rows_have_the_rps_alphabets_stride() {
     let dir = scratch("freq");
-    let mut ratios = Vec::new();
     let mut bytes = Vec::new();
     // 28 columns on both sides: rows as written, ÷ 10^9.
     let base = write_volume(&dir, 28, AUX);
     write_freq(&base, 28);
     let mut files = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
     files.open_freq(&base, "RPSBLAST", None).unwrap();
-    assert!(files.freq_ratios(4, 2, &mut bytes, &mut ratios).unwrap());
+    let rows = files.freq_ratios(4, 2, &mut bytes).unwrap().unwrap();
+    let ratios: Vec<_> = rows.collect();
     assert_eq!(ratios.len(), 2);
     assert_eq!(ratios[0][0], 4000.0 / 1e9);
     assert_eq!(ratios[1][27], 5027.0 / 1e9);
@@ -416,13 +416,113 @@ fn the_freq_rows_have_the_rps_alphabets_stride() {
     write_freq(&base, 28);
     let mut files = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
     files.open_freq(&base, "RPSBLAST", None).unwrap();
-    assert!(files.freq_ratios(2, 1, &mut bytes, &mut ratios).unwrap());
+    let rows = files.freq_ratios(2, 1, &mut bytes).unwrap().unwrap();
+    let ratios: Vec<_> = rows.collect();
     let flat: Vec<i32> = (0..7)
         .flat_map(|row| (0..28).map(move |column| row * 1000 + column))
         .collect();
     assert_eq!(ratios[0][0], f64::from(flat[52]) / 1e9);
     assert_eq!(ratios[0][25], f64::from(flat[77]) / 1e9);
     assert_eq!((ratios[0][26], ratios[0][27]), (0.0, 0.0));
+}
+
+/// The frequency-ratio rows as the redo kept them before it read them from the `.freq` bytes: an
+/// `f64` copy of the `count` rows from row `start` of the `.freq` file `file`, at the stride of
+/// the `.rps` alphabet, zeros after the file's end.
+fn copied_freq_rows(file: &[u8], alphabet: usize, start: usize, count: usize) -> Vec<[f64; 28]> {
+    let mut out = vec![[0.0; 28]; count];
+    for (row, ratios) in out.iter_mut().enumerate() {
+        for (column, ratio) in ratios.iter_mut().enumerate().take(alphabet) {
+            // The header: magic, number of profiles, three offsets.
+            let at = (5 + (start + row) * alphabet + column) * 4;
+            let mut value = [0u8; 4];
+            if let Some(held) = file.get(at..at + 4) {
+                value.copy_from_slice(held);
+            }
+            *ratio = f64::from(i32::from_le_bytes(value)) / 1_000_000_000.0;
+        }
+    }
+    out
+}
+
+/// The redo's matrix information (`PosMatrixInfo`) made from the `.freq` bytes is, bit for bit,
+/// the one made from an `f64` copy of the rows: random ratios (some 0, some around the 1e-4 below
+/// which a cell keeps the matrix's ratio), a 28-column volume and a 26-column `.rps` with a
+/// 28-column `.freq` (its rows two integers early), a profile that reads the row after the rows
+/// (zeros after the file's end for the 28-column volume, across that end for the 26-column one),
+/// and a short profile after a long one in the same buffer. A wrong stride, scale or padding, and
+/// bytes of the longer profile left in the buffer, fail here.
+#[test]
+fn the_redos_matrix_information_from_the_freq_bytes_is_that_of_the_copied_rows() {
+    use crate::core::composition_adjustment::compo_scale::PosMatrixInfo;
+    use crate::core::psi::KarlinBlk;
+    let sbp = crate::algorithm::pssm_search::in_pssm::score_block(
+        crate::config::ScoringMatrix::Blosum62,
+        KarlinBlk {
+            lambda: 0.267,
+            k: 0.041,
+            h: 0.14,
+        },
+    )
+    .unwrap();
+    let kbp_psi = KarlinBlk {
+        lambda: 0.3176,
+        k: 0.134,
+        h: 0.4012,
+    };
+    // Marsaglia's xorshift64.
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut random = move |below: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % below
+    };
+    let dir = scratch("freq-info");
+    let mut compared = 0;
+    for alphabet in [28, 26] {
+        for _ in 0..20 {
+            let base = write_volume(&dir, alphabet, AUX);
+            let mut freq = vec![RPS_MAGIC_NUM_28, 2, 0, 4, 7];
+            freq.extend((0..7 * 28).map(|_| match random(8) {
+                0 => 0,
+                1 => random(200_000) as i32,
+                _ => random(100_000_000) as i32,
+            }));
+            let file = words(&freq);
+            std::fs::write(base.with_extension("freq"), &file).unwrap();
+            let mut files = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
+            files.open_freq(&base, "RPSBLAST", None).unwrap();
+            let mut bytes = Vec::new();
+            for (start, count) in [(0, 7), (4, 4), (2, 3), (6, 1)] {
+                // Letters of NCBIstdaa from A to Y, X among them.
+                let query: Vec<u8> = (0..count).map(|_| random(22) as u8 + 1).collect();
+                let copied = copied_freq_rows(&file, alphabet, start, count);
+                let rows = files.freq_ratios(start, count, &mut bytes).unwrap();
+                let rows = rows.unwrap();
+                let shown = format!("{alphabet} columns, rows {start} + {count}, {query:?}");
+                assert_eq!(rows.len(), count, "{shown}");
+                let made = PosMatrixInfo::new(&query, rows, &sbp, 32.0, kbp_psi);
+                let copy = PosMatrixInfo::new(&query, copied.iter().copied(), &sbp, 32.0, kbp_psi);
+                let bits = |info: PosMatrixInfo| {
+                    let ratios = info.start_freq_ratios.iter().flatten();
+                    (
+                        ratios.map(|ratio| ratio.to_bits()).collect::<Vec<_>>(),
+                        info.start_matrix,
+                        info.ungapped_lambda.to_bits(),
+                        info.gapped_k.to_bits(),
+                    )
+                };
+                // (Both are `None` where the random scores give no Karlin-Altschul parameters.)
+                let (made, copy) = (made.map(bits), copy.map(bits));
+                assert_eq!(made, copy, "{shown}");
+                compared += usize::from(made.is_some());
+            }
+            // The next volume is written over these files. (Windows does not write a mapped file.)
+            drop(files);
+        }
+    }
+    assert!(compared >= 40, "{compared} of 160 profiles had parameters");
 }
 
 #[test]

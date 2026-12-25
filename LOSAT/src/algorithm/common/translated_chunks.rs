@@ -188,7 +188,7 @@ pub(crate) fn translated_chunk_scan_ranges(
 // `translated_chunk_scan_ranges`)
 /// The chunks of a frame of `frame_length` residues whose soft ranges are `frame_ranges`, each with
 /// the soft ranges it scans (a chunk without one, NCBI's `SUBJECT_SPLIT_NO_RANGE`, is left out).
-fn soft_chunk_scan_ranges(
+pub(crate) fn soft_chunk_scan_ranges(
     frame_ranges: &[(i32, i32)],
     frame_length: usize,
 ) -> Result<Vec<(TranslatedChunk, Vec<(i32, i32)>)>> {
@@ -336,7 +336,20 @@ pub(crate) fn translated_db_mask_chunks(
     use crate::core::subject_split::DBSEQ_CHUNK_OVERLAP;
     let frame_ranges = translated_frame_ranges(nucleotide_ranges, frame, negative_first_length);
     if !hard {
-        return soft_chunk_scan_ranges(&frame_ranges, frame_length);
+        // The one cut of the soft ranges that read past the frame's sentinels
+        // (`core::subject_split::clip_to_residues`; the searched sequences whose scan would read
+        // further are refused before the search, `blastinput::db_mask::first_past_scan`).
+        let mut calls = soft_chunk_scan_ranges(&frame_ranges, frame_length)?;
+        for (chunk, ranges) in &mut calls {
+            for range in ranges.iter_mut() {
+                *range = crate::core::subject_split::clip_to_residues(
+                    *range,
+                    chunk.offset,
+                    frame_length,
+                );
+            }
+        }
+        return Ok(calls);
     }
     let mut calls = Vec::new();
     if frame_length == 0 {

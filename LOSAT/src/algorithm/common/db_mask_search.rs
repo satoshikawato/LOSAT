@@ -168,6 +168,12 @@ impl SubjectPlan {
     /// empty), for `-db_soft_mask`.
     pub(crate) fn soft(&mut self, masks: &[(u32, u32)], length: usize) -> &[(i32, i32)] {
         complement_masks(masks, length, &mut self.ranges);
+        // The one cut of the soft ranges that read past the sequence's sentinels
+        // (`core::subject_split::clip_to_residues`; the searched sequences whose scan would read
+        // further are refused before the search, `blastinput::db_mask::first_past_scan`).
+        for range in &mut self.ranges {
+            *range = crate::core::subject_split::clip_to_residues(*range, 0, length);
+        }
         &self.ranges
     }
 

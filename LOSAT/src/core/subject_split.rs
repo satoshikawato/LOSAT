@@ -49,6 +49,104 @@ pub fn complement_masks(masks: &[(u32, u32)], length: usize, ranges: &mut Vec<(i
     ranges.push((left, length as i32));
 }
 
+/// The letters that the scan of a sequence (or of one frame of it) may read: its own data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScanData {
+    /// A BLASTN sequence of `letters` letters, four to a byte: `letters / 4 + 1` bytes, the last
+    /// one holding the remainder (`[0, 4 * (letters / 4 + 1))` as letters).
+    Packed { letters: usize },
+    /// A protein sequence or a translated frame of `length` residues, with the sentinel (`NULLB`)
+    /// at `-1` and at `length`; `zero_words`: the query's lookup table can hold a word with the
+    /// residue 0, the sentinel (`blastinput::db_mask::HardScan`).
+    Residues { length: usize, zero_words: bool },
+}
+
+/// Where the scan of a range reads ([`scan_reach`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScanReach {
+    /// The range is not scanned, or its words lie in the sequence's own data.
+    Own,
+    /// A protein or translated range whose words past `[0, length + 1)` each hold a sentinel and
+    /// cannot hit: searched as [`clip_to_residues`] cuts it, with the same hits.
+    Clipped,
+    /// A word of the range lies wholly outside the sequence's data (another sequence's letters,
+    /// another frame's, or outside the buffer), or holds a sentinel that can hit: refused.
+    Past,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/masksubj.inl:43-58
+// NCBI scans a range `[left, right)` only where `right - left` is at least the word (computed
+// here in `i64`: NCBI's `Int4` view of the stored values, widened, never wraps), and reads its
+// letters `[left, right)`. A BLASTN sequence is the packed bytes of the mapped volume
+// (seqsrc_seqdb.cpp:362): past its last byte lie its ambiguity data and the next sequence's.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:525-526
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1098-1101
+// A protein sequence (one `NULLB` before and after each in the `.psq`) and a translated frame
+// (frames adjacent, one `NULLB` between) hold one sentinel on each side, which scores
+// `BLAST_SCORE_MIN` (blast_stat.c:1559-1578): a word holding it hits only through a query word
+// with the residue 0 (blast_aalookup.c:503-509), `zero_words`.
+/// Where the scan of the range `[left, right)` (`i64`: NCBI's `Int4` values of a stored mask,
+/// widened) of words of `word` letters reads in `data`: a range shorter than a word is not
+/// scanned. BLASTN: [`ScanReach::Past`] iff `left < 0` or `right` past the last byte's letters.
+/// Protein and translated: `Past` iff a word lies wholly outside `[-1, length + 1)` (`left <
+/// -word` or `right > length + word`), or with `zero_words` the range reads past `[0, length + 1)`
+/// (a sentinel word that can hit before the sequence or one past its end sentinel); else
+/// [`ScanReach::Clipped`] iff it reads past `[0, length + 1)`.
+pub fn scan_reach(left: i64, right: i64, word: usize, data: ScanData) -> ScanReach {
+    let word = word as i64;
+    if right - left < word {
+        return ScanReach::Own;
+    }
+    match data {
+        ScanData::Packed { letters } => {
+            let end = 4 * (letters as i64 / 4 + 1);
+            if left < 0 || right > end {
+                ScanReach::Past
+            } else {
+                ScanReach::Own
+            }
+        }
+        ScanData::Residues { length, zero_words } => {
+            let length = length as i64;
+            let outside = left < 0 || right > length + 1;
+            if left < -word || right > length + word || (zero_words && outside) {
+                ScanReach::Past
+            } else if outside {
+                ScanReach::Clipped
+            } else {
+                ScanReach::Own
+            }
+        }
+    }
+}
+
+/// The range `range` of a chunk at `offset` (chunk coordinates) of a protein sequence or a frame of
+/// `length` residues, cut to `[0, length + 1)` of the sequence: the search of a
+/// [`ScanReach::Clipped`] range (each word it drops holds a sentinel, `zero_words` is false, so no
+/// hit changes; the extensions' bounds are the sequence's, not the range's). A range inside is
+/// returned as it is; one that is not scanned stays not scanned (the cut only shrinks).
+pub fn clip_to_residues(range: (i32, i32), offset: usize, length: usize) -> (i32, i32) {
+    let (offset, length) = (offset as i64, length as i64);
+    let left = i64::from(range.0).max(-offset);
+    let right = i64::from(range.1).min(length + 1 - offset);
+    // Both lie between the range's own values and the chunk's bounds, which fit `i32`.
+    (
+        i32::try_from(left).unwrap_or(range.0),
+        i32::try_from(right).unwrap_or(range.1),
+    )
+}
+
+/// The scanned range of a searched sequence that reads past its letters
+/// (`blastinput::db_mask::first_past_scan`): the frame (`None` for BLASTN and the protein
+/// programs) and the range `[left, right)` before any cut, in the sequence's (or frame's)
+/// coordinates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PastScan {
+    pub frame: Option<i8>,
+    pub left: i64,
+    pub right: i64,
+}
+
 /// One chunk of a subject's hard ranges ([`HardSplitState::next_chunk`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HardChunk {

@@ -1952,7 +1952,13 @@ fn an_unreadable_query_writes_one_line_for_each_hsp_with_the_subjects_id() {
         .to_vec()
     };
     // A `-subject` set: the record's position.
-    let records = write(Some(UnreadableQuery::default()), 1);
+    let records = write(
+        Some(UnreadableQuery {
+            oids: None,
+            program: "PSIBLAST".into(),
+        }),
+        1,
+    );
     assert_eq!(
         lines(&records),
         skipped(["Subject_1", "Subject_1", "Subject_2"])
@@ -1961,6 +1967,7 @@ fn an_unreadable_query_writes_one_line_for_each_hsp_with_the_subjects_id() {
     let database = write(
         Some(UnreadableQuery {
             oids: Some(Arc::from([45_u32, 481])),
+            program: "PSIBLAST".into(),
         }),
         2,
     );

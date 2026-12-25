@@ -1,0 +1,283 @@
+//! Unit tests for `XAheadBoard`: most-remaining scheduling, holds' suppression/wakeup (BLASTX's
+//! `starting_batches`), owner cross-loop help in `Ahead::take_or`, and helper panic propagation.
+//! Moved from BLASTX's redo board (`blastx/runtime/x_redo_board_tests.rs`) with the board.
+
+use super::XAheadBoard;
+use crate::utils::thread_wait_tests::{wait_for, Signal};
+use crate::utils::xahead::Ahead;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Barrier};
+
+fn test_pool(threads: usize) -> rayon::ThreadPool {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build()
+        .unwrap()
+}
+
+fn new_board() -> Arc<XAheadBoard<()>> {
+    Arc::new(XAheadBoard::new())
+}
+
+fn new_ahead(cap: usize) -> Arc<Ahead<usize>> {
+    Arc::new(Ahead::x_new_napping(cap))
+}
+
+#[test]
+fn run_one_prefers_set_with_most_remaining_matches() {
+    let board = new_board();
+    let small = Arc::new(Ahead::<usize>::x_new_napping(8));
+    let large = Arc::new(Ahead::<usize>::x_new_napping(16));
+    small.announce(0, 4, |_| true);
+    large.announce(0, 12, |_| true);
+
+    let small_hits = AtomicUsize::new(0);
+    let large_hits = AtomicUsize::new(0);
+    let step_small = || {
+        let Some(i) = small.claim() else {
+            return false;
+        };
+        small.evaluate(i, &mut (), &|idx, _| {
+            small_hits.fetch_add(1, Ordering::Relaxed);
+            idx
+        });
+        true
+    };
+    let step_large = || {
+        let Some(i) = large.claim() else {
+            return false;
+        };
+        large.evaluate(i, &mut (), &|idx, _| {
+            large_hits.fetch_add(1, Ordering::Relaxed);
+            idx
+        });
+        true
+    };
+
+    let g_small = board.register(&*small, &step_small);
+    let g_large = board.register(&*large, &step_large);
+
+    // First 8 steps must drain `large` down from 12 remaining to 4 remaining before touching `small`.
+    for _ in 0..8 {
+        assert!(board.run_one(None));
+    }
+    assert_eq!(large_hits.load(Ordering::Relaxed), 8);
+    assert_eq!(small_hits.load(Ordering::Relaxed), 0);
+
+    // Excluding `large` lets `small` run even while `large` still has remaining items.
+    assert!(board.run_one(Some(g_large.set())));
+    assert_eq!(small_hits.load(Ordering::Relaxed), 1);
+
+    assert!(g_small.finish().is_none());
+    assert!(g_large.finish().is_none());
+}
+
+#[test]
+fn starting_batches_suppresses_and_resumes_helpers() {
+    let pool = test_pool(3);
+    let board = new_board();
+    let ahead = new_ahead(16);
+    ahead.announce(0, 16, |_| true);
+
+    let step = || {
+        let Some(i) = ahead.claim() else {
+            return false;
+        };
+        ahead.evaluate(i, &mut (), &|idx, _| idx * 3);
+        true
+    };
+    let g_start = board.register(&*ahead, &step);
+
+    pool.install(|| {
+        let starting = board.x_hold();
+        board.spawn_helper();
+        // Helpers must not be queued or claim while a batch is marked as starting.
+        assert_eq!(board.helpers.queued.load(Ordering::SeqCst), 0);
+        assert_eq!(ahead.counts().0, 0);
+        // Dropping the starting guard wakes helpers, which must drain all 16 items themselves.
+        drop(starting);
+        wait_for(
+            || ahead.counts().0 == 16,
+            "resumed helpers to evaluate all 16 items",
+        );
+        let mut results = Vec::new();
+        for i in 0..16 {
+            let v = ahead
+                .take_or(
+                    i,
+                    &mut (),
+                    &|idx, _| panic!("owner should not compute item {idx} after helpers resumed"),
+                    || false,
+                )
+                .expect("resumed helpers must have evaluated every item");
+            results.push(v);
+        }
+        assert_eq!(ahead.counts(), (16, 16));
+        assert_eq!(results, (0..16).map(|i| i * 3).collect::<Vec<_>>());
+    });
+    assert!(g_start.finish().is_none());
+}
+
+#[test]
+fn waiting_owner_helps_other_batch_in_take_or() {
+    let pool = test_pool(2);
+    let board = new_board();
+    let a = Arc::new(Ahead::<usize>::x_new_napping(2));
+    let b = Arc::new(Ahead::<usize>::x_new_napping(8));
+    a.announce(0, 1, |_| true);
+    b.announce(0, 4, |_| true);
+
+    let b_helped = Signal::<usize>::default();
+    let gate = Arc::new(Barrier::new(2));
+
+    let step_b = || {
+        let Some(i) = b.claim() else {
+            return false;
+        };
+        b.evaluate(i, &mut (), &|idx, _| {
+            b_helped.update(|helped| *helped += 1);
+            idx + 10
+        });
+        true
+    };
+    let g_b = board.register(&*b, &step_b);
+
+    let step_a = || {
+        let Some(i) = a.claim() else {
+            return false;
+        };
+        a.evaluate(i, &mut (), &|idx, _| {
+            gate.wait();
+            // Wait until owner A has helped at least one item of B while waiting for A[0]
+            // (`Signal`: a minute at most; then the test fails).
+            b_helped.wait_until(|&helped| helped > 0);
+            idx + 100
+        });
+        true
+    };
+    let g_a = board.register(&*a, &step_a);
+
+    pool.install(|| {
+        rayon::join(
+            || {
+                assert!(board.run_one(Some(g_b.set())));
+            },
+            || {
+                gate.wait();
+                let got = a.take_or(0, &mut (), &|idx, _| idx + 100, || {
+                    board.run_one(Some(g_a.set()))
+                });
+                assert_eq!(got, Some(100));
+            },
+        );
+    });
+    assert!(!b_helped.gave_up() && b_helped.read(|&helped| helped >= 1));
+    assert!(g_a.finish().is_none());
+    assert!(g_b.finish().is_none());
+}
+
+#[test]
+fn helper_panic_is_propagated_by_finish() {
+    let pool = test_pool(2);
+    let board = new_board();
+    let ahead = Arc::new(Ahead::<usize>::x_new_napping(4));
+    ahead.announce(0, 4, |_| true);
+    let calls = AtomicUsize::new(0);
+
+    // Panic before claiming any item: `run_one` must close the panicking set on the first failure
+    // and return `false` instead of spinning while `ahead.has_open()` stays true.
+    let step = || -> bool {
+        calls.fetch_add(1, Ordering::Relaxed);
+        panic!("redo helper boom");
+    };
+    let guard = board.register(&*ahead, &step);
+    pool.install(|| {
+        assert!(!board.run_one(None));
+    });
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    let payload = guard.finish().expect("helper panic must be captured");
+    let msg = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("");
+    assert_eq!(msg, "redo helper boom");
+}
+
+#[test]
+fn spawn_helper_wakes_multiple_helpers_in_parallel() {
+    let pool = test_pool(4);
+    let board = new_board();
+    let ahead = Arc::new(Ahead::<usize>::x_new_napping(8));
+    ahead.announce(0, 3, |_| true);
+    let entered = Arc::new(Barrier::new(3));
+    let done = AtomicUsize::new(0);
+
+    let step = || {
+        let Some(i) = ahead.claim() else {
+            return false;
+        };
+        ahead.evaluate(i, &mut (), &|idx, _| {
+            // All 3 helpers must be running concurrently for this barrier to release.
+            entered.wait();
+            done.fetch_add(1, Ordering::Relaxed);
+            idx
+        });
+        true
+    };
+    let g_par = board.register(&*ahead, &step);
+    pool.install(|| {
+        board.spawn_helper();
+        wait_for(|| done.load(Ordering::Relaxed) == 3, "3 parallel helpers");
+    });
+    assert!(g_par.finish().is_none());
+    assert_eq!(ahead.counts().0, 3);
+}
+
+#[test]
+fn helper_loop_yields_mid_burst_when_batch_starts_and_resumes() {
+    let pool = test_pool(2);
+    let board = new_board();
+    let ahead = new_ahead(16);
+    ahead.announce(0, 8, |_| true);
+    let first_started = Arc::new(Barrier::new(2));
+    let release_first = Arc::new(Barrier::new(2));
+
+    let step = || {
+        let Some(i) = ahead.claim() else {
+            return false;
+        };
+        ahead.evaluate(i, &mut (), &|idx, _| {
+            if idx == 0 {
+                first_started.wait();
+                release_first.wait();
+            }
+            idx * 5
+        });
+        true
+    };
+    let g_yield = board.register(&*ahead, &step);
+    pool.install(|| {
+        board.spawn_helper();
+        first_started.wait();
+        // Take a hold (BLASTX's starting batch) before item 0 finishes so the helper loop exits right after
+        // item 0 without claiming items 1..8.
+        let starting_guard = board.x_hold();
+        release_first.wait();
+        wait_for(
+            || {
+                board.helpers.running.load(Ordering::SeqCst) == 0
+                    && board.helpers.queued.load(Ordering::SeqCst) == 0
+            },
+            "helper to yield on the hold",
+        );
+        assert_eq!(ahead.counts().0, 1);
+        drop(starting_guard);
+        wait_for(
+            || ahead.counts().0 == 8,
+            "resumed helper loop to drain remaining items",
+        );
+    });
+    assert!(g_yield.finish().is_none());
+    assert_eq!(ahead.counts().0, 8);
+}

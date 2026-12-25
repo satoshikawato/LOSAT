@@ -211,22 +211,11 @@ fn dated(name: &str, bytes: &[u8]) -> Vec<u8> {
         .into_bytes()
 }
 
-/// `bytes` with every `dir` replaced by `<DIR>`.
-fn in_dir(bytes: Vec<u8>, dir: &Path) -> Vec<u8> {
-    let text = String::from_utf8_lossy(&bytes).into_owned();
-    text.replace(dir.to_str().unwrap(), "<DIR>").into_bytes()
-}
-
 /// makeprofiledb from `LOSAT/` of the profiles of `in/l_p3.lst` (named from `LOSAT/` by
-/// `l_p3_losat.lst`) into a new directory, with `args`: the exit code, the streams (the output
-/// path is the same directory's in both arms only by name, so the streams name it with the
-/// run's own directory replaced by `<DIR>`) and every file the run wrote (by name, dates masked).
-fn makeprofiledb(
-    args: &[&str],
-    chains: bool,
-) -> (Option<i32>, Vec<u8>, Vec<u8>, BTreeMap<String, Vec<u8>>) {
-    let dir = unique_dir("pssmcell-mkp");
-    let out = dir.path().join("db");
+/// `l_p3_losat.lst`) into `dir/db` with `args`: the exit code, the streams and every file the run
+/// wrote (by name, dates masked), which it removes, so that each arm writes the same paths.
+fn makeprofiledb(args: &[&str], chains: bool, dir: &Path) -> MadeProfiles {
+    let out = dir.join("db");
     let mut all = vec![
         "-in",
         "tests/fixtures/makeprofiledb/l_p3_losat.lst",
@@ -237,27 +226,32 @@ fn makeprofiledb(
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let output = run("makeprofiledb", &all, root, chains, false);
     let mut files = BTreeMap::new();
-    for entry in std::fs::read_dir(dir.path()).unwrap() {
+    for entry in std::fs::read_dir(dir).unwrap() {
         let entry = entry.unwrap();
         let name = entry.file_name().into_string().unwrap();
         let bytes = std::fs::read(entry.path()).unwrap();
+        std::fs::remove_file(entry.path()).unwrap();
         files.insert(name.clone(), dated(&name, &bytes));
     }
     (
         output.status.code(),
-        in_dir(dated("stdout", &output.stdout), dir.path()),
-        in_dir(dated("stderr", &output.stderr), dir.path()),
+        dated("stdout", &output.stdout),
+        dated("stderr", &output.stderr),
         files,
     )
 }
+
+/// What a makeprofiledb run gave: its exit code, stdout, stderr and files by name.
+type MadeProfiles = (Option<i32>, Vec<u8>, Vec<u8>, BTreeMap<String, Vec<u8>>);
 
 // makeprofiledb's `.loo`: the table of a volume's profiles, each at its offset, at the default
 // threshold and at `-threshold -5`, which every word reaches (every cell a chain).
 #[test]
 fn makeprofiledb_is_the_same_with_the_chains() {
     for args in [&[][..], &["-threshold", "-5"][..]] {
-        let cells = makeprofiledb(args, false);
-        let chains = makeprofiledb(args, true);
+        let dir = unique_dir("pssmcell-mkp");
+        let cells = makeprofiledb(args, false, dir.path());
+        let chains = makeprofiledb(args, true, dir.path());
         assert_eq!(
             cells.0,
             Some(0),

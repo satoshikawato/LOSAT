@@ -508,8 +508,8 @@ impl XCellHits {
 static X_PSSMCELL_TABLES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static X_PSSMCELL_CHAINS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// EXPERIMENT (LOSAT_X_PSSMCELL): counts (with the `xstats` feature) a table finalized from its
-/// cells, `chains` of its words with more than `AA_HITS_PER_CELL` hits.
+/// LOSAT_X_PSSMCELL: counts (with the `xstats` feature) a table finalized from its cells, `chains`
+/// of its words with more than `AA_HITS_PER_CELL` hits.
 // No NCBI counterpart: adds to counters; it does not change any value NCBI computes.
 fn x_pssm_cell_count(chains: usize) {
     crate::utils::xstats::add(&X_PSSMCELL_TABLES, 1);

@@ -116,6 +116,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
+use super::{BlastIntervalTree, GapAlignScratch, GreedyAlignScratch};
 use crate::utils::threading::SearchPool;
 
 #[cfg(all(
@@ -188,6 +189,90 @@ thread_local! {
     /// queries it touched (the census's queries) before it returns. It grows to the largest batch
     /// the thread has worked on, 4 bytes per query, and is never scanned.
     static SEEN: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+// No NCBI counterpart (memory placement only): NCBI runs both loops of a subject with one tree
+// and one `gap_align` (the references at the top); a per-query task has a tree and alignment
+// scratch of its own, which the thread keeps for its next task.
+/// The state of a per-query task of either gapped stage: its interval tree and the scratch of its
+/// alignments. A task gives the tree its ranges and grid before it adds an HSP
+/// (`reset_with_bounds_cells`), and the alignment scratch carries nothing from one call to the
+/// next that changes a result (the module doc), so a state that earlier tasks used, of any stage,
+/// subject or query, gives a task the results a new one gives.
+pub(super) struct QueryState {
+    pub(super) tree: BlastIntervalTree,
+    pub(super) gap: GapAlignScratch,
+    pub(super) greedy: GreedyAlignScratch,
+}
+
+impl QueryState {
+    fn new() -> Self {
+        Self {
+            // Each task sets the ranges and the grid (`reset_with_bounds_cells`).
+            tree: BlastIntervalTree::new(0, 1, 0, 1),
+            gap: GapAlignScratch::new(),
+            greedy: GreedyAlignScratch::new(),
+        }
+    }
+}
+
+// No NCBI counterpart (memory placement only): the per-query tasks' state, one per thread.
+thread_local! {
+    /// The thread's `QueryState` while no job of `run` on the thread holds it. A job takes it
+    /// (`HeldQueryState::take`) and gives it back when the job ends, so the jobs that a thread
+    /// runs, of every stage and subject of the search, use one state and its buffers at the
+    /// largest size they reached, and a pool thread neither makes nor frees a state per job.
+    static QUERY_STATE: std::cell::RefCell<Option<QueryState>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// A job's `QueryState` (the `new_state` of the gapped stages' `run`): the thread's, taken from
+/// its slot, or a new one where the slot is empty (the thread's first job, or a job nested on the
+/// thread in a job that holds the thread's state). Dropped, it goes back to the slot of the thread
+/// that drops it, which is the thread that took it (`run` drops a job's state where the job ran);
+/// where the slot holds a state again (a nested job's), the slot keeps that one and this one is
+/// freed.
+pub(super) struct HeldQueryState(Option<QueryState>);
+
+impl HeldQueryState {
+    pub(super) fn take() -> Self {
+        let kept = QUERY_STATE
+            .try_with(|slot| slot.borrow_mut().take())
+            .ok()
+            .flatten();
+        Self(Some(kept.unwrap_or_else(QueryState::new)))
+    }
+}
+
+impl std::ops::Deref for HeldQueryState {
+    type Target = QueryState;
+    fn deref(&self) -> &QueryState {
+        self.0
+            .as_ref()
+            .expect("a held state is there until it is dropped")
+    }
+}
+
+impl std::ops::DerefMut for HeldQueryState {
+    fn deref_mut(&mut self) -> &mut QueryState {
+        self.0
+            .as_mut()
+            .expect("a held state is there until it is dropped")
+    }
+}
+
+impl Drop for HeldQueryState {
+    fn drop(&mut self) {
+        if let Some(state) = self.0.take() {
+            // A thread that is ending (its slot destroyed) frees the state instead.
+            let _ = QUERY_STATE.try_with(|slot| {
+                let mut slot = slot.borrow_mut();
+                if slot.is_none() {
+                    *slot = Some(state);
+                }
+            });
+        }
+    }
 }
 
 /// The HSPs of a stage per query, for the queries that have any: each query with HSPs (a group)

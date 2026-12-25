@@ -650,3 +650,166 @@ fn runs_nested_in_a_pass_with_look_ahead_helpers_do_not_hang() {
         }
     }
 }
+
+/// A job's state goes back to its thread's slot when the job drops it, and the next job of the
+/// thread takes that state, not a new one; a job nested on the thread in a job that holds the
+/// state makes one of its own, which goes back to the empty slot, and the outer job's state is
+/// then freed, not put over it. On a thread of its own, so its slot starts empty.
+#[test]
+fn a_held_query_state_goes_back_to_its_threads_slot() {
+    std::thread::spawn(|| {
+        let filled = || QUERY_STATE.with(|slot| slot.borrow().is_some());
+        assert!(!filled());
+        let first = HeldQueryState::take();
+        assert!(!filled());
+        drop(first);
+        assert!(filled(), "the first job's state went back");
+        let second = HeldQueryState::take();
+        assert!(!filled(), "the second job took the thread's state");
+        let nested = HeldQueryState::take();
+        assert!(!filled());
+        drop(nested);
+        assert!(
+            filled(),
+            "the nested job's state went back to the empty slot"
+        );
+        drop(second);
+        assert!(filled(), "the slot kept the nested job's state");
+        let third = HeldQueryState::take();
+        assert!(!filled());
+        drop(third);
+    })
+    .join()
+    .unwrap();
+}
+
+/// No NCBI counterpart (test input): LC738868 in four records of 76,502 letters, and the
+/// `-subject` file `subject.fasta` in `dir` that holds them (near-equal lengths, so the pool
+/// searches them in parallel at 4 threads).
+#[cfg(feature = "parallel")]
+fn lc738868_records(dir: &std::path::Path) -> (Vec<Vec<u8>>, std::path::PathBuf) {
+    let text = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/LC738868.fasta"),
+    )
+    .unwrap();
+    let genome: Vec<u8> = text
+        .split(|&byte| byte == b'\n')
+        .skip(1)
+        .flat_map(|line| {
+            line.iter()
+                .copied()
+                .filter(|byte| !byte.is_ascii_whitespace())
+        })
+        .collect();
+    let records: Vec<Vec<u8>> = genome
+        .chunks(genome.len().div_ceil(4))
+        .map(<[u8]>::to_vec)
+        .collect();
+    let mut fasta = Vec::new();
+    for (k, record) in records.iter().enumerate() {
+        fasta.extend_from_slice(format!(">LC738868_{k}\n").as_bytes());
+        fasta.extend_from_slice(record);
+        fasta.push(b'\n');
+    }
+    let path = dir.join("subject.fasta");
+    std::fs::write(&path, fasta).unwrap();
+    (records, path)
+}
+
+/// No NCBI counterpart (test input): queries cut from each record, for each j below 8 one of
+/// `len` letters at `start` + 9,000 j per (`len`, `start`) of `shapes`, in the FASTA file
+/// `<tag>.fasta` in `dir`.
+#[cfg(feature = "parallel")]
+fn lc738868_queries(
+    dir: &std::path::Path,
+    records: &[Vec<u8>],
+    shapes: &[(usize, usize)],
+    tag: &str,
+) -> std::path::PathBuf {
+    let mut fasta = Vec::new();
+    for (k, record) in records.iter().enumerate() {
+        for j in 0..8 {
+            for &(len, start) in shapes {
+                let from = start + 9_000 * j;
+                fasta.extend_from_slice(format!(">q{k}_{j}_{len}\n").as_bytes());
+                fasta.extend_from_slice(&record[from..from + len]);
+                fasta.push(b'\n');
+            }
+        }
+    }
+    let path = dir.join(format!("{tag}.fasta"));
+    std::fs::write(&path, fasta).unwrap();
+    path
+}
+
+/// The report (`-outfmt 6`) of a megablast search of `query` against `subject` at `threads`,
+/// in process.
+#[cfg(feature = "parallel")]
+fn megablast_report(
+    query: &std::path::Path,
+    subject: &std::path::Path,
+    threads: usize,
+    out: &std::path::Path,
+) -> Vec<u8> {
+    let threads = threads.to_string();
+    let args = crate::cli::try_parse_from([
+        "losat",
+        "blastn",
+        "-query",
+        query.to_str().unwrap(),
+        "-subject",
+        subject.to_str().unwrap(),
+        "-task",
+        "megablast",
+        "-num_threads",
+        threads.as_str(),
+        "-outfmt",
+        "6",
+        "-out",
+        out.to_str().unwrap(),
+    ])
+    .unwrap()
+    .blastn();
+    super::super::run(
+        args,
+        crate::blastinput::ncbi_environment::ApplicationSettings::default(),
+    )
+    .unwrap();
+    std::fs::read(out).unwrap()
+}
+
+/// A state that the jobs of larger queries used gives the jobs of smaller ones the results of a
+/// new state. Searches of four records of LC738868 at 4 threads, which run both gapped stages per
+/// query (by default; a search at one thread keeps the owner loop): 32 queries of 3,000 letters,
+/// then 32 of 300 on the same thread, whose state the first search's jobs left in its slot (the
+/// pool's other threads are the search's own), give the reports of the searches at one thread, as
+/// does the search of the short queries on a thread whose slot is empty.
+#[cfg(feature = "parallel")]
+#[test]
+fn a_reused_query_state_gives_the_reports_of_a_new_one() {
+    let dir = crate::utils::test_dir::TempDir::unique("qgroup-state");
+    let (records, subject) = lc738868_records(&dir);
+    let long = lc738868_queries(&dir, &records, &[(3_000, 2_000)], "long");
+    let short = lc738868_queries(&dir, &records, &[(300, 6_500)], "short");
+    let long_serial = megablast_report(&long, &subject, 1, &dir.join("long-1.tsv"));
+    let short_serial = megablast_report(&short, &subject, 1, &dir.join("short-1.tsv"));
+    assert!(!long_serial.is_empty() && !short_serial.is_empty());
+    let new_state = std::thread::scope(|scope| {
+        scope
+            .spawn(|| megablast_report(&short, &subject, 4, &dir.join("short-new.tsv")))
+            .join()
+            .unwrap()
+    });
+    assert_eq!(new_state, short_serial, "short queries, empty slot");
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                let long_parallel = megablast_report(&long, &subject, 4, &dir.join("long-4.tsv"));
+                assert_eq!(long_parallel, long_serial, "long queries");
+                let reused = megablast_report(&short, &subject, 4, &dir.join("short-reused.tsv"));
+                assert_eq!(reused, short_serial, "short queries after the long ones");
+            })
+            .join()
+            .unwrap()
+    });
+}

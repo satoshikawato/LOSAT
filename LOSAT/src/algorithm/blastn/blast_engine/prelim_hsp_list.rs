@@ -889,14 +889,10 @@ pub(super) fn gapped_hsp_list(
             x_qgroup_par::Stage::Prelim,
             order,
             census.len(),
-            || {
-                (
-                    BlastIntervalTree::new(0, x_tree_q_max, 0, x_tree_s_max),
-                    GapAlignScratch::new(),
-                    GreedyAlignScratch::new(),
-                )
-            },
-            |(tree, gap, greedy), group| {
+            // The thread's state (tree, alignment scratch), kept for its next job.
+            x_qgroup_par::HeldQueryState::take,
+            |state, group| {
+                let x_qgroup_par::QueryState { tree, gap, greedy } = &mut **state;
                 let mut hits = x_slices[group as usize]
                     .lock()
                     .expect("each query's hits are taken by one task");

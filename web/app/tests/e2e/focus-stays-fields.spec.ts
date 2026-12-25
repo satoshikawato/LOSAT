@@ -199,7 +199,7 @@ test.describe('ParameterField', () => {
       await expect(page.getByTestId('param-window_masker_db-no-taxid-conflict'), key).toHaveCount(0);
       await expect(page.getByTestId('param-window_masker_db-by'), key).toHaveValue('file');
       await tabForward(page);
-      expect(await focusedName(page), key).toBe('param-window_masker_db-help-toggle');
+      expect(await focusedName(page), key).toBe('param-window_masker_db-make-counts');
     }
   });
 

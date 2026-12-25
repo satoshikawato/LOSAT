@@ -262,13 +262,15 @@ impl StageBlock<'_> {
         } else {
             buf.truncate(len);
         }
-        let held = deferred.first.len().clamp(from, to);
-        buf[..held - from].copy_from_slice(&deferred.first[from..held]);
-        if held < to {
-            let at = deferred.start + held as u64;
+        // The bytes the block holds from `from` on: none for a chunk past its first job.
+        let held = deferred.first.get(from..).unwrap_or_default();
+        let held = &held[..held.len().min(len)];
+        buf[..held.len()].copy_from_slice(held);
+        if held.len() < len {
+            let at = deferred.start + (from + held.len()) as u64;
             if let Err(error) =
                 self.db
-                    .x_read_nucleotide_job(&self.range, at, &mut buf[held - from..])
+                    .x_read_nucleotide_job(&self.range, at, &mut buf[held.len()..])
             {
                 self.record(at, error);
                 return None;

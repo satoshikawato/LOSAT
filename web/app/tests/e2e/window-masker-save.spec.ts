@@ -12,7 +12,7 @@ import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE, ORIGIN } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
-import { reachByKeys, tabForward } from './support/keyboard';
+import { reachByKeys, tabBack } from './support/keyboard';
 import { focused, focusedOnceRendered, ringed } from './support/live';
 import { NATIVE, nativeExpectation, NO_NATIVE_REASON } from './support/native';
 import { reload } from './support/navigate';
@@ -346,8 +346,10 @@ async function releaseMessages(page: Page): Promise<void> {
 // Step CLEAR4B (line WPUB-COLTITLE, 2026-12-25): "Save for taxonomy ID"'s Save was disabled while it saved, and the
 // browser took the focus from it to the page's body a moment after the press (Chromium, Firefox and WebKit, by 100 ms);
 // it did not get it back as the save ended (WA2-AX-04). It is aria-disabled now, as Run LOSAT is while a search starts:
-// the focus stays on it, with the keyboard's ring, a press does nothing until the save ends, and the next Tab goes on
-// from it. Save is reached by keys and pressed with Enter and with Space.
+// the focus stays on it, with the keyboard's ring, a press does nothing until the save ends, and the keys go on from
+// it. Save is reached by keys and pressed with Enter and with Space. On main, Save is the page's last control here: a Tab
+// from it leaves the page, which Firefox reports unevenly (the page's body or Save, step MAINCLEAR2, 2026-12-25), so the
+// test checks that Shift+Tab goes back to the control before Save, as it does in every browser.
 test('Save keeps the focus while it saves and after, and a press while it saves does nothing (WA2-AX-04)', async ({ page }) => {
   await stubCountsSite(page);
   await openSearch(page);
@@ -359,8 +361,8 @@ test('Save keeps the focus while it saves and after, and a press while it saves 
   await page.getByTestId('tool-tab-file-0').click();
   const save = page.getByTestId('tool-save-taxid-button');
   await save.focus();
-  await tabForward(page);
-  const next = await focused(page);
+  await tabBack(page);
+  const before = await focused(page);
   for (const [taxid, key] of [
     [TAXID, 'Enter'],
     [TAXID + 1, 'Space'],
@@ -386,8 +388,8 @@ test('Save keeps the focus while it saves and after, and a press while it saves 
     await expect(save, key).toHaveText('Save');
     expect(await focused(page), `${key}, after the save`).toBe('tool-save-taxid-button');
     expect(await ringed(page), `${key}, the ring after the save`).toBe(true);
-    await tabForward(page);
-    expect(await focused(page), key).toBe(next);
+    await tabBack(page);
+    expect(await focused(page), key).toBe(before);
   }
 });
 

@@ -736,7 +736,7 @@ fn an_na_split_at_any_check_gives_the_reference() {
 }
 
 // The same for discontiguous megablast on the diagonal hash: one template (a query of 8,500
-// letters) and two (`-template_type coding_and_optimal`).
+// letters) and two (`-template_type coding_and_optimal -template_length 18`).
 #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
 #[test]
 fn a_dc_megablast_split_at_any_check_gives_the_reference() {
@@ -759,6 +759,8 @@ fn a_dc_megablast_split_at_any_check_gives_the_reference() {
             "dc-megablast",
             "-template_type",
             "coding_and_optimal",
+            "-template_length",
+            "18",
             "-evalue",
             "1e-3",
         ],

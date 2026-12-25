@@ -785,11 +785,12 @@ fn x_frames_of_a_dropped_plan_make_the_next_plan() {
         x_plan_difference(&packed(&longer, 4), &reference_plan(&longer, 4, false)),
         None
     );
-    // A thread keeps one plan's frames at most.
+    // A thread keeps one plan's frames at most, or with the pools of one page those of a page's
+    // plans (`x_reused_frames`).
     for _ in 0..3 {
         drop(packed(&short, 1));
     }
-    assert!(X_FRAMES.with(|kept| kept.borrow().len()) <= X_REUSED_FRAMES);
+    assert!(X_FRAMES.with(|kept| kept.borrow().len()) <= x_reused_frames());
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:584-596 (see

@@ -30,6 +30,11 @@ describe('engineDownloadWords', () => {
     expect(engineDownloadWords({ bytes: 4_200_000, total: 9_800_000 })).toBe('Downloading the engine: 4.2\u00A0MB of 9.8\u00A0MB');
     expect(engineDownloadWords({ bytes: 4_200_000 })).toBe('Downloading the engine: 4.2\u00A0MB');
   });
+  it('says that nothing came yet, and that the file was asked again', () => {
+    expect(engineDownloadWords({ bytes: 0 })).toBe('Downloading the engine: no data yet');
+    expect(engineDownloadWords({ bytes: 0, askedAgain: true })).toBe('Downloading the engine: no data yet, asked again');
+    expect(engineDownloadWords({ bytes: 4_200_000, total: 9_800_000, askedAgain: true })).toBe('Downloading the engine: 4.2\u00A0MB of 9.8\u00A0MB, asked again');
+  });
 });
 
 // WUX-3 design §5.4: runs and the outputs made from runs' archives take the engine one at a time; what waits says which has it.

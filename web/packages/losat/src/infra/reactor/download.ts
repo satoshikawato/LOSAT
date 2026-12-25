@@ -28,7 +28,7 @@ const PROGRESS_MS = 250;
 export interface LoadOptions {
   /** Milliseconds without a byte after which a request is given up; DOWNLOAD_STALL_MS by default. */
   readonly stallMs?: number;
-  /** Told how much of the file came: first after a second, then at most four times a second, and only when more came. */
+  /** Told how much of the file came, also that nothing did: first after a second, then at most four times a second, and only what changed. */
   readonly onProgress?: (progress: EngineDownloadProgress) => void;
 }
 
@@ -49,8 +49,8 @@ export class EngineDownload {
   private received = 0;
   /** The bytes of the file, where its answer says them. */
   private total: number | undefined;
-  /** Bytes that `onProgress` was told. */
-  private told = 0;
+  /** What `onProgress` was told last. */
+  private told: EngineDownloadProgress | undefined;
   /** Set until `onProgress` may be called again. */
   private pause: ReturnType<typeof setTimeout> | undefined;
   /** Bytes still to come of the current answer that `body` has already. */
@@ -112,6 +112,7 @@ export class EngineDownload {
     // byte, is refused (416). Where a server encoded the body, its ranges may count other bytes: the whole file again.
     const from = this.encoding === null ? Math.max(this.received - 1, 0) : 0;
     this.empty++;
+    if (this.pause === undefined) this.tellProgress();
     this.request = new AbortController();
     const response = await this.inTime(
       fetch(this.asset.url, {
@@ -145,12 +146,14 @@ export class EngineDownload {
     });
   }
 
-  /** Calls `onProgress` when more came since the last call; the next call waits for PROGRESS_MS. */
+  /** Calls `onProgress` when there is news since the last call; the next call waits for PROGRESS_MS. */
   private tellProgress(): void {
-    if (this.received === this.told) return;
-    this.told = this.received;
+    // The first request of the file is not one that asks again.
+    const askedAgain = this.empty > (this.received === 0 ? 1 : 0);
+    if (this.received === this.told?.bytes && askedAgain === (this.told.askedAgain ?? false)) return;
+    this.told = { bytes: this.received, ...(this.total === undefined ? {} : { total: this.total }), ...(askedAgain ? { askedAgain } : {}) };
     this.pauseProgress(PROGRESS_MS);
-    this.options.onProgress?.({ bytes: this.received, ...(this.total === undefined ? {} : { total: this.total }) });
+    this.options.onProgress?.(this.told);
   }
 
   private pauseProgress(ms: number): void {

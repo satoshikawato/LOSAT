@@ -31,9 +31,13 @@ export function inputReadWords(percent: number): string {
   return percent < 100 ? `${percent}% of the input read` : 'all of the input read';
 }
 
-/** How much came of the engine's files (compressed, as they download), and of how much where the server says it. */
-export function engineDownloadWords({ bytes, total }: EngineDownloadProgress): string {
-  return `Downloading the engine: ${formatBytes(bytes)}${total === undefined ? '' : ` of ${formatBytes(total)}`}`;
+/**
+ * How much came of the engine's files (compressed, as they download), and of how much where the server says it; and that
+ * the rest was asked again, while nothing comes of it.
+ */
+export function engineDownloadWords({ bytes, total, askedAgain }: EngineDownloadProgress): string {
+  const came = bytes === 0 ? 'no data yet' : `${formatBytes(bytes)}${total === undefined ? '' : ` of ${formatBytes(total)}`}`;
+  return `Downloading the engine: ${came}${askedAgain ? ', asked again' : ''}`;
 }
 
 /** What closing or reloading the tab ends while the run has not finished. */

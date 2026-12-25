@@ -530,7 +530,8 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       if (active.settled || parts.length === 0) return;
       told = true;
       const total = parts.every((part) => part.total !== undefined) ? { total: parts.reduce((sum, part) => sum + part.total!, 0) } : {};
-      active.onDownload?.({ bytes: parts.reduce((sum, part) => sum + part.bytes, 0), ...total });
+      const askedAgain = parts.some((part) => part.askedAgain) ? ({ askedAgain: true } as const) : {};
+      active.onDownload?.({ bytes: parts.reduce((sum, part) => sum + part.bytes, 0), ...total, ...askedAgain });
     };
     this.tellDownload = tell;
     try {
@@ -569,8 +570,8 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       () => {
         this.loading.delete(module);
         // The last bytes came after the last call of `onProgress`.
-        const total = this.downloads.get(module)?.total;
-        if (total !== undefined) this.downloads.set(module, { bytes: total, total });
+        const last = this.downloads.get(module);
+        if (last !== undefined) this.downloads.set(module, last.total === undefined ? { bytes: last.bytes } : { bytes: last.total, total: last.total });
       },
       () => {
         this.loading.delete(module);

@@ -552,6 +552,28 @@ describe('loadReactor, when the download stops', () => {
       expect(told).toHaveLength(3);
     });
 
+    it('that nothing came, that the file was asked again, and no more that once bytes come', async () => {
+      let body!: Body;
+      serveInTurn(never, never, answer((opened) => (body = opened), { headers: { 'Content-Length': String(file.length) } }), rest(HALF - 1));
+      const told: EngineDownloadProgress[] = [];
+      const loading = loadReactor(asset, { onProgress: (progress) => told.push(progress) });
+      await read();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(told).toEqual([{ bytes: 0 }]);
+      await vi.advanceTimersByTimeAsync(LIMIT - 1000);
+      await vi.advanceTimersByTimeAsync(LIMIT);
+      // Told once for the two requests.
+      expect(told).toEqual([{ bytes: 0 }, { bytes: 0, askedAgain: true }]);
+      body.enqueue(file.slice(0, HALF));
+      await read();
+      const half = { bytes: HALF, total: file.length };
+      expect(told.slice(2)).toEqual([half]);
+      await vi.advanceTimersByTimeAsync(LIMIT);
+      expect((await loading).artifact.kind).toBe('serial-reactor');
+      expect(told[3]).toEqual({ ...half, askedAgain: true });
+      expect(told.slice(4).filter((progress) => progress.askedAgain)).toEqual([]);
+    });
+
     it('nothing of a file that comes within a second', async () => {
       serveInTurn(whole(file));
       const onProgress = vi.fn();

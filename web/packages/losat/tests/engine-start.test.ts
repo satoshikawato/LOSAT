@@ -110,8 +110,8 @@ function setup(extra: Partial<WasmEngineOptions> = {}, refuseCompiled = false) {
     else load.reject(error);
   };
   /** Tells how much came of the latest load of `module`. */
-  const progress = (module: EngineModule, bytes: number, total?: number) =>
-    loads.filter((entry) => entry.module === module).at(-1)!.progress({ bytes, ...(total === undefined ? {} : { total }) });
+  const progress = (module: EngineModule, bytes: number, total?: number, askedAgain?: true) =>
+    loads.filter((entry) => entry.module === module).at(-1)!.progress({ bytes, ...(total === undefined ? {} : { total }), ...(askedAgain ? { askedAgain } : {}) });
   return { engine, workers, asked, settle, progress };
 }
 
@@ -212,14 +212,22 @@ describe('the start of the engine', () => {
     progress('serial', 3, 10);
     engine.run(request('r1', 4), output(), () => undefined, (now) => told.push(now)).catch(() => undefined);
     expect(told).toEqual([{ bytes: 3, total: 10 }]);
-    progress('serial', 5, 10);
+    progress('serial', 5, 10, true);
     settle('serial');
     await tick();
+    progress('threads', 0, undefined, true);
     progress('threads', 4, 20);
     progress('threads', 6);
     settle('threads');
     await tick();
-    expect(told).toEqual([{ bytes: 3, total: 10 }, { bytes: 5, total: 10 }, { bytes: 14, total: 30 }, { bytes: 16 }, undefined]);
+    expect(told).toEqual([
+      { bytes: 3, total: 10 },
+      { bytes: 5, total: 10, askedAgain: true },
+      { bytes: 10, askedAgain: true },
+      { bytes: 14, total: 30 },
+      { bytes: 16 },
+      undefined,
+    ]);
   });
 
   it('tells a run of one thread nothing of the threaded module, a cancelled one nothing more, and a tool run as a search', async () => {

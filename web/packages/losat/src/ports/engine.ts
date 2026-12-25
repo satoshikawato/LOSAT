@@ -190,8 +190,10 @@ export interface SubjectScoresText {
 /** How much came of the engine files that a run waits for, in the bytes of the download (they come compressed). */
 export interface EngineDownloadProgress {
   readonly bytes: number;
-  /** All the bytes of the files; none where the server does not say it. */
+  /** All the bytes of the files; none where the server does not say it, or has not answered yet. */
   readonly total?: number;
+  /** The download stopped, was asked again, and has brought nothing since. */
+  readonly askedAgain?: true;
 }
 
 export type EnginePhase = 'preparing' | 'running' | 'finalizing';

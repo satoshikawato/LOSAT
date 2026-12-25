@@ -1536,7 +1536,7 @@ fn query_row_masks<R: Fn(usize) -> bool>(
     // 0, which NCBI's programs do not write) is a plus-strand row, as `IsPositiveStrand` reads it.
     let query_row = crate::report::query_anchored::LocRow::of_ends(
         letters,
-        |column: usize| letters[column] != b'-',
+        |column: usize| crate::report::query_anchored::holds_residue(letters[column]),
         ends,
         3,
     );

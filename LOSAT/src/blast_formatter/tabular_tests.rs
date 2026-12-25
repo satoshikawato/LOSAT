@@ -1261,7 +1261,7 @@ fn a_database_sequence_found_by_a_name_alone_takes_the_lookups_handles() {
     // they skip it.
     let located = |ids: &[&ParsedSeqId]| {
         ids.iter()
-            .map(|&id| QueryEntry::unresolved(id, false, false))
+            .map(|&id| QueryEntry::unresolved(id, false, None))
             .collect::<Vec<_>>()
     };
     let (alone, with_namex) = (located(&[&pir]), located(&[&pir, &id("gb|AB34|NAMEX")]));
@@ -1327,7 +1327,7 @@ fn a_database_sequence_that_the_loader_does_not_keep_is_refused() {
     let (a_a, a_ao) = (open("aA"), open("aAo"));
     assert!(kept(&a_a));
     assert!(!kept(&a_ao));
-    let located = [QueryEntry::unresolved(&pir, false, false)];
+    let located = [QueryEntry::unresolved(&pir, false, None)];
     let scope = ScopeBioseqs::new(&located, &[], &LoaderRun::default(), true);
     let headers = HeaderReader::new(&a_ao, false);
     let unkept =
@@ -1366,7 +1366,7 @@ fn the_handles_of_every_text_tree_are_kept_only_for_a_name_lookup_of_a_database(
     let id = |text: &str| {
         seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
     };
-    let located = |text: &str| [QueryEntry::unresolved(&id(text), false, false)];
+    let located = |text: &str| [QueryEntry::unresolved(&id(text), false, None)];
     // (No Seq-align: the reader's fact decides nothing.)
     let names = |database, queries: &[QueryEntry<'_>]| {
         load_names(database, queries, &[], &[], SeqIdsRead::ANY)

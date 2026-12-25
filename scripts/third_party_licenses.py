@@ -62,7 +62,7 @@ from typing import Iterable, NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 INPUTS = ROOT / "scripts" / "third_party_licenses"
-WORKSPACE_PACKAGES = frozenset({"losat", "pylosat", "losat-web-adapter"})
+WORKSPACE_PACKAGES = frozenset({"losat", "losat-core", "pylosat", "losat-web-adapter"})
 RULE = "=" * 80
 
 

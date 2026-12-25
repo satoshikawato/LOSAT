@@ -3199,8 +3199,12 @@ impl CutBuffer {
 
     /// The bytes of the buffer's blocks, by their capacities: its bytes, its cuts (without the
     /// writes recorded for objects) and the ends of its writes (tests of the memory of a pool's
-    /// pieces).
-    #[cfg(test)]
+    /// pieces; the cfg is the one of `x_tab_par`'s tests, its one user).
+    #[cfg(all(
+        test,
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
     pub(crate) fn capacity_bytes(&self) -> usize {
         self.bytes.capacity()
             + self.cuts.cuts.capacity() * std::mem::size_of::<(usize, Cut)>()

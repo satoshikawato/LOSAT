@@ -502,8 +502,10 @@ pub(super) fn group_in_place<T>(items: &mut [T], query_of: impl Fn(&T) -> u32, c
 /// census's, or a database's listed sequences) on `pool`: the threads take the items from an
 /// atomic counter in the order given, each job with a state of its own that `new_state` makes when
 /// the job takes its first item (a job that finds every item taken makes none; serially one
-/// state, none for an empty `order`). Returns each item's result at its index (`None` for the
-/// items not in `order`), so a stage's results are its groups' in query order.
+/// state, none for an empty `order`) and drops on its own thread when it ends. Returns each item's
+/// result at its index (`None` for the items not in `order`), so a stage's results are its groups'
+/// in query order: the calling thread makes the list, and a job writes each result into its
+/// item's place there, so the jobs allocate no list of their own for the results.
 pub(super) fn run<S, R>(
     pool: &SearchPool<'_>,
     stage: Stage,
@@ -535,27 +537,26 @@ where
         );
         if pool.enabled() && workers > 1 {
             let next = std::sync::atomic::AtomicUsize::new(0);
-            let parts: Vec<Vec<(u32, R)>> = pool.install(|| {
-                (0..workers)
-                    .into_par_iter()
-                    .map(|_| {
-                        let mut state: Option<S> = None;
-                        let mut done = Vec::new();
-                        loop {
-                            let at = next.fetch_add(1, Ordering::Relaxed);
-                            let Some(&item) = order.get(at) else {
-                                break;
-                            };
-                            let state = state.get_or_insert_with(&new_state);
-                            done.push((item, task(state, item)));
-                        }
-                        done
-                    })
-                    .collect()
+            // One place per item, each taken by the one job that takes the item.
+            let places: Vec<std::sync::Mutex<&mut Option<R>>> =
+                results.iter_mut().map(std::sync::Mutex::new).collect();
+            pool.install(|| {
+                (0..workers).into_par_iter().for_each(|_| {
+                    let mut state: Option<S> = None;
+                    loop {
+                        let at = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(&item) = order.get(at) else {
+                            break;
+                        };
+                        let state = state.get_or_insert_with(&new_state);
+                        let result = task(state, item);
+                        **places[item as usize]
+                            .lock()
+                            .expect("each item is taken by one job") = Some(result);
+                    }
+                })
             });
-            for (item, result) in parts.into_iter().flatten() {
-                results[item as usize] = Some(result);
-            }
+            drop(places);
             return results;
         }
     }

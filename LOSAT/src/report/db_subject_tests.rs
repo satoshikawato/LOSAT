@@ -7065,13 +7065,15 @@ fn a_subject_without_a_noted_row_is_its_own_bioseq_where_the_prefetch_loaded_it(
         [0, 1, 2, 3].map(|report| mixed.anchored_bioseq_in(report, 0, 1)),
         [1, 0, 1, 1]
     );
-    assert_eq!(mixed.row_reads.prefetched, [(0, 1), (2, 4)]);
+    assert_eq!(mixed.row_reads.first, Some((0, 1)));
+    assert_eq!(mixed.row_reads.more, [(2, 4)]);
     // The one report read one by one may come last: the walk's loop over the reports notes it
     // there (`RowReads::one_by_one`).
     let last = walk(&[(0, false), (0, false), (1, true)]);
     assert!(last.row_reads.one_by_one && mixed.row_reads.one_by_one);
     assert!(!bulk.row_reads.one_by_one);
-    assert_eq!(last.row_reads.prefetched, [(0, 2)]);
+    assert_eq!(last.row_reads.first, Some((0, 2)));
+    assert!(last.row_reads.more.is_empty());
     assert_eq!(
         [0, 1, 2].map(|report| last.anchored_bioseq_in(report, 0, 1)),
         [1, 1, 0]

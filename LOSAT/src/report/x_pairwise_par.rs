@@ -343,7 +343,7 @@ impl<'h> QueryGroup<'h> {
             }
         }
         let mut order = Vec::with_capacity(sorted.hits.len());
-        for hit in &sorted.hits {
+        for hit in sorted.hits() {
             let shown = self.subject_order[hit[0]];
             for &group in &hit[1..] {
                 let joined = self.subject_order[group];
@@ -453,8 +453,7 @@ impl<'h> QueryGroup<'h> {
         )?;
         let hsp = |group: usize, k: usize| grouped[&order[group]][k];
         let groups = sorted
-            .hits
-            .iter()
+            .hits()
             .map(|hit| {
                 hit.iter()
                     .flat_map(|&group| sorted.hsps[group].iter().map(move |&k| hsp(group, k)))
@@ -508,7 +507,7 @@ impl<'h> QueryGroup<'h> {
                 }
             }
             let mut sorted_order = Vec::with_capacity(sorted.hits.len());
-            for hit in &sorted.hits {
+            for hit in sorted.hits() {
                 let shown = order[hit[0]];
                 for &group in &hit[1..] {
                     let joined = order[group];
@@ -778,14 +777,36 @@ fn group_rows<T>(
     (shown, order, grouped)
 }
 
-/// One query's groups sorted by `sort_group`: NCBI's hits in the order of `-sorthits`, each the
-/// groups it shows (indices of the groups' `order`), and each group's HSPs in the order of
-/// `-sorthsps` (by group, indices of its hits).
+/// One query's groups sorted by `sort_group`: the groups (indices of the groups' `order`) in the
+/// order of `-sorthits`, and each group's HSPs in the order of `-sorthsps` (by group, indices of
+/// its hits). [`SortedGroup::hits`] gives NCBI's hits.
 struct SortedGroup {
-    hits: Vec<Vec<usize>>,
+    hits: Vec<usize>,
+    /// The places in `hits` of the groups shown in the hit of the group before them, ascending.
+    joined: Vec<usize>,
     hsps: Vec<Vec<usize>>,
     /// `hit_sort::SortedHits::unconverted_read` (a group, the index of the HSP among its hits).
     unconverted_read: Option<(usize, usize, super::hit_sort::FailedRead)>,
+}
+
+impl SortedGroup {
+    /// NCBI's hits in the order of `-sorthits`, each the groups it shows.
+    fn hits(&self) -> impl Iterator<Item = &[usize]> + '_ {
+        let mut joined = self.joined.iter().copied().peekable();
+        let mut start = 0;
+        std::iter::from_fn(move || {
+            if start == self.hits.len() {
+                return None;
+            }
+            let mut end = start + 1;
+            while joined.next_if_eq(&end).is_some() {
+                end += 1;
+            }
+            let hit = &self.hits[start..end];
+            start = end;
+            Some(hit)
+        })
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3102-3118
@@ -821,10 +842,12 @@ fn sort_group<T>(
     if !sort.sorts() {
         return None;
     }
+    let groups: Vec<&Vec<T>> = order.iter().map(|s_idx| &hits[s_idx]).collect();
     let scores: Vec<Vec<super::hit_sort::HspScores>> = order
         .iter()
-        .map(|&s_idx| {
-            hits[&s_idx]
+        .zip(&groups)
+        .map(|(&s_idx, group)| {
+            group
                 .iter()
                 .enumerate()
                 .map(|(k, hit)| scores(s_idx, k, hit))
@@ -834,21 +857,22 @@ fn sort_group<T>(
     let sorted = super::hit_sort::sort_query_hits(sort, tblastx, &scores)?;
     // The own subject of the HSP of group `group` at `at` of its sorted HSPs.
     let own_at =
-        |group: usize, at: Option<&usize>| at.and_then(|&k| hits[&order[group]].get(k)).map(&own);
-    let mut joined_hits: Vec<Vec<usize>> = Vec::with_capacity(sorted.hits.len());
-    for &group in &sorted.hits {
+        |group: usize, at: Option<&usize>| at.and_then(|&k| groups[group].get(k)).map(&own);
+    let mut joined = Vec::new();
+    let mut last_before: Option<u32> = None;
+    for (place, &group) in sorted.hits.iter().enumerate() {
         let first = own_at(group, sorted.hsps[group].first());
-        let last_before = joined_hits
-            .last()
-            .and_then(|hit| hit.last())
-            .and_then(|&before| own_at(before, sorted.hsps[before].last()));
-        match (joined_hits.last_mut(), last_before.zip(first)) {
-            (Some(hit), Some((before, first))) if joins(before, first) => hit.push(group),
-            _ => joined_hits.push(vec![group]),
+        if last_before
+            .zip(first)
+            .is_some_and(|(before, first)| joins(before, first))
+        {
+            joined.push(place);
         }
+        last_before = own_at(group, sorted.hsps[group].last());
     }
     Some(SortedGroup {
-        hits: joined_hits,
+        hits: sorted.hits,
+        joined,
         hsps: sorted.hsps,
         unconverted_read: sorted.unconverted_read,
     })

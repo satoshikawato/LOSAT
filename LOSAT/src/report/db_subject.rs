@@ -10592,11 +10592,15 @@ pub struct HitLoads {
 /// [`HitLoads::anchored_bioseq_in`]): the reports whose batch's prefetch loaded the subjects and
 /// noted the rows ([`HitLoads::note_rows`] with `bulk`), as runs of reports (first, end) in their
 /// order, and whether some report of the call reads its subjects one by one
-/// (`ReportRead::one_by_one`: its prefetch off or failed). A few bytes a call: one run for the
-/// reports of every batch that prefetches, one after another.
+/// (`ReportRead::one_by_one`: its prefetch off or failed). The reports of the batches that
+/// prefetch one after another are one run, so most calls have the first run alone and allocate
+/// nothing.
 #[derive(Clone, Debug, Default)]
 struct RowReads {
-    prefetched: Vec<(u32, u32)>,
+    /// The first run.
+    first: Option<(u32, u32)>,
+    /// The runs after it.
+    more: Vec<(u32, u32)>,
     one_by_one: bool,
 }
 
@@ -10604,9 +10608,10 @@ impl RowReads {
     /// The reports `reports` (one batch's) whose rows their batch's prefetch noted.
     fn note_prefetched(&mut self, reports: std::ops::Range<usize>) {
         let (first, end) = (reports.start as u32, reports.end as u32);
-        match self.prefetched.last_mut() {
+        match self.more.last_mut().or(self.first.as_mut()) {
             Some(last) if last.1 == first => last.1 = end,
-            _ => self.prefetched.push((first, end)),
+            Some(_) => self.more.push((first, end)),
+            None => self.first = Some((first, end)),
         }
     }
 
@@ -10616,17 +10621,17 @@ impl RowReads {
     /// for the reports of those runs, by the call's report numbers (as [`HitLoads::scope_of`]
     /// reads them).
     fn prefetched(&self, report: usize) -> bool {
-        if self.prefetched.is_empty() {
+        let Some(first) = self.first else {
             return false;
-        }
+        };
         if !self.one_by_one {
             return true;
         }
-        let at = self
-            .prefetched
-            .partition_point(|&(first, _)| first as usize <= report);
-        at.checked_sub(1)
-            .is_some_and(|at| report < self.prefetched[at].1 as usize)
+        let after = self
+            .more
+            .partition_point(|&(start, _)| start as usize <= report);
+        let (start, end) = after.checked_sub(1).map_or(first, |at| self.more[at]);
+        (start as usize..end as usize).contains(&report)
     }
 }
 

@@ -1733,7 +1733,7 @@ pub struct SeqDb {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:272-320
     // Ordinals belong to this handle's current view of the volumes, never to a file name.
     #[cfg(feature = "experimental-db-skip")]
-    pub(crate) word_index: word_index::WordIndex,
+    pub(crate) word_index: std::sync::Arc<word_index::WordIndex>,
     seqtype: SeqType,
     volumes: Vec<Volume>,
     /// The OIDs of each volume (`VolumeRange`): their firsts ascend and their ends are the next
@@ -3333,7 +3333,7 @@ impl SeqDb {
             alias_scanned: false,
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1428
             #[cfg(feature = "experimental-db-skip")]
-            word_index: word_index::WordIndex::default(),
+            word_index: Default::default(),
             alias_range: (0, num_oids),
             oid_list_error: None,
             oid_list_fails_scan: false,
@@ -3375,6 +3375,12 @@ impl SeqDb {
             }
         }
         db.read_alias_tree(tree.root, tree.volumes)?;
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:272-320
+        // Sharing belongs to the Rust caller's scope, after the original OID walk is known.
+        #[cfg(all(feature = "experimental-db-skip", unix))]
+        if let Some(index) = word_index::for_reopen(&db) {
+            db.word_index = index;
+        }
         Ok(db)
     }
 

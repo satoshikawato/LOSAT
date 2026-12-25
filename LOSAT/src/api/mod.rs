@@ -199,6 +199,10 @@ pub(crate) mod tools;
 mod view;
 
 pub use crate::record::FastaRecord;
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1428
+// Experimental Rust-only reuse scope, not part of the stable API.
+#[cfg(all(feature = "experimental-db-skip", unix))]
+pub use crate::seqdb::word_index::with_database_word_index;
 pub use batches::{run_batches, Batch, Batches};
 pub(crate) use describe::parameters as described_parameters;
 pub use describe::{describe, Description, Parameter, ValueKind};

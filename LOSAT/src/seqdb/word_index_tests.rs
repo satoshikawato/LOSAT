@@ -94,3 +94,77 @@ fn unpublished_entries_and_competing_writers_are_unavailable() {
     assert!(!index.known(4u32, KIND));
     assert!(index.known(3u32, KIND));
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:272-320
+#[cfg(unix)]
+#[test]
+fn scope_separates_ordered_views_nested_calls_and_unwind() {
+    use crate::seqdb::{SeqDb, SeqType};
+    let open = |name: &str| {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/db").join(name);
+        SeqDb::open(path.to_str().unwrap(), SeqType::Protein).unwrap().word_index
+    };
+    assert!(!Arc::ptr_eq(&open("prot_v4"), &open("prot_v4")));
+    let earlier = with_database_word_index(|| {
+        let a = open("prot_v4");
+        assert!(Arc::ptr_eq(&a, &open("prot_v4")));
+        with_database_word_index(|| assert!(!Arc::ptr_eq(&a, &open("prot_v4"))));
+        assert!(Arc::ptr_eq(&a, &open("prot_v4")));
+        let _ = std::panic::catch_unwind(|| with_database_word_index(|| panic!("inner")));
+        assert!(Arc::ptr_eq(&a, &open("prot_v4")));
+        assert!(!Arc::ptr_eq(&a, &open("prot_mv")));
+        a
+    });
+    assert!(!Arc::ptr_eq(&earlier, &open("prot_v4")));
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1498
+// Compare the complete structured output and report bytes across fresh and
+// warm opens. Hits that return after an unrelated query exercise true re-probing.
+#[cfg(unix)]
+#[test]
+fn word_index_api_reopened_database_matches_fresh_outcomes() {
+    use crate::api::{read_inputs, run_collect, validate, Inputs, Program};
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (program, task, db, fasta) in [
+        (Program::Blastp, "blastp", "seqdb/db/prot_v4", "seqdb/prot.faa"),
+        (Program::Blastp, "blastp-fast", "seqdb/db/prot_v4", "seqdb/prot.faa"),
+        (Program::Blastp, "blastp-short", "seqdb/db/prot_v4", "seqdb/prot.faa"),
+        (Program::Blastn, "blastn", "db_search/nslice", "db_search/nslice_q.fna"),
+        (Program::Blastn, "blastn-short", "db_search/nslice", "db_search/nslice_q.fna"),
+        (Program::Blastn, "megablast", "db_search/nslice", "db_search/nslice_q.fna"),
+        (Program::Blastn, "dc-megablast", "db_search/nslice", "db_search/nslice_q.fna"),
+        (Program::Blastn, "rmblastn", "db_search/nslice", "db_search/nslice_q.fna"),
+        (Program::Blastx, "blastx", "db_search/bslice", "db_search/bslice_q.fna"),
+        (Program::Blastx, "blastx-fast", "db_search/bslice", "db_search/bslice_q.fna"),
+        (Program::Tblastn, "tblastn", "db_search/tslice", "db_search/tslice_q.faa"),
+        (Program::Tblastn, "tblastn-fast", "db_search/tslice", "db_search/tslice_q.faa"),
+        (Program::Tblastx, "", "db_search/xslice", "db_search/xslice_q.fna"),
+        (Program::Psiblast, "", "db_search/paja", "fasta/psiblast/two.faa"),
+    ] {
+        let mut args = vec!["-num_threads", "1"];
+        if !task.is_empty() {
+            args.extend(["-task", task]);
+        }
+        let search = validate(program, &args).unwrap();
+        let db = base.join("tests").join(db);
+        let bytes = std::fs::read(base.join("tests").join(fasta)).unwrap();
+        let (queries, _) = read_inputs(&search, &bytes, b"").unwrap();
+        let run = |i: usize| {
+            run_collect(
+                &search,
+                Inputs::database(&queries[i..=i], db.to_str().unwrap()),
+                &["6"],
+            )
+            .unwrap()
+        };
+        let last = queries.len().saturating_sub(1);
+        let a = run(0);
+        let b = run(last);
+        with_database_word_index(|| {
+            assert_eq!(run(0), a, "{program:?} {task} cold");
+            assert_eq!(run(last), b, "{program:?} {task} changed query");
+            assert_eq!(run(0), a, "{program:?} {task} warm");
+        });
+    }
+}

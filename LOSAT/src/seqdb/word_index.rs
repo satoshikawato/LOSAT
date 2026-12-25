@@ -149,6 +149,7 @@ impl Entry {
 struct Cache {
     entries: HashMap<Key, Arc<Entry>>,
     used: usize,
+    sealed: bool,
 }
 
 #[derive(Debug, Default)]
@@ -187,7 +188,7 @@ impl WordIndex {
             let Ok(cache) = self.cache.lock() else {
                 return;
             };
-            if cache.used + ROW > BUDGET || cache.entries.contains_key(&key) {
+            if cache.sealed || cache.used + ROW > BUDGET || cache.entries.contains_key(&key) {
                 return;
             }
         }
@@ -201,6 +202,8 @@ impl WordIndex {
             return;
         };
         if cache.used + cost > BUDGET || cache.entries.try_reserve(1).is_err() {
+            // Avoid building then discarding the same oversized span on every pass.
+            cache.sealed = true;
             return;
         }
         let entry = Entry {
@@ -240,6 +243,15 @@ impl Drop for WordIndex {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:272-320
+#[cfg(unix)]
+#[path = "word_index_scope.rs"]
+mod scope;
+#[cfg(unix)]
+pub(super) use scope::for_reopen;
+#[cfg(unix)]
+pub use scope::with_database_word_index;
 
 #[cfg(test)]
 #[path = "word_index_tests.rs"]

@@ -756,6 +756,8 @@ fn x_subject_waves(
                                     }
                                 }
                                 Run::Empty(first, lengths) => {
+                                    #[cfg(test)]
+                                    word_index_tests::note(lengths.len());
                                     for (i, &length) in lengths.iter().enumerate() {
                                         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1448-1456
                                         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:162-173
@@ -1583,3 +1585,8 @@ fn worker_probe(event: &str, oid: usize) {
         std::thread::current().id()
     ));
 }
+
+
+#[cfg(all(test, feature = "experimental-db-skip"))]
+#[path = "x_word_skip_tests.rs"]
+mod word_index_tests;

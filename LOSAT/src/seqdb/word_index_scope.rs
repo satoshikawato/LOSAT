@@ -1,0 +1,129 @@
+//! Explicit, synchronous reuse for Rust API calls which open SeqDb afresh.
+//! Only unfiltered, immutable, regular local files with known identity qualify.
+use super::WordIndex;
+use crate::seqdb::{volume::with_extension, SeqDb, SeqType};
+use std::cell::RefCell;
+use std::os::unix::fs::MetadataExt;
+use std::sync::Arc;
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:272-320
+// File identities are LOSAT-only. The order and identity of *both* the OID
+// offset and sequence files must agree across opens; aliases need no special
+// treatment if their effective full OID walks are identical.
+#[derive(PartialEq, Eq)]
+struct Stamp {
+    device: u64,
+    inode: u64,
+    length: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+#[derive(PartialEq, Eq)]
+struct View {
+    kind: SeqType,
+    files: Vec<Stamp>,
+}
+
+impl View {
+    fn of(db: &SeqDb) -> Option<Self> {
+        if db.filter.is_some()
+            || db.list_applied
+            || db.oid_list_error.is_some()
+            || db.num_oids() != db.num_seqs()
+        {
+            return None;
+        }
+        let kind = db.seqtype();
+        let mut files = Vec::new();
+        for volume in db.volumes() {
+            for ext in ["in", "sq"] {
+                let path = with_extension(volume.base(), kind, ext);
+                let m = std::fs::metadata(path).ok()?;
+                if !m.is_file() {
+                    return None;
+                }
+                files.push(Stamp {
+                    device: m.dev(),
+                    inode: m.ino(),
+                    length: m.len(),
+                    modified: (m.mtime(), m.mtime_nsec()),
+                    changed: (m.ctime(), m.ctime_nsec()),
+                });
+            }
+        }
+        Some(Self { kind, files })
+    }
+}
+
+#[derive(Default)]
+struct Scope {
+    current: Option<(View, Arc<WordIndex>)>,
+}
+
+thread_local! {
+    static ACTIVE: RefCell<Option<Scope>> = const { RefCell::new(None) };
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1428
+/// Reuse a bounded database word index across synchronous searches on this thread.
+///
+/// Experimental, Unix only. The files must be local and read-only for the whole
+/// call. Do not replace, rewrite or truncate a database in this scope. Metadata
+/// checks are a guard against mistakes, not a snapshot of concurrent changes.
+/// Each invocation, including a nested one, starts with a fresh cache and drops
+/// it on return or unwind. Only one unfiltered database view is retained.
+/// A changed view, an unsupported lookup, or a missing entry takes the normal
+/// search path. This does not retain database file handles or the worker pool.
+///
+/// Consume lazy batches inside the closure. Only opens on the calling thread
+/// share the index. Workers can use an already-open shared handle.
+///
+/// ```no_run
+/// use losat::api::{with_database_word_index, run_collect, validate, read_inputs, Inputs, Program};
+/// # fn search(queries: &[&[u8]]) -> Result<(), losat::api::Error> {
+/// let search = validate(Program::Blastp, &["-num_threads", "1"])?;
+/// with_database_word_index(|| {
+///     for bytes in queries {
+///         let (records, _) = read_inputs(&search, bytes, b"")?;
+///         let result = run_collect(&search, Inputs::database(&records, "proteins"), &["6"])?;
+///         println!("{}", result.hsps.len());
+///     }
+///     Ok(())
+/// })
+/// # }
+/// ```
+pub fn with_database_word_index<R>(work: impl FnOnce() -> R) -> R {
+    struct Reset(Option<Scope>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            ACTIVE.with(|slot| slot.replace(self.0.take()));
+        }
+    }
+    let _reset = Reset(ACTIVE.with(|slot| slot.replace(Some(Scope::default()))));
+    work()
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:272-320
+pub(in crate::seqdb) fn for_reopen(db: &SeqDb) -> Option<Arc<WordIndex>> {
+    ACTIVE.with(|slot| {
+        let mut guard = slot.try_borrow_mut().ok()?;
+        let current = &mut guard.as_mut()?.current;
+        let Some(view) = View::of(db) else {
+            *current = None;
+            return None;
+        };
+        if let Some((previous, index)) = current.as_ref() {
+            if previous == &view {
+                return Some(Arc::clone(index));
+            }
+        }
+        let index = Arc::new(WordIndex::default());
+        *current = Some((view, Arc::clone(&index)));
+        Some(index)
+    })
+}
+
+#[cfg(test)]
+#[path = "word_index_scope_tests.rs"]
+mod tests;

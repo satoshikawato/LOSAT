@@ -318,14 +318,16 @@ fn mismatches<const LEFT: bool>(query: &[u8], q: usize, bases: u64) -> u8 {
 /// built once from the matrix of the search (any reward and penalty).
 ///
 /// The walk (`extend_counted_from_word`, with `X` the X-drop as a positive number). To the left,
-/// with `P_j` the sum of the first `j` cells and `M_j = max(0, P_1, .., P_j)`, `sum` after step
-/// `j` is `r_j = min(0, r_{j-1} + c_j) = P_j - M_j`, the walk stops at the first `j` with
-/// `r_{j-1} + c_j < -X` (for `X >= 0` the same as `r_j < -X`) and its score is `M` of the step
-/// before. `r_j` does not fall when any cell rises (`min(0, r + c)` is monotone in `r` and `c`).
-/// Let `c'_j >= c_j` be the largest score of a cell of its class (`U0` for a clear bit of
-/// `mismatches`, `U1` for a set one). If `r'_j < -X` for some `j <= 8` (the largest loss from
-/// the peak of the eight cells `c'`, `da`, is above `X`), then `r_j <= r'_j < -X`, so the walk
-/// stops by step `j`, and its score is at most `a = max(0, P'_1, .., P'_8)`. To the right the
+/// with `cj` the cell of step `j`, `Pj` the sum of the first `j` cells and `Mj` the largest of 0
+/// and `P1` .. `Pj`, `sum` after step `j` is `rj = Pj - Mj` (the smaller of 0 and the `sum` of the
+/// step before plus `cj`); the walk stops at the first `j` where the `sum` of the step before plus
+/// `cj` is below `-X` (for `X >= 0` the same as `rj < -X`), and its score is `M` of the step
+/// before. `rj` does not fall when any cell rises (the smaller of 0 and `r + c` is monotone in `r`
+/// and `c`). Let `Cj >= cj` be the largest score of a cell of its class (`U0` for a clear bit of
+/// `mismatches`, `U1` for a set one), and `Rj`, `Qj` the `rj`, `Pj` of those cells. If `Rj < -X`
+/// for some `j <= 8` (the largest loss from the peak of the eight cells `Cj`, `da`, is above `X`),
+/// then `rj <= Rj < -X`, so the walk stops by step `j`, and its score is at most `a`, the largest
+/// of 0 and `Q1` .. `Q8`. To the right the
 /// word's `k` cells add `k * reward` and leave `sum` at 0; then the same holds with `b` and `db`,
 /// as `x_current = max(-score, -X)` only stops the walk sooner. So the score is at most
 /// `a + k * reward + b`, and below the cutoff when that is (the caller saves a hit whose score

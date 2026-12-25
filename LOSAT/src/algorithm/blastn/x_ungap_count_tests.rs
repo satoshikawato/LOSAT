@@ -178,7 +178,7 @@ fn seed_case(
     let mut query = vec![0u8; q_len];
     for letter in &mut query {
         let v = next(rng);
-        *letter = (v & if round % 3 == 0 { 15 } else { 3 }) as u8;
+        *letter = (v & if round.is_multiple_of(3) { 15 } else { 3 }) as u8;
     }
     for j in 0..k {
         let p = s + j;
@@ -242,7 +242,7 @@ fn seed_bound_rejects_only_seeds_below_the_cutoff() {
             assert_eq!(bound.word().len, k);
             x_limit = bound.x_limit;
             // The largest loss of eight cells is 8 times the penalty (a mismatch is the largest
-            // cell of its class), never past `c_min - INT_MIN + 1`.
+            // cell of its class), never past `c_min - i32::MIN + 1`.
             assert_eq!(x_limit, i64::from(8 * (-penalty).max(0)));
             let limit = x_limit as i32;
             let drops = [

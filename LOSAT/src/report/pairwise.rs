@@ -8610,7 +8610,8 @@ impl BlastxSections<'_> {
     /// sequence with parsed Seq-ids (also a `-subject` record's), or NCBI's line in place of each
     /// alignment where it cannot make the heading's title
     /// (`write_database_subject_heading`); a `-subject` record's is the title that
-    /// `GenerateDefline` makes (flags 0, `write_subject_alignments_part`).
+    /// `GenerateDefline` makes (flags 0, `write_subject_alignments_part`), but for a Bioseq that
+    /// holds binary definition lines, headed by them (`SubjectHeading::of_parsed`).
     fn write_part<W: Write>(
         &self,
         writer: &mut W,
@@ -8631,14 +8632,25 @@ impl BlastxSections<'_> {
         // The parsed subjects that the headings read: the database's, else the `-subject` records'
         // (also the ids of the lines of skipped HSPs, `write_hsp_skipped`).
         let subjects = self.database_parsed();
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2299-2310
+        // A parsed subject is headed as the other programs' writers head it (`group_heading`;
+        // this writer's groups copy no titles, so the titles below are its own) by
+        // `SubjectHeading::of_parsed`: a record shown as one by its own title where its Bioseq
+        // holds no binary definition lines (`ParsedSubject::heading_of_bioseq`), else by its
+        // definition lines (`>Subject_1 s1 subject one` of a `-subject` Bioseq that holds them).
         let heading_of = |key: HitKey, s_idx: u32| {
-            match (parsed_subject(subjects, s_idx), self.database) {
-                (Some(subject), _) => SubjectHeading::Database(DatabaseHeading::loaded(
-                    subject,
-                    self.options.gapped,
-                    group.subject_hsps(key, s_idx),
-                    super::x_pairwise_par::QuerySections::thrown(self, s_idx).is_some(),
-                )),
+            match (
+                subjects.get(s_idx as usize).and_then(Option::as_deref),
+                self.database,
+            ) {
+                (Some(subject), _) => {
+                    SubjectHeading::of_parsed(subject, self.options.gapped, || {
+                        (
+                            group.subject_hsps(key, s_idx),
+                            super::x_pairwise_par::QuerySections::thrown(self, s_idx).is_some(),
+                        )
+                    })
+                }
                 (None, Some((_, titles, _, sources, _))) => SubjectHeading::Database(
                     DatabaseHeading::Title(&titles[s_idx as usize], stored_source(sources, s_idx)),
                 ),

@@ -1536,6 +1536,104 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2299-2310, 2417-2422
+// Line WQA #2271, review o1r M1: BLASTX's (and RPSTBLASTN's) writer heads a `-subject` Bioseq
+// `lcl|Subject_1` that holds binary definition lines (blast_formatter's `source_shown`,
+// `ParsedSubject::set_binary_lines`) by the branch of the Blast-def-lines, as the other
+// programs' writers do (`SubjectHeading::of_parsed`): `x_PrintDefLine` writes the label
+// `Subject_1` before the title. One without them keeps the heading of a Bioseq without
+// Blast-def-lines, `> s1 subject one`.
+#[test]
+fn a_blastx_subject_bioseq_that_holds_binary_definition_lines_shows_its_subject_id() {
+    let believed = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+        vec![crate::seqid::model::ParsedSeqId::Local(
+            crate::seqid::model::ObjectId::Str(b"Subject_1".to_vec()),
+        )],
+        crate::report::archive::bioseq::SeqLocStrand::Unknown,
+    );
+    // A BLASTX HSP: the query's +1 frame (61 codons from 1), the subject's residues 1 to 61.
+    let mut hit = tblastx_hit(1);
+    hit.hit.query_frame = 1;
+    hit.query_frame = Some(1);
+    hit.subject_frame = None;
+    hit.sum_n = None;
+    (hit.hit.q_start, hit.hit.q_end, hit.hit.query_length) = (1, 183, 300);
+    (hit.hit.s_start, hit.hit.s_end) = (1, 61);
+    let query = BlastpPairwiseQuery {
+        query_name: b"q".to_vec(),
+        query_length: 300,
+        ungapped_karlin: Default::default(),
+        effective_search_space: 1,
+        valid: true,
+        batch_skipped: false,
+    };
+    let report = BlastpPairwiseReport {
+        version: String::new(),
+        database_name: Vec::new(),
+        database_num_sequences: 1,
+        database_total_letters: 400,
+        matrix_name: Some("BLOSUM62".into()),
+        gap_open: 11,
+        gap_extend: 1,
+        word_threshold: 12.0,
+        window_size: 40,
+        gapped_karlin: Default::default(),
+        gumbel: None,
+        gapped: true,
+        show_linked_set_size: false,
+        num_descriptions: 500,
+        num_alignments: 250,
+        ancillary: None,
+    };
+    let options = BlastxPairwiseOptions {
+        word_threshold: 12.0,
+        gapped: true,
+        sum_stats: false,
+        num_descriptions: 500,
+        num_alignments: 250,
+        subject_mapper: false,
+    };
+    let config = PairwiseConfig {
+        program: "blastx".into(),
+        ..PairwiseConfig::default()
+    };
+    let title = &b"s1 subject one"[..];
+    let heading = |binary_lines: bool| {
+        let mut record = crate::report::db_subject::ParsedSubject::of_record(&believed, title);
+        record.set_binary_lines(binary_lines);
+        assert!(record.shown_as_record());
+        let mut out = Vec::new();
+        write_blastx_pairwise_report(
+            std::slice::from_ref(&hit),
+            &mut out,
+            None,
+            &config,
+            std::slice::from_ref(&query),
+            &[DescriptionLabel::title_only(title.to_vec())],
+            &report,
+            &options,
+            None,
+            &[Some(Arc::new(record))],
+            &[title],
+            None,
+            None,
+            0,
+            None,
+            None,
+            None,
+            &crate::report::db_subject::HitLoads::default(),
+        )
+        .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        text.lines()
+            .find(|line| line.starts_with('>'))
+            .unwrap_or_else(|| panic!("no heading: {text}"))
+            .to_string()
+    };
+    assert_eq!(heading(true), ">Subject_1 s1 subject one");
+    assert_eq!(heading(false), "> s1 subject one");
+}
+
 /// A BLASTP pairwise report written a window of queries at a time (the rows of a caller that
 /// makes them window by window) is the report written at once: the epilog with the last
 /// window, the query indices global (the prolog is the search's, written before). So is a

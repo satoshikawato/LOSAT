@@ -193,3 +193,36 @@ macro_rules! xdrop_rows {
         finish::<$tb, $nib>($sc, a_off, b_off, best, fence_hit, cells)
     }};
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:736-770
+// SAFETY: the caller has verified the CPU features for these entries. Only
+// AVX2 takes the two additional const parameters for the 8-bit loop.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+macro_rules! xdrop_wide_dispatch {
+    (
+        $q:ident, $s:ident, $scores:ident, $len1:ident, $len2:ident, $go:ident,
+        $ge:ident, $x:ident, $tb:ident, $fence:ident, $sc:ident $(; $em:ident, $lm:ident)?
+    ) => {{
+        let m8 = fits_8bit($scores, $go, $ge, $x);
+        match ($tb, m8) {
+            (true, Some(m)) if $sc.x_nib => align8::<true, $($em, )?true$(, $lm)?>(
+                $q, $s, $scores, m, $len1, $len2, $go, $ge, $x, $fence, $sc,
+            ),
+            (true, Some(m)) => align8::<true, $($em, )?false$(, $lm)?>(
+                $q, $s, $scores, m, $len1, $len2, $go, $ge, $x, $fence, $sc,
+            ),
+            (false, Some(m)) => align8::<false, $($em, )?false$(, $lm)?>(
+                $q, $s, $scores, m, $len1, $len2, $go, $ge, $x, $fence, $sc,
+            ),
+            (true, None) if $sc.x_nib => align16::<true, true>(
+                $q, $s, $scores, $len1, $len2, $go, $ge, $x, $fence, $sc,
+            ),
+            (true, None) => align16::<true, false>(
+                $q, $s, $scores, $len1, $len2, $go, $ge, $x, $fence, $sc,
+            ),
+            (false, None) => align16::<false, false>(
+                $q, $s, $scores, $len1, $len2, $go, $ge, $x, $fence, $sc,
+            ),
+        }
+    }};
+}

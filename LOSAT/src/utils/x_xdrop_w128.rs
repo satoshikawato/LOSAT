@@ -800,76 +800,96 @@ struct C16 {
     c40: V,
 }
 
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:578-601,616-631
-/// One block of 8 cells of one row: `D` = `next_score` of the diagonal, `E` = `score_gap_col`,
-/// `F` = `score_gap_row`, `H` = `score`, the lane operations of the 128-bit `block`, with the row
-/// gap as in item 2 of the file header and the first lane's diagonal cleared by `hpm` (item 3).
-/// Returns (drop mask, script).
-#[inline(always)]
-unsafe fn block16<const TB: bool>(
-    c: &C16,
-    rs: &mut Row,
-    hr: *const i16,
-    hw: *mut i16,
-    e: *mut i16,
-    b: usize,
-    s: V,
-    lane_mask: Option<V>,
-    hpm: V,
-) -> (V, V) {
-    let hp = andnot(hpm, load(hr.add(b).sub(1)));
-    let ep = load(e.add(b));
-    let d = adds16(hp, s);
-    let h0 = max16(d, ep);
-    let v = subsu16(h0, c.goe);
-    // row gap: pw = inclusive prefix maximum of v[j] + (j+1)g (unsigned, exact)
-    let w = adds_u16(v, c.ramp1);
-    let p = max_u16(w, up2b(w));
-    let p = max_u16(p, up4b(p));
-    let pw = max_u16(p, up8b(p));
-    let f = subsu16(max_u16(up2b(pw), rs.carry), c.ramp);
-    rs.carry = subsu16(max_u16(rs.carry, bcast_last16(pw, c.kb7)), c.ge8);
-    let mut hh = max16(h0, f);
-    if let Some(m) = lane_mask {
-        hh = and(hh, m);
-    }
-    let hg = subsu16(hh, c.goe);
-    let es = subsu16(ep, c.ge1);
-    let en = max16(hg, es);
-    let gt = gt16(hh, rs.bestv);
-    let thr;
-    if mask8(gt) != 0 {
-        // A new best inside this block: exact running best per lane (the exclusive prefix
-        // maximum of `H`, formed as the inclusive one moved up by a lane, so that no shift is
-        // applied to a shifted vector: such a pair is merged into one general shuffle).
-        let y1 = max16(hh, up2b(hh));
-        let y2 = max16(y1, up4b(y1));
-        let y3 = max16(y2, up8b(y2));
-        let pfx = max16(up2b(y3), rs.bestv);
-        thr = subsu16(pfx, c.xv);
-        let rm = mask8(gt16(hh, pfx));
-        rs.rec_b = b + ((31 - rm.leading_zeros()) >> 1) as usize;
-        rs.bestv = bcast_last16(max16(pfx, hh), c.kb7);
-        rs.thrv = subsu16(rs.bestv, c.xv);
-        rs.slow = true;
-    } else {
-        thr = rs.thrv;
-    }
-    let drop = gt16(thr, hh);
-    store(hw.add(b), andnot(drop, hh));
-    store(e.add(b), en);
-    let scr = if TB {
-        let fs = subsu16(f, c.ge1);
-        let me = gt16(ep, d);
-        let mf = gt16(f, h0);
-        let op = andnot(mf, add16(c.c3, and(me, c.c3)));
-        let fb = andnot(gt16(hg, es), c.c40);
-        let fa = andnot(gt16(hg, fs), c.c10);
-        or(op, or(fb, fa))
-    } else {
-        zero()
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:578-635,862-918
+// The strict comparisons retain diagonal, column, row priority and keep gap
+// extensions on ties. A new best updates the threshold only for later lanes.
+// The byte prefix has one more step before the common 4- and 8-byte shifts.
+// SAFETY: the enclosing 128-bit loop reserves a padded row and supplies the lane mask.
+macro_rules! w128_block {
+    (
+        $name:ident($lane:ident, $costs:ident)
+        score($adds:ident, $max:ident, $sub:ident, $gt:ident, $add:ident)
+        gap($adds_u:ident, $max_u:ident, $last:ident, $kb:ident, $ge:ident)
+        shifts($up:ident $(, $extra:ident)?)
+        index($rm:ident => $idx:expr)
+    ) => {
+        #[inline(always)]
+        unsafe fn $name<const TB: bool>(
+            c: &$costs,
+            rs: &mut Row,
+            hr: *const $lane,
+            hw: *mut $lane,
+            e: *mut $lane,
+            b: usize,
+            s: V,
+            lane_mask: Option<V>,
+            hpm: V,
+        ) -> (V, V) {
+            let hp = andnot(hpm, load(hr.add(b).sub(1)));
+            let ep = load(e.add(b));
+            let d = $adds(hp, s);
+            let h0 = $max(d, ep);
+            let v = $sub(h0, c.goe);
+            // row gap: pw = inclusive prefix maximum of v[j] + (j+1)g (unsigned, exact)
+            let w = $adds_u(v, c.ramp1);
+            let p = $max_u(w, $up(w));
+            $(let p = $max_u(p, $extra(p));)?
+            let p = $max_u(p, up4b(p));
+            let pw = $max_u(p, up8b(p));
+            let f = $sub($max_u($up(pw), rs.carry), c.ramp);
+            rs.carry = $sub($max_u(rs.carry, $last(pw, c.$kb)), c.$ge);
+            let mut hh = $max(h0, f);
+            if let Some(m) = lane_mask {
+                hh = and(hh, m);
+            }
+            let hg = $sub(hh, c.goe);
+            let es = $sub(ep, c.ge1);
+            let en = $max(hg, es);
+            let gt = $gt(hh, rs.bestv);
+            let thr;
+            if mask8(gt) != 0 {
+                // A new best inside this block: exact running best per lane (the exclusive prefix
+                // maximum of `H`, formed as the inclusive one moved up by a lane, so that no shift is
+                // applied to a shifted vector: such a pair is merged into one general shuffle).
+                let y1 = $max(hh, $up(hh));
+                $(let y1 = $max(y1, $extra(y1));)?
+                let y2 = $max(y1, up4b(y1));
+                let y3 = $max(y2, up8b(y2));
+                let pfx = $max($up(y3), rs.bestv);
+                thr = $sub(pfx, c.xv);
+                let $rm = mask8($gt(hh, pfx));
+                rs.rec_b = b + $idx as usize;
+                rs.bestv = $last($max(pfx, hh), c.$kb);
+                rs.thrv = $sub(rs.bestv, c.xv);
+                rs.slow = true;
+            } else {
+                thr = rs.thrv;
+            }
+            let drop = $gt(thr, hh);
+            store(hw.add(b), andnot(drop, hh));
+            store(e.add(b), en);
+            let scr = if TB {
+                let fs = $sub(f, c.ge1);
+                let me = $gt(ep, d);
+                let mf = $gt(f, h0);
+                let op = andnot(mf, $add(c.c3, and(me, c.c3)));
+                let fb = andnot($gt(hg, es), c.c40);
+                let fa = andnot($gt(hg, fs), c.c10);
+                or(op, or(fb, fa))
+            } else {
+                zero()
+            };
+            (drop, scr)
+        }
     };
-    (drop, scr)
+}
+
+w128_block! {
+    block16(i16, C16)
+    score(adds16, max16, subsu16, gt16, add16)
+    gap(adds_u16, max_u16, bcast_last16, kb7, ge8)
+    shifts(up2b)
+    index(rm => ((31 - rm.leading_zeros()) >> 1))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:476-500,563,638,652-673
@@ -1148,76 +1168,12 @@ struct C8 {
     c40: V,
 }
 
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:578-601,616-631
-/// One block of 16 cells on 8-bit lanes: the lane operations of the 128-bit `block8`, row gap as
-/// in item 2 of the file header, first lane's diagonal cleared by `hpm`. Returns (drop mask,
-/// script).
-#[inline(always)]
-unsafe fn block8<const TB: bool>(
-    c: &C8,
-    rs: &mut Row,
-    hr: *const u8,
-    hw: *mut u8,
-    e: *mut u8,
-    b: usize,
-    s: V,
-    lane_mask: Option<V>,
-    hpm: V,
-) -> (V, V) {
-    let hp = andnot(hpm, load(hr.add(b).sub(1)));
-    let ep = load(e.add(b));
-    let d = adds8(hp, s);
-    let h0 = max8(d, ep);
-    let v = subsu8(h0, c.goe);
-    // row gap: pw = inclusive prefix maximum of v[j] + (j+1)g (unsigned, exact)
-    let w = adds_u8(v, c.ramp1);
-    let p = max_u8(w, up1b(w));
-    let p = max_u8(p, up2b(p));
-    let p = max_u8(p, up4b(p));
-    let pw = max_u8(p, up8b(p));
-    let f = subsu8(max_u8(up1b(pw), rs.carry), c.ramp);
-    rs.carry = subsu8(max_u8(rs.carry, bcast_last8(pw, c.kb15)), c.ge16);
-    let mut hh = max8(h0, f);
-    if let Some(m) = lane_mask {
-        hh = and(hh, m);
-    }
-    let hg = subsu8(hh, c.goe);
-    let es = subsu8(ep, c.ge1);
-    let en = max8(hg, es);
-    let gt = gt8(hh, rs.bestv);
-    let thr;
-    if mask8(gt) != 0 {
-        // A new best inside this block: exact running best per lane (exclusive prefix maximum
-        // as in `block16`).
-        let y1 = max8(hh, up1b(hh));
-        let y2 = max8(y1, up2b(y1));
-        let y3 = max8(y2, up4b(y2));
-        let y4 = max8(y3, up8b(y3));
-        let pfx = max8(up1b(y4), rs.bestv);
-        thr = subsu8(pfx, c.xv);
-        let rm = mask8(gt8(hh, pfx));
-        rs.rec_b = b + (31 - rm.leading_zeros()) as usize;
-        rs.bestv = bcast_last8(max8(pfx, hh), c.kb15);
-        rs.thrv = subsu8(rs.bestv, c.xv);
-        rs.slow = true;
-    } else {
-        thr = rs.thrv;
-    }
-    let drop = gt8(thr, hh);
-    store(hw.add(b), andnot(drop, hh));
-    store(e.add(b), en);
-    let scr = if TB {
-        let fs = subsu8(f, c.ge1);
-        let me = gt8(ep, d);
-        let mf = gt8(f, h0);
-        let op = andnot(mf, add8(c.c3, and(me, c.c3)));
-        let fb = andnot(gt8(hg, es), c.c40);
-        let fa = andnot(gt8(hg, fs), c.c10);
-        or(op, or(fb, fa))
-    } else {
-        zero()
-    };
-    (drop, scr)
+w128_block! {
+    block8(u8, C8)
+    score(adds8, max8, subsu8, gt8, add8)
+    gap(adds_u8, max_u8, bcast_last8, kb15, ge16)
+    shifts(up1b, up2b)
+    index(rm => (31 - rm.leading_zeros()))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:476-500,563,638,652-673

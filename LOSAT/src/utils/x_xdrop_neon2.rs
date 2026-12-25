@@ -109,83 +109,8 @@ pub(super) unsafe fn align(
     check_fence: bool,
     sc: &mut XdropScratch,
 ) -> Option<XdropResult> {
-    let m8 = fits_8bit(scores, gap_open, gap_extend, x_drop);
-    match (tb, m8) {
-        (true, Some(m)) if sc.x_nib => align8::<true, true>(
-            q,
-            s,
-            scores,
-            m,
-            len1,
-            len2,
-            gap_open,
-            gap_extend,
-            x_drop,
-            check_fence,
-            sc,
-        ),
-        (true, Some(m)) => align8::<true, false>(
-            q,
-            s,
-            scores,
-            m,
-            len1,
-            len2,
-            gap_open,
-            gap_extend,
-            x_drop,
-            check_fence,
-            sc,
-        ),
-        (false, Some(m)) => align8::<false, false>(
-            q,
-            s,
-            scores,
-            m,
-            len1,
-            len2,
-            gap_open,
-            gap_extend,
-            x_drop,
-            check_fence,
-            sc,
-        ),
-        (true, None) if sc.x_nib => align16::<true, true>(
-            q,
-            s,
-            scores,
-            len1,
-            len2,
-            gap_open,
-            gap_extend,
-            x_drop,
-            check_fence,
-            sc,
-        ),
-        (true, None) => align16::<true, false>(
-            q,
-            s,
-            scores,
-            len1,
-            len2,
-            gap_open,
-            gap_extend,
-            x_drop,
-            check_fence,
-            sc,
-        ),
-        (false, None) => align16::<false, false>(
-            q,
-            s,
-            scores,
-            len1,
-            len2,
-            gap_open,
-            gap_extend,
-            x_drop,
-            check_fence,
-            sc,
-        ),
+    xdrop_wide_dispatch! {
+        q, s, scores, len1, len2, gap_open, gap_extend, x_drop, tb, check_fence, sc
     }
 }
 
@@ -433,70 +358,88 @@ struct Row {
     slow: bool,
 }
 
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:578-601,616-631
-/// One block of 16 cells of one row: `D` = `next_score` of the diagonal, `E` = `score_gap_col`,
-/// `F` = `score_gap_row`, `H` = `score`, the lane operations of `block16` of the AVX2 file with the
-/// row gap of item 2 at the head of this file; `hpm` clears the first lane's diagonal (lanes of
-/// `.0`). Returns (drop mask, script).
-#[inline(always)]
-unsafe fn block16<const TB: bool>(
-    c: &C16,
-    rs: &mut Row,
-    hr: *const i16,
-    hw: *mut i16,
-    e: *mut i16,
-    b: usize,
-    s: W,
-    lane_mask: Option<W>,
-    hpm: V,
-) -> (W, W) {
-    let hl = ldw(hr.add(b).sub(1));
-    let hp = W(andnot(hpm, hl.0), hl.1);
-    let ep = ldw(e.add(b));
-    let d = adds16w(hp, s);
-    let h0 = max16w(d, ep);
-    let v = subsu16w(h0, bc(c.goe));
-    // row gap: pw = inclusive prefix maximum of v[j] + (j+1)g (unsigned, exact)
-    let pw = pmax_u16w(adds_u16w(v, c.ramp1));
-    let f = subsu16w(max_u16w(up1_16(pw), bc(rs.carry)), c.ramp);
-    rs.carry = subsu16(max_u16(rs.carry, last16(pw)), c.ge16);
-    let mut hh = max16w(h0, f);
-    if let Some(m) = lane_mask {
-        hh = andw(hh, m);
-    }
-    let hg = subsu16w(hh, bc(c.goe));
-    let es = subsu16w(ep, bc(c.ge1));
-    let en = max16w(hg, es);
-    let gt = gt16w(hh, bc(rs.bestv));
-    let thr;
-    if anyw(gt) {
-        // A new best inside this block: exact running best per lane (the exclusive prefix
-        // maximum of `H`, the inclusive one moved up by a lane).
-        let pfx = max16w(up1_16(pmax_s16w(hh)), bc(rs.bestv));
-        thr = subsu16w(pfx, bc(c.xv));
-        let rm = nib16w(gt16w(hh, pfx));
-        rs.rec_b = b + ((63 - rm.leading_zeros()) >> 2) as usize;
-        rs.bestv = last16(max16w(pfx, hh));
-        rs.thrv = subsu16(rs.bestv, c.xv);
-        rs.slow = true;
-    } else {
-        thr = bc(rs.thrv);
-    }
-    let drop = gt16w(thr, hh);
-    stw(hw.add(b), andnotw(drop, hh));
-    stw(e.add(b), en);
-    let scr = if TB {
-        let fs = subsu16w(f, bc(c.ge1));
-        let me = gt16w(ep, d);
-        let mf = gt16w(f, h0);
-        let op = andnotw(mf, add16w(bc(c.c3), andw(me, bc(c.c3))));
-        let fb = andnotw(gt16w(hg, es), bc(c.c40));
-        let fa = andnotw(gt16w(hg, fs), bc(c.c10));
-        orw(op, orw(fb, fa))
-    } else {
-        bc(zero())
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:578-635,862-918
+// The strict comparisons retain diagonal, column, row priority and keep gap
+// extensions on ties. A new best updates the threshold only for later lanes.
+// Each register pair keeps its running best and carry in a single register.
+// SAFETY: the enclosing NEON loop reserves a padded row and supplies the lane mask.
+macro_rules! neon_block {
+    (
+        $name:ident($lane:ident, $costs:ident)
+        score($adds:ident, $max:ident, $sub:ident, $gt:ident, $add:ident)
+        gap($adds_u:ident, $max_u:ident, $sub_v:ident, $max_uv:ident, $ge:ident)
+        prefix($prefix:ident, $prefix_s:ident, $up:ident, $last:ident)
+        mask($nib:ident, $top:literal)
+    ) => {
+        #[inline(always)]
+        unsafe fn $name<const TB: bool>(
+            c: &$costs,
+            rs: &mut Row,
+            hr: *const $lane,
+            hw: *mut $lane,
+            e: *mut $lane,
+            b: usize,
+            s: W,
+            lane_mask: Option<W>,
+            hpm: V,
+        ) -> (W, W) {
+            let hl = ldw(hr.add(b).sub(1));
+            let hp = W(andnot(hpm, hl.0), hl.1);
+            let ep = ldw(e.add(b));
+            let d = $adds(hp, s);
+            let h0 = $max(d, ep);
+            let v = $sub(h0, bc(c.goe));
+            // row gap: pw = inclusive prefix maximum of v[j] + (j+1)g (unsigned, exact)
+            let pw = $prefix($adds_u(v, c.ramp1));
+            let f = $sub($max_u($up(pw), bc(rs.carry)), c.ramp);
+            rs.carry = $sub_v($max_uv(rs.carry, $last(pw)), c.$ge);
+            let mut hh = $max(h0, f);
+            if let Some(m) = lane_mask {
+                hh = andw(hh, m);
+            }
+            let hg = $sub(hh, bc(c.goe));
+            let es = $sub(ep, bc(c.ge1));
+            let en = $max(hg, es);
+            let gt = $gt(hh, bc(rs.bestv));
+            let thr;
+            if anyw(gt) {
+                // A new best inside this block: exact running best per lane (the exclusive prefix
+                // maximum of `H`, the inclusive one moved up by a lane).
+                let pfx = $max($up($prefix_s(hh)), bc(rs.bestv));
+                thr = $sub(pfx, bc(c.xv));
+                let rm = $nib($gt(hh, pfx));
+                rs.rec_b = b + (($top - rm.leading_zeros()) >> 2) as usize;
+                rs.bestv = $last($max(pfx, hh));
+                rs.thrv = $sub_v(rs.bestv, c.xv);
+                rs.slow = true;
+            } else {
+                thr = bc(rs.thrv);
+            }
+            let drop = $gt(thr, hh);
+            stw(hw.add(b), andnotw(drop, hh));
+            stw(e.add(b), en);
+            let scr = if TB {
+                let fs = $sub(f, bc(c.ge1));
+                let me = $gt(ep, d);
+                let mf = $gt(f, h0);
+                let op = andnotw(mf, $add(bc(c.c3), andw(me, bc(c.c3))));
+                let fb = andnotw($gt(hg, es), bc(c.c40));
+                let fa = andnotw($gt(hg, fs), bc(c.c10));
+                orw(op, orw(fb, fa))
+            } else {
+                bc(zero())
+            };
+            (drop, scr)
+        }
     };
-    (drop, scr)
+}
+
+neon_block! {
+    block16(i16, C16)
+    score(adds16w, max16w, subsu16w, gt16w, add16w)
+    gap(adds_u16w, max_u16w, subsu16, max_u16, ge16)
+    prefix(pmax_u16w, pmax_s16w, up1_16, last16)
+    mask(nib16w, 63)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:476-500,563,638,652-673
@@ -708,65 +651,12 @@ struct C8 {
     c40: V,
 }
 
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:578-601,616-631
-/// One block of 32 cells on 8-bit lanes: the lane operations of `block8` of the AVX2 file, row
-/// gap as in item 2 at the head of this file. Returns (drop mask, script).
-#[inline(always)]
-unsafe fn block8<const TB: bool>(
-    c: &C8,
-    rs: &mut Row,
-    hr: *const u8,
-    hw: *mut u8,
-    e: *mut u8,
-    b: usize,
-    s: W,
-    lane_mask: Option<W>,
-    hpm: V,
-) -> (W, W) {
-    let hl = ldw(hr.add(b).sub(1));
-    let hp = W(andnot(hpm, hl.0), hl.1);
-    let ep = ldw(e.add(b));
-    let d = adds8w(hp, s);
-    let h0 = max8w(d, ep);
-    let v = subsu8w(h0, bc(c.goe));
-    let pw = pmax_u8w(adds_u8w(v, c.ramp1));
-    let f = subsu8w(max_u8w(up1_8(pw), bc(rs.carry)), c.ramp);
-    rs.carry = subsu8(max_u8(rs.carry, last8(pw)), c.ge32);
-    let mut hh = max8w(h0, f);
-    if let Some(m) = lane_mask {
-        hh = andw(hh, m);
-    }
-    let hg = subsu8w(hh, bc(c.goe));
-    let es = subsu8w(ep, bc(c.ge1));
-    let en = max8w(hg, es);
-    let gt = gt8w(hh, bc(rs.bestv));
-    let thr;
-    if anyw(gt) {
-        let pfx = max8w(up1_8(pmax_s8w(hh)), bc(rs.bestv));
-        thr = subsu8w(pfx, bc(c.xv));
-        let rm = nib8w(gt8w(hh, pfx));
-        rs.rec_b = b + ((127 - rm.leading_zeros()) >> 2) as usize;
-        rs.bestv = last8(max8w(pfx, hh));
-        rs.thrv = subsu8(rs.bestv, c.xv);
-        rs.slow = true;
-    } else {
-        thr = bc(rs.thrv);
-    }
-    let drop = gt8w(thr, hh);
-    stw(hw.add(b), andnotw(drop, hh));
-    stw(e.add(b), en);
-    let scr = if TB {
-        let fs = subsu8w(f, bc(c.ge1));
-        let me = gt8w(ep, d);
-        let mf = gt8w(f, h0);
-        let op = andnotw(mf, add8w(bc(c.c3), andw(me, bc(c.c3))));
-        let fb = andnotw(gt8w(hg, es), bc(c.c40));
-        let fa = andnotw(gt8w(hg, fs), bc(c.c10));
-        orw(op, orw(fb, fa))
-    } else {
-        bc(zero())
-    };
-    (drop, scr)
+neon_block! {
+    block8(u8, C8)
+    score(adds8w, max8w, subsu8w, gt8w, add8w)
+    gap(adds_u8w, max_u8w, subsu8, max_u8, ge32)
+    prefix(pmax_u8w, pmax_s8w, up1_8, last8)
+    mask(nib8w, 127)
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:578-601,616-631

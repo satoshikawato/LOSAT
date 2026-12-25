@@ -227,83 +227,8 @@ unsafe fn dispatch<const EM: bool, const LM: bool>(
     check_fence: bool,
     sc: &mut XdropScratch,
 ) -> Option<XdropResult> {
-    let m8 = fits_8bit(scores, gap_open, gap_extend, x_drop);
-    match (tb, m8) {
-        (true, Some(m)) if sc.x_nib => align8::<true, EM, true, LM>(
-            q,
-            s,
-            scores,
-            m,
-            len1,
-            len2,
-            gap_open,
-            gap_extend,
-            x_drop,
-            check_fence,
-            sc,
-        ),
-        (true, Some(m)) => align8::<true, EM, false, LM>(
-            q,
-            s,
-            scores,
-            m,
-            len1,
-            len2,
-            gap_open,
-            gap_extend,
-            x_drop,
-            check_fence,
-            sc,
-        ),
-        (false, Some(m)) => align8::<false, EM, false, LM>(
-            q,
-            s,
-            scores,
-            m,
-            len1,
-            len2,
-            gap_open,
-            gap_extend,
-            x_drop,
-            check_fence,
-            sc,
-        ),
-        (true, None) if sc.x_nib => align16::<true, true>(
-            q,
-            s,
-            scores,
-            len1,
-            len2,
-            gap_open,
-            gap_extend,
-            x_drop,
-            check_fence,
-            sc,
-        ),
-        (true, None) => align16::<true, false>(
-            q,
-            s,
-            scores,
-            len1,
-            len2,
-            gap_open,
-            gap_extend,
-            x_drop,
-            check_fence,
-            sc,
-        ),
-        (false, None) => align16::<false, false>(
-            q,
-            s,
-            scores,
-            len1,
-            len2,
-            gap_open,
-            gap_extend,
-            x_drop,
-            check_fence,
-            sc,
-        ),
+    xdrop_wide_dispatch! {
+        q, s, scores, len1, len2, gap_open, gap_extend, x_drop, tb, check_fence, sc; EM, LM
     }
 }
 
@@ -560,69 +485,88 @@ struct Row {
     slow: bool,
 }
 
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:578-601,616-631
-/// One block of 16 cells of one row: `D` = `next_score` of the diagonal, `E` = `score_gap_col`,
-/// `F` = `score_gap_row`, `H` = `score`, the same lane operations as the 128-bit `block`, with the
-/// row gap as described at the head of this file. Returns (drop mask, script).
-#[inline(always)]
-unsafe fn block16<const TB: bool>(
-    c: &C16,
-    rs: &mut Row,
-    hr: *const i16,
-    hw: *mut i16,
-    e: *mut i16,
-    b: usize,
-    s: W,
-    lane_mask: Option<W>,
-    hpm: W,
-) -> (W, W) {
-    // `hpm`: lanes with no diagonal (the first lane of the band), as a 0 in the H row
-    let hp = _mm256_andnot_si256(hpm, ld(hr.add(b).sub(1)));
-    let ep = ld(e.add(b));
-    let d = _mm256_adds_epi16(hp, s);
-    let h0 = _mm256_max_epi16(d, ep);
-    let v = _mm256_subs_epu16(h0, c.goe);
-    // row gap opened inside the block: sat(max_j (v[j] + (j+1)g) - i*g) over j < i
-    let fi = _mm256_subs_epu16(pmax16(_mm256_adds_epu16(up1_16(v), c.ramp), c.kb7), c.ramp);
-    let f = _mm256_max_epi16(fi, _mm256_subs_epu16(rs.carry, c.ramp));
-    let mut hh = _mm256_max_epi16(h0, f);
-    if let Some(m) = lane_mask {
-        hh = _mm256_and_si256(hh, m);
-    }
-    let hg = _mm256_subs_epu16(hh, c.goe);
-    let fs = _mm256_subs_epu16(f, c.ge1);
-    let out = last16(_mm256_max_epi16(_mm256_subs_epu16(fi, c.ge1), v), c.kb7);
-    rs.carry = _mm256_max_epi16(_mm256_subs_epu16(rs.carry, c.ge16), out);
-    let es = _mm256_subs_epu16(ep, c.ge1);
-    let en = _mm256_max_epi16(hg, es);
-    let gt = _mm256_cmpgt_epi16(hh, rs.bestv);
-    let thr;
-    if _mm256_movemask_epi8(gt) != 0 {
-        // A new best inside this block: exact running best per lane.
-        let pfx = _mm256_max_epi16(pmax16(up1_16(hh), c.kb7), rs.bestv);
-        thr = _mm256_subs_epu16(pfx, c.xv);
-        let rm = _mm256_movemask_epi8(_mm256_cmpgt_epi16(hh, pfx)) as u32;
-        rs.rec_b = b + ((31 - rm.leading_zeros()) >> 1) as usize;
-        rs.bestv = last16(_mm256_max_epi16(pfx, hh), c.kb7);
-        rs.thrv = _mm256_subs_epu16(rs.bestv, c.xv);
-        rs.slow = true;
-    } else {
-        thr = rs.thrv;
-    }
-    let drop = _mm256_cmpgt_epi16(thr, hh);
-    st(hw.add(b), _mm256_andnot_si256(drop, hh));
-    st(e.add(b), en);
-    let scr = if TB {
-        let me = _mm256_cmpgt_epi16(ep, d);
-        let mf = _mm256_cmpgt_epi16(f, h0);
-        let op = _mm256_andnot_si256(mf, _mm256_add_epi16(c.c3, _mm256_and_si256(me, c.c3)));
-        let fb = _mm256_andnot_si256(_mm256_cmpgt_epi16(hg, es), c.c40);
-        let fa = _mm256_andnot_si256(_mm256_cmpgt_epi16(hg, fs), c.c10);
-        _mm256_or_si256(op, _mm256_or_si256(fb, fa))
-    } else {
-        _mm256_setzero_si256()
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:578-635,862-918
+// The strict comparisons retain diagonal, column, row priority and keep gap
+// extensions on ties. A new best updates the threshold only for later lanes.
+// Keep the signed score maximum distinct from the unsigned byte gap maximum.
+// SAFETY: the enclosing AVX2 loop reserves a padded row and supplies the lane mask.
+macro_rules! avx_block {
+    (
+        $name:ident($lane:ident, $costs:ident $(, $em:ident)?)
+        score($adds:ident, $max:ident, $sub:ident, $gt:ident, $add:ident)
+        gap($adds_u:ident, $gapmax:ident, $prefix:ident, $up:ident, $last:ident, $kb:ident, $ge:ident)
+        index($rm:ident => $idx:expr)
+    ) => {
+        #[inline(always)]
+        unsafe fn $name<const TB: bool $(, const $em: bool)?>(
+            c: &$costs,
+            rs: &mut Row,
+            hr: *const $lane,
+            hw: *mut $lane,
+            e: *mut $lane,
+            b: usize,
+            s: W,
+            lane_mask: Option<W>,
+            hpm: W,
+        ) -> (W, W) {
+            // `hpm`: lanes with no diagonal (the first lane of the band), as a 0 in the H row
+            let hp = _mm256_andnot_si256(hpm, ld(hr.add(b).sub(1)));
+            let ep = ld(e.add(b));
+            let d = $adds(hp, s);
+            let h0 = $max(d, ep);
+            let v = $sub(h0, c.goe);
+            // row gap opened inside the block: sat(max_j (v[j] + (j+1)g) - i*g) over j < i
+            let fi = $sub($prefix($adds_u($up(v), c.ramp), c.$kb), c.ramp);
+            let f = $gapmax(fi, $sub(rs.carry, c.ramp));
+            let mut hh = $max(h0, f);
+            if let Some(m) = lane_mask {
+                hh = _mm256_and_si256(hh, m);
+            }
+            let hg = $sub(hh, c.goe);
+            let fs = $sub(f, c.ge1);
+            let out = $last($gapmax($sub(fi, c.ge1), v), c.$kb);
+            rs.carry = $gapmax($sub(rs.carry, c.$ge), out);
+            let es = $sub(ep, c.ge1);
+            let en = $max(hg, es);
+            let gt = $gt(hh, rs.bestv);
+            let thr;
+            if _mm256_movemask_epi8(gt) != 0 {
+                // A new best inside this block: exact running best per lane.
+                let pfx = $gapmax($prefix($up(hh), c.$kb), rs.bestv);
+                thr = $sub(pfx, c.xv);
+                let $rm = _mm256_movemask_epi8($gt(hh, pfx)) as u32;
+                rs.rec_b = b + $idx as usize;
+                rs.bestv = $last($gapmax(pfx, hh), c.$kb);
+                rs.thrv = $sub(rs.bestv, c.xv);
+                rs.slow = true;
+            } else {
+                thr = rs.thrv;
+            }
+            let drop = $gt(thr, hh);
+            st(hw.add(b), _mm256_andnot_si256(drop, hh));
+            // DPEMASK on 8-bit lanes can erase dropped E values here.
+            $(let en = if $em { _mm256_andnot_si256(drop, en) } else { en };)?
+            st(e.add(b), en);
+            let scr = if TB {
+                let me = $gt(ep, d);
+                let mf = $gt(f, h0);
+                let op = _mm256_andnot_si256(mf, $add(c.c3, _mm256_and_si256(me, c.c3)));
+                let fb = _mm256_andnot_si256($gt(hg, es), c.c40);
+                let fa = _mm256_andnot_si256($gt(hg, fs), c.c10);
+                _mm256_or_si256(op, _mm256_or_si256(fb, fa))
+            } else {
+                _mm256_setzero_si256()
+            };
+            (drop, scr)
+        }
     };
-    (drop, scr)
+}
+
+avx_block! {
+    block16(i16, C16)
+    score(_mm256_adds_epi16, _mm256_max_epi16, _mm256_subs_epu16, _mm256_cmpgt_epi16, _mm256_add_epi16)
+    gap(_mm256_adds_epu16, _mm256_max_epi16, pmax16, up1_16, last16, kb7, ge16)
+    index(rm => ((31 - rm.leading_zeros()) >> 1))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:476-500,563,638,652-673
@@ -887,71 +831,11 @@ struct C8 {
     c40: W,
 }
 
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:578-601,616-631
-/// One block of 32 cells on 8-bit lanes: the lane operations of the 128-bit `block8`, row gap as
-/// at the head of this file. `EM`: E of a dropped cell stored as 0. Returns (drop mask, script).
-#[inline(always)]
-unsafe fn block8<const TB: bool, const EM: bool>(
-    c: &C8,
-    rs: &mut Row,
-    hr: *const u8,
-    hw: *mut u8,
-    e: *mut u8,
-    b: usize,
-    s: W,
-    lane_mask: Option<W>,
-    hpm: W,
-) -> (W, W) {
-    let hp = _mm256_andnot_si256(hpm, ld(hr.add(b).sub(1)));
-    let ep = ld(e.add(b));
-    let d = _mm256_adds_epi8(hp, s);
-    let h0 = _mm256_max_epi8(d, ep);
-    let v = _mm256_subs_epu8(h0, c.goe);
-    let fi = _mm256_subs_epu8(pmax8(_mm256_adds_epu8(up1_8(v), c.ramp), c.kb15), c.ramp);
-    let f = _mm256_max_epu8(fi, _mm256_subs_epu8(rs.carry, c.ramp));
-    let mut hh = _mm256_max_epi8(h0, f);
-    if let Some(m) = lane_mask {
-        hh = _mm256_and_si256(hh, m);
-    }
-    let hg = _mm256_subs_epu8(hh, c.goe);
-    let fs = _mm256_subs_epu8(f, c.ge1);
-    let out = last8(_mm256_max_epu8(_mm256_subs_epu8(fi, c.ge1), v), c.kb15);
-    rs.carry = _mm256_max_epu8(_mm256_subs_epu8(rs.carry, c.ge32), out);
-    let es = _mm256_subs_epu8(ep, c.ge1);
-    let en = _mm256_max_epi8(hg, es);
-    let gt = _mm256_cmpgt_epi8(hh, rs.bestv);
-    let thr;
-    if _mm256_movemask_epi8(gt) != 0 {
-        let pfx = _mm256_max_epu8(pmax8(up1_8(hh), c.kb15), rs.bestv);
-        thr = _mm256_subs_epu8(pfx, c.xv);
-        let rm = _mm256_movemask_epi8(_mm256_cmpgt_epi8(hh, pfx)) as u32;
-        rs.rec_b = b + (31 - rm.leading_zeros()) as usize;
-        rs.bestv = last8(_mm256_max_epu8(pfx, hh), c.kb15);
-        rs.thrv = _mm256_subs_epu8(rs.bestv, c.xv);
-        rs.slow = true;
-    } else {
-        thr = rs.thrv;
-    }
-    let drop = _mm256_cmpgt_epi8(thr, hh);
-    st(hw.add(b), _mm256_andnot_si256(drop, hh));
-    // LOSAT_X_DPEMASK: the E of a dropped cell as minus infinity
-    let en = if EM {
-        _mm256_andnot_si256(drop, en)
-    } else {
-        en
-    };
-    st(e.add(b), en);
-    let scr = if TB {
-        let me = _mm256_cmpgt_epi8(ep, d);
-        let mf = _mm256_cmpgt_epi8(f, h0);
-        let op = _mm256_andnot_si256(mf, _mm256_add_epi8(c.c3, _mm256_and_si256(me, c.c3)));
-        let fb = _mm256_andnot_si256(_mm256_cmpgt_epi8(hg, es), c.c40);
-        let fa = _mm256_andnot_si256(_mm256_cmpgt_epi8(hg, fs), c.c10);
-        _mm256_or_si256(op, _mm256_or_si256(fb, fa))
-    } else {
-        _mm256_setzero_si256()
-    };
-    (drop, scr)
+avx_block! {
+    block8(u8, C8, EM)
+    score(_mm256_adds_epi8, _mm256_max_epi8, _mm256_subs_epu8, _mm256_cmpgt_epi8, _mm256_add_epi8)
+    gap(_mm256_adds_epu8, _mm256_max_epu8, pmax8, up1_8, last8, kb15, ge32)
+    index(rm => (31 - rm.leading_zeros()))
 }
 
 // No NCBI counterpart: the row state of `Row` in 128-bit registers, for the 16-lane tail blocks.

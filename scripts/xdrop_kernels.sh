@@ -53,13 +53,18 @@ for side in base trial; do
         rustc "${flags[@]}" --test main.rs -o tests
         ./tests --test-threads=1 --nocapture
         # Keep cfg(test) for access to the scalar reference and test Problem, without libtest.
-        rustc "${flags[@]}" --cfg test main.rs -o probe
+        native=()
+        if [[ $(uname -m) == x86_64 ]]; then
+            native+=(-C llvm-args=-align-loops=64 -C llvm-args=-max-bytes-for-alignment=63)
+        fi
+        rustc "${flags[@]}" "${native[@]}" --cfg test main.rs --emit=obj=probe.o,link=probe
         if [[ $(uname -m) == x86_64 ]]; then
             rustc "${flags[@]}" --cfg test --target wasm32-wasip1 -Ctarget-feature=+simd128 \
                 main.rs -o probe.wasm
         fi
     )
 done
+python3 scripts/xdrop_codegen.py "$tmp/base" "$tmp/trial"
 cat > "$tmp/run.cjs" <<'JS'
 const { WASI } = require('node:wasi');
 const wasi = new WASI({version: 'preview1', args: ['probe'], returnOnExit: true});

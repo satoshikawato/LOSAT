@@ -10,10 +10,10 @@
 // A pinch of two fingers cannot be made here (CDP's pinch gesture did not zoom the page even over
 // text, W5): the plot leaves it to the page with touch-action, which the tests read.
 import { expect, type CDPSession, type Locator, type Page } from '@playwright/test';
-import { test } from './support/test';
+import { test, withStepTime } from './support/test';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
-import { chooseRun, openParameters, openSearch, paste, program, showDotPlot, submit, task, waitStatus } from './support/search';
+import { RUN_END_TIMEOUT, chooseRun, openParameters, openSearch, paste, program, showDotPlot, submit, task, waitStatus } from './support/search';
 
 test.setTimeout(180_000);
 
@@ -32,11 +32,21 @@ function dna(seed: number, length: number): string {
   return out;
 }
 
-/** Runs the search set in the form and opens its results. */
+/**
+ * Runs the search set in the form, opens its results, and waits until the notice above the plots says how the making of
+ * the text that outfmt 0 does not hold ended (ResultNotices.vue: the FakeEngine's outfmt 0 holds two subjects). The words
+ * that take the place of "Making …" and its Cancel are a line longer on a phone: they took the Graphic Summary 22 px down
+ * between the reading of its place and the click, which chose the first row's HSP in place of the third's.
+ */
 async function runAndOpen(page: Page): Promise<void> {
   await submit(page);
   await waitStatus(page, 1, 'completed');
   await chooseRun(page, 1);
+  const notice = page.locator('[data-testid="results-notice"][data-made]');
+  const changing = notice.and(page.locator('[data-made="none"], [data-made="making"], :has([data-testid="made-cancel"])'));
+  // The Graphic Summary asks for the text as it is drawn: a run whose notice is not in the page has none to make.
+  await expect(page.getByTestId('graphic-canvas')).toHaveAttribute('data-drawn', /^[1-9]/);
+  await withStepTime(RUN_END_TIMEOUT, () => expect(changing).toHaveCount(0, { timeout: RUN_END_TIMEOUT }));
 }
 
 async function openDotPlot(page: Page): Promise<void> {

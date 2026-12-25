@@ -19,7 +19,7 @@
 // preconnect). The served build's code must not name them (`unseenApis`).
 import { lookup } from 'node:dns';
 import { readdirSync, readFileSync } from 'node:fs';
-import { createServer, request as httpRequest, type IncomingMessage, type Server } from 'node:http';
+import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo, LookupFunction } from 'node:net';
 import { join, relative, sep } from 'node:path';
 import type { BrowserContext, Request } from '@playwright/test';
@@ -205,7 +205,8 @@ export class NetworkLog {
   private routed = true;
   /** Where the proxy sends the requests for the site, and the files that the site has. */
   private upstream = E2E_ORIGIN;
-  private paths = sitePaths();
+  /** Undefined: those of the served build, read at the first check (a unit test has no build). */
+  private paths: ReadonlySet<string> | undefined;
   private readonly server: Server;
   private checked = 0;
   private placesChecked = 0;
@@ -215,42 +216,14 @@ export class NetworkLog {
       const url = request.url ?? '';
       const body: Buffer[] = [];
       request.on('data', (chunk: Buffer) => body.push(chunk));
-      request.on('end', () => this.keep(request, url, Buffer.concat(body)));
       request.on('error', () => this.keep(request, url, Buffer.concat(body)));
-      if (url === `${E2E_ORIGIN}${REPORTS}`) {
-        response.writeHead(204).end();
-        return;
-      }
-      const extra = isSite(url) ? this.extra.get(new URL(url).pathname) : undefined;
-      if (extra !== undefined) {
-        response.writeHead(200, reporting(Object.entries({ ...siteHeaders(), 'Content-Type': 'text/javascript' }).flat())).end(extra);
-        return;
-      }
-      if (!isSite(url)) {
-        response.writeHead(403).end();
-        return;
-      }
-      const { pathname, search } = new URL(url);
-      const onward = httpRequest(
-        `${this.upstream}${pathname}${search}`,
-        { method: request.method, headers: endToEnd(request.rawHeaders), agent: false, lookup: everyAddress },
-        (answer) => {
-          const { etag, 'last-modified': modified } = answer.headers;
-          if (!this.conditions.has(pathname)) this.conditions.set(pathname, { 'if-none-match': [], 'if-modified-since': [] });
-          const said = this.conditions.get(pathname)!;
-          if (etag !== undefined) said['if-none-match'].push(etag);
-          if (modified !== undefined) said['if-modified-since'].push(modified);
-          response.writeHead(answer.statusCode ?? 502, reporting(answer.rawHeaders));
-          answer.pipe(response);
-        },
-      );
-      onward.on('error', (error) => {
-        // The browser says no more than that the answer is empty; a browser that has gone away is no error.
-        if (!response.destroyed) console.warn(`the site did not answer the proxy of the test: ${url} (${error.message})`);
-        response.destroy();
+      // Answered only once the whole request has come and is kept: a browser may send the body after the headers, and an
+      // answer (or its end, with the site down) before the body would lose it.
+      request.on('end', () => {
+        const whole = Buffer.concat(body);
+        this.keep(request, url, whole);
+        this.answer(request, response, url, whole);
       });
-      response.on('close', () => onward.destroy());
-      request.pipe(onward);
     });
     for (const event of ['connect', 'upgrade'] as const) {
       this.server.on(event, (request, socket) => {
@@ -350,7 +323,7 @@ export class NetworkLog {
     if (site) {
       const { pathname, search } = new URL(request.url);
       if (search !== '' || request.url.includes('?')) reasons.push('it has a query');
-      if (pathname !== '/' && !this.paths.has(pathname)) reasons.push('the build has no such file');
+      if (pathname !== '/' && !(this.paths ??= sitePaths()).has(pathname)) reasons.push('the build has no such file');
     } else if (!this.standIns.has(request.url)) reasons.push('it goes to another site and nothing asked for it');
     else if (request.seenBy === 'proxy') reasons.push('it left the browser past its stand-in');
     if (request.method !== 'GET' && request.method !== 'HEAD') reasons.push(`its method is ${request.method}`);
@@ -377,6 +350,44 @@ export class NetworkLog {
     return parts.flatMap(([part, text]) =>
       this.markers.in(text).map((marker) => ({ check: 'marker', seenBy: request.seenBy, what: `${describe(request)}: ${marker} in the ${part}` }) as const),
     );
+  }
+
+  /** Answers a request that has come whole, with `body`: itself, or as the site answers it. */
+  private answer(request: IncomingMessage, response: ServerResponse, url: string, body: Buffer): void {
+    if (url === `${E2E_ORIGIN}${REPORTS}`) {
+      response.writeHead(204).end();
+      return;
+    }
+    const extra = isSite(url) ? this.extra.get(new URL(url).pathname) : undefined;
+    if (extra !== undefined) {
+      response.writeHead(200, reporting(Object.entries({ ...siteHeaders(), 'Content-Type': 'text/javascript' }).flat())).end(extra);
+      return;
+    }
+    if (!isSite(url)) {
+      response.writeHead(403).end();
+      return;
+    }
+    const { pathname, search } = new URL(url);
+    const onward = httpRequest(
+      `${this.upstream}${pathname}${search}`,
+      { method: request.method, headers: endToEnd(request.rawHeaders), agent: false, lookup: everyAddress },
+      (answer) => {
+        const { etag, 'last-modified': modified } = answer.headers;
+        if (!this.conditions.has(pathname)) this.conditions.set(pathname, { 'if-none-match': [], 'if-modified-since': [] });
+        const said = this.conditions.get(pathname)!;
+        if (etag !== undefined) said['if-none-match'].push(etag);
+        if (modified !== undefined) said['if-modified-since'].push(modified);
+        response.writeHead(answer.statusCode ?? 502, reporting(answer.rawHeaders));
+        answer.pipe(response);
+      },
+    );
+    onward.on('error', (error) => {
+      // The browser says no more than that the answer is empty; a browser that has gone away is no error.
+      if (!response.destroyed) console.warn(`the site did not answer the proxy of the test: ${url} (${error.message})`);
+      response.destroy();
+    });
+    response.on('close', () => onward.destroy());
+    onward.end(body);
   }
 
   private keep(request: IncomingMessage, url: string, body: Buffer): void {

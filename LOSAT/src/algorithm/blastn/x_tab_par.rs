@@ -157,15 +157,16 @@
 //! of a subject of 20 taxids is estimated at 126 B and holds 240 to 352 B (1.9 to 2.8 times),
 //! about 0.27 to 0.39 MiB per thread; whatever the taxids, such a row of a piece of two rows or
 //! more holds less than 3 times its estimate, at most ~0.42 MiB per thread (3 x `WINDOW_BYTES`).
-//! The report's last piece, which may hold one such row, holds besides at most the least blocks
-//! of its `Vec`s (four elements each, 144 and 32 B). The other posts of rows add 32 B each to
-//! `posts`, which the estimate does not count (Owner-delegated 2026-12-24, a row of the same
-//! file): `SubjectRead`, once for each subject of a query whose reads write texts, and
-//! `TitleRead`, for a row whose read of a definition line posts. All of this is memory only: the
-//! cut chooses where a piece ends, and the replay writes the same bytes in the same order
-//! whatever the pieces are. The coverages of `qcovs` and `qcovus` of the queries in the window, and
-//! for a field list `SubjectRows`, 12 bytes for each distinct subject of the report (made with 4
-//! bytes for each HSP list and about 40 for each distinct subject, freed before the first window).
+//! A piece that holds one such row (the report's last, or one whose row alone reaches
+//! `PIECE_BYTES`) holds besides at most the least blocks of its `Vec`s (four elements each, 144 and
+//! 32 B). The other posts of rows add 32 B each to `posts`, which the estimate does not count
+//! (Owner-delegated 2026-12-24, a row of the same file): `SubjectRead`, once for each subject of a
+//! query whose reads write texts, and `TitleRead`, for a row whose read of a definition line posts.
+//! All of this is memory only: the cut chooses where a piece ends, and the replay writes the same
+//! bytes in the same order whatever the pieces are. The coverages of `qcovs` and `qcovus` of the
+//! queries in the window, and for a field list `SubjectRows`, 12 bytes for each distinct subject of
+//! the report (made with 4 bytes for each HSP list and about 40 for each distinct subject, freed
+//! before the first window).
 //!
 //! With LOSAT_X_REACH the decision is recorded once per report call of at least one query
 //! (`x_reach!`, in `write_output` and in `write_tabular`; the call of the epilog alone formats no

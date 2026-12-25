@@ -3426,17 +3426,18 @@ Rebuilding less:
   `-outfmt "6 sskingdoms"` a row of `Bacteria` of a subject of one taxid is estimated at 50 B and holds 88 to 124 B (1.8
   to 2.5 times), about 0.25 to 0.35 MiB per thread, one of a subject of 20 taxids 126 B and 240 to 352 B (1.9 to 2.8
   times), about 0.27 to 0.39 MiB per thread, and whatever the taxids, in a piece of two rows or more, less than 3 times
-  its estimate (at most ~0.42 MiB per thread); the report's last piece, which may hold one such row, holds besides at
-  most the least blocks of its `Vec`s (four elements each, 144 and 32 B). `SubjectRead` (once for each subject of a
-  query whose reads write texts) and `TitleRead` (a row whose read of a definition line posts) add 32 B each to `posts`,
-  which the estimate does not count. All memory only. `LOSAT_X_REACH` records the decision once per report call of at
-  least one query (`switch_reach_expected.tsv`: conditional). Tests: `x_tab_par` unit tests (random hit lists, outfmt 6
-  and 7, with and without the epilog, warnings, 2 / 3 / 8 threads, several byte cuts, a query larger than a window,
-  pieces across queries (many one-row queries with warnings, a run that ends in a piece's later query): the serial
-  writer's report, flushes and warnings in the same order; every row in exactly one piece, in order, with the byte
-  estimate; six field lists (std 12, `qcovs` / `qcovus` / `qcovhsp` / `stitle`, `qseq` / `sseq` / `btop`, outfmt 10 /
-  20) and the fallbacks of the field writer; a format observer keeps the serial writer), integration test
-  `blastn_tab_par` (default vs `=0` reports equal, the new side reached). The evidence below is of the first form
+  its estimate (at most ~0.42 MiB per thread); a piece that holds one such row (the report's last, or one whose row
+  alone reaches `PIECE_BYTES`) holds besides at most the least blocks of its `Vec`s (four elements each, 144 and 32 B).
+  `SubjectRead` (once for each subject of a query whose reads write texts) and `TitleRead` (a row whose read of a
+  definition line posts) add 32 B each to `posts`, which the estimate does not count. All memory only. `LOSAT_X_REACH`
+  records the decision once per report call of at least one query (`switch_reach_expected.tsv`: conditional). Tests:
+  `x_tab_par` unit tests (random hit lists, outfmt 6 and 7, with and without the epilog, warnings, 2 / 3 / 8 threads,
+  several byte cuts, a query larger than a window, pieces across queries (many one-row queries with warnings, the text
+  of a subject's read in a piece's later query, a run that ends in a piece's later query): the serial writer's report,
+  flushes and warnings in the same order; every row in exactly one piece, in order, with the byte estimate; six field
+  lists (std 12, `qcovs` / `qcovus` / `qcovhsp` / `stitle`, `qseq` / `sseq` / `btop`, outfmt 10 / 20) and the fallbacks
+  of the field writer; a format observer keeps the serial writer), integration test `blastn_tab_par` (default vs `=0`
+  reports equal, the new side reached). The evidence below is of the first form
   (outfmt 6 / 7 with the default fields, pieces of up to 512 rows, windows of at least 2,048 rows
   per thread); the byte cut and the field lists are timed in PAUD-D1B's pull request. Premise (2026-10-24, v4-D s12):
   31,168 cDNAs x 3 Mb `-task blastn` `-outfmt 6` (1.02 M rows) with `LOSAT_X_QBATCHPAR=0` (the batch loop, now the

@@ -1879,7 +1879,7 @@ pub struct SeqDb {
     /// beside it (`taxdb.bti`).
     search_path: Option<SearchPath>,
     /// The taxonomy database of `search_path` (`SeqDb::taxdb`), made at its first use.
-    taxdb: OnceLock<std::sync::Arc<taxdb::LazyTaxDb>>,
+    taxdb: OnceLock<std::sync::Arc<taxdb::TaxDbFiles>>,
     /// `-show_gis` of the search that reads the headers for its reports.
     reports_show_gis: bool,
     /// Whether the database was opened with a positive list (`SeqDb::restrict`).
@@ -2748,27 +2748,28 @@ impl SeqDb {
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:218-221
     /// The taxonomy database of the search path (NCBI's one `CTaxDBFileInfo` of the process,
-    /// `static`, made at the first `GetTaxNames`): one handle, which opens it at the first name
-    /// asked for, for the search's lookups (`algorithm::common::database::TaxdbRun`) and every
-    /// other read of it while the search runs (its readers of titles, its checks), which open no
-    /// handle of their own and leave the texts of opening for the first lookup
-    /// (`LazyTaxDb::database`). Its two files open at the first name asked for, for a reported
-    /// subject, which the room made before the threads start cannot know: they are not counted
-    /// there (`SeqDb::on_demand_files`). `None` without a search path.
-    pub(crate) fn taxdb(&self) -> Option<&std::sync::Arc<taxdb::LazyTaxDb>> {
+    /// `static`, made at the first `GetTaxNames`): its files, opened once at the first name asked
+    /// for, for the lookups of each run that searches the database (the run's handle over them,
+    /// `LazyTaxDb::over`, which hands the texts of opening to the run's first lookup:
+    /// `algorithm::common::database::TaxdbRun`) and every other read of it while the search runs
+    /// (its readers of titles, its checks), which open nothing of their own and take no text of
+    /// opening (`TaxDbFiles::database`). Its two files open at the first name asked for, for a
+    /// reported subject, which the room made before the threads start cannot know: they are not
+    /// counted there (`SeqDb::on_demand_files`). `None` without a search path.
+    pub(crate) fn taxdb(&self) -> Option<&std::sync::Arc<taxdb::TaxDbFiles>> {
         let search = self.search_path.as_ref()?;
         Some(
             self.taxdb
-                .get_or_init(|| std::sync::Arc::new(taxdb::LazyTaxDb::new(search.clone()))),
+                .get_or_init(|| std::sync::Arc::new(taxdb::TaxDbFiles::new(search.clone()))),
         )
     }
 
-    /// Takes the taxonomy database handle of `other` for this database's ([`SeqDb::taxdb`]):
-    /// deltablast's domain database (`-rpsdb`) shares that of `-db`, as NCBI's process has one, so
-    /// the texts of opening come once, at the first lookup of either (probes `txall.bad_magic` and
-    /// `pt.bad_magic` of review 1 of line DBID item dlz, S2), and its files are those counted for
-    /// `-db`. A database that has used its own handle already keeps it; nothing where `other` has
-    /// no search path.
+    /// Takes the taxonomy database of `other` for this database's ([`SeqDb::taxdb`]): deltablast's
+    /// domain database (`-rpsdb`) reads the files of `-db`, as NCBI's process has one database, so
+    /// the domain search opens no taxonomy file of its own; the domain run shares `-db`'s run
+    /// handle too, so the texts of opening come once, at the first lookup of either
+    /// (`algorithm::common::database::TaxdbRun::share_taxdb_of`). A database that has used its own
+    /// already keeps it; nothing where `other` has no search path.
     pub(crate) fn share_taxdb_of(&self, other: &SeqDb) {
         if let Some(taxdb) = other.taxdb() {
             let _ = self.taxdb.set(std::sync::Arc::clone(taxdb));

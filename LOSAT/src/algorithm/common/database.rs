@@ -2988,8 +2988,9 @@ pub(crate) struct HeaderReader<'a> {
     /// from the database (`unrecorded_holders`).
     unrecorded: bool,
     /// The taxonomy database of the search path where `taxdb.bti` is found and it opens, asked at
-    /// the first record whose title NCBI can make from its taxids (`source_taxname`): the run's
-    /// handle (`SeqDb::taxdb`), whose texts of opening stay for the run's first lookup.
+    /// the first record whose title NCBI can make from its taxids (`source_taxname`): the
+    /// database's files (`SeqDb::taxdb`), read without the texts of opening, which are the run's
+    /// for its first lookup (`TaxdbRun`).
     taxdb: std::cell::OnceCell<Option<&'a crate::seqdb::taxdb::TaxDb>>,
     /// What `source_taxname` looked up, as NCBI's volume keeps it (`seqdb::taxdb::TaxCache`).
     source_names: crate::seqdb::taxdb::TaxCache,
@@ -3049,7 +3050,8 @@ impl LookupTexts {
             unknown: true,
             ..Self::default()
         };
-        // The run's handle, whose texts of opening stay for the run's first lookup.
+        // The database's files, read without the texts of opening, which stay for the run's first
+        // lookup.
         let Ok(taxdb) = taxdb.database() else {
             return unknown;
         };
@@ -4373,9 +4375,9 @@ impl<'a> HeaderReader<'a> {
         (!self.db.utf8_posted()).then(|| self.scoped_utf8(note.at.record()))
     }
 
-    /// The taxonomy database of the search path (`taxdb`), asked at the first call: read through
-    /// the run's handle without its texts of opening (`LazyTaxDb::database`), which are the run's
-    /// (`TaxdbRun`).
+    /// The taxonomy database of the search path (`taxdb`), asked at the first call: the database's
+    /// files (`SeqDb::taxdb`), read without the texts of opening (`TaxDbFiles::database`), which
+    /// are the run's (`TaxdbRun`).
     fn taxdb(&self) -> Option<&'a crate::seqdb::taxdb::TaxDb> {
         let db = self.db;
         *self.taxdb.get_or_init(|| {
@@ -10242,10 +10244,13 @@ impl TaxdbRun {
         self.rows_open.get_or_init(Default::default)
     }
 
-    /// The run's taxonomy database, a handle that opens it at its first name asked for: that of
-    /// `db` (`SeqDb::taxdb`, the one handle of the database's search and readers), or of the run
-    /// that this one follows ([`TaxdbRun::sequential_after`], [`TaxdbRun::sequential_with`]).
-    /// `None` where `db` has no search path.
+    /// The run's taxonomy database, a handle that opens it at its first name asked for and hands
+    /// the texts of opening to the run's first lookup: the run's own handle over the files of `db`
+    /// (`SeqDb::taxdb`, opened once for the database's runs and readers), or the handle of the run
+    /// that this one follows ([`TaxdbRun::sequential_after`], [`TaxdbRun::sequential_with`]) or
+    /// shares it with ([`TaxdbRun::share_taxdb_of`]). Each run is NCBI's process, whose first
+    /// lookup writes the texts of opening, so another run of the same database writes them again
+    /// at its own first lookup. `None` where `db` has no search path.
     fn taxdb(&self, db: &SeqDb) -> Option<std::sync::Arc<crate::seqdb::taxdb::LazyTaxDb>> {
         self.lazy_taxdb(db).map(std::sync::Arc::clone)
     }
@@ -10255,8 +10260,26 @@ impl TaxdbRun {
         if let Some(taxdb) = self.lazy.get() {
             return Some(taxdb);
         }
-        let taxdb = db.taxdb()?;
-        Some(self.lazy.get_or_init(|| std::sync::Arc::clone(taxdb)))
+        let files = db.taxdb()?;
+        Some(self.lazy.get_or_init(|| {
+            std::sync::Arc::new(crate::seqdb::taxdb::LazyTaxDb::over(std::sync::Arc::clone(
+                files,
+            )))
+        }))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:218-221
+    /// Takes the taxonomy database handle of `other` (the run of `other_db`) for this run's: NCBI
+    /// builds one `CTaxDBFileInfo` per process (`static`, at the first `GetTaxNames`), which
+    /// deltablast's domain database (`-rpsdb`) and `-db` share, so the texts of opening come once,
+    /// at the first lookup of either (probes `txall.bad_magic` and `pt.bad_magic` of review 1 of
+    /// line DBID item dlz, S2). The handle reads the files of `other_db`, which the domain
+    /// database's readers read too (`SeqDb::share_taxdb_of`). A run that has asked for its own
+    /// handle already keeps it.
+    pub(crate) fn share_taxdb_of(&self, other: &TaxdbRun, other_db: &SeqDb) {
+        if let Some(taxdb) = other.lazy_taxdb(other_db) {
+            let _ = self.lazy.set(std::sync::Arc::clone(taxdb));
+        }
     }
 
     /// NCBI's lookups of the volume's taxonomy cache where it loads the sequence `ordinal` of `db`:
@@ -15289,8 +15312,8 @@ const PREPASS_DB_SEQUENCES_MAX: u64 = 1 << 22;
 /// "No hold" means that no lookup of the run can refuse after a byte: the taxonomy side proves it
 /// for every taxid, the database side for every taxid the database holds.
 ///
-/// It reads the run's taxonomy database (`SeqDb::taxdb`) without its texts of opening, which stay
-/// for the run's first lookup (`LazyTaxDb::database`), so the run's [`TaxdbRun`], its volume
+/// It reads the database's taxonomy files (`SeqDb::taxdb`) without the texts of opening, which
+/// stay for the run's first lookup (`TaxDbFiles::database`), so the run's [`TaxdbRun`], its volume
 /// lookups and the notes that [`TaxdbPrinter`] writes are as they would be without this call, and
 /// the run's lookups read the files that this call read. Its reads are by position and keep
 /// nothing (`TaxDb::any_lookup_may_fail`, `TaxDb::names`).
@@ -15324,7 +15347,7 @@ pub(crate) fn taxdb_may_refuse(db: &SeqDb) -> bool {
 /// index; no scientific name is refused for its bytes: NCBI's streams write them); `Some(true)`
 /// when one can; `None` when the taxonomy database cannot be opened or read, which only the
 /// lookups of the database's taxids can answer.
-fn taxdb_side(taxdb: &crate::seqdb::taxdb::LazyTaxDb) -> Option<bool> {
+fn taxdb_side(taxdb: &crate::seqdb::taxdb::TaxDbFiles) -> Option<bool> {
     taxdb.any_lookup_may_fail().ok()
 }
 
@@ -15336,7 +15359,7 @@ fn taxdb_side(taxdb: &crate::seqdb::taxdb::LazyTaxDb) -> Option<bool> {
 /// ranges of [`crate::seqdb::HEADER_RANGE_SEQS`] sequences, one read per MiB
 /// ([`SeqDb::visit_defline_taxids`]). A header that cannot be read answers `true`. Memory: the
 /// distinct taxids, nothing per sequence.
-fn database_side(db: &SeqDb, taxdb: &crate::seqdb::taxdb::LazyTaxDb) -> bool {
+fn database_side(db: &SeqDb, taxdb: &crate::seqdb::taxdb::TaxDbFiles) -> bool {
     let mut seen: std::collections::HashSet<i32> = Default::default();
     let mut refused = false;
     for range in db.header_ranges(crate::seqdb::HEADER_RANGE_SEQS) {

@@ -23,7 +23,9 @@
 //! arena keeps its free space for that thread only; the pool lends it to any thread, so the
 //! resident buffers are those in use at the busiest moment, plus at most the pool's idle bound
 //! of idle ones. Only buffers that are done after every subject use a pool: BLASTN's database
-//! reads and BLASTNA letters (`X_BYTES`, idle bound `x_pool_idle_bytes`), BLASTP's database blocks
+//! reads and BLASTNA letters (`X_BYTES`, idle bound `x_pool_idle_bytes`), megablast's one-byte copy
+//! of a chunk on its first fenced greedy call, done when the chunk's gapped stage ends
+//! (`blastn/alignment/x_greedy_prelim.rs` `XPrelimChunkCopy`, `X_BYTES` too), BLASTP's database blocks
 //! of `X_MAPPED_FROM` bytes or more (`X_BYTES` too), the reads of one sequence of that size after
 //! the preliminary stage (`SeqDb::x_read_sequence_pooled`: the composition-based redo, the
 //! traceback and the reports' reads again; `X_BYTES` too; BLASTP's reports keep a subject's
@@ -528,7 +530,9 @@ impl<T: Copy> XPool<T> {
 }
 
 /// No NCBI counterpart: the pool of byte buffers: BLASTN's database reads and BLASTNA letters
-/// (LOSAT_X_BNMAPPED; the preliminary stage's blocks from `X_MAPPED_FROM` bytes on), BLASTP's
+/// (LOSAT_X_BNMAPPED; the preliminary stage's blocks from `X_MAPPED_FROM` bytes on) and
+/// megablast's one-byte copy of a fenced chunk (LOSAT_X_BNMAPPED,
+/// `blastn/alignment/x_greedy_prelim.rs` `XPrelimChunkCopy`), BLASTP's
 /// database blocks from `X_MAPPED_FROM` bytes on (LOSAT_X_BPDBKEEP, a protein of a million
 /// residues or more; the pool keeps its idle buffers to the end of the process, as BLASTN's), the
 /// reads of one such sequence after the preliminary stage (`SeqDb::x_read_sequence_pooled`) and its

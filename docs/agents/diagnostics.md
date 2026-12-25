@@ -1771,7 +1771,9 @@ Rebuilding less:
   stage below) the large per-subject buffers of BLASTN are
   kept where glibc returns them to the system when they are dropped: the blocks and sequences read from a `-db`
   (`seqdb` `x_read_block_into` from 1 MiB on, `x_read_sequence_mapped`), their BLASTNA letters (`blastn/blast_engine/database.rs`
-  `x_blastna`), the ungapped hits of a subject as the seed stages push them (`run.rs` `x_push_ungapped`) and the
+  `x_blastna`), megablast's one-byte copy of a chunk, made on the chunk's first preliminary greedy call that meets a
+  fence (`blastn/alignment/x_greedy_prelim.rs` `XPrelimChunkCopy`, from `blastn/blast_engine/prelim_subject.rs`), the
+  ungapped hits of a subject as the seed stages push them (`run.rs` `x_push_ungapped`) and the
   scratch of their sort by score (`utils/x_mapped.rs` `x_sort_by_mapped`; only with `LOSAT_X_BNSORTINPLACE=0`: by
   default the hits are sorted in place, with no scratch). Such a buffer gets a capacity above glibc's
   largest dynamic mmap threshold (32 MiB and one page) once it needs 1 MiB, so glibc maps it; its pages beyond its
@@ -1782,7 +1784,8 @@ Rebuilding less:
   mapped block that is freed and mapped again faults on every page (x1.04 wall at 16 threads there), so the buffers
   that are done after every subject go to pools shared by all threads (`utils/x_mapped.rs` `XPool`), from which the
   next buffer that must grow past 1 MiB is taken with its pages resident: the database's blocks, sequences and BLASTNA
-  letters to `X_BYTES` (idle bound `LOSAT_X_POOLIDLE`, below), the sort's scratch to `X_SORT` (`run.rs`, idle bound
+  letters and the chunk copies (given back when the chunk's gapped stage drops its copy, after every call that read it)
+  to `X_BYTES` (idle bound `LOSAT_X_POOLIDLE`, below), the sort's scratch to `X_SORT` (`run.rs`, idle bound
   `LOSAT_X_SORTIDLE`, below; only with `LOSAT_X_BNSORTINPLACE=0`). The hits are mapped but not pooled: a thread keeps
   its scratch, and with it its hit buffer, from one subject to the next (as NCBI keeps its `init_hitlist`), so idle
   hit buffers in a pool only added to those in use (Sakai x EDL933 `-subject` blastn at 4 threads: max RSS 298-327 MiB
@@ -1809,13 +1812,21 @@ Rebuilding less:
   user-space instructions are flat. Max RSS (21 runs, 61 for syn at 16 threads): many40 at one thread +68 KiB
   (+0.39 %; with `MALLOC_MMAP_THRESHOLD_` fixed equal: glibc raises its mmap threshold when the kept buffer is freed at
   the end of the stage instead of after the first block), mlst -0.9 MiB, the others equal within the runs' spread.
-  Every pooled buffer is written before it is read (zeroed and read into, or BLASTNA letters written whole), so values
-  and order never change; it only chooses where the bytes live and when they are freed. Not mapped: the merge of the
+  Every pooled buffer is written before it is read (zeroed and read into, or BLASTNA letters or a chunk copy's bases
+  written whole), so values and order never change; it only chooses where the bytes live and when they are freed.
+  The chunk copy (1-32 MiB for subjects of 1 Mbp or more) joined the switch on 2026-12-25: before, a plain `Vec`
+  zeroed by `calloc` and freed into the arena of the thread that dropped it; at the private-memory high of `draft200`
+  with BlobToolKit's megablast options against ref_prok_rep_genomes at 16 threads (RssAnon 359,404 KiB, NCBI 283,955;
+  heaptrack of dev 7069e043ba) 110,088 KiB of the 144,964 KiB free and resident in the thread arenas were space such
+  copies had left. Its bases are appended into the buffer's room with no zero pass, and the bytes, the copies made
+  and the calls that read them are those of `=0`. Not mapped: the merge of the
   folded strips (`x_pair_seed_part.rs`) and the per-query sorts of `LOSAT_X_QGROUPPAR`. With other allocators (macOS,
   Windows, musl, Wasm) and on 32 bits (glibc's ceiling is 512 KiB there) the capacities are those of `Vec` and nothing
   is pooled. No shadow (allocation only). Tests: the unit tests of `utils/x_mapped.rs` (capacities, the sort against
-  `sort_by` for 0-200,003 elements and runs of 4, the pools' lending and idle bound); the gate runs every BLASTN
-  fixture with `=0` as well.
+  `sort_by` for 0-200,003 elements and runs of 4, the pools' lending and idle bound) and of
+  `blastn/alignment/x_greedy_prelim.rs` (the chunk copy's bases with and without a pool for lengths around 1 MiB, a
+  pooled buffer of 0xFF bytes overwritten and given back at its address, nothing given back without the pool, below
+  1 MiB or with no copy made); the gate runs every BLASTN fixture with `=0` as well.
   Memory measured on the workstation (node 0, untimed, v4-MEM's `mem_run.py`: VmHWM every 50 ms; with the switch and
   without it in the same run, rotated order; every output equal to NCBI 2.17.0's; v4-B `results/b16ab/mem8.tsv`,
   `mem9.tsv` with the max RSS of the timed runs `ab8.tsv`, `ab9.tsv`; 5-23 runs per arm), max RSS median with /
@@ -1836,7 +1847,8 @@ Rebuilding less:
   mapped (D. melanogaster blastn at 16 threads 2.5 -> 3.3 s, inside the same wall).
 - `LOSAT_X_POOLIDLE=<MiB>` (tuning variable of `LOSAT_X_BNMAPPED`; not in the strict set, read once when the pool
   first takes a buffer back) the bound of the bytes that the idle buffers of `X_BYTES` (BLASTN's database blocks of
-  1 MiB or more, sequences and BLASTNA letters, BLASTP's database blocks of 1 MiB or more, TBLASTN's reads and frames)
+  1 MiB or more, sequences and BLASTNA letters, megablast's chunk copies of 1 MiB or more, BLASTP's database blocks of
+  1 MiB or more, TBLASTN's reads and frames)
   may have touched, 0 to 65,536. The oldest idle buffers beyond it are freed, and a
   buffer that alone touched more is freed at once. Unset or any other value gives 64, without a message, as the value
   switches of `utils/xswitch.rs` give their built-in value. The output does not depend on it. D. melanogaster blastn

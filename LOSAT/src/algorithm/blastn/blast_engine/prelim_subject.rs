@@ -976,8 +976,10 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3664-3674
     // No NCBI counterpart: the look-ahead's schedule (scheduling only).
     // No NCBI counterpart: the greedy aligner's copy of this chunk, made on its first fenced
-    // call (`XPrelimChunkCopy`), dropped with the chunk's gapped stage.
-    let x_chunk_copy = XPrelimChunkCopy::default();
+    // call (`XPrelimChunkCopy`), dropped with the chunk's gapped stage: with LOSAT_X_BNMAPPED a
+    // buffer of `X_BYTES`, given back to it then.
+    let x_chunk_copy =
+        XPrelimChunkCopy::new(super::x_bn_mapped().then_some(&crate::utils::x_mapped::X_BYTES));
     let gapped = prelim_hsp_list::GappedPrelim {
         batch,
         s_idx,

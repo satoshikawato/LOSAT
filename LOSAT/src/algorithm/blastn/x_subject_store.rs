@@ -31,7 +31,7 @@ fn x_bnpackpar() -> bool {
 }
 
 /// The packed letters of each record of `records`, in record order: `encode_subject_ncbi2na_packed`
-/// of each record's letters (`PreparedSubjects::prepare`, for a subject set whose records keep
+/// of each record's letters (`PreparedSubjects::pack_letters`, for a subject set whose records keep
 /// their letters).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:513-520

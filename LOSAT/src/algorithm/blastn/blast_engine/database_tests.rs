@@ -11,6 +11,7 @@ fn no_writers() -> crate::report::query_bioseq::FoundWriters<'static> {
         search_reads: crate::report::query_bioseq::SearchReads::None,
         finds: crate::report::query_bioseq::WrittenFinds::All,
         alone: false,
+        split: false,
     }
 }
 
@@ -224,7 +225,8 @@ fn a_masked_search_reads_each_sequence_s_masks() {
 }
 
 // DECISIONS 3 Q8 of line DBID: NCBI's choice of the Seq-ids of a database with parsed
-// Seq-ids depends on SEQ_ID_PREFER_ACCESSION_OVER_GI and SEQ_ID_AVOID_GI.
+// Seq-ids depends on SEQ_ID_PREFER_ACCESSION_OVER_GI and SEQ_ID_AVOID_GI. The refusal comes where
+// NCBI makes its formatter (`read_at_formatter`, line D35-E1): the opening reads no header.
 #[test]
 fn a_seq_id_variable_refuses_a_database_with_parsed_seqids_only() {
     let path = |name: &str| {
@@ -234,22 +236,42 @@ fn a_seq_id_variable_refuses_a_database_with_parsed_seqids_only() {
             .expect("fixture path is UTF-8")
             .to_string()
     };
+    let open_restricted = |name: &str, settings: &ApplicationSettings| {
+        BlastnDatabase::open_restricted(
+            name,
+            settings,
+            None,
+            None,
+            &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
+            crate::blastinput::app::Program::Blastn,
+            None,
+        )
+    };
     let settings = ApplicationSettings {
         seq_id_rank_variable: Some("SEQ_ID_PREFER_ACCESSION_OVER_GI"),
         ..ApplicationSettings::default()
     };
     let parsed = path("tests/db_search/ids/nucl_v5");
-    BlastnDatabase::open(&parsed, &ApplicationSettings::default())
-        .expect("a database with parsed Seq-ids opens");
-    let Err(error) = BlastnDatabase::open(&parsed, &settings) else {
-        panic!("a database with parsed Seq-ids opened with SEQ_ID_PREFER_ACCESSION_OVER_GI")
+    assert!(
+        BlastnDatabase::open(&parsed, &ApplicationSettings::default())
+            .expect("a database with parsed Seq-ids opens")
+            .parsed_seqids()
+    );
+    let database = open_restricted(&parsed, &settings)
+        .expect("the opening of a database with parsed Seq-ids reads no header");
+    let Err(error) = database.read_at_formatter() else {
+        panic!("a database with parsed Seq-ids was read with SEQ_ID_PREFER_ACCESSION_OVER_GI")
     };
     assert_eq!(
         format!("{error:#}"),
         "the environment variable SEQ_ID_PREFER_ACCESSION_OVER_GI, which changes the Seq-ids that NCBI BLAST+ chooses for a database with parsed Seq-ids, is not supported by LOSAT's BLASTN"
     );
-    BlastnDatabase::open(path("tests/seqdb/db/nucl_v4"), &settings)
+    let unparsed = open_restricted(&path("tests/seqdb/db/nucl_v4"), &settings)
         .expect("a database without parsed Seq-ids opens with SEQ_ID_PREFER_ACCESSION_OVER_GI");
+    unparsed
+        .read_at_formatter()
+        .expect("a database without parsed Seq-ids is read with SEQ_ID_PREFER_ACCESSION_OVER_GI");
+    assert!(!unparsed.parsed_seqids());
 }
 
 /// LOSAT/tests/seqdb/expected/nucl_mv.entries.tsv (blastdbcmd): the lengths, letters and
@@ -1400,7 +1422,7 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Bl
     let taxdb = taxdb.map(|variant| tests.join("seqdb/taxdb").join(variant));
     let search = SearchPath::new(cwd, taxdb.as_deref().map(std::path::Path::as_os_str), None);
     let path = tests.join("db_search").join(name);
-    let mut db = SeqDb::open_in(
+    let db = SeqDb::open_in(
         path.to_str().unwrap().as_bytes(),
         SeqType::Nucleotide,
         &search,
@@ -1410,16 +1432,11 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Bl
         .unwrap();
     let parsed_seqids = db.has_parsed_seqids().unwrap();
     BlastnDatabase {
-        metadata: SubjectMetadata {
-            db_len_total: db.total_length() as i64,
-            db_num_seqs: db.num_seqs() as i32,
-        },
-        statistics: db.statistics().unwrap(),
+        formatter_reads: shared::FormatterReads::filled(parsed_seqids, db.statistics().unwrap()),
         db,
         name: name.as_bytes().to_vec(),
         taxdb: shared::TaxdbRun::default(),
         written_batch: Default::default(),
-        parsed_seqids,
         program: "BLASTN",
         mt_threads: 1,
         overruns: Default::default(),

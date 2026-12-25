@@ -178,6 +178,56 @@ pub(crate) struct CallStart {
     start_log_failed: bool,
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:1301-1381 (cited at
+// `ncbi_environment::ApplicationSettings::matrix_file`: `BlastFindMatrixPath`)
+// NCBI's score block looks the file of a `-matrix` that its tables do not have up itself, in the
+// application's environment, registry and working directory: the command line looks it up with
+// its settings (each program's run), a search of `-db` with the settings of its database entry,
+// and a search of records of the library or of LOSAT Web with its run's, given here, the one
+// place that gives them (line RG-XT web-matrix-search-path: LOSAT Web gave none, so its
+// `-subject` search failed with NCBI's error of a name without a file where its `-db` search and
+// the command line find the file and refuse the run).
+/// Gives the search of records `command` the settings `settings` of its run's start by which it
+/// looks up the file of a `-matrix` that NCBI's tables do not have (`MatrixSearch`, as
+/// `ApplicationSettings::matrix_file`): `api::run`'s call (`CallStart`) and LOSAT Web's run
+/// (`web/adapter`, with the settings of its start) give them, so that a `-subject` search finds the
+/// file where its command line finds it. Only a search whose `-matrix` NCBI looks for as a file
+/// gets them (BLASTP, TBLASTN and BLASTX ungapped, TBLASTX); a search of `-db` looks the file up
+/// with its database entry's settings, which are the same.
+pub fn give_subject_matrix_search(command: &mut Commands, settings: &ApplicationSettings) {
+    use crate::algorithm::tblastx::args::TblastxMatrix;
+    let search = || Some(settings.matrix_search.clone());
+    match command {
+        Commands::Blastp(args) => {
+            if args.unknown_matrix_name() {
+                args.matrix_search = search();
+            }
+        }
+        Commands::Tblastn(args) => {
+            if args.unknown_matrix_name() == Some(TblastxMatrix::Unknown) {
+                args.matrix_search = search();
+            }
+        }
+        Commands::Tblastx(args) => {
+            if args.scoring_matrix() == TblastxMatrix::Unknown {
+                args.matrix_search = search();
+            }
+        }
+        Commands::Blastx(args) => {
+            if args.unknown_matrix_name() {
+                args.matrix_search = search();
+            }
+        }
+        Commands::Blastn(_)
+        | Commands::Psiblast(_)
+        | Commands::Rpsblast(_)
+        | Commands::Deltablast(_)
+        | Commands::Rpstblastn(_)
+        | Commands::Makedb(_)
+        | Commands::Rpsbproc(_) => {}
+    }
+}
+
 impl CallStart {
     /// The calling thread runs this call until the guard is dropped: the call's posts read its
     /// own diagnostic stream (`ncbi_exception::main_diag_failbit`), not another call's.
@@ -258,6 +308,12 @@ impl CallStart {
         self.settings.clone()
     }
 
+    /// Gives the search of records `command` the call's settings for the file of its `-matrix`
+    /// ([`give_subject_matrix_search`]).
+    pub(super) fn give_subject_matrix_search(&self, command: &mut Commands) {
+        give_subject_matrix_search(command, &self.settings);
+    }
+
     /// The `-logfile` target of the call's run messages (tblastx's), which the caller holds for
     /// the run (`RunLog`).
     pub(super) fn take_log(&mut self) -> RunLog {
@@ -265,6 +321,49 @@ impl CallStart {
             target: self.log.take(),
             start_failed: self.start_log_failed,
         }
+    }
+
+    /// Gives the search of records `command` the call's settings for the taxonomy database of
+    /// its reports ([`give_subject_taxdb`]).
+    pub(super) fn give_subject_taxdb(&self, command: &mut Commands) {
+        give_subject_taxdb(command, &self.settings);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:277-279
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:1031-1044
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:217-220
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-133
+// The formatters of the plural names (`x_CheckTaxDB`) and the organism report (outfmt 18) look
+// the taxonomy database up themselves, through the search path of NCBI's databases that the
+// application's environment and registry give: the command line's search of `-subject` records
+// passes its settings (each program's `open_search_database`), and a search of records of the
+// library or of LOSAT Web passes its run's here, the one place that gives them (line RG-XT X7-2h
+// K9: LOSAT Web gave none, so its organism report of a `-subject` search looked no taxid up, and
+// left out the taxid-0 block that NCBI writes where `taxdb.bti` has a name for taxid 0).
+/// Gives the search of records `command` the application settings `settings` of its run's start
+/// for the taxonomy database of its reports (`common::database::subject_taxonomy`, which reads
+/// them only where a report looks every taxid up): `api::run`'s call (`CallStart`) and LOSAT
+/// Web's run (`web/adapter`, with the settings of its start) give it, so that a `-subject` search
+/// finds `taxdb.bti` where its command line finds it. A search of `-db` asks its database instead
+/// and reads none of it. rpsblast, rpstblastn and deltablast, which the library and LOSAT Web do
+/// not search with records (`Program::parse`), keep their arguments.
+pub fn give_subject_taxdb(command: &mut Commands, settings: &ApplicationSettings) {
+    let setting = Some(crate::algorithm::common::database::TaxdbSetting::of(
+        settings,
+    ));
+    match command {
+        Commands::Blastp(args) => args.taxdb_setting = setting,
+        Commands::Psiblast(args) => args.taxdb_setting = setting,
+        Commands::Blastn(args) => args.taxdb_setting = setting,
+        Commands::Tblastx(args) => args.taxdb_setting = setting,
+        Commands::Tblastn(args) => args.taxdb_setting = setting,
+        Commands::Blastx(args) => args.taxdb_setting = setting,
+        Commands::Rpsblast(_)
+        | Commands::Deltablast(_)
+        | Commands::Rpstblastn(_)
+        | Commands::Makedb(_)
+        | Commands::Rpsbproc(_) => {}
     }
 }
 

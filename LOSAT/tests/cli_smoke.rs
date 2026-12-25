@@ -940,6 +940,107 @@ fn makeblastdb_reads_a_large_window_zstd_frame_in_one_pass_as_makeblastdb_does()
     let _ = fs::remove_dir_all(&dir);
 }
 
+// NCBI reference (598d8ae6): c++/src/util/compress/api/zstd.cpp:937-967, 1000-1016
+// NCBI reference (598d8ae6): c++/src/util/compress/api/streambuf.cpp:377-441
+// makeblastdb ends a zstd file's data at the end of the file, wherever it falls: from a file cut
+// short inside a frame's blocks it builds the database of the bytes libzstd gave out before the
+// end (exit 0), and from one cut inside the first frame's header nothing ("No sequences added",
+// exit 1). makeblastdb 2.17.0, probes of 2026-12-23 (line RL4, item zstd-cut-first-frame), frames
+// of window log 20: two raw blocks cut 20 bytes into the second one's content give 125 bytes, the
+// second record cut short; an RLE block of 30,000 bytes that ends the file gives the 16,384 bytes
+// of one call's room; 6 bytes of the frame's header give nothing. LOSAT reads them so
+// (`blastinput::compressed`, `StreamCalls`): the database is that of the plain bytes given.
+#[test]
+fn makeblastdb_reads_a_zstd_file_cut_short_as_makeblastdb_does() {
+    let dir = temp_path("makedb_zstd_cut", "dir");
+    fs::create_dir_all(&dir).unwrap();
+    // A block's 3-byte header: Last_Block, Block_Type (0 raw, 1 RLE), Block_Size.
+    let block = |kind: u32, size: usize, last: bool| {
+        let size = u32::try_from(size).unwrap();
+        (u32::from(last) | (kind << 1) | (size << 3)).to_le_bytes()[..3].to_vec()
+    };
+    // The magic number; a Frame_Header_Descriptor of no content size and no checksum; the
+    // Window_Descriptor of window log 20.
+    let header = [&0xFD2F_B528u32.to_le_bytes()[..], &[0x00, 0x50]].concat();
+    let record = |name: &str| {
+        let mut text = format!(">{name}\n").into_bytes();
+        text.extend(b"ACGT".iter().cycle().take(100));
+        text.push(b'\n');
+        text
+    };
+    let (a1, a2) = (record("a1"), record("a2"));
+    let raw = [
+        &header[..],
+        &block(0, a1.len(), false),
+        &a1,
+        &block(0, a2.len(), true),
+        &a2,
+    ]
+    .concat();
+    let raw_text = [&a1[..], &a2].concat();
+    let rle = [
+        &header[..],
+        &block(0, 4, false),
+        b">s1\n",
+        &block(1, 30_000, false),
+        b"A",
+        &block(0, 1, true),
+        b"\n",
+    ]
+    .concat();
+    let rle_text = [&b">s1\n"[..], &[b'A'; 30_000], b"\n"].concat();
+    let build = |input: &str, out: &str| {
+        clean_losat_command()
+            .current_dir(&dir)
+            .args(["makeblastdb", "-dbtype", "nucl", "-in", input, "-out", out])
+            .output()
+            .expect("run makeblastdb")
+    };
+    // The file cut short, the bytes of it that makeblastdb read, the sequences it added.
+    for (name, cut, given, added) in [
+        ("raw", &raw[..137], &raw_text[..125], 2),
+        ("rle", &rle[..17], &rle_text[..16_384], 1),
+    ] {
+        fs::write(dir.join(format!("{name}.fna")), given).unwrap();
+        fs::write(dir.join(format!("{name}.fna.zst")), cut).unwrap();
+        let from_plain = build(&format!("{name}.fna"), &format!("db_{name}_plain"));
+        let from_zst = build(&format!("{name}.fna.zst"), &format!("db_{name}_zst"));
+        for (arm, run) in [("plain", &from_plain), ("zst", &from_zst)] {
+            assert_eq!(
+                run.status.code(),
+                Some(0),
+                "{name} {arm}: {}",
+                String::from_utf8_lossy(&run.stderr)
+            );
+        }
+        assert_eq!(from_zst.stderr, from_plain.stderr, "{name}");
+        let log = String::from_utf8_lossy(&from_zst.stdout).into_owned();
+        assert!(
+            log.contains(&format!("added {added} sequences in")),
+            "{name}: {log}"
+        );
+        for extension in ["nsq", "nhr"] {
+            assert_eq!(
+                fs::read(dir.join(format!("db_{name}_zst.{extension}"))).unwrap(),
+                fs::read(dir.join(format!("db_{name}_plain.{extension}"))).unwrap(),
+                "{name}: {extension}"
+            );
+        }
+    }
+    // The frame's header cut after 6 bytes: makeblastdb's stderr (its error in LOSAT's words)
+    // and exit status.
+    fs::write(dir.join("header.fna.zst"), &raw[..6]).unwrap();
+    let from_header = build("header.fna.zst", "db_header");
+    assert_eq!(from_header.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&from_header.stderr),
+        "Warning: [makeblastdb] \nInput file header.fna.zst does NOT appear to be FASTA \
+         (processing anyway).\nAdvise validating database with 'blastdbcheck -dbtype \
+         [prot|nucl] -db ${DBNAME}'\n\nLOSAT database creation error: No sequences added\n"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:140-152
 // NCBI reads the queries one batch at a time: a reader error in a later batch comes after
 // the reports of the batches before, without the epilog (oracle BI b_q_b2_bad_7), and in

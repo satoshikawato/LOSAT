@@ -28,50 +28,56 @@
 //! in the relative order they have in the batch's list, with a tree of its own, gives the HSPs the
 //! batch's loop gives for that query, in the same relative order.
 //!
-//! With the switch on and a search pool of two or more threads, for every subject searched: one
-//! subject at a time on the owner thread (`!use_parallel`: one subject, or several one at a time
-//! under LOSAT_X_BNFEWSUBJ), and with LOSAT_X_BNQGANY (on unless `=0`) also the subjects that the
-//! pool searches in parallel (`use_parallel`: `-db`, `-subject` with several records) and the
-//! chunks of a long subject searched as tasks on the pool; their per-query jobs are taken by the
-//! threads that are idle or wait in a join (with `LOSAT_X_BNQGANY=0` those keep the owner loop):
-//! - Preliminary stage (`prelim_hsp_list::gapped_hsp_list`, which
-//!   `prelim_subject::prelim_chunk_hits` calls for one chunk at a time on the owner): the chunk's
-//!   ungapped hits are split by query in the order the seed stage saved them, each query's hits are
-//!   sorted with the batch's comparator (stable, so in the batch's relative order), looped and
-//!   purged; the purged lists are concatenated in query order. The serial purge's output is ordered
-//!   by context first, so this concatenation is the serial purge's output itself, and the stable
-//!   score sort after it (unchanged) gives the serial `chunk_prelim_hits` element for element: the
-//!   merge of a subject's chunks and `-subject_besthit` see the same list.
+//! With the switch on and a search pool of two or more threads (`subject_env`'s `x_qgroup_batch`):
+//! - Preliminary stage of a subject that its owner searches while the other threads have nothing to
+//!   do (`!use_parallel`: one subject, or several one at a time under LOSAT_X_BNFEWSUBJ; one chunk
+//!   at a time): per query from its first hit. `prelim_hsp_list::sort_ungapped_hits_for_gapped`
+//!   splits the chunk's ungapped hits by query in the order the seed stage saved them;
+//!   `prelim_hsp_list::gapped_hsp_list` sorts each query's hits with the batch's comparator
+//!   (stable, so in the batch's relative order), loops over them and purges the result, and
+//!   concatenates the purged lists in query order. The serial purge's output is ordered by context
+//!   first, so this concatenation is the serial purge's output itself, and the stable score sort
+//!   after it (unchanged) gives the serial `chunk_prelim_hits` element for element: the merge of a
+//!   subject's chunks and `-subject_besthit` see the same list.
+//! - Every other preliminary stage, with LOSAT_X_BNQGANY (on unless `=0`): the subjects that the
+//!   pool searches in parallel (`use_parallel`: `-db`, `-subject` with several records) and the
+//!   chunks of a long subject searched as tasks. The stage is the owner loop over the whole list
+//!   until another thread of the pool has nothing to do (`x_ask.rs`); the hits left then run per
+//!   query, each query's tree filled first with the HSPs the loop has kept for it
+//!   (`prelim_hsp_list::cut_rest`, which says why no result depends on where the loop stopped), and
+//!   the serial purge and sort follow. With `LOSAT_X_BNQGANY=0` the owner loop runs to its end.
 //! - Traceback (`traceback_list::traceback_subject_hits`, which
-//!   `traceback_subject::traceback_subject` calls with the kept HSPs): the kept HSPs are the hit
+//!   `traceback_subject::traceback_subject` calls with the kept HSPs), per query from its first
+//!   HSP, with LOSAT_X_BNQGANY also for subjects searched in parallel: the kept HSPs are the hit
 //!   lists of the queries one after another (`prelim_hits_by_subject`), so each query's HSPs are
 //!   one slice. Each slice runs the traceback loop, the first purge (trimmed HSPs at its end), the
 //!   re-evaluation of the trimmed HSPs, the second purge, the score sort, the final tree and the
-//!   e-values; the final lists are concatenated in query order and sorted by score with the same
-//!   stable sort. The first purge leaves the HSPs it keeps in context order, then the HSPs its
-//!   second pass trimmed, then those its first pass trimmed, each group in the reverse order of
-//!   trimming; one query's trims happen in the same relative order in both forms, so its HSPs come
-//!   in the same relative order, and the re-evaluation takes the same HSPs (the trimmed ones). The
-//!   second purge orders by context first and keeps, within a context, the input's relative order
-//!   for its ties, so a query's list after it is the serial list's part for that query; the score
-//!   sort, the tree and the e-values keep that per query; and the serial score sort leaves ties
-//!   between queries in the order of its input, which is query order, as the stable sort of the
-//!   concatenation does. So the subject's final list is the serial one element for element.
+//!   e-values; the final lists go to the hit lists in query order (`SubjectHits::ByQuery`). The
+//!   first purge leaves the HSPs it keeps in context order, then the HSPs its second pass trimmed,
+//!   then those its first pass trimmed, each group in the reverse order of trimming; one query's
+//!   trims happen in the same relative order in both forms, so its HSPs come in the same relative
+//!   order, and the re-evaluation takes the same HSPs (the trimmed ones). The second purge orders
+//!   by context first and keeps, within a context, the input's relative order for its ties, so a
+//!   query's list after it is the serial list's part for that query; the score sort, the tree and
+//!   the e-values keep that per query. The hit lists take the subject's HSPs query by query, so
+//!   each query's final list is the serial one element for element.
 //!
-//! The queries are handed out to the threads from an atomic counter, the query with the most HSPs
-//! first (the counts are known before each stage), each thread with its own tree and alignment
-//! scratch; measured on 5,000 cDNAs, that order keeps 16 threads 0.99 busy where contiguous groups
-//! of queries kept them 0.66-0.79 busy. The owner loop with the look-ahead stays where a batch has
-//! fewer than two queries with HSPs or one query holds more than a quarter of the stage's HSPs (a
-//! long genome query: the loop's helpers then do better than the queries), and on the diagnostic
-//! paths (`-verbose`, LOSAT_DEBUG_BLASTN, BLEMIR_DEBUG, LOSAT_DEBUG_COORDS, the trace of
-//! `utils/blastn_trace`), which print in the loop's order. Each job of `run` makes its state
-//! (tree, alignment scratch) when it takes its first query, so a stage makes at most one state per
-//! job that found work. Each task's tree has the ranges of the tree it stands in for and that
-//! tree's grid once the task's HSPs need that many cells, else a grid sized by its HSPs
-//! (`x_group_grid_cells`: 64 cells per HSP; the grid only answers the tree's question, so its size
-//! changes no answer): a query with many HSPs gets no coarser grid than that tree's, and a query
-//! with few does not zero a grid sized by the batch's range.
+//! The queries are handed out from an atomic counter, the query with the most HSPs first (the
+//! counts are known before each stage), to the owner and the idle threads of the pool, each with
+//! its own tree and alignment scratch, made when it takes its first query (`run`); measured on
+//! 5,000 cDNAs, that order keeps 16 threads 0.99 busy where contiguous groups of queries kept them
+//! 0.66-0.79 busy. The owner loop stays (`plan`) where a stage has fewer than two queries with
+//! HSPs, or where one query holds more than a quarter of the stage's HSPs and the loop can have
+//! look-ahead helpers (a long genome query: the helpers then do better than the queries). A
+//! traceback counts as one that can; a preliminary loop can when it is the owner's serial call over
+//! two look-ahead windows of hits or more in a batch with the look-ahead (`x_ahead_window_for`;
+//! with `LOSAT_X_BNQGANY=0` the quarter alone decides). It also stays on the diagnostic paths
+//! (`-verbose`, LOSAT_DEBUG_BLASTN, BLEMIR_DEBUG, BLEMIR_DEBUG_WINDOW, LOSAT_DEBUG_COORDS, the
+//! trace of `utils/blastn_trace`), which print in the loop's order. Each task's tree has the ranges
+//! of the tree it stands in for and that tree's grid once the task's HSPs need that many cells,
+//! else a grid sized by its HSPs (`x_group_grid_cells`: 64 cells per HSP; the grid only answers the
+//! tree's question, so its size changes no answer): a query with many HSPs gets no coarser grid
+//! than that tree's, and a query with few does not zero a grid sized by the batch's range.
 //!
 //! The stages' bookkeeping follows the subject's HSPs, not the batch's queries (`Census`): what a
 //! stage plans, slices, runs and concatenates is its queries with HSPs, counted in a dense scratch
@@ -81,17 +87,22 @@
 //! subject for its HSPs, where a census of every query of the batch cost each subject with hits
 //! time and memory in proportion to the batch.
 //!
-//! A `-db` search's traceback (`database::traceback_listed`) runs these per-query jobs inside its
-//! parallel iterator over the listed sequences. Nesting cannot hang:
-//! a thread waiting in a join of a stage may take any job of the pool, but every job is finite
-//! except the look-ahead helpers (`utils/xahead.rs`), which end when their owner's loop ends, and
-//! that loop never waits on the pool (it only takes values; a per-query task runs without
-//! helpers). So no job waits for one below it on its own thread's stack.
+//! A `-db` search's traceback (`database::traceback_listed`) runs these per-query stages inside its
+//! parallel iterator over the listed sequences. Nesting cannot hang: the owner of a stage (`run`)
+//! and of a traceback's look-ahead or speculative batch runs no pool job while it waits; it blocks
+//! until the items other threads took have ended (`utils/xitems.rs`). A query's task runs without
+//! helpers, makes no pool call and waits for nothing, so it ends; so does a slot of a speculative
+//! batch; and a look-ahead helper ends with its owner's loop, which never waits on the pool. The
+//! preliminary loop's look-ahead helpers are waited for in the pool (`xahead::with_helpers`), where
+//! the owner may run another job: each is finite or such a helper of a loop on another thread.
 //!
-//! With `LOSAT_X_STATS`, `main` prints
-//! `[X_STATS] QGROUPPAR prelim= prelim_queries= traceback= traceback_queries= owner=` when a stage
-//! was planned: the stages run per query, the query tasks they ran and the stages with HSPs that
-//! kept the owner loop by the rule. With `LOSAT_WASI_THREADS_DEBUG=1` each stage run per query
+//! With `LOSAT_X_STATS`, `main` prints `[X_STATS] QGROUPPAR` when a stage was counted: `prelim=`
+//! and `traceback=` the stages run per query (from the start or after a cut), `prelim_queries=` and
+//! `traceback_queries=` their query tasks, `owner=` the times `plan` kept the owner loop, `uncut=`
+//! the preliminary stages under LOSAT_X_BNQGANY that ran to their end on the owner, `cut=` those
+//! cut for an idle thread whose rest ran per query, `cut_queries=` their tasks, `posts=` the jobs
+//! that asked for an idle thread (`x_ask.rs`) and `helper_items=` the tasks after a cut that
+//! another thread than the owner ran. With `LOSAT_WASI_THREADS_DEBUG=1` each stage run per query
 //! prints `[losat-thread-stage] program=blastn stage=prelim_queries|traceback_queries`. In the
 //! per-query form the `[TIMING]` steps inside the stages (alignment, purge passes, re-evaluation,
 //! final tree) are sums over the threads, while `gapped_extend` and `traceback_prune` stay the
@@ -99,9 +110,9 @@
 //! subject's chunk tasks) these are sums over the threads too, since each call adds its own wall
 //! time (`gapped_ns` is added once per call) while other subjects' stages run.
 //!
-//! The chunk's ungapped hits are grouped by query in place (a counting sort's destinations, 4
-//! bytes per hit, applied by swaps; the queries' next destinations in the thread's dense
-//! scratch), so the stage holds no second copy of them.
+//! The chunk's ungapped hits (and at a cut the HSPs kept) are grouped by query in place (a counting
+//! sort's destinations, 4 bytes per hit, applied by swaps; the queries' next destinations in the
+//! thread's dense scratch), so the stage holds no second copy of them.
 //!
 //! Programs that reach it: BLASTN only (megablast, dc-megablast, blastn, blastn-short), from
 //! `search_query_batch` (the subject loop, its subjects searched in parallel, and a `-db`
@@ -512,7 +523,7 @@ pub(super) fn sort_stable<T: Send>(
     items.sort_by(compare);
 }
 
-/// The line `main` prints at exit: the counters (with `LOSAT_X_STATS`, when a stage was planned).
+/// The line `main` prints at exit: the counters (with `LOSAT_X_STATS`, when a stage was counted).
 /// No NCBI counterpart: it prints counters and changes no value NCBI computes.
 pub(super) fn print_summary() {
     let planned = PRELIM.load(Ordering::Relaxed)

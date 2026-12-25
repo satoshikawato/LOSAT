@@ -192,13 +192,15 @@ use std::ops::RangeInclusive;
 /// `LOSAT_X_BNPVONCE` (the scan of a packed CSR table of 4^11 cells or fewer tests each word once,
 /// in the head's presence bits, `blastn/blast_engine/run.rs`) joined the set in the pull request
 /// that added it, after it was verified and timed with it on and off.
-/// `LOSAT_X_QGROUPPAR` (BLASTN's preliminary gapped loop and traceback of a subject searched on one
-/// thread run per query on the pool, `blastn/blast_engine/x_qgroup_par.rs`) joined the set in the
-/// pull request that added it, after it was verified and timed with it on and off.
-/// `LOSAT_X_BNQGANY` (BLASTN's gapped stages of every subject run per query on the pool, also
-/// while the pool searches subjects in parallel or a long subject's chunks as tasks,
+/// `LOSAT_X_QGROUPPAR` (BLASTN's preliminary gapped loop and traceback of a subject that its owner
+/// searches while the pool has nothing else run per query on the pool,
 /// `blastn/blast_engine/x_qgroup_par.rs`) joined the set in the pull request that added it, after
 /// it was verified and timed with it on and off.
+/// `LOSAT_X_BNQGANY` (also while the pool searches subjects in parallel, or a long subject's chunks
+/// as tasks: the traceback per query, and the preliminary gapped loop per query from the hit at
+/// which another thread of the pool is idle, `blastn/blast_engine/x_qgroup_par.rs`, `x_ask.rs`)
+/// joined the set in the pull request that added it, after it was verified and timed with it on and
+/// off.
 /// `LOSAT_X_BXCHUNKFLOW` (BLASTX's chunks of a split query searched one after another, each chunk's
 /// subjects as the subject flow on the whole pool, where each chunk has enough tasks for the pool,
 /// `blastx/x_subject_flow.rs`) joined the set in the pull request that added it, after it was

@@ -105,8 +105,9 @@ pub(super) fn ungapped_hsp_list(
 /// is `Some` when the hits are counted by query (`x_grouped`: LOSAT_X_QGROUPPAR, and the other
 /// threads of the pool have nothing to do, since this thread searches the batch's subjects itself),
 /// and `x_order` (the order of the tasks, over the census's groups) is `Some` only when the loop
-/// then runs per query (`x_qgroup_par::plan`, which then lays the census out). Any other list is
-/// sorted whole; its loop is cut when a thread comes (`gapped_hsp_list`).
+/// then runs per query from its first hit (`x_qgroup_par::plan`, which then lays the census out).
+/// Any other list is sorted whole; with LOSAT_X_BNQGANY its loop is cut when a thread of the pool
+/// is idle (`gapped_hsp_list`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1688-1692
 /// The end of NCBI's word finder (`BlastNaWordFinder`): the hits counted, then sorted. No NCBI
@@ -372,11 +373,11 @@ pub(super) fn x_prelim_extend(
     }
 }
 
-/// The preliminary gapped loop over one list of ungapped hits in score order: the
-/// chunk's on the owner (with the look-ahead helpers, whose scratch
-/// `x_helper_scratch` holds), or one query's (LOSAT_X_QGROUPPAR, no helpers). Returns
-/// the alignments run, the hits the tree held and, when `ask` found an idle thread, the index of
-/// the first hit left (`None` when the loop reached the list's end).
+/// The preliminary gapped loop over one list of ungapped hits in score order: the chunk's on the
+/// owner, or the rest of it after a cut that keeps the owner loop (both with the look-ahead
+/// helpers, whose scratch `x_helper_scratch` holds), or one query's (LOSAT_X_QGROUPPAR, no
+/// helpers). Returns the alignments run, the hits the tree held and, when `ask` found an idle
+/// thread, the index of the first hit left (`None` when the loop reached the list's end).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850
 /// Look-ahead for the preliminary loop. When the conditions below do not hold,
@@ -842,12 +843,13 @@ pub(super) fn verbose_gapped_line(
     );
 }
 
-/// What the gapped HSP list of one subject chunk (`gapped_hsp_list`) reads besides
-/// `GappedPrelim`: the query groups' census and order (`sort_ungapped_hits_for_gapped`; the order
-/// is `None` unless the loop runs per query, LOSAT_X_QGROUPPAR) and the start of the gapped stage's
-/// clock (`None` unless LOSAT_TIMING or `-verbose` reads it). The length that bounds a query group
-/// task's interval tree (the concatenated queries; the chunk's is `GappedPrelim::s_len`), the pool
-/// and the LOSAT_TIMING counters are the batch's (`GappedPrelim::batch`).
+/// What the gapped HSP list of one subject chunk (`gapped_hsp_list`) reads besides `GappedPrelim`:
+/// the query groups' census and order (`sort_ungapped_hits_for_gapped`; the order is `None` unless
+/// the loop runs per query from its first hit, LOSAT_X_QGROUPPAR) and the start of the gapped
+/// stage's clock (`None` unless LOSAT_TIMING or `-verbose` reads it). The length that bounds a
+/// query group task's interval tree (the concatenated queries; the chunk's is
+/// `GappedPrelim::s_len`), the pool and the LOSAT_TIMING counters are the batch's
+/// (`GappedPrelim::batch`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3830-3831
 /// The bounds of each query group task's tree are those of the chunk's tree. No NCBI counterpart

@@ -229,6 +229,21 @@ fn word_index_two_hit_api_matches_fresh_across_windows() {
         };
         let cases = [("40", 0), ("40", 3), ("8", 4), ("40", 0), ("0", 3)];
         let fresh = cases.map(|(w, i)| run(w, i));
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-606
+        with_database_direct_index(|| {
+            let mut prior = (0, 0);
+            for (j, (w, i)) in cases.into_iter().enumerate() {
+                assert_eq!(run(w, i), fresh[j], "direct {prefix} window={w} i={i}");
+                let now = database_direct_stats().unwrap();
+                if j == 0 || w == "0" {
+                    assert_eq!(now, prior);
+                } else {
+                    assert!(now.0 > prior.0);
+                }
+                prior = now;
+            }
+            assert!(prior.1 > 0);
+        });
         with_database_two_hit_index(|| {
             for (j, (w, i)) in cases.into_iter().enumerate() {
                 assert_eq!(run(w, i), fresh[j], "{prefix} window={w} i={i}");

@@ -294,6 +294,9 @@ struct BlastpPrelimValues<'a> {
 }
 
 struct BlastpSubjectScratch {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:64-115
+    #[cfg(feature = "experimental-db-skip")]
+    direct: Option<Box<super::x_seed_fused::direct::Block>>,
     offset_pairs: Vec<OffsetPair>,
     diag_array: Vec<DiagStruct>,
     diag_offset: i32,
@@ -516,6 +519,9 @@ fn print_blastp_timing(timing: &BlastpTiming, total_start: Option<Instant>) {
 impl BlastpSubjectScratch {
     fn new(offset_array_size: i32, diag_array_size: i32, window: i32, query_span: i32) -> Self {
         Self {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:64-115
+            #[cfg(feature = "experimental-db-skip")]
+            direct: None,
             offset_pairs: vec![
                 OffsetPair::default();
                 usize::try_from(offset_array_size)

@@ -533,6 +533,30 @@ impl BlastpPrelimKernel<'_> {
                 }
             };
         }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-606
+        // Keep the exact same candidate (including sentinel extension, context
+        // checks and diagonal updates) on both paths and with either cell width.
+        macro_rules! scan_standard {
+            ($aa:expr, $candidate:expr) => {{
+                #[cfg(feature = "experimental-db-skip")]
+                use blastp::x_seed_fused::direct::scan;
+                #[cfg(not(feature = "experimental-db-skip"))]
+                use blastp::x_seed_fused::x_scan_two_hit as scan;
+                scan(
+                    #[cfg(feature = "experimental-db-skip")]
+                    scratch.direct.as_deref_mut().map(|map| (map, s_idx)),
+                    $aa,
+                    subject_sequence,
+                    subject.aa_len,
+                    &mut scratch.diag_array,
+                    diag_mask,
+                    subject_diag_offset,
+                    window,
+                    word_size,
+                    $candidate,
+                )
+            }};
+        }
         // Another matrix than BLOSUM62 (items SC2b, SC2c): the same two-hit tests on the same
         // scans, with the extension of the matrix's byte-table walks (the sentinel walks of
         // `x_candidate_sent!` where the block and the subject pass their checks, else
@@ -604,55 +628,15 @@ impl BlastpPrelimKernel<'_> {
                     match &lookup {
                         BlastpRuntimeLookup::Aa(aa_lookup) if x_sent.is_some() => {
                             let (sent_query, sent_subject) = x_sent.expect("checked");
-                            blastp::x_seed_fused::x_scan_two_hit(
-                                aa_lookup,
-                                subject_sequence,
-                                subject.aa_len,
-                                &mut scratch.diag_array,
-                                diag_mask,
-                                subject_diag_offset,
-                                window,
-                                word_size,
-                                x_candidate_sent!(sent_query, sent_subject),
-                            )
+                            scan_standard!(aa_lookup, x_candidate_sent!(sent_query, sent_subject))
                         }
                         BlastpRuntimeLookup::Aa16(aa_lookup) if x_sent.is_some() => {
                             let (sent_query, sent_subject) = x_sent.expect("checked");
-                            blastp::x_seed_fused::x_scan_two_hit(
-                                aa_lookup,
-                                subject_sequence,
-                                subject.aa_len,
-                                &mut scratch.diag_array,
-                                diag_mask,
-                                subject_diag_offset,
-                                window,
-                                word_size,
-                                x_candidate_sent!(sent_query, sent_subject),
-                            )
+                            scan_standard!(aa_lookup, x_candidate_sent!(sent_query, sent_subject))
                         }
-                        BlastpRuntimeLookup::Aa(aa_lookup) => blastp::x_seed_fused::x_scan_two_hit(
-                            aa_lookup,
-                            subject_sequence,
-                            subject.aa_len,
-                            &mut scratch.diag_array,
-                            diag_mask,
-                            subject_diag_offset,
-                            window,
-                            word_size,
-                            x_candidate,
-                        ),
+                        BlastpRuntimeLookup::Aa(aa_lookup) => scan_standard!(aa_lookup, x_candidate),
                         BlastpRuntimeLookup::Aa16(aa_lookup) => {
-                            blastp::x_seed_fused::x_scan_two_hit(
-                                aa_lookup,
-                                subject_sequence,
-                                subject.aa_len,
-                                &mut scratch.diag_array,
-                                diag_mask,
-                                subject_diag_offset,
-                                window,
-                                word_size,
-                                x_candidate,
-                            )
+                            scan_standard!(aa_lookup, x_candidate)
                         }
                         BlastpRuntimeLookup::Compressed(compressed_lookup) => {
                             blastp::x_seed_fused_compressed::x_scan_two_hit_compressed(
@@ -743,54 +727,14 @@ impl BlastpPrelimKernel<'_> {
                     x_candidate,
                 );
             } else if let Some((sent_query, sent_subject, aa_lookup)) = x_sent16 {
-                blastp::x_seed_fused::x_scan_two_hit(
-                    aa_lookup,
-                    subject_sequence,
-                    subject.aa_len,
-                    &mut scratch.diag_array,
-                    diag_mask,
-                    subject_diag_offset,
-                    window,
-                    word_size,
-                    x_candidate_sent!(sent_query, sent_subject),
-                );
+                scan_standard!(aa_lookup, x_candidate_sent!(sent_query, sent_subject));
             } else if let Some((sent_query, sent_subject, aa_lookup)) = x_sent {
-                blastp::x_seed_fused::x_scan_two_hit(
-                    aa_lookup,
-                    subject_sequence,
-                    subject.aa_len,
-                    &mut scratch.diag_array,
-                    diag_mask,
-                    subject_diag_offset,
-                    window,
-                    word_size,
-                    x_candidate_sent!(sent_query, sent_subject),
-                );
+                scan_standard!(aa_lookup, x_candidate_sent!(sent_query, sent_subject));
             } else {
                 match &lookup {
-                    BlastpRuntimeLookup::Aa(aa_lookup) => blastp::x_seed_fused::x_scan_two_hit(
-                        aa_lookup,
-                        subject_sequence,
-                        subject.aa_len,
-                        &mut scratch.diag_array,
-                        diag_mask,
-                        subject_diag_offset,
-                        window,
-                        word_size,
-                        x_candidate,
-                    ),
+                    BlastpRuntimeLookup::Aa(aa_lookup) => scan_standard!(aa_lookup, x_candidate),
                     // EXPERIMENT (LOSAT_X_BPLK16): the same loop on the table of 16-bit hits.
-                    BlastpRuntimeLookup::Aa16(aa_lookup) => blastp::x_seed_fused::x_scan_two_hit(
-                        aa_lookup,
-                        subject_sequence,
-                        subject.aa_len,
-                        &mut scratch.diag_array,
-                        diag_mask,
-                        subject_diag_offset,
-                        window,
-                        word_size,
-                        x_candidate,
-                    ),
+                    BlastpRuntimeLookup::Aa16(aa_lookup) => scan_standard!(aa_lookup, x_candidate),
                     BlastpRuntimeLookup::Compressed(compressed_lookup) => {
                         blastp::x_seed_fused_compressed::x_scan_two_hit_compressed(
                             compressed_lookup,

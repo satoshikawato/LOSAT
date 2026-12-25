@@ -131,3 +131,32 @@ index, with no attempt to evict the operating system's page cache. CPU times
 use Linux scheduling statistics for the calling thread. Peak RSS covers the
 process through the last search, including retained outcomes. Counts refer to
 preliminary sequence reads only, not physical I/O or the final traceback.
+
+## Direct BLASTP position replay
+
+Use `losat::api::with_database_direct_index(|| { /* serial run_collect calls */ })`
+under the same Unix feature and immutable database constraints. The first
+eligible call builds the same positional index as the two-hit trial. On a
+warm block, set one bit for each subject position in the posting lists of
+the current query's active lookup cells. Walk set bits in ascending order,
+read three letters at each marked position to address its lookup cell, and
+feed every query offset in cell order to the existing per-hit diagonal
+test and extension callback. This path omits the old pair prefilter and
+full word enumeration. It still reads and validates each subject block,
+keeps sentinel checks, and does ordinary extension and traceback. Missing
+blocks, ineligible subjects and unhandled lookup shapes retain their scans.
+
+The query-local bitmap and row descriptors are discarded after each block.
+For at most 65,535 rows and 1,048,576 starts their payload is at most
+1.125 MiB (8 bytes per row, 8 bytes per rounded group of 64 starts).
+No vector of all query-subject pairs is allocated. The same 32 MiB cache
+budget applies. Use `database_direct_stats()` in the scope for cumulative
+replaced subject scans and selected subject starts, including rows with
+zero selected starts in the first counter. A start may have many query hits.
+
+The benchmark compares plain, positional screening and direct replay for
+30, 100, 300 and 900 residues. It requires every warm subject to reach the
+direct path in the direct runs. Three additional untimed comparisons check
+permuted sequences, repeated motifs and four-residue queries. The CLI
+freeze comparisons cover the builds. Warm replay is exercised separately
+by the API comparisons and a candidate-order and diagonal-state unit test.

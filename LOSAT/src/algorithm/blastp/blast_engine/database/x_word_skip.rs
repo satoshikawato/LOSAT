@@ -1,5 +1,5 @@
-//! The database driver for the optional serial index. No change to the selected lookup,
-//! preliminary kernel or final collectors.
+//! The optional serial index uses the current query lookup and normal collectors.
+//! Direct mode replaces word enumeration only, inside the preliminary kernel.
 use super::{
     block_subject, read_search_block, search_blocks, shared, BlastpDatabase, BlastpSubjectRef,
     BlastpSubjectResult, BlastpSubjectScratch, PrelimSink, BLOCK_BYTES,
@@ -51,6 +51,10 @@ where
             .filter(|_| database.seqdb().word_index.two_hit && table.width() == 3
                 && table.scheme() == 0 && window > 0)
             .map(|m| (lookup, m));
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:480-505
+        if database.seqdb().word_index.direct && pairs.is_none() {
+            return search_blocks(database, pool, window, new_scratch, process_subject, sink);
+        }
         return with_gate(3, table, |words| {
             search_by_words(
                 database,
@@ -100,6 +104,36 @@ where
     let mut result = BlastpSubjectResult::new(0);
     let mut next = 0;
     while let Some(range) = db.next_block(next, BLOCK_BYTES) {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1458
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:64-115
+        // Keep the block read for extension and validation. Install positions
+        // only on a later pass, never after a partial or failed build.
+        if let Some((lookup, _)) = pairs.filter(|_| db.word_index.direct) {
+            use crate::algorithm::blastp::x_seed_fused::direct::Block;
+            use std::sync::atomic::Ordering::Relaxed;
+            let block = read_search_block(db, range, database.program)?;
+            if let Some(index) = db.word_index.positions(range) {
+                let pv = match lookup {
+                    BlastpRuntimeLookup::Aa(t) => &t.pv,
+                    BlastpRuntimeLookup::Aa16(t) => &t.pv,
+                    _ => unreachable!("standard 3-mer gate"),
+                };
+                scratch.direct = Block::build(&index, &block, range.first_ordinal, pv);
+            } else {
+                db.word_index.record_positions(range, &block);
+            }
+            for i in 0..block.len() {
+                let ordinal = range.first_ordinal as usize + i;
+                process_subject(&mut scratch, ordinal, block_subject(&block, i), &mut result);
+                sink.add(&mut result);
+            }
+            if let Some(map) = scratch.direct.take() {
+                db.word_index.direct_rows.fetch_add(map.scans, Relaxed);
+                db.word_index.direct_starts.fetch_add(map.starts, Relaxed);
+            }
+            next = range.end_ordinal();
+            continue;
+        }
         let mut apply = |run: Run<'_>| -> Result<()> {
             match run {
                 Run::Read(part) => {

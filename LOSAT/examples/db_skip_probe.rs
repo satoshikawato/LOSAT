@@ -29,14 +29,19 @@ fn peak_rss_kib() -> u64 {
         .unwrap()
 }
 
-fn stats() -> (usize, usize, usize) {
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:64-112
+// Observe replacement of subject scans outside the time interval.
+fn stats() -> (usize, usize, usize, usize, usize) {
     #[cfg(all(feature = "experimental-db-skip", unix))]
     {
-        losat::api::database_index_stats().expect("missing database scope or view")
+        let (oids, residues, bytes) =
+            losat::api::database_index_stats().expect("missing database scope or view");
+        let (scans, positions) = losat::api::database_direct_stats().unwrap_or_default();
+        (oids, residues, bytes, scans, positions)
     }
     #[cfg(not(all(feature = "experimental-db-skip", unix)))]
     {
-        (0, 0, 0)
+        (0, 0, 0, 0, 0)
     }
 }
 
@@ -57,7 +62,7 @@ fn main() {
         let mut cpu = [0u64; 2];
         let mut hsps = 0;
         let mut reports = Vec::new();
-        let mut before = (0, 0, 0);
+        let mut before = (0, 0, 0, 0, 0);
         for (i, record) in queries.iter().enumerate() {
             let inputs = Inputs::database(std::slice::from_ref(record), db.as_str());
             let j = usize::from(i > 0);
@@ -68,6 +73,7 @@ fn main() {
             cpu[j] += thread_cpu_ns().saturating_sub(cpu_start);
             if i == 0 {
                 before = stats();
+                assert_eq!((before.3, before.4), (0, 0), "expected a cold first search");
             }
             hsps += outcome.hsps.len();
             reports.push(outcome);
@@ -80,9 +86,9 @@ fn main() {
         }
         writer.flush().unwrap();
         println!(
-            "SAMPLE {} {} {} {} {} {} {} {} {}",
+            "SAMPLE {} {} {} {} {} {} {} {} {} {} {}",
             timing[0], timing[1], after.0 - before.0, after.1 - before.1,
-            after.2, cpu[0], cpu[1], rss, hsps
+            after.2, cpu[0], cpu[1], rss, hsps, after.3 - before.3, after.4 - before.4
         );
     };
     match mode.as_str() {
@@ -92,6 +98,8 @@ fn main() {
         "words" => losat::api::with_database_word_index(run),
         #[cfg(all(feature = "experimental-db-skip", unix))]
         "pairs" => losat::api::with_database_two_hit_index(run),
+        #[cfg(all(feature = "experimental-db-skip", unix))]
+        "direct" => losat::api::with_database_direct_index(run),
         _ => panic!("build does not support mode {mode}"),
     }
 }

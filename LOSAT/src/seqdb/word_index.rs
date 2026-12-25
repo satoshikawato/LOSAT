@@ -162,7 +162,11 @@ pub(crate) struct WordIndex {
     cache: Mutex<Cache>,
     // A competing fill falls through. No reader waits on a DB decode.
     writer: Mutex<()>,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:64-115
     pub(crate) two_hit: bool,
+    pub(crate) direct: bool,
+    pub(crate) direct_rows: std::sync::atomic::AtomicUsize,
+    pub(crate) direct_starts: std::sync::atomic::AtomicUsize,
     pub(crate) residues_avoided: std::sync::atomic::AtomicUsize,
     pub(crate) protein_reads_avoided: std::sync::atomic::AtomicUsize,
     #[cfg(feature = "xstats")]
@@ -259,7 +263,10 @@ mod scope;
 #[cfg(unix)]
 pub(super) use scope::for_reopen;
 #[cfg(unix)]
-pub use scope::{database_index_stats, with_database_two_hit_index, with_database_word_index};
+pub use scope::{
+    database_direct_stats, database_index_stats, with_database_direct_index,
+    with_database_two_hit_index, with_database_word_index,
+};
 
 #[cfg(test)]
 #[path = "word_index_tests.rs"]

@@ -203,7 +203,8 @@ pub use crate::record::FastaRecord;
 // Experimental Rust-only reuse scope, not part of the stable API.
 #[cfg(all(feature = "experimental-db-skip", unix))]
 pub use crate::seqdb::word_index::{
-    database_index_stats, with_database_two_hit_index, with_database_word_index,
+    database_direct_stats, database_index_stats, with_database_direct_index,
+    with_database_two_hit_index, with_database_word_index,
 };
 pub use batches::{run_batches, Batch, Batches};
 pub(crate) use describe::parameters as described_parameters;

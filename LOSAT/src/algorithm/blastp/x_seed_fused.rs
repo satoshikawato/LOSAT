@@ -4421,6 +4421,11 @@ where
 // below blastp in the program layering, takes it too; blastp and blastx name it here.
 pub(crate) use crate::algorithm::common::x_context_table::XContextTable;
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-606
+#[cfg(feature = "experimental-db-skip")]
+#[path = "x_seed_direct.rs"]
+pub(super) mod direct;
+
 #[cfg(test)]
 #[path = "x_seed_fused_tests.rs"]
 mod tests;

@@ -59,6 +59,7 @@ impl View {
 #[derive(Default)]
 struct Scope {
     two_hit: bool,
+    direct: bool,
     current: Option<(View, Arc<WordIndex>)>,
 }
 
@@ -95,7 +96,7 @@ thread_local! {
 /// # }
 /// ```
 pub fn with_database_word_index<R>(work: impl FnOnce() -> R) -> R {
-    run_scope(false, work)
+    run_scope(false, false, work)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-573
@@ -103,7 +104,7 @@ pub fn with_database_word_index<R>(work: impl FnOnce() -> R) -> R {
 /// single-query BLASTP 3-letter searches with a positive window. Experimental.
 /// The same local immutable database requirement applies for the entire call.
 pub fn with_database_two_hit_index<R>(work: impl FnOnce() -> R) -> R {
-    run_scope(true, work)
+    run_scope(true, false, work)
 }
 
 /// Cumulative serial protein ordinals and residues omitted by the preliminary
@@ -125,14 +126,41 @@ pub fn database_index_stats() -> Option<(usize, usize, usize)> {
     .flatten()
 }
 
-fn run_scope<R>(two_hit: bool, work: impl FnOnce() -> R) -> R {
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:64-115
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-606
+/// Experimental serial BLASTP replay of matching database word positions.
+/// As for [with_database_two_hit_index], keep local database files immutable
+/// for the entire scope. The first search builds a bounded block index.
+/// Warm eligible 3-mer searches reuse it with each query's own lookup table.
+pub fn with_database_direct_index<R>(work: impl FnOnce() -> R) -> R {
+    run_scope(true, true, work)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:64-115
+/// Cumulative subject scans replaced and matching subject word starts actually
+/// visited in the active view. Each start can have several query offsets.
+pub fn database_direct_stats() -> Option<(usize, usize)> {
+    use std::sync::atomic::Ordering;
+    ACTIVE.try_with(|slot| {
+        let guard = slot.try_borrow().ok()?;
+        let (_, index) = guard.as_ref()?.current.as_ref()?;
+        Some((
+            index.direct_rows.load(Ordering::Relaxed),
+            index.direct_starts.load(Ordering::Relaxed),
+        ))
+    })
+    .ok()
+    .flatten()
+}
+
+fn run_scope<R>(two_hit: bool, direct: bool, work: impl FnOnce() -> R) -> R {
     struct Reset(Option<Scope>);
     impl Drop for Reset {
         fn drop(&mut self) {
             let _ = ACTIVE.try_with(|slot| slot.replace(self.0.take()));
         }
     }
-    let Ok(prior) = ACTIVE.try_with(|slot| slot.replace(Some(Scope { two_hit, current: None }))) else {
+    let Ok(prior) = ACTIVE.try_with(|slot| slot.replace(Some(Scope { two_hit, direct, current: None }))) else {
         return work();
     };
     let _reset = Reset(prior);
@@ -145,6 +173,7 @@ pub(in crate::seqdb) fn for_reopen(db: &SeqDb) -> Option<Arc<WordIndex>> {
         let mut guard = slot.try_borrow_mut().ok()?;
         let scope = guard.as_mut()?;
         let two_hit = scope.two_hit;
+        let direct = scope.direct;
         let current = &mut scope.current;
         let Some(view) = View::of(db) else {
             *current = None;
@@ -157,6 +186,7 @@ pub(in crate::seqdb) fn for_reopen(db: &SeqDb) -> Option<Arc<WordIndex>> {
         }
         let mut index = WordIndex::default();
         index.two_hit = two_hit;
+        index.direct = direct;
         let index = Arc::new(index);
         *current = Some((view, Arc::clone(&index)));
         Some(index)

@@ -6114,9 +6114,9 @@ impl ListedTitles<'_> {
     /// `shared::refuse_sorted_joined_hits` of the hits `hit_list` of query `query`, whose HSPs
     /// `hsps` makes (each with the rank of its subject, in the order of the rows, with its values
     /// `scores`) and the pairwise report sorts by `sort`: two subjects with parsed Seq-ids that the
-    /// sort puts next to each other with matching Seq-align ids are refused where they are not copies of one
-    /// record. Each subject is asked with the record that the writer joins by (`written_subject`
-    /// of `shown`, the records that `check_parsed_reports` returns, and the loads of its reports),
+    /// sort puts next to each other with matching Seq-align ids are refused where they are not
+    /// copies of one record. Each subject is asked with the record that the writer joins by
+    /// (`written_subject` of `shown`, the records that `check_parsed_reports` returns, and the loads of its reports),
     /// as the check of the search's order asks it. Where no subject has parsed Seq-ids or no two
     /// have matching ones, `hsps` is not called.
     pub(super) fn refuse_sorted_joined_hits<I, T>(

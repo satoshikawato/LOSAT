@@ -2033,11 +2033,7 @@ pub(super) fn reported_subjects(
                 shared::refuse_sorted_joined_hits(
                     query,
                     subjects(),
-                    || {
-                        pairwise_hits(lists(), |rank| {
-                            shared::x_nucleotide_length(&database.db, ordinals[rank], PROGRAM)
-                        })
-                    },
+                    || pairwise_hits(lists(), |rank| Ok(lengths[rank])),
                     |scores| *scores,
                     |rank| {
                         let rank = rank as usize;

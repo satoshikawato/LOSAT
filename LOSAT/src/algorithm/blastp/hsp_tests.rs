@@ -464,10 +464,6 @@ fn test_compo_heap_would_insert_uses_ncbi_score_and_subject_tie_breakers() {
 }
 
 /// A fixed xorshift sequence below `bound`.
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
 fn xorshift_below(state: &mut u64, bound: usize) -> usize {
     *state ^= *state << 13;
     *state ^= *state >> 7;

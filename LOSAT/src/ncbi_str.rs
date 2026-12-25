@@ -501,6 +501,17 @@ pub(crate) fn string_to_uint_base(s: &[u8], base: u32) -> Result<u32, NcbiExcept
         .map_err(|_| convert_error(s, "unsigned int", "overflow", STRING_TO_UINT_OVERFLOW, 0))
 }
 
+/// [`parse_escapes`] that borrows `str` where it holds no backslash: every escape starts with one
+/// (NCBI's loop copies the string from its last escape to the end, so a string without one is the
+/// result, of which NCBI returns a copy). The archive's import reads a subject's `DefLine` with it
+/// (`report::archive::read::queries`).
+pub(crate) fn parse_escapes_borrowed(str: &[u8]) -> Result<Cow<'_, [u8]>, &'static str> {
+    match find_byte(str, b'\\') {
+        None => Ok(Cow::Borrowed(str)),
+        Some(_) => parse_escapes(str).map(Cow::Owned),
+    }
+}
+
 /// `NStr::ParseEscapes` with its default mode (`eEscSeqRange_Standard`), as makeblastdb's
 /// title (`writedb::fasta_source::title`) and NCBI's registry reader
 /// (`blastinput::ncbi_registry`) call it. An error is the message of NCBI's `CStringException`

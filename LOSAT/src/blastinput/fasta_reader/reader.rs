@@ -11,6 +11,7 @@ use super::{FastaRecord, ReadError, ReaderConfig, UpperRecord};
 use crate::ncbi_str::{
     is_blank, is_space, truncate_spaces, truncate_spaces_begin, truncate_spaces_end,
 };
+use crate::utils::byte_search::find_first;
 
 /// The kinds of reader problems (`ILineError::EProblem`) that LOSAT meets, for
 /// `PostWarning`'s list of ignored problems.
@@ -228,7 +229,9 @@ pub(crate) fn plain_title(defline: &[u8]) -> Option<&[u8]> {
 /// The title of the defline line `defline` that `ParseDefline` takes from `title_start` (after the
 /// `>` without `fNoParseID`, `plain_title`; after the first word with the ids parsed,
 /// `-parse_deflines`): from the first byte there that is not a space up to the first control byte
-/// after it, which the record's title is once `parse_title` trims it; `None` for spaces only.
+/// after it, which the record's title is once `parse_title` trims it; `None` for spaces only. The
+/// control byte is searched a block at a time (`find_first`, LOSAT's speed only; NCBI's loop tests
+/// each byte).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta_reader_utils.cpp:200-216
 pub(crate) fn title_from(defline: &[u8], title_start: usize) -> Option<&[u8]> {
@@ -243,9 +246,7 @@ pub(crate) fn title_from(defline: &[u8], title_start: usize) -> Option<&[u8]> {
     }
     let end = title_start
         + 1
-        + defline[title_start + 1..]
-            .iter()
-            .position(|&byte| byte < b' ')
+        + find_first(&defline[title_start + 1..], |byte| byte < b' ')
             .unwrap_or(len - title_start - 1);
     Some(&defline[title_start..end])
 }

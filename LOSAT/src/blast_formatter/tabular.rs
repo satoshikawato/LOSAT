@@ -1117,6 +1117,46 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     /// asked once with the keys that the adds made (`with_query_ids`), for
     /// `shown_bioseq` and `QueryLookups::block_query_found`.
     bioseqs_found: Vec<[u32; 2]>,
+    /// Which Bioseqs of the scope hold binary definition lines (`Bioseq::binary_deflines`),
+    /// found in one pass over the queries' and the `-subject` Bioseqs at the first read that
+    /// extracts them (`SubjectSource::builds_deflines`).
+    deflines_held: OnceCell<DeflinesHeld>,
+}
+
+/// The Bioseqs of a scope that hold binary definition lines (`Bioseq::binary_deflines`): the
+/// indices, in order, of the queries whose Bioseq holds them and of the `-subject` Bioseqs
+/// that do (`ScopeBioseqs::deflines_held`).
+#[derive(Debug)]
+struct DeflinesHeld {
+    queries: Vec<usize>,
+    subjects: Vec<usize>,
+}
+
+impl DeflinesHeld {
+    /// The queries (`queries`, by their Bioseq) and the `-subject` Bioseqs (`subjects`) that hold
+    /// binary definition lines, walked once.
+    fn of(queries: &[QueryEntry<'_>], subjects: &[Bioseq<'_>]) -> Self {
+        let holds = |bioseq: Bioseq<'_>| bioseq.binary_deflines().is_some();
+        DeflinesHeld {
+            queries: (0..queries.len())
+                .filter(|&at| queries[at].bioseq().is_some_and(holds))
+                .collect(),
+            subjects: (0..subjects.len())
+                .filter(|&at| holds(subjects[at]))
+                .collect(),
+        }
+    }
+
+    /// Whether the request Bioseq of `source` (a query's or a `-subject` Bioseq) is one of those
+    /// that hold binary definition lines; a database sequence's and a hit's without a Bioseq are
+    /// not request Bioseqs.
+    fn includes(&self, source: &SubjectSource) -> bool {
+        match source {
+            SubjectSource::Query(at) => self.queries.binary_search(at).is_ok(),
+            SubjectSource::Bioseq(at) => self.subjects.binary_search(at).is_ok(),
+            SubjectSource::Database { .. } | SubjectSource::NoBioseq(_) => false,
+        }
+    }
 }
 
 /// [`ScopeBioseqs::bioseqs_found`] where the scope finds no one query Bioseq.
@@ -1254,6 +1294,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             added_handles: OnceCell::new(),
             handles: handles.map(RefCell::new),
             bioseqs_found: Vec::new(),
+            deflines_held: OnceCell::new(),
         };
         // After every add: what the scope finds for each query Bioseq's two ids asked above (none
         // for a query location or a query without its Bioseq in the request). No handle blocks
@@ -1869,6 +1910,9 @@ impl LoaderState {
 #[derive(Default)]
 pub(super) struct LoaderRun {
     state: std::cell::RefCell<LoaderState>,
+    /// Whether the current object's report read a subject's Bioseq in a way that builds the
+    /// classes of the definition lines ([`Self::subjects_read`]).
+    subjects_read: std::cell::Cell<bool>,
 }
 
 impl LoaderRun {
@@ -1877,6 +1921,47 @@ impl LoaderRun {
     /// handle's).
     pub(super) fn next_object(&self) {
         self.state.borrow_mut().flush_pending();
+        self.subjects_read.set(false);
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-752
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-837
+    /// Whether the report of the current object read a subject's Bioseq in a way that builds the
+    /// classes of the subject's definition lines (`note_subject_read`, `note_subjects_read`,
+    /// `archive::Formatted::reads_subjects`): its prefetch loaded a database sequence
+    /// (`prefetch_object`), a table's row read its subject's Bioseq
+    /// (`TabularSpec::subject_fetch`; `slen` reads the length alone), a pairwise report's
+    /// description table or alignment display showed its hit
+    /// (`pairwise::note_shown_subjects_read`), or another report wrote its hit (SAM, the XML and
+    /// JSON reports, the organism report): a database sequence at any of them, a request Bioseq
+    /// with binary definition lines where the read extracts them ([`SubjectRead::Extracts`]).
+    pub(super) fn subjects_read(&self) -> bool {
+        self.subjects_read.get()
+    }
+
+    /// The current object's report read the subject `source` as `how` reads it, which builds the
+    /// classes of the definition lines where the read does (`SubjectSource::builds_deflines`;
+    /// [`Self::subjects_read`]): a report that reads one subject at a time, such as a table's row.
+    /// Inlined with no iterator, as a table asks it at each row (through the iterator of
+    /// [`Self::note_subjects_read`], out of line, a table of 500 rows whose reads build no
+    /// definition line cost 15 to 18 instructions a row).
+    #[inline(always)]
+    pub(super) fn note_subject_read(&self, source: &SubjectSource, how: SubjectRead<'_, '_, '_>) {
+        if !self.subjects_read.get() && source.builds_deflines(how) {
+            self.subjects_read.set(true);
+        }
+    }
+
+    /// [`Self::note_subject_read`] for the subjects `read`, which a report reads at once (the
+    /// prefetch, the shown hits of a pairwise report's query).
+    pub(super) fn note_subjects_read<'s>(
+        &self,
+        read: impl IntoIterator<Item = &'s SubjectSource>,
+        how: SubjectRead<'_, '_, '_>,
+    ) {
+        if !self.subjects_read.get() && read.into_iter().any(|source| source.builds_deflines(how)) {
+            self.subjects_read.set(true);
+        }
     }
 
     /// `f`, whose lookups are of a hit that NCBI's report does not look up
@@ -2460,6 +2545,27 @@ impl<'r> QueryLookups<'r> {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:258
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2302
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1262-1268
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:844-847
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-752
+/// How a report reads a subject's Bioseq ([`SubjectSource::builds_deflines`]).
+#[derive(Clone, Copy)]
+pub(super) enum SubjectRead<'s, 'b, 'r> {
+    /// It loads the Bioseq alone: the prefetch, SAM, a table's row without a field that reads
+    /// the definition lines (`TabularSpec::reads_defline`), the merged alignment display of
+    /// outfmt 1 to 4 but where `Extracts` says.
+    Loads,
+    /// It also extracts the Bioseq's binary definition lines (`CSeqDB::ExtractBlastDefline`), a
+    /// request Bioseq's from the Bioseqs of the scope: the pairwise report's description table,
+    /// the alignment display of outfmt 0, that of outfmt 1 to 4 only under `-html` for a hit whose
+    /// row in that view has a local id, the id through which the view first reached its Bioseq
+    /// (`pairwise::note_shown_subjects_read`), a table's row with a field that reads them, the XML
+    /// and JSON reports, the organism report.
+    Extracts(&'s ScopeBioseqs<'b, 'r>),
+}
+
 /// Where a subject of the object's rows comes from.
 pub(super) enum SubjectSource {
     /// A database sequence: its OID, ordinal id and header.
@@ -2484,6 +2590,44 @@ pub(super) enum SubjectSource {
 }
 
 impl SubjectSource {
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:392-395
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:406
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1067-1068
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1195-1263
+    /// Whether the report's read `read` of the subject builds the class of NCBI's definition lines
+    /// (`LoaderRun::note_subject_read`): every read of a database sequence, whose definition
+    /// lines the database's loader builds; a read that extracts the binary definition lines
+    /// ([`SubjectRead::Extracts`]) of a query Bioseq or a `-subject` Bioseq that holds them
+    /// (`Bioseq::binary_deflines`, which `CSeqDB::ExtractBlastDefline` deserializes for any
+    /// handle; the scope's Bioseqs that hold them are found once, `ScopeBioseqs::deflines_held`).
+    /// The loader finds no OID for an id that no Bioseq holds and loads nothing for it, and the
+    /// scope gives a query Bioseq or a `-subject` Bioseq without the loader. Inlined into each
+    /// asker, as a table asks it at each row (`held_in`).
+    #[inline(always)]
+    pub(super) fn builds_deflines(&self, read: SubjectRead<'_, '_, '_>) -> bool {
+        match (self, read) {
+            (SubjectSource::Database { .. }, _) => true,
+            (SubjectSource::Bioseq(_) | SubjectSource::Query(_), SubjectRead::Extracts(scope)) => {
+                self.held_in(scope)
+            }
+            (SubjectSource::Bioseq(_) | SubjectSource::Query(_), SubjectRead::Loads)
+            | (SubjectSource::NoBioseq(_), _) => false,
+        }
+    }
+
+    /// Whether the query Bioseq or `-subject` Bioseq of this source is one of the scope's that hold
+    /// binary definition lines (`ScopeBioseqs::deflines_held`, found at the first ask). Not
+    /// inlined, so that [`Self::builds_deflines`], which a table asks at each row, decides a read
+    /// that loads the subject alone or reads a database sequence in line (out of line, that call
+    /// cost a table of 500 rows that reads no definition line 9,000 instructions).
+    #[inline(never)]
+    fn held_in(&self, scope: &ScopeBioseqs<'_, '_>) -> bool {
+        scope
+            .deflines_held
+            .get_or_init(|| DeflinesHeld::of(scope.queries, scope.subjects))
+            .includes(self)
+    }
+
     /// The subject of the Seq-align id `id` that no Bioseq of the request and no database
     /// sequence holds (the caller's lookups): [`SubjectSource::NoBioseq`] where NCBI asks no
     /// server for it (`asks_no_server`), `None` where it asks NCBI's servers.
@@ -4262,6 +4406,15 @@ pub(super) fn print_object(
     // frame).
     let mut looked_up = prefetched;
     let lookups = [false, true].map(|std_seg| spec.subject_lookup_rows(row_program, std_seg));
+    let fetches = [false, true].map(|std_seg| spec.subject_fetch_rows(row_program, std_seg));
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:844-847
+    // How a row that looks its subject up reads it: the subject block also extracts the
+    // definition lines where a field reads them (the object's field list, one for its rows).
+    let subject_read = if spec.reads_defline() {
+        SubjectRead::Extracts(&scope)
+    } else {
+        SubjectRead::Loads
+    };
     if prefetched {
         sink.lookup(&mut Vec::new())?;
     }
@@ -4341,6 +4494,11 @@ pub(super) fn print_object(
             if !looked_up && planned.looks_up_subject(&spec, lookup) {
                 looked_up = true;
                 sink.lookup(&mut out)?;
+            }
+            if planned.looks_up_subject(&spec, fetches[usize::from(std_row)]) {
+                inputs
+                    .loaders
+                    .note_subject_read(&subjects.sources[s_idx], subject_read);
             }
             let hsp = if row.caught {
                 caught_hsp(&planned)
@@ -5617,7 +5775,12 @@ pub(super) fn prefetch_object<'db, 'r>(
     {
         return Ok(PrefetchRun::THREW);
     }
-    if subjects.prefetch(inputs, scope, &ids)?
+    let finds_none = subjects.prefetch(inputs, scope, &ids)?;
+    // Its loads read the database sequences among the subjects they took.
+    inputs
+        .loaders
+        .note_subjects_read(&subjects.sources, SubjectRead::Loads);
+    if finds_none
         && !keep_held(
             &mut ids,
             aligns(),

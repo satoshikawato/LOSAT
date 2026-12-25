@@ -8,11 +8,11 @@ import type { ReactorAsset } from './assets.js';
  * Milliseconds without a byte (the answer's headers, or the next chunk of its body) after which a request is given up. Not
  * a limit on the download: a slow connection that still delivers is never given up. Longer than the pauses of a poor
  * connection that recovers by itself (a handover between networks, a few lost packets sent again), and longer than the
- * 20 seconds for which Chromium holds a request for a part of a file back while another request of the browser (a second
- * tab, the page's other worker) still writes the whole file to its HTTP cache; then it sends the request past the cache
- * (measured with Chromium 159: the first byte after 20.3 s). At 20 seconds each such request would be given up just before
- * its answer. With three requests a connection that is dead is named after a minute and a half. After the computer slept
- * the time may have passed at once: that costs one request.
+ * 20 seconds for which Chromium may hold a request back while another request of the browser (a second tab, the page's
+ * other worker) still writes the same file to its HTTP cache; then it sends the request past the cache (measured with
+ * Chromium 159: the first byte after 20.3 s). At 20 seconds such a request would be given up just before its answer, and
+ * count as one that brought nothing (the next one was answered at once). With three requests a connection that is dead is
+ * named after a minute and a half. After the computer slept the time may have passed at once: that costs one request.
  */
 export const DOWNLOAD_STALL_MS = 30_000;
 

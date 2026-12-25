@@ -153,15 +153,18 @@ impl RepeatFilter {
     /// Opens the database where the search whose queries it masks is about to start its threads
     /// (`blast_engine::search_after_formatter`: after NCBI's check of the XInclude formats, so that
     /// a search that ends there reads no file of it, line D35-E1), held for the first repeat search
-    /// (`take_opening`), and makes the room for the files that the search opens while its threads
-    /// run (`SeqDb::reserve_on_demand_files`): those of this database (the header and sequence
-    /// files of its volumes: the repeat search looks up no Seq-id and no taxonomy name), and those
-    /// that the search's own database `beside` (with whether it is masked; `None` for a search of
-    /// `-subject`) has not opened yet. That database's room, made before this opening from a lower
-    /// descriptor (`common::database::restrict_database`), does not hold this database's files;
-    /// this room holds both. Each repeat search after the first opens the database again once the
-    /// one before has closed it: the files held here, which it opens again, are below the room. A
-    /// database that does not open keeps its error for the first repeat search and makes no room.
+    /// (`take_opening`), and makes the room for the files that the search opens whatever its hits
+    /// while its threads run (`SeqDb::reserve_on_demand_files`): those of this database, each
+    /// volume's header file, which the check of the first headers where the repeat search makes
+    /// its formatter reads (`BlastnDatabase::read_at_formatter`), and its sequence file, which the
+    /// repeat search's scan reads (it applies no list; it looks up no Seq-id and no taxonomy
+    /// name), and those that the search's own database `beside` (with whether it is masked; `None`
+    /// for a search of `-subject`) has not opened yet. That database's room, made before this
+    /// opening from a lower descriptor (`common::database::restrict_database`), does not hold this
+    /// database's files; this room holds both. Each repeat search after the first opens the
+    /// database again once the one before has closed it: the files held here, which it opens
+    /// again, are below the room. A database that does not open keeps its error for the first
+    /// repeat search and makes no room.
     pub(crate) fn open_before_threads(&self, beside: Option<(&crate::seqdb::SeqDb, bool)>) {
         let mut slot = self
             .opened

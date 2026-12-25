@@ -4166,17 +4166,17 @@ impl SeqDb {
         &self.volumes
     }
 
-    // No NCBI counterpart: the process's room for every file that a search opens at its first use
-    // while its threads run (`SeqDb::on_demand_files`), made before the threads start
-    // (`file::reserve_descriptors`); no file is opened.
+    // No NCBI counterpart: the process's room for the files that a search opens whatever its hits,
+    // at their first use while its threads run (`SeqDb::on_demand_files`), made before the threads
+    // start (`file::reserve_descriptors`); no file is opened.
     /// Makes room, before a search's threads start (those of a library call's run pool start at
     /// its first search too: `utils::threading::with_run_pool`), for the files that the search
-    /// opens after this and keeps open, of those that it opens whatever its hits
-    /// (`on_demand_files`, `masked` and `profiles` as there), and for those of the database
-    /// `beside` (with whether that one is masked, its profiles `SearchProfiles::None`), counted by
-    /// that database's `on_demand_files`: blastn's `-filtering_db` repeat database, which opens
-    /// after this and before the threads start, makes its room with the files that the search's
-    /// own database has not opened yet (`RepeatFilter::open_before_threads`); `None` elsewhere.
+    /// opens after this whatever its hits (`on_demand_files`, `masked` and `profiles` as there),
+    /// and for those of the database `beside` (with whether that one is masked, its profiles
+    /// `SearchProfiles::None`), counted by that database's `on_demand_files`: blastn's
+    /// `-filtering_db` repeat database, which opens after this and before the threads start, makes
+    /// its room with the files that the search's own database has not opened yet
+    /// (`RepeatFilter::open_before_threads`); `None` elsewhere.
     /// The last step of a search's preparation of its database (`restrict_database` of the search
     /// programs), after its list and its mask.
     /// Deltablast's domain database is prepared while the pool of the search runs, the CLI's too:
@@ -4201,10 +4201,9 @@ impl SeqDb {
         }
     }
 
-    /// The count of the files that a search of this database opens after its preparation and
-    /// keeps open (`reserve_on_demand_files`), of those that it opens whatever its hits, where
-    /// they are not open yet (they are then below the room's first descriptor), the one sum of its
-    /// parts:
+    /// The count of the files that a search of this database opens after its preparation whatever
+    /// its hits (`reserve_on_demand_files`), where they are not open yet (they are then below the
+    /// room's first descriptor), the one sum of its parts:
     /// - for each volume its header file, and where the volume holds a sequence of the search
     ///   (the alias files' ranges and the list applied: `OidMap::any_in`) its sequence file, but
     ///   none of an RPS volume, whose search reads the mapped `.rps`

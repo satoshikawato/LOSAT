@@ -273,16 +273,16 @@ impl Volume {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:117-134
-    /// The files of the volume that a search opens after its preparation, of those that it opens
-    /// whatever its hits, and keeps open to its end, where they are not open yet (they are then
-    /// below the room's first descriptor: `SeqDb::on_demand_files`); it opens none. The names are
-    /// those of a nucleotide database (`p` in place of `n` for a protein one), each opened at its
-    /// first use (`Volume::lazy_file`), as NCBI's `x_OpenSeqFile` and `x_OpenHdrFile` open them:
+    /// The files of the volume that a search opens after its preparation whatever its hits, where
+    /// they are not open yet (they are then below the room's first descriptor:
+    /// `SeqDb::on_demand_files`); it opens none. The names are those of a nucleotide database (`p`
+    /// in place of `n` for a protein one), each opened at its first use (`Volume::lazy_file`), as
+    /// NCBI's `x_OpenSeqFile` and `x_OpenHdrFile` open them:
     /// - the header file `.nhr` (`hdr`) where the volume has sequences: the check of the first
-    ///   headers where the search makes its formatter reads it and closes it again
-    ///   (`SeqDb::has_parsed_seqids`), and the reports open it at their first read of a header of
-    ///   the volume and keep it, for each volume with a reported subject, which the room cannot
-    ///   know before the search: counted for each volume;
+    ///   headers where the search makes its formatter opens it whatever the hits, reads it and
+    ///   closes it again (`SeqDb::has_parsed_seqids`), and the reports open it again at their
+    ///   first read of a header of the volume and keep it to the search's end (for each volume
+    ///   with a reported subject);
     /// - with `sequences`, the sequence file `.nsq` (`seq`), which the search's scan opens at its
     ///   first read of a sequence of the volume (`SeqDb::search_scan_open_error`): the caller
     ///   gives it for a volume that holds a sequence of the search.

@@ -867,11 +867,12 @@ pub(super) struct ReportedPrefetch {
     pub(super) answers: crate::report::db_subject::FormatAnswers,
     /// With more than one throw answer, each answer's records (`shown_records` and
     /// `scoped_records` of its formats' reports, `check_call_reports`), by answer; `None` for an
-    /// answer none of whose formats stays. Empty with one answer (`shown_records`). And what
-    /// NCBI's run reads of each reported subject, by rank, for the formats of each answer whose
-    /// check made them (`check_answer_reports`' `RunReads`; `AnswerRecords::reads_of`), which the
-    /// pairwise reports' checks of their shown titles take (line RG-XT item X7-2h-U12, U10G's
-    /// KNOWN 1 in BLASTP and psiblast): with one answer an entry of those reads alone.
+    /// answer none of whose formats stays; with one answer the records are the call's
+    /// (`shown_records`). And what NCBI's run reads of each reported subject, by rank, for the
+    /// formats of each answer whose check made them (`check_answer_reports`' `RunReads`;
+    /// `AnswerRecords::reads_of`), which the pairwise reports' checks of their shown titles take
+    /// (line RG-XT item X7-2h-U12, U10G's KNOWN 1 in BLASTP and psiblast). Empty where the call has
+    /// one answer whose check made no reads (the default path).
     pub(super) answer_records: AnswerRecords,
 }
 
@@ -3237,9 +3238,10 @@ fn check_call_reports<'r>(
     // Each answer's records and what the run reads of each rank (each check of an answer reads
     // the same), kept apart from the checks' results and only where a check made reads or the
     // call has more than one answer (`AnswerRecords`): the default path, where every subject is
-    // loaded, allocates nothing for them and its prefetch is dev's size (p4ab of cb9ed2d8fa, rows
-    // bp5 and dl2: a vector per call and a larger record per answer; review RVU12E N16: a field
-    // of its own, 24 bytes more in each prefetch that a psiblast or deltablast round keeps).
+    // loaded, allocates nothing for them and its prefetch has no room of their own for them (p4ab
+    // of cb9ed2d8fa, rows bp5 and dl2: a vector per call and a larger record per answer; review
+    // RVU12E N16: a field of their own made each prefetch that a psiblast or deltablast round
+    // keeps on the heap 24 bytes larger).
     let mut answer_records = AnswerRecords::default();
     let walked = crate::report::query_bioseq::per_answer(
         &writers,

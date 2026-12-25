@@ -115,11 +115,12 @@ fn reused_segments_keep_no_stale_wide_start() {
     assert_reads(&segments, &[0, 7]);
 }
 
-// The HSP check of blast_formatter's pairwise reports (`hsp_core`) compares the starts of the
-// segments that the writers make (`push_starts`) with the archive's Dense-seg's as stored starts,
-// cells and side lists: equal exactly where every start is equal (as the starts read back
-// compare), across NCBI's -1, the greatest start a cell holds, the escaped starts 2^32 - 2,
-// 2^32 - 1 and 5e9 at either cell, and lists of another length.
+// The HSP check of blast_formatter's pairwise reports (`HspCore::check_edit_script`, which
+// `validate_object_hits` runs) compares the starts of the segments that the writers make
+// (`push_starts`) with the archive's Dense-seg's as stored starts, cells and side lists: equal
+// exactly where every start is equal (as the starts read back compare), across NCBI's -1, the
+// greatest start a cell holds, the escaped starts 2^32 - 2, 2^32 - 1 and 5e9 at either cell, and
+// lists of another length.
 #[test]
 fn stored_starts_compare_as_their_starts() {
     const ONE: [SubjectPos; 8] = [

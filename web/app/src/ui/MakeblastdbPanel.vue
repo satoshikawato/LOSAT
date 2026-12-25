@@ -19,6 +19,7 @@ import ParameterField from './ParameterField.vue';
 import ParameterForm from './ParameterForm.vue';
 import ToolRunBar from './ToolRunBar.vue';
 import ToolRunFiles from './ToolRunFiles.vue';
+import { inListRow, useKeepFocus } from './useKeepFocus';
 import { useStore } from './useStore';
 
 const props = defineProps<{
@@ -63,6 +64,21 @@ const dragging = ref(false);
 const inputFilesInput = ref<HTMLInputElement | null>(null);
 const dbFilesInput = ref<HTMLInputElement | null>(null);
 const dbFolderInput = ref<HTMLInputElement | null>(null);
+const fastaBox = ref<HTMLTextAreaElement | null>(null);
+const pasteTools = ref<HTMLElement | null>(null);
+const openInput = ref<HTMLButtonElement | null>(null);
+const inputList = ref<HTMLElement | null>(null);
+
+/**
+ * Clear goes as it empties the box, and an input's Remove with its row: the focus on Clear goes to the box, and on a
+ * Remove to the Remove of the file now in its place, else of the last file, else to Open FASTA files… (Open files…),
+ * and not to the page's body (WA2-AX-04).
+ */
+const inInputs = inListRow(inputList, 'button', () => openInput.value);
+useKeepFocus(
+  (focus) => (pasteTools.value?.contains(focus) === true ? () => fastaBox.value : inInputs(focus)),
+  (target) => target()?.focus(),
+);
 
 function picked(event: Event): File[] {
   const input = event.target as HTMLInputElement;
@@ -196,6 +212,7 @@ announceMessages(() => state.value.message);
           <div class="param-control fill">
             <textarea
               id="mk-fasta-input"
+              ref="fastaBox"
               rows="5"
               spellcheck="false"
               placeholder="Enter FASTA sequences"
@@ -203,7 +220,7 @@ announceMessages(() => state.value.message);
               data-testid="mk-fasta-input"
               @input="draft.setFastaPaste(($event.target as HTMLTextAreaElement).value)"
             />
-            <div v-if="state.fastaPaste !== ''" class="wm-paste-tools">
+            <div v-if="state.fastaPaste !== ''" ref="pasteTools" class="wm-paste-tools">
               <button type="button" class="link" data-testid="mk-fasta-clear" @click="draft.setFastaPaste('')">Clear</button>
             </div>
           </div>
@@ -215,7 +232,7 @@ announceMessages(() => state.value.message);
             <template v-else>Input files <OptionName class="flag" name="-in" /></template>
           </span>
           <div class="param-control dropzone">
-            <button type="button" data-testid="mk-open-input" @click="inputFilesInput?.click()">
+            <button ref="openInput" type="button" data-testid="mk-open-input" @click="inputFilesInput?.click()">
               {{ inputType === 'fasta' ? 'Open FASTA files…' : 'Open files…' }}
             </button>
             <input
@@ -233,7 +250,7 @@ announceMessages(() => state.value.message);
           </div>
         </div>
 
-        <ul v-if="state.inputFiles.length > 0" class="sources" data-testid="mk-input-list">
+        <ul v-if="state.inputFiles.length > 0" ref="inputList" class="sources" data-testid="mk-input-list">
           <li v-for="(entry, index) in state.inputFiles" :key="entry.key" class="source">
             <div class="source-head">
               <strong class="source-name" :data-testid="`mk-input-name-${index}`">{{ entry.name }}</strong>

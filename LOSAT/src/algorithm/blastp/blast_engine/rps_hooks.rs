@@ -48,9 +48,10 @@ impl std::fmt::Display for RpsEngineError {
 impl std::error::Error for RpsEngineError {}
 
 /// `CheckForFreqRatioFile`: with composition-based statistics, each database name of `-db` whose
-/// first volume has no `.freq` file gets NCBI's warning and the search runs without them
-/// (`args.comp_based_stats` becomes mode 0). Only the first volume of each name is looked at: a
-/// later volume without `.freq` fails inside the search (`RpsVolumeFiles::open_freq`).
+/// first volume has no `.freq` file (none that is a regular file) gets NCBI's warning and the
+/// search runs without them (`args.comp_based_stats` becomes mode 0). Only the first volume of
+/// each name is looked at: a later volume without `.freq` fails inside the search
+/// (`RpsVolumeFiles::open_freq`).
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:807-840
 #[cold]
@@ -77,8 +78,11 @@ pub(super) fn check_freq_ratio_file(
                 .ok_or_else(|| {
                     crate::blastinput::app::engine_error("Cannot retrieve path to RPS database")
                 })?;
+        // NCBI reference (598d8ae6): c++/include/corelib/ncbifile.hpp:4038-4042
+        // `CFile::Exists` is `IsFile`: a `.freq` that is not a regular file (a directory) has
+        // no frequency ratios either.
         let freq = [volumes[0].as_slice(), b".freq"].concat();
-        if !crate::utils::os_bytes::path_of_bytes(&freq).exists() {
+        if !crate::seqdb::alias::exists(&crate::utils::os_bytes::path_of_bytes(&freq)) {
             failed.push(db);
         }
     }

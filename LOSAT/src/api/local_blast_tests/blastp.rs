@@ -2070,6 +2070,27 @@ fn a_later_formats_receiver_holds_its_own_prefetch_texts_beside_a_first_format_w
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:734-736
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:819-838
+// The same where no batch prefetches (`PRE_FETCH_SEQS_LIMIT=0`, `s_PreFetchSeqs`): the later
+// format's reports load the subjects one by one, and its load of pds's `gb|DUP00001.1|` posts the
+// warning at the row or the description line that reads it (rows `db.t5d.blastp.dup.same.pf0.6`
+// and `.0`, NCBI BLAST+ 2.17.0), which the run alone of the formats of the other answer of
+// `s_PreFetchSeqs` makes apart from the call's first format, which reads nothing of the subjects
+// (`report_prep::other_answer_prefetch_posts`; line WQA's walk F2, point 4 (a), 2026-12-26).
+#[test]
+fn a_later_formats_receiver_holds_the_texts_of_its_reports_loads_one_by_one() {
+    let test = "a_later_formats_receiver_holds_the_texts_of_its_reports_loads_one_by_one";
+    if !lib_child_support::in_child(module_path!(), test, &[("PRE_FETCH_SEQS_LIMIT", "0")]) {
+        return;
+    }
+    let database = db_search_volumes(&["t5/pdo_same", "t5/pds"]);
+    let argv = later_reads_argv(&database);
+    for formats in [["8", "6"], ["8", "0"], ["8", "7"]] {
+        assert_later_receivers_as_alone(&argv, &formats);
+    }
+}
+
 // NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
 // The same where the search's own read of a later batch posts the warning too: NCBI posts it once
 // per process, so the run alone of outfmt 6 (or 0) after outfmt 8 posts it at the first of its

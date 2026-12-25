@@ -644,13 +644,11 @@ impl BlastpDatabase {
         self.taxdb.found(&self.db)
     }
 
-    /// Takes `main`'s taxonomy database handle for this database's lookups
-    /// (`shared::TaxdbRun::share_taxdb_of`): deltablast's domain database shares `-db`'s, as
-    /// NCBI's process has one.
+    /// Takes `main`'s taxonomy database handle for this database's lookups and other reads of it
+    /// (`SeqDb::share_taxdb_of`, which this run's handle is: `shared::TaxdbRun`): deltablast's
+    /// domain database shares `-db`'s, as NCBI's process has one.
     pub(super) fn share_taxdb_of(&self, main: &BlastpDatabase) {
-        if let Some(search_path) = main.db.search_path() {
-            self.taxdb.share_taxdb_of(&main.taxdb, search_path);
-        }
+        self.db.share_taxdb_of(&main.db);
     }
 
     /// Whether a fetch of the run may be refused for NCBI's taxonomy cache

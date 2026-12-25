@@ -73,12 +73,14 @@ const ENTRY_LEN: u64 = 8;
 const MAGIC: u32 = 0x8739;
 
 /// The most files of the taxonomy database that a search opens while its threads may run and keeps
-/// open to its end, `taxdb.bti` and `taxdb.btd` of each of the two handles of `TaxdbRun`: 2 of the
-/// handle shared by the search, opened at its first lookup of a taxid's names, and 2 of the handle
-/// apart from it (`TaxdbRun::apart_taxdb`), opened only for the checks of the loads of a damaged
-/// database (an empty `taxdb.btd`) that fault. Counted once for the search, not for each volume,
-/// in the room made before the threads start (`SeqDb::reserve_on_demand_files`).
-pub(crate) const ON_DEMAND_FILES: usize = 4;
+/// open to its end: `taxdb.bti` and `taxdb.btd` of the one handle of its database
+/// (`SeqDb::taxdb`), opened at the first lookup or check that reads the taxonomy database. The
+/// search's lookups (`TaxdbRun`), its readers of titles (`HeaderReader`) and its checks (the
+/// loads that throw or fault, the texts the lookups can write, blastx's `taxdb_may_refuse`) all
+/// read through it, and deltablast's domain database through that of `-db`
+/// (`SeqDb::share_taxdb_of`). Counted once for the search, not for each volume, in the room made
+/// before the threads start (`SeqDb::reserve_on_demand_files`).
+pub(crate) const ON_DEMAND_FILES: usize = 2;
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:125-145
 /// Index file name of NCBI's taxonomy database (`SeqDB_ResolveDbPath` of `"taxdb.bti"`).
@@ -695,8 +697,11 @@ enum OpenFailure {
 pub struct LazyTaxDb {
     search: SearchPath,
     db: OnceLock<Result<TaxDb, OpenFailure>>,
-    /// Whether the next call hands over the texts of opening again ([`LazyTaxDb::restart`]).
-    again: std::sync::atomic::AtomicBool,
+    /// Whether a lookup ([`LazyTaxDb::open`], [`LazyTaxDb::names`], [`LazyTaxDb::lookup`]) has
+    /// taken the texts of opening since the handle was made or restarted
+    /// ([`LazyTaxDb::restart`]). The reads that are no lookup of NCBI's ([`LazyTaxDb::database`])
+    /// open the database without taking them, so they stay for the first lookup.
+    handed: std::sync::atomic::AtomicBool,
 }
 
 impl LazyTaxDb {
@@ -705,32 +710,33 @@ impl LazyTaxDb {
         Self {
             search,
             db: OnceLock::new(),
-            again: std::sync::atomic::AtomicBool::new(false),
+            handed: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
-    /// Back to a handle that has handed over nothing: the next call hands over the texts of
-    /// opening, as a new handle's first would (a run that searches the batches before a failed
-    /// one again, `algorithm::common::database::TaxdbRun::restart`). The database read is kept:
-    /// a new handle opens the same files to the same answers.
+    /// Back to a handle that has handed over nothing: the next lookup takes the texts of opening,
+    /// as a new handle's first would (a run that searches the batches before a failed one again,
+    /// `algorithm::common::database::TaxdbRun::restart`). The database read is kept: a new handle
+    /// opens the same files to the same answers.
     pub fn restart(&self) {
-        self.again.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.handed
+            .store(false, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Opens the database if no call has (`CTaxDBFileInfo`, at the first `GetTaxNames`) and returns
-    /// the `ERR_POST` texts of opening when this call opened it, none when it was open already.
-    /// An open that was refused is the same error on every call.
+    /// the `ERR_POST` texts of opening when this is the first lookup since the handle was made or
+    /// restarted, none after it. An open that was refused is the same error on every call.
     pub fn open(&self) -> Result<Vec<String>, SeqDbError> {
         let mut messages = Vec::new();
-        self.open_into(&mut messages)?;
+        self.open_into(Some(&mut messages))?;
         Ok(messages)
     }
 
-    /// Opens the database like [`LazyTaxDb::open`], appending the texts of opening to `messages`.
-    fn open_into(&self, messages: &mut Vec<String>) -> Result<&TaxDb, SeqDbError> {
-        let mut opened = false;
+    /// Opens the database like [`LazyTaxDb::open`]: a lookup (`messages`) takes the texts of
+    /// opening where it is the first, appending them to `messages`; a read that is no lookup
+    /// (`None`) leaves them.
+    fn open_into(&self, messages: Option<&mut Vec<String>>) -> Result<&TaxDb, SeqDbError> {
         let db = self.db.get_or_init(|| {
-            opened = true;
             TaxDb::open(&self.search).map_err(|error| match error {
                 SeqDbError::TaxdbThrows {
                     path,
@@ -755,8 +761,10 @@ impl LazyTaxDb {
         });
         match db {
             Ok(db) => {
-                if opened || self.handed_again() {
-                    messages.extend(db.open_messages().iter().cloned());
+                if let Some(messages) = messages {
+                    if !self.handed.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        messages.extend(db.open_messages().iter().cloned());
+                    }
                 }
                 Ok(db)
             }
@@ -776,52 +784,44 @@ impl LazyTaxDb {
         }
     }
 
-    /// Whether this call hands over the texts of opening again after [`LazyTaxDb::restart`] (the
-    /// first call after it, once).
-    fn handed_again(&self) -> bool {
-        use std::sync::atomic::Ordering;
-        self.again.load(Ordering::Relaxed) && self.again.swap(false, Ordering::Relaxed)
-    }
-
     /// `GetTaxNames` through the lazily opened database. The `ERR_POST` texts
     /// of opening, which NCBI writes once at the first lookup, are appended to
-    /// `messages` by the call that opens the database, before those of the
-    /// lookup itself. An open that was refused is the same error on every call.
+    /// `messages` by the first lookup, before those of the lookup itself,
+    /// whichever call opened the database. An open that was refused is the same
+    /// error on every call.
     pub fn names(
         &self,
         tax_id: i32,
         messages: &mut Vec<String>,
     ) -> Result<Option<TaxNames>, SeqDbError> {
-        self.open_into(messages)?.names(tax_id, messages)
+        self.open_into(Some(&mut *messages))?
+            .names(tax_id, messages)
     }
 
     /// [`TaxDb::lookup`] through the lazily opened database, the texts as [`LazyTaxDb::names`]
     /// appends them.
     pub fn lookup(&self, tax_id: i32, messages: &mut Vec<String>) -> Result<TaxLookup, SeqDbError> {
-        self.open_into(messages)?.lookup(tax_id, messages)
+        self.open_into(Some(&mut *messages))?
+            .lookup(tax_id, messages)
     }
 
-    /// The lazily opened database (this opens it, dropping the texts of opening: ask it after the
-    /// run's first lookup). An open that was refused is the same error on every call.
+    /// The lazily opened database, for a read that is no lookup of NCBI's (a reader's own lookups,
+    /// whose texts are the run's: `algorithm::common::database::HeaderReader`; the run's checks of
+    /// what its lookups can write): this opens it and leaves the texts of opening for the first
+    /// lookup ([`LazyTaxDb::names`]). An open that was refused is the same error on every call.
     pub fn database(&self) -> Result<&TaxDb, SeqDbError> {
-        self.open_into(&mut Vec::new())
+        self.open_into(None)
     }
 
-    /// [`TaxDb::entry_count`] of the lazily opened database (this opens it).
+    /// [`TaxDb::entry_count`] of the lazily opened database ([`LazyTaxDb::database`]).
     pub fn entry_count(&self) -> Result<u64, SeqDbError> {
-        Ok(self.open_into(&mut Vec::new())?.entry_count())
+        Ok(self.database()?.entry_count())
     }
 
-    /// [`TaxDb::any_lookup_may_fail`] of the lazily opened database (this opens it). An open that
-    /// was refused or a file that cannot be read is an `Err`.
+    /// [`TaxDb::any_lookup_may_fail`] of the lazily opened database ([`LazyTaxDb::database`]). An
+    /// open that was refused or a file that cannot be read is an `Err`.
     pub fn any_lookup_may_fail(&self) -> Result<bool, SeqDbError> {
-        self.open_into(&mut Vec::new())?.any_lookup_may_fail()
-    }
-
-    /// Whether a call opened the database and handed its texts of opening over, so that no later
-    /// call hands them (not after [`LazyTaxDb::restart`] until the next call).
-    pub fn opened(&self) -> bool {
-        self.db.get().is_some() && !self.again.load(std::sync::atomic::Ordering::Relaxed)
+        self.database()?.any_lookup_may_fail()
     }
 
     /// Whether the database has been opened (a name has been asked for).

@@ -611,6 +611,33 @@ fn lazy_handle_opens_once_and_hands_over_the_open_messages_once() {
     assert!(lazy.is_open());
 }
 
+// The readers of a run read through the run's handle (`SeqDb::taxdb`): one that opens the
+// database before the run's first lookup leaves the texts of opening for that lookup, as the
+// readers' own handles did (review 6 of #2162, S2).
+#[test]
+fn a_read_that_is_no_lookup_leaves_the_open_messages_for_the_first_lookup() {
+    let searching = path_of(&fixture_dir().join("bad_magic"));
+    let lazy = LazyTaxDb::new(searching.search.clone());
+    assert_eq!(lazy.database().unwrap().open_messages(), [MSG_WRONG_MAGIC]);
+    assert_eq!(lazy.entry_count().unwrap(), 0);
+    assert!(!lazy.any_lookup_may_fail().unwrap());
+    assert!(lazy.is_open());
+    let mut messages = Vec::new();
+    assert_eq!(lazy.names(9606, &mut messages).unwrap(), None);
+    assert_eq!(messages, [MSG_WRONG_MAGIC]);
+    assert_eq!(lazy.open().unwrap(), Vec::<String>::new());
+    lazy.database().unwrap();
+    assert_eq!(names_of_lazy(&lazy, 9606), (None, vec![]));
+    // After a restart the next lookup takes them again, and a read before it leaves them.
+    lazy.restart();
+    lazy.database().unwrap();
+    assert_eq!(
+        names_of_lazy(&lazy, 9606),
+        (None, vec![MSG_WRONG_MAGIC.to_owned()])
+    );
+    assert_eq!(names_of_lazy(&lazy, 9606), (None, vec![]));
+}
+
 #[test]
 fn err_post_line_is_what_blast_prints() {
     assert_eq!(

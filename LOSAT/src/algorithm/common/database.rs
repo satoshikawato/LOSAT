@@ -2978,9 +2978,10 @@ pub(crate) struct HeaderReader<'a> {
     /// (`TaxdbRun::unrecorded_calls`), so that the other holders of each Seq-align id are listed
     /// from the database (`unrecorded_holders`).
     unrecorded: bool,
-    /// The taxonomy database of the search path where `taxdb.bti` is found and it opens, opened
-    /// at the first record whose title NCBI can make from its taxids (`source_taxname`).
-    taxdb: std::cell::OnceCell<Option<crate::seqdb::taxdb::TaxDb>>,
+    /// The taxonomy database of the search path where `taxdb.bti` is found and it opens, asked at
+    /// the first record whose title NCBI can make from its taxids (`source_taxname`): the run's
+    /// handle (`SeqDb::taxdb`), whose texts of opening stay for the run's first lookup.
+    taxdb: std::cell::OnceCell<Option<&'a crate::seqdb::taxdb::TaxDb>>,
     /// What `source_taxname` looked up, as NCBI's volume keeps it (`seqdb::taxdb::TaxCache`).
     source_names: crate::seqdb::taxdb::TaxCache,
     /// `LookupTexts::of`, asked at the first record found with other taxids or in another
@@ -3032,14 +3033,15 @@ impl LookupTexts {
         if !db.taxdb_found() {
             return Self::default();
         }
-        let Some(search_path) = db.search_path() else {
+        let Some(taxdb) = db.taxdb() else {
             return Self::default();
         };
         let unknown = Self {
             unknown: true,
             ..Self::default()
         };
-        let Ok(taxdb) = crate::seqdb::taxdb::TaxDb::open(search_path) else {
+        // The run's handle, whose texts of opening stay for the run's first lookup.
+        let Ok(taxdb) = taxdb.database() else {
             return unknown;
         };
         let Ok(offset_error_taxid) = taxdb.offset_error_taxid() else {
@@ -4362,14 +4364,15 @@ impl<'a> HeaderReader<'a> {
         (!self.db.utf8_posted()).then(|| self.scoped_utf8(note.at.record()))
     }
 
-    /// The taxonomy database of the search path (`taxdb`), opened at the first call.
-    fn taxdb(&self) -> Option<&crate::seqdb::taxdb::TaxDb> {
-        self.taxdb
-            .get_or_init(|| {
-                let path = self.db.search_path().filter(|_| self.db.taxdb_found())?;
-                crate::seqdb::taxdb::TaxDb::open(path).ok()
-            })
-            .as_ref()
+    /// The taxonomy database of the search path (`taxdb`), asked at the first call: read through
+    /// the run's handle without its texts of opening (`LazyTaxDb::database`), which are the run's
+    /// (`TaxdbRun`).
+    fn taxdb(&self) -> Option<&'a crate::seqdb::taxdb::TaxDb> {
+        let db = self.db;
+        *self.taxdb.get_or_init(|| {
+            let taxdb = db.taxdb().filter(|_| db.taxdb_found())?;
+            taxdb.database().ok()
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1146-1169
@@ -8041,9 +8044,6 @@ pub(crate) struct TaxdbRun {
     found: std::sync::OnceLock<bool>,
     /// What the lookups of the run can write ([`TaxdbRun::prefetch_texts`]).
     texts: std::sync::OnceLock<PrefetchTexts>,
-    /// The taxonomy database opened apart from the run's handle for the checks of NCBI's loads
-    /// that fault ([`TaxdbRun::apart_taxdb`]), at the first of them; `None` where it does not open.
-    apart: std::sync::OnceLock<Option<crate::seqdb::taxdb::TaxDb>>,
     /// The volumes where NCBI's cache can make the fetches write the offset error more than once,
     /// with the refusal of the reads of such a run as a reader's refusal
     /// ([`TaxdbRun::cache_collision`]); boxed, as only a damaged taxonomy database has them.
@@ -9878,16 +9878,13 @@ impl TaxdbRun {
     /// such a subject (`Failed to retrieve sequence`, `ListedTitles::pssm_reads` of BLASTP), its
     /// loads write no text ([`pssm_load_texts`]) and the organism report leaves its HSPs out
     /// (`report::tax_report::SubjectTable::with_loads_that_throw`). Decided once, without
-    /// `taxdb.bti` on the search path as false; the files are opened apart from the run's handle,
-    /// whose texts of opening stay for its first lookup.
+    /// `taxdb.bti` on the search path as false; the files are read through the run's handle,
+    /// whose texts of opening stay for its first lookup (`LazyTaxDb::database`).
     pub(crate) fn load_throws(&self, db: &SeqDb) -> bool {
         *self.load_throws.get_or_init(|| {
             self.found(db)
-                && db.search_path().is_some_and(|search_path| {
-                    matches!(
-                        crate::seqdb::taxdb::TaxDb::open(search_path),
-                        Err(SeqDbError::TaxdbThrows { .. })
-                    )
+                && self.lazy_taxdb(db).is_some_and(|taxdb| {
+                    matches!(taxdb.database(), Err(SeqDbError::TaxdbThrows { .. }))
                 })
         })
     }
@@ -10000,17 +9997,13 @@ impl TaxdbRun {
         })
     }
 
-    /// The taxonomy database of `db`'s search path opened apart from the run's handle, whose first
-    /// use writes the texts of opening, once per run: `None` where it does not open. Its lookups
-    /// keep no state (`TaxDb::lookup`), so every check asks the same answers of it
+    /// The run's taxonomy database for the checks of NCBI's loads that fault, read through the
+    /// run's handle without its texts of opening, which stay for the run's first lookup
+    /// (`LazyTaxDb::database`): `None` where it does not open. Its lookups keep no state
+    /// (`TaxDb::lookup`), so every check asks the same answers of it
     /// ([`TaxdbRun::load_faults`]; review 3 of line DBID item pcnc, N-b).
-    fn apart_taxdb(&self, db: &SeqDb) -> Option<&crate::seqdb::taxdb::TaxDb> {
-        self.apart
-            .get_or_init(|| {
-                db.search_path()
-                    .and_then(|search_path| crate::seqdb::taxdb::TaxDb::open(search_path).ok())
-            })
-            .as_ref()
+    fn check_taxdb(&self, db: &SeqDb) -> Option<&crate::seqdb::taxdb::TaxDb> {
+        self.lazy_taxdb(db)?.database().ok()
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:217-300
@@ -10023,9 +10016,9 @@ impl TaxdbRun {
     /// as the taxid alone decides). Such a lookup never stores its taxid in the volume's cache, so
     /// the load asks it whatever the run looked up before; LOSAT's own load of it fails
     /// ([`TaxdbRun::volume_load`]). A taxid outside the index, or one whose record is empty or the
-    /// offset error's, is answered (no clause refuses it). The database is opened apart from the
-    /// run's, whose first use writes the texts of opening; one that does not open again is taken
-    /// to fault. The one rule of such a fault, which the check of a holder's load in a subject's
+    /// offset error's, is answered (no clause refuses it). The database is read without the
+    /// texts of opening, which stay for the run's first lookup ([`TaxdbRun::check_taxdb`]); one
+    /// that does not open is taken to fault. The one rule of such a fault, which the check of a holder's load in a subject's
     /// place ([`PrefetchLookups::apart`], line DBID item pcnc) and the check of a batch's
     /// prefetch loads among the posts of their titles ([`TaxdbRun::title_loads_write_texts`],
     /// line RG-KB item 9b-2) ask. `None`: taxids that LOSAT cannot read (`SeqDb::defline_taxids`'
@@ -10042,7 +10035,7 @@ impl TaxdbRun {
         if looked_up.peek().is_none() {
             return false;
         }
-        let Some(taxdb) = self.apart_taxdb(db) else {
+        let Some(taxdb) = self.check_taxdb(db) else {
             return true;
         };
         looked_up.any(|taxid| taxdb.lookup(taxid, &mut Vec::new()).is_err())
@@ -10066,9 +10059,8 @@ impl TaxdbRun {
         if !self.load_faults(db, Some(lookups)) {
             return None;
         }
-        // `load_faults` holds only where the database opens (`prefetch_texts`), so it opens
-        // apart too.
-        let taxdb = self.apart_taxdb(db)?;
+        // `load_faults` holds only where the database opens (`prefetch_texts`).
+        let taxdb = self.check_taxdb(db)?;
         lookups
             .iter()
             .filter(|&&taxid| taxid > 0)
@@ -10083,17 +10075,18 @@ impl TaxdbRun {
             if !self.found(db) {
                 return PrefetchTexts::default();
             }
-            let Some(search_path) = db.search_path() else {
+            let Some(taxdb) = self.lazy_taxdb(db) else {
                 return PrefetchTexts::default();
             };
-            // A database that does not open fails at the run's first lookup, through its handle.
-            let Ok(taxdb) = crate::seqdb::taxdb::TaxDb::open(search_path) else {
+            // Through the run's handle, whose texts of opening stay for its first lookup; a
+            // database that does not open fails at that lookup.
+            let Ok(taxdb) = taxdb.database() else {
                 return PrefetchTexts {
                     open_failed: true,
                     ..PrefetchTexts::default()
                 };
             };
-            PrefetchTexts::of(&taxdb)
+            PrefetchTexts::of(taxdb)
         })
     }
 
@@ -10200,10 +10193,10 @@ impl TaxdbRun {
         if !self.found(db) {
             return Ok(());
         }
-        let Some(search_path) = db.search_path() else {
+        let Some(taxdb) = self.lazy_taxdb(db) else {
             return Ok(());
         };
-        let texts = match self.taxdb(search_path).open() {
+        let texts = match taxdb.open() {
             Ok(texts) => texts,
             // A file that does not open throws at each lookup and writes nothing: the rows decide
             // (the organism report leaves the HSP out, `report::tax_report::TaxLookups::look_up`;
@@ -10240,35 +10233,21 @@ impl TaxdbRun {
         self.rows_open.get_or_init(Default::default)
     }
 
-    /// The run's taxonomy database, a handle that opens it at its first name asked for.
-    fn taxdb(
-        &self,
-        search_path: &crate::seqdb::SearchPath,
-    ) -> std::sync::Arc<crate::seqdb::taxdb::LazyTaxDb> {
-        std::sync::Arc::clone(self.lazy_taxdb(search_path))
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:218-221
-    /// Takes the taxonomy database handle of `other` (opened through `search_path`) for this
-    /// run's: NCBI builds one `CTaxDBFileInfo` per process (`static`, at the first
-    /// `GetTaxNames`), which deltablast's domain database (`-rpsdb`) and `-db` share, so the texts
-    /// of opening come once, at the first lookup of either (probes `txall.bad_magic` and
-    /// `pt.bad_magic` of review 1 of line DBID item dlz, S2). A run that has asked for its own
-    /// handle already keeps it.
-    pub(crate) fn share_taxdb_of(&self, other: &TaxdbRun, search_path: &crate::seqdb::SearchPath) {
-        let _ = self
-            .lazy
-            .set(std::sync::Arc::clone(other.lazy_taxdb(search_path)));
+    /// The run's taxonomy database, a handle that opens it at its first name asked for: that of
+    /// `db` (`SeqDb::taxdb`, the one handle of the database's search and readers), or of the run
+    /// that this one follows ([`TaxdbRun::sequential_after`], [`TaxdbRun::sequential_with`]).
+    /// `None` where `db` has no search path.
+    fn taxdb(&self, db: &SeqDb) -> Option<std::sync::Arc<crate::seqdb::taxdb::LazyTaxDb>> {
+        self.lazy_taxdb(db).map(std::sync::Arc::clone)
     }
 
     /// [`TaxdbRun::taxdb`], borrowed.
-    fn lazy_taxdb(
-        &self,
-        search_path: &crate::seqdb::SearchPath,
-    ) -> &std::sync::Arc<crate::seqdb::taxdb::LazyTaxDb> {
-        self.lazy.get_or_init(|| {
-            std::sync::Arc::new(crate::seqdb::taxdb::LazyTaxDb::new(search_path.clone()))
-        })
+    fn lazy_taxdb(&self, db: &SeqDb) -> Option<&std::sync::Arc<crate::seqdb::taxdb::LazyTaxDb>> {
+        if let Some(taxdb) = self.lazy.get() {
+            return Some(taxdb);
+        }
+        let taxdb = db.taxdb()?;
+        Some(self.lazy.get_or_init(|| std::sync::Arc::clone(taxdb)))
     }
 
     /// NCBI's lookups of the volume's taxonomy cache where it loads the sequence `ordinal` of `db`:
@@ -10524,13 +10503,11 @@ impl TaxdbRun {
         let (taxdb, prefetch) = match (self.lazy.get(), self.texts.get()) {
             (Some(taxdb), Some(prefetch)) => (taxdb, *prefetch),
             _ => {
-                let Some(search_path) = db.search_path().filter(|_| self.found(db)) else {
+                let Some(taxdb) = self.lazy_taxdb(db).filter(|_| self.found(db)) else {
                     return Ok(Vec::new());
                 };
                 // The run's first lookup opens the database (its texts of opening come first);
-                // the offset error's taxid and the null mapping are the same database's (no
-                // second open, as the search's prefetch makes before its first lookup).
-                let taxdb = self.lazy_taxdb(search_path);
+                // the offset error's taxid and the null mapping are the same database's.
                 open = taxdb.open()?;
                 let prefetch = PrefetchTexts::of(taxdb.database()?);
                 let _ = self.texts.set(prefetch);
@@ -10579,8 +10556,8 @@ impl TaxdbRun {
         taxid: i32,
         messages: &mut Vec<String>,
     ) -> std::result::Result<crate::seqdb::taxdb::TaxLookup, SeqDbError> {
-        match db.search_path() {
-            Some(search_path) => self.lazy_taxdb(search_path).lookup(taxid, messages),
+        match self.lazy_taxdb(db) {
+            Some(taxdb) => taxdb.lookup(taxid, messages),
             None => Ok(crate::seqdb::taxdb::TaxLookup::NotInIndex),
         }
     }
@@ -11027,31 +11004,29 @@ where
     if !any_taxid || !db.taxdb_found() {
         return Ok((taxids, Vec::new(), Vec::new(), TaxdbNotes::default()));
     }
-    let Some(search_path) = db.search_path() else {
+    let Some(lazy) = run.taxdb(db) else {
         return Ok((taxids, Vec::new(), Vec::new(), TaxdbNotes::default()));
     };
     if run.separate_xml2 && run.cache_collision(db).is_some() {
         run.refuse_cache_collision(db, program)?;
     }
-    let taxdb = run.taxdb(search_path);
     // NCBI opens the database at its first lookup: a load's (the texts are the load's, modelled
     // before this call) or a `Hit`'s, whose texts the caller's model of the batches kept
     // ([`TaxdbRun::open_for_rows`]); the texts are written at the first `Hit` that asks. The open
     // here makes texts only where that model opened nothing (no `Hit` asks). A held report's
-    // lookups (not `opens`) leave the run's database as it is.
-    let (taxdb, open) = if opens {
+    // lookups (not `opens`) read the run's database without its texts of opening, which stay for
+    // the run's first lookup (`LazyTaxDb::database`). The `Hit`s' lookups read the opened
+    // database (`TaxDb::names`), so they take no text of opening either way.
+    let open = if opens {
         let mut open = std::mem::take(&mut *run.rows_open().lock().expect("the texts of opening"));
-        open.extend(taxdb.open().map_err(|error| taxdb_error(error, program))?);
-        (taxdb, open)
+        open.extend(lazy.open().map_err(|error| taxdb_error(error, program))?);
+        open
     } else {
-        let taxdb = if taxdb.opened() {
-            taxdb
-        } else {
-            std::sync::Arc::new(crate::seqdb::taxdb::LazyTaxDb::new(search_path.clone()))
-        };
-        taxdb.open().map_err(|error| taxdb_error(error, program))?;
-        (taxdb, Vec::new())
+        Vec::new()
     };
+    let taxdb = lazy
+        .database()
+        .map_err(|error| taxdb_error(error, program))?;
     let notes = TaxdbNotes {
         program: run.prefix(program),
         open,
@@ -11254,7 +11229,7 @@ pub(crate) fn tabular_names<'t>(
     if !spec.needs().taxonomy_names || !run.found(db) {
         return Ok(None);
     }
-    let Some(search_path) = db.search_path() else {
+    let Some(taxdb) = run.taxdb(db) else {
         return Ok(None);
     };
     // The organism report (outfmt 18) looks each taxid up itself where NCBI's report does
@@ -11262,7 +11237,7 @@ pub(crate) fn tabular_names<'t>(
     if spec.kind == crate::report::tabular::TabularKind::TaxReport {
         return Ok(Some(crate::report::tabular::TabularNames::for_report(
             crate::report::tax_report::TaxNamesDb::new(
-                run.taxdb(search_path),
+                taxdb,
                 Some(std::sync::Arc::clone(run.rows_open())),
                 taxdb_error,
             )
@@ -11272,7 +11247,7 @@ pub(crate) fn tabular_names<'t>(
     }
     let names = crate::report::tabular::TabularNames::look_up(
         spec,
-        &run.taxdb(search_path),
+        &taxdb,
         taxonomies,
         run.prefix(program).as_deref(),
     )
@@ -11842,7 +11817,7 @@ fn load_read_texts<'s>(
     use crate::report::query_warnings::{ReadLoad, SubjectRead};
     let prefix = run.prefix(program);
     let lower = prefix.as_deref();
-    let taxonomy = run.found(db).then(|| db.search_path()).flatten();
+    let taxonomy = run.found(db).then(|| run.taxdb(db)).flatten();
     // NCBI's warning of a UTF8String header that a load's lookup reads (`ParsedSubject::scope_utf8`):
     // only in a run whose reader met such a subject and that has not posted it.
     let scope_utf8 = db.scope_utf8_loads();
@@ -11851,7 +11826,7 @@ fn load_read_texts<'s>(
         LoadsOrder::Reads => crate::seqdb::Utf8Load::Report,
         LoadsOrder::Prefetch(_) => crate::seqdb::Utf8Load::Prefetch,
     };
-    let Some(search_path) = taxonomy else {
+    let Some(taxdb) = taxonomy else {
         if !scope_utf8 {
             return Ok(Vec::new());
         }
@@ -11861,7 +11836,6 @@ fn load_read_texts<'s>(
         LoadsOrder::Reads => (None, true),
         LoadsOrder::Prefetch(planned) => (planned, false),
     };
-    let taxdb = run.taxdb(search_path);
     let texts = run.load_texts(db);
     let offset_taxid = run.prefetch_texts(db).offset_error_taxid;
     // On a database whose volume holds the offset error's taxid and another of its slot, the
@@ -12306,10 +12280,9 @@ pub(crate) fn pssm_load_texts(
     if lookups.is_empty() || !run.found(db) || run.load_throws(db) {
         return Ok(lead);
     }
-    let Some(search_path) = db.search_path() else {
+    let Some(taxdb) = run.taxdb(db) else {
         return Ok(lead);
     };
-    let taxdb = run.taxdb(search_path);
     let mut text = String::from_utf8(lead).expect("NCBI's warning is ASCII");
     run.volume_lookups_of(
         db,
@@ -15307,22 +15280,18 @@ const PREPASS_DB_SEQUENCES_MAX: u64 = 1 << 22;
 /// "No hold" means that no lookup of the run can refuse after a byte: the taxonomy side proves it
 /// for every taxid, the database side for every taxid the database holds.
 ///
-/// It has its own taxonomy handle (`LazyTaxDb`), so the run's [`TaxdbRun`], its volume lookups
-/// and the notes that [`TaxdbPrinter`] writes are as they would be without this call. That
-/// handle and the run's are two opens of the same files, which differ only if `taxdb.bti` or
-/// `taxdb.btd` is replaced while the run goes on (the run opens its handle at its first lookup,
-/// possibly many batches after this call): the run can then refuse after bytes were written.
-/// NCBI reads the two files at its first lookup too, and a replaced file gives it a mixed
-/// result as well; this is not guarded (DECISIONS 32).
+/// It reads the run's taxonomy database (`SeqDb::taxdb`) without its texts of opening, which stay
+/// for the run's first lookup (`LazyTaxDb::database`), so the run's [`TaxdbRun`], its volume
+/// lookups and the notes that [`TaxdbPrinter`] writes are as they would be without this call, and
+/// the run's lookups read the files that this call read. Its reads are by position and keep
+/// nothing (`TaxDb::any_lookup_may_fail`, `TaxDb::names`).
 pub(crate) fn taxdb_may_refuse(db: &SeqDb) -> bool {
-    use crate::seqdb::taxdb::LazyTaxDb;
     if !db.taxdb_found() {
         return false;
     }
-    let Some(search_path) = db.search_path() else {
+    let Some(taxdb) = db.taxdb() else {
         return false;
     };
-    let taxdb = LazyTaxDb::new(search_path.clone());
     let sequences = u64::from(db.num_seqs());
     // An index that cannot be opened is left to the database side, which asks for a name only
     // when a sequence has a taxid.
@@ -15373,7 +15342,10 @@ fn database_side(db: &SeqDb, taxdb: &crate::seqdb::taxdb::LazyTaxDb) -> bool {
                 return true;
             }
             let mut messages = Vec::new();
-            refused = taxdb.names(taxid, &mut messages).is_err();
+            refused = taxdb
+                .database()
+                .and_then(|taxdb| taxdb.names(taxid, &mut messages))
+                .is_err();
             !refused
         });
         if !whole {

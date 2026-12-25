@@ -1528,7 +1528,9 @@ pub(crate) enum SearchProfiles {
 /// search opens after its own preparation and keeps (`SeqDb::on_demand_files` of an RPS database),
 /// for its one volume (LOSAT refuses several: `blast_engine::delta_hooks`). Counted in the room of
 /// the main database, so that the domain database's own room, made while the threads run, finds
-/// the table grown.
+/// the table grown. That room counts the files of the taxonomy database too, which the domain
+/// database reads through the handle of `-db` (`SeqDb::share_taxdb_of`): they are counted here
+/// again, so that it ends inside this one.
 pub(crate) const DOMAIN_FILES: usize =
     volume::OPEN_FILES + volume::ON_DEMAND_FILES + taxdb::ON_DEMAND_FILES + rps::PROFILE_FILES;
 
@@ -1850,6 +1852,8 @@ pub struct SeqDb {
     /// The search path the database was found on (`open_in`), for files NCBI looks for
     /// beside it (`taxdb.bti`).
     search_path: Option<SearchPath>,
+    /// The taxonomy database of `search_path` (`SeqDb::taxdb`), made at its first use.
+    taxdb: OnceLock<std::sync::Arc<taxdb::LazyTaxDb>>,
     /// `-show_gis` of the search that reads the headers for its reports.
     reports_show_gis: bool,
     /// Whether the database was opened with a positive list (`SeqDb::restrict`).
@@ -2712,6 +2716,34 @@ impl SeqDb {
         self.search_path.as_ref()
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:218-221
+    /// The taxonomy database of the search path (NCBI's one `CTaxDBFileInfo` of the process,
+    /// `static`, made at the first `GetTaxNames`): one handle, which opens it at the first name
+    /// asked for, for the search's lookups (`algorithm::common::database::TaxdbRun`) and every
+    /// other read of it while the search runs (its readers of titles, its checks), which open no
+    /// handle of their own and leave the texts of opening for the first lookup
+    /// (`LazyTaxDb::database`). Its files are counted once in the room made before the threads
+    /// start (`taxdb::ON_DEMAND_FILES`). `None` without a search path.
+    pub(crate) fn taxdb(&self) -> Option<&std::sync::Arc<taxdb::LazyTaxDb>> {
+        let search = self.search_path.as_ref()?;
+        Some(
+            self.taxdb
+                .get_or_init(|| std::sync::Arc::new(taxdb::LazyTaxDb::new(search.clone()))),
+        )
+    }
+
+    /// Takes the taxonomy database handle of `other` for this database's ([`SeqDb::taxdb`]):
+    /// deltablast's domain database (`-rpsdb`) shares that of `-db`, as NCBI's process has one, so
+    /// the texts of opening come once, at the first lookup of either (probes `txall.bad_magic` and
+    /// `pt.bad_magic` of review 1 of line DBID item dlz, S2), and its files are those counted for
+    /// `-db`. A database that has used its own handle already keeps it; nothing where `other` has
+    /// no search path.
+    pub(crate) fn share_taxdb_of(&self, other: &SeqDb) {
+        if let Some(taxdb) = other.taxdb() {
+            let _ = self.taxdb.set(std::sync::Arc::clone(taxdb));
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:566-572
     /// What `blastdbcmd -info` lists under "Volumes:" for the database that
     /// [`SeqDb::open_in`] opens with the same arguments: the volumes of the first two levels
@@ -3432,6 +3464,7 @@ impl SeqDb {
             name_cerr: std::sync::Mutex::new(Vec::new()),
             filter: None,
             search_path: None,
+            taxdb: OnceLock::new(),
             reports_show_gis: false,
             positive_list: false,
             list_taxids: Vec::new(),
@@ -4128,7 +4161,7 @@ impl SeqDb {
     /// keeps open (`reserve_on_demand_files`), the one sum of its parts:
     /// - `volume::ON_DEMAND_FILES` for each volume: its sequences, headers, lookups' ISAMs or
     ///   LMDB file and the `.nog` of a GI mask;
-    /// - `taxdb::ON_DEMAND_FILES` once: the taxonomy database;
+    /// - `taxdb::ON_DEMAND_FILES` once: the one handle of the taxonomy database (`SeqDb::taxdb`);
     /// - with a database mask (`masked`: `-db_soft_mask`, `-db_hard_mask`) the files of the masks
     ///   that are not open yet (`unopened_mask_files`), which a name of an algorithm opens where
     ///   the search makes its formatter;

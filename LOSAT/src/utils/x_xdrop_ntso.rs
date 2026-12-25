@@ -36,11 +36,23 @@
 use core::arch::x86_64::*;
 
 type X = __m128i;
+type W = __m256i;
 
 /// Lanes below lane 0 of the rows (the first block reads lane -1).
 const PAD: usize = 32;
 /// Lanes past the room a row may use (as `XdropScratch::fits`).
 const MARGIN: usize = 2 * PAD + 64;
+
+/// `LANE_MASK32[32 - n..]` has the first `n` bytes set (the 32-lane blocks).
+static LANE_MASK32: [u8; 64] = {
+    let mut m = [0u8; 64];
+    let mut i = 0;
+    while i < 32 {
+        m[i] = 255;
+        i += 1;
+    }
+    m
+};
 
 /// `LANE_MASK[16 - n..]` has the first `n` bytes set.
 static LANE_MASK: [u8; 32] = [
@@ -205,6 +217,36 @@ unsafe fn pmax8x(w: X) -> X {
     let p = _mm_max_epu8(p, _mm_bslli_si128::<4>(p));
     _mm_max_epu8(p, _mm_bslli_si128::<8>(p))
 }
+// The 32-lane helpers of `x_xdrop_avx2.rs` (`up1_8`, `pmax8`, `last8`), used by the AVX instance
+// only (`body::<_, true>` inlined into `align_avx`).
+#[inline(always)]
+unsafe fn ld32<T>(p: *const T) -> W {
+    _mm256_loadu_si256(p as *const W)
+}
+#[inline(always)]
+unsafe fn st32<T>(p: *mut T, v: W) {
+    _mm256_storeu_si256(p as *mut W, v)
+}
+/// Lanes shifted up by one across the 32 (lane 0 = 0).
+#[inline(always)]
+unsafe fn up1_32(v: W) -> W {
+    _mm256_alignr_epi8::<15>(v, _mm256_permute2x128_si256::<0x08>(v, v))
+}
+/// Inclusive prefix maximum (unsigned 8-bit) over the 32 lanes.
+#[inline(always)]
+unsafe fn pmax32(w: W, kb15: W) -> W {
+    let p = _mm256_max_epu8(w, _mm256_bslli_epi128::<1>(w));
+    let p = _mm256_max_epu8(p, _mm256_bslli_epi128::<2>(p));
+    let p = _mm256_max_epu8(p, _mm256_bslli_epi128::<4>(p));
+    let p = _mm256_max_epu8(p, _mm256_bslli_epi128::<8>(p));
+    let c = _mm256_shuffle_epi8(p, kb15);
+    _mm256_max_epu8(p, _mm256_permute2x128_si256::<0x08>(c, c))
+}
+/// 8-bit lane 31 to every lane.
+#[inline(always)]
+unsafe fn last32(v: W, kb15: W) -> W {
+    _mm256_permute4x64_epi64::<0xFF>(_mm256_shuffle_epi8(v, kb15))
+}
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3074-3194
 /// The score-only extension of `s_BlastAlignPackedNucl`: rows are the `subject_len` bases of the
@@ -303,7 +345,7 @@ unsafe fn align_avx<const REV: bool>(
     x_drop: i32,
     subject_byte_offset: isize,
 ) -> Option<(usize, usize, i32, u64)> {
-    body::<REV>(
+    body::<REV, true>(
         rows,
         query,
         subject_packed,
@@ -332,7 +374,7 @@ unsafe fn align_sse<const REV: bool>(
     x_drop: i32,
     subject_byte_offset: isize,
 ) -> Option<(usize, usize, i32, u64)> {
-    body::<REV>(
+    body::<REV, false>(
         rows,
         query,
         subject_packed,
@@ -407,7 +449,7 @@ unsafe fn letters_edge<const REV: bool>(query: &[u8], q0: isize, col: usize) -> 
 }
 
 #[inline(always)]
-unsafe fn body<const REV: bool>(
+unsafe fn body<const REV: bool, const W32: bool>(
     rows: &mut NtSoRows,
     query: &[u8],
     subject_packed: &[u8],
@@ -500,6 +542,31 @@ unsafe fn body<const REV: bool>(
     let zero = _mm_setzero_si128();
     let lane0 = _mm_setr_epi8(-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     let rev = _mm_setr_epi8(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
+    // The AVX instance runs 32-lane blocks while more than 16 lanes of the band are left, then the
+    // 16-lane blocks (the block starts of `align8` in `x_xdrop_avx2.rs`, whose header shows that
+    // the block starts do not change a value). The prefix-maximum row gap over 32 lanes needs
+    // `v + 31 * gap_extend` to fit a byte, so a call with `gap_extend > 4` runs 16-lane blocks only
+    // (as `align8` hands such a call to the 128-bit kernel).
+    let wide = W32 && gap_extend <= 4;
+    let (goew, ge1w, ge32w, rampw, xvw, kb15w, lane0w) = if wide {
+        let mut ramp32 = [0u8; 32];
+        for (i, r) in ramp32.iter_mut().enumerate() {
+            *r = (i as i32 * gap_extend) as u8;
+        }
+        (
+            _mm256_set1_epi8(sat(goe)),
+            _mm256_set1_epi8(sat(gap_extend)),
+            _mm256_set1_epi8(sat(32 * gap_extend)),
+            ld32(ramp32.as_ptr()),
+            _mm256_set1_epi8(sat(x)),
+            _mm256_set1_epi8(15),
+            _mm256_zextsi128_si256(lane0),
+        )
+    } else {
+        // never read (`wide` false); no AVX instruction in the SSE4.1 instance
+        let z: W = core::mem::zeroed();
+        (z, z, z, z, z, z, z)
+    };
     let q0 = if REV {
         query_offset + len2 as isize
     } else {
@@ -566,6 +633,76 @@ unsafe fn body<const REV: bool>(
         let mut hi_surv = 0usize;
         let mut hpm = lane0;
         let mut b0 = first;
+        if wide && b0 + 16 < bend {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3146-3172
+            // 32-lane blocks: `block8` of `x_xdrop_avx2.rs` without the script, with the stop
+            // rule of its `LM` instances (the one block that crosses `limit` is masked and is the
+            // row's last; `bend <= limit`)
+            let tw = _mm256_broadcastsi128_si256(t);
+            let mut carryw = _mm256_setzero_si256();
+            let mut bestw = _mm256_broadcastsi128_si256(bestv);
+            let mut thrw = _mm256_broadcastsi128_si256(thrv);
+            let mut hpmw = lane0w;
+            let stop = bend.min(limit.saturating_sub(15));
+            while b0 + 16 < bend {
+                let mask = b0 + 16 >= stop;
+                let lo = letters::<REV>(query, q0, b0 + sh, rev);
+                let hi = letters::<REV>(query, q0, b0 + 16 + sh, rev);
+                letter_max = _mm_max_epu8(letter_max, _mm_max_epu8(lo, hi));
+                let s = _mm256_shuffle_epi8(
+                    tw,
+                    _mm256_inserti128_si256::<1>(_mm256_castsi128_si256(lo), hi),
+                );
+                let hp = _mm256_andnot_si256(hpmw, ld32(hr.add(b0).sub(1)));
+                let ep = ld32(e.add(b0));
+                let d = _mm256_adds_epi8(hp, s);
+                let h0 = _mm256_max_epi8(d, ep);
+                let v = _mm256_subs_epu8(h0, goew);
+                let fi = _mm256_subs_epu8(pmax32(_mm256_adds_epu8(up1_32(v), rampw), kb15w), rampw);
+                let f = _mm256_max_epu8(fi, _mm256_subs_epu8(carryw, rampw));
+                let mut hh = _mm256_max_epi8(h0, f);
+                if mask {
+                    hh = _mm256_and_si256(hh, ld32(LANE_MASK32.as_ptr().add(32 - (limit - b0))));
+                }
+                let hg = _mm256_subs_epu8(hh, goew);
+                let out = last32(_mm256_max_epu8(_mm256_subs_epu8(fi, ge1w), v), kb15w);
+                carryw = _mm256_max_epu8(_mm256_subs_epu8(carryw, ge32w), out);
+                let es = _mm256_subs_epu8(ep, ge1w);
+                let en = _mm256_max_epi8(hg, es);
+                let gt = _mm256_cmpgt_epi8(hh, bestw);
+                let thr;
+                if _mm256_movemask_epi8(gt) != 0 {
+                    let pfx = _mm256_max_epu8(pmax32(up1_32(hh), kb15w), bestw);
+                    thr = _mm256_subs_epu8(pfx, xvw);
+                    let rm = _mm256_movemask_epi8(_mm256_cmpgt_epi8(hh, pfx)) as u32;
+                    rec_b = b0 + (31 - rm.leading_zeros()) as usize;
+                    bestw = last32(_mm256_max_epu8(pfx, hh), kb15w);
+                    thrw = _mm256_subs_epu8(bestw, xvw);
+                    slow = true;
+                } else {
+                    thr = thrw;
+                }
+                let drop = _mm256_cmpgt_epi8(thr, hh);
+                st32(hw.add(b0), _mm256_andnot_si256(drop, hh));
+                st32(e.add(b0), _mm256_andnot_si256(drop, en));
+                let live = !(_mm256_movemask_epi8(drop) as u32);
+                if live != 0 {
+                    if lo_surv == usize::MAX {
+                        lo_surv = b0 + live.trailing_zeros() as usize;
+                    }
+                    hi_surv = b0 + (31 - live.leading_zeros() as usize);
+                }
+                hpmw = _mm256_setzero_si256();
+                b0 += 32;
+                if mask {
+                    break;
+                }
+            }
+            carry = _mm256_castsi256_si128(carryw);
+            bestv = _mm256_castsi256_si128(bestw);
+            thrv = _mm256_castsi256_si128(thrw);
+            hpm = zero;
+        }
         loop {
             if b0 >= bend {
                 if b0 >= limit {

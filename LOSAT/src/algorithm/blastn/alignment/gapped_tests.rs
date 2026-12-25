@@ -287,10 +287,28 @@ fn ntso_kernel_gives_the_scalar_ports_results() {
         state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
         (state >> 8) % n
     };
-    let scorings = [(1, -2), (1, -3), (2, -3), (1, -1), (2, -5), (4, -5), (5, -4)];
-    let gaps = [(5, 2), (2, 2), (0, 2), (3, 1), (4, 4), (0, 8), (1, 8), (0, 1), (6, 3)];
+    let scorings = [
+        (1, -2),
+        (1, -3),
+        (2, -3),
+        (1, -1),
+        (2, -5),
+        (4, -5),
+        (5, -4),
+    ];
+    let gaps = [
+        (5, 2),
+        (2, 2),
+        (0, 2),
+        (3, 1),
+        (4, 4),
+        (0, 8),
+        (1, 8),
+        (0, 1),
+        (6, 3),
+    ];
     let mut rows = NtSoRows::new();
-    let (mut ran, mut declined) = (0u32, 0u32);
+    let (mut ran, mut declined, mut far) = (0u32, 0u32, 0usize);
     for case in 0..600 {
         let (reward, penalty) = scorings[next(scorings.len() as u32) as usize];
         let (gap_open, gap_extend) = gaps[next(gaps.len() as u32) as usize];
@@ -302,7 +320,11 @@ fn ntso_kernel_gives_the_scalar_ports_results() {
         };
         let matrix = super::build_blastna_matrix(reward, penalty);
         let long = case % 50 == 7;
-        let len = if long { 2500 + next(1500) as usize } else { 20 + next(300) as usize };
+        let len = if long {
+            2500 + next(1500) as usize
+        } else {
+            20 + next(300) as usize
+        };
         let related = long || next(3) != 0;
         let q: Vec<u8> = (0..len)
             .map(|_| match next(60) {
@@ -404,10 +426,14 @@ fn ntso_kernel_gives_the_scalar_ports_results() {
                     byte_offset,
                     level,
                 );
-                assert!(rows.x_all_zero(), "case {case} level {level}: rows left dirty");
+                assert!(
+                    rows.x_all_zero(),
+                    "case {case} level {level}: rows left dirty"
+                );
                 match got {
                     Some((b, a, score, cells)) => {
                         ran += 1;
+                        far = far.max(b);
                         assert_eq!(
                             (b, a, score, cells as usize),
                             want,
@@ -422,7 +448,11 @@ fn ntso_kernel_gives_the_scalar_ports_results() {
     }
     if !levels.is_empty() {
         assert!(ran > 10 * declined.max(1), "ran {ran} declined {declined}");
-        assert!(rows.x_lanes() > 1024, "the long pairs did not need more lanes");
+        // a best cell past the lanes the rows hold: the rows moved down (`NtSoRows::room`)
+        assert!(
+            far > rows.x_lanes(),
+            "the long pairs did not move the rows ({far})"
+        );
     }
 }
 
@@ -439,12 +469,16 @@ fn ntso_kernel_declines_a_letter_above_15() {
     let q: Vec<u8> = (0..64).map(|i| (i % 4) as u8).collect();
     let packed: Vec<u8> = vec![0x1B; 16];
     let mut rows = NtSoRows::new();
-    let ok = align(&mut rows, &q, &packed, 40, 40, 3, &matrix, 5, 2, 20, false, -1, 1);
+    let ok = align(
+        &mut rows, &q, &packed, 40, 40, 3, &matrix, 5, 2, 20, false, -1, 1,
+    );
     assert!(ok.is_some());
     for bad in [16u8, 200] {
         let mut q2 = q.clone();
         q2[6] = bad;
-        let got = align(&mut rows, &q2, &packed, 40, 40, 3, &matrix, 5, 2, 20, false, -1, 1);
+        let got = align(
+            &mut rows, &q2, &packed, 40, 40, 3, &matrix, 5, 2, 20, false, -1, 1,
+        );
         assert_eq!(got, None, "byte {bad}");
         assert!(rows.x_all_zero());
     }

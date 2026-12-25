@@ -12582,7 +12582,7 @@ impl HitLoads {
                     (Vec::new(), Vec::new())
                 } else {
                     let load = |joined: &ParsedSubject| made.load(joined);
-                    self.load_joined((key, keys), load, (parsed, |_| true), (loaded, false), run)
+                    self.load_joined((key, keys), load, (parsed, |_| true), (loaded, false), *run)
                 };
                 let reads_hit = call.making_reads(None, *hit);
                 if reads_hit {

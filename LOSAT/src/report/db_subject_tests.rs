@@ -1357,6 +1357,126 @@ fn a_joined_subjects_own_lookup_that_throws_is_caught_in_xml2_and_the_report_goe
     assert_eq!(hsps_caught_in_hit(&arcs, &xml2, 0, 0), None);
 }
 
+// Line WQA D63-presort-join (checkpoint p22 Left 2, p23): BLASTX's formats of one search take one
+// answer (`FormatThrow::of_outfmts`). Outfmt 13 or 14 and a table that reads the subject after
+// its subject block at its every row (`slen`) agree after a `Hit`'s own throw (each run ends
+// there), but end apart after the throw of a subject that joins an earlier subject's `Hit`: the
+// XML2 and JSON HSPs catch it and the report goes on (NCBI blastxml2_format.cpp:131-153), the
+// table's row of it ends the run. The call refuses that subject (`ThrowRefusal::Mixed`,
+// `RunThrow::joined_mixed`), not the `Hit`'s first; the XML formats alone catch it. Where only
+// the joined subject's Bioseq's build throws, the call refuses it where the formats end apart
+// after that throw (`RunThrow::bioseq_mixed`: BLASTX's `pident` reads the Bioseq at its every
+// row, `slen` never does).
+#[test]
+fn a_joined_subjects_throw_is_refused_where_the_formats_end_apart_after_it() {
+    use crate::blastinput::app::Program;
+    let formats = |outfmts: &[&str]| {
+        FormatThrow::of_outfmts(
+            outfmts.iter().copied(),
+            Program::Blastx,
+            RequestKind::Blastx,
+            false,
+        )
+    };
+    let pdb =
+        |chain: Option<&str>| pdb_id("1ABC", chain.map(|c| i32::from(c.as_bytes()[0])), chain);
+    let throws = Some(FoundInstead::ThrowsOnId(
+        crate::ncbi_exception::NcbiException::new(
+            crate::seqdb::isam::OBJECT_ID_GET_ID,
+            "Invalid choice selection",
+        ),
+    ));
+    let parsed: Vec<ParsedSubject> = vec![
+        sequence(vec![pdb(None)], 0),
+        sequence(vec![pdb(Some("A"))], 1).found_instead(throws),
+        sequence(vec![gb("AAA00003", 1)], 2),
+    ];
+    assert!(joins_in_hit(&parsed[0], &parsed[1]));
+    assert!(!joins_as_copy(&parsed[0], &parsed[1]));
+    let subject = |key: usize| parsed.get(key);
+    let walk = |run: FormatThrow| {
+        HitLoads::of(
+            LoadsBefore::none(),
+            run,
+            [(true, vec![Some(0), Some(1), Some(2)])],
+            subject,
+            |_, _| 1,
+        )
+    };
+    for outfmts in [
+        &["13", "6 qseqid slen"][..],
+        &["6 qseqid slen", "14"],
+        &["13", "14", "6 qseqid slen"],
+    ] {
+        let run = formats(outfmts);
+        assert!(
+            matches!(run, FormatThrow::Writes(_)),
+            "{outfmts:?}: {run:?}"
+        );
+        let loads = walk(run);
+        assert!(loads.loaded(0), "{outfmts:?}");
+        assert_eq!(
+            loads.load(1),
+            HitLoad::Refused(ThrowRefusal::Mixed),
+            "{outfmts:?}"
+        );
+        let error = parsed[1].fetched(false, loads.load(1)).unwrap_err();
+        assert!(error.contains(ThrowRefusal::Mixed.words()), "{error}");
+        assert!(loads.thrown(1).is_none(), "{outfmts:?}");
+    }
+    for outfmts in [&["13", "14"][..], &["13"]] {
+        let loads = walk(formats(outfmts));
+        assert!(loads.loaded(0), "{outfmts:?}");
+        assert_eq!(loads.load(1), HitLoad::Throws, "{outfmts:?}");
+        assert!(
+            loads.thrown(1).is_some() && !loads.run_ended(),
+            "{outfmts:?}"
+        );
+    }
+    // The joined subject's Bioseq's build alone throws (pdbblankb's dual record after the blank
+    // record `pdb|1AB1|`).
+    let dual: Vec<ParsedSubject> = vec![
+        sequence(vec![pdb_id("1AB1", None, None)], 0),
+        sequence(
+            vec![
+                pdb_id("1AB1", Some(321), None),
+                pdb_id("1AB1", Some(65), None),
+            ],
+            1,
+        ),
+    ];
+    assert!(joins_in_hit(&dual[0], &dual[1]) && !joins_as_copy(&dual[0], &dual[1]));
+    assert!(dual[1].bioseq_load_throws() && !dual[0].bioseq_load_throws());
+    let bioseq = |outfmts: &[&str]| {
+        let run = formats(outfmts);
+        assert!(
+            matches!(run, FormatThrow::Writes(_)),
+            "{outfmts:?}: {run:?}"
+        );
+        HitLoads::of(
+            LoadsBefore::none(),
+            run,
+            [(true, vec![Some(0), Some(1)])],
+            |key: usize| dual.get(key),
+            |_, _| 1,
+        )
+        .load(1)
+    };
+    assert!(matches!(
+        formats(&["13", "6 qseqid pident"]),
+        FormatThrow::Writes(RunThrow {
+            bioseq_mixed: true,
+            ..
+        })
+    ));
+    assert_eq!(
+        bioseq(&["13", "6 qseqid pident"]),
+        HitLoad::Refused(ThrowRefusal::Mixed)
+    );
+    assert_eq!(bioseq(&["13", "6 qseqid slen"]), HitLoad::Throws);
+    assert_eq!(bioseq(&["13"]), HitLoad::Throws);
+}
+
 // Review 2 of line DBID pfoff-2, M1 and L1 (probe `R/pfoff/p2/review2`, `zP`): where `nident`
 // alone reads the subject (`SubjectFetch::WithIdentities`), a throwing subject whose rows have
 // no identities reads nothing (its rows print the 0 of `x_ResetFields` and the run goes on);

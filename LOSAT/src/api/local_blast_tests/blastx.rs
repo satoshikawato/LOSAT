@@ -1166,3 +1166,49 @@ fn a_call_whose_formats_all_failed_at_the_subjects_checks_ends_there() {
     ];
     assert_failed_alone_as_alone(&argv, "0", &[]);
 }
+
+// Line WQA D63-presort-join (checkpoints p23, p24): BLASTX's formats of one search take one answer
+// (`FormatThrow::of_outfmts`). Outfmt 13 and `-outfmt "6 qseqid pident"` on `pdbblankb`
+// (make_pdbchain.py: the blank-chain record `pdb|1AB1| blank`, then the dual record, whose
+// Seq-align id `pdb|1AB1|A` joins the blank record's `Hit` and whose Bioseq's build throws) with
+// the prefetch off (`PRE_FETCH_SEQS_LIMIT=0`): the HSPs of outfmt 13 catch the dual record's throw
+// and its report goes on (NCBI blastxml2_format.cpp:131-153), the table's row of it reads the
+// Bioseq and ends the run, so the call refuses the dual record (`ThrowRefusal::Mixed`,
+// `RunThrow::refuses_joined` in `HitLoads::load_joined`), where it caught the throw at the HSPs
+// before; outfmt 13 alone writes. The library's `run` and `run_collect` have no file for outfmt
+// 13's side files (`Please provide a file name for outfmt 13.`) and `run_to_file` writes one
+// format, so a call of the entry, here with `-out` for the side files (LOSAT Web gives a receiver
+// of them, `OutputSink::Files`, and always adds outfmt 0, which refuses the whole call), meets the
+// rule.
+#[test]
+fn a_call_of_outfmt_13_and_a_table_refuses_a_joined_subject_whose_throw_ends_the_tables_run() {
+    let test =
+        "a_call_of_outfmt_13_and_a_table_refuses_a_joined_subject_whose_throw_ends_the_tables_run";
+    let vars = [("PRE_FETCH_SEQS_LIMIT", "0")];
+    if !super::lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let directory = temp_path("d63pj_13_pident");
+    std::fs::create_dir_all(&directory).unwrap();
+    let out = directory.join("r.json").display().to_string();
+    let argv = [
+        "losat",
+        "blastx",
+        "-query",
+        "tests/db_search/pdbchain/q_dual.fna",
+        "-db",
+        "tests/db_search/pdbchain/pdbblankb",
+        "-out",
+        out.as_str(),
+    ];
+    let (call, _, _) =
+        super::support::search_refusing(&argv, &[("13", false), ("6 qseqid pident", false)]);
+    let error = call.expect_err("the call refuses the dual record");
+    assert!(
+        error.contains(crate::report::db_subject::ThrowRefusal::Mixed.words()),
+        "{error}"
+    );
+    let (alone, sinks, _) = super::support::search_refusing(&argv, &[("13", false)]);
+    assert!(alone.is_ok() && !sinks[0].is_empty(), "{alone:?}");
+    std::fs::remove_dir_all(&directory).unwrap();
+}

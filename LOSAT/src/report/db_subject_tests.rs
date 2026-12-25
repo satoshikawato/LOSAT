@@ -11725,7 +11725,7 @@ fn copies_join_their_rows_in_each_scope() {
 // in the call's record and in each scope's, whichever order the copies come in, and keeps it
 // renamed (`HitLoads::join_copies`, `HitLoads::renamed`).
 #[test]
-fn joined_rows_do_not_follow_the_order_of_their_maps() {
+fn joined_rows_take_the_least_copy_s_row_in_any_join_order() {
     // Forty subjects in four sets of ten, each joined to the one before it in its set.
     let pairs: Vec<(usize, usize)> = (0..40)
         .filter(|key| key % 10 != 0)

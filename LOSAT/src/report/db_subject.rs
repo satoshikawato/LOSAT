@@ -5965,7 +5965,7 @@ impl ParsedSubject {
     /// where the organism report alone reads it, a subject whose Bioseq the scope does not get,
     /// `scope_finds_none_of_other`, is left out as NCBI leaves it out) and `seen_by_scope`:
     /// whether every reporting query's scope finds a query for this subject's Seq-align id
-    /// (`report::query_bioseq::FoundShown::scope_finds`: a noted query Bioseq or a generated id),
+    /// (`report::query_bioseq::FoundFrom::scope_finds`: a noted query Bioseq or a generated id),
     /// in which case NCBI's scope returns the query Bioseq before calling the BLAST database data
     /// loader (nothing that the id's lookup finds applies).
     pub fn fetched_with_scope(

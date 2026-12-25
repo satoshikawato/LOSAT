@@ -34,3 +34,44 @@ bn_cutq_r4002_0	-archive in/bn_cutq_r4002.asn -outfmt 0
 bn_cutq_r4002_1	-archive in/bn_cutq_r4002.asn -outfmt 1
 bn_cutq_d198_0	-archive in/bn_cutq_d198.asn -outfmt 0
 bn_cutq_d198_1	-archive in/bn_cutq_d198.asn -outfmt 1
+# Rows ps_other_0a0 to ps_other_d10_1a0 (line WQA item D64-insreads, agents I-2331m7 and I-2331m9 of ad-WQA-107, 2026-12-26): NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine, every run under unshare -rn with BLAST_USAGE_REPORT=false, twice identical. The archives are those of rows psother_* and psotherd10_1 (cases.tsv): psiblast's PSSM query of the molecule other, whose letters the display cannot read. With -num_alignments 0 no section is written, not even its line feed, also where the section's merge crashes NCBI (ps_other_d10_1a0); outfmt 0 merges nothing (ps_other_d10_0).
+ps_other_0a0	-archive in/ps_other.asn -outfmt 0 -num_alignments 0
+ps_other_0a1	-archive in/ps_other.asn -outfmt 0 -num_alignments 1
+ps_other_0nd0a0	-archive in/ps_other.asn -outfmt 0 -num_descriptions 0 -num_alignments 0
+ps_other_0s1	-archive in/ps_other.asn -outfmt 0 -sorthits 1
+ps_other_1a0	-archive in/ps_other.asn -outfmt 1 -num_alignments 0
+ps_other_1a1	-archive in/ps_other.asn -outfmt 1 -num_alignments 1
+ps_other_1nd0a0	-archive in/ps_other.asn -outfmt 1 -num_descriptions 0 -num_alignments 0
+ps_other_1s1	-archive in/ps_other.asn -outfmt 1 -sorthits 1
+ps_other_1a1s1	-archive in/ps_other.asn -outfmt 1 -num_alignments 1 -sorthits 1
+ps_other_1a0h	-archive in/ps_other.asn -outfmt 1 -num_alignments 0 -html
+ps_other_d10_0	-archive in/ps_other_d10.asn -outfmt 0
+ps_other_d10_1a0	-archive in/ps_other_d10.asn -outfmt 1 -num_alignments 0
+# Rows mix_oa_0 to mix_ao1_1a2 (same agents and runs): in/ps_other.asn with its PSSM request replaced by two query Bioseqs AAA00001 (no version) and AAA00001.1 of the same protein letters, one of the molecule other and one aa, by fix-d64xn/insreads/m7/mk_mixed.py: in/mix_oa.asn (other, aa; the query ids of the three HSPs AAA00001, AAA00001.1, AAA00001), in/mix_ao.asn (aa, other; the same ids) and in/mix_ao1.asn (aa, other; AAA00001.1, AAA00001, AAA00001). NCBI's merge reads a query row's Bioseq as a protein only where its molecule is aa: of the rows of both Bioseqs it throws (outfmt 1 to 4, exit status 255), of the first HSP alone (-num_alignments 1) the section is a line feed where its row is of the molecule other (mix_oa, mix_ao1) and the alignment where it is aa (mix_ao). LOSAT refused the sections of both (exit 1).
+mix_oa_0	-archive in/mix_oa.asn -outfmt 0
+mix_oa_1	-archive in/mix_oa.asn -outfmt 1
+mix_oa_2	-archive in/mix_oa.asn -outfmt 2
+mix_oa_3	-archive in/mix_oa.asn -outfmt 3
+mix_oa_4	-archive in/mix_oa.asn -outfmt 4
+mix_oa_0a1	-archive in/mix_oa.asn -outfmt 0 -num_alignments 1
+mix_oa_1a1	-archive in/mix_oa.asn -outfmt 1 -num_alignments 1
+mix_oa_1a2	-archive in/mix_oa.asn -outfmt 1 -num_alignments 2
+mix_ao_1	-archive in/mix_ao.asn -outfmt 1
+mix_ao_1a1	-archive in/mix_ao.asn -outfmt 1 -num_alignments 1
+mix_ao1_0	-archive in/mix_ao1.asn -outfmt 0
+mix_ao1_1	-archive in/mix_ao1.asn -outfmt 1
+mix_ao1_3	-archive in/mix_ao1.asn -outfmt 3
+mix_ao1_1a1	-archive in/mix_ao1.asn -outfmt 1 -num_alignments 1
+mix_ao1_2a1	-archive in/mix_ao1.asn -outfmt 2 -num_alignments 1
+mix_ao1_3a1	-archive in/mix_ao1.asn -outfmt 3 -num_alignments 1
+mix_ao1_1a2	-archive in/mix_ao1.asn -outfmt 1 -num_alignments 2
+# Rows mix_na_0 to bn_other_3 (same runs, agent I-2331m9): query Bioseqs of the molecule other whose letters are nucleotides, by fix-d64xn/insreads/m7/mk_bn.py: in/mix_na.asn is in/mix_oa.asn with IUPACna letters in the first Bioseq (its row is shown translated, a row of the width 3 beside the protein subject), in/bn_other.asn is in/bn.asn with the query's molecule na made other (the bytes of rows qa1_subject and qa3_subject: no protein row, no widths).
+mix_na_0	-archive in/mix_na.asn -outfmt 0
+mix_na_1	-archive in/mix_na.asn -outfmt 1
+mix_na_1a1	-archive in/mix_na.asn -outfmt 1 -num_alignments 1
+mix_na_2a1	-archive in/mix_na.asn -outfmt 2 -num_alignments 1
+mix_na_3a1	-archive in/mix_na.asn -outfmt 3 -num_alignments 1
+mix_na_4a1	-archive in/mix_na.asn -outfmt 4 -num_alignments 1
+bn_other_0	-archive in/bn_other.asn -outfmt 0
+bn_other_1	-archive in/bn_other.asn -outfmt 1
+bn_other_3	-archive in/bn_other.asn -outfmt 3

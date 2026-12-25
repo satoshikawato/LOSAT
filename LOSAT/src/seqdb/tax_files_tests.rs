@@ -916,12 +916,15 @@ fn lookup_lists_read_zeros_to_the_end_of_the_last_page() {
         matches!(&e, TaxError::Data(m) if m.ends_with("runs past the end of the file (12 bytes)")),
         "{e:?}"
     );
-    let nto = mapped("b.nto", &u32s(&[1100, 1, 3]));
+    // Lists longer than 64 KiB run past the last page whatever the system's page size.
+    let nto = mapped("b.nto", &u32s(&[20_000, 1, 3]));
     let e = offsets().oids(&nto, 4).unwrap_err();
+    let past = format!(
+        "list of 20000 OIDs at offset 0 runs past the end of the last page ({} bytes) of the file (12 bytes)",
+        nto.readable_len()
+    );
     assert!(
-        matches!(&e, TaxError::Data(m) if m.ends_with(
-            "list of 1100 OIDs at offset 0 runs past the end of the last page (4096 bytes) of the file (12 bytes)"
-        )),
+        matches!(&e, TaxError::Data(m) if m.ends_with(&past)),
         "{e:?}"
     );
     // `.not`: OID 0 has 2 taxids of which the file holds 1.
@@ -932,14 +935,14 @@ fn lookup_lists_read_zeros_to_the_end_of_the_last_page() {
         vec![9606, 0]
     );
     assert!(OidTaxIds::open(&not).unwrap().taxids(0).is_err());
-    let far = [u64s(&[1, 1100]), u32s(&[9606])].concat();
+    let far = [u64s(&[1, 20_000]), u32s(&[9606])].concat();
     let file = mapped("b.not", &far);
-    assert!(OidTaxIds::open(&file)
-        .unwrap()
-        .taxids(0)
-        .unwrap_err()
-        .to_string()
-        .ends_with("runs past the end of the last page (4096 bytes) of the file (20 bytes)"));
+    let past = format!(
+        "taxids of OID 0 run past the end of the last page ({} bytes) of the file (20 bytes)",
+        file.readable_len()
+    );
+    let e = OidTaxIds::open(&file).unwrap().taxids(0).unwrap_err();
+    assert!(e.to_string().ends_with(&past), "{e}");
     // `.nos`: OID 0 has 4 bytes of which the file holds 3: `ab` and an empty id.
     let nos = [u64s(&[1, 4]), vec![2, b'a', b'b']].concat();
     let file = mapped("a.nos", &nos);
@@ -948,11 +951,11 @@ fn lookup_lists_read_zeros_to_the_end_of_the_last_page() {
         vec![b"ab".to_vec(), Vec::new()]
     );
     assert!(OidSeqIds::open(&nos).unwrap().seqids(0).is_err());
-    let far = [u64s(&[1, 5000]), vec![2, b'a', b'b']].concat();
+    let far = [u64s(&[1, 100_000]), vec![2, b'a', b'b']].concat();
     let file = mapped("b.nos", &far);
     assert!(OidSeqIds::open(&file).unwrap().seqids(0).is_err());
     // An index that runs past the last page.
-    let file = mapped("c.not", &u64s(&[600]));
+    let file = mapped("c.not", &u64s(&[20_000]));
     assert!(OidTaxIds::open(&file).is_err());
     std::fs::remove_dir_all(&dir).unwrap();
 }

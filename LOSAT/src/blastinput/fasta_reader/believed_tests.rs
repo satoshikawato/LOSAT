@@ -243,6 +243,195 @@ fn the_invalid_letters_message_names_the_molecule_of_the_accession() {
         .starts_with("FASTA-Reader: Ignoring invalid residues"));
 }
 
+// NCBI BLAST+ 2.17.0, `-subject -parse_deflines` (line RG-XT item subj-pair-other-handle,
+// 2026-12-24: probes of 21 pairs in six programs and outfmt 0, 5, 6 and 11, and of 74 more pairs
+// and sets of three records in BLASTP and BLASTN and outfmt 0, 6 and 11 (5 for 51 of them), with the first record
+// longer and shorter): what NCBI does with a subject that LOSAT refuses for an id of an earlier
+// record. NCBI reads the subject's letters by its Seq-loc id (the `BestRank` best of its ids) in
+// the earliest record that has that id: where a record read before has the key of an id without
+// an accession, NCBI shows that record in the later one's place, or stops with an error (exit
+// status 3) where that record is shorter, also where that record is not the one of the refused id
+// (three records). Where it has the key of an accession, NCBI may do either, or show the later one
+// in the earlier one's place, by ids that the reader does not keep (another name: the first or the
+// second for both; one handle: the error where the first is shorter). Where no record read before
+// has the Seq-loc id's key, NCBI reads the subject's own letters and may show one in the other's
+// place (`gb|X.1|N` then `gi|2|gb|X.1|N`: the second for both) or each as its own (a gi on the
+// second that the first lacks, an accession beside a local or general id that the first has).
+#[test]
+fn the_reason_of_two_subjects_of_one_id_is_what_ncbi_shows() {
+    let own = || "(NCBI BLAST+ may show one in the other's place)".to_owned();
+    let earlier = |id: &str| {
+        format!(
+            "(NCBI BLAST+ shows the earlier record of {id} in the later one's place, or stops \
+             with an error where that record is shorter)"
+        )
+    };
+    let accession = |id: &str| {
+        format!(
+            "(NCBI BLAST+ may show the earlier record of {id} in the later one's place or the \
+             other way round, or stop with an error where that record is shorter)"
+        )
+    };
+    for (fasta, reason) in [
+        // A record read before has the key of the Seq-loc id, an accession: the first or the
+        // second for both, one hit with the first's heading, each in outfmt 6, or the error.
+        (
+            &b">gb|KCW99999.1|KCNA a\nACGT\n>gb|KCW99999.1|KCNB b\nACGT\n"[..],
+            accession("gb|KCW99999.1|KCNB"),
+        ),
+        (
+            b">gb|KCW99999.1|KCNA a\nACGT\n>gb|KCW99999.1| b\nACGT\n",
+            accession("gb|KCW99999.1|"),
+        ),
+        (
+            b">gb|KCW99999.1| a\nACGT\n>emb|KCW99999.1| b\nACGT\n",
+            accession("emb|KCW99999.1|"),
+        ),
+        (
+            b">gb|KCW99999.1|KCNA a\nACGT\n>dbj|KCW99999.1|KCNB b\nACGT\n",
+            accession("dbj|KCW99999.1|KCNB"),
+        ),
+        (
+            b">gb|KCW99999.1| a\nACGT\n>ref|KCW99999.1| b\nACGT\n",
+            accession("ref|KCW99999.1|"),
+        ),
+        (
+            b">gi|900001|gb|KCW99999.1|KCNA a\nACGT\n>gb|KCW99999.1|KCNB b\nACGT\n",
+            accession("gb|KCW99999.1|KCNB"),
+        ),
+        (
+            b">gb|KCW99999.1|KCNA a\nACGT\n>gb|KCW99999.1|KCNA b\nACGT\n",
+            accession("gb|KCW99999.1|KCNA"),
+        ),
+        // Three records: the Seq-loc id of the third has the key of the first, the refused id
+        // that of the second.
+        (
+            b">gb|KCW99999.1|KCNA a\nACGT\n>lcl|b b\nACGT\n>lcl|b|gb|KCW99999.1|KCNA c\nACGT\n",
+            accession("gb|KCW99999.1|KCNA"),
+        ),
+        // No record read before has the key of the Seq-loc id: the second for both, or each as
+        // its own.
+        (
+            b">gb|KCW99999.1|KCNA a\nACGT\n>gi|900002|gb|KCW99999.1|KCNA b\nACGT\n",
+            own(),
+        ),
+        (
+            b">gb|KCW99999.1|KCNA a\nACGT\n>gi|900002|gb|KCW99999.1|KCNB b\nACGT\n",
+            own(),
+        ),
+        (
+            b">gb|KCW99999.1|KCNA a\nACGT\n>gb|KCW99999.1|KCNB|gi|900002 b\nACGT\n",
+            own(),
+        ),
+        (
+            b">gi|900001|gb|KCW99999.1|KCNA a\nACGT\n>gi|900002|gb|KCW99999.1|KCNA b\nACGT\n",
+            own(),
+        ),
+        (
+            b">lcl|a a\nACGT\n>lcl|a|gb|KCW99999.1|KCNB b\nACGT\n",
+            own(),
+        ),
+        (
+            b">lcl|a|gb|KCW99999.1|KCNA a\nACGT\n>lcl|a|gb|KCW99998.1|KCNB b\nACGT\n",
+            own(),
+        ),
+        (
+            b">gnl|DB|x a\nACGT\n>gnl|DB|x|gb|KCW99999.1|KCNB b\nACGT\n",
+            own(),
+        ),
+        (
+            b">gi|900007 a\nACGT\n>lcl|a b\nACGT\n>gi|900008|lcl|a c\nACGT\n",
+            own(),
+        ),
+        // A record read before has the key of the Seq-loc id, an id without an accession: that
+        // record for both, or the error.
+        (b">lcl|a a\nACGT\n>lcl|a b\nACGT\n", earlier("lcl|a")),
+        (b">lcl|a a\nACGT\n>lcl|A b\nACGT\n", earlier("lcl|A")),
+        (
+            b">gi|900001 a\nACGT\n>gi|900001 b\nACGT\n",
+            earlier("gi|900001"),
+        ),
+        (
+            b">gnl|DB|x a\nACGT\n>gnl|DB|x b\nACGT\n",
+            earlier("gnl|DB|x"),
+        ),
+        (
+            b">gb||KCNA a\nACGT\n>gb||KCNA b\nACGT\n",
+            earlier("gb||KCNA"),
+        ),
+        (
+            b">pdb|1ABC|A a\nACGT\n>pdb|1ABC|A b\nACGT\n",
+            earlier("pdb|1ABC|A"),
+        ),
+        (
+            b">pat|US|123|1 a\nACGT\n>pgp|US|123|1 b\nACGT\n",
+            earlier("pat|US|123|1"),
+        ),
+        (
+            b">lcl|a|gb|KCW99999.1|KCNA a\nACGT\n>lcl|a b\nACGT\n",
+            earlier("lcl|a"),
+        ),
+        (
+            b">lcl|a a\nACGT\n>lcl|a|gnl|DB|y b\nACGT\n",
+            earlier("lcl|a"),
+        ),
+        (
+            b">gi|900001 a\nACGT\n>gi|900001|gb|KCW99999.1|KCNB b\nACGT\n",
+            earlier("gi|900001"),
+        ),
+        (
+            b">gi|900001|gb|KCW99999.1|KCNA a\nACGT\n>gi|900001|gb|KCW99998.1|KCNB b\nACGT\n",
+            earlier("gi|900001"),
+        ),
+        (
+            b">gi|900001 a\nACGT\n>lcl|b|gi|900001 b\nACGT\n",
+            earlier("gi|900001"),
+        ),
+        // The Seq-loc id after the refused id.
+        (
+            b">lcl|a|gi|900001 a\nACGT\n>lcl|a|gi|900001 b\nACGT\n",
+            earlier("gi|900001"),
+        ),
+        (
+            b">gnl|DB|x|gi|900001 a\nACGT\n>gnl|DB|x|gi|900001 b\nACGT\n",
+            earlier("gi|900001"),
+        ),
+        // Three records: the Seq-loc id of the third is held by another record than the refused
+        // id (the first in the third's place, or the error at the second's end).
+        (
+            b">gi|900007 a\nACGT\n>lcl|a b\nACGT\n>lcl|a|gi|900007 c\nACGT\n",
+            earlier("gi|900007"),
+        ),
+        (
+            b">lcl|a a\nACGT\n>gi|900007 b\nACGT\n>lcl|a|gi|900007 c\nACGT\n",
+            earlier("gi|900007"),
+        ),
+        (
+            b">gb|KCW99999.1|KCNA a\nACGT\n>gi|900007 b\nACGT\n\
+              >gb|KCW99999.1|KCNB|gi|900007 c\nACGT\n",
+            earlier("gi|900007"),
+        ),
+        (
+            b">lcl|a a\nACGT\n>lcl|b b\nACGT\n>lcl|a|lcl|b c\nACGT\n",
+            earlier("lcl|a"),
+        ),
+    ] {
+        for program in ["BLASTP", "BLASTN"] {
+            let config = ReaderConfig::subject(program, program == "BLASTP", false)
+                .with_parse_deflines(true);
+            let mut source = FastaInputSource::from_bytes(fasta, config);
+            let error = read_all(&mut source, &mut |_| Ok(()))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("two subject records have the Seq-id") && error.contains(&reason),
+                "{program} {}: {error}",
+                String::from_utf8_lossy(fasta)
+            );
+        }
+    }
+}
+
 #[test]
 fn a_geninfo_import_id_is_refused() {
     let error = read(b">gim|123 a\nACGT\n", false).unwrap_err();

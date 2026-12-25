@@ -30,7 +30,7 @@ use super::tabular::{
     database_load, formatter_matrix, load_texts_of, prefetch_object, prefetches, read_bioseq,
     read_bioseq_map, row_keys, BioseqKey, BioseqRecords, LetterCache, LetterEnd, LoadsAt,
     ObjectInputs, QueryEntry, QueryLetters, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs,
-    SubjectSource, Subjects, TitlesRead,
+    SubjectRead, SubjectSource, Subjects, TitlesRead,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -67,7 +67,7 @@ use crate::report::pairwise::{
 };
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers, TranslateNaToAa};
 use crate::report::query_anchored::{
-    fill_seqid, pair_plus, Denseg, Mask, MergeStop, ReportSequences, SeqKey,
+    fill_seqid, pair_plus, AddFlags, Denseg, Mask, MergeStop, ReportSequences, SeqKey,
 };
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::row_letters::{row_text, ColumnRuns};
@@ -1462,6 +1462,11 @@ pub(super) fn print_object(
     let mut letters = LetterCache::new(inputs.formats());
     let mut scratch = HspScratch::new();
     let codes = super::tabular::genetic_codes(options);
+    let table = (
+        sort,
+        translated == Some(Translated::Tblastx),
+        num_descriptions,
+    );
     let (
         shown,
         load_texts,
@@ -1478,11 +1483,7 @@ pub(super) fn print_object(
                 &scope,
                 inputs,
                 (db, protein_subjects, taxdb_found, formatting.show_gis),
-                (
-                    sort,
-                    translated == Some(Translated::Tblastx),
-                    num_descriptions,
-                ),
+                table,
                 psi_task,
             )?;
             // The texts of the loads of the database subjects at the prefetch (`tabular`'s rule);
@@ -1666,10 +1667,7 @@ pub(super) fn print_object(
         },
         ancillary,
     );
-    let round_number = match inputs.iteration {
-        Ok(Some(number)) => number,
-        _ => 0,
-    };
+    let round_number = inputs.iteration.ok().flatten().unwrap_or(0);
 
     // `PrintProlog`; the prefetch (its variable read, its warning and the texts of its loads);
     // each query's `PrintOneResultSet` (psiblast's round number read at the first: a
@@ -1705,6 +1703,12 @@ pub(super) fn print_object(
         Some((q, _, _)) => *q,
         None => planned.len(),
     };
+    note_shown_subjects_read(
+        &planned[..write_end],
+        table,
+        (counts.num_alignments, view, html),
+        (&subjects.sources, &scope, inputs.loaders),
+    );
     // Stream one query at a time (matching NCBI's per-query `PrintOneResultSet` loop), reusing
     // per-query scratch buffers so peak heap stays bounded by a single query's hits.
     if write_end == 0 && stopped.is_none() {
@@ -1917,6 +1921,73 @@ pub(super) fn print_object(
         (preamble, html),
         error,
     ))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1532-1551
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1577-1588
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1529
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:396
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2302
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:633-636
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1262-1268
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1210-1216
+/// Notes the subject reads of the queries that the report writes (`written`): a query's
+/// description table, where it runs (`table_rows`, `sorted_table`: not under matrix-only scoring
+/// nor where its first Seq-align is `type global`), extracts the definition lines of the subject
+/// of each line it shows (`described_sources`, `table`: the sort, whether the program is TBLASTX,
+/// `-num_descriptions`); its alignment display reads the subject of each of its first
+/// `-num_alignments` hits (after the sort: `first_runs`), and extracts its definition lines in the
+/// pairwise view (`view`, outfmt 0: each alignment's heading), but in the merged view of outfmt 1
+/// to 4 only under `-html` for a hit whose row in that view has a local id (`merged_row_ids`: the
+/// id through which the view first reached the hit's Bioseq; a self-hit that the view adds without
+/// `fPreserveRows`, TBLASTX's and BLASTX's of a minus query frame with letters, has no row of its
+/// own), whose taxid its rows ask; else it loads the subject alone (`sources` in the scope
+/// `scope`, `LoaderRun::note_subjects_read`).
+fn note_shown_subjects_read(
+    written: &[PlannedQuery<'_>],
+    table: (ReportSort, bool, usize),
+    (num_alignments, view, html): (usize, PairwiseView, bool),
+    (sources, scope, loaders): (
+        &[SubjectSource],
+        &ScopeBioseqs<'_, '_>,
+        &super::tabular::LoaderRun,
+    ),
+) {
+    let (sort, tblastx, _) = table;
+    for pq in written.iter().filter(|pq| pq.hits > 0) {
+        if loaders.subjects_read() {
+            return;
+        }
+        let shown = first_runs(pq, (sort, tblastx, num_alignments));
+        let described = if pq.table_rows > 0 || pq.sorted_table {
+            described_sources(pq, table)
+        } else {
+            Vec::new()
+        };
+        let row_ids = if html && view != PairwiseView::Pairwise {
+            let order = shown_aligns(pq, (sort, tblastx, num_alignments));
+            merged_row_ids(pq, (&order, tblastx))
+        } else {
+            Vec::new()
+        };
+        let extracts = |run: &usize| {
+            view == PairwiseView::Pairwise
+                || (html && matches!(row_ids[*run], Some(ParsedSeqId::Local(_))))
+        };
+        let source = |&run: &usize| &sources[pq.runs[run] as usize];
+        loaders.note_subjects_read(
+            shown
+                .iter()
+                .filter(|run| extracts(run))
+                .map(source)
+                .chain(described.iter().map(|&at| &sources[at as usize])),
+            SubjectRead::Extracts(scope),
+        );
+        loaders.note_subjects_read(
+            shown.iter().filter(|run| !extracts(run)).map(source),
+            SubjectRead::Loads,
+        );
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1494
@@ -2173,37 +2244,153 @@ fn refuse_no_bioseq_lines(
 /// `-num_descriptions`): its first `-num_descriptions` hits where it runs (`table_rows`), under
 /// `-sorthits` or `-sorthsps` those after the sort (`sorted_table`; the order of
 /// `sorted_unread_refusal`, or every hit where it does not reach its end here).
-fn described_sources(
-    pq: &PlannedQuery<'_>,
-    (sort, tblastx, num_descriptions): (ReportSort, bool, usize),
-) -> Vec<u32> {
-    let hits = &pq.runs[..pq.hits];
+fn described_sources(pq: &PlannedQuery<'_>, table: (ReportSort, bool, usize)) -> Vec<u32> {
     if !pq.sorted_table {
-        return hits[..hits.len().min(pq.table_rows)].to_vec();
+        return pq.runs[..pq.hits.min(pq.table_rows)].to_vec();
     }
-    if hits.len() <= num_descriptions {
-        return hits.to_vec();
+    first_runs(pq, table)
+        .into_iter()
+        .map(|run| pq.runs[run])
+        .collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1529
+/// The runs (indices of `runs`) of the first `count` hits of `pq`, under `-sorthits` or
+/// `-sorthsps` (`sort`; whether the program is TBLASTX) those after the sort, in the order of
+/// `sorted_unread_refusal` (every hit where it does not reach its end here).
+fn first_runs(
+    pq: &PlannedQuery<'_>,
+    (sort, tblastx, count): (ReportSort, bool, usize),
+) -> Vec<usize> {
+    let hits = pq.hits;
+    if !sort.sorts() || hits <= count {
+        return (0..hits.min(count)).collect();
     }
-    let sorted = sorted_table_scores(pq, (sort, tblastx))
-        .ok()
-        .and_then(|scores| {
-            crate::report::x_pairwise_par::QueryGroup::sorted_reads(
-                &pq.align_s_idx,
-                &scores,
-                |_, _| false,
-                sort,
-                tblastx,
-            )
-        });
-    match sorted {
-        Some((groups, None)) => groups
+    match sorted_hits(pq, (sort, tblastx)) {
+        Some(groups) => groups
             .iter()
-            .take(num_descriptions)
+            .take(count)
             .filter_map(|group| group.first())
-            .map(|&first| pq.runs[pq.align_s_idx[first] as usize])
+            .map(|&first| pq.align_s_idx[first] as usize)
             .collect(),
-        _ => hits.to_vec(),
+        None => (0..hits).collect(),
     }
+}
+
+/// The hits of `pq` after its sort under `-sorthits` or `-sorthsps` (`sort`; whether the program
+/// is TBLASTX), each the indices of its Seq-aligns (`aligns`) in the sort's order
+/// (`QueryGroup::sorted_reads`); `None` where the sort sorts nothing or reads what does not read
+/// (the order of `sorted_unread_refusal`).
+fn sorted_hits(
+    pq: &PlannedQuery<'_>,
+    (sort, tblastx): (ReportSort, bool),
+) -> Option<Vec<Vec<usize>>> {
+    let scores = sorted_table_scores(pq, (sort, tblastx)).ok()?;
+    match crate::report::x_pairwise_par::QueryGroup::sorted_reads(
+        &pq.align_s_idx,
+        &scores,
+        |_, _| false,
+        sort,
+        tblastx,
+    )? {
+        (groups, None) => Some(groups),
+        _ => None,
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1529
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2000-2072
+/// The Seq-aligns (indices of `aligns`) of the first `count` hits of `pq` in the order in which
+/// the merged view of outfmt 1 to 4 adds them to its merge (`CAlnMix::Add`): under `-sorthits` or
+/// `-sorthsps` (`sort`; whether the program is TBLASTX) those of the sorted hits in the sort's
+/// order (every Seq-align in its order where the sort does not reach its end here, as
+/// `first_runs`), else those of the first `count` runs in their order.
+fn shown_aligns(
+    pq: &PlannedQuery<'_>,
+    (sort, tblastx, count): (ReportSort, bool, usize),
+) -> Vec<usize> {
+    if sort.sorts() {
+        return match sorted_hits(pq, (sort, tblastx)) {
+            Some(groups) => groups.into_iter().take(count).flatten().collect(),
+            None => (0..pq.aligns.len()).collect(),
+        };
+    }
+    (0..pq.aligns.len())
+        .filter(|&i| (pq.align_s_idx[i] as usize) < count)
+        .collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1262-1268
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:214-245
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:178-196
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:1191
+/// The Seq-id of each run's row (by its index of `runs`) in the merged view of outfmt 1 to 4,
+/// which the view's local test of a row reads (`CAlnVec::GetSeqId`; `None` for a run that has no
+/// row of its own there or that the Seq-aligns `order` do not show): the id through which NCBI's
+/// merge first reached the run's Bioseq, over the Seq-aligns in the order it adds them
+/// (`shown_aligns`), each one's query row before its subject row. The merge gives each Bioseq the
+/// id of the first handle by which it met it (`x_IdentifyAlnMixSeq`), the extra row of a sequence
+/// aligned to itself copies that id, and the merged Dense-seg takes its rows' ids. A self-hit
+/// (`PlannedQuery::self_runs`), whose Bioseq is the block query's, has that extra row only where
+/// a shown Seq-align of it is added with `fPreserveRows` (`merge_adds_rows`); one added otherwise
+/// (TBLASTX's, `tblastx`, and BLASTX's of a minus query frame with letters) puts its subject row on
+/// the query's own row, and a self-hit with no other has no row of its own. Its row has the id by
+/// which the first shown Seq-align names the query in its query row, not the id by which its own
+/// Seq-align names the subject; a subject's other row is that of the first Seq-align whose query
+/// row (`PlannedQuery::hsp_queries`) or subject row names its Bioseq.
+fn merged_row_ids<'a>(
+    pq: &PlannedQuery<'a>,
+    (order, tblastx): (&[usize], bool),
+) -> Vec<Option<&'a ParsedSeqId>> {
+    let mut ids: Vec<Option<&'a ParsedSeqId>> = vec![None; pq.runs.len()];
+    let is_self = |run: usize| pq.self_runs.get(run).copied().unwrap_or(false);
+    // The self runs that a shown Seq-align added with `fPreserveRows` gives a row of their own.
+    let mut own_row = vec![false; pq.runs.len()];
+    for &i in order {
+        let subject = pq.subject_of(i) as usize;
+        if is_self(subject) && merge_adds_rows(&pq.aligns[i], tblastx) {
+            own_row[subject] = true;
+        }
+    }
+    let self_runs: Vec<usize> = (0..pq.runs.len()).filter(|&run| own_row[run]).collect();
+    let mut reach = |run: usize, id: Option<&'a ParsedSeqId>| {
+        if let Some(slot @ None) = ids.get_mut(run) {
+            *slot = id;
+        }
+    };
+    for &i in order {
+        let query_id = pq.aligns[i].seq_id(0).ok();
+        match pq.hsp_queries.get(i).copied().unwrap_or(SeqKey::Query) {
+            SeqKey::Query => self_runs.iter().for_each(|&run| reach(run, query_id)),
+            SeqKey::Subject(run) => reach(run as usize, query_id),
+            SeqKey::Row(_) => {}
+        }
+        let subject = pq.subject_of(i) as usize;
+        if !is_self(subject) || own_row[subject] {
+            reach(subject, pq.aligns[i].seq_id(1).ok());
+        }
+    }
+    ids
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2006-2072
+/// Whether NCBI's merged view adds the Seq-align `align` with `fPreserveRows`
+/// (`query_anchored::AddFlags::of`, the rule of the merged section's `Hsps::add_flags`): not
+/// under TBLASTX (`tblastx`), nor where the Dense-seg that the view makes of it
+/// (`CreateDensegFromStdseg`) has the first width 3 and a minus first strand (BLASTX in a minus
+/// query frame with letters; an HSP of length 0 has no widths). A Seq-align whose Dense-seg the
+/// view cannot make (it throws there) adds none.
+fn merge_adds_rows(align: &ReadAlign<'_>, tblastx: bool) -> bool {
+    let first = if tblastx {
+        Some((1, false))
+    } else {
+        align
+            .dense_seg(false)
+            .ok()
+            .map(|ds| (ds.widths[0], ds.strands[0] == Strand::Minus))
+    };
+    first
+        .is_some_and(|(width, minus)| AddFlags::of(tblastx, width, minus) == AddFlags::PreserveRows)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
@@ -4675,7 +4862,7 @@ fn push_letters(letters: &[u8], start: u64, from: u64, to: u64, out: &mut Vec<u8
 
 /// The letters of a subject that [`QueryArchiveSequences`] reads: a protein's or a Bioseq's whole,
 /// or a database nucleotide's ambiguity data, whose ranges are read on demand.
-enum SubjectRead<'c> {
+enum LettersRead<'c> {
     Letters(&'c [u8]),
     Nucleotide(
         &'c crate::seqdb::SeqDb,
@@ -4693,7 +4880,7 @@ impl QueryArchiveSequences<'_, '_> {
 
     /// Calls `f` with the letters of subject `s_idx` (`subject_letters`, `subject_size`), read
     /// into the one-entry cache first.
-    fn subject_read<R>(&self, s_idx: u32, f: impl FnOnce(SubjectRead<'_>) -> R) -> R {
+    fn subject_read<R>(&self, s_idx: u32, f: impl FnOnce(LettersRead<'_>) -> R) -> R {
         let at = self.q_runs[s_idx as usize] as usize;
         let mut cache = self
             .cache
@@ -4712,7 +4899,7 @@ impl QueryArchiveSequences<'_, '_> {
                         cache.protein = Some((ordinal, letters));
                     }
                     let (_, letters) = cache.protein.as_ref().expect("cached above");
-                    f(SubjectRead::Letters(letters))
+                    f(LettersRead::Letters(letters))
                 } else {
                     if cache
                         .ambiguity
@@ -4725,7 +4912,7 @@ impl QueryArchiveSequences<'_, '_> {
                         cache.ambiguity = Some((ordinal, ambiguity));
                     }
                     let (_, ambiguity) = cache.ambiguity.as_ref().expect("cached above");
-                    f(SubjectRead::Nucleotide(db, ordinal, ambiguity))
+                    f(LettersRead::Nucleotide(db, ordinal, ambiguity))
                 }
             }
             SubjectSource::Bioseq(idx) => {
@@ -4737,7 +4924,7 @@ impl QueryArchiveSequences<'_, '_> {
                     cache.bioseq = Some((key, letters));
                 }
                 let (_, letters) = cache.bioseq.as_ref().expect("cached above");
-                f(SubjectRead::Letters(letters))
+                f(LettersRead::Letters(letters))
             }
             SubjectSource::Query(idx) => {
                 let key = (0u8, idx);
@@ -4749,10 +4936,10 @@ impl QueryArchiveSequences<'_, '_> {
                     cache.bioseq = Some((key, letters));
                 }
                 let (_, letters) = cache.bioseq.as_ref().expect("cached above");
-                f(SubjectRead::Letters(letters))
+                f(LettersRead::Letters(letters))
             }
             // Left out of the sections (`report::pairwise::section_hsps`): no letters.
-            SubjectSource::NoBioseq(_) => f(SubjectRead::Letters(&[])),
+            SubjectSource::NoBioseq(_) => f(LettersRead::Letters(&[])),
         }
     }
 }
@@ -4800,8 +4987,8 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 
     fn subject_letters(&self, _q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         self.subject_read(s_idx, |read| match read {
-            SubjectRead::Letters(letters) => push_letters(letters, 0, from, to, out),
-            SubjectRead::Nucleotide(db, ordinal, ambiguity) => {
+            LettersRead::Letters(letters) => push_letters(letters, 0, from, to, out),
+            LettersRead::Nucleotide(db, ordinal, ambiguity) => {
                 let length = ambiguity.length();
                 let lo = usize::try_from(from).unwrap_or(usize::MAX).min(length);
                 let hi = usize::try_from(to)
@@ -5013,8 +5200,9 @@ fn refuse_anchored_aborts(
         )
     };
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
-    // NCBI merges TBLASTX's HSPs with `fForceTranslation`, every other program's with
-    // `fPreserveRows`: the section of the object's own writer tells whether NCBI aborts.
+    // NCBI merges TBLASTX's HSPs, and BLASTX's of a minus query frame that have letters, without
+    // `fPreserveRows`, every other HSP with it (`AddFlags::of`, which the section's
+    // `Hsps::add_flags` reads): the section of the object's own writer tells whether NCBI aborts.
     let aborts = match rows {
         _ if !has_self_hit => false,
         // A database sequence whose Seq-id names the query's own record (`-parse_seqids`,

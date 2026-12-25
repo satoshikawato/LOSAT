@@ -625,6 +625,32 @@ fn write_oidlist_file(path: &std::path::Path, num_oids: u32) {
     std::fs::write(path, bytes).unwrap();
 }
 
+// The first protein starts at byte 1 of the sequence file; the mapping ends at the page's end, or at
+// the file's where that is a whole page.
+#[test]
+fn protein_mapped_bytes_run_from_the_files_start_to_its_last_pages_end() {
+    use crate::utils::test_dir::TempDir;
+    let dir = TempDir::unique("mapped-bytes");
+    let root: &std::path::Path = &dir;
+    for (file_len, mapped) in [(84u64, 4096i64), (4096, 4096), (4097, 8192)] {
+        let base = root.join(format!("p{file_len}"));
+        write_v4_index(
+            &base.with_extension("pin"),
+            SeqType::Protein,
+            file_len - 3,
+            file_len as u32 - 43,
+            &[1, 42, file_len as u32],
+            None,
+        );
+        write_sparse_psq(&base.with_extension("psq"), file_len, &[]);
+        std::fs::write(base.with_extension("phr"), b"").unwrap();
+        let volume = super::Volume::open(&base, SeqType::Protein).unwrap();
+        assert_eq!(volume.protein_mapped_bytes(0), Some((-1, mapped - 1)));
+        assert_eq!(volume.protein_mapped_bytes(1), Some((-42, mapped - 42)));
+        assert_eq!(volume.protein_mapped_bytes(2), None);
+    }
+}
+
 #[test]
 fn sparse_volumes_match_ncbi_32bit_longest_lengths() {
     use crate::seqdb::{BlockRange, SearchPath, SeqDb};

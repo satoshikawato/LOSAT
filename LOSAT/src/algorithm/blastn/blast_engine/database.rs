@@ -1174,10 +1174,11 @@ impl BlastnDatabase {
     /// sequences), into `ranges`, which it replaces. They are the subject's soft ranges (`kind`
     /// soft) or, with `-db_hard_mask`, its hard ranges (blast_engine.c:165-176). The soft ranges
     /// are clamped to the letters of the sequence's packed bytes
-    /// (`core::subject_split::clip_to_packed`): a range that NCBI scans lies there (the search of
+    /// (`core::subject_split::clip_to_packed`): a range that NCBI scans ends there (the search of
     /// a sequence whose scan reads past them is refused before it starts,
-    /// `blastinput::db_mask::first_past_scan`), so the clamp changes only ranges that are not
-    /// scanned, and the scan's sums of their ends cannot wrap.
+    /// `blastinput::db_mask::first_past_scan`) and finds no other match before the sequence
+    /// (`core::subject_split::ScanReach::Before`), so the clamp changes no hit, and the scan's
+    /// sums of the ends cannot wrap.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn seq_ranges_into(
         &self,

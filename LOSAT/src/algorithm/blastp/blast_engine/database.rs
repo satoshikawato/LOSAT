@@ -2444,8 +2444,8 @@ pub(super) struct ListedTitles<'a> {
     /// LOSAT's refusal of a read above, which ended the reads (`ParsedSubjects::hold`):
     /// raised where NCBI's run reaches its batch (`report_prep::prefetch_reported_subjects`);
     /// otherwise the run ends before that batch, whose reads and later ones no report makes
-    /// (`read_taxids`).
-    title_refusal: Option<HeldTitleRefusal>,
+    /// (`read_taxids`). Boxed (`HeldTitleRefusal`): one pointer where no read was refused.
+    title_refusal: Option<Box<HeldTitleRefusal>>,
     /// The program that LOSAT's refusals name (`BlastpDatabase::program`).
     program: &'static str,
     /// The first read of the reads above, in NCBI's order, of a record that holds a UTF8String
@@ -2475,7 +2475,7 @@ pub(super) struct HeldTitles {
     replaced_title_bytes: Vec<bool>,
     sources: Vec<crate::report::defline::SourceTaxname>,
     parsed: Vec<Option<Arc<ParsedSubject>>>,
-    title_refusal: Option<HeldTitleRefusal>,
+    title_refusal: Option<Box<HeldTitleRefusal>>,
     program: &'static str,
     utf8: Option<shared::Utf8Read>,
     seen: crate::report::query_bioseq::FoundShown,
@@ -2492,7 +2492,9 @@ impl ListedTitles<'_> {
 
     /// LOSAT's refusal of a read of the batch `refused_batch`, where the run reaches it: taken once.
     pub(super) fn take_title_refusal(&self) -> Option<anyhow::Error> {
-        self.title_refusal.as_ref().and_then(HeldTitleRefusal::take)
+        self.title_refusal
+            .as_deref()
+            .and_then(HeldTitleRefusal::take)
     }
 
     /// The titles without their borrows (`HeldTitles`).
@@ -2539,7 +2541,7 @@ impl HeldTitles {
             title_refusal: self
                 .title_refusal
                 .as_ref()
-                .map(|held| HeldTitleRefusal::raised_or_dropped(held.batch)),
+                .map(|held| Box::new(HeldTitleRefusal::raised_or_dropped(held.batch))),
             program: self.program,
             utf8: self.utf8.clone(),
             seen: self.seen.clone(),
@@ -2577,6 +2579,10 @@ impl HeldTitles {
 /// held with the first query of the batch whose Seq-aligns make the read (`batch`, in the call's
 /// numbering): raised once, where NCBI's run reaches that batch
 /// (`report_prep::prefetch_reported_subjects`); a run that ends before it never makes the read.
+/// Held boxed (`ListedTitles::title_refusal`): its `Mutex` leaves an `Option` of it no niche, so
+/// inline it took 32 bytes of every call's titles, also where no read was refused (each
+/// `SearchedCall` that deltablast's round 1 holds on the heap, `psi_round::search_delta_batch`;
+/// line RG-XT item X7-2h-U12, DHAT of row dl2); boxed, one pointer (8 bytes).
 pub(super) struct HeldTitleRefusal {
     batch: usize,
     refusal: std::sync::Mutex<Option<anyhow::Error>>,
@@ -2623,7 +2629,7 @@ pub(super) fn report_pairs(
 #[derive(Default)]
 pub(super) struct ParsedSubjects {
     pub(super) by_rank: Vec<Option<Arc<ParsedSubject>>>,
-    pub(super) refused: Option<HeldTitleRefusal>,
+    pub(super) refused: Option<Box<HeldTitleRefusal>>,
 }
 
 impl ParsedSubjects {
@@ -2646,7 +2652,7 @@ impl ParsedSubjects {
         if error.is::<ErrorAfterBatchReports>() {
             return Err(error);
         }
-        self.refused = Some(HeldTitleRefusal::of(batch, error));
+        self.refused = Some(Box::new(HeldTitleRefusal::of(batch, error)));
         Ok(())
     }
 

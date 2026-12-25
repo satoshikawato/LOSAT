@@ -597,10 +597,10 @@ fn a_seq_align_id_of_several_queries_beside_outfmt_5() {
     }
 }
 
-// The third case above in PSIBLAST (one query a batch), beside outfmt 15, which shares a search with
-// outfmt 5: the run's scope finds `gb|AAQ00001.2|`, whose letters are not the sequence's, and the
-// batch's scope none. NCBI BLAST+ makes each format's next PSSM of its own scope's find and LOSAT
-// one for the call, so a round that makes a PSSM refuses the sequence
+// The third case above in PSIBLAST (one query a batch), beside outfmt 15, which shares a search
+// with outfmt 5: the run's scope finds `gb|AAQ00001.2|`, whose letters are not the sequence's, and
+// the batch's scope none. NCBI BLAST+ makes each format's next PSSM of its own scope's find and
+// LOSAT one for the call, so a round that makes a PSSM refuses the sequence
 // (`query_bioseq::scopes_pssm_refusal`, which `FoundWriters::search_reads` tells of the PSSM); a
 // round that makes none writes each format as its run alone.
 #[test]

@@ -106,15 +106,16 @@ fn pool_lends_idle_buffers_and_keeps_small_ones_out() {
         assert_eq!(w.as_ptr(), addr);
         assert_eq!(&w[..], &[9u8; 3][..]);
     }
-    // Only a buffer that holds what is asked is lent (a smaller one would be moved).
+    // A buffer that holds what is asked is lent as it is (one that does not is grown:
+    // `a_pool_grows_an_idle_buffer_that_does_not_hold_what_is_asked`).
     let mut big: Vec<u8> = Vec::new();
     x_reserve_mapped(&mut big, X_MAPPED_FROM);
     let cap = big.capacity();
     pool.give(&mut big);
-    assert!(pool.take(cap + 1).is_none());
     if X_MAPPED_ALLOCATOR {
         assert_eq!(pool.take(cap).map(|v| v.capacity()), Some(cap));
     }
+    assert!(pool.take(1).is_none());
 }
 
 #[test]
@@ -297,4 +298,48 @@ fn a_lent_buffer_moved_by_its_pushes_is_forgotten() {
     assert!(moved.iter().copied().eq(0..1000u32));
     pool.give(&mut v);
     assert_eq!(pool.x_idle_count(), 1);
+}
+
+// Where no idle buffer holds what is asked, the one that touched the most is lent grown to it,
+// with the elements and the touched bytes it had (the latter under its new address), instead of
+// a new buffer mapped beside it: the pool holds no more buffers than were lent at once.
+// `x_take_resident` never grows one (it must add no resident page).
+#[test]
+fn a_pool_grows_an_idle_buffer_that_does_not_hold_what_is_asked() {
+    let pool: XPool<u8> = XPool::new(|| 64 << 20);
+    let touched = |pool: &XPool<u8>, addr: usize| {
+        let st = pool.state.lock().unwrap();
+        st.lent.iter().find(|&&(a, _)| a == addr).map(|&(_, t)| t)
+    };
+    let (mut a, mut b): (Vec<u8>, Vec<u8>) = (Vec::new(), Vec::new());
+    x_reserve_mapped(&mut a, X_MAPPED_FROM);
+    x_reserve_mapped(&mut b, X_MAPPED_FROM);
+    a.resize(X_MAPPED_FROM, 1);
+    b.resize(2 * X_MAPPED_FROM, 2);
+    let a_addr = a.as_ptr() as usize;
+    let need = b.capacity() + X_MAPPED_FROM;
+    pool.give(&mut a);
+    pool.give(&mut b);
+    if !X_MAPPED_ALLOCATOR {
+        assert!(pool.take(need).is_none());
+        return;
+    }
+    assert_eq!(pool.x_idle_count(), 2);
+    assert!(pool.x_take_resident(need).is_none());
+    assert_eq!(pool.x_idle_count(), 2);
+    let mut v = pool.x_filled(need, 0);
+    assert!(v.capacity() >= need);
+    assert!(v[..2 * X_MAPPED_FROM].iter().all(|&x| x == 2));
+    assert!(v[2 * X_MAPPED_FROM..].iter().all(|&x| x == 0));
+    assert_eq!(pool.x_idle_count(), 1);
+    assert!(pool.contains_idle(a_addr));
+    assert_eq!(pool.x_lent_count(), 1);
+    assert_eq!(touched(&pool, v.as_ptr() as usize), Some(2 * X_MAPPED_FROM));
+    let grown = v.as_ptr() as usize;
+    pool.give(&mut v);
+    assert_eq!(pool.x_idle_count(), 2);
+    assert_eq!(pool.x_lent_count(), 0);
+    let again = pool.take(need).expect("the grown buffer holds it");
+    assert_eq!(again.as_ptr() as usize, grown);
+    assert_eq!(touched(&pool, grown), Some(need));
 }

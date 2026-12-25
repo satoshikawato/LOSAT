@@ -82,8 +82,11 @@
 //! element type and given back to it when it is done (`X_WIDE_U32` and the pools beside it: a
 //! range's targets and ends after its lists, the cells, spans and counts after the tables, a table
 //! without regions when it is dropped), so that the build of a later query batch writes pages
-//! already resident instead of mapping and faulting new ones; each pool frees its idle buffers
-//! beyond its bound of touched bytes (`x_pool_idle_bytes`), the oldest first.
+//! already resident instead of mapping and faulting new ones. An idle buffer too small for a later
+//! build (the overflow arrays grow with the batches' words) is grown to it (`XPool::take`) rather
+//! than left idle beside a new one, so the pools keep at most the buffers one build had lent at
+//! once; each pool frees its idle buffers beyond its bound of touched bytes (`x_pool_idle_bytes`),
+//! the oldest first.
 
 use super::*;
 use crate::utils::x_mapped::{x_pool_idle_bytes, XPool, X_MAPPED_BYTES};
@@ -92,7 +95,8 @@ use std::mem::MaybeUninit;
 use std::sync::Arc;
 
 // No NCBI counterpart: the idle buffers of the joint build, kept between builds (module comment,
-// Memory; `utils/x_mapped.rs` module header). Each was mapped anew by every build before
+// Memory; `utils/x_mapped.rs` module header): at most the buffers one build had lent at once, an
+// idle one too small for a later build grown to it. Each was mapped anew by every build before
 // (BLASTX `-word_size 4`, AP027131 x AP027133 on one thread: 31 % more minor faults and 4.4 % more
 // time than the brk heap's reuse).
 /// The idle buffers of the joint build's `u32` arrays: a range's targets and the counts.

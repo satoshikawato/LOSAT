@@ -19,16 +19,19 @@
 //! many threads the faults wait for each other (BLASTN of 1,500 cDNAs x the D. melanogaster
 //! genome at 16 threads: 590,000 more minor faults, x1.04 wall). So a buffer that is done goes
 //! to an `XPool` of its element type instead, shared by all threads, and the next buffer that
-//! must grow past `X_MAPPED_FROM` takes one from there, its pages already resident. A thread's
-//! arena keeps its free space for that thread only; the pool lends it to any thread, so the
-//! resident buffers are those in use at the busiest moment, plus at most the pool's idle bound
-//! of idle ones. Only buffers that are done after every subject use a pool: BLASTN's database
-//! reads and BLASTNA letters (`X_BYTES`, idle bound `x_pool_idle_bytes`), BLASTP's database blocks
-//! of `X_MAPPED_FROM` bytes or more (`X_BYTES` too), the reads of one sequence of that size after
-//! the preliminary stage (`SeqDb::x_read_sequence_pooled`: the composition-based redo, the
-//! traceback and the reports' reads again; `X_BYTES` too; BLASTP's reports keep a subject's
-//! letters in an idle buffer that has touched their bytes already until they are done,
-//! `XPool::x_take_resident`, `XShownEncoded`) and the range of such a sequence in the redo of a
+//! must grow past `X_MAPPED_FROM` takes one from there, its pages already resident; where no idle
+//! buffer holds what it needs, an idle one is grown to it (glibc remaps a block it mapped, its
+//! touched pages with it), so that no buffer is mapped beside an idle one and a pool holds no more
+//! buffers than were lent at once. A thread's arena keeps its free space for that thread only;
+//! the pool lends it to any thread, so the resident buffers are those in use at the busiest
+//! moment, plus at most the pool's idle bound of idle ones. Only buffers that are done after
+//! every subject use a pool: BLASTN's database reads and BLASTNA letters (`X_BYTES`, idle bound
+//! `x_pool_idle_bytes`), BLASTP's database blocks of `X_MAPPED_FROM` bytes or more (`X_BYTES` too),
+//! the reads of one sequence of that size after the preliminary stage
+//! (`SeqDb::x_read_sequence_pooled`: the composition-based redo, the traceback and the reports'
+//! reads again; `X_BYTES` too; BLASTP's reports keep a subject's letters in an idle buffer that has
+//! touched their bytes already until they are done, `XPool::x_take_resident`, `XShownEncoded`) and
+//! the range of such a sequence in the redo of a
 //! PSSM search (`pssm_search/redo1.rs`, `X_BYTES` too), TBLASTN's `-db` reads
 //! and, while a `-db` stream is open, its large frames (`X_BYTES` too, `tblastn/x_db_stream.rs`),
 //! the scratch of the ungapped hits' sort (`blastn` `X_SORT`, its own bound), the arenas of
@@ -201,7 +204,7 @@ pub(crate) fn x_mapped_growth<T>(v: &Vec<T>, additional: usize) -> usize {
 /// `X_MAPPED_FROM` bytes it is raised to `x_mapped_capacity` of itself (glibc grows a block it maps
 /// by remapping it, without a copy), so the block is mapped, returned when it is dropped, and its
 /// free leaves the mmap threshold as it is; below that, and elsewhere, nothing changes. The caller
-/// calls it between its pushes (`XPool::x_grown`, where no idle buffer of the pool holds them).
+/// calls it between its pushes (`XPool::x_grown`, for a buffer a pool may have lent).
 pub(crate) fn x_mapped_grown<T>(v: &mut Vec<T>) {
     let capacity = x_mapped_capacity(v.capacity(), std::mem::size_of::<T>());
     if capacity > v.capacity() {
@@ -262,11 +265,13 @@ impl<T: Copy> XPool<T> {
         }
     }
 
-    /// An empty idle buffer with room for `need` elements, if there is one: of those that have
-    /// touched enough bytes already, the one that touched the fewest, else the one that touched
-    /// the most (all are mapped, so capacity says nothing about the resident pages). Only a
-    /// buffer that holds `need` is lent, so that it is not moved before it is given back (its
-    /// touched bytes are kept by its address).
+    /// An empty idle buffer with room for `need` elements, if the pool holds one: of those that
+    /// hold `need` and have touched enough bytes already, the one that touched the fewest, else of
+    /// those that hold `need` the one that touched the most (all are mapped, so capacity says
+    /// nothing about the resident pages); where none holds `need`, the one that touched the most,
+    /// grown to `x_mapped_capacity` of `need` (glibc remaps it: its touched pages stay resident and
+    /// nothing is copied; its touched bytes are kept under its new address). So the pool never holds more buffers than
+    /// were lent at once: a buffer is mapped only where every idle one is lent.
     pub(crate) fn take(&self, need: usize) -> Option<Vec<T>> {
         self.take_touched::<false>(need, usize::MAX).map(|mut v| {
             v.clear();
@@ -349,37 +354,51 @@ impl<T: Copy> XPool<T> {
     }
 
     /// The idle buffer `take` lends among those that touched at most `most` bytes, with the
-    /// elements its last user left in it (`give`); with `RESIDENT` only one that touched `need`
-    /// elements' bytes already (a constant, so that the other callers' code has no test of it).
+    /// elements its last user left in it (`give`), grown to hold `need` where none of them does
+    /// (`take`; where the allocator refuses the growth, none); with `RESIDENT` only one that holds
+    /// `need` and touched its bytes already, never grown, so that it adds no resident page (a
+    /// constant, so that the other callers' code has no test of it).
     fn take_touched<const RESIDENT: bool>(&self, need: usize, most: usize) -> Option<Vec<T>> {
         if !X_MAPPED_ALLOCATOR {
             return None;
         }
         let bytes = need.saturating_mul(std::mem::size_of::<T>().max(1));
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let fits = |(_, (v, touched)): &(usize, &(Vec<T>, usize))| {
-            v.capacity() >= need && *touched <= most
-        };
+        let within = |(_, (_, touched)): &(usize, &(Vec<T>, usize))| *touched <= most;
         let pick = st
             .idle
             .iter()
             .enumerate()
-            .filter(fits)
-            .filter(|(_, (_, touched))| *touched >= bytes)
+            .filter(within)
+            .filter(|(_, (v, touched))| v.capacity() >= need && *touched >= bytes)
             .min_by_key(|(_, (_, touched))| *touched)
             .or_else(|| {
                 if RESIDENT {
                     return None;
                 }
+                // Of those that hold `need`, the one that touched the most; where none does, the
+                // one that touched the most, grown below.
                 st.idle
                     .iter()
                     .enumerate()
-                    .filter(fits)
-                    .max_by_key(|(_, (_, touched))| *touched)
+                    .filter(within)
+                    .max_by_key(|(_, (v, touched))| (v.capacity() >= need, *touched))
             })
             .map(|(i, _)| i)?;
         // `remove`, not `swap_remove`: `give` frees the oldest idle buffers first.
-        let (v, touched) = st.idle.remove(pick);
+        let (mut v, touched) = st.idle.remove(pick);
+        if v.capacity() < need {
+            // Grown to `x_mapped_capacity` of `need`, the capacity the caller would have mapped
+            // (glibc remaps a block it mapped: its touched pages move with it and nothing is
+            // copied), instead of a new buffer mapped beside it while it stays idle. Where the
+            // allocator refuses, it stays idle and none is lent (the caller's own allocation then
+            // meets the refusal as before).
+            let more = x_mapped_capacity(need, std::mem::size_of::<T>()) - v.len();
+            if v.try_reserve_exact(more).is_err() {
+                st.idle.insert(pick, (v, touched));
+                return None;
+            }
+        }
         st.idle_touched -= touched;
         let addr = v.as_ptr() as usize;
         // A buffer lent before at this address and never given back (dropped on an error path,
@@ -390,7 +409,8 @@ impl<T: Copy> XPool<T> {
     }
 
     /// `x_reserve_mapped(v, additional)`; when `v` then needs `X_MAPPED_FROM` bytes or more for
-    /// the first time, its contents move into an idle buffer of the pool first, if there is one.
+    /// the first time, its contents move into an idle buffer of the pool first, if the pool holds
+    /// one (`take`: one grown to hold `need` where none does).
     pub(crate) fn reserve(&self, v: &mut Vec<T>, additional: usize) {
         let size = std::mem::size_of::<T>().max(1);
         let need = v.len().saturating_add(additional);

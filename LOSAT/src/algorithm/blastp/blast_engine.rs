@@ -7897,11 +7897,6 @@ fn blastp_subject_source<'a>(
     match database {
         Some(database) => BlastpSubjectSource::Database(database),
         None => {
-            // LOSAT_X_DBIDXREAD acts on a database's index files only; the new side is marked
-            // where a volume is opened (`seqdb::Volume::open`).
-            if crate::seqdb::x_dbidxread() != crate::seqdb::XDbIdxRead::Off {
-                crate::utils::xreach::x_reach!("LOSAT_X_DBIDXREAD", false);
-            }
             // LOSAT_X_BPDBKEEP acts on the preliminary stage of `-db` (`database/x_db_keep.rs`).
             if crate::seqdb::x_bp_db_keep() {
                 crate::utils::xreach::x_reach!("LOSAT_X_BPDBKEEP", false);

@@ -406,8 +406,9 @@ struct Rows {
 }
 
 /// `Rows` from the call's start with no bound on the rows: the runs of `Int4Checked` and of the
-/// 64-bit loops, whose sums are checked or cannot leave 64 bits (and whose walks check each step
-/// or need no check), and in the tests dev's `Int4` instance (its walk unchecked).
+/// 64-bit loops, whose sums are checked or cannot leave 64 bits (and whose walks check each step or
+/// need no check), and in the tests the `Int4` instance with every row (its walk unchecked: dev's
+/// code, but that a wrapped X-drop difference ends its run).
 const EVERY_ROW: Rows = Rows {
     reach: Reach {
         room: i64::MAX,
@@ -591,13 +592,13 @@ fn letters_at(seq: &[u8], first: isize, last: isize) -> &[u8] {
 /// past `Int4` (line RG-XT row bn-score-past-int4). A bound on the call's lengths alone had sent
 /// such calls to the checked loops (review RV_IMX6 R6-1), and a reach of `2^31 - 1 - max(2^30, x +
 /// goe)`, which kept NCBI's X-drop difference in `Int4` by the bound alone, had sent a call whose
-/// best score passed it (over 35,790 matched letters at `-reward 30000`) to them from its start,
-/// its `Int4` rows thrown away (review RV_IMX7 R7-1). With X-drops at which `MININT` passes, such
-/// as `-xdrop_gap 80000 -xdrop_gap_final 80000` at `-reward 30000 -penalty -30000 -gapopen 90000
-/// -gapextend 60000` (raw 1526195626), a call keeps the `Int4` instance while the X-drop stays
-/// `max(goe + gap_extend, -low)` below 2^31; a bound of `x + max_m < 2^30` alone had sent every
-/// such call to `Int4Checked` (18.6 % more instructions than dev on p4ab row `pxd`, the same
-/// output).
+/// best score came within the largest score of it (over 35,790 matched letters at `-reward 30000`)
+/// to them from its start, its `Int4` rows thrown away (review RV_IMX7 R7-1). With X-drops at which
+/// `MININT` passes, such as `-xdrop_gap 80000 -xdrop_gap_final 80000` at `-reward 30000 -penalty
+/// -30000 -gapopen 90000 -gapextend 60000` (raw 1526195626), a call keeps the `Int4` instance while
+/// the X-drop stays `max(goe + gap_extend, -low)` below 2^31; a bound of `x + max_m < 2^30` alone
+/// had sent every such call to `Int4Checked` (18.6 % more instructions than dev on p4ab row `pxd`,
+/// the same output).
 ///
 /// Past the gap-cost bound NCBI's own sums leave `Int4` from `2 * goe + gap_extend > 2^31` on (row
 /// 1, column 1 of every extension computes `score_gap_col - gap_extend = -2 * goe - gap_extend`),

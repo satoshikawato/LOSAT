@@ -1617,21 +1617,23 @@ fn reused_rows_under_the_bound_take_the_64_bit_loops() {
 /// `dp_wide`).
 #[derive(Clone, Copy)]
 enum Route {
-    /// Wholly on the `Int4` instance: dev's `Int4` instance's result (every row), the scratch's
-    /// checked and 64-bit cells unused.
+    /// Wholly on the `Int4` instance: the result of the `Int4` instance with every row
+    /// (`EVERY_ROW`), the scratch's checked and 64-bit cells unused.
     Whole,
-    /// On the `Int4` instance up to the end of its reach (`Stop::Reach`), then on `Int4Checked` from
-    /// the rows where it stopped: dev's `Int4` instance's result, which is that of `Int4Checked` from
-    /// the start (NCBI's run is defined), the 64-bit cells unused, and in the checked cells no cell
-    /// of row 0 (cell 1, left of the band where the `Int4` rows stopped, still holds `MININT`).
+    /// On the `Int4` instance up to the end of its reach (`Stop::Reach`), then on `Int4Checked`
+    /// from the rows where it stopped: the result of the `Int4` instance with every row, which is
+    /// that of `Int4Checked` from the start (NCBI's run is defined), the 64-bit cells unused, and
+    /// in the checked cells no cell of row 0 (cell 1, left of the band where the `Int4` rows
+    /// stopped, still holds `MININT`).
     Resumed,
-    /// On the `Int4` instance until NCBI's X-drop difference leaves `Int4` (`Stop::Undefined`), then
-    /// on the 64-bit loops from the start: their result (NCBI's run is undefined, and dev's `Int4`
-    /// instance sees the difference wrap too), the checked cells unused (no `Int4Checked` run).
+    /// On the `Int4` instance until NCBI's X-drop difference leaves `Int4` (`Stop::Undefined`),
+    /// then on the 64-bit loops from the start: their result (NCBI's run is undefined, and the
+    /// `Int4` instance with every row ends at the wrap too, where dev's wrapped in a release build
+    /// and went on), the checked cells unused (no `Int4Checked` run).
     Wrapped,
-    /// On `Int4Checked` from the start (`dp_fits_int4` gives `None`) until a sum leaves `Int4`, then
-    /// on the 64-bit loops from the start: their result (NCBI's run is undefined), both instances'
-    /// cells used.
+    /// On `Int4Checked` from the start (`dp_fits_int4` gives `None`) until a sum leaves `Int4`,
+    /// then on the 64-bit loops from the start: their result (NCBI's run is undefined), both
+    /// instances' cells used.
     Checked,
 }
 
@@ -1679,7 +1681,7 @@ fn reach_ports_give(
             ),
         }
     };
-    // what the ports must give: dev's `Int4` instance with every row, or the 64-bit loops
+    // what the ports must give: the `Int4` instance with every row, or the 64-bit loops
     fn want<T: PartialEq + std::fmt::Debug>(
         route: Route,
         narrow: impl FnOnce() -> Result<T, Stop>,
@@ -1687,18 +1689,22 @@ fn reach_ports_give(
         wide: impl FnOnce() -> Result<T, Stop>,
     ) -> T {
         match route {
-            Route::Whole => narrow().expect("dev's Int4 instance gives a result"),
+            Route::Whole => narrow().expect("the Int4 instance with every row gives a result"),
             Route::Resumed => {
                 let (ncbi, defined) = ncbi_run(checked);
                 assert!(defined, "NCBI's run is defined");
-                let r = narrow().expect("dev's Int4 instance gives a result");
+                let r = narrow().expect("the Int4 instance with every row gives a result");
                 assert_eq!(ncbi.as_ref().ok(), Some(&r), "Int4Checked from the start");
                 r
             }
             Route::Wrapped => {
                 let (_, defined) = ncbi_run(checked);
                 assert!(!defined, "NCBI's run is undefined");
-                assert_eq!(narrow().err(), Some(Stop::Undefined), "dev's Int4 instance");
+                assert_eq!(
+                    narrow().err(),
+                    Some(Stop::Undefined),
+                    "the Int4 instance with every row"
+                );
                 wide().expect("the 64-bit loops give a result")
             }
             Route::Checked => {

@@ -50,3 +50,7 @@ btx_txsnb_tax	-archive in/btx_txsnb.asn -outfmt '6 staxid length'
 btx_txsnb_qnid	-archive in/btx_txsnb.asn -outfmt '6 qseqid nident'
 btx_txsgf_qsseq	-archive in/btx_txsgf.asn -outfmt '6 qseqid sseq'
 btx_txsgf_qslen	-archive in/btx_txsgf.asn -outfmt '6 qseqid slen'
+# Rows btx_txsnb_qcovs, btx_txs_qcovs and btx_txsnb_7cov (ws run of agent pbtx of ad-RG-KB-97, wsq 18246, rows pb_snb_qscovs, pb_txs_qscovs and pb_snb_scovs7 there, frozen by agent fxbtx17 of ad-RG-KB-100, review rvdocbtx2 I4, 2026-12-25): with qcovs among the fields, a query with an HSP whose query row holds no letters (the gap Std-seg) stops before its first row with NCBI's "CSeq_align::GetSeqRange(): Row is empty" (exit 255), whatever the other fields and also where the subject is held (in/bfsh_txs.asn); with -outfmt 7 after that query's header lines. NCBI BLAST+ 2.17.0 blast_formatter on ws (env_blast), each row run three times with identical bytes (remaining-gaps-20261112/K/kb/m95/pbtx/ws/probe_ws.py; the archives' sha256 are those of in/).
+btx_txsnb_qcovs	-archive in/btx_txsnb.asn -outfmt '6 qseqid sseqid qcovs'
+btx_txs_qcovs	-archive in/bfsh_txs.asn -outfmt '6 qseqid sseqid qcovs'
+btx_txsnb_7cov	-archive in/btx_txsnb.asn -outfmt '7 sseqid qcovs'

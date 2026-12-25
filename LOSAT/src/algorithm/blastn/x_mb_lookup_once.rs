@@ -549,14 +549,12 @@ struct Checks {
 }
 
 /// No NCBI counterpart (scheduling only): the prefault round's state of one fill (module
-/// documentation): the page offset (`page_offset`) of `hashtable` and the page of the address
-/// space that holds its first page (`base`, the address over `PAGE_BYTES`), the readers' marks of
-/// the pages of their words' cells (one row per reader; no rows without the round), and each job's
+/// documentation): the page offset (`page_offset`) of `hashtable`, the readers' marks of the
+/// pages of their words' cells (one row per reader; no rows without the round), and each job's
 /// count of the zeros it wrote (in tests also its log of them).
 #[derive(Clone, Copy)]
 struct Faults<'a> {
     offset: usize,
-    base: usize,
     marks: SharedBits,
     touched: &'a Slots<(usize, TouchLog)>,
 }
@@ -1476,7 +1474,6 @@ fn fill_chunked(
         copies: &slots,
         faults: Faults {
             offset,
-            base,
             marks: marks.shared(),
             touched: &touched,
         },
@@ -1554,6 +1551,9 @@ fn fill_chunked(
             #[cfg(test)]
             let marked_chunks = &marked_chunks;
             super::x_dc_csr::barrier_broadcast(parts, |i, bar| {
+                // The rows as whole values (as `csr_on_pool`'s broadcast takes its arrays): the
+                // closure then holds the `Shared` rows (`Sync`), not their `*mut u64` fields.
+                let (marked, selected) = (marked, selected);
                 // Job `i`'s part of the next phase (timed with LOSAT_TIMING).
                 let mut step = 0;
                 let mut phase = |run: &mut dyn FnMut()| {
@@ -1615,9 +1615,9 @@ fn fill_chunked(
                                 let ranges = select_touches(
                                     all,
                                     std::slice::from_raw_parts_mut(selected.ptr, row),
-                                    fill.faults.offset,
+                                    offset,
                                     fill.tables.hashtable.len,
-                                    fill.faults.base,
+                                    base,
                                     advise,
                                 );
                                 advise_partial(fill.tables.hashtable, &ranges);
@@ -1937,7 +1937,6 @@ fn csr_on_pool(
         copies: &copies,
         faults: Faults {
             offset: 0,
-            base: 0,
             marks: marks.shared(),
             touched: &touched,
         },

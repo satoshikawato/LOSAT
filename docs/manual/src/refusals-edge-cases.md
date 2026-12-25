@@ -33,9 +33,9 @@ Shared rules across this page unless an item states otherwise:
     (`exit status 255`, as NCBI's one-thread run at every `-num_threads`/`-mt_mode`; in
     `blastx`, the row of an HSP of length 0 that is the subject's only one, with a query field,
     prints and nothing of that subject stops after it); refuses `sacc`, `saccver` and default
-    `6`, `7`, `10`, minus-strand subject frame with an alignment-block field (`nident` only
-    where the HSP has identities) in `tblastn`/`tblastx`, and `-show_gis` in `-outfmt 0`–`4`
-    within `-num_descriptions`.
+    `6`, `7`, `10`, minus-strand subject frame in `tblastn`/`tblastx` with an alignment-block
+    field that reads no sequence letters (such as `length` or `qstart`) and no subject-metadata
+    field, and `-show_gis` in `-outfmt 0`–`4` within `-num_descriptions`.
   - **Matched on another defline of the sequence**: loads that defline's title (`-outfmt 0`–`4` description, `-outfmt 18`, untitled alignment heading).
   - **Missing from all deflines as read** (`Error: oid headers do not contain target gi/seq_id.`), **or another sequence's ID resolves to this one**: prefetched batches stop with `LOSAT database error:` (`exit status 2`) after prior bytes (`8`, `9`, `12` prefetch only at `PRE_FETCH_SEQS_LIMIT=2147483647`; `11` never); without prefetch (or after an earlier `Error pre-fetching sequence data` lookup throw), each format writes, goes on or stops as NCBI's does, with the sequence's real length where NCBI reads it (`slen`, `13`–`16`), and another sequence whose ID NCBI looks up as this one is written as this sequence, with this sequence's length; refuses `-outfmt 17` without prefetch, library multi-format calls with differing stop points, and batches where prefetch order against another failing/throwing ID or an earlier cached sequence with that ID is undetermined.
 

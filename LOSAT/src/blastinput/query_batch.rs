@@ -313,8 +313,8 @@ pub(crate) struct CountedBatch {
     /// By the record's place in the batch (ascending), the reads that are not `RecordRead::NEW`.
     reads: Vec<(usize, RecordRead)>,
     /// LOSAT's refusal of the batch's first record whose id another record of the scope has
-    /// (`QueryScope::add`; a repeat that a `-query_loc` range skips is none, decision KB-B52-R1):
-    /// its message.
+    /// (`QueryScope::add`; the repeat of one earlier record by a record that a `-query_loc` range
+    /// skips is none, decision KB-B52-R1): its message.
     refusal: Option<String>,
     /// Whether a refusal of the batch is of a record that is not a repeat NCBI's set-up follows
     /// (`SetUpRead::InFirst`, `SetUpRead::PastFirst`): such a refusal stays, and the records after
@@ -478,8 +478,8 @@ impl BatchCount {
                 Err(error) => {
                     // `duplicate_id` stopped at the id it refuses: the record's other keys.
                     let repeat = matches!(meets, Meets::Repeat { first: Some(_) });
-                    // A repeat that a `-query_loc` range skips is no refusal (decision
-                    // KB-B52-R1): NCBI's reader adds it to the scope and throws for its range
+                    // A skipped record's (`-query_loc`) repeat of one earlier record is no refusal
+                    // (decision KB-B52-R1): NCBI's reader adds it to the scope and throws for its range
                     // before counting or setting it up (`blast_fasta_input.cpp:395`,
                     // `:450-453`; the loop passes over it, `blast_input.cpp:153-155`), so only a
                     // lookup of the scope meets it, which finds the first added of the records

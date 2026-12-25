@@ -379,7 +379,6 @@ pub(super) struct TableInfo<'a> {
     pub(super) partial: Option<Column<'a>>,
     disabled: Option<Column<'a>>,
     /// The columns that set a field of the feature (`m_ExtraColumns`), in the table's order.
-    #[allow(dead_code)]
     pub(super) setters: Vec<(Setter, Column<'a>)>,
 }
 

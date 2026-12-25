@@ -25,6 +25,9 @@ mod bitmagic;
 mod entry;
 mod range;
 mod table;
+// Not read yet: the readers of the features' titles take the rows from it (item D70).
+#[allow(dead_code)]
+mod table_row;
 
 pub(crate) use entry::{bioseq_set_id, SetIds};
 use range::{Handle, HandleRangeMap, LiveHandles, Mode, Range};

@@ -25,6 +25,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import source_roots  # noqa: E402  (the Rust source roots: LOSAT/src, LOSAT/core/src)
+
 
 INVENTORY_HEADER = ("rule", "path", "symbol", "classification")
 TEMPORARY_DELEGATION = "temporary_production_algorithm_delegation"
@@ -634,8 +638,7 @@ def audit_repository(
     root: Path, *, metadata: Mapping[str, object] | None = None
 ) -> AuditReport:
     root = root.resolve()
-    source_root = root / "LOSAT" / "src"
-    rust_files = sorted(source_root.rglob("*.rs")) if source_root.exists() else []
+    rust_files = source_roots.rust_files(root)
     findings: list[Finding] = []
     observations: list[Observation] = []
     for path in rust_files:
@@ -643,7 +646,11 @@ def audit_repository(
         findings.extend(file_findings)
         observations.extend(file_observations)
 
-    manifest_findings = _scan_manifest(root / "LOSAT" / "Cargo.toml", root)
+    manifest_findings = [
+        finding
+        for _, package, _, _ in source_roots.ROOTS  # a package not in the tree has no findings
+        for finding in _scan_manifest(root / package / "Cargo.toml", root)
+    ]
     if any(observation.kind == "rust.reviewed_libc_call" for observation in observations):
         reviewed_dependency = ("cargo.native_dependency", "LOSAT/Cargo.toml", REVIEWED_LIBC_CALL[3])
         manifest_findings = [f for f in manifest_findings if f.key != reviewed_dependency]

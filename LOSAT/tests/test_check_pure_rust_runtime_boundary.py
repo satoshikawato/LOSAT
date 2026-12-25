@@ -91,6 +91,29 @@ fn launch_oracle_in_production() {
             ("rust.imported_abi", "LOSAT/src/lib.rs", "losat_export"), keys
         )
 
+    def test_the_core_crate_is_read_after_the_split(self) -> None:
+        # The split moves the base layer to LOSAT/core/src (package losat-core): its sources and
+        # its manifest are read as LOSAT/src and LOSAT/Cargo.toml are.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_fixture(root, "pub fn programs() {}\n")
+            core = root / "LOSAT" / "core"
+            (core / "src").mkdir(parents=True)
+            (core / "src" / "lib.rs").write_text(
+                'unsafe extern "C" {\n    fn host_sort();\n}\n', encoding="utf-8"
+            )
+            (core / "Cargo.toml").write_text(
+                '[package]\nname = "losat-core"\nversion = "0.1.0"\nedition = "2021"\n\n'
+                '[dependencies]\ncc = "1"\n',
+                encoding="utf-8",
+            )
+            report = boundary.audit_repository(root, metadata=empty_metadata())
+
+        keys = {finding.key for finding in report.findings}
+        self.assertEqual(report.production_files, 2)
+        self.assertIn(("rust.imported_abi", "LOSAT/core/src/lib.rs", "host_sort"), keys)
+        self.assertIn(("cargo.native_dependency", "LOSAT/core/Cargo.toml", "cc@dependencies"), keys)
+
     def test_comments_and_explicit_test_oracle_code_are_outside_production_findings(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

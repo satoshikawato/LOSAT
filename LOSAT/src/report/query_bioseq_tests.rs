@@ -7346,6 +7346,14 @@ fn a_subject_record_identical_to_a_later_query_is_a_find_of_an_earlier_one() {
         ("gb|KCW91004.1| =gb|KCW91004|", Ok(vec![])),
         ("lcl|qa / gb|KCW91004.1| =gb|KCW91004|", Ok(vec![])),
         ("=gb|KCW91004| / gb|KCW91004.1|", Ok(vec![])),
+        // A later query with the record's id and other contents, alike; of the found query's
+        // batch or of one before, it is the find itself.
+        (
+            "gb|KCW91004.1| / gb|KCW91004|",
+            Err((Some(1), vec![4], named())),
+        ),
+        ("gb|KCW91004.1| gb|KCW91004|", Ok(vec![4])),
+        ("gb|KCW91004| / gb|KCW91004.1|", Ok(vec![4])),
         // A call after others of one run: refused, but not where no query may hold it weakly.
         (
             "gb|KCW91004.1| ; / =gb|KCW91004|",

@@ -2202,25 +2202,32 @@ impl QueryFinds<'_> {
 
     /// What the scope finds weakly for the record that [`QueryFinds::record_found`] finds by an id
     /// itself: the find that the query of that id hides, by the Seq-align id, else by the display
-    /// id, with the first queries of both. `None` without one, and of the keys alone, which hold
-    /// one batch and no numbers.
+    /// id, with the first queries of both, where the hidden find is the earlier: a scope that read
+    /// that query alone finds the record as it. `None` without one, and of the keys alone, which
+    /// hold one batch and no numbers.
     pub(crate) fn record_hidden(self, keys: &ReportedKeys) -> Option<RecordHidden> {
         let QueryFinds::Index(index) = self else {
             return None;
         };
-        let (found, own, (held, weak)) = match self.found_weakly(keys) {
-            Some(found) => (found, true, (&keys.own, &keys.weak)),
-            None => (
-                self.display_found_weakly(keys)?,
-                false,
-                (&keys.display, &keys.display_weak),
-            ),
+        let find = match self.found_weakly(keys) {
+            Some(found) => RecordFound { found, own: true },
+            None => RecordFound {
+                found: self.display_found_weakly(keys)?,
+                own: false,
+            },
         };
-        Some(RecordHidden {
-            find: RecordFound { found, own },
-            first: index.shown.first(weak)?,
-            hider: index.shown.first(held)?,
-        })
+        let first = self.first_of(keys, find)?;
+        // A lookup by the Seq-align id comes before the display id's.
+        let held = index.shown.first(&keys.own);
+        let hider = if find.own {
+            held?
+        } else {
+            held.into_iter()
+                .chain(index.shown.first(&keys.display))
+                .min()?
+        };
+        // (A name alone matches itself weakly: the hiding query is not a hidden one.)
+        (first < hider).then_some(RecordHidden { find, first, hider })
     }
 }
 

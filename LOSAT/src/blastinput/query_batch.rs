@@ -1360,19 +1360,22 @@ impl SubjectFinds {
     /// finds as another (`IdScope::collision`) is refused also where no query of the call finds
     /// it, naming the record's id.
     ///
-    /// A record that is the same record as a query read (`Collision::Shared`) shows as itself
-    /// where the scope's first lookup of it finds that query, and is no find. Where another query,
-    /// which the lookup finds weakly (an accession with a version for the record's without one),
-    /// is of a batch before the identical query's, NCBI's lookup meets that other query first and
-    /// keeps it for the run: the record is a find of it, judged as above, in the batches before the
-    /// identical query's, whatever batch holds the identical query (one that NCBI does not search,
-    /// so that the scope does not hold its queries, included). From the identical query's batch on
-    /// NCBI also searches and shows that query as the other one, which LOSAT does not: the find is
-    /// refused there (`RefusedFind::query` the identical query's number). `same_batch(a, b)`, with
-    /// `read`: whether the queries `a < b` of the scope are of one batch, or were judged at the
-    /// batch of `b` before. A call after others of one run (`read.start` 0) does not see the
-    /// batches: there such a record is refused where any query of the run may hold it weakly
-    /// (`IdScope::finds_weakly`).
+    /// The scope's first lookup of a record decides for the run. Where a query with the record's id
+    /// itself is of a later batch than another query, which the lookup finds weakly (an accession
+    /// with a version for the record's without one), NCBI's lookup meets that other query first and
+    /// keeps it (`QueryFinds::record_hidden`): the record is a find of it, judged as above, in the
+    /// batches before the later query's, whatever that query's contents. From the later query's
+    /// batch on NCBI also searches and shows that query as the other one, which LOSAT does not: the
+    /// find is refused there (`RefusedFind::query` the later query's number). `same_batch(a, b)`,
+    /// with `read`: whether the queries `a < b` of the scope are of one batch, or were judged at
+    /// the batch of `b` before.
+    ///
+    /// A record that is the same record as a query read (`Collision::Shared`) is otherwise that
+    /// query's, shows as itself, and is no find, but where the scope finds it weakly alone: the
+    /// identical query is then of a batch that NCBI does not search, whose queries the scope does
+    /// not hold, and the record is a find of the other query. A call after others of one run
+    /// (`read.start` 0) does not see the batches: there such a record is refused where any query of
+    /// the run may hold it weakly (`IdScope::finds_weakly`).
     ///
     /// Else the record is found (`finds`). Every record is judged: where some are refused, the
     /// refusal is the earliest found query's (`RefusedFind`, with the finds of the others), as the
@@ -1423,32 +1426,38 @@ impl SubjectFinds {
                 continue;
             }
             let ids = subject.bioseq_ids();
-            // The number of the record's identical query, in whose batch and after it the find is
-            // refused (0: in every batch of the call).
-            let mut identical = None;
+            // The number of the query of a later batch that has the record's id itself, in whose
+            // batch and after it the find is refused (0: in every batch of the call).
+            let mut later = None;
             let met = match scope.collision(ids, "subject") {
                 Collision::None => continue,
-                Collision::Differs { id } => id,
                 Collision::Shared(_) if read.start == 0 => {
                     let Some(id) = scope.finds_weakly(ids) else {
                         continue;
                     };
-                    identical = Some(0);
+                    later = Some(0);
                     id
                 }
-                // The scope does not hold the identical query, but another one: a find of it.
-                Collision::Shared(_) if found.is_some_and(|find| find.found.weak()) => 0,
-                Collision::Shared(_) => {
-                    let Some(hidden) = queries.record_hidden(keys) else {
-                        continue;
+                met => {
+                    let weak = found.is_some_and(|find| find.found.weak());
+                    let hidden = if weak {
+                        None
+                    } else {
+                        queries
+                            .record_hidden(keys)
+                            .filter(|hidden| !same_batch(hidden.first, hidden.hider))
                     };
-                    let (first, same) = (hidden.first, hidden.hider);
-                    if same < read.start || first > same || same_batch(first, same) {
-                        continue;
+                    if let Some(hidden) = hidden {
+                        found = Some(hidden.find);
+                        later = Some(hidden.hider);
                     }
-                    found = Some(hidden.find);
-                    identical = Some(same);
-                    0
+                    match met {
+                        Collision::Differs { id } => id,
+                        // Without a weak find the record is its identical query. (With one that
+                        // nothing hides, the scope does not hold the identical query.)
+                        _ if !weak && later.is_none() => continue,
+                        _ => 0,
+                    }
                 }
             };
             let own = found.is_some_and(|find| find.own);
@@ -1492,7 +1501,7 @@ impl SubjectFinds {
                     query,
                 );
             let refused = unseen
-                || (identical.is_some() && read.start == 0)
+                || (later.is_some() && read.start == 0)
                 || first.is_some_and(|first| first >= read.start)
                 || (mapper
                     && query.is_some_and(|query| {
@@ -1500,12 +1509,12 @@ impl SubjectFinds {
                     }))
                 || (own && ((archive && !archived) || refuses_own))
                 || (!own && refuses_display);
-            // Where the run stops for the record: at the found query, else at the record's
-            // identical query, whose batch is after the found one's.
+            // Where the run stops for the record: at the found query, else at the later query with
+            // the record's id itself.
             let stop = if refused {
                 Some(first)
             } else {
-                identical.map(Some)
+                later.map(Some)
             };
             if let Some(query) = stop {
                 // A find of none numbered is the first query's; of one query's finds, the first

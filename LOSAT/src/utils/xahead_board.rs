@@ -430,6 +430,46 @@ impl<W: Send + 'static> XAheadBoard<W> {
     pub(crate) fn spawn_helper(self: &Arc<Self>) {
         Self::spawn_helpers(self);
     }
+
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850,3918-3919,4087-4088
+    /// `body` is this loop, run in NCBI's order on the calling thread (`xahead.rs`); the board's
+    /// helpers only evaluate its values ahead. EXPERIMENT (LOSAT_X_BNUNITS, blastn's loops,
+    /// `x_bnunits::x_ahead_loop`): registers the loop `ahead` on the board for the length of `body`
+    /// with a step that claims one index, counts its thread helping in `idle` and evaluates the
+    /// index by `compute` with this thread's scratch (`make` builds one where the thread's slot has
+    /// none). `body` gets the offer, which it calls when it opened new indexes (`announce`
+    /// returned `true`: `spawn_helper`), and the help, which it passes to `Ahead::take_or`: while a
+    /// helper produces the value it needs and none of its loop is left to claim, the owner
+    /// evaluates one index of another loop of the board (`run_one`) instead of idling. The owner
+    /// never waits for a helper to start (an index nobody took it evaluates itself). A helper's
+    /// panic comes out of this call after `body` returns (the index it panicked on went back on
+    /// offer, so the owner met it too unless the loop no longer needed it).
+    pub(crate) fn x_run_loop<R: Send, T>(
+        self: &Arc<Self>,
+        ahead: &Ahead<R>,
+        idle: Option<&crate::utils::threading::XIdle>,
+        make: &(impl Fn() -> W + Sync),
+        compute: &(impl Fn(usize, &mut W) -> R + Sync),
+        body: impl FnOnce(&dyn Fn(), &dyn Fn() -> bool) -> T,
+    ) -> T {
+        let step = || -> bool {
+            let Some(index) = ahead.claim() else {
+                return false;
+            };
+            let _x_helping = idle.map(crate::utils::threading::XIdle::helping);
+            let mut scratch = self.x_take_slot(|existing| existing.unwrap_or_else(make));
+            ahead.evaluate(index, scratch.get_mut(), compute);
+            true
+        };
+        let guard = self.register(ahead, &step);
+        let offer = || self.spawn_helper();
+        let help_other = || self.run_one(Some(guard.set()));
+        let out = body(&offer, &help_other);
+        if let Some(panic) = guard.finish() {
+            std::panic::resume_unwind(panic);
+        }
+        out
+    }
 }
 
 #[cfg(not(all(target_arch = "wasm32", not(feature = "wasm-threads"))))]

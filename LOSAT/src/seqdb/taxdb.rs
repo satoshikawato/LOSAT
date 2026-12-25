@@ -72,11 +72,13 @@ const ENTRY_LEN: u64 = 8;
 /// seqdbtax.cpp: `TAX_DB_MAGIC_NUMBER`.
 const MAGIC: u32 = 0x8739;
 
-/// The files of the taxonomy database (`taxdb.bti`, `taxdb.btd`) that a search opens at its
-/// first lookup of a taxid's names, while its threads may run, and keeps open to its end
-/// (`TaxdbRun` of the search programs): counted once for the search, not for each volume, in the
-/// room made before the threads start (`SeqDb::reserve_on_demand_files`).
-pub(crate) const ON_DEMAND_FILES: usize = 2;
+/// The most files of the taxonomy database that a search opens while its threads may run and keeps
+/// open to its end, `taxdb.bti` and `taxdb.btd` of each of the two handles of `TaxdbRun`: 2 of the
+/// handle shared by the search, opened at its first lookup of a taxid's names, and 2 of the handle
+/// apart from it (`TaxdbRun::apart_taxdb`), opened only for the checks of the loads of a damaged
+/// database (an empty `taxdb.btd`) that fault. Counted once for the search, not for each volume,
+/// in the room made before the threads start (`SeqDb::reserve_on_demand_files`).
+pub(crate) const ON_DEMAND_FILES: usize = 4;
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:125-145
 /// Index file name of NCBI's taxonomy database (`SeqDB_ResolveDbPath` of `"taxdb.bti"`).

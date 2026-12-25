@@ -18,7 +18,7 @@ use crate::seqdb::SeqType;
 use crate::utils::test_dir::TempDir;
 
 /// The volumes of the search: one database of one volume in each of 40 directories. The room for
-/// their files is 442 descriptors (`SeqDb::on_demand_files`), and a database mask opens 2 column
+/// their files is 444 descriptors (`SeqDb::on_demand_files`), and a database mask opens 2 column
 /// files of each volume before it: a room made before the mask's files ends below the table of 512
 /// descriptors, and the openings after them cross it.
 const VOLUMES: usize = 40;

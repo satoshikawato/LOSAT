@@ -10,8 +10,9 @@
 //! subjects are 700 pieces of `tests/fasta/MelaMJNV.fasta` (600 bases every 400), more than the
 //! 512 subjects of the ring, so pages are evicted and made again, as a `-db` made with
 //! `losat makeblastdb` and as `-subject`; and the first 300 pieces, which the ring keeps whole.
-//! The reports at 2, 4 and 16 threads, with the store (side by side at 2 and 4 threads;
-//! `LOSAT_X_TBNKEEPFEW=0` one batch after another), and with `LOSAT_X_TBNPAGES=0` at 4 threads,
+//! The reports at 2, 4 and 16 threads, with the store (side by side at 2 and 4 threads; with
+//! `LOSAT_X_TBNKEEPFEW=0` the four batches side by side at 4 threads and one after another at 16
+//! threads), and with `LOSAT_X_TBNPAGES=0` at 4 threads,
 //! must be the one-thread report, which keeps no store; `LOSAT_X_REACH` shows that the ring was
 //! reached (`LOSAT_X_TBNPAGES`, and the store's `LOSAT_X_TBNSSIDE`).
 use std::path::{Path, PathBuf};

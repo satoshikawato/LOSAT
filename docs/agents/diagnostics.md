@@ -325,8 +325,10 @@ their variables mean
 - `LOSAT_X_<NAME>=0` turns one switch off, to find which path a problem comes from. Single
   switches off are a diagnostic aid: `TBNKEEPFEW` only with four or more query batches;
   `TBNBATCHRULE` only where query batches are searched side by side (2 or more threads, four or
-  more batches); `TBNOWNPOOLS` only with `TBNBATCHRULE`, natively; `TBNPAGES` only where a search keeps
-  subject plans (four or more batches, `TBNKEEPFEW` above); `TBNREDOLPT` only where the
+  more batches); `TBNOWNPOOLS` only with `TBNBATCHRULE`, natively; `TBNPAGES` for its ring only
+  where a search keeps subject plans (four or more batches, `TBNKEEPFEW` above), and in every
+  tblastn search for the lists of one dropped plan that a thread keeps for its next plan
+  (`XSubjectPlan::drop`, `x_unmasked_units_into`); `TBNREDOLPT` only where the
   composition-based redo runs on the pool (2 or more threads, 2 or more matches, not the Smith-Waterman redo of
   e-value mode); `REDOCONTAINIDX` only where
   one query's list of kept alignments in a composition-based redo reaches 32; `TBNXLATESIMD` only
@@ -1424,9 +1426,14 @@ Rebuilding less:
   genome at 32 threads took 1.60 (`-subject`) and 2.86 (`-db`) times NCBI BLAST+ 2.17.0 `-db` at 32
   threads (1.59 s).
 - `LOSAT_X_TBNPAGES=1` tblastn (memory; in the strict set from the pull request that added it,
-  2026-12-25, line SPD-TBN item C5; `=0` turns it off; class conditional (ii): it runs wherever a
-  search keeps subject plans, `XSubjectSide::for_batches`: four or more query batches, searched side
-  by side or with plans that fit, `TBNKEEPFEW`; `tblastn/search_seed.rs` `x_pages_on`,
+  2026-12-25, line SPD-TBN item C5; `=0` turns it off; class conditional (ii): the ring runs
+  wherever a search keeps subject plans, `XSubjectSide::for_batches`: four or more query batches,
+  searched side by side or with plans that fit, `TBNKEEPFEW`; and in every tblastn search, with or
+  without a store (also `-subject` at one thread), a plan takes its frame and unit lists from those
+  its thread kept, the units of a frame without soft masking come from `x_unmasked_units_into` (the
+  chunk schedule of `translated_chunk_scan_ranges`), and `XSubjectPlan::drop` gives the emptied
+  lists back: no rule chooses that part, it is the form of every plan, so the class stays (ii);
+  `tblastn/search_seed.rs` `x_pages_on`,
   `TranslationPages::for_batches`, `read`; `tblastn/x_subject_translate.rs` `x_page_pools_on`,
   `x_leave_page_pools`) keeps the subject plans (six translated frames and their scan lists) of such a
   search in a ring of 16 pages of 32 consecutive subjects (page `oid / 32` in cell `page % 16`)
@@ -1452,8 +1459,9 @@ Rebuilding less:
   the cell lock and a reference only when its subject leaves that page (one subject in 32). A
   search of at most 512 subjects never evicts a page, so it keeps every plan the store of the whole
   search keeps; 16 and 32 size the form and choose no path. Byte identity: every plan is built from
-  the subject as before; a pooled frame of another length is cleared and resized to the new frame's
-  length before it is written, so no residue of an earlier plan can reach a new one (lib tests
+  the subject as before; a pooled frame is not cleared: it is set to the new frame's length and the
+  translation writes every byte of that length (the two sentinels and each residue) before the
+  plan is read, so no residue of an earlier plan can reach a new one (lib tests
   `c5_plans_from_kept_lists_equal_new_plans`, `c5_plans_from_pooled_frames_of_other_lengths_...`,
   `c5_ring_plans_equal_...`, `c5_a_reader_keeps_its_page_...`, `c5_ring_keeps_what_the_whole_store_keeps_within_512_subjects`;
   `tests/tblastn_c5_pages.rs`: the reports of 700 and 300 subjects at 1, 2, 4 and 16 threads, `-db`
@@ -1469,7 +1477,18 @@ Rebuilding less:
   wall -1.3 / 0 / 0 % (-1.3 / 0 / +4.2 %), max RSS -44.5 / -39.4 / -17.2 %, RssAnon -56.5 / -49.4 /
   -28.4 %; searches of at most 512 subjects (fly proteins x the yeast genome, 2,400 BUSCO proteins
   x the yeast genome) wall -1.1 / +0.3 % (-1.1 / +0.1 %), max RSS and RssAnon within the spread of
-  the two dev builds.
+  the two dev builds. At 16 threads (16 cores of node 1, `-num_threads 16`, the same protocol,
+  2026-12-26): the 2,400 proteins `-task tblastn-fast` wall -1.18 % (-0.30 %), max RSS -15.0 %;
+  the same proteins with `-task tblastn` wall +0.74 % (+0.00 %; 5 rounds, each above dev), max RSS
+  -29.9 %; 2,400 BUSCO proteins x the yeast genome wall -2.25 % (-1.58 %), max RSS +1.6 % (+1.9 %,
+  within the spread). Where the form does not hold: wherever query batches are searched one after
+  another over more than 512 subjects, the ring keeps no plan from one batch to the next, so each
+  batch translates every subject again where the store of the whole search kept up to `KEEP_LIMIT`
+  of plans: the batches after the full waves of batches side by side (13 of the 29 batches of the
+  2,400 proteins at 16 threads: the +0.74 % above), a store that `kept_within_threads` keeps over
+  more than 24 Mb (one long scaffold among many contigs), and `TBNKEEPFEW=0`. On the 2,400 proteins
+  `-task tblastn-fast` the search built 446,016 plans at 4 threads and 365,088 at 16 threads,
+  dev 24,000.
 - LUTSPLIT (graduated 2026-10-22; no variable; always on) tblastn: build only the half (contexts
   or table) a caller uses (`x_lookup_table_for_profile`, `x_lookup_contexts_for_profile`). The
   contexts-only caller still takes the full `build_ncbi_lookup_for_profile` in diagnostics mode.

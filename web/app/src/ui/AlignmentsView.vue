@@ -7,14 +7,13 @@
 // from the run's archive (line WPUB's DECISIONS 66, Owner 2026-12-22). The selected HSP's block holds W4's detail (its
 // outfmt 6 row). Nothing of the alignment is drawn again here. The band of the subject has NCBI's "Download" of
 // that subject's sequence as FASTA (FastaDownload.vue, as the Descriptions' for the marked subjects), and the state of
-// its file; a search of a database (-db) has none, as its Descriptions (`offersSequenceFiles`).
+// its file, for a search of FASTA subjects and of a database (-db) alike.
 //
 // A pair may have thousands of HSPs: the blocks are the selected Range and up to 25 on each side
 // (more on request), and a block reads its section only when it comes into view. Sections that
 // arrive in the same frame are shown together, so that the page is measured once a frame.
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { sameHsp, type HspId, type RangeEntry, type ResultsBrowser, type ResultsState } from '../application/results';
-import { offersSequenceFiles } from '../application/sequence-files';
 import { windowAround } from '../domain/result-index';
 import FastaDownload from './FastaDownload.vue';
 import FastaFileStatus from './FastaFileStatus.vue';
@@ -48,8 +47,7 @@ const root = ref<HTMLElement>();
 const subject = computed(() => props.state.subjects.find((s) => s.sIdx === props.state.sIdx));
 /** The subject's position in the Descriptions' order. */
 const position = computed(() => props.state.subjects.findIndex((s) => s.sIdx === props.state.sIdx));
-/** Whether the subject has NCBI's "Download"; the subject that it takes, and where its file is asked. */
-const offers = computed(() => props.state.loaded !== undefined && offersSequenceFiles(props.state.loaded.run.snapshot));
+/** The subject that NCBI's "Download" takes, and where its file is asked. */
 const shownSubject = computed<readonly number[]>(() => (subject.value === undefined ? [] : [subject.value.sIdx]));
 const place = computed(() => (subject.value === undefined ? '' : subjectPlace(props.state, subject.value.sIdx)));
 /** Its button gets the focus back from the file's Cancel. */
@@ -403,7 +401,6 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
               Next
             </button>
             <FastaDownload
-              v-if="offers"
               ref="download"
               :results="results"
               :state="state"
@@ -416,7 +413,7 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
           </div>
         </div>
       </div>
-      <FastaFileStatus v-if="offers" :files="files" :place="place" @focus-lost="download?.focus()" />
+      <FastaFileStatus :files="files" :place="place" @focus-lost="download?.focus()" />
       <div ref="madePlace" data-testid="alignments-made">
         <pre v-if="heading !== undefined" v-scroll-focus="'outfmt 0 heading'" class="output subject-heading" data-testid="detail-heading">{{ heading }}</pre>
         <p v-if="subject.noHeading !== undefined" class="notice" data-testid="alignments-not-shown">

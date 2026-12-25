@@ -6,11 +6,10 @@
 // table has cells empty to the eye, which say why in their title and to screen readers), its
 // length, and its ID last (NCBI's Accession). Sorting uses the engine's numbers; ties keep the
 // engine's order. A check box marks a subject, as NCBI's, for the band's "Download" (the subjects' sequences as FASTA),
-// which takes every HSP of a marked subject that the table lists, also those that a view filter hides. A search of a
-// database (-db) has neither: the page does not read its subjects' letters (`offersSequenceFiles`).
+// which takes every HSP of a marked subject that the table lists, also those that a view filter hides, of a search of
+// FASTA subjects and of a database (-db) alike.
 import { computed, nextTick, ref, watch } from 'vue';
 import type { ResultsBrowser, ResultsState, SubjectEntry } from '../application/results';
-import { offersSequenceFiles } from '../application/sequence-files';
 import { headingTitle } from '../domain/outfmt0';
 import type { SubjectSortKey } from '../domain/result-index';
 import { announce } from './announcer';
@@ -41,8 +40,6 @@ function sortBy(key: SubjectSortKey, descending: boolean): void {
   props.results.setSubjectSort({ key, descending });
 }
 
-/** Whether the run's subjects have the check boxes and "Download". */
-const offers = computed(() => props.state.loaded !== undefined && offersSequenceFiles(props.state.loaded.run.snapshot));
 const list = computed(() => subjectList(props.state));
 const marksHere = computed<ReadonlySet<number>>(() => (marks.value.list === list.value ? marks.value.sIdxs : new Set()));
 /** The marked subjects that the table lists, in its order: a filter that hides one takes it out of the count and of the files. */
@@ -136,35 +133,32 @@ function description(subject: SubjectEntry): string {
         Sequences producing significant alignments
         <span class="muted small" data-testid="subject-count">{{ formatCount(state.subjects.length) }} shown</span>
       </h3>
-      <template v-if="offers">
-        <div class="band-tools">
-          <label class="check">
-            <input
-              type="checkbox"
-              :checked="allMarked"
-              :indeterminate="marked.length > 0 && !allMarked"
-              data-testid="subject-mark-all"
-              @change="markAll(($event.target as HTMLInputElement).checked)"
-            />
-            select all
-          </label>
-          <span class="muted" data-testid="subject-marked">{{ markedText }}</span>
-          <FastaDownload ref="download" :results="results" :state="state" :files="files" :place="list" :s-idxs="markedSIdxs" testid="subject-download" />
-        </div>
-        <FastaFileStatus :files="files" :place="list" @focus-lost="download?.focus()" />
-      </template>
+      <div class="band-tools">
+        <label class="check">
+          <input
+            type="checkbox"
+            :checked="allMarked"
+            :indeterminate="marked.length > 0 && !allMarked"
+            data-testid="subject-mark-all"
+            @change="markAll(($event.target as HTMLInputElement).checked)"
+          />
+          select all
+        </label>
+        <span class="muted" data-testid="subject-marked">{{ markedText }}</span>
+        <FastaDownload ref="download" :results="results" :state="state" :files="files" :place="list" :s-idxs="markedSIdxs" testid="subject-download" />
+      </div>
+      <FastaFileStatus :files="files" :place="list" @focus-lost="download?.focus()" />
     </div>
     <div
       ref="scroller"
-      class="table-scroll"
+      class="table-scroll marks"
       role="grid"
       aria-label="Subjects"
       :aria-rowcount="state.subjects.length + 1"
-      :class="{ marks: offers }"
       :style="{ '--row-gutter': `${gutter}px`, ...widths }"
     >
       <div class="table-head subject-grid" role="row" aria-rowindex="1">
-        <span v-if="offers" data-col="mark" role="columnheader"><span class="visually-hidden">Select</span></span>
+        <span data-col="mark" role="columnheader"><span class="visually-hidden">Select</span></span>
         <SortButton class="num-head" data-col="order" label="#" sort-key="order" :sort="state.subjectSort" scope="subject" @sort="sortBy" />
         <span data-col="description" role="columnheader">Description</span>
         <SortButton
@@ -247,7 +241,7 @@ function description(subject: SubjectEntry): string {
             @mousedown="focusPressed"
             @click="results.selectSubject(subject.sIdx)"
           >
-            <span v-if="offers" role="gridcell" data-field="mark" @click.stop @mousedown.stop>
+            <span role="gridcell" data-field="mark" @click.stop @mousedown.stop>
               <label class="row-mark">
                 <input
                   type="checkbox"

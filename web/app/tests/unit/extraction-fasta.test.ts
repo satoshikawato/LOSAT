@@ -15,6 +15,7 @@ import {
   type ExtractionOptions,
   type ExtractionPlan,
   type ReadResidues,
+  type RecordTitle,
   type ResidueRequest,
   type RunRef,
 } from '../../src/domain/extraction';
@@ -41,7 +42,7 @@ function plan(hsps: ReadonlyArray<readonly [number, number, number]>, options = 
 }
 
 /** A reader of `records` in chunks of `chunk` letters that do not end where a record or an interval ends. */
-function reader(chunk = 7, records: readonly Uint8Array[] = RECORDS, titles: readonly Uint8Array[] = []) {
+function reader(chunk = 7, records: readonly Uint8Array[] = RECORDS, titles: readonly RecordTitle[] = []) {
   const batches: (readonly ResidueRequest[])[] = [];
   let given = 0;
   let closed = 0;
@@ -255,6 +256,43 @@ describe('the FASTA file of an extraction', () => {
       expect(batches.map((batch) => batch.map(({ id }) => id))).toEqual(maxResidues === undefined ? [['r0', 'r1', 'r2']] : [['r1', 'r2'], ['r0']]);
       expect(await written(extractionFasta(p, reader().read, maxResidues))).toBe(expected(p));
     }
+  });
+
+  it('writes a sequence of a database without IDs of its own: whole, `>` and its definition line; an interval, its title after the ID that the results show', async () => {
+    // Made without -parse_seqids (DB6, 2026-12-23): blastdbcmd 2.17.0 -entry writes `>` and the line as the database keeps it
+    // (`> s1 first subject`, `>`); an interval takes the form of DECISIONS 69 with the ID that the results show, and as the
+    // title the line after the spaces it begins with, without that ID and the one space after it (`s4  two spaces`:
+    // ` two spaces`, as before), or whole where it does not begin with the ID (the lead's answer, 2026-12-23, DB6B). NCBI
+    // BLAST+ 2.17.0 shows `BL_ORD_ID:1` (BLASTN) or `unnamed` (BLASTP) for an empty line, `gnl|BL_ORD_ID|{oid}` for one of
+    // spaces and `a` for `TPA: a third party` (-outfmt "6 sseqid stitle", step DB6's probe T/scratch/DB6/ncbi/tpa.*).
+    const shown = [
+      [' s1 first subject', 's1'],
+      ['', 'BL_ORD_ID:1'],
+      ['   ', 'gnl|BL_ORD_ID|2'],
+      ['TPA: a third party', 'a'],
+      ['s4  two spaces ', 's4'],
+      ['', 'unnamed'],
+      ['c6\tafter\u007f a tab', 'c6'],
+    ] as const;
+    const records = shown.map((_, i) => lettersOf(100, i));
+    const titles: RecordTitle[] = shown.map(([line]) => ({ alone: Uint8Array.from(Buffer.from(line, 'latin1')) }));
+    const headers = async (options: ExtractionOptions) => {
+      const targets = shown.map(([, id], s_idx) =>
+        extractionTarget({ ...RUN, database: true }, { q_idx: 0, s_idx, rank: s_idx, q_start: 1, q_end: 8, s_start: 2, s_end: 9, query_frame: null, subject_frame: null }, 'subject', { id, length: 100 }),
+      );
+      const file = await written(extractionFasta(planExtraction(targets, options), reader(7, records, titles).read));
+      return file.split('\n').filter((line) => line.startsWith('>'));
+    };
+    expect(await headers({ region: { kind: 'whole' }, join: 'separate' })).toEqual(['> s1 first subject', '>', '>   ', '>TPA: a third party', '>s4  two spaces ', '>', '>c6 after a tab']);
+    expect(await headers(HIT)).toEqual([
+      '>s1:2-9 first subject',
+      '>BL_ORD_ID:1:2-9',
+      '>gnl|BL_ORD_ID|2:2-9',
+      '>a:2-9 TPA: a third party',
+      '>s4:2-9  two spaces ',
+      '>unnamed:2-9',
+      '>c6:2-9 after a tab',
+    ]);
   });
 
   it('fails where the reader gives fewer or more letters than were asked for, held or written as read', async () => {

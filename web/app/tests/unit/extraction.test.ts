@@ -175,9 +175,10 @@ describe('subjects found as a query', () => {
 
 describe('record names', () => {
   it('names a record without an ID by its place, as BLAST names it', () => {
-    expect(recordLabel('', { role: 'query', position: 0 })).toBe('Query_1');
-    expect(recordLabel('', { role: 'subject', position: 6 })).toBe('Subject_7');
-    expect(recordLabel('seq1', { role: 'subject', position: 6 })).toBe('seq1');
+    expect(recordLabel('', { role: 'query', source: 'query', position: 0 })).toBe('Query_1');
+    expect(recordLabel('', { role: 'subject', source: 'subject', position: 6 })).toBe('Subject_7');
+    expect(recordLabel('', { role: 'subject', source: 'database', position: 6 })).toBe('gnl|BL_ORD_ID|6');
+    expect(recordLabel('seq1', { role: 'subject', source: 'subject', position: 6 })).toBe('seq1');
     const plan = planExtraction([target(record({ q_start: 1, q_end: 9, s_start: 3, s_end: 9 }), BLASTN, 'subject', { id: '', length: 10 })], {
       region: { kind: 'hit' },
       join: 'separate',
@@ -186,6 +187,6 @@ describe('record names', () => {
   });
 
   it('keeps the header on one line whatever characters the ID has', () => {
-    expect(recordLabel('a\x01b\tc\nd\re\x7ff\x85g é', { role: 'query', position: 0 })).toBe('a b c d e f g é');
+    expect(recordLabel('a\x01b\tc\nd\re\x7ff\x85g é', { role: 'query', source: 'query', position: 0 })).toBe('a b c d e f g é');
   });
 });

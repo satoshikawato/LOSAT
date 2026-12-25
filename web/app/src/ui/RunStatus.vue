@@ -51,9 +51,9 @@ const cancellable = (run: AnyRunView) => !isTerminal(run.status);
 const app = useStore(props.coordinator.state);
 /**
  * What has the engine while this run waits (runs, and the outputs made from runs' archives, take it one at a time;
- * `waitingFor`): `Waiting for run 3`, or `Waiting for outfmt 5 of run 3`.
+ * `waitingFor`): `Waiting for run 3`, `Waiting for outfmt 5 of run 3`, or `Waiting for the sequences of run 3`.
  */
-const waiting = computed(() => (props.run.status === 'queued' ? waitingFor(props.runs, app.value.formats) : undefined));
+const waiting = computed(() => (props.run.status === 'queued' ? waitingFor(props.runs, app.value.formats, app.value.letters) : undefined));
 /** A run of a group shows the group's cancel while another of its runs can still be cancelled. */
 const groupCancellable = computed(() => {
   const group = props.run.snapshot.group;

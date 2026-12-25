@@ -10,6 +10,7 @@ import type { ExtractOptions, OutputResult, SequenceFiles, SequenceFilesState, S
 import type { ExtractionRegion } from '../domain/extraction';
 import { announce } from './announcer';
 import { formatBytes, formatCounted } from './format';
+import { waitingFor } from './run-phase';
 
 /** An item of NCBI's "Download" of hit sequences. */
 export interface FastaFileItem {
@@ -41,7 +42,7 @@ export interface AskedFile {
 export interface FastaFiles {
   readonly state: Readonly<ShallowRef<SequenceFilesState>>;
   readonly asked: Readonly<ShallowRef<AskedFile | undefined>>;
-  /** What the file being written does; undefined when none is written. */
+  /** What the file being written does: waits for the engine (the subjects of a database), or reads; undefined when none is written. */
   readonly phase: ComputedRef<string | undefined>;
   extract(place: string, options: ExtractOptions): void;
   cancel(): void;
@@ -63,7 +64,13 @@ export function fastaFiles(files: SequenceFiles, state: Readonly<ShallowRef<Sequ
     if (result.ok || result.cancelled === true) return undefined;
     return result.unavailable === true ? withRemedy(result.message, app.value.runs.some(holdsResults)) : result.message;
   };
-  const phase = computed(() => (state.value.busy === undefined ? undefined : 'Reading the sequences…'));
+  const phase = computed(() => {
+    if (state.value.busy === undefined) return undefined;
+    const { runs, formats, letters } = app.value;
+    // The letters of a database are read by the engine, which a run or another output may have.
+    if (letters?.some((job) => job.startedAt === undefined) === true) return waitingFor(runs, formats, letters) ?? 'Waiting';
+    return 'Reading the sequences…';
+  });
   watch(phase, (now) => {
     if (now !== undefined) announce(now);
   });

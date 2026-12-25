@@ -1643,7 +1643,7 @@ describe('ResultsBrowser', () => {
     const { results } = setup();
     await results.open('r1');
     const html = await renderHtml(SubjectTable, { results, state: results.state.get(), files: pageFiles(), marks: NO_MARKS });
-    // The mark first: the run searched a FASTA file, whose subjects have NCBI's check boxes.
+    // The mark first: the subjects of every run have NCBI's check boxes.
     expect([...html.matchAll(/data-col="(\w+)"/g)].map((m) => m[1])).toEqual([
       'mark', 'order', 'description', 'maxscore', 'totalscore', 'querycover', 'evalue', 'pident', 'length', 'sseqid',
     ]);
@@ -2532,7 +2532,7 @@ describe("NCBI's Download of hit sequences as FASTA (the Descriptions and the Al
     expect(await band(subjectPlace(state, other))).not.toContain('fasta-saved');
   });
 
-  it('has no control for a search of a database (-db), in the Alignments and in the Descriptions; a search of a FASTA file has them', async () => {
+  it('has the controls in the Alignments and in the Descriptions for a search of a FASTA file and of a database (-db) alike', async () => {
     const shownControls = async (snapshot: Partial<RunSnapshot>) => {
       const { results } = setup({ snapshot });
       await results.open('r1');
@@ -2543,7 +2543,7 @@ describe("NCBI's Download of hit sequences as FASTA (the Descriptions and the Al
       ].join('');
       return [...html.matchAll(/data-testid="(alignments-download|subject-download|subject-mark-all|subject-marked|subject-mark-\d+)"|data-col="(mark)"|class="(fasta-status)"/g)].map((m) => m[1] ?? m[2] ?? m[3]);
     };
-    expect(await shownControls({})).toEqual([
+    const controls = [
       'alignments-download',
       'fasta-status',
       'subject-mark-all',
@@ -2554,8 +2554,9 @@ describe("NCBI's Download of hit sequences as FASTA (the Descriptions and the Al
       'subject-mark-1',
       'subject-mark-0',
       'subject-mark-2',
-    ]);
-    expect(await shownControls({ database: LOCAL_DATABASE, argv: ['blastn', '-query', 'q.fa', '-db', 'nt_small'] })).toEqual([]);
+    ];
+    expect(await shownControls({})).toEqual(controls);
+    expect(await shownControls({ database: LOCAL_DATABASE, argv: ['blastn', '-query', 'q.fa', '-db', 'nt_small'] })).toEqual(controls);
   });
 
   it('asks the file of the shown subject in the Alignments and of the marked subjects in the Descriptions in one way: every HSP of each, as NCBI names its files', async () => {

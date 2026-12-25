@@ -16,8 +16,20 @@
 //   {id} is the ID that the results show; {from}-{to} the extracted interval (1-based, both ends included, from <= to,
 //   whatever the strand); {title} the record's definition line without its ID, empty for a record without one (NCBI's
 //   writer keeps the space before it then too). Two sequences of one interval have the same header. The records are
-//   those of the run's own FASTA inputs: the subjects of a run of -db are not read here (their letters are in the
-//   database, which the page does not read).
+//   those of the run's own FASTA inputs, and the subjects of a run of -db, which are read by OID from its database
+//   (domain/database-letters.ts). Of a sequence of a database with IDs, {title} is that of its one definition line of the
+//   ID that the results show, as blastdbcmd 2.17.0 writes it with -entry {id} -target_only (and -range), also where the
+//   sequence has several lines; but where its first line has no ID of its own and the results show it under the ID of a
+//   later line, that of its first line (`>AAA00003.1 front`), unless a list restricted the search (-seqidlist, -taxids,
+//   ...). A PIR ID is shown and written without its prefix (`>A12345 pir one`, where blastdbcmd writes
+//   `>pir||A12345 pir one`). A database made without -parse_seqids has no IDs of its own: a whole
+//   sequence is `>` and its definition line as the database keeps it, whatever ID the results show (blastdbcmd -entry:
+//   `> s1 first subject`, `>`); an interval is `>{id}:{from}-{to} {title}`, where {title} is the line after the spaces
+//   it begins with, without that ID and the one space after it where it begins with the ID (other spaces stay:
+//   `>s4  two spaces` gives `>s4:31-100  two spaces`), and the whole line after those spaces where it does not
+//   (`TPA: a third party`, which the results show as `a`), so ` s1 first subject` gives `>s1:43-152 first subject`;
+//   no space follows the interval where the title is empty (`>BL_ORD_ID:1:21-105`, `>unnamed:21-105`,
+//   `>gnl|BL_ORD_ID|1:21-105`).
 //
 // Letters are wrapped at 80 per line, as in NCBI's files. `extractionFasta` writes the sequences as it reads the letters: each record is
 // read once for all its sequences, and a sequence longer than one read is written in parts, so what is held does not
@@ -54,7 +66,7 @@ export const EXTRACTION_READ_RECORDS = 100_000;
 /** The HSP record fields that extraction uses (docs/web/abi_v2.md §8; `HspRecord` has them all). */
 export interface ExtractedHsp extends HspCoordinates {
   readonly q_idx: number;
-  /** The subject's position in the run's subject input. */
+  /** The subject's position in the run's subject input, or its OID in the database of a run of -db. */
   readonly s_idx: number;
   readonly rank: number;
   /** The PSI-BLAST round (1, 2, ...); absent, null or 0 in a run without rounds. */
@@ -67,6 +79,8 @@ export interface RunRef {
   /** The run's number in the working session (`RunSnapshot.number`). */
   readonly number: number;
   readonly program: ProgramId;
+  /** The run searched a database (`-db`; `RunSnapshot.database`): its HSPs' `s_idx` are OIDs. */
+  readonly database?: boolean;
 }
 
 /** A record of a run as its results show it. */
@@ -79,8 +93,8 @@ export interface ShownRecord {
   readonly foundAs?: number;
 }
 
-/** Where the letters of a record are: the run's input of this role (the query's for a subject found as a query). */
-export type ResidueSource = InputRole;
+/** Where the letters of a record are: the run's input of this role (the query's for a subject found as a query), or its database. */
+export type ResidueSource = InputRole | 'database';
 
 /** One HSP on one of its records (query or subject). */
 export interface ExtractionTarget {
@@ -89,7 +103,7 @@ export interface ExtractionTarget {
   /** The PSI-BLAST round of the HSP, 0 without rounds. */
   readonly round: number;
   readonly role: InputRole;
-  /** The record's position in the run's input of `role`: the HSP's `q_idx` or `s_idx`. */
+  /** The record's position in the run's input of `role`, or its OID (`source` 'database'): the HSP's `q_idx` or `s_idx`. */
   readonly position: number;
   /** Where the record's letters are read: the query's for a subject found as a query (`foundAs`). */
   readonly source: ResidueSource;
@@ -137,9 +151,9 @@ export interface ExtractionPlan {
 export interface ResidueRequest {
   readonly runId: string;
   readonly source: ResidueSource;
-  /** The record's position in the input `source`. */
+  /** The record's position in the input `source`, or its OID in the run's database. */
   readonly position: number;
-  /** The ID that the results show. */
+  /** The ID that the results show, which tells the title to take where a database has several for one sequence. */
   readonly id: string;
   /** The record's length, which its reading must find. */
   readonly length: number;
@@ -150,25 +164,40 @@ export interface ResidueRequest {
 /**
  * Reads records: gives the letters of the requests' intervals, one after another, in the order of the requests and of
  * their intervals, in chunks of any size. It rejects where a record does not have the letters that its request says. The
- * requests on one input come one after another, by rising position, so that one pass over it gives them.
- * `onTitle` is given the title of the `k`th request before the first of its letters: the bytes of its definition line after the
- * ID, none for a record without a title.
+ * requests on one input or database come one after another, by rising position, so that one pass over it gives them.
+ * `onTitle` is given the title of the `k`th request before the first of its letters (`RecordTitle`).
  */
-export type ReadResidues = (requests: readonly ResidueRequest[], onTitle?: (k: number, title: Uint8Array) => void) => AsyncIterable<Uint8Array>;
+export type ReadResidues = (requests: readonly ResidueRequest[], onTitle?: (k: number, title: RecordTitle) => void) => AsyncIterable<Uint8Array>;
+
+/**
+ * The title of a record for its header lines: the bytes of its definition line after the ID, none for a record without a
+ * title; of a sequence of a database, what follows the ID on the line of blastdbcmd's FASTA, the space before the title too
+ * (`databaseTitle`, domain/database-letters.ts); of one of a database without IDs of its own, its definition line
+ * (`TitleAlone`).
+ */
+export type RecordTitle = Uint8Array | TitleAlone;
+
+/** The definition line of a sequence of a database made without -parse_seqids, as the database keeps it (blastdbcmd's `%t`): the whole line is its title. */
+export interface TitleAlone {
+  readonly alone: Uint8Array;
+}
 
 /**
  * The name of a record in extraction headers, on one line: its ID, or for a record without one the name of its place:
- * `Query_K` or `Subject_K`, the local IDs that BLAST gives them (outfmt 6 has `unnamed` for such a subject).
+ * `Query_K` or `Subject_K`, the local IDs that BLAST gives them (outfmt 6 has `unnamed` for such a subject), `gnl|BL_ORD_ID|OID` in a database.
  */
-export function recordLabel(id: string, place: Pick<ExtractionPiece, 'role' | 'position'>): string {
+export function recordLabel(id: string, place: Pick<ExtractionPiece, 'role' | 'position' | 'source'>): string {
   if (id !== '') return id.replace(/\p{Cc}/gu, ' ');
+  if (place.source === 'database') return `gnl|BL_ORD_ID|${place.position}`;
   return `${place.role === 'query' ? 'Query' : 'Subject'}_${place.position + 1}`;
 }
 
-/** A record in a sentence, as the headers count it: "query record 3". */
-const recordWords = ({ role, position }: Pick<ExtractionTarget, 'role' | 'position'>): string => `${role} record ${position + 1}`;
+/** A record in a sentence, as the headers count it: "query record 3", "subject OID 40312". */
+const recordWords = ({ role, position, source }: Pick<ExtractionTarget, 'role' | 'position' | 'source'>): string =>
+  source === 'database' ? `subject OID ${position}` : `${role} record ${position + 1}`;
 
-const sourceOf = (role: InputRole, foundAs?: number): ResidueSource => (role === 'query' || foundAs !== undefined ? 'query' : 'subject');
+const sourceOf = (run: RunRef, role: InputRole, foundAs?: number): ResidueSource =>
+  role === 'query' || foundAs !== undefined ? 'query' : run.database === true ? 'database' : 'subject';
 
 /** The target of an HSP on its query or subject record. */
 export function extractionTarget(run: RunRef, hsp: ExtractedHsp, role: InputRole, record: ShownRecord): ExtractionTarget {
@@ -179,7 +208,7 @@ export function extractionTarget(run: RunRef, hsp: ExtractedHsp, role: InputRole
     round: hsp.round ?? 0,
     role,
     position: role === 'query' ? hsp.q_idx : hsp.s_idx,
-    source: sourceOf(role, record.foundAs),
+    source: sourceOf(run, role, record.foundAs),
     ...(record.foundAs === undefined ? {} : { foundAs: record.foundAs }),
     recordId: record.id,
     recordLength: record.length,
@@ -252,7 +281,7 @@ export function residueRequests(plan: ExtractionPlan): { readonly requests: read
     }
     const request = wanted[index]!;
     if (request.length !== piece.recordLength) {
-      const read = recordWords({ role: piece.foundAs === undefined ? piece.role : 'query', position });
+      const read = recordWords({ role: piece.foundAs === undefined ? piece.role : 'query', position, source: piece.source });
       throw new Error(`the sequences of ${read} of run ${piece.runNumber} disagree about its length`);
     }
     request.intervals.push(piece.interval.actual);
@@ -266,7 +295,7 @@ interface HeldResidues {
   readonly intervals: readonly Interval[];
   readonly starts: Float64Array;
   readonly letters: Uint8Array;
-  title?: Uint8Array;
+  title?: RecordTitle;
 }
 
 const lettersOf = (request: ResidueRequest): number => request.intervals.reduce((sum, each) => sum + intervalLength(each), 0);
@@ -324,10 +353,10 @@ export async function* extractionFasta(
 async function* streamed(piece: ExtractionPiece, request: ResidueRequest, read: ReadResidues): AsyncGenerator<Uint8Array, void, void> {
   const expected = intervalLength(piece.interval.actual);
   const lines = lineWriter();
-  let title: Uint8Array | undefined;
+  let title: RecordTitle | undefined;
   let count = 0;
   for await (const letters of read([request], (_, given) => (title = given))) {
-    if (count === 0 && letters.length > 0) yield headerLine(sequenceHeader(piece), title);
+    if (count === 0 && letters.length > 0) yield headerLine(piece, title);
     count += letters.length;
     if (count > expected) break;
     if (letters.length > 0) yield lines.write(letters);
@@ -350,7 +379,7 @@ function* written(piece: ExtractionPiece, held: HeldResidues, maxResidues: numbe
   }
   const start = held.starts[low]! + actual.from - held.intervals[low]!.from;
   const letters = held.letters.subarray(start, start + intervalLength(actual));
-  yield headerLine(sequenceHeader(piece), held.title);
+  yield headerLine(piece, held.title);
   const lines = lineWriter();
   for (let from = 0; from < letters.length; from += maxResidues) yield lines.write(letters.subarray(from, Math.min(from + maxResidues, letters.length)));
   const end = lines.end();
@@ -412,7 +441,7 @@ function checkCount(count: number, expected: number): void {
 }
 
 /** The header line of a sequence, without `>`, its record's title and the line end; see the file comment. */
-export function sequenceHeader(piece: Pick<ExtractionPiece, 'recordId' | 'role' | 'position' | 'interval' | 'region'>): string {
+export function sequenceHeader(piece: Pick<ExtractionPiece, 'recordId' | 'role' | 'position' | 'source' | 'interval' | 'region'>): string {
   const name = recordLabel(piece.recordId, piece);
   return piece.region === 'whole' ? name : `${name}:${intervalText(piece.interval.actual)}`;
 }
@@ -446,11 +475,38 @@ export function firstWord(definition: Uint8Array): { readonly word: string; read
 }
 
 /**
- * The bytes of a header line: a title is written as its record has it, in whatever encoding, on this one line. The space
- * before it is there also without a title, as NCBI's writer has it (BLAST+ 2.17.0 blastdbcmd: `>rec2 `).
+ * The bytes of a header line (see the file comment): a title is written as its record has it, in whatever encoding, on this
+ * one line. The space before it is there also without a title, as NCBI's writer has it (BLAST+ 2.17.0 blastdbcmd: `>rec2 `).
+ * Of a sequence of a database, `title` is what follows its ID on blastdbcmd's line (`RecordTitle`), that space too where the
+ * line has it. Of one without an ID of its own (`TitleAlone`), the whole sequence is `>` and its line, and an interval its
+ * ID, the interval and the title after the ID (`titleAfterId`), with a space before it where there is one.
  */
-function headerLine(header: string, title: Uint8Array = new Uint8Array()): Uint8Array {
-  return joined([encoder.encode(`>${header} `), title.filter((byte) => byte !== DELETE).map((byte) => (byte < SPACE ? SPACE : byte)), Uint8Array.of(LF)]);
+function headerLine(piece: ExtractionPiece, title?: RecordTitle): Uint8Array {
+  if (title !== undefined && !(title instanceof Uint8Array)) {
+    if (piece.region === 'whole') return joined([encoder.encode('>'), oneLine(title.alone), Uint8Array.of(LF)]);
+    const after = oneLine(titleAfterId(title.alone, piece.recordId));
+    return joined([encoder.encode(`>${sequenceHeader(piece)}${after.length > 0 ? ' ' : ''}`), after, Uint8Array.of(LF)]);
+  }
+  const space = piece.source === 'database' && title !== undefined ? '' : ' ';
+  return joined([encoder.encode(`>${sequenceHeader(piece)}${space}`), oneLine(title ?? new Uint8Array()), Uint8Array.of(LF)]);
+}
+
+/** A title on one line, without DEL and with a space for each other control byte, as outfmt 0 has it. */
+const oneLine = (title: Uint8Array): Uint8Array => title.filter((byte) => byte !== DELETE).map((byte) => (byte < SPACE ? SPACE : byte));
+
+/**
+ * The title after the ID of the definition line of a sequence of a database without IDs of its own (`TitleAlone`) that the
+ * results show as `id` (a view): the line after the spaces it begins with; where its first word is the ID, without that
+ * word and the one space after it, the other spaces kept (`s4  two spaces`: ` two spaces`); where it is not, the line
+ * whole: nothing of an empty line (BLASTN shows `BL_ORD_ID:1`, BLASTP `unnamed`) or of one of spaces (`gnl|BL_ORD_ID|1`),
+ * all of `TPA: a third party`, which NCBI BLAST+ 2.17.0 shows as `a`.
+ */
+function titleAfterId(line: Uint8Array, id: string): Uint8Array {
+  let from = 0;
+  while (from < line.length && line[from]! <= SPACE) from++;
+  let end = from;
+  while (end < line.length && line[end]! > SPACE) end++;
+  return decoder.decode(line.subarray(from, end)) === id ? line.subarray(Math.min(end + 1, line.length)) : line.subarray(from);
 }
 
 function joined(parts: readonly Uint8Array[]): Uint8Array {

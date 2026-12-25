@@ -15,6 +15,11 @@
 //! errs or writes, the block's head runs again on the run's outputs after the tail before
 //! (`x_head_on_run`), as the block's call without the overlap runs it; a tail's error ends the
 //! blocks before the next block's head is used, as the run without the overlap never searched it.
+//!
+//! The overlap is the Owner's choice (Q-BPQ-FORM = A, 2026-12-25, DECISIONS X-123-1): no measured
+//! row is slower than dev, and against the blocks without it the search holds 37 MiB more on the
+//! Owner's 10,000 queries against Swiss-Prot at 16 threads (+24 %) for 2.7 % of the time, an
+//! exception the Owner granted to the rule that memory spent for speed stays below the time gained.
 
 use std::ops::Range;
 

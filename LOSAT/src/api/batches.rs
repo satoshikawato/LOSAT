@@ -290,8 +290,9 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
             pssm_versions: Default::default(),
         });
     }
-    // The batches' search writes the tabular format (`Batches::search_batch`), not the archive;
-    // the batches hold the end that the call gives the query records (`CallQueries`).
+    // The batches' search writes the tabular format (`Batches::search_batch`), not the archive,
+    // nor a query-anchored format, so the call makes no copies of the query records; the batches
+    // hold the end that the call gives them (`CallQueries`).
     let queries = check_inputs(
         search,
         inputs,

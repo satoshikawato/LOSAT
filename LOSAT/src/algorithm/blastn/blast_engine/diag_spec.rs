@@ -141,26 +141,30 @@
 //! below 0 has its own table (`neg_window.rs`) and is always searched on one thread (`run.rs`
 //! `search`), so that table has the one-thread history.
 //!
-//! Two-hit tables (window `W` above 0: dc-megablast, and any contiguous word with `-window_size`)
+//! Two-hit tables (a window above 0: dc-megablast, and any contiguous word with `-window_size`)
 //! do not use this when the scan ranges of the chunk ascend: which stale cell an insert writes then
-//! changes no saved hit. The word has `w` letters and is found by a lookup word of `l` letters, so
-//! it starts at most `w - l` letters before its scan position, and a word scanned after one at
-//! `s_i` starts at `s_j >= s_i - (w - l)`. The insert at `s_i` takes a cell when
-//! `s_i - level > W + Delta + 1`, `Delta` being the smaller of the scan range and `W - w`
+//! changes no saved hit. A word is found by a lookup word that can be shorter: call the letters it
+//! is longer by its lead. It starts at most its lead before its scan position, so a word scanned
+//! after another one starts at most a lead before the other's scan position. An insert takes a cell
+//! when the cell's level is before the insert's scan position by more than the window, one letter
+//! and a slack, the smaller of the scan range and the window less a word's length
 //! (na_ungapped.c:823, 418, 939-941):
-//! - `W >= w`: `Delta >= 0`, so a stale cell has `level + W + 1 < s_i <= s_j + w - l`. Read by the
-//!   later word it is as no cell: it does not reject it (`s_j < level` is false), it is out of its
-//!   window (`s_j + w > level + W`), and it is too old for a neighbouring diagonal
-//!   (`level < s_j + w - W`). So every stale cell is dead for the rest of the chunk.
-//! - `W < w`: no neighbouring diagonal is read, every word that is not rejected is out of the
-//!   window of its cell, and only a word followed by a second one (`2w` letters that match) is
-//!   extended (`s_TypeOfWord`). A cell that rejects such a word at `s_j` ends at `s_j + 2w` or
-//!   after, or it was left by a word of the same run of matches whose extension stayed below the
-//!   cutoff. The first is not stale for an insert at `s_i <= s_j + w - l`; without the second the
-//!   word is extended to the same segment, below the cutoff again: one more extension, no hit.
+//! - A window of a word's length or more: the slack is not negative, so a stale cell's level is
+//!   more than a window and a letter before the insert, and before the start of every later word
+//!   by more than that less a lead. Read by the later word it is as no cell: its level is not
+//!   after the word's start, so it does not reject the word; the word's end is more than a window
+//!   after its level, so the word is out of its window; and it is too old for a neighbouring
+//!   diagonal. So every stale cell is dead for the rest of the chunk.
+//! - A window below a word's length: no neighbouring diagonal is read, every word that is not
+//!   rejected is out of the window of its cell, and only a word followed by a second one (twice
+//!   its letters match) is extended (`s_TypeOfWord`). A cell that rejects such a word has its
+//!   level at the end of the second word or after, or it was left by a word of the same run of
+//!   matches whose extension stayed below the cutoff. The first is not stale for an insert whose
+//!   scan position is at most a lead after the rejected word's start; without the second the word
+//!   is extended to the same segment, below the cutoff again: one more extension, no hit.
 //!
 //! A cell of an earlier chunk that is not stale at the chunk's start decides as no cell too: its
-//! level is at most the offset less `W`.
+//! level is at most the offset less the window.
 //!
 //! The exception is a database whose soft masks (`-db_soft_mask`) are stored out of order: a
 //! chunk's scan ranges are the complement of its masks in their stored order and can step back

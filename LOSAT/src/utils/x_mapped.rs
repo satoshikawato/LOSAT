@@ -125,10 +125,10 @@ pub(crate) fn x_advise_no_huge_pages(base: *const u8, bytes: usize) {
 /// Advice on a range inside the mapping would split it in two, and glibc's `realloc` grows a
 /// mapped block by `mremap` only where its mapping is one (Linux's `mremap` takes no range across
 /// two mappings): on a split one it maps a new block, copies the old into it and unmaps the old,
-/// so each growth would fault and write the block's bytes again (BLASTX's bucket fill arenas,
+/// so each growth would fault and write the block's bytes again (the records of the bucket fills,
 /// `x_clut_direct.rs` `x_no_huge_pages`). A mapping moved or grown by `mremap` keeps the advice.
 /// glibc serves a block of this size from a heap's free room where the arena of the calling thread
-/// has that much (its mmap threshold risen by earlier frees, `x_bx_arena`): there the first and
+/// has that much (its mmap threshold risen by earlier frees): there the first and
 /// the last page may also hold bytes of the blocks beside it, and the advice reaches them too; it
 /// changes no byte of them either.
 pub(crate) fn x_advise_block_no_huge_pages(base: *const u8, bytes: usize) {
@@ -256,7 +256,7 @@ pub(crate) fn x_reserve_mapped<T>(v: &mut Vec<T>, additional: usize) {
 
 /// No NCBI counterpart: the entries past `v`'s length that `x_reserve_mapped(v, additional)`
 /// reserves (`reserve_exact`'s argument), 0 where `v` has the room; a caller that meets the
-/// allocator's refusal reserves them with `try_reserve_exact` (`XBxChunkStore::open`).
+/// allocator's refusal reserves them with `try_reserve_exact` (`XBxChunkStore::cut`).
 pub(crate) fn x_mapped_growth<T>(v: &Vec<T>, additional: usize) -> usize {
     let need = v.len().saturating_add(additional);
     if v.capacity() >= need {
@@ -299,9 +299,81 @@ pub(crate) struct XPool<T> {
     idle_bytes: fn() -> usize,
 }
 
+/// No NCBI counterpart: idle buffers of a pool, oldest first, each with the bytes it may hold
+/// resident: which one a take lends and which ones a give frees (`XPool`'s buffers and the arenas
+/// of BLASTX's bucket fill, `x_clut_direct.rs` `XBxArena`).
+pub(crate) struct XIdle<V> {
+    buffers: Vec<(V, usize)>,
+    /// The sum of the buffers' bytes.
+    touched: usize,
+}
+
+impl<V> XIdle<V> {
+    pub(crate) const fn new() -> Self {
+        Self {
+            buffers: Vec::new(),
+            touched: 0,
+        }
+    }
+
+    /// Of the buffers that `fits`, the one that touched the fewest bytes among those that touched
+    /// `bytes` already, else (not with `RESIDENT`) the one that touched the most; with its bytes.
+    pub(crate) fn take<const RESIDENT: bool>(
+        &mut self,
+        bytes: usize,
+        fits: impl Fn(&V, usize) -> bool,
+    ) -> Option<(V, usize)> {
+        let fits = |(_, (v, touched)): &(usize, &(V, usize))| fits(v, *touched);
+        let pick = self
+            .buffers
+            .iter()
+            .enumerate()
+            .filter(fits)
+            .filter(|(_, (_, touched))| *touched >= bytes)
+            .min_by_key(|(_, (_, touched))| *touched)
+            .or_else(|| {
+                if RESIDENT {
+                    return None;
+                }
+                self.buffers
+                    .iter()
+                    .enumerate()
+                    .filter(fits)
+                    .max_by_key(|(_, (_, touched))| *touched)
+            })
+            .map(|(i, _)| i)?;
+        Some(self.remove(pick))
+    }
+
+    // `remove`, not `swap_remove`: `give` frees the oldest idle buffers first.
+    fn remove(&mut self, i: usize) -> (V, usize) {
+        let (v, touched) = self.buffers.remove(i);
+        self.touched -= touched;
+        (v, touched)
+    }
+
+    /// Keeps `v`, which touched `touched` bytes, within `cap` bytes in all, the oldest buffers
+    /// freed first; a buffer that alone touched more is not kept. Returns whether `v` was kept,
+    /// and what the caller frees once it holds no lock.
+    pub(crate) fn give(&mut self, v: V, touched: usize, cap: usize) -> (bool, Vec<V>) {
+        let mut freed = Vec::new();
+        let kept = touched <= cap;
+        if kept {
+            self.touched += touched;
+            self.buffers.push((v, touched));
+        } else {
+            freed.push(v);
+        }
+        // A kept `v`, alone within the bound, is never freed here.
+        while self.touched > cap && !self.buffers.is_empty() {
+            freed.push(self.remove(0).0);
+        }
+        (kept, freed)
+    }
+}
+
 struct XPoolState<T> {
-    idle: Vec<(Vec<T>, usize)>,
-    idle_touched: usize,
+    idle: XIdle<Vec<T>>,
     // address -> touched bytes of the buffers lent out
     lent: Vec<(usize, usize)>,
 }
@@ -322,8 +394,7 @@ impl<T: Copy> XPool<T> {
     pub(crate) const fn new(idle_bytes: fn() -> usize) -> Self {
         Self {
             state: std::sync::Mutex::new(XPoolState {
-                idle: Vec::new(),
-                idle_touched: 0,
+                idle: XIdle::new(),
                 lent: Vec::new(),
             }),
             idle_bytes,
@@ -425,30 +496,9 @@ impl<T: Copy> XPool<T> {
         }
         let bytes = need.saturating_mul(std::mem::size_of::<T>().max(1));
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let fits = |(_, (v, touched)): &(usize, &(Vec<T>, usize))| {
-            v.capacity() >= need && *touched <= most
-        };
-        let pick = st
+        let (v, touched) = st
             .idle
-            .iter()
-            .enumerate()
-            .filter(fits)
-            .filter(|(_, (_, touched))| *touched >= bytes)
-            .min_by_key(|(_, (_, touched))| *touched)
-            .or_else(|| {
-                if RESIDENT {
-                    return None;
-                }
-                st.idle
-                    .iter()
-                    .enumerate()
-                    .filter(fits)
-                    .max_by_key(|(_, (_, touched))| *touched)
-            })
-            .map(|(i, _)| i)?;
-        // `remove`, not `swap_remove`: `give` frees the oldest idle buffers first.
-        let (v, touched) = st.idle.remove(pick);
-        st.idle_touched -= touched;
+            .take::<RESIDENT>(bytes, |v, touched| v.capacity() >= need && touched <= most)?;
         st.lend(&v, touched);
         Some(v)
     }
@@ -474,7 +524,7 @@ impl<T: Copy> XPool<T> {
 
     /// Forgets the buffer at `v`, lent by `take` and kept by its
     /// user (a TBLASTN store made of a read buffer, freed and never given back) or about to be moved
-    /// by it (a BLASTX bucket-fill arena grown past its room, `XBxChunkStore::open`), so that a
+    /// by it (a joint build's targets, `x_pair_lut_wide.rs`), so that a
     /// buffer mapped later at the same address does not inherit its touched bytes.
     pub(crate) fn x_disown(&self, v: &[T]) {
         let addr = v.as_ptr() as usize;
@@ -488,8 +538,7 @@ impl<T: Copy> XPool<T> {
     pub(crate) fn x_clear_idle(&self) {
         let freed = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            st.idle_touched = 0;
-            std::mem::take(&mut st.idle)
+            std::mem::replace(&mut st.idle, XIdle::new())
         };
         drop(freed);
     }
@@ -504,10 +553,8 @@ impl<T: Copy> XPool<T> {
     pub(crate) fn x_take_largest(&self, cap: usize) -> Option<Vec<T>> {
         let (mut v, touched) = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            let i = (0..st.idle.len()).max_by_key(|&i| st.idle[i].0.capacity())?;
-            let (v, touched) = st.idle.remove(i);
-            st.idle_touched -= touched;
-            (v, touched)
+            let i = (0..st.idle.buffers.len()).max_by_key(|&i| st.idle.buffers[i].0.capacity())?;
+            st.idle.remove(i)
         };
         v.clear();
         if v.capacity() < cap {
@@ -528,24 +575,13 @@ impl<T: Copy> XPool<T> {
     /// that alone touched more is freed at once. Returns whether the pool kept `v`: `false` where
     /// `v` stays as it is (a smaller one, or any elsewhere than glibc) or is freed at once.
     pub(crate) fn give(&self, v: &mut Vec<T>) -> bool {
-        let used = v.len().saturating_mul(std::mem::size_of::<T>().max(1));
-        self.x_give_touched(v, used)
-    }
-
-    /// No NCBI counterpart: `give` of a buffer that may hold `touched` bytes resident, where its
-    /// length does not say so (a BLASTX bucket-fill arena, `XBucketChunks`: its length counts the
-    /// room of the blocks it cut ahead, some of it never touched, and the fill returned the pages
-    /// of its full blocks). Returns what `give` returns.
-    pub(crate) fn x_give_touched(&self, v: &mut Vec<T>, touched: usize) -> bool {
         let size = std::mem::size_of::<T>().max(1);
         if !X_MAPPED_ALLOCATOR || v.capacity().saturating_mul(size) < X_MAPPED_FROM {
             return false;
         }
         let v = std::mem::take(v);
-        let used = touched;
-        let mut freed = Vec::new();
-        let kept;
-        {
+        let used = v.len() * size;
+        let (kept, freed) = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let addr = v.as_ptr() as usize;
             let before = match st.lent.iter().position(|&(a, _)| a == addr) {
@@ -553,21 +589,8 @@ impl<T: Copy> XPool<T> {
                 None => 0,
             };
             let touched = used.max(before);
-            let cap = (self.idle_bytes)();
-            kept = touched <= cap;
-            if kept {
-                st.idle_touched += touched;
-                st.idle.push((v, touched));
-            } else {
-                freed.push(v);
-            }
-            // A kept `v`, alone within the bound, is never freed here.
-            while st.idle_touched > cap && !st.idle.is_empty() {
-                let (old, t) = st.idle.remove(0);
-                st.idle_touched -= t;
-                freed.push(old);
-            }
-        }
+            st.idle.give(v, touched, (self.idle_bytes)())
+        };
         drop(freed);
         kept
     }
@@ -576,7 +599,10 @@ impl<T: Copy> XPool<T> {
     #[cfg(test)]
     pub(crate) fn contains_idle(&self, addr: usize) -> bool {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.idle.iter().any(|(v, _)| v.as_ptr() as usize == addr)
+        st.idle
+            .buffers
+            .iter()
+            .any(|(v, _)| v.as_ptr() as usize == addr)
     }
 
     /// The idle buffers: (address, capacity, touched bytes), ascending.
@@ -585,6 +611,7 @@ impl<T: Copy> XPool<T> {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let mut idle: Vec<(usize, usize, usize)> = st
             .idle
+            .buffers
             .iter()
             .map(|(v, touched)| (v.as_ptr() as usize, v.capacity(), *touched))
             .collect();
@@ -604,7 +631,7 @@ impl<T: Copy> XPool<T> {
     #[cfg(test)]
     pub(crate) fn x_idle_count(&self) -> usize {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.idle.len()
+        st.idle.buffers.len()
     }
 }
 

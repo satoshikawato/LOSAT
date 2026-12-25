@@ -235,7 +235,7 @@ fn pool_lends_near_buffers_forgets_kept_ones_and_clears() {
     pool.give(&mut w);
     pool.x_clear_idle();
     assert!(pool.take(1).is_none());
-    assert_eq!(pool.state.lock().unwrap().idle_touched, 0);
+    assert_eq!(pool.state.lock().unwrap().idle.touched, 0);
 }
 
 // `x_take_largest` (a full table's overflow for the next build, `x_pair_lut_wide.rs`
@@ -260,7 +260,7 @@ fn pool_lends_its_largest_idle_buffer_resized_with_its_resident_bytes() {
         return;
     }
     assert!(small_capacity < 2 * X_MAPPED_BYTES);
-    assert_eq!(pool.state.lock().unwrap().idle_touched, 4 * X_MAPPED_FROM);
+    assert_eq!(pool.state.lock().unwrap().idle.touched, 4 * X_MAPPED_FROM);
     // The larger one, shrunk to 1 MiB: 1 MiB of its 3 touched stays resident.
     let mut shrunk = pool
         .x_take_largest(X_MAPPED_FROM)
@@ -269,7 +269,7 @@ fn pool_lends_its_largest_idle_buffer_resized_with_its_resident_bytes() {
     assert_eq!((shrunk.len(), shrunk.capacity()), (0, X_MAPPED_FROM));
     {
         let st = pool.state.lock().unwrap();
-        assert_eq!(st.idle_touched, X_MAPPED_FROM);
+        assert_eq!(st.idle.touched, X_MAPPED_FROM);
         assert_eq!(st.lent, [(shrunk_addr, X_MAPPED_FROM)]);
     }
     // Given back with one element, it counts its resident 1 MiB, not its one byte.
@@ -296,7 +296,7 @@ fn pool_lends_its_largest_idle_buffer_resized_with_its_resident_bytes() {
     ];
     idle.sort_unstable();
     assert_eq!(pool.x_idle(), idle);
-    assert_eq!(pool.state.lock().unwrap().idle_touched, 2 * X_MAPPED_FROM);
+    assert_eq!(pool.state.lock().unwrap().idle.touched, 2 * X_MAPPED_FROM);
     pool.x_clear_idle();
     assert!(pool.x_take_largest(X_MAPPED_FROM).is_none());
 }

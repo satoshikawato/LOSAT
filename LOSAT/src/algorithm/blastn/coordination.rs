@@ -529,7 +529,8 @@ pub(crate) struct LookupShape {
 
 impl LookupShape {
     /// The table of a batch whose queries give `approx_table_entries` table entries and whose
-    /// longest offset is below `max_query_length`, for words of `effective_word_size`.
+    /// last unmasked offset is `max_q_off` (`compute_lookup_query_stats`), for words of
+    /// `effective_word_size`.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c (BlastChooseNaLookupTable)
     /// - Uses total query length (approx_table_entries) and max query offset
@@ -537,10 +538,9 @@ impl LookupShape {
     pub(crate) fn of(
         effective_word_size: usize,
         approx_table_entries: usize,
-        max_query_length: usize,
+        max_q_off: usize,
         discontig_template: bool,
     ) -> Self {
-        let max_q_off = max_query_length.saturating_sub(1);
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:128-130
         let (kind, width) = choose_na_lookup_table(
             effective_word_size,

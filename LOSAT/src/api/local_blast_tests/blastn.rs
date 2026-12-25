@@ -1059,12 +1059,18 @@ impl FormatObserver for Shapes {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:455-463
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_options.h:130-146
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:660-661,674-681
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:130-141,181-184
 // Each batch's shape follows from its own queries. One query of `L` letters without masks has
 // two contexts of `L` letters (offsets 0 and `L + 1`): `2 * (L - 1)` table entries, the last
 // offset `2 * L`, and a diagonal container chosen by `2 * L + 1` (an array up to 8000). The
 // table: MegaBLAST's word 28 takes a width of 12 from 300,000 entries, 11 from 8,500, else
 // NCBI's small table of width 8; BLASTN's word 11 takes the small table of width 8 below
-// 12,000 entries and a width of 11 from 180,000. Each scan step is the word less the width,
+// 12,000 entries and a width of 11 from 180,000. NCBI's small table holds fewer than 32,767
+// entries and offsets below 32,768; past either the batch takes the ordinary table (`Na`) of the
+// same width. A BLASTN query of 16,384 letters with `-lcase_masking`, lowercase but for its
+// first letter and its last 100, has 198 entries and its last unmasked offset at the minus
+// strand's last letter, 32,768: the ordinary table; with its first letter lowercase and its
+// second not, that offset is 32,767: the small table. Each scan step is the word less the width,
 // plus 1. A batch is searched in query chunks from twice the chunk size less the overlap
 // (BLASTN: 2 x (1,000,000 - 100) letters). The X-dropoffs are the task's bits (BLASTN 30 and
 // 100, MegaBLAST 25 and 100) times ln 2 over the gapped lambda of the scores (2/-3 with gaps
@@ -1074,7 +1080,7 @@ impl FormatObserver for Shapes {
 fn each_blastn_batch_has_the_shape_of_its_own_queries() {
     use crate::algorithm::blastn::blast_engine::BatchShape;
     use crate::algorithm::blastn::coordination::LookupShape;
-    use crate::algorithm::blastn::coordination::LookupTableKind::{Mb, Small};
+    use crate::algorithm::blastn::coordination::LookupTableKind::{Mb, Na, Small};
     let mut state = 0x2545_F491_4F6C_DD1Du64;
     let mut random = |length: usize| -> Vec<u8> {
         (0..length)
@@ -1100,29 +1106,63 @@ fn each_blastn_batch_has_the_shape_of_its_own_queries() {
     };
     let megablast = (13, 54);
     let blastn = (33, 110);
-    let cases = [
-        // (task, query letters, the batch's shape)
+    let no_case: &[std::ops::Range<usize>] = &[];
+    // (task, query letters, the letters written lowercase, the batch's shape)
+    let cases: [(&str, usize, &[std::ops::Range<usize>], BatchShape); 8] = [
         (
             "megablast",
             160_000,
+            no_case,
             shape(Mb, 12, 28, false, false, megablast),
         ),
         (
             "megablast",
             10_000,
+            no_case,
             shape(Mb, 11, 28, false, false, megablast),
         ),
         (
             "megablast",
             3_000,
+            no_case,
             shape(Small, 8, 28, true, false, megablast),
         ),
-        ("blastn", 4_000, shape(Small, 8, 11, false, false, blastn)),
-        ("blastn", 3_999, shape(Small, 8, 11, true, false, blastn)),
-        ("blastn", 2_000_000, shape(Mb, 11, 11, false, true, blastn)),
+        (
+            "blastn",
+            4_000,
+            no_case,
+            shape(Small, 8, 11, false, false, blastn),
+        ),
+        (
+            "blastn",
+            3_999,
+            no_case,
+            shape(Small, 8, 11, true, false, blastn),
+        ),
+        (
+            "blastn",
+            2_000_000,
+            no_case,
+            shape(Mb, 11, 11, false, true, blastn),
+        ),
+        (
+            "blastn",
+            16_384,
+            &[1..16_284],
+            shape(Na, 8, 11, false, false, blastn),
+        ),
+        (
+            "blastn",
+            16_384,
+            &[0..1, 2..16_284],
+            shape(Small, 8, 11, false, false, blastn),
+        ),
     ];
-    for (index, (task, letters, expected)) in cases.into_iter().enumerate() {
-        let query = random(letters);
+    for (index, (task, letters, lowercase, expected)) in cases.into_iter().enumerate() {
+        let mut query = random(letters);
+        for range in lowercase {
+            query[range.clone()].make_ascii_lowercase();
+        }
         let subject = query[..1_000].to_vec();
         let query_file = TempFasta::new(&format!("batch_shape_q{index}.fa"), &[("q", &query)]);
         let subject_file = TempFasta::new(&format!("batch_shape_s{index}.fa"), &[("s", &subject)]);
@@ -1139,12 +1179,13 @@ fn each_blastn_batch_has_the_shape_of_its_own_queries() {
             task,
             "-dust",
             "no",
+            "-lcase_masking",
         ];
         let mut shapes = Shapes::default();
         let called =
             super::support::search_called(&argv, &[("6", false)], false, None, Some(&mut shapes));
-        assert_eq!(called.result, Ok(()), "{task} {letters}");
-        assert_eq!(shapes.0, [expected], "{task} {letters}");
+        assert_eq!(called.result, Ok(()), "{task} {letters} {lowercase:?}");
+        assert_eq!(shapes.0, [expected], "{task} {letters} {lowercase:?}");
     }
 }
 

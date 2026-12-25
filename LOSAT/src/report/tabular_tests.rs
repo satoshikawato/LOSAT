@@ -2209,6 +2209,7 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
     // before the catch and `x_ResetFields`' empty letters (NCBI: `Query_1\t`); the same row
     // without the catch reads the subject's letters.
     let caught = TabularQuery {
+        rank: crate::seqid::rank::PrintedRank::none(),
         id: b"Query_1",
         accession: b"Query_1",
         accession_version: b"Query_1",

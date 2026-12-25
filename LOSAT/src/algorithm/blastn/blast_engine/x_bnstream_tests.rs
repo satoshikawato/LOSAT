@@ -893,6 +893,61 @@ fn units_a_new_item_comes_before_a_pending_job_with_no_claim_open() {
     }
 }
 
+// EXPERIMENT (LOSAT_X_BNUNITS): two threads of a pass with the batch's registry, both searching
+// (items 0 and 1 meet); while item 0 is handed over the other thread searches item 1, claims item
+// 2 or searches it (item 2 waits for item 1's hand-over, but on the owner's thread), so neither
+// is idle (where the owner took item 2 the other thread may have left the pass: not looked at).
+// Each search holds its own guard, as a subject's search does. Catches a thread counted
+// idle between two items (its hand-over and its next claim), whose token another thread's stage
+// would take; and a guard kept after the pass.
+#[test]
+fn units_a_thread_between_two_items_is_not_idle() {
+    use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, Instant};
+    let wait_for = |done: &dyn Fn() -> bool| {
+        let start = Instant::now();
+        while !done() && start.elapsed() < Duration::from_secs(60) {
+            std::thread::yield_now();
+        }
+    };
+    for hand_any in [true, false] {
+        for _ in 0..8 {
+            let units = super::super::x_bnunits::XUnits::new(2);
+            let (met, handed_1) = (AtomicUsize::new(0), AtomicBool::new(false));
+            let owner_took_2 = AtomicBool::new(false);
+            let mut idle_in_hand_over = None;
+            pool(2).install(|| {
+                let owner = std::thread::current().id();
+                let search = |_: &mut (), i: usize| {
+                    let _busy = units.idle().busy();
+                    if i < 2 {
+                        met.fetch_add(1, Ordering::SeqCst);
+                        wait_for(&|| met.load(Ordering::SeqCst) == 2);
+                    } else if hand_any || std::thread::current().id() != owner {
+                        wait_for(&|| handed_1.load(Ordering::SeqCst));
+                    } else {
+                        owner_took_2.store(true, Ordering::SeqCst);
+                    }
+                };
+                let mut shared = Window::new(3, 3, false, None);
+                shared.units = Some(&units);
+                drive(hand_any, shared, &|| (), &search, &mut |i, ()| {
+                    if i == 0 {
+                        idle_in_hand_over = Some(units.idle().idle());
+                    }
+                    if i == 1 {
+                        handed_1.store(true, Ordering::SeqCst);
+                    }
+                });
+            });
+            if !owner_took_2.into_inner() {
+                assert_eq!(idle_in_hand_over, Some(0), "hand_any {hand_any}");
+            }
+            assert_eq!(units.idle().idle(), 2, "hand_any {hand_any}: a guard left");
+        }
+    }
+}
+
 // EXPERIMENT (LOSAT_X_BNUNITS, stage D1): items that hand their chunks to the ordered claim
 // (`x_bnunits::x_claim_chunks`, one to six jobs) in a pass with the batch's registry, at 2 to 4
 // threads, with LOSAT_X_BNHANDANY and with `=0`: every item is handed over once in item order with

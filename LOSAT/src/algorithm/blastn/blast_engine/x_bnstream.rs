@@ -307,6 +307,16 @@ impl<'a, R> Window<'a, R> {
         }
     }
 
+    /// EXPERIMENT (LOSAT_X_BNUNITS): with the batch's registry, the busy guard of a thread of the
+    /// pass (`XUnits::idle`), which it takes with the item it claims and keeps over the search, the
+    /// hand-over and its next claims, until it finds no item to claim: between two items it has
+    /// work, so no other thread's stage may take it for an idle one (a chunk that has nothing to
+    /// share then ran its stage for helpers that never came). The subject's own guard
+    /// (`subject_passes`) nests in it.
+    fn busy(&self) -> Option<crate::utils::threading::XCount<'_>> {
+        self.units.map(|units| units.idle().busy())
+    }
+
     /// LOSAT_X_BNHANDANY: every thread of the pass. It searches the items it claims and hands the
     /// results over when the one at the start of the window is there (`hand_over_ready`); with
     /// no item to claim it runs a pending job of the pool, else sleeps until the window moves; it
@@ -324,6 +334,7 @@ impl<'a, R> Window<'a, R> {
         // spin a little, then sleep 20 us, doubling up to 1 ms, unless woken
         let mut idle = 0u32;
         let mut micros = 20u64;
+        let mut busy = None;
         loop {
             if self.failed.load(Ordering::SeqCst) {
                 return;
@@ -339,15 +350,22 @@ impl<'a, R> Window<'a, R> {
             // generation is read first, so that a subject that hands its chunks out after it ends
             // the sleep below.
             let units_seen = self.units.map(|units| units.seq());
-            if self.units.is_some_and(|units| units.claims_open()) && run_pending_job() {
-                idle = 0;
-                micros = 20;
-                continue;
+            if self.units.is_some_and(|units| units.claims_open()) {
+                // (the job counts its thread itself)
+                busy = None;
+                if run_pending_job() {
+                    idle = 0;
+                    micros = 20;
+                    continue;
+                }
             }
             match self.claim(self.handed.load(Ordering::SeqCst)) {
                 Claim::Item(i) => {
                     idle = 0;
                     micros = 20;
+                    if busy.is_none() {
+                        busy = self.busy();
+                    }
                     let state = state.get_or_insert_with(init);
                     self.search(i, state, search);
                     self.hand_over_ready(hand_over);
@@ -356,6 +374,7 @@ impl<'a, R> Window<'a, R> {
                 // pass takes it as a free worker)
                 Claim::Done => return,
                 Claim::Full => {
+                    busy = None;
                     if run_pending_job() {
                         idle = 0;
                         micros = 20;
@@ -387,6 +406,7 @@ impl<'a, R> Window<'a, R> {
         // owner has not yet handed over the subject at the start of the window)
         let mut idle = 0u32;
         let mut nap = 20u64;
+        let mut busy = None;
         loop {
             if self.failed.load(Ordering::Acquire) {
                 return;
@@ -395,11 +415,15 @@ impl<'a, R> Window<'a, R> {
                 Claim::Item(i) => {
                     idle = 0;
                     nap = 20;
+                    if busy.is_none() {
+                        busy = self.busy();
+                    }
                     let state = state.get_or_insert_with(init);
                     self.search(i, state, search);
                 }
                 Claim::Done => return,
                 Claim::Full => {
+                    busy = None;
                     // EXPERIMENT (LOSAT_X_BNUNITS, stage D1): with the batch's registry also
                     // without `assist` (a claimant of a subject's chunks is a pending job)
                     if (self.assist || self.units.is_some()) && run_pending_job() {
@@ -431,6 +455,7 @@ impl<'a, R> Window<'a, R> {
         let mut state: Option<S> = None;
         let mut idle = 0u32;
         let mut handed = 0usize;
+        let mut busy = None;
         while handed < self.n {
             let slot = handed % self.window;
             if self.ready[slot].load(Ordering::Acquire) {
@@ -453,10 +478,14 @@ impl<'a, R> Window<'a, R> {
             match self.claim(handed) {
                 Claim::Item(i) => {
                     idle = 0;
+                    if busy.is_none() {
+                        busy = self.busy();
+                    }
                     let state = state.get_or_insert_with(init);
                     self.search(i, state, search);
                 }
                 Claim::Full | Claim::Done => {
+                    busy = None;
                     // EXPERIMENT (LOSAT_X_BNUNITS, stage D1): as the helpers'
                     if (self.assist || self.units.is_some()) && run_pending_job() {
                         idle = 0;

@@ -978,6 +978,57 @@ impl Drop for XToken<'_> {
     }
 }
 
+/// No NCBI counterpart (scheduling only): a token (`XToken`) on its way to a helper job that is the
+/// pool's, not a scope's (`rayon::spawn`, `xahead_board`): the job may start after the search that
+/// spawned it has ended, so it holds the count its token is of. The token goes back once: when this
+/// drops (no thread ran the job, or one that must not) or when the job takes it up (`run`).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(crate) struct XPromise {
+    idle: std::sync::Arc<XIdle>,
+    /// the token is still out for this job, counted as `XHelpers` counts its own
+    held: bool,
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl XPromise {
+    /// A token of `idle`, if a thread is idle now (`XIdle::try_take`).
+    pub(crate) fn try_take(idle: &std::sync::Arc<XIdle>) -> Option<Self> {
+        idle.try_take()?.hold();
+        Some(XPromise {
+            idle: std::sync::Arc::clone(idle),
+            held: true,
+        })
+    }
+
+    /// The helper job: `work` with this thread counted helping (`XToken::take_up`). A thread
+    /// counted already is not the idle one that was promised (it runs this job inside a wait of its
+    /// own work, which `work` would hold up): it does nothing, and the token goes back.
+    pub(crate) fn run(mut self, work: impl FnOnce()) {
+        if self.idle.depth_here() > 0 {
+            return;
+        }
+        self.held = false;
+        let _helping = XToken { idle: &self.idle }.take_up();
+        work();
+    }
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl Drop for XPromise {
+    fn drop(&mut self) {
+        self.idle.give_back(usize::from(self.held));
+    }
+}
+
 /// No NCBI counterpart (scheduling only): the helpers one wide stage holds for its helper jobs,
 /// one job per helper (EXPERIMENT LOSAT_X_BNUNITS): offers of the claimants of its chunk's subject
 /// (`XOffers`) first, then tokens of idle threads. The stage tops them up at its start (`top_up`;

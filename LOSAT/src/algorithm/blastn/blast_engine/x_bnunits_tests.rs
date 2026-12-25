@@ -851,6 +851,7 @@ fn a_lone_subject_takes_its_stage_at_the_start() {
 mod claims {
     use super::super::super::prelim_subject::chunk_helpers;
     use super::super::{x_claim_chunks, XUnits, LIVE_MAX};
+    use crate::utils::thread_wait_tests::wait_for;
     use crate::utils::threading::XHelpers;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
@@ -1244,6 +1245,73 @@ mod claims {
                 merged
             });
             assert_eq!(merged, ((0..chunks).collect::<Vec<usize>>(), true));
+        }
+    }
+
+    // Stage D2d: a subject's claims as a source of items to claim (`XUnits::to_claim`): on while a
+    // job is left to claim, off from the last claim on (seen from the last chunk's search), and off
+    // when the claims are over. One claimant (`threads` = 1), so each chunk is searched before the
+    // next claim. Catches a source that stays on to the last merge, which keeps the look-ahead
+    // helpers off while nothing is left to claim, and one that never goes on.
+    #[test]
+    fn claims_are_a_source_until_the_last_claim() {
+        let (merged, seen) = in_time(|| {
+            let units = XUnits::new(2);
+            assert!(!units.to_claim());
+            let search = |_: &mut (), _: usize| units.to_claim();
+            let merge = |merged: &mut Vec<bool>, _: usize, seen: bool| {
+                merged.push(seen);
+                true
+            };
+            let merged = pool(2)
+                .install(|| x_claim_chunks(&units, &[1, 2, 3], 1, &|| (), &search, vec![], &merge));
+            (merged, units.sources.load(Ordering::SeqCst))
+        });
+        assert_eq!(merged, (vec![true, true, false], true));
+        assert_eq!(seen, 0);
+    }
+
+    // Stage D2d: claims that stop with jobs left are no source from the stop on: chunk 0's merge is
+    // refused, or its search panics, while another claimant searches chunk 1 of 4, whose search
+    // ends only once the source is off. Catches a source left on until the claims' end (then this
+    // waits in vain and fails), which would keep the look-ahead helpers off for the whole of a
+    // long chunk, or one counted off twice (at the stop and at the drop).
+    #[test]
+    fn stopped_claims_are_no_source() {
+        for panics in [false, true] {
+            let (ended, sources) = in_time(move || {
+                let units = XUnits::new(2);
+                let one_started = AtomicBool::new(false);
+                let search = |_: &mut (), i: usize| {
+                    // (the chunk's scan is closed: a claimant claims the next chunk, not a part of
+                    // this one)
+                    drop(XHelpers::new(units.idle()));
+                    if i == 0 {
+                        wait_for(|| one_started.load(Ordering::SeqCst), "chunk 1's claimant");
+                        assert!(!panics, "chunk 0 fails");
+                    } else {
+                        assert!(units.to_claim(), "chunks 2 and 3 are left");
+                        one_started.store(true, Ordering::SeqCst);
+                        wait_for(|| !units.to_claim(), "the source off at the stop");
+                    }
+                    i
+                };
+                let merge = |_: &mut (), _: usize, _: usize| false;
+                let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    pool(2).install(|| {
+                        x_claim_chunks(&units, &[1, 2, 3, 4], 2, &|| (), &search, (), &merge)
+                    })
+                }));
+                let ended = ended.map_err(|panic| panic.downcast_ref::<&str>().copied());
+                (ended, units.sources.load(Ordering::SeqCst))
+            });
+            let want = if panics {
+                Err(Some("chunk 0 fails"))
+            } else {
+                Ok(((), false))
+            };
+            assert_eq!(ended, want);
+            assert_eq!(sources, 0, "chunk 0 panics: {panics}");
         }
     }
 }

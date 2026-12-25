@@ -36,8 +36,8 @@
 //!
 //! blastn's loops, whose indexes take about a microsecond (`x_run_loop`), share none of that per
 //! index:
-//! - An offer spawns a helper job only for an idle thread of the pool (`XIdle::try_take`: one token
-//!   per job, which the job takes up), and none while there is something to claim (`to_claim`: a
+//! - An offer spawns a helper job only for an idle thread of the pool (`XPromise`: one token per
+//!   job, which the job takes up), and none while there is something to claim (`to_claim`: a
 //!   chunk or a subject, which is shared without loss; a value made ahead may be dropped).
 //! - The job stays on one loop (`Ahead::x_work_until`) with one count and one scratch: it claims
 //!   the ring's indexes without the board's lock and waits where none is open, until the loop ends
@@ -53,7 +53,7 @@
 //!   indexes, or one whose slot is taken, uses a list off the slots).
 
 #[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
-use crate::utils::threading::{XIdle, XToken};
+use crate::utils::threading::{XIdle, XPromise};
 use crate::utils::xahead::Ahead;
 use std::any::Any;
 use std::marker::PhantomData;
@@ -545,13 +545,13 @@ impl<W: Send + 'static> XAheadBoard<W> {
         }
         let mut spawned = false;
         for _ in 0..open.min(rayon::current_num_threads().saturating_sub(1)) {
-            let Some(promise) = XPromise::take(idle) else {
+            let Some(promise) = XPromise::try_take(idle) else {
                 break;
             };
             #[cfg(test)]
             self.x_jobs.fetch_add(1, Ordering::SeqCst);
             let (board, home) = (Arc::clone(self), Arc::clone(home));
-            rayon::spawn(move || promise.keep(|| board.x_help_loops(home)));
+            rayon::spawn(move || promise.run(|| board.x_help_loops(home)));
             spawned = true;
         }
         if spawned {
@@ -585,43 +585,6 @@ impl<W: Send + 'static> XAheadBoard<W> {
             })
             .max_by_key(|set| set.queue().remaining())
             .cloned()
-    }
-}
-
-/// The token of an idle thread (`XIdle::try_take`) on its way to the helper job that takes it up:
-/// the job is the pool's, not a scope's, so it may start after the search that spawned it has
-/// ended, and holds the count its token is of.
-#[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
-struct XPromise {
-    // (before `idle`: a token that no job took up goes back before the count is let go)
-    token: Option<XToken<'static>>,
-    idle: Arc<XIdle>,
-}
-
-#[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
-impl XPromise {
-    fn take(idle: &Arc<XIdle>) -> Option<Self> {
-        let token = idle.try_take()?;
-        // SAFETY: only the lifetime changes. The token borrows the `XIdle` in the `Arc`, whose
-        // place is fixed and which `idle` below keeps alive: the token drops before it (field
-        // order), and so does the count it becomes (`keep`: a local, before the parameter).
-        let token = unsafe { std::mem::transmute::<XToken<'_>, XToken<'static>>(token) };
-        Some(XPromise {
-            token: Some(token),
-            idle: Arc::clone(idle),
-        })
-    }
-
-    /// The helper job: `work` with this thread counted helping (`XToken::take_up`). A thread
-    /// counted already is not the idle one that was promised (it runs this job inside a wait of a
-    /// chunk's stage, which a stay on a loop would hold up): the token goes back, and a later offer
-    /// takes it again.
-    fn keep(mut self, work: impl FnOnce()) {
-        if self.idle.depth_here() > 0 {
-            return;
-        }
-        let _helping = self.token.take().map(XToken::take_up);
-        work();
     }
 }
 

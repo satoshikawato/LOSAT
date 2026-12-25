@@ -16,7 +16,9 @@
 //! missing beside the old alias file along the search path and its removal unlinks the files that
 //! it finds in `x`; LOSAT removes the old database's own files and keeps those of `x`
 //! (PD-LOSAT-NCBI-DEFECTS exception #2342). Where no folder of the search path holds it (case
-//! P1ctl), both leave the old alias file.
+//! P1ctl), both leave the old alias file. So do both where the restarts close a cycle of alias
+//! files one of which lies beside the alias file that names it (probe rm of review r2 C-1 of
+//! #2342's docs, 2026-12-25): NCBI's listing ends on its next pass through the cycle at that file.
 //!
 //! NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1593
 //! (`DeleteBlastDb`), c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:831-848
@@ -435,6 +437,91 @@ fn a_volume_found_nowhere_leaves_the_old_alias_file_as_ncbi_does() {
         file_bytes(&layout.x()) == other,
         "the files of the folder x changed"
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1572-1574
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:169,809-813,891
+/// An old `b/db.pal` that names `db.00`, which is neither beside it nor in the working directory
+/// `w`, with `BLASTDB=x:z`, `x/db.00.pal` naming `q`, `z/q.pal` naming `r` and `z/r.pal` naming
+/// `db.00` (probe rm of review r2 C-1 of #2342's docs, 2026-12-25): the restarts of `db.00` and
+/// `q` find `x/db.00.pal` and `z/q.pal`, `z/r.pal` lies beside `z/q.pal`, and its `db.00` is
+/// restarted to `x/db.00.pal` again. makeblastdb 2.17.0's removal expands that alias file again,
+/// and the second pass ends at `z/r.pal`, already being expanded ("Illegal configuration: DB alias
+/// files are mutually recursive."), which `DeleteBlastDb` ignores: the old database has no LMDB
+/// files, so nothing is removed and no "Deleted" line written; the new database of one volume is
+/// built in `b` beside the old alias file, and its open ends with exit status 2 at that alias file
+/// (`b`: the old `db.pal` and 7 new files, no metadata file; `x`, `z` unchanged). LOSAT's listing
+/// ends at the same check and its run is NCBI's, except the message of the last open, which does
+/// not restart the name (review r1 N-6 of #2342): `Could not find volume or alias file (db.00)
+/// referenced in alias file (<b>/db).`. That message is not matched to NCBI's: line WQA-LOG's
+/// Owner-delegated reading (its decision 274) of the Owner's Q-RGCUT=A of 2026-12-04 (a failed run
+/// ends with an exit status other than 0, the failure's form is not matched to NCBI's) takes such a
+/// message over a hand-edited database as no new item. On 46f91d27d6 the restart refused every alias file found on the
+/// stack, and the build stopped with exit status 255 before it removed or wrote a file.
+#[test]
+fn a_cycle_of_alias_files_with_one_beside_the_one_naming_it_ends_as_ncbi_s() {
+    let guard = unique_dir("mkdb-kept-restart-cycle");
+    let root = std::fs::canonicalize(guard.path()).unwrap();
+    for dir in ["home", "in", "w", "b", "x", "z"] {
+        std::fs::create_dir(root.join(dir)).unwrap();
+    }
+    std::fs::write(root.join("in").join("C.fa"), fasta('C', 2, 60)).unwrap();
+    for (file, text) in [
+        ("b/db.pal", "TITLE old\nDBLIST db.00\n"),
+        ("x/db.00.pal", "TITLE o\nDBLIST q\n"),
+        ("z/q.pal", "TITLE q\nDBLIST r\n"),
+        ("z/r.pal", "TITLE r\nDBLIST db.00\n"),
+    ] {
+        std::fs::write(root.join(file), text).unwrap();
+    }
+    let blastdb = std::env::join_paths([root.join("x"), root.join("z")]).unwrap();
+    let layout = Layout {
+        _guard: guard,
+        cwd: root.join("w"),
+        b: root.join("b"),
+        blastdb: Some(PathBuf::from(blastdb)),
+        root,
+    };
+    let folder = |name: &str| file_bytes(&layout.root.join(name));
+    let (old_alias, x, z) = (
+        std::fs::read(layout.b.join("db.pal")).unwrap(),
+        folder("x"),
+        folder("z"),
+    );
+    let out = layout.b.join("db");
+    let output = layout.build(&layout.cwd, 'C', out.to_str().unwrap(), "newC", &[]);
+    let message = format!(
+        "BLAST Database error: Could not find volume or alias file (db.00) referenced in alias \
+         file ({}).\n",
+        out.display()
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr).into_owned()
+        ),
+        (Some(2), losat::wording::losat_text(&message).into_owned()),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("\nDeleted existing "), "{stdout}");
+    let mut files: Vec<String> = NEW_FILES
+        .iter()
+        .filter(|name| **name != "db.pjs")
+        .map(|name| name.to_string())
+        .collect();
+    files.push("db.pal".to_string());
+    files.sort();
+    assert_eq!(db_files(&layout.b), files);
+    assert!(
+        std::fs::read(layout.b.join("db.pal")).unwrap() == old_alias,
+        "the old alias file changed"
+    );
+    assert!(
+        folder("x") == x && folder("z") == z,
+        "the files of the folders of BLASTDB changed"
+    );
+    assert!(folder("w").is_empty(), "{:?}", db_files(&layout.cwd));
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1077-1124,1231,1294,1329

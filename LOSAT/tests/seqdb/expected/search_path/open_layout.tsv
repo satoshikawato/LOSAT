@@ -3,6 +3,9 @@ dir	d
 dir	d/closed
 dir	rec
 dir	rec/q
+dir	mut/w
+dir	mut/x
+dir	mut/z
 copy	prot_v4.pin	d/nopin.pin
 copy	prot_v4.phr	d/nopin.phr
 copy	prot_v4.psq	d/nopin.psq
@@ -22,6 +25,9 @@ copy	prot_v4.phr	d/closed/db.phr
 copy	prot_v4.psq	d/closed/db.psq
 text	d/rec_a.pal	DBLIST q/rec_b\n
 text	rec/q/rec_b.pal	DBLIST rec_a\n
+text	mut/x/mut_a.pal	DBLIST mut_b\n
+text	mut/z/mut_b.pal	DBLIST mut_c\n
+text	mut/z/mut_c.pal	DBLIST mut_a\n
 copy	prot_mv.pal	d/prot_mv.pal
 copy	prot_mv.00.pin	d/prot_mv.00.pin
 copy	prot_mv.00.phr	d/prot_mv.00.phr

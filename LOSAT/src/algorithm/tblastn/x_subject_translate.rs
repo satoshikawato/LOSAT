@@ -468,7 +468,7 @@ pub(super) fn x_free_kept_frames() {
 }
 
 /// The number of frames this thread keeps for its next plan.
-#[cfg(all(test, feature = "parallel"))]
+#[cfg(test)]
 pub(super) fn x_kept_frames() -> usize {
     X_FRAMES.with(|frames| frames.borrow().len())
 }

@@ -350,6 +350,34 @@ fn resolve_database_oid_refuses_lookup_errors_without_an_earlier_load() {
 }
 
 #[test]
+fn an_id_that_nothing_holds_has_the_databases_residue_type_else_is_not_nucleotide() {
+    use crate::seqdb::{SearchPath, SeqDb, SeqType};
+    use std::path::Path;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let search = SearchPath::new(&root, None, None);
+    let open = |rel: &str, seqtype| {
+        let name = root.join(rel).to_str().unwrap().as_bytes().to_vec();
+        SeqDb::open_in(&name, seqtype, &search).unwrap()
+    };
+    let protein = open("blast_formatter/in/db/bpgb", SeqType::Protein);
+    let nucleotide = open("blast_formatter/in/db/6h_n", SeqType::Nucleotide);
+    assert!(!unheld_id_nucleotide(None));
+    assert!(!unheld_id_nucleotide(Some(&protein)));
+    assert!(unheld_id_nucleotide(Some(&nucleotide)));
+    // A query location that nothing holds takes the same rule.
+    let local = ParsedSeqId::Local(ObjectId::Str(b"q9".to_vec()));
+    for (database, expected) in [
+        (None, false),
+        (Some(&protein), false),
+        (Some(&nucleotide), true),
+    ] {
+        let entry = QueryEntry::unresolved(&local, false, database);
+        assert_eq!(entry.nucleotide, expected);
+    }
+}
+
+#[test]
 fn a_local_id_whose_database_lookup_throws_is_refused_in_located_and_row_queries() {
     use crate::report::serial::asn_input::Names;
     use crate::report::serial::asn_types::{read_document, table::named};
@@ -1058,7 +1086,7 @@ fn a_load_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
         let mut lookups = QueryLookups::new();
         for (at, texts) in loads.iter().enumerate() {
             let ids: Vec<ParsedSeqId> = texts.iter().map(|&text| id(text)).collect();
-            let mut entry = QueryEntry::unresolved(&ids[0], false, false);
+            let mut entry = QueryEntry::unresolved(&ids[0], false, None);
             entry.located_ids.clone_from(&ids);
             lookups.rows.push(entry);
             lookups.load(&ids, ScopeSequence::Bioseq(at), LoadedFrom::Row(at));

@@ -3560,10 +3560,8 @@ fn a_refused_growth_of_blastxs_chunks_ends_the_build_out_of_memory() {
             ((want.starts[end] - want.starts[first]) as usize).div_ceil(X_BX_CHUNK as usize)
         })
         .sum();
-    let units = chunks
-        .div_ceil(X_BX_UNIT_CHUNKS as usize)
-        .next_power_of_two();
-    let arena = units / 2 * X_BX_UNIT + X_BX_CHUNK_BYTES;
+    let units = chunks.div_ceil(1 << X_BX_SLOT_SHIFT).next_power_of_two();
+    let arena = ((units / 2) << X_BX_SLOT_SHIFT) * X_BX_CHUNK_BYTES + X_BX_CHUNK_BYTES;
     for (vector, size) in [
         ("starts", std::mem::size_of_val(want.starts.as_slice())),
         ("hits", want.hits.len() * std::mem::size_of::<u16>()),
@@ -3828,7 +3826,7 @@ fn a_refused_record_stops_its_run() {
 fn refused_chunks_write_over_their_first_chunk() {
     let buckets = 4;
     let layout = {
-        let _unmapped = XRefusingHere::new(X_BX_UNIT, true);
+        let _unmapped = XRefusingHere::new(X_BX_CHUNK_BYTES << X_BX_SLOT_SHIFT, true);
         let layout = XBxLayout::new(buckets);
         let chunks = XBucketChunks::new(buckets, layout);
         assert!(chunks.store.refused && chunks.store.arena.at.is_empty());
@@ -3837,7 +3835,8 @@ fn refused_chunks_write_over_their_first_chunk() {
     };
     assert_eq!((layout.per_group, layout.groups, layout.page), (4, 1, 0));
     // Two slabs of a unit each, then one of two units refused.
-    let _refusing = XRefusingHere::new(X_BX_UNIT + X_BX_CHUNK_BYTES + 1, true);
+    let unit = X_BX_CHUNK_BYTES << X_BX_SLOT_SHIFT;
+    let _refusing = XRefusingHere::new(unit + X_BX_CHUNK_BYTES + 1, true);
     let chunks = XBucketChunks::new(buckets, layout);
     assert_eq!(chunks.store.arena.at.len(), 1, "a unit's room");
     x_refused_after(chunks, 2);
@@ -3855,11 +3854,40 @@ fn refused_chunks_write_over_their_first_chunk() {
     }
 }
 
+// Line RG-X item M8-FIX-W6HSAP: where no page can be returned (a WebAssembly memory keeps every page
+// it grows by), a part's slabs hold at most a slot, or twice its chunks' slots, and the alignment of
+// each slab, however few appends it has. Mutations caught: a unit of 16 slots there, a slab of
+// `X_BX_SLAB_UNITS` units.
+#[test]
+fn a_part_without_page_returns_holds_at_most_twice_its_chunks() {
+    let _unmapped = XRefusingHere::new(usize::MAX, true);
+    let buckets = 200;
+    let slot = X_BX_CHUNK_BYTES << X_BX_SLOT_SHIFT;
+    for chunks_each in [1u32, 2, 7, 40] {
+        for used in [1, 16, 17, 100, buckets] {
+            let mut chunks = XBucketChunks::new(buckets, XBxLayout::new(buckets));
+            for b in 0..used as u32 {
+                for i in 0..(chunks_each - 1) * X_BX_CHUNK + 1 {
+                    chunks.one((b << X_BUCKET_SHIFT) | (i % 7));
+                }
+            }
+            let slabs = &chunks.store.arena.slabs;
+            let held: usize = slabs.iter().map(|slab| slab.capacity() * 4).sum();
+            let slots = (used * chunks_each as usize).div_ceil(1 << X_BX_SLOT_SHIFT);
+            let most = slots.next_power_of_two() * slot + slabs.len() * X_BX_CHUNK_BYTES;
+            assert!(
+                held <= most,
+                "{used} buckets of {chunks_each}: {held} > {most}"
+            );
+        }
+    }
+}
+
 /// Bucket 0 fills `units` units of `chunks`; every append after them meets the refusal.
 fn x_refused_after(mut chunks: XBucketChunks, units: u32) {
     let buckets = chunks.next.len() as u32;
     let cell = |b: u32, i: u32| (b << X_BUCKET_SHIFT) | (i % 7);
-    let filled = units * X_BX_UNIT_CHUNKS * X_BX_CHUNK;
+    let filled = units * chunks.store.layout.unit * X_BX_CHUNK;
     for i in 0..filled {
         chunks.one(cell(0, i));
     }
@@ -3899,8 +3927,8 @@ fn blastx_bucket_fill_returning_group_units_makes_the_same_table() {
         .build()
         .expect("test pool");
     let mut rng = XorShift(0x9E37_79B9_7F4A_7C15);
-    let query = random_subject(&mut rng, 6_000, 0);
-    let segments = vec![(0, 2_999), (3_003, 5_999)];
+    let query = random_subject(&mut rng, 30_000, 0);
+    let segments = vec![(0, 14_999), (15_003, 29_999)];
     let build = |parts: usize, unmapped: bool| {
         pool.install(|| {
             X_TEST_UNMAPPED.set(unmapped);
@@ -3917,32 +3945,30 @@ fn blastx_bucket_fill_returning_group_units_makes_the_same_table() {
         panic!("the one-group fill builds this table");
     };
     assert!(returned().is_empty(), "one group: no page returned");
-    {
-        for parts in [1, 2, 4, 7, 16] {
-            for unmapped in [false, true] {
-                for round in 0..2 {
-                    let what = format!("{parts} parts, unmapped {unmapped}, round {round}");
-                    let XBucketBuild::Built(Some(XFlatBuild::Table(got))) = build(parts, unmapped)
-                    else {
-                        panic!("{what}: no table");
-                    };
-                    assert_eq!(got.starts, want.starts, "{what}: starts");
-                    assert_eq!(got.hits, want.hits, "{what}: hits");
-                    assert_eq!(got.pv, want.pv, "{what}: pv");
-                    assert_eq!(got.longest_chain, want.longest_chain, "{what}");
-                    assert_eq!(got.pv_array_bts, want.pv_array_bts, "{what}");
-                    let mut log = returned();
-                    if unmapped {
-                        assert!(log.is_empty(), "{what}: no page returned");
-                    } else {
-                        assert!(!log.is_empty(), "{what}: full units returned");
-                    }
-                    log.sort_unstable();
-                    assert!(
-                        log.windows(2).all(|w| w[0].1 <= w[1].0),
-                        "{what}: a page went back twice"
-                    );
+    for parts in [1, 2, 4, 7, 16] {
+        for unmapped in [false, true] {
+            for round in 0..2 {
+                let what = format!("{parts} parts, unmapped {unmapped}, round {round}");
+                let XBucketBuild::Built(Some(XFlatBuild::Table(got))) = build(parts, unmapped)
+                else {
+                    panic!("{what}: no table");
+                };
+                assert_eq!(got.starts, want.starts, "{what}: starts");
+                assert_eq!(got.hits, want.hits, "{what}: hits");
+                assert_eq!(got.pv, want.pv, "{what}: pv");
+                assert_eq!(got.longest_chain, want.longest_chain, "{what}");
+                assert_eq!(got.pv_array_bts, want.pv_array_bts, "{what}");
+                let mut log = returned();
+                if unmapped {
+                    assert!(log.is_empty(), "{what}: no page returned");
+                } else {
+                    assert!(!log.is_empty(), "{what}: full units returned");
                 }
+                log.sort_unstable();
+                assert!(
+                    log.windows(2).all(|w| w[0].1 <= w[1].0),
+                    "{what}: a page went back twice"
+                );
             }
         }
     }

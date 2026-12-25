@@ -5521,8 +5521,8 @@ const X_BX_GROUPS: usize = 16;
 // No NCBI counterpart: memory only (`X_BX_GROUPS`).
 /// The chunks of a slot of the block table (`XBxChunkStore::slots`; 4 KiB), as a power of two.
 const X_BX_SLOT_SHIFT: u32 = 4;
-/// The slots, chunks and bytes of a unit of an arena (`XBxArena`; 64 KiB, the largest page of the
-/// hosts whose pages are returned).
+/// The slots, chunks and bytes of a unit of an arena whose pages can be returned (`XBxArena`;
+/// 64 KiB, the largest page of the hosts that return them).
 const X_BX_UNIT_SLOTS: usize = 16;
 const X_BX_UNIT_CHUNKS: u32 = (X_BX_UNIT_SLOTS as u32) << X_BX_SLOT_SHIFT;
 const X_BX_UNIT: usize = X_BX_UNIT_CHUNKS as usize * X_BX_CHUNK_BYTES;
@@ -5545,6 +5545,9 @@ struct XBxLayout {
     groups: usize,
     /// The bytes of a page where a slab's pages can be returned, else 0.
     page: usize,
+    /// The chunks of a unit: `X_BX_UNIT_CHUNKS`, or a slot's where no page can be returned, so that
+    /// a part of few appends holds little of a WebAssembly memory.
+    unit: u32,
 }
 
 impl XBxLayout {
@@ -5568,6 +5571,11 @@ impl XBxLayout {
             per_group,
             groups: buckets.div_ceil(per_group),
             page,
+            unit: if page == 0 {
+                1 << X_BX_SLOT_SHIFT
+            } else {
+                X_BX_UNIT_CHUNKS
+            },
         }
     }
 
@@ -5611,7 +5619,7 @@ fn x_bx_page() -> usize {
 const _: () = assert!(X_BUCKET_SHIFT as usize >= PV_ARRAY_BTS);
 
 // No NCBI counterpart: memory only; the room of one part's chunks (`XBucketChunks`).
-/// The slabs a part's chunks are cut from, in units of `X_BX_UNIT` bytes: it grows by a slab, and
+/// The slabs a part's chunks are cut from, in units (`XBxLayout::unit`): it grows by a slab, and
 /// no unit moves. Where pages can be returned it is kept between builds (`X_BX_ARENAS`) with the
 /// exact number of pages each unit holds.
 #[derive(Default)]
@@ -5647,8 +5655,9 @@ impl XBxArena {
         x_try_reserve(&mut self.slabs, 1)?;
         x_try_reserve(&mut self.at, units)?;
         x_try_reserve(&mut self.touched, units)?;
+        let unit_bytes = layout.unit as usize * X_BX_CHUNK_BYTES;
         let mut slab: Vec<u32> =
-            x_try_with_capacity((units * X_BX_UNIT + align) / std::mem::size_of::<u32>())?;
+            x_try_with_capacity((units * unit_bytes + align) / std::mem::size_of::<u32>())?;
         if layout.returns_pages() {
             x_no_huge_pages(&slab);
             let bytes = slab.capacity() * std::mem::size_of::<u32>();
@@ -5659,7 +5668,7 @@ impl XBxArena {
             .expose_provenance()
             .next_multiple_of(align);
         self.at
-            .extend((0..units).map(|unit| first + unit * X_BX_UNIT));
+            .extend((0..units).map(|unit| first + unit * unit_bytes));
         self.touched.resize(self.at.len(), 0);
         self.slabs.push(slab);
         Ok(())
@@ -5964,7 +5973,7 @@ impl XBxChunkStore {
     fn open(&mut self, b: usize) -> usize {
         let g = usize::from(self.group_of[b]);
         let mut chunk = self.groups[g].next;
-        if chunk.is_multiple_of(X_BX_UNIT_CHUNKS) {
+        if chunk & (self.layout.unit - 1) == 0 {
             match self.cut(g) {
                 Ok(first) => chunk = first,
                 Err(XRefused) => return self.void_entry(),
@@ -5994,21 +6003,21 @@ impl XBxChunkStore {
         if self.refused {
             return Err(XRefused);
         }
-        x_try_reserve(&mut self.slots, X_BX_UNIT_SLOTS)?;
+        let chunks = self.layout.unit as usize;
+        let slots = chunks >> X_BX_SLOT_SHIFT;
+        x_try_reserve(&mut self.slots, slots)?;
         // `x_reserve_mapped`'s growth maps `link` once it reaches `X_MAPPED_FROM` bytes, so that
         // large builds strand no freed link tables of some MiB in per-thread glibc arenas.
-        let growth = x_mapped_growth(&self.link, X_BX_UNIT_CHUNKS as usize);
+        let growth = x_mapped_growth(&self.link, chunks);
         x_try_reserve_exact(&mut self.link, growth)?;
         x_try_reserve(&mut self.groups[g].units, 1)?;
         let unit = self.next_unit(g)?;
         self.groups[g].units.push(unit as u32);
         let chunk = self.link.len() as u32;
         let at = self.arena.at[unit];
-        self.slots.extend(
-            (0..X_BX_UNIT_SLOTS).map(|slot| at + ((slot * X_BX_CHUNK_BYTES) << X_BX_SLOT_SHIFT)),
-        );
-        self.link
-            .resize(self.link.len() + X_BX_UNIT_CHUNKS as usize, u32::MAX);
+        self.slots
+            .extend((0..slots).map(|slot| at + ((slot * X_BX_CHUNK_BYTES) << X_BX_SLOT_SHIFT)));
+        self.link.resize(self.link.len() + chunks, u32::MAX);
         Ok(chunk)
     }
 

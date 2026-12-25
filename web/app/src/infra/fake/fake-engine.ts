@@ -11,7 +11,6 @@ import {
   type PrintedKind,
   type ProgramId,
   type RecordKey,
-  type RunOutput,
   type ToolDescription,
 } from 'losat/domain';
 import {
@@ -39,7 +38,7 @@ import {
 } from 'losat/ports';
 import { optionValue } from '../../domain/argv';
 import { seqdbNames } from '../../domain/list-flags';
-import { archiveOutput, customOutfmt, OUTFMT_FLAG, outfmtOption } from '../../domain/output-format';
+import { archiveOutput, customOutfmt, isFilesFormat, OUTFMT_FLAG, outfmtOption, ownRunOutput } from '../../domain/output-format';
 import { PROGRAMS } from '../../domain/programs';
 import { isStandardOutputName, runFileName, toolOptionValue } from '../../domain/tool-argv';
 import { WINDOWMASKER_HELP_FLAGS, WINDOWMASKER_VERSION_FLAGS } from '../../domain/tools';
@@ -380,10 +379,10 @@ export class FakeEngine implements EngineGateway, ToolEngine {
         return finish(1);
       }
     }
-    // blast_formatter's -outfmt 13 and 14 write several files under -out's name, which the engine gives as one ZIP file of
-    // them, `<out>.zip` (`.zip` again while that names the file of -logfile; ABI v2 §5 row 12): here the marker.
-    const formatValue = toolName === 'blast_formatter' ? toolOptionValue(argv, '-outfmt')?.trim() : undefined;
-    if (outFile !== undefined && (formatValue === '13' || formatValue === '14')) {
+    // blast_formatter's -outfmt 13 and 14 (`isFilesFormat`, which reads the number as the engine does: `013` is 13) write
+    // several files under -out's name, which the engine gives as one ZIP file of them, `<out>.zip` (`.zip` again while that
+    // names the file of -logfile; ABI v2 §5 row 12): here the marker.
+    if (outFile !== undefined && toolName === 'blast_formatter' && isFilesFormat(toolOptionValue(argv, '-outfmt') ?? '')) {
       let zipName = `${outFile}.zip`;
       while (zipName === logFile) zipName = `${zipName}.zip`;
       await writeFile(zipName, [bodyText]);
@@ -487,7 +486,7 @@ export class FakeEngine implements EngineGateway, ToolEngine {
       // argv's own, with the others dropped (line WQA's sweep, D15, 2026-11-20): here marked lines.
       const writer = new RunOutputWriter(output);
       const encoder = new TextEncoder();
-      const own = ownOutput(request.argv);
+      const own = ownRunOutput(request.argv);
       writer.write(own, encoder.encode(`# ${FAKE_MARKER}\n`));
       for (const format of OUTPUT_FORMATS) if (format !== own) writer.discard(format, 'run');
       // The archive goes too, as the adapter discards it; an own -outfmt 11 is the archive, kept above.
@@ -763,14 +762,6 @@ function outputNotAccessible(argv: readonly string[], name: string): string | un
     default:
       return undefined;
   }
-}
-
-/** The output that the CLI's run of the argv writes: the argv's own -outfmt output, else the format of its number (0 without one). */
-function ownOutput(argv: readonly string[]): RunOutput {
-  if (customOutfmt(argv) !== undefined) return CUSTOM_OUTPUT;
-  const value = outfmtOption(argv)?.value.trim();
-  const number = value === undefined ? 0 : Number(value.split(/\s+/)[0]);
-  return number === 6 || number === 7 ? number : 0;
 }
 
 /** The program of a run: the first word of its argv. */

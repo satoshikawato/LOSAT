@@ -16,7 +16,7 @@ use super::refusals::{Refusal, ORGANISM_FORMAT};
 use super::tabular::{
     first_read_texts, load_texts_of, object_queries, prefetch_object, prefetches, refused_in,
     BioseqRecords, LoadsAt, ObjectInputs, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs,
-    SubjectSource, Subjects, TitlesRead, LOCAL_ELSEWHERE,
+    SubjectRead, SubjectSource, Subjects, TitlesRead, LOCAL_ELSEWHERE,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -274,6 +274,10 @@ pub(super) fn print_object(
                 }
             };
             let subject = subjects.index_of(inputs, &scope, id)?;
+            // The report reads the subject's Bioseq.
+            inputs
+                .loaders
+                .note_subject_read(&subjects.sources[subject], SubjectRead::Extracts(&scope));
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-995
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1030-1034
             // NCBI skips an HSP whose id matches the previous id before it reads its scores

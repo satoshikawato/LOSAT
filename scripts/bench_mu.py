@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Serial BLASTP. Check all Outcome bytes outside the timed run_collect calls.
+"""Serial and query-parallel BLASTP. Check all Outcome bytes outside the timed run_collect calls.
 
 Run python3 scripts/bench_mu.py LOSAT_BIN PLAIN_EXE EXPERIMENTAL_EXE.
 Each process starts with an empty index. The sixteen warm calls use distinct
@@ -18,6 +18,7 @@ import time
 
 from bench_db_skip import FIELDS as BASE_FIELDS, WARM, fasta_sources, fragments, sha
 
+FOUR = False
 FIELDS = (*BASE_FIELDS[:11], "index_ns", "pairs_visited", "candidates")
 MODES = ("plain", "direct", "mu", "compact")
 WIDTHS = (30, 100, 300, 900)
@@ -26,7 +27,7 @@ SUMMARY = ("cold_ns", "warm_ns_per_query", "warm_cpu_ns_per_query", "total_ns",
 
 
 def log(kind, value):
-    print("MU_" + kind, json.dumps(value, separators=(",", ":")), flush=True)
+    print(("M4_" if FOUR else "MU_") + kind, json.dumps(value, separators=(",", ":")), flush=True)
 
 
 def decoys(source, dest):
@@ -115,7 +116,10 @@ def run_case(folder, env, binaries, db, oids, residues, name, width, queries, co
             log("SUMMARY", [name, width, mode, *[[median(v), v[0], v[-1]] for v in stats]])
 
 
+    return reference
+
 def benchmark(folder, losat, plain, experimental):
+    global FOUR
     env = {k: os.environ[k] for k in ("PATH", "LD_LIBRARY_PATH", "RUST_MIN_STACK")
            if k in os.environ}
     env.update(HOME=str(folder), TMPDIR=str(folder), LC_ALL="C", NCBI_DONT_USE_NCBIRC="1",
@@ -165,14 +169,19 @@ def benchmark(folder, losat, plain, experimental):
         subprocess.run(cmd, cwd=folder, env=env, check=True)
         log("BUILD", {"workload": name, "command": cmd, "wall_ns": time.perf_counter_ns() - start})
         for width, queries in panels.items():
-            run_case(folder, env, binaries, db, oids, residues, name, width, queries)
+            expected = run_case(folder, env, binaries, db, oids, residues, name, width, queries)
+            FOUR = True
+            multi = dict(env, MU_BENCH_FOUR="1")
+            result = run_case(folder, multi, binaries, db, oids, residues, name, width, queries)
+            compare(f"serial vs four workers {name} {width}", expected, result)
+            FOUR = False
         if name == "real":
             for label, seqs in controls.items():
                 path = folder / f"{label}.faa"
                 path.write_bytes(b"".join(b">c%d\n%s\n" % pair for pair in enumerate(seqs)))
                 log("CONTROL", [label, sha(path.read_bytes())])
                 run_case(folder, env, binaries, db, oids, residues, label, len(seqs[0]), path, True)
-    log("PASS", {"cases": 2 * len(WIDTHS), "processes": 8 * len(WIDTHS) * len(MODES),
+    log("PASS", {"cases": 2 * len(WIDTHS), "worker_counts": [1, 4], "processes": 16 * len(WIDTHS) * len(MODES),
                  "additional_control_processes": len(controls) * len(MODES),
                  "byte_references": 2 * len(WIDTHS) + len(controls), "queries_per_process": 1 + WARM})
 

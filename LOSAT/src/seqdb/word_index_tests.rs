@@ -279,3 +279,32 @@ fn word_index_two_hit_api_matches_fresh_across_windows() {
         });
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-606
+// A real warm single-query comparison against the checked-in 2.17.0 freeze.
+// Unlike a CLI smoke test, this requires calls from the new path itself.
+#[cfg(unix)]
+#[test]
+fn word_index_mu_active_vs_ncbi_sc4a() {
+    use crate::api::{read_inputs, run_collect, validate, Inputs, Program};
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let db = base.join("db_search/paja");
+    let query = std::fs::read(base.join("fasta/outfmt0/sc4a_q1.faa")).unwrap();
+    let frozen = std::fs::read(base.join("fixtures/db_search/db.sc4a.q1.6.out")).unwrap();
+    let search = validate(Program::Blastp, &["-num_threads", "1", "-comp_based_stats", "0"]).unwrap();
+    let (queries, _) = read_inputs(&search, &query, b"").unwrap();
+    assert_eq!(queries.len(), 1);
+    let run = || run_collect(&search, Inputs::database(&queries, db.to_str().unwrap()), &["6"]).unwrap();
+    for compact in [false, true] {
+        with_database_mu_index(compact, || {
+            let cold = run();
+            assert_eq!(cold.reports[0].bytes, frozen);
+            assert!(cold.diagnostics.is_empty());
+            assert_eq!(database_direct_stats().unwrap().0, 0);
+            let warm = run();
+            assert_eq!(warm.reports[0].bytes, frozen);
+            assert_eq!(warm, cold);
+            assert!(database_mu_stats().unwrap().2 > 0);
+        });
+    }
+}

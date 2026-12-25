@@ -10,7 +10,7 @@ use std::sync::Arc;
 // File identities are LOSAT-only. The order and identity of *both* the OID
 // offset and sequence files must agree across opens; aliases need no special
 // treatment if their effective full OID walks are identical.
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct Stamp {
     device: u64,
     inode: u64,
@@ -19,7 +19,7 @@ struct Stamp {
     changed: (i64, i64),
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct View {
     kind: SeqType,
     files: Vec<Stamp>,
@@ -56,7 +56,7 @@ impl View {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Scope {
     two_hit: bool,
     direct: bool,
@@ -175,13 +175,27 @@ pub fn database_mu_stats() -> Option<(usize, usize, usize)> {
 }
 
 fn run_scope<R>(two_hit: bool, direct: bool, mu: Option<bool>, work: impl FnOnce() -> R) -> R {
+    enter_scope(Some(Scope { two_hit, direct, mu, current: None }), work)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1454
+/// Benchmark driver only. Run independent queries against the already built
+/// immutable index. Each worker rechecks the view at open and has private
+/// query state. Join workers before leaving the scope or changing the files.
+#[doc(hidden)]
+pub fn database_query_worker<R, F: FnOnce() -> R + Send>(work: F) -> impl FnOnce() -> R + Send {
+    let copy = ACTIVE.with(|slot| slot.borrow().clone());
+    move || enter_scope(copy, work)
+}
+
+fn enter_scope<R>(scope: Option<Scope>, work: impl FnOnce() -> R) -> R {
     struct Reset(Option<Scope>);
     impl Drop for Reset {
         fn drop(&mut self) {
             let _ = ACTIVE.try_with(|slot| slot.replace(self.0.take()));
         }
     }
-    let Ok(prior) = ACTIVE.try_with(|slot| slot.replace(Some(Scope { two_hit, direct, mu, current: None }))) else {
+    let Ok(prior) = ACTIVE.try_with(|slot| slot.replace(scope)) else {
         return work();
     };
     let _reset = Reset(prior);

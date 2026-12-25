@@ -64,13 +64,15 @@ fn main() {
     .unwrap();
     let (queries, _) = read_inputs(&search, &fs::read(input).unwrap(), b"").unwrap();
     assert_eq!(queries.len(), 17);
+    // A separate warm throughput experiment includes thread creation and join.
+    let four = std::env::var_os("MU_BENCH_FOUR").is_some();
     let run = || {
         let mut timing = [0u128; 2];
         let mut cpu = [0u64; 2];
         let mut hsps = 0;
         let mut reports = Vec::new();
         let mut before = (0, 0, 0, 0, 0);
-        for (i, record) in queries.iter().enumerate() {
+        for (i, record) in queries.iter().take(if four { 1 } else { 17 }).enumerate() {
             let inputs = Inputs::database(std::slice::from_ref(record), db.as_str());
             let j = usize::from(i > 0);
             let cpu_start = thread_cpu_ns();
@@ -84,6 +86,37 @@ fn main() {
             }
             hsps += outcome.hsps.len();
             reports.push(outcome);
+        }
+        if four {
+            let start = Instant::now();
+            // A single thread primes the shared DB cache. Four workers each
+            // execute four independent API calls. Keep query order on join.
+            std::thread::scope(|scope| {
+                let mut handles = Vec::new();
+                for chunk in queries[1..].chunks_exact(4) {
+                    let search = &search;
+                    let work = move || {
+                        let t = thread_cpu_ns();
+                        let outcomes: Vec<_> = chunk.iter().map(|record| {
+                            let inputs = Inputs::database(std::slice::from_ref(record), db.as_str());
+                            run_collect(search, inputs, &["6"]).unwrap()
+                        }).collect();
+                        (outcomes, thread_cpu_ns().saturating_sub(t))
+                    };
+                    #[cfg(all(feature = "experimental-db-skip", unix))]
+                    let work = losat::api::database_query_worker(work);
+                    handles.push(scope.spawn(work));
+                }
+                for handle in handles {
+                    let (outcomes, elapsed) = handle.join().unwrap();
+                    cpu[1] += elapsed;
+                    for outcome in outcomes {
+                        hsps += outcome.hsps.len();
+                        reports.push(outcome);
+                    }
+                }
+            });
+            timing[1] = start.elapsed().as_nanos();
         }
         let after = stats();
         let rss = peak_rss_kib();

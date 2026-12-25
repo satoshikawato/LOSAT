@@ -204,7 +204,7 @@ pub use crate::record::FastaRecord;
 #[cfg(all(feature = "experimental-db-skip", unix))]
 pub use crate::seqdb::word_index::{
     database_direct_stats, database_index_stats, with_database_direct_index,
-    database_mu_stats, with_database_mu_index,
+    database_mu_stats, database_query_worker, with_database_mu_index,
     with_database_two_hit_index, with_database_word_index,
 };
 pub use batches::{run_batches, Batch, Batches};

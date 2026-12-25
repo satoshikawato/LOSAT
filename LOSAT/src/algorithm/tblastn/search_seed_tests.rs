@@ -2375,7 +2375,7 @@ fn c5_a_reader_keeps_its_page_when_another_batch_evicts_it() {
     x_set_reader_pages_for_tests(true);
     x_leave_page();
     // Reads subject `oid` as the search does: its plan, and the page it was read from.
-    let read = |pages: &TranslationPages, oid: usize| -> *const XSubjectSide {
+    let read = |pages: &TranslationPages, oid: usize| -> usize {
         let page = pages.read(oid).unwrap();
         assert!(matches!(page, XPage::Read(_)), "oid {oid}");
         let made = x_c5_plan(&letters[oid], Some((&*page, oid)));
@@ -2385,16 +2385,14 @@ fn c5_a_reader_keeps_its_page_when_another_batch_evicts_it() {
             "oid {oid}"
         );
         assert_eq!(page.length(oid, 1, false), Some(letters[oid].len()));
-        // The address of the page in the ring (the handle only derefs to it), compared, not read.
+        // The address of the page in the ring (the handle only derefs to it), compared, never
+        // turned back into a pointer.
         let side: &XSubjectSide = &page;
-        std::ptr::from_ref(side)
+        std::ptr::from_ref(side).addr()
     };
     let first = read(&ring, 0);
     for oid in 1..5 {
-        assert!(
-            std::ptr::eq(read(&ring, oid), first),
-            "oid {oid}: same page"
-        );
+        assert_eq!(read(&ring, oid), first, "oid {oid}: same page");
     }
     // Two other batches: one puts page 16 in cell 0, the next puts a new page 0 there.
     let replaced = std::thread::scope(|scope| {
@@ -2404,8 +2402,9 @@ fn c5_a_reader_keeps_its_page_when_another_batch_evicts_it() {
             .unwrap();
         scope.spawn(|| ring.acquire(3).unwrap()).join().unwrap()
     });
-    assert!(
-        !std::ptr::eq(std::ptr::from_ref::<XSubjectSide>(&replaced), first),
+    assert_ne!(
+        std::ptr::from_ref::<XSubjectSide>(&replaced).addr(),
+        first,
         "a new page 0 in the cell"
     );
     assert_eq!(
@@ -2415,24 +2414,18 @@ fn c5_a_reader_keeps_its_page_when_another_batch_evicts_it() {
     );
     drop(replaced);
     for oid in 5..PAGE_SUBJECTS {
-        assert!(
-            std::ptr::eq(read(&ring, oid), first),
-            "oid {oid}: the reader's page"
-        );
+        assert_eq!(read(&ring, oid), first, "oid {oid}: the reader's page");
     }
     // The plans made before the eviction are still read from the reader's page.
     for oid in 0..5 {
-        assert!(
-            std::ptr::eq(read(&ring, oid), first),
-            "oid {oid}: kept plan"
-        );
+        assert_eq!(read(&ring, oid), first, "oid {oid}: kept plan");
     }
     let held = ring.read(1).unwrap().kept_bytes();
     assert!(held > 0);
     assert_eq!(budget.load(Relaxed), ring.directory_kept_bytes() + held);
     // Leaving the page drops it: its bytes go back.
     let next = read(&ring, PAGE_SUBJECTS);
-    assert!(!std::ptr::eq(next, first));
+    assert_ne!(next, first);
     assert_eq!(budget.load(Relaxed), ring.directory_kept_bytes());
     // A page of another ring is not read for this one; this ring's cell still gives its page.
     let other_ring = TranslationPages::ring(
@@ -2444,11 +2437,8 @@ fn c5_a_reader_keeps_its_page_when_another_batch_evicts_it() {
         XSubjectSide::KEEP_LIMIT,
     );
     let other = read(&other_ring, PAGE_SUBJECTS + 1);
-    assert!(!std::ptr::eq(other, next), "another ring's page");
-    assert!(
-        std::ptr::eq(read(&ring, PAGE_SUBJECTS + 2), next),
-        "the cell's page"
-    );
+    assert_ne!(other, next, "another ring's page");
+    assert_eq!(read(&ring, PAGE_SUBJECTS + 2), next, "the cell's page");
     x_leave_page();
     drop(other_ring);
     assert_eq!(budget.load(Relaxed), ring.directory_kept_bytes());

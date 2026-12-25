@@ -6094,10 +6094,10 @@ impl ListedTitles<'_> {
     /// `shared::check_joined_hits` of the hits `hit_list` of query `query`: two subjects with
     /// parsed Seq-ids and matching Seq-align ids that follow each other in the search's order, or
     /// in a pairwise report's (`sorts`), are refused where they are not copies of one record.
-    /// `hsps` makes the HSPs that the report shows (each with the rank of its subject, in the order of the
-    /// rows, with its values `scores`). Each subject is asked with the record that the writer joins
-    /// by (`written_subject` of `shown`, the records that `check_parsed_reports` returns, and the
-    /// loads of its reports).
+    /// `hsps` makes the HSPs that the report shows (each with the rank of its subject, in the order
+    /// of the rows, with its values `scores`). Each subject is asked with the record that the writer
+    /// joins by (`written_subject` of `shown`, the records that `check_parsed_reports` returns, and
+    /// the loads of its reports).
     pub(super) fn check_joined_hits<I, T>(
         &self,
         (query, hit_list): (usize, &BlastpHitList),

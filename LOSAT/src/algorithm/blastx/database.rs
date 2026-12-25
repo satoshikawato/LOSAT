@@ -882,10 +882,10 @@ impl ReportedSubjects {
     /// `note_loaded`, take that one answer), with how a pairwise report reads the subjects
     /// (`pairwise_read_order`) and the sorts of the call's pairwise reports
     /// (`PairwiseReading::sorts`, for `shared::check_joined_hits`): the batch's reports come after
-    /// the loads of the record (the batches before and the calls before, `TaxdbRun::loads_before`), in the batch's scope
-    /// (`HitLoads::of_noted`). `holder_tables`: what the tables read of a holder besides its record
-    /// (`shared::HolderTables`), which decides whether the reports write the record of a holder
-    /// (`shown_records`).
+    /// the loads of the record (the batches before and the calls before, `TaxdbRun::loads_before`),
+    /// in the batch's scope (`HitLoads::of_noted`). `holder_tables`: what the tables read of a
+    /// holder besides its record (`shared::HolderTables`), which decides whether the reports write
+    /// the record of a holder (`shown_records`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn for_batch(
         database: &BlastxDatabase,

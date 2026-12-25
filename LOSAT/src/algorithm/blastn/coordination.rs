@@ -23,8 +23,9 @@ use crate::blastinput::fasta_reader::{FastaRecord, InputRecord};
 use crate::utils::dust::MaskedInterval;
 use crate::utils::threading::SearchPool;
 
+/// NCBI's three nucleotide lookup tables (`BlastChooseNaLookupTable`'s `ELookupTableType`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LookupTableKind {
+pub(crate) enum LookupTableKind {
     Small,
     Mb,
     Na,
@@ -387,7 +388,7 @@ pub fn configure_task(args: &BlastnArgs) -> TaskConfig {
     let min_diag_separation = defaults.min_diag_separation;
     let (mb_template_type, mb_template_length) = determine_template(args);
 
-    // No NCBI counterpart: placeholders; `finalize_task_config` sets the lookup kind and width.
+    // No NCBI counterpart: placeholders; each batch's `LookupShape` sets the lookup kind and width.
     let use_two_stage = false;
     let use_direct_lookup = effective_word_size <= MAX_DIRECT_LOOKUP_WORD_SIZE;
     let lut_word_length = effective_word_size;
@@ -513,37 +514,60 @@ fn choose_na_lookup_table(
     (lut_kind, lut_width)
 }
 
-/// Finalize task configuration with query-dependent parameters.
-/// Must be called after queries are loaded to enable adaptive lookup table selection.
-///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c (BlastChooseNaLookupTable)
-/// - Uses total query length (approx_table_entries) and max query offset
-/// - Handles discontiguous template forcing MB lookup
-pub fn finalize_task_config(
-    config: &mut TaskConfig,
-    total_query_length: usize,
-    max_query_length: usize,
-    discontig_template: bool,
-) {
-    let max_q_off = max_query_length.saturating_sub(1);
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:128-130
-    let (lut_kind, lut_width) = choose_na_lookup_table(
-        config.effective_word_size,
-        total_query_length,
-        max_q_off,
-        discontig_template,
-    );
+/// The lookup table of a query batch: NCBI's kind and width for the batch's queries, and what
+/// follows from them (a two-stage or direct table, the scan step). The batch's set-up makes it
+/// once (`BatchShape::of`) and writes it into the task configuration (`apply`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LookupShape {
+    pub(crate) kind: LookupTableKind,
+    /// The table's word (`lut_word_length`).
+    pub(crate) width: usize,
+    pub(crate) two_stage: bool,
+    pub(crate) direct: bool,
+    pub(crate) scan_step: usize,
+}
 
-    config.lut_word_length = lut_width;
-    config.small_na_lookup = lut_kind == LookupTableKind::Small;
-    config.mb_lookup = lut_kind == LookupTableKind::Mb;
-    config.use_two_stage =
-        lut_kind == LookupTableKind::Mb || config.lut_word_length < config.effective_word_size;
-    config.use_direct_lookup =
-        !config.use_two_stage && config.lut_word_length <= MAX_DIRECT_LOOKUP_WORD_SIZE;
+impl LookupShape {
+    /// The table of a batch whose queries give `approx_table_entries` table entries and whose
+    /// longest offset is below `max_query_length`, for words of `effective_word_size`.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c (BlastChooseNaLookupTable)
+    /// - Uses total query length (approx_table_entries) and max query offset
+    /// - Handles discontiguous template forcing MB lookup
+    pub(crate) fn of(
+        effective_word_size: usize,
+        approx_table_entries: usize,
+        max_query_length: usize,
+        discontig_template: bool,
+    ) -> Self {
+        let max_q_off = max_query_length.saturating_sub(1);
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:128-130
+        let (kind, width) = choose_na_lookup_table(
+            effective_word_size,
+            approx_table_entries,
+            max_q_off,
+            discontig_template,
+        );
+        let two_stage = kind == LookupTableKind::Mb || width < effective_word_size;
+        Self {
+            kind,
+            width,
+            two_stage,
+            direct: !two_stage && width <= MAX_DIRECT_LOOKUP_WORD_SIZE,
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:397,1334
+            scan_step: (effective_word_size - width + 1).max(1),
+        }
+    }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:397,1334
-    config.scan_step = (config.effective_word_size - config.lut_word_length + 1).max(1);
+    /// Writes the table into the batch's configuration.
+    pub(crate) fn apply(self, config: &mut TaskConfig) {
+        config.lut_word_length = self.width;
+        config.small_na_lookup = self.kind == LookupTableKind::Small;
+        config.mb_lookup = self.kind == LookupTableKind::Mb;
+        config.use_two_stage = self.two_stage;
+        config.use_direct_lookup = self.direct;
+        config.scan_step = self.scan_step;
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1413

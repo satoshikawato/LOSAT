@@ -25,7 +25,7 @@ use super::{
 use crate::algorithm::blastn::alignment::gapped::BlastnaMatrix;
 use crate::algorithm::blastn::coordination::TaskConfig;
 use crate::algorithm::blastn::lookup::TwoStageLookup;
-use crate::algorithm::blastn::scoring::{check_gapped_x_dropoffs, gap_x_dropoffs};
+use crate::algorithm::blastn::scoring::check_gapped_x_dropoffs;
 use crate::core::blast_util::ncbi_int4_from_double;
 use crate::utils::threading::SearchPool;
 use anyhow::Result;
@@ -63,11 +63,12 @@ pub(super) struct SubjectEnvInputs<'a> {
     pub(super) num_threads: usize,
     /// The batch's two-stage lookup table (`None` for the other tables and a split batch).
     pub(super) two_stage_lookup_ref: Option<&'a TwoStageLookup>,
-    pub(super) diag_container_query_length: usize,
+    /// The diagonals in an array, else a hash (`BatchShape::diag_array`).
+    pub(super) diag_array: bool,
     pub(super) window_size: usize,
     pub(super) small_na_compressed_query: &'a [u8],
-    /// The Karlin-Altschul blocks of the contexts (`context_statistics`).
-    pub(super) context_karlin: &'a [Option<ContextKarlin>],
+    /// The gapped and final X-dropoffs, raw scores (`BatchShape::x_drops`).
+    pub(super) x_drops: (i32, i32),
     pub(super) search_karlin: &'a [ContextKarlin],
 }
 
@@ -135,10 +136,10 @@ pub(super) fn subject_search_env<const UNGAPPED: bool>(
         parallel_pool,
         num_threads,
         two_stage_lookup_ref,
-        diag_container_query_length,
+        diag_array,
         window_size,
         small_na_compressed_query,
-        context_karlin,
+        x_drops: (x_drop_gapped, x_drop_final),
         search_karlin,
     } = inputs;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1409
@@ -217,20 +218,7 @@ pub(super) fn subject_search_env<const UNGAPPED: bool>(
     let penalty = config.penalty;
     let gap_open = config.gap_open;
     let gap_extend = config.gap_extend;
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:455-463
-    //
-    // Under matrix-only scoring the options' values are raw scores, and the final X-drop is not
-    // raised to the preliminary one.
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:472-482
-    // The assignment converts the double option as a C cast (`ncbi_int4_from_double`).
-    let (x_drop_gapped, x_drop_final) = if config.matrix_only {
-        (
-            ncbi_int4_from_double(config.x_drop_gapped),
-            ncbi_int4_from_double(config.x_drop_final),
-        )
-    } else {
-        gap_x_dropoffs(context_karlin, config.x_drop_gapped, config.x_drop_final)
-    };
+    // The batch's X-dropoffs (`BatchShape::x_drops`), checked here as NCBI's set-up checks them.
     if !UNGAPPED {
         check_gapped_x_dropoffs(
             config.use_dp,
@@ -255,7 +243,7 @@ pub(super) fn subject_search_env<const UNGAPPED: bool>(
         subjects_parallel,
         num_threads,
         two_stage_lookup_ref,
-        diag_container_query_length,
+        diag_array,
         window_size,
         small_na_compressed_query,
         scan_range,
@@ -375,7 +363,7 @@ struct ScheduleInputs<'a> {
     subjects_parallel: bool,
     num_threads: usize,
     two_stage_lookup_ref: Option<&'a TwoStageLookup>,
-    diag_container_query_length: usize,
+    diag_array: bool,
     window_size: usize,
     small_na_compressed_query: &'a [u8],
     scan_range: usize,
@@ -407,7 +395,7 @@ fn subject_schedule(inputs: &ScheduleInputs<'_>) -> SubjectSchedule {
         subjects_parallel,
         num_threads,
         two_stage_lookup_ref,
-        diag_container_query_length,
+        diag_array,
         window_size,
         small_na_compressed_query,
         scan_range,
@@ -426,7 +414,7 @@ fn subject_schedule(inputs: &ScheduleInputs<'_>) -> SubjectSchedule {
         && subjects.prepared().is_some()
         && x_pair_seed::takes_owner_chunks(
             two_stage_lookup_ref,
-            diag_container_query_length <= 8000,
+            diag_array,
             window_size,
             scan_range,
             !small_na_compressed_query.is_empty(),

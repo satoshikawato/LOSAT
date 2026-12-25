@@ -430,6 +430,10 @@ impl FormatObserver for PlacedObserver<'_> {
         self.observer.query_extensions(extensions);
     }
 
+    fn batch_shape(&mut self, shape: &crate::algorithm::blastn::blast_engine::BatchShape) {
+        self.observer.batch_shape(shape);
+    }
+
     fn database_subjects(&mut self, subjects: Vec<ReportedSubject>) {
         self.observer.database_subjects(subjects);
     }

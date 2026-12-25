@@ -81,12 +81,12 @@ use crate::utils::threading::SearchPool;
 /// The parallel shape and the diagnostics have no NCBI counterpart.
 pub(super) struct PrelimBatch<'a> {
     /// The query block: the context of a query offset, the length of the concatenated query (every
-    /// query, both strands) and of the block that chooses the diagonal table (array or hash), the
-    /// concatenated query with and without its sentinels, each context's letters, and each query's
-    /// length (the subject best-hit filter).
+    /// query, both strands), whether the diagonals are kept in an array (else a hash, the batch's
+    /// `BatchShape::diag_array`), the concatenated query with and without its sentinels, each
+    /// context's letters, and each query's length (the subject best-hit filter).
     pub(super) query_context_index: &'a QueryContextIndex,
     pub(super) query_concat_length: usize,
-    pub(super) diag_container_query_length: usize,
+    pub(super) diag_array: bool,
     pub(super) encoded_query_concat_blastna: &'a [u8],
     pub(super) encoded_query_concat_blastna_with_sentinels: &'a [u8],
     pub(super) encoded_queries_blastna: &'a [&'a [u8]],
@@ -321,7 +321,7 @@ impl<'a> ScanBatch<'a> {
         // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_nalookup.h:131-156
         let two_stage_lookup_ref = tables.two_stage_lookup.as_ref();
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:166-233
-        let use_array_indexing = batch.diag_container_query_length <= 8000;
+        let use_array_indexing = batch.diag_array;
         let (diag_table_length, diag_table_mask) =
             (batch.diag_array_length, batch.diag_mask as isize);
         let safe_k = batch.effective_word_size.min(31);

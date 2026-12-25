@@ -1,7 +1,7 @@
 //! EXPERIMENT (LOSAT_X_PAIRPARNA): the one-hit seed stage of
 //! one subject chunk searched with a table that is not two-stage (a lookup width equal to the
 //! word size: `-task blastn-short`'s word 7, and word sizes 4 to 8 with a large enough query,
-//! `coordination.rs` `finalize_task_config`), with the subject scan cut into strips that the
+//! `coordination.rs` `LookupShape::of`), with the subject scan cut into strips that the
 //! threads of the search pool scan, and the diagonal-hash fold done in the original pair
 //! order (by the owner, or split by diagonal-hash bucket over the pool with
 //! LOSAT_X_PAIRPARFOLD, `x_pair_seed_part.rs`). The scheduling (`plan_strips`, `run_strips`,

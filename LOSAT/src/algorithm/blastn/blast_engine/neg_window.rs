@@ -36,7 +36,7 @@ use super::{
     extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi, mask_lookup_index,
     packed_kmer_at_seed_mask, scan_subject_kmers_with_ranges, select_mb_scan_kind, type_of_word,
     x_push_ungapped, GapAlignScratch, OffsetPair, PrelimHit, QueryContext, SubjectChunk,
-    SubjectScratch, UngappedHit, COMPRESSION_RATIO,
+    SubjectScratch, UngappedHit,
 };
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:164,173
@@ -547,8 +547,9 @@ pub(super) fn neg_chunk_hits<const UNGAPPED: bool>(
         chunk.offset as i32,
         s_len as i32,
     );
-    let packed_offset = chunk.offset / COMPRESSION_RATIO;
-    let s_seq_packed = &subject.s_seq_packed_full[packed_offset..];
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:243-250
+    // The chunk's letters, as far as its ranges reach (`SubjectChunk::packed`).
+    let s_seq_packed = chunk.packed(subject.s_seq_packed_full, subject_seq_ranges);
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:42-65,109-157
     // The table: the array of the query block's length plus the window (a power of 2, which

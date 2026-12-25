@@ -22,11 +22,12 @@ use std::sync::Arc;
 use super::error::Error;
 use super::local_blast::{
     FormatObserver, FormatOutput, FormatRefusal, FoundSubject, HspIndex, OutputSink,
-    ReportedSubject, SubjectScores,
+    ReportedSubject,
 };
 use super::run::{CountingWriter, HspRecord};
 use crate::record::FastaRecord;
 use crate::report::blast_xml::XmlStats;
+use crate::report::subject_scores::SubjectScores;
 use crate::report::tabular::TabularField::{self, *};
 use crate::report::tabular::STD_FIELDS;
 

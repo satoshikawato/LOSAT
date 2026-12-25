@@ -19,8 +19,9 @@ use temp_support::TempPath;
 use losat::api::{
     describe, read_fasta, read_input_file, read_input_records, read_inputs, run, run_batches,
     run_blastdbcmd, run_collect, run_convert2blastmask, run_dustmasker, run_makeblastdb,
-    run_makembindex, run_segmasker, run_to_file, run_windowmasker, validate, Error, FastaRecord,
-    HspRecord, Inputs, Outcome, Program, Role, Strand, ValueKind, API_OWNED,
+    run_makembindex, run_segmasker, run_to_file, run_windowmasker, validate, Column, ColumnData,
+    ColumnValues, Columns, Error, FastaRecord, HspRecord, Inputs, Outcome, Program, Role, Strand,
+    ValueKind, API_OWNED,
 };
 
 /// One search: a program, two fixtures of `tests/fasta`, options and the formats to compare.
@@ -6489,4 +6490,305 @@ fn a_record_of_two_readings_is_one_record_in_the_batches_before_a_refused_query(
         String::from_utf8_lossy(&written),
         String::from_utf8_lossy(&cli.stdout)
     );
+}
+
+/// The columns of `-outfmt 6` that the records do not hold (`api::Column::in_record`).
+const REPORT_COLUMNS: &str = "qseqid qgi qacc sseqid sallseqid sgi sallgi sacc sallacc staxid \
+     staxids ssciname scomname sblastname sskingdom sscinames scomnames sblastnames sskingdoms \
+     frames btop qcovs qcovhsp qcovus stitle salltitles";
+
+/// The library's search of `query` (the file's bytes) against `subject` (`-subject`'s file) or
+/// the database `db`, batch by batch with every column of `REPORT_COLUMNS`: each row of
+/// `-outfmt 6` with `score`, those columns and `ppos` is the command line's, and the batches are
+/// those of a search without columns. Gives the report and the number of batches.
+fn check_report_columns(
+    program: Program,
+    query: &Path,
+    subject: Result<&Path, &str>,
+    pattern: Option<&Path>,
+    options: &[&str],
+) -> (Vec<u8>, usize) {
+    let context = format!("{program} {} {subject:?} {options:?}", query.display());
+    let search = validate(program, options).unwrap();
+    let query_bytes = std::fs::read(query).unwrap();
+    let subject_bytes = subject.map_or(Vec::new(), |path| std::fs::read(path).unwrap());
+    let (queries, subjects) = read_inputs(&search, &query_bytes, &subject_bytes).unwrap();
+    let mut inputs = match subject {
+        Ok(_) => Inputs::new(&queries, &subjects),
+        Err(db) => Inputs::database(&queries, db),
+    };
+    let pattern_bytes = pattern.map(|path| std::fs::read(path).unwrap());
+    if let Some(bytes) = &pattern_bytes {
+        inputs = inputs.phi_pattern(bytes);
+    }
+    let cli = |outfmt: &str| {
+        let mut command = command(env!("CARGO_BIN_EXE_losat"));
+        command.arg(program.name()).arg("-query").arg(query);
+        match subject {
+            Ok(path) => command.arg("-subject").arg(path),
+            Err(db) => command.arg("-db").arg(db),
+        };
+        if let Some(path) = pattern {
+            command.arg("-phi_pattern").arg(path);
+        }
+        let output = command
+            .args(options)
+            .args(["-outfmt", outfmt])
+            .output()
+            .expect("run the command line");
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(output.status.success(), "{context}: {stderr}");
+        output
+    };
+    let names: Vec<&str> = REPORT_COLUMNS.split_whitespace().collect();
+    let columns = Columns::parse(&names).unwrap();
+    assert_eq!(columns.iter().count(), 26);
+    let mut plain = run_batches(&search, inputs).unwrap();
+    let mut batches = run_batches(&search, inputs).unwrap().with_columns(columns);
+    let (mut report, mut diagnostics, mut count) = (Vec::new(), Vec::new(), 0);
+    while let Some(batch) = batches.next() {
+        let batch = batch.unwrap_or_else(|error| panic!("{context}: {error}"));
+        let mut without = plain.next().unwrap().unwrap();
+        without.diagnostics.clone_from(&batch.diagnostics);
+        assert!(without == batch, "{context}: batch {count}");
+        diagnostics.extend_from_slice(&batch.diagnostics);
+        count += 1;
+        let values = batches.take_columns().unwrap();
+        assert_eq!(values.len(), batch.hsps.len(), "{context}");
+        for (at, hsp) in batch.hsps.iter().enumerate() {
+            report.extend_from_slice(hsp.raw_score.to_string().as_bytes());
+            for name in &names {
+                report.push(b'\t');
+                match values.get(Column::from_name(name).unwrap()).unwrap() {
+                    ColumnData::Int(numbers) => match numbers[at] {
+                        Some(number) => report.extend_from_slice(number.to_string().as_bytes()),
+                        None => report.extend_from_slice(b"N/A"),
+                    },
+                    ColumnData::Text(text) => report.extend_from_slice(text.get(at).unwrap()),
+                    other => panic!("{name}: {other:?}"),
+                }
+            }
+            report.extend_from_slice(format!("\t{:.2}\n", hsp.percent_positives()).as_bytes());
+        }
+    }
+    assert!(plain.next().is_none(), "{context}");
+    let whole = cli(&format!("6 score {} ppos", names.join(" ")));
+    let rows: Vec<u8> = rows(&whole.stdout)
+        .into_iter()
+        .flat_map(|row| whole.stdout[row].to_vec())
+        .collect();
+    assert!(!rows.is_empty(), "{context}: no rows");
+    assert!(
+        report == rows,
+        "{context}\n--- columns\n{}\n--- cli\n{}",
+        String::from_utf8_lossy(&report),
+        String::from_utf8_lossy(&rows)
+    );
+    if count == 1 {
+        let stderr = cli(&format!("6 std {}", names.join(" "))).stderr;
+        assert_eq!(
+            String::from_utf8_lossy(&diagnostics),
+            String::from_utf8_lossy(&stderr),
+            "{context}"
+        );
+    }
+    // A column asked for alone has the value that it has among all.
+    let of_all: Vec<ColumnValues> = {
+        let mut batches = run_batches(&search, inputs)
+            .unwrap()
+            .with_columns(Columns::parse(&names).unwrap());
+        std::iter::from_fn(|| {
+            batches.next()?.unwrap();
+            batches.take_columns()
+        })
+        .collect()
+    };
+    for name in [
+        "frames",
+        "sscinames",
+        "scomnames",
+        "sskingdom",
+        "sallacc",
+        "stitle",
+    ] {
+        let column = Column::from_name(name).unwrap();
+        let mut batches = run_batches(&search, inputs)
+            .unwrap()
+            .with_columns(Columns::parse([name]).unwrap());
+        for all in &of_all {
+            batches.next().unwrap().unwrap();
+            let alone = batches.take_columns().unwrap();
+            assert_eq!(alone.get(column), all.get(column), "{context}: {name}");
+        }
+    }
+    (report, count)
+}
+
+/// Plan docs/losat_library_surface_plan.md 18.2 row 7: every column of `-outfmt 6` that the
+/// records do not hold, for the five programs and psiblast with rounds and with a pattern, of
+/// `-subject` records and of databases.
+#[test]
+fn columns_of_the_batches_are_the_command_lines() {
+    for case in CASES {
+        let (query, subject) = (fixture(case.query), fixture(case.subject));
+        check_report_columns(case.program, &query, Ok(&subject), None, case.options);
+    }
+    for case in DATABASE_CASES {
+        let (query, db) = (engine_tests(case.query), engine_tests(case.db));
+        check_report_columns(case.program, query.as_ref(), Err(&db), None, case.options);
+    }
+    let query = engine_tests("fasta/psiblast/tk.faa");
+    let db = engine_tests("db_search/paja_taxid");
+    let program = Program::Psiblast;
+    check_report_columns(program, query.as_ref(), Err(&db), None, &["-max_hsps", "1"]);
+    // PHI-BLAST (the case of the rows `db.ak.ps.phi.ds55.long.*`).
+    let query = engine_tests("db_search/aliaskeys/q_hba_long.faa");
+    let db = engine_tests("db_search/taxfilter/tfp");
+    let pattern = engine_tests("fixtures/phi/gkvg.pat");
+    let pattern = Some(pattern.as_ref());
+    check_report_columns(program, query.as_ref(), Err(&db), pattern, &[]);
+}
+
+/// The files of `columns_of_unusual_titles_and_taxa` in `directory`: queries, subjects, and the
+/// databases `plain` (ordinal ids) and `parsed` (parsed ids, records of several definition lines,
+/// taxids with and without a name).
+fn unusual_records(directory: &Path) -> [PathBuf; 4] {
+    let path = |name: &str| directory.join(name);
+    let other = PROTEIN.replace("QRQ", "QKQ");
+    let mut records = Vec::new();
+    for (title, letters) in [
+        (&b"s;1\t57\t1 a\ttitle, \xe9"[..], PROTEIN),
+        (b"", &other),
+        (b"two  spaces ", PROTEIN),
+    ] {
+        records.extend_from_slice(b">");
+        records.extend_from_slice(title);
+        records.extend_from_slice(format!("\n{letters}\n").as_bytes());
+    }
+    let query = format!(">q\tone a query\n{PROTEIN}\n>q2\n{other}\n>q3 last\n{PROTEIN}\n");
+    std::fs::write(path("q.faa"), query).unwrap();
+    std::fs::write(path("s.faa"), &records).unwrap();
+    let parsed = format!(
+        ">a1 first\ttitle\u{1}a2 second title\u{1}a3\n{PROTEIN}\n>b1 a mouse\n{other}\n\
+         >c1 no name\n{PROTEIN}K\n>d1 no taxid\n{PROTEIN}KK\n"
+    );
+    std::fs::write(path("p.faa"), &parsed).unwrap();
+    std::fs::write(
+        path("map"),
+        "a1 9606\na2 10090\na3 999999\nb1 10090\nc1 999999\n",
+    )
+    .unwrap();
+    let map = path("map");
+    let parsing = ["-parse_seqids", "-taxid_map", map.to_str().unwrap()];
+    for (name, input, options) in [
+        ("plain", &records, &[][..]),
+        ("parsed", &parsed.into_bytes(), &parsing[..]),
+    ] {
+        let out = path(name);
+        let mut words = vec!["-dbtype", "prot", "-title", name];
+        words.extend(["-out", out.to_str().unwrap()]);
+        words.extend(options);
+        let (mut log, mut warnings) = (Vec::new(), Vec::new());
+        run_makeblastdb(&words, &mut &input[..], &mut log, &mut warnings)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+    }
+    [path("q.faa"), path("s.faa"), path("plain"), path("parsed")]
+}
+
+/// The variable that makes [`columns_of_unusual_titles_and_taxa_in_a_child`] run: the directory of
+/// its files.
+const COLUMNS_CHILD: &str = "LOSAT_TEST_COLUMNS_CHILD";
+
+/// Titles with a tab, an id with a tab and `;`, an empty title, a title that is not UTF-8, records
+/// of several definition lines, taxids with and without a name: without a taxonomy database, with
+/// one, and with one whose super kingdoms hold tabs, one query per batch too. The variables are
+/// set in a child process, as this one's other tests run at once.
+#[test]
+fn columns_of_unusual_titles_and_taxa() {
+    if let Some((name, _)) = std::env::vars_os().find(|(name, _)| {
+        let name = name.to_string_lossy();
+        name.starts_with("NCBI") || matches!(&*name, "BATCH_SIZE" | "BLASTDB")
+    }) {
+        eprintln!("skipped: {} is set", name.to_string_lossy());
+        return;
+    }
+    let directory = TempPath::keep_on_failure(temp_path("columns"));
+    std::fs::create_dir_all(&directory).unwrap();
+    unusual_records(&directory);
+    let exe = std::env::current_exe().unwrap();
+    for (taxdb, batch_size) in [
+        (None, None),
+        (Some("good"), None),
+        (Some("tabs4"), Some("10")),
+    ] {
+        let mut child = command(exe.to_str().unwrap());
+        if let Some(name) = taxdb {
+            child.env("BLASTDB", engine_tests("seqdb/taxdb/") + name);
+        }
+        if let Some(size) = batch_size {
+            child.env("BATCH_SIZE", size);
+        }
+        let child = child
+            .env(COLUMNS_CHILD, directory.path())
+            .args([
+                "library_api::columns_of_unusual_titles_and_taxa_in_a_child",
+                "--exact",
+                "--nocapture",
+                "--test-threads",
+                "1",
+            ])
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && stdout.contains("1 passed"),
+            "{taxdb:?}\n{stdout}\n{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+    }
+}
+
+/// The run of the test above in its child process; without [`COLUMNS_CHILD`] it does nothing.
+#[test]
+fn columns_of_unusual_titles_and_taxa_in_a_child() {
+    let Some(directory) = std::env::var_os(COLUMNS_CHILD).map(PathBuf::from) else {
+        return;
+    };
+    let [query, subject, plain, parsed] =
+        ["q.faa", "s.faa", "plain", "parsed"].map(|name| directory.join(name));
+    let shows = |report: &[u8], text: &[u8]| {
+        assert!(
+            report.windows(text.len()).any(|window| window == text),
+            "{:?} is not in\n{}",
+            String::from_utf8_lossy(text),
+            String::from_utf8_lossy(report)
+        );
+    };
+    let one_per_batch = std::env::var_os("BATCH_SIZE").is_some();
+    for program in [Program::Blastp, Program::Psiblast] {
+        let (report, count) = check_report_columns(program, &query, Ok(&subject), None, &[]);
+        shows(&report, b"\tq\tone\t");
+        shows(&report, b"\ts;1\t57\t1\t");
+        assert_eq!(
+            count,
+            if one_per_batch || program == Program::Psiblast {
+                3
+            } else {
+                1
+            }
+        );
+        let plain = plain.to_str().unwrap();
+        let (report, _) = check_report_columns(program, &query, Err(plain), None, &[]);
+        shows(&report, b"a\ttitle, \xe9");
+        let parsed = parsed.to_str().unwrap();
+        for options in [&[][..], &["-parse_deflines", "-query_loc", "5-60"]] {
+            // Under `-parse_deflines` a query id ends at the tab.
+            let (report, _) = check_report_columns(program, &query, Err(parsed), None, options);
+            shows(&report, b"first\ttitle<>second title<>");
+            shows(&report, b"\t9606;10090;999999\t");
+            if std::env::var_os("BLASTDB").is_some() {
+                shows(&report, b"Homo sapiens;Mus musculus;N/A");
+            }
+        }
+    }
 }

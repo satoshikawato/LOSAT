@@ -88,7 +88,7 @@ fn psiblasts_reports_have_one_answer_for_a_failed_load() {
     let of = |outfmt: &[u8]| {
         format!(
             "{:?}",
-            FormatThrow::of_outfmt(outfmt, App::Psiblast, RequestKind::Psiblast, false)
+            FormatThrow::of_outfmt(outfmt, App::Blastp, RequestKind::Psiblast, false)
         )
     };
     let std = of(b"6");

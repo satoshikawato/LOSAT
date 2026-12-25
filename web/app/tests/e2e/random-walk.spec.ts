@@ -4,10 +4,12 @@
 // request to another origin, no script of the inputs run, no page wider than its window, the form
 // as the walk left it; each completed run's stored outputs are the bytes that its command line
 // writes in the native CLI of the same commit, with LOSAT_WEB_NATIVE). A failing walk is shrunk to
-// a small reproduction (walk/shrink.ts), attached as walk-shrunk.json with the whole walk
-// (walk-steps.json).
+// a small reproduction (walk/shrink.ts), written to the test's output folder as walk-shrunk.json
+// beside the whole walk (walk-steps.json).
 //
-// LOSAT_WEB_WALK_LEVEL=full runs the long plan (every ordered pair also as adjacent steps),
+// LOSAT_WEB_WALK_LEVEL=full runs the long plan (the full-only kinds of walk/plan.ts too, and every
+// ordered pair also as adjacent steps; web-walk.yml, with the engine and the native CLI, for nightly.yml and for a
+// ready pull request that changes the walk),
 // LOSAT_WEB_WALK_SEED another seed, LOSAT_WEB_WALK_REPLAY=<walk file> one recorded walk, and
 // LOSAT_WEB_WALK_SHRINK_REPLAYS the replays a failing walk may use to shrink.
 import { readFileSync, readdirSync } from 'node:fs';
@@ -17,11 +19,20 @@ import { expect } from '@playwright/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { NATIVE } from './support/native';
 import { test } from './support/test';
-import { coverageOf, planWalk, PR_SEED, WALK_KINDS, type PlanLevel } from './walk/plan';
+import { coverageOf, kindsOf, planWalk, PR_SEED, type PlanLevel } from './walk/plan';
 import { replayFile, shrinkLimits, walkTest, type WalkFile } from './walk/runner';
 
 const level = (process.env['LOSAT_WEB_WALK_LEVEL'] ?? 'pr') as PlanLevel;
-const seed = Number(process.env['LOSAT_WEB_WALK_SEED'] ?? PR_SEED);
+// The pull-request walk's seed unless LOSAT_WEB_WALK_SEED gives another (web-walk.yml gives each nightly run a new one); an
+// empty one is PR_SEED too. A seed that is not a whole number would walk seed 0 under another name.
+const seedText = process.env['LOSAT_WEB_WALK_SEED'] || String(PR_SEED);
+if (!/^\d+$/.test(seedText) || !Number.isSafeInteger(Number(seedText))) throw new Error(`LOSAT_WEB_WALK_SEED=${seedText} is not a whole number`);
+const seed = Number(seedText);
+// The full walk's steps search local databases that the native CLI makes and compare every run with the CLI: without the
+// engine and the CLI it would check nothing of them, so it does not start.
+if (level === 'full' && (!BUILD_HAS_ENGINE || NATIVE === undefined)) {
+  throw new Error('LOSAT_WEB_WALK_LEVEL=full needs the application built with the engine (LOSAT_WEB_REACTORS) and LOSAT_WEB_NATIVE');
+}
 const plan = planWalk(seed, { level });
 /**
  * A failing walk is shrunk for at most 3 min at the pull-request level (the CI jobs of web.yml end
@@ -40,7 +51,7 @@ test.use({ actionTimeout: 15_000, navigationTimeout: 30_000 });
 test('the plan holds every kind and every ordered pair of kinds', () => {
   expect(coverageOf(plan, level).missing).toEqual([]);
   const drawn = new Set(plan.walks.flatMap(({ steps }) => steps.map(({ kind }) => kind)));
-  expect(WALK_KINDS.filter((kind) => !drawn.has(kind))).toEqual([]);
+  expect(kindsOf(level).filter((kind) => !drawn.has(kind))).toEqual([]);
 });
 
 const replay = replayFile();

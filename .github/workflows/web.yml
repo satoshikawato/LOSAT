@@ -60,7 +60,9 @@ jobs:
   # also checks whether an open pull request covers the branch (the promotion pull request into
   # main): that pull request's run checks the same commit, so the push run would build it a second
   # time (2026-10-16, when every branch had push runs: 86 of 135 push runs on pull-request
-  # branches in 72 hours, 2,447 runner-minutes). A workflow_dispatch run runs every job except `platform-native` and `platforms`, which also need `platforms=true`.
+  # branches in 72 hours, 2,447 runner-minutes). A workflow_dispatch run runs every job except
+  # `platform-native` and `platforms`, which also need `platforms=true`, and `walk`, which runs only
+  # in a ready pull request that changes the walk (web-walk.yml has a dispatch of its own).
   changes:
     name: changes
     runs-on: ubuntu-latest
@@ -71,6 +73,7 @@ jobs:
     outputs:
       relevant: ${{ steps.filter.outputs.relevant }}
       adapter: ${{ steps.filter.outputs.adapter }}
+      walk: ${{ steps.filter.outputs.walk }}
       deploy_tools: ${{ steps.filter.outputs.deploy_tools }}
     steps:
       - id: filter
@@ -89,6 +92,7 @@ jobs:
               echo "Open pull request(s) $prs cover branch $REF_NAME: the jobs run in the pull_request run."
               echo "relevant=false" >> "$GITHUB_OUTPUT"
               echo "adapter=false" >> "$GITHUB_OUTPUT"
+              echo "walk=false" >> "$GITHUB_OUTPUT"
               echo "deploy_tools=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
@@ -96,6 +100,7 @@ jobs:
           if [ "$EVENT_NAME" != pull_request ]; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
             echo "adapter=true" >> "$GITHUB_OUTPUT"
+            echo "walk=false" >> "$GITHUB_OUTPUT"
             echo "deploy_tools=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -103,6 +108,7 @@ jobs:
             echo "Draft pull request: the jobs run when it is marked ready for review."
             echo "relevant=false" >> "$GITHUB_OUTPUT"
             echo "adapter=false" >> "$GITHUB_OUTPUT"
+            echo "walk=false" >> "$GITHUB_OUTPUT"
             echo "deploy_tools=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -131,8 +137,20 @@ jobs:
           # tests/seqdb, tests/winmask and others). One directory, not a list of its parts that a new
           # test would outgrow; a change there runs this one job, not the whole set.
           adapter_inputs='^LOSAT/tests/.*$'
+          # The full random walk (`walk`) runs on the walk's own files: web-walk.yml and the tests
+          # that only it runs in full.
+          #   web/app/tests/e2e/walk/**
+          #   web/app/tests/e2e/random-walk.spec.ts
+          #   .github/workflows/web-walk.yml
+          walk_inputs='^(web/app/tests/e2e/walk/.*|web/app/tests/e2e/random-walk\.spec\.ts|\.github/workflows/web-walk\.yml)$'
           # The files that the tests of `deploy-tools` read: a change of the engine alone does not run them.
-          deploy_tools_inputs='^(web/.*|LOSAT/tests/wasi_[^/]*\.js|\.github/workflows/web\.yml)$'
+          # They check this file and the workflows that it calls (web/tools/test_web_deploy_tools.js asks
+          # this list to hold each of those).
+          #   web/**
+          #   LOSAT/tests/wasi_*.js
+          #   .github/workflows/web.yml
+          #   .github/workflows/web-walk.yml (job `walk`)
+          deploy_tools_inputs='^(web/.*|LOSAT/tests/wasi_[^/]*\.js|\.github/workflows/web\.yml|\.github/workflows/web-walk\.yml)$'
           files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" -q '.[].filename')
           echo "Changed files:"
           printf '%s\n' "$files"
@@ -144,16 +162,23 @@ jobs:
           if grep -Eq "$adapter_inputs" <<< "$files"; then
             adapter=true
           fi
+          walk=false
+          if grep -Eq "$walk_inputs" <<< "$files"; then
+            walk=true
+          fi
           deploy_tools=false
           if grep -Eq "$deploy_tools_inputs" <<< "$files"; then
             deploy_tools=true
           fi
           echo "relevant=$relevant" >> "$GITHUB_OUTPUT"
           echo "adapter=$adapter" >> "$GITHUB_OUTPUT"
+          echo "walk=$walk" >> "$GITHUB_OUTPUT"
           echo "deploy_tools=$deploy_tools" >> "$GITHUB_OUTPUT"
 
   # The tools that publish LOSAT Web (web/deploy/README.md), without credentials: their tests, and the configuration
   # as the pinned cf reads it. `result` needs this job, so an update of cf that cannot read it does not merge into dev.
+  # The tests also check this file and the workflows that it calls: no credentials, actions pinned by SHA, and
+  # Playwright's image in each, with the installed @playwright/test as its tag and a sha256 digest.
   deploy-tools:
     needs: [changes]
     if: needs.changes.outputs.deploy_tools == 'true'
@@ -204,11 +229,14 @@ jobs:
       # Playwright's own image: its browsers (/ms-playwright, PLAYWRIGHT_BROWSERS_PATH) and every
       # system library they need are in it, so no run installs anything from the Ubuntu archive
       # (2026-11-11 its DNS failed and jobs hung for hours; 2026-11-18 its mirror delivered
-      # 50-100 kB/s and the install step timed out at 10, then at 25 minutes). The tag must be
-      # @playwright/test's version in web/app/package.json: the "Playwright image matches" step.
-      # The digest pins the image as the actions here are pinned by SHA; a bump changes the tag and
-      # the digest together (the tag's multi-arch index digest, the Docker-Content-Digest header of
-      # https://mcr.microsoft.com/v2/playwright/manifests/<tag>).
+      # 50-100 kB/s and the install step timed out at 10, then at 25 minutes). The tag must be the
+      # version of @playwright/test that `npm ci` installs (web/package-lock.json): the image holds
+      # the browsers of that version only. The digest pins the image as the actions here are pinned by
+      # SHA; a bump changes the tag and the digest together (the tag's multi-arch index digest, the
+      # Docker-Content-Digest header of https://mcr.microsoft.com/v2/playwright/manifests/<tag>).
+      # Job `deploy-tools` (web/tools/test_web_deploy_tools.js) checks, here and in each workflow that
+      # this file calls, that the image is there, that its tag is the installed @playwright/test and
+      # that it has a sha256 digest; that the digest is the tag's is the bump's to keep.
       image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
       # Playwright's CI advice for Chromium in a container: a shared IPC namespace, and an init
       # process that reaps the browsers' children.
@@ -253,21 +281,6 @@ jobs:
       - run: npm ci
       - run: npm run check
         if: matrix.project == 'chromium'
-      # The image's tag is the version of @playwright/test that `npm ci` installed (a bump of one
-      # without the other fails here, not as a missing browser): the image holds the browsers of
-      # that version only. Its digest pins it (no tag alone). The one image of the file is checked
-      # here for both jobs (browser-engine runs under the same condition).
-      - name: Playwright image matches @playwright/test
-        if: matrix.project == 'chromium'
-        run: |
-          want="v$(node -p "require('@playwright/test/package.json').version")-noble"
-          images=$(grep -E '^ +image: mcr\.microsoft\.com/playwright:' ../../.github/workflows/web.yml | sed 's/.*playwright://')
-          test -n "$images" || { echo "::error::no Playwright image in .github/workflows/web.yml"; exit 1; }
-          for image in $images; do
-            tag=${image%%@*}
-            [ "$tag" = "$want" ] || { echo "::error::the container image is playwright:$tag, but @playwright/test installs $want: change the tag and the digest in .github/workflows/web.yml"; exit 1; }
-            [ "$tag" != "$image" ] || { echo "::error::the container image playwright:$image has no @sha256 digest: pin it as the actions are pinned"; exit 1; }
-          done
       - run: npm run e2e -- --project=${{ matrix.project }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
@@ -667,6 +680,20 @@ jobs:
           path: web/app/test-results/
           retention-days: 7
 
+  # The full random walk (web-walk.yml, which has the reasons) in a pull request that is ready for
+  # review and changes the walk or web-walk.yml (`changes`; a draft skips it, see the header): the
+  # full walk is the only test of the steps that only the full plan draws, and `web result` needs this
+  # job, so such a pull request does not merge on a red walk (line WQA's DECISIONS 237). It walks the
+  # pull-request seed and builds its own reactors and native CLI, beside this workflow's (web-walk.yml's
+  # jobs of those names): one file runs the walk for nightly.yml, a dispatch and this call. web-walk.yml
+  # has no pull_request trigger, so a run of this workflow walks once; a newer run cancels the walk of
+  # the one before it (this workflow's concurrency; web-walk.yml's own group does the same). Every
+  # other run skips it.
+  walk:
+    needs: [changes]
+    if: needs.changes.outputs.walk == 'true'
+    uses: ./.github/workflows/web-walk.yml
+
   # The native CLI of the `platforms` jobs: they compare the browser with the native LOSAT of their own
   # operating system, built as the `native` job builds the Linux one (its comment has the reasons).
   platform-native:
@@ -797,7 +824,8 @@ jobs:
 
   # The check to require in the ruleset: it always runs and fails only if a job failed or was
   # cancelled (jobs skipped because no relevant file changed count as passed, as do the platform
-  # jobs, which only a run started by hand with `platforms` has).
+  # jobs, which only a run started by hand with `platforms` has, and `walk`, which only a ready pull
+  # request that changes the walk has).
   # Only the run of a pull request that is ready for review carries that name; a push or
   # workflow_dispatch run reports `web result (push)` or `web result (workflow_dispatch)`, and a
   # draft's run, which skips every job, `web result (draft)`: under the required name, that pass
@@ -811,7 +839,7 @@ jobs:
   result:
     name: ${{ github.event_name != 'pull_request' && format('web result ({0})', github.event_name) || github.event.pull_request.draft && 'web result (draft)' || 'web result' }}
     if: always()
-    needs: [changes, deploy-tools, app, engine-web-api, adapter, reactors, native, v-abi, browser-engine, platform-native, platforms]
+    needs: [changes, deploy-tools, app, engine-web-api, adapter, reactors, native, v-abi, browser-engine, walk, platform-native, platforms]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

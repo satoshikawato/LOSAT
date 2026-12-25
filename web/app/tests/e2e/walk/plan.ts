@@ -8,18 +8,20 @@
 // opened page. `planWalk` builds it greedily from a seed until every target of its level is
 // covered:
 //
-// - level `pr`: every kind, and every ordered pair of kinds (A, B), A = B included, with A
-//   before B in one walk and no barrier step (a reload, which starts the page again) strictly
-//   between them;
-// - level `full`: the `pr` targets, and every ordered pair (A, B) as adjacent steps.
+// - level `pr` (web.yml's jobs `app` and `browser-engine`, in a ready pull request that changes their
+//   files): every kind of PR_KINDS, and every ordered pair of them (A, B), A = B included, with A
+//   before B in one walk and no barrier step (a reload, which starts the page again) strictly between them;
+// - level `full` (web-walk.yml: nightly.yml, and web.yml where a ready pull request changes the walk):
+//   the same targets over every kind (PR_KINDS and FULL_ONLY_KINDS), and every ordered pair (A, B)
+//   as adjacent steps.
 //
 // At each position the planner takes the kind that covers the most uncovered targets, then the
 // one that leaves the most uncovered pairs to start, then a seeded draw. The arguments of a step
 // (which field, which value, which record) are drawn when the walk runs, from the walk's own
 // generator, and recorded, so a replay repeats them while runs with other seeds still differ.
 
-/** The step kinds (walk/steps.ts runs them). */
-export const WALK_KINDS = Object.freeze([
+/** The step kinds of the pull-request walk (walk/steps.ts runs them). */
+export const PR_KINDS = Object.freeze([
   // The search form: the mode, its task, the form's fields, Additional options, "Restore default
   // search parameters", the job title, the threads.
   'mode',
@@ -49,12 +51,45 @@ export const WALK_KINDS = Object.freeze([
   'reload',
 ] as const);
 
+/**
+ * The kinds that only the full walk adds (nightly.yml, with the engine and the native CLI; line WQA's sweeps 2-4, Owner
+ * 2026-11-20 "Q1=A": the full random walk in nightly after v0.2.0). Every ordered pair of 30 kinds does not fit the
+ * pull-request walk's few walks, and these steps run the engine and the CLI at length.
+ */
+export const FULL_ONLY_KINDS = Object.freeze([
+  // Run LOSAT without waiting, so that the next steps act while it runs (the runs are checked when a later run step,
+  // or the walk, ends); the results' filters and sorting; accessions fetched from stubbed sources; the tab hidden and shown.
+  'start',
+  'filter',
+  'fetch',
+  'hide',
+  // A run that fails on a later query batch (its outputs written before the error are kept), a help or version word, a
+  // -logfile name.
+  'failrun',
+  'printed',
+  'logfile',
+  // A local BLAST database as the subject (a filter or a mask), BLASTP's PSI-BLAST rounds and PSSM files, a search
+  // strategy file.
+  'database',
+  'psiround',
+  'strategy',
+] as const);
+
+/** Every step kind. */
+export const WALK_KINDS = Object.freeze([...PR_KINDS, ...FULL_ONLY_KINDS] as const);
+
 export type WalkKind = (typeof WALK_KINDS)[number];
 
 /** The kinds that start the page again: a pair across one of them is not an interaction. */
 export const BARRIER_KINDS: readonly WalkKind[] = Object.freeze(['reload']);
 
 export type PlanLevel = 'pr' | 'full';
+
+/** The kinds of a level's walk: the pull-request walk's, or every kind. */
+export function kindsOf(level: PlanLevel): readonly WalkKind[] {
+  if (level !== 'pr' && level !== 'full') throw new Error(`unknown plan level ${String(level)}`);
+  return level === 'pr' ? PR_KINDS : WALK_KINDS;
+}
 
 export interface PlannedStep {
   readonly kind: WalkKind;
@@ -115,10 +150,10 @@ type Group = 'kinds' | 'sequence' | 'adjacent';
  * adjacent steps).
  */
 export function coverageTargets(level: PlanLevel): Partial<Record<Group, Set<string>>> {
-  if (level !== 'pr' && level !== 'full') throw new Error(`unknown plan level ${String(level)}`);
+  const kinds = kindsOf(level);
   const pairs = new Set<string>();
-  for (const first of WALK_KINDS) for (const second of WALK_KINDS) pairs.add(pairKey(first, second));
-  const targets: Partial<Record<Group, Set<string>>> = { kinds: new Set(WALK_KINDS), sequence: pairs };
+  for (const first of kinds) for (const second of kinds) pairs.add(pairKey(first, second));
+  const targets: Partial<Record<Group, Set<string>>> = { kinds: new Set(kinds), sequence: pairs };
   if (level === 'full') targets.adjacent = new Set(pairs);
   return targets;
 }
@@ -149,7 +184,7 @@ export function coverageOf(plan: WalkPlan, level: PlanLevel): { covered: Record<
     let segment = new Set<WalkKind>();
     let previous: WalkKind | null = null;
     for (const { kind } of steps) {
-      if (!WALK_KINDS.includes(kind)) throw new Error(`unknown step kind ${String(kind)}`);
+      if (!kindsOf(level).includes(kind)) throw new Error(`step kind ${String(kind)} is not one of the ${level} walk's`);
       for (const [group, keys] of Object.entries(coveredBy(segment, previous, kind))) {
         const set = hit.get(group);
         if (set !== undefined) for (const key of keys) set.add(key);
@@ -198,6 +233,7 @@ export function planWalk(seed: number, { level, walkLength = DEFAULT_WALK_LENGTH
 
 /** One greedy plan from a generator. */
 function greedyPlan(random: Random, level: PlanLevel, walkLength: number): WalkPlan {
+  const kinds = kindsOf(level);
   const uncovered = coverageTargets(level);
   const remaining = (): number => Object.values(uncovered).reduce((sum, keys) => sum + keys.size, 0);
   const gainOf = (keysByGroup: Partial<Record<Group, string[]>>): number =>
@@ -207,7 +243,7 @@ function greedyPlan(random: Random, level: PlanLevel, walkLength: number): WalkP
     }, 0);
   // The pairs a kind could still start: they break ties toward the kinds whose later steps cover more.
   const openPairsFrom = (kind: WalkKind): number =>
-    WALK_KINDS.reduce((sum, second) => {
+    kinds.reduce((sum, second) => {
       const key = pairKey(kind, second);
       return sum + (uncovered.sequence?.has(key) ? 1 : 0) + (uncovered.adjacent?.has(key) ? 1 : 0);
     }, 0);
@@ -248,8 +284,8 @@ function greedyPlan(random: Random, level: PlanLevel, walkLength: number): WalkP
       // A barrier ends the pairs of the steps before it, so it goes at the start or the end of a
       // walk, or where no other step covers anything.
       const atEdge = steps.length === 0 || steps.length === walkLength - 1;
-      const first = bestOf(atEdge ? WALK_KINDS : WALK_KINDS.filter((kind) => !isBarrier(kind)));
-      const best = !atEdge && first.gain === 0 ? bestOf(WALK_KINDS).best : first.best;
+      const first = bestOf(atEdge ? kinds : kinds.filter((kind) => !isBarrier(kind)));
+      const best = !atEdge && first.gain === 0 ? bestOf(kinds).best : first.best;
       take(random.pick(best));
     }
     walks.push({ steps });

@@ -1867,6 +1867,7 @@ fn a_default_rows_writes_are_in_its_reservation() {
         warnings: (0..2)
             .map(|_| crate::report::diag_log::Posts::new())
             .collect(),
+        reads: Vec::new(),
     };
     let subject_title = b"lcl|subjects";
     for (format, header_bytes, header_ends) in [

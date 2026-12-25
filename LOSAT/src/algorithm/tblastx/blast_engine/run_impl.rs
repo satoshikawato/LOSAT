@@ -5778,7 +5778,7 @@ fn run_batch_loop(
         // The warnings of a query come with its report (`PrintOneResultSet`), before its
         // preamble (`QueryWarnings`), the messages of its result (`blast_xml::query_messages`):
         // those of its set-up, and the message of a batch that is not searched.
-        if result_warnings || keeps_later {
+        if result_warnings || keeps_later || outputs.observer.is_some() {
             let scopes = query_scopes.borrow();
             for (offset, query) in batch_queries.iter().enumerate() {
                 let index = start + offset;
@@ -5796,6 +5796,18 @@ fn run_batch_loop(
                     batch.searched,
                     reports.filtered_empty,
                 );
+                // The query's index among the searched queries of the run, as `query_stats`'.
+                if let Some(observer) = outputs.observer.as_deref_mut() {
+                    if !messages.is_empty() {
+                        observer.query_messages(
+                            index,
+                            crate::report::query_warnings::search_messages(&messages),
+                        );
+                    }
+                    if !result_warnings && !keeps_later {
+                        continue;
+                    }
+                }
                 let text = crate::report::query_warnings::query_warning(
                     reports.args.app().ncbi_name(),
                     reports.args.first_query_ordinal + input.ordinal(index),

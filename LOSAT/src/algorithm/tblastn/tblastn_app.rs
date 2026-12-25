@@ -1709,7 +1709,7 @@ pub(super) fn write_first_batch_prologs(
 // mode, as the preliminary stage's).
 fn filter_final_hitlists(
     batch_results: &mut [super::stage_d_results::KappaResultHitList],
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     resolved: &ResolvedTblastnArgs,
     compo_adjust_mode: BlastCompoAdjustMode,
     sorts_results: bool,
@@ -2479,9 +2479,10 @@ fn query_warning_text(
 /// Each query's warnings (`search`'s `QueryWarnings`): the reader's messages of its batch
 /// (`batches.warnings`), then, where the first format writes them (`result_warnings`), its own
 /// (`query_warning_text`), else, where a later format writes them (`later`), its own kept by query
-/// for that format (the second list, `later_lines`, one line per query). A query whose ids repeat
-/// an earlier record's has the messages of its read (`query_warnings::messages_of`) in place of
-/// those of its letters.
+/// for that format (the second list, `later_lines`, one line per query). The third value is each
+/// query's own messages for the caller's observer (`observed`; `None` without one), whichever
+/// formats the call writes. A query whose ids repeat an earlier record's has the messages of its
+/// read (`query_warnings::messages_of`) in place of those of its letters.
 fn own_query_warnings(
     queries: &[FastaRecord],
     query_validity: &[bool],
@@ -2492,8 +2493,13 @@ fn own_query_warnings(
     pssm: Option<&crate::algorithm::pssm_search::PsiSearch>,
     first_query_ordinal: usize,
     query_input: &QueryInput,
-    (result_warnings, later): (bool, bool),
-) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+    (result_warnings, later, observed): (bool, bool, bool),
+) -> (
+    Vec<Vec<u8>>,
+    Vec<Vec<u8>>,
+    Option<crate::report::query_warnings::KeptMessages>,
+) {
+    let mut kept = observed.then(crate::report::query_warnings::KeptMessages::default);
     let mut later_lines: Vec<Vec<u8>> = Vec::new();
     let mut query_warning_lines: Vec<Vec<u8>> = queries
         .iter()
@@ -2501,7 +2507,7 @@ fn own_query_warnings(
         .enumerate()
         .map(|(index, (query, valid))| {
             let mut lines = batches.warnings[index].clone();
-            if !result_warnings && !later {
+            if !result_warnings && !later && !observed {
                 return lines;
             }
             let messages = crate::report::query_warnings::query_messages(
@@ -2510,17 +2516,22 @@ fn own_query_warnings(
                 index < identity_warned,
                 filtered_empty && !query_batch_skipped[index],
             );
-            let text = query_warning_text(
-                pssm,
-                first_query_ordinal,
-                query_input,
-                index,
-                query,
-                &messages,
-            );
-            match result_warnings {
-                true => lines.extend(text),
-                false => later_lines.push(text),
+            if result_warnings || later {
+                let text = query_warning_text(
+                    pssm,
+                    first_query_ordinal,
+                    query_input,
+                    index,
+                    query,
+                    &messages,
+                );
+                match result_warnings {
+                    true => lines.extend(text),
+                    false => later_lines.push(text),
+                }
+            }
+            if let Some(kept) = kept.as_mut() {
+                kept.set(index, messages);
             }
             lines
         })
@@ -2528,7 +2539,7 @@ fn own_query_warnings(
     // A query whose ids repeat an earlier record's has the messages of its read
     // (`query_warnings::messages_of`): its warning replaces the one made above. Every query has one
     // line of `later_lines`.
-    if result_warnings || later {
+    if result_warnings || later || observed {
         let call_queries = query_warning_lines.len();
         let identity = crate::report::query_warnings::IdentityReset::of_call(
             identity_warned,
@@ -2550,25 +2561,30 @@ fn own_query_warnings(
                     identity.filter(|_| index < identity_warned),
                     filtered_empty && !query_batch_skipped[index],
                 );
-                let text = query_warning_text(
-                    pssm,
-                    first_query_ordinal,
-                    query_input,
-                    index,
-                    query,
-                    &messages,
-                );
-                match result_warnings {
-                    true => {
-                        query_warning_lines[index].truncate(batches.warnings[index].len());
-                        query_warning_lines[index].extend(text);
+                if result_warnings || later {
+                    let text = query_warning_text(
+                        pssm,
+                        first_query_ordinal,
+                        query_input,
+                        index,
+                        query,
+                        &messages,
+                    );
+                    match result_warnings {
+                        true => {
+                            query_warning_lines[index].truncate(batches.warnings[index].len());
+                            query_warning_lines[index].extend(text);
+                        }
+                        false => later_lines[index] = text,
                     }
-                    false => later_lines[index] = text,
+                }
+                if let Some(kept) = kept.as_mut() {
+                    kept.set(index, messages);
                 }
             },
         );
     }
-    (query_warning_lines, later_lines)
+    (query_warning_lines, later_lines, kept)
 }
 
 fn search(
@@ -2975,7 +2991,7 @@ fn search(
                 )
             })
             .collect();
-        let query_seqs: Vec<_> = queries.iter().map(|record| record.seq().to_vec()).collect();
+        let query_seqs: Vec<&[u8]> = queries.iter().map(|record| record.seq()).collect();
         let seg = resolved.seg.params();
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:172-188:
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411-1417:
@@ -3444,7 +3460,7 @@ fn search(
         let xml_cuts = crate::algorithm::common::database::XmlCuts::of(xml_first, &xml_cut);
         // The posts of each batch's prefetch, with its first query (`query_warnings::query_posts`).
         let mut prefetch_posts = Vec::new();
-        let (mut query_warning_lines, mut later_lines) = own_query_warnings(
+        let (mut query_warning_lines, mut later_lines, mut messages) = own_query_warnings(
             queries,
             &query_validity,
             &query_batch_skipped,
@@ -3454,7 +3470,7 @@ fn search(
             pssm.as_deref(),
             args.first_query_ordinal,
             &query_input,
-            (result_warnings, later),
+            (result_warnings, later, outputs.observer.is_some()),
         );
         // The query batches that were read and searched, by their searched queries (the batches
         // before a database failure or a reader stop): each is reported.
@@ -3745,6 +3761,9 @@ fn search(
                 );
                 query_warning_lines.truncate(at);
                 later_lines.truncate(at);
+                if let Some(messages) = messages.as_mut() {
+                    messages.truncate(at);
+                }
                 batch_spans.retain(|batch| batch.end <= at);
                 failed = Some((span, error));
                 (&queries[..at], None)
@@ -3984,6 +4003,7 @@ fn search(
                 identity_warned,
                 filtered_empty,
                 pssm: pssm.is_some(),
+                messages: messages.as_ref(),
             },
             xml_taxa,
             args.out.as_deref(),

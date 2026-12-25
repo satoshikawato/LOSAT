@@ -11552,7 +11552,7 @@ fn run_in_pool(
                 .step_by(2)
                 .enumerate()
             {
-                if !result_warnings && !keeps_later {
+                if !result_warnings && !keeps_later && outputs.observer.is_none() {
                     continue;
                 }
                 let mut messages = Vec::new();
@@ -11565,6 +11565,19 @@ fn run_in_pool(
                 if batch.searched && filtered_empty {
                     messages
                         .push(crate::report::query_warnings::EMPTY_DATABASE_MESSAGE.to_string());
+                }
+                if messages.is_empty() {
+                    continue;
+                }
+                // The query's index among the searched queries of the run, as `query_stats`'.
+                if let Some(observer) = outputs.observer.as_deref_mut() {
+                    observer.query_messages(
+                        start + index,
+                        crate::report::query_warnings::search_messages(&messages),
+                    );
+                    if !result_warnings && !keeps_later {
+                        continue;
+                    }
                 }
                 let text = query_warning(
                     args.app().ncbi_name(),

@@ -13278,6 +13278,8 @@ struct CallPrefetch<'a> {
     output_format_start: Option<Instant>,
     query_warning_lines: Vec<Vec<u8>>,
     kept: Option<Vec<Vec<u8>>>,
+    /// The queries' messages for the caller's observer (`report_prep::query_warning_lines`).
+    observed_messages: crate::report::query_warnings::KeptMessages,
     phi_messages: Option<Vec<Vec<String>>>,
     phi_result_warnings: Option<Vec<Vec<u8>>>,
     prefetched: report_prep::ReportedPrefetch,
@@ -14717,7 +14719,8 @@ fn prefetch_call<'a>(
         gapped_params: &gapped_params,
         phi: phi_call.as_ref(),
     };
-    let (mut query_warning_lines, kept) = report_prep::query_warning_lines(&prep);
+    let (mut query_warning_lines, kept, observed_messages) =
+        report_prep::query_warning_lines(&prep);
     // PHI-BLAST's reports (`report_write::write_phi_report`) with each query's messages.
     let phi_messages = phi_call
         .as_ref()
@@ -15292,6 +15295,7 @@ fn prefetch_call<'a>(
         output_format_start,
         query_warning_lines,
         kept,
+        observed_messages,
         phi_messages,
         phi_result_warnings,
         prefetched,
@@ -15388,6 +15392,7 @@ fn report_call(
         output_format_start,
         mut query_warning_lines,
         kept,
+        observed_messages,
         phi_messages,
         phi_result_warnings,
         prefetched,
@@ -15599,6 +15604,17 @@ fn report_call(
     if let Some(observer) = observer.as_deref_mut() {
         for (q_idx, stats) in query_stats().into_iter().enumerate() {
             observer.query_stats(q_idx, stats);
+        }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:257-293
+        // The messages of each query's result: PHI-BLAST's report's, or those of the warnings.
+        observed_messages.hand_over(observer);
+        for (q_idx, messages) in phi_messages.iter().flatten().enumerate() {
+            if !messages.is_empty() {
+                observer.query_messages(
+                    q_idx,
+                    crate::report::query_warnings::search_messages(messages),
+                );
+            }
         }
     }
     let rps_request_spaces = rps_request_spaces(

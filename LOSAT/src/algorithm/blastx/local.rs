@@ -1126,11 +1126,20 @@ fn write_run(
             false => None,
         };
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-89
-        // The statistics of each query of the batch for the observer.
+        // The statistics and the messages of each query of the batch for the observer.
         if let Some(observer) = observer.as_deref_mut() {
+            let scopes = query_scopes.borrow();
             super::blast_xml::observe_query_stats(
                 search_options,
                 results,
+                (
+                    queries,
+                    crate::blastinput::query_batch::repeat_slice_from(
+                        scopes
+                            .as_ref()
+                            .map(|scopes| scopes.numbered_from(queries_before)),
+                    ),
+                ),
                 queries_before,
                 &mut *observer,
             );

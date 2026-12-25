@@ -133,3 +133,81 @@ fn the_pool_bounds_its_idle_sets_and_frees_the_oldest_first() {
         (vec![(50, 2 * mib), (10, 4000)], 2 * mib + 4000)
     );
 }
+
+/// An idle set of each key in `pools`, taken before for a group of `n` HSPs and counted with `n`
+/// touched bytes.
+fn give_both(pools: &XLinkPools, n: usize) {
+    pools.narrow.give(marked(n, n), n);
+    let wide = XLinkScratch::<u128> {
+        most: n,
+        touched: n,
+        ..XLinkScratch::default()
+    };
+    pools.wide.give(wide, n);
+}
+
+type IdleState = (Vec<(usize, usize)>, usize);
+
+/// `idle_state` of both pools.
+fn idle_of_both(pools: &XLinkPools) -> (IdleState, IdleState) {
+    (pools.narrow.idle_state(), pools.wide.idle_state())
+}
+
+/// Both pools without an idle set.
+const NONE_IDLE: (IdleState, IdleState) = ((Vec::new(), 0), (Vec::new(), 0));
+
+// No NCBI counterpart: how long the idle sets stay.
+/// The idle sets of both pools stay while a linking call is in flight and are freed when the last
+/// call in flight drops its value; the count of calls in flight is then 0, and a later call starts
+/// from empty pools. Elsewhere than 64-bit glibc the pools keep no set.
+#[test]
+fn the_last_call_in_flight_frees_the_idle_sets_of_both_pools() {
+    let pools = XLinkPools::new(bound_3_mib);
+    let kept = |sets: Vec<(usize, usize)>| {
+        if X_MAPPED_ALLOCATOR {
+            let touched = sets.iter().map(|s| s.1).sum::<usize>();
+            (sets, touched)
+        } else {
+            (vec![], 0)
+        }
+    };
+    let outer = pools.call();
+    let inner = pools.call();
+    assert_eq!(pools.calls(), 2);
+    give_both(&pools, 10);
+    give_both(&pools, 20);
+    drop(inner);
+    assert_eq!(pools.calls(), 1);
+    let both = kept(vec![(10, 10), (20, 20)]);
+    assert_eq!(idle_of_both(&pools), (both.clone(), both));
+    drop(outer);
+    assert_eq!(pools.calls(), 0);
+    assert_eq!(idle_of_both(&pools), NONE_IDLE);
+
+    let again = pools.call();
+    assert_eq!(pools.calls(), 1);
+    give_both(&pools, 30);
+    let one = kept(vec![(30, 30)]);
+    assert_eq!(idle_of_both(&pools), (one.clone(), one));
+    drop(again);
+    assert_eq!(pools.calls(), 0);
+    assert_eq!(idle_of_both(&pools), NONE_IDLE);
+}
+
+// No NCBI counterpart: how long the idle sets stay.
+/// A linking call that unwinds counts itself out as one that returns: the count of calls in
+/// flight goes back to 0 and the idle sets of both pools are freed.
+#[cfg(panic = "unwind")]
+#[test]
+fn a_call_that_unwinds_counts_out_and_frees_the_idle_sets() {
+    let pools = XLinkPools::new(bound_3_mib);
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _call = pools.call();
+        give_both(&pools, 40);
+        assert_eq!(pools.calls(), 1);
+        panic!("a linking call that unwinds (expected by this test)");
+    }));
+    assert!(unwound.is_err());
+    assert_eq!(pools.calls(), 0);
+    assert_eq!(idle_of_both(&pools), NONE_IDLE);
+}

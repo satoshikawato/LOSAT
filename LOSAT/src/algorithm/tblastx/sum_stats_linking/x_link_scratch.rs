@@ -22,10 +22,18 @@
 //! glibc's largest mmap threshold, so that it is mapped and its free never raises the threshold
 //! (an array below that size comes from an arena, as before). The grid's hash map of index 0 is
 //! made per group, as before (hashbrown's table, whose capacity `x_reserve_mapped` cannot choose).
-//! The form is the same for every group size, thread count and input: the pool holds sets only
-//! while groups are linked or within its idle bound, and a set is taken and given once per group.
-//! Elsewhere than 64-bit glibc (`X_MAPPED_ALLOCATOR` false) the pool keeps nothing: every group
-//! gets a new set, as before.
+//!
+//! The idle sets live only while a linking call is in flight: each call holds an `XLinkCall`
+//! while its groups are linked (`x_link_slices::link_groups_as`), and when the last call in
+//! flight ends, by its return or by an unwind, the idle sets of both pools are freed. Kept from
+//! one call to the next, they stayed resident beside the main heap while the next subject was
+//! searched, where the arrays of dev's kernel had time-shared the heap with the other owners
+//! (TBLASTX `-subject`, one thread, ws on 2026-12-25, medians of three: max RSS 161.4 MiB with
+//! dev's arrays, 180.1 with the idle sets kept, 153.6 with them freed between calls).
+//! The form is the same for every group size, thread count and input: the pools hold sets only
+//! while a linking call is in flight, the idle ones within their bound, and a set is taken and
+//! given once per group. Elsewhere than 64-bit glibc (`X_MAPPED_ALLOCATOR` false) the pools keep
+//! nothing: every group gets a new set, as before.
 
 use std::cmp::Reverse;
 use std::sync::Mutex;
@@ -266,12 +274,70 @@ impl<K> XLinkPool<K> {
         drop(freed);
     }
 
+    /// Takes every idle set out of the pool (`XLinkCall`, which frees them).
+    fn take_idle(&self) -> Vec<XLinkScratch<K>> {
+        let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
+        idle.1 = 0;
+        std::mem::take(&mut idle.0)
+    }
+
     /// The idle sets' (largest group, touched bytes), oldest first, and the sum of their touched
     /// bytes (the unit tests).
     #[cfg(test)]
     pub(super) fn idle_state(&self) -> (Vec<(usize, usize)>, usize) {
         let idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
         (idle.0.iter().map(|s| (s.most, s.touched)).collect(), idle.1)
+    }
+}
+
+/// No NCBI counterpart: the pools of both keys (`narrow`: the u64 key's sets, `wide`: the u128
+/// key's) and the number of linking calls in flight, whose last one frees the idle sets of both
+/// (module documentation, "Memory").
+pub(super) struct XLinkPools {
+    pub(super) narrow: XLinkPool<u64>,
+    pub(super) wide: XLinkPool<u128>,
+    calls: Mutex<usize>,
+}
+
+impl XLinkPools {
+    /// Pools whose idle sets may hold `bound()` touched bytes each, with no call in flight.
+    pub(super) const fn new(bound: fn() -> usize) -> Self {
+        Self {
+            narrow: XLinkPool::new(bound),
+            wide: XLinkPool::new(bound),
+            calls: Mutex::new(0),
+        }
+    }
+
+    /// One more linking call in flight, until the `XLinkCall` is dropped.
+    pub(super) fn call(&self) -> XLinkCall<'_> {
+        *self.calls.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        XLinkCall(self)
+    }
+
+    /// The number of linking calls in flight (the unit tests).
+    #[cfg(test)]
+    pub(super) fn calls(&self) -> usize {
+        *self.calls.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// No NCBI counterpart: one linking call in flight (`XLinkPools::call`). Its drop, at the call's
+/// return or in an unwind, counts the call out; if it was the last call in flight, the idle sets
+/// of both pools are taken out under the count's lock, so that no call starts in between, and
+/// freed after it.
+#[must_use = "the call is in flight only while this value lives"]
+pub(crate) struct XLinkCall<'a>(&'a XLinkPools);
+
+impl Drop for XLinkCall<'_> {
+    fn drop(&mut self) {
+        let pools = self.0;
+        let freed = {
+            let mut calls = pools.calls.lock().unwrap_or_else(|e| e.into_inner());
+            *calls -= 1;
+            (*calls == 0).then(|| (pools.narrow.take_idle(), pools.wide.take_idle()))
+        };
+        drop(freed);
     }
 }
 

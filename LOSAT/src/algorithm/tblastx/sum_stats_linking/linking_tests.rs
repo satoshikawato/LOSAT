@@ -1473,7 +1473,9 @@ fn large_gaps_only_do_not_divide_by_the_gap_probability() {
     }
 }
 
-use crate::algorithm::tblastx::sum_stats_linking::linking_incr::x_poison_scratch_pools;
+use crate::algorithm::tblastx::sum_stats_linking::linking_incr::{
+    x_link_call, x_poison_scratch_pools,
+};
 
 /// A group of `n` HSPs near one diagonal (long chains) and elsewhere, from `seed`.
 fn scratch_test_group(seed: u64, n: usize) -> Vec<UngappedHit> {
@@ -1539,6 +1541,9 @@ fn incremental_kernel_gives_the_same_records_in_any_scratch_set() {
         .iter()
         .any(|linked| linked.contains("linked_set: true")));
     for wide_keys in [false, true] {
+        // A call in flight over the stale sets: the end of another test's linking call does not
+        // free them before these groups take them.
+        let _in_flight = x_link_call();
         x_poison_scratch_pools(1000);
         let options = IncrOptions {
             verify: false,

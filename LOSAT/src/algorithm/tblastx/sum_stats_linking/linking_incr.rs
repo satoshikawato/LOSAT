@@ -180,7 +180,8 @@
 //! The arrays of a group (some 200 bytes per HSP) come from a scratch set that the group takes
 //! from the pool of its key, shared by all threads, and gives back when it is linked
 //! (`x_link_scratch.rs`); `link_group` empties each array and fills it before the rounds, so a
-//! set's earlier contents and capacity change no value. The grid's hash map is made per group.
+//! set's earlier contents and capacity change no value. The idle sets of both keys are freed when
+//! no linking call is in flight (`x_link_call`). The grid's hash map is made per group.
 //!
 //! # Checking
 //!
@@ -211,7 +212,7 @@ use crate::utils::x_mapped::x_pool_idle_bytes;
 // "Memory").
 #[path = "x_link_scratch.rs"]
 mod x_link_scratch;
-use x_link_scratch::{x_room, x_set, XLinkPool, XLinkScratch};
+use x_link_scratch::{x_room, x_set, XLinkCall, XLinkPool, XLinkPools, XLinkScratch};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:465-467
 // The same expressions over the default gap_size and overlap_size of HSP linking.
@@ -354,7 +355,10 @@ impl LinkKey for u128 {
 }
 
 // No NCBI counterpart: the pool of `link_group`'s scratch sets of each key (module documentation,
-// "Memory"; x_link_scratch.rs), with the idle bound of `X_BYTES` (`x_pool_idle_bytes`).
+// "Memory"; x_link_scratch.rs), with the idle bound of `X_BYTES` (`x_pool_idle_bytes`), and the
+// linking calls in flight, whose last one frees the idle sets of both pools.
+static X_POOLS: XLinkPools = XLinkPools::new(x_pool_idle_bytes);
+
 /// A key whose groups take their scratch from a pool of their own.
 trait XScratchPool: LinkKey + 'static {
     fn x_pool() -> &'static XLinkPool<Self>;
@@ -362,16 +366,23 @@ trait XScratchPool: LinkKey + 'static {
 
 impl XScratchPool for u64 {
     fn x_pool() -> &'static XLinkPool<u64> {
-        static POOL: XLinkPool<u64> = XLinkPool::new(x_pool_idle_bytes);
-        &POOL
+        &X_POOLS.narrow
     }
 }
 
 impl XScratchPool for u128 {
     fn x_pool() -> &'static XLinkPool<u128> {
-        static POOL: XLinkPool<u128> = XLinkPool::new(x_pool_idle_bytes);
-        &POOL
+        &X_POOLS.wide
     }
+}
+
+// No NCBI counterpart: chooses only how long the idle scratch sets stay (module documentation,
+// "Memory"; x_link_scratch.rs).
+/// A linking call in flight, held while its groups are linked
+/// (`x_link_slices::link_groups_as`): when the last call in flight drops its value, at its return
+/// or in an unwind, the idle scratch sets of both keys are freed.
+pub(super) fn x_link_call() -> XLinkCall<'static> {
+    X_POOLS.call()
 }
 
 // No NCBI counterpart (the unit tests): stale values of `n` elements in every idle scratch set of

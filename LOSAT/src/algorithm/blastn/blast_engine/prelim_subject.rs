@@ -1447,6 +1447,8 @@ fn x_claim_subject_chunks<const UNGAPPED: bool, const HARD: bool>(
         job_ends.clear();
         job_ends.extend(1..=chunks.len());
     }
+    // the subject's jobs from this batch to its last chunk, as one stage (LOSAT_WASI_THREADS_DEBUG)
+    crate::utils::threading::report_stage("blastn", "subject_chunks", job_ends.len(), true);
     let (chunks, job_ends) = (&*chunks, &*job_ends);
     let soft_ranges = split_state.soft_ranges.as_slice();
     let new_scratches = || {
@@ -1635,12 +1637,19 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
                 if !use_parallel && x_strips && chunk_batch.len() > 1 {
                     crate::utils::xreach::x_reach!("LOSAT_X_BNFEWSUBJ", x_serial_chunks);
                 }
-                crate::utils::threading::report_stage(
-                    "blastn",
-                    "subject_chunks",
-                    jobs,
-                    jobs > 1 && !x_serial_chunks,
-                );
+                // EXPERIMENT (LOSAT_X_BNUNITS, stage D1): a batch of more than one job with the
+                // batch's registry goes, with the subject's chunks after it, to the ordered claim,
+                // which reports the stage with the subject's whole job count
+                // (`x_claim_subject_chunks`).
+                let x_units = batch.x_units.filter(|_| jobs > 1 && !x_serial_chunks);
+                if x_units.is_none() {
+                    crate::utils::threading::report_stage(
+                        "blastn",
+                        "subject_chunks",
+                        jobs,
+                        jobs > 1 && !x_serial_chunks,
+                    );
+                }
                 let soft_ranges = split_state.soft_ranges.as_slice();
                 if jobs == 1 || x_serial_chunks {
                     for chunk in chunk_batch.iter() {
@@ -1687,10 +1696,12 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
                         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:488-491
                         subject_scratch.prelim_hits = hits;
                     }
-                } else if let Some(units) = batch.x_units {
+                } else if let Some(units) = x_units {
                     // EXPERIMENT (LOSAT_X_BNUNITS, stage D1): this batch and the subject's
                     // chunks after it, claimed in order by this thread and the pool's, each list
-                    // merged as it comes in chunk order (`x_claim_subject_chunks`).
+                    // merged as it comes in chunk order (`x_claim_subject_chunks`): the switch's
+                    // side, on a pool of 2+ threads for a subject of more than one job.
+                    crate::utils::xreach::x_reach!("LOSAT_X_BNUNITS", true);
                     if !x_claim_subject_chunks::<UNGAPPED, HARD>(
                         scan,
                         subject,

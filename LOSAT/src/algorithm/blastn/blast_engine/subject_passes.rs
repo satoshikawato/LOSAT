@@ -356,8 +356,12 @@ impl SubjectPasses<'_> {
                     let threads = self.prelim_batch.parallel_pool.threads().max(1);
                     let window = threads * X_BNSTREAM_SUBJECTS_PER_THREAD;
                     self.prelim_batch.parallel_pool.install(|| {
-                        // `assist` false: the `LOSAT_X_BNHANDANY=0` loop's; with the switch every
-                        // thread that waits runs pending jobs, as on the `-db` path.
+                        // `assist` false: the `LOSAT_X_BNHANDANY=0` loop's owner and helpers run
+                        // pending jobs only with the batch's registry (EXPERIMENT
+                        // LOSAT_X_BNUNITS, stage D1); with LOSAT_X_BNHANDANY every thread that
+                        // waits runs pending jobs, as on the `-db` path, and with the registry
+                        // also before it claims a subject while a subject's chunk claims are
+                        // open (`x_bnunits::XUnits::claims_open`).
                         x_bnstream::search_in_order(
                             num_subjects,
                             window,

@@ -30,11 +30,14 @@
 //! letter fragments, ANIb's options) and a Kaptive-like one (a long sequence and 40 short ones,
 //! with masks for `-db_soft_mask`); and, for the ordered claim of a subject's chunks (stage D1,
 //! `x_bnunits::x_claim_chunks`), a database subject of three chunks by megablast and dc-megablast,
-//! with `-db_hard_mask`, and a subject of three chunks with `-lcase_masking`, at 2 and 16 threads.
-//! Cut from the plan's matrix (DESIGN.md of line PAUD D2) for the time of a debug build: the word
-//! sizes are the tasks' own (7 and 11 for blastn-short and blastn, no `-word_size`), 3 threads, 16
-//! threads beyond one case, `-db` beyond blastn and megablast, the other outfmts beyond the
-//! diagonal array's case, and the masks beyond one task each.
+//! with `-db_hard_mask`, and a subject of three chunks with `-lcase_masking`, at 2 and 16 threads,
+//! and a database subject of five chunks and a short one at 2 threads, unmasked and with
+//! `-db_hard_mask` (the claim takes the chunks after a full batch). Where a subject's chunks go to
+//! the ordered claim, the line's `live_max=` is at least 1 (the lists alive at once); elsewhere it
+//! is 0. Cut from the plan's matrix (DESIGN.md of line PAUD D2) for the time of a debug build: the
+//! word sizes are the tasks' own (7 and 11 for blastn-short and blastn, no `-word_size`), 3
+//! threads, 16 threads beyond four cases, `-db` beyond blastn and megablast, the other outfmts
+//! beyond the diagonal array's case, and the masks beyond one task each.
 //!
 //! The query is LC738874 (287 kb, longer than 8000 letters: the stages take the diagonal hash),
 //! and pieces of it. The subjects are LC738868 and LC738869 (two records), one record of 5.2 Mb
@@ -261,15 +264,16 @@ fn assert_same(report: &[u8], expected: &[u8], what: &str) {
 
 /// The counts of the `[X_STATS] BNUNITS` line of `stderr`: the chunks in the stages' scope on a
 /// pool and those whose stage ran from the start, from a split and not at all (`chunks=`,
-/// `at_start=`, `splits=`, `none=`); zeros without the line (no such chunk).
-fn bnunits(stderr: &str) -> [u64; 4] {
+/// `at_start=`, `splits=`, `none=`), and the most chunk hit lists of the ordered claims alive at
+/// once (`live_max=`); zeros without the line (no such chunk and no claim).
+fn bnunits(stderr: &str) -> [u64; 5] {
     let Some(line) = stderr
         .lines()
         .find(|line| line.starts_with("[X_STATS] BNUNITS "))
     else {
-        return [0; 4];
+        return [0; 5];
     };
-    ["chunks=", "at_start=", "splits=", "none="].map(|name| {
+    ["chunks=", "at_start=", "splits=", "none=", "live_max="].map(|name| {
         line.split_whitespace()
             .find_map(|field| field.strip_prefix(name))
             .and_then(|value| value.parse().ok())
@@ -279,15 +283,38 @@ fn bnunits(stderr: &str) -> [u64; 4] {
 
 /// The searches of one case, each with the report of the search at one thread (`expected`): the
 /// default search with LOSAT_X_STATS at each count of `threads`, whose `[X_STATS] BNUNITS` line
-/// counts `chunks` chunks (`None`: some) and, where the count is more than `busy` (the most
-/// threads the search's subjects and chunk tasks hold at once), a stage at the start or from a
-/// split; then the search with `LOSAT_X_BNUNITS=0` at the largest count, without the line.
-/// Returns `expected` and the standard error of the search with `=0`.
+/// counts `chunks` chunks (`None`: some), a chunk list of an ordered claim (`live_max=` at least
+/// 1: a subject of more than one chunk job, whose chunks go to the claim at two threads or more,
+/// `x_bnunits::x_claim_chunks`) and, where the count is more than `busy` (the most threads the
+/// search's subjects and chunk tasks hold at once), a stage at the start or from a split; then
+/// the search with `LOSAT_X_BNUNITS=0` at the largest count, without the line. Returns
+/// `expected` and the standard error of the search with `=0`.
 fn check(
     search: &Search<'_>,
     threads: &[u32],
     chunks: Option<u64>,
     busy: u32,
+) -> (Vec<u8>, String) {
+    check_claims(search, threads, chunks, busy, true)
+}
+
+/// `check` for a case whose subjects are one chunk job each: no ordered claim (`live_max=0`).
+fn check_unclaimed(
+    search: &Search<'_>,
+    threads: &[u32],
+    chunks: Option<u64>,
+    busy: u32,
+) -> (Vec<u8>, String) {
+    check_claims(search, threads, chunks, busy, false)
+}
+
+/// `check`, with an ordered claim on every run at two threads or more (`claimed`) or with none.
+fn check_claims(
+    search: &Search<'_>,
+    threads: &[u32],
+    chunks: Option<u64>,
+    busy: u32,
+    claimed: bool,
 ) -> (Vec<u8>, String) {
     let what = search.args.join(" ");
     let (expected, stderr) = search.run(1, &[]);
@@ -298,10 +325,21 @@ fn check(
     for &count in threads {
         let (report, stderr) = search.run(count, &[STATS]);
         assert_same(&report, &expected, &format!("{what} at {count} threads"));
-        let [counted, at_start, splits, _] = bnunits(&stderr);
+        let [counted, at_start, splits, _, live_max] = bnunits(&stderr);
         match chunks {
             Some(chunks) => assert_eq!(counted, chunks, "{what} at {count} threads: {stderr}"),
             None => assert!(counted > 0, "{what} at {count} threads: {stderr}"),
+        }
+        if claimed {
+            assert!(
+                live_max >= 1,
+                "{what} at {count} threads: no ordered claim: {stderr}"
+            );
+        } else {
+            assert_eq!(
+                live_max, 0,
+                "{what} at {count} threads: an ordered claim: {stderr}"
+            );
         }
         if count > busy {
             assert!(
@@ -317,7 +355,7 @@ fn check(
         &expected,
         &format!("{what} at {most} threads with {OFF:?}"),
     );
-    assert_eq!(bnunits(&stderr), [0; 4], "{what} with {OFF:?}: {stderr}");
+    assert_eq!(bnunits(&stderr), [0; 5], "{what} with {OFF:?}: {stderr}");
     (expected, stderr)
 }
 
@@ -330,7 +368,7 @@ fn two_subjects_case(task_args: &[&str]) {
         args: task_args,
         env: &[],
     };
-    check(&search, &[2, 4], Some(2), 2);
+    check_unclaimed(&search, &[2, 4], Some(2), 2);
 }
 
 #[test]
@@ -364,7 +402,7 @@ fn blastn_short_on_a_query_block_of_more_than_8000_letters() {
         args: &["-task", "blastn-short", "-evalue", "1e-5"],
         env: &[],
     };
-    check(&search, &[2, 4], Some(2), 2);
+    check_unclaimed(&search, &[2, 4], Some(2), 2);
 }
 
 // One subject of two chunks, 5 Mb and 0.2 Mb: its owner and its two chunk tasks hold three
@@ -431,7 +469,7 @@ fn a_short_query_with_the_diagonal_array_in_four_report_formats() {
             args: &["-task", "dc-megablast", "-outfmt", outfmt],
             env: &[],
         };
-        check(&search, &[4], Some(2), 2);
+        check_unclaimed(&search, &[4], Some(2), 2);
     }
 }
 
@@ -520,7 +558,7 @@ fn query_chunks_give_the_one_thread_report() {
         args: &["-task", "megablast"],
         env: &[("CHUNK_SIZE", "100000")],
     };
-    check(&search, &[4], None, u32::MAX);
+    check_unclaimed(&search, &[4], None, u32::MAX);
 }
 
 // pyani-like (ANIb): a database of a 1 kb sequence and a long one (LC738868), the query (LC738874)
@@ -562,7 +600,7 @@ fn a_pyani_like_database() {
         ],
         env: &[],
     };
-    check(&search, &[2, 4], None, 2);
+    check_unclaimed(&search, &[2, 4], None, 2);
 }
 
 // Kaptive-like: a database of a long sequence (LC738869, first) and 40 short ones (2,000 letters
@@ -596,7 +634,7 @@ fn a_kaptive_like_database_with_db_soft_mask() {
         args: &args,
         env: &[],
     };
-    let (expected, _) = check(&search, &[2, 4], None, u32::MAX);
+    let (expected, _) = check_unclaimed(&search, &[2, 4], None, u32::MAX);
     let unmasked = Search {
         args: &args[..2],
         ..search
@@ -680,4 +718,48 @@ fn lowercase_masking_on_a_subject_of_three_chunks() {
         env: &[],
     };
     check(&search, &[2, 16], Some(3), 4);
+}
+
+// The claim takes the chunks after a full batch (`prelim_subject::x_claim_subject_chunks`): a
+// database of `long_letters` four times (20.8 Mb, five chunks; the hits of the first copy again in
+// each later one) and LC738868, by megablast at 2 threads, whose batches hold four jobs: the first
+// batch goes to the claim with the fifth job cut after it, unmasked (a job per chunk) and with
+// `-db_hard_mask` (five ranges of more than 2.5 Mb, a job each: `x_cut_rest_jobs`). The long
+// subject's claim runs inside the pass over the database (`x_db_stream`, which finds the registry
+// on the pool). Catches a chunk of the rest lost, searched twice or merged out of order: each
+// report is the one-thread one and that of `=0`.
+#[test]
+fn the_claim_takes_the_chunks_after_a_full_batch() {
+    let records = [
+        ("long4", long_letters().repeat(4)),
+        ("LC738868", letters("LC738868.fasta")),
+    ];
+    let query = fasta("LC738874.fasta");
+    let (_input, db) = database(&records, None);
+    let search = Search {
+        query: &query,
+        target: Target::Db(&db),
+        args: &["-task", "megablast"],
+        env: &[],
+    };
+    let (unmasked, _) = check(&search, &[2], None, 2);
+    let masks: [(u32, &[(usize, usize)]); 1] = [(
+        1,
+        &[
+            (4_000_000, 4_009_999),
+            (8_000_000, 8_009_999),
+            (12_000_000, 12_009_999),
+            (16_000_000, 16_009_999),
+        ],
+    )];
+    let masks = mask_data(&masks);
+    let (_masked_input, masked_db) = database(&records, Some(masks.as_str()));
+    let search = Search {
+        query: &query,
+        target: Target::Db(&masked_db),
+        args: &["-task", "megablast", "-db_hard_mask", "11"],
+        env: &[],
+    };
+    let (masked, _) = check(&search, &[2], None, 2);
+    assert!(masked != unmasked, "the masks change nothing");
 }

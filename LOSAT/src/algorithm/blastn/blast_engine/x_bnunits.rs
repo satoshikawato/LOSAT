@@ -54,8 +54,9 @@
 //! batches' statements, so the subject's list is the batches' (NCBI's one-thread loop merges the
 //! chunks' lists in that order). A list leaves at its merge; `live_max=` of the line above counts
 //! the lists alive at once. The batch's registry (`XUnits`, attached to its pool) makes the
-//! threads of a pass over the subjects (`x_bnstream`) take such jobs before a new subject. With
-//! `=0`, and at one thread, the batches run as before.
+//! threads of a pass over the subjects (`x_bnstream`) take such jobs before a new subject while
+//! one is spawned and not yet started (`XUnits::claims_open`). With `=0`, and at one thread, the
+//! batches run as before.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
@@ -116,10 +117,11 @@ pub(super) fn count_chunk(s_id: &str, stage: ChunkStage) {
 }
 
 /// The `[X_STATS] BNUNITS` line (printed by `main` at exit) with LOSAT_X_STATS, when a chunk was
-/// counted or a disc stage took the chains: the chunks in the scope of a strips or partitioned
-/// stage on a pool (`count_chunk`), those whose stage ran from their start (`at_start`), from a
-/// later point (`splits`) or not at all (`none`), `CHAINS_FALLBACK`, and the most chunk hit
-/// lists alive at once in a batch whose chunks were claimed in order (`live_max`, `XUnits`).
+/// counted, a disc stage took the chains or a subject's chunks were claimed in order: the chunks
+/// in the scope of a strips or partitioned stage on a pool (`count_chunk`), those whose stage ran
+/// from their start (`at_start`), from a later point (`splits`) or not at all (`none`),
+/// `CHAINS_FALLBACK`, and the most chunk hit lists alive at once across one query batch's
+/// subjects, the largest over the run (`live_max`, `XUnits`).
 // No NCBI counterpart: prints the counters above; it does not change any value NCBI computes.
 pub(super) fn print_summary() {
     if crate::utils::xstats::on() {
@@ -129,7 +131,7 @@ pub(super) fn print_summary() {
         let chains_fallback = CHAINS_FALLBACK.load(Ordering::Relaxed);
         let live_max = LIVE_MAX.load(Ordering::Relaxed);
         let chunks = at_start + splits + none;
-        if chunks + chains_fallback > 0 {
+        if chunks + chains_fallback + live_max > 0 {
             crate::report::ostream::diag_line!(
                 "[X_STATS] BNUNITS chunks={chunks} at_start={at_start} splits={splits} none={none} \
                  chains_fallback={chains_fallback} live_max={live_max}"
@@ -493,8 +495,10 @@ impl ScanHook for SplitAt {
 /// `PrelimBatch::x_idle`: one count), is attached to the batch's pool
 /// (`SearchPool::x_with_ext`) so that the passes over the subjects find it, and counts the chunk
 /// hit lists alive at once (`live_max=` of `print_summary`'s line). A subject whose chunks go to
-/// the pool (`x_claim_chunks`) wakes the threads that wait in a pass (`wake`), which then take a
-/// pending job before a new subject (`x_bnstream::Window::participant`).
+/// the pool (`x_claim_chunks`) counts its claimant jobs from their spawn to their start (`open`)
+/// and wakes the threads that wait in a pass (`wake`); while one is open, a thread of a pass takes
+/// a pending job of the pool before a new subject (`claims_open`,
+/// `x_bnstream::Window::participant`), and with none, a new subject first, as before.
 pub(super) struct XUnits {
     idle: crate::utils::threading::XIdle,
     /// the chunk hit lists alive: from the claim of a chunk to its list's merge (or drop)
@@ -503,6 +507,12 @@ pub(super) struct XUnits {
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
     live: AtomicUsize,
+    /// the claimant jobs of `x_claim_chunks` spawned and not yet started
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    open: AtomicUsize,
 }
 
 impl XUnits {
@@ -515,6 +525,11 @@ impl XUnits {
                 any(not(target_arch = "wasm32"), feature = "wasm-threads")
             ))]
             live: AtomicUsize::new(0),
+            #[cfg(all(
+                feature = "parallel",
+                any(not(target_arch = "wasm32"), feature = "wasm-threads")
+            ))]
+            open: AtomicUsize::new(0),
         }
     }
 
@@ -542,6 +557,18 @@ impl XUnits {
     ))]
     pub(super) fn seq(&self) -> u64 {
         crate::utils::threading::x_flow_seq()
+    }
+
+    /// Whether a claimant job of `x_claim_chunks` was spawned and has not yet started: only then
+    /// does a thread of a pass run a pending job of the pool before it claims a new subject
+    /// (`x_bnstream::Window::participant`; any other pending job, such as a look-ahead helper,
+    /// it takes only where it finds no subject to claim).
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(super) fn claims_open(&self) -> bool {
+        self.open.load(Ordering::SeqCst) > 0
     }
 
     /// Waits for a `wake` after `seen`, or until `woken` (the pass moved), at most 1 ms
@@ -759,14 +786,16 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
 
 /// The search of a subject's chunks by the ordered claim (stage D1): `job_ends` as in
 /// `XChunkClaims`, claimed in order by this thread (the subject's) and by up to `threads - 1`
-/// claimant jobs of the pool (a scope's: they borrow this frame, which the scope outlives), each
-/// claimant with a state of its own (`new_state`, made at its first claim) for the chunks it
-/// claims (`search`: chunk index to list); each list merged into `merged` in chunk order by the
-/// thread that stores the list the merge waits for (`XChunkClaims::store`). A thread with no job
-/// left leaves; the scope's end waits for the claimants, running pending jobs of the pool
-/// meanwhile, never a pass's loop (those started before any item, `x_bnstream`). A panic in a
-/// chunk stops the claims, and the scope passes it on once the claimants have left. Returns
-/// `merged` and whether every list was merged (`false`: a merge was refused).
+/// claimant jobs of the pool (a scope's: they borrow this frame, which the scope outlives; each
+/// counted open from its spawn to its start, `XUnits::claims_open`), each claimant with a state
+/// of its own (`new_state`, made at its first claim) for the chunks it claims (`search`: chunk
+/// index to list); each list merged into `merged` in chunk order by the thread that stores the
+/// list the merge waits for (`XChunkClaims::store`). A thread with no job left leaves; the
+/// scope's end waits for the claimants, running pending jobs of the pool meanwhile, never a
+/// pass's loop (those started before any item, `x_bnstream`). A panic in a chunk stops the
+/// claims, and the scope passes it on once the claimants have left. Returns `merged` and whether
+/// every list was merged (`false`: the claims stopped at a refused merge; a list left behind
+/// without that is a panic).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -784,7 +813,13 @@ pub(super) fn x_claim_chunks<S, L: Send, M: Send>(
     rayon::scope(|scope| {
         let claims = &claims;
         for _ in 1..threads.min(job_ends.len()) {
-            scope.spawn(move |_| claims.claimant(new_state, search, merge));
+            // open from its spawn to its start (`XUnits::claims_open`); the scope runs every job
+            // it spawned, so the count is back to where it was when the scope ends
+            units.open.fetch_add(1, Ordering::SeqCst);
+            scope.spawn(move |_| {
+                units.open.fetch_sub(1, Ordering::SeqCst);
+                claims.claimant(new_state, search, merge)
+            });
         }
         units.wake();
         claims.claimant(new_state, search, merge);
@@ -800,14 +835,19 @@ pub(super) fn x_claim_chunks<S, L: Send, M: Send>(
             units.live_sub();
         }
     }
-    let every = !claims.stopped.load(Ordering::SeqCst)
-        && claims.merged.load(Ordering::SeqCst) == claims.slots.len();
+    let stopped = claims.stopped.load(Ordering::SeqCst);
+    // Every list is merged unless the claims stopped (`XChunkClaims::store`); a list left behind
+    // would end the subject without its hits and without a word.
+    assert!(
+        stopped || claims.merged.load(Ordering::SeqCst) == claims.slots.len(),
+        "x_claim_chunks: every list is merged"
+    );
     (
         claims
             .state
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner),
-        every,
+        !stopped,
     )
 }
 

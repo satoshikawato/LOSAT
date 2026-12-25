@@ -1960,9 +1960,10 @@ Rebuilding less:
   dc-megablast at 16 x0.928 (6, 0.865-0.946). User-space instructions x0.958-0.968 (megablast x0.73): the whole
   sequences' decoding is gone.
 - `LOSAT_X_BNUNITS=1` (BLASTN, the tasks whose seed stage has strips or partitions: PAIRPAR, PAIRPARNA, PAIRPARDISC,
-  PAIRPARDISCARR; `-subject` and `-db`, two or more threads; speed; in the strict set since 2026-12 from the pull
-  request that added it (perf/paud-d2-bnunits, evidence at the end of this entry); `=0` keeps the previous path) runs
-  the strips or the partitioned stage of a subject chunk whenever idle threads of the search pool can help
+  PAIRPARDISCARR, and for the ordered claim of stage D1 every task with a subject of more than one chunk job;
+  `-subject` and `-db`, two or more threads; speed; in the strict set since 2026-12 from the pull request that added
+  it (perf/paud-d2-bnunits, evidence at the end of this entry); `=0` keeps the previous path) runs the strips or the
+  partitioned stage of a subject chunk whenever idle threads of the search pool can help
   (`blastn/blast_engine/x_bnunits.rs`; the idle count `utils::threading::XIdle`): at the chunk's start
   with the threads idle then, or, when none was, from the grid point of the chunk's reference scan where a thread
   became idle (the scan asks before each segment of 16,384 grid points, and the stage takes the rest of the chunk on
@@ -1975,19 +1976,22 @@ Rebuilding less:
   `LOSAT_X_BNFEWSUBJ` gives a `-subject` search its serial shapes (the previous path; that switch acts only then); a
   search on one thread runs this arm in both settings. `x_reach!` marks the switch's side where a chunk is in the
   scope of a strips or partitioned stage on a pool (it took the stage at its start, or its reference scan ran with
-  helpers that asked for idle threads), the reference side where a dc-megablast chunk in the scope of PAIRPARDISC /
-  PAIRPARDISCARR has no pool (`LOSAT_X_BNDCONE`'s one-thread stage; the other stages have none without a pool).
+  helpers that asked for idle threads) and where a subject's chunks go to the ordered claim (stage D1, below), the
+  reference side where a dc-megablast chunk in the scope of PAIRPARDISC / PAIRPARDISCARR has no pool
+  (`LOSAT_X_BNDCONE`'s one-thread stage; the other stages have none without a pool).
   Stage D1: with the switch on a pool, a subject whose chunks go to the pool in a batch of more than one job hands
   them, from that batch to its last chunk, to an ordered claim (`x_bnunits::x_claim_chunks`): the subject's thread and
   claimant jobs of the pool claim the jobs in chunk order, and the thread that stores the list the merge waits for
-  merges the lists in chunk order with the batches' statements, so the subject's list is the batches'; a thread of a
-  pass over the subjects runs such a job before it claims a new subject. With `=0`, and on one thread, the batches run
+  merges the lists in chunk order with the batches' statements, so the subject's list is the batches'. While a
+  claimant job is spawned and not yet started, a thread of a pass over the subjects runs a pending job of the pool
+  before it claims a new subject; with none, it claims first, as before. With `=0`, and on one thread, the batches run
   as before.
   With `LOSAT_X_STATS`, `[X_STATS] BNUNITS chunks= at_start= splits= none= chains_fallback= live_max=` gives those
   chunks on a pool (the switch's side), how many of their stages ran from the start, from a later point or not at all,
   the disc stages from a later point that took the chains instead of `LOSAT_X_DCLATEST`'s maps, and the most chunk
-  hit lists alive at once in an ordered claim (from a chunk's claim to its list's merge). Evidence of the gain and of the unchanged reports: the pull request's p4ab and timed
-  tables (pending).
+  hit lists alive at once (from a chunk's claim to its list's merge) across one query batch's subjects, the largest
+  over the run; the line is printed when any of these is above zero. Evidence of the gain and of the unchanged
+  reports: the pull request's p4ab and timed tables (pending).
 - `LOSAT_X_DBIDXREAD=1` (every program's `-db`, memory; in the strict set since 2026-10-19 (perf/db-index-pread, evidence
   at the end of this entry): on unless it is `0`) the index file of each volume
   (`.pin` / `.nin`) stays open after the volume is opened, and the reader reads the ranges of its offset arrays that it

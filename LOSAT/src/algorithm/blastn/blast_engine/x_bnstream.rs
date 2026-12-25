@@ -37,11 +37,12 @@
 //! and yielding (`Window::owner`), as before.
 //!
 //! EXPERIMENT (LOSAT_X_BNUNITS, stage D1): with the batch's registry (`Window::units`,
-//! `x_bnunits::XUnits`), a participant runs a pending job of the pool before it claims an item (a
-//! claimant of a subject's chunks, `x_bnunits::x_claim_chunks`, or a helper job of a nested stage;
-//! both end on their own) and, with nothing to do, waits on the registry's wakeup
-//! (`XUnits::wait`, at most 1 ms; `Window::wake` wakes it too) in place of `Window::sleep`; the
-//! owner and the helpers of `=0` run pending jobs while they wait, whatever `assist` says.
+//! `x_bnunits::XUnits`), a participant runs a pending job of the pool before it claims an item
+//! while a subject's chunk claims have a claimant job spawned and not yet started
+//! (`XUnits::claims_open`, `x_bnunits::x_claim_chunks`; with none, it claims first, as without
+//! the registry) and, with nothing to do, waits on the registry's wakeup (`XUnits::wait`, at most
+//! 1 ms; `Window::wake` wakes it too) in place of `Window::sleep`; the owner and the helpers of
+//! LOSAT_X_BNHANDANY=0 run pending jobs where they find no item to claim, whatever `assist` says.
 
 use std::sync::atomic::{fence, AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -86,8 +87,9 @@ struct Window<'a, R> {
     sleepers: AtomicUsize,
     parked: Mutex<Vec<std::thread::Thread>>,
     /// EXPERIMENT (LOSAT_X_BNUNITS, stage D1): the batch's registry (`x_bnunits::XUnits`), with
-    /// which a thread of the pass runs a pending job of the pool before it claims an item, and
-    /// sleeps until the registry or the window wakes it (`Window::participant`).
+    /// which a thread of the pass runs a pending job of the pool before it claims an item while a
+    /// subject's chunk claims are open (`XUnits::claims_open`), and sleeps until the registry or
+    /// the window wakes it (`Window::participant`).
     units: Option<&'a super::x_bnunits::XUnits>,
 }
 
@@ -308,7 +310,10 @@ impl<'a, R> Window<'a, R> {
     /// LOSAT_X_BNHANDANY: every thread of the pass. It searches the items it claims and hands the
     /// results over when the one at the start of the window is there (`hand_over_ready`); with
     /// no item to claim it runs a pending job of the pool, else sleeps until the window moves; it
-    /// leaves when no item is left, or when a search or a hand-over failed.
+    /// leaves when no item is left, or when a search or a hand-over failed. EXPERIMENT
+    /// (LOSAT_X_BNUNITS, stage D1): with the batch's registry it also runs a pending job before
+    /// it claims an item while a subject's chunk claims have a claimant job spawned and not yet
+    /// started (`XUnits::claims_open`), and sleeps on the registry's wakeup.
     fn participant<S>(
         &self,
         init: &impl Fn() -> S,
@@ -324,12 +329,16 @@ impl<'a, R> Window<'a, R> {
                 return;
             }
             let seen = self.wakes.load(Ordering::SeqCst);
-            // EXPERIMENT (LOSAT_X_BNUNITS, stage D1): with the batch's registry, a pending job of
-            // the pool first (a helper job of a wide stage, or a claimant of a subject's chunks,
-            // `x_bnunits::x_claim_chunks`), then a new item; the registry's generation is read
-            // first, so that a subject that hands its chunks out after it ends the sleep below.
+            // EXPERIMENT (LOSAT_X_BNUNITS, stage D1): while a claimant job of a subject's chunks
+            // is spawned and not yet started (`x_bnunits::x_claim_chunks`), a pending job of the
+            // pool first (the claimant, or another job queued with it), then a new item; with
+            // none open, a new item first and a pending job only where there is none to claim
+            // (`Claim::Full`), as without the registry, so that no thread with a subject to claim
+            // takes a job that waits for a loop of its own (a look-ahead helper,
+            // `utils::xahead::with_helpers`). The registry's generation is read first, so that a
+            // subject that hands its chunks out after it ends the sleep below.
             let units_seen = self.units.map(|units| units.seq());
-            if self.units.is_some() && run_pending_job() {
+            if self.units.is_some_and(|units| units.claims_open()) && run_pending_job() {
                 idle = 0;
                 micros = 20;
                 continue;
@@ -535,9 +544,11 @@ fn nap(micros: u64) {
 /// on the thread that stores the result at the start of the window (module documentation); with
 /// `=0`, on one thread (the owner). At most `window` items past the last one handed over are
 /// claimed. A thread that waits runs the pool's pending jobs first: with LOSAT_X_BNHANDANY
-/// always, with `=0` only with `assist` (module documentation). Call it from a thread of the
-/// search pool (`SearchPool::install`); outside a pool, or in a pool of one thread, the items are
-/// searched and handed over one at a time on this thread.
+/// always, with `=0` only with `assist` or with the batch's registry `units` (EXPERIMENT
+/// LOSAT_X_BNUNITS, stage D1, with which a participant of LOSAT_X_BNHANDANY also runs one
+/// before it claims an item while a subject's chunk claims are open; module documentation).
+/// Call it from a thread of the search pool (`SearchPool::install`); outside a pool, or in a
+/// pool of one thread, the items are searched and handed over one at a time on this thread.
 ///
 /// The threads run their loops as one broadcast job each, not as jobs that a thread may steal:
 /// a thread that waits inside a search (a nested parallel stage) runs only stolen jobs that end

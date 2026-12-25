@@ -836,3 +836,120 @@ fn hand_any_a_thread_with_no_item_left_leaves_the_pass() {
         );
     }
 }
+
+// EXPERIMENT (LOSAT_X_BNUNITS, stage D1): with the batch's registry and no chunk claim open, a
+// participant claims a new item before it runs a pending job of the pool, as without the registry.
+// Item 0 queues a job (the second half of a `rayon::join`, as a look-ahead helper is queued) and
+// waits until item 2 has started; item 1, on the other thread, waits until that job is queued, so
+// that its thread comes back to its loop with the job pending and item 2 to claim. Catches a
+// pending job run before every claim: the job would run (and, a look-ahead helper, wait for its
+// loop's end) before item 2 is claimed.
+#[test]
+fn units_a_new_item_comes_before_a_pending_job_with_no_claim_open() {
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    let wait_for = |flag: &AtomicBool| {
+        let start = Instant::now();
+        while !flag.load(Ordering::SeqCst) && start.elapsed() < Duration::from_secs(60) {
+            std::thread::yield_now();
+        }
+    };
+    for _ in 0..8 {
+        let units = super::super::x_bnunits::XUnits::new(2);
+        let (queued, item_2) = (AtomicBool::new(false), AtomicBool::new(false));
+        let job_saw_item_2 = Mutex::new(None);
+        let search = |_: &mut (), i: usize| -> usize {
+            match i {
+                0 => {
+                    rayon::join(
+                        || {
+                            queued.store(true, Ordering::SeqCst);
+                            wait_for(&item_2);
+                        },
+                        || {
+                            *job_saw_item_2.lock().unwrap() = Some(item_2.load(Ordering::SeqCst));
+                        },
+                    );
+                }
+                1 => wait_for(&queued),
+                _ => item_2.store(true, Ordering::SeqCst),
+            }
+            i
+        };
+        let handed = pool(2).install(|| {
+            let mut handed: Vec<usize> = Vec::new();
+            let mut shared = Window::new(3, 3, false, None);
+            shared.units = Some(&units);
+            drive(true, shared, &|| (), &search, &mut |i, _| handed.push(i));
+            handed
+        });
+        assert_eq!(handed, vec![0, 1, 2]);
+        assert_eq!(
+            job_saw_item_2.into_inner().unwrap(),
+            Some(true),
+            "the pending job ran before item 2 was claimed"
+        );
+    }
+}
+
+// EXPERIMENT (LOSAT_X_BNUNITS, stage D1): items that hand their chunks to the ordered claim
+// (`x_bnunits::x_claim_chunks`, one to six jobs) in a pass with the batch's registry, at 2 to 4
+// threads, with LOSAT_X_BNHANDANY and with `=0`: every item is handed over once in item order with
+// its chunks' lists merged in chunk order, no claimant job is left open, and the passes end within
+// the test's timeout. Catches a claim inside a pass that hangs (a claimant job that no thread
+// takes, a thread of the pass held in a claim's wait) and a claim or a merge out of order.
+#[test]
+fn units_items_with_ordered_claims_hand_over_in_order_without_a_hang() {
+    use super::super::x_bnunits::{x_claim_chunks, XUnits};
+    use std::sync::mpsc::RecvTimeoutError;
+    use std::time::Duration;
+    let chunk = |i: usize, c: usize| work(i * 100 + c);
+    let want: Vec<(usize, Vec<u64>)> = (0..40)
+        .map(|i| (i, (0..1 + i % 6).map(|c| chunk(i, c)).collect()))
+        .collect();
+    let (send, receive) = std::sync::mpsc::channel();
+    let passes = std::thread::spawn(move || {
+        for hand_any in [true, false] {
+            for threads in 2..=4usize {
+                let units = XUnits::new(threads);
+                let search = |_: &mut (), i: usize| -> Vec<u64> {
+                    let job_ends: Vec<usize> = (1..=1 + i % 6).collect();
+                    let (merged, every) = x_claim_chunks(
+                        &units,
+                        &job_ends,
+                        threads,
+                        &|| (),
+                        &|_: &mut (), c: usize| chunk(i, c),
+                        Vec::<u64>::new(),
+                        &|merged: &mut Vec<u64>, _: usize, list: u64| {
+                            merged.push(list);
+                            true
+                        },
+                    );
+                    assert!(every, "item {i}: every list merged");
+                    merged
+                };
+                let handed = pool(threads).install(|| {
+                    let mut handed: Vec<(usize, Vec<u64>)> = Vec::new();
+                    let mut shared = Window::new(40, 2 * threads, false, None);
+                    shared.units = Some(&units);
+                    drive(hand_any, shared, &|| (), &search, &mut |i, merged| {
+                        handed.push((i, merged))
+                    });
+                    handed
+                });
+                assert_eq!(handed, want, "hand_any {hand_any} threads {threads}");
+                assert!(!units.claims_open(), "every claimant job started");
+            }
+        }
+        send.send(()).unwrap();
+    });
+    match receive.recv_timeout(Duration::from_secs(300)) {
+        Ok(()) => passes.join().unwrap(),
+        Err(RecvTimeoutError::Disconnected) => {
+            std::panic::resume_unwind(passes.join().unwrap_err())
+        }
+        Err(RecvTimeoutError::Timeout) => panic!("a pass with ordered claims did not end in 300 s"),
+    }
+}

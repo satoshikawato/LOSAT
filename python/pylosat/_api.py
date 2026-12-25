@@ -271,7 +271,7 @@ def _rounds(rows: Iterable[_RoundsRow]) -> list[QueryRounds]:
 @dataclass(frozen=True)
 class SubjectHits:
     """The consecutive HSPs of one query against one subject in one round (`QueryHits.subjects`):
-    with `phi_pattern`, round 1 can give one subject several."""
+    with `phi_pattern`, round 1 can give one subject several entries."""
 
     q_idx: int
     s_idx: int
@@ -311,8 +311,8 @@ class QueryHits:
         """The first entry from `subjects()` for subject `s_idx`, or `None` if it has no HSPs.
 
         In multi-round `psiblast`, its round is the first round in this view with hits for
-        `s_idx`. With `phi_pattern`, round 1 can list `s_idx` in several entries; when round 1
-        found it, this one starts with the HSPs of the first pattern occurrence that found it.
+        `s_idx`. With `phi_pattern`, round 1 can list `s_idx` in several entries; when its round
+        is 1, this one starts with the HSPs of the first pattern occurrence that found it.
         """
         return next((hits for hits in self.subjects() if hits.s_idx == s_idx), None)
 

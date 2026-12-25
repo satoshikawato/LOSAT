@@ -202,7 +202,7 @@ for q in outcome.queries():
         print(q.q_idx, s.s_idx, s.round, s.hsps[0].subject_id, f"{covered}/{slen}", f"{cov:.1%}")
 ```
 
-Merging overlapping or touching intervals counts each covered subject position once, in the subject's nucleotide or residue unit for that program, over the whole record also with `subject_loc` ([Coordinates and lengths](#coordinates-and-lengths)). `QueryHits.subjects()` can list one subject in several entries ([Top subjects of each query](#top-subjects-of-each-query)); to count it once, group `q.hsps` by `s_idx` and `round` yourself.
+Merging overlapping or touching intervals counts each covered subject position once, in the subject's nucleotide or residue unit for that program, over the whole record also with `subject_loc` ([Coordinates and lengths](#coordinates-and-lengths)). `QueryHits.subjects()` can list one subject in several entries ([Top subjects of each query](#top-subjects-of-each-query)); to count it once per round, group `q.hsps` by `s_idx` and `round` yourself.
 
 ### Re-formatting a saved archive
 

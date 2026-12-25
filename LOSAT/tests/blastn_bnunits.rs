@@ -671,10 +671,11 @@ fn a_database_subject_of_three_chunks() {
     }
 }
 
-// `-db_hard_mask` on the database subject of three chunks with masks that cut it into four
-// ranges (the hard-masked instance, `HARD`: its chunks are the ranges', and the first two make one
-// job of 3.99 Mb, `next_chunk_batch`): the masks change the report, which is the one-thread one at
-// 2 and 16 threads and with `=0`.
+// `-db_hard_mask` on the database subject of three chunks with masks that cut it into five
+// ranges (the hard-masked instance, `HARD`: its chunks are the ranges', and they make three jobs
+// of 3.99, 2.89 and 3.35 Mb, `next_chunk_batch`): the mask at 5.3 Mb lies in the second copy's
+// LC738868 and drops its hits there (the others lie in filler), so the masks change the report,
+// which is the one-thread one at 2 and 16 threads and with `=0`.
 #[test]
 fn db_hard_mask_on_a_database_subject_of_three_chunks() {
     let masks: [(u32, &[(usize, usize)]); 1] = [(
@@ -682,6 +683,7 @@ fn db_hard_mask_on_a_database_subject_of_three_chunks() {
         &[
             (1_000_000, 1_009_999),
             (4_000_000, 4_099_999),
+            (5_300_000, 5_309_999),
             (7_000_000, 7_049_999),
         ],
     )];
@@ -725,8 +727,10 @@ fn lowercase_masking_on_a_subject_of_three_chunks() {
 // the first copy again in each later one, and LC738868's at the end, in the fifth chunk, the one
 // the rest cuts) and LC738868, by megablast at 2 threads, whose batches hold four jobs: the first
 // batch goes to the claim with the fifth job cut after it, unmasked (a job per chunk) and with
-// `-db_hard_mask` (five ranges of 2.5-5 Mb, a job each: `x_cut_rest_jobs`; the fifth range holds
-// the fourth copy's LC738869 and the last LC738868). The long subject's claim runs inside the pass
+// `-db_hard_mask` (six ranges, five jobs of 3.99-4.80 Mb: `x_cut_rest_jobs`; the mask at 15.7 Mb
+// lies in the fourth copy's LC738868 and drops its hits there, so the masks change the report; the
+// fourth and fifth ranges make one job; the sixth range, the rest's job, holds the fourth copy's
+// LC738869 and the last LC738868). The long subject's claim runs inside the pass
 // over the database (`x_db_stream`, which finds the registry on the pool). Catches a chunk of the
 // rest lost, searched twice or merged out of order: each report is the one-thread one and that of
 // `=0`, and the rest's job has hits.
@@ -754,6 +758,7 @@ fn the_claim_takes_the_chunks_after_a_full_batch() {
             (4_000_000, 4_009_999),
             (8_000_000, 8_009_999),
             (12_000_000, 12_009_999),
+            (15_700_000, 15_709_999),
             (16_300_000, 16_309_999),
         ],
     )];

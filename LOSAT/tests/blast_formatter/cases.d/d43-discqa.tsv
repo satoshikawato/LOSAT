@@ -177,3 +177,23 @@ d43q_m1_3d_bl2_disc_bdl	-archive in/d43q_bl2_disc_bdl_def_line.asn -num_descript
 d43q_m1_1dh_bl2_disc_bdl	-archive in/d43q_bl2_disc_bdl_def_line.asn -num_descriptions 0 -outfmt 1 -html
 d43q_m1_2dh_bl2_disc_bdl	-archive in/d43q_bl2_disc_bdl_def_line.asn -num_descriptions 0 -outfmt 2 -html
 d43q_m1_4dh_bl2_disc_bdl	-archive in/d43q_bl2_disc_bdl_def_line.asn -num_descriptions 0 -outfmt 4 -html
+# The sorted description table (-sorthits), u3: NCBI BLAST+ 2.17.0 puts consecutive Seq-aligns whose subject ids Match
+# (emb||LOCUSY, gb||LOCUSY) on one line and counts lines. in/d43q_u3_sort_def_line.asn (-sorthits 3 makes the two
+# adjacent) and in/d43q_u3_adj_def_line.asn (adjacent in the archive). Every row ends rc 1 at the closing archive; the
+# 803.7 posts show that Subject_2's ASN1_BlastDefLine was read (absent in _0_nd1_s3, _adj_0_nd1, _adj_0_na1).
+# d43q_u3_adj_0 (-outfmt 0 defaults) is not here: it waits for #2271. u2 (in/d43q_u2_qq_def_line.asn, -outfmt 3):
+# NCBI ends rc 255 ("Proper row not found").
+d43q_u3_0_nd1_s3	-archive in/d43q_u3_sort_def_line.asn -outfmt 0 -num_alignments 0 -num_descriptions 1 -sorthits 3
+d43q_u3_0_nd2_s3	-archive in/d43q_u3_sort_def_line.asn -outfmt 0 -num_alignments 0 -num_descriptions 2 -sorthits 3
+d43q_u3_0_nd3_s3	-archive in/d43q_u3_sort_def_line.asn -outfmt 0 -num_alignments 0 -num_descriptions 3 -sorthits 3
+d43q_u3_0h_nd2_s3	-archive in/d43q_u3_sort_def_line.asn -outfmt 0 -num_alignments 0 -num_descriptions 2 -sorthits 3 -html
+d43q_u3_3_nd2_s3	-archive in/d43q_u3_sort_def_line.asn -outfmt 3 -num_descriptions 2 -sorthits 3
+d43q_u3_0_nd2	-archive in/d43q_u3_sort_def_line.asn -outfmt 0 -num_alignments 0 -num_descriptions 2
+d43q_u3_0_nd2_s4	-archive in/d43q_u3_sort_def_line.asn -outfmt 0 -num_alignments 0 -num_descriptions 2 -sorthits 4
+d43q_u3_adj_0_nd1	-archive in/d43q_u3_adj_def_line.asn -outfmt 0 -num_alignments 0 -num_descriptions 1
+d43q_u3_adj_0_nd2	-archive in/d43q_u3_adj_def_line.asn -outfmt 0 -num_alignments 0 -num_descriptions 2
+d43q_u3_adj_0h_nd2	-archive in/d43q_u3_adj_def_line.asn -outfmt 0 -num_alignments 0 -num_descriptions 2 -html
+d43q_u3_adj_0_nd2_s3	-archive in/d43q_u3_adj_def_line.asn -outfmt 0 -num_alignments 0 -num_descriptions 2 -sorthits 3
+d43q_u3_adj_0_na1	-archive in/d43q_u3_adj_def_line.asn -outfmt 0 -num_descriptions 0 -num_alignments 1
+d43q_u2_3dh_qq	-archive in/d43q_u2_qq_def_line.asn -num_descriptions 0 -outfmt 3 -html
+d43q_u2_3d_qq	-archive in/d43q_u2_qq_def_line.asn -num_descriptions 0 -outfmt 3

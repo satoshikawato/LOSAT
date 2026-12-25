@@ -316,6 +316,7 @@ Missing `.aux`/`.loo`/`.rps` and an `.aux` without a matrix name (empty, or its 
 | `rpsblast` database and alias-file refusals, or `-db` reported profile title byte outside `' '` to `'~'` | Refused, as in `rpsblast`. |
 | Multi-volume profile database whose merge of a query's hits across volumes would compare a hit without an E-value (such as an extreme `.aux` `K` of about `1.5e308` or more, or `-1.5e308` or less, with a high-scoring hit under composition-based statistics) | Refused `[undef]` at that query batch after its searches of every volume (whose own errors come first) and after the reports of the query batches before it, as in `rpsblast` (exit `1`, naming `LOSAT's RPSTBLASTN`). With `-comp_based_stats 0`, `rpstblastn` uses its matrix's `K` as in NCBI; otherwise profiles with `K` of `0` or negative (including a last `K` that is not a number, read as `0`), single-volume databases, and uncompared hits appended at the end of a merge are searched as in NCBI (subject to the `-use_sw_tback` endless-redo refusal above). |
 | `-comp_based_stats 0` hit on a profile with fewer `.psq` consensus letters than `.rps` columns when alignment starts at/past consensus end | Refused `[crash]` / `[undef]` for that query batch. |
+| Query > ~15 Mbp (a translated frame > 5,000,000 residues, searched in chunks of up to 5,000,000 residues overlapping by 100) when two alignments merged across a chunk overlap have 0 total profile length or a density-scaled score outside 32-bit `Int4` | Refused `[undef]` when reached, naming the query frame (exit `1`). |
 
 ## rpsbproc
 

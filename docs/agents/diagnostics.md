@@ -3051,7 +3051,9 @@ Rebuilding less:
   inlined, takes the candidates of every lookup table (the table of single letters of either width, and,
   since #2081, the compressed tables of blastp-fast and `-word_size` 5 to 7) for
   every word size (1 to 7; word size 3, the default, as an instance with the word loop's length a constant,
-  `two_hit_of::<3>`, the others with it read at run time, `two_hit`). The checks `x_ungapped_fast.rs` makes on every
+  `two_hit_of::<3>`, the others with it read at run time, `two_hit`), and the candidates of the scans of ranges
+  (`-lcase_masking` subjects with lower case, masked databases: `x_soft_subject::x_scan_two_hit_ranges`, `two_hit`
+  at every word size). The checks `x_ungapped_fast.rs` makes on every
   call are made once: residue codes below 32 and every context's X-drop in 1..=127 for a query block, a
   sentinel at each end for a subject (whose codes are NCBIstdaa's, below 28, from where it is made: the FASTA
   encoder writes no other, and the check of a database block, `database::prepare_search_block`, refuses a block
@@ -3066,8 +3068,7 @@ Rebuilding less:
   is longer than the matrix's table takes (`127 / M` letters for its largest score `M`, the check of
   `x_ungapped_fast::two_hit_of`; every matrix LOSAT reads takes 7) run the matrix's closure without the
   sentinel walks (`extend_two_hit_blosum62` with BLOSUM62, `extend_two_hit_table` with another matrix): those
-  are the bounds where the sentinel stop is exact. So do the scans of ranges (`-lcase_masking` subjects with
-  lower case, masked databases). A negative window (search strategies) and `-window_size 0` run the one-hit
+  are the bounds where the sentinel stop is exact. A negative window (search strategies) and `-window_size 0` run the one-hit
   extension, not the two-hit closures. BLASTX has its
   own switch, `LOSAT_X_BXUNGAPSENT`; its reference extension is `extend_two_hit_blosum62`, or with another
   matrix (item SC6b of line NP) `extend_two_hit` with that matrix.

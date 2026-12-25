@@ -1,0 +1,1 @@
+- BLASTP: searches of `-subject` sequences with lower-case letters under `-lcase_masking`, and of databases with masks (`-db_soft_mask`, `-db_hard_mask`), run the ungapped extension of other `blastp` searches, which is faster, with the same reports (`LOSAT_X_BPUNGAPSENT=0` runs the previous code).

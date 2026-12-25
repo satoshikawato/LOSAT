@@ -90,8 +90,8 @@ pub(super) struct BlastpPrelimKernel<'a> {
     pub(super) x_ungap_sent: &'a Option<XSentQuery>,
     /// Whether the run records the sides of its switches (`LOSAT_X_REACH`,
     /// `xreach::recording`), read once a call: the subject's marks of LOSAT_X_BPUNGAPSENT
-    /// (`x_sent_pair!`, `x_sent_ranges_mark!`) test it first, so that a run that records
-    /// nothing pays one test a subject there and no call.
+    /// (`x_sent_pair!`) test it first, so that a run that records nothing pays one test a
+    /// subject there and no call.
     pub(super) x_reach_recording: bool,
     pub(super) diag_mask: i32,
     pub(super) total_query_span: i32,
@@ -562,13 +562,38 @@ impl BlastpPrelimKernel<'_> {
                 })
             };
         }
-        // The scans of the ranges (`tables`, `-lcase_masking`) run the closure without the
-        // sentinel walks: their mark of the reference side, where the block passed its checks.
-        macro_rules! x_sent_ranges_mark {
-            () => {
-                if x_reach_recording && x_ungap_sent.is_some() {
-                    crate::utils::xreach::x_reach!("LOSAT_X_BPUNGAPSENT", false);
+        // The scan of the ranges `$ranges` on the diagonal table `$table` (`tables`: a masked
+        // database's sequence that is kept apart; `x_soft`: its other sequences and the
+        // `-lcase_masking` subjects), with the closure of the sentinel walks where the block and
+        // the subject pass their checks, as the scans of whole subjects below, else with
+        // `$candidate`. The ranges bound where a word starts, not the extension's walks, which
+        // read the whole subject up to its sentinels in both closures.
+        macro_rules! x_ranges_scan {
+            ($ranges:expr, $table:expr, $candidate:expr) => {
+                if let Some((sent_query, sent_subject)) = x_sent_pair!() {
+                    use blastp::x_ungapped_sent::two_hit;
+                    x_ranges_scan!(
+                        @with $ranges,
+                        $table,
+                        x_candidate_sent!(sent_query, sent_subject, two_hit)
+                    )
+                } else {
+                    x_ranges_scan!(@with $ranges, $table, $candidate)
                 }
+            };
+            (@with $ranges:expr, $table:expr, $closure:expr) => {
+                x_soft_subject::x_scan_two_hit_ranges(
+                    lookup,
+                    subject_sequence,
+                    subject.aa_len,
+                    $ranges,
+                    &mut scratch.offset_pairs,
+                    $table,
+                    subject_diag_offset,
+                    window,
+                    word_size,
+                    $closure,
+                )
             };
         }
         // The fused scan `$scan` of the table `$table` with the candidate closure `$candidate`.
@@ -601,35 +626,15 @@ impl BlastpPrelimKernel<'_> {
                 );
                 let x_candidate = x_candidate_of!(extend_two_hit_table, x_of);
                 if let Some(tables) = tables.as_deref_mut() {
-                    x_sent_ranges_mark!();
-                    x_soft_subject::x_scan_two_hit_ranges(
-                        lookup,
-                        subject_sequence,
-                        subject.aa_len,
-                        x_tables_ranges,
-                        &mut scratch.offset_pairs,
-                        tables,
-                        subject_diag_offset,
-                        window,
-                        word_size,
-                        x_candidate,
-                    );
+                    x_ranges_scan!(x_tables_ranges, tables, x_candidate);
                 } else if let Some(ranges) = x_soft {
-                    x_sent_ranges_mark!();
-                    x_soft_subject::x_scan_two_hit_ranges(
-                        lookup,
-                        subject_sequence,
-                        subject.aa_len,
+                    x_ranges_scan!(
                         ranges,
-                        &mut scratch.offset_pairs,
                         &mut DiagRing {
                             entries: &mut scratch.diag_array,
                             mask: diag_mask,
                         },
-                        subject_diag_offset,
-                        window,
-                        word_size,
-                        x_candidate,
+                        x_candidate
                     );
                 } else {
                     // EXPERIMENT (LOSAT_X_BPUNGAPSENT): every table's scan (the standard table of
@@ -713,35 +718,15 @@ impl BlastpPrelimKernel<'_> {
         } else if args.window_size != 0 {
             let x_candidate = x_candidate_of!(extend_two_hit_blosum62);
             if let Some(tables) = tables.as_deref_mut() {
-                x_sent_ranges_mark!();
-                x_soft_subject::x_scan_two_hit_ranges(
-                    lookup,
-                    subject_sequence,
-                    subject.aa_len,
-                    x_tables_ranges,
-                    &mut scratch.offset_pairs,
-                    tables,
-                    subject_diag_offset,
-                    window,
-                    word_size,
-                    x_candidate,
-                );
+                x_ranges_scan!(x_tables_ranges, tables, x_candidate);
             } else if let Some(ranges) = x_soft {
-                x_sent_ranges_mark!();
-                x_soft_subject::x_scan_two_hit_ranges(
-                    lookup,
-                    subject_sequence,
-                    subject.aa_len,
+                x_ranges_scan!(
                     ranges,
-                    &mut scratch.offset_pairs,
                     &mut DiagRing {
                         entries: &mut scratch.diag_array,
                         mask: diag_mask,
                     },
-                    subject_diag_offset,
-                    window,
-                    word_size,
-                    x_candidate,
+                    x_candidate
                 );
             } else if let Some((sent_query, sent_subject)) = x_sent_pair!() {
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:555-568

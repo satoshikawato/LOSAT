@@ -1,9 +1,10 @@
 //! EXPERIMENT (LOSAT_X_BPUNGAPSENT): blastp's two-hit ungapped extension (`s_BlastAaExtendTwoHit`
 //! with the `s_BlastAaExtendLeft` / `s_BlastAaExtendRight` walks), inlined into the candidate
 //! closure of the fused seed loops of every lookup table (the table of single letters of blastp,
-//! either width, and the compressed tables of blastp-fast and `-word_size` 5 to 7:
-//! `blast_engine/prelim_kernel.rs` `x_candidate_sent!`), with walks that the sentinels stop
-//! instead of a bound.
+//! either width, and the compressed tables of blastp-fast and `-word_size` 5 to 7) and of the
+//! scans of ranges (`-lcase_masking` subjects with lower case, masked databases:
+//! `x_soft_subject::x_scan_two_hit_ranges`; `blast_engine/prelim_kernel.rs`
+//! `x_candidate_sent!`), with walks that the sentinels stop instead of a bound.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:804-883 (the walks) and
 //! 1089-1155 (`s_BlastAaExtendTwoHit`), as in `x_ungapped_fast.rs`, whose byte

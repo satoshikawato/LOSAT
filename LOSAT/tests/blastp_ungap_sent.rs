@@ -14,7 +14,10 @@
 //! and subjects with the letters of the highest codes (U, *, O, J: 24 to 27, below the path's
 //! bound of 32; a query's O is read as X, with a warning, and so is the O of a `-subject` FASTA
 //! subject, so their highest code is J's 27; database subjects keep O's 26), and X-drops on either side of the path's bound of 127
-//! (`-xdrop_ungap`), where the default and `=0` runs must still agree.
+//! (`-xdrop_ungap`), where the default and `=0` runs must still agree. The scans of ranges take the
+//! path too: `-subject` sequences with lower-case letters under `-lcase_masking`, and databases with
+//! masks (`-db_soft_mask`, `-db_hard_mask`), on the scan's diagonal table and on the tables of a
+//! sequence that is kept apart (`db_search/dbmaskp`'s `ov_*`).
 //!
 //! The queries are the first 30 proteins of AP027131 (a query block of 30 contexts), the subjects
 //! the first 150 proteins of the related AP027133, so there are long walks and HSPs; the variants
@@ -241,20 +244,22 @@ fn with_high_codes(text: &str, every: usize) -> String {
 
 /// The default run and the run of `LOSAT_X_BPUNGAPSENT=0` give the same report, standard error
 /// and exit status; `taken` (when given) is whether the default run took the path. The default
-/// run reports hits (an empty report would compare nothing).
-fn assert_same(what: &str, args: &[&str], taken: Option<bool>) {
+/// run reports hits (an empty report would compare nothing). Returns the sides that the default
+/// run took: the path, the closure it replaces.
+fn assert_same(what: &str, args: &[&str], taken: Option<bool>) -> (bool, bool) {
     let reach = reach_support::Reach::new("bpungapsent-v");
     let on = blastp(args, &[reach.var()]);
     assert_eq!(on.code, Some(0), "{what}: {}", on.stderr);
     assert!(!on.stdout.is_empty(), "{what}: an empty report");
+    let sides = reach.sides("LOSAT_X_BPUNGAPSENT");
     if let Some(taken) = taken {
-        let (new, _) = reach.sides("LOSAT_X_BPUNGAPSENT");
-        assert_eq!(new, taken, "{what}: the path taken");
+        assert_eq!(sides.0, taken, "{what}: the path taken");
     }
     let off = blastp(args, &[OFF]);
     assert_eq!(off.code, on.code, "{what} off: {}", off.stderr);
     assert!(off.stdout == on.stdout, "{what} off: report differs");
     assert_eq!(off.messages(), on.messages(), "{what} off");
+    sides
 }
 
 /// blastp-fast (word size 5, the compressed tables) takes the sentinel walks: the same report as
@@ -403,5 +408,88 @@ fn xdrop_at_the_bound_gives_the_reports_of_the_reference() {
             ];
             assert_same(&format!("{task} -xdrop_ungap {xdrop}"), &args, taken);
         }
+    }
+}
+
+/// `text` with `run` letters of every `every` of its sequence lines in lower case.
+fn with_lower_case_runs(text: &str, every: usize, run: usize) -> String {
+    let mut out = String::new();
+    let mut at = 0usize;
+    for line in text.lines() {
+        if line.starts_with('>') {
+            out.push_str(line);
+        } else {
+            for c in line.chars() {
+                out.push(if at % every < run {
+                    c.to_ascii_lowercase()
+                } else {
+                    c
+                });
+                at += 1;
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// `-subject` sequences with lower-case letters under `-lcase_masking` are scanned over the ranges
+/// between them: every subject's candidates take the path, for both kinds of lookup table, other
+/// word sizes and another matrix, at 1 and 2 threads; with an X-drop past the path's bound they
+/// take the closure it replaces.
+#[test]
+fn lower_case_subjects_take_the_path() {
+    let inputs = Inputs::of(
+        head("AP027131.faa", 5),
+        with_lower_case_runs(&head("AP027133.faa", 40), 90, 15),
+    );
+    let query = inputs.query.to_str().unwrap();
+    let subject = inputs.subject.to_str().unwrap();
+    for (options, sides) in [
+        (&["-task", "blastp"][..], (true, false)),
+        (&["-task", "blastp-fast"], (true, false)),
+        (&["-word_size", "2"], (true, false)),
+        (&["-matrix", "BLOSUM45"], (true, false)),
+        (&["-xdrop_ungap", "80"], (false, true)),
+    ] {
+        for threads in ["1", "2"] {
+            let mut args = vec!["-query", query, "-subject", subject, "-lcase_masking"];
+            args.extend(["-outfmt", "6", "-num_threads", threads]);
+            args.extend(options);
+            let what = format!("lower case {options:?} n{threads}");
+            assert_eq!(assert_same(&what, &args, None), sides, "{what}: the sides");
+        }
+    }
+}
+
+/// Databases with masks: `-db_soft_mask` and `-db_hard_mask` sequences scanned over the ranges
+/// between the masks (`ps5`, `ph5`), and `-db_hard_mask` sequences kept apart on NCBI's table of
+/// each query batch (`ov_th10`, `ov_zt`), take the path with BLOSUM62 and with another matrix.
+#[test]
+fn masked_databases_take_the_path() {
+    let masked = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/dbmaskp");
+    let far = ["-evalue", "1000", "-comp_based_stats", "0"];
+    for (db, query, mask, options) in [
+        ("ps5", "qp.faa", "-db_soft_mask", &[][..]),
+        ("ps5", "qp.faa", "-db_soft_mask", &["-task", "blastp-fast"]),
+        ("ph5", "qp.faa", "-db_hard_mask", &[]),
+        ("ph5", "qp.faa", "-db_hard_mask", &["-matrix", "BLOSUM45"]),
+        ("ov_th10", "qzt.faa", "-db_hard_mask", &far),
+        ("ov_zt", "qzt.faa", "-db_hard_mask", &far),
+    ] {
+        let (db_path, query) = (masked.join(db), masked.join(query));
+        let mut args = vec!["-db", db_path.to_str().unwrap()];
+        args.extend([
+            "-query",
+            query.to_str().unwrap(),
+            mask,
+            "21",
+            "-outfmt",
+            "6",
+        ]);
+        args.extend(options);
+        let what = format!("{db} {mask} {options:?}");
+        let sides = assert_same(&what, &args, None);
+        assert_eq!(sides, (true, false), "{what}: the sides");
     }
 }

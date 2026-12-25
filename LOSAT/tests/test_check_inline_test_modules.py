@@ -171,6 +171,26 @@ class FixTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    def test_the_core_package_is_checked_and_fixed_too(self) -> None:
+        # After the split the base layer is the package LOSAT/core (sources LOSAT/core/src), read
+        # with its own manifest's `exclude` as LOSAT/src is with LOSAT/Cargo.toml's.
+        core = cargo_toml().replace('name = "demo"', 'name = "demo-core"')
+        files = {"src/lib.rs": "pub fn programs() {}\n", "core/Cargo.toml": core,
+                 "core/src/lib.rs": "mod engine;\n", "core/src/engine.rs": self.PARENT}
+        with Tree(files) as tree:
+            subprocess.run(["git", "-C", str(tree.root), "add", "-f", "LOSAT/core/Cargo.toml"],
+                           check=True)
+            code, out = tree.run()
+            self.assertEqual(code, 1)
+            self.assertIn("LOSAT/core/src/engine.rs:10\tinline test-only module `tests`", out)
+            code, out = tree.run("--fix")
+            self.assertEqual(code, 0, out)
+            self.assertIn("#[path = \"engine_tests.rs\"]\nmod tests;\n", tree.read("core/src/engine.rs"))
+            self.assertTrue(tree.exists("core/src/engine_tests.rs"))
+            self.assertFalse(tree.exists("src/engine_tests.rs"))
+            self.assertEqual(tree.run()[0], 0)
+            self.assertEqual(tree.guard()[0], 0, tree.guard()[1])
+
     def test_check_names_the_file_and_line_and_fix_moves_the_module(self) -> None:
         with Tree({"src/lib.rs": "mod engine;\n", "src/engine.rs": self.PARENT}) as tree:
             code, out = tree.run()

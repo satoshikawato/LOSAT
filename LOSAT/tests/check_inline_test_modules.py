@@ -16,8 +16,9 @@ MiB of the 6.20 MiB crate. A unit test lives in a sibling file instead (AGENTS.m
 The module keeps its name and its place in the module tree, so the test names, `use super::*` and the
 `include_str!` paths (relative to the file, whose directory does not change) stay as they were.
 
-Check: fails, naming `file:line`, for every inline module of a packaged `LOSAT/src` file whose `cfg`
-holds only in a test build (`#[cfg(test)]`, `#[cfg(all(test, ..))]`, or an inner `#![cfg(test)]`).
+Check: fails, naming `file:line`, for every inline module of a packaged Rust source file whose `cfg`
+holds only in a test build (the packages of the Rust source roots, `source_roots.py`: `LOSAT`, and
+`LOSAT/core` once the crate is split, each with its own `exclude`) (`#[cfg(test)]`, `#[cfg(all(test, ..))]`, or an inner `#![cfg(test)]`).
 `cfg(any(test, ..))` and `cfg(not(test))` are not test-only and stay. A test-only module inside
 another test-only one moves with it.
 
@@ -61,6 +62,7 @@ from typing import Callable, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_crate_test_files as crate  # noqa: E402  (the one owner of `exclude`, cfg and module-path rules)
+import source_roots  # noqa: E402  (the packages of the Rust source roots: LOSAT, LOSAT/core once split)
 
 LEDGER = "docs/evidence/ncbi_unit_cases/LEDGER.tsv"
 INDENT = 4  # rustfmt's indentation level
@@ -354,12 +356,13 @@ def check_body(content: str) -> None:
 
 @dataclass
 class Move:
-    parent: str  # path below LOSAT/
-    file: str  # path below LOSAT/ of the sibling
+    parent: str  # path below the package
+    file: str  # path below the package of the sibling
     attr: str  # the #[path] text
     found: Found
     content: str  # the sibling's text
     indent: str
+    package: str = crate.CRATE  # the package's directory from the repository root
 
 
 def mod_rs_files(crate_dir: Path, files: set[str], roots: Sequence[str]) -> set[str]:
@@ -384,13 +387,13 @@ def mod_rs_files(crate_dir: Path, files: set[str], roots: Sequence[str]) -> set[
 
 
 def plan_file(parent: str, text: str, found: Sequence[Found], owners: Callable[[], set[str]],
-              occupied: set[str]) -> list[Move]:
+              occupied: set[str], package: str = crate.CRATE) -> list[Move]:
     stem = posixpath.basename(parent)[:-3]
     if stem == "mod":
         stem = ""
     moves = []
     for f in found:
-        where = f"LOSAT/{parent}:{f.line}: mod {f.name}"
+        where = f"{package}/{parent}:{f.line}: mod {f.name}"
         try:
             if f.nested_in_other is not None:
                 raise Refusal(f"it sits inside `{f.nested_in_other}`, which is not a `mod` block")
@@ -418,14 +421,14 @@ def plan_file(parent: str, text: str, found: Sequence[Found], owners: Callable[[
                 name = name[:-len("_tests.rs")] + "_inline_tests.rs"
                 target = posixpath.join(directory, name)
                 if target in occupied:
-                    raise Refusal(f"the files LOSAT/{target} and the one before it are taken")
+                    raise Refusal(f"the files {package}/{target} and the one before it are taken")
             occupied.add(target)
             if f.enclosing:
                 base = posixpath.join(directory if parent in owners() else posixpath.join(directory, stem), *f.enclosing)
                 rel = posixpath.relpath(target, base)
             else:
                 rel = name
-            moves.append(Move(parent, target, f'#[path = "{rel}"]', f, sibling, indent))
+            moves.append(Move(parent, target, f'#[path = "{rel}"]', f, sibling, indent, package))
         except Refusal as why:
             raise Refusal(f"{where}: {why}") from None
     return moves
@@ -485,16 +488,19 @@ def sibling_loader(moves: Sequence[Move]) -> Callable[[str, str], str | None]:
     return lambda rel, name: by_attr[rel].content if rel in by_attr and by_attr[rel].found.name == name else None
 
 
-def packaged_sources(root: Path) -> tuple[list[str], set[str], list[str], dict]:
-    manifest = tomllib.loads((root / crate.CRATE / "Cargo.toml").read_text(encoding="utf-8"))
-    files = crate.git_files(root)
+def packaged_sources(root: Path, package: str = crate.CRATE) -> tuple[list[str], set[str], list[str], dict]:
+    """The packaged `src/` Rust files of `package` (relative to it), its files, its crate roots and
+    its manifest."""
+    manifest = tomllib.loads((root / package / "Cargo.toml").read_text(encoding="utf-8"))
+    files = crate.git_files(root, package)
     packaged, _ = crate.package_files(files, crate.Exclude(manifest.get("package", {}).get("exclude", [])))
     roots = crate.crate_roots(manifest, set(files))
     return [f for f in packaged if f.startswith("src/") and f.endswith(".rs")], set(files), roots, manifest
 
 
 def ledger_fix(root: Path, moved: dict[str, list[Move]]) -> int:
-    """Rewrite the `losat_test` paths of the ledger that name a test of a moved module; the number of rows changed."""
+    """Rewrite the `losat_test` paths of the ledger that name a test of a moved module (`moved`: by the
+    module's file from the repository root); the number of rows changed."""
     path = root / LEDGER
     if not path.is_file() or not moved:
         return 0
@@ -508,13 +514,13 @@ def ledger_fix(root: Path, moved: dict[str, list[Move]]) -> int:
         new = []
         for ref in refs:
             rel, sep, name = ref.strip().partition("::")
-            parent = rel[len(crate.CRATE) + 1:] if rel.startswith(crate.CRATE + "/") else None
-            if sep and parent in moved:
-                homes = [m.file for m in moved[parent] if re.search(rf"\bfn\s+{re.escape(name)}\b", m.content)]
+            if sep and rel in moved:
+                homes = [f"{m.package}/{m.file}" for m in moved[rel]
+                         if re.search(rf"\bfn\s+{re.escape(name)}\b", m.content)]
                 if len(homes) > 1:
                     raise Refusal(f"{LEDGER}:{number + 1}: {ref.strip()} is a test of several moved modules: {homes}")
                 if homes:
-                    ref = f"{crate.CRATE}/{homes[0]}::{name}"
+                    ref = f"{homes[0]}::{name}"
             new.append(ref)
         if new != refs:
             fields[3] = ";".join(new)
@@ -527,52 +533,55 @@ def ledger_fix(root: Path, moved: dict[str, list[Move]]) -> int:
 
 def run(root: Path, fix: bool) -> tuple[list[str], str]:
     """The findings and a summary line; with `fix`, the files are rewritten first."""
-    sources, files, roots, _ = packaged_sources(root)
-    crate_dir = root / crate.CRATE
     findings: list[str] = []
-    plans: dict[str, list[Move]] = {}
+    plans: dict[str, list[Move]] = {}  # by the parent's path from the repository root
     texts: dict[str, str] = {}
-    owners_cache: list[set[str]] = []
-
-    def owners() -> set[str]:
-        if not owners_cache:
-            owners_cache.append(mod_rs_files(crate_dir, files, roots))
-        return owners_cache[0]
-
-    occupied = set(files)
     total = 0
-    for rel in sources:
-        text = (crate_dir / rel).read_text(encoding="utf-8")
-        try:
-            found = find_modules(text)
-        except LexError as error:
-            findings.append(f"LOSAT/{rel}: cannot be read ({error})")
-            continue
-        if not found:
-            continue
-        total += len(found)
-        if not fix:
-            findings += [f"LOSAT/{rel}:{f.line}\tinline test-only module `{f.name}`: move it to a sibling file "
-                         f"(python3 LOSAT/tests/check_inline_test_modules.py --fix)" for f in found]
-            continue
-        try:
-            moves = plan_file(rel, text, found, owners, occupied)
-            new_text = apply_moves(text, moves)
-            if restore(new_text, sibling_loader(moves)) != text:
-                raise Refusal(f"LOSAT/{rel}: reading the file back from its parent and siblings gives another text")
-        except Refusal as why:
-            findings.append(str(why))
-            continue
-        plans[rel] = moves
-        texts[rel] = new_text
+    for package in source_roots.package_dirs(root) or [crate.CRATE]:
+        sources, files, roots, _ = packaged_sources(root, package)
+        crate_dir = root / package
+        owners_cache: list[set[str]] = []
+
+        def owners(crate_dir: Path = crate_dir, files: set[str] = files, roots: list[str] = roots,
+                   owners_cache: list[set[str]] = owners_cache) -> set[str]:
+            if not owners_cache:
+                owners_cache.append(mod_rs_files(crate_dir, files, roots))
+            return owners_cache[0]
+
+        occupied = set(files)
+        for rel in sources:
+            text = (crate_dir / rel).read_text(encoding="utf-8")
+            try:
+                found = find_modules(text)
+            except LexError as error:
+                findings.append(f"{package}/{rel}: cannot be read ({error})")
+                continue
+            if not found:
+                continue
+            total += len(found)
+            if not fix:
+                findings += [f"{package}/{rel}:{f.line}\tinline test-only module `{f.name}`: move it to a sibling "
+                             f"file (python3 LOSAT/tests/check_inline_test_modules.py --fix)" for f in found]
+                continue
+            try:
+                moves = plan_file(rel, text, found, owners, occupied, package)
+                new_text = apply_moves(text, moves)
+                if restore(new_text, sibling_loader(moves)) != text:
+                    raise Refusal(f"{package}/{rel}: reading the file back from its parent and siblings gives "
+                                  "another text")
+            except Refusal as why:
+                findings.append(str(why))
+                continue
+            plans[f"{package}/{rel}"] = moves
+            texts[f"{package}/{rel}"] = new_text
     if not fix or findings:
         if fix and findings:
             findings.append("nothing was changed")
         return findings, f"inline test modules: {total} in {len(plans) or 0} files"
-    for rel, moves in plans.items():
+    for path, moves in plans.items():
         for m in moves:
-            (crate_dir / m.file).write_text(m.content, encoding="utf-8")
-        (crate_dir / rel).write_text(texts[rel], encoding="utf-8")
+            (root / m.package / m.file).write_text(m.content, encoding="utf-8")
+        (root / path).write_text(texts[path], encoding="utf-8")
     rows = ledger_fix(root, plans)
     return [], (f"moved {sum(len(m) for m in plans.values())} inline test modules of {len(plans)} files into "
                 f"sibling files; {rows} ledger rows rewritten; run cargo fmt")

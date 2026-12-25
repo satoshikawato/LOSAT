@@ -279,7 +279,9 @@ pub use crate::report::archive::read::import::StrategyReads;
 // The NCBI application start of a run (`api::start`, line RG item E1w-3a): the words that it reads
 // before the arguments (`preparse`, NCBI's scan of `-logfile`), the registry files that the host
 // registered (`RegistryFiles`), and where the run's files go (`RunFiles`: the file of `-logfile`).
-pub use crate::api::start::{CallerSink, CallerStart, ErrorSource};
+// A search of records takes the start's settings for the taxonomy database of its reports
+// (`give_subject_taxdb`, as `api::run`'s call takes its own; line RG-XT X7-2h K9).
+pub use crate::api::start::{give_subject_taxdb, CallerSink, CallerStart, ErrorSource};
 pub use crate::blastinput::ncbi_environment::{
     log_file, preparse, ApplicationSettings, Preparsed, RegistryFiles, TextPlace,
 };
@@ -909,6 +911,12 @@ pub fn blastn_report_counts(
 pub fn resolve_blastn_repeat_filter(args: &mut BlastnArgs, settings: &ApplicationSettings) {
     args.resolve_repeat_filter(settings);
 }
+
+// A search of records takes the start's settings for the file of an unknown `-matrix`
+// (`give_subject_matrix_search`, as `api::run`'s call takes its own; line RG-XT
+// web-matrix-search-path).
+pub use crate::api::start::give_subject_matrix_search;
+
 pub use crate::algorithm::blastp::args::ListCut;
 pub use crate::algorithm::blastp::blast_engine::check_options as check_blastp_options;
 pub use crate::algorithm::blastx::check_options as check_blastx_options;
@@ -1091,13 +1099,16 @@ pub fn records_refused_options(program: crate::api::Program) -> &'static [&'stat
 // engine's import over them (the strategy's program's arguments, `program_of`), the file that the
 // parsed arguments name (`api::strategy`; the same path as the command line's and the library's
 // `Search::read_strategy`). The arguments carry the warnings of the import, which the run writes
-// first (`ImportRun::post_warnings`). `import_before_inputs` and `import_after_database` give what
-// that run writes before it searches, for an error that the adapter meets outside it, and
-// `after_lines` puts them in front of that error.
+// first (`ImportRun::post_warnings`); an import that fails gives the warnings and the error apart,
+// the command line's error archive of the argv's `-outfmt` and NCBI's message of the error
+// (`ImportFailed`). `import_before_inputs` and `import_after_database` give what that run writes
+// before it searches, for an error that the adapter meets outside it, and `after_lines` puts them
+// in front of that error.
 pub use crate::api::error::after_lines;
 pub use crate::api::strategy::{
     after_database as import_after_database, apply as import_strategy,
     before_inputs as import_before_inputs, import_name as strategy_file_name, program_of,
+    Failed as ImportFailed,
 };
 
 // The WindowMasker unit counts of `-window_masker_db` that the adapter holds in memory under their

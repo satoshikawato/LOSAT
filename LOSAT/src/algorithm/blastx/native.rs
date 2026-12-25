@@ -699,6 +699,7 @@ fn run_inner(
         let listing = crate::report::db_subject::ArchiveListing::of_run(
             subjects.iter().map(|record| record.believed()),
             i32::from(options.outfmt) == crate::blastinput::app::output_format::ARCHIVE_FORMAT,
+            crate::report::db_subject::ArchiveQueries::Unknown,
         );
         report::RecordsParsed::of(&subjects, args.show_gis, args.app().name(), |parsed| {
             if options.pairwise_view().is_some() {
@@ -3472,32 +3473,13 @@ fn write_run_error_archive(
     archive: Option<&crate::report::archive::ArchiveHandle>,
     error: &anyhow::Error,
 ) {
-    let Some(handle) = archive else {
-        return;
-    };
-    // `-outfmt "11 qseqid"`: NCBI's `PrintErrorArchive` stops at the number before it opens `-out`.
-    if !handle.error_archive_enabled() {
-        return;
-    }
-    let Some(lines) = archive::error_lines(error, true) else {
-        return;
-    };
-    let out_file = match args.out.as_deref().filter(|p| *p != Path::new("-")) {
-        Some(path) => match crate::cli::create_out_file(path) {
-            Ok(file) => Some(file),
-            Err(_) => return,
-        },
-        None => None,
-    };
-    let mut report = crate::cli::ReportStream::of_cli(
-        out_file,
+    crate::report::archive::write_run_error_archive(
+        archive,
+        error,
+        args.out.as_deref(),
         args.program().app,
-        crate::utils::os_bytes::os_str_bytes(&args.outfmt),
-        None,
+        &args.outfmt,
     );
-    let _ =
-        crate::report::archive::write_error_archive_after_post(handle, error, &lines, &mut report);
-    let _ = report.finish(Ok(()));
 }
 /// NCBI searches a reader batch as a whole: it is not searched only when none of its contexts is
 /// valid. The units of a batch are searched on their own, so a unit without a valid context is

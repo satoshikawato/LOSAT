@@ -1841,6 +1841,172 @@ fn a_translated_row_past_its_records_end_keeps_the_seq_aligns_segments() {
     assert_eq!(shown.shown_subject_frame(), Some(-1));
 }
 
+/// A translated row of a strand other than minus whose segments run from its high end (the order
+/// of a minus-strand HSP's; RG-KB bf-strandless-gapped-high): `hsp_core` gives it the
+/// plus frame of its first segment's start and the ends `CAlnMap` gives a row on the plus strand
+/// (its first segment's start, above its last segment's stop), and the rebuild gives back the
+/// Seq-align's segments, a minus-strand row's starts with the plus strand. The BLASTX numbers are
+/// those of Query_2's gapped HSP of `tests/blast_formatter/in/bfsh_bx.asn` (query 11-91, a gap of
+/// 2 in the query, 2-10; NCBI BLAST+ 2.17.0 shows `Query  12 ... 11` in frame +3); the TBLASTN
+/// ones those of `in/bfsh_tn.asn`'s split HSP (subject 101-199, a gap of 1 in the query, 2-97).
+#[test]
+fn a_strandless_row_from_its_high_end_keeps_the_seq_aligns_segments() {
+    use super::seqalign::{translated_row_segments, Segments, Strand};
+    let hit = |(q_start, q_end), (s_start, s_end), gap_info| crate::common::Hit {
+        identity: 0.0,
+        length: 32,
+        mismatch: 0,
+        gapopen: 1,
+        q_start,
+        q_end,
+        s_start,
+        s_end,
+        e_value: 0.07,
+        bit_score: 22.7,
+        num_ident: 0,
+        query_frame: 0,
+        query_length: 0,
+        q_idx: 0,
+        s_idx: 0,
+        raw_score: 47,
+        sort_query_offset: 0,
+        sort_query_end: 0,
+        sort_subject_offset: 0,
+        sort_subject_end: 0,
+        has_sort_offsets: false,
+        gap_info: Some(gap_info),
+        num_positives: 0,
+    };
+    let rebuilt = |hit: &crate::common::Hit, query, subject| {
+        let mut segments = Segments::default();
+        let strands = translated_row_segments(hit, query, subject, &mut segments);
+        (
+            segments
+                .stored_starts()
+                .pairs()
+                .flatten()
+                .collect::<Vec<_>>(),
+            segments.lens().to_vec(),
+            segments.strands().to_vec(),
+            (
+                strands.query_minus,
+                strands.subject_minus,
+                strands.query_frame,
+            ),
+        )
+    };
+    let (none, plus) = (Strand::Unknown, Strand::Plus);
+    // BLASTX: the group is the minus frame of the row's high end, 92 in a record of 120.
+    let blastx = hit((12, 11), (759, 790), vec![Sub(27), Del(2), Sub(3)]);
+    assert_eq!(
+        rebuilt(&blastx, Some((3, 120)), None),
+        (
+            vec![11, 758, -1, 785, 2, 787],
+            vec![27, 2, 3],
+            vec![plus, none, plus, none, plus, none],
+            (false, false, -2),
+        )
+    );
+    // TBLASTN: a subject row of the same order.
+    let tblastn = hit((101, 165), (102, 98), vec![Sub(33), Del(1), Sub(32)]);
+    assert_eq!(
+        rebuilt(&tblastn, None, Some((3, 400))),
+        (
+            vec![100, 101, -1, 98, 133, 2],
+            vec![33, 1, 32],
+            vec![none, plus, none, plus, none, plus],
+            (false, false, 0),
+        )
+    );
+}
+
+/// The range of a row that runs from its high end (`row_seq_range`) is the same from its edit
+/// script (`row_residues`, as `hit_sort::HspScores::of` reads a `Hit`) and from the segments that
+/// the rebuild makes of it (a row's residues where its start is not -1, as
+/// `blast_formatter::pairwise::HspScratch::columns` reads a Dense-seg): the least and greatest
+/// nucleotide of its intervals, 3-92 and 3-200 for the HSPs above. Without a plus frame, or with
+/// its start below its end, a row's range lies between its ends.
+#[test]
+fn a_row_from_its_high_end_has_one_range_from_ops_and_segments() {
+    use super::seqalign::{
+        row_residues, row_seq_range, translated_row_segments, AlignRow, Segments,
+    };
+    let hit = |(q_start, q_end), (s_start, s_end), gap_info| crate::common::Hit {
+        identity: 0.0,
+        length: 32,
+        mismatch: 0,
+        gapopen: 1,
+        q_start,
+        q_end,
+        s_start,
+        s_end,
+        e_value: 0.07,
+        bit_score: 22.7,
+        num_ident: 0,
+        query_frame: 0,
+        query_length: 0,
+        q_idx: 0,
+        s_idx: 0,
+        raw_score: 47,
+        sort_query_offset: 0,
+        sort_query_end: 0,
+        sort_subject_offset: 0,
+        sort_subject_end: 0,
+        has_sort_offsets: false,
+        gap_info: Some(gap_info),
+        num_positives: 0,
+    };
+    let from_segments = |hit: &crate::common::Hit, query, subject, row: usize| {
+        let mut segments = Segments::default();
+        translated_row_segments(hit, query, subject, &mut segments);
+        let starts: Vec<_> = segments.stored_starts().pairs().collect();
+        let residues: Vec<usize> = segments
+            .lens()
+            .iter()
+            .zip(&starts)
+            .map(|(&len, pair)| if pair[row] >= 0 { len as usize } else { 0 })
+            .collect();
+        residues
+    };
+    let blastx = hit((12, 11), (759, 790), vec![Sub(27), Del(2), Sub(3)]);
+    let ops = blastx.gap_info.as_deref().unwrap();
+    let segments = from_segments(&blastx, Some((3, 120)), None, 0);
+    assert_eq!(
+        row_seq_range((12, 11), true, row_residues(ops, AlignRow::Query)),
+        (3, 92)
+    );
+    assert_eq!(
+        row_seq_range((12, 11), true, segments.iter().copied()),
+        (3, 92)
+    );
+    let tblastn = hit((101, 165), (102, 98), vec![Sub(33), Del(1), Sub(32)]);
+    let ops = tblastn.gap_info.as_deref().unwrap();
+    let segments = from_segments(&tblastn, None, Some((3, 400)), 1);
+    assert_eq!(
+        row_seq_range((102, 98), true, row_residues(ops, AlignRow::Subject)),
+        (3, 200)
+    );
+    assert_eq!(
+        row_seq_range((102, 98), true, segments.iter().copied()),
+        (3, 200)
+    );
+    // Not a plus frame (a minus frame, a nucleotide or an untranslated row), or a start below
+    // the end: the ends, from the lower.
+    assert_eq!(
+        row_seq_range((12, 11), false, row_residues(ops, AlignRow::Subject)),
+        (11, 12)
+    );
+    assert_eq!(
+        row_seq_range((98, 102), true, row_residues(ops, AlignRow::Subject)),
+        (98, 102)
+    );
+    // A row without residues (BLASTX's empty rows of `-ungapped -window_size 0`): its ends.
+    assert_eq!(
+        row_seq_range((5, 4), true, row_residues(&[Sub(0)], AlignRow::Query)),
+        (4, 5)
+    );
+}
+
 #[test]
 fn gapped_row_range_and_aln_vec_row_gaps_only() {
     use super::seqalign::{aln_vec_row_gaps_only, gapped_row_range, AlignRow, RowRangeError};

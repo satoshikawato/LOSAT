@@ -1349,6 +1349,16 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "x_PrintTabularReport",
         losat_err: "a query location of a local or SRA Seq-id that neither the database nor the subjects hold",
     },
+    // The same query with a subject that no Bioseq of the archive holds, and fields that read
+    // sequence letters (rows of review rvdocbtx2 I4).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "btx_lcsnb_7",
+        kind: "Undecided",
+        ncbi_status: 255,
+        ncbi_err: "x_PrintTabularReport",
+        losat_err: "a query location of a local or SRA Seq-id that neither the database nor the subjects hold",
+    },
     RefusedRow {
         program: "blast_formatter",
         name: "refused_tabular_locations_lcl_qcovs",

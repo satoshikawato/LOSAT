@@ -3996,21 +3996,15 @@ fn validate_object_hits<'r>(
                 db,
                 (translated, !(nucleotide || rows_nucleotide)),
             );
-            // A query whose letters NCBI's display cannot read (`unread_queries`): the writer
-            // merges its sections with the query as not a protein (`Hsps::set_query_unreadable`,
-            // `write_anchored_section`), and NCBI's merge can fail there without a checkable result
-            // (blast_formatter row `psotherd10_1`: NCBI crashes after its stream's first bytes), so
-            // the checks below ask the same merge before the object's first byte. `other_rows`
-            // has none of its rows (`other_query_rows` reads such a Bioseq as a protein), and the
-            // writer reads none of them. The refusal names the program run, blast_formatter, as
-            // the writer's (`UnreadableQuery::program`) and its other refusals do, not the
-            // archive's program.
-            let unreadable = unread_queries[q].then_some(PROGRAM);
+            // Whether some of the query's HSPs, not all, have a query row that NCBI's display cannot
+            // read: those of the section decide below.
+            let mixed = mixed_queries.binary_search(&q).is_ok();
             if !has_self_hit
                 && !check_frees
                 && other_rows.is_empty()
                 && !unread_sections[q]
-                && unreadable.is_none()
+                && !unread_queries[q]
+                && !mixed
             {
                 continue;
             }
@@ -4047,6 +4041,43 @@ fn validate_object_hits<'r>(
                     &mut q_unlettered,
                 ),
             )?;
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1547-1548
+            // The section is of the HSPs of the hits that `-num_alignments` leaves
+            // (`PruneSeqalign`): where the query rows of these are all ones that the display cannot
+            // read, it is such a query's section; where some are and some not, LOSAT refuses it.
+            if mixed {
+                let mut rows_unreadable = [false; 2];
+                for hsp in crate::report::pairwise::aligned_hsps(
+                    view,
+                    report_sort,
+                    num_alignments,
+                    q,
+                    (&q_hits, &q_seq),
+                    &q_subject_titles,
+                    &q_run_parsed,
+                ) {
+                    // One without a subject's Bioseq is in no section (`section_hsps`).
+                    let source = &sources[pq.runs[pq.subject_of(hsp) as usize] as usize];
+                    if !matches!(source, SubjectSource::NoBioseq(_)) {
+                        let read = check_read((0, pq.rows[hsp]))?;
+                        rows_unreadable[usize::from(read == LettersCheck::UnreadableQuery)] = true;
+                    }
+                }
+                match rows_unreadable {
+                    [true, true] => return Err(letters_refusal()),
+                    [_, unreadable] => unread_queries[q] = unreadable,
+                }
+            }
+            // A query whose letters NCBI's display cannot read (`unread_queries`): the writer
+            // merges its sections with the query as not a protein (`Hsps::set_query_unreadable`,
+            // `write_anchored_section`), and NCBI's merge can fail there without a checkable result
+            // (blast_formatter row `psotherd10_1`: NCBI crashes after its stream's first bytes), so
+            // the checks below ask the same merge before the object's first byte. `other_rows`
+            // has none of its rows (`other_query_rows` reads such a Bioseq as a protein), and the
+            // writer reads none of them. The refusal names the program run, blast_formatter, as
+            // the writer's (`UnreadableQuery::program`) and its other refusals do, not the
+            // archive's program.
+            let unreadable = unread_queries[q].then_some(PROGRAM);
             section_found_proteins(
                 &pq.runs,
                 sources,

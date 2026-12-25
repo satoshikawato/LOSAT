@@ -5145,6 +5145,39 @@ pub(crate) fn section_merge_stop(
     super::query_anchored::merge_stop(&hsps_of(&group))
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1547-1548
+/// The HSPs (by index in `rows`) of the query-anchored section (`view`) of query `q_idx`, those of
+/// the first `num_alignments` subjects in the order of `sort`: the section of
+/// `refuse_other_row_section`, with the arguments it takes. None for the pairwise view and a query
+/// without hits.
+pub(crate) fn aligned_hsps(
+    view: PairwiseView,
+    sort: super::hit_sort::ReportSort,
+    num_alignments: usize,
+    q_idx: usize,
+    rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
+    subject_titles: &[Arc<[u8]>],
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+) -> Vec<HspIndex> {
+    if view == PairwiseView::Pairwise {
+        return Vec::new();
+    }
+    let Some(group) = blastp_report_group(
+        view.report_sort(sort),
+        q_idx,
+        rows,
+        subject_titles,
+        section_joins(parsed),
+    ) else {
+        return Vec::new();
+    };
+    group
+        .aligned(num_alignments)
+        .iter()
+        .flat_map(|s_idx| group.subject_hit_indices[s_idx].iter().copied())
+        .collect()
+}
+
 /// The refusal of the query-anchored section (`view`) of query `q_idx` of a blast_formatter
 /// archive whose query rows `other_rows` (each with whether its Bioseq is a protein) are of the
 /// other molecule than the subjects' or the section's rows', where NCBI's merge of the section

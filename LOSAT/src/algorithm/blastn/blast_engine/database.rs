@@ -268,7 +268,7 @@ impl StageBlock<'_> {
     ) -> Option<&'s [u8]> {
         let stored = self.deferred().stored;
         debug_assert!(from <= to && to <= stored);
-        if !kept.holds(self.id, from, to) {
+        if !kept.covers(self.id, from, to) {
             let job_end = to.max(stored.min(from + FIRST_JOB_BYTES as usize));
             let mut read = self.x_read_into(from, job_end, kept);
             if read.is_err() && job_end > to {
@@ -334,7 +334,7 @@ pub(super) struct ChunkBytes {
 
 impl ChunkBytes {
     /// Whether these are the bytes of the sequence of the block `id`, `[from, to)` among them.
-    fn holds(&self, id: u64, from: usize, to: usize) -> bool {
+    fn covers(&self, id: u64, from: usize, to: usize) -> bool {
         self.block == id && self.from <= from && to <= self.from + self.bytes.len()
     }
 }

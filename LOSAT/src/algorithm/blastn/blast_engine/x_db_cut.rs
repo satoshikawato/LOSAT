@@ -59,8 +59,8 @@
 //!
 //! EXPERIMENT (LOSAT_X_BNDBSMALL, a switch of the strict set: on unless it is `0`): the cut's largest
 //! block is `X_BNDBSMALL_BLOCK_BYTES` (256 KiB) instead of `BLOCK_BYTES`. A thread holds the block it
-//! reads and the results of the blocks that wait for the owner, and those go on its arena when the
-//! search starts, before the owner has handed anything over. Where most sequences hit most queries,
+//! reads and the results of the blocks that wait to be handed over, and those go on its arena when
+//! the search starts, before anything is handed over. Where most sequences hit most queries,
 //! 1 MiB of 16S genes gave about 1 MiB of preliminary HSPs (`v4-D12/STATE.md`, s29). The reports do not
 //! change, for the reasons above, which hold for any cut. The window keeps its bytes
 //! (`x_db_stream.rs` `x_wide_blocks_per_thread`): 16 blocks per thread of 256 KiB are shorter than a

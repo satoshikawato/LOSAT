@@ -2781,7 +2781,7 @@ fn titled_parsed(titles: &DatabaseTitles, ordinal: usize) -> Option<&ParsedSubje
 /// formats with letters read them; `reported_store`). A reported sequence whose stored title LOSAT
 /// does not report as NCBI does is LOSAT's refusal, and so is one with parsed Seq-ids that the
 /// reports `shown` do not write as NCBI (`common::database::check_reported_parsed`, and with
-/// `shown.joined` `refuse_joined_hits`; `first_query`: the index of the query of `hit_lists[0]`;
+/// `shown.joined` `check_joined_hits`; `first_query`: the index of the query of `hit_lists[0]`;
 /// `batches`: the queries of each batch, numbered from `first_query`, whose prefetch, where only
 /// the prefetch reads a subject, is `batches_prefetch`'s, with the Seq-aligns of a `gapped`
 /// search or not; `after`: what the formats do after a subject whose lookup throws
@@ -3070,37 +3070,26 @@ pub(super) fn reported_subjects(
                         Some((ordinals[rank], parsed[rank].as_deref()?))
                     })
             };
-            shared::refuse_joined_hits(
+            shared::check_joined_hits(
                 first_query + query,
-                subjects(),
-                db.oid_map(),
-                database.program,
+                subjects,
+                pairwise.map(|reading| (reading.sort, false)),
+                || {
+                    let offset = placements.offset(first_query + query);
+                    Ok(pairwise_hsps(
+                        std::slice::from_ref(&hit_lists[query]),
+                        move |_| offset,
+                    ))
+                },
+                |&(hsp, offset)| {
+                    crate::algorithm::blastn::left_of_query::blastn_hsp_scores(hsp, offset, !gapped)
+                },
+                |rank| {
+                    let rank = rank as usize;
+                    Some((ordinals[rank], parsed[rank].as_deref()?))
+                },
+                (db.oid_map(), database.program),
             )?;
-            // The hits that the pairwise report's sort puts next to each other.
-            if let Some(reading) = pairwise.filter(|reading| reading.sort.sorts_hits()) {
-                shared::refuse_sorted_joined_hits(
-                    first_query + query,
-                    subjects(),
-                    || {
-                        let offset = placements.offset(first_query + query);
-                        Ok(pairwise_hsps(
-                            std::slice::from_ref(&hit_lists[query]),
-                            move |_| offset,
-                        ))
-                    },
-                    |&(hsp, offset)| {
-                        crate::algorithm::blastn::left_of_query::blastn_hsp_scores(
-                            hsp, offset, !gapped,
-                        )
-                    },
-                    |rank| {
-                        let rank = rank as usize;
-                        Some((ordinals[rank], parsed[rank].as_deref()?))
-                    },
-                    (reading.sort, false),
-                    (db.oid_map(), database.program),
-                )?;
-            }
         }
     }
     let loads = loads.renamed(|ordinal| {

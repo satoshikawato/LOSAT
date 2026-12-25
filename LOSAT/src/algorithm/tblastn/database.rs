@@ -1769,7 +1769,7 @@ fn pairwise_hits<'l>(
 /// A reported sequence whose stored title LOSAT does not report as
 /// NCBI does is LOSAT's refusal, and so is one with parsed Seq-ids that the reports `reading` do
 /// not write as NCBI (what they show, `parsed_shown`: `check_parsed`, and where they join hits
-/// `refuse_joined_hits`; where only the prefetch reads a subject, a batch of `batches`, the query
+/// `check_joined_hits`; where only the prefetch reads a subject, a batch of `batches`, the query
 /// ranges of the batches of `hitlists`, whose prefetch is on reports it; what the reports load,
 /// the one model of `report_loads`, with `has_nullb`, after the loads of the calls before, whose
 /// loads nothing here records, `TaxdbRun::calls_before`). The packed subjects are read from the
@@ -2027,22 +2027,18 @@ pub(super) fn reported_subjects(
                     Some((ordinals[rank], parsed[rank].as_deref()?))
                 })
             };
-            shared::refuse_joined_hits(query, subjects(), database.db.oid_map(), PROGRAM)?;
-            // The hits that the pairwise report's sort puts next to each other.
-            if let Some(reading) = reading.pairwise.filter(|reading| reading.sort.sorts_hits()) {
-                shared::refuse_sorted_joined_hits(
-                    query,
-                    subjects(),
-                    || pairwise_hits(lists(), |rank| Ok(lengths[rank])),
-                    |scores| *scores,
-                    |rank| {
-                        let rank = rank as usize;
-                        Some((ordinals[rank], parsed[rank].as_deref()?))
-                    },
-                    (reading.sort, false),
-                    (database.db.oid_map(), PROGRAM),
-                )?;
-            }
+            shared::check_joined_hits(
+                query,
+                subjects,
+                reading.pairwise.map(|reading| (reading.sort, false)),
+                || pairwise_hits(lists(), |rank| Ok(lengths[rank])),
+                |scores| *scores,
+                |rank| {
+                    let rank = rank as usize;
+                    Some((ordinals[rank], parsed[rank].as_deref()?))
+                },
+                (database.db.oid_map(), PROGRAM),
+            )?;
         }
     }
     let loads = loads.renamed(|ordinal| ordinals.binary_search(&u32::try_from(ordinal).ok()?).ok());

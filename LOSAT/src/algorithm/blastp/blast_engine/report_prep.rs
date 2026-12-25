@@ -3685,30 +3685,29 @@ fn check_answer_reports(
         database,
         reported_lists,
         format_plans.iter().any(|outfmt| outfmt.reads_subjects()),
-        format_plans.iter().any(|outfmt| match outfmt {
-            BlastpReport::Pairwise(_) | BlastpReport::Xml | BlastpReport::Xml2(_) => true,
-            BlastpReport::CustomTabular(spec) => spec.needs().joins_subjects(),
-            _ => false,
-        }),
         reads,
         (hit_loads, domain_records),
         (words, tables, writers),
     )?;
-    // The hits that the pairwise report's sort puts next to each other (the first pairwise
-    // format's reading, as the loads take it), each subject with the record that the writer
-    // joins by, as the check of the search's order asks it (`ListedTitles::written_subject`):
-    // its holder's where the answer's reports write one. psiblast hands no -sorthits to its
-    // formatter (`ResolvedBlastpArgs::sort`): no PHI-BLAST call reaches this check.
-    if let Some(reading) = (format_plans.iter())
-        .find_map(|&plan| pairwise_reading(args, plan))
-        .filter(|reading| reading.sort.sorts_hits())
-    {
+    // The hits that the reports join, in the search's order and in the pairwise report's (the
+    // first pairwise format's reading, as the loads take it), each subject with the record that
+    // the writer joins by (`ListedTitles::written_subject`): its holder's where the answer's
+    // reports write one. psiblast hands no sort to its formatter (`ResolvedBlastpArgs::sort`).
+    if format_plans.iter().any(|outfmt| match outfmt {
+        BlastpReport::Pairwise(_) | BlastpReport::Xml | BlastpReport::Xml2(_) => true,
+        BlastpReport::CustomTabular(spec) => spec.needs().joins_subjects(),
+        _ => false,
+    }) {
+        let sort = (format_plans.iter())
+            .find_map(|&plan| pairwise_reading(args, plan))
+            .map(|reading| reading.sort);
         for (query, hit_list) in reported_lists.iter().enumerate() {
             let Some(hit_list) = hit_list else {
                 continue;
             };
-            titles.refuse_sorted_joined_hits(
+            titles.check_joined_hits(
                 (query, hit_list),
+                sort,
                 || {
                     pairwise_hits(
                         std::slice::from_ref(&reported_lists[query]),
@@ -3717,7 +3716,6 @@ fn check_answer_reports(
                     )
                 },
                 pairwise_scores,
-                reading.sort,
                 (&shown_records, hit_loads),
             )?;
         }

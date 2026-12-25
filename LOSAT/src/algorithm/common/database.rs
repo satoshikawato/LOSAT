@@ -5841,6 +5841,54 @@ fn check_seqids(db: &SeqDb, rank_variable: Option<&'static str>, program: &str) 
     Ok(parsed)
 }
 
+/// LOSAT's checks of the hits of query `query` that NCBI's reports join because their Seq-align
+/// ids match: those that follow each other in the search's order (`refuse_joined_hits`) and, for a
+/// pairwise report, those that its sort `sort` (`-sorthits` and `-sorthsps`, whether TBLASTX's)
+/// puts next to each other (`refuse_sorted_joined_hits`). The one rule of which of the two a query
+/// needs:
+/// - where the sort puts the hits in another order, any two may become neighbours: with no two
+///   matching ids (`any_joined_in_reports`) neither check can refuse, else both run;
+/// - `-sorthsps` alone keeps the order of the hits, but a hit that shows two subjects may then
+///   begin or end with the other one's HSP, which can match the hit beside it: the sorted check
+///   runs where two neighbours of the search's order have matching ids;
+/// - without a sort, the search's order is the report's.
+///
+/// `subjects` makes the subjects of the query's hits as `refuse_joined_hits` takes them (more than
+/// the report shows do no harm); `hsps`, `scores` and `subject` are those of
+/// `refuse_sorted_joined_hits`, and `hsps` is called only where that check runs.
+pub(crate) fn check_joined_hits<'a, S, T, I>(
+    query: usize,
+    subjects: impl Fn() -> S,
+    sort: Option<(crate::report::hit_sort::ReportSort, bool)>,
+    hsps: impl FnOnce() -> Result<I>,
+    scores: impl Fn(&T) -> crate::report::hit_sort::HspScores,
+    subject: impl Fn(u32) -> Option<(u32, &'a crate::report::db_subject::ParsedSubject)>,
+    (oids, program): (crate::seqdb::OidMap<'_>, &str),
+) -> Result<()>
+where
+    S: IntoIterator<Item = Option<(u32, &'a crate::report::db_subject::ParsedSubject)>>,
+    I: IntoIterator<Item = (u32, T)>,
+{
+    let sorts_hits = sort.is_some_and(|(sort, _)| sort.sorts_hits());
+    if sorts_hits {
+        let ids: Vec<_> = subjects()
+            .into_iter()
+            .flatten()
+            .map(|(_, subject)| subject.alignment_id())
+            .collect();
+        if !crate::report::db_subject::any_joined_in_reports(&ids) {
+            return Ok(());
+        }
+    }
+    let matched = refuse_joined_hits(query, subjects(), oids, program)?;
+    match sort {
+        Some(sort) if sorts_hits || (sort.0.sorts() && matched) => {
+            refuse_sorted_joined_hits(query, hsps()?, scores, subject, sort, (oids, program))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// LOSAT's refusal of two parsed subjects that follow each other in the hit list of query
 /// `query`, whose Seq-align ids match (`report::db_subject::joined_in_reports`) and that are not
 /// copies of one record (`joins_as_copy`): NCBI's outfmt 0 to 4, XML, XML2 and JSON reports show
@@ -5850,15 +5898,26 @@ fn check_seqids(db: &SeqDb, rank_variable: Option<&'static str>, program: &str) 
 /// it (`QuerySections::joins`: the record of its holder where the reports write one,
 /// `report::shown_bioseq::Written`, else its own; `None` for a sequence without parsed Seq-ids),
 /// as `refuse_sorted_joined_hits` asks it; `oids` the OIDs, by which the refusal names them.
-pub(crate) fn refuse_joined_hits<'a>(
+/// Returns whether any two that follow each other have matching ids (then copies of one record).
+fn refuse_joined_hits<'a>(
     query: usize,
     subjects: impl IntoIterator<Item = Option<(u32, &'a crate::report::db_subject::ParsedSubject)>>,
     oids: crate::seqdb::OidMap<'_>,
     program: &str,
-) -> Result<()> {
+) -> Result<bool> {
     let mut previous: Option<(u32, &crate::report::db_subject::ParsedSubject)> = None;
+    let mut matched = false;
     for subject in subjects {
-        if let Some((before, ordinal)) = joined_apart(previous, subject) {
+        let matches = previous.zip(subject).is_some_and(|((_, a), (_, b))| {
+            crate::report::db_subject::joined_in_reports(a.alignment_id(), b.alignment_id())
+        });
+        matched |= matches;
+        let apart = if matches {
+            joined_apart(previous, subject)
+        } else {
+            None
+        };
+        if let Some((before, ordinal)) = apart {
             return Err(anyhow::Error::new(ParsedRefusal::of(format!(
                 "database sequences {} and {} follow each other in the hits of query {} and have Seq-align ids that NCBI BLAST+ takes for one sequence (its outfmt 0 to 5 and 13 to 16 reports show their alignments as one hit, its tabular qcovs and qcovus count them as one) but are not copies of one record; this is not supported by LOSAT's {program}",
                 oids.oid(before),
@@ -5868,7 +5927,7 @@ pub(crate) fn refuse_joined_hits<'a>(
         }
         previous = subject;
     }
-    Ok(())
+    Ok(matched)
 }
 
 /// LOSAT's refusal of two parsed subjects of the hits of query `query` that the sort of the
@@ -5877,46 +5936,25 @@ pub(crate) fn refuse_joined_hits<'a>(
 /// (`report::db_subject::joined_in_reports`) and that are not copies of one record
 /// (`joins_as_copy`): NCBI's outfmt 0 to 4 reports, which read the sorted Seq-aligns, show their
 /// alignments as one hit, which LOSAT does only for copies (`refuse_joined_hits` refuses such
-/// subjects that follow each other in the search's order). `subjects`: the subjects of the query's
-/// hits, as `refuse_joined_hits` takes them (more than the report shows do no harm). `hsps` makes
-/// each HSP of the query's hit list that the report shows with its subject's key, in the order of
-/// the rows, with its values `scores` (as the program's model of the report's reads passes them to
-/// `QueryGroup::read_order`); it is called only where two of `subjects` have matching ids
-/// (`any_joined_in_reports`); elsewhere the writer reports an error of those rows. `subject` gives
-/// the ordinal id and the parsed subject of a key as the writer joins it (`QuerySections::joins`:
-/// the record of its holder where the reports write one, `report::shown_bioseq::Written`, else its
-/// own; `None` for a sequence without parsed Seq-ids);
+/// subjects that follow each other in the search's order). `hsps`: each HSP of the query's hit
+/// list that the report shows with its subject's key, in the order of the rows, with its values
+/// `scores` (as the program's model of the report's reads passes them to `QueryGroup::read_order`).
+/// `subject` gives the ordinal id and the parsed subject of a key as the writer joins it
+/// (`QuerySections::joins`: the record of its holder where the reports write one,
+/// `report::shown_bioseq::Written`, else its own; `None` for a sequence without parsed Seq-ids);
 /// `oids` the OIDs, by which the refusal names them. The sort's hits are the writer's
-/// (`QueryGroup::sorted_neighbours`); nothing is read where `sort` sorts no hits. One check answers
-/// for every pairwise format of a run: NCBI sorts the hits first and then each hit's HSPs, and
-/// reads `-sorthsps` for outfmt 0 only, so the hits that outfmt 0 to 4 put next to each other
-/// follow from `-sorthits` alone; where only `-sorthsps` is given, that order is the search's,
-/// which `refuse_joined_hits` checks.
-pub(crate) fn refuse_sorted_joined_hits<'a, T, I>(
+/// (`QueryGroup::sorted_neighbours`). `sort` is as one pairwise format reads it
+/// (`PairwiseView::report_sort`: `-sorthsps` for outfmt 0 only).
+fn refuse_sorted_joined_hits<'a, T>(
     query: usize,
-    subjects: impl IntoIterator<Item = Option<(u32, &'a crate::report::db_subject::ParsedSubject)>>,
-    hsps: impl FnOnce() -> Result<I>,
+    hsps: impl IntoIterator<Item = (u32, T)>,
     scores: impl Fn(&T) -> crate::report::hit_sort::HspScores,
     subject: impl Fn(u32) -> Option<(u32, &'a crate::report::db_subject::ParsedSubject)>,
     sort: (crate::report::hit_sort::ReportSort, bool),
     (oids, program): (crate::seqdb::OidMap<'_>, &str),
-) -> Result<()>
-where
-    I: IntoIterator<Item = (u32, T)>,
-{
-    if !sort.0.sorts_hits() {
-        return Ok(());
-    }
-    let ids: Vec<_> = subjects
-        .into_iter()
-        .flatten()
-        .map(|(_, subject)| subject.alignment_id())
-        .collect();
-    if !crate::report::db_subject::any_joined_in_reports(&ids) {
-        return Ok(());
-    }
+) -> Result<()> {
     crate::report::x_pairwise_par::QueryGroup::sorted_neighbours(
-        hsps()?,
+        hsps,
         scores,
         |before, key| match (subject(before), subject(key)) {
             (Some((_, earlier)), Some((_, later))) => {

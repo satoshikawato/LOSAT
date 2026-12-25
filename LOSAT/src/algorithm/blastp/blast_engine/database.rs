@@ -5898,13 +5898,10 @@ impl ListedTitles<'_> {
     /// do not write as NCBI, before any format is written: a subject that NCBI's formatters cannot
     /// find by its Seq-align id where a format reads its Bioseq (`fetched`: outfmt 0 to 5, 13 to 16
     /// and a table whose fields read the subject, `BlastpReport::reads_subjects`;
-    /// `ParsedSubject::fetched`), two of them that follow each other in a hit list with matching
-    /// Seq-align ids where outfmt 0 to 5, 13 to 16 or a table with `qcovs` or `qcovus` is written,
-    /// but for copies of one record, which those reports show in one hit and whose coverage those
-    /// tables count as one (`joined`, as `report_prep::check_answer_reports` sets it;
-    /// `shared::refuse_joined_hits`; each subject with the record that the writer joins by,
-    /// `written_subject`: its holder's where the reports write one), and a word of a title made
-    /// from the taxids that a table prints (`words`, `ParsedSubject::check_printed_word`). `reads`:
+    /// `ParsedSubject::fetched`), and a word of a title made
+    /// from the taxids that a table prints (`words`, `ParsedSubject::check_printed_word`); the
+    /// hits that the reports join are checked with the records returned (`check_joined_hits`).
+    /// `reads`:
     /// what the formats that read a subject's Bioseq write of it
     /// (`report::db_subject::BioseqReads`: its taxids or their names, 13 to 16, a table of taxonomy
     /// fields and the organism report; a subject whose handle is empty, every one but the organism
@@ -5919,13 +5916,11 @@ impl ListedTitles<'_> {
     /// query batches only (`ShownRecords`); `holder_tables`: what the tables read of a holder
     /// besides its record (`shared::HolderTables`); `writers`: the call's reports as line RG item
     /// X7 sorts them (`shared::ShownHolders`).
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn check_parsed_reports(
         &self,
         database: Option<&BlastpDatabase>,
         hit_lists: &[Option<BlastpHitList>],
         fetched: bool,
-        joined: bool,
         reads: crate::report::db_subject::BioseqReads,
         (loads, domain): (
             &HitLoads,
@@ -6040,19 +6035,6 @@ impl ListedTitles<'_> {
                 }
             }
         }
-        if joined {
-            for (query, hit_list) in hit_lists.iter().enumerate() {
-                let Some(hit_list) = hit_list else {
-                    continue;
-                };
-                shared::refuse_joined_hits(
-                    query,
-                    self.written_subjects((&shown_records, loads), query, hit_list),
-                    self.oids,
-                    self.program,
-                )?;
-            }
-        }
         Ok(shown_records)
     }
 
@@ -6063,8 +6045,8 @@ impl ListedTitles<'_> {
     /// the call's in `ShownRecords::call`; both ascending by rank, as `check_parsed_reports`
     /// keeps them), else its own (`None` for a subject without parsed Seq-ids). So two sequences
     /// whose holder is one record (NCBI's lookup of the second's Seq-align id gives the first) are
-    /// the copies that the writer shows in one hit. The one reading of the checks of the joins in
-    /// the search's order (`check_parsed_reports`) and in the sort's (`refuse_sorted_joined_hits`).
+    /// the copies that the writer shows in one hit. The one reading of the checks of the joined hits
+    /// (`check_joined_hits`).
     pub(super) fn written_subject<'s>(
         &'s self,
         (shown, loads): (&'s ShownRecords, &HitLoads),
@@ -6091,8 +6073,7 @@ impl ListedTitles<'_> {
     }
 
     /// The ordinal id and the parsed subject (`written_subject`) of each HSP list of `hit_list`,
-    /// the hits of query `query`, in its order. A list without HSPs has no row in the reports,
-    /// so the hits around it follow each other.
+    /// the hits of query `query`, in its order.
     fn written_subjects<'s>(
         &'s self,
         shown: (&'s ShownRecords, &'s HitLoads),
@@ -6103,7 +6084,6 @@ impl ListedTitles<'_> {
             .hsplist_array
             .iter()
             .take(hit_list.hsplist_count)
-            .filter(|hsp_list| !hsp_list.hsps.is_empty())
             .map(move |hsp_list| {
                 let rank = hsp_list.oid as usize;
                 self.written_subject(shown, query, rank)
@@ -6111,20 +6091,19 @@ impl ListedTitles<'_> {
             })
     }
 
-    /// `shared::refuse_sorted_joined_hits` of the hits `hit_list` of query `query`, whose HSPs
-    /// `hsps` makes (each with the rank of its subject, in the order of the rows, with its values
-    /// `scores`) and the pairwise report sorts by `sort`: two subjects with parsed Seq-ids that the
-    /// sort puts next to each other with matching Seq-align ids are refused where they are not
-    /// copies of one record. Each subject is asked with the record that the writer joins by
-    /// (`written_subject` of `shown`, the records that `check_parsed_reports` returns, and the
-    /// loads of its reports), as the check of the search's order asks it. Where no subject has parsed
-    /// Seq-ids or no two have matching ones, `hsps` is not called.
-    pub(super) fn refuse_sorted_joined_hits<I, T>(
+    /// `shared::check_joined_hits` of the hits `hit_list` of query `query`: two subjects with
+    /// parsed Seq-ids and matching Seq-align ids that follow each other in the search's order, or
+    /// in a pairwise report's (`sort`), are refused where they are not copies of one record. `hsps`
+    /// makes the HSPs that the report shows (each with the rank of its subject, in the order of the
+    /// rows, with its values `scores`). Each subject is asked with the record that the writer joins
+    /// by (`written_subject` of `shown`, the records that `check_parsed_reports` returns, and the
+    /// loads of its reports).
+    pub(super) fn check_joined_hits<I, T>(
         &self,
         (query, hit_list): (usize, &BlastpHitList),
+        sort: Option<crate::report::hit_sort::ReportSort>,
         hsps: impl FnOnce() -> I,
         scores: impl Fn(&T) -> crate::report::hit_sort::HspScores,
-        sort: crate::report::hit_sort::ReportSort,
         shown: (&ShownRecords, &HitLoads),
     ) -> Result<()>
     where
@@ -6133,9 +6112,10 @@ impl ListedTitles<'_> {
         if self.parsed.is_empty() {
             return Ok(());
         }
-        shared::refuse_sorted_joined_hits(
+        shared::check_joined_hits(
             query,
-            self.written_subjects(shown, query, hit_list),
+            || self.written_subjects(shown, query, hit_list),
+            sort.map(|sort| (sort, false)),
             || Ok(hsps()),
             scores,
             |rank| {
@@ -6143,7 +6123,6 @@ impl ListedTitles<'_> {
                 self.written_subject(shown, query, rank)
                     .map(|subject| (self.listed.ordinals[rank], subject))
             },
-            (sort, false),
             (self.oids, self.program),
         )
     }

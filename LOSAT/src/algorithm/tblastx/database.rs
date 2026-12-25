@@ -1455,7 +1455,7 @@ fn held_reaches(ordered: &[TblastxHsp], ranks: usize) -> Vec<usize> {
 /// `stream`, `written_letters`) are kept for the reports. A reported sequence whose stored title LOSAT does not
 /// report as NCBI does is LOSAT's refusal, and so is one with parsed Seq-ids that the reports
 /// `shown` (with the first format `format`, whose prefetch the batches ask) do not write as NCBI (`common::database::check_reported_parsed`, and with
-/// `shown.joined` `refuse_joined_hits`; where only the prefetch reads a subject, a batch whose
+/// `shown.joined` `check_joined_hits`; where only the prefetch reads a subject, a batch whose
 /// prefetch is on reports it, `batches_prefetch` of the hits' `queries` queries and the queries of
 /// each batch `spans`; `after`: what the formats do after a subject whose lookup throws and how
 /// the pairwise reports read the subjects, for the one answer of what the reports load,
@@ -1723,24 +1723,15 @@ pub(crate) fn reported_subjects(
                 let rank = rank as usize;
                 Some((ordinals[rank], parsed[rank].as_deref()?))
             };
-            shared::refuse_joined_hits(
+            shared::check_joined_hits(
                 q_idx as usize,
-                ranks.iter().map(|&rank| subject(rank)),
-                database.db.oid_map(),
-                database.program,
+                || ranks.iter().map(|&rank| subject(rank)),
+                pairwise.map(|reading| (reading.sort, true)),
+                || Ok(ordered[start..end].iter().map(|hsp| (hsp.hit.s_idx, hsp))),
+                |hsp: &&TblastxHsp| pairwise_scores(hsp),
+                subject,
+                (database.db.oid_map(), database.program),
             )?;
-            // The hits that the pairwise report's sort puts next to each other.
-            if let Some(reading) = pairwise.filter(|reading| reading.sort.sorts_hits()) {
-                shared::refuse_sorted_joined_hits(
-                    q_idx as usize,
-                    ranks.iter().map(|&rank| subject(rank)),
-                    || Ok(ordered[start..end].iter().map(|hsp| (hsp.hit.s_idx, hsp))),
-                    |hsp: &&TblastxHsp| pairwise_scores(hsp),
-                    subject,
-                    (reading.sort, true),
-                    (database.db.oid_map(), database.program),
-                )?;
-            }
             start = end;
         }
     }

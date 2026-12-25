@@ -850,7 +850,7 @@ impl ReportedSubjects {
     /// NCBI is its refusal (with `tabular`, `tabular_subject_id`; with `pairwise`,
     /// `check_shown_protein_title`). A sequence with parsed Seq-ids has LOSAT's refusals of
     /// `ParsedSubject::fetched`, of `shared::check_shown_parsed_subject` (with `pairwise`), of
-    /// `shared::refuse_joined_hits` (with `joined`: outfmt 0 to 5, 13 to 16 and a table with
+    /// `shared::check_joined_hits` (with `joined`: outfmt 0 to 5, 13 to 16 and a table with
     /// `qcovs` or `qcovus`) and of `ParsedSubject::tabular_ids` (with `tabular_reads`, and
     /// `ParsedSubject::check_printed_word` of the ids it prints, `words`). `tabular`: a tabular
     /// report, which takes every reported sequence's ids (`tabular_ids`); `tabular_reads`: one
@@ -984,10 +984,9 @@ impl ReportedSubjects {
                 })
                 .unzip();
         let (after, pairwise_reading) = after;
-        // The reading of a pairwise report whose sort the check of the sort's joins asks (below,
-        // once the holders' records are known).
-        let sorted = pairwise_reading
-            .filter(|reading| reports && joined && !parsed.is_empty() && reading.sort.sorts_hits());
+        // The sort of a pairwise report, for the check of the joined hits (below, once the
+        // holders' records are known).
+        let sort = pairwise_reading.map(|reading| (reading.sort, false));
         let one_by_one = read.one_by_one;
         // A pairwise report's reads (`pairwise_read_order`), of the lists that the formatter's cut
         // keeps (`BatchResults::cut_lists`).
@@ -1062,7 +1061,7 @@ impl ReportedSubjects {
         // `reported.parsed`): its holder's where the reports write one (`shown_records`,
         // `Written::of`), so that two sequences whose holder is one record (NCBI's lookup of the
         // second's Seq-align id gives the first) are the copies that the writer shows in one hit.
-        // The one reading of the checks of the joins in the search's order and in the sort's.
+        // The one reading of the checks of the joined hits.
         let written = |oid: u32| {
             let subject = match shown_records.get(&(oid as usize)) {
                 Some(holder) => &holder.record,
@@ -1070,37 +1069,32 @@ impl ReportedSubjects {
             };
             Some((oid, subject.as_ref()))
         };
-        // The hits that follow each other in the search's order.
+        // The hits that the reports join: in the search's order of all reported lists, in the
+        // sort's of those that the formatter's cut keeps (`BatchResults::cut_lists`).
         if reports && joined && !parsed.is_empty() {
             for batch in batches.iter() {
                 for (qidx, lists) in batch.queries.iter().enumerate() {
-                    shared::refuse_joined_hits(
+                    shared::check_joined_hits(
                         batch.query_ordinal + qidx,
-                        lists
-                            .iter()
-                            .filter(|list| super::report::reported(list, gapped))
-                            .map(|list| written(u32::try_from(list.oid).ok()?)),
-                        database.db.oid_map(),
-                        database.program,
+                        || {
+                            lists
+                                .iter()
+                                .filter(|list| super::report::reported(list, gapped))
+                                .map(|list| written(u32::try_from(list.oid).ok()?))
+                        },
+                        sort,
+                        || {
+                            pairwise_hits(
+                                batch.cut_lists(qidx, cut),
+                                batch.prepared.original_lengths[qidx],
+                                gapped,
+                            )
+                        },
+                        |scores| *scores,
+                        written,
+                        (database.db.oid_map(), database.program),
                     )?;
                 }
-            }
-        }
-        // The hits that the pairwise report's sort puts next to each other, of the lists that the
-        // formatter's cut keeps (`BatchResults::cut_lists`).
-        if let Some(reading) = sorted {
-            for (&(query, length), &lists) in queries.iter().zip(&report_lists) {
-                shared::refuse_sorted_joined_hits(
-                    query,
-                    lists
-                        .iter()
-                        .map(|list| written(u32::try_from(list.oid).ok()?)),
-                    || pairwise_hits(lists, length, gapped),
-                    |scores| *scores,
-                    written,
-                    (reading.sort, false),
-                    (database.db.oid_map(), database.program),
-                )?;
             }
         }
         let mut reported = ReportedSubjects {

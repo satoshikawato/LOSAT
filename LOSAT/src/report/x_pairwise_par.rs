@@ -552,12 +552,11 @@ impl<'h> QueryGroup<'h> {
     /// The check of one query's hits before its pairwise reports
     /// (`common::database::refuse_sorted_joined_hits`): `apart(a, b)` of the own subjects `a` and
     /// `b` of the last HSP of a hit and the first HSP of the next hit, for each two hits that the
-    /// sort `sort` (`-sorthits`; TBLASTX's `tblastx`) puts next to each other and
+    /// sort `sort` (`-sorthits`, `-sorthsps`; TBLASTX's `tblastx`) puts next to each other and
     /// that `joins(a, b)` does not join, where the HSPs `hits` (as [`Self::read_order`] takes them,
     /// with their values `scores`) are grouped, sorted and joined as [`Self::read_order`] groups,
     /// sorts and joins them (`sort_group`, the one answer to which hits the sort joins); the first
-    /// error of `apart`. Nothing is read (or allocated) where `sort` sorts no hits: they then
-    /// follow each other as in the search (`ReportSort::sorts_hits`).
+    /// error of `apart`. Nothing is read (or allocated) where `sort` sorts nothing.
     pub(crate) fn sorted_neighbours<T, E>(
         hits: impl IntoIterator<Item = (u32, T)>,
         scores: impl Fn(&T) -> super::hit_sort::HspScores,
@@ -565,7 +564,7 @@ impl<'h> QueryGroup<'h> {
         (sort, tblastx): (super::hit_sort::ReportSort, bool),
         mut apart: impl FnMut(u32, u32) -> Result<(), E>,
     ) -> Result<(), E> {
-        if !sort.sorts_hits() {
+        if !sort.sorts() {
             return Ok(());
         }
         let hits: Vec<(u32, T)> = hits.into_iter().collect();

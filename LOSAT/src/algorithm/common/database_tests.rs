@@ -732,27 +732,28 @@ fn copies_count_as_one_subject_in_the_cut_and_other_matching_ids_are_refused() {
     );
 }
 
-/// `refuse_sorted_joined_hits` for `subjects`, one HSP each, under `sort` (`-sorthits`,
-/// `-sorthsps`), and whether it asked for the HSPs. The bit scores fall as the ordinal ids rise.
+/// `check_joined_hits` for `subjects`, one HSP each, under `sort` (`-sorthits`, `-sorthsps`), and
+/// whether it asked for the HSPs. The bit scores and the query starts fall as the ordinal ids rise.
 fn sorted_refusal(
     subjects: &[(u32, &crate::report::db_subject::ParsedSubject)],
     (hits, hsps): (Option<u8>, Option<u8>),
 ) -> (Result<()>, bool) {
     use crate::report::hit_sort::{HspScores, ReportSort};
     let asked = std::cell::Cell::new(false);
-    let result = refuse_sorted_joined_hits(
+    let result = check_joined_hits(
         1,
-        subjects.iter().copied().map(Some),
+        || subjects.iter().copied().map(Some),
+        Some((ReportSort { hits, hsps }, false)),
         || {
             asked.set(true);
             Ok(subjects.iter().map(|&(ordinal, _)| (ordinal, ordinal)))
         },
         |&ordinal: &u32| {
             let bits = 100.0 - f64::from(ordinal);
-            HspScores::of_values(bits, 1e-9, 30, 30, (1, 30), (1, 30))
+            let start = 100 - ordinal as usize;
+            HspScores::of_values(bits, 1e-9, 30, 30, (start, start + 29), (1, 30))
         },
         |ordinal| subjects.iter().copied().find(|&(own, _)| own == ordinal),
-        (ReportSort { hits, hsps }, false),
         (crate::seqdb::OidMap::unrestricted(), "BLASTP"),
     );
     (result, asked.get())
@@ -772,7 +773,7 @@ fn matching_ids_that_other_hits_part_are_refused_where_the_sort_joins_them() {
     );
 }
 
-// `-sorthsps` alone keeps the order of the hits, which `refuse_joined_hits` checks.
+// `-sorthsps` alone keeps the order of the hits, and none of them shows two subjects.
 #[test]
 fn the_check_of_the_sort_reads_no_hsp_where_the_hits_keep_their_order() {
     let f = parsed_subjects("pfound_v5");
@@ -781,6 +782,50 @@ fn the_check_of_the_sort_reads_no_hsp_where_the_hits_keep_their_order() {
         let (result, asked) = sorted_refusal(&hits, sort);
         result.unwrap();
         assert!(!asked, "{sort:?}");
+    }
+}
+
+// NCBI BLAST+ 2.17.0 (`-parse_seqids` database of gb|AAA11111|, .1 and .2): the ID of the first
+// finds the second, so the two are one hit, and .1 does not match .2. `-sorthsps 2` puts the HSP
+// of the ID without a version last in that hit; it matches .2, which NCBI then shows in the hit.
+#[test]
+fn a_joined_hit_that_ends_on_its_other_subject_is_checked_against_the_next_hit() {
+    use crate::report::db_subject::ParsedSubject;
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ParsedSeqId, TextseqId};
+    let subject = |version: Option<i32>| {
+        ParsedSubject::new(DeflineSet {
+            deflines: vec![BlastDefline {
+                title: Some(b"t".to_vec()),
+                ids: vec![ParsedSeqId::Genbank(TextseqId {
+                    accession: Some(b"AAA11111".to_vec()),
+                    version,
+                    ..Default::default()
+                })],
+                ..BlastDefline::default()
+            }],
+            utf8: false,
+        })
+        .unwrap()
+    };
+    let (first, second) = (subject(Some(1)), subject(Some(2)));
+    let found = ParsedSubject::shown_by(&first, 0, &subject(None)).unwrap();
+    let hits = [(0u32, &found), (1, &first), (2, &second)];
+    for sort in [(None, None), (Some(0), None)] {
+        let (result, asked) = sorted_refusal(&hits, sort);
+        result.unwrap();
+        assert!(!asked, "{sort:?}");
+    }
+    // By the score, the hit still ends on .1.
+    let (result, asked) = sorted_refusal(&hits, (None, Some(1)));
+    result.unwrap();
+    assert!(asked);
+    for sort in [(None, Some(2)), (Some(0), Some(2))] {
+        let error = sorted_refusal(&hits, sort).0.unwrap_err().to_string();
+        assert!(
+            error.contains("database sequences 0 and 2 follow each other in the hits of query 2"),
+            "{sort:?}: {error}"
+        );
     }
 }
 

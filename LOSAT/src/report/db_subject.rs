@@ -7593,7 +7593,7 @@ pub fn joined_in_reports(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
     compare(a, b) == Sic::Yes
 }
 
-// No NCBI counterpart: the pass before `common::database::refuse_sorted_joined_hits`.
+// No NCBI counterpart: the first pass of `common::database::check_joined_hits`.
 /// Whether any two of the Seq-align ids `ids` match (`joined_in_reports`), wherever they stand:
 /// where none do, no order of the subjects puts two next to each other that the reports join.
 /// Two ids that match share a key of the index, and the pass ends at the first match.

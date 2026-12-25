@@ -370,7 +370,8 @@ impl<'a> XPacked<'a> {
     }
 
     /// Whether `cell` has a run: its presence bit, `x_rank`'s test without the count. For a scan
-    /// that drops a word without hits before it calls out (`two_stage_scan`'s `x_scan_csr!`).
+    /// that drops a word without hits before it calls out (`two_stage_scan`'s `x_scan_csr!`) and
+    /// for the tile scan, which adds it to the tile's count (`two_stage_scan`'s `x_scan_tiled`).
     #[inline(always)]
     pub(crate) fn x_present(self, cell: usize) -> bool {
         self.bits[(cell >> 6) << 1] & (1u64 << (cell & 63)) != 0

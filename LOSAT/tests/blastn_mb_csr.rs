@@ -16,6 +16,9 @@
 //! (the run read again from the cell) gives the same report.
 //! The packed heads count their presence bits with x86-64's popcnt where the CPU has it
 //! (`LOSAT_X_BNPOPCNT`); its `=0` (`count_ones`) gives the same report.
+//! The serial scan of a packed head tests each word's bit with no branch on it
+//! (`LOSAT_X_BNSCANTILE`, its side on one thread where the table is packed CSR, the reference side
+//! on chains); its `=0` gives the same report.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -28,6 +31,9 @@ const SWITCH_OFF: (&str, &str) = ("LOSAT_X_MBCSR", "0");
 const HIT_PREFETCH_OFF: (&str, &str) = ("LOSAT_X_MBHITPF", "0");
 /// The run handed over by the CSR scans' ring (`LOSAT_X_BNRANKONCE`, strict set).
 const RANK_ONCE: &str = "LOSAT_X_BNRANKONCE";
+/// The serial scan of a packed head with no branch on a word's bit (`LOSAT_X_BNSCANTILE`, strict set).
+const SCAN_TILE: &str = "LOSAT_X_BNSCANTILE";
+const SCAN_TILE_OFF: (&str, &str) = ("LOSAT_X_BNSCANTILE", "0");
 const RANK_ONCE_OFF: (&str, &str) = ("LOSAT_X_BNRANKONCE", "0");
 /// The bit counts of the packed heads with x86-64's popcnt (`LOSAT_X_BNPOPCNT`, strict set).
 const POPCNT_OFF: (&str, &str) = ("LOSAT_X_BNPOPCNT", "0");
@@ -183,6 +189,20 @@ fn check(dir: &TestDir, copies: usize, taken: bool) {
                 report == expected,
                 "{what} threads {threads}: popcnt off differs"
             );
+            let (report, _) = search(query, subjects, threads, &[SCAN_TILE_OFF]);
+            assert!(
+                report == expected,
+                "{what} threads {threads}: the tile scan off differs"
+            );
+            if threads == 1 {
+                // one thread scans serially: the tile scan where the table is packed CSR, the
+                // scan of the chains where it is not
+                assert_eq!(
+                    reach.sides(SCAN_TILE),
+                    (taken, !taken),
+                    "{what} threads 1: the tile scan's side"
+                );
+            }
         }
     }
 }
@@ -212,7 +232,15 @@ fn a_word_is_tested_once_on_a_packed_table_of_4_11_cells() {
     std::fs::write(&subject, format!(">mg\n{}\n", &genome[..2_000_000]))
         .expect("write the subject");
     let subjects = ("-subject", subject.as_path());
-    let (expected, _) = search_task("blastn", &query, subjects, 1, &[("LOSAT_X_BNPVONCE", "0")]);
+    // the reference: on one thread with both switches off, the serial scan with the presence
+    // vector in front of the head's bits
+    let (expected, _) = search_task(
+        "blastn",
+        &query,
+        subjects,
+        1,
+        &[("LOSAT_X_BNPVONCE", "0"), SCAN_TILE_OFF],
+    );
     assert!(!expected.is_empty(), "no hits");
     for threads in [1, 4, 8, 16] {
         let reach = reach_support::Reach::new("pvonce");
@@ -238,7 +266,7 @@ fn a_word_is_tested_once_on_a_packed_table_of_4_11_cells() {
                 "threads 1: the tile scan's side"
             );
             let reach = reach_support::Reach::new("pvonce-serial");
-            let vars = [reach.var(), ("LOSAT_X_BNSCANTILE", "0")];
+            let vars = [reach.var(), SCAN_TILE_OFF];
             let (report, _) = search_task("blastn", &query, subjects, threads, &vars);
             assert!(report == expected, "threads 1, tile scan off: differs");
             assert_eq!(

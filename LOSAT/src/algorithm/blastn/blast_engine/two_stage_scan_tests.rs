@@ -171,8 +171,9 @@ fn x_tile_scan(
 /// empty and many filled), each scan kind of their steps (the Any scanner of a masked subject among
 /// them), subjects unmasked and masked (scan ranges of every length, some shorter than a word, one
 /// at the subject's end), subjects of no word, a few words (the ring never fills) and of word counts
-/// that end inside a tile; every word scanned is counted once. Each random subject has more words
-/// with hits than two tiles hold, so the two sides cannot agree by both finding nothing.
+/// that end inside a tile, most of them with words of empty cells while the ring fills (the tile of
+/// one word written over after a miss); every word scanned is counted once. Each random subject has
+/// more words with hits than two tiles hold, so the two sides cannot agree by both finding nothing.
 #[test]
 fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
     use crate::algorithm::blastn::lookup::build_two_stage_lookup_kept;
@@ -218,9 +219,10 @@ fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
                 .and_then(|c| c.x_packed())
                 .expect("a packed CSR head");
             let scan_step = word_length - lut + 1;
-            // the random subjects start with a piece of the query of three tiles' words, so each
-            // of them has words with hits that fill the ring (pieces drawn after it may all be
-            // random letters)
+            // the random subjects end with a piece of the query of three tiles' words, so each of
+            // them has more words with hits than two tiles hold (the pieces before it may all be
+            // random letters), and the words before it fill the ring with words of empty cells
+            // among them
             let lead = 3 * X_WORD_BATCH * scan_step + word_length;
             for case in 0..12 {
                 // subjects: pieces of the query (words with hits) and random letters, of lengths
@@ -233,10 +235,6 @@ fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
                     _ => lead + below(60_000) as usize,
                 };
                 let mut subject = Vec::with_capacity(s_len);
-                if case >= 4 {
-                    let at = below((q_len - lead) as u64) as usize;
-                    subject.extend_from_slice(&query[at..at + lead]);
-                }
                 while subject.len() < s_len {
                     let len = (30 + below(3000) as usize).min(s_len - subject.len());
                     if below(2) == 0 {
@@ -245,6 +243,10 @@ fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
                     } else {
                         subject.extend(dna(len, &mut below));
                     }
+                }
+                if case >= 4 {
+                    let at = below((q_len - lead) as u64) as usize;
+                    subject[s_len - lead..].copy_from_slice(&query[at..at + lead]);
                 }
                 let packed = encode_subject_ncbi2na_packed(&subject);
                 let masked = case % 2 == 1 && s_len > 0;

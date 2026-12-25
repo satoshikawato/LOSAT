@@ -5,7 +5,8 @@
 //! one thread (`scan_two_stage_lookup`): the subject's words in scan order, through the
 //! discontiguous scan (`scan_subject_disc_words_with_ranges`; with LOSAT_X_DCCSR, a table laid out
 //! as CSR through `x_dc_csr::Ring`), the scan of a contiguous table laid out as CSR (LOSAT_X_BNCSR,
-//! one scan per form of its head, `x_scan_csr!`) or the contiguous scan
+//! one scan per form of its head, `x_scan_csr!`; a packed head's with LOSAT_X_BNSCANTILE,
+//! `x_scan_tiled`) or the contiguous scan
 //! (`scan_subject_kmers_with_ranges`). The lookup hits of each word, in the table's order, become
 //! offset pairs of a batch, which goes to the steps of the pairs (`pair_extend::extend_offset_pairs`:
 //! the word extension, the diagonal, the word type, the ungapped extension and the save of the
@@ -28,8 +29,9 @@
 //! This module is a child of `run` for the items it keeps private (the types `DiagHashTable`,
 //! `OffsetPair`, `SubjectChunk` and `UngappedHit`; `scan_subject_kmers_with_ranges`,
 //! `scan_subject_disc_words_with_ranges`, `select_mb_scan_kind`, `x_mb_hit_prefetch`,
-//! `x_bn_pv_once` and `OFFSET_ARRAY_SIZE`). Its function is the statements of the branch of
-//! `prelim_chunk_hits` that were there, in their order; the strips scans of PAIRPAR
+//! `x_bn_pv_once`, `x_bn_rank_once`, `x_bn_scan_tile` and `OFFSET_ARRAY_SIZE`). Its function is
+//! the statements of the branch of `prelim_chunk_hits` that were there, in their order; the strips
+//! scans of PAIRPAR
 //! (`x_pair_seed.rs` `scan_strip`, `x_pair_seed_disc.rs` `scan_strip_disc`) walk the lookup hits
 //! in the order `on_word` does. What the scan reads is `TwoStageScanInputs` (the batch's word
 //! finder, `prelim_subject::ScanBatch` or its copy per subject, and the chunk's own values), and
@@ -720,7 +722,8 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
 }
 
 /// No NCBI counterpart (call layout only): how many words of a CSR scan (`x_scan_csr!`) its
-/// closure gathers before they go to the head's ring together (`XWordBatch`). A power of two.
+/// closure gathers before they go to the head's ring together (`XWordBatch`), and the size of the
+/// tile scan's tile (`XTileScan`). A power of two.
 const X_WORD_BATCH: usize = 32;
 
 /// No NCBI counterpart (scheduling only): the words of the scan of a CSR table (`x_scan_csr!`)
@@ -857,9 +860,8 @@ fn x_scan_tiled<E: FnMut((usize, usize, u64), usize)>(
     let mut ring = head.ring::<(usize, usize, u64)>();
     let mut words = [MaybeUninit::uninit(); X_WORD_BATCH];
     let mb_scan_kind = select_mb_scan_kind(lut_word_length, scan_step, subject_masked);
-    // The closure holds the tile by value (its count and size, which the scan then keeps in
-    // registers, and the places it writes as references), and the tile hands its last words to the
-    // ring when the scan drops it.
+    // The tile holds its count and size (which the scan keeps in registers) and the places it
+    // writes as references; it hands its last words to the ring after the scan (`finish`).
     let mut tile = XTileScan {
         head,
         n: 0,
@@ -877,13 +879,14 @@ fn x_scan_tiled<E: FnMut((usize, usize, u64), usize)>(
         subject_seq_ranges,
         subject_masked,
         mb_scan_kind,
-        move |kmer_start, s_range, current_lut_kmer| {
+        |kmer_start, s_range, current_lut_kmer| {
             if count {
                 *total += 1;
             }
             tile.step((kmer_start, s_range, current_lut_kmer));
         },
     );
+    tile.finish();
     x_dc_csr::XRing::flush(&mut ring, |w| w.2 as usize, emit);
 }
 
@@ -919,13 +922,11 @@ impl<E: FnMut((usize, usize, u64), usize)> XTileScan<'_, '_, E> {
             self.n = 0;
         }
     }
-}
 
-impl<E: FnMut((usize, usize, u64), usize)> Drop for XTileScan<'_, '_, E> {
     /// The scan's end: the words taken after the last full tile go to the ring, before the scan's
-    /// caller flushes it (not while a panic unwinds: they would go to the `emit` it left).
-    fn drop(&mut self) {
-        if self.n > 0 && !std::thread::panicking() {
+    /// caller flushes it.
+    fn finish(self) {
+        if self.n > 0 {
             x_tile_to_ring(self.words, self.n, self.ring, self.emit);
         }
     }

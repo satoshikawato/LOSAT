@@ -1469,6 +1469,10 @@ fn run_strips<T: Send>(
                     strips.helper(produce)
                 });
             }
+            // EXPERIMENT (LOSAT_X_BNUNITS): the threads waiting to claim a chunk run these jobs.
+            if tokens.is_some() && jobs > 0 {
+                crate::utils::threading::x_flow_wake();
+            }
             let _closing = Closing(strips);
             for i in 0..n {
                 let out = strips.take(i, produce, scan_ns, wait_ns, timed);

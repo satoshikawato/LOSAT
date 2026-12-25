@@ -1552,6 +1552,10 @@ fn run_participants(
                     participant(h, false);
                 });
             }
+            // EXPERIMENT (LOSAT_X_BNUNITS): the threads waiting to claim a chunk run these jobs.
+            if helpers.is_some() && jobs > 0 {
+                crate::utils::threading::x_flow_wake();
+            }
             participant(0, true)
         });
     }

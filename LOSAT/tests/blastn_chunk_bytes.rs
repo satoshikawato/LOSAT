@@ -291,3 +291,73 @@ fn chunked_subjects_give_each_copy_s_hsp_at_every_chunk_end() {
         failed.join("\n")
     );
 }
+
+/// Runs `losat` with `args` and the variables `vars`; returns its rows and its diagnostics.
+fn run_with(args: &[&str], vars: &[(&str, &str)]) -> (String, String) {
+    let output = losat()
+        .args(args)
+        .envs(vars.iter().copied())
+        .output()
+        .expect("run losat");
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "{args:?} {vars:?}: {stderr}");
+    (String::from_utf8(output.stdout).expect("UTF-8 rows"), stderr)
+}
+
+/// Line ANONMEM item BNREAD step B2: the preliminary stage reads the bytes of a long database
+/// sequence's chunks past its block's first job where it searches them (`three`, 10,000,000
+/// letters, is the only sequence over 5,000,003 letters, which its block holds whole). The rows
+/// of each task, of the MegaBLAST index (`-use_index`) and of 1 and 16 threads equal those of
+/// the block read whole (`LOSAT_X_BNREAD=0`) and (but the index's) the copies' rows, and `LOSAT_X_STATS` shows the
+/// chunk reads (`[X_STATS] BNREAD reads=`).
+#[test]
+fn chunks_past_the_first_job_read_their_bytes_as_the_whole_block() {
+    let dir = unique_dir("losat-blastn-bnread");
+    let expected: String = write_inputs(&dir).concat();
+    let db = dir.join("subjects").to_str().unwrap().to_string();
+    let db = db.as_str();
+    let fasta = dir.join("subjects.fna").to_str().unwrap().to_string();
+    let fasta = fasta.as_str();
+    run_with(
+        &["makeblastdb", "-in", fasta, "-dbtype", "nucl", "-out", db],
+        &[],
+    );
+    run_with(&["makembindex", "-input", db], &[]);
+    let q = dir.join("q.fna").to_str().unwrap().to_string();
+    let query = dir.join("query.fna").to_str().unwrap().to_string();
+    let mut failed = Vec::new();
+    for (task, query, index) in [
+        ("megablast", q.as_str(), false),
+        ("megablast", q.as_str(), true),
+        ("dc-megablast", q.as_str(), false),
+        ("dc-megablast", query.as_str(), false),
+        ("blastn", q.as_str(), false),
+        ("blastn-short", q.as_str(), false),
+    ] {
+        for threads in ["1", "16"] {
+            let mut args = vec!["blastn", "-query", query, "-db", db, "-task", task];
+            args.extend(["-dust", "no", "-evalue", "1e-5", "-outfmt", OUTFMT]);
+            args.extend(["-num_threads", threads]);
+            if index {
+                args.extend(["-use_index", "true"]);
+            }
+            let case = format!("{task} {query} index={index} at {threads} threads");
+            let (whole, _) = run_with(&args, &[("LOSAT_X_BNREAD", "0")]);
+            let (got, stats) = run_with(&args, &[("LOSAT_X_STATS", "1")]);
+            // The index's rows are not the copies' own (its seeds are its words); they are the whole
+            // read's.
+            if got != whole || (!index && got != expected) {
+                let rows = row_diff(if index { &whole } else { &expected }, &got);
+                failed.push(format!("{case}:\n{rows}"));
+            }
+            let reads = stats
+                .lines()
+                .find_map(|line| line.strip_prefix("[X_STATS] BNREAD reads="))
+                .and_then(|rest| rest.split(' ').next()?.parse::<u64>().ok());
+            if reads.is_none_or(|reads| reads == 0) {
+                failed.push(format!("{case}: no chunk read in\n{stats}"));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}

@@ -146,14 +146,67 @@ fn loops() -> Vec<Loop> {
     ]
 }
 
-/// The search of `database` by `how` with a kernel that reads each subject's whole stored bytes
-/// as `prelim_subject` does (`SubjectPacked::whole`; no list after a failed read): what it saw
-/// in ordinal order, or the search's error.
+/// The stored bytes of `subject` as the preliminary stage reads them (`prelim_chunk_hits`): each
+/// chunk of its split (`SubjectSplitState`, NCBI's overlap of 100 letters) reads the bytes of
+/// `SubjectChunk::packed_range` through `SubjectPacked::bytes`, into one buffer reused across
+/// the chunks, the search of the subject stopping at a failed read (`SubjectPacked::x_failed`).
+/// The chunks' bytes put together, each overlap checked equal to the bytes put there before, or
+/// `None` after a failed read. Also the number of chunks.
+fn chunk_read(subject: &BlastnSubjectRef<'_>) -> Option<(Vec<u8>, usize)> {
+    let stored = subject.packed.stored_len();
+    let mut out = vec![None::<u8>; stored];
+    let mut split = super::super::SubjectSplitState::new(subject.length, Vec::new());
+    let (mut buf, mut chunks) = (Vec::new(), 0);
+    loop {
+        let chunk = match split.next_chunk(false, crate::core::subject_split::DBSEQ_CHUNK_OVERLAP) {
+            super::super::SubjectChunkStatus::Ok(chunk) => chunk,
+            super::super::SubjectChunkStatus::NoRange => continue,
+            super::super::SubjectChunkStatus::Done => break,
+        };
+        chunks += 1;
+        let (from, to) = chunk.packed_range(stored, &[]);
+        let bytes = subject.packed.bytes(from, to, &mut buf);
+        if subject.packed.x_failed() {
+            return None;
+        }
+        for (place, &byte) in out[from..to].iter_mut().zip(bytes?) {
+            assert!(place.is_none_or(|kept| kept == byte), "overlap at {from}..{to}");
+            *place = Some(byte);
+        }
+    }
+    let out = out.into_iter().collect::<Option<Vec<u8>>>();
+    Some((out.expect("the chunks cover the stored bytes"), chunks))
+}
+
+/// How the test's kernel reads a subject's bytes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Read {
+    /// `SubjectPacked::whole` (the cold whole read that B2 removed from `prelim_subject`).
+    Whole,
+    /// Chunk by chunk, as `prelim_chunk_hits` (`chunk_read`).
+    Chunks,
+}
+
+/// The search of `database` by `how` with a kernel that reads each subject's stored bytes by
+/// `read` (no list after a failed read): what it saw in ordinal order, or the search's error.
 fn run(database: &BlastnDatabase, how: Loop) -> std::result::Result<Vec<Seen>, String> {
+    run_by(database, how, Read::Whole)
+}
+
+fn run_by(
+    database: &BlastnDatabase,
+    how: Loop,
+    read: Read,
+) -> std::result::Result<Vec<Seen>, String> {
     let seen = Mutex::new(Vec::new());
     let kernel = |_: &mut u32, ordinal: u32, subject: BlastnSubjectRef<'_>| {
-        let mut buf = Vec::new();
-        let bytes = subject.packed.whole(&mut buf)?.to_vec();
+        let bytes = match read {
+            Read::Whole => {
+                let mut buf = Vec::new();
+                subject.packed.whole(&mut buf)?.to_vec()
+            }
+            Read::Chunks => chunk_read(&subject)?.0,
+        };
         assert_eq!(bytes.len(), subject.packed.stored_len());
         seen.lock().unwrap().push((ordinal, subject.length, bytes));
         Some(ordinal)
@@ -332,7 +385,10 @@ fn the_loops_give_the_bytes_of_the_whole_read() {
         let reference = whole_read(&database);
         assert!(reference.iter().any(|entry| entry.1 == 10_000_000));
         for how in loops() {
-            assert!(run(&database, how).unwrap() == reference, "{how:?}");
+            for read in [Read::Whole, Read::Chunks] {
+                let seen = run_by(&database, how, read).unwrap();
+                assert!(seen == reference, "{how:?} {read:?}");
+            }
         }
     }
     for fixture in ["nucl_mv", "nucl_v4"] {
@@ -342,10 +398,10 @@ fn the_loops_give_the_bytes_of_the_whole_read() {
         let database = open(path.to_str().unwrap());
         let reference = whole_read(&database);
         for how in loops() {
-            assert!(
-                run(&database, how).unwrap() == reference,
-                "{fixture} {how:?}"
-            );
+            for read in [Read::Whole, Read::Chunks] {
+                let seen = run_by(&database, how, read).unwrap();
+                assert!(seen == reference, "{fixture} {how:?} {read:?}");
+            }
         }
     }
 }
@@ -376,7 +432,10 @@ fn a_deferred_sequences_unreadable_last_byte_fails_its_block_as_the_whole_read()
     let whole = database.db.read_nucleotide_search_block(range).unwrap_err();
     let expected = format!("{:#}", search_read_error(whole, database.program));
     for how in loops() {
-        assert_eq!(run(&database, how).unwrap_err(), expected, "{how:?}");
+        for read in [Read::Whole, Read::Chunks] {
+            let error = run_by(&database, how, read).unwrap_err();
+            assert_eq!(error, expected, "{how:?} {read:?}");
+        }
     }
     // The one-thread order that a cut search returns (`x_one_thread_error`) meets it at the
     // block's read, whatever the cut's error.
@@ -423,7 +482,10 @@ fn a_deferred_sequences_failed_read_is_its_blocks_error_in_ordinal_order() {
         std::io::Error::other(format!("the test's failing range {}..{end}", end - 1)),
     );
     for how in loops() {
-        assert_eq!(run(&database, how).unwrap_err(), expected, "{how:?}");
+        for read in [Read::Whole, Read::Chunks] {
+            let error = run_by(&database, how, read).unwrap_err();
+            assert_eq!(error, expected, "{how:?} {read:?}");
+        }
     }
     #[cfg(feature = "parallel")]
     {
@@ -439,6 +501,153 @@ fn a_deferred_sequences_failed_read_is_its_blocks_error_in_ordinal_order() {
             format!("{:#}", x_db_cut::x_one_thread_error(&database, other)),
             later_error
         );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The number of chunks of a subject of `length` letters (`SubjectSplitState`, no mask).
+fn chunks_of(length: usize) -> usize {
+    let mut split = super::super::SubjectSplitState::new(length, Vec::new());
+    let mut chunks = 0;
+    while let super::super::SubjectChunkStatus::Ok(_) =
+        split.next_chunk(false, crate::core::subject_split::DBSEQ_CHUNK_OVERLAP)
+    {
+        chunks += 1;
+    }
+    chunks
+}
+
+/// `SubjectPacked::bytes` gives the whole read's bytes at any range of a subject: random ranges
+/// and the edges of the bytes that a deferred sequence's block holds (its first job's), the
+/// first and last stored bytes (the last one holds the count of letters in it).
+#[test]
+fn a_subjects_bytes_at_any_range_are_the_whole_reads() {
+    let (_, name) = made();
+    let database = open(name);
+    let reference: std::collections::HashMap<u32, Vec<u8>> = whole_read(&database)
+        .into_iter()
+        .map(|(ordinal, _, bytes)| (ordinal, bytes))
+        .collect();
+    let deferred = std::sync::atomic::AtomicUsize::new(0);
+    let kernel = |_: &mut u32, ordinal: u32, subject: BlastnSubjectRef<'_>| {
+        let whole = &reference[&ordinal];
+        let stored = subject.packed.stored_len();
+        assert_eq!(stored, whole.len());
+        let mut pairs = vec![(0, stored), (stored - 1, stored), (0, 1)];
+        if let SubjectPacked::Deferred(block) = subject.packed {
+            deferred.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let first = block.deferred().first.len();
+            pairs.extend([
+                (first - 1, first),
+                (first - 1, first + 1),
+                (first, first + 1),
+                (first, stored),
+                (1, stored - 1),
+            ]);
+        }
+        let mut state = u64::from(ordinal).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        for _ in 0..32 {
+            let mut next = || {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state % stored as u64) as usize
+            };
+            let (a, b) = (next(), next());
+            pairs.push((a.min(b), a.max(b) + 1));
+        }
+        let mut buf = Vec::new();
+        for (from, to) in pairs {
+            let bytes = subject.packed.bytes(from, to, &mut buf).unwrap();
+            assert!(bytes == &whole[from..to], "{ordinal} {from}..{to}");
+        }
+        Some(ordinal)
+    };
+    crate::utils::threading::with_search_pool(1, "blastn", |pool| {
+        search_blocks_of(
+            &database,
+            pool,
+            false,
+            BLOCK_BYTES,
+            2,
+            &|| 0u32,
+            &kernel,
+            &mut |_, _| {},
+        )
+    })
+    .unwrap();
+    // 5,000,004 and 10,000,000 letters.
+    assert_eq!(deferred.into_inner(), 2);
+}
+
+/// The reads of the sequence files: a deferred sequence of `k` chunks is read in `k + 1` reads
+/// (its block's first job and last byte, then its chunks past the first one, each in one read)
+/// where the whole read of its block was one; the other blocks read what the whole read reads.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_deferred_sequence_is_read_once_per_chunk_past_its_first_job() {
+    let (dir, name) = copied("preads");
+    let database = open(&name);
+    let db = &database.db;
+    let mut volumes = std::collections::BTreeMap::<u32, usize>::new();
+    let mut next = 0;
+    while let Some(range) = db.next_block(next, BLOCK_BYTES) {
+        // The whole read of every block opens its volume's sequence file (`DbFile::open` reads
+        // its first byte), so that the reads counted below are the blocks' own.
+        db.read_nucleotide_search_block(range).unwrap();
+        volumes.entry(range.volume).or_default();
+        next = range.end_ordinal();
+    }
+    let path = |volume: u32| PathBuf::from(format!("{name}.{volume:02}.nsq"));
+    for &volume in volumes.keys() {
+        failing_ranges::watch(&path(volume));
+    }
+    whole_read(&database);
+    for (&volume, reads) in volumes.iter_mut() {
+        *reads = failing_ranges::reads(&path(volume));
+        failing_ranges::watch(&path(volume));
+    }
+    let seen = run_by(&database, Loop::OneThread, Read::Chunks).unwrap();
+    let mut expected = volumes.clone();
+    for (i, &len) in LONG.iter().enumerate() {
+        if len > 5_000_003 {
+            let range = block_of(db, long_ordinal(i));
+            *expected.get_mut(&range.volume).unwrap() += chunks_of(len);
+        }
+    }
+    assert!(chunks_of(10_000_000) >= 3);
+    for &volume in volumes.keys() {
+        assert_eq!(
+            failing_ranges::reads(&path(volume)),
+            expected[&volume],
+            "volume {volume}"
+        );
+    }
+    assert_eq!(seen.len(), SHORT_BEFORE + LONG.len() + SHORT_AFTER);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A failed read of a deferred sequence's bytes in its last chunk only (past its block's first
+/// job and before its last byte, which the block reads) is its block's error in each loop, the
+/// chunks before it read.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_read_of_a_later_chunk_is_its_blocks_error() {
+    let (dir, name) = copied("late-chunk");
+    let database = open(&name);
+    let (path, start, stored) = stored_at(&database, &name, long_ordinal(5));
+    let at = start + stored as u64 - 16;
+    failing_ranges::fail(&path, at, at + 8);
+    let expected = read_error(
+        &database,
+        &path,
+        std::io::Error::other(format!("the test's failing range {at}..{}", at + 8)),
+    );
+    for how in loops() {
+        for read in [Read::Whole, Read::Chunks] {
+            let error = run_by(&database, how, read).unwrap_err();
+            assert_eq!(error, expected, "{how:?} {read:?}");
+        }
     }
     std::fs::remove_dir_all(dir).unwrap();
 }

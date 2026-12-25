@@ -80,13 +80,14 @@ without `--base` it checks only the fragments' names and form.
 
 ## Watch CI
 
-- `ci.yml` (`rust`, `fast output regressions`) runs on every PR; `web.yml` runs its jobs when a
-  changed path matches the `pattern` of its `changes` job (`web/**`, the engine's sources and build
-  inputs, and the Web tests' inputs; its `adapter` job also on `LOSAT/tests/**`). `rust` takes 10-12 minutes
-  (it waits for `rust lint`, `cargo test (build lib)`, `cargo test (build rest)` and the six shards
+- `ci.yml` (`rust`, `fast output regressions`) runs on every PR; `web.yml` runs its jobs on a PR that is
+  ready for review (a draft's run skips them and reports `web result (draft)`, which no ruleset takes;
+  marking the PR ready starts the whole set on its head) when a changed path matches the `pattern` of
+  its `changes` job (`web/**`, the engine's sources and build inputs, and the Web tests' inputs; its
+  `adapter` job also on `LOSAT/tests/**`). `rust` takes 10-12 minutes (it waits for `rust lint`, `cargo test (build lib)`, `cargo test (build rest)` and the six shards
   `cargo test (lib k/2)` and `cargo test (rest k/4)`), `web result` 12-14, `fast output regressions`
-  up to about 13 with all programs, the others less. A push to a branch without a PR starts no `web.yml`
-  run: open the draft PR, or run `gh workflow run web.yml --ref <branch>` (the branch must
+  up to about 13 with all programs, the others less. To run the Web jobs on a draft or on a
+  branch without a PR: `gh workflow run web.yml --ref <branch>` (the branch must
   contain dev of 2026-11-12 or later, whose web.yml has that trigger). A PR into
   `dev` needs these (`rust`, `fast output regressions`, `web result`) and merges by auto-merge.
   `fast output regressions` also requires that the default run reaches the sides of the

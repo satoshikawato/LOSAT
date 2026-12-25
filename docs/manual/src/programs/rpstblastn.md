@@ -37,7 +37,7 @@ Writes `-outfmt` `0`–`16`, `18`, and `20` as in [rpsblast](rpsblast.md#output)
 
 ## What LOSAT refuses
 
-Not yet supported: `rpstblastn` in the library API, `pylosat` and LOSAT Web (command line only). Refuses `-query_gencode 32`, `-ungapped` without composition-based statistics (with composition-based statistics: NCBI's error), `-sum_stats true`, `-remote`, `-entrez_query`, `-import_search_strategy`, profile databases refused by [rpsblast](rpsblast.md#what-losat-refuses), and `-subject` (NCBI argument error, exit 1). Missing `.aux`, `.loo`, or `.rps` files and empty `.aux` files return NCBI's errors (exit 3). Full list: [What LOSAT refuses](../refusals.md#rpstblastn).
+Not yet supported: `rpstblastn` in the library API, `pylosat` and LOSAT Web (command line only). Refuses `-query_gencode 32`, `-ungapped` without composition-based statistics (with composition-based statistics: NCBI's error), `-sum_stats true`, `-remote`, `-entrez_query`, `-import_search_strategy`, profile databases refused by [rpsblast](rpsblast.md#what-losat-refuses), and `-subject` (NCBI argument error, exit 1). Missing `.aux`, `.loo`, or `.rps` files and an `.aux` file without a matrix name (empty, or its first word begins with a NUL byte) return NCBI's errors (exit 3). Full list: [What LOSAT refuses](../refusals.md#rpstblastn).
 
 ## Examples
 

@@ -1,0 +1,3 @@
+Error: NCBI C++ Exception:
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/objects/seq/../seqalign/Seq_align.cpp", line 861: Error: (CSeqalignException::eInvalidInputAlignment) CreateDensegFromStdseg(): Seq-ids: lcl|Query_1 and lcl|Query_9 are not identical! Without the OM it cannot be determined if they belong to the same sequence. Define and pass ChooseSeqId to resolve seq-ids.
+

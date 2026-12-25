@@ -81,7 +81,7 @@ impl Search {
             &std::fs::read(&self.query.0).expect("query"),
             &std::fs::read(&self.subject.0).expect("subject"),
         )
-        .map_err(|error| error.to_string())
+        .map_err(|error| crate::api::Error::from(error).to_string())
         .expect("inputs");
         let mut sinks = vec![Vec::new(); formats.len()];
         let mut diagnostics = Vec::new();

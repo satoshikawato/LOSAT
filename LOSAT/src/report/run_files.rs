@@ -16,6 +16,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use crate::blastinput::ncbi_environment::{diag_target, special_log_target, DiagTarget};
 use crate::ncbi_app::args::Reading;
 use crate::seqdb::{alias::database_of_file, taxdb::is_taxdb_file, SeqType};
+#[cfg(unix)]
+use crate::utils::open_access::open_permits;
 
 /// The receiver of the files of a run that a caller without files takes in place of the files
 /// (LOSAT Web's host): the side files of outfmt 13 and 14 (`report::blast_xml2::SideFileSink`) and
@@ -195,7 +197,7 @@ impl RunFiles {
 
     /// The files of a run that keeps none of its PSSM files (`-out_pssm`, `-out_ascii_pssm`): each
     /// is written to the null device, whatever its name, which is not read (`pssm_target`). The
-    /// rerun of a joined archive (`api::archive_rerun::rerun_command`), whose call's PSSM files
+    /// rerun of a joined archive (`api::alone::rerun_command`), whose call's PSSM files
     /// are those of the search before it. No NCBI counterpart: NCBI's runs write one format each.
     pub(crate) fn unkept() -> Self {
         let mut table = FileTable::new(Arc::new(Unkept));
@@ -1331,19 +1333,20 @@ pub(crate) enum LogOutput {
 }
 
 /// The symbolic links that Linux follows in one lookup of a path (`MAXSYMLINKS`); one more ends
-/// it in `ELOOP`.
-#[cfg(unix)]
+/// it in `ELOOP`. The same bound on the other systems (`last_part_target`).
 const MAX_SYMLINKS: usize = 40;
 
-// No NCBI counterpart (`OpenFiles::can_create` on `Disk`).
+// No NCBI counterpart (`OpenFiles::can_create` on `Disk`, and `seqdb::alias::run_creates`).
 /// Whether `File::create` of `name` (an `open` for writing that makes and empties the file) opens
 /// on the file system, asked without making or emptying a file (an existing file is opened and
-/// closed, a FIFO is not opened): never for a name that
+/// closed, a FIFO is not opened): the one form of the question, which the `-logfile` check asks
+/// of the files that the argument reader opens and of the alias files that blastdb_aliastool
+/// writes. Never for a name that
 /// ends in a separator of the platform's paths (`ends_in_separator`), which that opening makes
 /// and opens as no file, new or not (Linux and WASI `EISDIR` or `ENOTDIR`, Windows
 /// `ERROR_DIRECTORY`); else the file system's
 /// answer for the name (`system_can_create`).
-fn disk_can_create(name: &OsStr) -> Result<(), Unopened> {
+pub(crate) fn disk_can_create(name: &OsStr) -> Result<(), Unopened> {
     if ends_in_separator(name) {
         return Err(Unopened);
     }
@@ -1371,7 +1374,8 @@ fn ends_in_separator(name: &OsStr) -> bool {
 /// give up (Linux's `__break_lease`, fs/locks.c), and `EBUSY` of a device that another opening
 /// holds (ALSA's PCM devices, `snd_pcm_open`, sound/core/pcm_native.c); a device whose driver ends
 /// a non-blocking opening with another error where `create`'s waits counts as one that does not
-/// open. Not a FIFO,
+/// open. On macOS, a file that the file system keeps compressed, which that opening would
+/// decompress, is asked of the system instead (`compressed`). Not a FIFO,
 /// which such an opening refuses without a reader and wakes a reader that waits, while `create`
 /// waits for one:
 /// where the user may write it and, on Linux, it is not append-only (`is_append_only`) and the
@@ -1383,13 +1387,14 @@ fn ends_in_separator(name: &OsStr) -> bool {
 /// search) fails `create` too.
 #[cfg(unix)]
 fn system_can_create(name: &OsStr) -> Result<(), Unopened> {
-    use rustix::fs::{Access, AtFlags, OFlags, CWD};
+    use rustix::fs::{Access, OFlags};
     use std::os::unix::fs::FileTypeExt;
     let path = std::path::Path::new(name);
     match std::fs::metadata(path) {
         Ok(meta) if meta.file_type().is_fifo() => {
-            rustix::fs::accessat(CWD, path, Access::WRITE_OK, AtFlags::EACCESS)
-                .map_err(|_| Unopened)?;
+            if !open_permits(path, Access::WRITE_OK) {
+                return Err(Unopened);
+            }
             #[cfg(any(target_os = "linux", target_os = "android"))]
             {
                 if is_append_only(path) {
@@ -1399,6 +1404,11 @@ fn system_can_create(name: &OsStr) -> Result<(), Unopened> {
             }
             Ok(())
         }
+        #[cfg(target_os = "macos")]
+        Ok(meta) if compressed(&meta) => match open_permits(path, Access::WRITE_OK) {
+            true => Ok(()),
+            false => Err(Unopened),
+        },
         Ok(_) => existing_file_answer(open_as_create(path, OFlags::WRONLY)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             let target = last_part_target(path).map_err(|_| Unopened)?;
@@ -1441,7 +1451,6 @@ fn open_as_create(path: &std::path::Path, access: rustix::fs::OFlags) -> rustix:
 // No NCBI counterpart (the kernel's walk of the symbolic links of a name's last part).
 /// The name that `path` names after the symbolic links of its last part (a link's target read
 /// from the link's folder), with no other lookup; `ELOOP` past `MAX_SYMLINKS` links.
-#[cfg(unix)]
 fn last_part_target(path: &std::path::Path) -> io::Result<std::path::PathBuf> {
     let mut path = path.to_path_buf();
     for _ in 0..=MAX_SYMLINKS {
@@ -1454,8 +1463,46 @@ fn last_part_target(path: &std::path::Path) -> io::Result<std::path::PathBuf> {
             Err(_) => return Ok(path),
         }
     }
-    Err(rustix::io::Errno::LOOP.into())
+    Err(too_many_links())
 }
+
+/// The error of a lookup that meets more than `MAX_SYMLINKS` symbolic links: `ELOOP` on Unix.
+fn too_many_links() -> io::Error {
+    #[cfg(unix)]
+    {
+        rustix::io::Errno::LOOP.into()
+    }
+    #[cfg(not(unix))]
+    {
+        io::Error::other("too many levels of symbolic links")
+    }
+}
+
+// No NCBI counterpart (`system_can_create` of a file that macOS keeps compressed).
+/// Whether `meta` is the `stat` of a regular file that macOS's file system keeps compressed
+/// (`UF_COMPRESSED`, `<sys/stat.h>`). An open to write would decompress the file and give it a new
+/// modification time (probe run 48708324566 on macOS 15: a copy of `/bin/sh` that the `-logfile`
+/// check of a refused run opened), so the system is asked instead ([`open_permits`], with the
+/// effective IDs, which the open uses). XNU decides both with the same authorization of the right
+/// to write the data (a read-only volume, the immutable and append-only flags, ACLs, root), but
+/// their answers can still differ, and no call without the open's side effect tells where: the
+/// open fails where its decompression fails (no room for the decompressed data, a damaged
+/// compressed payload), and it asks the security policies' open hook (`mac_vnode_check_open`,
+/// which Endpoint Security clients answer) where `faccessat` asks their access hook
+/// (`mac_vnode_check_access`) and kauth listeners see its request marked advisory. There the file
+/// is taken to open while `create` fails (the alias file that the run then does not write is taken
+/// as written, `seqdb::alias::WrittenAlias::of_files`). Only for these files: the opening stays
+/// the check of every other file, as `access(2)` does not tell every refusal of the open (on NFS
+/// and FUSE its answer can differ from the open's, access(2) NOTES).
+#[cfg(target_os = "macos")]
+fn compressed(meta: &std::fs::Metadata) -> bool {
+    use std::os::macos::fs::MetadataExt;
+    meta.is_file() && meta.st_flags() & UF_COMPRESSED != 0
+}
+
+/// macOS's file flag of a file that the file system keeps compressed (`<sys/stat.h>`).
+#[cfg(target_os = "macos")]
+pub(crate) const UF_COMPRESSED: u32 = 0x20;
 
 // No NCBI counterpart (the append-only rule of Linux's `may_open`, fs/namei.c).
 /// Whether the file `path` is append-only (`chattr +a`: `STATX_ATTR_APPEND` in `statx`'s
@@ -1599,7 +1646,7 @@ fn kernel_sticky_answer_with(
 /// user makes entries.
 #[cfg(unix)]
 fn missing_can_create(path: &OsStr) -> Result<(), Unopened> {
-    use rustix::fs::{Access, AtFlags, CWD};
+    use rustix::fs::Access;
     use std::os::unix::ffi::OsStrExt;
     if ends_in_separator(path) {
         return Err(Unopened);
@@ -1613,38 +1660,42 @@ fn missing_can_create(path: &OsStr) -> Result<(), Unopened> {
     if !std::fs::metadata(folder).is_ok_and(|meta| meta.is_dir()) {
         return Err(Unopened);
     }
-    rustix::fs::accessat(
-        CWD,
-        folder,
-        Access::WRITE_OK | Access::EXEC_OK,
-        AtFlags::EACCESS,
-    )
-    .map_err(|_| Unopened)
+    match open_permits(Path::new(folder), Access::WRITE_OK | Access::EXEC_OK) {
+        true => Ok(()),
+        false => Err(Unopened),
+    }
 }
 
 // No NCBI counterpart (`disk_can_create` without `faccessat`: Windows and WASI).
-/// `disk_can_create` of a name that does not end in a separator: a name that resolves where it
-/// opens for writing (without `create` and `truncate`), else a name whose folder is a directory
-/// (the user's right to write in it is not asked, as `writedb::build_db::check_access_write`
-/// there).
+/// `disk_can_create` of a name that does not end in a separator: a regular file where it opens
+/// for writing (without `create` and `truncate`); never a folder; another file that is there is
+/// taken to open, without opening it (a pipe's opening waits for its reader, or on Windows
+/// connects to its server); a missing name, after the
+/// symbolic links of its last part (`last_part_target`, as on Unix), where its folder is a
+/// directory (the user's right to write in it is not asked, as
+/// `writedb::build_db::check_access_write` there).
 #[cfg(not(unix))]
 fn system_can_create(name: &OsStr) -> Result<(), Unopened> {
     let path = std::path::Path::new(name);
-    if path.exists() {
-        return std::fs::OpenOptions::new()
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => std::fs::OpenOptions::new()
             .write(true)
             .open(path)
             .map(drop)
-            .map_err(|_| Unopened);
-    }
-    let folder = path
-        .parent()
-        .filter(|folder| !folder.as_os_str().is_empty())
-        .unwrap_or(std::path::Path::new("."));
-    if folder.is_dir() {
-        Ok(())
-    } else {
-        Err(Unopened)
+            .map_err(|_| Unopened),
+        Ok(meta) if meta.is_dir() => Err(Unopened),
+        Ok(_) => Ok(()),
+        Err(_) => {
+            let target = last_part_target(path).map_err(|_| Unopened)?;
+            let folder = target
+                .parent()
+                .filter(|folder| !folder.as_os_str().is_empty())
+                .unwrap_or(std::path::Path::new("."));
+            match folder.is_dir() {
+                true => Ok(()),
+                false => Err(Unopened),
+            }
+        }
     }
 }
 

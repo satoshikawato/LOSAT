@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Known advisories in every dependency lock of the repository: the three Cargo lock files (RustSec,
-# cargo deny with deny.toml), the npm lock file of web/ (every dependency, the development ones too)
+# cargo deny with deny.toml), the npm lock files of web/ and web/deploy (every dependency, the development ones too)
 # and the pinned Python test tools (python/tests/requirements.txt with what they pull in; pylosat
 # itself has no Python dependency). No NCBI counterpart.
 #
@@ -21,9 +21,11 @@ for manifest in LOSAT/Cargo.toml web/adapter/Cargo.toml python/Cargo.toml; do
   echo "::endgroup::"
 done
 
-echo "::group::npm audit (web/package-lock.json)"
-(cd web && npm audit --package-lock-only --audit-level=low) || status=1
-echo "::endgroup::"
+for project in web web/deploy; do
+  echo "::group::npm audit ($project/package-lock.json)"
+  (cd "$project" && npm audit --package-lock-only --audit-level=low) || status=1
+  echo "::endgroup::"
+done
 
 echo "::group::pip-audit (python/tests/requirements.txt)"
 pip-audit --strict --progress-spinner off --requirement python/tests/requirements.txt || status=1

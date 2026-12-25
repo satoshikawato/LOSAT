@@ -848,6 +848,13 @@ impl SubjectPasses<'_> {
                         }
                         by_query.into_values().rev().collect()
                     },
+                    // EXPERIMENT (LOSAT_X_BNQGANY): the parallel traceback hands out the
+                    // sequences with the most kept HSPs first where the batch's gapped stages
+                    // run per query (`x_qgroup_batch`: with `use_parallel` only under
+                    // LOSAT_X_BNQGANY and LOSAT_X_QGROUPPAR's gate, where `subject_env` marks
+                    // its reach).
+                    &|kept: &Vec<PrelimHit>| kept.len(),
+                    self.trace_batch.x_qgroup_batch,
                 )?;
                 // The final HSPs of the listed sequences in the order of their ordinal ids, as
                 // the subject set's traceback saves those of its subjects

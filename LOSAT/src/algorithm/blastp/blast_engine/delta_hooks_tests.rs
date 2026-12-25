@@ -89,3 +89,82 @@ fn the_pssm_bioseq_query_has_the_query_blocks_letters() {
     let bioseq = super::bioseq_query(&record, &masked.aa_seq[1..=record.seq().len()]);
     assert_eq!(bioseq.seq(), b"MKXXXX", "-lcase_masking");
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:417-423
+/// `fill_oids` (`CHit::FillData`'s `SeqidToOid`) of the kept hits, in their order, in the domain
+/// databases `tests/db_search/dlz/dpig` (version 4) and `dpig5` (version 5), whose profiles'
+/// Seq-align ids are `gnl|PIG|abc`, `gnl|PIG|xyz` and `gnl|PIG|loc`: the lookup of a `PIG` or
+/// `BL_ORD_ID` id with a string tag throws `CObject_id::GetId`'s exception, which ends the run as
+/// NCBI's `CATCH_ALL` does (exit status 255; rows `db.dlz.pig.*`); an id that finds another profile
+/// is LOSAT's refusal; the first hit whose lookup fails decides, and no hit looks nothing up.
+#[test]
+fn fill_oids_throws_ncbis_exception_of_the_id_in_the_hits_order() {
+    use crate::algorithm::rps_search::cdd_input::Hit;
+    use crate::cli::NativeError;
+    use crate::seqid::model::{Dbtag, ObjectId, ParsedSeqId};
+    let general = |db: &str, tag: ObjectId| {
+        ParsedSeqId::General(Dbtag {
+            db: db.as_bytes().to_vec(),
+            tag,
+        })
+    };
+    let hit = |id: ParsedSeqId, oid: u32| Hit {
+        id,
+        oid,
+        e_value: 1e-5,
+        segments: Vec::new(),
+    };
+    let pig = |tag: &str| general("PIG", ObjectId::Str(tag.as_bytes().to_vec()));
+    let ordinal = |oid: i32| general("BL_ORD_ID", ObjectId::Id(oid));
+    let get_id = NativeError::exception(&crate::ncbi_exception::NcbiException::new(
+        crate::seqdb::isam::OBJECT_ID_GET_ID,
+        "CObject_id::GetId(): Invalid choice selection: NCBI-General::Object-id.str",
+    ));
+    let refusal = "a domain database in which the Seq-align id of a profile finds another profile \
+                   or none is not supported by LOSAT's DELTABLAST";
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/dlz");
+    for name in ["dpig", "dpig5"] {
+        let seqdb = crate::seqdb::SeqDb::open(
+            dir.join(name).to_str().unwrap(),
+            crate::seqdb::SeqType::Protein,
+        )
+        .unwrap();
+        let fill = |hits: Vec<Hit>| super::fill_oids(&seqdb, &hits);
+        let thrown = |hits: Vec<Hit>| {
+            let error = fill(hits).unwrap_err();
+            let native = NativeError::caught(&error)
+                .unwrap_or_else(|| panic!("{name}: {error:#}"))
+                .into_owned();
+            (native.exit, native.message)
+        };
+        let ncbi = (255, get_id.message.clone());
+        assert_eq!(thrown(vec![hit(pig("abc"), 0)]), ncbi, "{name}");
+        let bl_ord_id = general("BL_ORD_ID", ObjectId::Str(b"abc".to_vec()));
+        assert_eq!(thrown(vec![hit(bl_ord_id, 0)]), ncbi, "{name}");
+        // A hit whose id finds its own profile, then one whose lookup throws.
+        assert_eq!(
+            thrown(vec![hit(ordinal(0), 0), hit(pig("xyz"), 1)]),
+            ncbi,
+            "{name}"
+        );
+        // The first failing hit decides: a refusal before a throw, a throw before a refusal.
+        let error = fill(vec![hit(ordinal(2), 0), hit(pig("xyz"), 1)]).unwrap_err();
+        assert!(NativeError::caught(&error).is_none(), "{name}: {error:#}");
+        assert_eq!(error.to_string(), refusal, "{name}");
+        assert_eq!(
+            thrown(vec![hit(pig("loc"), 2), hit(ordinal(2), 0)]),
+            ncbi,
+            "{name}"
+        );
+        // Ids that find their own profiles, one of them for two adjacent hits (one lookup) and a
+        // third hit after another profile's (looked up again); no hit at all.
+        fill(vec![
+            hit(ordinal(1), 1),
+            hit(ordinal(1), 1),
+            hit(ordinal(0), 0),
+            hit(ordinal(1), 1),
+        ])
+        .unwrap();
+        fill(Vec::new()).unwrap();
+    }
+}

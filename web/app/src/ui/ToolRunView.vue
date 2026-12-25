@@ -213,6 +213,11 @@ async function useInBlastn(): Promise<void> {
   }
 }
 
+/**
+ * Save is marked aria-disabled, not disabled, while it saves (`saving`, also during Replace): the focus stays on it (the
+ * browser takes the focus of a button that becomes disabled to the page's body), and a press then does nothing, as Run
+ * LOSAT's while a search starts (WA2-AX-04).
+ */
 async function saveForTaxid(): Promise<void> {
   const tab = activeTab.value;
   const counts = props.counts;
@@ -355,7 +360,10 @@ function maskWithCounts(): void {
   });
 }
 
-const command = computed(() => toolCommandWords(props.run.snapshot.argv));
+const command = computed(() => {
+  const { argv, blastdb } = props.run.snapshot;
+  return toolCommandWords(argv, blastdb === undefined ? undefined : { blastdb });
+});
 const toolHeading = computed(() => toolRunTitle(props.run.snapshot.tool, props.run.snapshot.stage));
 const duration = computed(() => {
   const { startedAt, endedAt } = props.run.record;
@@ -382,6 +390,8 @@ function originText(origin: ToolFileOrigin): string {
       return `made by run ${origin.runNumber}`;
     case 'archive':
       return `from run ${origin.runNumber} (-outfmt 11)`;
+    case 'given':
+      return `given to run ${origin.runNumber}`;
     case 'saved':
       return `saved for taxonomy ID ${origin.taxid}`;
   }
@@ -516,7 +526,7 @@ function originText(origin: ToolFileOrigin): string {
                 <button
                   ref="saveButton"
                   type="button"
-                  :disabled="saving"
+                  :aria-disabled="saving || undefined"
                   data-testid="tool-save-taxid-button"
                   @click="saveForTaxid"
                 >

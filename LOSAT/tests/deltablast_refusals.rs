@@ -558,3 +558,86 @@ fn domain_search_refusal_names_deltablast() {
         run.stderr
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:220-236
+/// `CCddInputData::x_FillHitsData` opens the profile files before it looks the kept hits' Seq-align
+/// ids up (line DBID item dlzpig255, NCBI 2.17.0 probes `nowc` and `dtn.nowc`): without `.wcounts`
+/// a domain database whose ids' lookup throws (`tests/db_search/dlz/dpig`, `gnl|PIG|abc`; with
+/// `.wcounts` the rows `db.dlz.pig.*`, exit status 255) ends with the files' error (exit status 3),
+/// and an alias file whose OID list is built at its first use (`tests/db_search/idlist/dt_sqffn`)
+/// writes the line of its id list for the domain search only: the PSSM input's lookup, which
+/// would write it again, comes after the files.
+#[test]
+fn the_profile_files_open_before_the_lookup_of_the_kept_hits() {
+    let temp =
+        TempDir(std::env::temp_dir().join(format!("losat-deltablast-nowc-{}", std::process::id())));
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let files_error = |run: &Run, what: &str, base: &str| {
+        assert_eq!(run.rc, 3, "{what}: {}", run.stderr);
+        assert!(run.stdout.is_empty(), "{what}: {:?}", run.stdout);
+        let last = run.stderr.lines().last().unwrap_or_default();
+        assert!(
+            last.starts_with("LOSAT engine error: Cannot memory map RPS-BLAST database file: ")
+                && last.ends_with(&format!("{base}.wcounts")),
+            "{what}: {}",
+            run.stderr
+        );
+    };
+    let dpig = copy_db_without(
+        &root.join("tests/db_search/dlz"),
+        "dpig",
+        &temp.0.join("nowc"),
+        "wcounts",
+    );
+    let run = run_raw(
+        &[
+            "-db",
+            "tests/db_search/dlz/pc",
+            "-query",
+            "tests/db_search/dlz/qab.faa",
+            "-rpsdb",
+            dpig.to_str().unwrap(),
+            "-outfmt",
+            "6 qseqid evalue bitscore",
+        ],
+        &[],
+    );
+    files_error(&run, "nowc", "dpig");
+    assert_eq!(run.stderr.lines().count(), 1, "nowc: {}", run.stderr);
+
+    copy_db_without(
+        &root.join("tests/db_search/delta"),
+        "deltatest",
+        &temp.0.join("delta"),
+        "wcounts",
+    );
+    let idlist = temp.0.join("idlist");
+    std::fs::create_dir_all(&idlist).unwrap();
+    for name in ["dt_sqffn.pal", "dt_ff.txt"] {
+        std::fs::copy(
+            root.join("tests/db_search/idlist").join(name),
+            idlist.join(name),
+        )
+        .unwrap();
+    }
+    let run = run_raw(
+        &[
+            "-db",
+            "tests/db_search/delta/dbs",
+            "-query",
+            "tests/db_search/delta/q_serpin.faa",
+            "-rpsdb",
+            idlist.join("dt_sqffn").to_str().unwrap(),
+            "-outfmt",
+            "6 qseqid sallseqid evalue bitscore",
+        ],
+        &[],
+    );
+    files_error(&run, "dtn.nowc", "deltatest");
+    let lines: Vec<&str> = run.stderr.lines().collect();
+    assert_eq!(lines.len(), 2, "dtn.nowc: {}", run.stderr);
+    assert_eq!(
+        lines[0], "WARNING:  \u{c}\u{c} is not a valid seqid string.",
+        "dtn.nowc"
+    );
+}

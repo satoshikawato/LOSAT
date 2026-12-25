@@ -589,8 +589,8 @@ fn a_call_searched_apart_posts_a_strategys_warnings_once_and_its_archive_holds_t
 // A call searched apart (`ReportOutputs::search_apart`) whose spans interleave formats that fail
 // the call (outfmt 6 and 7 in the first search, at places 0 and 2, outfmt 5 in the later one, at
 // place 1; every format failing the call, the library's) fails with the error of the lowest place
-// that fails it, as one search's `query_bioseq::per_format` (a refusal before the round's reports
-// before one after them), also where the first search's error comes in a context. Each search
+// of those with which its searches fail it (a refusal before the round's reports before one after
+// them), also where the first search's error comes in a context. Each search
 // refuses its formats at `refusing` in their order (its first refusal is its error); the later
 // search runs where its format may come before the first search's error. Until then the call
 // failed with the first search's error (review RV-PR2 finding N1 of line RG-XT item X7-2h: place
@@ -669,7 +669,7 @@ fn a_call_searched_apart_fails_with_the_error_of_its_lowest_failing_place() {
 }
 
 // An error that replaces a format's error in its search (blastp's error of a format's run alone in
-// place of LOSAT's refusal of its stop, `blast_engine::alone_stop_errors`), given to that format's
+// place of LOSAT's refusal of its stop, `ReportOutputs::alone_stop_errors`), given to that format's
 // check, fails the call at that format's place, as the replaced error did: the call of
 // `a_call_searched_apart_fails_with_the_error_of_its_lowest_failing_place`, whose first search
 // replaces its error of place 0 or 2, fails with the error of the lowest place that fails, and

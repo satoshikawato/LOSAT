@@ -168,8 +168,9 @@ WF-2 で確定した中身と持ち方は §9（表に SHA-256 は持たない�
    検索は待ち行列で待つ。出力は memory に置き、run の一覧・結果・保存領域には何も残さず、どこにも送らない。例の FASTA と表は、押したときに
    読み込む。読み込みを待っている間も、Cancel はすぐに終える。読み込めなかったときは、もう一度 Start を押すことを先に、page の再読み込みを
    後に勧める。画面（`ui/SelfTestPanel.vue`）はフッターの「Test this browser」で開く。始まり・終わり・始められない理由を画面読み上げに
-   1 回ずつ伝え、閉じると取り消す（見えないところでエンジンを占有しない）。待ち行列の検索、run の archive から作る出力、Make database は
-   「Waiting for the self-test」と出す（Make database は押したときから）。
+   1 回ずつ伝え、閉じると取り消す（見えないところでエンジンを占有しない）。待ち行列の検索、run の archive から作る出力、Make database、
+   結果の画面が run の archive から作る subject の見出しと節は「Waiting for the self-test」と出す（Make database は押したときから。見出しと節は
+   「Waiting for the self-test before making …」）。
    画面・中身・例・表のファイルはどれも release の一覧（`/release.json`）に入り、release を保存したブラウザではネットワークなしで動く
    （計画 5.9、`tests/e2e/offline.spec.ts`）。動いている間に「Update」を押すと、読み込み直す前に尋ねる。
 2. **SHA-256 は表に持たない**。RefSeq Targeted Loci は release ごとに変わり（Last-Modified 2026-10-27）、UniProt も release ごとに
@@ -206,11 +207,27 @@ WF-2 で確定した中身と持ち方は §9（表に SHA-256 は持たない�
    写しが有ると分かっている組を押したときは「Opening the saved copy…」（#2023）。設計の「Temporary
    storage の表示に載せる」（§5）は、その表示が stop-describing-ui で外れた（`ncbi_ui_mapping.md` §4）ので、Example の行に置く。
    「Delete」は写しと、それから作った subject の source を外す（File が読めなくなる）。他のタブにも BroadcastChannel
-   `losat-web:examples` で知らせ（中身は表の id だけ）、そのタブも同じ source を外す。このタブの削除の間、行は「Deleting the saved
+   `losat-web:examples` で知らせ（中身は表の id だけ）、そのタブも同じ source を外す。削除の間、行は「Deleting the saved
    copy…」と言い、Save・Delete を出さず、組のボタンは押せない（aria-disabled。押しても何も始まらず、Cancel も出ない。押せたときの
    Cancel は押した読み込みを止めるだけで、削除は止めなかった）。読み込みが削除の後にしか始まらない（消える写しを draft に渡さない）
-   ことは読み込みの側（`ExampleLoader`）でも守る。行は削除前の答えの高さを保つが、それを測ったときのページの幅の間だけで、削除の
-   間に幅が変われば（電話の向き、窓の大きさ）行は自分の高さになる（#2023）。保存中に Cancel しても写しは残るので、行は「Saved in this browser」になる。
+   ことは読み込みの側（`ExampleLoader`）でも守る。削除の間とは、このタブの削除なら押してから store が答えるまで、他のタブの削除なら
+   そのタブの store が写しを握ってから、このタブが写しを読み直すまで（WUX-WMF-XTAB、#2023 review 4 の (a)）。削除するタブは写しの lock
+   （`losat-web:example:<id>`）を握り、その中で削除の lock（同じ名前に `:removal` を付けたもの。counts も同じ規則、
+   `domain/saved-copy-locks.ts`）を exclusive で握った時（`deleteExample` の `onHeld`、何も消す前）に同じ channel で `{deleting: id}` を送り
+   （前の release のタブは `deleted` しか読まないので無視する）、消し終えるか失敗した時に削除の lock を放す。受けたタブは自分の押下と同じ
+   ことをする（その組の読み込みを終え、source を外し、組の注記を消し、印を付ける）。印は削除の lock が空いた時に外れる：その lock を
+   shared で頼み（削除するタブの exclusive の後に与えられる。削除が終わっても、失敗しても、そのタブが閉じても）、写しを読み直し、
+   その答えを出す変更で印を外す（timer なし）。読み直しの間やこのタブの削除の終わりに次の `deleting` が届けば（失敗した削除が押し直された、
+   3 つ目のタブの削除が待っていた）、印を付け直し、聞いた最後の削除の後に読み直す（#2197 review 1 の L1）。待つタブが頼むのは削除の lock
+   だけで、写しの lock は頼まない：counts の store は写しの lock を shared で持つものを写しを読む run と数え、その ID の Delete・Download・
+   Continue・作成した counts の保存を「a run that reads the counts for <taxid> was queued or running.」と断るので、写しの lock の許可は、
+   待つタブがそれを走らせ終えるまで（忙しいタブでは長く）偽りの断りを出させる（#2197 review 1 の L2）。削除の lock の許可が遅らせるのは
+   同じ写しの次の削除だけで、待つタブがその許可を走らせ終えるまでである。読み込みは lock を取らない（counts で読む側が写しの lock を握ると、
+   同時の Delete が同じ理由で断られ、待つ読み込みは他のタブの取得を何分も待つ。Example だけが取れば形が 2 つになる）。残る窓は、message
+   が届くまでの間に他のタブで押すことだけで、そこで読んだものは message で捨てる（読み込みを終え、draft から外す）。BroadcastChannel の
+   無いブラウザでは何も届かず（前と同じ）、OPFS か Web Locks の無いブラウザでは store が何も持たないので知らせることも無い。行は削除前の
+   答えの高さを保つが、それを測ったときのページの幅の間だけで、削除の間に幅が変われば（電話の向き、窓の大きさ）行は自分の高さになる
+   （#2023）。保存中に Cancel しても写しは残るので、行は「Saved in this browser」になる。
    他の説明は「?」の後ろ。
 7. **Example は両方の欄を置き換える**（EBI の「Use example sequence」と同じ）：query の欄に表の query、subject は組の写しだけ。
    他の source と範囲（subrange）は外れる。読み込みは 1 つずつで、別のボタン、Cancel、その組の無い mode への切り替え、失敗で
@@ -310,7 +327,8 @@ WF-2 で確定した中身と持ち方は §9（表に SHA-256 は持たない�
    （`windowmasker/<taxid>/wmasker.obinary`、`abi_v2.md` §4）と同じ。ページは本文を約 8 MiB ごとに Data worker へ渡し、worker が末尾に書いて
    `savedBytes` を進める（人の 724 MB は memory に持たない）。書いている間は Web Lock `losat-web:windowmasker:<taxid>`（2 つのタブが同じ
    ファイルを書かない。タブが閉じれば lock も外れる）。Cancel、切断、タブを閉じても保存済みの分が残り、「Continue」の起点になる。完了で
-   `complete: true`。BroadcastChannel `losat-web:windowmasker`（中身は削除した taxid だけ）で、他のタブは持っているファイルを手放す。
+   `complete: true`。BroadcastChannel `losat-web:windowmasker`（中身は taxid だけ。保存・差し替え・削除の後は `deleted`、Delete が
+   lock を握った時は `deleting`）で、他のタブは持っているファイルを手放す。
    OPFS か Web Locks の無いタブは本文をそのタブの Blob に持つ（そのタブだけで使う。再開はしない）。
 4. **検索**：draft が保存済みの全体のファイルを持ち（`SearchDraft.setCounts`）、argv に `-window_masker_taxid <n>` があれば WW1 の道に
    `windowMasker = {name: 'windowmasker/<n>/wmasker.obinary', file, size, lastModified}` として渡す（runtime の保持・鍵・解放も同じ）。
@@ -335,8 +353,10 @@ WF-2 で確定した中身と持ち方は §9（表に SHA-256 は持たない�
      このタブが保存している間、BLASTN の Taxonomy ID 行は「Saving the counts made by run `<r>`…」を出し（Download・Delete・Cancel は出さない）、
      同じ ID への Download は NCBI へ問い合わせる前にその場で断る。一方、Cancel や別 ID への切替えで止めた取得がまだ終了処理を完了していない間に
      同じ ID の Download / Continue を押した場合は断らず、前の取得が ID を放すまで、保存済みの一部があれば「Opening the saved counts…」、無ければ「Looking for saved counts…」を表示して待ち、その後に取得を始める
-     （待っている間に Cancel された場合は要求を出さずに終える）。このタブの Delete が保存済みを消している間は、行は「Deleting the saved
-     counts…」と言い、Download・Continue・Delete を出さない（Continue の場所は隠して保ち、行の高さも、それを測ったときのページの幅の間は保つ）。消えるコピーを
+     （待っている間に Cancel された場合は要求を出さずに終える）。Delete が保存済みを消している間は（このタブの Delete、または lock を
+     握った他のタブの Delete。§9-6 と同じ形で、受けたタブはその ID の取得を終え、draft とタブのファイルを手放し、断りや注記を消して印を
+     付け、削除の lock（`losat-web:windowmasker:<taxid>:removal`）が空いてから読み直して印を外す。読み直しの間に次の削除を聞けば
+     印を付け直す）、行は「Deleting the saved counts…」と言い、Download・Continue・Delete を出さない（Continue の場所は隠して保ち、行の高さも、それを測ったときのページの幅の間は保つ）。消えるコピーを
      「Opening the saved counts…」とは言わない（#2023）。差し替えが始まると書いているタブ自身の `-ustat` / `-in` 選択一覧からも
      置き換え中のコピーを外し、完了後に新しいコピーを並べる。
      途中で途切れた作成コピー（`complete: false`）は再開せず、次の読み取り時に削除する。

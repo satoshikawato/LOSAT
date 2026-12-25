@@ -1,0 +1,10 @@
+qxydql66_0: hlbpx3 vs hlbpx2 SAME (rc 0/0, stdout 2278 B); hlbpx2 vs round-1 L2 cmd-ok
+qxydql66_1: hlbpx3 vs hlbpx2 SAME (rc 0/0, stdout 1747 B); hlbpx2 vs round-1 L2 cmd-ok
+qxydql66_2: hlbpx3 vs hlbpx2 SAME (rc 0/0, stdout 1747 B); hlbpx2 vs round-1 L2 cmd-ok
+qxydql66_3: hlbpx3 vs hlbpx2 SAME (rc 0/0, stdout 1747 B); hlbpx2 vs round-1 L2 cmd-ok
+qxydql66_4: hlbpx3 vs hlbpx2 SAME (rc 0/0, stdout 1747 B); hlbpx2 vs round-1 L2 cmd-ok
+qxydql66_0h: hlbpx3 vs hlbpx2 SAME (rc 0/0, stdout 2612 B); hlbpx2 vs round-1 L2 cmd-ok
+qxydql66ll32_0: hlbpx3 vs hlbpx2 SAME (rc 0/0, stdout 2399 B); hlbpx2 vs round-1 L2 cmd-ok
+qxydself_0: hlbpx3 vs hlbpx2 SAME (rc 0/0, stdout 4353 B); hlbpx2 vs round-1 L2 cmd-ok
+qxydself_1: hlbpx3 vs hlbpx2 SAME (rc 0/0, stdout 3009 B); hlbpx2 vs round-1 L2 n/a
+qxydself_3: hlbpx3 vs hlbpx2 SAME (rc 0/0, stdout 3009 B); hlbpx2 vs round-1 L2 n/a

@@ -3,6 +3,7 @@
 //! hit records and ranges that it gives. The tests that compare an entry's reports with the
 //! `losat` binary are integration tests and go through `losat::api` (`LOSAT/tests/run_local_*.rs`).
 
+mod alone_files;
 mod blastn;
 mod blastp;
 mod blastx;

@@ -483,7 +483,30 @@ pub(super) fn search_called(
     formats: &[(&str, bool)],
     hits: bool,
     later: Option<&mut [Vec<u8>]>,
+    observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
+) -> Called {
+    search_called_to(argv, formats, hits, later, observer, false)
+}
+
+/// A receiver of side files that keeps none (`report::run_files::FileReceiver`).
+struct Dropped;
+
+impl crate::report::run_files::FileReceiver for Dropped {
+    fn receive(&self, _name: &[u8], _bytes: &[u8]) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// [`search_called`], whose outfmt 13 and 14 go, where `side_files`, to the caller's receiver of
+/// their side files (`OutputSink::Files` of `-out results`, the sink kind that LOSAT Web gives
+/// them; the receiver keeps none), and else, as every other format, to writers.
+pub(super) fn search_called_to(
+    argv: &[&str],
+    formats: &[(&str, bool)],
+    hits: bool,
+    later: Option<&mut [Vec<u8>]>,
     mut observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
+    side_files: bool,
 ) -> Called {
     use crate::api::local_blast::{
         run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
@@ -507,7 +530,7 @@ pub(super) fn search_called(
     let mut command = try_parse_from(&argv).expect("argv").command;
     if let Some(path) = crate::api::strategy::import_name(&command).map(Path::to_path_buf) {
         let bytes = std::fs::read(&path).expect("the imported strategy");
-        command = crate::api::strategy::apply(command, &bytes)
+        command = crate::api::strategy::apply(command, Some(&bytes))
             .expect("the strategy's import")
             .command;
     }
@@ -562,7 +585,15 @@ pub(super) fn search_called(
                 } else {
                     FormatRefusal::FailsCall
                 },
-                sink: OutputSink::Writer(sink),
+                sink: match side_files
+                    && matches!(outfmt.split_whitespace().next(), Some("13" | "14"))
+                {
+                    true => OutputSink::Files(
+                        sink,
+                        crate::report::blast_xml2::SideFileSink::new("results", Arc::new(Dropped)),
+                    ),
+                    false => OutputSink::Writer(sink),
+                },
             })
             .collect(),
         diagnostics: &mut diagnostics,
@@ -1013,7 +1044,7 @@ pub(super) fn assert_all_failed_at_the_subject_finds_ends_there(
 }
 
 /// The letters of the FASTA file `path` (of the crate), its title lines left out.
-fn fixture_letters(path: &str) -> Vec<u8> {
+pub(super) fn fixture_letters(path: &str) -> Vec<u8> {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(manifest.join(path)).expect(path);
     text.lines()

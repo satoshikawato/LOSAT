@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { expect, type Page } from '@playwright/test';
 import { EXAMPLE_SETS, type DownloadExample } from '../../src/domain/examples';
-import { BUILD_HAS_ENGINE } from './support/browser';
+import { BUILD_HAS_ENGINE, storageStarted } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { reload } from './support/navigate';
 import { downloaded, MARKER, nucleotides, record, test } from './support/privacy';
@@ -114,7 +114,7 @@ test('Examples: each set, its copy saved, loaded again and deleted', async ({ pa
     if (url.origin === new URL(page.url()).origin) siteRequests.push(url.pathname);
   });
   await openSearch(page);
-  const keeps = (await page.getByTestId('storage-status').getAttribute('data-backend')) === 'opfs';
+  const keeps = (await storageStarted(page)) === 'opfs';
   const downloads = EXAMPLE_SETS.filter((set): set is DownloadExample => set.kind === 'download');
   for (const set of EXAMPLE_SETS) {
     const mode = set.programs[0]!;
@@ -182,7 +182,7 @@ test('the WindowMasker counts of a taxonomy ID: a download that stops, the rest 
     body: COUNTS.subarray(from, to),
   });
   await openSearch(page);
-  const keeps = (await page.getByTestId('storage-status').getAttribute('data-backend')) === 'opfs';
+  const keeps = (await storageStarted(page)) === 'opfs';
   await program(page, 'blastn');
   await paste(page, 'query', NUCLEOTIDES);
   await give(page, NUCLEOTIDES);

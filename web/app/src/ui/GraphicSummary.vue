@@ -359,13 +359,22 @@ function point(event: MouseEvent): { x: number; y: number } {
   const rect = canvas.value!.getBoundingClientRect();
   return { x: event.clientX - rect.left, y: event.clientY - rect.top };
 }
-function onPointerMove(event: PointerEvent): void {
-  const { x, y } = point(event);
-  const k = hit(x, y);
+/** Where the pointer is in the window (its client coordinates) since its last move on the canvas; undefined once it has left. */
+let pointer: { x: number; y: number } | undefined;
+/** Hovers the HSP under the pointer (`pointer`) where the canvas is now, or none. */
+function hoverPointed(): void {
+  const rect = canvas.value?.getBoundingClientRect();
+  const [x, y] = pointer === undefined || rect === undefined ? [-1, -1] : [pointer.x - rect.left, pointer.y - rect.top];
+  const k = rect === undefined || x < 0 || y < 0 || x > rect.width || y > rect.height ? -1 : hit(x, y);
   if (k !== hovered.value) hovered.value = k;
   if (canvas.value !== undefined) canvas.value.style.cursor = k >= 0 ? 'pointer' : '';
 }
+function onPointerMove(event: PointerEvent): void {
+  pointer = { x: event.clientX, y: event.clientY };
+  hoverPointed();
+}
 function onPointerLeave(): void {
+  pointer = undefined;
   hovered.value = -1;
 }
 /** The kind of the pointer of the last press: WebKit's click after a tap says "mouse". */
@@ -514,7 +523,7 @@ const info = computed(() => {
   if (k < 0 || k >= l.count) return undefined;
   const subject = l.rows[l.rowOf[k]!]!;
   const fields = props.results.row(l.tableRow[k]!);
-  const heading = subject.inOutfmt0 ? props.state.headings.get(subject.sIdx) : undefined;
+  const heading = props.state.headings.get(subject.sIdx);
   return {
     hsp: `${props.state.qIdx}:${l.rank[k]}`,
     number: l.rank[k]! + 1,
@@ -592,12 +601,19 @@ watch(
     schedule();
   },
 );
-// New rows (filters, sort, "Show all") keep the keyboard's HSP where it is still drawn.
+// New rows (filters, sort, "Show all", the text of subjects made from the run's archive) keep the keyboard's HSP, the
+// hovered one and the one whose popover Escape closed where they are still drawn; then, the page laid out with them, a
+// pointer that rests on the canvas hovers the HSP under it (the made text comes while it may rest on a bar, which stays).
 watch(layout, (now, before) => {
-  const rank = cursor.value >= 0 && cursor.value < before.count ? before.rank[cursor.value] : undefined;
-  cursor.value = rank === undefined ? -1 : (now.byRank.get(rank) ?? -1);
-  hovered.value = -1;
+  const moved = (k: number) => {
+    const rank = k >= 0 && k < before.count ? before.rank[k] : undefined;
+    return rank === undefined ? -1 : (now.byRank.get(rank) ?? -1);
+  };
+  cursor.value = moved(cursor.value);
+  hovered.value = moved(hovered.value);
+  dismissed.value = moved(dismissed.value);
 });
+watch(layout, () => hoverPointed(), { flush: 'post' });
 watch([layout, canvasWidth, canvasHeight, selectedIndex, hovered, cursor, keyboard, info], () => schedule(), { flush: 'post' });
 
 /** The HSPs drawn in view (at most 200), with the middles and ends of their bars in CSS pixels of the canvas, for tests. */

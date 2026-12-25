@@ -1,8 +1,9 @@
 //! The letters of an alignment's rows as NCBI's reports read and compare them: the query's
 //! letters (`QueryLetters`: a FASTA record's, or the Bioseq's of a PSSM query), how a query row's
 //! lower case reads (`QueryCase`), the positives of two rows (`display_positives`), the
-//! columns whose `-` is a residue (`stored_gap_columns`), and the letters that a row shows of a
-//! subject's holder (`shown_subject_row`, `shown_subject_letter`).
+//! columns whose `-` is a residue (`stored_gap_columns`), the letters that a row shows of a
+//! subject's holder (`shown_subject_row`, `shown_subject_letter`), and a row's letters as the
+//! text of the reports (`row_text`).
 //!
 //! NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:116-121
 //! NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2520-2521
@@ -20,6 +21,93 @@
 
 use crate::common::GapEditOp;
 use crate::config::ScoringMatrix;
+
+/// Columns (0-based) of an alignment row as runs, each its first column and its count, in
+/// increasing order and apart (a run that would start where the one before ends extends it): the
+/// columns whose `-` is a residue (`pairwise::PairwiseHit::query_stored_gaps`,
+/// `subject_stored_gaps`). A row past the end of its record's letters shows them as at most one
+/// run per segment (adjacent filled segments make one run;
+/// `query_anchored::aln_vec::AlnMap::whole_aln_row`), which `contains` searches in `log2` of the
+/// runs, not of the columns. Held as one pointer, null without a run (every row of a record
+/// without a stored gap that its Seq-align keeps within the record): a hit that holds two moves
+/// and drops them as two words, and a row without a run allocates nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[allow(clippy::box_collection)] // the box keeps the runs one pointer in every moved hit
+pub struct ColumnRuns(Option<Box<Vec<(u32, u32)>>>);
+
+impl ColumnRuns {
+    /// No column.
+    pub const fn new() -> Self {
+        ColumnRuns(None)
+    }
+
+    /// The runs, in order (none where `ColumnRuns(None)`; a held list is never empty).
+    #[inline]
+    fn runs(&self) -> &[(u32, u32)] {
+        self.0.as_deref().map(Vec::as_slice).unwrap_or_default()
+    }
+
+    /// Whether the runs hold no column.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
+    /// Adds the `count` columns from `first` on, after the columns held.
+    #[inline]
+    pub fn push_run(&mut self, first: u32, count: u32) {
+        if count == 0 {
+            return;
+        }
+        let runs = self.0.get_or_insert_with(Box::default);
+        match runs.last_mut() {
+            Some((start, len)) if start.checked_add(*len) == Some(first) => *len += count,
+            last => {
+                debug_assert!(
+                    last.is_none_or(
+                        |&mut (start, len)| u64::from(start) + u64::from(len) <= u64::from(first)
+                    ),
+                    "runs in increasing order"
+                );
+                runs.push((first, count));
+            }
+        }
+    }
+
+    /// Adds the column `column`, after the columns held.
+    #[inline]
+    pub fn push(&mut self, column: u32) {
+        self.push_run(column, 1);
+    }
+
+    /// Whether `column` is one of the runs' columns.
+    #[inline]
+    pub fn contains(&self, column: u32) -> bool {
+        let runs = self.runs();
+        let after = runs.partition_point(|&(first, _)| first <= column);
+        after
+            .checked_sub(1)
+            .is_some_and(|run| column - runs[run].0 < runs[run].1)
+    }
+
+    /// The columns, in order.
+    pub fn columns(&self) -> impl Iterator<Item = u32> + '_ {
+        self.runs()
+            .iter()
+            .flat_map(|&(first, count)| first..first + count)
+    }
+}
+
+impl FromIterator<u32> for ColumnRuns {
+    /// The runs of columns given in increasing order.
+    fn from_iter<I: IntoIterator<Item = u32>>(columns: I) -> Self {
+        let mut runs = ColumnRuns::new();
+        for column in columns {
+            runs.push(column);
+        }
+        runs
+    }
+}
 
 /// How the reports compare the letters of a query row (`QueryLetters::case`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -155,15 +243,15 @@ pub(crate) fn stored_gap_columns(
     start: usize,
     ops: &[GapEditOp],
     side: RowSide,
-) -> Vec<u32> {
+) -> ColumnRuns {
     let end = start.saturating_add(side.residues(ops)).min(sequence.len());
     if !sequence
         .get(start..end)
         .is_some_and(|range| range.contains(&gap))
     {
-        return Vec::new();
+        return ColumnRuns::new();
     }
-    let mut columns = Vec::new();
+    let mut columns = ColumnRuns::new();
     let (mut column, mut index) = (0u32, start);
     for op in ops {
         let reads = side.reads(op);
@@ -285,6 +373,19 @@ pub(crate) fn shown_subject_row(
 #[inline]
 pub(crate) fn shown_subject_letter(holder: &[u8], position: usize, gap: u8) -> u8 {
     holder.get(position).copied().unwrap_or(gap)
+}
+
+// No NCBI counterpart: a row becomes its `String` in its own buffer, with no copy and no
+// second allocation (`tblastx::report::displayed_counts` says why that counts on LOSAT Web).
+/// The letters of a displayed row (`pairwise::PairwiseHit::query_seq`, `subject_seq`) as the text
+/// that the reports show, `String::from_utf8_lossy`'s: in the row's own buffer where its letters
+/// are UTF-8, so that a row is not copied. A row's letters are ASCII but for bytes that a
+/// Bioseq's data give as they are (IUPACna, IUPACaa or NCBIeaa data that blast_formatter reads)
+/// or that no letter maps (an NCBIstdaa code past the alphabet reads as 255); a row with a byte
+/// that is not UTF-8 is the lossy text.
+pub(crate) fn row_text(letters: Vec<u8>) -> String {
+    String::from_utf8(letters)
+        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373

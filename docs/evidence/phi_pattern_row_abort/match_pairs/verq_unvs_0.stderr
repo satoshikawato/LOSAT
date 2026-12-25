@@ -1,0 +1,1 @@
+Error: a query and a subject record have the Seq-id ref|NP_1.1| under -parse_deflines (NCBI BLAST+ shows them as one sequence); this is not supported by LOSAT's PSIBLAST

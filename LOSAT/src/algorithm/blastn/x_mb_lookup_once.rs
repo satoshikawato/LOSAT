@@ -38,6 +38,27 @@
 //! blocks (`x_mb_lookup_par::flush_private`). `longest_chain` is then computed by the original
 //! code.
 //!
+//! One broadcast (EXPERIMENT LOSAT_X_MBONCEBAR; in the strict set: on unless it is `0`). On a pool
+//! of exactly P threads the whole fill is one `rayon::broadcast` (`x_dc_csr::barrier_broadcast`,
+//! the form of the CSR builds, `csr` below): thread `i` runs job `i` of every phase above, in the
+//! same order (per chunk A with the C before it, the prefault round where it runs, B; then the
+//! last links and the flush), and passes an `x_dc_csr::SpinBarrier` of the P threads wherever
+//! the scopes join: after each A, after the round, after each B. A scope starts its last job late
+//! each time (rayon wakes its sleeping workers; about 0.19 ms per scope on the workstation for
+//! megablast of SISTR's alleles at 16 threads, 950 scopes in 26 builds: 0.157 s of their 0.40 s
+//! pool fill); the broadcast starts once per fill and its threads spin at the barrier. The OR of
+//! the readers' marks, which the calling thread makes between two scopes, is made by the P threads
+//! in shares of its words, between two barriers, into the same one row. With `=0`, off a pool (the
+//! unit tests' one-after-another jobs), or on a pool of another size than P (more than 255
+//! threads), the scopes run. The barrier waits for every thread of the pool, so the pool must be
+//! free while the table is filled: `build_mb_lookup` fills it on the search thread before its batch
+//! is scanned (`build_lookup_tables`, called by `search_query_batch`; the place of the CSR builds),
+//! with nothing else queued on its pool; a pool thread that waits in a join takes its broadcast job
+//! before it steals (rayon), and no job of the broadcast waits for anything but the barrier (no
+//! lock, no rayon call, no nested pool job). A job that panics poisons the barrier, so the others
+//! panic at it instead of waiting, and the broadcast hands the panic to the caller (unwinding
+//! builds only: the release profile aborts).
+//!
 //! Why the tables are the loop's. The words of a span are the loop's words ending there, with the
 //! loop's cell and offset: the k-mer of a position depends only on the last `lut_word_length` bases
 //! (the mask), and a word is taken iff its last `lut_word_length` positions lie in the range and
@@ -59,8 +80,14 @@
 //! job of a phase touches only its own elements (the table above in the design note
 //! `DESIGN_mbreadonce.md`: cells and copies by owner, `next_pos` and the regions by reader, the
 //! kept heads of sub-range `(a, o)` by owner `o`); the phases are separated by the joins of
-//! `rayon::scope`, and no job takes a lock, spins, sleeps or waits. No floating-point operation is
-//! involved, and the number of workers changes the running time only.
+//! `rayon::scope`, or with the broadcast (below) by the barrier that every thread passes between
+//! two phases, whose arrival (`AcqRel`) and wait (`Acquire` of the generation the last arrival
+//! releases) order every write of a phase before every read and write of the next phase, as the
+//! join does. No job takes a lock or sleeps; with the scopes no job waits, with the broadcast a
+//! job waits only at the barrier, spinning (then yielding the CPU, on native targets), for the
+//! other jobs of its fill. The phases' jobs, their order and what each touches are the same in
+//! both forms. No floating-point operation is involved, and the number of workers changes the
+//! running time only.
 //!
 //! `ascending_cells` (the blastn task): the loop builds that table by applying the same update to
 //! the words in reverse reading order (its re-threading, blast_lookup.c:74-76), so the chunks run
@@ -96,9 +123,14 @@
 //! needed.
 //!
 //! The pool. As PAIRPAR's fill (`x_mb_lookup_par::parts`): a LOSAT search pool of two
-//! threads or more, no database word counts, no `BLEMIR_DEBUG`. Without the `parallel`
-//! feature, or on wasm32 without `wasm-threads`, the loop runs; with `wasm-threads` the scopes run
-//! on the search pool, which this module never builds (memory losat-wasm-threads-main-only).
+//! threads or more, no `BLEMIR_DEBUG`. Also a table with the database word counts of
+//! `limit_lookup` (`WordCounts`, library only), which PAIRPAR's own fill leaves to the loop: the
+//! readers leave out a word whose count reaches the limit before they write or mark it, as the
+//! loop leaves it out (`Fill::read`, `COUNTS`), so its cell, counters and link are untouched as
+//! there. Without the `parallel`
+//! feature, or on wasm32 without `wasm-threads`, the loop runs; with `wasm-threads` the broadcast
+//! (or the scopes) runs on the search pool, which this module never builds (memory
+//! losat-wasm-threads-main-only).
 //!
 //! Timing: with LOSAT_TIMING `[TIMING] x_mb_lookup_build` counts `once=<n>` (the builds this fill
 //! made) and `[TIMING] x_mb_lookup_once: fills= chunks= read_wall= read_max= read_sum= read_late=
@@ -108,7 +140,11 @@
 //! latest start of a job; `read` is the scope of A (with C of the chunk before), `update` that of B,
 //! `last` the scope that links the last chunk and flushes the copies and `prefault` the prefault
 //! round (below); `arena` the largest arena of one fill (MiB); `prefault_rounds` the fills that ran
-//! the round and `prefault_touches` the zeros those rounds wrote.
+//! the round and `prefault_touches` the zeros those rounds wrote. With the broadcast a phase starts
+//! when the phase before it ended (the barrier opens at its last arrival), the first at the
+//! broadcast's start, and each thread's part of a phase is a job (`StepClock`); so the round's
+//! times count from the end of phase A and include the OR of the marks (which the calling thread
+//! makes outside the scopes' times).
 //!
 //! EXPERIMENT (LOSAT_X_MBLUTPREFAULT; in the strict set since 2026-10-19: on unless it is `0`
 //! , which turns this fill off anyway): the prefault round
@@ -169,7 +205,7 @@ use super::x_disc_lookup_par::{
 };
 use super::x_mb_lookup_par::{
     flush_private, lines_capacity, plan, timing_on, Copies, Line, Private, Shared, SharedTables,
-    Tables, Unready, Words, K_COMPRESSION_FACTOR_SHIFT,
+    Tables, Unready, WordCounts, Words, K_COMPRESSION_FACTOR_SHIFT,
 };
 use super::{build_unmasked_ranges, x_range_words, PvArrayType, PV_ARRAY_MASK};
 use std::cell::UnsafeCell;
@@ -237,6 +273,13 @@ static PREFAULT_TOUCHES: AtomicU64 = AtomicU64::new(0);
 fn prefault_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_MBLUTPREFAULT"))
+}
+
+/// No NCBI counterpart (scheduling only): LOSAT_X_MBONCEBAR, the phases of a fill on the pool as
+/// one broadcast (module documentation, "One broadcast"), read once.
+pub(super) fn bar_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_MBONCEBAR"))
 }
 
 /// No NCBI counterpart: with LOSAT_TIMING, when a read-once fill of the search ran, the `[TIMING]
@@ -393,7 +436,7 @@ impl Shape {
 /// No NCBI counterpart (scheduling only): the arena of one fill, shared by the jobs of a phase,
 /// each of which uses only its own parts: phase A's job `a` reader `a`'s region and row, phase
 /// B's job `o` the sub-ranges `(*, o)` (and reads every row), phase C's job `a` reader `a`'s
-/// region (and row); the phases are separated by joins.
+/// region (and row); the phases are separated by joins (or the broadcast's barrier).
 #[derive(Clone, Copy)]
 struct SharedArena {
     base: *mut Line,
@@ -401,7 +444,7 @@ struct SharedArena {
 }
 
 // SAFETY: the jobs of a phase use disjoint parts of the arena (see `SharedArena`), the phases are
-// separated by joins, and the arena outlives the phases.
+// separated by joins (or the broadcast's barrier), and the arena outlives the phases.
 unsafe impl Send for SharedArena {}
 // SAFETY: as above.
 unsafe impl Sync for SharedArena {}
@@ -450,7 +493,7 @@ impl<'c> OwnerCopies<'c> {
 struct Slots<T>(Vec<UnsafeCell<T>>);
 
 // SAFETY: job `i` of a phase uses only slot `i` (`Slots::at`), and the phases are separated by
-// joins.
+// joins (or the broadcast's barrier).
 unsafe impl<T: Send> Sync for Slots<T> {}
 
 impl<T> Slots<T> {
@@ -486,6 +529,9 @@ struct Faults<'a> {
 /// No NCBI counterpart (scheduling only): the plan and the shared state of one fill.
 struct Fill<'a, 'w, 'c> {
     words: &'a Words<'w>,
+    /// The database word counts of `limit_lookup` (`read::<_, _, true>` leaves out the words the
+    /// loop leaves out), or none.
+    counts: Option<WordCounts<'a>>,
     segments: &'a [Segment<'w>],
     owner: &'a [u8],
     block_shift: usize,
@@ -510,15 +556,24 @@ impl Fill<'_, '_, '_> {
     /// bits (`Faults::marks`), after clearing them, the page of `hashtable` of each word's cell; the
     /// other chunks run the loop without the marking code. `H24` (LOSAT_X_MB24, with `MARK`): the
     /// cells are 3-byte elements, and the pages marked those of the words that hold the first and
-    /// the last byte of the cell's element.
+    /// the last byte of the cell's element. `COUNTS` (a table with the database word counts of
+    /// `limit_lookup`, `Fill::counts`): a word whose count reaches the limit is left out before it
+    /// is written or marked, as the loop leaves it out (it adds no hit for it,
+    /// blast_nalookup.c:1047-1059), so it gets no entry, no cell update and no link.
     ///
     /// SAFETY: `a < parts`, no other job of the phase uses reader `a`'s region, row or marks, and
     /// the span has at most `shape.half` positions (`s1 - s0 <= half`): each caller's `span` cuts a
     /// chunk of `L <= chunk.min(total)` positions into `parts` spans of at most `ceil(L / parts)`
     /// positions (`floor(L(a+1)/P) - floor(La/P) <= ceil(L/P)`), and the `half` of
     /// `Shape::new(chunk.min(total), parts)` is `ceil(chunk.min(total) / parts)` rounded up.
-    unsafe fn read<const MARK: bool, const H24: bool>(&self, a: usize, s0: usize, s1: usize) {
+    unsafe fn read<const MARK: bool, const H24: bool, const COUNTS: bool>(
+        &self,
+        a: usize,
+        s0: usize,
+        s1: usize,
+    ) {
         let words = self.words;
+        let word_counts = if COUNTS { self.counts } else { None };
         let lut_word_length = words.lut_word_length;
         let (marks, cells) = (self.faults.marks, self.faults.offset);
         if MARK {
@@ -547,6 +602,10 @@ impl Fill<'_, '_, '_> {
                     // A word ends `lut_word_length - 1` letters or more after `warm_start`, so at
                     // or after `first_pos` (`warm_start` is at most that many letters before it).
                     debug_assert!(pos >= first_pos);
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1047-1059
+                    if word_counts.is_some_and(|counts| counts.skips(current_kmer)) {
+                        return;
+                    }
                     let cell = current_kmer as usize;
                     let q_off_1 = (seg.query_offset + (pos + 1 - lut_word_length) + 1) as u32;
                     debug_assert!(n < self.arena.shape.half);
@@ -651,7 +710,7 @@ impl Fill<'_, '_, '_> {
         for k in 0..self.parts {
             let a = if ascending { self.parts - 1 - k } else { k };
             let row = self.arena.row(a);
-            // SAFETY: reader `a` wrote its row in phase A (before the join); nothing writes it now.
+            // SAFETY: reader `a` wrote its row in phase A (before the join or barrier); nothing writes it now.
             let (lo, hi) = unsafe { (row.add(o).read() as usize, row.add(o + 1).read() as usize) };
             // SAFETY: sub-range `(a, o)` was written in phase A and is this job's alone.
             let entries =
@@ -712,6 +771,72 @@ impl Fill<'_, '_, '_> {
             } else {
                 self.link::<false>(a)
             }
+        }
+    }
+
+    /// `read` with the marks (`mark`, the first chunk when the prefault round runs) or not, for a
+    /// table of 3-byte cells (`h24`, LOSAT_X_MB24) or not, with the database word counts
+    /// (`Fill::counts`) where the fill has them.
+    ///
+    /// SAFETY: as `read`'s.
+    #[inline(always)]
+    unsafe fn read_any(&self, mark: bool, h24: bool, a: usize, s0: usize, s1: usize) {
+        // SAFETY: the caller's.
+        unsafe {
+            match (mark, h24, self.counts.is_some()) {
+                (true, true, false) => self.read::<true, true, false>(a, s0, s1),
+                (true, false, false) => self.read::<true, false, false>(a, s0, s1),
+                // (the words are read alike; only the marks depend on the cells' width)
+                (false, _, false) => self.read::<false, false, false>(a, s0, s1),
+                (true, true, true) => self.read::<true, true, true>(a, s0, s1),
+                (true, false, true) => self.read::<true, false, true>(a, s0, s1),
+                (false, _, true) => self.read::<false, false, true>(a, s0, s1),
+            }
+        }
+    }
+
+    /// `prefault` for a table of 3-byte cells (`h24`, LOSAT_X_MB24) or not.
+    ///
+    /// SAFETY: as `prefault`'s.
+    #[inline(always)]
+    unsafe fn prefault_any(&self, h24: bool, j: usize, marked: &[u64]) {
+        // SAFETY: the caller's.
+        unsafe {
+            if h24 {
+                self.prefault::<true>(j, marked)
+            } else {
+                self.prefault::<false>(j, marked)
+            }
+        }
+    }
+
+    /// `update` for a table of 3-byte cells (`h24`, LOSAT_X_MB24) or not.
+    ///
+    /// SAFETY: as `update`'s.
+    #[inline(always)]
+    unsafe fn update_any(&self, h24: bool, o: usize) {
+        // SAFETY: the caller's.
+        unsafe {
+            if h24 {
+                self.update::<true>(o)
+            } else {
+                self.update::<false>(o)
+            }
+        }
+    }
+
+    /// Between two phases: the OR of the readers' marks (`Faults::marks`) for the words `w0 .. w1`
+    /// of `marked`, each the OR of word `w` of every reader's row.
+    ///
+    /// SAFETY: no job writes the marks; no other job writes `marked[w0 .. w1]`, which lies in it.
+    #[inline(always)]
+    unsafe fn or_marks(&self, marked: Shared<u64>, w0: usize, w1: usize) {
+        for w in w0..w1 {
+            // SAFETY: no job writes the marks; `w` < the rows' stride.
+            let bits =
+                (0..self.parts).fold(0, |bits, r| bits | unsafe { self.faults.marks.word(r, w) });
+            // SAFETY: the caller's.
+            unsafe { marked.set(w, bits) };
         }
     }
 
@@ -899,10 +1024,25 @@ fn run_phase<F: Fn(usize) + Sync>(
         c.end[i].store(end, Ordering::Relaxed);
     });
     let wall = ns(std::time::Instant::now());
+    add_phase(
+        phase,
+        wall,
+        (0..parts).map(|i| {
+            (
+                c.start[i].load(Ordering::Relaxed),
+                c.end[i].load(Ordering::Relaxed),
+            )
+        }),
+    );
+}
+
+/// No NCBI counterpart (LOSAT_TIMING only): adds one phase's times to `PHASE_TIMES[phase]`:
+/// `wall` (ns from the phase's start to its end), and from each job's start and end (ns after the
+/// phase's start) the longest job, the jobs' summed time and the latest start.
+fn add_phase(phase: usize, wall: u64, jobs: impl Iterator<Item = (u64, u64)>) {
     let (mut max, mut sum, mut late) = (0u64, 0u64, 0u64);
-    for i in 0..parts {
-        let start = c.start[i].load(Ordering::Relaxed);
-        let took = c.end[i].load(Ordering::Relaxed).saturating_sub(start);
+    for (start, end) in jobs {
+        let took = end.saturating_sub(start);
         max = max.max(took);
         sum += took;
         late = late.max(start);
@@ -912,6 +1052,82 @@ fn run_phase<F: Fn(usize) + Sync>(
     t.max.fetch_add(max, Ordering::Relaxed);
     t.sum.fetch_add(sum, Ordering::Relaxed);
     t.late.fetch_add(late, Ordering::Relaxed);
+}
+
+/// No NCBI counterpart (LOSAT_TIMING only): the phases of a fill run as one broadcast
+/// (LOSAT_X_MBONCEBAR), in their order (`phases[step]`, an index of `PHASE_TIMES`), and when each
+/// job started and ended each of them, in ns after the broadcast began.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+struct StepClock {
+    begun: std::time::Instant,
+    parts: usize,
+    phases: Vec<usize>,
+    ns: Vec<AtomicU64>,
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl StepClock {
+    fn new(parts: usize, phases: Vec<usize>) -> Self {
+        Self {
+            begun: std::time::Instant::now(),
+            parts,
+            ns: (0..2 * parts * phases.len())
+                .map(|_| AtomicU64::new(0))
+                .collect(),
+            phases,
+        }
+    }
+
+    /// Job `i`'s part of phase `step`: `run`, with its start and end kept.
+    fn time(&self, step: usize, i: usize, run: impl FnOnce()) {
+        let ns = || {
+            std::time::Instant::now()
+                .saturating_duration_since(self.begun)
+                .as_nanos() as u64
+        };
+        let start = ns();
+        run();
+        let end = ns();
+        let at = 2 * (step * self.parts + i);
+        self.ns[at].store(start, Ordering::Relaxed);
+        self.ns[at + 1].store(end, Ordering::Relaxed);
+    }
+
+    /// After the broadcast: each phase's times into `PHASE_TIMES` (`add_phase`). A phase starts
+    /// when the one before it ended (the barrier between them opens when its last job arrives,
+    /// right after that job's end), the first when the broadcast began; so a phase's latest start
+    /// is the latest job's start after that barrier (for the prefault round, after the OR of the
+    /// marks and its barrier too).
+    fn add(&self) {
+        let mut begun = 0u64;
+        for (step, &phase) in self.phases.iter().enumerate() {
+            let at = |i: usize, k: usize| {
+                self.ns[2 * (step * self.parts + i) + k].load(Ordering::Relaxed)
+            };
+            let ended = (0..self.parts)
+                .map(|i| at(i, 1))
+                .max()
+                .unwrap_or(begun)
+                .max(begun);
+            add_phase(
+                phase,
+                ended - begun,
+                (0..self.parts).map(|i| {
+                    (
+                        at(i, 0).saturating_sub(begun),
+                        at(i, 1).saturating_sub(begun),
+                    )
+                }),
+            );
+            begun = ended;
+        }
+    }
 }
 
 /// No NCBI counterpart (scheduling only): what one fill did: its chunks, the lines of its arena,
@@ -935,6 +1151,9 @@ pub(super) struct OnceStats {
     touch_log: TouchLog,
     #[cfg(test)]
     first_pages: std::collections::BTreeSet<usize>,
+    /// The phases ran as one broadcast (LOSAT_X_MBONCEBAR), not as scopes or the loop.
+    #[cfg(test)]
+    broadcast: bool,
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1032-1033,1081-1091
@@ -946,10 +1165,13 @@ pub(super) struct OnceStats {
 /// must be zeroed (as `build_mb_lookup` allocates it, NCBI's `calloc`): the loop's
 /// empty cells, and the premise of the prefault round (LOSAT_X_MBLUTPREFAULT). `resident`: a table
 /// kept by LOSAT_X_MBLUTKEEP and zeroed, whose pages are mapped: no prefault round
-/// (`x_mb_lut_keep.rs`, "The prefault round").
+/// (`x_mb_lut_keep.rs`, "The prefault round"). `counts`: the database word counts of
+/// `limit_lookup`, whose words over the limit the readers leave out as the loop does
+/// (`Fill::read`).
 pub(super) fn fill(
     parts: usize,
     words: &Words<'_>,
+    counts: Option<WordCounts<'_>>,
     tables: Tables<'_>,
     in_pool: bool,
     timed: bool,
@@ -961,11 +1183,13 @@ pub(super) fn fill(
     fill_chunked(
         parts,
         words,
+        counts,
         tables,
         in_pool,
         timed,
         chunk_positions(parts),
         prefault_on() && !resident,
+        bar_on(),
     )
 }
 
@@ -976,20 +1200,30 @@ pub(super) fn fill(
 /// page-aligned one) does not move the boundary: 131,072 positions for 4^12 cells, the first chunk
 /// of 4 workers (`chunk_positions`). With LOSAT_X_MB24 `cells` is the words of the 3-byte cells
 /// (1,024 to a page): 98,304 positions for 4^12 cells.
+///
+/// The rule stays (#2080, 2026-12-14): without it, under transparent huge pages `always`, the round
+/// touches every page of a sparse first chunk and each touch can map a 2 MiB page. Megablast of a
+/// 300 kb query, 5,000 copies of one 60 bp unit with 0-2 mutations each, against LC738869 at 2
+/// threads rose from 30.6 to 43.8 MiB max RSS (median of 5, worst 54.8 MiB) and from 0.13 to
+/// 0.16 s; with the round off it stayed at 30.7 MiB.
 fn prefault_gate(first: usize, cells: usize) -> bool {
     first > 0
         && first >= PREFAULT_MIN_WORDS_PER_PAGE.saturating_mul((cells >> PAGE_ELEMS_SHIFT).max(1))
 }
 
-/// `fill` with the chunk size and LOSAT_X_MBLUTPREFAULT (`prefault`) given (the tests take others).
+/// `fill` with the chunk size, LOSAT_X_MBLUTPREFAULT (`prefault`) and LOSAT_X_MBONCEBAR (`bar`)
+/// given (the tests take others).
+#[allow(clippy::too_many_arguments)]
 fn fill_chunked(
     parts: usize,
     words: &Words<'_>,
+    counts: Option<WordCounts<'_>>,
     tables: Tables<'_>,
     in_pool: bool,
     timed: bool,
     chunk: usize,
     prefault: bool,
+    bar: bool,
 ) -> OnceStats {
     // LOSAT_X_MB24: a table of 3-byte cells (`x_mb_narrow.rs`) has `kmer_mask + 1` cells in fewer
     // words; its phases run their own instances (`H24`).
@@ -1067,6 +1301,7 @@ fn fill_chunked(
     let checks = Checks::default();
     let fill = Fill {
         words,
+        counts,
         segments: &segments,
         owner: &owner,
         block_shift,
@@ -1092,86 +1327,203 @@ fn fill_chunked(
         )
     };
     let mut clock = (timed && in_pool && timing_on()).then(|| JobClock::new(parts));
+    // EXPERIMENT (LOSAT_X_MBONCEBAR): on a pool of `parts` threads the phases run as one broadcast
+    // (module documentation, "One broadcast"); with `=0`, off a pool (the unit tests) or on a pool
+    // of another size than `parts`, as `rayon::scope`s (`run_phase`).
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    let broadcast = bar && in_pool && parts > 1 && {
+        let fits = super::x_dc_csr::on_pool_of(parts);
+        crate::utils::xreach::x_reach!("LOSAT_X_MBONCEBAR", fits);
+        fits
+    };
+    #[cfg(not(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    )))]
+    let broadcast = {
+        let _ = bar;
+        false
+    };
+    #[cfg(test)]
+    {
+        stats.broadcast = broadcast;
+    }
     // SAFETY (all phases): job `i` of a phase uses only reader `i`'s region, row and marks, owner
     // `i`'s sub-ranges, cells and copies, the `next_pos` entries of reader `i`'s words, and toucher
-    // `i`'s pages and slot of `touched` (see `SharedArena`, `Fill::read`, `Fill::prefault`,
-    // `Fill::update`, `Fill::link`, `Fill::flush`); `run_jobs` returns after every job of the phase
-    // has returned.
-    for k in 0..chunks {
-        let current = bounds(k);
-        // In the first chunk (with `round_on`) the readers mark their words' pages and the prefault
-        // round runs before phase B (`Fill::prefault`); later chunks run neither.
-        let mark = round_on && k == 0;
-        run_phase(&mut clock, 0, parts, in_pool, |a| {
-            if k > 0 {
-                // C of the chunk before.
-                // SAFETY: phase C of job `a < parts` links reader `a`'s words only (all phases).
-                unsafe { fill.link_any(h24, a) };
-            }
-            let (s0, s1) = span(current, a);
-            // Reader `a < parts` reads its span of chunk `current` (at most `chunk.min(total)`).
-            // SAFETY: the reader is this job's (all phases); the span fits `shape.half` (`read`).
-            match (mark, h24) {
-                (true, true) => unsafe { fill.read::<true, true>(a, s0, s1) },
-                (true, false) => unsafe { fill.read::<true, false>(a, s0, s1) },
-                // (the words are read alike; only the marks depend on the cells' width)
-                (false, _) => unsafe { fill.read::<false, false>(a, s0, s1) },
-            }
-        });
-        if mark {
-            // Between two phases: the OR of the readers' marks.
-            let words = pages.div_ceil(64);
-            let marked: Vec<u64> = (0..words)
-                .map(|w| {
-                    (0..parts).fold(0, |bits, r| {
-                        // SAFETY: no job is running; `w` < the rows' stride.
-                        bits | unsafe { fill.faults.marks.word(r, w) }
-                    })
-                })
-                .collect();
-            // SAFETY: toucher `j < parts` alone uses slot `j` of `touched` (all phases); the round
-            // runs between phase A and the first phase B, on the zeroed `hashtable`, and `marked`
-            // (the OR of the readers' marks) holds pages of `hashtable` only (`Fill::prefault`).
-            run_phase(&mut clock, PREFAULT_PHASE, parts, in_pool, |j| unsafe {
-                if h24 {
-                    fill.prefault::<true>(j, &marked)
-                } else {
-                    fill.prefault::<false>(j, &marked)
+    // `i`'s pages, slot of `touched` and share of `marked` (see `SharedArena`, `Fill::read`,
+    // `Fill::prefault`, `Fill::update`, `Fill::link`, `Fill::flush`, `Fill::or_marks`); a phase
+    // starts after every job of the phase before it has returned: `run_jobs` returns after every
+    // job of the phase has returned, and in the broadcast every job passes the barrier between two
+    // phases (the barrier's `AcqRel` arrival and `Acquire` wait order each job's writes before any
+    // job's next phase, as the join of a scope does).
+    if broadcast {
+        #[cfg(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        ))]
+        {
+            // The OR of the readers' marks: one row, whose words the touchers write in shares.
+            let mut marked = vec![0u64; if round_on { pages.div_ceil(64) } else { 0 }];
+            let marked = Shared::new(&mut marked);
+            // With LOSAT_TIMING the phases in their order (as the scopes below take them).
+            let steps = clock.is_some().then(|| {
+                let mut phases = Vec::with_capacity(2 * chunks + 2);
+                for k in 0..chunks {
+                    phases.push(0);
+                    if round_on && k == 0 {
+                        phases.push(PREFAULT_PHASE);
+                    }
+                    phases.push(1);
                 }
+                phases.push(2);
+                StepClock::new(parts, phases)
             });
-            stats.prefault_rounds += 1;
-        }
-        // SAFETY: phase B of owner `o < parts` uses only the sub-ranges `(*, o)`, the cells of
-        // `o`'s blocks and `o`'s copies (all phases); every reader of the chunk has returned.
-        run_phase(&mut clock, 1, parts, in_pool, |o| unsafe {
-            if h24 {
-                fill.update::<true>(o)
-            } else {
-                fill.update::<false>(o)
+            #[cfg(test)]
+            let first_pages = std::sync::Mutex::new(std::collections::BTreeSet::new());
+            let (fill, steps, bounds, span) = (&fill, steps.as_ref(), &bounds, &span);
+            #[cfg(test)]
+            let first_pages = &first_pages;
+            super::x_dc_csr::barrier_broadcast(parts, |i, bar| {
+                // Job `i`'s part of the next phase (timed with LOSAT_TIMING).
+                let mut step = 0;
+                let mut phase = |run: &mut dyn FnMut()| {
+                    match steps {
+                        Some(steps) => steps.time(step, i, run),
+                        None => run(),
+                    }
+                    step += 1;
+                };
+                for k in 0..chunks {
+                    let current = bounds(k);
+                    // In the first chunk (with `round_on`) the readers mark their words' pages and
+                    // the prefault round runs before phase B; later chunks run neither.
+                    let mark = round_on && k == 0;
+                    // SAFETY: phase C of the chunk before and phase A of reader `i < parts` (all
+                    // phases; the span fits `shape.half`, `read`).
+                    phase(&mut || unsafe {
+                        if k > 0 {
+                            fill.link_any(h24, i);
+                        }
+                        let (s0, s1) = span(current, i);
+                        fill.read_any(mark, h24, i, s0, s1);
+                    });
+                    bar.wait();
+                    if mark {
+                        let row = marked.len;
+                        // SAFETY: every reader has marked (the barrier); toucher `i` writes its
+                        // share of `marked` only.
+                        unsafe { fill.or_marks(marked, row * i / parts, row * (i + 1) / parts) };
+                        bar.wait();
+                        // SAFETY: every share is written (the barrier) and nothing writes
+                        // `marked` now; toucher `i < parts` alone uses slot `i` of `touched`, the
+                        // round runs between phase A and the first phase B, on the zeroed
+                        // `hashtable`, and `marked` holds pages of `hashtable` only.
+                        phase(&mut || unsafe {
+                            let marked = std::slice::from_raw_parts(marked.ptr, row);
+                            fill.prefault_any(h24, i, marked);
+                        });
+                        bar.wait();
+                    }
+                    // SAFETY: phase B of owner `i < parts` (all phases); every reader of the chunk
+                    // (and every toucher of the round) has passed the barrier.
+                    phase(&mut || unsafe { fill.update_any(h24, i) });
+                    bar.wait();
+                    // Tests: the pages of `hashtable` the first chunk wrote, as below; between the
+                    // first chunk's phase B and the next chunk's (which waits at the next barrier
+                    // for this job), and phases A and C write no cell.
+                    #[cfg(test)]
+                    if k == 0 && i == 0 {
+                        let t = fill.tables.hashtable;
+                        // SAFETY: no job writes `hashtable` now; the table outlives the fill.
+                        let v = unsafe { std::slice::from_raw_parts(t.ptr, t.len) };
+                        *first_pages.lock().unwrap() = if h24 {
+                            super::x_mb_narrow::written_pages(v, table_size)
+                        } else {
+                            super::x_disc_lookup_par::nonzero_pages(v)
+                        };
+                    }
+                }
+                // SAFETY: after the last phase B (the barrier), job `i < parts` links reader `i`'s
+                // words and flushes owner `i`'s copies into its own blocks (all phases).
+                phase(&mut || unsafe {
+                    fill.link_any(h24, i);
+                    fill.flush(i);
+                });
+            });
+            if let Some(steps) = steps {
+                steps.add();
             }
-        });
-        // Tests: the pages of `hashtable` the first chunk wrote (every written cell holds a 1-based
-        // query offset, other than 0), which the round must have touched; for 3-byte cells
-        // (LOSAT_X_MB24) the pages of the words of their first and last bytes (a cell's last byte
-        // may be 0 on a page of its own).
-        #[cfg(test)]
-        if k == 0 {
-            let t = fill.tables.hashtable;
-            // SAFETY: between two phases; the table outlives the fill.
-            let v = unsafe { std::slice::from_raw_parts(t.ptr, t.len) };
-            stats.first_pages = if h24 {
-                super::x_mb_narrow::written_pages(v, table_size)
-            } else {
-                super::x_disc_lookup_par::nonzero_pages(v)
-            };
+            stats.prefault_rounds = usize::from(round_on);
+            #[cfg(test)]
+            {
+                stats.first_pages = first_pages.lock().unwrap().clone();
+            }
         }
+    } else {
+        for k in 0..chunks {
+            let current = bounds(k);
+            // In the first chunk (with `round_on`) the readers mark their words' pages and the
+            // prefault round runs before phase B (`Fill::prefault`); later chunks run neither.
+            let mark = round_on && k == 0;
+            run_phase(&mut clock, 0, parts, in_pool, |a| {
+                if k > 0 {
+                    // C of the chunk before.
+                    // SAFETY: phase C of job `a < parts` links reader `a`'s words only (all
+                    // phases).
+                    unsafe { fill.link_any(h24, a) };
+                }
+                let (s0, s1) = span(current, a);
+                // Reader `a < parts` reads its span of chunk `current` (at most
+                // `chunk.min(total)`).
+                // SAFETY: the reader is this job's (all phases); the span fits `shape.half`
+                // (`read`).
+                unsafe { fill.read_any(mark, h24, a, s0, s1) };
+            });
+            if mark {
+                // Between two phases: the OR of the readers' marks.
+                let mut marked = vec![0u64; pages.div_ceil(64)];
+                // SAFETY: no job is running; `marked` is this thread's.
+                unsafe { fill.or_marks(Shared::new(&mut marked), 0, marked.len()) };
+                // SAFETY: toucher `j < parts` alone uses slot `j` of `touched` (all phases); the
+                // round runs between phase A and the first phase B, on the zeroed `hashtable`, and
+                // `marked` (the OR of the readers' marks) holds pages of `hashtable` only
+                // (`Fill::prefault`).
+                run_phase(&mut clock, PREFAULT_PHASE, parts, in_pool, |j| unsafe {
+                    fill.prefault_any(h24, j, &marked)
+                });
+                stats.prefault_rounds += 1;
+            }
+            // SAFETY: phase B of owner `o < parts` uses only the sub-ranges `(*, o)`, the cells of
+            // `o`'s blocks and `o`'s copies (all phases); every reader of the chunk has returned.
+            run_phase(&mut clock, 1, parts, in_pool, |o| unsafe {
+                fill.update_any(h24, o)
+            });
+            // Tests: the pages of `hashtable` the first chunk wrote (every written cell holds a
+            // 1-based query offset, other than 0), which the round must have touched; for 3-byte
+            // cells (LOSAT_X_MB24) the pages of the words of their first and last bytes (a cell's
+            // last byte may be 0 on a page of its own).
+            #[cfg(test)]
+            if k == 0 {
+                let t = fill.tables.hashtable;
+                // SAFETY: between two phases; the table outlives the fill.
+                let v = unsafe { std::slice::from_raw_parts(t.ptr, t.len) };
+                stats.first_pages = if h24 {
+                    super::x_mb_narrow::written_pages(v, table_size)
+                } else {
+                    super::x_disc_lookup_par::nonzero_pages(v)
+                };
+            }
+        }
+        // SAFETY: after the last phase B, job `i < parts` links reader `i`'s words and flushes
+        // owner `i`'s copies into its own blocks' counters and presence words (all phases).
+        run_phase(&mut clock, 2, parts, in_pool, |i| unsafe {
+            fill.link_any(h24, i);
+            fill.flush(i);
+        });
     }
-    // SAFETY: after the last phase B, job `i < parts` links reader `i`'s words and flushes
-    // owner `i`'s copies into its own blocks' counters and presence words (all phases).
-    run_phase(&mut clock, 2, parts, in_pool, |i| unsafe {
-        fill.link_any(h24, i);
-        fill.flush(i);
-    });
     stats.chunks = chunks;
     stats.arena_lines = shape.lines();
     let mut touched = touched.0;
@@ -1223,7 +1575,7 @@ impl Fill<'_, '_, '_> {
 /// and whether the pool built it (otherwise `x_bn_csr::serial` did, on this thread: no pool of
 /// `parts` threads around it, or a build without threads).
 ///
-/// The words are read by this module's readers (`Fill::read::<false>`, which touches no table,
+/// The words are read by this module's readers (`Fill::read::<false, false, false>`, which touches no table,
 /// copy or prefault state; chunks of `chunk_positions(parts)` positions, each cut into the
 /// readers' spans in stream order) into the arena, once to count and once to place. Owner `o`
 /// holds a contiguous run of the cell blocks (block `b` goes to owner `b * parts / blocks`, so the
@@ -1249,8 +1601,9 @@ impl Fill<'_, '_, '_> {
 /// (`offsets[c0 + 1 .. c1 + 1]`) are disjoint. The whole build is one `rayon::broadcast` (one job on
 /// each of the pool's `parts` threads) whose threads pass an `x_dc_csr::SpinBarrier` after each
 /// chunk's reading and after each chunk's owner work (one `rayon::scope` per phase and chunk, as
-/// `fill` runs them, started its last job about 0.15 ms late each time on the workstation for the
-/// discontiguous tables; v4-R R16). The barrier waits for every thread of the pool, so it needs
+/// `fill` runs them with `LOSAT_X_MBONCEBAR=0`, started its last job about 0.15 ms late each time
+/// on the workstation for the discontiguous tables; v4-R R16; `fill` takes the same form by
+/// default, "One broadcast" in the module documentation). The barrier waits for every thread of the pool, so it needs
 /// them free while the table is built: `build_mb_lookup` runs on the search thread before its
 /// batch is scanned (`build_lookup_tables`, called by `search_query_batch`), with nothing else
 /// queued on its pool, and the broadcast's jobs wait for nothing but each other.
@@ -1271,10 +1624,7 @@ pub(super) fn csr(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
-    if (2..=255).contains(&parts)
-        && rayon::current_thread_index().is_some()
-        && rayon::current_num_threads() == parts
-    {
+    if super::x_dc_csr::on_pool_of(parts) {
         let csr = csr_on_pool(
             parts,
             words,
@@ -1315,7 +1665,7 @@ fn csr_on_pool(
     chunk: usize,
     x_offsets: Vec<u32>,
 ) -> super::x_dc_csr::Csr {
-    use super::x_dc_csr::{assemble, prefetch, sum_cells, Poison, SpinBarrier};
+    use super::x_dc_csr::{assemble, barrier_broadcast, prefetch, sum_cells};
     let chunk = chunk.max(1);
     let (block_shift, mut owner) = plan(cells, pv_array_bts, parts);
     debug_assert!(
@@ -1342,7 +1692,7 @@ fn csr_on_pool(
         total <= u32::MAX as usize,
         "BNCSR: more positions than u32 offsets"
     );
-    // The reading-only `Fill`: `read::<false>` and `subrange` use only the words, the segments,
+    // The reading-only `Fill`: `read::<false, false, false>` and `subrange` use only the words, the segments,
     // the owners and the arena.
     let shape = Shape::new(chunk.min(total), parts);
     let mut arena: Vec<Line> = Vec::with_capacity(lines_capacity(shape.lines()));
@@ -1353,6 +1703,7 @@ fn csr_on_pool(
     let checks = Checks::default();
     let fill = Fill {
         words,
+        counts: None,
         segments: &segments,
         owner: &owner,
         block_shift,
@@ -1433,11 +1784,8 @@ fn csr_on_pool(
                 start + (end - start) * (a + 1) / parts,
             )
         };
-        let bar = SpinBarrier::new(parts);
-        let (fill, own, bar) = (&fill, &own, &bar);
-        rayon::broadcast(|ctx| {
-            let o = ctx.index();
-            let _poison = Poison(bar);
+        let (fill, own) = (&fill, &own);
+        barrier_broadcast(parts, |o, bar| {
             let (bb, cb, sb, qb, pv, helper, own_w, own_p) =
                 (bb, cb, sb, qb, pv, helper, own_w, own_p);
             let (c0, c1) = own[o];
@@ -1450,14 +1798,14 @@ fn csr_on_pool(
             // its ranks (`starts[p0 .. p0 + its non-empty cells]`, disjoint from the other owners'),
             // its entries of the owners' words and non-empty cells (read by the later owners after a
             // barrier) and `qs` at its places.
-            // SAFETY (`o`, `read`): `o = ctx.index() < parts` (the caller runs this only on a pool
-            // of `parts` threads), and `span(c, o)` has at most `shape.half` positions (`read`).
+            // SAFETY (`o`, `read`): `o < parts` (`barrier_broadcast`'s thread index on the pool of
+            // `parts` threads), and `span(c, o)` has at most `shape.half` positions (`read`).
             unsafe {
                 std::ptr::write_bytes(cb.ptr.add(c0), 0, c1 - c0);
                 let mut got = 0u64;
                 for c in 0..chunks {
                     let (s0, s1) = span(c, o);
-                    fill.read::<false, false>(o, s0, s1);
+                    fill.read::<false, false, false>(o, s0, s1);
                     bar.wait();
                     for a in 0..parts {
                         let es = fill.subrange(a, o);
@@ -1503,7 +1851,7 @@ fn csr_on_pool(
                 }
                 for c in 0..chunks {
                     let (s0, s1) = span(c, o);
-                    fill.read::<false, false>(o, s0, s1);
+                    fill.read::<false, false, false>(o, s0, s1);
                     bar.wait();
                     for a in 0..parts {
                         for e in fill.subrange(a, o) {
@@ -1564,11 +1912,8 @@ fn csr_on_pool(
             start + (end - start) * (a + 1) / parts,
         )
     };
-    let bar = SpinBarrier::new(parts);
-    let (fill, own, bar) = (&fill, &own, &bar);
-    rayon::broadcast(|ctx| {
-        let o = ctx.index();
-        let _poison = Poison(bar);
+    let (fill, own) = (&fill, &own);
+    barrier_broadcast(parts, |o, bar| {
         let (ob, qb, pv, helper, own_w) = (ob, qb, pv, helper, own_w);
         let (c0, c1) = own[o];
         let cnt = ob.ptr.wrapping_add(shift);
@@ -1581,14 +1926,14 @@ fn csr_on_pool(
         // places, which lie in `base .. base + its words` (disjoint from the other owners'); every
         // element read was written before by the same thread or before a barrier (the function's
         // documentation for the cursor of `c0`).
-        // SAFETY (`o`, `read`): `o = ctx.index() < parts` (the caller runs this only on a pool of
+        // SAFETY (`o`, `read`): `o < parts` (`barrier_broadcast`'s thread index on the pool of
         // `parts` threads), and `span(c, o)` has at most `shape.half` positions (`read`).
         unsafe {
             std::ptr::write_bytes(cnt.add(c0), 0, c1 - c0);
             let mut got = 0u64;
             for c in 0..chunks {
                 let (s0, s1) = span(c, o);
-                fill.read::<false, false>(o, s0, s1);
+                fill.read::<false, false, false>(o, s0, s1);
                 bar.wait();
                 for a in 0..parts {
                     let es = fill.subrange(a, o);
@@ -1620,7 +1965,7 @@ fn csr_on_pool(
             }
             for c in 0..chunks {
                 let (s0, s1) = span(c, o);
-                fill.read::<false, false>(o, s0, s1);
+                fill.read::<false, false, false>(o, s0, s1);
                 bar.wait();
                 for a in 0..parts {
                     for e in fill.subrange(a, o) {

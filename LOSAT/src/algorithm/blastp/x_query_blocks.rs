@@ -36,8 +36,8 @@
 //! The rows of tabular format 6 depend only on each query's hit list and come in query order,
 //! so the blocks' rows written one after the other are the rows of the whole search. The block
 //! search is used only where the blocks' reports written one after the other are the report of
-//! the whole search (see `blast_engine.rs` `search` and `x_query_block_plan`); everything else
-//! takes the reference path.
+//! the whole search (see `blast_engine.rs` `search_after_formatter` and `x_query_block_plan`);
+//! everything else takes the reference path.
 //!
 //! The block search also takes outfmt 0 and 7, whose reports
 //! hold more than the rows (NCBI prints the prolog, then each batch's result sets in its batch

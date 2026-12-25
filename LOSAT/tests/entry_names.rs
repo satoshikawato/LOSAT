@@ -593,9 +593,11 @@ fn blastx_refuses_a_subject_over_5_000_000_residues_in_one_form() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
-// The bioconda recipe's tests run `<program> -version` for every program the package links, and
-// its description names them: a program added to `PROGRAMS` goes into the recipe too (makembindex
-// had been left out of it). Not in a crate built from its package, which has no recipe.
+// The bioconda recipe's tests run `losat <program> -version` for every program, and its
+// description names them: a program added to `PROGRAMS` goes into the recipe too (makembindex
+// had been left out of it). The package holds `losat` only, not NCBI's program names, which would
+// clash with Bioconda's `blast` and `rpsbproc` packages (`packaging/bioconda/build.sh`). Not in a
+// crate built from its package, which has no recipe.
 #[test]
 fn the_bioconda_recipe_tests_every_program() {
     let recipe =
@@ -610,14 +612,21 @@ fn the_bioconda_recipe_tests_every_program() {
         );
         return;
     };
-    let description = recipe.split("description:").nth(1).unwrap_or_default();
+    // Whole words: `tblastn` holds `blastn`, so a substring would find a program that is not named.
+    let description: Vec<&str> = recipe
+        .split("description:")
+        .nth(1)
+        .unwrap_or_default()
+        .split(|c: char| c.is_whitespace() || matches!(c, ',' | ':' | '`'))
+        .map(|word| word.trim_end_matches('.'))
+        .collect();
     for name in PROGRAMS {
         assert!(
-            recipe.contains(&format!("    - {name} -version\n")),
-            "the recipe's tests have no `{name} -version`"
+            recipe.contains(&format!("    - losat {name} -version\n")),
+            "the recipe's tests have no `losat {name} -version`"
         );
         assert!(
-            description.contains(name),
+            description.contains(&name),
             "the recipe's description does not name {name}"
         );
     }

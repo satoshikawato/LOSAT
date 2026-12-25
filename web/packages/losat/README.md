@@ -31,6 +31,9 @@ ABI version that the reactors report (`losat_web2_abi_version`):
 |---|---|---|
 | 0.2.0 | 0.2.0 | 21 |
 
+The v0.2.0 release (tag `v0.2.0`) speaks ABI version 19. A build of a later commit can keep the same
+package and engine version and speak the ABI version of the row above; it refuses modules of any other.
+
 `losat/reactors/artifacts.json` is the record of the build of the two modules: how they were built
 and the SHA-256 of each as it was built. The threaded module in the package is that build with a guard
 added around its shared-memory operations, so its own SHA-256 is the one in `ENGINE_ASSETS` (below).
@@ -147,7 +150,7 @@ arrived holds the warnings that the command line writes to its standard error be
 Linux reads it in a working directory holding the run's files (the run directory's files, plus a
 search's `-query`, `-subject`, `-conffile` and `-window_masker_db` names): a name in a folder that
 is missing (`logs/run.log` without `logs`) or naming a folder gives no file and keeps its messages
-on stream 3; a name that is an existing file of the run or a file the run opens or checks for reading even when that file is missing (`q.fa`, `.ncbirc`, `/tmp/q.fa`, a `-db` list file, a database lookup file of `-db`, `-filtering_db` or `windowmasker -infmt blastdb`, `taxdb.bti` when `-outfmt` consults the taxonomy database, an input of `windowmasker` including entries listed by `-fa_list true`, inside or outside the working directory) is refused, because LOSAT Web does not write to the run's files. When a file is
+on stream 3; a name that is an existing file of the run or a file the run opens or checks for reading even when that file is missing (`q.fa`, `.ncbirc`, `/tmp/q.fa`, a `-db` list file, a database lookup file of `-db`, `-filtering_db` or `windowmasker -infmt blastdb`, the taxonomy files that the run looks for along its search path, the working directory first (`taxdb.bti` for a search of a database, a tool's `-infmt blastdb` database, a `blast_formatter` report of a database archive that reads its subjects (every report but `-outfmt` 8, 9, 11 and 12, and 17 of an archive that is not `blastn`'s) and a `-subject` search or archive whose `-outfmt` looks every taxid up (plural names, 18), with the `taxdb.btd` beside it where the run looks names up (not for those plural names, nor for `-filtering_db` without `-db`); `taxonomy4blast.sqlite3` for a widened taxonomy filter), an input of `windowmasker` including entries listed by `-fa_list true`, inside or outside the working directory) is refused, because LOSAT Web does not write to the run's files. When a file is
 made, its name is the command line's file name (`run.log` for ` run.log` and `./run.log`, `logs` for
 `logs/`, `sub/run.log` when `sub` is a folder of the run, `/tmp/run.log` outside the working
 directory, and `/dev/stdout` for a search's `/dev/stdout`); show and save it as a name, not as a
@@ -191,21 +194,33 @@ the lists of its filters (`-seqidlist`, `-taxidlist`, `-gilist` and their negati
 `EngineRunRequest.files`: each a `DirectoryFile`, a `File` named by its path in the run's working
 directory, as the command line run from that directory names it (`-db db/nt` reads `db/nt.nal`,
 `db/nt.00.nin`, ...). The engine looks for the taxonomy files (`taxdb.bti`, `taxdb.btd`,
-`taxonomy4blast.sqlite3`) as the command line does: at the directory's root, or in the directory that
-`[BLAST] BLASTDB` of the run's `.ncbirc` or `-conffile` names (a registry file), not beside the
+`taxonomy4blast.sqlite3`) as the command line does: at the directory's root, or in a folder that the run's `BLASTDB` names:
+`EngineRunRequest.blastdb` (the `BLASTDB=<folders>` of the shown command: folders of `files`, relative to the run's
+directory, `:` between them) or `[BLAST] BLASTDB` of the run's `.ncbirc` or `-conffile` (a registry file), not beside the
 database; files named `db/taxdb.*` give the command line's `N/A` names. The directory is the engine's
 current directory, `/work`: a relative name is a file of it, an absolute one (`/db/nt`) names none, and
 a path is looked up as the OS looks it up (`nofolder/../db/nt` fails), as on the command line run from
 that directory. Such a run has no `subject`, and `engine.start(argv)` says so (`database`). The engine opens the files by those names and reads each in place with `FileReaderSync` in the
-workers: the bytes that it needs and, for a file read in order, up to 1 MiB ahead (a read of a file costs
-about a millisecond whatever its size, so a file read in small pieces is read in fewer, larger ones). A
-run's threads keep what their reads took, as an OS cache keeps it: each thread the last 8 MiB of its reads (at most 64
-pieces, counted by their exact bytes), as before, and, in a threaded search, the reads that went ahead are copied into
-one store that the run makes when it opens its files, that every thread of the run takes bytes from, and that is freed
-with the run (at most 8 MiB in 64 KiB blocks for the run, counted against the thread that read them). A read that does
-not go ahead stays its thread's own, which no other thread's reads push out. The run's memory for them, its threads' own
-reads and every block of the store that a read has written, stays within 8 MiB per thread, as before: where a thread's
-own read would pass that, the thread's own reads used longest ago go, or, with none left, the read is not kept. Bytes read again come from there, and each place of a file that is read in order (a database's index is read in two places in turn; the
+workers: the bytes that it needs and, for a file read in order, up to 1 MiB ahead. A read of a file costs
+about a millisecond up to 64 KiB; past that, a file not yet in the computer's cache costs time by its bytes. So a
+read that goes on in order reads ahead (the reads that follow take those bytes, and a file read in small pieces is
+read in fewer, larger ones), and a read elsewhere (one that neither goes on from kept bytes nor begins at a file's
+start) takes the whole 64 KiB block of the file that holds its bytes only where they lie in one block; where they lie
+in more than one, it reads only its own bytes. A run's threads keep what their reads took, as an OS cache keeps it.
+Each thread keeps the last 8 MiB of what it read once, as before, in at most 128 pieces. What a later read of a thread
+asked for again (not a read that goes on in order, nor one that takes bytes of the piece where the thread's previous
+read of the file ended, as one subject's reads do) is kept besides, up to 120 MiB for the whole run, which its threads
+share and which what they read once does not push out: blast_formatter of a `-db` search's archive fetches its subjects
+in the order of their scores, again and again. One thread may hold all 120 MiB; a thread whose piece would pass them
+lets go of its own pieces asked again used longest ago, never another thread's, and where that cannot make room the
+piece stays among what the thread read once. No thread waits for room.
+In a threaded search, the reads that went ahead are copied into one store that the run makes when it opens its files,
+that every thread of the run takes bytes from, and that is freed with the run (at most 8 MiB in 64 KiB blocks for the
+run, counted against the thread that read them). A read that does not go ahead stays its thread's own, which no other
+thread's reads push out. The run's memory for them stays within 8 MiB per thread for its threads' own reads used once
+and every block of the store that a read has written, as before (where a thread's own read would pass that, the
+thread's own reads used longest ago go, or, with none left, the read is not kept), and 120 MiB for the run for what its
+threads asked for again. Bytes read again come from there, and each place of a file that is read in order (a database's index is read in two places in turn; the
 blocks of a database that the threads take in turn) is read ahead from where its last read ended, whichever thread
 read it. A database is never copied whole into memory or into the browser's storage. Every thread of a threaded search reads the same files.
 

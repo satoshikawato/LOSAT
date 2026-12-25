@@ -777,7 +777,7 @@ impl SeqDb {
     /// not supported." and that database's table). One algorithm per record, so the reports'
     /// lines of the names (`name_records`) and these pair one to one.
     pub fn name_mask_details(&self, algo_id: i32) -> Result<Vec<MaskAlgorithm>, NameMaskError<'_>> {
-        self.name_records
+        self.name_records()
             .iter()
             .map(|record| match &record.mask_algorithms {
                 Some(Ok(table)) => table.details(algo_id).map_err(NameMaskError::Details),

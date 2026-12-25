@@ -8,6 +8,7 @@ use anyhow::Result;
 
 use super::call_setup::{self, CallSetup};
 use super::database::{BlastpDatabase, PreliminaryReadError};
+use super::phi_hooks::{self, PhiBatchStart};
 use super::{blastp_query_frames, pssm_hooks, BlastpSubjectSource, ResolvedBlastpArgs};
 use crate::algorithm::blastn::query_split::{ChunkQuery, SplitSizes};
 use crate::algorithm::blastp::encoding::EncodedProtein;
@@ -17,6 +18,7 @@ use crate::algorithm::blastp::protein_query_split::{
     SplitBatchSteps, UnmetChecks,
 };
 use crate::algorithm::tblastx::lookup::QueryContext;
+use crate::algorithm::tblastx::translation::QueryFrame;
 use crate::blastinput::app::ErrorAfterBatchReports;
 use crate::blastinput::app::TRACEBACK_FAILED;
 use crate::blastinput::fasta_reader::FastaRecord;
@@ -172,8 +174,8 @@ fn setup_failure(error: anyhow::Error) -> anyhow::Error {
 /// What the subjects give the setup of a batch: the read of OID 0 (`first_oid_read_fails`) or
 /// the search's read of a sequence file that cannot be opened (`sequence_file_read_error`, which
 /// `CLocalBlast` reports as `Database memory map file error`), and NCBI's engine error of the
-/// setup's subject length (rpsblast: and of its hit-saving parameters) after LOSAT's refusal of a
-/// count of 0 (`call_setup::setup_fails`, with the Gumbel block of `has_gumbel`).
+/// setup's subject length (and of the hit-saving parameters of `-sum_stats true`) after LOSAT's
+/// refusal of a count of 0 (`call_setup::setup_fails`, with the Gumbel block of `has_gumbel`).
 struct SetupFailures {
     read_fails: Option<ReadFails>,
     read_error: Option<anyhow::Error>,
@@ -411,24 +413,41 @@ fn call_steps(
 }
 
 /// The setup of the call's first searched batch before the call's search (`run_call`), in NCBI's
-/// order: a split first searched batch's steps (`call_steps`), then the read of OID 0 of a database
-/// without sequences, the database's extent (`call_setup::db_extent`) and NCBI's error of its
-/// setup's average subject length (rpsblast: and of its hit-saving parameters;
-/// `call_setup::setup_fails`, after LOSAT's refusal of a count of 0, the first searched batch's
-/// failure: `batch_failure`). `setup_error` makes NCBI's engine
-/// error of the first searched batch
+/// order: a split first searched batch's steps (`call_steps`), PHI-BLAST's own (`-phi_pattern`,
+/// `phi_hooks::first_batch`: the pattern's error, or a batch that is not searched and meets none of
+/// the following), then the read of OID 0 of a database without sequences, the database's extent
+/// (`call_setup::db_extent`) and NCBI's error of its setup's average subject length (and of the
+/// hit-saving parameters of `-sum_stats true`; `call_setup::setup_fails`, after LOSAT's refusal of
+/// a count of 0, the first searched batch's failure: `batch_failure`). `setup_error` makes NCBI's
+/// engine error of the first searched batch
 /// (`preliminary_search_error`) of a database's name and a text. Gives whether the call's search
 /// reads the database (`CallSteps::Search`) and the extent.
 pub(super) fn first_batch_setup<'a>(
     call: &CallSetup<'_, '_>,
     (subject_source, subjects): (BlastpSubjectSource<'a>, &[EncodedProtein]),
-    contexts: &[QueryContext],
+    (query_frames, contexts): (&[Vec<QueryFrame>], &[QueryContext]),
     batches: CallBatches<'_>,
     mut setup_error: impl FnMut(&[u8], &str) -> anyhow::Error,
 ) -> Result<(bool, call_setup::BlastpDbExtent<'a>)> {
     let (args, database, skipped) = (call.args, subject_source.database(), batches.1);
     let reads = call_steps(call, subject_source, subjects, contexts, batches)?
         .reads(|text| setup_error(b"", text))?;
+    let first_searched = first_searched_query(batches.0, skipped);
+    let searched = match args.phi {
+        None => true,
+        Some(_) => {
+            let batch = batches
+                .0
+                .iter()
+                .find(|batch| batch.searched.contains(&first_searched))
+                .map_or(0..0, |batch| batch.searched.clone());
+            match phi_hooks::first_batch(args, &query_frames[batch])? {
+                PhiBatchStart::Error(text) => return Err(setup_error(b"", &text)),
+                PhiBatchStart::NotSearched => false,
+                PhiBatchStart::Searched => true,
+            }
+        }
+    };
     // A database without sequences (makeblastdb builds none; a volume whose index holds
     // no sequence) and without an alias file's LENGTH or STATS_TOTLEN
     // (`SeqDb::first_oid_read_fails`): NCBI opens it, writes the outfmt 0 prolog, reads the
@@ -439,7 +458,8 @@ pub(super) fn first_batch_setup<'a>(
     // queries only searches no batch, and NCBI reports them (NCBI 2.17.0 blastp, an all-X query
     // and the empty database: exit 0).
     if let Some(database) = database.filter(|database| {
-        database.first_oid_read_fails()
+        searched
+            && database.first_oid_read_fails()
             && (call.query_chunk || skipped.iter().any(|skipped| !skipped))
     }) {
         return Err(setup_error(
@@ -454,10 +474,9 @@ pub(super) fn first_batch_setup<'a>(
     // has printed the reports of the batches before, of invalid queries only: the refusal comes
     // after them (`batch_failure`; line RG item bp-SF1, NCBI 2.17.0 probes of six X-only batches
     // before a valid query, as BLASTN's and TBLASTN's of D1a-5).
-    let any_valid = contexts.iter().any(|ctx| ctx.is_valid);
-    let fails = call_setup::setup_fails(args, &extent, any_valid).map_err(|refusal| {
-        batch_failure(args, first_searched_query(batches.0, skipped), refusal)
-    })?;
+    let any_valid = searched && contexts.iter().any(|ctx| ctx.is_valid);
+    let fails = call_setup::setup_fails(args, &extent, any_valid)
+        .map_err(|refusal| batch_failure(args, first_searched, refusal))?;
     // The setup of the first searched batch fails: NCBI has written the outfmt 0 prolog and the
     // batch's reader messages (`preliminary_search_error`; NCBI 2.17.0 blastp and psiblast
     // `-subject` of the letters `M`, ``, `` with `-searchsp` or `OLD_FSC`: exit 3). After a first

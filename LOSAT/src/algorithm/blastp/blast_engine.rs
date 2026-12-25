@@ -13485,7 +13485,7 @@ fn search_call<'a>(
     let (reads, extent) = split_steps::first_batch_setup(
         &call_in,
         (subject_source, subjects),
-        &contexts,
+        (query_frames, &contexts),
         split_steps::CallBatches(&query_batches, &query_batch_skipped, &query_lengths),
         first_error,
     )?;

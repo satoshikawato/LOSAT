@@ -306,11 +306,7 @@ pub(crate) fn fasta_average_length(total: i64, count: usize) -> i32 {
 /// (`sum_stats`, `gapped`) and a setup subject length (`setup_subject_length`) that is not
 /// positive (a negative average of a negative `NSEQ`, without the Gumbel block). The setup's
 /// error is then `HIT_SAVING_PARAMETERS_ERROR`.
-pub(crate) fn hit_saving_parameters_fail(
-    sum_stats: bool,
-    gapped: bool,
-    avg_subj_length: i32,
-) -> bool {
+fn hit_saving_parameters_fail(sum_stats: bool, gapped: bool, avg_subj_length: i32) -> bool {
     sum_stats && gapped && avg_subj_length <= 0
 }
 

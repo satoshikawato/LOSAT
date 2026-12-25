@@ -893,11 +893,12 @@ fn check_setup_count(args: &ResolvedBlastpArgs, setup_numbers: (i64, i32)) -> Re
 /// NCBI's engine error of the setup of the call's first searched batch, where it fails:
 /// `stats::setup::subject_length_error` of the extent's setup numbers (their length, then the
 /// hit-saving parameters of psiblast's and deltablast's `-sum_stats true`,
-/// `ResolvedBlastpArgs::sum_stats`), or rpsblast's error of a unit (`RpsUnits::setup_error`, one owner with rpstblastn's:
-/// that length, then the hit-saving parameters of `-sum_stats true`, `RpsSearch::sum_stats`; the
-/// first unit's numbers are the set-up's), after LOSAT's refusal of its division by a count of 0
-/// (`check_setup_count`): all only where a query of the call is valid (`any_valid`), as NCBI meets
-/// them in a batch (`CLocalBlast::Run`, cited at `setup_count_refused`). The checks read the
+/// `ResolvedBlastpArgs::sum_stats`), or rpsblast's error of a unit (`RpsUnits::setup_error`, one
+/// owner with rpstblastn's: that length, then the hit-saving parameters of `-sum_stats true`,
+/// `RpsSearch::sum_stats`; the first unit's numbers are the set-up's), after LOSAT's refusal of its
+/// division by a count of 0 (`check_setup_count`): all only where a query of the call is valid
+/// (`any_valid`; PHI-BLAST: and its first batch is searched, `phi_hooks::first_batch`), as NCBI
+/// meets them in a batch (`CLocalBlast::Run`, cited at `setup_count_refused`). The checks read the
 /// subjects alone.
 pub(super) fn setup_fails(
     args: &ResolvedBlastpArgs,

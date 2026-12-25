@@ -861,26 +861,31 @@ fn advance_diag_table_offset(
         } else {
             *diag_table_offset = diag_table_offset.saturating_add(subject_len as i32 + diag_window);
         }
-    } else if diag_hash.offset >= i32::MAX / 4 {
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:174-179
-        diag_hash.occupancy = 1;
-        diag_hash.offset = diag_hash.window;
-        diag_hash.backbone.fill(0);
-        // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): every chain is empty now. No NCBI
-        // counterpart (empty while the switch is off).
-        diag_hash.max_level.fill(i32::MIN);
-        // EXPERIMENT (LOSAT_X_DIAGLV2, `x_diag_lv.rs`): no bucket has an insert now. No NCBI
-        // counterpart (empty while the switch is off).
-        diag_hash.x_last.fill(x_diag_lv::LvLast::EMPTY);
-        #[cfg(debug_assertions)]
-        {
-            diag_hash.x_last_fresh = true;
-        }
     } else {
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:180-181
-        diag_hash.offset = diag_hash
-            .offset
-            .saturating_add(subject_len as i32 + diag_hash.window);
+        // No NCBI counterpart: a chunk searched without the one-thread history hands over what
+        // its check needs (`diag_spec.rs`); one test on every other table.
+        diag_hash.spec_chunk_end(subject_len);
+        if diag_hash.offset >= i32::MAX / 4 {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:174-179
+            diag_hash.occupancy = 1;
+            diag_hash.offset = diag_hash.window;
+            diag_hash.backbone.fill(0);
+            // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): every chain is empty now. No NCBI
+            // counterpart (empty while the switch is off).
+            diag_hash.max_level.fill(i32::MIN);
+            // EXPERIMENT (LOSAT_X_DIAGLV2, `x_diag_lv.rs`): no bucket has an insert now. No NCBI
+            // counterpart (empty while the switch is off).
+            diag_hash.x_last.fill(x_diag_lv::LvLast::EMPTY);
+            #[cfg(debug_assertions)]
+            {
+                diag_hash.x_last_fresh = true;
+            }
+        } else {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:180-181
+            diag_hash.offset = diag_hash
+                .offset
+                .saturating_add(subject_len as i32 + diag_hash.window);
+        }
     }
 }
 
@@ -920,6 +925,10 @@ struct DiagHashTable {
     // has); the memo's reads and upkeep assert it.
     #[cfg(debug_assertions)]
     x_last_fresh: bool,
+    // No NCBI counterpart: the state of a chunk searched without the one-thread table's history
+    // (`diag_spec.rs`): its chains in the order their cells were made, and the chunk's table
+    // operations for the check in ordinal order. `None` for every other search (NCBI's table).
+    spec: Option<Box<diag_spec::Spec>>,
 }
 
 impl DiagHashTable {
@@ -941,6 +950,7 @@ impl DiagHashTable {
             x_last: x_diag_lv::new_last(window),
             #[cfg(debug_assertions)]
             x_last_fresh: true,
+            spec: None,
         }
     }
 
@@ -1042,6 +1052,11 @@ impl DiagHashTable {
                 }
             }
         }
+        // No NCBI counterpart: a chunk searched without the one-thread history makes its cells at
+        // the chains' tails and logs the insert (`diag_spec.rs`); with `spec` off this is one test.
+        if self.spec.is_some() {
+            return self.insert_spec(bucket, diag, level, hit_len, hit_saved, s_off, window_size);
+        }
         let mut index = self.backbone[bucket];
         while index != 0 {
             let cell = &mut self.chain[index as usize];
@@ -1086,6 +1101,12 @@ impl DiagHashTable {
 // child module, so that it uses the private table of this file).
 #[path = "x_diag_lv.rs"]
 mod x_diag_lv;
+
+// No NCBI counterpart: the one-hit diagonal hash of a chunk searched without the one-thread
+// table's history, and the check in ordinal order that gives NCBI's one-thread decisions (a child
+// module, so that it uses the private table of this file).
+#[path = "diag_spec.rs"]
+mod diag_spec;
 
 #[inline(always)]
 fn diag_hash_insert_window(window_size: usize, scan_range: usize, word_length: usize) -> i32 {
@@ -5963,8 +5984,10 @@ fn post_process_hits_and_write(
         None
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
-    // The caller receives the same final result that every formatter prints: a subject that the
-    // scope finds as a query has that query's id and length (`FormatObserver::found_subjects`).
+    // The caller receives the final result that the formatters of one batch's scope print
+    // (outfmt 0's; in a call that keeps the run's scope apart, outfmt 5 alone prints the run's
+    // finds, `FoundShown::keeps_scopes_apart`; review rv2011b L2): a subject that that scope finds
+    // as a query has that query's id and length (`FormatObserver::found_subjects`).
     if let (Some(hits_sink), Some(hits)) = (outputs.hits.as_mut(), pairwise_hits.as_ref()) {
         hits_sink(Arc::clone(hits));
         if let (true, Some(rows), Some(observer)) = (
@@ -9358,8 +9381,16 @@ fn blastn_query_scopes(
             .with_strand(QueryStrand::from_option(&args.strand))
             .with_query_masks(args.query_masks())
             // Beside outfmt 5, the other formats of a database search keep one batch's scope;
-            // outfmt 5 finds a later batch's query (`QueryScopes::with_batch_starts`).
+            // outfmt 5 finds a later batch's query (`QueryScopes::with_batch_starts`), and the
+            // description lines look a display id up in their batch's scope alone
+            // (`QueryScopes::with_batch_keys`).
             .with_batch_starts(!subject_records)
+            .with_batch_keys(
+                !subject_records
+                    && formats
+                        .iter()
+                        .any(|format| matches!(format, BlastnOutputFormat::Pairwise(_))),
+            )
     })
 }
 
@@ -9517,7 +9548,7 @@ fn check_batch_found_queries(
     (output_formats, refusals): (&[BlastnOutputFormat], &mut [FormatOutput<'_>]),
     hits_collected: bool,
     parsed: crate::algorithm::common::database::ParsedShown,
-    queries: &x_query_stream::Queries<'_>,
+    (queries, run_skipped): (&x_query_stream::Queries<'_>, Option<&[bool]>),
     batch_records: &x_query_stream::BatchRecords<'_>,
     (batch_lengths, batch_input_lengths, batch_skipped): (&[usize], &[usize], &[bool]),
     (start, input, ranged, xml): (usize, std::ops::Range<usize>, bool, bool),
@@ -9623,22 +9654,29 @@ fn check_batch_found_queries(
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:450-453
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:153-155
     // The batch's input records that the `-query_loc` range skips (`QueryInput::skipped`, by
-    // record of the batch), numbered in the run's input: NCBI's reader adds them to the batch's
-    // scope before it throws for their range, which the batch's loop passes over, and a
+    // record of the batch), numbered in the run's input, each with the number of the batch's
+    // searched queries before it: NCBI's reader adds them to the batch's scope in the input's
+    // order before it throws for their range, which the batch's loop passes over, and a
     // description line's lookup by a display id finds them (line RG item X7-3 b-6b,
-    // `SeenRun::skipped`). The check asks the span of the batch's first searched query alone.
+    // `SeenRun::skipped`). The check asks the span of the batch's first searched query alone;
+    // none where the range skips no record of the run (`run_skipped`, `span_skipped`).
     let skipped = |first: usize| {
-        if first != start {
-            return Vec::new();
+        if !ranged {
+            return crate::report::query_bioseq::no_skipped(first);
         }
-        input_records
-            .iter()
-            .zip(batch_skipped)
-            .zip(batch_input_lengths)
-            .zip(input.clone())
-            .filter(|(((_, &skip), _), _)| skip)
-            .map(|(((record, _), &length), n)| (n, query_ref(record, length, found_letters)))
-            .collect()
+        let batch = (first == start).then(|| {
+            input
+                .clone()
+                .zip(batch_skipped)
+                .zip(input_records.iter().zip(batch_input_lengths))
+                .map(|((number, &skip), record)| (number, skip, record))
+        });
+        crate::report::query_bioseq::span_skipped(
+            run_skipped,
+            batch,
+            searched.len(),
+            |(record, &length)| query_ref(record, length, found_letters),
+        )
     };
     // The batch's searched queries in the scope's span; the run's up to the batch's where
     // `record` reads them (`run_searched`).
@@ -9702,12 +9740,13 @@ fn check_batch_found_queries(
                 _: crate::report::query_bioseq::FormatWalk|
      -> Result<()> {
         let run = crate::report::query_bioseq::SeenRun {
-            shows: writers.shows_shown() && !ranged,
+            can_show: !ranged,
             known: known.clone(),
             record: &record,
             skipped: &skipped,
             protein: false,
             writers: Some(writers),
+            shown: Default::default(),
             taxdb: database.taxdb_found(),
             // The walk leaves a found sequence out (`CallReads::found`).
             loads_found: false,
@@ -9925,12 +9964,13 @@ fn check_batch_subject_finds(
                 _: crate::report::query_bioseq::FormatWalk|
      -> Result<()> {
         let run = crate::report::query_bioseq::SeenRun {
-            shows: writers.shows_shown() && !ranged,
+            can_show: !ranged,
             known: known.clone(),
             record: &record,
             skipped: &crate::report::query_bioseq::no_skipped,
             protein: false,
             writers: Some(writers),
+            shown: Default::default(),
             taxdb: false,
             loads_found: false,
             load_texts: false,
@@ -11198,7 +11238,7 @@ fn run_in_pool(
                 (&output_formats, &mut outputs.formats[..]),
                 outputs.hits.is_some(),
                 parsed_shown,
-                &queries,
+                (&queries, queries.run_skipped(query_input)),
                 &batch_records,
                 (&batch_lengths, &batch_input_lengths, &batch_skipped),
                 (start, input_start..input_end, ranged, xml),
@@ -14427,5 +14467,6 @@ fn found_writers(
         search_reads: crate::report::query_bioseq::SearchReads::None,
         finds: crate::report::query_bioseq::WrittenFinds::All,
         alone: false,
+        split: false,
     }
 }

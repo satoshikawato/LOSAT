@@ -165,7 +165,7 @@ Ties and caps work as under [Top subjects of each query](#top-subjects-of-each-q
 
 ### Query coverage
 
-Query coverage is reported as an integer percentage in tabular output (`-outfmt` `6`, `7`, `10`, `20`; [Output formats](../output-formats.md#field-names)), not in `outcome.hsps`. LOSAT computes query-side coverage only, not subject-side coverage:
+Query coverage is reported as an integer percentage in tabular output (`-outfmt` `6`, `7`, `10`, `20`; [Output formats](../output-formats.md#field-names)), not in `outcome.hsps`. LOSAT computes query-side coverage only, not subject-side coverage ([Subject coverage](#subject-coverage)):
 
 | Field | Scope | Meaning |
 | :--- | :--- | :--- |
@@ -179,6 +179,30 @@ print(covered.reports[0].text)
 ```
 
 All three fields use the same rounding rule (adding `0.5` below `99`, then truncating to an integer). `qcovs` and `qcovhsp` can still differ on a single HSP because of their denominators: in gapped `blastx`, `qcovhsp` divides the HSP's aligned residues by the length of its reading frame, whereas `qcovs` divides covered nucleotides by `qlen`. In `tblastx` and ungapped `blastx`, a subject with two or more HSPs gets `qcovhsp` from the HSP's residues over `qlen` nucleotides (a third of the share the HSP covers), and a subject with one HSP from its nucleotides over `qlen`, as in NCBI BLAST+ 2.17.0.
+
+### Subject coverage
+
+A 100-residue query aligned in full against 100 residues of a 1,000-residue subject has 100% query coverage but 10% subject coverage. NCBI BLAST+ 2.17.0 has no subject-coverage column either, so compute it in your own code from `outcome.hsps`: merge each subject's 0-based half-open plus-strand `hsp.subject_range` intervals, sum their lengths and divide by `hsp.subject_length` (`slen`):
+
+```python
+def subject_covered(hsps):
+    merged = []
+    for r in sorted((hsp.subject_range for hsp in hsps), key=lambda r: (r.start, r.stop)):
+        if merged and r.start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], r.stop)
+        else:
+            merged.append([r.start, r.stop])
+    return sum(stop - start for start, stop in merged)
+
+for q in outcome.queries():
+    for s in q.subjects():
+        covered = subject_covered(s.hsps)
+        slen = s.hsps[0].subject_length
+        cov = covered / slen
+        print(q.q_idx, s.s_idx, s.round, s.hsps[0].subject_id, f"{covered}/{slen}", f"{cov:.1%}")
+```
+
+Merging overlapping or touching intervals counts each covered subject position once, in the subject's nucleotide or residue unit for that program, over the whole record also with `subject_loc` ([Coordinates and lengths](#coordinates-and-lengths)). `QueryHits.subjects()` groups consecutive HSPs per subject and round: in multi-round `psiblast`, a subject found again in a later round yields another entry (`s.round`; `1` in other searches). With `phi_pattern`, round 1 lists the hits of each pattern occurrence in turn (`hsp.occurrence`), so a subject found for several occurrences can yield several entries; to count it once, group `q.hsps` by `s_idx` and `round` yourself.
 
 ### Re-formatting a saved archive
 

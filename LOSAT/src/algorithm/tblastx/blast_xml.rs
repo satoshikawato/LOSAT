@@ -315,8 +315,15 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
             parsed: &database.reported.parsed,
             parsed_taxonomy: &taxa.parsed_taxonomy,
             loads: &database.reported.loads,
+            // outfmt 5 reads the run's scope's finds, XML2 and JSON one batch's
+            // (`StructuredXml::reads_run_scope`; decision KB-65-PERFMT).
             found: crate::report::blast_xml::FoundHits {
-                query_bioseqs: run.seen,
+                query_bioseqs: run.seen.in_scope(
+                    crate::blastinput::query_batch::QueryScopeSpan::of(
+                        false,
+                        document.reads_run_scope(),
+                    ),
+                ),
                 protein: false,
             },
         },

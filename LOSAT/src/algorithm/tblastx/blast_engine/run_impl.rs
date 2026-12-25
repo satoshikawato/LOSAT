@@ -3663,9 +3663,10 @@ fn report_counts<S: TbxScore>(
         }
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
-    // The caller receives the same final result that every formatter prints, with the
-    // displayed rows of outfmt 0. Otherwise outfmt 0 makes its rows a window of queries at a
-    // time (`rows_up_front`).
+    // The caller receives the final result that the formatters of one batch's scope print, with
+    // the displayed rows of outfmt 0 (in a call that keeps the run's scope apart, outfmt 5 alone
+    // prints the run's finds, `FoundShown::keeps_scopes_apart`; review rv2011b L2). Otherwise
+    // outfmt 0 makes its rows a window of queries at a time (`rows_up_front`).
     let up_front = rows_up_front(outputs, run, output_formats);
     // Under `-html` the rows' masks of those rows (`HtmlRowMasks`).
     let mut pairwise_masks = (up_front && run.args.html_links.is_some()).then(Vec::new);
@@ -4141,6 +4142,7 @@ fn found_writers(
         search_reads: crate::report::query_bioseq::SearchReads::None,
         finds: crate::report::query_bioseq::WrittenFinds::All,
         alone: false,
+        split: false,
     }
 }
 
@@ -4271,12 +4273,13 @@ fn check_found_queries(
                 _: crate::report::query_bioseq::FormatWalk|
      -> Result<()> {
         let run = crate::report::query_bioseq::SeenRun {
-            shows: writers.shows_shown() && !ranged,
+            can_show: !ranged,
             known: known.clone(),
             record: &record,
             skipped: &crate::report::query_bioseq::no_skipped,
             protein: false,
             writers: Some(writers),
+            shown: Default::default(),
             taxdb: database.taxdb_found(),
             // The walk leaves a found sequence out (`CallReads::found`).
             loads_found: false,
@@ -4455,12 +4458,13 @@ fn check_found_records(
                 _: crate::report::query_bioseq::FormatWalk|
      -> Result<()> {
         let run = crate::report::query_bioseq::SeenRun {
-            shows: writers.shows_shown() && !ranged,
+            can_show: !ranged,
             known: known.clone(),
             record: &record,
             skipped: &crate::report::query_bioseq::no_skipped,
             protein: false,
             writers: Some(writers),
+            shown: Default::default(),
             taxdb: false,
             loads_found: false,
             load_texts: false,
@@ -4497,7 +4501,7 @@ fn check_found_records(
             return Ok(());
         }
         let throws = crate::report::query_bioseq::first_rows_throw(
-            &seen,
+            seen.numbered_from(0),
             found_hsps().map(|(hsp, _)| {
                 (
                     start + hsp.hit.q_idx as usize,
@@ -4523,7 +4527,9 @@ fn check_found_records(
 /// The check of the batch's HSPs `spans` (`report::query_bioseq::first_rows_throw`) against the
 /// found queries' Bioseqs that the reports write (`BatchReports::seen`), for the reports `writers`
 /// of a walk of `query_bioseq::per_format` (all of the call's, or one format alone: line RG item
-/// X7-2h, review RV2H-1 F2): a table that reads the alignment's rows, and BLAST XML, XML2 and
+/// X7-2h, review RV2H-1 F2), each against the finds of the scope that it keeps
+/// (`FoundShown::views_read`: outfmt 5 the run's where the call keeps them apart, decision
+/// KB-65-PERFMT): a table that reads the alignment's rows, and BLAST XML, XML2 and
 /// JSON, which write them (`report::translates_found_rows`), translate the found query's Bioseq
 /// for the subject row with `CAlnVec`, which throws `eTranslateFailure` where a plus-strand HSP
 /// straddles that Bioseq's length with a clipped length not divisible by 3
@@ -4537,18 +4543,23 @@ fn check_found_records(
 fn refuse_rows_past_found_query_len(
     writers: &crate::report::query_bioseq::FoundWriters<'_>,
     reports: &BatchReports<'_>,
-    spans: impl IntoIterator<Item = (usize, u32, bool, usize, usize)>,
+    spans: impl IntoIterator<Item = (usize, u32, bool, usize, usize)> + Clone,
     scopes: Option<&crate::blastinput::query_batch::QueryScopes>,
     oid: impl Fn(u32) -> crate::seqdb::Oid,
 ) -> Result<()> {
     if !writers.writers.iter().any(report::translates_found_rows) {
         return Ok(());
     }
-    let Some((query, ordinal)) =
-        crate::report::query_bioseq::first_rows_throw(&reports.seen.borrow(), spans)
+    // Each scope's translating reports check the finds of that scope (outfmt 5 the run's where
+    // the call keeps them apart, `FoundShown::views_read`; review rv2011b M1).
+    let seen = reports.seen.borrow();
+    let Some((query, ordinal)) = seen
+        .views_read(writers, report::translates_found_rows)
+        .find_map(|view| crate::report::query_bioseq::first_rows_throw(view, spans.clone()))
     else {
         return Ok(());
     };
+    drop(seen);
     let titles = reports.titles.borrow();
     let Some(crate::algorithm::common::database::ReportedHeader::Parsed(subject)) =
         titles.get(&ordinal)
@@ -4622,14 +4633,20 @@ fn add_batch_to_scopes(
 /// against a database every input record's ids from the start (`with_whole_run_of`), with what
 /// NCBI's set-up of a batch reads (the run's query range, `-query_loc` or an imported strategy's;
 /// `-strand minus`: `ScopeRefusal`, `RepeatQuery`) and the run's XML failure for its matrix name
-/// (`xml_matrix`).
+/// (`xml_matrix`). Beside outfmt 5, the other formats of a database search keep one batch's
+/// scope: outfmt 5 finds a later batch's query (`QueryScopes::with_batch_starts`), and the
+/// description lines look a display id up in their batch's scope alone
+/// (`QueryScopes::with_batch_keys`).
 fn tblastx_query_scopes(
     args: &TblastxArgs,
     query_runs: &QueryRuns<'_>,
     subject_records: bool,
-    xml: bool,
+    outputs: &ReportOutputs<'_>,
     xml_matrix: Option<crate::report::blast_xml::matrix::XmlMatrixFailure>,
 ) -> Option<QueryScopes> {
+    use crate::blastinput::query_batch::{outfmts_describe_beside_xml, outfmts_have_xml};
+    let outfmts = || outputs.formats.iter().map(|format| format.outfmt);
+    let xml = args.parse_deflines && outfmts_have_xml(outfmts());
     let strand = crate::algorithm::blastn::args::QueryStrand::from_option(&args.strand);
     QueryScopes::of_search(args.parse_deflines, subject_records, xml, "TBLASTX").map(|scopes| {
         let scopes = scopes.named(args.app().name());
@@ -4643,6 +4660,8 @@ fn tblastx_query_scopes(
         .with_query_range(query_runs.query_range)
         .with_strand(strand)
         .with_xml_matrix_failure(xml_matrix)
+        .with_batch_starts(!subject_records)
+        .with_batch_keys(!subject_records && outfmts_describe_beside_xml(outfmts()))
     })
 }
 
@@ -4883,23 +4902,14 @@ fn run_batch_loop(
     // loop reads the batches; a batch's refusal comes after the reports of the batches before.
     // With outfmt 5 against a database, every query's ids from the start (`with_whole_run_of`).
     let subject_records = matches!(subjects.shown, ShownSubjects::Fasta { .. });
-    let xml = args.parse_deflines
-        && crate::blastinput::query_batch::outfmts_have_xml(
-            outputs.formats.iter().map(|format| format.outfmt),
-        );
     let query_scopes = &reports.query_scopes;
     *query_scopes.borrow_mut() = tblastx_query_scopes(
         args,
         query_runs,
         subject_records,
-        xml,
+        outputs,
         reports.xml_matrix_failure(outputs),
-    )
-    .map(|scopes| {
-        // Beside outfmt 5, the other formats of a database search keep one batch's scope; outfmt
-        // 5 finds a later batch's query (`QueryScopes::with_batch_starts`).
-        scopes.with_batch_starts(!subject_records)
-    });
+    );
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1431-1452
     // A structured format (outfmt 5, 8, 9, 12) writes none of a query's own warnings
     // (`ReportFormat::writes_query_warnings`; outfmt 5 puts them in the Iteration's message,

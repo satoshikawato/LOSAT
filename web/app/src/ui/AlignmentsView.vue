@@ -175,7 +175,10 @@ function selectSubject(offset: number): void {
 /** Sections read for this run's Ranges, by `${qIdx}-${round}-${rank}`: the text, or null where it could not be read. */
 const sections = reactive(new Map<string, string | null>());
 const reading = new Set<string>();
-/** Failed blocks that left the screen: they are read again when they come back into view. */
+/**
+ * Failed blocks that went more than 300 px out of the window, or out of view with the Alignments: they are read again
+ * when they come back into view (a read of the section clears the mark).
+ */
 const away = new Set<string>();
 
 /**
@@ -216,6 +219,7 @@ function read(range: RangeEntry): void {
   const k = sectionKey(range.id);
   if (sections.has(k) || reading.has(k) || arrived.has(k)) return;
   reading.add(k);
+  away.delete(k);
   const runId = props.state.runId;
   props.results
     .readSection(range.id)
@@ -230,10 +234,14 @@ function read(range: RangeEntry): void {
 
 /** Reads a failed section again ("Try again", or its block back in view). */
 function retry(range: RangeEntry): void {
-  const k = sectionKey(range.id);
-  away.delete(k);
-  sections.delete(k);
+  sections.delete(sectionKey(range.id));
   read(range);
+}
+
+/** The Range of a block whose section waits to be read, or could not be read (its `data-lazy` element). */
+function rangeOf(element: Element): RangeEntry | undefined {
+  const k = (element as HTMLElement).dataset['range'];
+  return shown.value.find((range) => key(range.id) === k);
 }
 
 let observer: IntersectionObserver | undefined;
@@ -251,14 +259,44 @@ function observe(): void {
   observeDirty = false;
   for (const element of root.value.querySelectorAll<HTMLElement>('[data-lazy]')) observer.observe(element);
 }
+/** The browser's reports on the Alignments: in view, with the 300 px below the window, or not. */
+function viewChanged(entries: IntersectionObserverEntry[]): void {
+  // The browser may tell several reports at once, oldest first, all on the Alignments (for example, they came into view
+  // and left it again before the page took them): the last is their state now. An empty list (takeRecords with nothing
+  // queued) changes nothing.
+  const last = entries.at(-1);
+  if (last === undefined) return;
+  const visible = last.isIntersecting;
+  if (visible === inView) return;
+  inView = visible;
+  if (!visible) {
+    observer?.disconnect();
+    observeDirty = true;
+    return;
+  }
+  // While the Alignments were out of view, so were their blocks, which they did not watch: each one that could not be
+  // read, also where its read failed meanwhile, is read again as it comes back into view, whether or not the browser
+  // told its own leave before the Alignments' (review DEVRED finding 3).
+  for (const element of root.value?.querySelectorAll<HTMLElement>('[data-lazy]') ?? []) {
+    const range = rangeOf(element);
+    if (range === undefined) continue;
+    const k = sectionKey(range.id);
+    if ((arrived.has(k) ? arrived.get(k) : sections.get(k)) === null) away.add(k);
+  }
+  if (winDirty) void keepRangesInPlace(syncWin);
+  flushArrived();
+  if (observeDirty) void nextTick(observe);
+}
 onMounted(() => {
   stopListening = listenToReader();
   observer = new IntersectionObserver(
     (entries) => {
+      // The Alignments' report of the same frame is taken first, whatever the browser's order of the two callbacks: a
+      // block's report of a frame in which the Alignments leave is not acted on (review REREAD finding 1).
+      viewChanged(viewObserver?.takeRecords() ?? []);
       if (!inView) return;
       for (const item of entries) {
-        const k = (item.target as HTMLElement).dataset['range'];
-        const range = shown.value.find((r) => key(r.id) === k);
+        const range = rangeOf(item.target);
         if (range === undefined) continue;
         const sk = sectionKey(range.id);
         if (sections.get(sk) !== null) {
@@ -271,22 +309,7 @@ onMounted(() => {
   );
   // Zero top margin so scrolling past Alignments down to Dot Plot stops observing off-screen
   // Range blocks immediately, while 300px bottom margin pre-loads ranges approaching from below.
-  viewObserver = new IntersectionObserver(
-    (entries) => {
-      const visible = entries.some((entry) => entry.isIntersecting);
-      if (visible === inView) return;
-      inView = visible;
-      if (!visible) {
-        observer?.disconnect();
-        observeDirty = true;
-        return;
-      }
-      if (winDirty) void keepRangesInPlace(syncWin);
-      flushArrived();
-      if (observeDirty) void nextTick(observe);
-    },
-    { rootMargin: '0px 0px 300px 0px' },
-  );
+  viewObserver = new IntersectionObserver(viewChanged, { rootMargin: '0px 0px 300px 0px' });
   if (root.value !== undefined) viewObserver.observe(root.value);
   observe();
 });
@@ -307,8 +330,8 @@ watch(
   { immediate: true },
 );
 
-// The sections that could not be read without the made text are read again once it is made (the notice's Try again after
-// a cancel or a failure of the page's side; review MAIN N2): they are read as they are in view.
+// Every section that could not be read is read again once the made text is made (the first time, or again after the
+// notice's Try again after a cancel or a failure of the page's side; review MAIN N2), each as its block is in view.
 watch(
   () => props.state.made?.phase,
   (phase) => {

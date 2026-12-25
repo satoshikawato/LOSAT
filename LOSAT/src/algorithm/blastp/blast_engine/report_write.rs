@@ -748,10 +748,16 @@ fn write_xml_of<const PHI: bool>(
                 parsed: listed_parsed,
                 parsed_taxonomy: &xml_parsed_taxonomy,
                 loads: hit_loads,
+                // outfmt 5 reads the run's scope's finds, XML2 and JSON one batch's
+                // (`QueryScopeSpan::of`, `FoundFrom::in_scope`; decision KB-65-PERFMT).
                 found: crate::report::blast_xml::FoundHits {
                     query_bioseqs: listed_titles
                         .as_ref()
-                        .map_or_else(Default::default, database::ListedTitles::seen),
+                        .map_or_else(Default::default, database::ListedTitles::seen)
+                        .in_scope(crate::blastinput::query_batch::QueryScopeSpan::of(
+                            false,
+                            xml2_kind.is_none(),
+                        )),
                     protein: true,
                 },
             }
@@ -1743,6 +1749,7 @@ pub(super) fn write_pairwise(
                             .map(|&ordinal| oids.oid(ordinal).get())
                             .collect()
                     }),
+                program: args.report_program().to_ascii_uppercase().into(),
             }),
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:369-373
         // deltablast's report of a query's domain search (`-show_domain_hits`).
@@ -1755,6 +1762,7 @@ pub(super) fn write_pairwise(
         table_values: Vec::new(),
         seq_scores: Vec::new(),
         strandless_query_rows: Vec::new(),
+        unlettered_segments: Vec::new(),
         seq_align_ids: Vec::new(),
         rows_nucleotide: None,
     };

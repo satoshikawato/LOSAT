@@ -11,6 +11,7 @@ fn no_writers() -> crate::report::query_bioseq::FoundWriters<'static> {
         search_reads: crate::report::query_bioseq::SearchReads::None,
         finds: crate::report::query_bioseq::WrittenFinds::All,
         alone: false,
+        split: false,
     }
 }
 
@@ -749,7 +750,7 @@ fn run_blocks(
             threads > 1,
             block_bytes,
             2,
-            &|| 0u32,
+            &|_| 0u32,
             &recording_kernel(&seen),
             &mut |ordinal, kept| {
                 assert_eq!(ordinal, kept);

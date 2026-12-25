@@ -1105,6 +1105,12 @@ impl<'a> Queries<'a> {
         matches!(self, Queries::Streamed(store) if store.is_live())
     }
 
+    /// The `-query_loc` flag of every record of the run (`QueryInput::skipped`) for the found
+    /// queries' check, held unless a live stream reads the records batch by batch (`Mode::Live`).
+    pub(super) fn run_skipped<'q>(&self, input: &'q QueryInput) -> Option<&'q [bool]> {
+        (!self.is_live()).then_some(input.skipped.as_slice())
+    }
+
     /// Whether the input has 0 records and ends at normal EOF (the empty-report path before the
     /// batch loop).
     pub(super) fn is_empty_input(&self, reading_is_end: bool) -> bool {

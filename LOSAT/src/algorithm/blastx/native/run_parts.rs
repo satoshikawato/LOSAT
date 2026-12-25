@@ -379,7 +379,7 @@ impl ArchiveBatch<'_> {
     /// the query batch `queries` (after `queries_before` queries of the run) before its archive,
     /// as TBLASTN's. The archive writes the finds that `SubjectRecords::resolve` decided, which it
     /// does not check again, but under `-query_loc` a reported pair of a found record keeps LOSAT's
-    /// refusal (item qloc-ownid; a ranged format shows no find, `report::shows_query_bioseqs_in`).
+    /// refusal (item qloc-ownid; a ranged format shows no find, `SeenRun::can_show`).
     /// The command line's one format fails the run (`FormatRefusal::FailsCall`).
     pub(super) fn check_ranged_finds(
         &self,
@@ -492,7 +492,7 @@ impl ArchiveBatch<'_> {
                                 queries_before,
                                 &crate::blastinput::query_batch::BatchQueries::Shown(scopes),
                             ),
-                            &crate::report::query_bioseq::SeenRun::REFUSED,
+                            &crate::report::query_bioseq::SeenRun::refused(),
                             options.app.name(),
                         )?;
                     }

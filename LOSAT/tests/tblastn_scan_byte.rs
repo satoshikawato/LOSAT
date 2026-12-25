@@ -10,14 +10,17 @@
 //! in WebAssembly, as before on aarch64; `=2` takes the plain loops on any CPU for every table and
 //! `=3` for sparse tables only. It is off with `=0`;
 //! it acts in the unit path, which every search takes. These tests compare the reports and read the
-//! `[X_STATS] TBNSCANBYTE units= calls= avx2= runs= steps=` line (`LOSAT_X_STATS=1`), the
+//! `[X_STATS] TBNSCANBYTE units= calls= avx2= runs= steps= holds=` line (`LOSAT_X_STATS=1`), the
 //! `[X_STATS] TBNSCANBF` line of the branch-free scan before it. `LOSAT_X_CHAINRUN` (in the strict
 //! set) writes a chain's first pairs as one run in the AVX2 copy; `runs=` counts the scan calls
 //! whose copy did, and `the_chain_runs_change_no_report` compares it with `=0`. `LOSAT_X_LISTSTEP`
 //! (in the strict set) writes a block's candidate list eight words a step by masks in the AVX2
 //! candidate stage; `steps=` counts the scan calls that did, and `the_list_masks_change_no_report`
-//! compares it with `=0`. The same searches check `LOSAT_X_TBNHITSTEP` (in the strict set), the
-//! two-hit loop of the units after the scan (`the_hit_steps_change_no_report`).
+//! compares it with `=0`. `LOSAT_X_COPYHOLD` (in the strict set) lists the words' subject offsets
+//! and copies on pointers held through the block in the AVX2 forms; `holds=` counts the scan calls
+//! that did, and `the_held_copy_changes_no_report` compares it with `=0`. The same searches check
+//! `LOSAT_X_TBNHITSTEP` (in the strict set), the two-hit loop of the units after the scan
+//! (`the_hit_steps_change_no_report`).
 //!
 //! The queries are the first protein of `tests/fasta/PemoMJNVA.faa` (few candidate words, a sparse
 //! table) and all 115 of them (four query batches, no sparse table; the offset array fills, so the
@@ -139,6 +142,7 @@ fn avx2() -> bool {
 const OFF: (&str, &str) = ("LOSAT_X_TBNSCANBYTE", "0");
 const CHAINRUN_OFF: (&str, &str) = ("LOSAT_X_CHAINRUN", "0");
 const LISTSTEP_OFF: (&str, &str) = ("LOSAT_X_LISTSTEP", "0");
+const COPYHOLD_OFF: (&str, &str) = ("LOSAT_X_COPYHOLD", "0");
 const HITSTEP_OFF: (&str, &str) = ("LOSAT_X_TBNHITSTEP", "0");
 const PLAIN: (&str, &str) = ("LOSAT_X_TBNSCANBYTE", "2");
 const SPARSE: (&str, &str) = ("LOSAT_X_TBNSCANBYTE", "3");
@@ -322,6 +326,58 @@ fn the_list_masks_change_no_report() {
             } else {
                 assert!(
                     steps.is_none_or(|[steps]| steps == 0),
+                    "{query:?}: no AVX2 or POPCNT"
+                );
+            }
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:91-123 (the copy of each
+// candidate's hits and the test of the offset array's room). The AVX2 forms list the words'
+// subject offsets and copy on pointers held through the block (`LOSAT_X_COPYHOLD`, on by default;
+// the unit tests `the_copy_stage_equals_ncbis_statements_at_every_exit` and
+// `x_scan_byte_equals_ncbi_scan_on_random_subjects` compare both list entries with NCBI's
+// statements and scan): every search gives the report of `=0`, at one and four threads, with the
+// same scan calls (the offset array of all 115 queries fills, so calls stop and resume in their
+// blocks); with AVX2 and POPCNT every call of the default took the held copy (`holds=` =
+// `calls=`), with `=0` none, and without them nothing changes.
+#[test]
+fn the_held_copy_changes_no_report() {
+    for query in queries() {
+        let (expected, stderr) = tblastn(query, 1, &[COPYHOLD_OFF]);
+        assert!(
+            !expected.is_empty(),
+            "{query:?}: the search must report hits"
+        );
+        let off = byte_scans(&stderr).map(|(counts, _)| counts);
+        let holds_off = line_fields(&stderr, "[X_STATS] TBNSCANBYTE ", ["holds"]);
+        assert!(
+            holds_off.is_none_or(|[holds]| holds == 0),
+            "{query:?}: =0 took the held copy"
+        );
+        for threads in [1, 4] {
+            let (report, stderr) = tblastn(query, threads, &[]);
+            assert!(
+                report == expected,
+                "{query:?}: {threads} threads: LOSAT_X_COPYHOLD changed the report"
+            );
+            let on = byte_scans(&stderr).map(|(counts, _)| counts);
+            if threads == 1 {
+                assert_eq!(on, off, "{query:?}: the same scan units and calls");
+            }
+            let holds = line_fields(&stderr, "[X_STATS] TBNSCANBYTE ", ["holds"]);
+            if avx2() {
+                let [_, calls] = on.expect("a TBNSCANBYTE line with AVX2 and POPCNT");
+                assert_eq!(
+                    holds,
+                    Some([calls]),
+                    "{query:?}: every call took the held copy"
+                );
+                assert!(calls > 0, "{query:?}");
+            } else {
+                assert!(
+                    holds.is_none_or(|[holds]| holds == 0),
                     "{query:?}: no AVX2 or POPCNT"
                 );
             }

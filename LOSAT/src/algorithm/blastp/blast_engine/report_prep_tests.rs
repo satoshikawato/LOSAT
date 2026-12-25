@@ -114,6 +114,40 @@ fn throw_answers_share_a_record_set_where_their_records_and_scope_reports_agree(
     );
 }
 
+// Review rv2011b H1 (decision KB-65-PERFMT): outfmt 5 of a call that keeps the run's scope apart
+// from one batch's reads a record set of its own, in the run's scope, made after the answers' sets
+// for each answer's set reader that such a format reads (one set per pair); every other format,
+// and a call that keeps one scope, reads its answer's set.
+#[test]
+fn outfmt_5_of_a_split_call_reads_a_record_set_of_the_runs_scope() {
+    use crate::blastinput::query_batch::QueryScopeSpan::{Batch, Run};
+    // One answer, one set: outfmt 5 between two batch formats gets set 1, read by answer 0.
+    let mut readers = vec![0];
+    assert_eq!(
+        format_record_sets((&[0], &mut readers), [(0, Batch), (0, Run), (0, Batch)]),
+        (vec![0, 1, 0], vec![Batch, Run])
+    );
+    assert_eq!(readers, [0, 0]);
+    // Two answers' sets (answers 0 and 2 share set 0): two outfmt 5 of set 0 share one run set,
+    // the one of set 1 gets its own, read by set 1's reader.
+    let mut readers = vec![0, 1];
+    assert_eq!(
+        format_record_sets(
+            (&[0, 1, 0], &mut readers),
+            [(0, Run), (1, Batch), (2, Run), (1, Run)]
+        ),
+        (vec![2, 1, 2, 3], vec![Batch, Batch, Run, Run])
+    );
+    assert_eq!(readers, [0, 1, 0, 1]);
+    // A call that keeps one scope: the answers' sets alone.
+    let mut readers = vec![0, 1];
+    assert_eq!(
+        format_record_sets((&[0, 1], &mut readers), [(1, Batch), (0, Batch)]),
+        (vec![1, 0], vec![Batch, Batch])
+    );
+    assert_eq!(readers, [0, 1]);
+}
+
 // Line RG item X7-2h PR 2, lead item b2p (option B1, lead ruling (1) of 2026-12-17): the lead walk
 // of a round's call, whose next PSSM the call's first line searches (`make_pssms`; the run's PSSM
 // files and posts follow it), is the walk of the call's lowest-position format that still stays.

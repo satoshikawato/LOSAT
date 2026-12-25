@@ -97,8 +97,9 @@ authoritative, current guidance for agent behavior in LOSAT.
      method or class (or another name of NCBI's C++ Toolkit) reads in LOSAT's own words, one
      table in `LOSAT/src/wording.rs` (exception 12); the error prefixes read
      `LOSAT query/options error:`, `LOSAT engine error:`, `LOSAT database error:`,
-     `LOSAT database creation error:`, `LOSAT options error:` and `LOSAT query error:`
-     (NCBI's `BLAST ... error:`, same length), and wherever LOSAT states the running
+     `LOSAT database creation error:`, `LOSAT options error:`, `LOSAT query error:` and
+     `LOSAT indexed database error:` (NCBI's `BLAST ... error:` and `Indexed BLAST database
+     error:`, same length), and wherever LOSAT states the running
      program's version it states LOSAT's: `BLASTP (LOSAT 0.2.0)` in a search output's
      header (outfmt 0 line 1, outfmt 7 `# BLASTP (LOSAT 0.2.0)`, `BlastOutput_version`,
      the XML2 and JSON `version`), `LOSAT 0.2.0` where NCBI writes `2.17.0+` alone (an

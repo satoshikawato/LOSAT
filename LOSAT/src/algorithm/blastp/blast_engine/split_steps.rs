@@ -171,9 +171,9 @@ fn setup_failure(error: anyhow::Error) -> anyhow::Error {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:228-250
 /// What the subjects give the setup of a batch: the read of OID 0 (`first_oid_read_fails`) or
 /// the search's read of a sequence file that cannot be opened (`sequence_file_read_error`, which
-/// `CLocalBlast` reports as `Database memory map file error`), and the checks of the setup's
-/// subject length after LOSAT's refusal of a count of 0 (`call_setup::setup_fails`, with the
-/// Gumbel block of `has_gumbel`).
+/// `CLocalBlast` reports as `Database memory map file error`), and NCBI's engine error of the
+/// setup's subject length (rpsblast: and of its hit-saving parameters) after LOSAT's refusal of a
+/// count of 0 (`call_setup::setup_fails`, with the Gumbel block of `has_gumbel`).
 struct SetupFailures {
     read_fails: Option<ReadFails>,
     read_error: Option<anyhow::Error>,
@@ -200,8 +200,8 @@ impl SetupFailures {
             database.and_then(|database| database.sequence_file_read_error(args.app.name()));
         let checks = call_setup::db_extent(args, database, subjects).and_then(|extent| {
             match call_setup::setup_fails(args, &extent, any_valid)? {
-                true => Err(SetupText(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT).into()),
-                false => Ok(()),
+                Some(text) => Err(SetupText(text).into()),
+                None => Ok(()),
             }
         });
         Self {
@@ -413,8 +413,9 @@ fn call_steps(
 /// The setup of the call's first searched batch before the call's search (`run_call`), in NCBI's
 /// order: a split first searched batch's steps (`call_steps`), then the read of OID 0 of a database
 /// without sequences, the database's extent (`call_setup::db_extent`) and NCBI's error of its
-/// setup's average subject length (`call_setup::setup_fails`, after LOSAT's refusal of a count of
-/// 0, the first searched batch's failure: `batch_failure`). `setup_error` makes NCBI's engine
+/// setup's average subject length (rpsblast: and of its hit-saving parameters;
+/// `call_setup::setup_fails`, after LOSAT's refusal of a count of 0, the first searched batch's
+/// failure: `batch_failure`). `setup_error` makes NCBI's engine
 /// error of the first searched batch
 /// (`preliminary_search_error`) of a database's name and a text. Gives whether the call's search
 /// reads the database (`CallSteps::Search`) and the extent.
@@ -462,11 +463,8 @@ pub(super) fn first_batch_setup<'a>(
     // `-subject` of the letters `M`, ``, `` with `-searchsp` or `OLD_FSC`: exit 3). After a first
     // batch of invalid queries only, which NCBI does not search, the error follows the reports of
     // the batches before the first searched one, in every format (`reports_then_batch_error`).
-    if fails {
-        return Err(setup_error(
-            b"",
-            crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT,
-        ));
+    if let Some(text) = fails {
+        return Err(setup_error(b"", text));
     }
     Ok((reads, extent))
 }

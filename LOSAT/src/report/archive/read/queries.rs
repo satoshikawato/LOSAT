@@ -250,8 +250,8 @@ impl OwnLine<'_> {
 /// (`reader::title_from`), trimmed as the record's title is. `None` for a line that LOSAT's reader
 /// would not read as one definition line (not `>` first, `>?` first, or a line end or NUL in it).
 /// `PrintableString` escapes every byte outside 0x20..=0x7e, so a line that it leaves as it is
-/// holds no line end or NUL: only a line that it changes is searched for one, a block at a time
-/// (LOSAT's speed only).
+/// holds no line end or NUL: only a line that it changes is searched for one (LOSAT's speed
+/// only).
 fn own_line<'a>(stored: &'a [u8], title: Option<&[u8]>) -> Option<OwnLine<'a>> {
     use crate::blastinput::fasta_reader::{believed::first_word, reader};
     use crate::utils::byte_search::find_first;
@@ -260,8 +260,10 @@ fn own_line<'a>(stored: &'a [u8], title: Option<&[u8]>) -> Option<OwnLine<'a>> {
         return None;
     }
     let printable = crate::ncbi_str::printable_string(&line);
-    // An OR of equalities, which the search's loop takes a block at a time (`matches!` of the
-    // three bytes is a bit test, which it takes a byte at a time).
+    // An OR of equalities, which the search takes a block at a time in a line of 48 bytes or more
+    // (rustc 1.92; a line of 16 is tested byte by byte, about 12 instructions a byte: callgrind of
+    // the import of a subject whose DefLine holds a tab); `matches!` of the three bytes is a bit
+    // test, taken a byte at a time.
     let line_end = |byte: u8| (byte == b'\n') | (byte == b'\r') | (byte == 0);
     if *printable != *stored
         || (matches!(printable, Cow::Owned(_)) && find_first(&line, line_end).is_some())

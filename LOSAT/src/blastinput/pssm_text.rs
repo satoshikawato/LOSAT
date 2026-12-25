@@ -19,7 +19,7 @@
 
 use crate::report::serial::asn_input::Names;
 use crate::report::serial::asn_text_reader::SliceSource;
-use crate::report::serial::asn_types::read::ObjectStream;
+use crate::report::serial::asn_types::read::{Built, ObjectStream};
 use crate::report::serial::asn_types::read_xml::XmlStyle;
 use crate::report::serial::asn_types::table::{member, named};
 use crate::report::serial::asn_types::{
@@ -47,23 +47,31 @@ pub(crate) struct PssmRead {
 }
 
 /// Reads the `PssmWithParameters` document at the start of `text` (what follows it is not read,
-/// as `stream >> object` reads one object), its values nested to any depth.
+/// as `stream >> object` reads one object), its values nested to any depth, with NCBI's registry
+/// of classes as psiblast and tblastn have built it before the read (`Names::PSSM`'s start).
 pub(crate) fn read_pssm(text: &[u8]) -> PssmRead {
-    pssm_read(read_document(text, named::PSSMWITHPARAMETERS, Names::PSSM))
+    let read = ObjectStream::text_with(
+        SliceSource::new(text),
+        Names::PSSM,
+        Built::starting(Names::PSSM.start),
+    )
+    .read_object(named::PSSMWITHPARAMETERS);
+    pssm_read(read)
 }
 
 /// [`read_pssm`] of the `PssmWithParameters` object in ASN.1 binary at the start of `bytes`.
 pub(crate) fn read_pssm_binary(bytes: &[u8]) -> PssmRead {
-    pssm_read(read_ber_document(
-        bytes,
-        named::PSSMWITHPARAMETERS,
+    let read = ObjectStream::binary_with(
+        SliceSource::new(bytes),
         Names::PSSM,
-    ))
+        Built::starting(Names::PSSM.start),
+    )
+    .read_object(named::PSSMWITHPARAMETERS);
+    pssm_read(read)
 }
 
 /// A `PssmWithParameters` file of makeprofiledb (ASN.1 text, or ASN.1 binary with `-binary`):
-/// the same table-driven reader with `Names::PROFILE` (`own_serial_message` false, because
-/// makeprofiledb prints NCBI's exception text directly).
+/// the same table-driven reader with `Names::PROFILE`, with no registry of classes.
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1381-1395
 pub(crate) fn read_profile(bytes: &[u8], binary: bool) -> PssmRead {
     pssm_read(if binary {
@@ -76,12 +84,19 @@ pub(crate) fn read_profile(bytes: &[u8], binary: bool) -> PssmRead {
 /// [`read_pssm`] of the `PssmWithParameters` object in NCBI's XML at the start of `bytes`
 /// (the stream read as `MSerial_Xml`, in the ASN.1 style).
 pub(crate) fn read_pssm_xml(bytes: &[u8]) -> PssmRead {
-    pssm_read(
-        ObjectStream::xml(SliceSource::new(bytes), XmlStyle::Asn, Names::PSSM)
-            .read_object(named::PSSMWITHPARAMETERS),
+    let read = ObjectStream::xml_with(
+        SliceSource::new(bytes),
+        XmlStyle::Asn,
+        Names::PSSM,
+        Built::starting(Names::PSSM.start),
     )
+    .read_object(named::PSSMWITHPARAMETERS);
+    pssm_read(read)
 }
 
+/// The PSSM of a read object and its posts. The readers above read in a `let` of their own, so
+/// that the reader and its buffers are dropped before the PSSM is built here (a reader made in
+/// this call's argument would live until the call returns), as in [`read_profile`].
 fn pssm_read((value, posts): (Result<Value, ReadError>, Vec<Post>)) -> PssmRead {
     PssmRead {
         result: value

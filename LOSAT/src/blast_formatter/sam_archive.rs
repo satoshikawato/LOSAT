@@ -12,7 +12,7 @@ use super::refusals::{Refusal, SAM_FORMAT};
 use super::tabular::{
     load_texts_of, object_queries, prefetch_object, prefetches, read_bioseq, refused_in,
     scope_index, BioseqKey, LetterEnd, LoadsAt, ObjectInputs, QueryLookups, ReportSink,
-    ScopeBioseqs, ScopeInputs, SubjectSource, Subjects, LOCAL_ELSEWHERE,
+    ScopeBioseqs, ScopeInputs, SubjectRead, SubjectSource, Subjects, LOCAL_ELSEWHERE,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{database_error, prefetch_warning_of, ReportedHeader};
@@ -208,6 +208,10 @@ pub(super) fn print_object(
             }
             let subject_id = align.seq_id(1).map_err(|stop| read_stop(stop.into()))?;
             let source = subjects.index_of(inputs, &scope, subject_id)?;
+            // `@SQ` and the record read the subject's Bioseq.
+            inputs
+                .loaders
+                .note_subject_read(&subjects.sources[source], SubjectRead::Loads);
             let slot = slots.slot_of(subject_id, source, &subjects, &scope, spec)?;
             records.push(ReadRecord {
                 slot,

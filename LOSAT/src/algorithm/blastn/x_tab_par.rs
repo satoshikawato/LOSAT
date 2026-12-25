@@ -101,38 +101,39 @@
 //! Memory: the formatted bytes of one window (`WINDOW_BYTES` estimated bytes x threads plus one
 //! piece, about 4.5 MiB at 32 threads with the ~100-byte rows of the cDNA input, whose estimate is
 //! near the real bytes), also for one query of many rows or many queries without rows, and the
-//! ends of their writes (`CutBuffer::of_writes`): one byte for each of the ~25 writes of a row of
-//! the default fields, about a quarter more, and about two bytes a row of a field list, whose rows
-//! are each one write. With `qseq`, `sseq` or `btop` the window is cut by the HSPs' lengths, so it
-//! holds about as many bytes, in fewer rows. At worst a window writes 3.5 times its estimate, for
-//! any field list and any subject: every field is counted at its bytes (the ids, the subject's
-//! fields with their lists, titles and taxonomy names, the header lines with the query's title,
-//! the letters of `qseq` and `sseq`) but the numbers and the strand, counted at six bytes with
-//! their delimiter, which write at most 20 characters and the delimiter (21 / 6), and `btop`, at
-//! most twice its letters. A piece's buffer starts at its estimate and doubles as it grows, so it
-//! holds at most 4 times it: ~0.56 MiB per thread (4 x `WINDOW_BYTES`), ~18 MiB at 32 threads,
-//! and 4 times the window's last piece. Besides, the posts. With warnings, a row of a report with
-//! taxonomy names (`checks_taxdb`, `has_singular_names`) whose rows look taxids up posts its
-//! lookups: one `(usize, Post)` in `PieceLines::posts` and an `i32` for each taxid in
-//! `PieceLines::lookups` (32 B and 4 B a taxid on a 64-bit target), which the row's estimate
-//! counts (`SubjectRows::of`, `PieceLines::lookup_bytes`; Owner-delegated 2026-12-25, a row of
+//! ends of their writes (`CutBuffer::of_writes`), reserved by rows: `DEFAULT_ROW_WRITES` (29) bytes
+//! a row of the default fields, the most writes such a row makes (24 to 29, a byte each but for a
+//! write of 128 bytes or more), and `HEADER_ENDS` (14) for a query's header lines of outfmt 7, so
+//! that the buffer of the ends does not grow (`Piece::default_ends`), and two bytes a row of a
+//! field list, whose rows are each one write. With `qseq`, `sseq` or `btop` the window is cut by
+//! the HSPs' lengths, so it holds about as many bytes, in fewer rows. At worst a window writes 3.5
+//! times its estimate, for any field list and any subject: every field is counted at its bytes (the
+//! ids, the subject's fields with their lists, titles and taxonomy names, the header lines with the
+//! query's title, the letters of `qseq` and `sseq`) but the numbers and the strand, counted at six
+//! bytes with their delimiter, which write at most 20 characters and the delimiter (21 / 6), and
+//! `btop`, at most twice its letters. A piece's buffer starts at its estimate and doubles as it
+//! grows, so it holds at most 4 times it: ~0.56 MiB per thread (4 x `WINDOW_BYTES`), ~18 MiB at 32
+//! threads, and 4 times the window's last piece. Besides, the posts. With warnings, a row of a
+//! report with taxonomy names (`checks_taxdb`, `has_singular_names`) whose rows look taxids up
+//! posts its lookups: one `(usize, Post)` in `PieceLines::posts` and an `i32` for each taxid in
+//! `PieceLines::lookups` (32 B and 4 B a taxid on a 64-bit target), which the row's estimate counts
+//! (`SubjectRows::of`, `PieceLines::lookup_bytes`; Owner-delegated 2026-12-25, a row of
 //! `docs/decisions/OWNER_DECISIONS.d/2079.md`), so that a window holds fewer such rows as its
-//! subjects' taxids grow; each `Vec` doubles as it grows, so it holds at most twice its part of
-//! the estimate (four elements in a piece of one such row). For `-outfmt "6 sskingdoms"`, a row
-//! of `Bacteria` of a subject of one taxid is estimated at 50 B (6 for the field, 8 for the name,
-//! 32 for the post and 4 for the taxid), which its piece's buffer reserves, and holds 88 to 124 B
-//! with the 2 B reserved for the end of its write and its posts (1.8 to 2.5 times), about 0.25 to
-//! 0.35 MiB per thread; one of a subject of 20 taxids is estimated at 126 B and holds 240 to
-//! 352 B (1.9 to 2.8 times), about 0.27 to 0.39 MiB per thread; whatever the taxids, such a row
-//! holds less than 3 times its estimate, below 0.42 MiB per thread. The other posts add 32 B each
-//! to `posts`, which the estimate does not count (Owner-delegated 2026-12-24, a row of the same
-//! file): `SubjectRead`, once for each subject of a query whose reads write texts, and
-//! `TitleRead`, for a row whose read of a definition line posts. All of this is memory only: the
-//! cut chooses where a piece ends, and the replay writes the same bytes in the same order
-//! whatever the pieces are. The coverages of `qcovs` and `qcovus` of the queries in the window,
-//! and for a field list `SubjectRows`, 12 bytes for each distinct subject of the report (made
-//! with 4 bytes for each HSP list and about 40 for each distinct subject, freed before the first
-//! window).
+//! subjects' taxids grow; each `Vec` doubles as it grows, so it holds at most twice its part of the
+//! estimate (four elements in a piece of one such row). For `-outfmt "6 sskingdoms"`, a row of
+//! `Bacteria` of a subject of one taxid is estimated at 50 B (6 for the field, 8 for the name, 32
+//! for the post and 4 for the taxid), which its piece's buffer reserves, and holds 88 to 124 B with
+//! the 2 B reserved for the end of its write and its posts (1.8 to 2.5 times), about 0.25 to 0.35
+//! MiB per thread; one of a subject of 20 taxids is estimated at 126 B and holds 240 to 352 B (1.9
+//! to 2.8 times), about 0.27 to 0.39 MiB per thread; whatever the taxids, such a row holds less
+//! than 3 times its estimate, below 0.42 MiB per thread. The other posts add 32 B each to `posts`,
+//! which the estimate does not count (Owner-delegated 2026-12-24, a row of the same file):
+//! `SubjectRead`, once for each subject of a query whose reads write texts, and `TitleRead`, for a
+//! row whose read of a definition line posts. All of this is memory only: the cut chooses where a
+//! piece ends, and the replay writes the same bytes in the same order whatever the pieces are. The
+//! coverages of `qcovs` and `qcovus` of the queries in the window, and for a field list
+//! `SubjectRows`, 12 bytes for each distinct subject of the report (made with 4 bytes for each HSP
+//! list and about 40 for each distinct subject, freed before the first window).
 //!
 //! With LOSAT_X_REACH the decision is recorded once per report call of at least one query
 //! (`x_reach!`, in `write_output` and in `write_tabular`; the call of the epilog alone formats no
@@ -176,6 +177,35 @@ const ROWS_PER_THREAD: usize = 2048;
 /// numbers; a tabular row of the cDNA input is ~100 bytes), and of a row of any 12 fields
 /// (`RowBytes::of_spec`).
 const ROW_BYTES: usize = 72;
+
+/// The most writes that a row of the default fields makes, each the end of one write in its piece's
+/// buffer, one byte for a write of fewer than 128 bytes (`CutBuffer::of_writes`): as
+/// `write_hit_fields_bytes` (`report/outfmt6.rs`) writes it with `OutputConfig::ncbi_compat`, 1 for
+/// each of the two ids and 1 for the delimiter between them; 2 for each of the eight
+/// `write!("{}{}", delim, x)` of the identity, the length, the mismatches, the gap opens and the
+/// four coordinates (the delimiter, and the number in one write whatever its digits: the identity's
+/// text, the others `usize`, never negative); 1 for the delimiter before the E-value; at most 3 for
+/// the E-value (`write_evalue_ncbi_tabular`: `0.0`, the scientific forms and `{:.0}` 1; `{:.3}`
+/// (`0.052`) the parts `0.`, its zeros and its digits, 3; `{:.2}` 2, or 3 where it rounds to
+/// `1.00`; `{:.1}` its integer digits, `.` and its decimal, 3); 1 for the delimiter before the bit
+/// score; at most 4 for the bit score (`write_bitscore_ncbi`: `{:4.1}` of a score from 0.95 to 9.95
+/// its fill character and three parts, ` 9.5`, of a negative one its sign and three parts, of the
+/// others 3; `{:3}` 1, or 2 with its fill character, ` 99`; the scientific form and `  inf` 1); and
+/// 1 for the newline: 3 + 16 + 1 + 3 + 1 + 4 + 1 = 29. `std::fmt` writes each part of a float, each
+/// fill character and each sign as a write of its own and skips the empty pieces of a format
+/// (`a_default_rows_writes_are_in_its_reservation`). A write of 128 bytes or more (an id that long,
+/// a number of 128 digits or more) takes one more byte for each 7 bits, or part of them, of its
+/// length beyond the first 7, which this does not count (the buffer of the ends then grows as any
+/// `Vec`).
+const DEFAULT_ROW_WRITES: usize = 29;
+
+/// The most bytes of the ends of the writes of outfmt 7's header lines of a query
+/// (`write_query_header`, `write_blastn_outfmt7_header` in `blastn/hsp.rs`) with titles of fewer
+/// than 128 bytes: `# BLASTN `, the version and the newline; `# Query: `, the title and the
+/// newline; `# Database: `, the subject's title and the newline; the fields line of a query with
+/// hits, one write of 149 bytes in two; `# `, the count and ` hits found`: 13 writes in 14 bytes.
+/// A title of 128 bytes or more takes more, as an id in a row (`DEFAULT_ROW_WRITES`).
+const HEADER_ENDS: usize = 14;
 
 /// Estimated bytes of the pieces of one window per thread of the pool.
 const WINDOW_BYTES: usize = ROWS_PER_THREAD * ROW_BYTES;
@@ -459,6 +489,15 @@ impl Piece {
             hsp: self.hsp,
             rows: self.rows,
         }
+    }
+
+    /// The bytes that a piece of rows of the default fields reserves for the ends of its writes
+    /// (`CutBuffer::of_writes`): `DEFAULT_ROW_WRITES` a row and, for its query's first piece,
+    /// `header_ends` for its header lines (`HEADER_ENDS` in outfmt 7, none in outfmt 6), the
+    /// most that its writes take where each is shorter than 128 bytes (ids, titles, numbers), so
+    /// that the buffer of the ends does not grow. It only reserves memory.
+    fn default_ends(&self, header_ends: usize) -> usize {
+        self.rows * DEFAULT_ROW_WRITES + if self.header { header_ends } else { 0 }
     }
 }
 
@@ -866,9 +905,11 @@ fn write_on_pool<W: ReportWrite>(
 ) -> io::Result<()> {
     let config = OutputConfig::ncbi_compat();
     let budget = cut.window.saturating_mul(pool.threads().max(1));
-    let header_bytes = match output_format {
-        BlastnOutputFormat::TabularWithComments => HEADER_BYTES + subject_title.len(),
-        _ => 0,
+    let (header_bytes, header_ends) = match output_format {
+        BlastnOutputFormat::TabularWithComments => {
+            (HEADER_BYTES + subject_title.len(), HEADER_ENDS)
+        }
+        _ => (0, 0),
     };
     let mut pieces = Pieces::new(
         hit_lists,
@@ -893,9 +934,9 @@ fn write_on_pool<W: ReportWrite>(
         .collect();
     let format = |piece: &Piece| -> io::Result<PieceLines> {
         let hit_list = hit_lists[piece.q_idx].as_ref();
-        // About four bytes a write: a row's fields and delimiters are written one by one
-        // (`write_hsp_rows`).
-        let mut out = PieceLines::new(piece.bytes, piece.bytes / 4);
+        // A row's fields and delimiters are written one by one (`write_hsp_rows`): the ends of
+        // its writes are reserved by rows, as many as its writes can take.
+        let mut out = PieceLines::new(piece.bytes, piece.default_ends(header_ends));
         if piece.header {
             write_query_header(
                 &mut out.buffer,

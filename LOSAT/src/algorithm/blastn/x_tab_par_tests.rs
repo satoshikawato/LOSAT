@@ -1473,6 +1473,181 @@ fn kingdom_names() -> TabularNames {
     )
 }
 
+// A piece of rows of the default fields reserves the ends of its writes by rows
+// (`Piece::default_ends`), and its writes take no more: a row in its longest forms (an E-value in
+// a base form of three writes, a bit score of four, ten-digit coordinates) makes
+// `DEFAULT_ROW_WRITES` writes and the others fewer, and a query's header lines of outfmt 7 take
+// `HEADER_ENDS` bytes; at outfmt 6 and 7 and two cuts. A piece whose rows are all in their longest
+// forms takes all it reserves.
+#[test]
+fn a_default_rows_writes_are_in_its_reservation() {
+    // `{:.3}` (0.052, 0.001), `{:.2}` that rounds to 1.00, `{:.1}` (1.5, 10.0).
+    let long_evalues = [0.0523, 0.0009, 0.996, 1.5, 9.96];
+    // ` 9.5`, ` 1.0`, ` 5.2`, `-5.5`, `-12.2`.
+    let long_bits = [9.5, 1.0, 5.25, -5.5, -12.25];
+    let short_evalues = [0.0, 1e-50, 0.5, 0.0999, 15.0, 1e300, f64::INFINITY];
+    let short_bits = [0.0, 0.5, 50.0, 99.95, 2000.0, 1e6, f64::INFINITY];
+    let mut rng = Rng(0x2079);
+    let with = |rng: &mut Rng, q_idx: u32, s_idx: u32, e_value: f64, bit_score: f64| BlastnHsp {
+        q_start: 1_000_000_000,
+        q_end: 1_999_999_999,
+        s_start: 4_000_000_000,
+        s_end: 3_000_000_001,
+        e_value,
+        bit_score,
+        ..hsp(rng, q_idx, s_idx)
+    };
+    let config = OutputConfig::ncbi_compat();
+    let query_ids = ids("query_", 2);
+    let subject_ids: Vec<SubjectId> = ids("lcl|subject_", 2).into_iter().map(Some).collect();
+    let mut hsp_index = 0;
+    let mut row_ends = |hsp: &BlastnHsp| {
+        let mut buffer = CutBuffer::of_writes(0, 0);
+        write_hsp_rows(
+            &mut buffer,
+            std::slice::from_ref(hsp),
+            &query_ids,
+            &subject_ids,
+            &config,
+            &mut hsp_index,
+            None,
+            None,
+        )
+        .unwrap();
+        write_ends(buffer)
+    };
+    for &e_value in &long_evalues {
+        for &bit_score in &long_bits {
+            let hsp = with(&mut rng, 0, 0, e_value, bit_score);
+            assert_eq!(
+                row_ends(&hsp),
+                (DEFAULT_ROW_WRITES, DEFAULT_ROW_WRITES),
+                "{e_value} {bit_score}"
+            );
+        }
+    }
+    for &e_value in long_evalues.iter().chain(&short_evalues) {
+        for &bit_score in long_bits.iter().chain(&short_bits) {
+            let hsp = with(&mut rng, 1, 1, e_value, bit_score);
+            let (writes, bytes) = row_ends(&hsp);
+            assert!(
+                writes <= DEFAULT_ROW_WRITES,
+                "{e_value} {bit_score}: {writes}"
+            );
+            // `{:.0}` of 1e300 is one write of 301 bytes, whose end takes two.
+            let long_number = usize::from(e_value == 1e300);
+            assert_eq!(bytes, writes + long_number, "{e_value} {bit_score}");
+        }
+    }
+
+    // Two queries of two subjects: the first's rows all in their longest forms, the second's
+    // one in three.
+    let hit_lists: Vec<Option<BlastnHitList>> = (0..2u32)
+        .map(|q_idx| {
+            let mut list = BlastnHitList::new(2);
+            for s_idx in 0..2u32 {
+                let hsps = (0..300usize)
+                    .map(|k| {
+                        let (e_value, bit_score) = if q_idx == 0 || k % 3 == 0 {
+                            (long_evalues[k % 5], long_bits[k / 5 % 5])
+                        } else {
+                            (short_evalues[k % 7], short_bits[k / 7 % 7])
+                        };
+                        with(&mut rng, q_idx, s_idx, e_value, bit_score)
+                    })
+                    .collect();
+                list.hsplist_array.push(BlastnHspList {
+                    oid: s_idx,
+                    query_index: q_idx,
+                    hsps,
+                    best_evalue: 0.0,
+                });
+            }
+            list.hsplist_count = list.hsplist_array.len();
+            Some(list)
+        })
+        .collect();
+    let case = Case {
+        hit_lists,
+        query_ids: ids("query_", 2),
+        subject_ids: ids("lcl|subject_", 2).into_iter().map(Some).collect(),
+        query_titles: ids("query title ", 2),
+        unsearched: vec![false; 2],
+        warnings: (0..2)
+            .map(|_| crate::report::diag_log::Posts::new())
+            .collect(),
+    };
+    let subject_title = b"lcl|subjects";
+    for (format, header_bytes, header_ends) in [
+        (BlastnOutputFormat::Tabular, 0, 0),
+        (
+            BlastnOutputFormat::TabularWithComments,
+            HEADER_BYTES + subject_title.len(),
+            HEADER_ENDS,
+        ),
+    ] {
+        for piece_bytes in [2000, PIECE_BYTES] {
+            let mut rows = 0;
+            for piece in pieces(&case, header_bytes, RowBytes::STD, piece_bytes) {
+                let what = format!("{format:?} {piece_bytes} {piece:?}");
+                let ends = piece.default_ends(header_ends);
+                let mut out = PieceLines::new(piece.bytes, ends);
+                if piece.header {
+                    write_query_header(
+                        &mut out.buffer,
+                        piece.q_idx,
+                        case.hit_lists[piece.q_idx].as_ref(),
+                        format,
+                        &case.query_titles,
+                        subject_title,
+                        &case.unsearched,
+                    )
+                    .unwrap();
+                }
+                let lists = lists_of(&case.hit_lists, piece.q_idx);
+                for k in 0..piece.rows {
+                    let (list, hsp) = row_of(lists, &piece, k);
+                    write_hsp_rows(
+                        &mut out.buffer,
+                        std::slice::from_ref(&lists[list].hsps[hsp]),
+                        &case.query_ids,
+                        &case.subject_ids,
+                        &config,
+                        &mut hsp_index,
+                        None,
+                        None,
+                    )
+                    .unwrap();
+                }
+                let (_, bytes) = write_ends(out.buffer);
+                if piece.q_idx == 0 {
+                    assert_eq!(bytes, ends, "{what}");
+                } else {
+                    assert!(bytes <= ends, "{what}: {bytes} > {ends}");
+                }
+                rows += piece.rows;
+            }
+            assert_eq!(rows, 1200, "{format:?} {piece_bytes}");
+        }
+    }
+}
+
+/// The writes of `buffer` (`CutBuffer::of_writes`) and the bytes of their ends: one LEB128 byte
+/// for each 7 bits, or part of them, of a write's length (`WriteEnds`).
+fn write_ends(buffer: CutBuffer) -> (usize, usize) {
+    let (_, cuts) = buffer.into_parts();
+    let (mut writes, mut bytes, mut last) = (0, 0, 0);
+    for (at, cut) in cuts.cut_list() {
+        if matches!(cut, crate::report::ostream::Cut::Insertion) {
+            let bits = (usize::BITS - (at - last).leading_zeros()) as usize;
+            writes += 1;
+            bytes += bits.div_ceil(7);
+            last = *at;
+        }
+    }
+    (writes, bytes)
+}
+
 /// The list and the HSP of row `k` of `piece` (0 its first) among its query's HSP lists `lists`.
 fn row_of(lists: &[BlastnHspList], piece: &Piece, k: usize) -> (usize, usize) {
     let (mut list, mut hsp, mut k) = (piece.list, piece.hsp, k);

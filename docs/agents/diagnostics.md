@@ -3394,42 +3394,42 @@ Rebuilding less:
   they ask (`SubjectRows::of`, which asks `SubjectValues::finds_every_lookup` once for each distinct subject, and
   once for each query whose report shows a query Bioseq for it, on the pool before the report). Memory: the
   formatted bytes of one window (about 4.5 MiB at 32 threads with ~100-byte rows), also for one query of many rows
-  or many queries without rows, and the ends of their writes: one byte for each of the ~25 writes of a row of the
-  default fields, about two bytes a row of a field list. At worst a window writes 3.5 times its estimate (numbers and
-  the strand are counted at six bytes with their delimiter and write at most 20 characters and the delimiter); a
-  piece's buffer starts at its estimate and doubles as it grows, so it holds at most 4 times it: ~0.56 MiB per thread,
-  ~18 MiB at 32 threads, and 4 times the window's last piece. Besides, the posts: with warnings, a row of a report
-  with taxonomy names (`checks_taxdb`, `has_singular_names`) whose rows look taxids up posts its lookups, one
-  `(usize, Post)` of 32 B in `PieceLines::posts` and 4 B for each taxid in `PieceLines::lookups`, which the row's
-  estimate counts (`PieceLines::lookup_bytes`; PAUD-D1B, 2026-12-25: Owner-delegated, P3, rejected: a bound for
-  subjects of one taxid only), each `Vec` at most twice its part of the estimate through its growth; for
-  `-outfmt "6 sskingdoms"` a row of `Bacteria` of a subject of one taxid is estimated at 50 B and holds 88 to 124 B
-  (1.8 to 2.5 times), about 0.25 to 0.35 MiB per thread, one of a subject of 20 taxids 126 B and 240 to 352 B (1.9 to
-  2.8 times), about 0.27 to 0.39 MiB per thread, and whatever the taxids less than 3 times its estimate.
-  `SubjectRead` (once for each subject of a query whose reads write texts) and `TitleRead` (a row whose read of a
-  definition line posts) add 32 B each to `posts`, which the estimate does not count. All memory only.
-  `LOSAT_X_REACH` records the decision once per report
-  call of at least one query (`switch_reach_expected.tsv`: conditional). Tests: `x_tab_par` unit tests (random hit
-  lists, outfmt 6 and 7, with and without the epilog, warnings, 2 / 3 / 8 threads, several byte cuts, a query larger
-  than a window: the serial writer's report, flushes and warnings in the same order; every row in exactly one piece,
-  in order, with the byte estimate; six field lists (std 12, `qcovs` / `qcovus` / `qcovhsp` / `stitle`, `qseq` /
-  `sseq` / `btop`, outfmt 10 / 20) and the fallbacks of the field writer; a format observer keeps the serial
-  writer), integration test `blastn_tab_par` (default vs `=0` reports equal, the new side reached).
-  The evidence below is of the first form (outfmt 6 / 7 with the default fields, pieces of up to 512 rows, windows of
-  at least 2,048 rows per thread); the byte cut and the field lists are timed in PAUD-D1B's pull request.
-  Premise (2026-10-24, v4-D s12): 31,168 cDNAs x 3 Mb `-task blastn` `-outfmt 6` (1.02 M rows) with
-  `LOSAT_X_QBATCHPAR=0` (the batch loop, now the only form) on ws spent 0.88 s in the report calls at 8, 16 and 32 threads alike (`[TIMING] common`
-  output 0.879 / 0.886 / 0.884 s), on one thread while the pool waited; local perf: 87 % of the call in
-  `write_hit_fields_bytes`. Evidence (2026-10-24, ws node 1, ratios per round, median): window v4ds13-w2, this
-  code (216ede53) vs dev 499cd95d, 106 runs, one sha per case: AB with `LOSAT_X_QBATCHPAR=0` x0.929 / 0.882 /
-  0.866 at 8 / 16 / 32 threads (10.83 -> 10.12, 7.18 -> 6.33, 5.70 -> 4.93 s; `=0` 0.998 / 0.985 / 0.993 of dev),
-  C5 (5,000 cDNAs) loop n16 x0.884, `-db` (C5's queries x the 3 Mb database) n16 x0.887, A1 (1,775 cDNAs, blastn,
-  by default) n16 x0.909, AB by default (slots, removed on 2026-10-28: serial) 1.000; cycles and instructions per run equal (0.996-1.011);
-  max RSS AB loop n32 124 -> 127 MiB; `[TIMING] common` output AB loop 0.904 / 0.936 / 0.947 -> 0.241 / 0.230 /
-  0.219 s. Window v4ds13-w1 (the first version, one buffer per query, 10f8aa9e vs dev 7a731a15, 370 runs): the
-  same AB / C5 loop ratios (x0.932 / 0.892 / 0.869, x0.917 / 0.892 / 0.877), A1 by default x0.933 / 0.904 / 0.862,
-  M1 / D1 by default 0.96-1.01, `-db` loop n16 x0.904, and the defaults with slots (G2, MB, C5, AD, AB at 8 / 16 /
-  32 threads) 0.96-1.01.
+  or many queries without rows, and the ends of their writes, reserved by rows so that their buffer does not grow: 29
+  bytes a row of the default fields, the most writes such a row makes (24 to 29, a byte each but for a write of 128
+  bytes or more; `DEFAULT_ROW_WRITES`, derived from `write_hit_fields_bytes`, `report/outfmt6.rs`), and 14 for a
+  query's outfmt 7 header lines (`HEADER_ENDS`), two bytes a row of a field list. At worst a window writes 3.5 times
+  its estimate (numbers and the strand are counted at six bytes with their delimiter and write at most 20 characters
+  and the delimiter); a piece's buffer starts at its estimate and doubles as it grows, so it holds at most 4 times it:
+  ~0.56 MiB per thread, ~18 MiB at 32 threads, and 4 times the window's last piece. Besides, the posts: with warnings,
+  a row of a report with taxonomy names (`checks_taxdb`, `has_singular_names`) whose rows look taxids up posts its
+  lookups, one `(usize, Post)` of 32 B in `PieceLines::posts` and 4 B for each taxid in `PieceLines::lookups`, which
+  the row's estimate counts (`PieceLines::lookup_bytes`; PAUD-D1B, 2026-12-25: Owner-delegated, P3, rejected: a bound
+  for subjects of one taxid only), each `Vec` at most twice its part of the estimate through its growth; for `-outfmt
+  "6 sskingdoms"` a row of `Bacteria` of a subject of one taxid is estimated at 50 B and holds 88 to 124 B (1.8 to 2.5
+  times), about 0.25 to 0.35 MiB per thread, one of a subject of 20 taxids 126 B and 240 to 352 B (1.9 to 2.8 times),
+  about 0.27 to 0.39 MiB per thread, and whatever the taxids less than 3 times its estimate. `SubjectRead` (once for
+  each subject of a query whose reads write texts) and `TitleRead` (a row whose read of a definition line posts) add
+  32 B each to `posts`, which the estimate does not count. All memory only. `LOSAT_X_REACH` records the decision once
+  per report call of at least one query (`switch_reach_expected.tsv`: conditional). Tests: `x_tab_par` unit tests
+  (random hit lists, outfmt 6 and 7, with and without the epilog, warnings, 2 / 3 / 8 threads, several byte cuts, a
+  query larger than a window: the serial writer's report, flushes and warnings in the same order; every row in exactly
+  one piece, in order, with the byte estimate; six field lists (std 12, `qcovs` / `qcovus` / `qcovhsp` / `stitle`,
+  `qseq` / `sseq` / `btop`, outfmt 10 / 20) and the fallbacks of the field writer; a format observer keeps the serial
+  writer), integration test `blastn_tab_par` (default vs `=0` reports equal, the new side reached). The evidence below
+  is of the first form (outfmt 6 / 7 with the default fields, pieces of up to 512 rows, windows of at least 2,048 rows
+  per thread); the byte cut and the field lists are timed in PAUD-D1B's pull request. Premise (2026-10-24, v4-D s12):
+  31,168 cDNAs x 3 Mb `-task blastn` `-outfmt 6` (1.02 M rows) with `LOSAT_X_QBATCHPAR=0` (the batch loop, now the
+  only form) on ws spent 0.88 s in the report calls at 8, 16 and 32 threads alike (`[TIMING] common` output 0.879 /
+  0.886 / 0.884 s), on one thread while the pool waited; local perf: 87 % of the call in `write_hit_fields_bytes`.
+  Evidence (2026-10-24, ws node 1, ratios per round, median): window v4ds13-w2, this code (216ede53) vs dev 499cd95d,
+  106 runs, one sha per case: AB with `LOSAT_X_QBATCHPAR=0` x0.929 / 0.882 / 0.866 at 8 / 16 / 32 threads (10.83 ->
+  10.12, 7.18 -> 6.33, 5.70 -> 4.93 s; `=0` 0.998 / 0.985 / 0.993 of dev), C5 (5,000 cDNAs) loop n16 x0.884, `-db`
+  (C5's queries x the 3 Mb database) n16 x0.887, A1 (1,775 cDNAs, blastn, by default) n16 x0.909, AB by default
+  (slots, removed on 2026-10-28: serial) 1.000; cycles and instructions per run equal (0.996-1.011); max RSS AB loop
+  n32 124 -> 127 MiB; `[TIMING] common` output AB loop 0.904 / 0.936 / 0.947 -> 0.241 / 0.230 / 0.219 s. Window
+  v4ds13-w1 (the first version, one buffer per query, 10f8aa9e vs dev 7a731a15, 370 runs): the same AB / C5 loop
+  ratios (x0.932 / 0.892 / 0.869, x0.917 / 0.892 / 0.877), A1 by default x0.933 / 0.904 / 0.862, M1 / D1 by default
+  0.96-1.01, `-db` loop n16 x0.904, and the defaults with slots (G2, MB, C5, AD, AB at 8 / 16 / 32 threads) 0.96-1.01.
 - `LOSAT_X_ARCHPACK=1` (the nucleotide Bioseqs of the BLAST archive, the search strategy file and blast_formatter's
   located queries: the queries and the `-subject` subjects of the BLAST archive, outfmt 11, of BLASTN, BLASTX,
   TBLASTN, TBLASTX and RPSTBLASTN; the same Bioseqs of the search strategy file, `-export_search_strategy`, at any

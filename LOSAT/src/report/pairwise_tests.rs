@@ -3386,6 +3386,89 @@ fn skipped_alignment_lines_name_each_seq_align_id_where_held() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
+/// The lines in place of the alignments of a query that cannot be read (`UnreadableQuery`) name
+/// each Seq-align's own id where the config holds them, in both protein-query reports: the two
+/// alignments of one sequence found as `gb|AB000001.1|` and as `gi|900011` are two names.
+#[test]
+fn an_unreadable_query_s_lines_name_each_seq_align_id_where_held() {
+    use crate::report::x_pairwise_par::{QueryGroup, QuerySections};
+
+    fn lines(sections: &impl QuerySections) -> String {
+        let hits = [PairwiseHit::from(make_hit()), PairwiseHit::from(make_hit())];
+        let titles = [Arc::<[u8]>::from(&b"s"[..])];
+        let group =
+            QueryGroup::for_sections(&[(0, &hits[0]), (1, &hits[1])], &titles, sections).unwrap();
+        let mut out = Vec::new();
+        let mut at = crate::report::query_warnings::no_places;
+        let mut hook = crate::report::query_warnings::ReportHooks::new(&mut at, false);
+        // Each alignment in a part of its own, as the parallel writers cut a subject.
+        for part in [0..1, 1..2] {
+            sections
+                .subject(&mut out, None, &group, 0, part, &mut hook)
+                .unwrap();
+        }
+        String::from_utf8(out).unwrap()
+    }
+    let expected = |ids: [&str; 2]| {
+        ids.map(|id| {
+            format!("Sequence with id {id} no longer exists in database...alignment skipped\n")
+        })
+        .concat()
+    };
+    let mut fixture = IdTextsDatabase::new();
+    let own = fixture.parsed[0].as_ref().unwrap().alignment_id().clone();
+    for (ids, names) in [
+        (Vec::new(), ["AB000001", "AB000001"]),
+        (
+            vec![(0, own), (1, crate::seqid::ParsedSeqId::Gi(900_011))],
+            ["AB000001", "900011"],
+        ),
+    ] {
+        fixture.config = PairwiseConfig {
+            unreadable_query: Some(UnreadableQuery {
+                oids: None,
+                program: "BLAST_FORMATTER".into(),
+            }),
+            seq_align_ids: ids,
+            ..Default::default()
+        };
+        let blastp = BlastpSections {
+            config: &fixture.config,
+            queries: &[],
+            query_titles: &[],
+            report: &fixture.report,
+            query_gapped_k: None,
+            database: Some(&fixture.database),
+            parsed_subjects: &fixture.parsed,
+            subject_sources: &[],
+            subject_oids: Some(&fixture.oids),
+            anchored: None,
+            row_masks: HtmlRowMasks::new(None, 0),
+            loads: &fixture.loads,
+            found: FoundRecords::default(),
+        };
+        let tblastn = TblastnSections {
+            config: &fixture.config,
+            queries: &[],
+            query_titles: &[],
+            query_validity: &[true],
+            query_batch_skipped: &[false],
+            parsed_subjects: &fixture.parsed,
+            subject_sources: &[],
+            report: &fixture.report,
+            database: Some(&fixture.database),
+            anchored: None,
+            row_masks: HtmlRowMasks::new(None, 0),
+            loads: &fixture.loads,
+            subject_oids: Some(&fixture.oids),
+            has_nullb_denseg_edge: false,
+        };
+        assert_eq!(lines(&blastp), expected(names), "blastp");
+        assert_eq!(lines(&tblastn), expected(names), "tblastn");
+    }
+}
+
 // NCBI 2.17.0 (manifest row db.hlb.px.self.0: psiblast -parse_deflines -phi_pattern
 // tests/fixtures/phi/nglst.pat with tests/db_search/hlbpx/q65.faa as query and subject, outfmt
 // 0) puts the pattern row below the Sbjct row too where the subject's Seq-id matches the query's

@@ -239,8 +239,9 @@ impl PairwiseConfig {
 /// (`x_PrepareRowData`), cannot convert its letters and throws. The catch of the display writes
 /// `Sequence with id <id> no longer exists in database...alignment skipped` for each HSP, no
 /// heading and no score lines: the same line as where a heading's title cannot be made
-/// (`write_skipped_alignment`), for every subject, so the Seq-id text of each subject's
-/// Seq-align id is the one thing to know of it (`skipped_id`).
+/// (`write_skipped_alignment`), for every subject, so the Seq-id text of each Seq-align's subject
+/// row is the one thing to know of it: the Seq-align's own id where the report holds it
+/// (`PairwiseConfig::align_ids`), else its subject's (`skipped_id`).
 #[derive(Clone, Debug)]
 pub struct UnreadableQuery {
     /// The OIDs of a database's listed subjects by subject index (`ListedSubjects::ordinals` in
@@ -1746,7 +1747,7 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
             true,
             parsed_subjects,
             None,
-            (s_idx, AlignIds::NONE),
+            (s_idx, config.align_ids()),
             &group.subject_hits[&s_idx],
             &group.subject_hit_indices[&s_idx],
             part,
@@ -2064,12 +2065,15 @@ fn write_subject_with_skips<W: Write>(
 /// NCBI's line in place of an alignment (`write_skipped_alignment`) names the subject row of
 /// that alignment's own Seq-align (`GetSeqIdString`), which in an archive can be another text
 /// than its subject's parsed id (`lcl|AB` in a run of `lcl|ab`; `gi|900011` of a database
-/// sequence parsed as `gb|AB000011.1|`). None (`NONE`) for a search, whose Seq-aligns are made
-/// of their subjects' ids.
+/// sequence parsed as `gb|AB000011.1|`). Every report takes them from its config
+/// (`PairwiseConfig::align_ids`), which holds none for a search, whose Seq-aligns are made of
+/// their subjects' ids.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AlignIds<'a>(&'a [(u32, crate::seqid::ParsedSeqId)]);
 
 impl<'a> AlignIds<'a> {
+    /// No ids held: for the tests of a writer without a config.
+    #[cfg(test)]
     pub(crate) const NONE: AlignIds<'static> = AlignIds(&[]);
 
     /// The Seq-align id of the HSP `hsp` (by index in the query's hits), where held.
@@ -8384,7 +8388,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
                 false,
                 self.parsed_subjects,
                 None,
-                (s_idx, AlignIds::NONE),
+                (s_idx, config.align_ids()),
                 &group.subject_hits[&s_idx],
                 &group.subject_hit_indices[&s_idx],
                 part,

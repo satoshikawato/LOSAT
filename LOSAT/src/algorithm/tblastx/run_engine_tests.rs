@@ -78,6 +78,7 @@ fn local_args(query: &Path, subject: &Path, out: &Path) -> TblastxArgs {
         one_query_batch: false,
         batch_scope: None,
         matrix_file: None,
+        matrix_search: None,
         command_line: None,
     }
 }

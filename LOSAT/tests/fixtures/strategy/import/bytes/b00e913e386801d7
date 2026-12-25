@@ -1,0 +1,4 @@
+Warning: [blastn] Overriding megablast BLAST DB indexed options in saved strategy
+Warning: [blastn] The parameter -num_descriptions is ignored for output formats > 4 . Use -max_target_seqs to control output
+BLAST query/options error: Can not deduce database index name
+Please refer to the BLAST+ user manual.

@@ -542,8 +542,8 @@ impl Rows<'_> {
                     ),
                     comp_adjust_method: None,
                     sum_n: None,
-                    subject_stored_gaps: Vec::new(),
-                    query_stored_gaps: Vec::new(),
+                    subject_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
+                    query_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
                     query_case: Default::default(),
                     seqalign_num_ident: hsp.num_ident as i64,
                     edge: crate::report::pairwise::PairwiseEdge::QueryLeftOfRecord,
@@ -633,8 +633,8 @@ impl Rows<'_> {
                 subject_title: crate::blastinput::fasta_reader::hit_subject_title(&subject.title),
                 comp_adjust_method: None,
                 sum_n: None,
-                subject_stored_gaps: Vec::new(),
-                query_stored_gaps: Vec::new(),
+                subject_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
+                query_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
                 query_case: Default::default(),
                 // The Seq-align's `num_ident` (`seqalign::query_records` writes the same
                 // `hsp.num_ident`): the engine's count, which "Max ident" and the sorts read.

@@ -2,10 +2,15 @@
 //! object manager would show as another sequence (`dropin-survey-20261029/DI7/DECISIONS.md` 12),
 //! on a whole run of the binary of each search program.
 //!
-//! NCBI keeps the queries and the subjects in one scope and finds a sequence again by its id: of
-//! two subjects with one id it shows the first for both, a subject with the id of a query is shown
-//! with the query's title, and a subject's accession without a version is one sequence with the
-//! query's version of it (probe `DI7/ws/pd_sub.py`, 2026-11-01; the other way, the subject is
+//! NCBI keeps the queries and the subjects in one scope and finds a sequence again by its id. Of
+//! two subjects with one id without an accession it shows the earlier record for both (its id,
+//! title, length and letters); of one accession given twice as the same `gb` or `emb` Seq-id
+//! (`gb|X.1|` twice) it reads the first's letters for the second and shows the second's title and
+//! length for both; in both cases it stops with an error instead (exit status 3) where
+//! the earlier record is shorter. Other pairs of one accession differ again
+//! (`believed::subject_pair_reason`). A subject with the id of a query is shown with the query's
+//! title, and a subject's accession without a version is one sequence with the query's version of
+//! it (probe `DI7/ws/pd_sub.py`, 2026-11-01; the other way, the subject is
 //! itself: fix round 1 of line RG-X item X7-1w). A record given as both query and subject is
 //! searched, except where NCBI stops (BLASTX, TBLASTN; probe `DI7/ws/pd_self.py`, DECISIONS 15,
 //! 19); outfmt 0 draws its masks at the first row whose Seq-id matches the mask's and whose range
@@ -324,14 +329,38 @@ fn a_subject_s_version_beside_the_query_without_one_is_its_own_record() {
     }
 }
 
+// NCBI reads `-subject` into a scope without a data loader, so a subject `gnl|BL_ORD_ID|n` names
+// no sequence of a database or of the subject set: its reports show the title's first word in its
+// place and keep the id among `sall*` (NCBI BLAST+ 2.17.0, probe of 2026-12-23; the rows
+// `pd.ord.*` of `tests/outfmt0_manifest.tsv`). A query so named is still refused, in every run:
+// with `-db` NCBI's database loader finds it as the database's sequence n; how NCBI reads one
+// beside `-subject`, as here, is not compared.
 #[test]
-fn a_subject_named_as_a_database_ordinal_is_refused() {
+fn a_subject_named_as_a_database_ordinal_is_its_own_record() {
+    for (program, query_letters, subject_letters) in PROGRAMS {
+        let (status, stdout, stderr) = run(
+            "ordinal",
+            program,
+            query_letters,
+            subject_letters,
+            &["q1 a"],
+            &["gnl|BL_ORD_ID|7 s1 x"],
+            "6 sseqid sallseqid sacc saccver",
+        );
+        assert_eq!(status, 0, "{program}: {stderr}");
+        assert!(stderr.is_empty(), "{program}: {stderr}");
+        let stdout = String::from_utf8_lossy(&stdout);
+        assert!(!stdout.is_empty(), "{program}: no hit");
+        for line in stdout.lines() {
+            assert_eq!(line, "s1\tgnl|BL_ORD_ID|7\ts1\ts1", "{program}");
+        }
+    }
     refused(
-        "ordinal",
-        &["q1 a"],
-        &["gnl|BL_ORD_ID|7 x"],
+        "ordinal-query",
+        &["gnl|BL_ORD_ID|7 a"],
+        &["s1 x"],
         "6",
-        "the subject Seq-id gnl|BL_ORD_ID|7 of -parse_deflines names a database ordinal",
+        "the query Seq-id gnl|BL_ORD_ID|7 of -parse_deflines names a database ordinal",
     );
 }
 
@@ -1244,12 +1273,12 @@ fn tblastx_query_anchored_ends_with_ncbi_s_exception_where_its_merge_throws() {
 }
 
 /// DELTABLAST `-save_pssm_after_last_round` (one round) against a database sequence `lcl|Query_1`
-/// whose letters differ from the query's inside the HSP: NCBI writes the round-1 CDD PSSM and the
-/// batch's report before calling `ComputePssmForNextPsiBlastIteration`, which then reads the found
-/// query's letters from the scope (`deltablast_app.cpp:353-398`). LOSAT writes the round-1 report
-/// (matching NCBI) and refuses the last PSSM after the batch's reports.
+/// whose letters differ from the query's inside the HSP: NCBI writes the batch's report, then
+/// `ComputePssmForNextPsiBlastIteration` reads the found query's letters from the scope for the
+/// saved PSSM (`deltablast_app.cpp:353-398`). LOSAT writes the same report and saves the same PSSM
+/// (NCBI 2.17.0's bytes of row db.x7.dl.save.sub).
 #[test]
-fn deltablast_save_last_pssm_refuses_generated_id_after_round_report() {
+fn deltablast_save_last_pssm_reads_the_found_querys_letters() {
     let dir = temp_dir("deltablast_save_last_pssm_x7");
     let tests_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
     let pssm_path = dir.path().join("out.pssm");
@@ -1271,19 +1300,16 @@ fn deltablast_save_last_pssm_refuses_generated_id_after_round_report() {
         ])
         .output()
         .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let frozen =
+        |name: &str| std::fs::read(tests_dir.join("fixtures/db_search").join(name)).unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "stderr: {stderr}");
-    assert_eq!(stdout, "anything\tQuery_1\t8.31e-63\n");
-    assert!(
-        stderr.contains(
-            "has the Seq-id lcl|Query_1, the id of a query (generated, or the PSSM's) in the query batch that reports it: NCBI BLAST+ makes the next round's PSSM, or the PSSM it saves, from that query's letters in its place (deltablast)"
-        ),
-        "unexpected stderr: {stderr}"
-    );
-    assert!(
-        pssm_path.exists() && std::fs::metadata(&pssm_path).unwrap().len() > 0,
-        "round-1 CDD PSSM should have been written before the batch's reports"
+    assert_eq!(output.status.code(), Some(0), "stderr: {stderr}");
+    assert_eq!(output.stdout, frozen("db.x7.dl.save.sub.out"));
+    assert_eq!(output.stdout, b"anything\tQuery_1\t8.31e-63\n");
+    assert!(output.stderr.is_empty(), "stderr: {stderr}");
+    assert_eq!(
+        std::fs::read(&pssm_path).unwrap(),
+        frozen("db.x7.dl.save.sub.pssm")
     );
 }
 

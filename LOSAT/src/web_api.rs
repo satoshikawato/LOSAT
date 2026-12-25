@@ -449,6 +449,7 @@ fn parse_tblastx_args(
         one_query_batch: false,
         batch_scope: None,
         matrix_file: None,
+        matrix_search: None,
         command_line: None,
     };
 

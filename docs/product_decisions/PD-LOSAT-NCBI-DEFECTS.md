@@ -1776,11 +1776,14 @@ do not build it in the tabular formats, and NCBI and LOSAT agree there, as excep
    `fAllowConcatenatedGZip`), but its bzip2 and zstd streams stop after the first stream or
    frame and drop the rest without a message: `cat a.fa.bz2 b.fa.bz2` and `cat a.fa.zst
    b.fa.zst` each build a database of the first file's sequence only (probe 2026-11-04,
-   `docs/evidence/compressed_input/README.md`; pbzip2 and pzstd write such files for any input
-   above their block size). A valid result exists and can be checked: the database makeblastdb
-   builds from the same bytes in one stream, or from the plain file. LOSAT reads every stream
-   and frame (`blastinput::compressed`), so `losat makeblastdb -in parts.fna.bz2` equals
-   `makeblastdb -in parts.fna`; a single-stream file builds the same files as makeblastdb
+   `docs/evidence/compressed_input/README.md`; pbzip2 writes such files for any input above its
+   block size; a pzstd file, which starts with a skippable frame, builds no database at all,
+   `PD-LOSAT-NCBI-DEFECTS #2193`). A valid result exists and can be checked: the database
+   makeblastdb builds from the same bytes in one stream, or from the plain file. LOSAT reads every
+   stream and frame (`blastinput::compressed`; a frame whose window is over 128 MiB and that the
+   one-pass rule does not cover is refused, `PD-LOSAT-NCBI-DEFECTS #2193`), so
+   `losat makeblastdb -in parts.fna.bz2` equals `makeblastdb -in parts.fna`; a single-stream file
+   builds the same files as makeblastdb
    (`LOSAT/tests/cli_smoke.rs`, `makeblastdb_reads_compressed_inputs_as_makeblastdb_does`).
    Line GZ, DECISIONS 9 (Owner-delegated).
 
@@ -3346,7 +3349,16 @@ file would differ, and NCBI's programs still could not open the database).
     `-mem` (one read per prefix and pass).
   - `-convert` of an ascii counts file whose unit size line is 0 (or a multiple of 256) to `ascii`
     or `binary`; a `##pct:` line whose value is missing, or whose word does not start a number,
-    reads as 0, as NCBI's `istringstream` stores it.
+    reads as 0, as NCBI's `istringstream` stores it. Its numbers (read with `-convert` or a
+    `-t_*_pct` option) are read as the `istringstream` of NCBI's Linux build (libstdc++) reads them,
+    on every platform, also those that libc++ (NCBI's macOS builds) reads otherwise: `inf` and `nan`
+    read as 0 and fail the read; a number ends at the first byte that does not continue it (`0x10`
+    is 0, `5x` is 5); one past the range of a double is the largest double with its sign and fails
+    the read; one below the range of a normal double is rounded to the nearest subnormal double or
+    to 0, and the read goes on (`1e-320` is written back as 9.99989e-321, `1e-400` as 0, `-1e-400`
+    as -0); a failed read ends a binary line's values, the rest staying 0 (fixture rows `p_pct_lib`,
+    `v_pct_lib`, `v_pct_lib_a` to `v_pct_lib_c`; an explicit rejection of version 1.72 until
+    2026-12-23).
   - A `-checkdup` interval whose start falls below 0 is printed as NCBI's `size_t` wrap.
 
 ## Explicit rejections (rule 3)
@@ -3877,7 +3889,17 @@ file would differ, and NCBI's programs still could not open the database).
   unless the report of a query before it ends with NCBI's exception, where NCBI stops first
   (`pairwise::blastx_anchored_stop`; fixture rows `db.x2g.bx.of.p0127.nd0.1`,
   `db.x2g.bx.of.ord.n1a5.1`, `db.x2g.bx.of.ord2.n1a5.3`, `db.x2g.bx.of.r11_001.nd0m.1`,
-  `db.x2g.bx.of.r11_019.nd0m.3`).
+  `db.x2g.bx.of.r11_019.nd0m.3`). blast_formatter refuses a BLASTX archive in the same case, in the
+  search's words, before the archive object's first byte (`validate_object_hits` asks the free of
+  the same model, `pairwise::blastx_archive_section_frees`; NCBI's blast_formatter reads the
+  archive's alignments as written, without the `-subject` search's Seq-loc mapper), unless the
+  report stops before that merge with NCBI's exception, which blast_formatter's plan of the report
+  finds first; no later query is checked then (`print_object`; line WQA `DECISIONS.md` 236 and
+  249). blast_formatter fixture rows (line WQA item D64-x5): `x2g_p0127_1nd0` and
+  `x2g_p0127_1nd0s3` (the free in a `-db` archive), `bx_es2_1nd0` (in a `-subject` archive, not
+  mapped again), `x2g_ord_h1_1n1a5` (a query whose description table takes the archive's own
+  values, so it reads no range and reaches the merge), `x2g_ord_cut_1n1a5` (the plan's stop at the
+  first query's table, before the second query's free).
 
 - RPSBLAST `-use_sw_tback` with composition-based statistics (version 1.30, 2026-11-15, line PS
   item PS11c-3, Owner-delegated, line PS `DECISIONS.md` 63): a profile with two or more
@@ -4704,9 +4726,9 @@ file would differ, and NCBI's programs still could not open the database).
   copy and exits 0, and LOSAT writes the same (probe dup6 of D1a-4 fix round 2); an included profile
   of another record or of other letters that holds it is refused too ("... whose Seq-id NCBI BLAST+
   2.17.0's report finds in another record or other letters ...": NCBI shows that profile's letters
-  and length with the HSPs of the one out of the range; fix round 3, review C N4). RPSBLAST refuses before any report (its search of every query batch
-  comes before the reports; with `-outfmt` 0 to 4 after the prolog, which it writes before the
-  search since version 1.126); RPSTBLASTN after the reports of the query batches before. With several
+  and length with the HSPs of the one out of the range; fix round 3, review C N4). RPSBLAST and RPSTBLASTN refuse after
+  the reports of the query batches before (the first batch: after the prologs; line RL4 item
+  aux-k-zero-search). With several
   volumes a profile outside the range past that cut of the merged lists, which no report of NCBI's
   looks up, is NCBI's run: its HSPs count in outfmt 7's `# N hits found` (and in
   `PRE_FETCH_SEQS_LIMIT`'s count), as NCBI counts the whole merged set (probes r1_3v_fo3 and
@@ -4746,9 +4768,10 @@ file would differ, and NCBI's programs still could not open the database).
   LOSAT refuses (exit 1, "... where two gapped alignments of a query start past position ... is not
   supported by LOSAT's RPSBLAST") at the insertion that would make the node, after NCBI's end-point
   checks (which may drop the HSP or the leaf it meets): `BlastIntervalTree::try_add_hsp`, the stop
-  of TBLASTN's endless split of 1.18; RPSBLAST before any report (with `-outfmt` 0 to 4 after the prolog,
-  version 1.126), RPSTBLASTN after the reports of the query batches before (NCBI writes the batches
-  before, then fails). With at most one such
+  of TBLASTN's endless split of 1.18; RPSBLAST and RPSTBLASTN after the reports of the query
+  batches before (without the epilog; for the first batch after the outfmt 0 prolog) and the batch's
+  reader messages and search strategy request, the form of 1.40 (NCBI writes the batches before,
+  then fails; row `db.dl.rps.rej.b2.l0.7` for deltablast's domain search). With at most one such
   region in each tree NCBI ends, and LOSAT gives its bytes: the truncated extensions to the right
   and the diagonal table of `Lc` (fixture rows `db.rps.rej.l0`, `db.rpstbn.rej.l0`,
   `db.rps.rej.nm300`, `db.rpstbn.rej.nm300`, and the one-volume rows that end).
@@ -4776,9 +4799,10 @@ file would differ, and NCBI's programs still could not open the database).
   file's last memory page ... is not supported by LOSAT's RPSBLAST") an extension that reads its
   bytes past the last page (rule 3) or goes on past it, where `Lc` is the rows plus 2 or more: with
   `-xdrop_ungap 100000` and a query that matches the profiles to their end NCBI crashes (SIGSEGV,
-  exit status -11; probes p9_over of line RG D1a-4 and g9#1, `NSEQ 5`); RPSBLAST before any report
-  (with `-outfmt` 0 to 4 after the prolog, version 1.126), RPSTBLASTN after the reports of the query
-  batches before. Elsewhere `Lc` above the rows is NCBI's
+  exit status -11; probes p9_over of line RG D1a-4 and g9#1, `NSEQ 5`); RPSBLAST and RPSTBLASTN
+  after the reports of the query batches before (without the epilog; for the first batch after the
+  outfmt 0 prolog) and the batch's reader messages and search strategy request, the form of 1.40
+  (row `db.rps.rej.b2.over.7`). Elsewhere `Lc` above the rows is NCBI's
   search (its diagonal table of `Lc`; fixture rows `db.rps.rej.over`, `db.rps.rej.n5.over`,
   `db.rps.1v.n4.over.6`).
 
@@ -4903,11 +4927,10 @@ file would differ, and NCBI's programs still could not open the database).
   - `-convert` of an ascii counts file whose unit size line is 0 (or a multiple of 256) to `oascii`
     or `obinary`: NCBI's search for the size of its hash table never ends
     (`seq_masker_ostat_opt.cpp:217-223`).
-  - A counts file whose `##pct:` line holds a number that C++ libraries read differently (`inf`,
-    `nan`, a hexadecimal number, a number with letters after it, a number past the range of a
-    double), with `-convert` or a `-t_*_pct` option; and a `binary` or `obinary` file whose
-    `##pct:` line names 4294967295 or more as its largest count, where NCBI's table has no room for
-    it and its loop reads past the table.
+  - A `binary` or `obinary` counts file whose `##pct:` line names 4294967295 or more as its
+    largest count, where NCBI's table has no room for it and its loop reads past the table. (A
+    `##pct:` number that C++ libraries read differently, refused here until 2026-12-23, is read as
+    NCBI's Linux build reads it: the rule-2 item of `-mk_counts`, `-convert` and `-checkdup`.)
   - An optimized ascii counts file whose hash-parameter line leaves a value unread, which NCBI then
     checks uninitialised; an `obinary` file with units of 1 or 2 letters, whose empty array NCBI
     reads past. (A FASTA record of 4,294,967,296 letters or more, refused here until version 1.100,
@@ -6543,10 +6566,10 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   `db.x7.bp.qid.same.*`, `db.x7.bp.tail.*`, `db.x7.bp.qidx.same.f6`), and the organism report of
   a sequence without a taxid, or without a taxonomy database, are NCBI's bytes. Every program
   refuses after the reports of the query batches before (review 1 of line RG item X7-1, S5, and
-  review 2, S4), and psiblast's and deltablast's rounds refuse a difference of the next PSSM alone
-  after the round's report (deltablast's one-round `-save_pssm_after_last_round` after its batch's
-  reports, psiblast's after the found query's report and the saved PSSMs of the queries before it,
-  version 1.141, line RG item X7-1r, rows `db.x7.ps.*.i1.save.reject`). BLASTP and TBLASTN write
+  review 2, S4); psiblast's and deltablast's next PSSM, and the one that
+  `-save_pssm_after_last_round` saves, read the found query's letters as NCBI's do (the refusal of
+  version 1.141, line RG item X7-1r, is lifted by `PD-LOSAT-DATABASE-SEARCH #2022`; rows
+  `db.x7.ps.*.i1.save`, `db.x7.ps.save.sub` and `db.x7.dl.save.sub` hold NCBI's bytes). BLASTP and TBLASTN write
   the refused batch's prefetch texts before the refusal, as NCBI's (version 1.141: rows
   `db.x7.bp.tax.b1.f5.reject`, `db.x7.bp.tax.n2.f5.reject`, `db.x7.tn.tax.*`). A batch's prefetch
   leaves out the load of a sequence only where that load writes a text (a taxid in a run whose
@@ -6712,10 +6735,10 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   its lookup reads a header that holds a UTF8String while the run has not posted the warning, LOSAT refuses (a version 4 domain database, as
   for `-db`; row `db.x72c.dl.n1_lookup.f15`; where the run has posted it, as in `db.x72c.dl.n1_posted.f15`, the report is written). A query that repeats an earlier query's Seq-id in a run (`-parse_deflines`) uses its own record's Seq-loc id there, as NCBI does: for the lookup of the dropped query's id, in the Seq-aligns of `-outfmt` 8, 9 and 11 (rows `db.x72c.bp.r7b_e1.f8`, `db.x72c.bp.r7b_e3.f9` and `db.x72c.bp.r7b_e2.f11`), in `-outfmt` 17's SAM (row `db.x72c.bn.rd_sam.f17`) and in the reports above (decision XT-X7-2c-18). With rounds, a next batch whose first query matches the lead of the run that ends the batch before stays refused (NCBI gives that query a report of its own; row `db.x72c.dl.r7c_j4_i0.f15`). The refusal stays in BLASTX, TBLASTN and RPSTBLASTN (line RG-XT item X7-4),
   in the pairwise report (outfmt 0) and the query-anchored reports (outfmt 1 to 4, item X7-3) where version 1.156
-  (above) does not write the found query, with psiblast's `-phi_pattern`, with an
-  `-in_pssm` whose PSSM query has iupacaa letters in lower case (version 1.153), and in psiblast's and deltablast's next
-  PSSM, or the one they save, where the found query's letters differ over an HSP (item X7-2d, row
-  `db.ps15b4.r.msaq.it2.16`).
+  (above) does not write the found query, with psiblast's `-phi_pattern`, and with an
+  `-in_pssm` whose PSSM query has iupacaa letters in lower case (version 1.153); psiblast's and deltablast's next
+  PSSM, or the one they save, where the found query's letters differ over an HSP, reads those letters as NCBI's does
+  (item X7-2d's refusal, lifted by `PD-LOSAT-DATABASE-SEARCH #2022`; row `db.ps15b4.r.msaq.it2.16`).
   With `-subject` and `-parse_deflines` (line RG-XT item X7-6, Owner: 「Q-X76-15=A」 2026-11-30, decisions XT-X7-6-1 to
   XT-X7-6-3 of the line's record), a subject record that differs from a query of the run and that NCBI's scope finds as that
   query (by its own id, weakly, or by the display id of its description line) is no longer refused as a whole:
@@ -6732,8 +6755,10 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   `-outfmt 1` to `4` where NCBI's merge ends in `CAlnMixSegments`' infinite loop (exit 255, decision XT-X7-6-2 (2));
   `-outfmt 0` to `4` of TBLASTX, BLASTX and TBLASTN where NCBI writes the found query, until X7-6 PR 2 writes it
   through RG-KB's X7-3 PR-D writers; `-outfmt 11` of an own or weak find, where NCBI writes the query's Bioseq in the
-  subject's place of the archive, until X7-6 PR 3, after DBID #1936 (decision XT-X7-6-2 (1)); psiblast's next PSSM or
-  the one it saves where the found query's letters differ over an HSP, as with `-db`; and a record that several
+  subject's place of the archive, until X7-6 PR 3, after DBID #1936 (decision XT-X7-6-2 (1)); every `-subject` round of
+  psiblast and deltablast that makes a next PSSM or a saved one and finds such a record (LOSAT's limit, not NCBI's
+  behaviour: LOSAT's PSSM would read the `-subject` record's own letters, where NCBI reads the found query's; `-db`
+  no longer refuses this, `PD-LOSAT-DATABASE-SEARCH #2022`); and a record that several
   queries of the run give, for which NCBI's pick of the Bioseq is not determined.
 - A stored Seq-id with a byte outside ' ' to '~', and a stored title with such a byte in the
   cases narrowed by versions 1.120, 1.147 and 1.154 (line RG-KB items 9(b) and 9b-2, Owner-delegated:

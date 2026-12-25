@@ -2,16 +2,15 @@
 
 ## Supported Versions
 
-LOSAT v0.1.0 is published. Security fixes go to the latest patch release of the
-latest minor version (`v0.2.x` once v0.2.0 is released); until then, `v0.1.0` is
-supported on a best-effort basis. Older releases are not supported.
+LOSAT v0.2.0 is published. Security fixes go to the latest patch release of the
+latest minor version (currently `v0.2.x`). Older releases, including `v0.1.0`,
+are not supported.
 
 | Version | Supported |
 | --- | --- |
-| Latest patch of the latest minor release (`v0.2.x` once released) | Yes |
-| `v0.1.0` until v0.2.0 is released | Best effort |
+| Latest patch of the latest minor release (currently `v0.2.x`) | Yes |
 | `dev` branch snapshots | Best effort |
-| Older releases and snapshots | No |
+| Older releases (including `v0.1.0`) and snapshots | No |
 
 ## Reporting A Vulnerability
 

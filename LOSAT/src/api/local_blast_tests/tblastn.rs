@@ -732,7 +732,7 @@ fn a_subject_find_that_no_writer_makes_fails_the_call_under_fails_alone_too() {
         &std::fs::read(path(query)).expect("query"),
         &std::fs::read(path(subject)).expect("subject"),
     )
-    .map_err(|error| error.to_string())
+    .map_err(|error| crate::api::Error::from(error).to_string())
     .expect("inputs");
     // The call of `formats`: its error, its sinks and which formats failed alone.
     let call = |formats: &[&str], fails_alone: bool| {

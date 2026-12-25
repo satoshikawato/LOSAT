@@ -51,3 +51,19 @@ letters is kept in the repository; the commit is the one that added the files.
   four subjects of the same letters whose definition lines hold `lcl|Subject_<n>` after a `gi`, `gnl` or `ref` id (the fourth
   untitled); the nucleotide letters are the first 140 bases of `pd_sub_q.fna`, the origin of the 62 protein letters is not
   recorded; rows `pd.lcl.{blastp,blastn}.{5,15,16}`.
+- `pd_subjid_q.fna`, `pd_subjid_q.faa`, `pd_subjid_sq.fna`, `pd_subjid_pq.faa`, `pd_subjid_n.fna`, `pd_subjid_p.faa`,
+  `pd_subjid_x.faa`, `pd_subjid_lcl_n.fna`, `pd_subjid_lcl_p.faa`, `pd_subjid_lcl_x.faa` (2026-12-09): the queries
+  `../../blast_formatter/in/q.fa` and `../../blast_formatter/in/ps.faa` (`pd_subjid_q.fna`, `pd_subjid_q.faa`); the letters
+  of `../../blast_formatter/in/s.fa` titled `sq1 nucleotide query` (`pd_subjid_sq.fna`); the first 80 residues of the
+  longest stretch without a stop codon of its translations in the three forward frames, titled `pq1 protein query one`
+  (`pd_subjid_pq.faa`); one subject each, titled `s1 subject one`, whose ids are `gi|123456|lcl|Subject_1` (or
+  `gi|123456|lcl|s1` in the `lcl` files) and whose letters are those of `s.fa` (`.fna`), of `ps.faa` (`_p.faa`) or of
+  `pd_subjid_pq.faa` (`_x.faa`); rows `pd.subjid.*`. Written by a probe script that is not in the repository.
+- `pd_ord_o7_n.fna`, `pd_ord_o7_p.faa`, `pd_ord_o7_x.faa`, `pd_ord_oN_p.faa`, `pd_ord_ao_*`, `pd_ord_oa_*`, `pd_ord_nt_*`,
+  `pd_ord_t2b_*`, `pd_ord_gi_n.fna`, `pd_ord_lcl_n.fna`, `pd_ord_lcl_p.faa` (2026-12-23): one subject each with the letters
+  of `pd_subjid_n.fna` (`_n.fna`), `pd_subjid_p.faa` (`_p.faa`) or `pd_subjid_x.faa` (`_x.faa`) whose ids name a
+  database ordinal: `gnl|BL_ORD_ID|7` alone titled `s1 subject one` (`o7`), `gnl|BL_ORD_ID|1000000` (`oN`), after
+  `gb|AB000001.1|` (`gb|AAA00001.1|` in the protein files; `ao`) or before it (`oa`), after `gi|5|` (`gi`) or `lcl|x1`
+  (`lcl`), alone without a title (`nt`); `t2b` holds `gnl|BL_ORD_ID|1 s1 subject one` and then `s2 subject two`, whose
+  letters are the first three quarters of the first record's. The queries are the `pd_subjid_*` ones; rows `pd.ord.*`.
+  Written by a probe script that is not in the repository.

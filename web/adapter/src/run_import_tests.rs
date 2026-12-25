@@ -9,6 +9,8 @@ use super::*;
 use crate::emit::STREAM_DIAGNOSTICS;
 use crate::files::{self, KIND_SEARCH_STRATEGY};
 use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::thread::ThreadId;
 
 fn fixtures() -> String {
     concat!(
@@ -49,7 +51,18 @@ fn rows() -> Vec<(String, String, String, String)> {
 }
 
 /// Registers `bytes` as the strategy file `name` (chunks of 1,000 bytes) and returns its handle.
+/// The registry is the process's, the tests run side by side, and it refuses a name that is
+/// registered: a name is one test's (its thread's), which this checks whether or not the two run
+/// at the same time.
 fn register_strategy(name: &str, bytes: &[u8]) -> u32 {
+    static OWNERS: Mutex<BTreeMap<String, ThreadId>> = Mutex::new(BTreeMap::new());
+    let test = std::thread::current().id();
+    let owner = *OWNERS
+        .lock()
+        .unwrap()
+        .entry(name.to_string())
+        .or_insert(test);
+    assert_eq!(owner, test, "{name} is the strategy file of another test");
     let handle = files::begin(KIND_SEARCH_STRATEGY, name, bytes.len()).unwrap();
     for part in bytes.chunks(1000) {
         files::chunk(handle, part).unwrap();
@@ -98,6 +111,253 @@ fn run_imported(
     Ok(streams)
 }
 
+/// Stream `stream` of the last run (`run_imported`, `run`), which a run that failed has too.
+fn emitted_of(stream: u32) -> Vec<u8> {
+    crate::emit::EMITTED.with(|emitted| {
+        let emitted = emitted.borrow();
+        let own = emitted.iter().filter(|(of, _)| *of == stream);
+        own.flat_map(|(_, bytes)| bytes.iter().copied()).collect()
+    })
+}
+
+/// The rows `O.*` whose names `keep` takes, the name, the argv, NCBI's standard error and NCBI's
+/// standard output.
+#[allow(clippy::type_complexity)]
+fn order_rows(keep: impl Fn(&str) -> bool) -> Vec<(String, Vec<String>, String, Vec<u8>)> {
+    let table = std::fs::read_to_string(format!("{}/import_cases.tsv", fixtures())).unwrap();
+    let rows = table
+        .lines()
+        .map(|line| line.split('\t').collect::<Vec<&str>>());
+    rows.filter(|cells| cells[0].starts_with("O.") && keep(cells[0]))
+        .map(|cells| {
+            let words = cells[2].split(' ').map(str::to_string);
+            (
+                cells[0].to_string(),
+                std::iter::once(cells[1].to_string()).chain(words).collect(),
+                String::from_utf8(frozen(cells[5])).unwrap(),
+                frozen(cells[4]),
+            )
+        })
+        .collect()
+}
+
+/// An error of the arguments of a run that imports a strategy comes in the order of
+/// `SetOptionsForSavedStrategy` and after what NCBI's program has written by then (the import's
+/// warnings, the formatting handler's, those of the options that the strategy replaces), against
+/// NCBI BLAST+ 2.17.0's standard error of the same argv: `validate` has all of it in its error, and
+/// a run has the warnings on stream 3 and the error alone, and NCBI's standard output on stream 4:
+/// the error archive of `-outfmt 11` after an error of `-query_loc`, which the run's search writes.
+#[test]
+fn an_error_of_the_arguments_comes_in_the_command_lines_order() {
+    let rows = order_rows(|name| {
+        !name.contains("out")
+            && [
+                ".sub.fmt99",
+                ".only.fmt99",
+                ".queryloc.fmt99",
+                ".queryloc.noquery.f11",
+            ]
+            .iter()
+            .any(|end| name.ends_with(end))
+            || name.starts_with("O.blastn.db.only.useidx.")
+    });
+    assert_eq!(
+        rows.len(),
+        22,
+        "four rows of each program, two of -use_index"
+    );
+    let mut failed = Vec::new();
+    for (name, words, expected, output) in rows {
+        let file = words[2].replace("{ss}", &format!("{}/ss", fixtures()));
+        let handle = register_strategy("order.ss", &std::fs::read(file).unwrap());
+        let words: Vec<&str> = words
+            .iter()
+            .enumerate()
+            .map(|(at, word)| if at == 2 { "order.ss" } else { word.as_str() })
+            .collect();
+        let validated = crate::run::validate(&words).err();
+        if validated.as_deref() != Some(expected.as_str()) {
+            failed.push(format!("{name}: validate: {validated:?}, not {expected:?}"));
+        }
+        // The rows of the arguments before the inputs; a database is not read here.
+        if !name.contains(".db.") {
+            crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
+            let run = crate::run::run(&words, &[], &losat::api::QueryEnd::Input, &[]).err();
+            let written = String::from_utf8(emitted_of(STREAM_DIAGNOSTICS)).unwrap();
+            let whole = format!("{written}{}", run.as_deref().unwrap_or("no error"));
+            if whole != expected || run.is_some_and(|error| error.starts_with("Warning")) {
+                failed.push(format!("{name}: run: {whole:?}, not {expected:?}"));
+            }
+            let archive = emitted_of(crate::emit::STREAM_CUSTOM);
+            if archive != output {
+                failed.push(format!(
+                    "{name}: run's output: {:?}, not {:?}",
+                    String::from_utf8_lossy(&archive),
+                    String::from_utf8_lossy(&output)
+                ));
+            }
+        }
+        files::release(handle).unwrap();
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// TBLASTX writes its messages to the file of `-logfile`: after an import, an error of `-query_loc`
+/// that its search meets is in the file after the import's warnings, with nothing on the standard
+/// error, and the error archive of `-outfmt 11` is its output. NCBI BLAST+ 2.17.0 with the row
+/// `O.tblastx.sub.queryloc.noquery.f11` and `-logfile run.log`: exit status 3, the row's standard
+/// error in the file, the row's standard output; without `-outfmt 11` no output; with `-outfmt 99`
+/// (out of range) or `-outfmt 19` (AIRR, which TBLASTX does not write), which the run refuses
+/// before its search, the same file and no output (LOSAT's command line too; review 4 of line
+/// WPUB's strategy errors, S-a: the file was empty).
+#[test]
+fn tblastxs_logfile_holds_an_error_of_the_query_range_after_an_import() {
+    let rows = order_rows(|name| name == "O.tblastx.sub.queryloc.noquery.f11");
+    let [(name, words, expected, output)] = &rows[..] else {
+        panic!("one row: {rows:?}");
+    };
+    let file = words[2].replace("{ss}", &format!("{}/ss", fixtures()));
+    let handle = register_strategy("logged.ss", &std::fs::read(file).unwrap());
+    let mut logged: Vec<&str> = words.iter().map(String::as_str).collect();
+    logged[2] = "logged.ss";
+    logged.extend(["-logfile", "run.log"]);
+    let at = logged.iter().position(|word| *word == "-outfmt").unwrap();
+    let plain = [&logged[..at], &logged[at + 2..]].concat();
+    let refused = |outfmt| {
+        let mut words = logged.clone();
+        words[at + 1] = outfmt;
+        words
+    };
+    for (words, output) in [
+        (logged.clone(), output.clone()),
+        (plain, Vec::new()),
+        (refused("99"), Vec::new()),
+        (refused("19"), Vec::new()),
+    ] {
+        crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
+        let run = crate::run::run(&words, &[], &losat::api::QueryEnd::Input, &[]);
+        assert!(run.is_err(), "{name} {words:?}");
+        assert_eq!(emitted_of(STREAM_DIAGNOSTICS), b"", "{name} {words:?}");
+        let written = crate::zip::read(&emitted_of(STREAM_RUN_FILES));
+        let file = vec![(b"run.log".to_vec(), expected.as_bytes().to_vec())];
+        assert_eq!(written, file, "{name} {words:?}");
+        assert_eq!(
+            emitted_of(crate::emit::STREAM_CUSTOM),
+            output,
+            "{name} {words:?}"
+        );
+    }
+    files::release(handle).unwrap();
+}
+
+/// The thread count, which the command line checks before `-query_loc` (`threads_refused` in
+/// `started_command`): a build without the engine's parallel search, as this crate's tests and the
+/// serial module, refuses 4 threads in LOSAT's own words, which end the run before its search, with
+/// nothing in the file of `-logfile`; with 1 thread the search meets the error of `-query_loc` and
+/// writes it to the file. NCBI BLAST+ 2.17.0 searches with 1 or 4 threads: the file holds that
+/// error (95 bytes), exit status 3.
+#[cfg(not(feature = "threads"))]
+#[test]
+fn a_refused_thread_count_ends_a_run_of_an_import_before_its_query_range() {
+    let file = format!("{}/ss/tblastx.sub.ss", fixtures());
+    let handle = register_strategy("threads.ss", &std::fs::read(file).unwrap());
+    let range = losat::web_adapter::losat_text(
+        "BLAST engine error: Invalid specification of query location (start cannot be larger than stop)\n",
+    )
+    .into_owned();
+    let refused = "unsupported num_threads=4: this build does not support parallel search";
+    for (threads, error, log) in [("1", range.as_str(), range.as_str()), ("4", refused, "")] {
+        let words = [
+            "tblastx",
+            "-import_search_strategy",
+            "threads.ss",
+            "-query_loc",
+            "9-1",
+            "-num_threads",
+            threads,
+            "-logfile",
+            "run.log",
+        ];
+        crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
+        let run = crate::run::run(&words, &[], &losat::api::QueryEnd::Input, &[]);
+        assert_eq!(run.unwrap_err(), error, "{threads}");
+        assert_eq!(emitted_of(STREAM_DIAGNOSTICS), b"", "{threads}");
+        let written = crate::zip::read(&emitted_of(STREAM_RUN_FILES));
+        let file = vec![(b"run.log".to_vec(), log.as_bytes().to_vec())];
+        assert_eq!(written, file, "{threads}");
+    }
+    files::release(handle).unwrap();
+}
+
+/// The error of a subject input without records comes after the warnings that NCBI's program writes
+/// before it reads the subjects: those of the rows whose `-subject` is a missing file.
+#[test]
+fn an_error_of_the_subjects_comes_after_the_warnings_before_it() {
+    let rows = order_rows(|name| name.ends_with(".sub.descriptions.nosubject"));
+    assert_eq!(rows.len(), 5, "a row of each program");
+    let empty = losat::web_adapter::losat_bytes(b"BLAST engine error: Empty CBlastQueryVector");
+    let empty = String::from_utf8(empty.into_owned()).unwrap();
+    for (name, words, expected, _) in rows {
+        let file = words[2].replace("{ss}", &format!("{}/ss", fixtures()));
+        let handle = register_strategy("subjects.ss", &std::fs::read(file).unwrap());
+        let mut words: Vec<&str> = words.iter().map(String::as_str).collect();
+        words[2] = "subjects.ss";
+        let warnings: String = expected
+            .split_inclusive('\n')
+            .take_while(|line| line.starts_with("Warning: ["))
+            .collect();
+        assert!(warnings.contains("num_descriptions"), "{name}: {warnings}");
+        let error = crate::store::register_inputs(&words, b">q\nACGT\n", b"").unwrap_err();
+        assert_eq!(error, format!("{warnings}{empty}"), "{name}");
+        files::release(handle).unwrap();
+    }
+}
+
+/// LOSAT's own refusal of an input (a first line that is an accession) comes after the warnings that
+/// NCBI's program writes before it reads that input, with the command line's `Error: ` before it:
+/// the subjects', and the queries' after those of the options that the strategy replaces. The same
+/// argv without the strategy gives the refusal alone.
+#[test]
+fn a_refusal_of_the_inputs_comes_after_the_warnings_as_the_command_line_writes_it() {
+    let rows = order_rows(|name| name.ends_with(".sub.descriptions.nosubject"));
+    assert_eq!(rows.len(), 5, "a row of each program");
+    let imports = self::rows();
+    let (accession, record): (&[u8], &[u8]) = (b"NP_000001\n", b">r\nACGT\n");
+    for (name, words, expected, _) in rows {
+        let file = words[2].replace("{ss}", &format!("{}/ss", fixtures()));
+        let handle = register_strategy("refused.ss", &std::fs::read(file).unwrap());
+        let mut words: Vec<&str> = words.iter().map(String::as_str).collect();
+        words[2] = "refused.ss";
+        let plain = [&words[..1], &words[3..]].concat();
+        let error_of = |words: &[&str], query: &[u8], subject: &[u8]| {
+            crate::store::register_inputs(words, query, subject).unwrap_err()
+        };
+        let before_subjects: String = expected
+            .split_inclusive('\n')
+            .take_while(|line| line.starts_with("Warning: ["))
+            .collect();
+        let (_, _, _, replaced) = imports
+            .iter()
+            .find(|(program, ..)| program == words[0])
+            .expect("the import of the program's strategy");
+        let replaced = String::from_utf8(frozen(replaced)).unwrap();
+        for (query, subject, warnings) in [
+            (record, accession, before_subjects.clone()),
+            (accession, record, format!("{before_subjects}{replaced}")),
+        ] {
+            let alone = error_of(&plain, query, subject);
+            assert!(alone.contains("is not a defline"), "{name}: {alone}");
+            assert!(!alone.contains("Error: "), "{name}: {alone}");
+            assert_eq!(
+                error_of(&words, query, subject),
+                format!("{warnings}Error: {alone}"),
+                "{name}"
+            );
+        }
+        files::release(handle).unwrap();
+    }
+}
+
 #[test]
 fn a_registered_strategy_is_the_command_lines_import() {
     let rows = rows();
@@ -138,13 +398,251 @@ fn a_strategy_that_is_not_registered_is_a_file_that_is_not_accessible() {
     let error = crate::run::parse_imported(&words).err().unwrap();
     assert_eq!(
         error,
-        "Command line argument error: Argument \"import_search_strategy\". File is not accessible:  `missing.ss'"
+        "Command line argument error: Argument \"import_search_strategy\". File is not accessible:  `missing.ss'\n"
     );
-    // The standard input is no registered file either.
+}
+
+/// The standard input of a run is the null device: the strategy `-` reads no bytes and ends with
+/// NCBI's error for a file that is not a strategy, as the command line's with `</dev/null` (rows
+/// `E.*.stdin.*`).
+#[test]
+fn the_standard_input_of_a_run_is_empty() {
     let error = crate::run::parse_imported(&["blastp", "-import_search_strategy", "-"])
         .err()
         .unwrap();
-    assert!(error.contains("File is not accessible"), "{error}");
+    assert_eq!(
+        error,
+        String::from_utf8(frozen("4b99724f194e543c")).unwrap(),
+        "{error}"
+    );
+}
+
+/// `register_inputs` without `validate` gives the argv's first error, as `parse` gives it (the
+/// command line's): an unknown program's is the parser's message, before the program of the
+/// handles is read.
+#[test]
+fn register_inputs_gives_the_argvs_error_first() {
+    for words in [
+        &["nosuch"][..],
+        &[
+            "nosuch",
+            "-import_search_strategy",
+            "missing.ss",
+            "-outfmt",
+            "11",
+        ],
+        &["tblastx", "-query"],
+    ] {
+        let error = crate::run::parse(words).map(|_| ()).unwrap_err();
+        assert!(!error.contains("unknown program"), "{words:?}: {error}");
+        assert_eq!(
+            crate::store::register_inputs(words, b"", b"").err(),
+            Some(error),
+            "{words:?}"
+        );
+    }
+}
+
+/// The rows `E.<program>.<case>.f11` and `.f11spec` of `import_cases.tsv` whose import fails (an exit
+/// status other than 0), without `-out`: the row's name, the program, the words after it (the
+/// strategy files of `ss/` registered under `failed/`; `-`, the standard input, is empty in a run),
+/// and the files of NCBI's standard output and standard error.
+fn failed_import_rows() -> Vec<(String, String, Vec<String>, String, String)> {
+    let table = std::fs::read_to_string(format!("{}/import_cases.tsv", fixtures())).unwrap();
+    table
+        .lines()
+        .filter_map(|line| {
+            let cells: Vec<&str> = line.split('\t').collect();
+            let name = cells.first()?;
+            (name.starts_with("E.")
+                && (name.ends_with(".f11") || name.ends_with(".f11spec"))
+                && cells[3] != "0")
+                .then_some(())?;
+            let words = cells[2]
+                .split(' ')
+                .map(|word| word.replace("{ss}/", "failed/").replace("%20", " "))
+                .collect();
+            Some((
+                name.to_string(),
+                cells[1].to_string(),
+                words,
+                cells[4].to_string(),
+                cells[5].to_string(),
+            ))
+        })
+        .collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:327-332
+/// An import that fails ends the run at its start, as NCBI's `Run` ends: with `-outfmt 11` the
+/// output of the argv's own format (stream 4) is the command line's error archive, beside the
+/// error, which is the command line's standard error (the warnings before the error first, in the
+/// archive too: BLASTN's `-use_index true`); with `-outfmt "11 qseqid"` there is no archive, and
+/// `validate` and `register_inputs` give the error, which the start does not read inputs for. The
+/// run reads no input (the handles of `register_inputs` hold no records), a name that holds no
+/// file is the command line's file that is not accessible, and a dry run ends before the import,
+/// as the command line's (status 0, no output).
+#[test]
+fn an_import_that_fails_writes_the_command_lines_error_archive() {
+    let rows = failed_import_rows();
+    assert_eq!(
+        rows.len(),
+        34,
+        "a cut strategy, an unknown service, a missing file, a cut strategy with \
+         `-outfmt \"11 qseqid\"` and the empty standard input for each program, both taxid lists, \
+         BLASTN's cut strategy with `-use_index true` and either `-outfmt`, and BLASTN's standard \
+         input with `-outfmt \"11 qseqid\"`"
+    );
+    let mut registered = BTreeMap::new();
+    for (name, program, words, out, err) in rows {
+        for word in &words {
+            if let Some(file) = word.strip_prefix("failed/") {
+                registered.entry(word.clone()).or_insert_with(|| {
+                    let bytes = std::fs::read(format!("{}/ss/{file}", fixtures())).unwrap();
+                    register_strategy(word, &bytes)
+                });
+            }
+        }
+        let argv: Vec<&str> = std::iter::once(program.as_str())
+            .chain(words.iter().map(String::as_str))
+            .collect();
+        let archive = frozen(&out);
+        let error = String::from_utf8(frozen(&err)).unwrap();
+        assert!(crate::run::import_failure(&argv).is_some(), "{name}");
+        match crate::run::validate(&argv) {
+            Ok(_) => assert!(
+                !archive.is_empty(),
+                "{name}: validate passes the archive's run"
+            ),
+            Err(message) => {
+                assert!(archive.is_empty(), "{name}: validate refuses {message}");
+                assert_eq!(message, error, "{name}: validate");
+                assert!(!crate::run::inputs_together(&argv), "{name}");
+                assert_eq!(
+                    crate::store::register_inputs(&argv, b"", b"").err(),
+                    Some(error),
+                    "{name}: register_inputs"
+                );
+                continue;
+            }
+        }
+        assert!(crate::run::inputs_together(&argv), "{name}");
+        let (query, subject, response) = crate::store::register_inputs(&argv, b"", b"")
+            .unwrap_or_else(|message| panic!("{name}: {message}"));
+        crate::store::release(query).unwrap();
+        crate::store::release(subject).unwrap();
+        assert!(
+            response.matches("\"records\":[]").count() == 2,
+            "{name}: no input is read: {response}"
+        );
+        // The warnings before the error go to stream 3, and the run's error is the error alone.
+        let ended = run_imported(&argv, b"", b"").expect_err(&name);
+        let written = text(&emitted_of(STREAM_DIAGNOSTICS));
+        assert_eq!(
+            format!("{written}{ended}"),
+            error,
+            "{name}: the run's messages"
+        );
+        assert!(!ended.starts_with("Warning"), "{name}: {ended}");
+        assert_eq!(
+            text(&emitted_of(STREAM_CUSTOM)),
+            text(&archive),
+            "{name}: the error archive"
+        );
+        crate::emit::EMITTED.with(|emitted| {
+            for (stream, bytes) in emitted.borrow().iter() {
+                assert!(
+                    [
+                        STREAM_CUSTOM,
+                        STREAM_DIAGNOSTICS,
+                        crate::emit::STREAM_MESSAGES
+                    ]
+                    .contains(stream)
+                        || bytes.is_empty(),
+                    "{name}: stream {stream}"
+                );
+            }
+        });
+        // A dry run ends before the import.
+        let dry: Vec<&str> = argv.iter().copied().chain(["-dryrun"]).collect();
+        assert!(crate::run::validate(&dry).is_ok(), "{name}: dry run");
+        assert!(!crate::run::inputs_together(&dry), "{name}: dry run");
+        crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
+        assert_eq!(
+            run(&dry, &[], &QueryEnd::Input, &[]),
+            Ok(()),
+            "{name}: dry run"
+        );
+        crate::emit::EMITTED.with(|emitted| {
+            assert!(
+                emitted
+                    .borrow()
+                    .iter()
+                    .all(|(stream, bytes)| *stream == crate::emit::STREAM_MESSAGES
+                        || bytes.is_empty()),
+                "{name}: a dry run writes nothing"
+            )
+        });
+    }
+    for handle in registered.into_values() {
+        files::release(handle).unwrap();
+    }
+}
+
+/// The text of `bytes`, for a comparison whose failure shows it.
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// TBLASTX writes the run's messages and its error to the file of `-logfile`
+/// (`tblastx_writes_its_run_and_its_error_to_the_logfile`): the run of an import that fails writes
+/// the import's error there too, and nothing to the standard error (stream 3), beside the error
+/// archive of `-outfmt 11` (stream 4), as the command line does (row `E.tblastx.trunc_half.f11.log`:
+/// NCBI's file of `-logfile`, its standard output).
+#[test]
+fn a_failed_import_writes_its_error_to_the_logfile_of_tblastx() {
+    let table = std::fs::read_to_string(format!("{}/import_cases.tsv", fixtures())).unwrap();
+    let cells: Vec<&str> = table
+        .lines()
+        .find(|line| line.starts_with("E.tblastx.trunc_half.f11.log\t"))
+        .expect("the row")
+        .split('\t')
+        .collect();
+    let bytes = std::fs::read(format!("{}/ss/craft/blastn.trunc_half", fixtures())).unwrap();
+    let handle = register_strategy("logged/craft/blastn.trunc_half", &bytes);
+    let words: Vec<String> = cells[2]
+        .split(' ')
+        .map(|word| word.replace("{ss}/", "logged/").replace("{log}", "run.log"))
+        .collect();
+    let argv: Vec<&str> = std::iter::once(cells[1])
+        .chain(words.iter().map(String::as_str))
+        .collect();
+    let logged = frozen(cells[5]);
+    crate::run::validate(&argv).unwrap();
+    assert_eq!(
+        run_imported(&argv, b"", b"").err(),
+        Some(String::from_utf8(logged.clone()).unwrap())
+    );
+    assert_eq!(
+        text(&emitted_of(STREAM_CUSTOM)),
+        text(&frozen(cells[4])),
+        "the error archive"
+    );
+    assert_eq!(
+        text(&emitted_of(STREAM_DIAGNOSTICS)),
+        "",
+        "the standard error"
+    );
+    let files = crate::zip::read(&emitted_of(STREAM_RUN_FILES));
+    assert_eq!(
+        files
+            .iter()
+            .map(|(name, bytes)| (text(name), text(bytes)))
+            .collect::<Vec<_>>(),
+        vec![("run.log".to_string(), text(&logged))],
+        "the file of -logfile"
+    );
+    files::release(handle).unwrap();
 }
 
 #[test]
@@ -154,6 +652,54 @@ fn a_file_that_is_not_a_strategy_is_the_command_lines_error() {
         .err()
         .unwrap();
     assert!(error.contains("Failed to read search strategy"), "{error}");
+    files::release(handle).unwrap();
+}
+
+/// NCBI's refusal of a strategy is the command line's standard error with its line end: row
+/// `C.blastp.from.psiblast.pssm` (blastp refuses psiblast's strategy of a PSSM, exit status 3).
+#[test]
+fn ncbis_refusal_of_a_strategy_keeps_its_line_end() {
+    let table = std::fs::read_to_string(format!("{}/import_cases.tsv", fixtures())).unwrap();
+    let cells: Vec<&str> = table
+        .lines()
+        .find(|line| line.starts_with("C.blastp.from.psiblast.pssm\t"))
+        .expect("the row")
+        .split('\t')
+        .collect();
+    let bytes = std::fs::read(format!("{}/ss/psiblast.pssm.ss", fixtures())).unwrap();
+    let handle = register_strategy("pssm.ss", &bytes);
+    let error = crate::run::parse_imported(&["blastp", "-import_search_strategy", "pssm.ss"])
+        .err()
+        .unwrap();
+    let expected = String::from_utf8(frozen(cells[5])).unwrap();
+    assert!(expected.ends_with('\n'), "{expected}");
+    assert_eq!(error, expected);
+    files::release(handle).unwrap();
+}
+
+/// LOSAT's own refusal of a strategy (blastn refuses blastp's) after the import's warning of
+/// `-use_index true` is the command line's standard error: the warning, `Error: ` and the refusal,
+/// and a line end. Without the warning it is the refusal alone, as other errors of LOSAT's own.
+#[test]
+fn losats_refusal_of_a_strategy_after_the_imports_warning_ends_its_line() {
+    const INDEX_WARNING: &str =
+        "Warning: [blastn] Overriding megablast BLAST DB indexed options in saved strategy\n";
+    let bytes = std::fs::read(format!("{}/ss/blastp.sub.ss", fixtures())).unwrap();
+    let handle = register_strategy("other_program.ss", &bytes);
+    let words = [
+        "blastn",
+        "-import_search_strategy",
+        "other_program.ss",
+        "-parse_deflines",
+    ];
+    let alone = crate::run::parse_imported(&words).err().unwrap();
+    assert!(alone.contains("a search strategy of blastp"), "{alone}");
+    assert!(!alone.contains("Error: "), "{alone}");
+    assert!(!alone.ends_with('\n'), "{alone}");
+    let warned = crate::run::parse_imported(&[&words[..], &["-use_index", "true"]].concat())
+        .err()
+        .unwrap();
+    assert_eq!(warned, format!("{INDEX_WARNING}Error: {alone}\n"));
     files::release(handle).unwrap();
 }
 
@@ -170,8 +716,8 @@ fn a_strategy_of_another_program_runs_as_on_the_command_line() {
         .split('\t')
         .collect();
     let bytes = std::fs::read(format!("{}/ss/tblastx.sub.ss", fixtures())).unwrap();
-    let handle = register_strategy("tblastx.sub.ss", &bytes);
-    let words = ["blastn", "-import_search_strategy", "tblastx.sub.ss"];
+    let handle = register_strategy("another.ss", &bytes);
+    let words = ["blastn", "-import_search_strategy", "another.ss"];
     let (program, _, _) = crate::run::parse_imported(&words).unwrap();
     assert_eq!(program.name(), "tblastx", "the strategy's program runs");
     let streams = run_imported(&words, b"", b"").unwrap();
@@ -252,8 +798,13 @@ fn validate_takes_the_hit_list_size_of_an_imported_strategy() {
             for own in [&[][..], &["-outfmt", "6"]] {
                 let words = [&[program, "-import_search_strategy", "hitlist.ss"][..], own].concat();
                 let validated = crate::run::validate(&words).err();
-                if validated.as_deref() != Some(error) {
-                    failed.push(format!("{words:?} (HitlistSize {size}): {validated:?}"));
+                // The run's messages come before its error; `validate` has them in its error.
+                let run = run_imported(&words, b"", b"").err();
+                let before = String::from_utf8(emitted_of(STREAM_DIAGNOSTICS)).unwrap();
+                if run.as_deref() != Some(error) || validated != Some(format!("{before}{error}")) {
+                    failed.push(format!(
+                        "{words:?} (HitlistSize {size}): {validated:?}, {before:?} {run:?}"
+                    ));
                 }
             }
             files::release(handle).unwrap();
@@ -283,8 +834,8 @@ fn a_strategy_of_a_database_is_a_run_of_db() {
     );
     assert!(text.contains("\"tests/db_search/arch_snucl\""));
     let text = text.replace("\"tests/db_search/arch_snucl\"", &format!("\"{database}\""));
-    let handle = register_strategy("blastn.db.ss", text.as_bytes());
-    let words = ["blastn", "-import_search_strategy", "blastn.db.ss"];
+    let handle = register_strategy("database.ss", text.as_bytes());
+    let words = ["blastn", "-import_search_strategy", "database.ss"];
     assert!(crate::run::searches_database(&words));
     assert!(crate::run::start_json(&words)
         .unwrap()
@@ -814,7 +1365,8 @@ fn the_archive_holds_the_warnings_of_the_strategys_overridden_inputs() {
         let text = std::fs::read_to_string(format!("{}/ss/{file}", fixtures())).unwrap();
         let database = cells[0].contains(".db.");
         assert_eq!(text.contains(relative), database, "{file}");
-        let handle = register_strategy(file, text.replace(relative, &absolute).as_bytes());
+        let name = format!("overridden/{file}");
+        let handle = register_strategy(&name, text.replace(relative, &absolute).as_bytes());
         let (archive, diagnostics) = (frozen(cells[4]), frozen(cells[5]));
         // The archive's text wraps its strings, the longer name at another place.
         let unwrapped = |bytes: &[u8]| {
@@ -825,7 +1377,7 @@ fn the_archive_holds_the_warnings_of_the_strategys_overridden_inputs() {
             (&args[2..], STREAM_CUSTOM),
             (&args[2..args.len() - 2], STREAM_ARCHIVE),
         ] {
-            let words = [&[cells[1], args[0], file][..], own].concat();
+            let words = [&[cells[1], args[0], &name][..], own].concat();
             let streams = run_imported(&words, &input("-query"), &input("-subject"))
                 .unwrap_or_else(|error| panic!("{words:?}: {error}"));
             let stream = |id: u32| streams.get(&id).map_or(&[][..], Vec::as_slice);
@@ -841,6 +1393,51 @@ fn the_archive_holds_the_warnings_of_the_strategys_overridden_inputs() {
         files::release(handle).unwrap();
     }
     assert_eq!(rows, 10, "the rows I.<program>.<sub or db>.own.f11");
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// The archive of a run that searches the strategy's own subjects lists them as the file has them
+/// (their ids, descriptors and letter coding), with `-parse_deflines` too, as NCBI's does: stream
+/// 4 of an argv of `-outfmt 11` and stream 13 of one without it are NCBI's `-outfmt 11`, and
+/// stream 3 NCBI's standard error (the rows `D.*` that name no `-query`).
+#[test]
+fn the_archive_holds_the_strategys_own_subjects() {
+    let table = std::fs::read_to_string(format!("{}/import_cases.tsv", fixtures())).unwrap();
+    let (mut rows, mut failed) = (0, Vec::new());
+    for line in table.lines() {
+        let cells: Vec<&str> = line.split('\t').collect();
+        let args: Vec<&str> = cells
+            .get(2)
+            .map_or_else(Vec::new, |args| args.split(' ').collect());
+        if !cells[0].starts_with("D.") || args.contains(&"-query") {
+            continue;
+        }
+        rows += 1;
+        assert_eq!(args[2..4], ["-outfmt", "11"], "{line}");
+        let file = args[1].strip_prefix("{ss}/").unwrap();
+        let bytes = std::fs::read(format!("{}/ss/{file}", fixtures())).unwrap();
+        let name = format!("subjects/{file}");
+        let handle = register_strategy(&name, &bytes);
+        let (archive, diagnostics) = (frozen(cells[4]), frozen(cells[5]));
+        for (own, place) in [(&args[2..], STREAM_CUSTOM), (&args[4..], STREAM_ARCHIVE)] {
+            let words = [&[cells[1], args[0], &name][..], own].concat();
+            let streams =
+                run_imported(&words, b"", b"").unwrap_or_else(|error| panic!("{words:?}: {error}"));
+            let stream = |id: u32| streams.get(&id).map_or(&[][..], Vec::as_slice);
+            if stream(place) != archive {
+                failed.push(format!("{words:?}: stream {place} is NCBI's -outfmt 11"));
+            }
+            if stream(STREAM_DIAGNOSTICS) != diagnostics {
+                let stderr = String::from_utf8_lossy(stream(STREAM_DIAGNOSTICS));
+                failed.push(format!("{words:?}: stream 3 is NCBI's: {stderr}"));
+            }
+        }
+        files::release(handle).unwrap();
+    }
+    assert_eq!(
+        rows, 15,
+        "the rows D.<program>.<sub.pd, subown or subown.pd>"
+    );
     assert!(failed.is_empty(), "{failed:#?}");
 }
 

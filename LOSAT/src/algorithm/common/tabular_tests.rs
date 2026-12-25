@@ -24,6 +24,7 @@ fn query(local_id: &'static str) -> QueryRecordRef<'static> {
         title: b"query title",
         length: 148,
         letters: b"ACGT",
+        source: None,
     }
 }
 

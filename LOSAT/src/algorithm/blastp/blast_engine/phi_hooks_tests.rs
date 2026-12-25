@@ -657,6 +657,7 @@ fn a_phi_reports_lookups_follow_the_pattern_occurrences() {
     use crate::report::db_subject::{
         AfterThrow, CallReads, FormatThrow, FoundInstead, HitLoad, LookupFailure, RunThrow,
     };
+    use crate::report::tabular::SubjectFetch;
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/db/prot_v4");
     let db = super::super::database::BlastpDatabase::open(
         path.to_str().expect("fixture path is UTF-8"),
@@ -750,20 +751,226 @@ fn a_phi_reports_lookups_follow_the_pattern_occurrences() {
         &[0..1],
         (|_| 2, |_| false),
     );
-    let load = |phi: Option<&PhiCall>| {
+    let load_by = |phi: Option<&PhiCall>, rows: SubjectFetch| {
         let (loads, _) = titles.hit_loads(
             (None, 0, 0),
-            (&hit_lists, phi),
+            (
+                &hit_lists,
+                phi,
+                &crate::algorithm::blastp::seqalign::EngineCounts::of_call(phi.is_some()),
+            ),
             &prefetch,
             (
-                FormatThrow::Writes(RunThrow::every_row(AfterThrow::EndsReport)),
+                FormatThrow::Writes(RunThrow {
+                    rows,
+                    bioseq_rows: rows,
+                    ..RunThrow::every_row(AfterThrow::EndsReport)
+                }),
                 &CallReads::default(),
             ),
             |_| Default::default(),
         );
         (loads.load(found), loads.load(thrown))
     };
+    let load = |phi: Option<&PhiCall>| load_by(phi, SubjectFetch::Every);
     assert_eq!(load(Some(&phi)), (HitLoad::Loaded, HitLoad::Throws));
     // Another call's report is its one hit list, in its order.
     assert_eq!(load(None), (HitLoad::Unread, HitLoad::Throws));
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-904
+    // Line DBID hlb-b3-db: a table that reads the subjects for `nident` alone reads none of
+    // PHI-BLAST's, whose rows print the Seq-align's count, 0 (`EngineCounts::of_call`), whatever
+    // the HSPs' own: no lookup, so none throws and none loads a record for a later round (NCBI
+    // 2.17.0, db.hlb.ps.phi.m1.i2.ni). Another call's rows of HSPs with identities read them.
+    assert_eq!(
+        load_by(Some(&phi), SubjectFetch::WithIdentities),
+        (HitLoad::Loaded, HitLoad::Unread)
+    );
+    assert_eq!(load_by(None, SubjectFetch::WithIdentities), load(None));
+}
+
+/// A list of one HSP of subject `oid` (also its rank) with E-value `e_value` and 10 identities, of
+/// the pattern occurrence `occurrence` (0-based) where one is given
+/// (`BlastpHsp::with_phi_occurrence`).
+fn subject_list(oid: u32, e_value: f64, occurrence: Option<usize>) -> BlastpHspList {
+    let mut hsp = BlastpHsp {
+        identity: 100.0,
+        length: 10,
+        mismatch: 0,
+        gapopen: 0,
+        q_start: 1,
+        q_end: 10,
+        s_start: 1,
+        s_end: 10,
+        gapped_q_start: 0,
+        gapped_s_start: 0,
+        e_value,
+        bit_score: 30.0,
+        num_ident: 10,
+        query_context: 0,
+        query_frame: 0,
+        subject_frame: 0,
+        query_length: 20,
+        q_idx: 0,
+        s_idx: oid,
+        raw_score: 60,
+        gap_info: None,
+        num_positives: 10,
+        comp_adjustment_method: 0,
+        seqalign_ends_from_ops: false,
+        engine_uncounted: false,
+        num: 1,
+    };
+    if let Some(occurrence) = occurrence {
+        hsp = hsp.with_phi_occurrence(PhiOccurrenceIndex::new(occurrence));
+    }
+    BlastpHspList {
+        oid,
+        query_index: 0,
+        hsps: vec![hsp],
+        best_evalue: e_value,
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-904
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1199-1203
+// Line DBID hlb-b3-db: the rows of a table read the subject by the identities that they print, the
+// Seq-align's count (`EngineCounts::num_ident`): none of PHI-BLAST's (0 for every HSP, whatever
+// its own count), the engine's count of another call's HSP, also where a recount replaced it.
+// The walks of the rows' reads (`ListedTitles::fetched_ranks`) take the same.
+#[test]
+fn the_rows_read_the_subjects_by_the_identities_that_they_print() {
+    use crate::algorithm::blastp::seqalign::EngineCounts;
+    use crate::report::tabular::SubjectFetch;
+    let mut hit_list = BlastpHitList::new(10);
+    hit_list.update(subject_list(0, 1e-10, None));
+    hit_list.update(subject_list(1, 1e-5, None));
+    let hit_lists = vec![Some(hit_list)];
+    let ranks = |rows: SubjectFetch, counts: &EngineCounts| {
+        super::super::database::ListedTitles::fetched_ranks((&hit_lists, 0), rows, counts)
+            .collect::<Vec<_>>()
+    };
+    let phi = EngineCounts::of_call(true);
+    assert_eq!(
+        ranks(SubjectFetch::WithIdentities, &phi),
+        Vec::<usize>::new()
+    );
+    assert_eq!(ranks(SubjectFetch::Every, &phi), [0, 1]);
+    let mut other = EngineCounts::of_call(false);
+    assert_eq!(ranks(SubjectFetch::WithIdentities, &other), [0, 1]);
+    // The engine counted no identity of subject 0's HSP; the recount shows 10.
+    other.keep((0, 0, 0), (0, 0));
+    assert_eq!(ranks(SubjectFetch::WithIdentities, &other), [1]);
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:290-310
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450
+// Line DBID hlb-b3-db: NCBI makes round 2's PSSM from the first result of PHI-BLAST's round 1, the
+// first pattern occurrence's, and reads the subjects of its included Seq-aligns alone: a subject
+// below `-inclusion_ethresh` that only occurrence 2 found is not read (`PhiCall::pssm_input`, the
+// one producer of the PSSM's input and of its reads).
+#[test]
+fn a_phi_pssm_reads_the_first_occurrences_subjects_alone() {
+    use super::super::report_prep::RecordReads;
+    let pattern = std::sync::Arc::new(
+        crate::algorithm::phi_search::pattern::PhiPattern::compile(b"G-K-S").unwrap(),
+    );
+    let batches = vec![PhiBatch {
+        queries: 0..1,
+        searched: 0,
+    }];
+    let phi = phi_call(&pattern, &["MKAGKSTLLWGKSAA"], batches, None);
+    assert_eq!(phi.occurrences(0), 2);
+    // Subject 0 (E 1e-30, below the threshold) found by occurrence `of_0`, subject 1 (E 1.0) by
+    // `of_1`.
+    let hit_lists = |of_0: usize, of_1: usize| {
+        let mut hit_list = BlastpHitList::new(10);
+        hit_list.update(subject_list(0, 1e-30, Some(of_0)));
+        hit_list.update(subject_list(1, 1.0, Some(of_1)));
+        vec![Some(hit_list)]
+    };
+    let pssm_reads = |hit_lists: &[Option<BlastpHitList>], phi: Option<&PhiCall>| {
+        let mut reads = RecordReads::prefetched(hit_lists, |_| true);
+        reads.add_pssm_reads((hit_lists, phi), (0.002, false));
+        reads.pssm_reads(0..1, false).collect::<Vec<_>>()
+    };
+    let second_finds_0 = hit_lists(1, 0);
+    let input = PhiCall::pssm_input(Some(&phi), &second_finds_0);
+    assert_eq!(
+        input[0]
+            .iter()
+            .flat_map(|list| list.hsplist_array.iter().map(|hsp_list| hsp_list.oid))
+            .collect::<Vec<_>>(),
+        [1]
+    );
+    assert_eq!(pssm_reads(&second_finds_0, Some(&phi)), Vec::<usize>::new());
+    assert_eq!(pssm_reads(&hit_lists(0, 1), Some(&phi)), [0]);
+    // Another call's PSSM (a later round's) is made from its hit list.
+    assert_eq!(pssm_reads(&second_finds_0, None), [0]);
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:290-310
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450
+// Line DBID hlb-b3-db fix round 1 (review B1): where the batch reads one by one with `taxdb.bti` on
+// the search path, the loads of PHI-BLAST's round-1 PSSM are its reads, of the first pattern
+// occurrence's included subjects in their order (`QueryLoads::ranks`, made from
+// `PhiCall::pssm_input`), whatever the merged hit list that the reports show after the formatter's
+// cut: with occurrence 1 shorter than that list LOSAT stopped with an internal error, and where the
+// lengths agreed (`-max_target_seqs 1`) it loaded the merged list's subject (rows
+// db.phi.b.x2.tx.tk.it2.13, .14, db.hlb.ps.phi.m1.i2.e15.tx).
+#[test]
+fn a_phi_pssm_loads_the_first_occurrences_reads_in_their_order() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/db/prot_v4");
+    let db = super::super::database::BlastpDatabase::open(
+        path.to_str().expect("fixture path is UTF-8"),
+        &crate::blastinput::ncbi_environment::ApplicationSettings::default(),
+        "BLASTP",
+    )
+    .unwrap();
+    let pattern = std::sync::Arc::new(
+        crate::algorithm::phi_search::pattern::PhiPattern::compile(b"G-K-S").unwrap(),
+    );
+    let batches = vec![PhiBatch {
+        queries: 0..1,
+        searched: 0,
+    }];
+    let phi = phi_call(&pattern, &["MKAGKSTLLWGKSAA"], batches, None);
+    assert_eq!(phi.occurrences(0), 2);
+    // Subject 0 (E 1e-30) found by occurrence 2 alone, subject 1 (E 1e-20) by occurrence 1: both
+    // below the threshold, so the merged list's PSSM would read both.
+    let mut merged = BlastpHitList::new(10);
+    merged.update(subject_list(0, 1e-30, Some(1)));
+    merged.update(subject_list(1, 1e-20, Some(0)));
+    let mut hit_lists = vec![Some(merged)];
+    let listed =
+        super::super::database::ListedSubjects::read(&db, &mut hit_lists, &mut []).unwrap();
+    let titles = listed.read_titles(&db, &hit_lists, &[0]).unwrap();
+    let ranks = hit_lists[0]
+        .iter()
+        .flat_map(|list| list.hsplist_array.iter().map(|hsp_list| hsp_list.oid))
+        .collect::<Vec<_>>();
+    assert_eq!(ranks, [0, 1]);
+    // PRE_FETCH_SEQS_LIMIT=0: the batch reads its subjects one by one.
+    let prefetch = crate::algorithm::common::database::BatchPrefetch::at(
+        Some(0),
+        crate::algorithm::common::database::PrefetchFormat::of(6, false),
+        1,
+        0,
+        &[0..1],
+        (|_| 2, |_| false),
+    );
+    // The reads whose loads the PSSM makes after the query's report, in their order (`taxdb.bti` on
+    // the search path: `taxids`).
+    let loads = |phi: Option<&PhiCall>| -> Result<Vec<u32>, String> {
+        let reads = titles
+            .pssm_reads(&db, (&hit_lists, phi), &prefetch, 0.002, (true, false))
+            .map_err(|error| error.to_string())?;
+        let texts = titles
+            .pssm_load_texts(&db, &reads, 0)
+            .map_err(|error| error.to_string())?;
+        Ok(texts.into_iter().map(|(rank, _)| rank).collect())
+    };
+    assert_eq!(loads(Some(&phi)), Ok(vec![1]));
+    // Another call's PSSM (a later round's) reads its hit list's included subjects in their order,
+    // also those beyond the formatter's cut.
+    assert_eq!(loads(None), Ok(vec![0, 1]));
 }

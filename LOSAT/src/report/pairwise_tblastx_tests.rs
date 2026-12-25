@@ -153,6 +153,7 @@ fn rows_text(query: &str, subject: &str, q_start: usize, s_start: usize, line: u
         subject,
         Default::default(),
         None,
+        &[],
         &config,
         &PlainRows,
     )
@@ -204,6 +205,8 @@ fn end_gaps_are_spaces_and_rows_without_letters_are_left_out() {
     assert_eq!(text, expected);
 }
 
+/// A TBLASTX search's row of an HSP in a linked set of `sum_n` (`BlastHSP::num`, as
+/// `PairwiseRows` gives it).
 fn tblastx_hit(sum_n: i32) -> PairwiseHit {
     let query: String = "ACDEFGHIKL".repeat(6) + "M";
     let subject: String = "ACDEFGHIKL".repeat(6) + "N";
@@ -242,9 +245,9 @@ fn tblastx_hit(sum_n: i32) -> PairwiseHit {
         subject_length: Some(400),
         subject_title: None,
         comp_adjust_method: None,
-        sum_n: Some(sum_n),
-        subject_stored_gaps: Vec::new(),
-        query_stored_gaps: Vec::new(),
+        sum_n: Some(SumN::Linked(sum_n)),
+        subject_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
+        query_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
         query_case: Default::default(),
         seqalign_num_ident: 60,
         edge: crate::report::pairwise::PairwiseEdge::Normal,
@@ -293,6 +296,7 @@ fn tblastx_reports_of_consecutive_query_ranges_are_the_whole_report() {
         epilog: true,
         parsed_subjects: Vec::new(),
         subject_sources: Vec::new(),
+        subject_oids: None,
         sum_stats: true,
     };
     // The prolog, which the search writes before the first query batch (`run_impl`'s
@@ -400,20 +404,42 @@ fn tblastx_reports_of_consecutive_query_ranges_are_the_whole_report() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3593-3606 and 310-332: Expect(n)
-// only for a linked set of two or more, both frames, no Strand line.
+// for a Seq-align's "sum_n" score n above 0 (a search's linked set of two or more, an archive's
+// score of 1), the method of a "comp_adjustment_method" score, both frames, no Strand line.
 #[test]
 fn tblastx_hsp_info_prints_the_linked_set_and_both_frames() {
     let mut out = Vec::new();
-    write_tblastx_hsp_info(&mut out, &tblastx_hit(4)).unwrap();
+    write_tblastx_hsp_info(&mut out, &tblastx_hit(4), false).unwrap();
     assert_eq!(
         String::from_utf8(out).unwrap(),
         " Score = 120 bits (255),  Expect(4) = 2e-30\n Identities = 60/61 (98%), Positives = 60/61 (98%), Gaps = 0/61 (0%)\n Frame = -2/+3\n\n"
     );
     let mut out = Vec::new();
-    write_tblastx_hsp_info(&mut out, &tblastx_hit(1)).unwrap();
+    write_tblastx_hsp_info(&mut out, &tblastx_hit(1), false).unwrap();
     assert!(String::from_utf8(out)
         .unwrap()
         .starts_with(" Score = 120 bits (255),  Expect = 2e-30\n"));
+    // blast_formatter's row of an archive's Seq-align whose "sum_n" score is 1.
+    let mut out = Vec::new();
+    let archived = PairwiseHit {
+        sum_n: Some(SumN::Score(1)),
+        ..tblastx_hit(1)
+    };
+    write_tblastx_hsp_info(&mut out, &archived, false).unwrap();
+    assert!(String::from_utf8(out)
+        .unwrap()
+        .starts_with(" Score = 120 bits (255),  Expect(1) = 2e-30\n"));
+    // blast_formatter's row of an archive's Seq-align with a "comp_adjustment_method" score:
+    // the score line ends with its method, as every program's does.
+    let mut out = Vec::new();
+    let adjusted = PairwiseHit {
+        comp_adjust_method: Some(2),
+        ..tblastx_hit(4)
+    };
+    write_tblastx_hsp_info(&mut out, &adjusted, false).unwrap();
+    assert!(String::from_utf8(out).unwrap().starts_with(
+        " Score = 120 bits (255),  Expect(4) = 2e-30, Method: Compositional matrix adjust.\n"
+    ));
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:230,305,358 and c++/src/objtools/align_format/showalign.cpp:1598-1626: 60
@@ -1065,6 +1091,7 @@ fn blastx_query_warnings_follow_the_reports_before_them() {
         sum_stats: false,
         num_descriptions: 500,
         num_alignments: 0,
+        subject_mapper: true,
     };
     let posts: Vec<crate::report::diag_log::Posts> = [&b""[..], b"W1\n", b"W2\n"]
         .map(|lines| crate::report::diag_log::Posts::of_lines(lines.to_vec()))
@@ -1299,7 +1326,7 @@ fn a_title_of_unknown_encoding_is_unknown_and_its_alignments_are_skipped() {
     write_subject_alignments_part(
         &mut out,
         None,
-        0,
+        (0, AlignIds::NONE),
         &[],
         &titles[&0],
         false,
@@ -1469,7 +1496,7 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
         false,
         &parsed,
         None,
-        1,
+        (1, AlignIds::NONE),
         &hits[&1],
         &[1, 2],
         0..2,
@@ -1577,8 +1604,11 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
         html: None,
         section: None,
         unconverted: None,
+        global: false,
         table_values: Vec::new(),
         seq_scores: Vec::new(),
+        strandless_query_rows: Vec::new(),
+        unlettered_segments: Vec::new(),
         seq_align_ids: Vec::new(),
         rows_nucleotide: None,
     };
@@ -1594,6 +1624,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
             &subject_titles,
             &parsed,
             &[],
+            None,
             &report,
             Some(&gapped_k),
             None,
@@ -1646,6 +1677,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
                 &subject_titles,
                 &parsed,
                 &[],
+                None,
                 &crate::report::db_subject::HitLoads::default(),
                 &report,
                 None,
@@ -1771,6 +1803,7 @@ fn an_unreadable_query_writes_one_line_for_each_hsp_with_the_subjects_id() {
             &subject_titles,
             &parsed,
             &[],
+            None,
             &crate::report::db_subject::HitLoads::default(),
             &report,
             None,
@@ -1799,7 +1832,13 @@ fn an_unreadable_query_writes_one_line_for_each_hsp_with_the_subjects_id() {
         .to_vec()
     };
     // A `-subject` set: the record's position.
-    let records = write(Some(UnreadableQuery::default()), 1);
+    let records = write(
+        Some(UnreadableQuery {
+            oids: None,
+            program: "PSIBLAST".into(),
+        }),
+        1,
+    );
     assert_eq!(
         lines(&records),
         skipped(["Subject_1", "Subject_1", "Subject_2"])
@@ -1808,6 +1847,7 @@ fn an_unreadable_query_writes_one_line_for_each_hsp_with_the_subjects_id() {
     let database = write(
         Some(UnreadableQuery {
             oids: Some(Arc::from([45_u32, 481])),
+            program: "PSIBLAST".into(),
         }),
         2,
     );
@@ -1929,6 +1969,7 @@ fn psiblast_round_two_part_table_shows_zero_when_all_bit_scores_are_negative() {
         &subject_titles,
         &parsed,
         &[],
+        None,
         &crate::report::db_subject::HitLoads::default(),
         &report,
         None,
@@ -2093,6 +2134,7 @@ fn psiblast_html_two_part_table_restarts_rank_reads_empty_part_and_epilog_ends_h
             &subject_titles,
             &parsed,
             &[],
+            None,
             &HitLoads::default(),
             &report,
             None,

@@ -75,7 +75,7 @@ fn subject_hsps_at(
     rows: &[(u32, u32, u32, u32, u32, i8, &str)],
     subject_offset: u64,
 ) -> Hsps {
-    let mut hsps = Hsps::of_translated_query();
+    let mut hsps = Hsps::of_translated_query(query_len);
     let mut segments = Segments::default();
     for &(subject, qstart, qend, sstart, send, qframe, btop) in rows {
         let hit = hit(
@@ -121,40 +121,46 @@ fn section(probe: &Probe, rows: &[(u32, u32, u32, u32, i8, &str)], format: u8) -
     String::from_utf8(out).expect("ASCII")
 }
 
-// f0616.d.nd0.f1: the HSP of length 0 (frame -2, query row from 49) has a Dense-seg without widths, merged in the group of frame +1 as a query row of its own frame (`x_SetSeqFrame`), which shows nothing; the other groups as without it.
-#[test]
-fn blastx_hsp_of_length_0_joins_the_frame_plus_one_group() {
+/// A probe's HSPs as `hsps` takes them.
+type ProbeRows = &'static [(u32, u32, u32, u32, i8, &'static str)];
+
+/// The probe f0616 and its HSPs.
+fn f0616() -> (Probe, ProbeRows) {
     let probe = Probe {
         query: b"CTATCCACAGAACAATTCACTGCAAGGCACCGGTGCATAATAGCAATTTAGCACCT",
         subject: b"YMRFMMEYCHE",
     };
-    let got = section(
-        &probe,
-        &[
-            (41, 27, 5, 9, -1, "IM1HERY1"),
-            (18, 23, 8, 9, 3, "HY1"),
-            (45, 40, 9, 10, -3, "1YH"),
-            (24, 16, 9, 11, -3, "1SH1"),
-            (49, 38, 3, 6, -2, "KRLFLMLM"),
-            (49, 50, 3, 2, -2, ""),
-            (37, 35, 9, 9, -2, "1"),
-            (12, 7, 8, 9, -3, "FY1"),
-            (38, 36, 2, 2, -1, "1"),
-            (34, 36, 9, 9, 1, "1"),
-            (13, 18, 3, 4, 1, "QR1"),
-            (18, 20, 10, 10, 3, "1"),
-            (36, 38, 10, 10, 3, "1"),
-            (35, 33, 10, 10, -1, "1"),
-            (42, 40, 8, 8, -3, "1"),
-            (14, 12, 9, 9, -1, "1"),
-            (32, 30, 3, 3, -1, "1"),
-            (28, 30, 10, 10, 1, "1"),
-            (13, 18, 7, 8, 1, "QEFY"),
-            (31, 33, 3, 3, 1, "1"),
-            (25, 20, 6, 7, -2, "LMQE"),
-        ],
-        1,
-    );
+    let rows: &[(u32, u32, u32, u32, i8, &str)] = &[
+        (41, 27, 5, 9, -1, "IM1HERY1"),
+        (18, 23, 8, 9, 3, "HY1"),
+        (45, 40, 9, 10, -3, "1YH"),
+        (24, 16, 9, 11, -3, "1SH1"),
+        (49, 38, 3, 6, -2, "KRLFLMLM"),
+        (49, 50, 3, 2, -2, ""),
+        (37, 35, 9, 9, -2, "1"),
+        (12, 7, 8, 9, -3, "FY1"),
+        (38, 36, 2, 2, -1, "1"),
+        (34, 36, 9, 9, 1, "1"),
+        (13, 18, 3, 4, 1, "QR1"),
+        (18, 20, 10, 10, 3, "1"),
+        (36, 38, 10, 10, 3, "1"),
+        (35, 33, 10, 10, -1, "1"),
+        (42, 40, 8, 8, -3, "1"),
+        (14, 12, 9, 9, -1, "1"),
+        (32, 30, 3, 3, -1, "1"),
+        (28, 30, 10, 10, 1, "1"),
+        (13, 18, 7, 8, 1, "QEFY"),
+        (31, 33, 3, 3, 1, "1"),
+        (25, 20, 6, 7, -2, "LMQE"),
+    ];
+    (probe, rows)
+}
+
+// f0616.d.nd0.f1: the HSP of length 0 (frame -2, query row from 49) has a Dense-seg without widths, merged in the group of frame +1 as a query row of its own frame (`x_SetSeqFrame`), which shows nothing; the other groups as without it.
+#[test]
+fn blastx_hsp_of_length_0_joins_the_frame_plus_one_group() {
+    let (probe, rows) = f0616();
+    let got = section(&probe, rows, 1);
     assert_eq!(
         got,
         r#"
@@ -200,6 +206,158 @@ Query_1  45  CYYAPVPCSELFC  7
 
 "#
     );
+}
+
+/// `Probe` whose merged groups `unread` (their indexes in `K_FRAME_CONVERSION`) throw at a read of
+/// their rows' letters (`Sequences::group_unread`, blast_formatter's `rows_unread`).
+struct Unread<'p> {
+    probe: &'p Probe,
+    unread: &'static [usize],
+}
+
+impl Sequences for Unread<'_> {
+    fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool {
+        self.probe.rows_match(a, b)
+    }
+
+    fn letters(&self, seq: SeqKey, from: u64, to: u64, out: &mut Vec<u8>) {
+        self.probe.letters(seq, from, to, out);
+    }
+
+    fn label(&self, seq: SeqKey, out: &mut Vec<u8>) {
+        self.probe.label(seq, out);
+    }
+
+    fn masks(&self, seq: SeqKey, out: &mut Vec<Mask>) {
+        self.probe.masks(seq, out);
+    }
+
+    fn genetic_code(&self, master: bool) -> Option<DisplayCode> {
+        self.probe.genetic_code(master)
+    }
+
+    fn group_unread(&self, group: usize) -> bool {
+        self.unread.contains(&group)
+    }
+}
+
+// Review r3 M1 of D64-x5 (line WQA, agent I-D64x5w2, 2026-12-23; NCBI BLAST+ 2.17.0's bytes: rows
+// tx_ord_q1r_1 and bp_ord_q1r_1 of tests/blast_formatter/cases.d/d64-x5.tsv): a merged group whose display
+// throws at a read of its rows' letters writes its heading alone (the group's `catch`), the other
+// groups as without it (f0616.d.nd0.f1 with the groups of frames +3 and -1 unread).
+#[test]
+fn a_group_whose_read_throws_writes_its_heading_alone() {
+    let (probe, rows) = f0616();
+    let view = View {
+        identity: true,
+        anchored: true,
+        html: false,
+    };
+    let sequences = Unread {
+        probe: &probe,
+        unread: &[2, 3],
+    };
+    let mut out = Vec::new();
+    write_section(&mut out, view, 60, &hsps(&probe, rows), &sequences).expect("the section");
+    assert_eq!(
+        String::from_utf8(out).expect("ASCII"),
+        r#"
+For reading frame +1 of query sequence:
+
+Query_1  13  QFTARHRC  36
+0        3   R.        4
+0        7   EY        8
+0        9          .  9
+0        10       .    10
+0        3         .   3
+
+For reading frame +3 of query sequence:
+
+For reading frame -1 of query sequence:
+
+For reading frame -2 of query sequence:
+
+Query_1  49  KLLLCTGALQ  20
+0        3   RFMM        6
+0        6           ME  7
+0        9       .       9
+
+For reading frame -3 of query sequence:
+
+Query_1  45  CYYAPVPCSELFC  7
+0        9          .H.     11
+0        9   .H             10
+0        8              Y.  9
+0        8    .             8
+
+"#
+    );
+}
+
+// Review r3 M1 of D64-x5 (line WQA, agent I-D64x5w2, 2026-12-23): `unread_groups` asks each merged
+// group's map once, in the merge's order, and lists the groups whose read throws; an error of the
+// question is the result; a section without HSPs (no alignment shown) asks nothing.
+#[test]
+fn unread_groups_lists_the_groups_whose_read_throws() {
+    let (probe, rows) = f0616();
+    let hsps = hsps(&probe, rows);
+    let mut asked = 0;
+    let unread = unread_groups(&hsps, false, |_| {
+        asked += 1;
+        Ok::<_, ()>(matches!(asked, 2 | 3))
+    });
+    assert_eq!(unread, Ok(vec![2, 3]));
+    assert_eq!(asked, 5);
+    assert_eq!(
+        unread_groups(&hsps, false, |_| Err::<bool, _>("refused")),
+        Err("refused")
+    );
+    let none = unread_groups(
+        &Hsps::of_translated_query(0),
+        false,
+        |_| -> Result<bool, ()> { panic!("a section without HSPs reads nothing") },
+    );
+    assert_eq!(none, Ok(Vec::new()));
+}
+
+// Review r4 N1 of D64-x5 (line WQA, agent I-D64x5x, 2026-12-23): the anchored views' map
+// (outfmt 1 and 2, anchored on the query's row by `SetAnchor`, showalign.cpp:1206-1208) reads no
+// letter of a row where the query's row has a gap: `GetWholeAlnSeqString` records that insertion
+// (alnvec.cpp:252-275), whose letters the display reads later, block by block; the flat views' map
+// reads every segment. The segments of the Dense-seg of
+// tests/blast_formatter/in/bp_ins1900_c3050.asn: q2 0..99 = q1 0..99, q1 100..1999 against a
+// query gap, q2 100..199 = q1 2000..2099.
+#[test]
+fn the_anchored_views_read_no_insertion_before_the_group_s_lines() {
+    let ds = Denseg {
+        ids: vec![SeqKey::Query, SeqKey::Subject(0)],
+        lens: vec![100, 1900, 100],
+        starts: vec![0, 0, DENSEG_GAP, 100, 100, 2000],
+        wide: WidePositions::default(),
+        plus: vec![true; 2],
+        widths: Vec::new(),
+    };
+    let reads = |anchored: bool| -> Vec<Vec<(u64, u64)>> {
+        let mut buffers = aln_vec::MapBuffers::default();
+        let map = group_map(&ds, &mut buffers, anchored).expect("a map");
+        (0..2)
+            .map(|row| {
+                let mut reads = Vec::new();
+                map.seq_string_reads(row, |from, to| {
+                    reads.push((from, to));
+                    Ok::<_, ()>(())
+                })
+                .expect("no read fails");
+                reads
+            })
+            .collect()
+    };
+    let query = vec![(0, 99), (100, 199)];
+    assert_eq!(
+        reads(false),
+        [query.clone(), vec![(0, 99), (100, 1999), (2000, 2099)]]
+    );
+    assert_eq!(reads(true), [query, vec![(0, 99), (2000, 2099)]]);
 }
 
 // f0616.d.nd0.f3: the flat view translates that query row (row 1) with BLASTX's database code 0, which throws `Unable to find genetic code number 0` after the group's heading: the group shows nothing more, the others as without it.

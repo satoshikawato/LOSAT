@@ -397,6 +397,44 @@ TI:12345</a><a name=TI:12345></a> trace subject\n"
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2326-2361
+// NCBI BLAST+ 2.17.0 `-html` (`blastn -subject` with `-parse_deflines` of
+// `>gi|123456|lcl|Subject_1 s1 subject one`; blast_formatter of a `-subject` Bioseq of
+// `lcl|Subject_1` and `gnl|TESTDB|x1`): a `-subject` record's heading hides its `lcl|Subject_`
+// best id and keeps the anchor and the space.
+#[test]
+fn a_record_heading_hides_its_subject_id_before_the_anchor() {
+    let report = HtmlReport::new(&Arc::new(links(None, b"")), []);
+    for (shown, expected) in [
+        (
+            "gi|123456|lcl|Subject_1",
+            "><a name=123456></a> s1 subject one\n",
+        ),
+        (
+            "lcl|Subject_1|gnl|TESTDB|x1",
+            "><a name=Subject_1></a> s1 subject one\n",
+        ),
+    ] {
+        let believed = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+            ids(shown),
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        );
+        let subject = ParsedSubject::of_record(&believed, b"s1 subject one");
+        let posts = std::cell::RefCell::new(Vec::new());
+        let html = HtmlHeading {
+            report: &report,
+            s_idx: 0,
+            rank: 1,
+            posts: &posts,
+        };
+        assert_eq!(
+            text(subject.heading(false, false, Some(html)).unwrap().unwrap()),
+            expected,
+            "{shown}"
+        );
+    }
+}
+
 // `cfg.fmtbad.nd0.*.h`: a malformed registry file throws at a heading's first id link, which
 // NCBI catches for each alignment: the Seq-id text without the version.
 #[test]

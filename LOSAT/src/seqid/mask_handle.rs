@@ -625,9 +625,9 @@ pub(crate) const TEXT_TREES: [u8; 10] = [4, 6, 7, 9, 13, 15, 16, 17, 18, 19];
 /// a packed accession goes to that tree's accessions alone and returns ([`blocks`]), which skips
 /// a `pir` or `prf` accession's match to an id of that name and nothing else (`eOnlyName`). The
 /// owner of that rule for makeblastdb's titles (`writedb::asn_defline`) and the scope's weak
-/// keys (`seqid::relation::weak_keys_with`); `seqid::relation::loaded_find` still tests a loaded
-/// sequence's own ids by the same rule on its own (`holds_unpacked_prefix`), which line RG-KB
-/// item 12i-d moves here.
+/// keys (`seqid::relation::weak_keys_with`), and of a loaded sequence's find
+/// (`seqid::relation::loaded_find`), which asks it of the sequence's own handles where the run's
+/// are not known (line RG-KB item 12i-d).
 ///
 /// [`blocks`]: UnpackedAccessions::blocks
 ///

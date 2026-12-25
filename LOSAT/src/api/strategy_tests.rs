@@ -1,4 +1,5 @@
-use crate::api::{run, run_collect, run_to_file, validate, Inputs, Program};
+use super::{after_database, before_inputs, Commands};
+use crate::api::{run, run_collect, run_to_file, validate, Error, Inputs, Program};
 use std::cell::Cell;
 
 thread_local! {
@@ -7,11 +8,35 @@ thread_local! {
 }
 
 fn strategy_bytes() -> Vec<u8> {
-    std::fs::read(concat!(
+    strategy_file("blastp.sub.ss")
+}
+
+fn strategy_file(name: &str) -> Vec<u8> {
+    let files = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/strategy/import/ss/blastp.sub.ss"
-    ))
-    .expect("a strategy file")
+        "/tests/fixtures/strategy/import/ss/"
+    );
+    std::fs::read(format!("{files}{name}")).expect("a strategy file")
+}
+
+/// `RecoverSearchStrategy`'s warning of BLASTN's `-use_index true`.
+const INDEX_WARNING: &str =
+    "Warning: [blastn] Overriding megablast BLAST DB indexed options in saved strategy\n";
+
+/// The arguments of the import of `blastn.sub.ss` by blastn with the options `argv`.
+fn imported(argv: &[&str]) -> Commands {
+    let search = validate(Program::Blastn, argv).unwrap();
+    let strategy = search
+        .read_strategy(&strategy_file("blastn.sub.ss"))
+        .unwrap();
+    strategy.command(&search).unwrap()
+}
+
+/// `blastn.sub.ss` with the first `from` of its text replaced by `to`.
+fn edited_strategy(from: &str, to: &str) -> Vec<u8> {
+    let text = String::from_utf8(strategy_file("blastn.sub.ss")).unwrap();
+    assert!(text.contains(from), "{from}");
+    text.replacen(from, to, 1).into_bytes()
 }
 
 /// A strategy is imported once, when its search reads it (`Search::read_strategy`): every call
@@ -76,4 +101,253 @@ fn a_strategy_is_imported_once_for_all_the_calls_of_its_search() {
         1,
         "no call of the search imports the strategy again"
     );
+}
+
+/// What [`before_inputs`] writes for `command` and the formats `outfmts`, how often it makes the
+/// `-out` file (`open`, which ends as `made`), and its error.
+fn lines_before_inputs(
+    command: &Commands,
+    outfmts: &[&[u8]],
+    made: Result<(), &'static str>,
+) -> (String, usize, Option<String>) {
+    let (mut written, mut opened) = (Vec::new(), 0);
+    let ended = before_inputs(command, outfmts, &mut written, || {
+        opened += 1;
+        made.map_err(anyhow::Error::msg)
+    });
+    let written = String::from_utf8(written).unwrap();
+    (written, opened, ended.err().map(|error| error.to_string()))
+}
+
+/// The run of an import writes the import's warnings first, then reads `-query_loc`, makes `-out`
+/// and reads the formats, whose handler writes its warnings last: the first of these errors ends
+/// it, and what comes after it is neither written nor made.
+#[test]
+fn a_run_of_an_import_meets_its_errors_in_the_command_lines_order() {
+    let index = ["-use_index", "true"];
+    let handler = [&index[..], &["-num_descriptions", "3"]].concat();
+    let command = imported(&handler);
+    let (written, opened, error) = lines_before_inputs(&command, &[b"6"], Ok(()));
+    let handler_lines = written.strip_prefix(INDEX_WARNING).expect(&written);
+    assert!(handler_lines.contains("num_descriptions"), "{written}");
+    assert_eq!((opened, error), (1, None));
+
+    let index_warning = INDEX_WARNING.to_string();
+    let no_file = Err("no file");
+    let (written, opened, error) = lines_before_inputs(&command, &[b"6", b"99"], no_file);
+    assert_eq!((&written, opened), (&index_warning, 1));
+    assert_eq!(error.as_deref(), Some("no file"), "-out before the formats");
+    let (written, opened, error) = lines_before_inputs(&command, &[b"6", b"99"], Ok(()));
+    assert_eq!((&written, opened), (&index_warning, 1));
+    let error = error.expect("the error of -outfmt 99");
+    assert!(error.contains("out of range"), "{error}");
+
+    let range = [&handler[..], &["-query_loc", "9-1"]].concat();
+    let (written, opened, error) = lines_before_inputs(&imported(&range), &[b"99"], no_file);
+    assert_eq!((written, opened), (index_warning, 0), "no -out is made");
+    let error = error.expect("the error of -query_loc");
+    assert!(error.contains("query location"), "{error}");
+
+    let plain = validate(Program::Blastn, &range).unwrap();
+    let plain = plain.strategy_command().unwrap();
+    assert_eq!(
+        lines_before_inputs(&plain, &[b"99"], no_file),
+        (String::new(), 0, None),
+        "arguments without an import"
+    );
+}
+
+/// After the database arguments the run of an import ends with the index arguments' error, or
+/// writes the warnings of the options that the strategy replaces.
+#[test]
+fn a_run_of_an_import_writes_its_option_warnings_after_the_database() {
+    let after = |command: &Commands| {
+        let mut written = Vec::new();
+        let ended = after_database(command, &mut written);
+        (
+            String::from_utf8(written).unwrap(),
+            ended.err().map(|error| error.to_string()),
+        )
+    };
+    let warning = "Warning: [blastn] mt_mode cannot be overridden when using a search strategy\n";
+    assert_eq!(after(&imported(&[])), (warning.to_string(), None));
+    let (written, error) = after(&imported(&["-use_index", "true"]));
+    assert_eq!(written, "");
+    let error = error.expect("the error of -use_index without a name");
+    assert!(
+        error.contains("Can not deduce database index name"),
+        "{error}"
+    );
+    let plain = validate(Program::Blastn, &["-use_index", "true"]).unwrap();
+    let plain = plain.strategy_command().unwrap();
+    assert_eq!(after(&plain), (String::new(), None));
+}
+
+/// A refusal of the strategy's records for the call's formats (a query id with a range in the BLAST
+/// archive) comes where the command line's reader meets the query: after the lines that the run of
+/// the import writes before its inputs and after its database arguments (the warnings of the
+/// options that the strategy replaces). An error among them is the call's, with the error archive
+/// that the command line writes for it. NCBI BLAST+ 2.17.0 and LOSAT's command line with the
+/// strategy and `-parse_deflines -outfmt 11`: `-use_index true` gives exit status 1, the index
+/// error and a 445-byte archive (LOSAT's words); with `-query_loc 9-1` exit status 3, the error of
+/// the range and a 397-byte archive; without `-use_index` the warning of `mt_mode` before LOSAT's
+/// refusal.
+#[test]
+fn a_refusal_of_a_strategys_records_comes_after_the_lines_before_the_inputs() {
+    let strategy = edited_strategy("local str \"Query_1\"", "local str \"Query_1:1-5\"");
+    let call = |argv: &[&str]| {
+        let argv = [&["-parse_deflines"], argv].concat();
+        let search = validate(Program::Blastn, &argv).unwrap();
+        let strategy = search.read_strategy(&strategy).unwrap();
+        let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
+        let error = run(
+            &search,
+            Inputs::strategy(&strategy),
+            &mut [("11", &mut report)],
+            &mut diagnostics,
+        )
+        .unwrap_err();
+        let report = String::from_utf8(report).unwrap();
+        (
+            String::from_utf8(diagnostics).unwrap(),
+            error.to_string(),
+            report,
+        )
+    };
+    let archive = |report: &str, error: &str, len: usize| {
+        assert!(report.starts_with("Blast4-archive ::= {"), "{report}");
+        // The archive's text wraps its strings.
+        assert!(report.replace('\n', "").contains(error), "{report}");
+        assert_eq!(report.len(), len, "{report}");
+    };
+    let (written, error, report) = call(&["-use_index", "true"]);
+    assert_eq!(written, INDEX_WARNING);
+    let index = "Can not deduce database index name";
+    assert!(error.contains(index), "{error}");
+    archive(&report, index, 445);
+    let (written, error, report) = call(&["-use_index", "true", "-query_loc", "9-1"]);
+    assert_eq!(written, INDEX_WARNING);
+    let range = "Invalid specification of query location (start cannot be larger than stop)";
+    assert!(error.contains(range), "{error}");
+    archive(&report, range, 397);
+    let (written, error, report) = call(&[]);
+    assert_eq!(
+        written,
+        "Warning: [blastn] mt_mode cannot be overridden when using a search strategy\n"
+    );
+    assert!(error.contains("a query Seq-id with a range"), "{error}");
+    assert_eq!(report, "");
+}
+
+/// A `-out` that cannot be made ends `run_to_file` with the command line's error of `-out`, which
+/// comes after the import's warnings and before the reader meets the query, whether or not the
+/// strategy's records are refused. NCBI BLAST+ 2.17.0 and LOSAT's command line with the strategy
+/// of the query `Query_1:1-5` and `-parse_deflines -outfmt 11 -out /nosuch/dir/o`: exit status 1,
+/// `Command line argument error: Argument "out". File is not accessible:  `/nosuch/dir/o'`, after
+/// the warning of `-use_index true` with it (review 4 of line WPUB's strategy errors, X1: the
+/// refused records gave "the -out file could not be made").
+#[test]
+fn an_out_file_that_cannot_be_made_is_the_command_lines_error_before_a_refusal_of_the_records() {
+    let missing = crate::utils::test_dir::temp_dir()
+        .join(format!(
+            "losat-x1-{}-missing",
+            crate::utils::test_dir::process_id()
+        ))
+        .join("o");
+    let call = |argv: &[&str], strategy: &[u8]| {
+        let argv = [&["-parse_deflines"], argv].concat();
+        let search = validate(Program::Blastn, &argv).unwrap();
+        let strategy = search.read_strategy(strategy).unwrap();
+        let mut diagnostics = Vec::new();
+        let error = run_to_file(
+            &search,
+            Inputs::strategy(&strategy),
+            "11",
+            &missing,
+            &mut diagnostics,
+        )
+        .unwrap_err();
+        (String::from_utf8(diagnostics).unwrap(), error)
+    };
+    let expected = Error::Search(
+        format!(
+            "Command line argument error: Argument \"out\". File is not accessible:  `{}'\n",
+            missing.display()
+        )
+        .into(),
+    );
+    let refused = edited_strategy("local str \"Query_1\"", "local str \"Query_1:1-5\"");
+    for strategy in [strategy_file("blastn.sub.ss"), refused] {
+        for (argv, warned) in [(&[][..], ""), (&["-use_index", "true"][..], INDEX_WARNING)] {
+            let (written, error) = call(argv, &strategy);
+            assert_eq!((written.as_str(), &error), (warned, &expected), "{argv:?}");
+        }
+    }
+    assert!(!missing.parent().unwrap().exists());
+}
+
+/// An error of the reading of a strategy's sequences (a first subject of digits, which the reader
+/// refuses) has the import's warnings before it, as the command line writes them.
+#[test]
+fn an_error_of_a_strategys_sequences_comes_after_the_imports_warnings() {
+    let text = String::from_utf8(strategy_file("blastn.sub.ss")).unwrap();
+    let subjects = text.find("subject sequences").expect("the subjects");
+    let start = subjects + text[subjects..].find("length ").expect("a length");
+    let end = start + text[start..].find("'H").expect("a sequence") + "'H".len();
+    let strategy = format!(
+        "{}length 60, seq-data iupacna \"{}\"{}",
+        &text[..start],
+        "1234567890".repeat(6),
+        &text[end..]
+    );
+    let error_of = |argv: &[&str]| {
+        let search = validate(Program::Blastn, argv).unwrap();
+        match search.read_strategy(strategy.as_bytes()) {
+            Err(Error::Input(message)) => String::from_utf8(message).unwrap(),
+            Err(error) => panic!("{error:?}"),
+            Ok(_) => panic!("the strategy was read"),
+        }
+    };
+    let alone = error_of(&[]);
+    assert!(alone.contains("plausible data"), "{alone}");
+    assert_eq!(
+        error_of(&["-use_index", "true"]),
+        format!("{INDEX_WARNING}{alone}")
+    );
+    // NCBI BLAST+ 2.17.0 and LOSAT's command line meet `-query_loc` before they read the
+    // sequences: exit status 3 and the error of the range.
+    assert_eq!(
+        error_of(&["-use_index", "true", "-query_loc", "9-1"]),
+        format!(
+            "{INDEX_WARNING}LOSAT engine error: Invalid specification of query location (start \
+             cannot be larger than stop)"
+        )
+    );
+}
+
+/// LOSAT's own refusal of a strategy after the import's warnings has the command line's `Error: `
+/// before it: of a strategy of a program that blastn does not run, and of a strategy whose subject
+/// has a `giim` Seq-id, which LOSAT refuses where it writes the stored sequences as FASTA text.
+/// Without a warning it is the refusal alone.
+#[test]
+fn a_refusal_of_a_strategy_comes_after_the_imports_warnings_as_the_command_line_writes_it() {
+    let error_of = |argv: &[&str], strategy: &[u8]| {
+        let search = validate(Program::Blastn, argv).unwrap();
+        match search.read_strategy(strategy) {
+            Err(Error::Input(message)) => String::from_utf8(message).unwrap(),
+            Err(error) => panic!("{error:?}"),
+            Ok(_) => panic!("the strategy was read"),
+        }
+    };
+    let imported_id = edited_strategy("local str \"Subject_1\"", "giim { id 5 }");
+    for (strategy, says) in [
+        (strategy_bytes(), "a search strategy of blastp"),
+        (imported_id, "a giim Seq-id"),
+    ] {
+        let alone = error_of(&["-parse_deflines"], &strategy);
+        assert!(alone.contains(says), "{alone}");
+        assert!(!alone.contains("Error: "), "{alone}");
+        let warned = error_of(&["-parse_deflines", "-use_index", "true"], &strategy);
+        assert_eq!(warned, format!("{INDEX_WARNING}Error: {alone}"));
+    }
 }

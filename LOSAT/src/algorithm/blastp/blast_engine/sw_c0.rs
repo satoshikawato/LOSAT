@@ -25,6 +25,18 @@
 //! order-dependent steps (early termination, deferred heap tests, batch status, heap insertions)
 //! in exact `(batch, ordinal ASC, query DESC)` order.
 //!
+//! Two answers of a window rest on the heaps at its start, and the replay asks each again where
+//! the one-thread loop asks it: the early termination test of a match left out of the window
+//! (true at the start), and the heap test of a match whose job answered FALSE for certain
+//! (`x_sw_heap_test`), whose E-value and score the job keeps (`SwC0Computed::sw_false`) for one
+//! `would_insert` on the query's heap, the loop's own call at that point. Where the replay's
+//! answer differs (a left-out match whose test is false there, or a FALSE that is TRUE there), it
+//! redoes the match there, on the calling thread, with the code a job runs for one match
+//! (`run_match`), its heap test answered from the heaps as the replay left them, and goes on with
+//! that result as with a job's. With E-values that are numbers neither answer changes
+//! (`x_redo_par.rs`, module header and `x_sw_heap_test`), so that redo never runs; a redone match
+//! with a NaN E-value can change them (no input is known to give one).
+//!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1486-1487
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:91-96,158-207,678-686
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3100-3109,3525-3781
@@ -390,12 +402,22 @@ mod par {
     /// the window-start heap (`x_sw_heap_test`), the first-round `(evalue, score)` test inputs.
     /// Workers speculate `Known(true)` on deferred tests so OID-order replay never stalls on
     /// improving matches; replay checks `heaps[q].would_insert` in exact stream order and discards
-    /// speculative results (including failures or endless-redo errors) when FALSE.
+    /// speculative results (including failures or endless-redo errors) when FALSE. `sw_false`: the
+    /// `(evalue, score)` of a heap test that the job answered FALSE for certain, where the redo
+    /// stopped with no alignment and status 0; the replay asks the query's heap with them where the
+    /// one-thread loop asks it, and redoes the match there where it answers TRUE (`sw_c0_replay`;
+    /// with E-values that are numbers it answers FALSE).
     #[derive(Debug)]
     pub(super) struct SwC0Computed {
         pub(super) result: Result<BlastpPostprocessResult>,
         pub(super) deferred: Option<(f64, i32)>,
+        pub(super) sw_false: Option<(f64, i32)>,
     }
+
+    /// The redo of a match at its replay (`sw_c0_replay`): with the lists, the heaps as the replay
+    /// left them, and the match's stream entry.
+    type SwC0RedoAtReplay<'a> =
+        dyn FnMut(&[Option<BlastpHitList>], &[BlastCompoHeap], SwC0Entry) -> SwC0Computed + 'a;
 
     /// One window of OID-ordered stream entries, computed on the pool and replayed in stream order.
     #[derive(Debug)]
@@ -708,6 +730,15 @@ mod par {
         window
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3525-3781
+    /// The steps of the one-thread loop that depend on order, for a window's entries in stream
+    /// order with the results computed for them: the early termination test, each deferred heap
+    /// test, the batch's status and the heap insertion. A match whose result rests on an answer of
+    /// the window's start that does not hold here is redone here by `redo_at_replay`, and its
+    /// result replayed as a job's: a match without a result whose early termination test is false,
+    /// and a match whose heap test its job answered FALSE for certain where the query's heap
+    /// answers TRUE (`SwC0Computed::sw_false`). With E-values that are numbers neither occurs
+    /// (module header).
     #[allow(clippy::too_many_arguments)]
     fn sw_c0_replay(
         entries: &[SwC0Entry],
@@ -718,6 +749,7 @@ mod par {
         remaining_by_q: &mut [usize],
         batch_state: &mut SwC0BatchState,
         notes: &FetchNotes<'_>,
+        redo_at_replay: &mut SwC0RedoAtReplay<'_>,
     ) -> Result<SwC0Replayed> {
         assert_eq!(entries.len(), results.len(), "one result slot per entry");
         let mut replayed = SwC0Replayed::default();
@@ -744,11 +776,31 @@ mod par {
                         remaining_by_q[entry.q_idx] -= 1;
                         continue;
                     }
-                    let Some(SwC0Computed { result, deferred }) = computed else {
-                        unreachable!(
-                            "CBS 0 SW query {} ordinal {}: ended before window, not ended at replay",
-                            entry.q_idx, entry.ordinal
-                        );
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1463-1473
+                    // A match without a result had the test true at its window's start, and a
+                    // heap test answered FALSE for certain was FALSE on the heap of that start;
+                    // each is asked here, as the one-thread loop asks it, and a match whose answer
+                    // does not hold is redone here (with E-values that are numbers both hold,
+                    // module header). A redo here answers its heap test on the heap as it is, the
+                    // loop's answer, so its FALSE is not asked again.
+                    let SwC0Computed {
+                        result,
+                        deferred,
+                        sw_false: _,
+                    } = match computed {
+                        None => redo_at_replay(lists, heaps, entry),
+                        Some(computed) => match computed.sw_false {
+                            Some((evalue, score))
+                                if heaps[entry.q_idx].would_insert(
+                                    evalue,
+                                    score,
+                                    local_match.oid,
+                                ) =>
+                            {
+                                redo_at_replay(lists, heaps, entry)
+                            }
+                            _ => computed,
+                        },
                     };
                     remaining_by_q[entry.q_idx] -= 1;
                     if let Some((evalue, score)) = deferred {
@@ -791,6 +843,10 @@ mod par {
         Ok(replayed)
     }
 
+    /// The windows of a search, each computed (`compute`, with the lists and the heaps as the
+    /// replay of the windows before left them) and then replayed in stream order into `heaps`
+    /// (`sw_c0_replay`, which redoes a match whose answer of the window's start does not hold with
+    /// `redo_at_replay`).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn sw_c0_run_windows(
         lists: &mut [Option<BlastpHitList>],
@@ -807,6 +863,7 @@ mod par {
             &[BlastCompoHeap],
             &SwC0Window,
         ) -> Vec<SwC0Computed>,
+        redo_at_replay: &mut SwC0RedoAtReplay<'_>,
     ) -> Result<SwC0Counts> {
         let mut remaining_by_q = query_remaining_matches(lists, compact);
         let mut queue = SwC0Queue::new(batches, excluded, listed_ordinals);
@@ -866,6 +923,7 @@ mod par {
                 &mut remaining_by_q,
                 &mut batch_state,
                 notes,
+                redo_at_replay,
             ) {
                 Ok(replayed) => replayed,
                 Err(error) => {
@@ -932,18 +990,23 @@ mod par {
         engine_positives: bool,
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3602-3628
+    /// The redo of one kept match `entry` as a job runs it, its heap test answered from `heaps`
+    /// with the query's `before` matches still to be replayed ahead of it (`x_sw_heap_test`): a
+    /// job's, with the heaps as its window's start left them and `before` its query's matches in
+    /// the window before it; a redo at the replay's (`sw_c0_replay`), with the heaps as the replay
+    /// left them and `before` 0.
     #[allow(clippy::too_many_arguments)]
     fn run_match(
         inputs: &SwC0WorkerInputs<'_>,
         unadjusted: &AdjustedProteinMatrix,
         lists: &[Option<BlastpHitList>],
         heaps: &[BlastCompoHeap],
-        window: &SwC0Window,
+        entry: SwC0Entry,
+        before: usize,
         workspaces: &[OnceLock<BlastpKappaQueryWorkspace>],
         scratch: &mut SwC0Scratch,
-        at: usize,
     ) -> SwC0Computed {
-        let entry = window.entries[at];
         let SwC0Kind::Kept { position } = entry.kind else {
             unreachable!("only kept entries become compute jobs");
         };
@@ -962,6 +1025,7 @@ mod par {
                 return SwC0Computed {
                     result: Err(error),
                     deferred: None,
+                    sw_false: None,
                 };
             }
         };
@@ -979,7 +1043,7 @@ mod par {
         });
         scratch.redo_params.ccat_query_length = ctx.aa_len as i32;
         let mut deferred = None;
-        let before = window.before[at];
+        let mut sw_false = None;
         let heap = &heaps[q_idx];
         let result = kappa::postprocess_preliminary_hits_smith_waterman(
             &scratch.hits,
@@ -1006,12 +1070,22 @@ mod par {
                     &mut deferred,
                 );
                 // Speculate `Known(true)` when deferred: replay checks `heaps[q].would_insert` in
-                // exact OID order and discards the speculative result if FALSE.
-                SwHeapAnswer::Known(if deferred.is_some() { true } else { inserts })
+                // exact OID order and discards the speculative result if FALSE. A FALSE for
+                // certain keeps its E-value and score for the replay to ask again.
+                if deferred.is_some() {
+                    SwHeapAnswer::Known(true)
+                } else {
+                    sw_false = (!inserts).then_some((evalue, score));
+                    SwHeapAnswer::Known(inserts)
+                }
             },
             &mut None,
         );
-        SwC0Computed { result, deferred }
+        SwC0Computed {
+            result,
+            deferred,
+            sw_false,
+        }
     }
 
     fn print_timing(counts: &SwC0Counts) {
@@ -1040,7 +1114,8 @@ mod par {
     /// (`-comp_based_stats 0 -use_sw_tback`, item X4-c0): computes matches on the search pool
     /// (with LPT scheduling when `LOSAT_X_BPREDOLPT` is on) and replays early termination,
     /// deferred heap tests, excluded marks, batch status, and heap insertions in exact
-    /// `(batch, ordinal ASC, query DESC)` order.
+    /// `(batch, ordinal ASC, query DESC)` order, redoing on the calling thread a match whose
+    /// answer of the window's start does not hold at its replay (module header).
     pub(in super::super) fn sw_c0_windows<P>(
         redo: &RedoInputs<'_, P>,
         preliminary_hit_lists: &mut [Option<BlastpHitList>],
@@ -1085,6 +1160,18 @@ mod par {
             (0..redo.contexts.len()).map(|_| OnceLock::new()).collect();
         let lpt_on = x_redo_par::x_bp_redo_lpt();
         let mut lpt_windows = 0usize;
+        let new_scratch = || SwC0Scratch {
+            composition_workspace: BlastCompositionWorkspace::new_blosum62(),
+            gap_scratch: GapAlignScratch::new(),
+            hits: Vec::new(),
+            range_cache: BlastpKappaSubjectRangeCache::new(None),
+            sw: SwMatchScratch::new(),
+            redo_params: build_redo_align_params(0)
+                .expect("initial matrix info was initialized before the window loop"),
+        };
+        // The scratch of the redo at a replay, made at the first one (with E-values that are
+        // numbers there is none).
+        let mut replay_scratch = None;
         let mut counts = sw_c0_run_windows(
             preliminary_hit_lists,
             x_compact_hit_lists,
@@ -1096,15 +1183,6 @@ mod par {
             limits,
             redo.timing_enabled,
             &mut |lists, heaps, window| {
-                let new_scratch = || SwC0Scratch {
-                    composition_workspace: BlastCompositionWorkspace::new_blosum62(),
-                    gap_scratch: GapAlignScratch::new(),
-                    hits: Vec::new(),
-                    range_cache: BlastpKappaSubjectRangeCache::new(None),
-                    sw: SwMatchScratch::new(),
-                    redo_params: build_redo_align_params(0)
-                        .expect("initial matrix info was initialized before the window loop"),
-                };
                 let use_lpt = lpt_on && {
                     let acts = pool.enabled() && threads > 1 && window.jobs.len() > 1;
                     crate::utils::xreach::x_reach!("LOSAT_X_BPREDOLPT", acts);
@@ -1135,15 +1213,16 @@ mod par {
                         &order,
                         new_scratch,
                         |scratch, job_idx| {
+                            let at = window.jobs[job_idx];
                             run_match(
                                 &worker_inputs,
                                 &unadjusted,
                                 lists,
                                 heaps,
-                                window,
+                                window.entries[at],
+                                window.before[at],
                                 &workspaces,
                                 scratch,
-                                window.jobs[job_idx],
                             )
                         },
                     )
@@ -1158,15 +1237,27 @@ mod par {
                                     &unadjusted,
                                     lists,
                                     heaps,
-                                    window,
+                                    window.entries[at],
+                                    window.before[at],
                                     &workspaces,
                                     scratch,
-                                    at,
                                 )
                             })
                             .collect()
                     })
                 }
+            },
+            &mut |lists, heaps, entry| {
+                run_match(
+                    &worker_inputs,
+                    &unadjusted,
+                    lists,
+                    heaps,
+                    entry,
+                    0,
+                    &workspaces,
+                    replay_scratch.get_or_insert_with(new_scratch),
+                )
             },
         )?;
         counts.lpt_windows = lpt_on.then_some(lpt_windows);

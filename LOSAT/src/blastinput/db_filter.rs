@@ -384,14 +384,16 @@ impl DbFilterArgs {
                 tax_ids.insert(taxid);
                 match taxonomy.descendants(taxid) {
                     Ok(descendants) => tax_ids.extend(descendants),
-                    // A read that SQLite fails: the statement's destructor posts the error before
-                    // the per-id `catch` (`tax_sqlite::QueryReadFailure`; review 1 of line WQA
-                    // D18b, L3).
-                    Err(ReadError::Unreadable(_)) => {
-                        warnings.post(ERROR, &QueryReadFailure::finalize_post(program))?;
+                    // An error of SQLite's step (a read that fails, a damaged file): the
+                    // statement's destructor posts it before the per-id `catch`
+                    // (`tax_sqlite::QueryReadFailure`; review 1 of line WQA D18b, L3; line RL4
+                    // probe idxtext).
+                    Err(error) => {
+                        if let Some(failure) = QueryReadFailure::of(&error) {
+                            warnings.post(ERROR, &failure.finalize_post(program))?;
+                        }
                         return Err(invalid());
                     }
-                    Err(ReadError::Format(_)) => return Err(invalid()),
                 }
             }
         }

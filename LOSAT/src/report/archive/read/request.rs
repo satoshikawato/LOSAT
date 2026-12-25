@@ -379,30 +379,94 @@ impl Subject {
     }
 }
 
-/// The Bioseqs of a Bioseq-set's entries, depth first (`CTypeConstIterator<CBioseq>`: in the
-/// types of the table, a Bioseq is only the `seq` of a `Seq-entry`, and the entries of a set
-/// are its `seq-set`).
+/// The Bioseqs of a Bioseq-set's entries, depth first ([`walk_entries`]).
 fn set_bioseqs<'a>(set: V<'a>, out: &mut Vec<Bioseq<'a>>) {
-    let mut todo: Vec<V<'a>> = set.field(member::bioseq_set::SEQ_SET).items().collect();
-    todo.reverse();
-    while let Some(entry) = todo.pop() {
-        match entry.choice() {
-            ("seq", bioseq) => out.push(Bioseq(bioseq)),
-            (_, set) => {
-                let at = todo.len();
-                todo.extend(set.field(member::bioseq_set::SEQ_SET).items());
-                todo[at..].reverse();
-            }
+    bioseqs_of(set.field(member::bioseq_set::SEQ_SET).items(), out);
+}
+
+/// The Bioseqs of `entries` and of their sets, depth first ([`walk_entries`]).
+fn bioseqs_of<'a>(entries: impl Iterator<Item = V<'a>>, out: &mut Vec<Bioseq<'a>>) {
+    let walked: Result<(), std::convert::Infallible> = walk_entries(entries, |entry, _| {
+        if let Walked::Seq(bioseq) = entry {
+            out.push(Bioseq(bioseq));
+        }
+        Ok(())
+    });
+    let Ok(()) = walked;
+}
+
+/// A `Seq-entry` of [`walk_entries`] as its variant: its Bioseq or its Bioseq-set, read once for
+/// the visit and the walk.
+#[derive(Clone, Copy)]
+pub(super) enum Walked<'a> {
+    Seq(V<'a>),
+    Set(V<'a>),
+}
+
+impl<'a> Walked<'a> {
+    /// The variant of the `Seq-entry` `entry`, by its index in the schema.
+    fn of(entry: V<'a>) -> Self {
+        match entry.choice_index() {
+            (at, bioseq) if at == member::seq_entry::SEQ.at => Walked::Seq(bioseq),
+            (_, set) => Walked::Set(set),
+        }
+    }
+}
+
+/// Each of `entries` and of the entries of their sets, depth first, as its variant ([`Walked`])
+/// with the number of sets above it in the walk (0 for one of `entries`): a set before its
+/// entries, so the Bioseqs come in the order of `CTypeConstIterator<CBioseq>` and `CBioseq_CI` (in
+/// the types of the table, a Bioseq is only the `seq` of a `Seq-entry`, and the entries of a set
+/// are its `seq-set`). The walk ends at the first error of `visit`. It keeps one cursor over the
+/// entries left of each open set (`walk_open_sets`): as deep as the sets nest, not as wide as they
+/// are, so `entries` of Bioseqs allocate nothing.
+pub(super) fn walk_entries<'a, E>(
+    entries: impl Iterator<Item = V<'a>>,
+    visit: impl FnMut(Walked<'a>, usize) -> Result<(), E>,
+) -> Result<(), E> {
+    walk_open_sets(
+        entries,
+        |set| set.field(member::bioseq_set::SEQ_SET).items(),
+        visit,
+    )
+}
+
+/// The walk of [`walk_entries`] with `entries_of` giving the entries of a set: the cursors of the
+/// open sets, innermost last, whose number is the depth of the entry walked.
+fn walk_open_sets<'a, I, E>(
+    mut entries: impl Iterator<Item = V<'a>>,
+    entries_of: impl Fn(V<'a>) -> I,
+    mut visit: impl FnMut(Walked<'a>, usize) -> Result<(), E>,
+) -> Result<(), E>
+where
+    I: Iterator<Item = V<'a>>,
+{
+    let mut open: Vec<I> = Vec::new();
+    loop {
+        let entry = match open.last_mut() {
+            Some(set) => match set.next() {
+                Some(entry) => entry,
+                None => {
+                    open.pop();
+                    continue;
+                }
+            },
+            None => match entries.next() {
+                Some(entry) => entry,
+                None => return Ok(()),
+            },
+        };
+        let entry = Walked::of(entry);
+        visit(entry, open.len())?;
+        if let Walked::Set(set) = entry {
+            open.push(entries_of(set));
         }
     }
 }
 
 /// The Bioseqs of a Seq-entry (`entry_bioseqs` of its set, or its Bioseq).
-pub(super) fn entry_bioseqs<'a>(entry: V<'a>, out: &mut Vec<Bioseq<'a>>) {
-    match entry.choice() {
-        ("seq", bioseq) => out.push(Bioseq(bioseq)),
-        (_, set) => set_bioseqs(set, out),
-    }
+fn entry_bioseqs<'a>(entry: V<'a>, out: &mut Vec<Bioseq<'a>>) {
+    bioseqs_of(std::iter::once(entry), out);
 }
 
 /// A Bioseq of a request, as read.

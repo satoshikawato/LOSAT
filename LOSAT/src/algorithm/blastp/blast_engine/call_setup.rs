@@ -891,8 +891,9 @@ fn check_setup_count(args: &ResolvedBlastpArgs, setup_numbers: (i64, i32)) -> Re
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:982-987 (cited at
 // `RpsUnit::setup_error`)
 /// NCBI's engine error of the setup of the call's first searched batch, where it fails:
-/// `stats::setup::SUBJECT_LENGTH_TOO_SHORT` (`setup_subject_length` of the extent's setup
-/// numbers), or rpsblast's error of a unit (`RpsUnits::setup_error`, one owner with rpstblastn's:
+/// `stats::setup::subject_length_error` of the extent's setup numbers (their length, then the
+/// hit-saving parameters of psiblast's and deltablast's `-sum_stats true`,
+/// `ResolvedBlastpArgs::sum_stats`), or rpsblast's error of a unit (`RpsUnits::setup_error`, one owner with rpstblastn's:
 /// that length, then the hit-saving parameters of `-sum_stats true`, `RpsSearch::sum_stats`; the
 /// first unit's numbers are the set-up's), after LOSAT's refusal of its division by a count of 0
 /// (`check_setup_count`): all only where a query of the call is valid (`any_valid`), as NCBI meets
@@ -915,13 +916,15 @@ pub(super) fn setup_fails(
             args.rps_search.as_ref().is_some_and(|rps| rps.sum_stats),
             true,
         ),
-        None => crate::stats::setup::setup_subject_length(
-            setup_total,
-            setup_count,
-            gumbel.then_some((extent.cutoff_subject_length, false)),
-        )
-        .is_none()
-        .then_some(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT),
+        None => crate::stats::setup::subject_length_error(
+            crate::stats::setup::setup_subject_length(
+                setup_total,
+                setup_count,
+                gumbel.then_some((extent.cutoff_subject_length, false)),
+            ),
+            args.sum_stats,
+            !args.ungapped,
+        ),
     })
 }
 

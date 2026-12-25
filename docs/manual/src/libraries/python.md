@@ -8,7 +8,7 @@
 pip install pylosat
 ```
 
-[PyPI](https://pypi.org/project/pylosat/) provides wheels for CPython 3.10 and later on Linux (`x86_64`, `aarch64`; glibc 2.17 or later), macOS (`arm64`, `x86_64`), and Windows (`x64`); other platforms build from sdist with Rust 1.92 or later ([rustup](https://rustup.rs/)). If `pip install pylosat` fails (older Python, Alpine Linux) or builds from source (free-threaded Python), see [Troubleshooting](../troubleshooting.md#pip-install-pylosat-fails) and [System requirements](../installation.md#system-requirements). Build from Git with [maturin](https://www.maturin.rs/) (`maturin develop` installs into the active virtual environment):
+[PyPI](https://pypi.org/project/pylosat/) provides wheels for CPython 3.10 and later on Linux (`x86_64`, `aarch64`; glibc 2.17 or later), macOS (`arm64`, `x86_64`), and Windows (`x64`); other platforms build from sdist with Rust 1.92 or later and a linker ([Build from source](../installation.md#build-from-source)). If `pip install pylosat` fails (older Python, Debian 12's own `pip`, Alpine Linux) or builds from source (free-threaded Python), see [Troubleshooting](../troubleshooting.md#pip-install-pylosat-fails) and [System requirements](../installation.md#system-requirements). Build from Git with [maturin](https://www.maturin.rs/) (`maturin develop` installs into the active virtual environment):
 
 ```bash
 git clone https://github.com/satoshikawato/LOSAT.git

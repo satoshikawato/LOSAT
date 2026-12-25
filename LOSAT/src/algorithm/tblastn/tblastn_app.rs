@@ -3897,11 +3897,7 @@ fn search(
                     .as_ref()
                     .is_none_or(|reported| reported.loads.prefetches(first))
         };
-        // The posts of the titles that the failed batch's Seq-aligns read, and of its loads, are
-        // the failed batch's, written with its messages before its error (`failed_batch_end`).
-        if let Some((range, _)) = &failed {
-            reads.fail_titles(range.start);
-        }
+        reads.fail_titles(failed.as_ref().map(|(range, _)| range.start));
         // The posts before each query's report: NCBI's posts of the bytes replaced in the search
         // strategy request of each reported batch follow the reader's messages of the batch, in
         // its first query (`query_warnings::query_posts`).
@@ -3914,8 +3910,7 @@ fn search(
                 .as_ref()
                 .map_or_else(Vec::new, |strategy| strategy.take_posts(queries.len())),
             // The posts of the titles that the batches' Seq-aligns read, which come before their
-            // prefetches' (a stable sort by the batch's first query) and are the archive's too;
-            // the failed batch's are written with its messages (`fail_titles` above).
+            // prefetches' (a stable sort by the batch's first query) and are the archive's too.
             reads.take_title_posts(batch_reached)?,
             prefetch_posts,
             archive_prefetches,

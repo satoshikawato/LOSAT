@@ -731,18 +731,21 @@ impl<'a> CallReads<'a> {
         }
     }
 
-    /// The batch of the queries from `first` failed after its Seq-aligns read their titles (the
-    /// crash of its loads or of a title's source, LOSAT's held refusal, the prefetch environment's
-    /// error): the posts of those titles and of its loads are the failed batch's, written with its
-    /// messages before its error (`write_failed`), as NCBI makes them after the reports of the
-    /// batches before, and LOSAT's refusal of them is the failed batch's (raised where the run
-    /// reaches it, `take_title_posts`). (They went after the last reported query's posts, where
-    /// the BLAST archive of a call of several formats saved them as the messages of its last
-    /// batch's archive, which the archive alone does not: line RG-XT X7-2h unit U1b, the archive's
-    /// run alone after a crash of another format's loads.) A batch whose prefetch stopped holds
-    /// its posts there already (`stop_titles`).
-    #[cold]
-    pub(super) fn fail_titles(&self, first: usize) {
+    /// The batch of the queries from `failed` (its first query; `None`: no batch of the run
+    /// failed) failed after its Seq-aligns read their titles (the crash of its loads or of a
+    /// title's source, LOSAT's held refusal, the prefetch environment's error): the posts of those
+    /// titles and of its loads are the failed batch's, written with its messages before its error
+    /// (`write_failed`, the search's `failed_batch_end`), as NCBI makes them after the reports of
+    /// the batches before, and LOSAT's refusal of them is the failed batch's (raised where the run
+    /// reaches it, `take_title_posts`, which the search asks after this). (They went after the
+    /// last reported query's posts, where the BLAST archive of a call of several formats saved
+    /// them as the messages of its last batch's archive, which the archive alone does not: line
+    /// RG-XT X7-2h unit U1b, the archive's run alone after a crash of another format's loads.) A
+    /// batch whose prefetch stopped holds its posts there already (`stop_titles`).
+    pub(super) fn fail_titles(&self, failed: Option<usize>) {
+        let Some(first) = failed else {
+            return;
+        };
         let mut titled = self
             .titled
             .lock()

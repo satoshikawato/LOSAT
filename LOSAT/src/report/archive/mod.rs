@@ -1132,7 +1132,8 @@ pub(crate) fn pssm_unwritten(
 /// The error lines of a run that stopped with `error`, when NCBI writes an error archive for
 /// it (`PrintErrorArchive` after its `CATCH_ALL`): the errors of the application's `Run`,
 /// i.e. NCBI's own error texts, one message per diagnostic, severity `eDiag_Error`. LOSAT's own
-/// refusals (and the argument errors raised before the application runs) write none.
+/// refusals (and the argument errors raised before the application runs) write none, but for its
+/// report of a failed allocation (`NativeError::out_of_memory`), whose text is NCBI's.
 /// `subject_file` is whether the error came before the output was opened (the taxid or seqid
 /// list, opening the `-query` file, reading the `-subject` file); NCBI raises the "Command line
 /// argument error" of those files inside `Run`.
@@ -1142,8 +1143,8 @@ pub fn error_lines(error: &anyhow::Error, subject_file: bool) -> Option<Vec<Mess
     let message = native.text();
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:167-229
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:256-259
-    // The heads of the texts that `CATCH_ALL` posts for the exceptions it names: every prefix of
-    // `wording::ERROR_PREFIXES` (the one list of them) and a failed allocation's text. (An
+    // Heads of texts that `CATCH_ALL` posts for the exceptions it names: the `... error:` prefixes
+    // that LOSAT rewords (`wording::ERROR_PREFIXES`) and a failed allocation's text. (An
     // exception report, `Error: ` and NCBI's `what()` in LOSAT's words, has exit status 255:
     // `catch_all` below, `cli::NativeError::exception`.)
     let named = ERROR_PREFIXES

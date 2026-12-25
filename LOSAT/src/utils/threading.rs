@@ -814,6 +814,9 @@ pub(crate) struct XOffers {
     open: std::sync::atomic::AtomicBool,
     /// the offers that stand (made, and neither taken up nor taken back)
     offered: std::sync::atomic::AtomicUsize,
+    /// the count of the batch's sources of work that is shared without loss: the chunk is one
+    /// while it is open (`XUnits::to_claim`)
+    sources: std::sync::Arc<std::sync::atomic::AtomicIsize>,
 }
 
 /// The offers taken up over the run (`offers=` of the `[X_STATS] BNUNITS` line).
@@ -829,10 +832,14 @@ impl XOffers {
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
-    pub(crate) fn new() -> std::sync::Arc<Self> {
+    pub(crate) fn new(
+        sources: &std::sync::Arc<std::sync::atomic::AtomicIsize>,
+    ) -> std::sync::Arc<Self> {
+        sources.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         std::sync::Arc::new(XOffers {
             open: std::sync::atomic::AtomicBool::new(true),
             offered: std::sync::atomic::AtomicUsize::new(0),
+            sources: sources.clone(),
         })
     }
 
@@ -870,11 +877,12 @@ impl XOffers {
 
     /// The chunk takes no more threads; wakes the claimants whose offers stand.
     fn close(&self) {
-        if self.is_open()
-            && self.open.swap(false, std::sync::atomic::Ordering::SeqCst)
-            && self.standing() > 0
-        {
-            x_idle_wake();
+        if self.is_open() && self.open.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            self.sources
+                .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            if self.standing() > 0 {
+                x_idle_wake();
+            }
         }
     }
 }

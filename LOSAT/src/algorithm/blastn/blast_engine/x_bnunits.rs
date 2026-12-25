@@ -600,7 +600,7 @@ pub(super) struct XUnits {
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
-    sources: AtomicIsize,
+    sources: Arc<AtomicIsize>,
     /// the look-ahead board of the batch's loops (stages D2a and D2d, `x_ahead_loop`), with one
     /// scratch slot per thread of the pool
     #[cfg(all(
@@ -646,7 +646,7 @@ impl XUnits {
                 feature = "parallel",
                 any(not(target_arch = "wasm32"), feature = "wasm-threads")
             ))]
-            sources: AtomicIsize::new(0),
+            sources: Arc::new(AtomicIsize::new(0)),
             #[cfg(all(
                 feature = "parallel",
                 any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1116,8 +1116,8 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
     }
 
     /// Chunk `i` open from now on: its offers, kept in chunk order in `scans`.
-    fn open_scan(scans: &mut VecDeque<(usize, Arc<XOffers>)>, i: usize) -> Arc<XOffers> {
-        let offers = XOffers::new();
+    fn open_scan(&self, scans: &mut VecDeque<(usize, Arc<XOffers>)>, i: usize) -> Arc<XOffers> {
+        let offers = XOffers::new(&self.units.sources);
         let at = scans.partition_point(|(chunk, _)| *chunk < i);
         scans.insert(at, (i, offers.clone()));
         offers
@@ -1125,7 +1125,7 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
 
     /// The offers of chunk `i`, which its claimant searches next (a later chunk of a job).
     fn open_later(&self, i: usize) -> Arc<XOffers> {
-        Self::open_scan(
+        self.open_scan(
             &mut self.scans.lock().unwrap_or_else(PoisonError::into_inner),
             i,
         )
@@ -1148,7 +1148,7 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
             }
         }
         let job = self.claim()?;
-        let scan = Self::open_scan(&mut scans, job.start);
+        let scan = self.open_scan(&mut scans, job.start);
         Some(Next::Claim(job, scan))
     }
 

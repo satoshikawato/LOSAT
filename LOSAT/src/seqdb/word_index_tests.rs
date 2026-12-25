@@ -204,3 +204,45 @@ fn word_index_api_skips_proteins_between_two_identical_hits() {
         assert_eq!(run(first), a);
     });
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-573
+// Exercise single-hit fallback, a new query, switching windows and a warm
+// positive in a different ordinal. A valid hit must never depend on the cache.
+#[cfg(unix)]
+#[test]
+fn word_index_two_hit_api_matches_fresh_across_windows() {
+    use crate::api::{read_inputs, run_collect, validate, Inputs, Program};
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb");
+    let init = validate(Program::Blastp, &["-num_threads", "1"]).unwrap();
+    let fasta = std::fs::read(base.join("prot.faa")).unwrap();
+    let (records, _) = read_inputs(&init, &fasta, b"").unwrap();
+    for prefix in ["prot_v4", "prot_mv"] {
+        let path = base.join("db").join(prefix);
+        let db = path.to_str().unwrap();
+        let run = |window: &str, i: usize| {
+            let search = validate(
+                Program::Blastp,
+                &["-num_threads", "1", "-window_size", window, "-seg", "no"],
+            )
+            .unwrap();
+            run_collect(&search, Inputs::database(&records[i..=i], db), &["6", "7"]).unwrap()
+        };
+        let cases = [("40", 0), ("40", 3), ("8", 4), ("40", 0), ("0", 3)];
+        let fresh = cases.map(|(w, i)| run(w, i));
+        with_database_two_hit_index(|| {
+            for (j, (w, i)) in cases.into_iter().enumerate() {
+                assert_eq!(run(w, i), fresh[j], "{prefix} window={w} i={i}");
+                if j == 0 && prefix == "prot_v4" {
+                    use crate::seqdb::{SeqDb, SeqType};
+                    let opened = SeqDb::open(db, SeqType::Protein).unwrap();
+                    let block = opened.next_block(0, 1 << 20).unwrap();
+                    assert!(opened.word_index.positions(block).is_some());
+                }
+                if j == 3 {
+                    let (skipped, residues, bytes) = database_index_stats().unwrap();
+                    assert!(skipped > 0 && residues > 0 && bytes > 0);
+                }
+            }
+        });
+    }
+}

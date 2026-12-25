@@ -1,0 +1,97 @@
+//! Linux timing driver for scripts/bench_db_skip.py. One timed run_collect per request.
+//! Compare the full Debug representation of Outcome, including all report bytes,
+//! query statistics, diagnostics and HSP fields, outside the measured intervals.
+use losat::api::{read_inputs, run_collect, validate, Inputs, Program};
+use std::fs;
+use std::io::Write;
+use std::time::Instant;
+
+fn thread_cpu_ns() -> u64 {
+    fs::read_to_string("/proc/thread-self/schedstat")
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+fn peak_rss_kib() -> u64 {
+    fs::read_to_string("/proc/self/status")
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("VmHWM:"))
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+fn stats() -> (usize, usize, usize) {
+    #[cfg(all(feature = "experimental-db-skip", unix))]
+    {
+        losat::api::database_index_stats().expect("missing database scope or view")
+    }
+    #[cfg(not(all(feature = "experimental-db-skip", unix)))]
+    {
+        (0, 0, 0)
+    }
+}
+
+fn main() {
+    let args: Vec<_> = std::env::args().collect();
+    let [_, mode, task, db, input, output] = args.as_slice() else {
+        panic!("expected MODE TASK DB QUERIES OUTPUT");
+    };
+    let search = validate(
+        Program::Blastp,
+        &["-task", task.as_str(), "-num_threads", "1"],
+    )
+    .unwrap();
+    let (queries, _) = read_inputs(&search, &fs::read(input).unwrap(), b"").unwrap();
+    assert_eq!(queries.len(), 17);
+    let run = || {
+        let mut timing = [0u128; 2];
+        let mut cpu = [0u64; 2];
+        let mut hsps = 0;
+        let mut reports = Vec::new();
+        let mut before = (0, 0, 0);
+        for (i, record) in queries.iter().enumerate() {
+            let inputs = Inputs::database(std::slice::from_ref(record), db.as_str());
+            let j = usize::from(i > 0);
+            let cpu_start = thread_cpu_ns();
+            let start = Instant::now();
+            let outcome = run_collect(&search, inputs, &["6"]).unwrap();
+            timing[j] += start.elapsed().as_nanos();
+            cpu[j] += thread_cpu_ns().saturating_sub(cpu_start);
+            if i == 0 {
+                before = stats();
+            }
+            hsps += outcome.hsps.len();
+            reports.push(outcome);
+        }
+        let after = stats();
+        let rss = peak_rss_kib();
+        let mut writer = std::io::BufWriter::new(fs::File::create(output).unwrap());
+        for report in reports {
+            writeln!(writer, "{report:?}").unwrap();
+        }
+        writer.flush().unwrap();
+        println!(
+            "SAMPLE {} {} {} {} {} {} {} {} {}",
+            timing[0], timing[1], after.0 - before.0, after.1 - before.1,
+            after.2, cpu[0], cpu[1], rss, hsps
+        );
+    };
+    match mode.as_str() {
+        #[cfg(not(feature = "experimental-db-skip"))]
+        "plain" => run(),
+        #[cfg(all(feature = "experimental-db-skip", unix))]
+        "words" => losat::api::with_database_word_index(run),
+        #[cfg(all(feature = "experimental-db-skip", unix))]
+        "pairs" => losat::api::with_database_two_hit_index(run),
+        _ => panic!("build does not support mode {mode}"),
+    }
+}

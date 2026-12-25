@@ -10,7 +10,14 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 160
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      RUST_MIN_STACK: '8388608'
+    defaults:
+      run:
+        working-directory: LOSAT
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -18,15 +25,23 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
           toolchain: 1.92.0
-      - name: Check both configurations and test the index
-        working-directory: LOSAT
-        env:
-          CARGO_PROFILE_TEST_DEBUG: '0'
-          CARGO_PROFILE_DEV_DEBUG: '0'
-          RUST_MIN_STACK: '8388608'
+      - name: Check configurations and benchmark drivers
         run: |
-          set -eu
-          cargo check --locked --lib
+          rustc --version --verbose
+          cargo check --locked --example db_skip_probe
           cargo check --locked --lib --no-default-features --features experimental-db-skip
-          cargo test --locked --features experimental-db-skip --lib word_index
-          python3 ../scripts/test_db_skip.py
+          cargo check --locked --features experimental-db-skip --example db_skip_probe
+      - name: Check index invariants and warm searches
+        run: cargo test --locked --features experimental-db-skip --lib word_index
+      - name: Build plain release
+        run: |
+          cargo build --locked --release --bin losat --example db_skip_probe
+          cp target/release/examples/db_skip_probe "$RUNNER_TEMP/plain-probe"
+          cp target/release/losat "$RUNNER_TEMP/plain-losat"
+      - name: Build indexed release
+        run: cargo build --locked --release --features experimental-db-skip --bin losat --example db_skip_probe
+      - name: Compare both releases with 22 NCBI freezes
+        run: python3 ../scripts/test_db_skip.py --binaries "$RUNNER_TEMP/plain-losat" target/release/losat
+      - name: Time cold and warm calls and check full outcomes
+        run: |
+          python3 ../scripts/bench_db_skip.py "$RUNNER_TEMP/plain-losat" "$RUNNER_TEMP/plain-probe" target/release/examples/db_skip_probe

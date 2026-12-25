@@ -993,7 +993,7 @@ pub(super) fn phi_prelim(
                 prelim_hitlist_size,
             },
             #[cfg(feature = "experimental-db-skip")]
-            phi_words.as_ref(),
+            phi_words.as_ref().map(|words| (words, None)),
         ),
         (Some(database), Some(filter)) => database::search_by_words(
             database,
@@ -1003,7 +1003,7 @@ pub(super) fn phi_prelim(
             &process_subject,
             filter,
             #[cfg(feature = "experimental-db-skip")]
-            phi_words.as_ref(),
+            phi_words.as_ref().map(|words| (words, None)),
         ),
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1498
         (None, mut prelim_filter) => {

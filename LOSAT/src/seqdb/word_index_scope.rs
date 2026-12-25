@@ -58,6 +58,7 @@ impl View {
 
 #[derive(Default)]
 struct Scope {
+    two_hit: bool,
     current: Option<(View, Arc<WordIndex>)>,
 }
 
@@ -94,13 +95,44 @@ thread_local! {
 /// # }
 /// ```
 pub fn with_database_word_index<R>(work: impl FnOnce() -> R) -> R {
+    run_scope(false, work)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-573
+/// Like [with_database_word_index], with a positional index for eligible
+/// single-query BLASTP 3-letter searches with a positive window. Experimental.
+/// The same local immutable database requirement applies for the entire call.
+pub fn with_database_two_hit_index<R>(work: impl FnOnce() -> R) -> R {
+    run_scope(true, work)
+}
+
+/// Cumulative serial protein ordinals and residues omitted by the preliminary
+/// reader, and bytes charged to the current scoped index. None without a view.
+/// These counters do not measure operating system reads or other search stages.
+pub fn database_index_stats() -> Option<(usize, usize, usize)> {
+    use std::sync::atomic::Ordering;
+    ACTIVE.try_with(|slot| {
+        let guard = slot.try_borrow().ok()?;
+        let (_, index) = guard.as_ref()?.current.as_ref()?;
+        let bytes = index.cache.lock().ok()?.used;
+        Some((
+            index.protein_reads_avoided.load(Ordering::Relaxed),
+            index.residues_avoided.load(Ordering::Relaxed),
+            bytes,
+        ))
+    })
+    .ok()
+    .flatten()
+}
+
+fn run_scope<R>(two_hit: bool, work: impl FnOnce() -> R) -> R {
     struct Reset(Option<Scope>);
     impl Drop for Reset {
         fn drop(&mut self) {
             let _ = ACTIVE.try_with(|slot| slot.replace(self.0.take()));
         }
     }
-    let Ok(prior) = ACTIVE.try_with(|slot| slot.replace(Some(Scope::default()))) else {
+    let Ok(prior) = ACTIVE.try_with(|slot| slot.replace(Some(Scope { two_hit, current: None }))) else {
         return work();
     };
     let _reset = Reset(prior);
@@ -111,7 +143,9 @@ pub fn with_database_word_index<R>(work: impl FnOnce() -> R) -> R {
 pub(in crate::seqdb) fn for_reopen(db: &SeqDb) -> Option<Arc<WordIndex>> {
     ACTIVE.try_with(|slot| {
         let mut guard = slot.try_borrow_mut().ok()?;
-        let current = &mut guard.as_mut()?.current;
+        let scope = guard.as_mut()?;
+        let two_hit = scope.two_hit;
+        let current = &mut scope.current;
         let Some(view) = View::of(db) else {
             *current = None;
             return None;
@@ -121,7 +155,9 @@ pub(in crate::seqdb) fn for_reopen(db: &SeqDb) -> Option<Arc<WordIndex>> {
                 return Some(Arc::clone(index));
             }
         }
-        let index = Arc::new(WordIndex::default());
+        let mut index = WordIndex::default();
+        index.two_hit = two_hit;
+        let index = Arc::new(index);
         *current = Some((view, Arc::clone(&index)));
         Some(index)
     })

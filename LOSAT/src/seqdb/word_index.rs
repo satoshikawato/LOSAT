@@ -14,6 +14,10 @@ use std::sync::{Arc, Mutex};
 
 // Explicit payload budget, plus one shared builder and the allocator's bookkeeping.
 // Charge small entries for their table slot as well. No unbounded negative cache.
+#[path = "word_pairs.rs"]
+mod pairs;
+pub(crate) use pairs::Positions;
+
 const BUDGET: usize = 32 * 1024 * 1024;
 const ROW: usize = 256;
 const MAX_WORDS: usize = 512 * 1024;
@@ -148,6 +152,7 @@ impl Entry {
 #[derive(Debug, Default)]
 struct Cache {
     entries: HashMap<Key, Arc<Entry>>,
+    positions: HashMap<Span, Arc<Positions>>,
     used: usize,
     sealed: bool,
 }
@@ -157,7 +162,8 @@ pub(crate) struct WordIndex {
     cache: Mutex<Cache>,
     // A competing fill falls through. No reader waits on a DB decode.
     writer: Mutex<()>,
-    #[cfg(test)]
+    pub(crate) two_hit: bool,
+    pub(crate) residues_avoided: std::sync::atomic::AtomicUsize,
     pub(crate) protein_reads_avoided: std::sync::atomic::AtomicUsize,
     #[cfg(feature = "xstats")]
     skipped: std::sync::atomic::AtomicUsize,
@@ -253,7 +259,7 @@ mod scope;
 #[cfg(unix)]
 pub(super) use scope::for_reopen;
 #[cfg(unix)]
-pub use scope::with_database_word_index;
+pub use scope::{database_index_stats, with_database_two_hit_index, with_database_word_index};
 
 #[cfg(test)]
 #[path = "word_index_tests.rs"]

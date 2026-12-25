@@ -519,7 +519,7 @@ pub(super) fn pssm_prelim(
     // Keep per-subject statistics and masked scans on the original path.
     #[cfg(feature = "experimental-db-skip")]
     let indexed_lookup =
-        (run.per_subject.is_none() && args.db_mask_resolved.is_none()).then_some(lookup);
+        (run.per_subject.is_none() && args.db_mask_resolved.is_none()).then_some((lookup, None));
     let searched = match (database, prelim_filter) {
         // The preliminary stage of a database: blocks of sequences in the order of their ordinal
         // ids (`database::search_blocks`, the deterministic merge of every thread count).

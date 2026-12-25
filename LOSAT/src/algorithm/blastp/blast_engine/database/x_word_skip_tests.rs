@@ -46,7 +46,7 @@ fn word_index_repeated_protein_pass_reprobes_each_table_and_keeps_offsets() {
                         scratch.finish_subject(subject.aa_len, 40);
                     },
                     &mut sink,
-                    Some(lookup),
+                    Some((lookup, None)),
                 )
             })
             .unwrap();

@@ -60,8 +60,13 @@ def main():
         folder = Path(tmp)
         env = fixtures.ncbi_env(fixtures.clean_env(dict(os.environ), tmp))
         baseline, indexed = folder / "old" / "losat", folder / "new" / "losat"
-        build("", baseline)
-        build("experimental-db-skip", indexed)
+        if len(sys.argv) == 4 and sys.argv[1] == "--binaries":
+            for source, dest in zip(sys.argv[2:], (baseline, indexed)):
+                dest.parent.mkdir()
+                shutil.copy2(Path(source).resolve(strict=True), dest)
+        else:
+            build("", baseline)
+            build("experimental-db-skip", indexed)
         failed = []
         for r in rows:
             for label, exe in (("control", baseline), ("index", indexed)):

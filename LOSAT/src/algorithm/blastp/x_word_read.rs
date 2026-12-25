@@ -74,15 +74,25 @@ impl ProteinWords<'_> {
         let skip: Vec<bool> = (range.first_ordinal..range.end_ordinal())
             .map(|oid| db.word_index.excludes(oid, self.scheme, self.hit))
             .collect();
-        if !skip.contains(&true) {
-            return apply(Run::Read(range));
-        }
-        let lengths = match db.x_protein_lengths_i32_range(range) {
-            Ok(lengths) if lengths.len() == skip.len() => lengths,
-            _ => return apply(Run::Read(range)),
-        };
-        visit_runs(range, &skip, &lengths, apply)
+        visit_selected(db, range, &skip, apply)
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1432
+pub(crate) fn visit_selected(
+    db: &SeqDb,
+    range: BlockRange,
+    skip: &[bool],
+    mut apply: impl FnMut(Run<'_>) -> Result<()>,
+) -> Result<()> {
+    if skip.len() != range.len() as usize || !skip.contains(&true) {
+        return apply(Run::Read(range));
+    }
+    let lengths = match db.x_protein_lengths_i32_range(range) {
+        Ok(lengths) if lengths.len() == skip.len() => lengths,
+        _ => return apply(Run::Read(range)),
+    };
+    visit_runs(range, skip, &lengths, apply)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1432

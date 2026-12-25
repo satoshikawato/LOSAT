@@ -608,7 +608,11 @@ where
         // Keep per-subject statistics and masked scans on the original path.
         #[cfg(feature = "experimental-db-skip")]
         let indexed_lookup =
-            (!per_subject && db_masking.is_none() && x_soft_subjects.is_none()).then_some(lookup);
+            (!per_subject && db_masking.is_none() && x_soft_subjects.is_none()).then_some((
+                lookup,
+                (window > 0 && contexts.len() == 1 && !query_chunk && !x_block_call)
+                    .then_some(diag_mask),
+            ));
         macro_rules! search_database_blocks {
             ($process_subject:expr) => {
                 match prelim_filter.as_mut() {

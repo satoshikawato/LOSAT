@@ -74,7 +74,7 @@ disable individual optimizations. Local `-subject` searches are outside this exp
 
 - The cache still walks entries. It is not a global inverted index. A high-frequency
   word, a dense query lookup or a large batch can retain nearly everything. Small protein
-  words can be particularly unselective. There is no new two-hit positional filter.
+  words can be particularly unselective. The basic word index has no positional filter.
 - The accounting budget per index is 32 MiB, charging 256 bytes per entry plus word storage.
   A shared builder can temporarily hold both a 4 MiB vector and a 4 MiB bitmap. Allocator
   overhead, temporary plans, multiple open views and the rest of LOSAT are extra. This is
@@ -98,3 +98,36 @@ The reference comments use the project's BLAST+ 2.17.0 source map at
 and existing port references were used for inspection. Recheck against the pinned
 source before promotion. LOSAT's cache management and API scope are specific to this
 experiment. No NCBI executable, library or service is required at runtime.
+
+## BLASTP positional trial
+
+On Unix, use `with_database_two_hit_index` in place of `with_database_word_index`
+in the example above to select a block-level inverted list for standard, eligible
+single-query, serial, positive-window 3-letter BLASTP calls. Other supported
+shapes keep the membership check or ordinary reader. Call `database_index_stats()`
+inside either scope to read cumulative skipped protein ordinals, skipped residues,
+and charged index bytes for the current database, where available.
+
+The first complete read stores each 3-letter key's (local ordinal, position)
+pairs. Subsequent lookups join those lists to the current table's neighbour offsets.
+A possible pair must have a common masked diagonal and a subject start distance
+from 3 up to, but excluding, the window. The check keeps a subject whenever
+uncertain. In particular it keeps third events in ambiguous diagonal cells,
+and folds diagonals only to add candidates. It never returns alignments.
+Subjects shorter than 3 or longer than 65,535 residues stay on the reader.
+A block over 65,535 subjects or the size limit stays on the reader. There is
+up to 8 MiB of temporary diagonal state in addition to the 32 MiB cache budget.
+
+The Linux workflow builds the plain and experimental versions of
+`examples/db_skip_probe.rs` with the same release profile. The driver
+`scripts/bench_db_skip.py` builds a v4 database from five repository protein
+FASTAs, rotates execution order and compares the complete structured outcomes.
+Each process issues one first call and then 16 distinct single-query calls.
+The timer encloses only `run_collect` with output format 6. The control repeats
+the same calls without the experimental feature. No query parsing, database
+construction or comparison serialization is timed. The report identifies one
+discarded warmup and all three retained samples. Cold means a fresh in-process
+index, with no attempt to evict the operating system's page cache. CPU times
+use Linux scheduling statistics for the calling thread. Peak RSS covers the
+process through the last search, including retained outcomes. Counts refer to
+preliminary sequence reads only, not physical I/O or the final traceback.

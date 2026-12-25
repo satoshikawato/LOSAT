@@ -262,7 +262,8 @@ function observe(): void {
 /** The browser's reports on the Alignments: in view, with the 300 px below the window, or not. */
 function viewChanged(entries: IntersectionObserverEntry[]): void {
   // The browser may tell several reports at once, oldest first, all on the Alignments (for example, they came into view
-  // and left it again before the page took them): the last is their state now. None (takeRecords) changes nothing.
+  // and left it again before the page took them): the last is their state now. An empty list (takeRecords with nothing
+  // queued) changes nothing.
   const last = entries.at(-1);
   if (last === undefined) return;
   const visible = last.isIntersecting;

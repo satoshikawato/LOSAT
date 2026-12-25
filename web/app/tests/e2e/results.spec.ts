@@ -2146,11 +2146,10 @@ test('a Range that could not be read is read once as it comes back after a jump 
 });
 
 // A Range that could not be read and is out of view is read once on its return, also when the Alignments came into view
-// and left it again before the page took the browser's reports: the browser then tells both in one callback, in their
-// order (a callback waits for the page, as on a busy page; the test holds the reports until both are made). The
-// Alignments' state is the last of them. When any of them in view was taken as their state, the Alignments were taken
-// as in view while they were out of it: the block, in the 300 px above the window, was read at once, and that read
-// failed, and it was not read on its return.
+// and left it again before the page took the browser's reports: the browser then tells both reports in one callback,
+// oldest first (its callback waits while the page is busy; the test holds the reports until the browser has made both).
+// The Alignments' state is the last report. Taken as in view where any report said so, they were taken as in view while
+// out of it: the block, in the 300 px above the window, was read at once (the read failed), and not on their return.
 test('a Range that could not be read is read once on its return, also after the Alignments came into view and left it before the page took the reports', async ({
   page,
 }) => {

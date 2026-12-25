@@ -1176,9 +1176,10 @@ fn seq_length(length: i64) -> Result<u32, RenderError> {
 
 /// A Seq-data of `length` letters: a gap when it is `gap` data.
 fn data_piece(data: V<'_>, length: u32) -> Piece<'_> {
-    match data.choice() {
-        ("gap", _) => Piece::Gap(length),
-        _ => Piece::Data(data, length),
+    if data.choice_index().0 == member::seq_data::GAP.at {
+        Piece::Gap(length)
+    } else {
+        Piece::Data(data, length)
     }
 }
 

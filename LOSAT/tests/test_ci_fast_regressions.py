@@ -547,7 +547,7 @@ class DbSearchFixtureTests(unittest.TestCase):
     def test_every_clean_env_keeps_losats_record_files(self):
         # A binary built with --all-features panics (exit status 101) in a search that uses its worker probe where
         # LOSAT_BLASTX_WORKER_LOG is not set: a caller's value reaches the run, other LOSAT_* variables do not.
-        records = {"LOSAT_X_REACH": "/r/reach.log", "LOSAT_BLASTX_WORKER_LOG": "/r/worker.log"}
+        records = {"LOSAT_X_REACH": "/r/reach", "LOSAT_BLASTX_WORKER_LOG": "/r/worker.log"}
         with unittest.mock.patch.dict(os.environ, {**records, "LOSAT_X_SOMETHING": "1"}):
             for name, env in (("db_search", db_fixtures.clean_env(dict(os.environ), "/empty/home")),
                               ("blastn_regression", fixtures.clean_env()), ("fasta_input", fasta_input.clean_env())):

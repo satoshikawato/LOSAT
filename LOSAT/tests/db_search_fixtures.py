@@ -348,10 +348,10 @@ PROGRAMS = ("blastp", "blastn", "tblastn", "blastx", "tblastx", "psiblast", "del
 NCBI_ENV = ("BATCH_SIZE", "CHUNK_SIZE", "OVERLAP_CHUNK_SIZE", "OLD_FSC", "BL2SEQ_LEGACY", "ARCHIVE_FORMAT",
             "PRE_FETCH_SEQS_LIMIT", "ADAPTIVE_CBS", "CTOOLKIT_COMPATIBLE", "FMTCFG", "GETURL_DEBUG",
             "SERIAL_VERIFY_DATA_READ", "SERIAL_VERIFY_DATA_GET", "SERIAL_VERIFY_DATA_WRITE")
-# The caller's LOSAT_* variables that every `clean_env` of the harnesses keeps: each names a file that LOSAT
-# appends a record to, and changes no output. LOSAT_X_REACH (LOSAT/src/utils/xreach.rs): the switch paths.
-# LOSAT_BLASTX_WORKER_LOG (LOSAT/src/utils/threading.rs, `probe_write`): the worker probe of a binary built with
-# `--all-features`, which panics (exit status 101) in a search that uses the probe where the variable is not set.
+# The caller's LOSAT_* variables that every `clean_env` of the harnesses keeps: each names where LOSAT
+# writes a record, and changes no output. LOSAT_X_REACH (LOSAT/src/utils/xreach.rs): a directory, for the switch paths.
+# LOSAT_BLASTX_WORKER_LOG (LOSAT/src/utils/threading.rs, `probe_write`): a file, for the worker probe of a binary built
+# with `--all-features`, which panics (exit status 101) in a search that uses the probe where the variable is not set.
 RECORD_ENV = ("LOSAT_X_REACH", "LOSAT_BLASTX_WORKER_LOG")
 TIMEOUT = 600
 # The limit of one run under the command of `freeze --valgrind` (memcheck runs NCBI many times slower): the

@@ -77,7 +77,7 @@ class LimitedRunRecordTests(unittest.TestCase):
 
     def test_a_limited_run_writes_its_worker_log_to_the_null_device(self):
         shell = 'echo "$LOSAT_BLASTX_WORKER_LOG|${LOSAT_X_REACH-unset}"'
-        for records, seen in (({"LOSAT_BLASTX_WORKER_LOG": "/r/w.log", "LOSAT_X_REACH": "/r/x.log"},
+        for records, seen in (({"LOSAT_BLASTX_WORKER_LOG": "/r/w.log", "LOSAT_X_REACH": "/r/reach"},
                                f"{os.devnull}|unset"), ({}, "|unset")):
             with self.subTest(records=records):
                 run = db_search_fixtures.run_on_device(

@@ -1345,8 +1345,9 @@ fn header_of_block(kind: u32, size: u32, last: bool) -> [u8; 3] {
 // the last, whose 149,500 bytes are more than the window, the content size included in libzstd's
 // buffer of 133,184 bytes (149,497 letters). An RLE block of 200,000 bytes, more than any block
 // holds, after a raw block, the file ending after its header (`block_len`): the raw block's 105
-// bytes, as makeblastdb gives (probe of 2026-12-24, fix round 1). Each also as a later frame,
-// after a frame of 114 bytes (`StreamCalls`).
+// bytes, as makeblastdb gives (probe of 2026-12-25, line RL4, fix round 1,
+// work/v021/zstd-block-limits-probe x_rle200k_inframe_cut). Each also as a later frame, after a
+// frame of 114 bytes (`StreamCalls`).
 #[test]
 fn zstd_files_cut_short_that_libzstd_refuses_are_refused() {
     let magic = 0xFD2F_B528u32.to_le_bytes();

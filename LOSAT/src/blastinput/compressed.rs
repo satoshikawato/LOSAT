@@ -1159,7 +1159,7 @@ impl BlockMax {
 /// window log 10 without a content size, in a Single_Segment frame of content size 1,024 that
 /// ends 16,385 bytes after its start or whose last byte is cut off, and read (exit status 0) in
 /// such frames of 16,382 bytes or less, and of window log 10 and a content size of 1,129; a raw
-/// block of 2,000 bytes cut 500 bytes in is refused in a frame of window log 10, with or without a
+/// block of 1,999 bytes cut 500 bytes in is refused in a frame of window log 10, with or without a
 /// content size. A decoded size over the largest block stays ruzstd's refusal, which it makes
 /// before a raw or RLE block's content and as it decodes a compressed block, as libzstd does.
 /// Every block of the file passes here once its 3 header bytes are there (`ZstdFrames::step`):
@@ -1726,11 +1726,11 @@ impl ZstdFrames {
     ///
     /// LOSAT: what libzstd refuses before the end of the file is refused here too, so that a file
     /// cut short is refused where makeblastdb 2.17.0 stops on it (exit status 6): a content size
-    /// that the bytes decoded do not match (`end_cut`), and a block over the frame's largest
-    /// (`BlockLimit`), the cut one or one before it, as libzstd reads no frame in one pass that
-    /// the file cuts short. Each block header was checked as soon as it was there, as one that may
-    /// be read in one pass; here the end of the file leaves no byte of the frame to that pass
-    /// (`BlockLimit::room` 0), the same check.
+    /// that the bytes decoded do not match where libzstd compares them (`end_cut`), and a block
+    /// over the frame's largest (`BlockLimit`), the cut one or one before it, as libzstd reads no
+    /// frame in one pass that the file cuts short. Each block header was checked as soon as it was
+    /// there, as one that may be read in one pass; here the end of the file leaves no byte of the
+    /// frame to that pass (`BlockLimit::room` 0), the same check.
     fn cut(&mut self, state: ZstdState) -> io::Result<()> {
         let unit = std::mem::take(&mut self.unit);
         if state == ZstdState::Frame {

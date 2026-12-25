@@ -50,27 +50,36 @@
 //!   the root page as the integer that the text of `rootpage` starts with, whether it is stored as
 //!   an integer, a real, a text or a blob ([`RootColumn`]). A `sql` that starts with `create ` (any
 //!   case) makes the table or the index that its statement names, by the name in the statement
-//!   and not the row's `name` ([`CreateWords`], [`Schema::load_row`]); the load fails on a syntax
-//!   error in the words up to the name, on a two-part name, on a table, a view or a virtual table
-//!   on page 1 (SQLite takes it for `sqlite_master`), on a name made twice, and on an index of
-//!   NCBI's form whose table `TaxidInfo` no earlier row made, but where the statement says
-//!   `IF NOT EXISTS`, which makes nothing then. A row with a NULL or empty `sql` makes nothing: one
+//!   and not the row's `name` ([`CreateWords`], [`Schema::load_row`]): tables, views and virtual
+//!   tables share the names of the main schema, a `TEMP` table or view goes into the temporary
+//!   schema, and an index has its own names. The load fails on a syntax error in the words up to
+//!   the name, on a two-part name, on a table, a view or a virtual table on page 1 (SQLite takes it
+//!   for `sqlite_master`), on a name made twice in its schema, but where the statement says
+//!   `IF NOT EXISTS`, which makes nothing then, on a table of an index's name, and on an index
+//!   whose table (read token by token after the index's name, [`Tail`]) no earlier row made as a
+//!   table of the main schema. Of the table `TaxidInfo` the list of columns is read
+//!   ([`TableTail`]): where the columns `taxid` and `parent` are and whether one is the rowid (an
+//!   `INTEGER PRIMARY KEY`, SQLite's rules). A row with a NULL or empty `sql` makes nothing: one
 //!   named after an index made before sets that index's root page (`sqlite3GetInt32` of the text,
 //!   which fails the load where it gives no integer); one with a NULL `name` fails the load, and so
 //!   does a row with another non-empty text (one that does not start with `create `, or a number),
 //!   whatever its name. NCBI's sanity check then reads `type` of every row, and `name` of the
 //!   rows whose type is `index` or `table` ([`TaxonomySqlite::open`]);
 //! * the query of [`TaxonomySqlite::descendants`] takes the plan of SQLite's planner ([`Plan`]):
-//!   the index of NCBI's form, on the columns `parent` and `taxid` of `TaxidInfo` ([`IndexDef`]),
-//!   the one loaded last of several; without one, an automatic index on the column `parent` of
-//!   `TaxidInfo`, which SQLite makes at each query from one walk of the table and this reader once
-//!   ([`TaxonomySqlite::table_plan`]);
-//!   without the table `TaxidInfo`, the query fails when it is prepared ("\[1\] no such table:
-//!   TaxidInfo"). The query seeks the index with SQLite's binary search and steps through it entry
+//!   the index of NCBI's form, on the columns `parent` and `taxid` of `TaxidInfo` ([`Tail`]), the
+//!   one loaded last of several, where `taxid` is the rowid; without one, an automatic index on the
+//!   column `parent` of `TaxidInfo`, which SQLite makes at each query from one walk of the table
+//!   and this reader once, reading `parent` and `taxid` where the table's statement puts them
+//!   ([`TaxonomySqlite::table_plan`], [`Layout`]); without the table `TaxidInfo`, or without its
+//!   column `taxid` or `parent`, the query fails when it is prepared ("\[1\] no such table:
+//!   TaxidInfo", "\[1\] no such column: T.taxid"); a table `TaxidInfo` of the temporary schema,
+//!   which SQLite's lookup finds first, has no page in the file, and the query's first step fails
+//!   ("\[11\] database disk image is malformed"). The query seeks the index with SQLite's binary search and steps through it entry
 //!   by entry; the whole key of each entry is read (the end test and the rowid, which is the
 //!   taxid), then its first column. When the root page of the index is 0 or below, SQLite takes the
 //!   index for the table's rowid: the query seeks the taxid among the rowids of the table
-//!   `TaxidInfo` and reads the `parent` of the row it finds;
+//!   `TaxidInfo` and reads the `parent` of the row it finds (also for an index of another form
+//!   whose first column is `parent`);
 //! * every b-tree page the reader steps onto gets the tests SQLite makes when it sets up a page:
 //!   its type, its number of cells against what a page can hold, its chain of free blocks and its
 //!   free space; a failed test is `[11]`, as in SQLite. A cell pointer is taken within the page
@@ -88,19 +97,24 @@
 //! * SQLite parses the `sql` of every `sqlite_master` row that starts with `create ` when it
 //!   prepares the first statement. A text that SQLite's parser or schema builder rejects past the
 //!   words this reader reads (a text cut short or cut by a NUL byte after the name, words after the
-//!   statement before a `;`, an index on a column that its table's statement does not make, an
-//!   index of another form than NCBI's on a table that no earlier row's statement makes, a view
-//!   that does not parse) fails that load: NCBI warns that `-taxids` requires additional data files
+//!   statement before a `;`, an index on a column that its table's statement does not make, a
+//!   column made twice, a view that does not parse) fails that load: NCBI warns that `-taxids` requires additional data files
 //!   and goes on without the descendants (a search with no taxid filter; `blastdbcmd` with the
 //!   listed taxids alone, which ends with "Taxonomy ID(s) not found", exit status 1, where none of
-//!   them has a sequence). The texts are not parsed here past the first words and the name that
-//!   [`CreateWords`] reads and the end of the index definition ([`IndexDef`]), and the table's
-//!   statement not past its name: the rowid of `TaxidInfo` is the taxid and its second column the
-//!   parent, as in NCBI's table. So where the file opens here LOSAT expands the taxids; where the
-//!   damage reaches the end of the text of the index `TaxidInfoCompositeIdx_parent` (the characters
-//!   [`INDEX_DEF_END`] tests, white space, quotes and letter case aside), it expands them through
-//!   the table plan. The files NCBI distributes do not show the difference. An approved difference:
+//!   them has a sequence). The texts are not checked here past the first words and the name that
+//!   [`CreateWords`] reads, the words of an index after its name ([`Tail`]: its table, the names of
+//!   its columns and the end of the list, not their expressions) and the list of columns of the
+//!   table `TaxidInfo` ([`TableTail`]: names, declared types and primary keys, not the expressions
+//!   of its constraints). So where the file opens here LOSAT expands the taxids; where the damage
+//!   reaches the words of the index `TaxidInfoCompositeIdx_parent` after its name, it expands them
+//!   through the table plan. The files NCBI distributes do not show the difference. An approved difference:
 //!   `PD-LOSAT-NCBI-DEFECTS #2321` (Owner 2026-12-24 09:4x JST 「すべて推奨通り」: Q-TAXSQL-PARSE=C).
+//! * A table `TaxidInfo` made `AS SELECT` or `WITHOUT ROWID` is read with NCBI's columns (the
+//!   rowid the taxid, the second column the parent), a column `taxid` or `parent` past the fifth
+//!   ([`ROW_COLUMNS`]) and, where `taxid` is not the rowid, a taxid that is not an integer (or a
+//!   real of an integer value) are refused in LOSAT's own words; a view or a virtual table
+//!   `TaxidInfo`, which NCBI reads (line RL4 probe rv_view: 3 sequences), fails the query as
+//!   without the table.
 //! * A database in WAL mode (header bytes 18/19 equal 2) is refused: the
 //!   write-ahead log is a second file this reader does not see.
 //! * SQLite's planner can also take an index of another form on `TaxidInfo` for the join (such as
@@ -108,10 +122,13 @@
 //!   children unless the contents of that index differ from the table, which SQLite's `PRAGMA
 //!   integrity_check` reports as a damaged file: line RL4 probe p_parent_t2 (an index on the
 //!   column `parent` alone that holds the entries of another table) gives 2 sequences for
-//!   `blastdbcmd -taxids` in NCBI and 3 in LOSAT. An approved difference:
-//!   `PD-LOSAT-NCBI-DEFECTS #2346` (Owner 2026-12-24 14:34 JST 「Q-TAXIDX-PLAN=A」).
-//! * When the root page of the index, as the schema load takes it (from the index's row, or from a
-//!   later row of its name with a NULL or empty `sql`), is 0 or below, the query of a taxid that
+//!   `blastdbcmd -taxids` in NCBI and 3 in LOSAT. Of several indexes the query can seek by the
+//!   parent at a root page of 0 or below, SQLite's planner compares their costs, where this reader
+//!   takes the one loaded last. An approved difference: `PD-LOSAT-NCBI-DEFECTS #2346` (Owner
+//!   2026-12-24 14:34 JST 「Q-TAXIDX-PLAN=A」).
+//! * When the root page of the index (NCBI's, or one whose first column is `parent`), as the schema
+//!   load takes it (from the index's row, or from a later row of its name with a NULL or empty
+//!   `sql`), is 0 or below, the query of a taxid that
 //!   is a row of `TaxidInfo` finds that taxid as its own child again and again under SQLite, so
 //!   NCBI never finishes; LOSAT fails the query as a damaged file ("\[11\] database disk image is
 //!   malformed"). A taxid that is not a row there has no descendants, in NCBI as here.
@@ -137,7 +154,7 @@
 //!   every path.
 
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 use std::sync::{Arc, Mutex};
 
@@ -186,6 +203,10 @@ pub struct QueryReadFailure {
 
 /// SQLite's error of the prepare of NCBI's query on a schema without the table `TaxidInfo`.
 const NO_SUCH_TABLE: &str = "[1] no such table: TaxidInfo";
+/// SQLite's errors of the prepare of NCBI's query on a table `TaxidInfo` without the column
+/// `taxid` or `parent` (src/resolve.c:470-490, the result columns first).
+const NO_SUCH_TAXID: &str = "[1] no such column: T.taxid";
+const NO_SUCH_PARENT: &str = "[1] no such column: T.parent";
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/tax4blastsqlite.cpp:40-48
 /// NCBI's query, as the prepare's exception quotes it.
@@ -200,13 +221,21 @@ impl QueryReadFailure {
     pub fn of(error: &ReadError) -> Option<Self> {
         let error = match error {
             ReadError::Unreadable(_) => IOERR_READ,
-            ReadError::Format(text) => [NO_SUCH_TABLE, NOMEM, CORRUPT, FULL, TOO_BIG]
-                .into_iter()
-                .find(|code| text.starts_with(code))?,
+            ReadError::Format(text) => [
+                NO_SUCH_TABLE,
+                NO_SUCH_TAXID,
+                NO_SUCH_PARENT,
+                NOMEM,
+                CORRUPT,
+                FULL,
+                TOO_BIG,
+            ]
+            .into_iter()
+            .find(|code| text.starts_with(code))?,
         };
         Some(QueryReadFailure {
             error,
-            prepare: error == NO_SUCH_TABLE,
+            prepare: matches!(error, NO_SUCH_TABLE | NO_SUCH_TAXID | NO_SUCH_PARENT),
         })
     }
 
@@ -318,8 +347,6 @@ const INDEX_LEAF: u8 = 0x0a;
 const HEADER_KEEP: usize = 64;
 /// The first bytes of an index key kept (the header bytes of [`HEADER_KEEP`] and more).
 const KEY_HEAD: usize = 80;
-/// The end of NCBI's index definition, without white space and quotes, in lower case.
-const INDEX_DEF_END: &str = "ontaxidinfo(parent,taxid)";
 
 /// Text encoding of the database (file header offset 56).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -345,6 +372,8 @@ pub struct TaxonomySqlite<'r, R: ReadAt + ?Sized> {
     enc: Enc,
     /// The plan of NCBI's query, from the schema load.
     plan: Plan,
+    /// Where NCBI's query finds `taxid` and `parent` in the rows of `TaxidInfo`.
+    layout: Layout,
     /// The table plan's automatic index, made at its first query ([`Self::table_plan`]).
     auto_index: OnceLock<AutoIndex>,
     cache: Mutex<Vec<Option<(u32, Arc<Vec<u8>>)>>>,
@@ -390,9 +419,13 @@ struct Header {
     /// Offset in the record of the next serial type to parse.
     next: u64,
     parsed: usize,
-    types: [u32; 5],
-    offsets: [u64; 6],
+    types: [u32; ROW_COLUMNS],
+    offsets: [u64; ROW_COLUMNS + 1],
 }
+
+/// The columns of a record that [`Header`] reads: the five of `sqlite_master`, and those of
+/// `TaxidInfo` up to the fifth.
+const ROW_COLUMNS: usize = 5;
 
 /// A record of `sqlite_master` read column by column by one statement.
 struct Row {
@@ -439,16 +472,6 @@ struct Level {
 struct Cursor {
     levels: Vec<Level>,
     budget: u64,
-}
-
-/// The test of the definition of an index, fed the units of its statement ([`SchemaText`]): ASCII
-/// white space and quotes dropped, ASCII in lower case, of which the last characters must be
-/// [`INDEX_DEF_END`] (NCBI's index, on the columns `parent` and `taxid`). It answers only whether
-/// the statement has NCBI's form: the query does not use an index of another form, and takes the
-/// table plan where no index has NCBI's form ([`Plan::Table`]), whatever SQLite's planner makes of
-/// other forms (module docs, "Not reproduced").
-struct IndexDef {
-    end: VecDeque<u8>,
 }
 
 /// A column value of a few bytes: the bytes of a column no longer than `buf`.
@@ -958,33 +981,6 @@ impl Small {
     }
 }
 
-impl IndexDef {
-    fn new() -> IndexDef {
-        IndexDef {
-            end: VecDeque::with_capacity(INDEX_DEF_END.len()),
-        }
-    }
-
-    fn unit(&mut self, c: u32) {
-        let c = ascii(c);
-        if matches!(
-            c,
-            b'\t' | b'\n' | 0x0b | 0x0c | b'\r' | b' ' | b'"' | b'`' | b'[' | b']' | b'\''
-        ) {
-            return;
-        }
-        if self.end.len() == INDEX_DEF_END.len() {
-            self.end.pop_front();
-        }
-        self.end.push_back(c.to_ascii_lowercase());
-    }
-
-    /// The statement has NCBI's form.
-    fn ncbi(&self) -> bool {
-        self.end.iter().copied().eq(INDEX_DEF_END.bytes())
-    }
-}
-
 // SQLite 3.26.0: src/prepare.c:77-131 (sqlite3InitCallback), src/build.c:773-785
 // (sqlite3TwoPartName), :887-891 and :946-952 (sqlite3StartTable), :3200-3260
 // (sqlite3CreateIndex), src/build.c:2224 (sqlite3CreateView), src/vtab.c:334
@@ -1004,7 +1000,10 @@ impl IndexDef {
 /// not start one), `--` and `/* */` comments between the words, keywords in any case, and a word
 /// followed by a digit, a `$` or a character outside ASCII being a name. A word where a keyword
 /// must come, a missing name or a text that ends before it is a syntax error, which fails the load
-/// on every page. Which keywords SQLite refuses as a name, and the words after the name, are not
+/// on every page. Of an index's statement the words after the name are read on to the end of the
+/// statement ([`Tail`]): `ON`, the table's name, the list of columns in parentheses, then `WHERE`
+/// or the end of the statement (the end of the text, a NUL or a `;`). Which keywords SQLite refuses
+/// as a name, the words after a table's name, and the expressions of an index's columns are not
 /// read (module docs, "Not reproduced").
 struct CreateWords {
     enc: Enc,
@@ -1019,6 +1018,343 @@ struct CreateWords {
     step: Step,
     /// The name of what the statement makes, as [`SchemaText::name_byte`] gives it.
     name: Vec<u8>,
+    /// Of an index's statement: where the words after its name are.
+    tail: Tail,
+    /// The token being read in the tail, as [`SchemaText::name_byte`] gives it.
+    tok: Vec<u8>,
+    /// The name of the index's table, once read.
+    on: Option<Vec<u8>>,
+    /// The index's columns read so far are NCBI's, `parent` then `taxid`.
+    ncbi: bool,
+    /// The index's first column is `parent`, in either order.
+    parent_first: bool,
+    /// Of the statement of a table named `TaxidInfo`: where the words after its name are.
+    table: TableTail,
+    /// The columns of that table read so far.
+    cols: TableCols,
+}
+
+// SQLite 3.26.0: parse.y `create_table_args ::= LP columnlist conslist_opt RP table_options`,
+// `columnname ::= nm typetoken`, `typename ::= ids | typename ids`, `ccons ::= PRIMARY KEY
+// sortorder onconf autoinc`, `tcons ::= PRIMARY KEY LP sortlist autoinc RP onconf`,
+// `table_options ::= WITHOUT nm`; src/build.c:1086-1124 (sqlite3AddColumn: the declared type is
+// the text of its tokens, dequoted), :1334-1395 (sqlite3AddPrimaryKey: a primary key of one column
+// whose declared type is `INTEGER`, case-blind, is the rowid, but for `PRIMARY KEY DESC` on the
+// column itself); src/util.c:240-270 (sqlite3Dequote stops at the closing quote)
+/// The words of the statement of the table `TaxidInfo` after its name ([`CreateWords`]), read
+/// token by token as far as NCBI's query needs them: the places of the columns `taxid` and
+/// `parent` and whether one of them is the rowid (an `INTEGER PRIMARY KEY`). Names are read as in
+/// [`Tail`]; the expressions of `DEFAULT` and `CHECK` and other constraints are skipped by their
+/// parentheses.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TableTail {
+    /// Expects `(`.
+    Open,
+    /// In the list of definitions, `depth` parentheses deep (1 between the definitions), at `at`
+    /// of the definition.
+    List { depth: u32, at: Def },
+    /// After the list; `without` after `WITHOUT`.
+    After { without: bool },
+    /// Read: `true` for a list read to the end of the statement, `false` for words this reader
+    /// does not read (`AS SELECT`, `WITHOUT ROWID`, a statement cut short).
+    Done(bool),
+}
+
+/// Where a definition of a table's list is ([`TableTail::List`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Def {
+    /// At its start: a column's name, or the first word of a table constraint.
+    Start,
+    /// In a column's declared type.
+    Type,
+    /// In a column's constraints, after `last`.
+    Cons(Last),
+    /// In a table constraint, after `last`.
+    TableCons(Last),
+    /// In the list of a table's `PRIMARY KEY (...)`, two parentheses deep: `terms` terms so far,
+    /// the first naming `which` ([`TableCols::which`]); `start` at the start of a term.
+    PkList { terms: u32, which: u8, start: bool },
+}
+
+/// The word of a constraint before the token being read ([`Def`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Last {
+    Other,
+    Primary,
+    /// `PRIMARY KEY`.
+    Key,
+}
+
+/// The declared type of a column as far as read ([`TableCols`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TypeText {
+    None,
+    /// `INTEGER` (case-blind); `quoted` for a quoted first token, which SQLite's dequote of the
+    /// type's text ends at its closing quote, so that later tokens do not count.
+    Integer {
+        quoted: bool,
+    },
+    Other,
+}
+
+/// A primary key of the table `TaxidInfo` ([`TableCols`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Pk {
+    None,
+    /// On the column `which` itself: its declared type was `INTEGER`, `desc` for `DESC`.
+    Column {
+        which: u8,
+        integer: bool,
+        desc: bool,
+    },
+    /// A table constraint of `terms` terms, the first naming `which`.
+    Table {
+        which: u8,
+        terms: u32,
+    },
+}
+
+/// The columns of the statement of the table `TaxidInfo` read so far ([`TableTail`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TableCols {
+    /// The columns read so far.
+    n: u32,
+    /// The places of `taxid` and `parent` among the columns, with whether the declared type is
+    /// `INTEGER`.
+    taxid: Option<(u32, bool)>,
+    parent: Option<(u32, bool)>,
+    /// The column being read ([`TableCols::which`]) and its declared type so far.
+    cur: u8,
+    ty: TypeText,
+    pk: Pk,
+}
+
+/// Where NCBI's query finds a column of `TaxidInfo` ([`Layout`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Col {
+    /// The rowid: the column is the table's `INTEGER PRIMARY KEY`.
+    Rowid,
+    /// The record's column of this place (from 0).
+    At(u32),
+    /// The table has no such column: NCBI's query fails when it is prepared.
+    Missing,
+}
+
+/// The columns `taxid` and `parent` of the table `TaxidInfo`, from its statement.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Layout {
+    taxid: Col,
+    parent: Col,
+}
+
+/// NCBI's table `TaxidInfo (taxid INTEGER PRIMARY KEY, parent INTEGER, ...)`, which this reader
+/// takes for a statement whose list it does not read ([`TableTail::Done`]).
+const NCBI_LAYOUT: Layout = Layout {
+    taxid: Col::Rowid,
+    parent: Col::At(1),
+};
+
+impl TableCols {
+    /// Of a name: 1 for `taxid`, 2 for `parent`, 0 for another.
+    fn which(tok: &[u8]) -> u8 {
+        match tok {
+            b"taxid" => 1,
+            b"parent" => 2,
+            _ => 0,
+        }
+    }
+
+    /// A word (`quoted` false) or quoted name `tok` at `at`, between the definitions.
+    fn token(&mut self, at: Def, tok: &[u8], quoted: bool) -> Def {
+        let word = |w: &[u8]| !quoted && tok == w;
+        match at {
+            Def::Start
+                if !quoted
+                    && matches!(
+                        tok,
+                        b"constraint" | b"primary" | b"unique" | b"check" | b"foreign"
+                    ) =>
+            {
+                Def::TableCons(Self::last(tok))
+            }
+            Def::Start => {
+                self.cur = Self::which(tok);
+                self.ty = TypeText::None;
+                let place = Some((self.n, false));
+                match self.cur {
+                    1 if self.taxid.is_none() => self.taxid = place,
+                    2 if self.parent.is_none() => self.parent = place,
+                    _ => {}
+                }
+                self.n += 1;
+                Def::Type
+            }
+            Def::Type
+                if !quoted
+                    && matches!(
+                        tok,
+                        b"constraint"
+                            | b"default"
+                            | b"null"
+                            | b"not"
+                            | b"primary"
+                            | b"unique"
+                            | b"check"
+                            | b"references"
+                            | b"collate"
+                    ) =>
+            {
+                Def::Cons(self.cons(Last::Other, tok, quoted))
+            }
+            Def::Type => {
+                self.type_token(Some(tok == b"integer"), quoted);
+                Def::Type
+            }
+            Def::Cons(last) => Def::Cons(self.cons(last, tok, quoted)),
+            Def::TableCons(Last::Primary) if word(b"key") => Def::TableCons(Last::Key),
+            Def::TableCons(_) => Def::TableCons(if quoted { Last::Other } else { Self::last(tok) }),
+            Def::PkList {
+                terms,
+                which,
+                start: true,
+            } => Def::PkList {
+                terms: terms + 1,
+                which: if terms == 0 { Self::which(tok) } else { which },
+                start: false,
+            },
+            at @ Def::PkList { .. } => at,
+        }
+    }
+
+    fn last(tok: &[u8]) -> Last {
+        if tok == b"primary" {
+            Last::Primary
+        } else {
+            Last::Other
+        }
+    }
+
+    /// A token of a column's constraints after `last`: `PRIMARY KEY` makes the column the primary
+    /// key, a `DESC` right after marks it so.
+    fn cons(&mut self, last: Last, tok: &[u8], quoted: bool) -> Last {
+        match (last, quoted, tok) {
+            (Last::Primary, false, b"key") => {
+                self.pk = Pk::Column {
+                    which: self.cur,
+                    integer: matches!(self.ty, TypeText::Integer { .. }),
+                    desc: false,
+                };
+                Last::Key
+            }
+            (Last::Key, false, b"desc") => {
+                if let Pk::Column { desc, .. } = &mut self.pk {
+                    *desc = true;
+                }
+                Last::Other
+            }
+            (_, false, b"primary") => Last::Primary,
+            _ => Last::Other,
+        }
+    }
+
+    /// A token of a column's declared type: `integer` says whether it is the word `INTEGER`
+    /// (`None` for a parenthesis).
+    fn type_token(&mut self, integer: Option<bool>, quoted: bool) {
+        self.ty = match self.ty {
+            TypeText::None if integer == Some(true) => TypeText::Integer { quoted },
+            TypeText::Integer { quoted: true } => self.ty,
+            _ => TypeText::Other,
+        };
+    }
+
+    /// Where the query finds `taxid` and `parent`.
+    fn layout(&self) -> Layout {
+        let integer = |which: u8| match which {
+            1 => self.taxid.is_some_and(|t| t.1),
+            2 => self.parent.is_some_and(|p| p.1),
+            _ => false,
+        };
+        let alias = match self.pk {
+            Pk::Column {
+                which,
+                integer: true,
+                desc: false,
+            } => which,
+            Pk::Table { which, terms: 1 } if integer(which) => which,
+            _ => 0,
+        };
+        let col = |which: u8, at: Option<(u32, bool)>| match at {
+            Some(_) if alias == which => Col::Rowid,
+            Some((i, _)) => Col::At(i),
+            None => Col::Missing,
+        };
+        Layout {
+            taxid: col(1, self.taxid),
+            parent: col(2, self.parent),
+        }
+    }
+
+    /// The declared type of the column being read is `INTEGER`; kept for the table constraint.
+    fn end_def(&mut self) {
+        let integer = matches!(self.ty, TypeText::Integer { .. });
+        match self.cur {
+            1 => {
+                if let Some(t) = &mut self.taxid {
+                    t.1 |= integer && t.0 + 1 == self.n;
+                }
+            }
+            2 => {
+                if let Some(p) = &mut self.parent {
+                    p.1 |= integer && p.0 + 1 == self.n;
+                }
+            }
+            _ => {}
+        }
+        self.cur = 0;
+        self.ty = TypeText::None;
+    }
+}
+
+// SQLite 3.26.0: parse.y `cmd ::= createkw uniqueflag INDEX ifnotexists nm dbnm ON nm LP sortlist
+// RP where_opt`, src/build.c:3315-3330 (sqlite3CreateIndex, sqlite3StringToId: a quoted text in
+// `'` names a column too), src/where.c:2970-2972 and :2379 (an index of root page 0 or below is
+// taken for the rowid), src/where.c:2930-2940 (a partial index serves only a query that implies
+// its WHERE)
+/// The words of an index's statement after its name ([`CreateWords`]), read token by token: the
+/// table's name, then the columns, of which the query cares whether the first is the name `parent`
+/// (in either order: an index the query can seek by the parent) and whether they are exactly
+/// `parent, taxid` (NCBI's index), then whether the list ends the statement (`WHERE` makes a
+/// partial index, which NCBI's query cannot use). A word or quoted name is a name, case-blind and
+/// with its quotes taken off; comments and white space are skipped as SQLite's tokenizer skips
+/// them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Tail {
+    /// Expects `ON`.
+    On,
+    /// Expects the name of the table.
+    Table,
+    /// Expects `(`.
+    Open,
+    /// In the list of columns: `depth` parentheses deep (1 between the columns), in column `col`
+    /// (from 0), at `at` of the column's words.
+    List { depth: u32, col: u32, at: Column },
+    /// After the list: the statement ends, or `WHERE` follows.
+    After,
+    /// Read: `Some(true)` for a statement that the list ends, `Some(false)` for a partial index,
+    /// `None` where the words are not those of an index that SQLite makes (not read further).
+    Done(Option<bool>),
+}
+
+/// The words of a column of an index's list ([`Tail::List`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Column {
+    Start,
+    /// A name, which `bool` says is the one looked for (`parent` first, then `taxid`).
+    Name(bool),
+    /// A name followed by `ASC` or `DESC`.
+    Ordered(bool),
+    /// An expression or a name with other words (`COLLATE`).
+    Other,
 }
 
 /// Where SQLite's tokenizer is in the text of a [`CreateWords`].
@@ -1048,10 +1384,15 @@ enum Lex {
 /// What a statement makes, as far as this reader tells it apart.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Object {
-    /// `CREATE TABLE`: a table of the main schema, which this reader keeps by its name.
+    /// `CREATE TABLE`: a table of the main schema.
     Table,
-    /// `CREATE TEMP TABLE`, a view or a virtual table, which this reader does not keep.
-    OtherTable,
+    /// `CREATE VIEW` or `CREATE VIRTUAL TABLE`: a name among the tables of the main schema.
+    View,
+    /// `CREATE TEMP TABLE` (`TEMPORARY`): a table of the temporary schema, which SQLite's name
+    /// lookup searches before the main schema.
+    TempTable,
+    /// `CREATE TEMP VIEW`.
+    TempView,
     /// `CREATE [UNIQUE] INDEX`.
     Index,
 }
@@ -1111,7 +1452,280 @@ impl CreateWords {
             keyword: true,
             step: Step::Create,
             name: Vec::new(),
+            tail: Tail::On,
+            tok: Vec::new(),
+            on: None,
+            ncbi: false,
+            parent_first: false,
+            table: TableTail::Open,
+            cols: TableCols {
+                n: 0,
+                taxid: None,
+                parent: None,
+                cur: 0,
+                ty: TypeText::None,
+                pk: Pk::None,
+            },
         }
+    }
+
+    /// The words after the name of an index, or of the table `TaxidInfo`, are still to read.
+    fn in_tail(&self) -> bool {
+        match self.step {
+            Step::Makes {
+                object: Object::Index,
+                ..
+            } => !matches!(self.tail, Tail::Done(_)),
+            Step::Makes {
+                object: Object::Table,
+                ..
+            } => self.is_taxid_info() && !matches!(self.table, TableTail::Done(_)),
+            _ => false,
+        }
+    }
+
+    /// The statement makes a table named `TaxidInfo`.
+    fn is_taxid_info(&self) -> bool {
+        matches!(
+            self.step,
+            Step::Makes {
+                object: Object::Table,
+                ..
+            }
+        ) && self.name == b"taxidinfo"
+    }
+
+    /// Of the statement of the table `TaxidInfo`: where NCBI's query finds `taxid` and `parent`,
+    /// NCBI's layout for a statement whose list this reader does not read.
+    fn layout(&self) -> Layout {
+        if self.table == TableTail::Done(true) {
+            self.cols.layout()
+        } else {
+            NCBI_LAYOUT
+        }
+    }
+
+    /// The tail ends before its end: not read.
+    fn cut_tail(&mut self) {
+        if self.is_taxid_info() {
+            self.table = TableTail::Done(false);
+        } else {
+            self.tail = Tail::Done(None);
+        }
+    }
+
+    /// A word (`quoted` false) or a quoted name `tok` of the table's tail.
+    fn table_token(&mut self, tok: &[u8], quoted: bool) {
+        let word = |w: &[u8]| !quoted && tok == w;
+        self.table = match self.table {
+            TableTail::List { depth: 1, at } => TableTail::List {
+                depth: 1,
+                at: self.cols.token(at, tok, quoted),
+            },
+            TableTail::List {
+                depth: 2,
+                at: at @ Def::PkList { .. },
+            } => TableTail::List {
+                depth: 2,
+                at: self.cols.token(at, tok, quoted),
+            },
+            TableTail::List { depth, at } => {
+                if at == Def::Type {
+                    self.cols.type_token(None, false);
+                }
+                TableTail::List { depth, at }
+            }
+            TableTail::After { without: false } if word(b"without") => {
+                TableTail::After { without: true }
+            }
+            _ => TableTail::Done(false),
+        };
+    }
+
+    /// A token of the table's tail that is not a word or a quoted name, starting with `a`.
+    fn table_punct(&mut self, a: u8) {
+        self.table = match (self.table, a) {
+            (TableTail::Open, b'(') => TableTail::List {
+                depth: 1,
+                at: Def::Start,
+            },
+            (TableTail::List { depth: 1, .. }, b',' | b')') => {
+                self.cols.end_def();
+                if a == b',' {
+                    TableTail::List {
+                        depth: 1,
+                        at: Def::Start,
+                    }
+                } else {
+                    TableTail::After { without: false }
+                }
+            }
+            (
+                TableTail::List {
+                    depth: 1,
+                    at: Def::TableCons(Last::Key),
+                },
+                b'(',
+            ) => TableTail::List {
+                depth: 2,
+                at: Def::PkList {
+                    terms: 0,
+                    which: 0,
+                    start: true,
+                },
+            },
+            (
+                TableTail::List {
+                    depth: 2,
+                    at: Def::PkList { terms, which, .. },
+                },
+                b',' | b')',
+            ) => {
+                if a == b',' {
+                    TableTail::List {
+                        depth: 2,
+                        at: Def::PkList {
+                            terms,
+                            which,
+                            start: true,
+                        },
+                    }
+                } else {
+                    self.cols.pk = Pk::Table { which, terms };
+                    TableTail::List {
+                        depth: 1,
+                        at: Def::TableCons(Last::Other),
+                    }
+                }
+            }
+            (
+                TableTail::List {
+                    depth: 2,
+                    at: Def::PkList { terms, .. },
+                },
+                _,
+            ) if a != b';' && a != b'(' => TableTail::List {
+                depth: 2,
+                // an expression, not a name: no column of the table
+                at: Def::PkList {
+                    terms,
+                    which: 0,
+                    start: false,
+                },
+            },
+            (TableTail::List { depth, at }, b'(') => {
+                if at == Def::Type {
+                    self.cols.type_token(None, false);
+                }
+                TableTail::List {
+                    depth: depth + 1,
+                    at,
+                }
+            }
+            (TableTail::List { depth, at }, b')') => TableTail::List {
+                depth: depth - 1,
+                at,
+            },
+            (TableTail::List { depth, at }, _) if a != b';' => TableTail::List { depth, at },
+            (TableTail::After { without: false }, b';') => TableTail::Done(true),
+            _ => TableTail::Done(false),
+        };
+    }
+
+    /// Of an index's statement: the name of its table, if read, and whether the index is NCBI's
+    /// (`ON TaxidInfo(parent, taxid)`) and whether the query can seek it by the parent (its first
+    /// column `parent`), both of a statement that the list of columns ends.
+    fn index_form(&self) -> (Option<&[u8]>, bool, bool) {
+        let whole = self.tail == Tail::Done(Some(true));
+        let on = self.on.as_deref();
+        let taxid_info = whole && on == Some(b"taxidinfo".as_slice());
+        (on, taxid_info && self.ncbi, taxid_info && self.parent_first)
+    }
+
+    /// A word (`quoted` false) or a quoted name of the tail ends; its text is in `tok`.
+    fn tail_token(&mut self, quoted: bool) {
+        let tok = std::mem::take(&mut self.tok);
+        if self.is_taxid_info() {
+            self.table_token(&tok, quoted);
+            return;
+        }
+        let word = |w: &[u8]| !quoted && tok == w;
+        self.tail = match self.tail {
+            Tail::On if word(b"on") => Tail::Table,
+            Tail::Table => {
+                self.on = Some(tok);
+                Tail::Open
+            }
+            Tail::List { depth, col, at } => {
+                let want: &[u8] = if col == 0 { b"parent" } else { b"taxid" };
+                let at = match at {
+                    _ if depth > 1 => at,
+                    Column::Start => Column::Name(tok == want),
+                    Column::Name(hit) if word(b"asc") || word(b"desc") => Column::Ordered(hit),
+                    _ => Column::Other,
+                };
+                Tail::List { depth, col, at }
+            }
+            Tail::After if word(b"where") => Tail::Done(Some(false)),
+            _ => Tail::Done(None),
+        };
+    }
+
+    /// A token of the tail that is not a word or a quoted name, starting with `a`.
+    fn tail_punct(&mut self, a: u8) {
+        if self.is_taxid_info() {
+            self.table_punct(a);
+            return;
+        }
+        self.tail = match (self.tail, a) {
+            (Tail::Open, b'(') => {
+                self.ncbi = true;
+                Tail::List {
+                    depth: 1,
+                    col: 0,
+                    at: Column::Start,
+                }
+            }
+            (Tail::List { depth, col, at }, b'(') => Tail::List {
+                depth: depth + 1,
+                col,
+                at: if depth == 1 { Column::Other } else { at },
+            },
+            (Tail::List { depth: 1, col, at }, b',' | b')') => {
+                let plain = match at {
+                    Column::Name(hit) => Some((hit, false)),
+                    Column::Ordered(hit) => Some((hit, true)),
+                    _ => None,
+                };
+                if col == 0 {
+                    self.parent_first = matches!(plain, Some((true, _)));
+                }
+                self.ncbi &= col < 2 && plain == Some((true, false));
+                if a == b',' {
+                    Tail::List {
+                        depth: 1,
+                        col: col + 1,
+                        at: Column::Start,
+                    }
+                } else {
+                    self.ncbi &= col == 1;
+                    Tail::After
+                }
+            }
+            (Tail::List { depth, col, at }, b')') => Tail::List {
+                depth: depth - 1,
+                col,
+                at,
+            },
+            (Tail::List { depth: 1, col, .. }, _) if a != b';' => Tail::List {
+                depth: 1,
+                col,
+                at: Column::Other,
+            },
+            (Tail::List { depth, col, at }, _) if a != b';' => Tail::List { depth, col, at },
+            (Tail::After, b';') => Tail::Done(Some(true)),
+            _ => Tail::Done(None),
+        };
     }
 
     fn decided(&self) -> bool {
@@ -1125,25 +1739,6 @@ impl CreateWords {
         )
     }
 
-    /// The statement makes an index.
-    fn makes_index(&self) -> bool {
-        matches!(
-            self.step,
-            Step::Kind(Object::Index)
-                | Step::If(Object::Index)
-                | Step::Not(Object::Index)
-                | Step::Name(Object::Index)
-                | Step::Named {
-                    object: Object::Index,
-                    ..
-                }
-                | Step::Makes {
-                    object: Object::Index,
-                    ..
-                }
-        )
-    }
-
     /// The text starts with `create `.
     fn is_create(&self) -> bool {
         self.prefix == 7
@@ -1151,7 +1746,7 @@ impl CreateWords {
 
     /// The next unit of the text ([`SchemaText`]): ASCII as it is; 0 ends the text.
     fn unit(&mut self, c: u32) {
-        if self.decided() {
+        if self.decided() && !self.in_tail() {
             return;
         }
         if c == 0 {
@@ -1192,8 +1787,8 @@ impl CreateWords {
             }
             Lex::Minus if a == b'-' => self.lex = Lex::Line,
             Lex::Slash if a == b'*' => self.lex = Lex::Block { star: false },
-            Lex::Minus => self.other_token(b'-'),
-            Lex::Slash => self.other_token(b'/'),
+            Lex::Minus => self.punct(b'-'),
+            Lex::Slash => self.punct(b'/'),
             Lex::Quoted { close, closing } => {
                 if closing && c == close {
                     self.enc_name(c);
@@ -1204,7 +1799,9 @@ impl CreateWords {
                 } else if closing {
                     self.end_name();
                     self.lex = Lex::Start;
-                    self.token(c);
+                    if !self.decided() || self.in_tail() {
+                        self.token(c);
+                    }
                 } else if c == close && a == b']' {
                     self.end_name();
                     self.lex = Lex::Start;
@@ -1218,7 +1815,7 @@ impl CreateWords {
                 }
             }
             Lex::Word if letter || a.is_ascii_digit() || a == b'$' || a == 0x80 => {
-                if self.at_name() {
+                if self.at_name() || self.in_tail() {
                     self.enc_name(c);
                 }
                 if !letter {
@@ -1229,8 +1826,12 @@ impl CreateWords {
                 self.word_len += 1;
             }
             Lex::Word => {
-                self.end_word();
-                if !self.decided() {
+                if self.in_tail() {
+                    self.tail_token(false);
+                } else {
+                    self.end_word();
+                }
+                if !self.decided() || self.in_tail() {
                     self.lex = Lex::Start;
                     self.token(c);
                 }
@@ -1242,8 +1843,26 @@ impl CreateWords {
                     self.lex = Lex::Minus;
                 } else if a == b'/' {
                     self.lex = Lex::Slash;
+                } else if self.in_tail() {
+                    if letter || a == 0x80 {
+                        self.lex = Lex::Word;
+                        self.tok.clear();
+                        self.token(c);
+                    } else if matches!(a, b'"' | b'\'' | b'`' | b'[') {
+                        self.tok.clear();
+                        self.lex = Lex::Quoted {
+                            close: u32::from(if a == b'[' { b']' } else { a }),
+                            closing: false,
+                        };
+                    } else {
+                        self.tail_punct(a);
+                    }
                 } else if matches!(self.step, Step::Named { .. }) {
+                    // the token after the name, which an index's tail reads again
                     self.other_token(a);
+                    if self.in_tail() {
+                        self.token(c);
+                    }
                 } else if letter || a == 0x80 {
                     self.lex = Lex::Word;
                     self.word_len = 0;
@@ -1264,7 +1883,23 @@ impl CreateWords {
     }
 
     fn enc_name(&mut self, c: u32) {
-        SchemaText::new(self.enc).name_byte(c, &mut self.name);
+        let out = if self.in_tail() {
+            &mut self.tok
+        } else {
+            &mut self.name
+        };
+        SchemaText::new(self.enc).name_byte(c, out);
+    }
+
+    /// A token of one character `a` that is not a word or a quoted name: in the tail, or after
+    /// the name, where an index's tail reads it again.
+    fn punct(&mut self, a: u8) {
+        if !self.in_tail() {
+            self.other_token(a);
+        }
+        if self.in_tail() {
+            self.tail_punct(a);
+        }
     }
 
     /// A token that is not a word or a quoted name, starting with `a`: after the name, `.` makes
@@ -1280,6 +1915,10 @@ impl CreateWords {
 
     /// The end of a quoted name.
     fn end_name(&mut self) {
+        if self.in_tail() {
+            self.tail_token(true);
+            return;
+        }
         self.step = match self.step {
             Step::Kind(object) => Step::Named {
                 object,
@@ -1309,9 +1948,9 @@ impl CreateWords {
             (Step::Create, b"unique") => Step::Unique,
             (Step::Create, b"virtual") => Step::Virtual,
             (Step::Create, b"table") => Step::Kind(Object::Table),
-            (Step::Create | Step::Temp, b"view") | (Step::Temp | Step::Virtual, b"table") => {
-                Step::Kind(Object::OtherTable)
-            }
+            (Step::Create, b"view") | (Step::Virtual, b"table") => Step::Kind(Object::View),
+            (Step::Temp, b"table") => Step::Kind(Object::TempTable),
+            (Step::Temp, b"view") => Step::Kind(Object::TempView),
             (Step::Create | Step::Unique, b"index") => Step::Kind(Object::Index),
             (Step::Create | Step::Temp, b"trigger") => Step::Keeps,
             (Step::If(object), b"not") => Step::Not(object),
@@ -1323,6 +1962,30 @@ impl CreateWords {
     /// The end of the text: a statement that stops before its name is incomplete, which SQLite's
     /// parser refuses, as is a quoted name without its closing quote.
     fn end(&mut self) {
+        if self.in_tail() {
+            match self.lex {
+                Lex::Word => self.tail_token(false),
+                Lex::Quoted { closing: true, .. } => self.tail_token(true),
+                Lex::Quoted { .. } => self.cut_tail(),
+                Lex::Minus => self.tail_punct(b'-'),
+                Lex::Slash => self.tail_punct(b'/'),
+                _ => {}
+            }
+            if self.is_taxid_info() {
+                self.table = match self.table {
+                    TableTail::After { without: false } => TableTail::Done(true),
+                    TableTail::Done(done) => TableTail::Done(done),
+                    _ => TableTail::Done(false),
+                };
+                return;
+            }
+            self.tail = match self.tail {
+                Tail::After => Tail::Done(Some(true)),
+                Tail::Done(done) => Tail::Done(done),
+                _ => Tail::Done(None),
+            };
+            return;
+        }
         if self.decided() {
             return;
         }
@@ -1340,6 +2003,9 @@ impl CreateWords {
             step if self.decided() => step,
             _ => Step::Fails,
         };
+        if self.in_tail() {
+            self.cut_tail();
+        }
     }
 
     /// What the statement does when the row's root page is 1: [`Step::Fails`],
@@ -1353,7 +2019,7 @@ impl CreateWords {
             } => Step::Keeps,
             Step::Makes { exists, .. }
             | Step::TwoPart {
-                object: Object::Table | Object::OtherTable,
+                object: Object::Table | Object::View | Object::TempTable | Object::TempView,
                 exists,
             } => {
                 if exists {
@@ -1368,8 +2034,8 @@ impl CreateWords {
 }
 
 /// The `sql` column of a `sqlite_master` row as SQLite's schema load reads it, fed the bytes of the
-/// column in pieces: one [`SchemaText`] gives its units to the [`CreateWords`] and the
-/// [`IndexDef`] of the text; a NUL ends the text for both.
+/// column in pieces: one [`SchemaText`] gives its units to the [`CreateWords`] of the text; a NUL
+/// ends the text.
 struct SqlColumn {
     chars: SchemaText,
     small: Small,
@@ -1377,7 +2043,6 @@ struct SqlColumn {
     first: Option<u32>,
     ended: bool,
     words: CreateWords,
-    def: IndexDef,
 }
 
 /// What the schema load does with the `sql` of a row ([`SqlColumn::finish`]).
@@ -1386,8 +2051,8 @@ enum Sql {
     Empty,
     /// A text that does not start with `create `, or a number.
     Other,
-    /// A `create ` statement, its form of NCBI's index or not ([`IndexDef`]).
-    Create(CreateWords, bool),
+    /// A `create ` statement.
+    Create(CreateWords),
 }
 
 impl SqlColumn {
@@ -1398,7 +2063,6 @@ impl SqlColumn {
             first: None,
             ended: false,
             words: CreateWords::new(enc),
-            def: IndexDef::new(),
         }
     }
 
@@ -1421,10 +2085,6 @@ impl SqlColumn {
             self.words.end();
             return;
         }
-        // The definition is needed only of an index's statement.
-        if !self.words.decided() || self.words.makes_index() {
-            self.def.unit(u);
-        }
         self.words.unit(u);
     }
 
@@ -1444,10 +2104,7 @@ impl SqlColumn {
         match self.first {
             None | Some(0) => Sql::Empty,
             _ if !self.words.is_create() => Sql::Other,
-            _ => {
-                let ncbi = self.def.ncbi();
-                Sql::Create(self.words, ncbi)
-            }
+            _ => Sql::Create(self.words),
         }
     }
 }
@@ -1525,38 +2182,71 @@ impl NameColumn {
     }
 }
 
+/// A name among the tables of the main schema ([`Schema`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Named {
+    /// A table at this root page, its columns `taxid` and `parent` where its statement puts them.
+    Table(i32, Layout),
+    /// A view or a virtual table, which this reader does not read.
+    View,
+}
+
+/// An index of the schema load ([`Schema::indexes`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Index {
+    /// The root page, as the schema load takes it (a later row of the index's name can set it).
+    root: i32,
+    /// An index of `TaxidInfo` of NCBI's form, `(parent, taxid)`, that the list of columns ends.
+    ncbi: bool,
+    /// An index of `TaxidInfo` whose first column is `parent`, that the list of columns ends.
+    parent_first: bool,
+}
+
 /// What SQLite's schema load makes of the `sqlite_master` rows, as far as NCBI's query reads it:
-/// the tables of the main schema and the indexes, by their names in the statements, in load order.
+/// the names of the tables of the main schema (tables, views and virtual tables) and of the
+/// temporary schema, by the names in the statements, and the indexes in load order.
 struct Schema {
-    /// The root pages of the tables, by name ([`SchemaText::name_byte`]).
-    tables: HashMap<Vec<u8>, i32>,
+    /// The tables, views and virtual tables of the main schema, by name
+    /// ([`SchemaText::name_byte`]).
+    main: HashMap<Vec<u8>, Named>,
+    /// The tables (`false`) and views (`true`) that `CREATE TEMP` puts into the temporary schema,
+    /// which SQLite's name lookup searches before the main schema; that schema is empty, so a
+    /// table there has no page to read.
+    temp: HashMap<Vec<u8>, bool>,
     /// The indexes by name: their places in `indexes`.
     index_names: HashMap<Vec<u8>, usize>,
-    /// The indexes in load order: the root page, and whether the statement has NCBI's form.
-    indexes: Vec<(i32, bool)>,
+    /// The indexes in load order.
+    indexes: Vec<Index>,
 }
 
 impl Schema {
     fn new() -> Schema {
         // The schema load makes `sqlite_master` first (src/prepare.c:203-222).
         Schema {
-            tables: HashMap::from([(b"sqlite_master".to_vec(), 1)]),
+            main: HashMap::from([(b"sqlite_master".to_vec(), Named::Table(1, NCBI_LAYOUT))]),
+            temp: HashMap::new(),
             index_names: HashMap::new(),
             indexes: Vec::new(),
         }
     }
 
-    // SQLite 3.26.0: src/prepare.c:75-131 (sqlite3InitCallback), src/build.c:946-958
-    // (sqlite3StartTable), src/build.c:3150-3200 and :3555-3585 (sqlite3CreateIndex)
+    // SQLite 3.26.0: src/prepare.c:75-131 (sqlite3InitCallback), src/build.c:874-891 (a TEMP
+    // table goes into the temporary schema while the main schema loads), :946-958
+    // (sqlite3StartTable, also of a view and a virtual table: a name the schema has as a table or
+    // an index fails), src/build.c:3150-3200 (sqlite3CreateIndex: the table, looked up in the main
+    // schema, must be a table there: "no such table", "views may not be indexed", "virtual tables
+    // may not be indexed") and :3555-3585
     /// The schema load of a row whose `name` is `name` (`None` for a NULL), whose root page is not
-    /// NULL, and whose `sql` is `sql`. A `create ` statement makes its object: a table whose name
-    /// a table or an index has already, or an index whose name an index has already, fails the
-    /// load, unless the statement says `IF NOT EXISTS`, which then makes nothing; an index of
-    /// NCBI's form on a table that no earlier row made fails it. A row with a NULL or empty `sql`
-    /// sets the root page of the index of its name, if there is one, by `sqlite3GetInt32` (a text
-    /// that gives no integer fails the load: "invalid rootpage"); with a NULL name it fails the
-    /// load. Another non-empty text (one that does not start with `create `, or a number) fails
-    /// the load, whatever the name.
+    /// NULL, and whose `sql` is `sql`. A `create ` statement makes its object in its schema: a
+    /// table, a view or a virtual table whose name a table, view, virtual table or index of the
+    /// main schema has already, a temporary table or view whose name the temporary schema has
+    /// already, or an index whose name an index has already, fails the load, unless the
+    /// statement says `IF NOT EXISTS`, which then makes nothing (but for a table of an index's
+    /// name); an index on a name that is not a table of the main schema fails it. A row with a
+    /// NULL or empty `sql` sets the root page of the index of its name, if there is one, by
+    /// `sqlite3GetInt32` (a text that gives no integer fails the load: "invalid rootpage"); with a
+    /// NULL name it fails the load. Another non-empty text (one that does not start with
+    /// `create `, or a number) fails the load, whatever the name.
     fn load_row(
         &mut self,
         name: Option<Vec<u8>>,
@@ -1564,8 +2254,8 @@ impl Schema {
         sql: Sql,
     ) -> Result<(), ReadError> {
         let failed = |what: &str| Err(corrupt(&format!("the schema load fails: {what}")).into());
-        let (words, ncbi) = match sql {
-            Sql::Create(words, ncbi) => (words, ncbi),
+        let words = match sql {
+            Sql::Create(words) => words,
             Sql::Other => return failed("a text that is not a statement"),
             Sql::Empty if name.is_none() => return failed("a row without a name or a statement"),
             Sql::Empty => {
@@ -1573,7 +2263,7 @@ impl Schema {
                     let Some(page) = root.0 else {
                         return failed("invalid rootpage");
                     };
-                    self.indexes[at].0 = page;
+                    self.indexes[at].root = page;
                 }
                 return Ok(());
             }
@@ -1589,62 +2279,99 @@ impl Schema {
                 _ => {}
             }
         }
-        match words.step {
-            Step::Makes {
-                object: Object::Table,
-                exists,
-            } => {
-                if self.tables.contains_key(&words.name) {
-                    return if exists {
-                        Ok(())
-                    } else {
-                        failed("a table made twice")
-                    };
+        let Step::Makes { object, exists } = words.step else {
+            return match words.step {
+                Step::Keeps => Ok(()),
+                _ => failed("a statement that SQLite does not parse"),
+            };
+        };
+        let twice = |what: &str| if exists { Ok(()) } else { failed(what) };
+        match object {
+            Object::Table | Object::View => {
+                if self.main.contains_key(&words.name) {
+                    return twice("a table made twice");
                 }
                 if self.index_names.contains_key(&words.name) {
                     return failed("a table of an index's name");
                 }
-                self.tables.insert(words.name, root.atoi());
+                let named = match object {
+                    Object::Table => Named::Table(root.atoi(), words.layout()),
+                    _ => Named::View,
+                };
+                self.main.insert(words.name, named);
             }
-            Step::Makes {
-                object: Object::Index,
-                exists,
-            } => {
-                if ncbi
-                    && !self
-                        .tables
-                        .contains_key(TABLE_NAME.to_ascii_lowercase().as_bytes())
-                {
-                    return failed("no such table: TaxidInfo");
+            Object::TempTable | Object::TempView => {
+                if self.temp.contains_key(&words.name) {
+                    return twice("a temporary table made twice");
+                }
+                self.temp.insert(words.name, object == Object::TempView);
+            }
+            Object::Index => {
+                let (on, ncbi, parent_first) = words.index_form();
+                match on.map(|on| self.main.get(on)) {
+                    Some(None) => return failed("an index on no table"),
+                    Some(Some(Named::View)) => return failed("an index on a view"),
+                    _ => {}
                 }
                 if self.index_names.contains_key(&words.name) {
-                    return if exists {
-                        Ok(())
-                    } else {
-                        failed("an index made twice")
-                    };
+                    return twice("an index made twice");
                 }
                 self.index_names.insert(words.name, self.indexes.len());
-                self.indexes.push((root.atoi(), ncbi));
+                self.indexes.push(Index {
+                    root: root.atoi(),
+                    ncbi,
+                    parent_first,
+                });
             }
-            Step::Makes { .. } | Step::Keeps => {}
-            _ => return failed("a statement that SQLite does not parse"),
         }
         Ok(())
     }
 
-    // SQLite 3.26.0: src/build.c:3577-3581 (sqlite3CreateIndex puts a new index first),
-    // src/where.c:2208-2213 (whereLoopInsert keeps the first of equal costs)
-    /// The plan of NCBI's query: the index of NCBI's form loaded last, else the table, else none.
+    // SQLite 3.26.0: src/build.c:452-470 (sqlite3FindTable: the temporary schema first),
+    // src/build.c:3577-3581 (sqlite3CreateIndex puts a new index first), src/where.c:2208-2213
+    // (whereLoopInsert keeps the first of equal costs), :2970-2972 (an index of root page 0 or
+    // below is taken for the rowid)
+    /// The plan of NCBI's query on `TaxidInfo`, looked up in the temporary schema, then in the
+    /// main one: without the column `taxid` or `parent` none (src/resolve.c:470-490, "no such
+    /// column", the query's columns in its order); an index loaded last of those that are NCBI's
+    /// or that the query seeks by the parent at a root page of 0 or below, else the table, else
+    /// none. An index of NCBI's form on a table whose `taxid` is not the rowid gives the children
+    /// that the table gives: its entries hold the rows' `taxid` (the table plan reads them from
+    /// the rows).
     fn plan(&self) -> Plan {
-        let table = self
-            .tables
-            .get(TABLE_NAME.to_ascii_lowercase().as_bytes())
-            .copied();
-        match (self.indexes.iter().rev().find(|ix| ix.1), table) {
-            (Some(&(index, _)), Some(table)) => Plan::Index { index, table },
-            (None, Some(table)) => Plan::Table(table),
-            _ => Plan::NoTable,
+        let name: &[u8] = b"taxidinfo";
+        if let Some(&view) = self.temp.get(name) {
+            return if view { Plan::View } else { Plan::Temp };
+        }
+        match self.main.get(name) {
+            None => Plan::NoTable,
+            Some(Named::View) => Plan::View,
+            Some(&Named::Table(_, layout)) if layout.taxid == Col::Missing => {
+                Plan::NoColumn(NO_SUCH_TAXID)
+            }
+            Some(&Named::Table(_, layout)) if layout.parent == Col::Missing => {
+                Plan::NoColumn(NO_SUCH_PARENT)
+            }
+            Some(&Named::Table(table, layout)) => match self
+                .indexes
+                .iter()
+                .rev()
+                .find(|ix| ix.ncbi || (ix.parent_first && ix.root <= 0))
+            {
+                Some(ix) if layout.taxid == Col::Rowid || ix.root <= 0 => Plan::Index {
+                    index: ix.root,
+                    table,
+                },
+                _ => Plan::Table(table),
+            },
+        }
+    }
+
+    /// Where NCBI's query finds `taxid` and `parent` of the table `TaxidInfo` of the main schema.
+    fn layout(&self) -> Layout {
+        match self.main.get(b"taxidinfo".as_slice()) {
+            Some(&Named::Table(_, layout)) => layout,
+            _ => NCBI_LAYOUT,
         }
     }
 }
@@ -1652,14 +2379,24 @@ impl Schema {
 /// How NCBI's query finds the children of a taxid ([`TaxonomySqlite::descendants`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Plan {
-    /// The index of NCBI's form at root page `index`; `table` is the root page of `TaxidInfo`,
-    /// which the plan of an index root page of 0 or below reads.
+    /// The index of NCBI's form at root page `index`, or one the query seeks by the parent at root
+    /// page `index` of 0 or below; `table` is the root page of `TaxidInfo`, which the plan of an
+    /// index root page of 0 or below reads.
     Index { index: i32, table: i32 },
     /// No index of NCBI's form: SQLite's automatic index on the table `TaxidInfo` at this root
     /// page, made once per query ([`TaxonomySqlite::table_plan`]).
     Table(i32),
     /// No table `TaxidInfo`: the query fails when it is prepared.
     NoTable,
+    /// `TaxidInfo` is a view or a virtual table, which this reader does not read: the query
+    /// fails as without the table (module docs, "Not reproduced").
+    View,
+    /// `TaxidInfo` is a table of the temporary schema, which is empty: the query's first step
+    /// fails as on a damaged file.
+    Temp,
+    /// `TaxidInfo` has no column `taxid` or `parent`: the query fails when it is prepared, with
+    /// this error.
+    NoColumn(&'static str),
 }
 
 /// SQLite's automatic index of the table plan ([`TaxonomySqlite::table_plan`]): the pairs
@@ -1712,7 +2449,7 @@ impl Header {
         {
             return Err(corrupt("record header size").into());
         }
-        let mut offsets = [0u64; 6];
+        let mut offsets = [0u64; ROW_COLUMNS + 1];
         offsets[0] = h0;
         Ok(Header {
             size,
@@ -1969,6 +2706,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             auto_vacuum: false,
             enc: Enc::Utf8,
             plan: Plan::NoTable,
+            layout: NCBI_LAYOUT,
             auto_index: OnceLock::new(),
             cache: Mutex::new(Vec::new()),
         };
@@ -2095,6 +2833,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             }
         }
         me.plan = schema.plan();
+        me.layout = schema.layout();
         Ok(me)
     }
 
@@ -2899,7 +3638,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             return Ok(Vec::new());
         };
         let mut row = self.row(pl)?;
-        self.column(&mut row, 1, &mut |_| {})?;
+        self.int_key(&mut row, self.layout.parent, x)?;
         Err(
             corrupt("root page of the index (0 or below: the taxid is its own child without end)")
                 .into(),
@@ -2910,13 +3649,43 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     // (sqlite3VdbeSerialGet: a NaN reads as NULL), src/vdbeaux.c:3971-3977 (sqlite3IntFloatCompare)
     // Without an index of NCBI's form the planner makes an automatic index on the column `parent`
     // for the join `D.taxid = T.parent`, once per query: one walk of the table that puts the
-    // `parent` of every row, as `OP_Column` reads it, with the row's rowid into the index. Only
+    // `parent` of every row, as `OP_Column` reads it, with the row's `taxid` (its rowid where
+    // `taxid` is the table's `INTEGER PRIMARY KEY`), each where the table's statement puts it
+    // ([`Layout`]), into the index. Only
     // keys that can equal an integer taxid are kept: integers, and reals of an integer value within
     // 64 bits (compared by value, exactly); NULL, a NaN (NULL), the reserved types, texts and blobs
     // equal none. NCBI BLAST+ 2.17.0 on the full-size file with the index's `sql` NULL: 12.6 s and
     // 50 MB more than on the intact file per query (DESIGN of line RL4 item
     // tax-sqlite-index-other-definitions); the outputs are sets, so this reader makes the index
     // once per reader.
+    // SQLite 3.26.0: src/vdbeaux.c:3577 (sqlite3VdbeSerialGet: a NaN reads as NULL),
+    // src/vdbeaux.c:3971-3977 (sqlite3IntFloatCompare)
+    /// Column `col` of `row` (the rowid `rowid` for [`Col::Rowid`]) as it can equal an integer
+    /// taxid: integers, and reals of an integer value within 64 bits (compared by value,
+    /// exactly); `None` for NULL, a NaN (NULL), the reserved types, texts and blobs. A column past
+    /// the [`ROW_COLUMNS`] that the record reader reads is LOSAT's refusal.
+    fn int_key(&self, row: &mut Row, col: Col, rowid: i64) -> Result<Option<i64>, ReadError> {
+        let p2 = match col {
+            Col::Rowid => return Ok(Some(rowid)),
+            Col::At(i) => i as usize,
+            Col::Missing => return Ok(None),
+        };
+        if p2 >= ROW_COLUMNS {
+            return Err(format!("the table TaxidInfo of the taxonomy file has its column taxid or parent at place {} of its columns; LOSAT reads the first {ROW_COLUMNS}", p2 + 1).into());
+        }
+        let mut v = Small::new();
+        let t = self.column(row, p2, &mut |b| v.push(b))?;
+        Ok(match t {
+            7 => {
+                let f = f64::from_bits(be_uint(&v.buf[..v.len]));
+                (f.fract() == 0.0
+                    && (-9.223372036854775808e18..9.223372036854775808e18).contains(&f))
+                .then_some(f as i64)
+            }
+            _ => v.int(t),
+        })
+    }
+
     /// The automatic index of the table plan on the table `TaxidInfo` at root page `table_root`
     /// ([`Plan::Table`]), made at the first query; a walk that fails is made again at the next.
     fn table_plan(&self, table_root: i32) -> Result<&AutoIndex, ReadError> {
@@ -2931,23 +3700,22 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             wide: Vec::new(),
         };
         let mut budget = self.page_count + 64;
+        let layout = self.layout;
         self.walk_table(root, 0, &mut budget, &mut |rowid, pl| {
             let mut row = self.row(pl)?;
-            let mut parent = Small::new();
-            let t = self.column(&mut row, 1, &mut |b| parent.push(b))?;
-            let key = match t {
-                7 => {
-                    let f = f64::from_bits(be_uint(&parent.buf[..parent.len]));
-                    (f.fract() == 0.0
-                        && (-9.223372036854775808e18..9.223372036854775808e18).contains(&f))
-                    .then_some(f as i64)
-                }
-                _ => parent.int(t),
+            let key = self.int_key(&mut row, layout.parent, rowid)?;
+            let taxid = match layout.taxid {
+                Col::Rowid => Some(rowid),
+                col => self.int_key(&mut row, col, rowid)?,
             };
-            if let Some(key) = key {
-                match (i32::try_from(key), i32::try_from(rowid)) {
-                    (Ok(k), Ok(r)) => index.narrow.push((k, r)),
-                    _ => index.wide.push((key, rowid)),
+            match (key, taxid) {
+                (None, _) => {}
+                (Some(key), Some(child)) => match (i32::try_from(key), i32::try_from(child)) {
+                    (Ok(k), Ok(c)) => index.narrow.push((k, c)),
+                    _ => index.wide.push((key, child)),
+                },
+                (Some(_), None) => {
+                    return Err("a row of the table TaxidInfo of the taxonomy file has a taxid that is not an integer, which LOSAT does not read".into());
                 }
             }
             Ok(())
@@ -2995,7 +3763,11 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         }
         let x = i64::from(taxid);
         match self.plan {
-            Plan::NoTable => Err(NO_SUCH_TABLE.to_string().into()),
+            Plan::NoTable | Plan::View => Err(NO_SUCH_TABLE.to_string().into()),
+            Plan::NoColumn(error) => Err(error.to_string().into()),
+            // SQLite 3.26.0: src/btree.c:2106 (getAndInitPage: a page past the database's pages)
+            // The table plan's walk of the temporary table reads a page of an empty database.
+            Plan::Temp => Err(corrupt("the table TaxidInfo of the temporary schema").into()),
             // SQLite 3.26.0: src/btree.c:2106 (getAndInitPage), src/btree.c:5096-5098
             // (moveToRoot)
             // A root page past the file's pages is corrupt; page 1 is the b-tree of a table,

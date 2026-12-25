@@ -1346,7 +1346,7 @@ fn on_page_1_column(enc: Enc, t: u32, pieces: &mut dyn Iterator<Item = &[u8]>) -
     let mut sql = SqlColumn::new(enc);
     pieces.for_each(|piece| sql.push(piece));
     match sql.finish(t) {
-        Sql::Create(words, _) => words.page_1(),
+        Sql::Create(words) => words.page_1(),
         Sql::Empty => Step::Keeps,
         Sql::Other => Step::Fails,
     }
@@ -1541,4 +1541,498 @@ fn a_row_named_taxidinfo_on_page_1_without_a_statement_opens() {
             "{taxid}"
         );
     }
+}
+
+// --- the words of an index's statement after its name (review 1 of #2346, 2026-12-25) ---
+
+/// The table and the form of an index's statement `text` ([`CreateWords::index_form`]), the same in
+/// UTF-8 and in UTF-16 of both byte orders, fed in pieces of each size.
+fn index_form_of(text: &str) -> (Option<String>, bool, bool) {
+    let utf16 = |be: bool| -> Vec<u8> {
+        text.encode_utf16()
+            .flat_map(|u| if be { u.to_be_bytes() } else { u.to_le_bytes() })
+            .collect()
+    };
+    let mut all = Vec::new();
+    for (enc, b) in [
+        (Enc::Utf8, text.as_bytes().to_vec()),
+        (Enc::Utf16Le, utf16(false)),
+        (Enc::Utf16Be, utf16(true)),
+    ] {
+        for n in [1, 2, 3, 7, b.len().max(1)] {
+            let mut sql = SqlColumn::new(enc);
+            b.chunks(n).for_each(|piece| sql.push(piece));
+            let Sql::Create(words) = sql.finish(13) else {
+                panic!("not a statement: {text:?}");
+            };
+            let (on, ncbi, parent_first) = words.index_form();
+            let on = on.map(|on| String::from_utf8_lossy(on).into_owned());
+            all.push((on, ncbi, parent_first));
+        }
+    }
+    assert!(all.iter().all(|x| *x == all[0]), "{text:?}: {all:?}");
+    all.swap_remove(0)
+}
+
+/// NCBI's index is `ON TaxidInfo(parent, taxid)` as SQLite's parser reads it: the tokens after the
+/// index's name, names case-blind and without their quotes (a text in `'` names a column too,
+/// src/build.c:3323), comments and white space skipped, and the statement ended there by the end of
+/// the text, a NUL or a `;`. NCBI's form inside a string, a comment or after a `;` of an index on
+/// another table is not that index's (probes rv_strlit_t2, rv_cmt_t2, rv_semi_t2: NCBI reads the
+/// table). The query can also seek an index whose first column is `parent` (in either order); a
+/// partial index (`WHERE`) it does not use.
+#[test]
+fn an_index_has_ncbis_form_by_the_tokens_after_its_name() {
+    let t = Some("taxidinfo".to_string());
+    let t2 = Some("t2".to_string());
+    for (text, want) in [
+        (
+            "CREATE INDEX TaxidInfoCompositeIdx_parent ON TaxidInfo(parent,taxid)",
+            (t.clone(), true, true),
+        ),
+        (
+            "create unique index \"x\"on[TAXIDINFO]/*(*/( 'Parent' ,\n`taxid` ) ;junk",
+            (t.clone(), true, true),
+        ),
+        (
+            "CREATE INDEX [x]ON TaxidInfo(parent,taxid)\0 junk",
+            (t.clone(), true, true),
+        ),
+        (
+            "CREATE INDEX x -- c\nON TaxidInfo (parent, taxid) -- c",
+            (t.clone(), true, true),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(parent,taxid) /* open",
+            (t.clone(), true, true),
+        ),
+        (
+            "CREATE INDEX IF NOT EXISTS x ON TaxidInfo(parent,taxid);",
+            (t.clone(), true, true),
+        ),
+        (
+            "CREATE INDEX zz ON T2(parent,taxid) WHERE parent <> 'ON TaxidInfo(parent,taxid)'",
+            (t2.clone(), false, false),
+        ),
+        (
+            "CREATE INDEX zz ON T2(parent,taxid) -- ON TaxidInfo(parent,taxid)",
+            (t2.clone(), false, false),
+        ),
+        (
+            "CREATE INDEX zz ON T2(parent,taxid); ON TaxidInfo(parent,taxid)",
+            (t2.clone(), false, false),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(parent,taxid) WHERE parent > 0",
+            (t.clone(), false, false),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(parent)",
+            (t.clone(), false, true),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(parent DESC, taxid)",
+            (t.clone(), false, true),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(parent, taxid DESC)",
+            (t.clone(), false, true),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(parent, taxid, x)",
+            (t.clone(), false, true),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(parent, abs(taxid))",
+            (t.clone(), false, true),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(parent COLLATE nocase, taxid)",
+            (t.clone(), false, false),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(parent+0, taxid)",
+            (t.clone(), false, false),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo((parent), taxid)",
+            (t.clone(), false, false),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(taxid, parent)",
+            (t.clone(), false, false),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(\"parent\"\"\", taxid)",
+            (t.clone(), false, false),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(parent2, taxid)",
+            (t.clone(), false, false),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(parent,taxid",
+            (t.clone(), false, false),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(parent,taxid) x",
+            (t.clone(), false, false),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(parent,taxid) -",
+            (t.clone(), false, false),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(parent;taxid)",
+            (t.clone(), false, false),
+        ),
+        (
+            "CREATE INDEX x ON 'TaxidInfo\"(parent,taxid)",
+            (None, false, false),
+        ),
+        (
+            "CREATE INDEX x TaxidInfo(parent,taxid)",
+            (None, false, false),
+        ),
+        (
+            "CREATE INDEX x \"ON\" TaxidInfo(parent,taxid)",
+            (None, false, false),
+        ),
+        ("CREATE INDEX x ON", (None, false, false)),
+        ("CREATE INDEX x(parent)", (None, false, false)),
+        (
+            "CREATE INDEX x ON TaxidInfo2(parent,taxid)",
+            (Some("taxidinfo2".into()), false, false),
+        ),
+        (
+            "CREATE INDEX x ON Taxid\u{e9}Info(parent,taxid)",
+            (Some("taxid\u{e9}info".into()), false, false),
+        ),
+    ] {
+        assert_eq!(index_form_of(text), want, "{text:?}");
+    }
+}
+
+/// The plan of NCBI's query after the schema load of `rows` (`name`, root page, `sql`), or the
+/// load's failure ([`Schema::load_row`], [`Schema::plan`]).
+fn plan_of(rows: &[(&str, i32, &str)]) -> Result<Plan, String> {
+    let mut schema = Schema::new();
+    for &(name, root, text) in rows {
+        let mut sql = SqlColumn::new(Enc::Utf8);
+        sql.push(text.as_bytes());
+        let name = Some(name.to_ascii_lowercase().into_bytes());
+        schema
+            .load_row(name, RootText(Some(root)), sql.finish(13))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(schema.plan())
+}
+
+/// SQLite 3.26.0's schema load: a name made twice in the main schema (tables, views and virtual
+/// tables share it, src/build.c:946-958) or among the indexes fails the load, `IF NOT EXISTS` makes
+/// nothing then, a table of an index's name fails even with it, and an index on a name that is not
+/// a table of the main schema fails (src/build.c:3150-3200); names are case-blind and without
+/// their quotes. A TEMP table or view goes into the temporary schema, which the query searches
+/// first (probe rv_temp_shadow: the step fails as on a damaged file); a view `TaxidInfo` is not
+/// read (probe rv_view: an open question to the Owner). The plan takes the index loaded last of
+/// those that are NCBI's or that the query seeks by the parent at a root page of 0 or below
+/// (src/where.c:2970-2972; probe rv_parent_root0), else the table.
+#[test]
+fn the_schema_load_keeps_names_and_plans_as_sqlite() {
+    let table = (
+        "TaxidInfo",
+        2,
+        "CREATE TABLE TaxidInfo (taxid INTEGER PRIMARY KEY, parent INTEGER)",
+    );
+    let ncbi = |root| ("i", root, "CREATE INDEX i ON TaxidInfo(parent,taxid)");
+    let fails = |rows: &[(&str, i32, &str)]| {
+        let error = plan_of(rows).expect_err("the load fails");
+        assert!(error.starts_with(CORRUPT), "{error}");
+    };
+    assert_eq!(
+        plan_of(&[table, ncbi(3)]),
+        Ok(Plan::Index { index: 3, table: 2 })
+    );
+    assert_eq!(plan_of(&[table]), Ok(Plan::Table(2)));
+    assert_eq!(plan_of(&[]), Ok(Plan::NoTable));
+    // names made twice
+    fails(&[table, ("t", 4, "CREATE TABLE \"taxidINFO\"(x)")]);
+    fails(&[table, ("v", 0, "CREATE VIEW [TaxidInfo] AS SELECT 1")]);
+    fails(&[
+        table,
+        ("v", 0, "CREATE VIRTUAL TABLE taxidinfo USING fts4(x)"),
+    ]);
+    fails(&[
+        table,
+        ncbi(3),
+        ("j", 4, "CREATE INDEX I ON TaxidInfo(parent)"),
+    ]);
+    fails(&[table, ncbi(3), ("t", 4, "CREATE TABLE IF NOT EXISTS i(x)")]);
+    fails(&[
+        table,
+        ("t", 4, "CREATE TEMP TABLE t(x)"),
+        ("t", 5, "CREATE TEMP VIEW T AS SELECT 1"),
+    ]);
+    assert_eq!(
+        plan_of(&[
+            table,
+            ("t", 4, "CREATE TABLE IF NOT EXISTS TaxidInfo(x)"),
+            ("v", 0, "CREATE VIEW IF NOT EXISTS TaxidInfo AS SELECT 1"),
+            ncbi(3),
+            ("j", 5, "CREATE INDEX IF NOT EXISTS i ON TaxidInfo(parent)"),
+            ("i2", 6, "CREATE INDEX TaxidInfo ON TaxidInfo(x)"),
+            ("t", 7, "CREATE TEMP TABLE i(x)"),
+        ]),
+        Ok(Plan::Index { index: 3, table: 2 })
+    );
+    // an index on no table, on a view, or on a table made later
+    fails(&[table, ("j", 4, "CREATE INDEX j ON T2(parent)")]);
+    fails(&[ncbi(3), table]);
+    fails(&[
+        table,
+        ("v", 0, "CREATE VIEW v AS SELECT 1"),
+        ("j", 4, "CREATE INDEX j ON v(x)"),
+    ]);
+    // the temporary schema first; views and virtual tables are not read
+    assert_eq!(
+        plan_of(&[
+            table,
+            ncbi(3),
+            ("t", 4, "CREATE TEMP TABLE TaxidInfo(taxid, parent)")
+        ]),
+        Ok(Plan::Temp)
+    );
+    assert_eq!(
+        plan_of(&[
+            table,
+            ("t", 4, "CREATE TEMPORARY VIEW TaxidInfo AS SELECT 1")
+        ]),
+        Ok(Plan::View)
+    );
+    assert_eq!(
+        plan_of(&[
+            (
+                "t0",
+                2,
+                "CREATE TABLE T0(taxid INTEGER PRIMARY KEY, parent)"
+            ),
+            ("v", 0, "CREATE VIEW TaxidInfo AS SELECT * FROM T0")
+        ]),
+        Ok(Plan::View)
+    );
+    assert_eq!(
+        plan_of(&[("v", 0, "CREATE VIRTUAL TABLE TaxidInfo USING fts4(x)")]),
+        Ok(Plan::View)
+    );
+    // the plan: NCBI's index loaded last, or a parent-first index at root page 0 or below
+    let parent = |root| ("p", root, "CREATE INDEX p ON TaxidInfo(parent)");
+    assert_eq!(plan_of(&[table, parent(4)]), Ok(Plan::Table(2)));
+    assert_eq!(
+        plan_of(&[table, parent(0)]),
+        Ok(Plan::Index { index: 0, table: 2 })
+    );
+    assert_eq!(
+        plan_of(&[table, parent(-3)]),
+        Ok(Plan::Index {
+            index: -3,
+            table: 2
+        })
+    );
+    assert_eq!(
+        plan_of(&[table, ncbi(3), parent(0)]),
+        Ok(Plan::Index { index: 0, table: 2 })
+    );
+    assert_eq!(
+        plan_of(&[table, parent(0), ncbi(3)]),
+        Ok(Plan::Index { index: 3, table: 2 })
+    );
+    assert_eq!(
+        plan_of(&[
+            table,
+            (
+                "p",
+                0,
+                "CREATE INDEX p ON TaxidInfo(parent) WHERE parent > 0"
+            )
+        ]),
+        Ok(Plan::Table(2))
+    );
+    assert_eq!(
+        plan_of(&[
+            table,
+            ("p", 0, "CREATE INDEX p ON TaxidInfo(taxid, parent)")
+        ]),
+        Ok(Plan::Table(2))
+    );
+    assert_eq!(
+        plan_of(&[
+            table,
+            (
+                "t2",
+                5,
+                "CREATE TABLE T2(taxid INTEGER PRIMARY KEY, parent INTEGER)"
+            ),
+            ("p", 0, "CREATE INDEX p ON T2(parent)"),
+            ("z", 6, "CREATE INDEX z ON T2(parent,taxid)"),
+        ]),
+        Ok(Plan::Table(2))
+    );
+    // a later row of the index's name, case-blind, with an empty `sql` sets its root page
+    assert_eq!(
+        plan_of(&[table, ncbi(3), ("I", 0, "")]),
+        Ok(Plan::Index { index: 0, table: 2 })
+    );
+}
+
+// --- the columns of the table `TaxidInfo` (review 1 of #2346, 2026-12-25) ---
+
+/// Where NCBI's query finds `taxid` and `parent` by the statement `text` of the table `TaxidInfo`
+/// ([`CreateWords::layout`]), the same in UTF-8 and in UTF-16 of both byte orders, fed in pieces
+/// of each size.
+fn layout_of(text: &str) -> Layout {
+    let utf16 = |be: bool| -> Vec<u8> {
+        text.encode_utf16()
+            .flat_map(|u| if be { u.to_be_bytes() } else { u.to_le_bytes() })
+            .collect()
+    };
+    let mut all = Vec::new();
+    for (enc, b) in [
+        (Enc::Utf8, text.as_bytes().to_vec()),
+        (Enc::Utf16Le, utf16(false)),
+        (Enc::Utf16Be, utf16(true)),
+    ] {
+        for n in [1, 2, 3, 7, b.len().max(1)] {
+            let mut sql = SqlColumn::new(enc);
+            b.chunks(n).for_each(|piece| sql.push(piece));
+            let Sql::Create(words) = sql.finish(13) else {
+                panic!("not a statement: {text:?}");
+            };
+            all.push(words.layout());
+        }
+    }
+    assert!(all.iter().all(|x| *x == all[0]), "{text:?}: {all:?}");
+    all.swap_remove(0)
+}
+
+/// SQLite 3.26.0 puts a column where the table's statement declares it and takes a primary key of
+/// one column whose declared type is `INTEGER` (case-blind, the type's text dequoted, which ends
+/// at its closing quote) for the rowid, but for `PRIMARY KEY DESC` on the column itself
+/// (src/build.c:1334-1395); names are case-blind and without their quotes, comments and the
+/// expressions of the constraints are skipped. Probe rv_swapcols: `parent` first, NCBI reads it.
+/// A statement whose list this reader does not read keeps NCBI's layout.
+#[test]
+fn the_table_statement_says_where_taxid_and_parent_are() {
+    let (rowid, at, missing) = (Col::Rowid, Col::At, Col::Missing);
+    let l = |taxid, parent| Layout { taxid, parent };
+    for (text, want) in [
+        (
+            "CREATE TABLE TaxidInfo (taxid INTEGER PRIMARY KEY, parent INTEGER, rank TEXT)",
+            l(rowid, at(1)),
+        ),
+        (
+            "CREATE TABLE TaxidInfo (parent INTEGER, taxid INTEGER PRIMARY KEY)",
+            l(rowid, at(0)),
+        ),
+        (
+            "create table [taxidinfo](\"Parent\" 'integer', `TAXID` \"INTEGER\" /*,x*/ primary\n--)\nkey asc)",
+            l(rowid, at(0)),
+        ),
+        (
+            "CREATE TABLE TaxidInfo (taxid INT PRIMARY KEY, parent INTEGER)",
+            l(at(0), at(1)),
+        ),
+        (
+            "CREATE TABLE TaxidInfo (taxid INTEGER PRIMARY KEY DESC, parent INTEGER)",
+            l(at(0), at(1)),
+        ),
+        (
+            "CREATE TABLE TaxidInfo (taxid INTEGER(10) PRIMARY KEY, parent INTEGER)",
+            l(at(0), at(1)),
+        ),
+        (
+            "CREATE TABLE TaxidInfo (taxid INTEGER KEY PRIMARY KEY, parent INTEGER)",
+            l(at(0), at(1)),
+        ),
+        (
+            "CREATE TABLE TaxidInfo (taxid \"INTEGER\" x PRIMARY KEY, parent)",
+            l(rowid, at(1)),
+        ),
+        (
+            "CREATE TABLE TaxidInfo (taxid INTEGER, parent INTEGER, PRIMARY KEY (taxid DESC))",
+            l(rowid, at(1)),
+        ),
+        (
+            "CREATE TABLE TaxidInfo (taxid INTEGER, parent INTEGER, CONSTRAINT k PRIMARY KEY (TaxId COLLATE nocase))",
+            l(rowid, at(1)),
+        ),
+        (
+            "CREATE TABLE TaxidInfo (taxid INTEGER, parent INTEGER, PRIMARY KEY (taxid, parent))",
+            l(at(0), at(1)),
+        ),
+        (
+            "CREATE TABLE TaxidInfo (taxid INT, parent INTEGER, PRIMARY KEY (taxid))",
+            l(at(0), at(1)),
+        ),
+        (
+            "CREATE TABLE TaxidInfo (a DEFAULT (1), taxid INTEGER CHECK (taxid IN (1, 2)) PRIMARY KEY, b REFERENCES t(x, y), parent INTEGER NOT NULL)",
+            l(rowid, at(3)),
+        ),
+        (
+            "CREATE TABLE TaxidInfo (parent, taxid INTEGER PRIMARY KEY);(taxid, parent)",
+            l(rowid, at(0)),
+        ),
+        (
+            "CREATE TABLE TaxidInfo (parent, taxid INTEGER PRIMARY KEY)\0(taxid, parent)",
+            l(rowid, at(0)),
+        ),
+        (
+            "CREATE TABLE TaxidInfo (taxid INTEGER PRIMARY KEY, par INTEGER)",
+            l(rowid, missing),
+        ),
+        ("CREATE TABLE TaxidInfo (x, y)", l(missing, missing)),
+        // not read: NCBI's layout
+        ("CREATE TABLE TaxidInfo AS SELECT 1 AS parent", NCBI_LAYOUT),
+        (
+            "CREATE TABLE TaxidInfo (parent, taxid INTEGER PRIMARY KEY) WITHOUT ROWID",
+            NCBI_LAYOUT,
+        ),
+        ("CREATE TABLE TaxidInfo (parent, taxid", NCBI_LAYOUT),
+        (
+            "CREATE TABLE T2 (parent INTEGER, taxid INTEGER PRIMARY KEY)",
+            NCBI_LAYOUT,
+        ),
+    ] {
+        assert_eq!(layout_of(text), want, "{text:?}");
+    }
+}
+
+/// Without the column `taxid` or `parent` NCBI's query fails when it is prepared, `taxid` named
+/// first (src/resolve.c, the result columns before the join); an index of NCBI's form on a table
+/// whose `taxid` is not the rowid gives the table plan, whose children are the same rows' taxids,
+/// but at a root page of 0 or below the rowid plan stays.
+#[test]
+fn the_plan_follows_the_columns_of_the_table() {
+    let table = |sql| ("TaxidInfo", 2, sql);
+    let ncbi = |root| ("i", root, "CREATE INDEX i ON TaxidInfo(parent,taxid)");
+    assert_eq!(
+        plan_of(&[table("CREATE TABLE TaxidInfo (taxid INTEGER PRIMARY KEY, x)")]),
+        Ok(Plan::NoColumn(NO_SUCH_PARENT))
+    );
+    assert_eq!(
+        plan_of(&[table("CREATE TABLE TaxidInfo (x, y)"), ncbi(3)]),
+        Ok(Plan::NoColumn(NO_SUCH_TAXID))
+    );
+    let not_rowid = table("CREATE TABLE TaxidInfo (taxid INT PRIMARY KEY, parent INTEGER)");
+    assert_eq!(plan_of(&[not_rowid, ncbi(3)]), Ok(Plan::Table(2)));
+    assert_eq!(
+        plan_of(&[not_rowid, ncbi(0)]),
+        Ok(Plan::Index { index: 0, table: 2 })
+    );
+    let swapped = table("CREATE TABLE TaxidInfo (parent INTEGER, taxid INTEGER PRIMARY KEY)");
+    assert_eq!(
+        plan_of(&[swapped, ncbi(3)]),
+        Ok(Plan::Index { index: 3, table: 2 })
+    );
+    assert!(QueryReadFailure::of(&ReadError::Format(NO_SUCH_TAXID.into()))
+        .is_some_and(|f| f.prepare));
 }

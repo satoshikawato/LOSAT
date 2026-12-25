@@ -234,6 +234,16 @@ const INDEX_CASES: &[(&str, Ncbi)] = &[
     ("i_semicolon", Ncbi::Intact),
     ("i_taxid_parent", Ncbi::Intact),
     ("i_unique", Ncbi::Intact),
+    // an index on `T2` whose text after its list of columns holds NCBI's form (in a string of its
+    // WHERE, in a comment, after a `;`), which SQLite does not read as the columns: the table plan
+    // (review 1 of #2346, probes rv_strlit_t2, rv_cmt_t2, rv_semi_t2)
+    ("i_strlit_t2", Ncbi::Intact),
+    ("i_cmt_t2", Ncbi::Intact),
+    ("i_semi_t2", Ncbi::Intact),
+    // the table `TaxidInfo (parent INTEGER, taxid INTEGER PRIMARY KEY)` with an index on `parent`:
+    // the table plan reads `parent` and `taxid` where the table's statement puts them (review 1 of
+    // #2346, probe rv_swapcols)
+    ("i_swapcols", Ncbi::Intact),
     // the index's row with a NULL or empty `sql` (or one that a NUL byte starts), which makes no
     // index, on a b-tree of `TaxidInfo` or of `T2`, or with the root page 'x': the table plan
     ("n_sql_empty", Ncbi::Intact),
@@ -261,12 +271,20 @@ const INDEX_CASES: &[(&str, Ncbi)] = &[
     // root page 0: NCBI never ends; LOSAT stops, `PD-LOSAT-NCBI-DEFECTS exception #2321` (Owner
     // 2026-12-24 09:4x JST 「すべて推奨通り」: Q-TAXROOT0=A)
     ("r_zero", Ncbi::Malformed),
+    // the same for the index on the column `parent` alone at root page 0, which SQLite also takes
+    // for the table's rowid (probe rv_parent_root0: NCBI never ends)
+    ("r_parent_zero", Ncbi::Malformed),
     // a row whose name is NULL, with a NULL `sql`, fails the load
     ("x_nullname", Ncbi::Warns),
     // a non-empty text that does not begin with `CREATE` and a space fails the load: the index's,
     // with a tab after `CREATE`, or that of an added row, `hello` (probes of 2026-12-25)
     ("i_tab", Ncbi::Warns),
     ("x_text", Ncbi::Warns),
+    // a view named `TaxidInfo` after the table: "table TaxidInfo already exists" fails the load
+    // (probe rv_view_dup); a TEMP table `TaxidInfo`, which the query finds before the file's table,
+    // in the temporary schema, which is empty: the query's step fails (probe rv_temp_shadow)
+    ("x_view_dup", Ncbi::Warns),
+    ("x_temp_shadow", Ncbi::Malformed),
     // two indexes of NCBI's form, holding the entries of `T2` or of the table: the one loaded
     // last is read (SQLite puts a new index first, and the planner keeps the first of equal costs)
     ("p_extra_before", Ncbi::Intact),

@@ -1379,7 +1379,7 @@ impl SubjectFinds {
     /// identical query is then of a batch that NCBI does not search, whose queries the scope does
     /// not hold, and the record is a find of the other query. A call after others of one run
     /// (`read.start` 0) does not see the batches: there such a record is refused where any query of
-    /// the run may hold it weakly (`IdScope::finds_weakly`).
+    /// the run may hold it weakly by another id (`IdScope::finds_weakly`).
     ///
     /// Else the record is found (`finds`). Every record is judged: where some are refused, the
     /// refusal is the earliest found query's (`RefusedFind`, with the finds of the others), as the

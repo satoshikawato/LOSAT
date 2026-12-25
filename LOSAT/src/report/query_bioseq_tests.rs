@@ -7358,9 +7358,48 @@ fn a_subject_record_identical_to_a_later_query_is_a_find_of_an_earlier_one() {
             "gb|KCW91004.1| ; / =gb|KCW91004|",
             Err((Some(0), vec![], words(subject, "BLASTP"))),
         ),
-        ("gb|KCW91005.1| ; / =gb|KCW91004|", Ok(vec![])),
     ] {
         assert_eq!(resolve(queries, table(), blastp), expected, "{queries}");
+    }
+    // The same where another pair of the run differs (`lcl|kco1`): only a query that may hold the
+    // record weakly by another id refuses it (a name alone matches itself).
+    for (subject, queries, named) in [
+        (
+            "gb|KCW91004|",
+            "lcl|kco1 gb|KCW91005.1| ; / =gb|KCW91004|",
+            None,
+        ),
+        (
+            "gb|KCW91004|",
+            "lcl|kco1 gb|KCW91004.1| ; / =gb|KCW91004|",
+            Some("gb|KCW91004|"),
+        ),
+        ("gb||KCWNAME", "lcl|kco1 =gb||KCWNAME ; / lcl|qa", None),
+        (
+            "gb||KCWNAME",
+            "lcl|kco1 ; / =gb||KCWNAME =gb||KCWNAME",
+            None,
+        ),
+        (
+            "gb||KCWNAME",
+            "lcl|kco1 emb||KCWNAME ; / =gb||KCWNAME",
+            Some("gb||KCWNAME"),
+        ),
+        (
+            "gb||KCWNAME",
+            "lcl|kco1 =gb||KCWNAME ; / emb||KCWNAME",
+            Some("emb||KCWNAME"),
+        ),
+    ] {
+        let resolved = resolve_subject_finds(
+            (&format!("{subject} lcl|kco1"), queries),
+            vec![table()],
+            blastp,
+        )
+        .map(|finds| finds.finds().to_vec())
+        .map_err(|refused| refused.error.to_string());
+        let expected = named.map_or(Ok(vec![]), |named| Err(words(named, "BLASTP")));
+        assert_eq!(resolved, expected, "{subject} {queries}");
     }
     // A report that does not write the find refuses it at the found query's batch.
     assert_eq!(

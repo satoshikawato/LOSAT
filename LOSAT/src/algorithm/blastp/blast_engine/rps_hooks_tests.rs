@@ -136,12 +136,12 @@ fn e_values_below_the_smallest_compare_equal_and_the_bit_score_decides() {
     assert_eq!(oids(lists[0].as_ref().unwrap()), vec![10, 1]);
 }
 
-/// A refusal of a batch's reports (the merge's of a Seq-align without its E-value, or of a
-/// profile the reports would not find) ends the run after the reports of the batches before it,
-/// named by the batch's first query, as NCBI's error of a batch's search does; LOSAT's refusal
-/// of a batch's search ends it as it is.
+/// Every failure of a batch ends the run after the reports of the batches before it, named by
+/// the batch's first query: a refusal of its reports (the merge's of a Seq-align without its
+/// E-value, or of a profile the reports would not find), NCBI's error of its search and LOSAT's
+/// refusal of its search.
 #[test]
-fn report_refusals_come_after_the_batches_before_and_search_refusals_stay_as_they_are() {
+fn every_refusal_of_a_batch_comes_after_the_batches_before() {
     use crate::blastinput::app::ErrorAfterBatchReports;
     let batches = vec![0..2, 2..3, 3..5];
     let merge = crate::algorithm::rps_search::volumes::merge_evalue_absent_refusal("RPSBLAST");
@@ -160,14 +160,16 @@ fn report_refusals_come_after_the_batches_before_and_search_refusals_stay_as_the
         message: b"BLAST Database error".to_vec(),
     }
     .into();
-    let failure = failed_batch_error(&batches, 2, native)
+    let failure = batch_report_error(&batches, 2, native)
         .downcast::<ErrorAfterBatchReports>()
         .expect("NCBI's error of the batch's search");
     assert_eq!(failure.query, Some(3));
     assert!(failure.error.is::<crate::cli::NativeError>());
-    let refusal = failed_batch_error(&batches, 1, anyhow::anyhow!("a refusal of the cutoffs"));
-    assert!(!refusal.is::<ErrorAfterBatchReports>());
-    assert_eq!(refusal.to_string(), "a refusal of the cutoffs");
+    let failure = batch_report_error(&batches, 1, anyhow::anyhow!("a refusal of the cutoffs"))
+        .downcast::<ErrorAfterBatchReports>()
+        .expect("LOSAT's refusal of the batch's search");
+    assert_eq!(failure.query, Some(2));
+    assert_eq!(failure.error.to_string(), "a refusal of the cutoffs");
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:807-840

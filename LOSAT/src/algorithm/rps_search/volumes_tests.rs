@@ -178,6 +178,34 @@ fn the_strategy_db_length_is_d_of_any_sign() {
     assert_eq!(units(vec![volume], None, 0).strategy_db_length(), None);
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:969-987 (cited at
+// `RpsUnit::setup_error`)
+/// The hit-saving parameters of `-sum_stats true` fail on a negative average (a total of 560 over
+/// an alias file's `NSEQ -5`: -112 as NCBI's `Int4`) without the Gumbel block, in a gapped search
+/// only; with the block the shortest length is the setup's (NCBI 2.17.0 rpsblast
+/// `-searchsp 1000000 -sum_stats true` over `NSEQ -5`: `Unknown error code 1`, exit 3; without
+/// `-searchsp`, or without `-sum_stats true`, its report: probe N6 of review 3 of line RL4 item
+/// rps-later-batch-search-refusal-reports). The first failing unit in the search order is the
+/// error.
+#[test]
+fn sum_statistics_fail_the_setup_of_a_negative_average() {
+    let negative = units(vec![unit(560, (560, -5), -5, 555)], None, 0);
+    assert_eq!(negative.first().setup_subject_length(false), Some(-112));
+    let hit_saving = Some(crate::stats::setup::HIT_SAVING_PARAMETERS_ERROR);
+    assert_eq!(negative.setup_error(false, true, true), hit_saving);
+    assert_eq!(negative.setup_error(false, false, true), None);
+    assert_eq!(negative.setup_error(false, true, false), None);
+    assert_eq!(negative.setup_error(true, true, true), None);
+    let too_short = unit(560, (560, 1000), 1000, 1560);
+    let both = units(vec![unit(560, (560, -5), -5, 555), too_short], None, 0);
+    assert_eq!(both.setup_error(false, true, true), hit_saving);
+    let both = units(vec![too_short, unit(560, (560, -5), -5, 555)], None, 0);
+    assert_eq!(
+        both.setup_error(false, true, true),
+        Some(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT)
+    );
+}
+
 /// The setup's division by 0 without the Gumbel block, and the concatenated lengths.
 #[test]
 fn counts_of_zero_and_concatenated_lengths_are_refused() {
@@ -187,10 +215,15 @@ fn counts_of_zero_and_concatenated_lengths_are_refused() {
     // The average of `NSEQ 1000` over 560 letters is 0 without the Gumbel block: NCBI's "too
     // short" (review A of D1a-4, MF5); the shortest length 10 with it.
     let short = units(vec![unit(560, (560, 1000), 1000, 1560)], None, 0);
-    assert!(short.subject_length_too_short(false));
-    assert!(!short.subject_length_too_short(true));
+    let too_short = Some(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT);
+    assert_eq!(short.setup_error(false, false, true), too_short);
+    assert_eq!(short.setup_error(false, true, true), too_short);
+    assert_eq!(short.setup_error(true, false, true), None);
     assert_eq!(short.first().setup_subject_length(true), Some(10));
-    assert!(!units(vec![unit(560, (560, 3), 3, 563)], None, 0).subject_length_too_short(false));
+    assert_eq!(
+        units(vec![unit(560, (560, 3), 3, 563)], None, 0).setup_error(false, true, true),
+        None
+    );
     let check = |engine_size: i128| {
         unit(560, (560, 3), 3, engine_size)
             .check_engine_length(40, "RPSBLAST")

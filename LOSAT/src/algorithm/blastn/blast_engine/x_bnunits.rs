@@ -35,8 +35,8 @@
 //! stage from `START`, which is the reference's (the strips' exactness).
 //!
 //! The switch (`on`, a strict-set switch). On a pool of two threads or more every chunk asks for
-//! its stage (`prelim_subject::x_stage_wanted`), one in a stage's scope for the idle threads
-//! (`XHelpers::top_up`), and its subjects and chunks stay tasks of the pool. With `=0`, and at one
+//! its stage (`prelim_subject::x_stage_wanted`), one in a stage's scope for helpers, claimants of
+//! its subject and idle threads (`XHelpers::top_up`; a scan of one strip for none), and its subjects and chunks stay tasks of the pool. With `=0`, and at one
 //! thread with either setting, the stages take only a chunk that one subject's owner searches by
 //! itself, with every other thread of the pool and no split, in LOSAT_X_BNFEWSUBJ's shapes
 //! (`x_few_subj.rs`): the scans and stages before the switch. The switch's own side is a chunk in
@@ -56,10 +56,18 @@
 //! the lists alive at once. The batch's registry (`XUnits`, attached to its pool) makes the
 //! threads of a pass over the subjects (`x_bnstream`) run a pending job of the pool (such a
 //! claimant, or another job queued with it) before a new subject while one is spawned and not yet
-//! started (`XUnits::claims_open`). Each claiming thread, the subject's own too, helps the live
-//! chunks before it claims another one (stage D2b, `XChunkClaims::next_claim`: no claim while a
-//! chunk asks for help, `XIdle::try_ask`; the subject's first claim does not wait, nor do those of
-//! a subject whose search was stolen in another's wait), so few lists are alive at once. With `=0`, and at one thread, the batches run as before.
+//! started (`XUnits::claims_open`). Each claiming thread, the subject's own too, joins its own
+//! subject before it claims (stage D2c, `XChunkClaims::next_claim`): it offers itself to the oldest
+//! claimed chunk whose seed scan can still take a thread (`utils::threading::XOffers`: from the
+//! chunk's claim until its stage's seats are taken, its last strip is handed out or its scan
+//! ends), and the chunk's stage, at its start, at a split or between two of its units, starts a
+//! participant job for it; with no such chunk it claims the next one at once. One thread chooses at
+//! a time and a claimed chunk is open at once, so that threads that leave a scan together join
+//! the next chunk instead of claiming one each, and few lists are alive at once. No other
+//! subject's chunk holds a claim up, and the thread stays counted busy while it chooses: a thread is
+//! idle (`XIdle`), and may help any chunk's stage, only when it has nothing to claim. The subject's
+//! first claim does not offer, nor do those of a subject whose search was stolen in another's
+//! wait. With `=0`, and at one thread, the batches run as before.
 //!
 //! Look-ahead on a board (stage D2a). With the switch on a pool, the look-ahead helpers of a
 //! chunk's ordered loops (the preliminary gapped loop, `prelim_hsp_list`, and the traceback loop,
@@ -76,15 +84,24 @@
 //! thread, the helpers are as before (`utils::xahead::with_helpers`). The values evaluated ahead
 //! are the same function of the index, and the owner takes them in the loop's order.
 
+use super::x_pair_seed::ScanLeft;
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+use crate::utils::threading::{XOffers, XOffersHeld};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-use std::sync::{
-    atomic::{fence, AtomicBool, AtomicUsize},
-    Mutex, PoisonError,
+use std::{
+    collections::VecDeque,
+    sync::{
+        atomic::{fence, AtomicBool, AtomicUsize},
+        Arc, Mutex, PoisonError,
+    },
 };
 
 // No NCBI counterpart: reads the LOSAT_X_BNUNITS switch once; it does not change any value NCBI
@@ -142,7 +159,9 @@ pub(super) fn count_chunk(s_id: &str, stage: ChunkStage) {
 /// `CHAINS_FALLBACK`, the most chunk hit lists alive at once across one query batch's
 /// subjects, the largest over the run (`live_max`, `XUnits`), and the most look-ahead scratches
 /// one query batch's board made, the largest over the run (`ahead_scratch_max`,
-/// `XUnits::ahead_made`: at most the batch's threads).
+/// `XUnits::ahead_made`: at most the batch's threads); then, over the run, the participants that
+/// joined a stage after its start (`joined`, `XHelpers::late`) and the offers of claimants that a
+/// stage took up (`offers`, `XOffers`).
 // No NCBI counterpart: prints the counters above; it does not change any value NCBI computes.
 pub(super) fn print_summary() {
     if crate::utils::xstats::on() {
@@ -152,12 +171,14 @@ pub(super) fn print_summary() {
         let chains_fallback = CHAINS_FALLBACK.load(Ordering::Relaxed);
         let live_max = LIVE_MAX.load(Ordering::Relaxed);
         let ahead_scratch_max = AHEAD_SCRATCH_MAX.load(Ordering::Relaxed);
+        let joined = crate::utils::threading::X_JOINED.load(Ordering::Relaxed);
+        let offers = crate::utils::threading::X_OFFERS_TAKEN.load(Ordering::Relaxed);
         let chunks = at_start + splits + none;
         if chunks + chains_fallback + live_max + ahead_scratch_max > 0 {
             crate::report::ostream::diag_line!(
                 "[X_STATS] BNUNITS chunks={chunks} at_start={at_start} splits={splits} none={none} \
                  chains_fallback={chains_fallback} live_max={live_max} \
-                 ahead_scratch_max={ahead_scratch_max}"
+                 ahead_scratch_max={ahead_scratch_max} joined={joined} offers={offers}"
             );
         }
     }
@@ -227,15 +248,15 @@ impl ScanPoint {
 
 /// The hook of a chunk's walk. `SPLITS` false (`()`): the walk is the reference's, one call of the
 /// range's kernel per range, and nothing below is asked. Otherwise each range (from `from()`) is
-/// walked in segments of `seg()` grid points, and `split()` is asked before every segment, the
-/// first one included; `true` stops the walk before that segment, and `out` turns where it stopped
+/// walked in segments of `seg()` grid points, and `split(left)` is asked before every segment, the
+/// first one included, with what the walk has left from there (`ScanLeft`); `true` stops the walk before that segment, and `out` turns where it stopped
 /// (`None`: it walked to the end) into what the kernel returns.
 pub(super) trait ScanHook {
     const SPLITS: bool;
     type Out;
     fn seg(&self) -> usize;
     fn from(&self) -> ScanPoint;
-    fn split(&mut self) -> bool;
+    fn split(&mut self, left: ScanLeft) -> bool;
     fn out(stop: Option<ScanPoint>) -> Self::Out;
 }
 
@@ -252,7 +273,7 @@ impl ScanHook for () {
         ScanPoint::START
     }
     #[inline(always)]
-    fn split(&mut self) -> bool {
+    fn split(&mut self, _left: ScanLeft) -> bool {
         false
     }
     #[inline(always)]
@@ -295,6 +316,14 @@ pub(super) fn x_scan_segments<H: ScanHook, G: FnMut(usize, usize, usize)>(
     let step = scan_step.max(1);
     let mut ordinal = 0usize;
     let mut stop = None;
+    let mut left = ScanLeft::walk(
+        seq_ranges,
+        word_length,
+        lut_word_length,
+        scan_range,
+        step,
+        from,
+    );
     super::scan_subject_kmers_with_offsets(
         seq_ranges,
         word_length,
@@ -318,7 +347,7 @@ pub(super) fn x_scan_segments<H: ScanHook, G: FnMut(usize, usize, usize)>(
             let mut j = 0usize;
             while j < n {
                 let seg_start = first + j * step;
-                if hook.split() {
+                if hook.split(left) {
                     stop = Some(ScanPoint {
                         range,
                         s: seg_start,
@@ -332,8 +361,10 @@ pub(super) fn x_scan_segments<H: ScanHook, G: FnMut(usize, usize, usize)>(
                     first + (next - 1) * step
                 };
                 scan_fn(seg_start, seg_end, end);
+                left.points -= seg.min(n - j);
                 j = next;
             }
+            left.ranges -= 1;
         },
     );
     stop
@@ -341,15 +372,16 @@ pub(super) fn x_scan_segments<H: ScanHook, G: FnMut(usize, usize, usize)>(
 
 /// The segment of `Split`'s walk: 16,384 grid points, so a chunk of 5 M letters asks about 300
 /// times at scan step 1 (dc-megablast, the na tables; megablast's step 18 at word 28: about 17)
-/// with one load of the idle count each while no thread is idle, and a thread that becomes idle
+/// with one load of its offers and one of the idle count each while no thread is there, and one that comes
 /// waits at most one segment for its part of the chunk.
 pub(super) const SPLIT_SEG: usize = 1 << 14;
 
 /// The hook of the reference scan of a chunk whose stage found no idle thread at its start
 /// (`XHelpers::wanted`): before each segment of `SPLIT_SEG` grid points it asks the stage's
-/// helpers for a token (`XHelpers::split`); with one, the scan stops there and the stage takes
-/// the rest of the chunk from that point (`Inputs::from`, `NaInputs::from`) on that token's thread
-/// and any other idle then. The tests choose the segment and the stop (`TestSplit`).
+/// helpers for one more (`XHelpers::split`: a claimant of the chunk's subject or an idle thread),
+/// unless one strip is left, which has nothing to share; with one, the scan stops there and the
+/// stage takes the rest of the chunk from that point (`Inputs::from`, `NaInputs::from`) with it
+/// and any other there then. From the last segment on the chunk's offers are closed. The tests choose the segment and the stop (`TestSplit`).
 pub(super) struct Split<'h, 'a> {
     helpers: &'h crate::utils::threading::XHelpers<'a>,
     #[cfg(test)]
@@ -383,7 +415,7 @@ impl ScanHook for Split<'_, '_> {
     fn from(&self) -> ScanPoint {
         ScanPoint::START
     }
-    fn split(&mut self) -> bool {
+    fn split(&mut self, left: ScanLeft) -> bool {
         #[cfg(test)]
         if let Some(test) = &mut self.test {
             let hit = test.checks == test.at;
@@ -393,7 +425,13 @@ impl ScanHook for Split<'_, '_> {
             }
             return hit;
         }
-        self.helpers.split()
+        if left.strips() > 1 && self.helpers.split() {
+            return true;
+        }
+        if left.ranges <= 1 && left.points <= self.seg() {
+            self.helpers.close();
+        }
+        false
     }
     fn out(stop: Option<ScanPoint>) -> Self::Out {
         stop
@@ -499,7 +537,7 @@ impl ScanHook for SplitAt {
     fn from(&self) -> ScanPoint {
         self.from
     }
-    fn split(&mut self) -> bool {
+    fn split(&mut self, _left: ScanLeft) -> bool {
         let hit = self.checks == self.at;
         self.checks += 1;
         hit
@@ -813,15 +851,30 @@ pub(super) fn x_ahead_loop<R: Send, T>(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
+/// What a claimant does next (`XChunkClaims::choose`).
+enum Next {
+    /// offer itself to a claimed chunk
+    Join(Arc<XOffers>),
+    /// search a job's chunks, the first with these offers
+    Claim(std::ops::Range<usize>, Arc<XOffers>),
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
 /// The claims of one subject's chunks (`x_claim_chunks`): jobs `0..job_ends.len()` (job `j` =
 /// chunks `job_ends[j - 1]..job_ends[j]`, one chunk each but for a hard-masked subject's runs of
 /// short chunks), each claimed once in order; a slot per chunk for its list; the count of chunks
 /// merged, in chunk order, into `state` by the thread that holds the merge (`merging`). A claimant
-/// helps the live chunks before it claims another (`next_claim`, stage D2b).
+/// joins an open chunk before it claims another (`next_claim`, stage D2c).
 struct XChunkClaims<'u, L, M> {
     units: &'u XUnits,
     job_ends: &'u [usize],
     next_job: AtomicUsize,
+    /// the claimed chunks whose scan may still take a thread, with their offers, in chunk order;
+    /// its lock is held to choose (`choose`)
+    scans: Mutex<VecDeque<(usize, Arc<XOffers>)>>,
     slots: Vec<Mutex<Option<L>>>,
     ready: Vec<AtomicBool>,
     merged: AtomicUsize,
@@ -935,6 +988,7 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
             units,
             job_ends,
             next_job: AtomicUsize::new(0),
+            scans: Mutex::new(VecDeque::new()),
             slots: (0..chunks).map(|_| Mutex::new(None)).collect(),
             ready: (0..chunks).map(|_| AtomicBool::new(false)).collect(),
             merged: AtomicUsize::new(0),
@@ -966,37 +1020,73 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
             .saturating_sub(self.next_job.load(Ordering::SeqCst))
     }
 
-    /// The next claim of a claimant and its chunk's ask (`XIdle::asking`), or `None` with no job
-    /// left. With `waits` (every claim but a subject's own first one and a nested subject's,
-    /// `claimant`) the thread, not counted busy between its chunks, runs other chunks' work while
-    /// there is any (`XUnits::help`), and claims only when no live chunk asks for help and no helper
-    /// job is promised that has not started (`XIdle::try_ask`); else it sleeps until one of them changes (`x_flow_wait`, at most 1 ms, so
-    /// a missed wakeup costs time only). It holds no chunk meanwhile, and a chunk that asks is being
-    /// scanned, so its ask goes back.
-    fn next_claim(
-        &self,
-        waits: bool,
-    ) -> Option<(std::ops::Range<usize>, crate::utils::threading::XAsk<'u>)> {
-        let units = self.units;
-        let ask = if waits {
-            loop {
-                if self.jobs_left() == 0 {
-                    return None;
-                }
-                let seen = units.seq();
-                if units.help() {
-                    continue;
-                }
-                if let Some(ask) = units.idle.try_ask() {
-                    break ask;
-                }
-                units.wait(seen, || units.idle.can_ask() || self.jobs_left() == 0);
+    /// Chunk `i` open from now on: its offers, kept in chunk order in `scans`.
+    fn open_scan(scans: &mut VecDeque<(usize, Arc<XOffers>)>, i: usize) -> Arc<XOffers> {
+        let offers = XOffers::new();
+        let at = scans.partition_point(|(chunk, _)| *chunk < i);
+        scans.insert(at, (i, offers.clone()));
+        offers
+    }
+
+    /// The offers of chunk `i`, which its claimant searches next (a later chunk of a job).
+    fn open_later(&self, i: usize) -> Arc<XOffers> {
+        Self::open_scan(
+            &mut self.scans.lock().unwrap_or_else(PoisonError::into_inner),
+            i,
+        )
+    }
+
+    /// What a claimant does next, `None` with no job left. With `offers` the oldest claimed chunk
+    /// whose scan can still take a thread, if there is one; else the next job, whose first chunk is
+    /// open from here. One claimant chooses at a time (no wait but for that), so one that comes next
+    /// sees the chunk that this one claimed.
+    fn choose(&self, offers: bool) -> Option<Next> {
+        let mut scans = self.scans.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.jobs_left() == 0 {
+            return None;
+        }
+        // (a closed chunk never opens again)
+        scans.retain(|(_, scan)| scan.is_open());
+        if offers {
+            if let Some((_, scan)) = scans.front() {
+                return Some(Next::Join(scan.clone()));
             }
-        } else {
-            units.idle.ask()
-        };
-        // (none left: the ask goes back here)
-        self.claim().map(|job| (job, ask))
+        }
+        let job = self.claim()?;
+        let scan = Self::open_scan(&mut scans, job.start);
+        Some(Next::Claim(job, scan))
+    }
+
+    /// The next claim of a claimant and its first chunk's offers, or `None` with no job left. With
+    /// `offers` (every claim but a subject's own first one and a nested subject's, `claimant`) the
+    /// thread joins its subject first: while a claimed chunk's scan can take a thread it offers
+    /// itself there (`join`), and it claims at once when none can. It is counted busy meanwhile
+    /// (`claimant`), and no chunk of another subject holds it up.
+    fn next_claim(&self, offers: bool) -> Option<(std::ops::Range<usize>, Arc<XOffers>)> {
+        loop {
+            match self.choose(offers)? {
+                Next::Join(scan) => self.join(&scan),
+                Next::Claim(job, scan) => return Some((job, scan)),
+            }
+        }
+    }
+
+    /// Offers this thread to the chunk of `scan` until one pending job of the pool ran here (the
+    /// participant job started for the offer, or one queued with it), the offer was taken up (the
+    /// job may run elsewhere) or the chunk is closed; an offer not taken up goes back. It sleeps
+    /// for a wakeup (`x_flow_wait`, at most 1 ms, so a missed one costs time only): the stage wakes
+    /// it after it starts the job, and the chunk when it closes.
+    fn join(&self, scan: &XOffers) {
+        let units = self.units;
+        let _offer = scan.offer();
+        let stands = || scan.is_open() && scan.standing() > 0;
+        loop {
+            let seen = units.seq();
+            if super::x_bnstream::run_pending_job() || !stands() {
+                return;
+            }
+            units.wait(seen, || !stands());
+        }
     }
 
     /// Whether the chunk after the last one merged has its list stored.
@@ -1059,8 +1149,8 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
         }
     }
 
-    /// The subject's own thread after its last claim: idle, it helps the live chunks as a claimant
-    /// that waits does (`next_claim`), until every list is merged or the claims stopped.
+    /// The subject's own thread after its last claim: idle, it helps the live chunks of any subject
+    /// (`XUnits::help`) until every list is merged or the claims stopped.
     fn wait_for_merges(&self) {
         let units = self.units;
         let ended = || {
@@ -1102,8 +1192,10 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
     }
 
     /// One claimant: the jobs it claims (`next_claim`), each job's chunks in order with its state (made
-    /// at its first claim), each chunk counted alive from its claim, its list stored (`store`).
-    /// `own`: the subject's own thread, whose first claim waits for nothing (no chunk of its
+    /// at its first claim), each chunk counted alive from its claim, its list stored (`store`). The
+    /// thread is counted busy from here to its last claim, also while it offers itself to a chunk:
+    /// it is idle only when it has nothing to claim.
+    /// `own`: the subject's own thread, whose first claim offers nothing (no chunk of its
     /// subject is live) and which stays until the lists are merged. `nested`: the subject's search
     /// started on a thread already in a chunk or a claimant's run (stolen in a wait there); its own
     /// thread never waits to claim: what it would wait for could be below it on its own thread.
@@ -1119,12 +1211,13 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
         L: Send,
         M: Send,
     {
-        let mut waits = !own;
+        let mut offers = !own;
         let mut state: Option<S> = None;
-        while let Some((job, ask)) = self.next_claim(waits) {
-            waits = !nested;
-            // a chunk task counts its thread busy
-            let _busy = self.units.idle.busy();
+        let busy = self.units.idle.busy();
+        while let Some((job, scan)) = self.next_claim(offers) {
+            offers = !nested;
+            // (closed also if this unwinds before the chunk's search)
+            let mut first = Some(XOffersHeld::hold(scan));
             let roles = self.roles.swap(0, Ordering::SeqCst);
             let roles = roles.min(self.jobs_left());
             for _ in 0..roles {
@@ -1134,20 +1227,23 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
                 self.units.wake();
             }
             let state = state.get_or_insert_with(new_state);
-            let mut ask = Some(ask);
             for i in job {
                 self.units.live_add();
                 let mut guard = Claimed {
                     claims: self,
                     done: false,
                 };
+                let held = first
+                    .take()
+                    .unwrap_or_else(|| XOffersHeld::hold(self.open_later(i)));
                 let list = search(state, i);
-                // (goes back here if no stage's helpers took it over)
-                drop(ask.take());
+                // (closed here if no stage's helpers took them over)
+                drop(held);
                 guard.done = true;
                 self.store(i, list, merge);
             }
         }
+        drop(busy);
         if own {
             self.wait_for_merges();
         }
@@ -1160,8 +1256,9 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
 /// `XChunkClaims::spawn`), each claimant with a state
 /// of its own (`new_state`, made at its first claim) for the chunks it claims (`search`: chunk
 /// index to list); each list merged into `merged` in chunk order by the thread that stores the
-/// list the merge waits for (`XChunkClaims::store`). Before a claim a thread helps the live chunks
-/// and waits while one asks for help (`XChunkClaims::next_claim`), so the lists alive at once stay few.
+/// list the merge waits for (`XChunkClaims::store`). Before a claim a thread joins the subject's
+/// oldest chunk whose scan can still take one (`XChunkClaims::next_claim`), so the lists alive at
+/// once stay few.
 /// A thread with no job left leaves, this one once every list is merged; the
 /// scope's end waits for the claimants, running pending jobs of the pool meanwhile, never a
 /// pass's loop (those started before any item, `x_bnstream`). A panic in a chunk stops the
@@ -1185,8 +1282,8 @@ pub(super) fn x_claim_chunks<S, L: Send, M: Send>(
     let nested = units.nested_here();
     let inside = InClaimant::enter();
     let nested = nested || inside.outer;
-    // Idle but for the chunks it searches (each counts the thread busy), also while the scope's
-    // end waits for the claimants.
+    // Idle once it has nothing to claim (`XChunkClaims::claimant` counts it busy until then), also
+    // while the scope's end waits for the claimants.
     let _pause = units.idle.pause();
     rayon::scope(|scope| {
         let claims = &claims;

@@ -2086,7 +2086,7 @@ pub(super) fn run(
     }
     let threads = match pool_threads() {
         // EXPERIMENT (LOSAT_X_BNUNITS): in a pool, with its helpers (`has_helpers`)
-        Some(threads) if super::has_helpers(x.helpers, threads) => threads,
+        Some(threads) if super::has_helpers(x.helpers, threads, || x.scan_left()) => threads,
         // LOSAT_X_BNDCONE: the stage runs without a pool
         None if one_thread_on() => {
             crate::utils::xreach::x_reach!("LOSAT_X_BNDCONE", true);
@@ -2587,7 +2587,7 @@ fn run_array(
     }
     let threads = match pool_threads() {
         // EXPERIMENT (LOSAT_X_BNUNITS): in a pool, with its helpers (`has_helpers`)
-        Some(threads) if super::has_helpers(x.helpers, threads) => threads,
+        Some(threads) if super::has_helpers(x.helpers, threads, || x.scan_left()) => threads,
         // LOSAT_X_BNDCONE: the stage runs without a pool
         None if one_thread_on() => {
             crate::utils::xreach::x_reach!("LOSAT_X_BNDCONE", true);

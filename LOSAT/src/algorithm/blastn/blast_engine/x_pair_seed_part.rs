@@ -12,8 +12,13 @@
 //! (`s_BlastnDiagHashExtendInitialHit`)
 //!
 //! How the stage runs (`seed_stage_part`): the participants are the owner (the thread that
-//! searches the chunk) and up to `threads - 1` jobs of an `in_place_scope` (one per token of an
-//! idle thread, EXPERIMENT LOSAT_X_BNUNITS; `threads - 1` without a count). Each participant claims
+//! searches the chunk) and up to `threads - 1` jobs of an `in_place_scope` (one per helper,
+//! EXPERIMENT LOSAT_X_BNUNITS: a claimant of the chunk's subject that offered itself or an idle
+//! thread; `threads - 1` without a count). With a count the stage starts with the helpers it finds
+//! (at most as many as it has strips less one), and while strips are not handed out a participant
+//! that finished a unit starts one more for each helper that came since (`Late`), at the next seat
+//! never used, until `threads` seats are taken. Who scans or folds changes nothing below. Each
+//! participant claims
 //! the next strip of the scan (`plan_strips`; the parent's `scan_strip` or
 //! `disc::scan_strip_disc`) when it lies within `ahead` strips of the slowest partition, cuts
 //! the strip's seeds by partition (`bucket % parts`, `bucket` NCBI's hash of the seed's
@@ -936,7 +941,7 @@ where
     };
 
     // (the owner's time in scans, in waits and in the ungapped extensions of its folds)
-    let participant = |me: usize, owner: bool| -> (u64, u64, u64) {
+    let participant = |me: usize, owner: bool, late: &dyn Fn(usize)| -> (u64, u64, u64) {
         // A helper job that this thread steals while it waits inside a participant (a nested
         // parallel call) does not join: it could wait for the partition that participant holds.
         if !owner && IN_STAGE.with(Cell::get) {
@@ -1033,6 +1038,7 @@ where
             if did {
                 idle = 0;
                 stall.reset();
+                late(n.saturating_sub(cursor.load(Ordering::Relaxed)));
                 if let Some(t0) = wait_start.take() {
                     wait_ns += t0.elapsed().as_nanos() as u64;
                 }
@@ -1053,7 +1059,8 @@ where
         }
     };
 
-    let (owner_scan_ns, wait_ns, owner_pause_ns) = run_participants(threads, helpers, &participant);
+    let (owner_scan_ns, wait_ns, owner_pause_ns) =
+        run_participants(n, threads, helpers, &participant);
 
     let mut states: Vec<PartState> = states
         .into_iter()
@@ -1309,7 +1316,7 @@ where
     };
 
     // (the owner's time in scans, in waits and in the ungapped extensions of its folds)
-    let participant = |me: usize, owner: bool| -> (u64, u64, u64) {
+    let participant = |me: usize, owner: bool, late: &dyn Fn(usize)| -> (u64, u64, u64) {
         // A helper job that this thread steals while it waits inside a participant (a nested
         // parallel call) does not join: it could wait for the partition that participant holds.
         if !owner && IN_STAGE.with(Cell::get) {
@@ -1444,6 +1451,7 @@ where
             if did {
                 idle = 0;
                 stall.reset();
+                late(n.saturating_sub(cursor.load(Ordering::Relaxed)));
                 if let Some(t0) = wait_start.take() {
                     wait_ns += t0.elapsed().as_nanos() as u64;
                 }
@@ -1479,7 +1487,8 @@ where
         (scan_ns, wait_ns, pause_ns)
     };
 
-    let (owner_scan_ns, wait_ns, owner_pause_ns) = run_participants(threads, helpers, &participant);
+    let (owner_scan_ns, wait_ns, owner_pause_ns) =
+        run_participants(n, threads, helpers, &participant);
 
     let mut states: Vec<PartState> = states
         .into_iter()
@@ -1526,42 +1535,146 @@ where
     stats
 }
 
-/// No NCBI counterpart (scheduling only): `participant(0, true)` on this thread (the owner)
-/// and `participant(h, false)` for `h` in `1..threads` as jobs of an `in_place_scope` of its
+/// No NCBI counterpart (scheduling only, EXPERIMENT LOSAT_X_BNUNITS): the seats of a stage that runs
+/// with `helpers` on a pool of `threads` threads. Participant `h` is the home of the partitions
+/// `p % threads == h` (`AtHome`), so a late one takes the next seat never used. The one form of
+/// the late helpers, for the partitioned stages (`run_participants`) and the owner's fold
+/// (`run_strips`, whose helpers have no seat of their own but are counted the same).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(super) struct Late<'s, 'h, P> {
+    threads: usize,
+    helpers: &'s crate::utils::threading::XHelpers<'h>,
+    /// what participant `h` runs, with its call after each unit (`join`; the strips not handed out)
+    participant: &'s P,
+    /// the seats used (the owner's is 0); it grows under `seating`
+    seats: AtomicUsize,
+    seating: Mutex<()>,
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl<'s, 'h, P: Fn(usize, &dyn Fn(usize)) + Sync> Late<'s, 'h, P> {
+    pub(super) fn new(
+        threads: usize,
+        helpers: &'s crate::utils::threading::XHelpers<'h>,
+        participant: &'s P,
+    ) -> Self {
+        Late {
+            threads,
+            helpers,
+            participant,
+            seats: AtomicUsize::new(1),
+            seating: Mutex::new(()),
+        }
+    }
+
+    /// The jobs of a stage of `n` strips at its start: one per helper held, at most one per strip
+    /// but the owner's and one per seat.
+    pub(super) fn start<'scope>(&'scope self, scope: &rayon::Scope<'scope>, n: usize) {
+        let jobs = self.helpers.keep(self.threads.min(n).saturating_sub(1));
+        self.seats.store(jobs + 1, Ordering::Relaxed);
+        if jobs + 1 >= self.threads {
+            self.helpers.close();
+        }
+        for h in 1..=jobs {
+            self.spawn(scope, h);
+        }
+        // the threads asleep in `x_flow_wait` run these jobs
+        if jobs > 0 {
+            crate::utils::threading::x_flow_wake();
+        }
+    }
+
+    fn spawn<'scope>(&'scope self, scope: &rayon::Scope<'scope>, h: usize) {
+        scope.spawn(move |scope| {
+            // the job takes up its helper (one that lands on a participant's own thread returns
+            // at once, `IN_STAGE`)
+            let _x_helping = self.helpers.take_up();
+            (self.participant)(h, &|left| self.join(scope, left));
+        });
+    }
+
+    /// After a participant's unit, with `left` strips not handed out: a job for each helper that
+    /// came since, at most `left` and while a seat is free; with none left the chunk takes no more
+    /// threads. (While another participant seats one, this one goes on.)
+    pub(super) fn join<'scope>(&'scope self, scope: &rayon::Scope<'scope>, left: usize) {
+        if left == 0 {
+            self.helpers.close();
+            return;
+        }
+        if self.seats.load(Ordering::Relaxed) >= self.threads {
+            return;
+        }
+        let Ok(_seating) = self.seating.try_lock() else {
+            return;
+        };
+        let mut joined = 0usize;
+        while joined < left {
+            let h = self.seats.load(Ordering::Relaxed);
+            if h >= self.threads {
+                self.helpers.close();
+                break;
+            }
+            if !self.helpers.late() {
+                break;
+            }
+            self.seats.store(h + 1, Ordering::Relaxed);
+            self.spawn(scope, h);
+            joined += 1;
+        }
+        if joined > 0 {
+            crate::utils::threading::x_flow_wake();
+        }
+    }
+}
+
+/// No NCBI counterpart (scheduling only): `participant(0, true, ..)` on this thread (the owner)
+/// and `participant(h, false, ..)` for `h` in `1..threads` as jobs of an `in_place_scope` of its
 /// pool; outside a pool, only the owner. Returns the owner's result. EXPERIMENT
-/// (LOSAT_X_BNUNITS): with `helpers` the jobs are those of its tokens (`XHelpers::keep`, at most
-/// `threads - 1`; `h` from 1), and each takes up its token, counting its thread helping. The
-/// owner alone can do the whole stage (module comment), so a participant that never comes only
-/// leaves its home partitions to the others.
+/// (LOSAT_X_BNUNITS): with `helpers` the jobs of a stage of `n` strips are those of its helpers at
+/// its start (`XHelpers::keep`) and those that come while it has strips to hand out (`Late`), and
+/// each counts its thread helping; a participant calls its third argument with the strips not
+/// handed out after each turn in which it did something (without `helpers` that call does
+/// nothing). The owner alone can do the whole stage (module comment), so a participant that never
+/// comes only leaves its home partitions to the others.
 fn run_participants(
+    n: usize,
     threads: usize,
     helpers: Option<&crate::utils::threading::XHelpers<'_>>,
-    participant: &(impl Fn(usize, bool) -> (u64, u64, u64) + Sync),
+    participant: &(impl Fn(usize, bool, &dyn Fn(usize)) -> (u64, u64, u64) + Sync),
 ) -> (u64, u64, u64) {
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
     if threads > 1 && rayon::current_thread_index().is_some() {
-        let jobs = helpers.map_or(threads - 1, |helpers| helpers.keep(threads - 1));
+        if let Some(helpers) = helpers {
+            let helper = |h: usize, late: &dyn Fn(usize)| {
+                participant(h, false, late);
+            };
+            let late = Late::new(threads, helpers, &helper);
+            let late = &late;
+            return rayon::in_place_scope(|scope| {
+                late.start(scope, n);
+                participant(0, true, &|left| late.join(scope, left))
+            });
+        }
         return rayon::in_place_scope(|scope| {
-            for h in 1..=jobs {
+            for h in 1..threads {
                 scope.spawn(move |_| {
-                    // EXPERIMENT (LOSAT_X_BNUNITS): the job takes up its token (a job that
-                    // lands on a participant's own thread returns at once, `IN_STAGE`).
-                    let _x_helping = helpers.map(crate::utils::threading::XHelpers::take_up);
-                    participant(h, false);
+                    participant(h, false, &|_| {});
                 });
             }
-            // EXPERIMENT (LOSAT_X_BNUNITS): the threads waiting to claim a chunk run these jobs.
-            if helpers.is_some() && jobs > 0 {
-                crate::utils::threading::x_flow_wake();
-            }
-            participant(0, true)
+            participant(0, true, &|_| {})
         });
     }
-    let _ = (threads, helpers);
-    participant(0, true)
+    let _ = (n, threads, helpers);
+    participant(0, true, &|_| {})
 }
 
 /// No NCBI counterpart: every partition's table made a copy of the stage's table, and its

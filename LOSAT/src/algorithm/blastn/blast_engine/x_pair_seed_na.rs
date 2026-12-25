@@ -488,7 +488,7 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
 /// The seed stage of one chunk on a pool of `threads` threads (this one and up to `threads - 1`
-/// helpers, one per token of an idle thread, EXPERIMENT LOSAT_X_BNUNITS): the scan ranges of
+/// helpers, EXPERIMENT LOSAT_X_BNUNITS): the scan ranges of
 /// `scan_subject_kmers_with_ranges` (`word_length == lut_word_length`) cut into strips scanned by
 /// any thread, folded here in strip order into `hash` and `hits`. With `fold_part`
 /// (LOSAT_X_PAIRPARFOLD, `x_pair_seed_part.rs`) the fold is split by diagonal-hash bucket over the
@@ -689,13 +689,25 @@ pub(in super::super) fn run(
         return false;
     }
     // EXPERIMENT (LOSAT_X_BNUNITS): and its helpers (`has_helpers`).
-    let threads = match pool_threads().filter(|&threads| super::has_helpers(x.helpers, threads)) {
-        Some(threads) => threads,
-        None => {
-            crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARNA", false);
-            return false;
-        }
+    let scan_left = || {
+        super::ScanLeft::of(
+            x.subject_seq_ranges,
+            x.s_len,
+            x.word_length,
+            x.word_length,
+            x.scan_step,
+            x.subject_masked,
+            x.from,
+        )
     };
+    let threads =
+        match pool_threads().filter(|&threads| super::has_helpers(x.helpers, threads, scan_left)) {
+            Some(threads) => threads,
+            None => {
+                crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARNA", false);
+                return false;
+            }
+        };
     crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARNA", true);
     let timing = x.timing;
     let timed = timing.is_some() || std::env::var_os("LOSAT_TIMING").is_some();

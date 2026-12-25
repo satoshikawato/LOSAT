@@ -126,9 +126,10 @@ pub(super) struct Inputs<'a> {
     pub(super) scan_range: usize,
     pub(super) small_na_word: bool,
     pub(super) diagnostics: bool,
-    /// EXPERIMENT (LOSAT_X_BNUNITS): the tokens of the idle threads of the batch's pool that help
-    /// the stage (`utils::threading::XHelpers`, over `PrelimBatch::x_idle`): in a pool the stage
-    /// runs only with one or more (`has_helpers`), one helper job per token. `None` (a search
+    /// EXPERIMENT (LOSAT_X_BNUNITS): the threads that help the stage, claimants of the chunk's
+    /// subject and idle threads of the batch's pool (`utils::threading::XHelpers`, over
+    /// `PrelimBatch::x_idle`): in a pool the stage runs only with one or more (`has_helpers`), one
+    /// helper job each. `None` (a search
     /// without a pool, LOSAT_X_BNUNITS=0's chunk of one subject's owner, the tests' stages): every
     /// other thread of the pool helps.
     pub(super) helpers: Option<&'a crate::utils::threading::XHelpers<'a>>,
@@ -138,6 +139,30 @@ pub(super) struct Inputs<'a> {
     /// whose reference scan (`scan_two_stage_lookup` with a hook) stopped there, on the table and
     /// hits that scan left (`plan_strips` cuts only what remains).
     pub(super) from: ScanPoint,
+}
+
+impl Inputs<'_> {
+    /// What the chunk's scan has left from `from` (`has_helpers`), walked as the stage's
+    /// `plan_strips` walks it: a discontiguous table's words are its template, at step 1.
+    fn scan_left(&self) -> ScanLeft {
+        let (word_length, lut_word_length, step) = match self.two_stage.disc() {
+            Some(disc) => (disc.template_length, disc.template_length, 1),
+            None => (
+                self.two_stage.word_length(),
+                self.two_stage.lut_word_length(),
+                self.scan_step,
+            ),
+        };
+        ScanLeft::of(
+            self.subject_seq_ranges,
+            self.s_len,
+            word_length,
+            lut_word_length,
+            step,
+            self.subject_masked,
+            self.from,
+        )
+    }
 }
 
 /// The diagonal array of `prelim_subject::prelim_chunk_hits` (a query block of at most 8000
@@ -441,11 +466,96 @@ fn chunk_free_scope(
 
 /// No NCBI counterpart (scheduling only, EXPERIMENT LOSAT_X_BNUNITS): whether a stage on a pool
 /// of `threads` threads has its helpers: without a count (`helpers` `None`) every other thread of
-/// the pool; else the tokens of up to `threads - 1` idle threads (`XHelpers::top_up`). Without
-/// one the stage sends its chunk back and is `wanted`: the reference scan takes the chunk with the
-/// split hook (`x_bnunits::Split`), and the stage the rest from where a thread became idle.
-fn has_helpers(helpers: Option<&crate::utils::threading::XHelpers<'_>>, threads: usize) -> bool {
-    helpers.is_none_or(|helpers| helpers.top_up(threads - 1) > 0)
+/// the pool; else up to `threads - 1` claimants of the chunk's subject that offered themselves or
+/// idle threads (`XHelpers::top_up`). Without one the stage sends its chunk back and is `wanted`:
+/// the reference scan takes the chunk with the split hook (`x_bnunits::Split`), and the stage the
+/// rest from where a thread came.
+///
+/// The rest (`scan_left` from `from`: the scan's ranges and grid points) is a stage of `strips`
+/// strips or more, `threads` of them at most counted here: a stage takes at most as many helpers
+/// as it has strips less one, so a scan of one strip, which has nothing to share, takes the
+/// reference whatever threads are idle (unless a split already gave it a token, as the tests do).
+fn has_helpers(
+    helpers: Option<&crate::utils::threading::XHelpers<'_>>,
+    threads: usize,
+    scan_left: impl FnOnce() -> ScanLeft,
+) -> bool {
+    helpers.is_none_or(|helpers| {
+        let strips = scan_left().strips().min(threads);
+        helpers.top_up(strips.saturating_sub(1)) > 0
+    })
+}
+
+/// No NCBI counterpart (scheduling only): the least grid points of a strip (`plan_strips`), but
+/// for the last strip of a range.
+const MIN_STRIP: usize = 512;
+
+/// No NCBI counterpart (scheduling only, EXPERIMENT LOSAT_X_BNUNITS): what a chunk's scan has left
+/// from a point: its scan ranges and their grid points.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct ScanLeft {
+    pub(super) ranges: usize,
+    pub(super) points: usize,
+}
+
+impl ScanLeft {
+    /// What the walk from `from` over these ranges (`plan_strips`' arguments) has left.
+    fn of(
+        seq_ranges: &[(i32, i32)],
+        s_len: usize,
+        word_length: usize,
+        lut_word_length: usize,
+        scan_step: usize,
+        subject_masked: bool,
+        from: ScanPoint,
+    ) -> Self {
+        if seq_ranges.is_empty() || scan_step == 0 {
+            return ScanLeft::default();
+        }
+        let first = first_scan_range(
+            seq_ranges,
+            s_len,
+            word_length,
+            lut_word_length,
+            subject_masked,
+        );
+        ScanLeft::walk(
+            seq_ranges,
+            word_length,
+            lut_word_length,
+            first,
+            scan_step,
+            from,
+        )
+    }
+
+    /// `of` with the walk's first scan range given (`first_scan_range`).
+    pub(super) fn walk(
+        seq_ranges: &[(i32, i32)],
+        word_length: usize,
+        lut_word_length: usize,
+        first: [i32; 3],
+        scan_step: usize,
+        from: ScanPoint,
+    ) -> Self {
+        let mut left = ScanLeft::default();
+        let mut ordinal = 0usize;
+        scan_subject_kmers_with_offsets(seq_ranges, word_length, lut_word_length, first, |s, e| {
+            let range = ordinal;
+            ordinal += 1;
+            if let Some(s) = from.clip(range, s, e) {
+                left.ranges += 1;
+                left.points += if s > e { 0 } else { (e - s) / scan_step + 1 };
+            }
+        });
+        left
+    }
+
+    /// The strips that `plan_strips` cuts from it at least, for a target of more strips than that:
+    /// one per range, or `MIN_STRIP` grid points each.
+    pub(super) fn strips(self) -> usize {
+        self.ranges.max(self.points.div_ceil(MIN_STRIP))
+    }
 }
 
 /// No NCBI counterpart (scheduling only): whether `prelim_subject::prelim_chunk_hits` calls `run`
@@ -578,7 +688,6 @@ fn plan_strips(
     };
     let mut total = 0usize;
     ranges(&mut |start, end| total += grid_points(start, end));
-    const MIN_STRIP: usize = 512;
     let per = total.div_ceil(target_strips.max(1)).max(MIN_STRIP);
     // a range without grid points still has its strip (the kernel is called and returns at
     // once, start > end)
@@ -1305,6 +1414,13 @@ impl<T> Strips<T> {
         }
     }
 
+    /// The strips not handed out.
+    fn left(&self) -> usize {
+        self.slots
+            .len()
+            .saturating_sub(self.cursor.load(Ordering::Relaxed))
+    }
+
     fn claim(&self) -> Option<usize> {
         let i = self.cursor.fetch_add(1, Ordering::Relaxed);
         (i < self.slots.len()).then_some(i)
@@ -1336,7 +1452,9 @@ impl<T> Strips<T> {
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
-    fn helper(&self, produce: &impl Fn(usize, &mut Vec<T>)) {
+    /// A helper: scans strips until none is left, calling `late` with the strips not handed out
+    /// after each.
+    fn helper(&self, produce: &impl Fn(usize, &mut Vec<T>), late: &dyn Fn(usize)) {
         loop {
             if self.ahead > 0 {
                 // spin a little, then sleep 20 us, doubling up to 1 ms (a helper that the
@@ -1372,6 +1490,7 @@ impl<T> Strips<T> {
                 return;
             };
             self.produce(i, produce);
+            late(self.left());
         }
     }
 
@@ -1437,9 +1556,9 @@ impl<T> Strips<T> {
 /// bound) bounds how far the helpers scan past the strip being consumed. Without helpers (or
 /// outside a pool) this thread scans and consumes the strips in turn through one buffer, with
 /// no per-strip slots: a masked subject's chunk has a strip for every scan range. EXPERIMENT
-/// (LOSAT_X_BNUNITS): with `tokens` the helpers are those of its tokens (`XHelpers::keep`, at
-/// most `helpers` and `n`; one job per token), and each job takes up its token, counting its
-/// thread helping (`XHelpers::take_up`).
+/// (LOSAT_X_BNUNITS): with `tokens` the helper jobs are those of the stage's helpers, at its start
+/// and while strips are not handed out (`part::Late`), at most `helpers`, each counting its thread
+/// helping.
 #[allow(clippy::too_many_arguments)]
 fn run_strips<T: Send>(
     n: usize,
@@ -1457,29 +1576,33 @@ fn run_strips<T: Send>(
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
     if helpers > 0 && rayon::current_thread_index().is_some() {
-        let jobs = helpers.min(n);
-        let jobs = tokens.map_or(jobs, |tokens| tokens.keep(jobs));
         let strips = Strips::new(n, ahead);
         let strips = &strips;
-        rayon::in_place_scope(|scope| {
-            for _ in 0..jobs {
-                scope.spawn(move |_| {
-                    // EXPERIMENT (LOSAT_X_BNUNITS): the job takes up its token.
-                    let _x_helping = tokens.map(crate::utils::threading::XHelpers::take_up);
-                    strips.helper(produce)
-                });
-            }
-            // EXPERIMENT (LOSAT_X_BNUNITS): the threads waiting to claim a chunk run these jobs.
-            if tokens.is_some() && jobs > 0 {
-                crate::utils::threading::x_flow_wake();
-            }
+        let mut own = |late: &dyn Fn(usize)| {
             let _closing = Closing(strips);
             for i in 0..n {
                 let out = strips.take(i, produce, scan_ns, wait_ns, timed);
                 consume(i, &out);
                 strips.recycle(out);
+                late(strips.left());
             }
-        });
+        };
+        if let Some(tokens) = tokens {
+            let helper = |_: usize, late: &dyn Fn(usize)| strips.helper(produce, late);
+            let late = part::Late::new(helpers + 1, tokens, &helper);
+            let late = &late;
+            rayon::in_place_scope(|scope| {
+                late.start(scope, n);
+                own(&|left| late.join(scope, left));
+            });
+        } else {
+            rayon::in_place_scope(|scope| {
+                for _ in 0..helpers.min(n) {
+                    scope.spawn(move |_| strips.helper(produce, &|_| {}));
+                }
+                own(&|_| {});
+            });
+        }
         return;
     }
     let _ = (helpers, tokens, ahead, &wait_ns);
@@ -1548,7 +1671,7 @@ pub(super) fn seed_lists_on() -> bool {
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
 /// The seed stage of one chunk on a pool of `threads` threads (this one and up to `threads - 1`
-/// helpers, one per token of an idle thread, EXPERIMENT LOSAT_X_BNUNITS): strips scanned by any
+/// helpers, EXPERIMENT LOSAT_X_BNUNITS): strips scanned by any
 /// thread, folded here in strip order into `hash` and `hits`. With `fold_part`
 /// (LOSAT_X_PAIRPARFOLD, `x_pair_seed_part.rs`) the fold is split by diagonal-hash bucket over the
 /// threads instead, in the form LOSAT_X_BNSEEDLISTS says.
@@ -1785,7 +1908,9 @@ pub(super) fn run(
         crate::utils::xreach::x_reach!("LOSAT_X_PAIRPAR", false);
         return false;
     }
-    let Some(threads) = pool_threads().filter(|&threads| has_helpers(x.helpers, threads)) else {
+    let Some(threads) =
+        pool_threads().filter(|&threads| has_helpers(x.helpers, threads, || x.scan_left()))
+    else {
         crate::utils::xreach::x_reach!("LOSAT_X_PAIRPAR", false);
         return false;
     };

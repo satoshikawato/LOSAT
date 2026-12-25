@@ -6,6 +6,7 @@
 import { ref } from 'vue';
 import type { ToolExtraFile } from '../application/tool-draft-core';
 import { formatBytes } from './format';
+import { inListRow, useKeepFocus } from './useKeepFocus';
 
 const props = defineProps<{
   draft: { addRunFiles(files: readonly File[]): void; removeRunFile(key: string): void };
@@ -17,6 +18,17 @@ const props = defineProps<{
 
 const filesInput = ref<HTMLInputElement | null>(null);
 const folderInput = ref<HTMLInputElement | null>(null);
+const openFiles = ref<HTMLButtonElement | null>(null);
+const fileList = ref<HTMLElement | null>(null);
+
+/**
+ * A file's Remove goes with its row: the focus on it goes to the Remove of the file now in its place, else of the last
+ * file, else to Open files…, and not to the page's body (WA2-AX-04).
+ */
+useKeepFocus(
+  inListRow(fileList, 'button', () => openFiles.value),
+  (target) => target()?.focus(),
+);
 
 function onFiles(event: Event): void {
   const input = event.target as HTMLInputElement;
@@ -29,7 +41,7 @@ function onFiles(event: Event): void {
   <div class="param-row">
     <span class="param-label">Run directory</span>
     <div class="param-control wm-run-files-controls">
-      <button type="button" :data-testid="`${prefix}-open-run-files`" @click="filesInput?.click()">Open files…</button>
+      <button ref="openFiles" type="button" :data-testid="`${prefix}-open-run-files`" @click="filesInput?.click()">Open files…</button>
       <button type="button" :data-testid="`${prefix}-open-run-folder`" @click="folderInput?.click()">Open folder…</button>
       <input
         ref="filesInput"
@@ -60,7 +72,7 @@ function onFiles(event: Event): void {
   <p v-if="error" class="error small wm-run-files-error" role="alert" :data-testid="`${prefix}-run-files-error`">
     {{ error }}
   </p>
-  <ul v-if="files.length > 0" class="wm-file-list" :data-testid="`${prefix}-run-files-list`">
+  <ul v-if="files.length > 0" ref="fileList" class="wm-file-list" :data-testid="`${prefix}-run-files-list`">
     <li v-for="(entry, index) in files" :key="entry.key" class="wm-file-item">
       <span class="source-name" :data-testid="`${prefix}-run-file-name-${index}`">{{ entry.name }}</span>
       <span class="muted">{{ formatBytes(entry.size) }}</span>

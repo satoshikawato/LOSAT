@@ -290,8 +290,8 @@ impl OptionHandlers {
 /// Open the database of `-db` (`None` without one) once the options are processed: restricted to
 /// the taxid or seqid list `list`, its posts written to `stderr` (and the message log of the BLAST
 /// archive `archive`), its list and statistics noted in the requests of the archive and of the
-/// search strategy `strategy`, and the command line's format `outfmt_bytes` checked against its
-/// report sums.
+/// search strategy `strategy`, with the scope's flags of the command line's format `outfmt_bytes`
+/// (its report sums are checked where the formatter opens each name, `run_inner`).
 pub(super) fn open_database(
     args: &BlastxArgs,
     settings: &ApplicationSettings,
@@ -349,19 +349,10 @@ pub(super) fn open_database(
         &args.db_filter,
         database.list_gis(),
         database.list_taxids(),
-        &database.statistics(),
+        database.db.request_numbers(),
         false,
         rps || args.searchsp.is_some_and(|space| space != 0),
         !rps && args.dbsize.is_some_and(|size| size > 0),
-        program.refusal,
-    )?;
-    crate::algorithm::common::database::check_formats_report_sums(
-        || database.pairwise_database(),
-        // The command line's one format fails the call.
-        [(
-            outfmt_bytes,
-            &mut crate::api::local_blast::FormatRefusal::FailsCall,
-        )],
         program.refusal,
     )?;
     Ok(Some(database))
@@ -388,7 +379,7 @@ impl ArchiveBatch<'_> {
     /// the query batch `queries` (after `queries_before` queries of the run) before its archive,
     /// as TBLASTN's. The archive writes the finds that `SubjectRecords::resolve` decided, which it
     /// does not check again, but under `-query_loc` a reported pair of a found record keeps LOSAT's
-    /// refusal (item qloc-ownid; a ranged format shows no find, `report::shows_query_bioseqs_in`).
+    /// refusal (item qloc-ownid; a ranged format shows no find, `SeenRun::can_show`).
     /// The command line's one format fails the run (`FormatRefusal::FailsCall`).
     pub(super) fn check_ranged_finds(
         &self,
@@ -501,7 +492,7 @@ impl ArchiveBatch<'_> {
                                 queries_before,
                                 &crate::blastinput::query_batch::BatchQueries::Shown(scopes),
                             ),
-                            &crate::report::query_bioseq::SeenRun::REFUSED,
+                            &crate::report::query_bioseq::SeenRun::refused(),
                             options.app.name(),
                         )?;
                     }

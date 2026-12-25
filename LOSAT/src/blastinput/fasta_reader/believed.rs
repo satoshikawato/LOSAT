@@ -14,8 +14,9 @@
 //! the first's letters twice, and it shows a database sequence with the id of such a query as that
 //! query (probe of 2026-10-30; per batch: series Q of line RG, Q1c, `query_batch::QueryScopes`).
 //! A query whose Seq-ids repeat an earlier query of its scope (`query_batch::RepeatQuery`) is
-//! searched in that earlier record's letters (or invalidated past its end), as NCBI BLAST+ does;
-//! partial or split id matches and `psiblast` past-end repeats stay refused.
+//! searched in that earlier record's letters (or invalidated past its end), as NCBI BLAST+ does,
+//! and one that a `-query_loc` range skips is passed over as NCBI's reader passes it (decision
+//! KB-B52-R1); partial or split id matches and `psiblast` past-end repeats stay refused.
 //! When an id's accession names the other molecule (`named_molecule`), LOSAT reproduces NCBI's
 //! deterministic reading (`fasta_reader::reader::FastaReader::parse_data_line`, line RG-XT item X7-5).
 
@@ -23,7 +24,7 @@ use std::collections::HashSet;
 
 use crate::report::archive::bioseq::{QuerySeqLoc, SeqLocStrand};
 use crate::seqid::accguide::{identify_seq_id, is_local_id, parse_flags};
-use crate::seqid::defline_set::{scope_keys, tabular_id, TabularId};
+use crate::seqid::defline_set::{scope_keys, scope_keys_with, tabular_id, TabularId};
 use crate::seqid::id_scope::{
     kind_keys, name_kind_bit, name_other_kind_keys, version_keys, SharedRecord,
 };
@@ -146,7 +147,9 @@ impl BelievedIds {
     /// Whether these are the ids of a `-subject` record that the reports show as a record without
     /// `-parse_deflines` shows (a local id `Subject_N`, written or generated): the branch of
     /// `CShowBlastDefline::GetSeqIdList` on `lcl|Subject_` puts the first word of the title in its
-    /// place. A `gnl|BL_ORD_ID|n` subject takes that branch too, and `duplicate_id` refuses it.
+    /// place. A `gnl|BL_ORD_ID|n` subject takes that branch too (`seq_id_list`), but the XML and
+    /// JSON reports write its own ids (`SubjectNames::of_bioseq_record`), so it is a record with
+    /// parsed ids.
     pub(crate) fn subject_local(&self) -> bool {
         matches!(
             self.ids.as_slice(),
@@ -226,9 +229,19 @@ pub(crate) fn parse_believed_defline(
     })
 }
 
-/// LOSAT's refusal of an id of a record, or `None`: a `gnl|BL_ORD_ID|n` id and a Geninfo import id.
-/// `origin` names where the id comes from (`-parse_deflines`, the PSSM of `-in_pssm`, or the
-/// master sequence of psiblast's `-in_msa` alignment).
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:220-246
+// `ReadSequencesToBlast` reads `-subject` into a scope of its own without a data loader, so a
+// subject record with letters is found as itself whatever its ids say; the id lists of its
+// formatters show a `gnl|BL_ORD_ID|n` id as they show a local id `Subject_N`: the title's first
+// word in its place (`seq_id_list`), and n names no sequence of the subject set (probe of
+// 2026-12-23: NCBI BLAST+ 2.17.0 shows `s1` for the record `gnl|BL_ORD_ID|1 s1` ahead of the
+// record `s2`).
+/// LOSAT's refusal of an id of a record, or `None`: a `gnl|BL_ORD_ID|n` id of a query and a Geninfo
+/// import id. A subject record keeps its `gnl|BL_ORD_ID|n` id. The query refusal stands for every
+/// run (`-db`, `-subject`, `-in_pssm`, `-in_msa`): with `-db` NCBI's database loader finds such a
+/// query as the database's sequence n; NCBI's reading of one in the other runs is not compared.
+/// `origin` names where the id comes from (`-parse_deflines`, the PSSM of `-in_pssm`, or the master
+/// sequence of psiblast's `-in_msa` alignment).
 pub(crate) fn refused_id(
     ids: &[ParsedSeqId],
     role: &str,
@@ -240,13 +253,16 @@ pub(crate) fn refused_id(
         label::fasta(id, &mut out);
         String::from_utf8_lossy(&out).into_owned()
     };
-    for id in ids {
-        if matches!(id, ParsedSeqId::General(Dbtag { db, .. }) if db.as_slice() == b"BL_ORD_ID") {
-            return Some(anyhow::anyhow!(
-                "the {role} Seq-id {} of {origin} names a database ordinal; this is not \
-                 supported by LOSAT's {program}",
-                fasta(id)
-            ));
+    if role != "subject" {
+        for id in ids {
+            if matches!(id, ParsedSeqId::General(Dbtag { db, .. }) if db.as_slice() == b"BL_ORD_ID")
+            {
+                return Some(anyhow::anyhow!(
+                    "the {role} Seq-id {} of {origin} names a database ordinal; this is not \
+                     supported by LOSAT's {program}",
+                    fasta(id)
+                ));
+            }
         }
     }
     for id in ids {
@@ -372,13 +388,16 @@ pub(crate) fn duplicate_id(
         keys.clear();
         scope_keys(id, &mut keys);
         if keys.iter().any(|&key| seen.holds(key)) {
-            let why = match (role, program) {
+            let why: std::borrow::Cow<'static, str> = match (role, program) {
                 ("query", "PSIBLAST") => {
                     "NCBI BLAST+'s psiblast crashes where a repeat reads past its earlier record's \
                      end, or its scope picks among partial or split id matches"
+                        .into()
                 }
-                ("query", _) => "NCBI BLAST+'s scope picks among partial or split id matches",
-                _ => "NCBI BLAST+ shows the first for both",
+                ("query", _) => {
+                    "NCBI BLAST+'s scope picks among partial or split id matches".into()
+                }
+                _ => subject_pair_reason(ids, id, &*seen, fasta).into(),
             };
             return Some(anyhow::anyhow!(
                 "two {role} records have the Seq-id {} under -parse_deflines{scope} ({why}); this \
@@ -480,6 +499,78 @@ pub(crate) fn refuse_range_in_archive(role: &str, program: &str) -> anyhow::Erro
 /// The local id `id_prefix` + `n` that `GenerateID` makes for a record without ids.
 pub(crate) fn generated_ids(id: &str) -> Vec<ParsedSeqId> {
     vec![ParsedSeqId::Local(ObjectId::Str(id.as_bytes().to_vec()))]
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:463 (a record's
+// Seq-loc id: `FindBestChoice` of its ids with `CSeq_id::BestRank`)
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:762-797
+// (`SetupSubjects_OMF` reads the letters of each subject by its Seq-loc, `GetBlastSequence`; an
+// exception of that read, `CSeqVector_CI: cannot locate segment at <length>`, ends the run with
+// exit status 3)
+/// The reason of `duplicate_id`'s refusal of the `-subject` record of the ids `ids` at `id`, the
+/// first of them whose key a record read before has (each id before it passed the check, so no
+/// record read before has its keys; `seen` holds the keys of the records read before and of the ids
+/// before `id`; `fasta` writes an id as the refusal does): what NCBI BLAST+ 2.17.0 does with the
+/// record. NCBI's set-up reads the letters of a subject by its Seq-loc id, the `BestRank` best of
+/// its ids, which the scope finds in the earliest record that has that id: the record itself, or a
+/// record read before it, whose letters are then read in its place and which stops the run with
+/// that error where it is shorter. Hence:
+/// - no record read before has the key of the Seq-loc id ([`scope_keys`]): NCBI reads the record's
+///   own letters, and its reports may show one of the two records in the other's place, by the ids
+///   of both and the format (`gb|X.1|N` then `gi|2|gb|X.1|N`: the second for both; `lcl|a` then
+///   `lcl|a|gb|X.1|N`: each as its own);
+/// - a record read before has the key of an id without an accession (a local, general, gi, PDB,
+///   patent or GIBBSQ id, or a name alone; the key finds what the set-up finds, whatever the case
+///   of the letters, and a patent whatever the kind of its number, `pat` or `pgp`): NCBI shows
+///   that record in the later one's place (its id, title, length and letters), or stops with the
+///   error where that record is shorter;
+/// - a record read before has the key of an accession (the accession and version in any
+///   alternative and with any name), where the set-up also tells the name and the alternative
+///   (`seqid::mask_handle`), from the earlier record's ids, which the reader does not keep: NCBI
+///   may show one in the other's place either way (another name of one accession: the first or
+///   the second for both), or stop with the error (one handle: the same id twice, `gb|X.1|` and
+///   `emb|X.1|`, a name in another case).
+///
+/// Probes of line RG-XT item subj-pair-other-handle, 2026-12-24: 21 pairs in BLASTP, BLASTN,
+/// BLASTX, TBLASTN, TBLASTX and PSIBLAST, outfmt 0, 5, 6 and 11; 74 more pairs and sets of three
+/// records in BLASTP and BLASTN, outfmt 0, 6 and 11 (and 5 for 51 of them), with the first record longer and shorter
+/// (`>gi|7` of 320 letters, `>lcl|a` of 160, `>lcl|a|gi|7` of 200: the first in the third's place;
+/// `>lcl|a` of 320, `>gi|7` of 160, `>lcl|a|gi|7` of 200: the error at 160).
+fn subject_pair_reason(
+    ids: &[ParsedSeqId],
+    id: &ParsedSeqId,
+    seen: &impl SeenIds,
+    fasta: impl Fn(&ParsedSeqId) -> String,
+) -> String {
+    // `scope_keys` gives an id at most one key.
+    let key = |of: &ParsedSeqId| {
+        let mut key = None;
+        scope_keys_with(of, |each| key = Some(each));
+        key
+    };
+    // The Seq-loc id, where a record read before has its key: not an id before `id` that has it.
+    let held = find_best(ids, best_rank_score).filter(|&best| {
+        key(best).is_some_and(|best_key| {
+            let mut before = ids.iter().take_while(|&other| !std::ptr::eq(other, id));
+            seen.holds(best_key) && !before.any(|other| key(other) == Some(best_key))
+        })
+    });
+    let Some(best) = held else {
+        return "NCBI BLAST+ may show one in the other's place".to_owned();
+    };
+    if best.textseq().is_none_or(|text| text.accession.is_none()) {
+        format!(
+            "NCBI BLAST+ shows the earlier record of {} in the later one's place, or stops with an \
+             error where that record is shorter",
+            fasta(best)
+        )
+    } else {
+        format!(
+            "NCBI BLAST+ may show the earlier record of {} in the later one's place or the other \
+             way round, or stop with an error where that record is shorter",
+            fasta(best)
+        )
+    }
 }
 
 #[cfg(test)]

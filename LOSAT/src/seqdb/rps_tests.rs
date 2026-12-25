@@ -12,7 +12,7 @@ fn words(values: &[i32]) -> Vec<u8> {
 
 /// A volume of two profiles (lengths 3 and 2), with `columns` columns, whose table holds
 /// the word ending at row 2 in a cell and three words in one overflow run.
-pub(crate) fn write_volume(dir: &Path, columns: usize, aux: &str) -> PathBuf {
+pub(crate) fn write_volume(dir: &Path, columns: usize, aux: impl AsRef<[u8]>) -> PathBuf {
     let base = dir.join("v");
     let magic = if columns == 26 {
         RPS_MAGIC_NUM
@@ -46,27 +46,204 @@ const AUX: &str =
 
 #[test]
 fn the_aux_text_is_read_as_the_streams_do() {
-    let aux = parse_aux(AUX).unwrap();
+    let aux = parse_aux(AUX.as_bytes()).unwrap();
     assert_eq!(aux.matrix, "BLOSUM62");
     assert_eq!((aux.gap_open, aux.gap_extend, aux.scale), (11, 1, 100.0));
     assert_eq!(aux.karlin_k, vec![0.041, 0.039]);
     // Any white space separates the tokens: that of the C locale's `isspace`, `\v` too.
-    assert_eq!(parse_aux(&AUX.replace('\n', " \t")).unwrap(), aux);
-    assert_eq!(parse_aux(&AUX.replace('\n', "\x0b\x0c\r")).unwrap(), aux);
+    assert_eq!(parse_aux(AUX.replace('\n', " \t").as_bytes()).unwrap(), aux);
+    assert_eq!(
+        parse_aux(AUX.replace('\n', "\x0b\x0c\r").as_bytes()).unwrap(),
+        aux
+    );
     // The pairs are read as NCBI's loop reads them while its stream has not failed: up to the
-    // first token that does not read (a last length without its K, a length or a K that is not a
-    // number), the pairs read stay.
-    for tail in ["7\n", "junk\n", "7\nK\n", "7\n1.5\nmore\n"] {
-        let kept = parse_aux(&format!("{AUX}{tail}")).unwrap();
-        assert_eq!(kept.karlin_k[..2], aux.karlin_k[..], "{tail:?}");
+    // first read that fails. A last length without its K, or a length that is not a number,
+    // adds no K; a K that is not a number adds the 0 that its failed read writes (review N1 of
+    // #2044 round 2: `7 K` gives the K values 0.041, 0.039 and 0).
+    let tails: [(&str, &[f64]); 4] = [
+        ("7\n", &[]),
+        ("junk\n", &[]),
+        ("7\nK\n", &[0.0]),
+        ("7\n1.5\nmore\n", &[1.5]),
+    ];
+    for (tail, more) in tails {
+        let kept = parse_aux(format!("{AUX}{tail}").as_bytes()).unwrap();
         assert_eq!(
-            kept.karlin_k.len(),
-            2 + usize::from(tail.starts_with("7\n1.5"))
+            kept.karlin_k,
+            [&aux.karlin_k[..], more].concat(),
+            "{tail:?}"
         );
     }
-    // A token of the header of the wrong kind, or a header that is not complete: no values.
-    assert!(parse_aux(&AUX.replace("\n11\n", "\neleven\n")).is_none());
-    assert!(parse_aux("BLOSUM62\n11\n1\n0.0\n0.0\n0\n0\n").is_none());
+    // A read of the header that fails, or a header that is not complete: no values. (`11.5`
+    // reads 11, and the next read, an integer, fails at `.5`; a scale that does not read writes
+    // 0 and fails the stream before the pairs.)
+    for text in [
+        AUX.replace("\n11\n", "\neleven\n"),
+        AUX.replace("\n11\n", "\n11.5\n"),
+        AUX.replace("100.000000", "x"),
+        "BLOSUM62\n11\n1\n0.0\n0.0\n0\n0\n".to_string(),
+        "BLOSUM62\n".to_string(),
+    ] {
+        assert_eq!(
+            parse_aux(text.as_bytes()),
+            Err(AuxFault::NotText),
+            "{text:?}"
+        );
+    }
+    // No token: no matrix name.
+    for text in ["", " \x0b\r\n"] {
+        assert_eq!(
+            parse_aux(text.as_bytes()),
+            Err(AuxFault::NoMatrix),
+            "{text:?}"
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:108
+/// The matrix name is the C string of the first word: it ends at the word's first NUL byte
+/// (review 1 L2 of #2189: NCBI 2.17.0 searches `rps_mini` whose first word is `BLOSUM62\0x`,
+/// rc 0, the hits of the unchanged database). The bytes after the NUL are still part of the word,
+/// so the next read starts after them. A first word that begins with a NUL is no name: the
+/// volume opens without a matrix, as an empty `.aux` does, whatever follows the word (review 2 L3
+/// of #2189: NCBI 2.17.0 on `rps_mini` with a NUL before its `.aux` and on an `.aux` of `\0\n`
+/// alone writes the engine error of an empty `.aux`, rc 3).
+#[test]
+fn the_matrix_name_ends_at_its_first_nul() {
+    let aux = parse_aux(AUX.as_bytes()).unwrap();
+    for word in ["BLOSUM62\0x", "BLOSUM62\0", "BLOSUM62\0PAM30\0"] {
+        let text = AUX.replacen("BLOSUM62", word, 1);
+        assert_eq!(parse_aux(text.as_bytes()).unwrap(), aux, "{word:?}");
+    }
+    let dir = scratch("nul-name");
+    let leading = AUX.replacen("BLOSUM62", "\0BLOSUM62", 1);
+    for text in [leading.as_str(), "\0\n", "\0"] {
+        assert_eq!(
+            parse_aux(text.as_bytes()),
+            Err(AuxFault::NoMatrix),
+            "{text:?}"
+        );
+        let opened = RpsVolumeFiles::open_for_in_pool(
+            &write_volume(&dir, 28, text),
+            VolumeNamed::AsRecorded,
+            &[3, 2],
+            "RPSBLAST",
+            None,
+            false,
+        );
+        assert!(matches!(opened, Err(RpsVolumeFault::NoMatrix)), "{text:?}");
+    }
+}
+
+/// The `.aux` of `AUX`'s header and the pairs `pairs`.
+fn aux_of_pairs(pairs: &str) -> Vec<u8> {
+    let header = AUX.strip_suffix("3\n4.1e-02\n2\n3.9e-02\n").unwrap();
+    format!("{header}{pairs}").into_bytes()
+}
+
+/// The K values of the `.aux` of `AUX`'s header and the pairs `pairs`.
+fn k_of_pairs(pairs: &str) -> Vec<f64> {
+    parse_aux(&aux_of_pairs(pairs)).unwrap().karlin_k
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:207-218
+/// A number is read as the longest prefix of the bytes that has a number's form, and the rest
+/// stays for the next read, as NCBI's stream reads it on Linux (libstdc++), on every platform:
+/// a length `3.5` is 3, and `.5` is the K after it, so each K moves one pair on (NCBI BLAST+
+/// 2.17.0 rpsblast writes the E-values of the K values 0.5, 0.00197753 and 0.04267151 for such a
+/// `.aux` of three profiles: rows `db.rps.auxpre.*` of `tests/db_search_manifest/rpsblast.tsv`).
+#[test]
+fn a_number_is_read_up_to_the_first_byte_not_of_its_form() {
+    assert_eq!(
+        k_of_pairs("3.5\n4.1e-02\n2\n3.9e-02\n"),
+        [0.5, 0.001, 0.039]
+    );
+    // A K with bytes after its number: the number; the next length's read fails at them.
+    assert_eq!(k_of_pairs("3\n4.1e-02\n2\n3.9e-02x\n"), [0.041, 0.039]);
+    assert_eq!(k_of_pairs("3\n4.1e-02\n2\n3.9e-02\u{a0}\n"), [0.041, 0.039]);
+    assert_eq!(k_of_pairs("3\n4.1e-02\n2\n1e5abc\n"), [0.041, 100000.0]);
+    // `0x10` is the number 0, and `x10` ends the pairs.
+    assert_eq!(k_of_pairs("3\n0x10\n2\n3.9e-02\n"), [0.0]);
+    // A length with bytes after its number: the K's read starts at them, and fails (0).
+    assert_eq!(k_of_pairs("3\n4.1e-02\n2x\n3.9e-02\n"), [0.041, 0.0]);
+    // Signs, leading zeros, a `.` with no digit after it, an exponent after either.
+    assert_eq!(
+        k_of_pairs("+3\n.5e-1\n-002\n4.e-2\n0003\n+0.125\n"),
+        [0.05, 0.04, 0.125]
+    );
+    // A length outside the integers of 32 bits ends the pairs without a K.
+    assert_eq!(k_of_pairs("3\n4.1e-02\n2147483648\n3.9e-02\n"), [0.041]);
+    assert_eq!(
+        k_of_pairs("3\n4.1e-02\n-2147483648\n3.9e-02\n"),
+        [0.041, 0.039]
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:216-217
+/// A K whose read fails is the value that the failed read writes, and ends the pairs: 0 for a
+/// text that is not a whole number (`inf`, `nan`, `1e`, `.`, `-`), `f64::MAX` with its sign for
+/// a number beyond the range of `f64`; a number below the range is 0 or the subnormal number,
+/// and the pairs go on.
+#[test]
+fn a_k_that_does_not_read_is_the_value_of_its_failed_read() {
+    for k in ["inf", "nan", "infinity", "1e", "1e+", ".", "-", ".e5", "e5"] {
+        assert_eq!(k_of_pairs(&format!("3\n{k}\n2\n3.9e-02\n")), [0.0], "{k}");
+    }
+    assert_eq!(k_of_pairs("3\n1e400\n2\n3.9e-02\n"), [f64::MAX]);
+    assert_eq!(k_of_pairs("3\n-1e400\n2\n3.9e-02\n"), [-f64::MAX]);
+    assert_eq!(k_of_pairs("3\n1e-400\n2\n3.9e-02\n"), [0.0, 0.039]);
+    let subnormal = k_of_pairs("3\n1e-310\n2\n3.9e-02\n");
+    assert_eq!(subnormal, [1e-310, 0.039]);
+    assert!(subnormal[0].is_subnormal());
+    // A last K cut short at the end of the file: its read fails (0).
+    assert_eq!(k_of_pairs("3\n4.1e-02\n2\n3.9e"), [0.041, 0.0]);
+}
+
+/// Bytes after the pairs (a byte that is not UTF-8 there too) no longer make LOSAT refuse the
+/// volume: they are read as NCBI's loop reads them, up to the first read that fails. Every K that
+/// the reader gives opens, as NCBI searches with it: 0 (a K that does not read, as of a length
+/// `2x`, or a K of 0) and one below 0 (rows `db.rps.auxk0.*`, `db.rps.auxkneg.*`: the E-values of
+/// that profile's hits are 0 and its bit scores inf, or -1 in the reports), and one whose search's
+/// K (1.2 times it) is infinite (rows `db.rps.auxpre.kbig.6`, `db.rps.auxpre.kover.0`: the
+/// E-values of that profile's hits are infinite, and they are dropped). Only too few K values for
+/// the profiles are refused.
+#[test]
+fn a_volume_opens_with_any_bytes_after_its_pairs_and_any_k() {
+    let dir = scratch("aux-k");
+    let open = |pairs: &[u8]| {
+        let mut aux = aux_of_pairs("");
+        aux.extend_from_slice(pairs);
+        let base = write_volume(&dir, 28, aux);
+        RpsVolumeFiles::open(&base, &[3, 2]).map(|files| files.aux.karlin_k.clone())
+    };
+    assert_eq!(
+        open(b"3\n4.1e-02\n2\n3.9e-02\n\xff\n"),
+        Ok(vec![0.041, 0.039])
+    );
+    assert_eq!(
+        open(b"3\n4.1e-02\n2\n3.9e-02\xe9t\xe9\n"),
+        Ok(vec![0.041, 0.039])
+    );
+    assert_eq!(open(b"3\n4.1e-02\n2\n1.4e308\n"), Ok(vec![0.041, 1.4e308]));
+    assert_eq!(open(b"3\n4.1e-02\n2\n1.6e308\n"), Ok(vec![0.041, 1.6e308]));
+    assert_eq!(open(b"3\n4.1e-02\n2\n1e400\n"), Ok(vec![0.041, f64::MAX]));
+    assert_eq!(open(b"3\n4.1e-02\n2x\n3.9e-02\n"), Ok(vec![0.041, 0.0]));
+    assert_eq!(open(b"3\n4.1e-02\n2\nK\n"), Ok(vec![0.041, 0.0]));
+    assert_eq!(open(b"3\n4.1e-02\n2\n0\n"), Ok(vec![0.041, 0.0]));
+    let negative_zero = open(b"3\n4.1e-02\n2\n-0\n").unwrap();
+    assert!(negative_zero[1] == 0.0 && negative_zero[1].is_sign_negative());
+    assert_eq!(
+        open(b"3\n4.1e-02\n2\n-4.163980e-02\n"),
+        Ok(vec![0.041, -4.163980e-02])
+    );
+    assert_eq!(open(b"3\n4.1e-02\n2\n-1e400\n"), Ok(vec![0.041, -f64::MAX]));
+    match open(b"3\nK\n2\n3.9e-02\n") {
+        Err(RpsOpenError::Refused(text)) => assert!(
+            text.contains("has 1 Karlin-Altschul K values for 2 profiles"),
+            "{text}"
+        ),
+        other => panic!("{other:?}"),
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:180-191
@@ -92,17 +269,15 @@ fn the_aux_file_is_read_in_the_text_mode_of_the_platform() {
     // header is not complete (no values); elsewhere it is the last byte of the name, which `>>`
     // of a string reads up to the white space after it, and the rest of the file reads as before.
     let cut = AUX.replacen("BLOSUM62\n", "BLOSUM62\x1a\n", 1);
-    let read_as = |line_ends: LineEnds| {
-        let text = line_ends.text_mode_read(cut.clone().into_bytes());
-        parse_aux(&String::from_utf8(text).unwrap())
-    };
-    assert_eq!(read_as(LineEnds::Windows), None);
+    let read_as =
+        |line_ends: LineEnds| parse_aux(&line_ends.text_mode_read(cut.clone().into_bytes()));
+    assert_eq!(read_as(LineEnds::Windows), Err(AuxFault::NotText));
     let named = RpsAux {
         matrix: "BLOSUM62\x1a".to_string(),
         ..linux.clone()
     };
-    assert_eq!(read_as(LineEnds::Unix), Some(named.clone()));
-    assert_eq!(read_as(LineEnds::Darwin), Some(named));
+    assert_eq!(read_as(LineEnds::Unix), Ok(named.clone()));
+    assert_eq!(read_as(LineEnds::Darwin), Ok(named));
     // The file's stream of this platform reads it as that platform's text mode does.
     let path = dir.join("cut.aux");
     std::fs::write(&path, &cut).unwrap();
@@ -322,6 +497,193 @@ fn ncbis_errors_come_in_ncbis_file_order() {
             format!("Cannot open RPS-BLAST auxiliary file: {shown}.aux").into_bytes()
         ))
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:255-262
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:594-601
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:3204-3216
+/// Line RL4 item rps-files-not-regular (review 1 of docs-refusals-unreadable-rps-files, F2): a
+/// `.loo`, `.rps` or `.freq` that is not a regular file is NCBI's error of a file its map refuses
+/// (`CFile::GetLength`): a directory of 0 bytes (an empty one on btrfs), which was refused as a
+/// file shorter than its header, and a FIFO, whose `open` waited for a writer. Probe of the review
+/// (NCBI BLAST+ 2.17.0, rpsblast): rc 3, "Cannot memory map RPS-BLAST database file: ...loo" for
+/// both kinds of `.loo`, the same for a `.rps` of 0 bytes.
+#[cfg(unix)]
+#[test]
+fn a_profile_file_that_is_not_a_regular_file_is_ncbis_error_of_its_map() {
+    let dir = scratch("not-regular");
+    let base = write_volume(&dir, 28, AUX);
+    write_freq(&base, 28);
+    let shown = base.display().to_string();
+    let open = || RpsVolumeFiles::open(&base, &[3, 2]).err();
+    let mmap_error = |extension: &str| {
+        Some(RpsOpenError::Ncbi(
+            format!("Cannot memory map RPS-BLAST database file: {shown}{extension}").into_bytes(),
+        ))
+    };
+    let fifo = |path: &Path| {
+        rustix::fs::mkfifoat(
+            rustix::fs::CWD,
+            path,
+            rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+        )
+        .unwrap();
+    };
+    let moved = |path: &Path| {
+        let mut aside = path.as_os_str().to_os_string();
+        aside.push(".kept");
+        std::fs::rename(path, &aside).unwrap();
+        PathBuf::from(aside)
+    };
+    for extension in [".loo", ".rps"] {
+        let path = base.with_extension(&extension[1..]);
+        let kept = moved(&path);
+        if crate::utils::test_dir::link_a_directory_of_0_bytes(&path) {
+            assert_eq!(open(), mmap_error(extension), "{extension} of 0 bytes");
+            std::fs::remove_file(&path).unwrap();
+        }
+        fifo(&path);
+        assert_eq!(open(), mmap_error(extension), "FIFO {extension}");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::rename(&kept, &path).unwrap();
+    }
+    let freq_error = Some(RpsOpenError::Ncbi(
+        format!(
+            "{shown} contains no frequency ratios needed for composition-based statistics.\nPlease disable composition-based statistics when searching against {shown}."
+        )
+        .into_bytes(),
+    ));
+    let mut files = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
+    assert_eq!(files.open_freq(&base, "RPSBLAST", None).err(), None);
+    let path = base.with_extension("freq");
+    let kept = moved(&path);
+    if crate::utils::test_dir::link_a_directory_of_0_bytes(&path) {
+        assert_eq!(files.open_freq(&base, "RPSBLAST", None).err(), freq_error);
+        std::fs::remove_file(&path).unwrap();
+    }
+    fifo(&path);
+    assert_eq!(files.open_freq(&base, "RPSBLAST", None).err(), freq_error);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::rename(&kept, &path).unwrap();
+    assert_eq!(files.open_freq(&base, "RPSBLAST", None).err(), None);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:255-262
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5747-5771
+/// Line RL4 item rps-files-not-regular (review 1 of PR #2340, L1): a `.loo`, `.rps` or `.freq` of
+/// 0 bytes is not opened, as NCBI's `CMemoryFile` does not open it, so one that cannot be opened
+/// gives what a readable one gives (a `.loo` the refusal of a file shorter than its header), not
+/// the error of a file that does not map.
+#[cfg(unix)]
+#[test]
+fn a_profile_file_of_0_bytes_that_cannot_be_opened_is_an_empty_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("empty-unreadable");
+    let base = write_volume(&dir, 28, AUX);
+    write_freq(&base, 28);
+    let shown = base.display().to_string();
+    let open = || RpsVolumeFiles::open(&base, &[3, 2]).err();
+    let unreadable = |path: &Path| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    };
+    let moved = |path: &Path| {
+        let mut aside = path.as_os_str().to_os_string();
+        aside.push(".kept");
+        std::fs::rename(path, &aside).unwrap();
+        PathBuf::from(aside)
+    };
+    for extension in [".loo", ".rps"] {
+        let path = base.with_extension(&extension[1..]);
+        let kept = moved(&path);
+        std::fs::write(&path, []).unwrap();
+        let readable = open();
+        assert!(
+            matches!(readable, Some(RpsOpenError::Refused(_))),
+            "{extension}: {readable:?}"
+        );
+        unreadable(&path);
+        assert_eq!(open(), readable, "{extension} of 0 bytes, mode 000");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::rename(&kept, &path).unwrap();
+    }
+    let freq_error = Some(RpsOpenError::Ncbi(
+        format!(
+            "{shown} contains no frequency ratios needed for composition-based statistics.\nPlease disable composition-based statistics when searching against {shown}."
+        )
+        .into_bytes(),
+    ));
+    let mut files = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
+    let path = base.with_extension("freq");
+    let kept = moved(&path);
+    std::fs::write(&path, []).unwrap();
+    assert_eq!(files.open_freq(&base, "RPSBLAST", None).err(), freq_error);
+    unreadable(&path);
+    assert_eq!(files.open_freq(&base, "RPSBLAST", None).err(), freq_error);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::rename(&kept, &path).unwrap();
+    assert_eq!(files.open_freq(&base, "RPSBLAST", None).err(), None);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:253-262
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5747-5771
+/// Line RL4 item rps-files-not-regular (review 2 of PR #2340, L2): `blastdbcheck -cdd_delta`
+/// reads the header of a `.loo` or `.wcounts` of 0 bytes as the searches read their files
+/// (`utils::mapped_file::open_regular_file`): it is not opened, so one that cannot be opened gives
+/// what a readable one gives (LOSAT's refusal of a file of zero length; NCBI BLAST+ 2.17.0 crashes,
+/// exit status 139, on both), not NCBI's error of a file that does not map, which a file of more
+/// bytes that cannot be opened still gives.
+#[cfg(unix)]
+#[test]
+fn blastdbcheck_reads_a_profile_file_of_0_bytes_that_cannot_be_opened_as_an_empty_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("cdd-empty-unreadable");
+    let sp = crate::seqdb::alias::SearchPath::new(&dir, None, None);
+    let base = dir.join("c");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/blastdbcheck/files/cdd/db.pin"),
+        base.with_extension("pin"),
+    )
+    .unwrap();
+    std::fs::write(base.with_extension("aux"), b"").unwrap();
+    let read = |extension: &str| match extension {
+        ".loo" => read_cdd_rps_header(b"c", &sp, "BLASTDBCHECK"),
+        _ => read_cdd_freqs_header(b"c", &sp, CddFreqsKind::Wcounts, 2, "BLASTDBCHECK"),
+    };
+    let text = |result: RpsHeaderResult| match result {
+        Ok(header) => format!("{header:?}"),
+        Err(RpsHeaderError::Refused(text)) => text,
+        Err(RpsHeaderError::Ncbi(exception)) => String::from_utf8(exception.ncbi_what()).unwrap(),
+    };
+    let unreadable = |path: &Path| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    };
+    for extension in [".loo", ".wcounts"] {
+        let path = base.with_extension(&extension[1..]);
+        std::fs::write(&path, []).unwrap();
+        let readable = read(extension);
+        assert!(
+            matches!(readable, Err(RpsHeaderError::Refused(_))),
+            "{extension}: {readable:?}"
+        );
+        let readable = text(readable);
+        unreadable(&path);
+        assert_eq!(
+            text(read(extension)),
+            readable,
+            "{extension} of 0 bytes, mode 000"
+        );
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, RPS_MAGIC_NUM.to_le_bytes()).unwrap();
+        unreadable(&path);
+        if std::fs::File::open(&path).is_err() {
+            let error = read(extension);
+            assert!(
+                matches!(error, Err(RpsHeaderError::Ncbi(_))),
+                "{extension} of 4 bytes, mode 000: {error:?}"
+            );
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:184-188

@@ -19,6 +19,7 @@ import LosatLoader from './LosatLoader.vue';
 import MakeDatabase from './MakeDatabase.vue';
 import RecordList from './RecordList.vue';
 import { vScrollFocus } from './scroll-focus';
+import { holdFocus, useKeepFocus } from './useKeepFocus';
 
 const props = defineProps<{
   draft: SearchDraft;
@@ -238,12 +239,21 @@ const card = ref<HTMLElement>();
 /**
  * Asks the draft to rewrite the box ("Add the line", "Put '>'", "Remove the byte order mark"): the input is read again, so
  * the button goes, and the focus goes to the card, which the live region then speaks of, not to the page's body (WA2-AX-04).
+ * The card takes it only while it holds it (holdFocus): a click on its text focuses nothing.
  */
 async function rewrite(change: () => void): Promise<void> {
   change();
   await nextTick();
-  card.value?.focus();
+  if (card.value !== undefined) holdFocus(card.value);
 }
+/**
+ * "Exclude record #n" goes as it is pressed (the input is checked again without the record): the focus on it goes to the
+ * card, as the rewrite's, and not to the page's body (WA2-AX-04).
+ */
+const refusedLine = ref<HTMLElement>();
+useKeepFocus(refusedLine, () => {
+  if (card.value !== undefined) holdFocus(card.value);
+});
 const testid = computed(() => `${props.role}-source-${props.index}`);
 
 const recordsText = (count: number) => `${formatCount(count)} ${count === 1 ? 'record' : 'records'}`;
@@ -325,7 +335,6 @@ watch(verdict, (now) => {
 <template>
   <li
     ref="card"
-    tabindex="-1"
     class="source"
     :data-testid="testid"
     :data-status="source.status"
@@ -413,7 +422,7 @@ watch(verdict, (now) => {
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 13l4 4L19 7" /></svg>
         <span class="visually-hidden">Accepted by the {{ programLabel }} engine: {{ formatCount(source.check.records) }} {{ source.check.records === 1 ? 'record' : 'records' }}</span>
       </p>
-      <div v-else-if="source.check?.state === 'refused'" class="refused" :data-testid="`${testid}-check`" data-check="refused">
+      <div v-else-if="source.check?.state === 'refused'" ref="refusedLine" class="refused" :data-testid="`${testid}-check`" data-check="refused">
         <p class="error">The {{ programLabel }} engine refuses this input: {{ source.check.message }}</p>
         <button
           v-if="refusedRecord !== undefined"

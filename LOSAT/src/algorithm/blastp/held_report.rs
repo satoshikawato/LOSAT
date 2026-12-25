@@ -516,8 +516,7 @@ impl HeldRecords for KeptRecords<'_> {
 
     // The record that the walk made (`made`, also in a report that fails), else the answer's,
     // which `check_held_in` checked is the kept one. A `Hit` without an answer writes as kept (a
-    // run whose formats refuse a lookup that throws loads nothing, `HitLoads::held_unordered`, and
-    // a failed report's `Hit`s read no answer), whatever record it reads here: no other method of
+    // failed report's `Hit`s read no answer), whatever record it reads here: no other method of
     // these records reads it.
     fn record(
         &self,
@@ -684,9 +683,8 @@ pub(crate) fn write_held_report<W: StructuredXml, R: HeldRecords>(
             .map(|search| records.search(search).1.len())
             .sum();
         // The walk answers each `Hit` of its database in a report that does not fail
-        // (`HitLoads::make_held`) or none of them (`HitLoads::held_unordered`: each writes as
-        // kept); a failed report reads no answer. Answers that cover only some `Hit`s would write
-        // the others as kept.
+        // (`HitLoads::make_held`); a failed report reads no answer. Answers that cover only some
+        // `Hit`s would write the others as kept.
         let covered = made.thrown.is_some()
             || made.answers.is_empty()
             || made.answers.len() == made.hits.len();

@@ -2625,7 +2625,7 @@ fn other_answer_prefetch_posts(
 /// `walk`), as `prefetch_reported_subjects` makes the call's; none where it writes none.
 fn other_batch_prefetch_posts(
     prep: &ReportPrep<'_, '_>,
-    (titles, database): (&database::ListedTitles<'_>, &BlastpDatabase),
+    (titles, database): (&database::ListedTitles<'_>, &database::BlastpDatabase),
     (span, walk): (&Range<usize>, &crate::report::db_subject::HitLoads),
     unchanged: bool,
 ) -> Result<Option<crate::report::diag_log::Posts>> {

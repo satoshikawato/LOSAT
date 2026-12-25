@@ -263,7 +263,7 @@ fn own_line<'a>(stored: &'a [u8], title: Option<&[u8]>) -> Option<OwnLine<'a>> {
     // An OR of equalities, which the search takes a block at a time in a line of 48 bytes or more
     // (rustc 1.92; a line of 16 is tested byte by byte, about 12 instructions a byte: callgrind of
     // the import of a subject whose DefLine holds a tab); `matches!` of the three bytes is a bit
-    // test, taken a byte at a time below 64 bytes (both forms are vector compares from 64 bytes).
+    // test, taken a byte at a time below 64 bytes.
     let line_end = |byte: u8| (byte == b'\n') | (byte == b'\r') | (byte == 0);
     if *printable != *stored
         || (matches!(printable, Cow::Owned(_)) && find_first(&line, line_end).is_some())

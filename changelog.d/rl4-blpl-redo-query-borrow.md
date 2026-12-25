@@ -1,1 +1,1 @@
-- BLASTP and TBLASTN: the composition-based redo reads each query's letters where the search already holds them instead of a copy, as BLAST+ does, so a long query takes one byte less private memory per letter during the redo; the reports do not change.
+- BLASTP (with PSI-BLAST's first round) and TBLASTN: the composition-based redo reads each query's letters where the search already holds them instead of a copy, as BLAST+ does, so a long query takes less private memory during the redo: one byte less per letter in BLASTP, two in TBLASTN; the reports do not change.

@@ -471,8 +471,9 @@ fn gap_bound_sum(gap_open: i32, gap_extend: i32) -> i64 {
 // costs (at the X-drop of the loops, `gap_open + gap_extend`), the X-drop of the loops plus the
 // largest score (below 2^30: the walk unchecked; from 2^30 on, where NCBI's `MININT` can pass the
 // X-drop test, the walk checked while the X-drop stays `max(goe + gap_extend, -low)` below 2^31,
-// `low` the lowest score of the letters the call reads, `MININT` where it reads the gap letter or
-// a code past it), a score below `MININT`, and the reach of the scores: `room = 2^31 - 1 - max_m`,
+// `low` the lowest score of the letters the call is given, `MININT` where they hold the gap letter
+// or a code past it, and NCBI's count of extra cells, `x / gap_extend + 3`, stays in `Int4`), a
+// score below `MININT`, and the reach of the scores: `room = 2^31 - 1 - max_m`,
 // under which `max_m * min(m, n)` lets every row run at once (`rise` 0) and past which the rows run
 // counted by the best score (`rise` the largest score), the same with `x + goe` below or past 2^30
 // (the X-drop difference does not bound the reach: the `Int4` instance sees it leave `Int4`,
@@ -519,6 +520,19 @@ fn dp_fits_int4_bounds_the_gap_costs_the_x_drop_and_the_scores() {
     assert_eq!((m2k.low, m2k.low_letters, m2k.high), (GAP_MININT, -1000, 2));
     for (x, fits) in [(i32::MAX - 999, true), (i32::MAX - 998, false)] {
         let r = dp_fits_int4(5, 2, x, m2k, 1000, 1000, [acgt, acgt]);
+        assert_eq!(r.map(|r| r.walk_checked), fits.then_some(true), "x {x}");
+    }
+    // NCBI's count of extra cells, x / gap_extend + 3, which the `Int4` instance forms in `Int4`
+    // (review RV_IMX9 R9-1): at 0/1 and 1/-1 the sums' bound lets x + max(0 + 1 + 1, 1) reach 2^31,
+    // and the count leaves `Int4` from x = 2^31 - 3 on
+    let m11 = MatrixBounds::of(&build_blastna_matrix(1, -1));
+    assert_eq!((m11.low_letters, m11.high), (-1, 1));
+    for (x, fits) in [
+        (i32::MAX - 3, true),
+        (i32::MAX - 2, false),
+        (i32::MAX - 1, false),
+    ] {
+        let r = dp_fits_int4(0, 1, x, m11, 1000, 1000, [acgt, acgt]);
         assert_eq!(r.map(|r| r.walk_checked), fits.then_some(true), "x {x}");
     }
     // the X-drop of the loops is at least gap_open + gap_extend
@@ -2141,8 +2155,8 @@ fn wrapped_x_drop_differences_take_the_64_bit_loops() {
 // the largest score), on 300 random letters and a copy with every seventh letter changed, the
 // 101st dropped and an N in place of the 202nd, where the band covers every cell (line RG-XT's
 // model of the ports, 2026-12-25: 300 x 299 letters, score 6195000). A bound of `x + max_m < 2^30`
-// had sent every such call to `Int4Checked` (18.6 % more instructions than dev on the row, the
-// same output); NCBI's run is defined here, and `Int4Checked` gives the same result.
+// had sent every such call to `Int4Checked` (15 % to 19 % more instructions than dev on the row,
+// the same output); NCBI's run is defined here, and `Int4Checked` gives the same result.
 #[test]
 fn x_drops_where_mininit_passes_keep_the_int4_instance() {
     use super::{
@@ -2215,6 +2229,51 @@ fn calls_reading_the_gap_letter_bound_the_x_drop_by_its_mininit() {
     assert_eq!(fits(&t), Some(true));
     reach_ports_give(&q, &gap, (reward, penalty), (go, ge, x), Route::Checked);
     reach_ports_give(&q, &t, (reward, penalty), (go, ge, x), Route::Whole);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3082-3085,457-460
+// No NCBI counterpart (review RV_IMX9 R9-1): NCBI's count of extra cells, `x_dropoff / gap_extend +
+// 3`, which the `Int4` instance forms in `Int4`, leaves `Int4` at a gap extension of 1 from an X-drop
+// of 2^31 - 3 on, where the sums' bound of `dp_fits_int4` (`x + max(goe + gap_extend, -low) <=
+// 2^31`, here `x + 2`) still holds. Scores 3000/-1 (past the vector kernels' `MAX_M`) and gap costs
+// 0/1: at an X-drop of 2^31 - 4 (a count of 2^31 - 1) the call keeps the `Int4` instance, its walk
+// checked; at 2^31 - 3 and 2^31 - 2 `dp_fits_int4` sends it past that instance, `Int4Checked` sees
+// the count leave `Int4` (NCBI's run is undefined), and each scalar port and dispatch gives the
+// 64-bit loops' alignment, 29997 at (12, 12) (line RG-XT's model of the ports, 2026-12-25; the same
+// alignment as the `Int4` instance's below the edge). Before, the `Int4` instance ran these calls:
+// a debug build stopped at the count (attempt to add with overflow) and a release build wrapped it.
+#[test]
+fn x_drops_whose_count_of_cells_leaves_int4_take_the_64_bit_loops() {
+    use super::{extend_gapped_one_direction_with_traceback_scalar_as as forward, GapAlignScratch};
+    use crate::common::GapEditOp::{Del, Ins, Sub};
+    let (q, s) = (nt_codes("ACGTTGCAACGT"), nt_codes("ACGATGCACGGT"));
+    let (reward, penalty) = (3000, -1);
+    let matrix = super::build_blastna_matrix(reward, penalty);
+    let wide = forward::<i64>(
+        &q,
+        &s,
+        reward,
+        penalty,
+        &matrix,
+        0,
+        1,
+        i32::MAX - 2,
+        super::EVERY_ROW,
+        &mut GapAlignScratch::new(),
+    )
+    .unwrap();
+    assert_eq!((wide.0, wide.1, wide.2), (12, 12, 29_997));
+    assert_eq!(wide.7, vec![Sub(7), Ins(1), Sub(2), Del(1), Sub(2)]);
+    reach_ports_give(
+        &q,
+        &s,
+        (reward, penalty),
+        (0, 1, i32::MAX - 3),
+        Route::Whole,
+    );
+    for x in [i32::MAX - 2, i32::MAX - 1] {
+        reach_ports_give(&q, &s, (reward, penalty), (0, 1, x), Route::Checked);
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4683-4712

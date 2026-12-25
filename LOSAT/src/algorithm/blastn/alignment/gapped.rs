@@ -97,24 +97,25 @@ const GAP_MININT: i32 = i32::MIN / 2;
 /// `extend_gapped_one_direction_with_traceback_scalar`,
 /// `extend_gapped_reverse_with_traceback_scalar`) forms its scores, gap scores and X-drop tests.
 /// `i32` is NCBI's `Int4` with NCBI's `MININT`: it runs every call that passes `dp_fits_int4` (its
-/// gap costs, X-drop and scores, and the scores of the letters it reads), its rows in runs over
+/// gap costs, X-drop and scores, and the scores of the letters it is given), its rows in runs over
 /// which every value they form stays in `Int4` (`DpScore::rows_in_reach`); there every sum of
-/// NCBI's loops that decides a value stays in `Int4` (NCBI's allocation counts aside, as for
-/// `Int4Checked`) but NCBI's X-drop difference, which it forms in two's complement and whose
-/// leaving `Int4` ends its run (`DpScore::below_best`), so those calls compute NCBI's values, as
-/// before; where the X-drop lets NCBI's `MININT` pass its X-drop test, its traceback walk checks
-/// each step for a byte that NCBI's loops did not write (`Reach::walk_checked`), and elsewhere it
-/// reads only bytes they wrote. The other calls (gap costs past 2^30, an X-drop that lets `MININT`
-/// pass and comes within the gap costs or the lowest score the call reads of 2^31, or a matrix
-/// score below `MININT`) run `Int4Checked` from their start, and a call whose `i32` rows take the
-/// best score past that reach goes on in it from the row where they stopped (`Stop::Reach`): NCBI's
-/// values and NCBI's `MININT` again, held in 64 bits, so that a sum NCBI's C code would overflow is
-/// seen; a call in which none is seen keeps that result, NCBI's. Only a call in which one is seen
-/// (by `Int4Checked`, or as the `i32` instance's X-drop difference) runs `i64`
-/// (PD-LOSAT-NCBI-DEFECTS exception #2251): the same loops in 64 bits, with a minus infinity below
-/// every value a cell can hold (`i64::MIN / 2`), as the vector kernels have one (0 of their stored
-/// values, `utils/xdrop_simd.rs`). So does a call whose traceback walk reads a byte that NCBI's
-/// loops did not write in that extension (`gap_trace_script`, `DpScore::note_undefined`): no
+/// NCBI's loops that decides a value, and NCBI's count of extra cells, stays in `Int4` (NCBI's
+/// other allocation counts aside, as for `Int4Checked`) but NCBI's X-drop difference, which it
+/// forms in two's complement and whose leaving `Int4` ends its run (`DpScore::below_best`), so
+/// those calls compute NCBI's values, as before; where the X-drop lets NCBI's `MININT` pass its
+/// X-drop test, its traceback walk checks each step for a byte that NCBI's loops did not write
+/// (`Reach::walk_checked`), and elsewhere it reads only bytes they wrote. The other calls (gap
+/// costs past 2^30, an X-drop that lets `MININT` pass and comes within the gap costs or the lowest
+/// score of the letters the call is given of 2^31 or takes NCBI's count of extra cells past `Int4`,
+/// or a matrix score below `MININT`) run `Int4Checked` from their start, and a call whose `i32`
+/// rows take the best score past that reach goes on in it from the row where they stopped
+/// (`Stop::Reach`): NCBI's values and NCBI's `MININT` again, held in 64 bits, so that a sum NCBI's
+/// C code would overflow is seen; a call in which none is seen keeps that result, NCBI's. Only a
+/// call in which one is seen (by `Int4Checked`, or as the `i32` instance's X-drop difference) runs
+/// `i64` (PD-LOSAT-NCBI-DEFECTS exception #2251): the same loops in 64 bits, with a minus infinity
+/// below every value a cell can hold (`i64::MIN / 2`), as the vector kernels have one (0 of their
+/// stored values, `utils/xdrop_simd.rs`). So does a call whose traceback walk reads a byte that
+/// NCBI's loops did not write in that extension (`gap_trace_script`, `DpScore::note_undefined`): no
 /// overflow, but NCBI's result there is decided by memory left from earlier work (a second kind of
 /// the exception, the Owner's Q-IMX-TB=A). `Int4`'s `MININT` would not do in the 64-bit loops: with
 /// an X-drop past 2^30 the cells derived from it pass the X-drop test and the band spreads over the
@@ -199,6 +200,7 @@ impl DpScore for i32 {
     }
     #[inline(always)]
     fn count(self) -> usize {
+        // `x_dropoff / gap_extend + 3`, which `dp_fits_int4` keeps in `Int4` (at least 3)
         self as usize
     }
     #[inline(always)]
@@ -507,31 +509,35 @@ fn letters_at(seq: &[u8], first: isize, last: isize) -> &[u8] {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:656-675,689-726
 /// No NCBI counterpart: whether a scalar port runs its `Int4` instance (`DpScore`), NCBI's code,
 /// for a call of `m` rows and `n` columns with these gap costs, X-drop and matrix scores (`bounds`)
-/// that reads the letters `letters` (those of its rows and of its columns), and how far its rows
-/// may take the best score (`Reach`). With `goe = gap_open + gap_extend`, `x` the X-drop of the
-/// loops (`x_dropoff`: `x_drop`, at least `goe`), `max_m` the matrix's largest score (0 or more)
-/// and `low` the lowest score of the letters the call reads (that of the letters but the gap
-/// letter, `MatrixBounds::low_letters`, or, in a call that reads the gap letter, whose scores are
-/// NCBI's `MININT`, or a code past it, the matrix's lowest), it does when `gap_open >= 0`,
+/// that is given the letters `letters` (those of its rows and of its columns: every letter its rows
+/// can read, a superset of those they read, as the X-drop or a fence can end them first), and how
+/// far its rows may take the best score (`Reach`). With `goe = gap_open + gap_extend`, `x` the
+/// X-drop of the loops (`x_dropoff`: `x_drop`, at least `goe`), `max_m` the matrix's largest score
+/// (0 or more) and `low` the lowest score of the letters the call is given (that of the letters but
+/// the gap letter, `MatrixBounds::low_letters`, or, in a call given the gap letter, whose scores
+/// are NCBI's `MININT`, or a code past it, the matrix's lowest), it does when `gap_open >= 0`,
 /// `gap_extend >= 0`, `2 * goe + gap_extend <= 2^30`, every score of the matrix is at least NCBI's
-/// `MININT` (-2^30), and `x + max_m < 2^30` or `x + max(goe + gap_extend, -low) <= 2^31`. From `x +
-/// max_m >= 2^30` on NCBI's `MININT` can pass the X-drop test, and the instance's traceback walk
-/// checks each step (`Reach::walk_checked`; the letters are read only then). Its rows run while the
-/// best score at a row's start is at most `room = 2^31 - 1 - max_m` (`DpScore::rows_in_reach`):
-/// from a best score `b` that row and the next `(room - b) / max_m` run before the loops look at it
-/// again, and with `max_m * min(m, n) <= room` every row runs at once. A call past these bounds
-/// runs `dp_wide` from its start, and a call whose best score passes `room` goes on in `dp_wide`
-/// from the row where its `Int4` rows stopped (`Stop::Reach`): on `Int4Checked` (NCBI's values in
-/// 64 bits), and on 64 bits where NCBI's sums leave `Int4` (PD-LOSAT-NCBI-DEFECTS exception #2251)
-/// or its traceback walk reads a byte its loops did not write (`gap_trace_script`; the Owner's
-/// Q-IMX-TB=A), the walk of a checked `Int4` run included.
+/// `MININT` (-2^30), and `x + max_m < 2^30` or `x + max(goe + gap_extend, -low) <= 2^31` with `x /
+/// gap_extend + 3`, NCBI's count of extra cells (`num_extra_cells`, which the instance forms in
+/// `Int4`), at most `2^31 - 1` (at a gap extension of 1 an X-drop of 2^31 - 3 or more passes it).
+/// From `x + max_m >= 2^30` on NCBI's `MININT` can pass the X-drop test, and the instance's
+/// traceback walk checks each step (`Reach::walk_checked`; the letters are scanned only then). Its
+/// rows run while the best score at a row's start is at most `room = 2^31 - 1 - max_m`
+/// (`DpScore::rows_in_reach`): from a best score `b` that row and the next `(room - b) / max_m` run
+/// before the loops look at it again, and with `max_m * min(m, n) <= room` every row runs at once.
+/// A call past these bounds runs `dp_wide` from its start, and a call whose best score passes
+/// `room` goes on in `dp_wide` from the row where its `Int4` rows stopped (`Stop::Reach`): on
+/// `Int4Checked` (NCBI's values in 64 bits), and on 64 bits where NCBI's sums leave `Int4`
+/// (PD-LOSAT-NCBI-DEFECTS exception #2251) or its traceback walk reads a byte its loops did not
+/// write (`gap_trace_script`; the Owner's Q-IMX-TB=A), the walk of a checked `Int4` run included.
 ///
-/// Under these bounds, with the rows so run, every sum of NCBI's loops that decides a value stays
-/// in `Int4` (NCBI's allocation counts aside, which decide how much memory it asks for, as for
-/// `Int4Checked`) but NCBI's X-drop difference, which the `Int4` instance sees leave `Int4` and
-/// ends its run at (`DpScore::below_best`), and the traceback reads only bytes its loops wrote or,
-/// in a checked walk, ends the run where it would read another, so the `Int4` instance computes
-/// NCBI's result, or ends where NCBI's run is not defined:
+/// Under these bounds, with the rows so run, every sum of NCBI's loops that decides a value, and
+/// NCBI's count of extra cells, stays in `Int4` (NCBI's other allocation counts aside, which the
+/// ports form in `usize` and which decide how much memory it asks for, as for `Int4Checked`) but
+/// NCBI's X-drop difference, which the `Int4` instance sees leave `Int4` and ends its run at
+/// (`DpScore::below_best`), and the traceback reads only bytes its loops wrote or, in a checked
+/// walk, ends the run where it would read another, so the `Int4` instance computes NCBI's result,
+/// or ends where NCBI's run is not defined:
 /// (a) Where `x + max_m < 2^30`, no value derived from `MININT` is kept. `MININT` is held by a
 ///     dropped cell, by the band's sentinel and, at the start of each row, by `score` and
 ///     `score_gap_row`; a cell set to it passes on only its diagonal step (the gap values of a
@@ -555,7 +561,13 @@ fn letters_at(seq: &[u8], first: isize, last: isize) -> &[u8] {
 ///     goe <= 2^31`), and in `Int4` while the best score is at most `2^31 - 1 - max(2^30, x +
 ///     goe)`; past that a score near the lowest takes it past `Int4`, where it wraps below 0 and
 ///     the cell takes the kept branch, whose test of a new best score (a difference below 0) finds
-///     a score not above the best score: the run ends there (`Stop::Undefined`).
+///     a score not above the best score: the run ends there (`Stop::Undefined`). NCBI's count of
+///     extra cells, `x / gap_extend + 3`, is below `2^30 + 3` where `x + max_m < 2^30`; from there
+///     the bound keeps it in `Int4`. It leaves `Int4` only at a gap extension of 1 with
+///     `x >= 2^31 - 3`, which the sums' bound lets in where `max(goe + gap_extend, -low) <= 3` (gap
+///     costs 0/1 or 1/1 and no letter's score below -3): such a call runs `Int4Checked`, which sees
+///     the count leave `Int4`, and then the 64-bit loops (review RV_IMX9 R9-1; the `Int4`
+///     instance's count would stop a debug build there and wrap in a release build).
 /// (c) Where `x + max_m < 2^30`, the traceback walk reads only bytes that the loops wrote, and
 ///     steps neither below row 0 nor below column 0. By (a) a kept cell's score is the candidate
 ///     its script names, given by a kept cell, row 0 or the band: a candidate from the stale gap
@@ -576,7 +588,8 @@ fn letters_at(seq: &[u8], first: isize, last: isize) -> &[u8] {
 /// `long_calls_keep_the_int4_instance_while_their_best_score_stays_in_reach`,
 /// `int4_rows_past_their_reach_go_on_in_int4_checked`,
 /// `x_drops_where_mininit_passes_keep_the_int4_instance`,
-/// `calls_reading_the_gap_letter_bound_the_x_drop_by_its_mininit`.)
+/// `calls_reading_the_gap_letter_bound_the_x_drop_by_its_mininit`,
+/// `x_drops_whose_count_of_cells_leaves_int4_take_the_64_bit_loops`.)
 /// Every call of an ordinary search passes and runs its rows at once: its gap costs are those of
 /// NCBI's tables, its X-drop is far below 2^30, and with `-reward 2` an extension would need more
 /// than 10^9 letters on both sides to count its rows. The vector kernels take nearly every call in
@@ -596,9 +609,9 @@ fn letters_at(seq: &[u8], first: isize, last: isize) -> &[u8] {
 /// to them from its start, its `Int4` rows thrown away (review RV_IMX7 R7-1). With X-drops at which
 /// `MININT` passes, such as `-xdrop_gap 80000 -xdrop_gap_final 80000` at `-reward 30000 -penalty
 /// -30000 -gapopen 90000 -gapextend 60000` (raw 1526195626), a call keeps the `Int4` instance while
-/// the X-drop stays `max(goe + gap_extend, -low)` below 2^31; a bound of `x + max_m < 2^30` alone
-/// had sent every such call to `Int4Checked` (18.6 % more instructions than dev on p4ab row `pxd`,
-/// the same output).
+/// the X-drop stays `max(goe + gap_extend, -low)` below 2^31 (and NCBI's count of extra cells in
+/// `Int4`); a bound of `x + max_m < 2^30` alone had sent every such call to `Int4Checked` (15 % to
+/// 19 % more instructions than dev on p4ab row `pxd`, the same output).
 ///
 /// Past the gap-cost bound NCBI's own sums leave `Int4` from `2 * goe + gap_extend > 2^31` on (row
 /// 1, column 1 of every extension computes `score_gap_col - gap_extend = -2 * goe - gap_extend`),
@@ -630,7 +643,9 @@ fn dp_fits_int4(
         return None;
     }
     // (a): where NCBI's `MININT` can pass the X-drop test, (b)'s sums below 0 bound the X-drop by
-    // the gap costs and the lowest score the call reads, and (c) checks the walk
+    // the gap costs and the lowest score of the letters the call is given, and so does NCBI's count
+    // of extra cells, which the instance forms in `Int4` (below 2^30 it stays far inside `Int4`);
+    // (c) checks the walk
     let walk_checked = x + max_m >= 1 << 30;
     if walk_checked {
         let low = if letters.into_iter().any(reads_gap_letter) {
@@ -638,7 +653,9 @@ fn dp_fits_int4(
         } else {
             bounds.low_letters
         };
-        if x + (goe + ge).max(-i64::from(low)) > 1 << 31 {
+        if x + (goe + ge).max(-i64::from(low)) > 1 << 31
+            || (ge > 0 && x / ge + 3 > i64::from(i32::MAX))
+        {
             return None;
         }
     }
@@ -1744,9 +1761,10 @@ fn blast_align_packed_nucl_scalar(
     gap_scratch: &mut GapAlignScratch,
 ) -> (usize, usize, i32, usize) {
     let bounds = x_prepare_matrix(&mut gap_scratch.x_matrix, score_matrix).bounds();
-    // the letters the rows read: column `b` (0 to `query_len`) reads `query[query_offset + 1 + b]`
-    // forward and `query[query_offset + query_len - 1 - b]` reversed (code 0 outside `query`); the
-    // packed subject's bases are 0 to 3
+    // the letters the call is given (every letter its rows can read; the X-drop ends them earlier):
+    // column `b` (0 to `query_len`) reads `query[query_offset + 1 + b]` forward and
+    // `query[query_offset + query_len - 1 - b]` reversed (code 0 outside `query`); the packed
+    // subject's bases are 0 to 3
     let span = query_len as isize;
     let read = if reverse_sequence {
         letters_at(query, query_offset - 1, query_offset + span - 1)
@@ -2310,7 +2328,8 @@ fn extend_gapped_one_direction_with_traceback_scalar(
     Vec<GapEditOp>,
 ) {
     let bounds = x_prepare_matrix(&mut gap_scratch.x_matrix, score_matrix).bounds();
-    // the letters the rows read: `q_seq` (rows) and `s_seq` (columns; code 0 past its end)
+    // the letters the call is given (every letter its rows can read; the X-drop or a fence ends them
+    // earlier): `q_seq` (rows) and `s_seq` (columns; code 0 past its end)
     let int4 = match dp_fits_int4(
         gap_open,
         gap_extend,
@@ -3070,8 +3089,8 @@ fn extend_gapped_reverse_with_traceback_scalar(
     Vec<GapEditOp>,
 ) {
     let bounds = x_prepare_matrix(&mut gap_scratch.x_matrix, score_matrix).bounds();
-    // the letters the rows read: the first `len1` of `q_seq` (rows) and `len2` of `s_seq` (columns;
-    // code 0 past them)
+    // the letters the call is given (every letter its rows can read; the X-drop or a fence ends them
+    // earlier): the first `len1` of `q_seq` (rows) and `len2` of `s_seq` (columns; code 0 past them)
     let letters = [
         &q_seq[..len1.min(q_seq.len())],
         &s_seq[..len2.min(s_seq.len())],

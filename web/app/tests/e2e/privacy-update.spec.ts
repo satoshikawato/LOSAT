@@ -182,8 +182,8 @@ interface Leak {
    * Runs in the page: sends `marker` to `address`, which names the leak's kind, and ends when the request has its answer or
    * has failed, so that the events have reported it before the test goes on. Firefox's events report a request of a page
    * that the site's service worker controls only once that worker has had it (Playwright's build of Firefox,
-   * juggler/content/NetworkObserver.js): when the worker leaves it to the browser, or when the answer of the worker's own
-   * request starts. The proxy can then have it before the events, and the report of the events of a leak that the test did
+   * juggler/content/NetworkObserver.js): when the worker leaves it to the browser, or when the worker's answer
+   * starts. The proxy can then have it before the events, and the report of the events of a leak that the test did
    * not wait for would be read by the step after. In each browser the events report a request before its answer reaches the
    * page; the reports of the policy come by themselves, and `missing` waits for them.
    */
@@ -238,7 +238,7 @@ async function missing(net: { take(): Problem[] }, leaks: Readonly<Record<string
   return problems;
 }
 
-/** Sends each of LEAKS from `page`, each to `/leak/<prefix>-<kind>/` once the one before has its answer, and waits for their reports. */
+/** Sends each of LEAKS from `page`, each given the address `/leak/<prefix>-<kind>/` once the one before has its answer, and waits for their reports. */
 async function sendAll(page: Page, net: { take(): Problem[] }, prefix: string): Promise<void> {
   for (const [kind, { send }] of Object.entries(LEAKS)) await page.evaluate(send, { address: `/leak/${prefix}-${kind}/`, marker: MARKER.word });
   const problems = await missing(net, LEAKS, prefix);

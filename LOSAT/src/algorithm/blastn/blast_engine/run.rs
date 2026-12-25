@@ -183,9 +183,9 @@ mod besthit;
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:500-603 (the query buffer
 // of a batch) and c++/src/algo/blast/core/blast_stat.c:2754-2784 (the ungapped Karlin block of
 // each context).
-// EXPERIMENT (LOSAT_X_QPREPPAR): both steps of `search_query_batch` as ordered maps on the
-// batch's search pool, or on the caller without one (a child module, so that it reads the private
-// serial function and the sentinel of this file).
+// EXPERIMENT (LOSAT_X_QPREPPAR): both steps of `search_query_batch` as ordered parallel maps on
+// the batch's search pool (a child module, so that it reads the private serial function and the
+// sentinel of this file).
 #[path = "x_query_prep_par.rs"]
 mod x_query_prep_par;
 
@@ -357,12 +357,6 @@ pub fn x_query_prep_par_print_summary() {
 /// No NCBI counterpart: it prints counters and changes no value NCBI computes.
 pub fn x_qgroup_par_print_summary() {
     x_qgroup_par::print_summary();
-}
-
-/// EXPERIMENT (LOSAT_X_BNEXTFIRST, LOSAT_X_STATS): the summary line `main` prints at exit. No
-/// NCBI counterpart: it prints counters and changes no value NCBI computes.
-pub fn x_ext_first_print_summary() {
-    pair_extend::x_ext_first_print_summary();
 }
 
 /// EXPERIMENT (LOSAT_X_DIAGLV, LOSAT_X_STATS): the summary line `main` prints at exit. No NCBI
@@ -3167,20 +3161,33 @@ const X_PV_ONCE_MAX_BITS: usize = 1 << 20;
 /// `pair_extend::extend_offset_pairs` extends a megablast table's lookup hit to its word before it
 /// looks up the hit's context, so a hit whose word is not found costs only its extension, as in
 /// NCBI's `s_BlastNaExtend`, where the table's lookup width is below the word size. The words and
-/// every value are the same. It has no rule of its own: it acts wherever NCBI's `s_BlastNaExtend`
-/// runs (diagnostics included), so it is not recorded (`LOSAT_X_REACH`).
+/// every value are the same.
 pub(super) fn x_bn_ext_first() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNEXTFIRST"))
 }
 
 /// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNTBRANGE) the traceback of a database search decodes
-/// each sequence that is not damaged (its ambiguity runs' offsets do not decrease and its
-/// ambiguity data are not shorter than their count) in the ranges of its HSPs only, as NCBI's
-/// partial fetch does (`database::traceback_listed`).
+/// a sequence of at least `x_tb_range_min` bases that is not damaged (its ambiguity runs' offsets
+/// do not decrease and its ambiguity data are not shorter than their count) in the ranges of its
+/// HSPs only, as NCBI's partial fetch does (`database::traceback_listed`).
 pub(super) fn x_bn_tb_range() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNTBRANGE"))
+}
+
+/// No NCBI counterpart: the shortest sequence that LOSAT_X_BNTBRANGE decodes in ranges, 1 Mi
+/// bases (below it the whole BLASTNA is small, and an allocation below glibc's mmap threshold
+/// may come from an arena that writes it); `LOSAT_X_BNTBRANGEMIN=<bases>` sets it (0 = every
+/// sequence, for the tests: the fixtures' sequences are short).
+pub(super) fn x_tb_range_min() -> usize {
+    static MIN: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *MIN.get_or_init(|| {
+        std::env::var("LOSAT_X_BNTBRANGEMIN")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .unwrap_or(crate::utils::x_mapped::X_MAPPED_FROM)
+    })
 }
 
 /// No NCBI counterpart: records for `LOSAT_X_REACH` whether a buffer of `bytes` takes
@@ -13109,9 +13116,9 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         gap_open: config.gap_open,
         gap_extend: config.gap_extend,
     };
-    // EXPERIMENT (LOSAT_X_QPREPPAR): with the switch on the contexts' blocks are an ordered map,
-    // run by the search pool when there is one (else on the caller), in context order; the blocks
-    // are the same (`x_query_prep_par.rs`).
+    // EXPERIMENT (LOSAT_X_QPREPPAR): with the switch on and a search pool of two or more threads
+    // the contexts' blocks are computed by the pool, in context order; the blocks are the same
+    // (`x_query_prep_par.rs`).
     let context_ungapped =
         x_query_prep_par::ungapped_blocks(&encoded_queries_blastna, &scoring_spec, parallel_pool);
     let (approx_table_entries, max_q_off) =

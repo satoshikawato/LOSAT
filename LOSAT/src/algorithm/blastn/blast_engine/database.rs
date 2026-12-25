@@ -1648,13 +1648,14 @@ where
 /// `partial` a damaged sequence is decoded whole, or with ambiguity data shorter than their count
 /// the search ends with that error.
 ///
-/// EXPERIMENT (LOSAT_X_BNTBRANGE): every sequence that is not damaged, of any length, `partial`
-/// or not, is decoded in the ranges of its kept HSPs only (`spans`: `[from, to)` on the sequence;
-/// `x_partial_ranges`), with fences (without `partial` the ranges hold the whole fetch's letters),
-/// its runs decoded once (`x_nucleotide_blastna_ranges_of`); when a traceback alignment meets a
-/// fence, the sequence is decoded whole and traced again from `kept`. Its slices have the whole
-/// sequence's letters, so the alignments that meet no fence are those of the whole sequence, and
-/// the lists traced at once give what they give in turn. With `=0` it is decoded whole.
+/// EXPERIMENT (LOSAT_X_BNTBRANGE): a sequence of at least `x_tb_range_min` bases that is not
+/// damaged, `partial` or not, is decoded in the ranges of its kept HSPs only (`spans`: `[from,
+/// to)` on the sequence; `x_partial_ranges`), with fences (without `partial` the ranges hold the
+/// whole fetch's letters), its runs decoded once (`x_nucleotide_blastna_ranges_of`); when a
+/// traceback alignment meets a fence, the sequence is decoded whole and traced again from `kept`.
+/// Its slices have the whole sequence's letters, so the alignments that meet no fence are those of
+/// the whole sequence, and the lists traced at once give what they give in turn. A shorter
+/// sequence, or with `=0` every sequence, is decoded whole.
 ///
 /// EXPERIMENT (LOSAT_X_BNQGANY): with `parallel` and `by_weight` (the batch's
 /// `x_qgroup_batch`, which with `parallel` holds only under LOSAT_X_BNQGANY and
@@ -1695,6 +1696,7 @@ where
     let (program, mt_threads) = (database.program, database.mt_threads);
     let read_error = |error| database_error(error, program);
     let x_ranged = super::x_bn_tb_range();
+    let x_min = super::x_tb_range_min();
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:318-353
     // The masks are read before the letters, and outside the handler of the preliminary
     // search's read errors, as the letters are.
@@ -1752,8 +1754,13 @@ where
         // A slice of NCBI's partial fetch has the whole sequence's letters unless the runs'
         // offsets decrease (`na8_runs_descend`) or its ambiguity data is read past (`reach`).
         let damaged = crate::seqdb::na8_runs_descend(&runs) || reach.is_some();
-        // EXPERIMENT (LOSAT_X_BNTBRANGE): every sequence whose slices are the whole sequence's.
+        // EXPERIMENT (LOSAT_X_BNTBRANGE): a sequence of at least `x_min` bases whose slices are the
+        // whole sequence's.
+        let x_in_ranges = x_ranged && !damaged && length >= x_min;
         if x_ranged && !damaged {
+            crate::utils::xreach::x_reach!("LOSAT_X_BNTBRANGE", x_in_ranges);
+        }
+        if x_in_ranges {
             let ranges = shared::x_partial_ranges(spans(kept), length);
             let blastna = slices(&ranges, Some(&runs))?;
             let traced = on_slices(scratch, &blastna, kept);

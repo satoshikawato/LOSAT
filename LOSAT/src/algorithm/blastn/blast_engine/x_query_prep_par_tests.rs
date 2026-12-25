@@ -201,7 +201,7 @@ fn pool_buffer_equals_serial_buffer() {
                     kept, want,
                     "kept: threads {threads} count {count} gap {gap:?}"
                 );
-                if gap.is_none() {
+                if gap.is_none() && count > 1 && pool.threads() > 1 {
                     let (got, on_the_pool) =
                         parallel_buffer(&letters[..], &offsets, total, pool, &|| {});
                     assert!(on_the_pool, "the production layout took the fallback");
@@ -289,15 +289,32 @@ fn pool_blocks_equal_serial_blocks() {
     assert!(compared > 200, "blocks compared: {compared}");
 }
 
+/// The parallel path acts only where a search pool of two or more threads is current.
+#[cfg(feature = "parallel")]
+#[test]
+fn only_a_search_pool_of_two_threads_acts() {
+    with_search_pool(1, "blastn", |pool| {
+        assert!(!on_pool(pool, 10));
+        Ok(())
+    })
+    .unwrap();
+    with_search_pool(3, "blastn", |pool| {
+        assert!(on_pool(pool, 10));
+        assert!(!on_pool(pool, 1));
+        assert!(!on_pool(pool, 0));
+        Ok(())
+    })
+    .unwrap();
+}
+
 /// With the switch on, both steps run on the threads of the search pool, and on more than one
 /// of them: the probe that each parallel map calls once per item sees a rayon worker of a pool
 /// of three threads, and the items are spread over at least two workers. (Each probe call waits
 /// until a second worker has called it (`Signal`), the first call that waits a minute in vain
 /// ends all waiting, so that the spread does not depend on the scheduler; a serial map has no
-/// second worker and fails after that minute.) One query or one context is a map of one item on
-/// the pool; a search of one thread (no pool) runs the same maps on the caller, item by item;
-/// with the switch off the probe is never called. Only where the pool has threads, as `place`:
-/// wasm32 without `wasm-threads` has no second worker to find.
+/// second worker and fails after that minute.) With the switch off, on a pool of one thread, or
+/// for one item, the probe is never called. Only where the pool has threads, as `place`: wasm32
+/// without `wasm-threads` has no second worker to find.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -306,7 +323,7 @@ fn pool_blocks_equal_serial_blocks() {
 fn steps_run_on_the_pool_threads() {
     use crate::utils::thread_wait_tests::Signal;
     use std::collections::BTreeSet;
-    use std::sync::atomic::{AtomicBool, AtomicUsize};
+    use std::sync::atomic::AtomicUsize;
 
     let mut rng = Rng(0x0bad_cafe_1234_5678);
     let (queries, offsets, total) = batch(&mut rng, 30);
@@ -319,7 +336,6 @@ fn steps_run_on_the_pool_threads() {
     let calls = AtomicUsize::new(0);
     let workers = Signal::<BTreeSet<usize>>::default();
     let in_pool_of_three = AtomicUsize::new(0);
-    let wait = AtomicBool::new(true);
     let probe = || {
         calls.fetch_add(1, Ordering::SeqCst);
         if let Some(index) = rayon::current_thread_index() {
@@ -330,21 +346,13 @@ fn steps_run_on_the_pool_threads() {
                 in_pool_of_three.fetch_add(1, Ordering::SeqCst);
             }
         }
-        if wait.load(Ordering::SeqCst) {
-            workers.wait_until(|workers| workers.len() >= 2);
-        }
+        workers.wait_until(|workers| workers.len() >= 2);
     };
     // A wait that gave up fails the run's assertions, so `gave_up` is false where this is called.
     let reset = || {
-        wait.store(true, Ordering::SeqCst);
         calls.store(0, Ordering::SeqCst);
         in_pool_of_three.store(0, Ordering::SeqCst);
         workers.update(BTreeSet::clear);
-    };
-    // For the maps that have no second worker to find: the probe counts, it does not wait.
-    let reset_no_wait = || {
-        reset();
-        wait.store(false, Ordering::SeqCst);
     };
     // The queries that have a placed context: the probe is called once for each of them.
     let placed = letters
@@ -376,42 +384,31 @@ fn steps_run_on_the_pool_threads() {
             !workers.gave_up() && spread.len() >= 2 && spread.iter().all(|&index| index < 3),
             "workers {spread:?}"
         );
-        // One query and one context: a map of one item, on the pool.
-        reset_no_wait();
-        let first_placed = offsets[..2]
-            .iter()
-            .filter(|&&offset| place(offset, letters[0].len(), total).is_some())
-            .count()
-            .min(1);
-        let one = buffer_with_probe(&letters[..1], &offsets[..2], total, pool, true, &probe);
-        assert_eq!(one, serial_buffer(&letters[..1], &offsets[..2], total));
-        let got = blocks_with_probe(&contexts[..1], &spec, pool, true, &probe);
-        assert!(same_bits(&got[0], &want_blocks[0]));
-        assert_eq!(calls.load(Ordering::SeqCst), first_placed + 1);
-        assert_eq!(in_pool_of_three.load(Ordering::SeqCst), first_placed + 1);
-        // Switch off: the serial functions, no probe.
-        reset_no_wait();
+        // Not acted on: switch off, one query, one context.
+        reset();
         assert_eq!(
             buffer_with_probe(&letters[..], &offsets, total, pool, false, &probe),
             want_buffer
         );
         let got = blocks_with_probe(&contexts, &spec, pool, false, &probe);
         assert!(got.iter().zip(&want_blocks).all(|(a, b)| same_bits(a, b)));
+        let one = buffer_with_probe(&letters[..1], &offsets[..2], total, pool, true, &probe);
+        assert_eq!(one, serial_buffer(&letters[..1], &offsets[..2], total));
+        let got = blocks_with_probe(&contexts[..1], &spec, pool, true, &probe);
+        assert!(same_bits(&got[0], &want_blocks[0]));
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         Ok(())
     })
     .unwrap();
-    // One thread: no pool; the same maps on the caller, every item, no rayon worker.
     with_search_pool(1, "blastn", |pool| {
-        reset_no_wait();
+        reset();
         assert_eq!(
             buffer_with_probe(&letters[..], &offsets, total, pool, true, &probe),
             want_buffer
         );
         let got = blocks_with_probe(&contexts, &spec, pool, true, &probe);
         assert!(got.iter().zip(&want_blocks).all(|(a, b)| same_bits(a, b)));
-        assert_eq!(calls.load(Ordering::SeqCst), placed + contexts.len());
-        assert!(workers.read(BTreeSet::is_empty));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
         Ok(())
     })
     .unwrap();

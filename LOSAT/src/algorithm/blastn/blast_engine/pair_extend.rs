@@ -40,7 +40,6 @@ use super::{
     COMPRESSION_RATIO, X_HIT_AHEAD,
 };
 use crate::algorithm::blastn::lookup::TwoStageLookup;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// What the steps of the offset pairs of one subject chunk read that is the same for every pair,
 /// besides the batch's word finder (`prelim_subject::ScanBatch` or `special_subject`'s copy, passed
@@ -139,18 +138,9 @@ pub(super) struct PairExtendState<'s, N> {
 /// `prelim_subject::prelim_chunk_hits`) the steps were an out-of-line function already (the scan
 /// calls them from 11 places).
 /// EXPERIMENT (LOSAT_X_BNEXTFIRST): the steps in one of two forms, chosen here once per batch
-/// (`extend_pairs_in`'s `EXT_FIRST`): a lookup hit's word extension before its context wherever
-/// NCBI's `s_BlastNaExtend` runs (a megablast table whose lookup width is below the word size: a
-/// word to extend), diagnostics included (they print and count in this order); else NCBI's own
-/// other forms (`s_BlastNaExtendDirect` for a width equal to the word size, `s_BlastSmallNaExtend`
-/// for the small-query table), which keep the order before the switch. With LOSAT_X_STATS the
-/// batches of each form are counted (`x_ext_first_print_summary`). The form `EXT_FIRST` has two
-/// instances (`extend_pairs_in`'s `DIAGS`): one whose diagnostics' flags are constants that are
-/// off, for a search that runs none of them, and one that reads them. Both do the same steps in
-/// the same order; the first exists so that the loop of a search without diagnostics compiles
-/// without their tests, as the form's one loop did before it also ran with diagnostics (with the
-/// tests in it, and `DiagHashTable::retrieve` then inlined into it, megablast took 0.4 % more
-/// instructions at one thread).
+/// (`extend_pairs_in`'s `EXT_FIRST`): a lookup hit's word extension before its context, for a
+/// megablast table whose lookup width is below the word size (a word to extend) and none of the
+/// diagnostics that print or count a hit before its extension; else the order before the switch.
 pub(super) fn extend_offset_pairs<N: NegSteps>(
     scan: &ScanBatch<'_>,
     x: &PairExtendInputs<'_>,
@@ -174,29 +164,15 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
         );
         return;
     }
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1052-1174
-    // (`s_BlastNaExtend`, where the lookup width is below the word size), :963-1030
-    // (`s_BlastNaExtendDirect`) and :1486-1593 (`s_BlastSmallNaExtend`)
-    let ext_first =
-        x_bn_ext_first() && x.small_na_word.is_none() && scan.word_length > scan.lut_word_length;
-    if crate::utils::xstats::on() {
-        X_FORM_BATCHES[usize::from(ext_first)].fetch_add(1, Ordering::Relaxed);
-    }
-    // No NCBI counterpart: the diagnostics that print or count a hit in the loop
-    // (`LOSAT_DEBUG_BLASTN`, its window, blastn traces).
-    let diags = scan.debug_enabled || scan.blastn_trace_enabled || scan.debug_window.is_some();
-    if ext_first && !diags {
-        extend_pairs_in::<true, false, N>(
-            scan,
-            x,
-            state,
-            offset_pairs,
-            offset_pairs_len,
-            scan_pause_ns,
-            track_scan_pause,
-        );
-    } else if ext_first {
-        extend_pairs_in::<true, true, N>(
+    let ext_first = x_bn_ext_first() && {
+        let form = x.small_na_word.is_none()
+            && scan.word_length > scan.lut_word_length
+            && !(scan.debug_enabled || scan.blastn_trace_enabled || scan.debug_window.is_some());
+        crate::utils::xreach::x_reach!("LOSAT_X_BNEXTFIRST", form);
+        form
+    };
+    if ext_first {
+        extend_pairs_in::<true, N>(
             scan,
             x,
             state,
@@ -206,7 +182,7 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
             track_scan_pause,
         );
     } else {
-        extend_pairs_in::<false, true, N>(
+        extend_pairs_in::<false, N>(
             scan,
             x,
             state,
@@ -218,34 +194,9 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
     }
 }
 
-// No NCBI counterpart: the batches of offset pairs that `extend_offset_pairs` took in each form
-// (index 1: `EXT_FIRST`, 0: the order before LOSAT_X_BNEXTFIRST), counted only where
-// LOSAT_X_STATS is set (`xstats::on`) for `x_ext_first_print_summary`; they change no value NCBI
-// computes.
-static X_FORM_BATCHES: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
-
-/// EXPERIMENT (LOSAT_X_BNEXTFIRST, LOSAT_X_STATS): the summary line `main` prints at exit once a
-/// batch of offset pairs was extended: `[X_STATS] BNEXTFIRST ext_first=<batches> other=<batches>`,
-/// the batches that `extend_offset_pairs` took with the word extension first (NCBI's
-/// `s_BlastNaExtend`) and in the order before the switch. No NCBI counterpart: it prints counters
-/// and changes no value NCBI computes.
-pub(super) fn x_ext_first_print_summary() {
-    if !crate::utils::xstats::on() {
-        return;
-    }
-    let [other, ext_first] = X_FORM_BATCHES.each_ref().map(|c| c.load(Ordering::Relaxed));
-    if ext_first + other > 0 {
-        crate::report::ostream::diag_line!(
-            "[X_STATS] BNEXTFIRST ext_first={ext_first} other={other}"
-        );
-    }
-}
-
-/// `extend_offset_pairs` in the form `EXT_FIRST` (LOSAT_X_BNEXTFIRST, there). Without `DIAGS` the
-/// diagnostics' flags (`debug_enabled`, `blastn_trace_enabled`, `debug_window`) are off as
-/// constants: the caller takes that instance only for a batch whose flags are all off.
+/// `extend_offset_pairs` in the form `EXT_FIRST` (LOSAT_X_BNEXTFIRST, there).
 #[inline(always)]
-fn extend_pairs_in<const EXT_FIRST: bool, const DIAGS: bool, N>(
+fn extend_pairs_in<const EXT_FIRST: bool, N>(
     scan: &ScanBatch<'_>,
     x: &PairExtendInputs<'_>,
     state: &mut PairExtendState<'_, N>,
@@ -303,10 +254,6 @@ fn extend_pairs_in<const EXT_FIRST: bool, const DIAGS: bool, N>(
         small_na_aligned_one_byte,
         ..
     } = scan;
-    // No NCBI counterpart: the diagnostics' flags, constants that are off without `DIAGS`.
-    let debug_enabled = DIAGS && debug_enabled;
-    let blastn_trace_enabled = DIAGS && blastn_trace_enabled;
-    let debug_window = if DIAGS { debug_window } else { None };
     // What the word extension of each pair reads (`word_extend_pair`, inline: its fields stay the
     // locals above).
     let word = WordExtend {
@@ -340,10 +287,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, const DIAGS: bool, N>(
     // up only once its word is found. The extension reads neither the context nor its bounds
     // (`word_extend_pair`: the query's sentinels stop it), so it gives the same words. The
     // small-query table's extension takes the context's bounds and keeps the order before the
-    // switch. The diagnostics (`LOSAT_DEBUG_BLASTN`, its window, blastn traces) print and count in
-    // the order of the form: with `EXT_FIRST` a hit whose word is not found is neither a window
-    // seed nor a traced seed, and the extension counters also count a word that the context's end
-    // then rejects.
+    // switch, and so do the diagnostics that print or count a hit before its extension.
     //
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1093-1139
     // (`s_BlastNaExtend`; the context is looked up later, in `s_BlastnDiagHashExtendInitialHit`

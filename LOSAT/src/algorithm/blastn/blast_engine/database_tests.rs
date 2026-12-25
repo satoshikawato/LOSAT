@@ -140,10 +140,12 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
     let whole = stored.nucleotide_blastna(0).unwrap();
     let masked =
         |position: usize| (1000..1100).contains(&position) || (2000..2024).contains(&position);
-    // The traceback's letters (EXPERIMENT LOSAT_X_BNTBRANGE: every sequence that is not damaged
-    // is decoded in the ranges of its kept HSPs first): on the ranges of a span over the whole
-    // sequence, and on the whole sequence decoded again after the traceback on the ranges of no
-    // span met a fence. `calls` counts the tracebacks on the whole sequence and on the ranges.
+    // The traceback's letters (EXPERIMENT LOSAT_X_BNTBRANGE: a sequence of at least
+    // `x_tb_range_min` bases that is not damaged is decoded in the ranges of its kept HSPs first;
+    // this one is shorter than the default 1 Mi, so its ranges run with `LOSAT_X_BNTBRANGEMIN=0`):
+    // on the ranges of a span over the whole sequence, and on the whole sequence decoded again
+    // after the traceback on the ranges of no span met a fence. `calls` counts the tracebacks on
+    // the whole sequence and on the ranges.
     for fence in [false, true] {
         let calls = [AtomicUsize::new(0), AtomicUsize::new(0)];
         let found = crate::utils::threading::with_search_pool(1, "blastn", |pool| {
@@ -170,9 +172,10 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
             )
         })
         .unwrap();
-        // The paths taken: the ranges (and the whole sequence after the fence), or with
-        // `LOSAT_X_BNTBRANGE=0` the whole sequence only.
-        let want = match (super::super::x_bn_tb_range(), fence) {
+        // The paths taken: the ranges (and the whole sequence after the fence), or below the
+        // minimum or with `LOSAT_X_BNTBRANGE=0` the whole sequence only.
+        let ranged = super::super::x_bn_tb_range() && length >= super::super::x_tb_range_min();
+        let want = match (ranged, fence) {
             (true, false) => [0, 1],
             (true, true) => [1, 1],
             (false, _) => [1, 0],
@@ -820,10 +823,11 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
     let entries = entries();
     // n02, n06 (every ambiguity code), n08 (all N), n12 (ambiguity at both ends).
     let listed: Vec<(u32, u32)> = vec![(1, 10), (5, 50), (7, 70), (11, 110)];
-    // EXPERIMENT LOSAT_X_BNTBRANGE (every sequence that is not damaged is decoded in the ranges
-    // of its kept HSPs first): on the ranges of a span over the whole sequence, and on the whole
-    // sequence decoded again after the traceback on the ranges of no span met a fence. `calls`
-    // counts the tracebacks on whole sequences and on ranges.
+    // EXPERIMENT LOSAT_X_BNTBRANGE (a sequence of at least `x_tb_range_min` bases that is not
+    // damaged is decoded in the ranges of its kept HSPs first; these are shorter than the default
+    // 1 Mi, so their ranges run with `LOSAT_X_BNTBRANGEMIN=0`): on the ranges of a span over the
+    // whole sequence, and on the whole sequence decoded again after the traceback on the ranges of
+    // no span met a fence. `calls` counts the tracebacks on whole sequences and on ranges.
     let span = |kept: &u32| vec![(0, entries[(*kept / 10) as usize].1.len())];
     for (threads, fence) in [1usize, 2, 4]
         .into_iter()
@@ -867,14 +871,20 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
             .map(|&ordinal| (ordinal, entries[ordinal as usize].1.clone()))
             .collect();
         assert_eq!(found, expected, "{threads} threads, fence {fence}");
-        // None of the four is damaged: each takes the ranges (and the whole sequence after the
-        // fence), or with `LOSAT_X_BNTBRANGE=0` the whole sequence only.
+        // None of the four is damaged: each of at least the minimum takes the ranges (and the
+        // whole sequence after the fence), a shorter one or each with `LOSAT_X_BNTBRANGE=0` the
+        // whole sequence only.
         let n = listed.len();
-        let want = match (super::super::x_bn_tb_range(), fence) {
-            (true, false) => [0, n],
-            (true, true) => [n, n],
-            (false, _) => [n, 0],
+        let ranged = if super::super::x_bn_tb_range() {
+            let min = super::super::x_tb_range_min();
+            listed
+                .iter()
+                .filter(|&&(ordinal, _)| entries[ordinal as usize].1.len() >= min)
+                .count()
+        } else {
+            0
         };
+        let want = [n - ranged + if fence { ranged } else { 0 }, ranged];
         assert_eq!(
             calls.each_ref().map(|c| c.load(Relaxed)),
             want,

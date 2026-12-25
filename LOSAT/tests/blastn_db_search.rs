@@ -147,10 +147,10 @@ fn a_database_search_gives_the_same_report_at_every_thread_count() {
 // LOSAT_X_BNDECODE (`src/seqdb/volume.rs` `x_blastna_by_byte`): a database sequence's BLASTNA
 // letters made four bases per stored byte give the reports of the decode one base at a time
 // (`LOSAT_X_BNDECODE=0`), for the whole decode of the preliminary search and, with
-// `LOSAT_X_BNTBRANGE=0`, of the traceback, and for the traceback's decode of ranges (the
-// default). The database is EDL933 (5.5 Mb, 2,466 ambiguity runs of 11 codes, as makeblastdb
-// stores them); the queries are its letters around 24 of those runs, the runs written as `A`, so
-// the alignments cross them and `sseq` prints their codes.
+// `LOSAT_X_BNTBRANGE=0`, of the traceback, and for the traceback's decode of ranges (the default
+// for a sequence of 1 MiB or more). The database is EDL933 (5.5 Mb, 2,466 ambiguity runs of 11
+// codes, as makeblastdb stores them); the queries are its letters around 24 of those runs, the
+// runs written as `A`, so the alignments cross them and `sseq` prints their codes.
 #[test]
 fn the_by_byte_decode_gives_the_reports_of_the_decode_by_base() {
     let dir = temp_dir("decode");

@@ -754,6 +754,18 @@ impl GiIndex {
     }
 }
 
+/// The files that the opening of the GI mask `name` keeps (`GiMaskFiles::open`), whose files are
+/// looked for along `search`: its index and offset files and the data files that its index names
+/// (`read_num_vols`; none where the index is not found or not of version 1, whose opening fails).
+/// Only the first 8 bytes of the index are read; no file is kept.
+pub(super) fn mask_files(name: &[u8], search: &SearchPath) -> usize {
+    let index = [name, b".", EXTENSIONS[0].as_bytes()].concat();
+    search
+        .resolve_file(&index)
+        .and_then(|path| read_num_vols(&path_of_bytes(&path)))
+        .map_or(0, |vols| 2 + usize::try_from(vols).unwrap_or(0))
+}
+
 /// The GI masks of a database whose alias file names them (`CSeqDBGiMask`): one algorithm per
 /// name of `MASKLIST`, with ids 0 to N-1 in its order.
 #[derive(Debug)]
@@ -788,23 +800,15 @@ impl GiMasks {
         }
     }
 
-    /// The files that the openings of the masks not open yet keep (`GiMaskFiles::open`): for each
-    /// name its index and offset files and the data files that its index names (`read_num_vols`;
-    /// none where the index is not found or not of version 1, whose opening fails). Only the
-    /// first 8 bytes of each index are read; no file is kept.
+    /// The files that the openings of the masks not open yet keep (`GiMaskFiles::open`, counted
+    /// by `mask_files`).
     pub(super) fn unopened_files(&self) -> usize {
         self.names
             .iter()
             .zip(self.opened.iter())
             .filter(|(_, opened)| opened.get().is_none())
-            .map(|(name, _)| {
-                let index = [name.as_slice(), b".", EXTENSIONS[0].as_bytes()].concat();
-                self.search
-                    .resolve_file(&index)
-                    .and_then(|path| read_num_vols(&path_of_bytes(&path)))
-                    .map_or(0, |vols| 2 + usize::try_from(vols).unwrap_or(0))
-            })
-            .sum()
+            .map(|(name, _)| mask_files(name, &self.search))
+            .fold(0, usize::saturating_add)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbgimask.hpp:99-105

@@ -275,13 +275,18 @@ impl Volume {
     }
 
     /// The files that the opening of the volume's columns keeps open (`columns`: the index file and
-    /// one data file of each), 0 once they are open (they are then below the room's first
-    /// descriptor). It looks for the files as the opening does and opens none.
+    /// one data file of each). It looks for the files as the opening does and opens none.
+    pub(super) fn column_files(&self) -> usize {
+        2 * column::found_columns(&self.base, self.index.seqtype)
+    }
+
+    /// `column_files`, 0 once the columns are open (they are then below the room's first
+    /// descriptor).
     pub(super) fn unopened_column_files(&self) -> usize {
         if self.columns.get().is_some() {
             return 0;
         }
-        2 * column::found_columns(&self.base, self.index.seqtype)
+        self.column_files()
     }
 
     /// The column titled `BlastDb/MaskData` (`CSeqDBVol::GetColumnId`), if the volume has one.

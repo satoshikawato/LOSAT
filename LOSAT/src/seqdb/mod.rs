@@ -1534,6 +1534,19 @@ pub(crate) enum SearchProfiles {
 pub(crate) const DOMAIN_FILES: usize =
     volume::OPEN_FILES + volume::ON_DEMAND_FILES + taxdb::ON_DEMAND_FILES + rps::PROFILE_FILES;
 
+/// The volume of `open` (volumes in the database's order) whose path without extension is
+/// `volume_name`, which a name of a `-db` list opened alone opens again (`SeqDb::open_tree`).
+fn held_volume<'v>(open: &'v [Volume], volume_name: &[u8]) -> Option<&'v Volume> {
+    open.binary_search_by(|volume| {
+        alias::volume_order(
+            &crate::utils::os_bytes::path_bytes(volume.base()),
+            volume_name,
+        )
+    })
+    .ok()
+    .map(|at| &open[at])
+}
+
 // No NCBI counterpart: NCBI's formatter reads the files of each name again.
 /// What the opening of a `-db` list has read that the opening of each of its names alone reads
 /// too, beside the index files of its volumes: the alias files, and the volumes that the LMDB
@@ -1542,6 +1555,9 @@ pub(crate) const DOMAIN_FILES: usize =
 struct OpenedNames {
     trees: alias::NameTrees,
     lmdb: filter::LmdbLists,
+    /// The names that the reports open alone (`alias::report_names`), a name given twice twice:
+    /// what the room for the search's files counts of their openings (`SeqDb::name_files`).
+    names: Vec<Vec<u8>>,
 }
 
 impl NamesRead {
@@ -2406,7 +2422,11 @@ impl SeqDb {
         let mut lmdb = (!trees.is_empty()).then(filter::LmdbLists::default);
         let mut db = Self::open_resolved(tree, name, seqtype, path, uses, &[], lmdb.as_mut())?;
         if let Some(lmdb) = lmdb {
-            db.opened_names = std::sync::Mutex::new(Some(Box::new(OpenedNames { trees, lmdb })));
+            db.opened_names = std::sync::Mutex::new(Some(Box::new(OpenedNames {
+                trees,
+                lmdb,
+                names: alias::report_names(name),
+            })));
         }
         Ok(db)
     }
@@ -3326,15 +3346,9 @@ impl SeqDb {
             uses.max(OPEN_USES)
         };
         for volume_name in &tree.volumes {
-            let at = open.binary_search_by(|volume| {
-                alias::volume_order(
-                    &crate::utils::os_bytes::path_bytes(volume.base()),
-                    volume_name,
-                )
-            });
-            let volume = match at {
-                Ok(at) => open[at].open_again(),
-                Err(_) => Volume::open(&path_of_bytes(volume_name), seqtype)?,
+            let volume = match held_volume(open, volume_name) {
+                Some(held) => held.open_again(),
+                None => Volume::open(&path_of_bytes(volume_name), seqtype)?,
             };
             volume.index().require_open(uses)?;
             counts.push(volume.ncbi_num_oids());
@@ -4165,6 +4179,8 @@ impl SeqDb {
     /// - with a database mask (`masked`: `-db_soft_mask`, `-db_hard_mask`) the files of the masks
     ///   that are not open yet (`unopened_mask_files`), which a name of an algorithm opens where
     ///   the search makes its formatter;
+    /// - the files that the reports' opening of each name of a `-db` list alone opens there
+    ///   (`name_files`);
     /// - the files of the RPS profiles or of deltablast's domain database (`profiles`).
     pub(crate) fn on_demand_files(&self, masked: bool, profiles: SearchProfiles) -> usize {
         let volumes = self.volumes.len();
@@ -4182,7 +4198,91 @@ impl SeqDb {
             .saturating_mul(volumes)
             .saturating_add(taxdb::ON_DEMAND_FILES)
             .saturating_add(masks)
+            .saturating_add(self.name_files(masked))
             .saturating_add(profiles)
+    }
+
+    /// The files that the reports' opening of each name of a `-db` list alone opens where the
+    /// search makes its formatter (`read_name_records`), counted from what the opening of the list
+    /// read (`OpenedNames`; a name whose nodes it does not hold is looked for again, as that
+    /// opening does), with `masked` as in `on_demand_files`:
+    /// - with `masked`, the GI masks of each name whose alias file names them (`MASKLIST`,
+    ///   `gi_mask::mask_files`), once for each time the list gives the name: its record keeps
+    ///   them, and the formatter opens them (`name_mask_details`);
+    /// - the most files that the opening of one name holds until the next name's: the index file
+    ///   of each of its volumes where the volume opened again reads its arrays from that file
+    ///   (`Volume::open_again`, `IndexFile::holds_offsets`) or where the database does not hold
+    ///   the volume, and with `masked`, where the name has no GI masks, the files of its volumes'
+    ///   mask columns, which the name's table of algorithms opens (`Volume::column_files`).
+    ///
+    /// Once the records are read, the GI masks of their tables that are not open yet; 0 for a
+    /// database of one name, which is its own record.
+    fn name_files(&self, masked: bool) -> usize {
+        if let Some(read) = self.names_read.get() {
+            if read.list.is_none() {
+                return 0;
+            }
+            return self
+                .name_records()
+                .iter()
+                .filter_map(|record| match &record.mask_algorithms {
+                    Some(Ok(table)) => table.gi_masks(),
+                    Some(Err(_)) | None => None,
+                })
+                .map(gi_mask::GiMasks::unopened_files)
+                .fold(0, usize::saturating_add);
+        }
+        let opened = self
+            .opened_names
+            .lock()
+            .expect("the files that the opening of the list read");
+        let Some(opened) = opened.as_deref() else {
+            return 0;
+        };
+        let path = match &self.search_path {
+            Some(path) => path.clone(),
+            None => SearchPath::current_dir(),
+        };
+        let volume =
+            |at: usize| crate::utils::os_bytes::path_bytes(self.volumes[at].base()).into_owned();
+        let mut kept = 0usize;
+        let mut one_name = 0usize;
+        for one in &opened.names {
+            let Some(tree) = opened
+                .trees
+                .tree(one, &volume)
+                .or_else(|| alias::resolve_in(one, self.seqtype, &path).ok())
+            else {
+                continue;
+            };
+            if let (true, Some(masks)) = (masked, &tree.gi_masks) {
+                kept = masks
+                    .iter()
+                    .map(|mask| gi_mask::mask_files(mask, &path))
+                    .fold(kept, usize::saturating_add);
+            }
+            let columns = masked && tree.gi_masks.is_none();
+            let mut held = 0usize;
+            for volume_name in &tree.volumes {
+                let (index, column_files) = match held_volume(&self.volumes, volume_name) {
+                    Some(volume) => (
+                        !volume.index().holds_offsets(),
+                        columns.then(|| volume.column_files()),
+                    ),
+                    None => (
+                        true,
+                        columns.then(|| {
+                            2 * column::found_columns(&path_of_bytes(volume_name), self.seqtype)
+                        }),
+                    ),
+                };
+                held = held
+                    .saturating_add(usize::from(index))
+                    .saturating_add(column_files.unwrap_or(0));
+            }
+            one_name = one_name.max(held);
+        }
+        kept.saturating_add(one_name)
     }
 
     /// The files that the masks of the database keep once open and that are not open yet: those

@@ -3683,8 +3683,8 @@ pub(super) const SEQID_LISTED_DEFLINES: &str = "a subject Bioseq with definition
 /// Whether the `use_this_seqid` strings `seqids` of a subject's Seq-align
 /// (`ReadAlign::use_this_seqids`) name each of its definition lines `lines`, as
 /// `CAlignFormatUtil::MatchSeqInSeqList` tests a line: `gi:N` a line whose first GI (`FindGi`) is
-/// N, `seqid:ID` one whose best id's `GetLabel` with the version (a `general` id's tag, else
-/// `GetSeqIdString(true)`) is ID. An empty list names every line: NCBI's reports read the list
+/// N, `seqid:ID` one whose best id's `GetLabel` with the version (a `general` id's tag, else its
+/// id string with the version) is ID. An empty list names every line: NCBI's reports read the list
 /// only where it is not empty. A list that names each line leaves the reports as they are
 /// without it (outfmt 0's heading shows each line, the description line and the organism report
 /// find the line by the list where they else find it by the Seq-align's id, the one line of a

@@ -354,6 +354,55 @@ class CheckTests(unittest.TestCase):
             code, text = tree.run()
         self.assertEqual(code, 0, text)
 
+    def split_tree(self, core_lib: str, core_tests: str | None, track_support: bool = True) -> CrateTree:
+        """LOSAT/ with a nested package LOSAT/core whose files reach `LOSAT/tests/support/mod.rs`, one
+        test support module that losat's test target uses too (library DECISIONS 58, 2026-12-25)."""
+        core_manifest = cargo_toml(PATTERNS).replace('name = "demo"', 'name = "demo-core"')
+        files = {"src/lib.rs": "", "tests/fixtures.rs": "mod support;\n", "tests/support/mod.rs": "mod rows;\n",
+                 "tests/support/rows.rs": "", "core/Cargo.toml": core_manifest, "core/src/lib.rs": core_lib}
+        if core_tests is not None:
+            files["core/src/tests.rs"] = core_tests
+        tree = CrateTree(files)
+        if track_support:
+            subprocess.run(["git", "-C", str(tree.root), "add", "--", "LOSAT/tests/support/mod.rs"], check=True,
+                           env={**os.environ, **ISOLATED_GIT})
+        return tree
+
+    def test_a_test_only_path_out_of_an_unpackaged_file_may_leave_the_package(self) -> None:
+        out = '#[path = "../../tests/support/mod.rs"]\nmod support;\n'
+        with self.split_tree("#[cfg(test)]\nmod tests;\n", out) as tree:
+            code, text = tree.run()
+        self.assertEqual(code, 0, text)
+        self.assertIn("LOSAT/core: 2 files packaged;", text)
+        self.assertIn("; test-only modules outside it: LOSAT/tests/support/mod.rs", text)
+        # The file there is walked as losat's: its child is reached, none is unresolved.
+        self.assertNotIn("rows", text)
+
+    def test_a_path_out_of_the_package_fails_from_a_packaged_file_or_the_build(self) -> None:
+        out = '#[path = "../../tests/support/mod.rs"]\nmod support;\n'
+        cases = {
+            # The declaring file is packaged (lib.rs), the module only for tests.
+            "packaged": ("#[cfg(test)]\n" + out, None,
+                         "LOSAT/core/src/lib.rs:3: mod support (#[path] to LOSAT/tests/support/mod.rs) leads out "
+                         "of the package LOSAT/core and LOSAT/core/src/lib.rs is packaged"),
+            # The build reads it.
+            "build": (out, None, "LOSAT/core/src/lib.rs:2: mod support (#[path] to LOSAT/tests/support/mod.rs) "
+                               "leads out of the package LOSAT/core and the build reads it"),
+        }
+        for label, (lib, tests, finding) in cases.items():
+            with self.subTest(label), self.split_tree(lib, tests) as tree:
+                code, text = tree.run()
+                self.assertEqual(code, 1, text)
+                self.assertIn(finding, text)
+                self.assertIn("the published crate would not have the file", text)
+                self.assertIn("crate test-file check: 1 findings", text)
+        # A file Git does not track there is no file of the repository: the old finding.
+        with self.split_tree("#[cfg(test)]\nmod tests;\n", out, track_support=False) as tree:
+            code, text = tree.run()
+        self.assertEqual(code, 1, text)
+        self.assertIn("LOSAT/core/src/tests.rs:2: mod support (looked for ../tests/support/mod.rs): the check finds "
+                      "no such file in Git", text)
+
     def test_a_declaration_without_a_file_fails(self) -> None:
         with CrateTree({"src/lib.rs": "mod missing;\n"}) as tree:
             code, text = tree.run()

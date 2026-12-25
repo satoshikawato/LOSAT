@@ -26,7 +26,12 @@ path (also `concat!(env!("CARGO_MANIFEST_DIR"), "...")`). It fails
 - when a target that `Cargo.toml` declares (`[lib] path`, `[[bin]]`, `[[example]]`, `[[test]]`,
   `[[bench]]`) has no file at its `path`, or, without one, where Cargo looks for its name: Cargo
   cannot build the target;
-- when a `mod` declaration has no file.
+- when a `mod` declaration has no file. A `mod` whose `#[path]` leads out of its package (to a
+  file Git tracks) is allowed when only tests read it and its declaring file is not packaged: one
+  test support module that the tests of two packages use (`LOSAT/tests/case_table_support/`, read
+  by core's unit tests and losat's `tests/masker_fixtures.rs`; library DECISIONS 58,
+  2026-12-25). The check walks that file in the package it lies in. Out of a packaged file, or
+  when the build reads it, such a `mod` fails: the published crate would not have the file.
 
 A package that is published (no `publish = false` in its `Cargo.toml`: `losat`) is checked against
 its `exclude` too. crates.io refuses a `.crate` file over 10 MiB (the "Crate size" step of ci.yml).
@@ -64,7 +69,7 @@ import subprocess
 import sys
 import tomllib
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
@@ -506,9 +511,21 @@ class Reach:
     via: str  # the first declaration that reached it, `file:line`
 
 
-def walk(crate: Path, files: set[str], roots: Sequence[str]) -> tuple[dict[str, Reach], list[str], int]:
+@dataclass(frozen=True)
+class Leaving:
+    """A `mod` whose `#[path]` leads out of its package (the check does not walk the file there)."""
+    via: str  # the declaring file, relative to the package
+    line: int
+    name: str
+    target: str  # relative to the package: it starts with `../`
+    build: bool  # the build reads it (reached outside `#[cfg(test)]` from a crate root)
+
+
+def walk(crate: Path, files: set[str], roots: Sequence[str],
+         leaving: list[Leaving] | None = None) -> tuple[dict[str, Reach], list[str], int]:
     """Every file reached from the roots, whether the build reads it, the unresolved declarations,
-    and the number of includes whose path is not a string the check reads."""
+    and the number of includes whose path is not a string the check reads. With `leaving`, a `mod`
+    whose `#[path]` leads out of the package goes there instead of to the unresolved ones."""
     reach: dict[str, Reach] = {}
     mod_rs: dict[str, bool] = {}
     parsed: dict[str, tuple[list[Edge], int]] = {}
@@ -530,6 +547,10 @@ def walk(crate: Path, files: set[str], roots: Sequence[str]) -> tuple[dict[str, 
             if edge.kind == "mod":
                 candidates = module_candidates(path, mod_rs[path], edge)
                 target = next((c for c in candidates if c in files), None)
+                if target is None and leaving is not None and edge.path_attr is not None \
+                        and candidates[0].startswith("../"):
+                    leaving.append(Leaving(path, edge.line, edge.name, candidates[0], build))
+                    continue
                 if target is None:
                     unresolved.append(f"{via}: mod {edge.name} (looked for {', '.join(candidates)})")
                     continue
@@ -574,7 +595,9 @@ def check(root: Path) -> tuple[list[str], str, list[str]]:
     # The packages to check are Git's own: an untracked tree (`cargo vendor`'s `vendor/`, a scratch
     # copy) is not the repository's. Any package directory, tracked or not, is a nested package's
     # files' owner, as Cargo's package list has it.
-    found = packages(root, tracked_files(root))
+    tracked = tracked_files(root)
+    tracked_set = set(tracked)
+    found = packages(root, tracked)
     package_dirs = [d for d, _ in packages(root, repo, lenient=True)]
     if not found:
         raise ValueError("no Cargo.toml with a [package] in Git's files (is --root the repository root?)")
@@ -595,8 +618,10 @@ def check(root: Path) -> tuple[list[str], str, list[str]]:
         if not roots:
             raise ValueError(f"{name('Cargo.toml')}: no crate root found")
         targets = test_roots(manifest, file_set)
-        reach, unresolved, crate_unread = walk(root / crate, file_set, roots)
-        test_reach, test_unresolved, _ = walk(root / crate, file_set, targets)
+        leaving: list[Leaving] = []
+        test_leaving: list[Leaving] = []
+        reach, unresolved, crate_unread = walk(root / crate, file_set, roots, leaving)
+        test_reach, test_unresolved, _ = walk(root / crate, file_set, targets, test_leaving)
         unread += crate_unread
         findings += [f"{name('Cargo.toml')}: {missing}: Cargo cannot build the target; fix its `path` or name, "
                      f"or add the file"
@@ -621,6 +646,29 @@ def check(root: Path) -> tuple[list[str], str, list[str]]:
                 else:
                     findings.append(f"{name(path)}\tthe build reads it ({r.via}) but it is not in the package "
                                     f"(outside the crate, or not in Git)")
+        # A test-only `#[path]` out of the package (library DECISIONS 58, 2026-12-25): allowed when
+        # the declaring file is not packaged and the target is a file Git tracks (one copy of a test
+        # support module that two packages' tests use); the published crate has neither file. Its
+        # file is walked as a file of the package it lies in. A test target's modules are test-only.
+        out_of: dict[tuple[str, int, str], Leaving] = {}
+        for edge in leaving + [replace(e, build=False) for e in test_leaving]:
+            key = (edge.via, edge.line, edge.target)
+            if key not in out_of or edge.build:
+                out_of[key] = edge
+        outside = []
+        for _, edge in sorted(out_of.items()):
+            target = posixpath.normpath(posixpath.join(crate, edge.target))
+            if target.startswith("../") or target not in tracked_set:
+                findings.append(f"{name(edge.via)}:{edge.line}: mod {edge.name} (looked for {edge.target}): the "
+                                f"check finds no such file in Git; fix the declaration or teach the check its form")
+            elif edge.build or edge.via in in_package:
+                why = "the build reads it" if edge.build else f"{name(edge.via)} is packaged"
+                findings.append(f"{name(edge.via)}:{edge.line}: mod {edge.name} (#[path] to {target}) leads out of "
+                                f"the package {crate or '.'} and {why}: the published crate would not have the "
+                                f"file; move it into the package, or declare it only in tests of a file that "
+                                f"`exclude` leaves out")
+            else:
+                outside.append(target)
         for path in files:
             if not path.endswith(".rs"):
                 continue
@@ -643,10 +691,12 @@ def check(root: Path) -> tuple[list[str], str, list[str]]:
                          + ", ".join(f"{pattern} {count}" for pattern, count in by_pattern.most_common())
                          + f"); the {len(targets)} test targets reach the other "
                          f"{sum(1 for p in excluded if p.endswith('.rs') and p in test_reach and p not in reach)} "
-                         f".rs files left out")
+                         f".rs files left out"
+                         + (f"; test-only modules outside it: {', '.join(outside)}" if outside else ""))
         else:
             parts.append(f"{crate or '.'} (not published): the {len(roots)} crate roots and {len(targets)} test "
-                         f"targets reach its {sum(1 for p in files if p.endswith('.rs'))} .rs files")
+                         f"targets reach its {sum(1 for p in files if p.endswith('.rs'))} .rs files"
+                         + (f"; test-only modules outside it: {', '.join(outside)}" if outside else ""))
     summary = (f"crate test-file check: {'; '.join(parts)}; includes of a computed path, not followed: {unread}")
     return findings, summary, packaged_files
 

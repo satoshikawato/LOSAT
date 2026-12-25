@@ -185,6 +185,25 @@ test.describe('ParameterField', () => {
     }
   });
 
+  // Steps MAINCLEAR1 and CLEARFIX1 (line WPUB-COLTITLE, 2026-12-25): "Use Counts file", which goes with the conflict's
+  // line as it is pressed, gives its focus to the row's Choose file… (ParameterField's useCountsFile: on dev since #2151,
+  // which this test checks by keys; on main since the port of #2362, before which the focus fell to the page's body).
+  test('"Use Counts file" gives its focus to the row\'s Choose file…', async ({ page }) => {
+    await openSearch(page);
+    await program(page, 'blastn');
+    await paste(page, 'query', '>q\nACGTACGTACGTACGTACGTACGTACGT\n');
+    await page.getByTestId('subject-source-database').check();
+    await page.getByTestId('subject-db-files-input').setInputFiles(database('a5'));
+    for (const key of KEYS) {
+      await taxidConflict(page);
+      await press(page, page.getByTestId('param-window_masker_db-use-file'), key, 'param-window_masker_db-choose');
+      await expect(page.getByTestId('param-window_masker_db-no-taxid-conflict'), key).toHaveCount(0);
+      await expect(page.getByTestId('param-window_masker_db-by'), key).toHaveValue('file');
+      await tabForward(page);
+      expect(await focusedName(page), key).toBe('param-window_masker_db-make-counts');
+    }
+  });
+
   test('-no_taxid_expansion, unchecked while the Taxonomy ID is set, gives its focus to the note that says it is unavailable', async ({
     page,
   }) => {

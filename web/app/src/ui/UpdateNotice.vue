@@ -1,12 +1,13 @@
 <script setup lang="ts">
 // A new version of LOSAT, in the System notices (requirement REQ-17): nothing is downloaded, and nothing reloads, without
 // a press of the user. A screen reader is told each step once, not the download's progress.
-import { computed, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { AttentionState } from '../application/attention';
 import type { UpdateState } from '../application/release';
 import { announce } from './announcer';
 import { formatBytes } from './format';
 import { updateText } from './release-text';
+import { useKeepFocus } from './useKeepFocus';
 
 const props = defineProps<{ update: UpdateState; work: Pick<AttentionState, 'busy' | 'selfTest' | 'workOpen'> }>();
 defineEmits<{ update: []; cancel: []; reload: []; later: [] }>();
@@ -18,10 +19,17 @@ watch(
   (kind) => announce(text.value, kind === 'failed' ? 'alert' : 'status'),
   { immediate: true },
 );
+/**
+ * A step of the update replaces the button that held the focus (Update by Cancel; Cancel, as it is pressed or as the
+ * download ends or fails, by Update or Reload): the focus goes to the notice's next button (WA2-AX-04). When none comes
+ * (Reload pressed) or the notice goes (Later), the System notices give it to the main tabs (AppView).
+ */
+const root = ref<HTMLElement | null>(null);
+useKeepFocus(root, () => root.value?.querySelector('button')?.focus());
 </script>
 
 <template>
-  <div class="update-notice" :class="update.kind === 'failed' ? 'warning' : 'notice'" data-testid="update-notice">
+  <div ref="root" class="update-notice" :class="update.kind === 'failed' ? 'warning' : 'notice'" data-testid="update-notice">
     <span class="update-text">{{ text }}</span>
     <template v-if="offered">
       <button type="button" data-testid="update" @click="$emit('update')">Update</button>

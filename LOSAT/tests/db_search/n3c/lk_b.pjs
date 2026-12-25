@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "lk_b",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "lk_b.fa",
+  "number-of-letters": 220,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-22T11:34:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49628,
+  "bytes-to-cache": 318,
+  "files": [
+    "lk_b.pdb",
+    "lk_b.phr",
+    "lk_b.pin",
+    "lk_b.pog",
+    "lk_b.pos",
+    "lk_b.pot",
+    "lk_b.psq",
+    "lk_b.ptf",
+    "lk_b.pto"
+  ]
+}

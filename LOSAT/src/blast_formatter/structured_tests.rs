@@ -330,11 +330,13 @@ fn hit_positions_past_int4_are_their_values() {
                     letters: RowSource::Held(QUERY, q0),
                     size: q0 + 12,
                     protein: false,
+                    gap_letters: false,
                 },
                 subject: RowSequence {
                     letters: RowSource::Held(SUBJECT, s0),
                     size: s0 + 12,
                     protein: false,
+                    gap_letters: false,
                 },
                 codes: codes.display_for_widths(ds.widths),
             };
@@ -372,6 +374,53 @@ fn hit_positions_past_int4_are_their_values() {
             assert_eq!(xml.srow, srow, "{s0}");
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:410-412
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:433-435
+/// No mask position lies in a query row (`query_row_holds_no_position`, `XmlHsp::query_step` 0)
+/// whose `GetSeqStart` is past its `GetSeqStop` as NCBI's `TSignedSeqPos`: a row that ends at
+/// 2^31 or past it (its stop as an `int` is negative; at 2^32 or more, below its start) and a row
+/// whose segments run from its high end without a minus strand. A row that ends at 2^31 - 1
+/// holds its positions.
+#[test]
+fn a_query_row_ending_at_2_31_or_past_holds_no_position() {
+    use crate::report::serial::seqalign::Strand;
+    // The query row's `GetSeqStop` and whether it holds no position.
+    let holds_none = |starts: &[SubjectPos], lens: &[u32], query_width: u32| {
+        let ds = PairDenseg::new(
+            starts,
+            lens.iter().copied(),
+            [Strand::Plus; 2],
+            [query_width, 1],
+        );
+        let denseg = Denseg::pair(
+            [SeqKey::Query, SeqKey::Subject(0)],
+            ds.stored_starts(),
+            ds.lens(),
+            ds.strands,
+            ds.widths,
+            ds.first_minus,
+        );
+        let mut bufs = MapBuffers::default();
+        let aln = AlnMap::new_in(&denseg, &mut bufs).expect("a two-row Dense-seg");
+        (aln.seq_stop(0), query_row_holds_no_position(&aln))
+    };
+    let edge: SubjectPos = 1 << 31;
+    assert_eq!(
+        holds_none(&[edge - 12, 0], &[12], 1),
+        ((1 << 31) - 1, false)
+    );
+    // NCBI's `int` of the stop 2^31 is -2^31.
+    assert_eq!(holds_none(&[edge - 12, 0], &[13], 1), (1 << 31, true));
+    // A row of codons from 2^31 - 1 whose stop is 2^32 + 2^30 - 2: NCBI's `TSeqPos` of it,
+    // 2^30 - 2, is below the start.
+    assert_eq!(
+        holds_none(&[edge - 1, 0], &[1 << 30], 3),
+        ((1 << 32) + (1 << 30) - 2, true)
+    );
+    // Segments from the high end on the plus strand: it starts at 100 and stops at 14.
+    assert_eq!(holds_none(&[100, 0, 10, 5], &[5, 5], 1), (14, true));
 }
 
 // A made HSP (`OwnedHsp`, one per HSP of a query's `HitData`) keeps dev's 120 bytes with its

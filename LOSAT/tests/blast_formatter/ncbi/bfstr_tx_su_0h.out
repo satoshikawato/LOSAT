@@ -1,0 +1,141 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>TBLASTX 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set.
+           3 sequences; 1,000 total letters
+
+
+
+<b>Query=</b> q1 query one
+
+Length=120
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+s1 subject one                                                        <a href=#Subject_1>96.8</a>    1e-25  1
+
+
+><a name=Subject_1></a> s1 subject one
+Length=400
+
+ Score = 96.8 bits (205),  Expect = 1e-25
+ Identities = 39/39 (100%), Positives = 39/39 (100%), Gaps = 0/39 (0%)
+ Frame = +2/+3
+
+Query  2    AVGYCPSNPLSL<font color="#000000">srhglvpti</font>YCYETLDLPAMLSAAISR  118
+            AVGYCPSNPLSLSRHGLVPTIYCYETLDLPAMLSAAISR
+Sbjct  102  AVGYCPSNPLSLSRHGLVPTIYCYETLDLPAMLSAAISR  218
+
+
+ Score = 96.8 bits (205),  Expect = 1e-25
+ Identities = 38/39 (97%), Positives = 38/39 (97%), Gaps = 0/39 (0%)
+ Frame = +3/+1
+
+Query  3    QLGIVRAIRYP*VDTVSCPQYTVMR<font color="#000000">hwicqqc*a</font>PPFLE  119
+            QLGIVRAIRYP*VDTVSCP YTVMRHWICQQC*APPFLE
+Sbjct  103  QLGIVRAIRYP*VDTVSCPPYTVMRHWICQQC*APPFLE  219
+
+
+ Score = 93.6 bits (198),  Expect = 1e-24
+ Identities = 2/39 (5%), Positives = 8/39 (21%), Gaps = 0/39 (0%)
+ Frame = -2/+1
+
+Query  119  L*KWRRLTLLA<font color="#000000">npmshnsil</font>WARDRVYLRIADCSDNTQL  3
+                 R        + +   +   R ++     +     
+Sbjct  103  QLGIVRAIRYP*VDTVSCPPYTVMRHWICQQC*APPFLE  219
+
+
+ Score = 93.6 bits (198),  Expect = 1e-24
+ Identities = 1/39 (3%), Positives = 8/39 (21%), Gaps = 0/39 (0%)
+ Frame = -3/+3
+
+Query  118  SRNGGA*HCWQIQCLITVYCGHETVST*G*RIARTIPNC  2
+            +      +   +     V   +   +     +     + 
+Sbjct  102  AVGYCPSNPLSLSRHGLVPTIYCYETLDLPAMLSAAISR  218
+
+
+ Score = 91.8 bits (194),  Expect = 4e-24
+ Identities = 2/40 (5%), Positives = 9/40 (23%), Gaps = 0/40 (0%)
+ Frame = -1/+2
+
+Query  120  SLEMAALNIAGKSNVS<font color="#000000">*qyivgtr</font>PCLLKDSGLLGQYPTA  1
+               + +   A       +        +   S +  ++   
+Sbjct  101  RSWVLSEQSAILK*TRSRAHHILL*DIGFASNVKRRHF*R  220
+
+
+ Score = 87.2 bits (184),  Expect = 8e-23
+ Identities = 39/40 (98%), Positives = 40/40 (100%), Gaps = 0/40 (0%)
+ Frame = +1/+2
+
+Query  1    RSW<font color="#000000">vlseqsa</font>ILK*TRSRAHNILL*DIGFASNVKRRHF*R  120
+            RSWVLSEQSAILK*TRSRAH+ILL*DIGFASNVKRRHF*R
+Sbjct  101  RSWVLSEQSAILK*TRSRAHHILL*DIGFASNVKRRHF*R  220
+
+
+ Score = 12.5 bits (21),  Expect = 2.6
+ Identities = 1/15 (7%), Positives = 1/15 (7%), Gaps = 0/15 (0%)
+ Frame = -3/+2
+
+Query  79   CLITVYCGHETVST*  35
+                        S  
+Sbjct  344  SRRRRPVPRADSSQA  388
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 7566
+
+
+<b>Query=</b> q2 query two
+
+Length=100
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 7566
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 1,000
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

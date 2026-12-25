@@ -1,0 +1,4 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:q1	LN:120
+@PG	ID:0	VN:2.17.0+	CL:/home/losatbench/losat-bench/tools/vendor/blast/ncbi-blast-2.17.0+/bin/blastn -query tests/fasta/outfmt0/pd_subjid_q.fna -subject tests/fasta/outfmt0/pd_ord_o7_n.fna -parse_deflines -outfmt 17 	PN:blastn
+BL_ORD_ID:7	0	q1	1	255	100H120M180H	*	0	0	*	*	AS:i:117	EV:f:1.82103e-61	NM:i:0	PI:f:99.17	BS:f:217.178

@@ -205,23 +205,28 @@ fn prot_v4_at_the_page_end(
 }
 
 /// A total length of 0 makes the statistics read the length of OID 0 (`BLAST_GapAlignSetUp`),
-/// which BLASTP takes where it opens its database (line RG item T8n): with the header array and
-/// the start of OID 0 inside the page and its end past it, the open refuses that read with the
-/// one text of a read past the page (NCBI BLAST+ 2.17.0 reads memory past its mapping there);
-/// the same file with its total opens. With only the last offset past the page, the statistics
-/// hold the length of OID 0 and 1 sequence, as NCBI's setup does.
+/// which BLASTP takes where NCBI makes its formatter (`read_at_formatter`; line RG item T8n,
+/// line D35-E1), not where it opens its database: with the header array and the start of OID 0
+/// inside the page and its end past it, the open succeeds and the reads at the formatter refuse
+/// that read with the one text of a read past the page (NCBI BLAST+ 2.17.0 reads memory past its
+/// mapping there); the same file with its total opens. With only the last offset past the page,
+/// the statistics hold the length of OID 0 and 1 sequence, as NCBI's setup does.
 #[test]
-fn a_total_of_0_reads_oid_0_where_blastp_opens_its_database() {
+fn a_total_of_0_reads_oid_0_where_blastp_makes_its_formatter() {
     let settings = ApplicationSettings::default();
     let count = open("prot_v4").num_sequences() as usize;
     assert!(count >= 2);
     let (_dir, path) = prot_v4_at_the_page_end(4 * (count + 1) + 4, true);
-    let error = format!(
-        "{:#}",
-        BlastpDatabase::open(&path, &settings, "BLASTP")
-            .err()
-            .unwrap()
-    );
+    let opened = BlastpDatabase::open_restricted(
+        path.as_bytes(),
+        &settings,
+        "BLASTP",
+        None,
+        None,
+        &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
+    )
+    .expect("the opening reads no length of OID 0");
+    let error = format!("{:#}", opened.read_at_formatter().err().unwrap());
     assert!(
         error.contains(
             "the index file ends inside its offset arrays (8 bytes wanted at offset 4092"
@@ -311,14 +316,53 @@ fn a_database_without_a_title_shows_its_name() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// The first header of each volume is read when the database is opened (`shared::
-// check_seqids`), as before line DBID ID2a: a header that LOSAT does not read is refused
-// there, and only one with parsed Seq-ids is let through (review 1 of ID2a, M2). A header
-// that NCBI's read fails on is not refused: NCBI reads no header at the opening, and fails
-// where a report reads it (RG-T5d G3); the volume is classified by its next header.
+// DECISIONS 3 Q8 of line DBID: NCBI's choice of the Seq-ids of a database with parsed
+// Seq-ids depends on SEQ_ID_PREFER_ACCESSION_OVER_GI and SEQ_ID_AVOID_GI. The refusal of the
+// blastp family's database (BLASTP, PSIBLAST, RPSBLAST, DELTABLAST) comes where NCBI makes its
+// formatter (`read_at_formatter`, line D35-E1): the opening reads no header.
+#[test]
+fn a_seq_id_variable_refuses_a_database_with_parsed_seqids_only() {
+    let settings = ApplicationSettings {
+        seq_id_rank_variable: Some("SEQ_ID_AVOID_GI"),
+        ..ApplicationSettings::default()
+    };
+    let open_restricted = |name: &str, program: &'static str| {
+        BlastpDatabase::open_restricted(
+            fixture(name).as_bytes(),
+            &settings,
+            program,
+            None,
+            None,
+            &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
+        )
+    };
+    open("prot_ids_v4");
+    for program in ["BLASTP", "PSIBLAST"] {
+        let database = open_restricted("prot_ids_v4", program)
+            .expect("the opening of a database with parsed Seq-ids reads no header");
+        let Err(error) = database.read_at_formatter() else {
+            panic!("{program}: a database with parsed Seq-ids was read with SEQ_ID_AVOID_GI")
+        };
+        assert_eq!(
+            format!("{error:#}"),
+            format!("the environment variable SEQ_ID_AVOID_GI, which changes the Seq-ids that NCBI BLAST+ chooses for a database with parsed Seq-ids, is not supported by LOSAT's {program}")
+        );
+        open_restricted("prot_v4", program)
+            .expect("a database without parsed Seq-ids opens with SEQ_ID_AVOID_GI")
+            .read_at_formatter()
+            .expect("a database without parsed Seq-ids is read with SEQ_ID_AVOID_GI");
+    }
+}
+
+// The first header of each volume is read where NCBI makes its formatter (`shared::
+// check_seqids` in `BlastpDatabase::read_at_formatter`, which the tests' `open` makes; line
+// D35-E1), as before line DBID ID2a: a header that LOSAT does not read is refused there, and
+// only one with parsed Seq-ids is let through (review 1 of ID2a, M2). A header that NCBI's read
+// fails on is not refused: NCBI reads no header at the opening, and fails where a report reads
+// it (RG-T5d G3); the volume is classified by its next header.
 #[cfg(unix)]
 #[test]
-fn the_first_header_of_each_volume_is_read_at_open() {
+fn the_first_header_of_each_volume_is_read_at_the_formatter() {
     let dir = crate::utils::test_dir::temp_dir().join(format!(
         "losat-db-badheader-{}-{:?}",
         crate::utils::test_dir::process_id(),
@@ -1451,7 +1495,6 @@ fn excluded_lists_leave_marks_of_their_places() {
         Some(&negative),
         None,
         &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
-        true,
     )
     .unwrap();
     let mut lists = make();
@@ -1488,6 +1531,194 @@ fn excluded_lists_leave_marks_of_their_places() {
     assert_eq!(listed.ordinals, [0, 1, 2, 3]);
     assert_eq!(oids(&lists), [vec![0, 1, 3], vec![3, 2]]);
     assert!(listed.fetch_excluded.is_empty());
+}
+
+/// A copy of `x4excl/fwd` (in a directory of its own, named by `tag`, returned with it) under
+/// its negative list (whose reads decode the lines, so that they see the strings), in which
+/// sexact (ordinal 0) and sok1 (2) have UTF8String titles and sfail's (1) header cannot be read;
+/// sx_frag (3) has no line with a Seq-id.
+#[cfg(unix)]
+fn x4excl_with_utf8_and_failed_headers(tag: &str) -> (BlastpDatabase, std::path::PathBuf) {
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-db-{tag}-{}-{:?}",
+        crate::utils::test_dir::process_id(),
+        std::thread::current().id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/db_search/x4excl/fwd");
+    for ext in [
+        "pdb", "pin", "pjs", "pog", "pos", "pot", "psq", "ptf", "pto",
+    ] {
+        std::fs::copy(format!("{source}.{ext}"), dir.join(format!("fwd.{ext}"))).unwrap();
+    }
+    // Each record starts with the set, its first line and the line's title (tag 0x1a at byte 6).
+    let mut header = std::fs::read(format!("{source}.phr")).unwrap();
+    let starts: Vec<usize> = (0..header.len().saturating_sub(7))
+        .filter(|&at| header[at..at + 7] == [0x30, 0x80, 0x30, 0x80, 0xa0, 0x80, 0x1a])
+        .collect();
+    assert_eq!(starts.len(), 4);
+    header[starts[0] + 6] = 0x0c;
+    header[starts[2] + 6] = 0x0c;
+    // NCBI's `Unexpected tag: 17, expected: 16` at sfail's first byte.
+    header[starts[1]] = 0x31;
+    std::fs::write(dir.join("fwd.phr"), &header).unwrap();
+    let name = dir.join("fwd").to_str().unwrap().to_string();
+    let mut warnings = Vec::new();
+    let negative = crate::seqdb::DbList::Seqids(crate::seqdb::SeqidList {
+        negative: true,
+        file: crate::seqdb::seqidlist::read_si_list(b"XX999999.1\n", &mut warnings).unwrap(),
+    });
+    let database = BlastpDatabase::open_restricted(
+        name.as_bytes(),
+        &ApplicationSettings::default(),
+        "BLASTP",
+        Some(&negative),
+        None,
+        &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
+    )
+    .unwrap();
+    // As a search that makes a formatter: the names opened again, then the first headers read
+    // (`open_at_formatter`, `read_at_formatter`; line D35-E1), before the batches' checks.
+    database
+        .open_at_formatter(None, "BLASTP", None, None, &mut std::io::sink())
+        .unwrap();
+    database.read_at_formatter().unwrap();
+    (database, dir)
+}
+
+/// A query's hit list of the subjects `oids`, in that order (rising e-values).
+#[cfg(unix)]
+fn hit_list_in_order(oids: &[u32]) -> BlastpHitList {
+    let mut hit_list = BlastpHitList::new(10);
+    for (i, &oid) in oids.iter().enumerate() {
+        let best_evalue = 1e-30 * 10f64.powi(i as i32);
+        hit_list.update(BlastpHspList {
+            oid,
+            query_index: 0,
+            hsps: vec![BlastpHsp {
+                e_value: best_evalue,
+                ..test_hsp(oid, 400 - i as i32)
+            }],
+            best_evalue,
+        });
+    }
+    hit_list
+}
+
+// Line RG-X item BP-HDR-SERIAL: `drop_unaligned` reads the headers of the hit lists' subjects
+// in ordinal order first (`shared::SeqAligned::read_in_file_order`), then decides them in NCBI's
+// order of the Seq-aligns: the first read that took a UTF8String for a VisibleString is the first
+// in the hit lists' order, and none after a read that failed counts, also where the ordinal order
+// reads another UTF8String or the failed header first (`x4excl_with_utf8_and_failed_headers`;
+// sx_frag leaves).
+#[cfg(unix)]
+#[test]
+fn seq_aligns_note_in_hit_list_order_after_the_ordinal_order_reads() {
+    let (database, dir) = x4excl_with_utf8_and_failed_headers("readahead");
+    let aligned = |oids: &[u32]| {
+        let mut lists = vec![Some(hit_list_in_order(oids))];
+        // An ungapped search fetches no subject: every hit list reaches the Seq-aligns.
+        let listed = ListedSubjects::x_list(&database, &mut lists, &mut [], false).unwrap();
+        listed.drop_unaligned(&database, &mut lists, false);
+        let kept: Vec<u32> = lists[0]
+            .as_ref()
+            .unwrap()
+            .hsplist_array
+            .iter()
+            .map(|list| listed.ordinals[list.oid as usize])
+            .collect();
+        let first = listed.earlier_utf8.lock().unwrap().aligned;
+        (kept, first)
+    };
+    let at = |ordinal| database.db.location_of(ordinal).unwrap();
+    // sok1 before sexact: sok1's read notes, though sexact's comes first in ordinal order.
+    assert_eq!(aligned(&[2, 0, 3]), (vec![2, 0], Some((0, at(2)))));
+    // sok1 before sfail: sok1's read notes, though sfail's fails first in ordinal order.
+    assert_eq!(aligned(&[2, 1]), (vec![2, 1], Some((0, at(2)))));
+    // sfail first: nothing notes after its failed read, which keeps it (the reports' read of
+    // its header fails there).
+    assert_eq!(aligned(&[1, 0, 2]), (vec![1, 0, 2], None));
+    assert_eq!(aligned(&[3, 0]), (vec![0], Some((0, at(0)))));
+    drop(database);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Line RG-X item BP-HDR-SERIAL: under a list whose fetches exclude the sequences without a line
+// (`-negative_seqidlist`, `-gilist`, `-negative_gilist`), a gapped search's fetch check
+// (`exclude_fetched`) reads the headers of the preliminary lists' subjects in ordinal order first
+// (`shared::FetchExcluded::read_in_file_order`), then decides them query by query in the redo's
+// order: the lists kept, the marks of the excluded ones and the subjects whose header holds a
+// UTF8String or cannot be read (with their queries, the kept lists before them and their order)
+// are the same, also where the ordinal order reads the failed header or another UTF8String first
+// (`x4excl_with_utf8_and_failed_headers`; sx_frag is excluded and leaves a mark).
+#[cfg(unix)]
+#[test]
+fn fetches_note_in_hit_list_order_after_the_ordinal_order_reads() {
+    let (database, dir) = x4excl_with_utf8_and_failed_headers("fetch-order");
+    // The hit lists of queries 0 and 2 (query 1 has none): the kept subjects by query, the marks
+    // (query, place, subject), and the UTF8String and unreadable reads (query, subject, kept,
+    // kept lists before it in the redo's order).
+    let fetched = |first: &[u32], third: &[u32]| {
+        let mut lists = vec![
+            Some(hit_list_in_order(first)),
+            None,
+            Some(hit_list_in_order(third)),
+        ];
+        // A gapped search: the redo's or the traceback's fetches check every listed subject.
+        let listed = ListedSubjects::x_list(&database, &mut lists, &mut [], true).unwrap();
+        let kept: Vec<Vec<u32>> = lists
+            .iter()
+            .flatten()
+            .map(|hit_list| {
+                hit_list
+                    .hsplist_array
+                    .iter()
+                    .map(|list| listed.ordinals[list.oid as usize])
+                    .collect()
+            })
+            .collect();
+        let marks: Vec<(usize, usize, u32)> = listed
+            .fetch_excluded
+            .iter()
+            .map(|mark| (mark.query, mark.position, mark.ordinal))
+            .collect();
+        let reads = |reads: &[XFetchedRead]| -> Vec<(usize, u32, bool, usize)> {
+            reads
+                .iter()
+                .map(|read| (read.query, read.key.ordinal, read.kept, read.before))
+                .collect()
+        };
+        (
+            kept,
+            marks,
+            reads(&listed.fetched_utf8.reads),
+            reads(&listed.fetched_utf8.unreadable),
+        )
+    };
+    // The ordinal order reads sexact (query 2's), then sfail, then sok1: query 0's sok1 is the
+    // first UTF8String read, sfail's list stays in its place.
+    assert_eq!(
+        fetched(&[2, 1, 3], &[3, 0]),
+        (
+            vec![vec![2, 1], vec![0]],
+            vec![(0, 2, 3), (2, 0, 3)],
+            vec![(0, 2, true, 0), (2, 0, true, 0)],
+            vec![(0, 1, true, 1)],
+        )
+    );
+    // sfail first in its query: the UTF8String reads after it come too (each fetch reads its
+    // own subject), in the lists' order.
+    assert_eq!(
+        fetched(&[1, 0, 2], &[2]),
+        (
+            vec![vec![1, 0, 2], vec![2]],
+            vec![],
+            vec![(0, 0, true, 1), (0, 2, true, 2), (2, 2, true, 0)],
+            vec![(0, 1, true, 0)],
+        )
+    );
+    drop(database);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // `x_list` lists the subjects and renames them to their ranks with the stored lengths and no
@@ -2437,7 +2668,10 @@ fn blocks_with_the_prefetch_need_lookups_that_cannot_be_refused() {
         let db =
             SeqDb::open_in(path.to_str().unwrap().as_bytes(), SeqType::Protein, &search).unwrap();
         let database = BlastpDatabase {
-            statistics: db.statistics().unwrap(),
+            formatter_reads: shared::FormatterReads::filled(
+                db.has_parsed_seqids().unwrap(),
+                db.statistics().unwrap(),
+            ),
             db,
             name: b"sprot_tax".to_vec(),
             taxdb: shared::TaxdbRun::default(),

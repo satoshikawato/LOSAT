@@ -217,6 +217,8 @@ mod report_counts_cli;
 mod rps_pipeline;
 #[path = "../rpsbproc_fixtures.rs"]
 mod rpsbproc_fixtures;
+#[path = "../rpsblast_long_query.rs"]
+mod rpsblast_long_query;
 #[path = "../rpstblastn_long_query.rs"]
 mod rpstblastn_long_query;
 #[path = "../scan_byte_copy_hold.rs"]

@@ -7120,8 +7120,10 @@ fn pairwise_hit(
         scratch,
     )?;
     // A row that throws `TranslateNAToAA` (`read_aln_rows`), as scores that do not read
-    // (`HspCore::edge`): outfmt 0 skips the HSP. An HSP read without letters (`print_object`: one
-    // that the display does not show, or skips) has no rows.
+    // (`HspCore::edge`): outfmt 0 skips the HSP. An HSP read without letters has no rows
+    // (`build_query_hits`: every HSP of the query-anchored views, whose writer reads the Seq-aligns
+    // itself, and of the checks before the report, `object_query_reads` and
+    // `validate_object_hits`; and one that outfmt 0 does not show, or skips).
     let (rows, edge) = match letters {
         None => (None, core.edge),
         Some(letters) => match read_aln_rows(&core.aln, letters)? {

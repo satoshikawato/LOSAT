@@ -79,7 +79,10 @@
 //! (`Hsps::found_other_subject`: a search's query found in a subject's place, line RG item X7-3,
 //! or a blast_formatter archive's database or query Bioseq) gives its rows its own molecule
 //! (`Mix::identify`), so its section can reach the same ends; `super::merge_stop` refuses them
-//! before the report's first byte, with the writer's text (`super::write_section`).
+//! before the report's first byte, with the writer's text (`super::write_section`), but NCBI's
+//! exception, with which `super::write_section` ends the report (`MergeStop::Throws`), and a
+//! crash beside the query's own Bioseq, NCBI's abort (`MergeStop::Aborts`), whose callers refuse
+//! the run with the abort's text.
 //!
 //! Strands and widths (lines RG T3b and T3c). A row's strand is set where it gets its first start.
 //! The query's (the refseq of the first pass) is plus with `fPreserveRows`
@@ -624,7 +627,7 @@ impl Mix {
     /// `m_IsAA` is `IsProtein`, whether the Bioseq's molecule is `aa`: the molecule of the Bioseq
     /// that NCBI's scope finds for the Seq-id (`super::Hsp::query_protein`,
     /// `super::Hsp::subject_protein`), the program's but where the scope finds another: psiblast's
-    /// PSSM query of the molecule `other`, a search's query found in a subject's place
+    /// or TBLASTN's PSSM query of the molecule `other`, a search's query found in a subject's place
     /// (`super::Hsps::found_other_subject`: TBLASTN's protein query, BLASTX's or RPSTBLASTN's
     /// nucleotide query, line RG item X7-3), and `blast_formatter`'s database or query Bioseq of
     /// the other kind (for a subject's or a query row's Seq-id).

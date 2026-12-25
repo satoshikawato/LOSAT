@@ -2362,6 +2362,44 @@ fn column_defaults_are_sqlites() {
             Int(3),
             Int(3),
         ),
+        // the probes' d_paren; `DEFAULT +term` is the term (parse.y), `+` in an expression is
+        // passed over (`TK_UPLUS`)
+        ("parent INTEGER DEFAULT (+7742)", Int(7742), Int(7742)),
+        ("parent INTEGER DEFAULT +'7742'", Int(7742), Int(7742)),
+        // `-` of a text: the text's value under the column's affinity, made a number, negated,
+        // then the affinity again
+        ("parent INTEGER DEFAULT -'7742'", Int(-7742), Int(-7742)),
+        ("parent TEXT DEFAULT -'7742'", Text(5), Text(10)),
+        // `-` of an integer token: `-` and the token's text, or the 32-bit value negated
+        ("parent INTEGER DEFAULT -0x10", Int(-16), Int(-16)),
+        ("parent INTEGER DEFAULT -0x80000000", Text(11), Text(22)),
+        (
+            "parent INTEGER DEFAULT 9223372036854775807",
+            Int(i64::MAX),
+            Int(i64::MAX),
+        ),
+        (
+            "parent INTEGER DEFAULT -9223372036854775808",
+            Int(i64::MIN),
+            Int(i64::MIN),
+        ),
+        (
+            "parent INTEGER DEFAULT 9223372036854775808",
+            Real(9.223372036854775808e18),
+            Real(9.223372036854775808e18),
+        ),
+        // a text under a numeric affinity: a number with white space around it, an integral real
+        // made an integer; text after the number keeps it a text
+        ("parent INTEGER DEFAULT ' 7742 '", Int(7742), Int(7742)),
+        ("parent INTEGER DEFAULT '7742abc'", Text(7), Text(14)),
+        ("parent NUMERIC DEFAULT '1e3'", Int(1000), Int(1000)),
+        // a number token of a column of no affinity (BLOB) takes NUMERIC
+        ("parent BLOB DEFAULT 5.0", Int(5), Int(5)),
+        ("parent BLOB DEFAULT 5.5", Real(5.5), Real(5.5)),
+        ("parent BLOB DEFAULT -5", Int(-5), Int(-5)),
+        // a name in an expression is not constant: SQLite's load fails (module docs, "Not
+        // reproduced"); read as NULL here
+        ("parent INTEGER DEFAULT (abc)", Null, Null),
         ("parent INTEGER", Null, Null),
     ] {
         assert_eq!(column_default(def.as_bytes(), true), utf8, "{def} UTF-8");
@@ -2447,4 +2485,376 @@ fn an_oversized_index_entry_fails_the_query_of_its_parent() {
     );
     index.children(8, &mut out).unwrap();
     assert_eq!(out, [7, 1 << 40]);
+}
+
+// --- whole files made here: defaults, the record of the automatic index, the rowid of a wide
+// table (fix round 1 of #2346, 2026-12-25) ---
+
+/// The page size of the files [`taxidinfo_db`] makes.
+const PS: usize = 65_536;
+
+/// The bytes of a payload past those a test gives: the rest of its cell's local bytes and every
+/// byte of the overflow page of [`taxidinfo_db`].
+const FILL: u8 = b'a';
+
+/// SQLite's varint of `v` (file format section 1.6), for values below 2^56.
+fn sqlite_varint(v: u64) -> Vec<u8> {
+    assert!(v < 1 << 56, "{v}");
+    let mut out = vec![(v & 0x7f) as u8];
+    let mut v = v >> 7;
+    while v > 0 {
+        out.push((v & 0x7f) as u8 | 0x80);
+        v >>= 7;
+    }
+    out.reverse();
+    out
+}
+
+/// The record of the columns `(serial type, bytes)` (file format section 2.1): its header and the
+/// bytes given, and its size. A column may be given fewer bytes than its type takes when no later
+/// column has bytes: the rest are [`FILL`] bytes in the file.
+fn record(cols: &[(u64, &[u8])]) -> (Vec<u8>, u64) {
+    let len = |t: u64| match t {
+        1..=4 => t,
+        5 => 6,
+        6 | 7 => 8,
+        12.. => (t - 12) / 2,
+        _ => 0,
+    };
+    let types: Vec<u8> = cols.iter().flat_map(|c| sqlite_varint(c.0)).collect();
+    let mut header = types.len() as u64 + 1;
+    header += sqlite_varint(header).len() as u64 - 1;
+    let mut bytes = sqlite_varint(header);
+    bytes.extend(types);
+    let (mut size, mut cut) = (header, false);
+    for &(t, b) in cols {
+        assert!(!cut || b.is_empty(), "bytes after a column cut short");
+        bytes.extend_from_slice(b);
+        size += len(t);
+        cut |= (b.len() as u64) < len(t);
+    }
+    (bytes, size)
+}
+
+/// A table b-tree page of [`PS`] bytes whose header is at `hdr` (100 on page 1): a leaf, or an
+/// interior page whose rightmost child is `right`, with `cells` from the end of the page.
+fn btree_page(hdr: usize, cells: &[Vec<u8>], right: Option<u32>) -> Vec<u8> {
+    let mut page = vec![0u8; PS];
+    page[hdr] = if right.is_some() { 0x05 } else { 0x0d };
+    let ptrs = hdr + if right.is_some() { 12 } else { 8 };
+    page[hdr + 3..hdr + 5].copy_from_slice(&(cells.len() as u16).to_be_bytes());
+    let mut top = PS;
+    for (i, c) in cells.iter().enumerate() {
+        top -= c.len();
+        page[top..top + c.len()].copy_from_slice(c);
+        page[ptrs + 2 * i..ptrs + 2 * i + 2].copy_from_slice(&(top as u16).to_be_bytes());
+    }
+    assert!(ptrs + 2 * cells.len() <= top, "cells past the page");
+    // the start of the cell content area, 0 for 65,536
+    page[hdr + 5..hdr + 7].copy_from_slice(&(top as u16).to_be_bytes());
+    if let Some(r) = right {
+        page[hdr + 8..hdr + 12].copy_from_slice(&r.to_be_bytes());
+    }
+    page
+}
+
+/// The table leaf cell of the row `rowid` whose record is `(bytes, size)`: its local bytes (file
+/// format section 1.6: `X = U-35`, `M = ((U-12)*32/255)-23`, `K = M+((P-M)%(U-4))`, local `K`
+/// when `K <= X`, else `M`) and, for a payload past them, the first overflow page `ovfl`.
+fn leaf_cell(rowid: i64, (bytes, size): &(Vec<u8>, u64), ovfl: u32) -> Vec<u8> {
+    let (u, p) = (PS as u64, *size);
+    let (x, m) = (u - 35, (u - 12) * 32 / 255 - 23);
+    let k = m + p.saturating_sub(m) % (u - 4);
+    let local = match p {
+        _ if p <= x => p,
+        _ if k <= x => k,
+        _ => m,
+    };
+    assert!(
+        bytes.len() as u64 <= local,
+        "given bytes past the cell's local bytes"
+    );
+    let mut cell = sqlite_varint(p);
+    cell.extend(sqlite_varint(rowid as u64));
+    let at = cell.len();
+    cell.extend_from_slice(bytes);
+    cell.resize(at + local as usize, FILL);
+    if p > local {
+        cell.extend(ovfl.to_be_bytes());
+    }
+    cell
+}
+
+/// A database in UTF-8 of pages of 65,536 bytes whose `sqlite_master` holds the table `TaxidInfo`
+/// made by `sql` at root page 2 and nothing else (so the query takes the table plan), with the
+/// `rows` (rowid, record; in rowid order) one to a leaf page under an interior root (the root a
+/// leaf for one row). The last page is an overflow page that names itself the next page: a
+/// payload past its local bytes goes on through [`FILL`] bytes up to its size, which SQLite reads
+/// as any other chain (see [`payload_prefix_reads_long_and_looping_overflow_chains_as_sqlite_does`]).
+fn taxidinfo_db(sql: &str, rows: &[(i64, (Vec<u8>, u64))]) -> Vec<u8> {
+    let leaves = if rows.len() == 1 {
+        0
+    } else {
+        rows.len() as u32
+    };
+    let ovfl = 3 + leaves;
+    let text = |s: &[u8]| 2 * s.len() as u64 + 13;
+    let schema = record(&[
+        (text(b"table"), b"table"),
+        (text(b"TaxidInfo"), b"TaxidInfo"),
+        (text(b"TaxidInfo"), b"TaxidInfo"),
+        (1, &[2]),
+        (text(sql.as_bytes()), sql.as_bytes()),
+    ]);
+    let mut db = btree_page(100, &[leaf_cell(1, &schema, ovfl)], None);
+    let cells: Vec<Vec<u8>> = rows
+        .iter()
+        .map(|(r, rec)| leaf_cell(*r, rec, ovfl))
+        .collect();
+    if leaves == 0 {
+        db.extend(btree_page(0, &cells, None));
+    } else {
+        let keys: Vec<Vec<u8>> = rows[..rows.len() - 1]
+            .iter()
+            .enumerate()
+            .map(|(i, (rowid, _))| {
+                let mut c = (3 + i as u32).to_be_bytes().to_vec();
+                c.extend(sqlite_varint(*rowid as u64));
+                c
+            })
+            .collect();
+        db.extend(btree_page(0, &keys, Some(2 + leaves)));
+        for c in &cells {
+            db.extend(btree_page(0, std::slice::from_ref(c), None));
+        }
+    }
+    let mut last = vec![FILL; PS];
+    last[..4].copy_from_slice(&ovfl.to_be_bytes());
+    db.extend(last);
+    let pages = (db.len() / PS) as u32;
+    db[..16].copy_from_slice(b"SQLite format 3\0");
+    // page size 65,536 (1), file format 1 and 1, no reserved bytes, the payload fractions
+    db[16..24].copy_from_slice(&[0, 1, 1, 1, 0, 64, 32, 32]);
+    for (at, v) in [
+        (24, 1),
+        (28, pages),
+        (40, 1),
+        (44, 4),
+        (56, 1),
+        (92, 1),
+        (96, 3_026_000),
+    ] {
+        db[at..at + 4].copy_from_slice(&u32::to_be_bytes(v));
+    }
+    db
+}
+
+/// A row written before `ALTER TABLE TaxidInfo ADD COLUMN parent ...` ends its record before the
+/// column, and SQLite's `OP_Column` reads the column's default there (src/vdbe.c:2641-2647): in
+/// the table plan the row is a child of the default (the forms of the line's probes d_int, d_str,
+/// d_real, d_hex, d_paren and, with rows of both kinds, d_half), and of nothing where the default
+/// is not an integer of the taxid's value (d_textcol, d_null).
+#[test]
+fn a_row_that_ends_before_parent_is_a_child_of_the_default() {
+    let null: (u64, &[u8]) = (0, &[]);
+    for (def, default_is_7742) in [
+        ("parent INTEGER DEFAULT 7742", true),
+        ("parent INTEGER DEFAULT '7742'", true),
+        ("parent INTEGER DEFAULT 7742.0", true),
+        ("parent INTEGER DEFAULT 0x1E3E", true),
+        ("parent INTEGER DEFAULT (+7742)", true),
+        ("parent DEFAULT 7742", true),
+        ("parent INTEGER DEFAULT 7742.5", false),
+        ("parent TEXT DEFAULT 7742", false),
+        ("parent INTEGER", false),
+    ] {
+        let sql = format!("CREATE TABLE TaxidInfo (taxid INTEGER PRIMARY KEY, {def})");
+        let db = taxidinfo_db(
+            &sql,
+            &[
+                (10, record(&[null, (1, &[5])])),
+                (9605, record(&[null, (2, &[0x1e, 0x3e])])),
+                (9606, record(&[null])),
+            ],
+        );
+        let want: &[i32] = if default_is_7742 {
+            &[9605, 9606]
+        } else {
+            &[9605]
+        };
+        assert_eq!(sorted_descendants(&db, 7742).unwrap(), want, "{def}");
+        assert_eq!(sorted_descendants(&db, 5).unwrap(), [10], "{def}");
+    }
+}
+
+/// The table plan's walk writes each row's entry of the automatic index as SQLite's
+/// `OP_MakeRecord` does ([`RecordRegister`]): an entry over 1e9 bytes fails the walk unless the
+/// output register that an earlier entry of the walk left holds it (an entry of 999,997,417 bytes
+/// or more leaves 1,000,001,520), and then the query that reads the entry, the query of its parent,
+/// fails (src/vdbe.c:2526-2527); the other queries read their children. A rowid of 8 bytes makes
+/// an entry 9 bytes longer than its row, whose payload stays within the limit (a longer one fails
+/// its own first column read). The texts go on through an overflow page that names itself.
+#[test]
+fn an_index_entry_over_the_length_limit_fails_the_walk_or_the_query_of_its_parent() {
+    let big = 1i64 << 48;
+    // `parent` a text of `n` bytes, `taxid` NULL: a row of n + 7 bytes, an entry of n + 16
+    let fills = |entry: u64| record(&[(2 * (entry - 16) + 13, &[]), (0, &[])]);
+    // `parent` 7742, `taxid` a text of 999,999,991 bytes: a row of 1e9 bytes, an entry of 1e9 + 9
+    let over = record(&[(2, &[0x1e, 0x3e]), (2 * 999_999_991 + 13, &[])]);
+    assert_eq!(over.1, MAX_LENGTH);
+    let small =
+        |parent: u16, taxid: u16| record(&[(2, &parent.to_be_bytes()), (2, &taxid.to_be_bytes())]);
+    let sql = "CREATE TABLE TaxidInfo (parent INTEGER, taxid INTEGER)";
+    let too_big =
+        |r: Result<Vec<i32>, ReadError>| matches!(r, Err(ReadError::Format(ref e)) if e == TOO_BIG);
+    let sorted = |r: Result<Vec<i32>, ReadError>| {
+        let mut ids = r.unwrap();
+        ids.sort_unstable();
+        ids
+    };
+    for (entry, written) in [
+        (1_000_000_000, true),
+        (999_997_417, true),
+        (999_997_416, false),
+    ] {
+        let data = taxidinfo_db(
+            sql,
+            &[
+                (1, small(5, 10)),
+                (2, small(5, 12)),
+                (3, small(7742, 20)),
+                (4, small(6, 7742)),
+                (big, fills(entry)),
+                (big + 1, over.clone()),
+            ],
+        );
+        assert!(fills(entry).1 <= MAX_LENGTH);
+        let db = TaxonomySqlite::open(&data).unwrap();
+        if written {
+            assert_eq!(sorted(db.descendants(5)), [10, 12], "{entry}");
+            assert!(too_big(db.descendants(7742)), "{entry}");
+            // the query of 7742 as a descendant
+            assert!(too_big(db.descendants(6)), "{entry}");
+            assert_eq!(sorted(db.descendants(10)), [0i32; 0], "{entry}");
+        } else {
+            assert!(too_big(db.descendants(5)), "{entry}");
+        }
+    }
+    // the entry over the limit first: the walk fails, and fails again at the next query
+    let data = taxidinfo_db(
+        sql,
+        &[
+            (1, small(5, 10)),
+            (big, over.clone()),
+            (big + 1, fills(1_000_000_000)),
+        ],
+    );
+    let db = TaxonomySqlite::open(&data).unwrap();
+    assert!(too_big(db.descendants(5)));
+    assert!(too_big(db.descendants(5)));
+}
+
+/// Each value of a column as `OP_Column` reads it into the record of the automatic index
+/// ([`TaxonomySqlite::key_value`]): an integer in its smallest serial type, whatever type the row
+/// stores it in; a real as a real, a NaN as NULL; NULL and type 11 without data, type 10 as 10; a
+/// text or a blob as it is; the default past the end of the header; the rowid as an integer.
+#[test]
+fn the_index_entry_holds_each_value_as_op_column_reads_it() {
+    let data = load("p512.sqlite3");
+    let db = TaxonomySqlite::open(&data).unwrap();
+    let real = |r: f64| r.to_bits().to_be_bytes();
+    let (bytes, size) = record(&[
+        (6, &5i64.to_be_bytes()),
+        (4, &7742i32.to_be_bytes()),
+        (1, &[0xff]),
+        (5, &(1i64 << 40).to_be_bytes()[2..]),
+        (8, &[]),
+        (9, &[]),
+        (7, &real(7.5)),
+        (7, &real(7742.0)),
+        (7, &real(f64::NAN)),
+        (0, &[]),
+        (10, &[]),
+        (11, &[]),
+        (19, b"abc"),
+        (16, &[1, 2]),
+    ]);
+    assert_eq!(size, bytes.len() as u64);
+    let mut page = bytes;
+    page.resize(512, 0);
+    let pl = Payload {
+        page: Arc::new(page),
+        start: 0,
+        size,
+        local: size,
+        at: None,
+    };
+    let mut row = db.row(pl).unwrap();
+    for (i, want) in [
+        (Some(5), (1, 1)),
+        (Some(7742), (2, 2)),
+        (Some(-1), (1, 1)),
+        (Some(1 << 40), (5, 6)),
+        (Some(0), (8, 0)),
+        (Some(1), (9, 0)),
+        (None, (7, 8)),
+        (Some(7742), (7, 8)),
+        (None, (0, 0)),
+        (None, (0, 0)),
+        (None, (10, 0)),
+        (None, (0, 0)),
+        (None, (19, 3)),
+        (None, (16, 2)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let got = db.key_value(&mut row, Col::At(i as u32), Dflt::Null, 1);
+        assert_eq!(got.unwrap(), want, "column {i}");
+    }
+    for (default, want) in [
+        (Dflt::Null, (None, (0, 0))),
+        (Dflt::Int(7742), (Some(7742), (2, 2))),
+        (Dflt::Real(2.0), (Some(2), (7, 8))),
+        (Dflt::Text(3), (None, (19, 3))),
+        (Dflt::Blob(2), (None, (16, 2))),
+    ] {
+        let got = db.key_value(&mut row, Col::At(14), default, 1);
+        assert_eq!(got.unwrap(), want, "{default:?}");
+    }
+    let got = db.key_value(&mut row, Col::Rowid, Dflt::Null, 1 << 48);
+    assert_eq!(got.unwrap(), (Some(1 << 48), (6, 8)));
+    let got = db.key_value(&mut row, Col::Missing, Dflt::Int(5), 1);
+    assert_eq!(got.unwrap(), (None, (0, 0)));
+}
+
+/// The `INTEGER PRIMARY KEY` of a wide table among the columns of the automatic index is the
+/// rowid, which SQLite takes with `OP_Rowid` (src/expr.c:3229-3241), so a row's header is parsed
+/// only up to the column before it when it is the last: a serial type there that gives the column
+/// 100 bytes the record does not hold is never seen, in SQLite as here. Where the column is not
+/// the rowid, its read fails the query ("\[11\] database disk image is malformed").
+#[test]
+fn the_rowid_column_of_a_wide_table_is_not_read_from_the_record() {
+    let first: String = (0..63).map(|i| format!("c{i}, ")).collect();
+    let mut cols: Vec<(u64, &[u8])> = vec![(0, &[]); 63];
+    cols.extend([(1, &[5u8][..]), (1, &[10u8][..]), (2 * 100 + 13, &[][..])]);
+    let (bytes, _) = record(&cols);
+    let row = (bytes.clone(), bytes.len() as u64);
+    for (k, rowid) in [
+        ("k INTEGER PRIMARY KEY", true),
+        ("k INT PRIMARY KEY", false),
+        ("k INTEGER", false),
+    ] {
+        let sql = format!("CREATE TABLE TaxidInfo ({first}parent INTEGER, taxid INTEGER, {k})");
+        let data = taxidinfo_db(&sql, &[(7, row.clone())]);
+        let got = sorted_descendants(&data, 5);
+        if rowid {
+            assert_eq!(got.unwrap(), [10], "{k}");
+        } else {
+            assert!(
+                matches!(got, Err(ReadError::Format(ref e)) if e.starts_with(CORRUPT)),
+                "{k}: {got:?}"
+            );
+        }
+    }
 }

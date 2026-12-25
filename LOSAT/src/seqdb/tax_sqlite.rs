@@ -80,6 +80,23 @@
 //!   index for the table's rowid: the query seeks the taxid among the rowids of the table
 //!   `TaxidInfo` and reads the `parent` of the row it finds (also for an index of another form
 //!   whose first column is `parent`);
+//! * a column past the end of a row's header reads as the column's default, as SQLite's
+//!   `OP_Column` reads it: the value that `sqlite3ValueFromExpr` makes of the last `DEFAULT` of the
+//!   column in the table's statement, under the column's affinity ([`column_default`]), NULL
+//!   without one. So the rows written before an `ALTER TABLE ... ADD COLUMN parent ... DEFAULT n`
+//!   are children of `n`;
+//! * the table plan's walk writes each row's entry of the automatic index as SQLite's
+//!   `OP_MakeRecord` writes it, into one output register for the walk ([`RecordRegister`]): an
+//!   entry over SQLite's length limit of 1e9 bytes fails the walk, and so the query ("\[18\] string
+//!   or blob too big"), unless the register that an earlier entry left holds it (glibc's usable
+//!   size of its allocation: 1,000,001,520 bytes after an entry of 999,997,417 to 1e9 bytes); such
+//!   an entry is written, and the query that reads it, the query of its parent, fails with the
+//!   same error ([`AutoIndex`]). A row whose own payload is over the limit fails its first column
+//!   read with that error;
+//! * where `taxid` or `parent` is at the 64th place or later, the automatic index holds every
+//!   column from the 64th on ([`Layout`]), each read as `OP_Column` reads it, but the table's
+//!   `INTEGER PRIMARY KEY` among them, which is the rowid (`OP_Rowid`) and is not read from the
+//!   record ([`WideCols`]);
 //! * every b-tree page the reader steps onto gets the tests SQLite makes when it sets up a page:
 //!   its type, its number of cells against what a page can hold, its chain of free blocks and its
 //!   free space; a failed test is `[11]`, as in SQLite. A cell pointer is taken within the page
@@ -109,6 +126,11 @@
 //!   reaches the words of the index `TaxidInfoCompositeIdx_parent` after its name, it expands them
 //!   through the table plan. The files NCBI distributes do not show the difference. An approved difference:
 //!   `PD-LOSAT-NCBI-DEFECTS #2321` (Owner 2026-12-24 09:4x JST 「すべて推奨通り」: Q-TAXSQL-PARSE=C).
+//! * A `DEFAULT` of words that SQLite's parser refuses, or of an expression that SQLite's schema
+//!   load refuses as not constant (a column's name, a subquery), fails SQLite's load, and NCBI
+//!   warns that `-taxids` requires additional data files. This reader reads such a `DEFAULT` as far
+//!   as its words go, an expression that it does not take for a value as NULL
+//!   ([`column_default`]), and expands the taxids.
 //! * A table `TaxidInfo` made `AS SELECT` or `WITHOUT ROWID` is read with NCBI's columns (the
 //!   rowid the taxid, the second column the parent), a column `taxid` or `parent` past the fifth
 //!   ([`ROW_COLUMNS`]) and, where `taxid` is not the rowid, a taxid that is not an integer (or a

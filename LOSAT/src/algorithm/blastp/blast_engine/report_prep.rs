@@ -813,19 +813,6 @@ pub(super) fn pairwise_reading(
     }
 }
 
-/// The reading of the first pairwise format of `plans` (`pairwise_reading`): the one answer for a
-/// database's loads (`prefetch_reported_subjects`, of the call's formats) and for the check of
-/// the joins in the sort's order of the formats of one answer (`check_answer_reports`; the call's
-/// where they are every format, `check_call_reports`).
-fn first_pairwise_reading(
-    args: &ResolvedBlastpArgs,
-    plans: &[BlastpReport],
-) -> Option<crate::report::pairwise::PairwiseReading> {
-    plans
-        .iter()
-        .find_map(|outfmt| pairwise_reading(args, *outfmt))
-}
-
 /// What the prefetch of the reported subjects gives the reports (`prefetch_reported_subjects`).
 pub(super) struct ReportedPrefetch {
     /// The texts of the subjects that a query's report reads one by one where its batch's
@@ -1184,7 +1171,9 @@ pub(super) fn prefetch_reported_subjects(
     // writers read them (`PairwiseView::reading`; the formats of a run whose loads they make share
     // one view's order, `FormatThrow::and`), and psiblast's later round's previous set (its
     // two-part table, `psiblast_round`).
-    let pairwise_reading = first_pairwise_reading(args, format_plans);
+    let pairwise_reading = format_plans
+        .iter()
+        .find_map(|outfmt| pairwise_reading(args, *outfmt));
     let found_before = psi_found_before
         .as_ref()
         .map(|found| found.found.as_slice());
@@ -1642,7 +1631,7 @@ pub(super) fn prefetch_reported_subjects(
         Some(other_stop_error(prep, span, formats, &ranks_of))
     };
     let (shown_records, answer_records) = check_call_reports(
-        (prep, pairwise_reading),
+        prep,
         (&|by_other| reads_of(by_other).1, title_reads),
         (&answers, &walks, &stop_error_of),
         (domain.as_ref(), scope_next.map(|(main, _)| main)),
@@ -3086,9 +3075,8 @@ pub(super) fn subject_reads(
     (reads, words, tables)
 }
 
-/// The refusals of the call's reports of the listed subjects (`ListedTitles`), the first pairwise
-/// format of whose formats reads as `pairwise_reading` (`first_pairwise_reading`), in the order
-/// NCBI reads them: the database titles, the subjects with parsed Seq-ids and their holders' titles
+/// The refusals of the call's reports of the listed subjects (`ListedTitles`), in the order NCBI
+/// reads them: the database titles, the subjects with parsed Seq-ids and their holders' titles
 /// (`check_answer_reports`), and last the PSSM read that LOSAT does not make as NCBI
 /// (`pssm_refusal`, `make_pssms`). Returns the records of the holders and domain sequences
 /// that the reports write for subjects (`ReportedPrefetch::shown_records`), and those that the
@@ -3112,10 +3100,7 @@ pub(super) fn subject_reads(
 /// ended it before, the writer ends those formats at that report). The PSSM's refusal comes after
 /// those (NCBI reads the PSSM after the round's reports), where a format stays.
 fn check_call_reports<'r>(
-    (prep, pairwise_reading): (
-        &ReportPrep<'_, '_>,
-        Option<crate::report::pairwise::PairwiseReading>,
-    ),
+    prep: &ReportPrep<'_, '_>,
     (lists_of, title_reads): (
         &dyn Fn(bool) -> &'r [Option<BlastpHitList>],
         crate::algorithm::common::database::TitleReads,
@@ -3159,8 +3144,8 @@ fn check_call_reports<'r>(
         &mut *refusals,
         |writers, _, (answer, kept)| -> Result<Vec<(usize, database::ShownRecords)>> {
             let own_plans: Vec<BlastpReport>;
-            let (plans, title_reads, reading) = if (0..format_plans.len()).all(kept) {
-                (format_plans, title_reads, pairwise_reading)
+            let (plans, title_reads) = if (0..format_plans.len()).all(kept) {
+                (format_plans, title_reads)
             } else {
                 own_plans = (format_plans.iter().enumerate())
                     .filter(|&(format, _)| kept(format))
@@ -3174,13 +3159,11 @@ fn check_call_reports<'r>(
                     .filter(|&(format, _)| kept(format))
                     .map(|(_, outfmt)| outfmt);
                 let limit = prep.batch_prefetch.limit();
-                let title_reads = call_title_reads(args, own_outfmts, limit);
-                let reading = first_pairwise_reading(args, &own_plans);
-                (&own_plans[..], title_reads, reading)
+                (&own_plans[..], call_title_reads(args, own_outfmts, limit))
             };
             let lists = (lists_of(answers.answers()[answer].by_other), title_reads);
             let walk = (&walks[answer], domain, scope_next);
-            let records = check_answer_reports(prep, (plans, reading, writers), lists, walk)?;
+            let records = check_answer_reports(prep, (plans, writers), lists, walk)?;
             match stop_error_of(answer) {
                 Some(error) => Err(error),
                 None => Ok(vec![(answer, records)]),
@@ -3424,16 +3407,14 @@ fn call_title_reads<'f>(
 }
 
 /// The refusals of the reports `format_plans` (the formats of one throw answer of the call, or the
-/// call's), the first pairwise one of which reads as `pairwise_reading` (`first_pairwise_reading`),
-/// whose writers are `writers` (`BlastpReport::found_writers` of those formats: the walk's
+/// call's), whose writers are `writers` (`BlastpReport::found_writers` of those formats: the walk's
 /// of `query_bioseq::per_answer`), that those formats' run makes, `reported_lists`: of the titles
 /// that they read, of the subjects with parsed Seq-ids, read by that answer's walk `hit_loads`,
 /// and of their holders' titles (`check_call_reports`).
 fn check_answer_reports(
     prep: &ReportPrep<'_, '_>,
-    (format_plans, pairwise_reading, writers): (
+    (format_plans, writers): (
         &[BlastpReport],
-        Option<crate::report::pairwise::PairwiseReading>,
         &crate::report::query_bioseq::FoundWriters<'_>,
     ),
     (reported_lists, title_reads): (
@@ -3498,7 +3479,10 @@ fn check_answer_reports(
     // format's reading, as the loads take it), each subject with the record that the writer
     // joins by, as the check of the search's order asks it (`ListedTitles::written_subject`):
     // its holder's where the answer's reports write one.
-    if let Some(reading) = pairwise_reading.filter(|reading| reading.sort.sorts()) {
+    if let Some(reading) = (format_plans.iter())
+        .find_map(|&plan| pairwise_reading(args, plan))
+        .filter(|reading| reading.sort.sorts())
+    {
         for query in 0..reported_lists.len() {
             titles.refuse_sorted_joined_hits(
                 query,

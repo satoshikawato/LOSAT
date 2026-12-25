@@ -478,3 +478,95 @@ fn helpers_split_and_held_take_tokens_only_when_given() {
     drop(held);
     assert_eq!(idle.idle(), 1);
 }
+
+// Stage D2b: a chunk's ask (`XIdle::asking`) goes back once, on each path: a top-up or a split
+// that got a token, `settle` of a chunk no stage wants, the helpers' drop, and the claim's own end
+// when no helpers took it over. Catches an ask left behind (no claim after it) or given back twice.
+#[test]
+fn a_chunks_ask_goes_back_once() {
+    let idle = XIdle::new(2);
+    let asking = || idle.asking.load(std::sync::atomic::Ordering::SeqCst);
+    // A claimed chunk whose top-up finds an idle thread.
+    {
+        let _ask = idle.try_ask().expect("no chunk asks");
+        let helpers = XHelpers::new(&idle);
+        assert_eq!(asking(), 1);
+        assert!(idle.try_ask().is_none(), "another chunk asks");
+        assert_eq!(helpers.top_up(1), 1);
+        assert_eq!(asking(), 0);
+        assert!(idle.try_ask().is_none(), "a token is out");
+        assert_eq!(asking(), 0, "a refused claim leaves no ask");
+        helpers.settle();
+    }
+    assert_eq!(asking(), 0);
+    // A chunk not claimed: its top-up finds none (one ask, however often), then a split's token.
+    let all = [idle.try_take(), idle.try_take()];
+    let helpers = XHelpers::new(&idle);
+    assert_eq!(asking(), 0);
+    assert_eq!(helpers.top_up(1), 0);
+    assert_eq!(helpers.top_up(1), 0);
+    helpers.settle();
+    assert_eq!(asking(), 1, "wanted: `settle` keeps the ask");
+    drop(all);
+    assert!(helpers.split());
+    assert_eq!(asking(), 0);
+    drop(helpers);
+    assert_eq!(asking(), 0);
+    // A claimed chunk out of every stage's scope.
+    {
+        let _ask = idle.ask();
+        let helpers = XHelpers::new(&idle);
+        helpers.settle();
+        assert_eq!(asking(), 0);
+        helpers.settle();
+    }
+    assert_eq!(asking(), 0);
+    // Helpers that drop with their ask, a claim that no helpers took over, and an unwound one.
+    {
+        let _ask = idle.ask();
+        drop(XHelpers::new(&idle));
+        assert_eq!(asking(), 0);
+    }
+    drop(idle.ask());
+    assert_eq!(asking(), 0);
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ask = idle.ask();
+        let _other = idle.ask();
+        let _helpers = XHelpers::new(&idle);
+        panic!("a search fails");
+    }));
+    assert!(unwound.is_err());
+    assert_eq!(asking(), 0);
+    assert!(idle.try_ask().is_some());
+}
+
+// Stage D2b: a paused thread (`XIdle::pause`) is idle, a job it runs meanwhile counts it once, and
+// its guards are back at their depth afterwards, also after a panic. Catches a subject's thread
+// that is counted twice, or no more, after it waited.
+#[test]
+fn a_pause_sets_the_guards_of_a_thread_aside() {
+    let idle = XIdle::new(3);
+    let now = || (idle.idle(), idle.depth_here());
+    drop(idle.pause());
+    assert_eq!(now(), (3, 0), "not counted: nothing to set aside");
+    let _item = idle.busy();
+    let _chunk = idle.busy();
+    assert_eq!(now(), (2, 2));
+    {
+        let _pause = idle.pause();
+        assert_eq!(now(), (3, 0));
+        {
+            let _job = idle.helping();
+            assert_eq!(now(), (2, 1));
+        }
+        assert_eq!(now(), (3, 0));
+    }
+    assert_eq!(now(), (2, 2));
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _pause = idle.pause();
+        let _job = idle.helping();
+        panic!("a job fails");
+    }));
+    assert!(unwound.is_err());
+    assert_eq!(now(), (2, 2));
+}

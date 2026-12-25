@@ -850,8 +850,9 @@ fn a_lone_subject_takes_its_stage_at_the_start() {
 ))]
 mod claims {
     use super::super::{x_claim_chunks, XUnits, LIVE_MAX};
+    use crate::utils::threading::XHelpers;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
     fn pool(threads: usize) -> rayon::ThreadPool {
@@ -859,6 +860,32 @@ mod claims {
             .num_threads(threads)
             .build()
             .expect("a test pool")
+    }
+
+    // Waits until `flag` is set, at most a minute; whether it was.
+    fn set_in_time(flag: &AtomicBool) -> bool {
+        let start = Instant::now();
+        while !flag.load(Ordering::SeqCst) && start.elapsed() < Duration::from_secs(60) {
+            std::thread::yield_now();
+        }
+        flag.load(Ordering::SeqCst)
+    }
+
+    // `run` on a thread of its own; fails if it does not end (a hang of the claims) or panics.
+    fn in_time<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> T {
+        use std::sync::mpsc::RecvTimeoutError;
+        let (send, receive) = std::sync::mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            let _ = send.send(run());
+        });
+        match receive.recv_timeout(Duration::from_secs(120)) {
+            Ok(got) => got,
+            Err(RecvTimeoutError::Timeout) => panic!("the claims did not end"),
+            Err(RecvTimeoutError::Disconnected) => match thread.join() {
+                Err(panic) => std::panic::resume_unwind(panic),
+                Ok(()) => unreachable!("a run that ended sent its result"),
+            },
+        }
     }
 
     // Chunk 0's search waits until chunk 1's has ended (another thread claims it): the lists are
@@ -871,12 +898,10 @@ mod claims {
         let ended = Mutex::new(Vec::new());
         let one_ended = AtomicBool::new(false);
         let search = |_: &mut (), i: usize| {
+            // The chunk's seed stage is over, and its ask back: another chunk can be claimed.
+            drop(XHelpers::new(units.idle()));
             if i == 0 {
-                let start = Instant::now();
-                while !one_ended.load(Ordering::SeqCst) && start.elapsed() < Duration::from_secs(60)
-                {
-                    std::thread::yield_now();
-                }
+                set_in_time(&one_ended);
             }
             ended.lock().unwrap().push(i);
             if i == 1 {
@@ -1003,5 +1028,116 @@ mod claims {
             searched < 40,
             "the claims stopped: {searched} chunks searched"
         );
+    }
+    // Stage D2b: while chunk 0 asks for help (its helpers hold its claim's ask), chunk 1 is not
+    // claimed though a thread is free; once chunk 0 settles, it is. Catches a claim before help.
+    #[test]
+    fn a_second_chunk_is_claimed_only_once_the_first_stops_asking() {
+        let merged = in_time(|| {
+            let units = XUnits::new(3);
+            let one_started = AtomicBool::new(false);
+            let search = |_: &mut (), i: usize| {
+                let helpers = XHelpers::new(units.idle());
+                if i == 1 {
+                    one_started.store(true, Ordering::SeqCst);
+                } else {
+                    std::thread::sleep(Duration::from_millis(20));
+                    assert!(!one_started.load(Ordering::SeqCst), "chunk 0 asks");
+                    helpers.settle();
+                    assert!(set_in_time(&one_started), "chunk 0 asks no more");
+                }
+                i
+            };
+            let merge = |merged: &mut Vec<usize>, _: usize, i: usize| {
+                merged.push(i);
+                true
+            };
+            pool(3)
+                .install(|| x_claim_chunks(&units, &[1, 2], 3, &|| (), &search, Vec::new(), &merge))
+        });
+        assert_eq!(merged, (vec![0, 1], true));
+    }
+
+    // Stage D2b: a claimant job that starts inside chunk 0 (its thread runs a pending job, as a
+    // stage's wait does) claims nothing there: it gives its role back, the next claim hands it out
+    // again, and every chunk is merged. The pool's other thread is held until then, so only this
+    // thread can start the job. Catches a claimant's loop nested in a chunk, and a lost role.
+    #[test]
+    fn a_claimant_job_started_inside_a_chunk_gives_its_role_back() {
+        let merged = in_time(|| {
+            let units = XUnits::new(2);
+            let release = Arc::new(AtomicBool::new(false));
+            let searching = AtomicBool::new(false);
+            let search = |_: &mut (), i: usize| {
+                // (no chunk here has helpers, so each asks until it ends: one at a time)
+                let nested = searching.swap(true, Ordering::SeqCst);
+                assert!(!nested, "chunk {i} started inside another");
+                if i == 0 {
+                    assert!(units.claims_open(), "spawned, and no thread to start it");
+                    let ran = rayon::yield_now();
+                    assert!(matches!(ran, Some(rayon::Yield::Executed)));
+                    assert!(!units.claims_open(), "it started here");
+                } else if i == 1 {
+                    assert!(units.claims_open(), "the role is handed out again");
+                    release.store(true, Ordering::SeqCst);
+                }
+                searching.store(false, Ordering::SeqCst);
+                i
+            };
+            let merge = |merged: &mut Vec<usize>, _: usize, i: usize| {
+                merged.push(i);
+                true
+            };
+            pool(2).install(|| {
+                let held = Arc::new(AtomicBool::new(false));
+                let (holds, until) = (Arc::clone(&held), Arc::clone(&release));
+                rayon::spawn(move || {
+                    holds.store(true, Ordering::SeqCst);
+                    set_in_time(&until);
+                });
+                assert!(set_in_time(&held));
+                x_claim_chunks(
+                    &units,
+                    &[1, 2, 3, 4],
+                    2,
+                    &|| (),
+                    &search,
+                    Vec::new(),
+                    &merge,
+                )
+            })
+        });
+        assert_eq!(merged, (vec![0, 1, 2, 3], true));
+    }
+
+    // Stage D2b: searches that never make a chunk's helpers (a chunk without a seed stage) leave
+    // their claims' asks to the claimants, which give them back: the claims end, in chunk order.
+    // Catches an ask left behind, after which no thread claims.
+    #[test]
+    fn chunks_without_helpers_are_claimed_to_the_end() {
+        for chunks in [1, 2, 3, 40] {
+            let merged = in_time(move || {
+                let units = XUnits::new(4);
+                let job_ends: Vec<usize> = (1..=chunks).collect();
+                let merge = |merged: &mut Vec<usize>, _: usize, i: usize| {
+                    merged.push(i);
+                    true
+                };
+                let merged = pool(4).install(|| {
+                    x_claim_chunks(
+                        &units,
+                        &job_ends,
+                        4,
+                        &|| (),
+                        &|_: &mut (), i| i,
+                        Vec::new(),
+                        &merge,
+                    )
+                });
+                assert!(units.idle().can_ask(), "no ask and no token left");
+                merged
+            });
+            assert_eq!(merged, ((0..chunks).collect::<Vec<usize>>(), true));
+        }
     }
 }

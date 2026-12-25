@@ -353,6 +353,14 @@ fn check_claims(
                 live_max >= 1,
                 "{what} at {count} threads: no ordered claim: {stderr}"
             );
+            // (stage D2b: threads help the live chunks before they claim another; at fewer threads
+            // than chunks, lists that wait for a slow first chunk could be more)
+            if count >= 16 {
+                assert!(
+                    live_max <= u64::from(count) + 2,
+                    "{what} at {count} threads: too many lists alive: {stderr}"
+                );
+            }
         } else {
             assert_eq!(
                 live_max, 0,

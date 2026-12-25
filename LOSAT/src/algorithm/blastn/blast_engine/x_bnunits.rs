@@ -773,9 +773,10 @@ struct XChunkClaims<'u, L, M> {
     merging: AtomicBool,
     /// a merge was refused, or a chunk's search unwound: no claim after it, no merge
     stopped: AtomicBool,
-    /// the claimant jobs that started where they must not claim (`spawn`): the next claim spawns
-    /// them again
-    returned: AtomicUsize,
+    /// the claimant jobs the next claim spawns: at first one per other thread of the pool, so that
+    /// the subject's own thread has the first chunk before another claims; then those that started
+    /// where they must not claim (`spawn`)
+    roles: AtomicUsize,
     state: Mutex<M>,
 }
 
@@ -871,7 +872,7 @@ impl<L, M> Drop for Merging<'_, '_, L, M> {
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 impl<'u, L, M> XChunkClaims<'u, L, M> {
-    fn new(units: &'u XUnits, job_ends: &'u [usize], state: M) -> Self {
+    fn new(units: &'u XUnits, job_ends: &'u [usize], threads: usize, state: M) -> Self {
         let chunks = job_ends.last().copied().unwrap_or(0);
         XChunkClaims {
             units,
@@ -882,7 +883,7 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
             merged: AtomicUsize::new(0),
             merging: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
-            returned: AtomicUsize::new(0),
+            roles: AtomicUsize::new(threads.saturating_sub(1)),
             state: Mutex::new(state),
         }
     }
@@ -1021,7 +1022,7 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
 
     /// Spawns a claimant job, counted open from its spawn to its start (`XUnits::claims_open`). A
     /// job that starts inside a chunk or a claimant's wait (a thread of either runs pending jobs)
-    /// would hold what is below it up for its whole loop: it gives its role back (`returned`), and
+    /// would hold what is below it up for its whole loop: it gives its role back (`roles`), and
     /// the next claim spawns it again.
     fn spawn<'scope, S>(
         &'scope self,
@@ -1037,7 +1038,7 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
         scope.spawn(move |scope| {
             self.units.open.fetch_sub(1, Ordering::SeqCst);
             if X_IN_CLAIMANT.with(std::cell::Cell::get) || self.units.idle.depth_here() > 0 {
-                self.returned.fetch_add(1, Ordering::SeqCst);
+                self.roles.fetch_add(1, Ordering::SeqCst);
                 return;
             }
             self.claimant(scope, false, new_state, search, merge);
@@ -1069,7 +1070,7 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
             waits = !nested;
             // a chunk task counts its thread busy (once, on the subject's own thread)
             let _busy = self.units.idle.busy();
-            let roles = self.returned.swap(0, Ordering::SeqCst);
+            let roles = self.roles.swap(0, Ordering::SeqCst);
             let roles = roles.min(self.jobs_left());
             for _ in 0..roles {
                 self.spawn(scope, new_state, search, merge);
@@ -1125,15 +1126,11 @@ pub(super) fn x_claim_chunks<S, L: Send, M: Send>(
     merged: M,
     merge: &(impl Fn(&mut M, usize, L) -> bool + Sync),
 ) -> (M, bool) {
-    let claims = XChunkClaims::new(units, job_ends, merged);
+    let claims = XChunkClaims::new(units, job_ends, threads, merged);
     rayon::scope(|scope| {
         let claims = &claims;
-        for _ in 1..threads.min(job_ends.len()) {
-            // the scope runs every job it spawned, so `XUnits::claims_open`'s count is back to
-            // where it was when the scope ends
-            claims.spawn(scope, new_state, search, merge);
-        }
-        units.wake();
+        // Its first claim spawns the claimant jobs; the scope runs every job spawned in it, so
+        // `XUnits::claims_open`'s count is back to where it was when the scope ends.
         claims.claimant(scope, true, new_state, search, merge);
     });
     // The lists left in their slots (stored after a refused merge, never merged) leave now.

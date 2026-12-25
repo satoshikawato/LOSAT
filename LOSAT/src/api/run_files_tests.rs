@@ -110,9 +110,9 @@ fn a_call_with_threads_makes_the_room_for_its_files_before_they_start() {
 // blastn's `-filtering_db` repeat database was prepared at each query batch's repeat search, in the
 // pool of the search, threads and all (#2162, review 6, B1: one of the three preparations made
 // while a pool runs): its room grew the table of open files while the threads ran. It opens before
-// they start now, and its room holds the files of both databases: one copy against `-db` (its room
-// of 2 beside its index file, in the table of 64), a list of `COPIES` copies as the repeat database
-// (their room of 44 and the 2 of `-db`, beside the 23 index files, past it).
+// they start now, and the table holds the larger of its room and that of `-db`: one copy against
+// `-db` (its room of 2 beside its index file, in the table of 64), a list of `COPIES` copies as the
+// repeat database (their room of 44, beside the 23 index files, past it).
 #[test]
 fn a_call_with_threads_makes_the_room_for_its_repeat_database_before_they_start() {
     let test = "a_call_with_threads_makes_the_room_for_its_repeat_database_before_they_start";
@@ -248,4 +248,82 @@ fn a_call_in_a_host_with_a_thread_and_no_hit_makes_no_room_for_the_lookups() {
     }
     // NCBI BLAST+ 2.17.0 (`blastn -db n4 -outfmt 6` with this query): no hit.
     the_calls_keep_the_table(&PARSED, QUERY, 0);
+}
+
+// The room of blastn's `-filtering_db` repeat database held its files and the files that the
+// search's own database had not opened yet, their sum (#2162, ENG3Z2B): in the first query batch
+// the first repeat search closes the repeat database's files before the search's scan opens its
+// own database's, so a call in a process with a thread of its own grew the table of 64 where the
+// files never reached its end together (`RepeatFilter::open_before_threads`). The table holds the
+// larger of the two rooms: `edge` copies against `-db` whose index, header and sequence files end
+// at the end of the table after the process's descriptors and `/dev/null` for the rest, and one
+// copy as the repeat database (its index file, then its room of 2, inside the room of `-db`); the
+// sum (3 files more) passed it.
+#[test]
+fn a_call_in_a_host_with_a_thread_holds_the_larger_room_of_its_two_databases() {
+    let test = "a_call_in_a_host_with_a_thread_holds_the_larger_room_of_its_two_databases";
+    if !lib_child_support::in_child(module_path!(), test, &[]) {
+        return;
+    }
+    let (stop, parked) = std::sync::mpsc::channel::<()>();
+    let host = std::thread::spawn(move || {
+        // The host's own thread, which shares the process's table of open files.
+        let _ = parked.recv();
+    });
+    let before = table_size();
+    assert_eq!(before, 64, "the process starts with the table of 64");
+    // A first call against one copy, with one as the repeat database, keeps the table and leaves
+    // open what a call leaves open in the process.
+    assert_eq!(
+        call_with_repeat_database(1),
+        0,
+        "the repeat database masks the query"
+    );
+    assert_eq!(
+        table_size(),
+        before,
+        "the call against one copy grew the table"
+    );
+    let own = open_descriptors();
+    let edge = (before - own) / 3;
+    // With 3 copies or more the scan's files (3 for each) are also dev's peak, which opens the
+    // files at their first use: in the repeat search's phase it holds each copy's index and header
+    // file and the repeat database's 3, fewer; the table stays at dev's size.
+    assert!(edge >= 3, "{edge} copies");
+    let _rest: Vec<File> = (own..before - 3 * edge)
+        .map(|_| File::open("/dev/null").expect("/dev/null"))
+        .collect();
+    assert_eq!(
+        call_with_repeat_database(edge),
+        0,
+        "the repeat database masks the query"
+    );
+    assert_eq!(
+        table_size(),
+        before,
+        "the call against {edge} copies with one copy as the repeat database, whose files end at \
+         the end of the table after {} held, grew the table of {before}",
+        before - 3 * edge
+    );
+    drop(stop);
+    host.join().expect("the host's thread");
+}
+
+/// The hits of a call with one thread of its own (`-num_threads 1`) against `count` copies of
+/// `PLAIN`, with one copy as the `-filtering_db` repeat database, for `QUERY`, with `-outfmt 6`.
+/// NCBI BLAST+ 2.17.0 (`blastn -db <one copy> -filtering_db <one copy> -num_threads 1 -outfmt 6`):
+/// no hit; the repeat database masks the whole query.
+fn call_with_repeat_database(count: usize) -> usize {
+    let (_main_dirs, main) = copies(&PLAIN, count);
+    let (_repeat_dirs, repeat) = copies(&PLAIN, 1);
+    let query = [FastaRecord::new("query", b"", QUERY)];
+    let search = validate(
+        Program::Blastn,
+        &["-num_threads", "1", "-filtering_db", repeat.as_str()],
+    )
+    .expect("the options");
+    run_collect(&search, Inputs::database(&query, &main), &["6"])
+        .expect("the call searches")
+        .hsps
+        .len()
 }

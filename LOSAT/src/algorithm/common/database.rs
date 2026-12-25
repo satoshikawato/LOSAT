@@ -324,10 +324,10 @@ pub(crate) fn restrict_database(
     // CLI's too: deltablast's domain database, at its first round, whose files the room of `-db`
     // holds (`seqdb::DOMAIN_FILES`; its own room comes after LOSAT's refusal of several volumes,
     // `SearchProfiles::DomainDatabase`), and blastn's `-filtering_db` repeat search, whose
-    // database's room the search made before its threads started, with the room that its own
-    // database still needed (`RepeatFilter::open_before_threads`).
+    // database opens and makes its room before the search's threads start, the larger of its room
+    // and the room that the search's own database still needs (`RepeatFilter::open_before_threads`).
     if profiles != crate::seqdb::SearchProfiles::DomainDatabase {
-        db.reserve_on_demand_files(mask.is_some(), profiles, None);
+        db.reserve_on_demand_files(mask.is_some(), profiles);
     }
     Ok(())
 }

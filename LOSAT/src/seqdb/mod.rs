@@ -4171,33 +4171,21 @@ impl SeqDb {
     // start (`file::reserve_descriptors`); no file is opened.
     /// Makes room, before a search's threads start (those of a library call's run pool start at
     /// its first search too: `utils::threading::with_run_pool`), for the files that the search
-    /// opens after this whatever its hits (`on_demand_files`, `masked` and `profiles` as there),
-    /// and for those of the database `beside` (with whether that one is masked, its profiles
-    /// `SearchProfiles::None`), counted by that database's `on_demand_files`: blastn's
-    /// `-filtering_db` repeat database, which opens after this and before the threads start, makes
-    /// its room with the files that the search's own database has not opened yet
-    /// (`RepeatFilter::open_before_threads`); `None` elsewhere.
+    /// opens after this whatever its hits (`on_demand_files`, `masked` and `profiles` as there).
     /// The last step of a search's preparation of its database (`restrict_database` of the search
     /// programs), after its list and its mask.
     /// Deltablast's domain database is prepared while the pool of the search runs, the CLI's too:
     /// the room of `-db` holds its files (`DOMAIN_FILES`), and its own room comes after LOSAT's
     /// refusal of several volumes (`SearchProfiles::DomainDatabase`).
+    /// Blastn's `-filtering_db` repeat database opens after this and before the threads start; its
+    /// files and the search's own database's are never open at the same time in the first query
+    /// batch, so the table holds the larger of their two rooms, not their sum
+    /// (`RepeatFilter::open_before_threads`).
     /// Elsewhere than on Unix nothing is reserved, and nothing is counted (the count looks for the
     /// masks' files).
-    pub(crate) fn reserve_on_demand_files(
-        &self,
-        masked: bool,
-        profiles: SearchProfiles,
-        beside: Option<(&SeqDb, bool)>,
-    ) {
+    pub(crate) fn reserve_on_demand_files(&self, masked: bool, profiles: SearchProfiles) {
         if cfg!(unix) {
-            let beside = beside.map_or(0, |(database, masked)| {
-                database.on_demand_files(masked, SearchProfiles::None)
-            });
-            file::reserve_descriptors(
-                self.on_demand_files(masked, profiles)
-                    .saturating_add(beside),
-            );
+            file::reserve_descriptors(self.on_demand_files(masked, profiles));
         }
     }
 

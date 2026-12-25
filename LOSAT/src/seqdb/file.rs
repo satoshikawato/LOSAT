@@ -10,7 +10,8 @@
 //! (`reserve_descriptors`; deltablast's domain database is prepared while the
 //! pool of the search runs, the CLI's too, and its files are in the room of
 //! `-db`; blastn's `-filtering_db` repeat database opens before the threads
-//! start, and its room holds both databases' files).
+//! start, and the table holds the larger of its room and the search's own
+//! database's).
 
 use std::fs::File;
 use std::path::{Path, PathBuf};

@@ -315,19 +315,21 @@ const INDEX_CASES: &[(&str, Ncbi)] = &[
     ("i_likely_qname_root0", Ncbi::Malformed),
     ("i_likely_distinct_root0", Ncbi::Malformed),
     ("i_likely_cin_root0", Ncbi::Malformed),
-    // a `COLLATE NOCASE` outside `likely(parent)` is the index's collation, not the query's: the
-    // table plan (probe set p4)
+    // a `COLLATE NOCASE` after the `)` that closes `likely(` around `parent` is the index's
+    // collation, not the query's: the table plan (probe set p4)
     ("i_likely_cout_root0", Ncbi::Intact),
-    // NCBI's schema load fails on `likelihood(parent,1)` (an integer), on `TaxidInfo.parent` and on
-    // `rowid` in an index's term; LOSAT does not read the expressions of an index's terms and plans
-    // by its other columns (the table; for `parent, rowid` at root page 0 the stop of `r_zero`),
+    // NCBI's schema load fails on `likelihood(` with an integer as its constant, on `parent` named
+    // with its table's name before a `.` and on `rowid` in an index's term; LOSAT does not read the
+    // expressions of an index's terms and plans by its other columns (the table; for `parent, rowid`
+    // at root page 0 the stop of `r_zero`),
     // `PD-LOSAT-NCBI-DEFECTS exception #2321` (Owner 2026-12-24 「すべて推奨通り」: Q-TAXSQL-PARSE=C;
     // probe set p4)
     ("i_likelihood_int_root0", Ncbi::Intact),
     ("i_dot_root0", Ncbi::Intact),
     ("i_rowid_root0", Ncbi::Malformed),
-    // the table's constraint `PRIMARY KEY((taxid))` or `PRIMARY KEY(('taxid') COLLATE nocase)`
-    // makes `taxid` the rowid (SQLite 3.26.0: src/build.c:1379-1393; probe set p4)
+    // the table's constraint `PRIMARY KEY` whose term is `taxid` inside two `(`s, or the text
+    // `'taxid'` inside one `(` under a `COLLATE`, makes `taxid` the rowid (SQLite 3.26.0:
+    // src/build.c:1379-1393; probe set p4)
     ("t_pk_paren", Ncbi::Intact),
     ("t_pk_paren_str", Ncbi::Intact),
     // a row whose name is NULL, with a NULL `sql`, fails the load

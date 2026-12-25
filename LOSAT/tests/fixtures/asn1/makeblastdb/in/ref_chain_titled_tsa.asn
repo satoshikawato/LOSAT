@@ -1,0 +1,1 @@
+Bioseq-set ::= { seq-set { set { seq-set { seq { id { local str "Q1" }, descr { title "abc" }, inst { repr ref, mol dna, length 22, seq-data iupacna "ACGTACGTACGTACGTACGTAC", ext ref whole local str "Q2" } }, seq { id { local str "Q2" }, descr { molinfo { biomol mRNA, tech tsa } }, inst { repr raw, mol dna, length 22, seq-data iupacna "ACGTACGTACGTACGTACGTAC" } } } } } }

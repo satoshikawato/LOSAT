@@ -4502,12 +4502,12 @@ fn subject_archive_is_its_found_writer_only_with_finds() {
     use crate::report::query_bioseq::FoundWriter;
     let args = make_blastp_args().resolve().expect("resolved blastp args");
     let formats = [BlastpReport::Archive];
-    let with = BlastpReport::found_writers_of(&args, &formats, true);
+    let with = BlastpReport::found_writers_of(&args, &formats, None, true);
     assert!(matches!(with.writers[..], [FoundWriter::SubjectArchive]));
-    let without = BlastpReport::found_writers_of(&args, &formats, false);
+    let without = BlastpReport::found_writers_of(&args, &formats, None, false);
     assert!(matches!(without.writers[..], [FoundWriter::Annots]));
     // `found_writers` reads the run's finds (none here).
-    let run = BlastpReport::found_writers(&args, &formats);
+    let run = BlastpReport::found_writers(&args, &formats, None);
     assert!(matches!(run.writers[..], [FoundWriter::Annots]));
 }
 

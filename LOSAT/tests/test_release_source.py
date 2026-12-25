@@ -250,15 +250,12 @@ class Strip(unittest.TestCase):
             b();
             // Without a citation: lines 40-48, 1001-1014 and :12.
             c();
-            // The sum (NCBI lines 607-625), `link.c` 224-273, `redo.c` (its loop) lines 12-14, and
-            // `blastp_app.cpp:216, 257`: once. masksubj.inl:43-60, gc.prt:340 and RpsbProc/HOWTO.md:12
-            d();
             // NCBI reference (598d8ae6): src/objects/Table_.cpp (datatool's
             // `GetLoc()`), with alnmap.cpp:732,753 for it, show.cpp:3050, 3060 and 3089 (the
             // column).
             e();
             // NCBI reference (598d8ae6): c++/src/a/na_ungapped.c:16-18, with a scanner of blast_nascan.c
-            // (`s_Choose`, :2602), and `Seq_gap.cpp`'s own `Canonicalize` (:51-70).
+            // (`s_Choose`, :2602), too.
             f();
             """,
             """
@@ -272,19 +269,55 @@ class Strip(unittest.TestCase):
             b();
 
             c();
-            // NCBI lines 607-625), `link.c` 224-273, `redo.c` (its loop) lines 12-14
-            // blastp_app.cpp:216, 257`: once. masksubj.inl:43-60, gc.prt:340 and RpsbProc/HOWTO.md:12
-            d();
             // NCBI reference (598d8ae6): src/objects/Table_.cpp (datatool's
             // alnmap.cpp:732,753 for it, show.cpp:3050, 3060 and 3089
 
             e();
             // NCBI reference (598d8ae6): c++/src/a/na_ungapped.c:16-18
-            // :2602), and `Seq_gap.cpp`'s own `Canonicalize` (:51-70)
+            // :2602
             f();
             """,
             # The file that the last line of b's comment belongs to is no longer in one comment with it.
             again=False,
+        )
+
+    def test_each_form_of_a_citation_alone(self) -> None:
+        # One in a comment: nothing else in it would keep the line.
+        for line, kept in (
+            ("The sum (NCBI lines 607-625) is theirs.", "NCBI lines 607-625"),
+            ("The sum, `link.c` 224-273, is theirs.", "link.c` 224-273"),
+            ("The sum of `redo.c` (its loop) lines 12-14 goes on.", "redo.c` (its loop) lines 12-14"),
+            ("The names of `blastp_app.cpp:216, 257`: once.", "blastp_app.cpp:216, 257"),
+            ("The mask is masksubj.inl:43-60, sorted.", "masksubj.inl:43-60"),
+            ("The table is that of gc.prt:340, too.", "gc.prt:340"),
+            ("The type is in seqtable.asn:12, once.", "seqtable.asn:12"),
+            ("The libraries of blast.lib:5, all.", "blast.lib:5"),
+            ("As RpsbProc/HOWTO.md:12 says, once.", "RpsbProc/HOWTO.md:12"),
+        ):
+            with self.subTest(line):
+                self.check(f"// {line}\nx();\n", f"// {kept}\nx();\n")
+
+    def test_a_file_below_a_citation_keeps_the_lines_after_it(self) -> None:
+        # Without its name they would read as lines of the file above.
+        self.check(
+            """
+            // NCBI reference (598d8ae6): c++/src/a/seq_gap.hpp:16-18 has it.
+            // The order is `Seq_gap.cpp`'s own `Canonicalize` (:51-70), once.
+            a();
+            // NCBI reference (598d8ae6): c++/src/a/na_ungapped.c:16-18 has it.
+            // The scanner is that of blast_nascan.c
+            // :2602-2610, once.
+            b();
+            """,
+            """
+            // NCBI reference (598d8ae6): c++/src/a/seq_gap.hpp:16-18
+            // Seq_gap.cpp`'s own `Canonicalize` (:51-70)
+            a();
+            // NCBI reference (598d8ae6): c++/src/a/na_ungapped.c:16-18
+            // blast_nascan.c
+            // :2602-2610
+            b();
+            """,
         )
 
     def test_a_citation_whose_path_is_on_the_next_line(self) -> None:

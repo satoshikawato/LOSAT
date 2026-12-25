@@ -165,8 +165,8 @@ use std::ops::RangeInclusive;
 /// searched ahead by the pool's other threads, `blastx/x_subject_flow.rs`) joined the set in the
 /// pull request that added it (Owner 2026-10-17: speed-ups land default ON), after it was
 /// verified and timed with it on and off.
-/// `LOSAT_X_BNTABPAR` (the rows of BLASTN's tabular reports formatted in pieces of one query on the
-/// search's pool, `blastn/x_tab_par.rs`) joined the set in the pull request that added it, after it
+/// `LOSAT_X_BNTABPAR` (the rows of BLASTN's tabular reports formatted in pieces on the search's
+/// pool, `blastn/x_tab_par.rs`) joined the set in the pull request that added it, after it
 /// was verified and timed with it on and off. It reached outfmt 6 / 7 with the default fields; the
 /// pull request that folded the field-list writer into it (PAUD-D1B, one pool writer, one cut by
 /// estimated bytes) widened it to every BLASTN field list, delimiter, outfmt 10 and 20 (`=0` runs
@@ -206,7 +206,8 @@ use std::ops::RangeInclusive;
 /// `LOSAT_X_BXCHUNKFLOW` (BLASTX's chunks of a split query searched one after another, each chunk's
 /// subjects as the subject flow on the whole pool, where each chunk has enough tasks for the pool,
 /// `blastx/x_subject_flow.rs`) joined the set in the pull request that added it, after it was
-/// verified and timed with it on and off.
+/// verified and timed with it on and off; since #2077 its chunks run as one flow of tasks
+/// across the chunks (`LOSAT_X_BXCHUNKCROSS` folded into it).
 /// `LOSAT_X_BXDIAGKEEP`, `LOSAT_X_BXLUTPOOL` and `LOSAT_X_BXUNITCAP` (BLASTX's memory at many
 /// threads: the workers' diagonal tables kept one per thread, the lookup tables' neighbour lists
 /// shared and their vectors kept between builds, at most K query batches or chunks searched at a
@@ -235,16 +236,29 @@ use std::ops::RangeInclusive;
 /// and timed with it on and off.
 /// `LOSAT_X_BXBUILDPAR` (BLASTX's lookup table of a capped unit built on the threads the cap
 /// leaves it, in parts by ranges of source cells, `blastx/x_bx_mem.rs`,
-/// `tblastx/lookup/x_lut_direct.rs`)
+/// `tblastx/lookup/x_lut_direct.rs`; in the flow across chunks, each chunk's table and its
+/// contexts' Karlin blocks as passes on the flow's build board)
 /// joined the set in the pull request that added it, after it was verified and timed with it on
 /// and off.
+/// `LOSAT_X_WIDEPOOL` (the lists of the joint builder of 4-letter lookup tables, BLASTX, BLASTP,
+/// TBLASTN and TBLASTX `-word_size 4`, in buffers of a pool shared by the threads during a build's
+/// step 2, its cells and counts at their own size and freed as soon as they are used, the full
+/// table's backbone and overflow heap vectors (`utils/x_regions.rs` `XStore`) at a capacity glibc
+/// maps from 1 MiB (`x_mapped_capacity`) and kept, when the table is dropped, for the next build
+/// (`X_WIDE_BLOCKS`; TBLASTX's group tables carve theirs from their batch's regions, as with the
+/// switch off), every free on the threads that run the build (no thread of its own),
+/// `tblastx/lookup/x_pair_lut_wide.rs`) joined
+/// the set in the pull request that added it, after it was verified and timed with it on and off.
 /// `LOSAT_X_BXCTXONCE` (BLASTX's context table of a query batch made once per lookup table and kept
 /// with it instead of once per thread, `blastx/x_seed_diag.rs`) joined the set in the pull request
 /// that added it, after it was verified and timed with it on and off.
 /// `LOSAT_X_BXCHUNKCROSS` (BLASTX's chunks of a split query searched one after another with the
-/// subject flow run as one flow of tasks across the chunks, each chunk's setup made once by the
-/// first thread that needs it or ahead by a helper, `blastx/x_subject_flow.rs`) joined the set in
-/// the pull request that added it, after it was verified and timed with it on and off.
+/// subject flow run as one flow of tasks across the chunks, each chunk's setup made by the loop's
+/// thread when it reaches the chunk, one alive at a time, its lookup table built in parts on a
+/// build board by that thread and the helpers waiting for the setup, `blastx/x_subject_flow.rs`)
+/// joined the set in the pull request that added it, after it was verified and timed with it on
+/// and off; it left the set with #2077, folded into `LOSAT_X_BXCHUNKFLOW` (line SPD-S3: the flow
+/// across chunks is that switch's own path; the chunks' flows one after another are gone).
 /// `LOSAT_X_BXTASKRES` (BLASTX's subject flow cutting its tasks by residues as well as by subjects,
 /// `blastx/x_subject_flow.rs`) joined the set in the pull request that added it, after it was
 /// verified and timed with it on and off.
@@ -359,7 +373,6 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BPUNGAPSENT",
     "LOSAT_X_BXBUILDPAR",
     "LOSAT_X_BXCAPFILL",
-    "LOSAT_X_BXCHUNKCROSS",
     "LOSAT_X_BXCHUNKFLOW",
     "LOSAT_X_BXCHUNKSLICE",
     "LOSAT_X_BXCLUTPOOL",
@@ -383,7 +396,9 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BXUNITCAP",
     "LOSAT_X_BXW4CAP",
     "LOSAT_X_CHAINRUN",
+    "LOSAT_X_CLUTBLOCK",
     "LOSAT_X_CLUTPAIRS",
+    "LOSAT_X_COPYHOLD",
     "LOSAT_X_CSRQSKEEP",
     "LOSAT_X_DBIDXREAD",
     "LOSAT_X_DCCSR",
@@ -444,7 +459,6 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_TBNLUTLEAN",
     "LOSAT_X_TBNOWNPOOLS",
     "LOSAT_X_TBNPAIRCAP",
-    "LOSAT_X_TBNPLANCUT",
     "LOSAT_X_TBNREAPIDX",
     "LOSAT_X_TBNREDOLPT",
     "LOSAT_X_TBNSCANBYTE",
@@ -476,6 +490,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_TBXSTORE",
     "LOSAT_X_TBXUNGAPSENT",
     "LOSAT_X_TBXUNITMASK",
+    "LOSAT_X_WIDEPOOL",
 ];
 
 /// No NCBI counterpart: the conditional and platform switches that left the strict set when they

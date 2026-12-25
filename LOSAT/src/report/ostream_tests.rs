@@ -1423,6 +1423,7 @@ fn strategy_stream_models_close_failure_and_subsequent_write_fault() {
             service: "plain",
             algorithm: Vec::new(),
             database: None,
+            subjects: None,
             step_number: None,
         },
         OptionsHandle::default(),
@@ -2267,6 +2268,65 @@ fn the_ends_of_a_buffer_of_writes_are_each_writes_end_among_its_other_cuts() {
         cuts.push(0, Cut::Flush);
         cuts
     });
+}
+
+/// Each write that a `ReportWrite` is given, in order (the default insertions: one `write_all`
+/// each).
+#[derive(Default)]
+struct Insertions(Vec<Vec<u8>>);
+
+impl std::io::Write for Insertions {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.push(buf.to_vec());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl ReportWrite for Insertions {}
+
+// The bytes of a buffer of `CutBuffer::of_writes` between its marks (`CutBuffer::mark`), written
+// from each mark to the next (`CutBuffer::write_between`), are the insertions that `write_to`
+// makes of the whole buffer: each write one insertion, whatever the marks between them (at the
+// start, two at one place, after a write of no byte, after writes whose ends take one LEB128
+// byte, two and three), and nothing between equal marks.
+#[test]
+fn the_writes_between_a_buffers_marks_are_its_insertions() {
+    use std::io::Write;
+    let lengths = [3usize, 127, 128, 0, 16_384, 1, 1, 200, 5, 300];
+    let writes = |at: usize, len: usize| vec![b'a' + at as u8; len];
+    let mut buffer = CutBuffer::of_writes(16, 4);
+    let mut marks = vec![buffer.mark()];
+    assert_eq!(marks[0], WriteMark::default());
+    for (at, &len) in lengths.iter().enumerate() {
+        buffer.write_all(&writes(at, len)).unwrap();
+        if at % 3 != 1 {
+            marks.push(buffer.mark());
+        }
+        if at == 5 {
+            marks.push(buffer.mark());
+        }
+    }
+    marks.push(buffer.mark());
+    let mut between = Insertions::default();
+    for pair in marks.windows(2) {
+        buffer
+            .write_between(&mut between, pair[0], pair[1])
+            .unwrap();
+    }
+    let mut whole = Insertions::default();
+    buffer.write_to(&mut whole).unwrap();
+    let expected: Vec<Vec<u8>> = lengths
+        .iter()
+        .enumerate()
+        .filter(|&(_, &len)| len > 0)
+        .map(|(at, &len)| writes(at, len))
+        .collect();
+    assert_eq!(whole.0, expected);
+    assert_eq!(between.0, expected);
 }
 
 /// The command line's process writes a side file's document in NCBI's pieces

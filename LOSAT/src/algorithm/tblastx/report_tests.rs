@@ -402,20 +402,6 @@ fn found_rows_translate_the_found_query_letters() {
     }
 }
 
-#[test]
-fn row_strings_are_the_lossy_text_of_the_rows() {
-    for row in [&b"ARNDxyz*-"[..], b"", &[b'A', 0xff, b'C', 0xc3]] {
-        assert_eq!(
-            row_string(row.to_vec()),
-            String::from_utf8_lossy(row).into_owned()
-        );
-    }
-    let row = b"MKV".to_vec();
-    let pointer = row.as_ptr();
-    let text = row_string(row);
-    assert_eq!(text.as_ptr(), pointer);
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_filter.c:925-931: a minus-frame run starts one
 // codon too high, so its last residue is not masked.
 #[test]

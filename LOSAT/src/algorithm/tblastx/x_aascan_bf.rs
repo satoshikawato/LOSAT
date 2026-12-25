@@ -33,9 +33,11 @@
 //! scans each subject range with this loop under its own switch, LOSAT_X_TBXSCANBF
 //! (`tblastx/x_scan_bf.rs`).
 
-use crate::algorithm::tblastx::blast_aascan::BlastOffsetPair;
+use crate::algorithm::tblastx::blast_aascan::{
+    assert_scan_range_bounds, BlastOffsetPair, XScanCells,
+};
 use crate::algorithm::tblastx::lookup::{
-    BlastAaLookupTable, AA_HITS_PER_CELL, PV_ARRAY_BTS, PV_ARRAY_MASK,
+    BlastAaLookupTable, XCell, AA_HITS_PER_CELL, PV_ARRAY_BTS, PV_ARRAY_MASK,
 };
 use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -79,10 +81,12 @@ pub fn print_summary() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127
 /// `s_blast_aa_scan_subject_one_range` with the presence test
-/// made branch-free (see the module text). Same arguments, same result, same `s_range`;
-/// `offset_pairs` must hold `array_size + X_SCAN_BF_SLACK` entries. Unlike that function, this
-/// scan does not check that the scan range lies in `subject`, and it reads the presence vector
-/// unchecked, so its letter codes must be below 28; the caller keeps both.
+/// made branch-free (see the module text). Same arguments, same result, same `s_range`, the same
+/// checks of the range and the table (`assert_scan_range_bounds`, `XScanCells::new`, once per
+/// call); `offset_pairs` must hold `array_size + X_SCAN_BF_SLACK` entries. Any letter codes give
+/// that function's hits: a word's masked index reads its presence entry in bounds. `lookup` is an
+/// uncompacted table (a compacted one goes to `x_scan_bf.rs` `x_scan_one_range_compact`; debug
+/// builds refuse it here).
 pub(crate) fn x_scan_one_range_bf(
     lookup: &BlastAaLookupTable,
     subject: &[u8],
@@ -99,24 +103,24 @@ pub(crate) fn x_scan_one_range_bf(
         offset_pairs.len()
     );
 
-    let word_length = lookup.word_length as usize;
-    let charsize = lookup.charsize as usize;
-    let mask = lookup.mask as usize;
-    let pv = lookup.pv.as_ptr();
+    let cells = XScanCells::new(lookup);
+    let word_length = cells.word_length();
+    let charsize = cells.charsize();
+    let (s_first, s_last) = assert_scan_range_bounds(subject.len(), word_length, s_range);
+    debug_assert!(
+        x_bits_in_backbone(lookup),
+        "a presence bit past the backbone of {} cells (a compacted table: `x_scan_one_range_compact`)",
+        lookup.backbone.len()
+    );
     let backbone = lookup.backbone.as_ptr();
     let overflow = lookup.overflow.as_ptr();
     let dest = offset_pairs.as_mut_ptr();
 
-    let s_first = s_range[1] as usize;
-    let s_last = s_range[2] as usize;
-
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:96-107 (ComputeTableIndex)
     let mut index: usize = 0;
     for i in 0..(word_length - 1) {
-        // SAFETY: the caller keeps `s_range[2] + word_length <= subject.len()` (its subject
-        // holds a word's letters past the last word it scans) and `s_range[1] <= s_range[2]`
-        // (returned above otherwise), so `s_first + i < subject.len()`. This scan does not
-        // check that bound; `s_blast_aa_scan_subject_one_range` asserts it.
+        // SAFETY: `s_first <= s_last` (returned above otherwise) and `s_last + word_length <=
+        // subject.len()` (`assert_scan_range_bounds`), so `s_first + i < subject.len()`.
         let ch = unsafe { *subject.get_unchecked(s_first + i) } as usize;
         index = (index << charsize) | ch;
     }
@@ -127,22 +131,37 @@ pub(crate) fn x_scan_one_range_bf(
     let mut block_first = s_first;
     while block_first <= s_last {
         let block_last = s_last.min(block_first + X_BLOCK - 1);
-        let n = x_block_candidates(
-            subject,
-            pv,
-            (word_length, charsize, mask),
-            (block_first, block_last),
-            &mut index,
-            &mut cand,
-        );
+        // SAFETY: `block_first <= block_last < block_first + X_BLOCK`, and `block_last + word_length
+        // <= s_last + word_length <= subject.len()` (`assert_scan_range_bounds`).
+        let n = unsafe {
+            x_block_candidates(
+                subject,
+                cells,
+                (block_first, block_last),
+                &mut index,
+                &mut cand,
+            )
+        };
         for c in &cand[..n] {
             // SAFETY: the first `n` candidates were written above.
             let c = unsafe { c.assume_init() };
             let s_off = (c >> 32) as u32;
-            // SAFETY: a candidate's presence bit is set, and the builders set no bit past the
-            // backbone. This scan does not check that; `s_blast_aa_scan_subject_one_range`
-            // asserts it.
-            let cell = unsafe { &*backbone.add((c & 0xffff_ffff) as usize) };
+            let ix = (c & 0xffff_ffff) as usize;
+            debug_assert!(
+                ix < lookup.backbone.len(),
+                "presence bit {ix} past the backbone"
+            );
+            // SAFETY: a candidate's presence bit is set, and in an uncompacted table the cell of
+            // the bit at `ix` is the backbone's cell `ix`: every builder sets a bit only for a
+            // cell of its backbone (the bits past it stay 0: `x_pv_words`). A compacted table
+            // (`x_scan_bf::x_compact`, the compacted tables of `x_pair_lut`) holds the cell of
+            // a bit at its rank, so the cell at the bit's index is another one or lies past its
+            // backbone; its callers scan it with `x_scan_one_range_compact` (`x_pair_par.rs`
+            // `XGroup::scan`), and debug builds refuse one here once per call
+            // (`x_bits_in_backbone`) and check every cell above.
+            // This scan reads the cell without a check per hit, as NCBI's does
+            // (blast_aascan.c:89-97); the reference scans check it per hit (`x_hit_cell`).
+            let cell = unsafe { &*backbone.add(ix) };
             let numhits = cell.num_used;
             if numhits > array_size - totalhits {
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:118-123
@@ -150,7 +169,9 @@ pub(crate) fn x_scan_one_range_bf(
                 return totalhits;
             }
             // SAFETY: `totalhits + numhits <= array_size` and the array has `X_SCAN_BF_SLACK`
-            // entries after `array_size`, so both copies stay inside it.
+            // entries after `array_size`, so both copies stay inside it; a cell of more than
+            // `AA_HITS_PER_CELL` hits has its run of `numhits` entries inside the overflow array
+            // (every builder lays them out so; debug builds check it).
             unsafe {
                 let d = dest.add(totalhits as usize);
                 if numhits as usize <= AA_HITS_PER_CELL {
@@ -161,6 +182,7 @@ pub(crate) fn x_scan_one_range_bf(
                         };
                     }
                 } else {
+                    debug_assert!(cell.cursor() + numhits as usize <= lookup.overflow.len());
                     let src = overflow.add(cell.cursor());
                     for i in 0..numhits as usize {
                         *d.add(i) = BlastOffsetPair {
@@ -180,24 +202,47 @@ pub(crate) fn x_scan_one_range_bf(
     totalhits
 }
 
+// No NCBI counterpart: NCBI's backbone has a cell for every word (blast_aalookup.c:327-333), so
+// its scan has no compacted table to refuse.
+/// Whether every presence bit of `lookup` lies inside its backbone: true of every uncompacted
+/// table (a builder sets a bit only for a cell of its backbone), false of a compacted one
+/// (`x_scan_bf::x_compact`) unless its cells with entries are its first ones (the two layouts are
+/// then the same). Reads the presence vector from its end to its last set bit; debug builds of
+/// `x_scan_one_range_bf` check it once per call.
+fn x_bits_in_backbone(lookup: &BlastAaLookupTable) -> bool {
+    match lookup.pv.iter().rposition(|&word| word != 0) {
+        None => true,
+        Some(w) => {
+            let last =
+                (w << PV_ARRAY_BTS) + (PV_ARRAY_MASK - lookup.pv[w].leading_zeros() as usize);
+            last < lookup.backbone.len()
+        }
+    }
+}
+
 /// The mask of a table of word size 3 and 5-bit letters.
 const X_MASK_W3C5: usize = (1 << 15) - 1;
 
 /// `x_candidates::<3, 5>` for the mask `X_MASK_W3C5`, as a
 /// counted loop over the new letters with the candidate's position kept shifted: the same
 /// rolling index (`ComputeTableIndexIncremental`), presence test and candidates.
+///
+/// # Safety
+/// As [`x_block_candidates`], for a table of word size 3 whose mask is `X_MASK_W3C5`.
 #[inline(always)]
-fn x_candidates_w3c5(
+unsafe fn x_candidates_w3c5<C: XCell>(
     subject: &[u8],
-    pv: *const u32,
+    cells: XScanCells<'_, C>,
     block: (usize, usize),
     index: &mut usize,
     cand: &mut [MaybeUninit<u64>; X_BLOCK],
 ) -> usize {
     debug_assert!(block.0 <= block.1 && block.1 - block.0 < X_BLOCK && block.1 + 2 < subject.len());
+    debug_assert_eq!(cells.mask(), X_MASK_W3C5);
+    let pv = cells.pv_ptr();
     let words = block.1 - block.0 + 1;
-    // SAFETY: the new letter of the word at `s` is `subject[s + 2]`, read for `s <= s_last`
-    // as NCBI's loop reads it.
+    // SAFETY: the new letter of the word at `s` is `subject[s + 2]`, read for `s <= block.1`,
+    // and `block.1 + 3 <= subject.len()` (the caller's contract).
     let letters = unsafe { subject.as_ptr().add(block.0 + 2) };
     let out = cand.as_mut_ptr().cast::<u64>();
     let mut ix = *index;
@@ -209,8 +254,8 @@ fn x_candidates_w3c5(
         let new_char = unsafe { *letters.add(k) } as usize;
         ix = ((ix << 5) | new_char) & X_MASK_W3C5;
         // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:55-57 (PV_TEST)
-        // SAFETY: the caller's letter codes are below 28 (`x_block_candidates`), so `ix` is below
-        // the backbone size, which the presence vector covers. This scan does not check that.
+        // SAFETY: `ix <= X_MASK_W3C5`, the table's mask, so its entry `ix >> 5` is in the
+        // presence vector (`XScanCells::new`), whatever the letter codes.
         let bit = (unsafe { *pv.add(ix >> PV_ARRAY_BTS) } >> (ix & PV_ARRAY_MASK)) & 1;
         // SAFETY: `n <= k < X_BLOCK`.
         unsafe { out.add(n).write(position | ix as u64) };
@@ -224,56 +269,83 @@ fn x_candidates_w3c5(
 /// Writes the candidates of the words `block.0 ..= block.1`
 /// (`position << 32 | index`, the list's length advanced by the presence bit) and returns how
 /// many; `index` is the rolling index of the word before `block.0` and becomes that of
-/// `block.1`. `table` = (word size, letter width, mask); `pv` is the table's presence vector.
-/// The words read are those of NCBI's loop over the same positions (`subject[s + word size - 1]`
-/// for every `s` of the block), which the caller's subject must hold, with letter codes below
-/// 28: the presence vector covers the indices of such words only, and this scan reads it
-/// unchecked.
-#[inline(always)]
-pub(crate) fn x_block_candidates(
+/// `block.1`. The table's word size, letter width, mask and presence vector come from `cells`,
+/// whose check (`XScanCells::new`) lets every masked index read its presence entry unchecked,
+/// whatever the letter codes. The words read are those of NCBI's loop over the same positions
+/// (`subject[s + word size - 1]` for every `s` of the block).
+///
+/// Out of line, one call per block: inlined into a scan, the loop shared the registers of the
+/// scan's own loop, and how many it kept followed the scan's code around it (#2192's first form
+/// cost blastp's AVX2 deferred instance, taken for tables of few hits per used cell as
+/// psiblast's and deltablast's are in the p4ab rows ps3 and dl2, two register moves per word and
+/// the BF scan two stack reloads per word, with the same loop source). Out of line its
+/// registers are its own in every caller.
+///
+/// # Safety
+/// `block.0 <= block.1 < block.0 + X_BLOCK` and `block.1 + cells.word_length() <=
+/// subject.len()`: `subject` holds the last letter of every word of the block.
+#[inline(never)]
+pub(crate) unsafe fn x_block_candidates<C: XCell>(
     subject: &[u8],
-    pv: *const u32,
-    table: (usize, usize, usize),
+    cells: XScanCells<'_, C>,
     block: (usize, usize),
     index: &mut usize,
     cand: &mut [MaybeUninit<u64>; X_BLOCK],
 ) -> usize {
+    let (word_length, charsize) = (cells.word_length(), cells.charsize());
     // tblastn's and blastx's table (word size 3, 5-bit letters) with the shifts and the mask as
     // constants.
-    if table.0 == 3 && table.1 == 5 && table.2 == X_MASK_W3C5 {
-        x_candidates_w3c5(subject, pv, block, index, cand)
-    } else if table.0 == 3 && table.1 == 5 {
-        x_candidates::<3, 5>(subject, pv, table, block, index, cand)
-    } else {
-        x_candidates::<0, 0>(subject, pv, table, block, index, cand)
+    // SAFETY: the caller's contract is that of the three candidate loops, each called for the
+    // table shape it reads (`x_candidates_w3c5` only when `cells.mask()` is `X_MASK_W3C5`).
+    unsafe {
+        if word_length == 3 && charsize == 5 && cells.mask() == X_MASK_W3C5 {
+            x_candidates_w3c5(subject, cells, block, index, cand)
+        } else if word_length == 3 && charsize == 5 {
+            x_candidates::<3, 5, C>(subject, cells, block, index, cand)
+        } else {
+            x_candidates::<0, 0, C>(subject, cells, block, index, cand)
+        }
     }
 }
 
 /// [`x_block_candidates`] for one table shape. `WORD` and
-/// `CHARSIZE` are the table's word size and letter width when known at compile time, 0 to read
-/// them from `table` (word size, letter width, mask).
+/// `CHARSIZE` are the table's word size and letter width when known at compile time (they are
+/// then `cells`'), 0 to read them from `cells`.
+///
+/// # Safety
+/// As [`x_block_candidates`].
 #[inline(always)]
-fn x_candidates<const WORD: usize, const CHARSIZE: usize>(
+unsafe fn x_candidates<const WORD: usize, const CHARSIZE: usize, C: XCell>(
     subject: &[u8],
-    pv: *const u32,
-    table: (usize, usize, usize),
+    cells: XScanCells<'_, C>,
     block: (usize, usize),
     index: &mut usize,
     cand: &mut [MaybeUninit<u64>; X_BLOCK],
 ) -> usize {
-    let word_length = if WORD != 0 { WORD } else { table.0 };
-    let charsize = if CHARSIZE != 0 { CHARSIZE } else { table.1 };
-    let mask = table.2;
+    let word_length = if WORD != 0 { WORD } else { cells.word_length() };
+    let charsize = if CHARSIZE != 0 {
+        CHARSIZE
+    } else {
+        cells.charsize()
+    };
+    debug_assert!(word_length == cells.word_length() && charsize == cells.charsize());
+    debug_assert!(
+        block.0 <= block.1 && block.1 - block.0 < X_BLOCK && block.1 + word_length <= subject.len()
+    );
+    let (pv, mask) = (cells.pv_ptr(), cells.mask());
     let mut ix = *index;
     let mut n = 0usize;
-    for s in block.0..=block.1 {
+    // `block.1 + 1` does not wrap (`block.1 + word_length <= subject.len()`), and a half-open
+    // range has no exhausted flag to test per word.
+    for s in block.0..block.1 + 1 {
         // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:121-127
-        // SAFETY: `s <= s_last`, the positions NCBI's loop reads.
+        // SAFETY: `s <= block.1` and `block.1 + word_length <= subject.len()` (the caller's
+        // contract), with `word_length >= 1` (`XScanCells::new`).
         let new_char = unsafe { *subject.get_unchecked(s + word_length - 1) } as usize;
         ix = ((ix << charsize) | new_char) & mask;
         // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:55-57 (PV_TEST)
-        // SAFETY: the caller's letter codes are below 28 (`x_block_candidates`), so `ix` is below
-        // the backbone size, which the presence vector covers. This scan does not check that.
+        // SAFETY: `ix <= mask`, so its entry `ix >> 5` is in the presence vector
+        // (`XScanCells::new`), whatever the letter codes.
         let bit = (unsafe { *pv.add(ix >> PV_ARRAY_BTS) } >> (ix & PV_ARRAY_MASK)) & 1;
         // SAFETY: `n <= s - block.0 < X_BLOCK`.
         unsafe {

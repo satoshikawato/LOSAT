@@ -2,7 +2,7 @@
 //! owner cross-batch help in `Ahead::take_or`, and helper panic propagation.
 
 use super::XRedoBoard;
-use crate::utils::thread_wait_tests::wait_for;
+use crate::utils::thread_wait_tests::{wait_for, Signal};
 use crate::utils::xahead::Ahead;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
@@ -126,7 +126,7 @@ fn waiting_owner_helps_other_batch_in_take_or() {
     a.announce(0, 1, |_| true);
     b.announce(0, 4, |_| true);
 
-    let b_helped = Arc::new(AtomicUsize::new(0));
+    let b_helped = Signal::<usize>::default();
     let gate = Arc::new(Barrier::new(2));
 
     let step_b = || {
@@ -134,7 +134,7 @@ fn waiting_owner_helps_other_batch_in_take_or() {
             return false;
         };
         b.evaluate(i, &mut (), &|idx, _| {
-            b_helped.fetch_add(1, Ordering::Relaxed);
+            b_helped.update(|helped| *helped += 1);
             idx + 10
         });
         true
@@ -147,10 +147,9 @@ fn waiting_owner_helps_other_batch_in_take_or() {
         };
         a.evaluate(i, &mut (), &|idx, _| {
             gate.wait();
-            // Wait until owner A has helped at least one item of B while waiting for A[0].
-            while b_helped.load(Ordering::Relaxed) == 0 {
-                std::thread::yield_now();
-            }
+            // Wait until owner A has helped at least one item of B while waiting for A[0]
+            // (`Signal`: a minute at most; then the test fails).
+            b_helped.wait_until(|&helped| helped > 0);
             idx + 100
         });
         true
@@ -171,7 +170,7 @@ fn waiting_owner_helps_other_batch_in_take_or() {
             },
         );
     });
-    assert!(b_helped.load(Ordering::Relaxed) >= 1);
+    assert!(!b_helped.gave_up() && b_helped.read(|&helped| helped >= 1));
     assert!(g_a.finish().is_none());
     assert!(g_b.finish().is_none());
 }

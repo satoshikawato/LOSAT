@@ -21,7 +21,8 @@
 // tests/e2e/support/test.ts): the storage's start, every describe of the engine and every check of a tool tab's words
 // (STORAGE_START_TIMEOUT, ENGINE_DESCRIBE_TIMEOUT, ENGINE_CHECK_TIMEOUT, 60 s each), an input source's read and its
 // check (SOURCE_READ_TIMEOUT, 30 s), a tool tab's files read (TOOL_FILES_READ_TIMEOUT, 60 s), a download
-// (DOWNLOAD_TIMEOUT, 60 s) and a run's end (RUN_END_TIMEOUT, 120 s, or the bound that the test gives `waitStatus`).
+// (DOWNLOAD_TIMEOUT, 60 s), a run's end (RUN_END_TIMEOUT, 120 s, or the bound that the test gives `waitStatus`) and the
+// keeping of a release by the site's service worker, with what follows it (KEEP_MS, 90 s; tests/e2e/support/offline.ts).
 // Without it, a test with Playwright's default 30 s (about a sixth of the tests that `playwright test --list` gives for
 // Chromium) stopped at its own limit before the step's bound: the step never had its time, and the test failed by "Test
 // timeout of 30000ms exceeded" instead of the step's name (line WUX, WUX-WMF-OPENAPP, 2026-12-23). A helper's wait whose
@@ -83,6 +84,7 @@ const STEP_BOUNDS = [
   'TOOL_FILES_READ_TIMEOUT',
   'DOWNLOAD_TIMEOUT',
   'RUN_END_TIMEOUT',
+  'KEEP_MS',
 ];
 
 /** Playwright's default time limit of a test, which about 100 of the e2e tests keep. */
@@ -249,13 +251,13 @@ describe('the waits for the steps', () => {
 
   it('finds a helper’s long wait outside the steps', () => {
     const constants = new Map([
-      ['KEEP_MS', 60_000],
+      ['SAVE_MS', 60_000],
       ['FIRST_WAIT_MS', 15_000],
     ]);
     const found = [
       "await expect(items).toHaveCount(0, { timeout: 60_000 });",
       "await expect(source).toHaveAttribute('data-status', /ready|failed/, { timeout: 30_000 });",
-      "const [file] = await Promise.all([page.waitForEvent('download', { timeout: KEEP_MS }), button.click()]);",
+      "const [file] = await Promise.all([page.waitForEvent('download', { timeout: SAVE_MS }), button.click()]);",
       "export async function ended(page: Page, timeout = 120_000): Promise<void> {\n  await expect(page.getByTestId('run-1-option')).toHaveAttribute('data-status', 'completed', { timeout });\n}",
     ];
     for (const text of found) expect(longOwnBounds(text, constants), text).toHaveLength(1);

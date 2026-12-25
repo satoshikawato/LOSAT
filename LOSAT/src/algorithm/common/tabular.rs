@@ -469,6 +469,11 @@ impl SubjectValues<'_> {
         }
     }
 
+    /// The taxonomy of the subject (`TabularSubject::taxonomy`), whose taxids its rows look up.
+    pub(crate) fn taxonomy(&self) -> &TabularTaxonomy {
+        &self.taxonomy
+    }
+
     /// The lookup of the subject (`TabularSubject::lookup`).
     pub(crate) fn lookup(&self) -> crate::report::tabular::SubjectLookup<'_> {
         match &self.failed {

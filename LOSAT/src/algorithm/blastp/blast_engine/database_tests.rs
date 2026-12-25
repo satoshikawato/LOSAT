@@ -1281,7 +1281,7 @@ mod x_db_cut_blocks {
         let volumes = open("prot_mv");
         for (what, db) in [("one volume", &single), ("volumes", &volumes)] {
             for threads in thread_counts(&[1, 3]) {
-                let mut drivers = vec![
+                let drivers = vec![
                     Driver::Cut,
                     Driver::Of(BLOCK_BYTES),
                     Driver::Made(BLOCK_BYTES),
@@ -1291,11 +1291,14 @@ mod x_db_cut_blocks {
                     feature = "parallel",
                     any(not(target_arch = "wasm32"), feature = "wasm-threads")
                 ))]
-                {
+                let drivers = {
                     let [narrow, wide] = waiting_windows(threads);
-                    drivers.push(Driver::Window(BLOCK_BYTES, narrow, None));
-                    drivers.push(Driver::Window(4096, wide, None));
-                }
+                    let windows = vec![
+                        Driver::Window(BLOCK_BYTES, narrow, None),
+                        Driver::Window(4096, wide, None),
+                    ];
+                    [drivers, windows].concat()
+                };
                 for driver in drivers {
                     let context = format!("{what}, {threads} threads, {driver:?}");
                     let (seen, _) = search_with(db, threads, 2, driver).unwrap();

@@ -14,7 +14,7 @@ import { basename, join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { expect, type Download, type Locator, type Page } from '@playwright/test';
 import type { OutputFormat } from 'losat/domain';
-import { tabBack, tabForward } from './support/keyboard';
+import { reachByKeys, tabBack, tabForward } from './support/keyboard';
 import { test } from './support/test';
 import { RESULTS_REMOVED_MESSAGE } from '../../src/infra/data/block-store';
 import { formatLabel } from '../../src/domain/output-format';
@@ -23,7 +23,7 @@ import { WIDE_QUERY } from '../../src/infra/fake/fake-wide';
 import { BUILD_HAS_ENGINE, sessionDirectories, sessionFiles, storageStarted } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { workEnded } from './support/download-line';
-import { focused, focusedOnceRendered } from './support/live';
+import { focused, focusedOnceRendered, ringed } from './support/live';
 import { E2E_ORIGIN } from './support/origin';
 import { expectNoMarkWords, expectRunMarks } from './support/marks';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
@@ -1599,7 +1599,8 @@ test("outfmt 0 that could not be written: the notice says so, and why blast_form
 // Step CLEAR4B (line WPUB-COLTITLE, 2026-12-25): the Outputs' Download of a format made from the archive is disabled
 // as blast_formatter refuses the format that its press made (outfmt 1 and 2 of the search above). The browser took the
 // focus from it to the page's body a moment after (WA2-AX-04); it goes to the Output format select now, where another
-// format is picked, and the next Tab goes on from there. Enter and Space each.
+// format is picked, with the keyboard's ring, and the next Tab goes on from there. Download is reached by keys and
+// pressed with Enter and with Space.
 test('Download that blast_formatter refuses the format of gives its focus to the Output format select (WA2-AX-04)', async ({ page }) => {
   test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine writes every output');
   await program(page, 'blastp');
@@ -1617,7 +1618,7 @@ test('Download that blast_formatter refuses the format of gives its focus to the
   ] as const) {
     await page.getByTestId('output-format').selectOption(format);
     await expect(page.getByTestId('outputs-not-made'), key).toBeVisible();
-    await download.focus();
+    await reachByKeys(page, download);
     await page.keyboard.press(key);
     // blast_formatter's refusal ends the press's work (seconds of a loaded machine's Firefox): Download is disabled.
     await workEnded(download.and(page.locator(':disabled')));
@@ -1625,6 +1626,7 @@ test('Download that blast_formatter refuses the format of gives its focus to the
     // The update that disabled Download gave the focus to the select, which has it once the page has rendered (by then
     // the browser had taken the focus of the disabled Download to the page's body).
     expect(await focusedOnceRendered(page), key).toBe('output-format');
+    expect(await ringed(page), `${key}: the ring on Output format`).toBe(true);
     await tabForward(page);
     expect(await focused(page), key).toBe('outputs-query-download');
   }

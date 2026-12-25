@@ -13,8 +13,8 @@ import { test } from './support/test';
 import { BUILD_HAS_ENGINE, ORIGIN, storageStarted } from './support/browser';
 import { lineSettled, madeCopySaved, savedCountsRead } from './support/download-line';
 import { REPOSITORY } from './support/harness-server';
-import { tabForward } from './support/keyboard';
-import { focused, focusedOnceRendered } from './support/live';
+import { reachByKeys, tabForward } from './support/keyboard';
+import { focused, focusedOnceRendered, ringed } from './support/live';
 import { expectRunMarks } from './support/marks';
 import { NATIVE, nativeExpectation, NO_NATIVE_REASON } from './support/native';
 import { reload } from './support/navigate';
@@ -483,7 +483,8 @@ async function releaseMessages(page: Page): Promise<void> {
 // Step CLEAR4B (line WPUB-COLTITLE, 2026-12-25): "Save for taxonomy ID"'s Save was disabled while it saved, and the
 // browser took the focus from it to the page's body a moment after the press (Chromium, Firefox and WebKit, by 100 ms);
 // it did not get it back as the save ended (WA2-AX-04). It is aria-disabled now, as Run LOSAT is while a search starts:
-// the focus stays on it, a press does nothing until the save ends, and the next Tab goes on from it. Enter and Space each.
+// the focus stays on it, with the keyboard's ring, a press does nothing until the save ends, and the next Tab goes on
+// from it. Save is reached by keys and pressed with Enter and with Space.
 test('Save keeps the focus while it saves and after, and a press while it saves does nothing (WA2-AX-04)', async ({ page }) => {
   await stubCountsSite(page);
   await openSearch(page);
@@ -503,7 +504,7 @@ test('Save keeps the focus while it saves and after, and a press while it saves 
   ] as const) {
     await page.getByTestId('tool-save-taxid-input').fill(String(taxid));
     await holdMessages(page);
-    await save.focus();
+    await reachByKeys(page, save);
     await page.keyboard.press(key);
     // While it saves, it has the focus once the page has rendered (a disabled Save lost it to the page's body by then);
     // it is unavailable, as a screen reader is told (aria-disabled, not disabled), and pressed then it starts nothing.
@@ -520,6 +521,7 @@ test('Save keeps the focus while it saves and after, and a press while it saves 
     await expect(page.getByTestId('replace-counts-dialog'), key).not.toBeVisible();
     await expect(save, key).toHaveText('Save');
     expect(await focused(page), `${key}, after the save`).toBe('tool-save-taxid-button');
+    expect(await ringed(page), `${key}, the ring after the save`).toBe(true);
     await tabForward(page);
     expect(await focused(page), key).toBe(next);
   }

@@ -8,8 +8,8 @@
 import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
-import { tabForward } from './support/keyboard';
-import { focusedOnceRendered } from './support/live';
+import { reachByKeys, tabForward } from './support/keyboard';
+import { focusedOnceRendered, ringed } from './support/live';
 import { E2E_ORIGIN } from './support/origin';
 import { openSearch, paste, program, settled, submit } from './support/search';
 
@@ -387,7 +387,8 @@ test("a first line that NCBI BLAST+ would fetch as a Seq-id gets '>' before it b
 // Review FOCUSDEV (line WPUB-COLTITLE, step CLEAR4A, 2026-12-25): Fetch and a group's Fetch were made disabled as they
 // were pressed, and the browser took the focus from them to the page's body (WA2-AX-04); a screen reader said nothing.
 // While they fetch they now stay, unavailable (aria-disabled), with the focus, and a press does nothing; a group's
-// "Fetched" gives it to the Fetch of a group that is left, and the records that fill the box give it to the box.
+// "Fetched" gives it to the Fetch of a group that is left, and the records that fill the box give it to the box. Each
+// Fetch is reached by keys, and where the focus is after its press shows the keyboard's ring.
 const PRESS_KEYS = ['Enter', 'Space'] as const;
 const NCBI_NUCLEOTIDE = (accession: string) =>
   `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=nuccore&id=${accession}&rettype=fasta&retmode=text`;
@@ -434,6 +435,7 @@ async function pressedWhileFetching(page: Page, id: string, key: string): Promis
   await expect(button, key).toBeDisabled();
   await page.keyboard.press(key);
   await expect(button, key).toBeFocused();
+  expect(await ringed(page), `${key}: the ring on ${id}`).toBe(true);
 }
 
 test('Fetch keeps the focus while it fetches and does nothing when pressed again; the box takes it as the records come, Fetch keeps it when they fail (WA2-AX-04)', async ({
@@ -449,7 +451,7 @@ test('Fetch keeps the focus while it fetches and does nothing when pressed again
     await page.getByTestId('query-fetch-source').selectOption('ncbi');
     const asked = away.length;
     gate.shut();
-    await fetch.focus();
+    await reachByKeys(page, fetch);
     await page.keyboard.press(key);
     await expect(page.getByTestId('query-fetch-status'), key).toHaveText('Fetching 1 of 1 from NCBI…');
     await pressedWhileFetching(page, 'query-fetch', key);
@@ -458,6 +460,7 @@ test('Fetch keeps the focus while it fetches and does nothing when pressed again
     await expect(page.getByTestId('query-fetch-row'), key).toHaveCount(0);
     expect(away.slice(asked), key).toEqual([NCBI_NUCLEOTIDE('NR_074540.1')]);
     await expect(box, key).toBeFocused();
+    expect(await ringed(page), `${key}: the ring on the box`).toBe(true);
     // Once the record is read, its Range is next.
     await settled(page, 'query');
     await expect(box, key).toBeFocused();
@@ -466,11 +469,12 @@ test('Fetch keeps the focus while it fetches and does nothing when pressed again
 
     // A fetch that fails keeps its Fetch, pressable again, with the focus.
     await box.fill('NR_999999.1');
-    await fetch.focus();
+    await reachByKeys(page, fetch);
     await page.keyboard.press(key);
     await expect(page.getByTestId('query-fetch-error'), key).toContainText('NR_999999.1');
     await expect(fetch, key).not.toHaveAttribute('aria-disabled');
     await expect(fetch, key).toBeFocused();
+    expect(await ringed(page), `${key}: the ring on Fetch`).toBe(true);
     await tabForward(page);
     await expect(page.getByTestId('query-fetch-source'), key).toBeFocused();
   }
@@ -491,7 +495,7 @@ test("a group's Fetch keeps the focus while it fetches; Fetched gives it to the 
     await box.fill('C_AA004835.1\nP12345\nP99999');
     let asked = away.length;
     gate.shut();
-    await second.focus();
+    await reachByKeys(page, second);
     await page.keyboard.press(key);
     await expect(page.getByTestId('subject-fetch-status'), key).toHaveText(/^Fetching [12] of 2 from NCBI…\s*$/);
     await pressedWhileFetching(page, 'subject-fetch-group-1-button', key);
@@ -502,6 +506,7 @@ test("a group's Fetch keeps the focus while it fetches; Fetched gives it to the 
     expect(away.slice(asked), key).toEqual([NCBI_PROTEIN('P12345'), NCBI_PROTEIN('P99999')]);
     await expect(second, key).not.toHaveAttribute('aria-disabled');
     await expect(second, key).toBeFocused();
+    expect(await ringed(page), `${key}: the ring on the failed group's Fetch`).toBe(true);
     await tabForward(page);
     await expect(page.getByTestId('subject-fetch-group-1-source'), key).toBeFocused();
 
@@ -509,7 +514,7 @@ test("a group's Fetch keeps the focus while it fetches; Fetched gives it to the 
     await box.fill('C_AA004835.1\nP12345');
     asked = away.length;
     gate.shut();
-    await first.focus();
+    await reachByKeys(page, first);
     await page.keyboard.press(key);
     await expect(page.getByTestId('subject-fetch-status'), key).toHaveText('Fetching 1 of 1 from CNCB…');
     await pressedWhileFetching(page, 'subject-fetch-group-0-button', key);
@@ -518,17 +523,47 @@ test("a group's Fetch keeps the focus while it fetches; Fetched gives it to the 
     await expect(first, key).toBeDisabled();
     expect(away.slice(asked), key).toEqual([CNCB('C_AA004835.1')]);
     await expect(second, key).toBeFocused();
+    expect(await ringed(page), `${key}: the ring on the Fetch of the group left`).toBe(true);
     await tabForward(page);
     await expect(page.getByTestId('subject-fetch-group-1-source'), key).toBeFocused();
 
     // The last group's records fill the box and the groups go: the box takes the focus.
-    await second.focus();
+    await reachByKeys(page, second);
     await page.keyboard.press(key);
     await expect(box, key).toHaveValue(RECORDS['C_AA004835.1']! + RECORDS['P12345']!);
     await expect(page.getByTestId('subject-fetch-groups'), key).toHaveCount(0);
     await expect(box, key).toBeFocused();
+    expect(await ringed(page), `${key}: the ring on the box`).toBe(true);
     await tabForward(page);
     // Two records: no Range; Open FASTA files… is next.
     await expect(page.getByTestId('subject-open'), key).toBeFocused();
   }
+});
+
+// Review REVIEW_CLEAR finding 7 (2026-12-25): the query's "from" select is disabled while either box fetches. A press
+// that does not move the focus (a click in Safari, which does not focus the button it clicks; here the click event alone)
+// starts the subject's Fetch while the select has the focus: the focus goes to the query's own Fetch beside it, not to
+// the query's box, and Tab goes on from there to the select.
+test('the query\'s "from" select, disabled while the subject fetches, gives its focus to the query\'s Fetch (WA2-AX-04)', async ({
+  page,
+}) => {
+  await stubSources(page);
+  const gate = await sourceGate(page);
+  await openSearch(page);
+  await page.getByTestId('query-input').fill('NR_074540.1');
+  await page.getByTestId('subject-input').fill('AB000001.1');
+  const from = page.getByTestId('query-fetch-source');
+  await from.selectOption('ncbi');
+  await reachByKeys(page, from);
+  gate.shut();
+  await page.getByTestId('subject-fetch').dispatchEvent('click');
+  await expect(page.getByTestId('subject-fetch-status')).toHaveText('Fetching 1 of 1 from NCBI…');
+  await expect(from).toBeDisabled();
+  expect(await focusedOnceRendered(page), 'the focus as the select is disabled').toBe('query-fetch');
+  gate.open();
+  await expect(page.getByTestId('subject-input')).toHaveValue(RECORDS['AB000001.1']!);
+  await expect(from).toBeEnabled();
+  await expect(page.getByTestId('query-fetch')).toBeFocused();
+  await tabForward(page);
+  await expect(from).toBeFocused();
 });

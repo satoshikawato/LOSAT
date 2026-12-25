@@ -64,6 +64,11 @@ export async function focused(page: Page): Promise<string> {
   });
 }
 
+/** Whether the element with the focus shows the keyboard's ring (`:focus-visible`). */
+export async function ringed(page: Page): Promise<boolean> {
+  return page.evaluate(() => document.activeElement?.matches(':focus-visible') === true);
+}
+
 /**
  * The test ID of the element with the focus once the page has rendered what came before (two frames: the second
  * callback runs after the first frame's rendering). As it renders, the browser moves the focus of a control that can no

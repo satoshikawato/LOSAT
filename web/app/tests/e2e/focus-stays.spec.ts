@@ -3,15 +3,16 @@
 // nothing. The focus now goes to the control that takes the button's place: the button that chooses the file again, the
 // box that Clear emptied, or in a list the same Remove of the row now in the removed row's place, else of the last row,
 // else the button that opens files into the list (ui/useKeepFocus.ts: useKeepFocus, `inListRow`; InputPanel's
-// removeSource goes by the same rule). Each button is pressed with Enter and with Space, and Tab goes on from the target.
+// removeSource goes by the same rule). Each button is reached by keys and pressed with Enter and with Space; the target
+// shows the keyboard's ring, and Tab goes on from it.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
-import { tabForward } from './support/keyboard';
-import { focused } from './support/live';
+import { reachByKeys, tabForward } from './support/keyboard';
+import { focused, ringed } from './support/live';
 import { described, openParameters, openSearch, openToolFasta, openToolTab, paste, program } from './support/search';
 
 test.setTimeout(120_000);
@@ -22,17 +23,15 @@ type Key = (typeof KEYS)[number];
 const file = (name: string, text = '>s\nACGTACGTAC\n') => ({ name, mimeType: 'text/plain', buffer: Buffer.from(text) });
 const FILES = [file('a.fa'), file('b.fa'), file('c.fa')];
 
-/** Whether the element with the focus shows the keyboard's ring (`:focus-visible`). */
-const ringed = (page: Page): Promise<boolean> => page.evaluate(() => document.activeElement?.matches(':focus-visible') === true);
-
 /**
- * Presses `key` on the control of test ID `button`, which goes as it is pressed, and expects the focus on `target`, and
- * then Tab's on `next`.
+ * Presses `key` on the control of test ID `button`, reached by keys, which goes as it is pressed, and expects the focus,
+ * with the keyboard's ring, on `target`, and then Tab's on `next`.
  */
 async function pressGone(page: Page, button: string, key: Key, target: string, next?: string): Promise<void> {
-  await page.getByTestId(button).focus();
+  await reachByKeys(page, page.getByTestId(button));
   await page.keyboard.press(key);
   await expect.poll(() => focused(page), { message: `${key} on ${button}` }).toBe(target);
+  expect(await ringed(page), `the ring on ${target}`).toBe(true);
   if (next === undefined) return;
   await tabForward(page);
   await expect.poll(() => focused(page), { message: `Tab after ${target}` }).toBe(next);
@@ -70,7 +69,9 @@ test.describe('InputPanel', () => {
     }
   });
 
-  test("a database filter file's Remove gives its focus to the row's Choose file…", async ({ page }) => {
+  test("a database filter file's Remove gives its focus to the row's Choose file…, and a file chosen gives it to Change file…", async ({
+    page,
+  }) => {
     await openSearch(page);
     await program(page, 'blastn');
     await paste(page, 'query', '>q\nACGTACGTACGTACGTACGTACGTACGT\n');
@@ -85,6 +86,17 @@ test.describe('InputPanel', () => {
       await pressGone(page, 'db-filter-seqidlist-remove', key, 'db-filter-seqidlist-choose', 'db-filter-seqidlist-help-toggle');
       await expect(page.getByTestId('db-filter-seqidlist-name')).toHaveCount(0);
     }
+    // Choose file… goes as its file is chosen: Change file…, which takes its place, takes the focus.
+    const choose = page.getByTestId('db-filter-seqidlist-choose');
+    await expect(choose).toHaveText('Choose file…');
+    await reachByKeys(page, choose);
+    const chooser = page.waitForEvent('filechooser');
+    await page.keyboard.press('Enter');
+    await (await chooser).setFiles(file('ids.txt', 'AAA00001.1\n'));
+    await expect(page.getByTestId('db-filter-seqidlist-name')).toContainText('ids.txt');
+    await expect(choose).toHaveText('Change file…');
+    await expect(choose).toBeFocused();
+    expect(await ringed(page), 'the ring on Change file…').toBe(true);
   });
 });
 
@@ -180,7 +192,8 @@ test.describe('ToolRunFiles', () => {
       await page.getByTestId('bf-run-files-input').setInputFiles(FILES);
       await removeRows(page, 'bf-run-file', key, 'bf-open-run-files', 'bf-outfmt-select', 'bf-open-run-folder');
     }
-    // A mouse click shows no ring where the focus goes (a click focuses the button in Chromium and Firefox, not in WebKit).
+    // A mouse click shows no ring where the focus goes (a click focuses the button in Chromium, Firefox and WebKit, not in
+    // Safari).
     await page.getByTestId('bf-run-files-input').setInputFiles(FILES.slice(0, 1));
     await page.getByTestId('bf-run-file-remove-0').click();
     await expect(page.getByTestId('bf-run-file-name-0')).toHaveCount(0);

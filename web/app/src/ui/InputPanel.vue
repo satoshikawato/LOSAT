@@ -89,8 +89,9 @@ async function removeSource(key: string): Promise<void> {
  *   chooses a file again (Choose MSA file…, Choose PSSM file…, Choose file…);
  * - -no_taxid_expansion, unchecked while it cannot be checked again: the note under it that says why (holdFocus);
  * - Fetch and its row, which go as the records fill the box, and a group's Fetch, made disabled as its records come
- *   ("Fetched"): the first group's Fetch that can still be pressed, else the box (all came: the groups go). While they
- *   fetch they are aria-disabled and keep the focus (onFetch, onGroupFetch).
+ *   ("Fetched"): the first group's Fetch that can still be pressed, else the row's Fetch where the row stays (its "from"
+ *   select, disabled while the other box fetches), else the box (all came: the groups go). While they fetch they are
+ *   aria-disabled and keep the focus (onFetch, onGroupFetch).
  */
 useKeepFocus(
   (focus): (() => void) | undefined => {
@@ -109,7 +110,7 @@ useKeepFocus(
       };
     }
     if (fetchRow.value?.contains(focus) === true || fetchGroupList.value?.contains(focus) === true)
-      return () => (fetchGroupList.value?.querySelector<HTMLElement>('button:not(:disabled)') ?? pasteBox.value)?.focus();
+      return () => (fetchGroupList.value?.querySelector<HTMLElement>('button:not(:disabled)') ?? fetchButton.value ?? pasteBox.value)?.focus();
     return undefined;
   },
   (place) => place(),

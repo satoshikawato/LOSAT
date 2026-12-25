@@ -1898,14 +1898,17 @@ Rebuilding less:
   it and marks the sequence (`BlastnSubjectRef::x_fenced`, also from the look-ahead helpers and the `LOSAT_X_QGROUPPAR`
   tasks), the traceback loop makes no HSP once it is marked, and `traceback_listed` drops the ranges, decodes the
   sequence in wider ones and traces it again, once, from the same kept HSPs. The wider ranges are the same widening and
-  merging of what the traceback of each kept HSP can read (`traceback_hsp::x_trace_read_span`): the HSP's span, 12 bases on each
+  merging of what the alignment of each kept HSP can read (`traceback_hsp::x_trace_read_span`): the HSP's span, 12 bases on each
   side of its seed, and the subject window that `AdjustSubjectRange` leaves for each diagonal its alignment can start
-  on. So the second trace meets no fence; if one did, the whole sequence would be decoded and traced, which
-  `LOSAT_X_BNTBRANGELOG` counts and the tests hold at 0. (NCBI has no wider ranges: it refetches the whole sequence and
+  on. So the alignments meet no fence on the second ranges. Only the re-evaluation's extension of an HSP over identical
+  letters (`reevaluate_hsp_with_ambiguities_gapped`, blast_hits.c:617-638) can leave them; a fence that stops it is
+  counted too (`BlastnSubjectRef::x_walk_fenced`), and the sequence is then decoded whole and traced once more, which
+  `LOSAT_X_BNTBRANGELOG` counts. On the first ranges such a stop counts only where NCBI does not fetch in parts: where
+  it does, its extension stops at the same fence and it keeps that result. (NCBI has no wider ranges: it refetches the whole sequence and
   traces the list again from its copy, blast_traceback.c:307-310, 516-520, 1651-1688; LOSAT did so too before the
-  second ranges.) An alignment that met no fence read only decoded bytes, which are the
-  whole decode's (the ambiguity runs applied in stored order, each to the ranges it overlaps), so values and order never
-  change. NCBI turns partial fetching on per database (longest sequence at least 5000, mean length at least 2048,
+  second ranges.) An alignment or extension that met no fence read only decoded bytes, which are the
+  whole decode's (the ambiguity runs applied in stored order, each to the ranges it overlaps), so it is the one of the
+  whole decode. NCBI turns partial fetching on per database (longest sequence at least 5000, mean length at least 2048,
   seqsrc_seqdb.cpp:234-260); LOSAT decides per sequence (a shorter one is decoded whole: its BLASTNA is small). Since
   #2294 the ranges take the ambiguity runs that the test for damage read (decoded once). A damaged sequence, whose
   slices may not hold the whole sequence's letters (its ambiguity runs' offsets decrease, `na8_runs_descend`, or its
@@ -1924,8 +1927,9 @@ Rebuilding less:
   fence, the `bases` of the first and the bases `in ranges`, the `bases traced again` (the lengths of the second) and
   those `in retrace ranges`, and the sequences `traced again whole`. Tests: the unit tests of `database.rs` (NCBI's
   ranges; the decode in ranges against the whole decode on the `nucl_mv` fixture; a fenced sequence traced again on its
-  reads) and `traceback_hsp.rs` (the span holds every window), `tests/blastn_db_search.rs` (four tasks on EDL933 with
-  `LOSAT_X_BNTBRANGEPAD=16` against `LOSAT_X_BNTBRANGE=0`) and `seqdb/volume.rs` (the runs over ranges against the
+  reads) and `traceback_hsp.rs` (the span holds every window), `purge_endpoints.rs` (an extension that a fence stops),
+  `tests/blastn_db_search.rs` (four tasks on EDL933 with `LOSAT_X_BNTBRANGEPAD=16` against `LOSAT_X_BNTBRANGE=0`, and
+  an extension past the second ranges and past the first) and `seqdb/volume.rs` (the runs over ranges against the
   whole decode with shuffled runs, offsets of 2^31 and more and runs past the end); the gate runs every BLASTN fixture, the `-db` fixtures
   at 1 and 4 threads, `check_losat` and the capture with `LOSAT_X_BNTBRANGEMIN=0` (all sequences in ranges, no
   sequence traced again) and with `LOSAT_X_BNTBRANGEPAD=16` too (279 of the 371 sequences of the `-db` fixtures met a

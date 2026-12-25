@@ -22,6 +22,7 @@ use super::{
     BlastnTiming, ContextKarlin, IndexMethod, QueryContext, TreeHsp,
 };
 use crate::algorithm::blastn::alignment::gapped::BlastnaMatrix;
+use crate::algorithm::blastn::alignment::x_fence;
 
 /// The values of one subject's search that its traceback reads: these two steps, the traceback
 /// loop (`traceback_list`), the traceback of one HSP (`traceback_hsp`) and the subject's side
@@ -42,6 +43,9 @@ pub(super) struct TracebackCtx<'a> {
     /// EXPERIMENT (LOSAT_X_BNTBRANGE): the subject's fence flag (`alignment::x_fence`), `None`
     /// unless its letters are decoded in ranges.
     pub(super) x_fenced: Option<&'a std::sync::atomic::AtomicBool>,
+    /// The same flag for a fence that stops the re-evaluation's extension
+    /// (`BlastnSubjectRef::x_walk_fenced`), `None` where such a fence does not count.
+    pub(super) x_walk_fenced: Option<&'a std::sync::atomic::AtomicBool>,
     /// The queries' contexts: their letters, their lengths and frames (`QueryContext`, which the
     /// traceback loop reads), the cutoffs, the effective search spaces and the Karlin blocks, by
     /// context.
@@ -95,6 +99,7 @@ pub(super) fn traceback_post_purge(
         s_idx,
         s_id,
         s_seq_blastna,
+        x_walk_fenced,
         encoded_query_concat_blastna,
         encoded_query_concat_nomask,
         query_contexts,
@@ -171,6 +176,10 @@ pub(super) fn traceback_post_purge(
         } else {
             None
         };
+        // EXPERIMENT (LOSAT_X_BNTBRANGE): a fence that stops the extension marks the sequence,
+        // where it counts (`x_walk_fenced`); this list is then dropped
+        // (`database::traceback_listed`).
+        let x_mark = x_fence::x_fence_mark(x_walk_fenced);
         let delete = reevaluate_hsp_with_ambiguities_gapped(
             hit,
             query,
@@ -182,6 +191,7 @@ pub(super) fn traceback_post_purge(
             cutoff,
             score_matrix,
         );
+        x_fence::x_fence_note(x_walk_fenced, x_mark);
         if let (Some(timing), Some(reeval_start)) = (timing_ref, reeval_start) {
             BlastnTiming::record_duration(&timing.reevaluate_ambiguities_ns, reeval_start);
         }

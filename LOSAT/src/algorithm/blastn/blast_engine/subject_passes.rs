@@ -838,7 +838,7 @@ impl SubjectPasses<'_> {
                             .map(|hit| (hit.prelim_ss, hit.prelim_se))
                             .collect()
                     },
-                    // EXPERIMENT (LOSAT_X_BNTBRANGE): what the traceback of each kept HSP can
+                    // EXPERIMENT (LOSAT_X_BNTBRANGE): what the alignment of each kept HSP can
                     // read, for the second trace of a sequence whose first one met a fence.
                     &|kept: &Vec<PrelimHit>, length: usize| {
                         let contexts = self.trace_batch.query_contexts;

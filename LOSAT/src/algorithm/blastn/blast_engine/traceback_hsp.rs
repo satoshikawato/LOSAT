@@ -155,16 +155,23 @@ pub(super) fn prepare_traceback(
 
 /// No NCBI counterpart (EXPERIMENT LOSAT_X_BNTBRANGE; NCBI reads the whole sequence again after a
 /// fence, blast_traceback.c:1640-1688): the span `[from, to)` of a subject of `length` bases that
-/// holds every subject letter the traceback of `prelim` reads, for a context of `query_len`
+/// holds every subject letter the alignment of `prelim` reads, for a context of `query_len`
 /// letters:
 ///
 /// - the search for its start (`prepare_traceback`) reads inside the preliminary HSP, and with a
-///   seed also the seed's diagonal up to 12 bases on each side of the seed;
+///   seed also the seed's diagonal up to 12 bases on each side of the seed. Without a seed its
+///   window of 11 letters can pass the end of a shorter HSP by up to 10: the pad that
+///   `x_partial_ranges` adds on both sides (`x_tb_range_pad`, never below 16) holds them;
 /// - its alignment reads inside the range that `adjust_subject_range` keeps, which depends on the
 ///   start's diagonal alone: that of the seed, or of one end of the preliminary HSP. The greedy
 ///   aligner of a start outside that range reads between the start and the range at most
 ///   (`SeqPointer::right_of`, `left_of`);
-/// - the re-evaluation and the identities read inside the alignment.
+/// - the re-evaluation scores the alignment inside it, and the identities are counted inside the
+///   HSP that the re-evaluation leaves.
+///
+/// One read can leave the span: the re-evaluation extends the HSP over identical letters past the
+/// range that `adjust_subject_range` keeps. A fence that stops it is counted, and the sequence is
+/// decoded whole (`database::traceback_listed`).
 ///
 /// The whole subject where NCBI's `Int4` arithmetic cannot hold the offsets.
 pub(super) fn x_trace_read_span(
@@ -622,8 +629,9 @@ pub(super) fn trace_align_one(
                 _ => dp_trace_call(traceback_ctx, prelim, &start, gap_scratch),
             };
             // EXPERIMENT (LOSAT_X_BNTBRANGE): an alignment that met a
-            // fence (here or ahead) makes no HSP; the sequence is traced
-            // again whole (NCBI breaks its loop, blast_traceback.c:516-520).
+            // fence (here or ahead) makes no HSP; the sequence is traced again
+            // on more of its letters (`database::traceback_listed`; NCBI
+            // breaks its loop, blast_traceback.c:516-520).
             x_fence::x_fence_note(x_fenced, x_mark);
             if x_fence::x_fenced(x_fenced) {
                 return None;

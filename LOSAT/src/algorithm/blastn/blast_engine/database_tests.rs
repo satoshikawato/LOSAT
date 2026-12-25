@@ -136,6 +136,29 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
         }
     }
 
+    // Ranges that hold the first mask alone, the last alone, the letters between two masks, and
+    // those that start at a mask's end or end at its start.
+    let letters = vec![1u8; 102];
+    let masks = [(0u32, 5u32), (20, 30), (40, 45), (90, 100)];
+    for (part, want) in [
+        ((0usize, 10usize), Some((0usize, 5usize))),
+        ((3, 20), Some((3, 5))),
+        ((5, 20), None),
+        ((30, 40), None),
+        ((30, 90), Some((40, 45))),
+        ((44, 60), Some((44, 45))),
+        ((50, 100), Some((90, 100))),
+        ((99, 100), Some((99, 100))),
+    ] {
+        let mut expected = letters.clone();
+        if let Some((from, to)) = want {
+            expected[1 + from..1 + to].fill(10);
+        }
+        let mut found = letters.clone();
+        mask_hard_letters(&mut found, &masks, &[part]);
+        assert_eq!(found, expected, "{part:?}");
+    }
+
     let database = open_dbmask("a5");
     let stored = database.db.read_sequence(0).unwrap();
     let length = stored.nucleotide_len(0).unwrap();
@@ -232,6 +255,54 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
     }
 }
 
+/// The nucleotide database that `losat makeblastdb` makes of `fasta` in `dir`.
+fn made_database(dir: &std::path::Path, fasta: &[u8]) -> BlastnDatabase {
+    let out = dir.join("made");
+    let args = crate::writedb::makeblastdb::MakedbArgs {
+        input: std::ffi::OsString::from("-"),
+        input_type: "fasta".to_string(),
+        dbtype: "nucl".to_string(),
+        title: Some(std::ffi::OsString::from("made")),
+        out: Some(out.as_os_str().to_os_string()),
+        blastdb_version: 5,
+        max_file_sz: std::ffi::OsString::from("1GB"),
+        metadata_output_prefix: None,
+        oid_masks: None,
+        logfile: None,
+        parse_seqids: false,
+        hash_index: false,
+        taxid: None,
+        taxid_map: None,
+        mask_data: None,
+        mask_id: None,
+        mask_desc: None,
+        gi_mask: false,
+        gi_mask_name: None,
+        randomize: false,
+    };
+    let now = crate::writedb::time::LocalTime {
+        year: 2026,
+        month: 12,
+        day: 26,
+        hour: 12,
+        minute: 0,
+        second: 0,
+        unix_seconds: 1_798_254_000,
+    };
+    let (mut input, mut log, mut messages) = (fasta, Vec::new(), Vec::new());
+    let status = crate::writedb::makeblastdb::run_with(
+        &args,
+        &ApplicationSettings::default(),
+        Some(&now),
+        crate::writedb::Platform::host(),
+        &mut input,
+        &mut log,
+        &mut messages,
+    );
+    assert_eq!(status, 0, "{}", String::from_utf8_lossy(&messages));
+    BlastnDatabase::open(out.to_str().unwrap(), &ApplicationSettings::default()).unwrap()
+}
+
 /// An item of the kept HSPs of `a_fenced_sequence_is_traced_again_on_its_read_spans_not_whole`:
 /// its HSP's span, what its traceback reads, and what `reads` says that it reads.
 struct FenceItem {
@@ -285,51 +356,7 @@ fn a_fenced_sequence_is_traced_again_on_its_read_spans_not_whole() {
         fasta.push(b'\n');
     }
     let dir = temp_dir("fencerange");
-    let out = dir.join("long");
-    let args = crate::writedb::makeblastdb::MakedbArgs {
-        input: std::ffi::OsString::from("-"),
-        input_type: "fasta".to_string(),
-        dbtype: "nucl".to_string(),
-        title: Some(std::ffi::OsString::from("long")),
-        out: Some(out.as_os_str().to_os_string()),
-        blastdb_version: 5,
-        max_file_sz: std::ffi::OsString::from("1GB"),
-        metadata_output_prefix: None,
-        oid_masks: None,
-        logfile: None,
-        parse_seqids: false,
-        hash_index: false,
-        taxid: None,
-        taxid_map: None,
-        mask_data: None,
-        mask_id: None,
-        mask_desc: None,
-        gi_mask: false,
-        gi_mask_name: None,
-        randomize: false,
-    };
-    let now = crate::writedb::time::LocalTime {
-        year: 2026,
-        month: 12,
-        day: 26,
-        hour: 12,
-        minute: 0,
-        second: 0,
-        unix_seconds: 1_798_254_000,
-    };
-    let (mut log, mut messages) = (Vec::new(), Vec::new());
-    let status = crate::writedb::makeblastdb::run_with(
-        &args,
-        &ApplicationSettings::default(),
-        Some(&now),
-        crate::writedb::Platform::host(),
-        &mut &fasta[..],
-        &mut log,
-        &mut messages,
-    );
-    assert_eq!(status, 0, "{}", String::from_utf8_lossy(&messages));
-    let database =
-        BlastnDatabase::open(out.to_str().unwrap(), &ApplicationSettings::default()).unwrap();
+    let database = made_database(&dir, &fasta);
     let whole = {
         let stored = database.db.read_sequence(0).unwrap();
         assert_eq!(stored.nucleotide_len(0).unwrap(), LENGTH);
@@ -425,6 +452,119 @@ fn a_fenced_sequence_is_traced_again_on_its_read_spans_not_whole() {
         );
         assert_eq!(found.len(), 1, "case {case}");
         assert!(found[0] == read, "case {case}: the letters read");
+    }
+}
+
+/// The traceback in `a_fence_that_stops_an_extension_counts_where_ncbi_has_none` of the one kept
+/// HSP: its span, the letters its alignment reads, those its extension reads, and what `reads`
+/// says.
+struct WalkItem {
+    span: (usize, usize),
+    aligned: (usize, usize),
+    walked: (usize, usize),
+    claimed: (usize, usize),
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:617-638
+// A fence that stops the re-evaluation's extension counts on the second ranges, and on the first
+// ones only where NCBI does not fetch in parts (a mean length below 2048): with NCBI's own partial
+// fetch the first trace's result stands. `calls` lists the tracebacks: whether the subject has the
+// flag of the alignments, and that of the extension.
+#[test]
+fn a_fence_that_stops_an_extension_counts_where_ncbi_has_none() {
+    const LENGTH: usize = 1_100_000;
+    let mut long = b">long\n".to_vec();
+    long.extend((0..LENGTH).map(|at| b"ACGT"[(at / 5 + at / 7 + at) % 4]));
+    long.push(b'\n');
+    let mut many = long.clone();
+    for i in 0..600 {
+        many.extend_from_slice(format!(">short{i}\nACGTTGCAAC\n").as_bytes());
+    }
+    let ranged = super::super::x_bn_tb_range() && LENGTH >= super::super::x_tb_range_min();
+    let middle = (500_000usize, 502_000usize);
+    let around = |bases: usize| (middle.0 - bases, middle.1 + bases);
+    let (first, first_walk) = ((true, false), (true, true));
+    let (second, whole) = ((true, true), (false, false));
+    // The bases that the alignment, the extension and `reads` pass the HSP's span by, and the
+    // tracebacks with NCBI's partial fetch and without it.
+    let cases = [
+        // No fence met.
+        ((10, 10, 10), vec![first], vec![first_walk]),
+        // The extension meets one on the first ranges.
+        ((10, 10_000, 10_000), vec![first], vec![first_walk, second]),
+        // The alignment meets one there, and nothing meets one on the second ranges.
+        (
+            (10_000, 10_000, 10_000),
+            vec![first, second],
+            vec![first_walk, second],
+        ),
+        // The alignment meets one on the first ranges, the extension one on the second.
+        (
+            (10_000, 20_000, 10_000),
+            vec![first, second, whole],
+            vec![first_walk, second, whole],
+        ),
+    ];
+    for (tag, fasta, partial) in [("walk-parts", long, true), ("walk-whole", many, false)] {
+        let dir = temp_dir(tag);
+        let database = made_database(&dir, &fasta);
+        assert_eq!(database.db.supports_partial_fetching().unwrap(), partial);
+        for ((aligned, walked, claimed), in_parts, at_once) in &cases {
+            let kept = WalkItem {
+                span: middle,
+                aligned: around(*aligned),
+                walked: around(*walked),
+                claimed: around(*claimed),
+            };
+            let calls = std::sync::Mutex::new(Vec::new());
+            let found = crate::utils::threading::with_search_pool(1, "blastn", |pool| {
+                traceback_listed(
+                    &database,
+                    true,
+                    None,
+                    pool,
+                    false,
+                    &[(0u32, kept)],
+                    &|| (),
+                    &|_: &mut (), _: u32, subject: BlastnSubjectRef<'_>, kept: &WalkItem| {
+                        let flags = (subject.x_fenced.is_some(), subject.x_walk_fenced.is_some());
+                        calls.lock().unwrap().push(flags);
+                        let blastna = subject.blastna.expect("the traceback's letters");
+                        let fence = |read: (usize, usize)| {
+                            blastna[read.0..read.1].contains(&crate::seqdb::FENCE_SENTRY)
+                        };
+                        if fence(kept.aligned) {
+                            let fenced = subject.x_fenced.expect("a fence on ranges only");
+                            fenced.store(true, Relaxed);
+                            return None;
+                        }
+                        let stopped = fence(kept.walked);
+                        if let (true, Some(fenced)) = (stopped, subject.x_walk_fenced) {
+                            fenced.store(true, Relaxed);
+                        }
+                        Some(stopped)
+                    },
+                    &|kept: &WalkItem| vec![kept.span],
+                    &|kept: &WalkItem, _: usize| vec![kept.claimed],
+                    // The lists of a damaged sequence, which this one is not.
+                    &|_: &WalkItem| Vec::new(),
+                    &|_: &WalkItem| 1,
+                    false,
+                )
+            })
+            .unwrap();
+            let case = format!("{tag} {aligned} {walked} {claimed}");
+            let unranged = vec![whole];
+            let want = match (ranged, partial) {
+                (false, _) => &unranged,
+                (true, true) => in_parts,
+                (true, false) => at_once,
+            };
+            assert_eq!(&*calls.lock().unwrap(), want, "{case}");
+            // The result kept is that of an extension that a fence stopped only where NCBI's is.
+            let ncbis = ranged && partial && *aligned == 10 && *walked > 10;
+            assert_eq!(found, [ncbis], "{case}");
+        }
     }
 }
 

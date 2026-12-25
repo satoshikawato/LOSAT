@@ -304,8 +304,8 @@ fn reverse_complement(letters: &str) -> String {
 
 // LOSAT_X_BNTBRANGE (`database::traceback_listed`): a database sequence of 1 Mi bases or more is
 // traced on the ranges of its HSPs, and after a fence once more on the ranges of all that their
-// tracebacks can read (`traceback_hsp::x_trace_read_span`), never on the whole sequence, with the
-// report of the decode of the whole sequence (`=0`). `LOSAT_X_BNTBRANGEPAD=16` makes alignments
+// alignments can read (`traceback_hsp::x_trace_read_span`), here never on the whole sequence, with
+// the report of the decode of the whole sequence (`=0`). `LOSAT_X_BNTBRANGEPAD=16` makes alignments
 // meet the first ranges' fences: each query is a mutated window of EDL933 between letters that
 // match nothing, into which the final extension reads further than 16 bases, in every task. The
 // windows lie around ambiguity codes, which `sseq` prints, and at both ends of the sequence, where
@@ -430,6 +430,108 @@ fn a_fenced_sequence_traced_again_on_its_reads_gives_the_report_of_the_whole_dec
                 "{task} {threads}: {counts}"
             );
         }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `length` letters of the generator state `state` (xorshift64), which it moves on.
+fn random_letters(length: usize, state: &mut u64) -> String {
+    (0..length)
+        .map(|_| {
+            *state ^= *state << 13;
+            *state ^= *state >> 7;
+            *state ^= *state << 17;
+            char::from(b"ACGT"[(*state >> 40) as usize % 4])
+        })
+        .collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:617-638
+// LOSAT_X_BNTBRANGE (`database::traceback_listed`): the re-evaluation extends an HSP over identical
+// letters, also past the subject range that its alignment is kept to. The query has 5,000 letters
+// equal to the subject's, 400 blocks of 80 with 15 more letters of the subject before each, and
+// 3,000 letters, the only ones not in lower case, that seed the one HSP. So the HSP's start lies
+// 6,000 diagonals from its seed, 3,000 past the range, and the extension must reach it:
+// - on the second ranges a fence stops it, and the sequence is decoded whole;
+// - with 700 short sequences beside it NCBI does not fetch in parts (mean length below 2048). A pad
+//   of 41,000 puts the first ranges' start between the HSP's start and its range's: the alignment
+//   meets no fence, the extension does, and the second ranges, with the same pad, hold the start.
+// NCBI BLAST+ 2.17.0 prints the row below for both databases.
+#[test]
+fn an_extension_past_the_ranges_gives_the_row_of_the_whole_decode() {
+    let dir = temp_dir("walk");
+    let mut state = 0x5EED_0F2A_1226_0001u64;
+    let seeded = random_letters(3_000, &mut state);
+    let head = random_letters(5_000, &mut state);
+    let mut query = head.clone();
+    let mut subject = random_letters(600_000, &mut state);
+    subject.push_str(&head);
+    for _ in 0..400 {
+        let block = random_letters(80, &mut state);
+        query.push_str(&block);
+        subject.push_str(&random_letters(15, &mut state));
+        subject.push_str(&block);
+    }
+    subject.push_str(&seeded);
+    subject.push_str(&random_letters(520_000, &mut state));
+    let query = format!(">q\n{}{seeded}\n", query.to_ascii_lowercase());
+    let query_path = dir.join("q.fna");
+    std::fs::write(&query_path, query).unwrap();
+    let long = format!(">s\n{subject}\n");
+    let mut many = long.clone();
+    for i in 0..700 {
+        many.push_str(&format!(">n{i}\n{}\n", random_letters(100, &mut state)));
+    }
+    for (name, fasta, pad, whole_again) in
+        [("long", long, None, 1), ("many", many, Some("41000"), 0)]
+    {
+        let set = dir.join(format!("{name}.fna"));
+        std::fs::write(&set, fasta).unwrap();
+        let db = dir.join(name).to_str().unwrap().to_string();
+        let output = losat()
+            .arg("makeblastdb")
+            .arg("-in")
+            .arg(&set)
+            .args(["-dbtype", "nucl", "-out", &db])
+            .output()
+            .expect("run losat makeblastdb");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let search = |vars: &[(&str, &str)]| -> (String, String) {
+            let output = losat()
+                .arg("blastn")
+                .arg("-query")
+                .arg(&query_path)
+                .args(["-db", &db, "-task", "megablast", "-lcase_masking"])
+                .args(["-outfmt", "6 qseqid sseqid qstart qend sstart send score"])
+                .envs(vars.iter().copied())
+                .output()
+                .expect("run LOSAT");
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert!(output.status.success(), "{name} {vars:?}: {stderr}");
+            (String::from_utf8(output.stdout).unwrap(), stderr)
+        };
+        let row = "q\ts\t1\t40000\t600001\t646000\t25000\n";
+        assert_eq!(search(&[("LOSAT_X_BNTBRANGE", "0")]).0, row, "{name}");
+        let mut vars = vec![("LOSAT_X_BNTBRANGELOG", "1")];
+        vars.extend(pad.map(|pad| ("LOSAT_X_BNTBRANGEPAD", pad)));
+        let (ranged, stderr) = search(&vars);
+        assert_eq!(ranged, row, "{name}: {stderr}");
+        let counts = stderr
+            .lines()
+            .find(|line| line.starts_with("[X_BNTBRANGE] "))
+            .unwrap_or_else(|| panic!("{name}: no line of counts: {stderr}"));
+        assert!(
+            counts.contains(" sequences in ranges 1, traced again 1, "),
+            "{name}: {counts}"
+        );
+        assert!(
+            counts.ends_with(&format!(", traced again whole {whole_again}")),
+            "{name}: {counts}"
+        );
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }

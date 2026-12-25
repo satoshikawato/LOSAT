@@ -1302,17 +1302,18 @@ const HARD_MASK_BLASTNA: u8 = 10;
 /// letters are masked, as NCBI masks each slice.
 fn mask_hard_letters(blastna: &mut [u8], masks: &[(u32, u32)], ranges: &[(usize, usize)]) {
     for &(begin, end) in ranges {
-        let mut i = 0;
-        while i < masks.len() && masks[i].1 as usize <= begin {
-            i += 1;
-        }
-        while i < masks.len() && (masks[i].0 as usize) < end {
-            let from = (masks[i].0 as usize).max(begin);
-            let to = (masks[i].1 as usize).min(end);
+        // The masks are sorted and disjoint, so their ends ascend: from the first that ends after
+        // `begin` on.
+        let first = masks.partition_point(|mask| mask.1 as usize <= begin);
+        for mask in &masks[first..] {
+            if mask.0 as usize >= end {
+                break;
+            }
+            let from = (mask.0 as usize).max(begin);
+            let to = (mask.1 as usize).min(end);
             if from < to {
                 blastna[1 + from..1 + to].fill(HARD_MASK_BLASTNA);
             }
-            i += 1;
         }
     }
 }
@@ -1344,6 +1345,7 @@ fn block_subject<'a>(
         blastna: None,
         store: None,
         x_fenced: None,
+        x_walk_fenced: None,
         block: Some(range),
     })
 }
@@ -1668,13 +1670,18 @@ where
 /// to)` on the sequence; `x_partial_ranges`), with fences (without `partial` the ranges hold the
 /// whole fetch's letters), its runs decoded once (`x_nucleotide_blastna_ranges_of`); when a
 /// traceback alignment meets a fence, the sequence is decoded again in the ranges of what the
-/// traceback of its kept HSPs can read (`reads`: `[from, to)` for the sequence's length, through
-/// `x_partial_ranges` too) and traced again once from `kept`. Only if that trace met a fence too
-/// (none can: `traceback_hsp::x_trace_read_span`) is it decoded whole and traced from `kept` once
-/// more, which LOSAT_X_BNTBRANGELOG counts.
-/// Its slices have the whole sequence's letters, so the alignments that meet no fence are those of
-/// the whole sequence, and the lists traced at once give what they give in turn. A shorter
-/// sequence, or with `=0` every sequence that is not damaged, is decoded whole.
+/// alignments of its kept HSPs can read (`reads`: `[from, to)` for the sequence's length, through
+/// `x_partial_ranges` too) and traced again once from `kept`. Those alignments meet no fence
+/// (`traceback_hsp::x_trace_read_span`). Only the re-evaluation's extension of an HSP over identical
+/// letters can leave the second ranges; the sequence is then decoded whole and traced from `kept`
+/// once more, which LOSAT_X_BNTBRANGELOG counts.
+/// A fence that stops that extension counts on the second ranges, and on the first ones without
+/// `partial` (NCBI then has the whole sequence). With `partial` NCBI's own fetch has the same fence
+/// as the first ranges and NCBI's extension stops there without a new fetch, so there it does not
+/// count (`BlastnSubjectRef::x_walk_fenced`), nor on the slices of a damaged sequence.
+/// The slices have the whole sequence's letters, so the alignments that meet no fence are those of
+/// the whole sequence, whether the lists are traced at once or in turn. A shorter sequence, or with
+/// `=0` every sequence that is not damaged, is decoded whole.
 ///
 /// EXPERIMENT (LOSAT_X_BNQGANY): with `parallel` and `by_weight` (the batch's
 /// `x_qgroup_batch`, which with `parallel` holds only under LOSAT_X_BNQGANY and
@@ -1762,10 +1769,12 @@ where
             Ok(blastna)
         };
         // The traceback of `list` on the letters of the partial fetch, or `None` when an
-        // alignment met a fence: NCBI then fetches the whole sequence and traces again.
-        let on_slices = |scratch: &mut T, blastna: &[u8], list: &P| -> Option<Option<R>> {
+        // alignment met a fence: NCBI then fetches the whole sequence and traces again. `walk`:
+        // `None` also when a fence stopped the re-evaluation's extension.
+        let on_slices = |scratch: &mut T, blastna: &[u8], list: &P, walk: bool| {
             let fenced = std::sync::atomic::AtomicBool::new(false);
-            let subject = x_listed_subject(&stored, length, blastna, Some(&fenced));
+            let walk_fenced = walk.then_some(&fenced);
+            let subject = x_listed_subject(&stored, length, blastna, Some(&fenced), walk_fenced);
             let result = traceback(scratch, ordinal, subject, list);
             (!fenced.into_inner()).then_some(result)
         };
@@ -1784,19 +1793,23 @@ where
         if x_in_ranges {
             let ranges = shared::x_partial_ranges(spans(kept), length);
             let blastna = slices(&ranges, Some(&runs))?;
-            let mut traced = on_slices(scratch, &blastna, kept);
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:617-638
+            // With `partial` NCBI's extension stops at the same fence, and its result stands.
+            let mut traced = on_slices(scratch, &blastna, kept, !partial);
             drop(blastna);
             // No NCBI counterpart (NCBI fetches the whole sequence again after a fence,
-            // blast_traceback.c:1640-1688): the ranges of every letter that the traceback of
-            // `kept` can read have the whole sequence's letters, so it gives there what it gives
-            // on the whole sequence, and meets no fence.
+            // blast_traceback.c:1640-1688): the ranges of every letter that the alignments of
+            // `kept` can read have the whole sequence's letters, so the alignments are those of the
+            // whole sequence and meet no fence. The re-evaluation's extension over identical
+            // letters can leave the ranges; it gives what it gives on the whole sequence unless a
+            // fence stops it, and then the sequence is decoded whole below.
             let again = traced.is_none().then(|| {
                 let kept_reads = reads(kept, length);
                 shared::x_partial_ranges(kept_reads, length)
             });
             if let Some(again) = &again {
                 let blastna = slices(again, Some(&runs))?;
-                traced = on_slices(scratch, &blastna, kept);
+                traced = on_slices(scratch, &blastna, kept, true);
             }
             if x_tb_range_log() {
                 x_tb_range_count(length, &ranges, again.as_deref(), traced.is_none());
@@ -1822,7 +1835,7 @@ where
             let mut traced = Vec::new();
             for list in lists(kept) {
                 if whole.is_none() {
-                    if let Some(result) = on_slices(scratch, &blastna, &list) {
+                    if let Some(result) = on_slices(scratch, &blastna, &list, false) {
                         traced.extend(result);
                         continue;
                     }
@@ -1832,7 +1845,7 @@ where
                     whole = Some(x_blastna_whole(&stored, length, &runs, masks.as_deref()));
                 }
                 let whole = whole.as_deref().expect("decoded at the first fenced list");
-                let subject = x_listed_subject(&stored, length, whole, None);
+                let subject = x_listed_subject(&stored, length, whole, None, None);
                 traced.extend(traceback(scratch, ordinal, subject, &list));
             }
             drop(blastna);
@@ -1855,7 +1868,7 @@ where
             return overrun();
         }
         let blastna = x_blastna_whole(&stored, length, &runs, masks.as_deref());
-        let subject = x_listed_subject(&stored, length, &blastna, None);
+        let subject = x_listed_subject(&stored, length, &blastna, None, None);
         let result = traceback(scratch, ordinal, subject, kept);
         x_done_bytes(blastna);
         x_done_block(stored);
@@ -1964,12 +1977,14 @@ fn put_in_order<R>(found: impl IntoIterator<Item = Result<Option<Traced<R>>>>) -
 
 /// The traceback's subject of the sequence `stored` of `length` bases, its BLASTNA letters
 /// `blastna` (with the sentinel bytes) decoded whole or in slices (`fenced`: the flag that an
-/// alignment on slices sets when it meets a fence).
+/// alignment on slices sets when it meets a fence; `walk_fenced`: the same flag where a fence that
+/// stops the re-evaluation's extension sets it too).
 fn x_listed_subject<'a>(
     stored: &'a SequenceBlock,
     length: usize,
     blastna: &'a [u8],
     fenced: Option<&'a std::sync::atomic::AtomicBool>,
+    walk_fenced: Option<&'a std::sync::atomic::AtomicBool>,
 ) -> BlastnSubjectRef<'a> {
     BlastnSubjectRef {
         length,
@@ -1979,6 +1994,7 @@ fn x_listed_subject<'a>(
         blastna: Some(&blastna[1..=length]),
         store: None,
         x_fenced: fenced,
+        x_walk_fenced: walk_fenced,
         block: None,
     }
 }

@@ -2308,7 +2308,7 @@ fn shown_runs(pq: &PlannedQuery<'_>, order: &HitOrder, count: usize) -> Vec<(usi
     let mut shown: Vec<(usize, bool)> = Vec::new();
     order.visit(pq, count, |i, heads| {
         let subject = pq.subject_of(i) as usize;
-        if heads || !shown.last().is_some_and(|&(last, _)| last == subject) {
+        if heads || shown.last().is_none_or(|&(last, _)| last != subject) {
             shown.push((subject, heads));
         }
     });

@@ -13,13 +13,16 @@ use losat::api::{run, run_collect, run_to_file, validate, Error, Inputs, Program
 
 /// The rows `C.<program>.from.<program>` of `import_cases.tsv` that exit 0 (alone and with the
 /// command line's options).
-const C_ROWS: usize = 51;
+const C_ROWS: usize = 52;
 
 /// The rows `Y.<program>.imp.*`: strategies whose `HitlistSize` (600) the formatting handler keeps.
 const Y_ROWS: usize = 33;
 
 /// The rows `I.*.f11` and `B.*.f11` whose options give no input.
-const F11_ROWS: usize = 22;
+const F11_ROWS: usize = 23;
+
+/// The rows `D.*` whose options give no input: three of each program.
+const D_ROWS: usize = 15;
 
 /// The rows `O.*.only.*`: errors of the arguments of a command line that gives the strategy file
 /// and no input.
@@ -197,7 +200,8 @@ fn a_kept_hit_list_size_leaves_the_formatting_options_of_each_format() {
 /// The archive (outfmt 11) of an imported run holds the run's messages, the import's own among
 /// them: `-use_index` over a strategy posts `Overriding megablast BLAST DB indexed options in
 /// saved strategy`, the one such warning of a library call (its queries and subjects are its
-/// [`Inputs`], not options of the argv).
+/// [`Inputs`], not options of the argv). A strategy's empty taxid list stays in the archive's
+/// program options (`I.blastn.seqidlist.f11`).
 #[test]
 fn the_archive_of_an_imported_run_holds_its_warnings() {
     let rows: Vec<Row> = rows_named(|name| name.starts_with("I.") || name.starts_with("B."))
@@ -208,9 +212,27 @@ fn the_archive_of_an_imported_run_holds_its_warnings() {
         })
         .collect();
     assert_eq!(rows.len(), F11_ROWS, "the rows I.*.f11 and B.*.f11");
-    for name in ["I.blastp.sub.f11", "B.blastn.db.useidx_name.f11"] {
+    for name in [
+        "I.blastp.sub.f11",
+        "B.blastn.db.useidx_name.f11",
+        "I.blastn.seqidlist.f11",
+    ] {
         assert!(rows.iter().any(|row| row.name == name), "{name}");
     }
+    let failed = differing(&rows, &[]);
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// The archive (outfmt 11) of an imported run lists the strategy's subject Bioseqs as the file has
+/// them (their ids, descriptors and letter coding), with `-parse_deflines` too (the rows `D.*`
+/// that name no `-query`, an input of the library's call).
+#[test]
+fn the_archive_of_an_imported_run_holds_the_strategys_subjects() {
+    let rows: Vec<Row> = rows_named(|name| name.starts_with("D."))
+        .into_iter()
+        .filter(|row| !row.options.iter().any(|word| word == "-query"))
+        .collect();
+    assert_eq!(rows.len(), D_ROWS, "the rows D.*");
     let failed = differing(&rows, &[]);
     assert!(failed.is_empty(), "{failed:#?}");
 }

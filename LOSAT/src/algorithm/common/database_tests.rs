@@ -1195,6 +1195,7 @@ fn written(
             service: "plain",
             algorithm: Vec::new(),
             database: Some(b"tc_dmg_p".to_vec()),
+            subjects: None,
             step_number: None,
         },
         OptionsHandle::default(),
@@ -1259,6 +1260,89 @@ fn a_failed_header_read_keeps_the_posts_of_the_seq_aligns_before_it() {
     assert_eq!(
         failed.title_posts(&db, false, "BLASTP").unwrap(),
         Default::default()
+    );
+}
+
+// Line RG-XT unit U10 (review RV-L2RF1 F1, F2): LOSAT's refusals of a batch's loads' posts are
+// held with them (`TitlePosts::loads`), which a stop of the batch's prefetch drops, as it drops
+// the posts (NCBI makes no load after the stop): the refusal where NCBI's data source may still hold
+// a sequence of `tc_fam`'s family A in the third batch of A, B, A (rule 3), also in the batch's
+// first form (TBLASTN's, `batch_title_posts_before_loads`, which returned it at once), and the
+// refusal of the order of NCBI's warning of a UTF8String header (803.10) among the loads' posts
+// alone. That warning among the Seq-aligns' posts refuses the batch at once: it writes them where
+// its prefetch stops too.
+#[test]
+fn a_batch_holds_the_refusals_of_its_loads_posts_with_them() {
+    let base =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/tchar/tc_fam_p");
+    let db = SeqDb::open(base.to_str().unwrap(), SeqType::Protein).unwrap();
+    db.note_replaced_title();
+    let (a, b) = (0..=5u32, 6..=10u32);
+    let parts = |reads: std::ops::RangeInclusive<u32>, utf8| {
+        batch_title_posts_before_loads(&db, reads, utf8, true, "TBLASTN")
+    };
+    const ORDER: &str = "also post NCBI BLAST+'s warning of a UTF8String header (803.10)";
+    const HELD: &str = "NCBI's data source may still hold its sequence from a batch before";
+    // The Seq-aligns' posts (the first reads of A's records) with the warning: at once.
+    let Err(at_once) = parts(a.clone(), true) else {
+        panic!("the Seq-aligns' posts with the warning refuse the batch at once");
+    };
+    let at_once = at_once.to_string();
+    assert!(
+        at_once.starts_with("database sequence 0 has a stored title") && at_once.contains(ORDER),
+        "{at_once}"
+    );
+    // A's records are in the cache now: the loads' posts alone with the warning (the first batch of
+    // NCBI's cache of released blobs, which holds none of them): held.
+    let (first, _) = parts(a.clone(), true).unwrap();
+    assert!(first.seq_aligns.is_empty());
+    let order = first.loads.unwrap_err().to_string();
+    assert!(order.contains(ORDER), "{order}");
+    let (second, _) = parts(b, false).unwrap();
+    assert!(!second.seq_aligns.is_empty());
+    assert!(!second.loads.as_ref().unwrap().is_empty());
+    // A again, with the warning: the data source's refusal, held, before the warning's order.
+    let (third, unasked) = parts(a, true).unwrap();
+    assert!(third.seq_aligns.is_empty() && unasked.is_none());
+    let held = third.loads.as_ref().unwrap_err().to_string();
+    assert!(
+        held.starts_with("database sequence 0 has a stored title") && held.contains(HELD),
+        "{held}"
+    );
+    // Where the prefetch does not stop, the batch's posts raise it.
+    assert!(third.joined().unwrap_err().to_string().contains(HELD));
+}
+
+// Line RG-XT unit U10 (review RV-L2RF1 F4): the loads of a stopping prefetch that may read a title
+// that posts before its stop (`stop_load_title_refusal`): those before the stop, then those of
+// unknown order with the reason, then the sequences given instead of a stopping id.
+#[test]
+fn a_prefetch_stop_asks_its_loads_before_the_stop_of_unknown_order_and_given_instead() {
+    let subjects: Vec<PrefetchSubject<'_>> = [10, 11, 12, 13]
+        .into_iter()
+        .map(|ordinal| PrefetchSubject {
+            ordinal,
+            parsed: None,
+            flipped: false,
+            load: None,
+        })
+        .collect();
+    let before = [
+        LoadBeforeStop::Yes,
+        LoadBeforeStop::No,
+        LoadBeforeStop::Unknown("its order"),
+        LoadBeforeStop::Yes,
+    ];
+    let instead = [(1, vec![20, 21])];
+    assert_eq!(
+        stop_loads(&before, &subjects, &instead).collect::<Vec<_>>(),
+        [
+            (10, None),
+            (13, None),
+            (12, Some("its order")),
+            (20, Some(INSTEAD)),
+            (21, Some(INSTEAD)),
+        ]
     );
 }
 
@@ -2404,4 +2488,80 @@ fn a_check_by_oid_answers_as_each_read_of_the_header() {
     assert_eq!(other.read(2).unwrap_err().to_string(), failed);
     std::fs::write(&header, &bytes).unwrap();
     assert_eq!(other.read(2).unwrap(), keeps[2]);
+}
+
+// Line RG-X BP-HDR-SERIAL (review R2 F-R2-1): the file-order reads before a batch's checks
+// (`LineCheck::read_in_file_order`) take ids that the hit lists name again and again (one item
+// per query and list): each id is read once, in ascending order, an id whose read fails once
+// too (its error is not kept), and the ids are those that sorting every item and dropping the
+// repeats gives (`ascending_distinct`, which holds each id once, in a set whose room grows with
+// the distinct ids, not with the items, whatever length the iterator reports).
+#[cfg(unix)]
+#[test]
+fn file_order_reads_take_each_listed_id_once_in_ascending_order() {
+    thread_local! {
+        static READS: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    fn noted_read(db: &SeqDb, oid: u32) -> Result<bool, SeqDbError> {
+        READS.with(|reads| reads.borrow_mut().push(oid));
+        db.keeps_line_of_oid(oid)
+    }
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/oidmask");
+    let dir = crate::utils::test_dir::TempDir::unique("line-check-file-order");
+    for entry in std::fs::read_dir(&source).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+        if name.starts_with("omp.") || name == "ompx.pal" {
+            std::fs::copy(&path, dir.join(&name)).unwrap();
+        }
+    }
+    let db = SeqDb::open(dir.join("ompx").to_str().unwrap(), SeqType::Protein).unwrap();
+    let keeps: Vec<bool> = (0..8)
+        .map(|oid| db.keeps_line_of_oid(oid).unwrap())
+        .collect();
+    assert!(db.keeps_line_of_oid(1000).is_err());
+    // 300 "queries" of 7 items each over OIDs 0..8 and 1000 (past the volumes), in an order
+    // that is not the files'.
+    let mut items = Vec::new();
+    for query in 0..300u32 {
+        for k in 0..7u32 {
+            let pick = (query * 5 + k * 3) % 9;
+            items.push(if pick == 8 { 1000 } else { 7 - pick });
+        }
+    }
+    let check = LineCheck::reading(&db, noted_read);
+    check.read_in_file_order(items.iter().copied());
+    let reads = READS.with(|reads| reads.take());
+    assert_eq!(reads, [0, 1, 2, 3, 4, 5, 6, 7, 1000]);
+    // The checks then take the kept answers; the failed read is read again there.
+    for oid in (0..8).rev() {
+        assert_eq!(check.read(oid).unwrap(), keeps[oid as usize], "{oid}");
+    }
+    assert!(check.read(1000).is_err());
+    assert_eq!(READS.with(|reads| reads.take()), [1000]);
+    // Many items over many ids, the full range of u32 included: the ids of a sort of every
+    // item with its repeats dropped.
+    let mut state: u32 = 0x2545_f491;
+    let mut many: Vec<u32> = (0..200_000)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state % 30_011 * 143_107
+        })
+        .collect();
+    many.extend([u32::MAX, 0, u32::MAX, 0]);
+    let mut sorted = many.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert!(sorted.len() * 6 < many.len());
+    // The set grows with the distinct ids even from an iterator that reports every item as its
+    // length (room for all 200,004 would be a capacity of 229,376 ids, a 262,144-slot table: over
+    // 7 ids of room per distinct id).
+    let distinct = super::distinct_ids(many.iter().copied());
+    assert_eq!(distinct.len(), sorted.len());
+    let room = distinct.capacity();
+    assert!(room <= sorted.len() * 4, "{room}");
+    assert_eq!(super::ascending_distinct(many), sorted);
+    assert!(super::ascending_distinct(std::iter::empty()).is_empty());
 }

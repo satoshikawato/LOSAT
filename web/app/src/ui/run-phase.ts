@@ -36,12 +36,14 @@ export function tabWarning(printed: boolean, tool = false): string {
 
 /**
  * What waits for the engine waits for (runs, the outputs made from runs' archives and the self-test take it one at a time):
- * the self-test, the output being made (`Waiting for outfmt 5 of run 3`), else the run that has it (`Waiting for run 3`);
- * undefined when none has it.
+ * the self-test, the output being made (`Waiting for outfmt 5 of run 3`), or the alignments that the results screen shows of a
+ * run past its stored outfmt 0 (`Waiting for the alignments of run 3`, `FormatJobView.alignments`), else the run that has it
+ * (`Waiting for run 3`); undefined when none has it.
  */
 export function waitingFor(runs: readonly AnyRunView[], formats: readonly FormatJobView[] | undefined, selfTest?: AppState['selfTest']): string | undefined {
   if (selfTest !== undefined) return 'Waiting for the self-test';
   const making = formats?.find((job) => job.startedAt !== undefined);
+  if (making?.alignments === true) return `Waiting for the alignments of run ${making.runNumber}`;
   if (making !== undefined) return `Waiting for outfmt ${making.value} of run ${making.runNumber}`;
   const run = runs.find((other) => !isTerminal(other.status) && other.status !== 'queued');
   return run === undefined ? undefined : `Waiting for run ${run.snapshot.number}`;
@@ -60,4 +62,15 @@ export function makeDatabaseWaiting(
   if (job.queued !== true && job.runId !== undefined) return undefined;
   const words = waitingFor(app.runs, app.formats, app.selfTest);
   return job.queued === true ? (words ?? 'Waiting') : words;
+}
+
+/**
+ * What the alignments that the results screen makes of run `runId` past its stored outfmt 0 (`FormatJobView.alignments`)
+ * wait for while their job is in the queue (`waitingFor`; `Waiting` while nothing has the engine yet); undefined while
+ * the job has the engine, and when it is not asked.
+ */
+export function alignmentsWaiting(runId: string, app: Pick<AppState, 'runs' | 'formats' | 'selfTest'>): string | undefined {
+  const job = app.formats?.find((each) => each.alignments === true && each.runId === runId);
+  if (job === undefined || job.startedAt !== undefined) return undefined;
+  return waitingFor(app.runs, app.formats, app.selfTest) ?? 'Waiting';
 }

@@ -4347,6 +4347,7 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_is_left_out_of_its_prefetch()
                 title: b"q",
                 length: 3,
                 letters: &[],
+                source: None,
             })
     };
     let mut own = crate::report::query_bioseq::FoundShown::default();
@@ -4399,13 +4400,13 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_is_left_out_of_its_prefetch()
     }
 }
 
-/// Review of the merge of line DBID pfoff-9, M1 and L1 (`pdbchain/pdbtagdual`: `gnl|BL_ORD_ID|x051`, a packed
+/// The database `pdbchain/pdbtagdual` (`gnl|BL_ORD_ID|x051`, a packed
 /// text tag whose lookup throws on its id, and the dual record, whose Bioseq's build throws, Seq-align id
 /// `pdb|1AB1|A`, unpacked): NCBI's prefetch looks the packed handles up first, so the failure ends its loads before
 /// the dual record's lookup. The batch's prefetch fails and does not stop (`batch_stops`, the one answer of the
 /// batch), whatever the order of its subjects; where LOSAT does not know NCBI's map (more than 200 Seq-align ids),
-/// it stops, and is refused. A prefetch that reads only some of its subjects (psiblast's traceback hit lists,
-/// `batch_prefetch_reading`) counts them all in its map.
+/// it stops, and is refused. The prefetch counts every subject in its map and reads them all (psiblast's traceback
+/// hit lists too, `batch_prefetch`).
 #[test]
 fn a_failed_lookup_that_surely_comes_first_ends_the_prefetch_before_the_stop() {
     let cwd = empty_cwd("pfwtagdual");
@@ -4444,17 +4445,16 @@ fn a_failed_lookup_that_surely_comes_first_ends_the_prefetch_before_the_stop() {
     };
     assert!(!batch_stops(&db, batch(198), &queries));
     assert!(batch_stops(&db, batch(199), &queries));
-    // The prefetch that reads the text tag and the dual record alone: the warning of the failure,
-    // where NCBI's map of the 200 ids is known; with one more id that it does not read, the map is
-    // not known, and the batch stops and is refused.
+    // The prefetch of the whole batch (the dual record, the text tag and the unparsed sequences):
+    // the warning of the failure, where NCBI's map of the 200 ids is known; with one more id, the
+    // map is not known, and the batch stops and is refused.
     let run = TaxdbRun::default();
-    let reads = |ordinal: u32| ordinal == tag.ordinal || ordinal == dual.ordinal;
     let prefetch = |others: usize| {
-        batch_prefetch_reading(
+        batch_prefetch(
             &db,
             &run,
             std::iter::empty(),
-            (batch(others), &reads),
+            batch(others),
             "BLASTP",
             &queries,
         )

@@ -2821,6 +2821,22 @@ fn blastp_seq_aligns(hit_lists: &[Option<BlastpHitList>], gapped: bool) -> usize
         .sum()
 }
 
+/// The tabular ids of the holder that the batch of the call's query `q_idx` only loads for the
+/// subject `s_idx` (`report_prep::HeldLetters::batch_holder`, line DBID hlb), which its rows show
+/// in the subject's place: `Some(None)` where the lookup gives none
+/// (`tabular::parsed_tabular_ids`; one that throws is refused before the reports where a table
+/// reads it, `ListedTitles::tabular_subject_ids`). `None` where the rows show no batch holder.
+#[cold]
+#[inline(never)]
+fn batch_holder_ids(
+    held: &report_prep::HeldLetters,
+    q_idx: usize,
+    s_idx: usize,
+) -> Option<Option<[Vec<u8>; 3]>> {
+    let (holder, _) = held.batch_holder(q_idx, s_idx)?;
+    Some(super::tabular::parsed_tabular_ids(holder, false).unwrap_or_default())
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
 /// The default tabular reports (outfmt 6 and 7 with the `std` fields and a tab), from the final
 /// hit lists; the others are written by `tabular::write_blastp_tabular`. A row where NCBI has no
@@ -2828,7 +2844,11 @@ fn blastp_seq_aligns(hit_lists: &[Option<BlastpHitList>], gapped: bool) -> usize
 /// its subject as `stopped` says (`report::tabular::row_stop_end`). A subject for which the scope
 /// of the rows' query finds a query Bioseq (`listed_titles`, `ListedTitles::found_at`; a
 /// `-subject` record's, `subject_seen` by its subject index, line RG-XT item X7-6) shows that
-/// query's `saccver`, as every table does (`tabular::TabularSubjects::values_for`).
+/// query's `saccver`, as every table does (`tabular::TabularSubjects::values_for`); one for which
+/// the rows' query's batch only loads a holder (`held`, `report_prep::HeldLetters::batch_holder`,
+/// line DBID hlb) shows the holder's: by the pair of the rows' query, or of `held_query` where
+/// that is given (psiblast `-phi_pattern`'s batch whose rows are its first query's, the pairs
+/// its query's with letters; line DBID hlb 2c, review rv2c S1).
 fn write_blastp_tabular_hit_lists(
     hit_lists: &[Option<BlastpHitList>],
     outfmt: OutputFormat,
@@ -2841,7 +2861,11 @@ fn write_blastp_tabular_hit_lists(
         Option<&database::ListedTitles<'_>>,
         crate::report::query_bioseq::FoundFrom<'_>,
     ),
-    loads: &crate::report::db_subject::HitLoads,
+    (loads, held, held_query): (
+        &crate::report::db_subject::HitLoads,
+        &report_prep::HeldLetters,
+        Option<usize>,
+    ),
     query_batch_skipped: &[bool],
     hits_found: Option<&[usize]>,
     context: &ReportContext,
@@ -2856,11 +2880,12 @@ fn write_blastp_tabular_hit_lists(
         &str,
     ),
 ) -> Result<()> {
-    // The query Bioseqs that NCBI's scope finds for reported subjects (line RG item X7-2b);
-    // none in an ordinary run, which specializes with `HAS_FOUND = false` so the hot loop pays
-    // no found-subject checks or extra live registers.
+    // The query Bioseqs that NCBI's scope finds for reported subjects (line RG item X7-2b) and the
+    // holders that some query batches only load (line DBID hlb); none in an ordinary run, which
+    // specializes with `HAS_FOUND = false` so the hot loop pays no found-subject checks or extra
+    // live registers.
     let finding = listed_titles.filter(|titles| titles.seen().any());
-    if finding.is_some() || subject_seen.any() {
+    if finding.is_some() || subject_seen.any() || held.reads_pairs() {
         let found_at = |query: usize, rank: usize| match finding {
             Some(titles) => titles.found_at(query, rank).map(|(found, _)| found),
             None => subject_seen.of(query, u32::try_from(rank).ok()?),
@@ -2874,7 +2899,7 @@ fn write_blastp_tabular_hit_lists(
             subject_ids,
             subject_accessions,
             Some(&found_at),
-            loads,
+            (loads, held, held_query),
             query_batch_skipped,
             hits_found,
             context,
@@ -2896,7 +2921,7 @@ fn write_blastp_tabular_hit_lists(
             subject_ids,
             subject_accessions,
             None,
-            loads,
+            (loads, held, held_query),
             query_batch_skipped,
             hits_found,
             context,
@@ -2921,7 +2946,11 @@ fn write_blastp_tabular_hit_lists_with<'f, const HAS_FOUND: bool>(
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     subject_accessions: &[Option<[Arc<[u8]>; 2]>],
     finding: Option<&dyn Fn(usize, usize) -> Option<&'f crate::report::shown_bioseq::FoundBioseq>>,
-    loads: &crate::report::db_subject::HitLoads,
+    (loads, held, held_query): (
+        &crate::report::db_subject::HitLoads,
+        &report_prep::HeldLetters,
+        Option<usize>,
+    ),
     query_batch_skipped: &[bool],
     hits_found: Option<&[usize]>,
     context: &ReportContext,
@@ -2972,32 +3001,54 @@ fn write_blastp_tabular_hit_lists_with<'f, const HAS_FOUND: bool>(
         let mut rows = crate::report::tabular::TabularRows::default();
         for hsp_list in hit_list.hsplist_array.iter().take(hit_list.hsplist_count) {
             // The query Bioseq that the scope of the rows' query finds for the subject, looked
-            // up once for its rows (`SubjectIdFields::shown`).
-            let found_acc = if HAS_FOUND {
-                finding.and_then(|found_at| {
+            // up once for its rows (`SubjectIdFields::shown`), else the ids of the holder that the
+            // rows' query's batch only loads for it (`batch_holder_ids`, line DBID hlb).
+            let (found_acc, held_ids) = if HAS_FOUND {
+                let found = finding.and_then(|found_at| {
                     hsp_list
                         .hsps
                         .first()
                         .and_then(|first| found_at(first.q_idx as usize, first.s_idx as usize))
                         .map(|found| &found.tabular_ids()[2][..])
-                })
+                });
+                let held_ids = match found {
+                    Some(_) => None,
+                    None => hsp_list.hsps.first().and_then(|first| {
+                        let q_idx = held_query.unwrap_or(first.q_idx as usize);
+                        batch_holder_ids(held, q_idx, first.s_idx as usize)
+                    }),
+                };
+                (found, held_ids)
             } else {
-                None
+                (None, None)
             };
+            let found_acc = found_acc.or_else(|| {
+                held_ids
+                    .as_ref()
+                    .map(|ids| ids.as_ref().map_or(&[][..], |[_, _, version]| &version[..]))
+            });
             // The subject's load throws where the query's batch has its prefetch off
             // (`report::db_subject::HitLoads`): each row is written as the catch leaves it.
             let thrown = hsp_list
                 .hsps
                 .first()
                 .is_some_and(|first| loads.thrown(first.s_idx as usize).is_some());
-            // The subject's lookups that fail at its rows' `saccver` (`TabularRows::default_stop`).
-            let failure = hsp_list.hsps.first().and_then(|first| {
-                crate::algorithm::common::tabular::default_failure(
-                    subject_ids,
+            // The subject's lookups that fail at its rows' `saccver` (`TabularRows::default_stop`):
+            // a holder's where its rows show one.
+            let failure = match &held_ids {
+                Some(ids) => crate::algorithm::common::tabular::default_failure(
+                    &[ids.as_ref().map(|_| Arc::from(&b""[..]))],
                     thrown,
-                    first.s_idx as usize,
-                )
-            });
+                    0,
+                ),
+                None => hsp_list.hsps.first().and_then(|first| {
+                    crate::algorithm::common::tabular::default_failure(
+                        subject_ids,
+                        thrown,
+                        first.s_idx as usize,
+                    )
+                }),
+            };
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-838
             // The subject's first row (the default fields read it) loads it where the query's
             // batch did not prefetch it (`QueryWarnings::subject_read`).
@@ -3048,17 +3099,32 @@ fn write_blastp_tabular_hit_lists_with<'f, const HAS_FOUND: bool>(
                         writer,
                         query_id,
                         |kept| {
-                            SubjectIdFields::shown(
-                                if HAS_FOUND {
-                                    finding.and_then(|found_at| found_at(hsp.q_idx as usize, kept))
-                                } else {
-                                    None
-                                },
-                                subject_ids,
-                                subject_accessions,
-                                kept,
-                            )
-                            .accession_version
+                            let found = if HAS_FOUND {
+                                finding.and_then(|found_at| found_at(hsp.q_idx as usize, kept))
+                            } else {
+                                None
+                            };
+                            let kept_held = match found {
+                                None if HAS_FOUND => {
+                                    let q_idx = held_query.unwrap_or(hsp.q_idx as usize);
+                                    batch_holder_ids(held, q_idx, kept)
+                                }
+                                _ => None,
+                            };
+                            match kept_held {
+                                Some(ids) => std::borrow::Cow::Owned(
+                                    ids.map_or_else(Vec::new, |[_, _, version]| version),
+                                ),
+                                None => std::borrow::Cow::Borrowed(
+                                    SubjectIdFields::shown(
+                                        found,
+                                        subject_ids,
+                                        subject_accessions,
+                                        kept,
+                                    )
+                                    .accession_version,
+                                ),
+                            }
                         },
                         hsp.e_value,
                         hsp.bit_score,
@@ -3913,7 +3979,10 @@ fn x_tested_once(memo: &mut Vec<u8>, index: usize, test: impl FnOnce() -> bool) 
 /// the records' coordinates (`shift_hsp_to_records`) and the held letters are whole, while the
 /// queries' letters are the searched ones (a `-query_loc` interval): a query's letters are read
 /// back by the start of its interval (the `Placements` given with `held`), as the rows read them
-/// (`RowBuildInputs::rows`; line RG item X7-2b, row `db.x7.ps.qloc.i2.f6`).
+/// (`RowBuildInputs::rows`; line RG item X7-2b, row `db.x7.ps.qloc.i2.f6`). The held
+/// letters of an HSP are those of the pair of its query (the call's, `BlastpHsp::q_idx`) and
+/// subject, as the tables read them (`batch_holder_ids`): PHI-BLAST's occurrence lists of a query
+/// are numbered by occurrence (line DBID hlb 2c, review rv2c S1).
 ///
 /// `PHI`: the call is PHI-BLAST's, whose rows past the end of a sequence's letters show the gap
 /// character (`phi_gap_past_the_end`); an HSP that runs past them and is not recounted keeps its
@@ -3954,7 +4023,7 @@ fn recount_shown_identities<const PHI: bool, const HAS_HELD: bool>(
         {
             let subject = if HAS_HELD {
                 match held {
-                    Some((held, _)) => held.letters(q_idx, hsp.s_idx as usize),
+                    Some((held, _)) => held.letters(hsp.q_idx as usize, hsp.s_idx as usize),
                     None => subjects.letters(hsp.s_idx as usize),
                 }
             } else {
@@ -12870,15 +12939,18 @@ impl SetWrites {
     }
 
     /// The tabular subject ids of the later sets `sets` (`ListedTitles::tabular_subject_ids`, read
-    /// in each set's places), where a format of the set (`in_set(set, format)`, the first later
-    /// set being set 1) of the call's `format_plans` is tabular, as the first set's.
+    /// in each set's places, with the holders' records that the set's reports of some query
+    /// batches only write, of the answers `readers` by set: line DBID hlb 2c), where a format of
+    /// the set (`in_set(set, format)`, the first later set being set 1) of the call's
+    /// `format_plans` is tabular, as the first set's.
     fn tabular_ids(
         sets: &mut [Self],
+        (prefetched, readers): (&report_prep::ReportedPrefetch, &[usize]),
         titles: &mut database::ListedTitles<'_>,
         format_plans: &[BlastpReport],
         in_set: impl Fn(usize, usize) -> bool,
     ) -> Result<()> {
-        for (later, set) in sets.iter_mut().enumerate() {
+        for ((later, set), &reader) in sets.iter_mut().enumerate().zip(readers) {
             let mut formats = format_plans
                 .iter()
                 .enumerate()
@@ -12889,7 +12961,8 @@ impl SetWrites {
             }
             let reads = formats.any(|outfmt| outfmt.is_tabular() && outfmt.reads_subjects());
             std::mem::swap(&mut titles.parsed, &mut set.parsed);
-            let ids = titles.tabular_subject_ids(&set.hit_lists, reads);
+            let (_, scoped) = prefetched.records_of(reader);
+            let ids = titles.tabular_subject_ids(&set.hit_lists, reads, scoped);
             std::mem::swap(&mut titles.parsed, &mut set.parsed);
             (set.subject_ids, set.subject_accessions) = ids?;
         }
@@ -14454,6 +14527,7 @@ fn prefetch_call<'a>(
         pssm_making: &pssm_making,
         contexts: &contexts,
         gapped_params: &gapped_params,
+        phi: phi_call.as_ref(),
     };
     let (mut query_warning_lines, kept) = report_prep::query_warning_lines(&prep);
     // PHI-BLAST's reports (`report_write::write_phi_report`) with each query's messages.
@@ -14952,6 +15026,7 @@ fn prefetch_call<'a>(
                         &hit_lists,
                         first_set_plans()
                             .any(|outfmt| outfmt.is_tabular() && outfmt.reads_subjects()),
+                        &prefetched.scoped_records,
                     )?;
                     subject_accessions = accessions;
                     ids.into()
@@ -14965,7 +15040,13 @@ fn prefetch_call<'a>(
             Vec::new().into()
         };
     if let Some(titles) = listed_titles.as_mut() {
-        SetWrites::tabular_ids(&mut set_writes, titles, format_plans, in_set)?;
+        SetWrites::tabular_ids(
+            &mut set_writes,
+            (&prefetched, &set_readers[1..]),
+            titles,
+            format_plans,
+            in_set,
+        )?;
     }
     let titles = listed_titles.map(database::ListedTitles::held);
     let utf8 = reads.into_held();
@@ -15483,6 +15564,7 @@ fn report_call(
         engine_counts: &engine_counts,
         uncut: uncut.as_ref(),
         held: &held,
+        scoped_records: &prefetched.scoped_records,
         pairwise_hits: &pairwise_hits,
         psiblast_hits_found: &psiblast_hits_found,
         psi_found_before: &psi_found_before,
@@ -15537,6 +15619,15 @@ fn report_call(
         // walks`, line RG item X7-2h, lead answer L14).
         let answer = prefetched.answers.answer_of(format_index);
         report_view.hit_loads = &prefetched.walks[answer];
+        // With the records of its reports of some query batches (those of its set: the answers of
+        // a set have equal records, `ReportedPrefetch::record_sets`; line DBID hlb 2c), which the
+        // tables' taxonomy reads with that walk (`ListedTitles::tabular_taxonomy`).
+        report_view.scoped_records = report_prep::ReportedPrefetch::records_in(
+            &prefetched.answer_records,
+            (&prefetched.shown_records, &prefetched.scoped_records),
+            answer,
+        )
+        .1;
         // And its answer's record set (`SetWrites`, design 2.4), in the order of the formats.
         let set = set_of_answer[answer];
         if set != entered_set {

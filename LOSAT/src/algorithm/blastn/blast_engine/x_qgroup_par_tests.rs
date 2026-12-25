@@ -357,6 +357,7 @@ fn runs_nested_in_a_pass_with_look_ahead_helpers_do_not_hang() {
                         items.len(),
                         4,
                         true,
+                        None,
                         &|| (),
                         &|_: &mut (), item: usize| {
                             let (works, form) = &items[item];

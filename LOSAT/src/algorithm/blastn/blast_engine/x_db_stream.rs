@@ -336,6 +336,8 @@ where
             window,
             true,
             bound,
+            // EXPERIMENT (LOSAT_X_BNUNITS, stage D1): the batch's registry, attached to its pool
+            pool.x_ext::<super::super::x_bnunits::XUnits>(),
             &|| XWorker::new(new_scratch()),
             &search_block,
             &mut hand_over,

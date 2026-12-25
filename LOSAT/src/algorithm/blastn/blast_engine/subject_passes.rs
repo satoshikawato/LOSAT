@@ -362,6 +362,7 @@ impl SubjectPasses<'_> {
                             num_subjects,
                             window,
                             false,
+                            self.prelim_batch.x_units,
                             &new_state,
                             &search_one,
                             &mut |s_idx, (hits, prelim)| sink(s_idx, hits, prelim),

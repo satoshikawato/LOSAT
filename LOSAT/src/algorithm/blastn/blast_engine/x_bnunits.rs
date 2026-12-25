@@ -48,6 +48,14 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+use std::sync::{
+    atomic::{fence, AtomicBool, AtomicUsize},
+    Mutex, PoisonError,
+};
 
 // No NCBI counterpart: reads the LOSAT_X_BNUNITS switch once; it does not change any value NCBI
 // computes.
@@ -99,7 +107,8 @@ pub(super) fn count_chunk(s_id: &str, stage: ChunkStage) {
 /// The `[X_STATS] BNUNITS` line (printed by `main` at exit) with LOSAT_X_STATS, when a chunk was
 /// counted or a disc stage took the chains: the chunks in the scope of a strips or partitioned
 /// stage on a pool (`count_chunk`), those whose stage ran from their start (`at_start`), from a
-/// later point (`splits`) or not at all (`none`), and `CHAINS_FALLBACK`.
+/// later point (`splits`) or not at all (`none`), `CHAINS_FALLBACK`, and the most chunk hit
+/// lists alive at once in a batch whose chunks were claimed in order (`live_max`, `XUnits`).
 // No NCBI counterpart: prints the counters above; it does not change any value NCBI computes.
 pub(super) fn print_summary() {
     if crate::utils::xstats::on() {
@@ -107,11 +116,12 @@ pub(super) fn print_summary() {
             .each_ref()
             .map(|count| count.load(Ordering::Relaxed));
         let chains_fallback = CHAINS_FALLBACK.load(Ordering::Relaxed);
+        let live_max = LIVE_MAX.load(Ordering::Relaxed);
         let chunks = at_start + splits + none;
         if chunks + chains_fallback > 0 {
             crate::report::ostream::diag_line!(
                 "[X_STATS] BNUNITS chunks={chunks} at_start={at_start} splits={splits} none={none} \
-                 chains_fallback={chains_fallback}"
+                 chains_fallback={chains_fallback} live_max={live_max}"
             );
         }
     }
@@ -461,6 +471,327 @@ impl ScanHook for SplitAt {
     fn out(stop: Option<ScanPoint>) -> Self::Out {
         stop
     }
+}
+
+// No NCBI counterpart (scheduling only, EXPERIMENT LOSAT_X_BNUNITS, stage D1): the batch's
+// registry and the ordered claim of a subject's chunks. NCBI's threads take whole subjects; these
+// only say which thread searches a chunk and when its list is merged, which is in chunk order, as
+// NCBI's one-thread loop merges them.
+/// The registry of one query batch's search (`PrelimBatch::x_units`), made for a search on a pool
+/// of two threads or more, none with `=0` (`on`). It holds the batch's idle count (`XIdle`,
+/// `PrelimBatch::x_idle`: one count), is attached to the batch's pool
+/// (`SearchPool::x_with_ext`) so that the passes over the subjects find it, and counts the chunk
+/// hit lists alive at once (`live_max=` of `print_summary`'s line). A subject whose chunks go to
+/// the pool (`x_claim_chunks`) wakes the threads that wait in a pass (`wake`), which then take a
+/// pending job before a new subject (`x_bnstream::Window::participant`).
+pub(super) struct XUnits {
+    idle: crate::utils::threading::XIdle,
+    /// the chunk hit lists alive: from the claim of a chunk to its list's merge (or drop)
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    live: AtomicUsize,
+}
+
+impl XUnits {
+    /// The registry of a pool of `threads` threads.
+    pub(super) fn new(threads: usize) -> Self {
+        XUnits {
+            idle: crate::utils::threading::XIdle::new(threads),
+            #[cfg(all(
+                feature = "parallel",
+                any(not(target_arch = "wasm32"), feature = "wasm-threads")
+            ))]
+            live: AtomicUsize::new(0),
+        }
+    }
+
+    /// The batch's idle count.
+    pub(super) fn idle(&self) -> &crate::utils::threading::XIdle {
+        &self.idle
+    }
+
+    /// A registry event: wakes the threads waiting in a pass (`x_flow_wake`, which their sleep
+    /// waits for while the batch has a registry, `x_bnstream::Window::sleep`).
+    pub(super) fn wake(&self) {
+        #[cfg(feature = "parallel")]
+        crate::utils::threading::x_flow_wake();
+    }
+
+    /// The registry's wakeup generation (`wake`), which a pass's thread reads before it looks for
+    /// work (`x_bnstream::Window::participant`).
+    pub(super) fn seq(&self) -> u64 {
+        #[cfg(feature = "parallel")]
+        return crate::utils::threading::x_flow_seq();
+        #[cfg(not(feature = "parallel"))]
+        0
+    }
+
+    /// Waits for a `wake` after `seen`, or until `woken` (the pass moved), at most 1 ms
+    /// (`x_flow_wait`).
+    pub(super) fn wait(&self, seen: u64, woken: impl FnMut() -> bool) {
+        #[cfg(feature = "parallel")]
+        crate::utils::threading::x_flow_wait(seen, woken);
+        #[cfg(not(feature = "parallel"))]
+        let _ = (seen, woken);
+    }
+
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    fn live_add(&self) {
+        let now = self.live.fetch_add(1, Ordering::Relaxed) + 1;
+        LIVE_MAX.fetch_max(now as u64, Ordering::Relaxed);
+    }
+
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    fn live_sub(&self) {
+        self.live.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// The most chunk hit lists alive at once in a batch (`XUnits::live`), over the run.
+static LIVE_MAX: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+/// The claims of one subject's chunks (`x_claim_chunks`): jobs `0..job_ends.len()` (job `j` =
+/// chunks `job_ends[j - 1]..job_ends[j]`, one chunk each but for a hard-masked subject's runs of
+/// short chunks), each claimed once in order; a slot per chunk for its list; the count of chunks
+/// merged, in chunk order, into `state` by the thread that holds the merge (`merging`).
+struct XChunkClaims<'u, L, M> {
+    units: &'u XUnits,
+    job_ends: &'u [usize],
+    next_job: AtomicUsize,
+    slots: Vec<Mutex<Option<L>>>,
+    ready: Vec<AtomicBool>,
+    merged: AtomicUsize,
+    merging: AtomicBool,
+    /// a merge was refused, or a chunk's search unwound: no claim after it, no merge
+    stopped: AtomicBool,
+    state: Mutex<M>,
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+// Stops the claims if a chunk's search unwinds (its list never comes).
+struct Claimed<'c, 'u, L, M> {
+    claims: &'c XChunkClaims<'u, L, M>,
+    done: bool,
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl<L, M> Drop for Claimed<'_, '_, L, M> {
+    fn drop(&mut self) {
+        if !self.done {
+            self.claims.stopped.store(true, Ordering::SeqCst);
+            self.claims.units.live_sub();
+        }
+    }
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+// Stops the claims if a merge unwinds; the merge stays held, so no thread merges again.
+struct Merging<'c, 'u, L, M> {
+    claims: &'c XChunkClaims<'u, L, M>,
+    done: bool,
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl<L, M> Drop for Merging<'_, '_, L, M> {
+    fn drop(&mut self) {
+        if !self.done {
+            self.claims.stopped.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl<'u, L, M> XChunkClaims<'u, L, M> {
+    fn new(units: &'u XUnits, job_ends: &'u [usize], state: M) -> Self {
+        let chunks = job_ends.last().copied().unwrap_or(0);
+        XChunkClaims {
+            units,
+            job_ends,
+            next_job: AtomicUsize::new(0),
+            slots: (0..chunks).map(|_| Mutex::new(None)).collect(),
+            ready: (0..chunks).map(|_| AtomicBool::new(false)).collect(),
+            merged: AtomicUsize::new(0),
+            merging: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
+            state: Mutex::new(state),
+        }
+    }
+
+    /// The chunks of the next job, unless none is left or the claims stopped.
+    fn claim(&self) -> Option<std::ops::Range<usize>> {
+        if self.stopped.load(Ordering::SeqCst) {
+            return None;
+        }
+        let job = self.next_job.fetch_add(1, Ordering::Relaxed);
+        let end = *self.job_ends.get(job)?;
+        let start = job.checked_sub(1).map_or(0, |before| self.job_ends[before]);
+        Some(start..end)
+    }
+
+    /// Whether the chunk after the last one merged has its list stored.
+    fn head_is_ready(&self) -> bool {
+        let merged = self.merged.load(Ordering::SeqCst);
+        merged < self.slots.len() && self.ready[merged].load(Ordering::SeqCst)
+    }
+
+    /// Stores chunk `i`'s list, then, while the list of the chunk after the last one merged is
+    /// there, takes the merge (if another thread holds it, that thread merges this list) and
+    /// merges the lists in chunk order while they are there (`merge`; `false`: the merge was
+    /// refused, which stops the claims and drops the lists after it), and looks again after
+    /// letting go. No list is left behind, by the argument of `x_bnstream::Window::
+    /// hand_over_ready` (the same sequentially consistent store, fence, swap and letting go).
+    fn store(&self, i: usize, list: L, merge: &impl Fn(&mut M, usize, L) -> bool) {
+        if self.stopped.load(Ordering::SeqCst) {
+            drop(list);
+            self.units.live_sub();
+            return;
+        }
+        *self.slots[i].lock().unwrap_or_else(PoisonError::into_inner) = Some(list);
+        self.ready[i].store(true, Ordering::SeqCst);
+        fence(Ordering::SeqCst);
+        while self.head_is_ready() {
+            if self
+                .merging
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                return;
+            }
+            let mut guard = Merging {
+                claims: self,
+                done: false,
+            };
+            {
+                let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+                loop {
+                    // Only the holder moves `merged`.
+                    let m = self.merged.load(Ordering::SeqCst);
+                    if m >= self.slots.len() || !self.ready[m].load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let list = self.slots[m]
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .take()
+                        .expect("x_claim_chunks: a ready slot holds its list");
+                    self.merged.store(m + 1, Ordering::SeqCst);
+                    if !self.stopped.load(Ordering::SeqCst) && !merge(&mut state, m, list) {
+                        self.stopped.store(true, Ordering::SeqCst);
+                    }
+                    self.units.live_sub();
+                }
+            }
+            guard.done = true;
+            self.merging.store(false, Ordering::SeqCst);
+        }
+    }
+
+    /// One claimant: the jobs it claims, each job's chunks in order with its state (made at its
+    /// first claim), each chunk counted alive from its claim, its list stored (`store`).
+    fn claimant<S>(
+        &self,
+        new_state: &impl Fn() -> S,
+        search: &impl Fn(&mut S, usize) -> L,
+        merge: &impl Fn(&mut M, usize, L) -> bool,
+    ) {
+        let mut state: Option<S> = None;
+        while let Some(job) = self.claim() {
+            // a chunk task counts its thread busy (once, on the subject's own thread)
+            let _busy = self.units.idle.busy();
+            let state = state.get_or_insert_with(new_state);
+            for i in job {
+                self.units.live_add();
+                let mut guard = Claimed {
+                    claims: self,
+                    done: false,
+                };
+                let list = search(state, i);
+                guard.done = true;
+                self.store(i, list, merge);
+            }
+        }
+    }
+}
+
+/// The search of a subject's chunks by the ordered claim (stage D1): `job_ends` as in
+/// `XChunkClaims`, claimed in order by this thread (the subject's) and by up to `threads - 1`
+/// claimant jobs of the pool (a scope's: they borrow this frame, which the scope outlives), each
+/// claimant with a state of its own (`new_state`, made at its first claim) for the chunks it
+/// claims (`search`: chunk index to list); each list merged into `merged` in chunk order by the
+/// thread that stores the list the merge waits for (`XChunkClaims::store`). A thread with no job
+/// left leaves; the scope's end waits for the claimants, running pending jobs of the pool
+/// meanwhile, never a pass's loop (those started before any item, `x_bnstream`). A panic in a
+/// chunk stops the claims, and the scope passes it on once the claimants have left. Returns
+/// `merged` and whether every list was merged (`false`: a merge was refused).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(super) fn x_claim_chunks<S, L: Send, M: Send>(
+    units: &XUnits,
+    job_ends: &[usize],
+    threads: usize,
+    new_state: &(impl Fn() -> S + Sync),
+    search: &(impl Fn(&mut S, usize) -> L + Sync),
+    merged: M,
+    merge: &(impl Fn(&mut M, usize, L) -> bool + Sync),
+) -> (M, bool) {
+    let claims = XChunkClaims::new(units, job_ends, merged);
+    rayon::scope(|scope| {
+        let claims = &claims;
+        for _ in 1..threads.min(job_ends.len()) {
+            scope.spawn(move |_| claims.claimant(new_state, search, merge));
+        }
+        units.wake();
+        claims.claimant(new_state, search, merge);
+    });
+    // The lists left in their slots (stored after a refused merge, never merged) leave now.
+    for slot in &claims.slots {
+        if slot
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .is_some()
+        {
+            units.live_sub();
+        }
+    }
+    let every = !claims.stopped.load(Ordering::SeqCst)
+        && claims.merged.load(Ordering::SeqCst) == claims.slots.len();
+    (
+        claims
+            .state
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner),
+        every,
+    )
 }
 
 #[cfg(test)]

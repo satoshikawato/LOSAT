@@ -28,8 +28,10 @@
 //! LOSAT_X_QGROUPPAR, under `=0`'s shape); query chunks (`CHUNK_SIZE`); and two databases made by
 //! `losat makeblastdb`: a pyani-like one (a 1 kb and a long sequence, the query cut into 1,020
 //! letter fragments, ANIb's options) and a Kaptive-like one (a long sequence and 40 short ones,
-//! with masks for `-db_soft_mask`). Cut from the plan's matrix (DESIGN.md of line PAUD D2) for the
-//! time of a debug build: the word sizes are the tasks' own (7 and 11 for blastn-short and blastn,
+//! with masks for `-db_soft_mask`); and, for the ordered claim of a subject's chunks (stage D1,
+//! `x_bnunits::x_claim_chunks`), a database subject of three chunks by megablast and dc-megablast,
+//! with `-db_hard_mask`, and a subject of three chunks with `-lcase_masking`, at 2 and 16 threads.
+//! Cut from the plan's matrix (DESIGN.md of line PAUD D2) for the time of a debug build: the word sizes are the tasks' own (7 and 11 for blastn-short and blastn,
 //! no `-word_size`), 3 threads, 16 threads beyond one case, `-db` beyond blastn and megablast, the
 //! other outfmts beyond the diagonal array's case, and the masks beyond one task each.
 //!
@@ -600,4 +602,81 @@ fn a_kaptive_like_database_with_db_soft_mask() {
     };
     let (report, _) = unmasked.run(1, &[]);
     assert!(report != expected, "the masks change nothing");
+}
+
+// Stage D1 (`x_bnunits::x_claim_chunks`): the chunks of a subject that go to the pool are
+// claimed in order by the subject's thread and the pool's, and each list is merged as it comes in
+// chunk order. The subject of three chunks: `long_letters` twice (10.4 Mb; the hits of the first
+// copy again in the second, so a chunk lost or merged out of order changes the report).
+fn three_chunk_letters() -> String {
+    let once = long_letters();
+    let mut letters = once.clone();
+    letters.push_str(&once);
+    letters
+}
+
+// A database of the subject of three chunks, by megablast and dc-megablast at 2 and 16 threads:
+// the one-thread report by default and with `=0`.
+#[test]
+fn a_database_subject_of_three_chunks() {
+    let (_input, db) = database(&[("long3", three_chunk_letters())], None);
+    let query = fasta("LC738874.fasta");
+    for task in ["megablast", "dc-megablast"] {
+        let search = Search {
+            query: &query,
+            target: Target::Db(&db),
+            args: &["-task", task],
+            env: &[],
+        };
+        check(&search, &[2, 16], Some(3), 4);
+    }
+}
+
+// `-db_hard_mask` on the database subject of three chunks with masks that cut it into four
+// ranges (the hard-masked instance, `HARD`: its chunks are the ranges', and the first two make one
+// job of 3.99 Mb, `next_chunk_batch`): the masks change the report, which is the one-thread one at
+// 2 and 16 threads and with `=0`.
+#[test]
+fn db_hard_mask_on_a_database_subject_of_three_chunks() {
+    let masks: [(u32, &[(usize, usize)]); 1] = [(
+        1,
+        &[
+            (1_000_000, 1_009_999),
+            (4_000_000, 4_099_999),
+            (7_000_000, 7_049_999),
+        ],
+    )];
+    let masks = mask_data(&masks);
+    let (_input, db) = database(&[("long3", three_chunk_letters())], Some(masks.as_str()));
+    let query = fasta("LC738874.fasta");
+    let args = ["-task", "megablast", "-db_hard_mask", "11"];
+    let search = Search {
+        query: &query,
+        target: Target::Db(&db),
+        args: &args,
+        env: &[],
+    };
+    let (expected, _) = check(&search, &[2, 16], None, 5);
+    let unmasked = Search {
+        args: &args[..2],
+        ..search
+    };
+    let (report, _) = unmasked.run(1, &[]);
+    assert!(report != expected, "the masks change nothing");
+}
+
+// `-lcase_masking` on the subject of three chunks with lowercase stretches (`-subject`), by
+// megablast at 2 and 16 threads.
+#[test]
+fn lowercase_masking_on_a_subject_of_three_chunks() {
+    let query = fasta("LC738874.fasta");
+    let subject = subject_file(&[("long3", lowercase_stretches(&three_chunk_letters()))]);
+    let args = ["-task", "megablast", "-lcase_masking"];
+    let search = Search {
+        query: &query,
+        target: Target::Subject(&subject),
+        args: &args,
+        env: &[],
+    };
+    check(&search, &[2, 16], Some(3), 4);
 }

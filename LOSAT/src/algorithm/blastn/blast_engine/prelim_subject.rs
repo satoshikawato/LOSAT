@@ -156,6 +156,10 @@ pub(super) struct PrelimBatch<'a> {
     /// (`utils::threading::XIdle`; `None` without a pool of two threads or more): each subject's
     /// search and each chunk task count their thread busy, each helper job its thread helping.
     pub(super) x_idle: Option<&'a crate::utils::threading::XIdle>,
+    /// EXPERIMENT (LOSAT_X_BNUNITS, stage D1): the batch's registry (`x_bnunits::XUnits`, which
+    /// holds `x_idle`; `None` with it): with it, the chunks of a subject that go to the pool are
+    /// claimed in order and merged as they come (`x_claim_subject_chunks`).
+    pub(super) x_units: Option<&'a super::x_bnunits::XUnits>,
     pub(super) x_ahead_window: Option<usize>,
     pub(super) x_greedy_spec: bool,
     #[cfg(all(
@@ -1341,6 +1345,146 @@ fn record_batch_chunk_merge_error(batch: &PrelimBatch<'_>, s_idx: usize, chunk_o
     );
 }
 
+/// EXPERIMENT (LOSAT_X_BNUNITS, stage D1): the chunk batch of `collect_subject_prelim` that
+/// goes to the pool (`chunks`, with `job_ends` for a hard-masked subject's, `kept` and whether the
+/// subject's chunks ended, `done`).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+struct ClaimedBatch<'b> {
+    chunks: &'b mut Vec<SubjectChunk>,
+    job_ends: &'b mut Vec<usize>,
+    kept: &'b mut Option<SubjectChunk>,
+    done: bool,
+}
+
+/// No NCBI counterpart (scheduling only, EXPERIMENT LOSAT_X_BNUNITS, stage D1): the rest of a
+/// subject's search on the pool from the first batch that goes there (`batch`): the subject's
+/// chunks after it, cut as the batches cut them (`next_subject_chunk`; a hard-masked subject's
+/// jobs by `next_chunk_batch`, whose jobs do not depend on where a batch ends), then every job
+/// claimed in order by this thread and the pool's (`x_bnunits::x_claim_chunks`), each chunk
+/// searched by `prelim_chunk_hits` as its claimant's own (`reuse_prelim_hits`: its list leaves
+/// with it), with a scratch per claimant, and each list merged into `combined` in chunk order by
+/// the statements of the batches' merge (`merge_prelim_hit_lists`, then the best-hit filter; an
+/// empty list is neither). Returns `false` after a refused merge (recorded,
+/// `record_batch_chunk_merge_error`), at which the subject ends, as at the batches' merge.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-500,565,578-593
+/// (the chunk loop of `s_BlastSearchEngineOneContext`: the same chunks and lists, merged in the
+/// same order)
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn x_claim_subject_chunks<const UNGAPPED: bool, const HARD: bool>(
+    scan: &ScanBatch<'_>,
+    subject: &PrelimSubject<'_>,
+    split_state: &mut SubjectSplitState,
+    subject_scratch: &mut SubjectScratch,
+    batch_of: ClaimedBatch<'_>,
+    combined: &mut Vec<PrelimHit>,
+    units: &super::x_bnunits::XUnits,
+) -> bool {
+    let batch = scan.batch;
+    let &PrelimSubject {
+        subject_masked,
+        dbseq_chunk_overlap,
+        ..
+    } = subject;
+    let ClaimedBatch {
+        chunks,
+        job_ends,
+        kept,
+        done,
+    } = batch_of;
+    if !done {
+        let next_chunk = || loop {
+            match next_subject_chunk::<HARD>(
+                split_state,
+                &mut subject_scratch.db_hard_split,
+                subject_masked,
+                dbseq_chunk_overlap,
+            ) {
+                SubjectChunkStatus::Done => return None,
+                SubjectChunkStatus::NoRange => continue,
+                SubjectChunkStatus::Ok(chunk) => return Some(chunk),
+            }
+        };
+        if HARD {
+            let (mut more, mut more_ends) = (Vec::new(), Vec::new());
+            next_chunk_batch(&mut more, &mut more_ends, kept, usize::MAX, next_chunk);
+            let base = chunks.len();
+            chunks.extend(more);
+            job_ends.extend(more_ends.into_iter().map(|end| base + end));
+        } else {
+            chunks.extend(std::iter::from_fn(next_chunk));
+        }
+    }
+    if !HARD {
+        job_ends.clear();
+        job_ends.extend(1..=chunks.len());
+    }
+    let (chunks, job_ends) = (&*chunks, &*job_ends);
+    let soft_ranges = split_state.soft_ranges.as_slice();
+    let new_scratches = || {
+        (
+            GapAlignScratch::new(),
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:991-1041
+            SubjectScratch::new(batch.offset_array_size, batch.window_size),
+        )
+    };
+    let search = |(gap_scratch, subject_scratch): &mut (GapAlignScratch, SubjectScratch),
+                  i: usize| {
+        prelim_chunk_hits::<UNGAPPED>(
+            scan,
+            subject,
+            &chunks[i],
+            soft_ranges,
+            gap_scratch,
+            subject_scratch,
+            true,
+        )
+    };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:500,565,578-593
+    let merge = |combined: &mut Vec<PrelimHit>, i: usize, hits: Vec<PrelimHit>| {
+        // An empty list is neither merged nor followed by the best-hit filter.
+        if hits.is_empty() {
+            return true;
+        }
+        let chunk = &chunks[i];
+        if merge_prelim_hit_lists(
+            combined,
+            hits,
+            HspListSplit::Subject {
+                offset: chunk.offset,
+            },
+            chunk.overlap,
+            !UNGAPPED,
+        )
+        .is_err()
+        {
+            record_batch_chunk_merge_error(batch, subject.s_idx, chunk.offset);
+            return false;
+        }
+        if batch.subject_besthit {
+            prelim_subject_best_hit(combined, batch.query_lengths);
+        }
+        true
+    };
+    let (merged, every) = super::x_bnunits::x_claim_chunks(
+        units,
+        job_ends,
+        batch.num_threads,
+        &new_scratches,
+        &search,
+        std::mem::take(combined),
+        &merge,
+    );
+    *combined = merged;
+    every
+}
+
 /// The preliminary search of one subject's chunks and the merge of their lists: the chunks that
 /// `split_state` cuts (`SubjectSplitState::next_chunk`, skipping a chunk without a range), each
 /// searched by `prelim_chunk_hits` with the subject's scratches on this thread, or, with a pool of
@@ -1521,6 +1665,27 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
                         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:488-491
                         subject_scratch.prelim_hits = hits;
                     }
+                } else if let Some(units) = batch.x_units {
+                    // EXPERIMENT (LOSAT_X_BNUNITS, stage D1): this batch and the subject's
+                    // chunks after it, claimed in order by this thread and the pool's, each list
+                    // merged as it comes in chunk order (`x_claim_subject_chunks`).
+                    if !x_claim_subject_chunks::<UNGAPPED, HARD>(
+                        scan,
+                        subject,
+                        split_state,
+                        subject_scratch,
+                        ClaimedBatch {
+                            chunks: &mut chunk_batch,
+                            job_ends: &mut job_ends,
+                            kept: &mut kept,
+                            done,
+                        },
+                        &mut combined_prelim_hits,
+                        units,
+                    ) {
+                        return Vec::new();
+                    }
+                    break;
                 } else {
                     let new_scratches = || {
                         (

@@ -841,3 +841,167 @@ fn a_lone_subject_takes_its_stage_at_the_start() {
         }
     }
 }
+
+// Stage D1: the ordered claim of a subject's chunks (`x_claim_chunks`), with stand-ins for the
+// chunks' searches (a list per chunk) and the merge (its order).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+mod claims {
+    use super::super::{x_claim_chunks, XUnits, LIVE_MAX};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    fn pool(threads: usize) -> rayon::ThreadPool {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .expect("a test pool")
+    }
+
+    // Chunk 0's search waits until chunk 1's has ended (another thread claims it): the lists are
+    // merged in chunk order all the same, and both were alive at once. Catches a merge in the
+    // order the lists come.
+    #[test]
+    fn merges_follow_chunk_order_when_chunk_1_ends_before_chunk_0() {
+        let units = XUnits::new(4);
+        let job_ends: Vec<usize> = (1..=6).collect();
+        let ended = Mutex::new(Vec::new());
+        let one_ended = AtomicBool::new(false);
+        let search = |_: &mut (), i: usize| {
+            if i == 0 {
+                let start = Instant::now();
+                while !one_ended.load(Ordering::SeqCst) && start.elapsed() < Duration::from_secs(60)
+                {
+                    std::thread::yield_now();
+                }
+            }
+            ended.lock().unwrap().push(i);
+            if i == 1 {
+                one_ended.store(true, Ordering::SeqCst);
+            }
+            vec![i; 3]
+        };
+        let merge = |merged: &mut Vec<usize>, i: usize, list: Vec<usize>| {
+            assert_eq!(list, vec![i; 3], "chunk {i}'s own list");
+            merged.push(i);
+            true
+        };
+        let (merged, every) = pool(4)
+            .install(|| x_claim_chunks(&units, &job_ends, 4, &|| (), &search, Vec::new(), &merge));
+        assert!(every);
+        assert_eq!(merged, (0..6).collect::<Vec<_>>());
+        let ended = ended.into_inner().unwrap();
+        let at = |chunk: usize| ended.iter().position(|&i| i == chunk);
+        assert!(at(1) < at(0), "chunk 1 ended first: {ended:?}");
+        assert_eq!(units.live.load(Ordering::SeqCst), 0, "every list left");
+        assert!(LIVE_MAX.load(Ordering::Relaxed) >= 2);
+    }
+
+    // The chunks of a job (a hard-masked subject's run of short chunks) are searched one after
+    // another by one claimant with its state; jobs `0..2`, `2..3`, `3..5`. Catches a job cut
+    // across claimants.
+    #[test]
+    fn a_job_of_chunks_stays_with_one_claimant() {
+        let units = XUnits::new(3);
+        let job_ends = [2, 3, 5];
+        let made = AtomicUsize::new(0);
+        let seen = Mutex::new(vec![None; 5]);
+        let search = |state: &mut usize, i: usize| {
+            seen.lock().unwrap()[i] = Some(*state);
+            i
+        };
+        let new_state = || made.fetch_add(1, Ordering::SeqCst);
+        let merge = |merged: &mut Vec<usize>, _: usize, i: usize| {
+            merged.push(i);
+            true
+        };
+        let (merged, every) = pool(3).install(|| {
+            x_claim_chunks(
+                &units,
+                &job_ends,
+                3,
+                &new_state,
+                &search,
+                Vec::new(),
+                &merge,
+            )
+        });
+        assert!(every);
+        assert_eq!(merged, vec![0, 1, 2, 3, 4]);
+        let seen = seen.into_inner().unwrap();
+        assert_eq!(seen[0], seen[1], "{seen:?}");
+        assert_eq!(seen[3], seen[4], "{seen:?}");
+        assert!(made.load(Ordering::SeqCst) <= 3);
+    }
+
+    // A refused merge (an undefined score, `merge_prelim_hit_lists`) stops the claims: the lists
+    // after it are not merged, and the subject ends without its list. Catches a merge after the
+    // refusal.
+    #[test]
+    fn a_refused_merge_stops_the_claims() {
+        let units = XUnits::new(4);
+        let job_ends: Vec<usize> = (1..=30).collect();
+        let merge = |merged: &mut Vec<usize>, i: usize, _: usize| {
+            if i == 2 {
+                return false;
+            }
+            merged.push(i);
+            true
+        };
+        let (merged, every) = pool(4).install(|| {
+            x_claim_chunks(
+                &units,
+                &job_ends,
+                4,
+                &|| (),
+                &|_: &mut (), i| i,
+                Vec::new(),
+                &merge,
+            )
+        });
+        assert!(!every);
+        assert_eq!(merged, vec![0, 1]);
+        assert_eq!(units.live.load(Ordering::SeqCst), 0, "every list left");
+    }
+
+    // A panic in a claimed chunk's search stops the claims and comes out of the claims (as a
+    // failed search ends a pass, `x_bnstream`), within the test's timeout. Catches a claimant or
+    // the subject's thread left waiting for a list that never comes.
+    #[test]
+    fn a_panic_in_a_claimed_chunk_ends_the_claims_without_a_hang() {
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let units = XUnits::new(4);
+            let job_ends: Vec<usize> = (1..=40).collect();
+            let searched = AtomicUsize::new(0);
+            let search = |_: &mut (), i: usize| {
+                searched.fetch_add(1, Ordering::SeqCst);
+                if i == 3 {
+                    panic!("chunk 3 fails");
+                }
+                std::thread::sleep(Duration::from_millis(2));
+                i
+            };
+            let merge = |sum: &mut usize, _: usize, i: usize| {
+                *sum += i;
+                true
+            };
+            let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                pool(4).install(|| x_claim_chunks(&units, &job_ends, 4, &|| (), &search, 0, &merge))
+            }));
+            send.send((run.is_err(), searched.load(Ordering::SeqCst)))
+                .unwrap();
+        });
+        let (failed, searched) = receive
+            .recv_timeout(Duration::from_secs(120))
+            .expect("the claims end after a panic");
+        assert!(failed, "the panic comes out of the claims");
+        assert!(
+            searched < 40,
+            "the claims stopped: {searched} chunks searched"
+        );
+    }
+}

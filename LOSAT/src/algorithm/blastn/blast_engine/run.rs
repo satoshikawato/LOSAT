@@ -13694,11 +13694,17 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // The initial hits that the word finder saved in every subject chunk of the batch; they
     // size the next batch.
     let good_init_extends = std::sync::atomic::AtomicU64::new(0);
-    // EXPERIMENT (LOSAT_X_BNUNITS): the batch's idle count (`utils::threading::XIdle`), for a
-    // search on a pool of two threads or more; none with `=0` (`x_bnunits::on`). Scheduling only;
-    // no NCBI counterpart.
-    let x_idle = (parallel_pool.enabled() && x_bnunits::on())
-        .then(|| crate::utils::threading::XIdle::new(num_threads));
+    // EXPERIMENT (LOSAT_X_BNUNITS): the batch's registry (`x_bnunits::XUnits`) and the idle
+    // count it holds (`utils::threading::XIdle`), for a search on a pool of two threads or more;
+    // none with `=0` (`x_bnunits::on`). The registry is attached to the batch's pool, so that the
+    // passes over the subjects find it (`x_db_stream`). Scheduling only; no NCBI counterpart.
+    let x_units =
+        (parallel_pool.enabled() && x_bnunits::on()).then(|| x_bnunits::XUnits::new(num_threads));
+    let x_units_pool = x_units
+        .as_ref()
+        .map(|units| parallel_pool.x_with_ext(units));
+    let parallel_pool = x_units_pool.as_ref().unwrap_or(parallel_pool);
+    let x_idle = x_units.as_ref().map(x_bnunits::XUnits::idle);
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:318-321 (cited at
     // `SubjectScratch::db_masks`)
     // A database search with `-db_soft_mask` or `-db_hard_mask` (the formatter's `ResolvedMask`):
@@ -13793,7 +13799,8 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         num_threads,
         parallel_pool,
         x_qgroup_batch,
-        x_idle: x_idle.as_ref(),
+        x_idle,
+        x_units: x_units.as_ref(),
         x_ahead_window,
         x_greedy_spec,
         #[cfg(all(
@@ -13876,7 +13883,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         num_threads,
         parallel_pool,
         x_qgroup_batch,
-        x_idle: x_idle.as_ref(),
+        x_idle,
         progress_bar: &progress_bar,
         debug_mode,
         blastn_debug,

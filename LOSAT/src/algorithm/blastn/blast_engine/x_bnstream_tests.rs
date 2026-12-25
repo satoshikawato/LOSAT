@@ -457,6 +457,7 @@ fn runs_on_one_thread_outside_a_pool() {
         20,
         4,
         false,
+        None,
         &|| (),
         &|_: &mut (), i| i * 2,
         &mut |i, value| handed.push((i, value)),

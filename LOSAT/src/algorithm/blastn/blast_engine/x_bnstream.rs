@@ -78,6 +78,10 @@ struct Window<'a, R> {
     /// LOSAT_X_BNHANDANY: the threads in `sleep`, and their count.
     sleepers: AtomicUsize,
     parked: Mutex<Vec<std::thread::Thread>>,
+    /// EXPERIMENT (LOSAT_X_BNUNITS, stage D1): the batch's registry (`x_bnunits::XUnits`), with
+    /// which a thread of the pass runs a pending job of the pool before it claims an item, and
+    /// sleeps until the registry or the window wakes it (`Window::participant`).
+    units: Option<&'a super::x_bnunits::XUnits>,
 }
 
 /// No NCBI counterpart: what a claim found.
@@ -147,6 +151,7 @@ impl<'a, R> Window<'a, R> {
             wakes: AtomicUsize::new(0),
             sleepers: AtomicUsize::new(0),
             parked: Mutex::new(Vec::new()),
+            units: None,
         }
     }
 
@@ -260,6 +265,10 @@ impl<'a, R> Window<'a, R> {
     /// LOSAT_X_BNHANDANY: wakes the threads in `sleep`.
     fn wake(&self) {
         self.wakes.fetch_add(1, Ordering::SeqCst);
+        // the threads that sleep on the registry's wakeup (`Window::participant`)
+        if let Some(units) = self.units {
+            units.wake();
+        }
         if self.sleepers.load(Ordering::SeqCst) > 0 {
             for thread in self.parked.lock().unwrap_or_else(|e| e.into_inner()).iter() {
                 thread.unpark();
@@ -308,6 +317,16 @@ impl<'a, R> Window<'a, R> {
                 return;
             }
             let seen = self.wakes.load(Ordering::SeqCst);
+            // EXPERIMENT (LOSAT_X_BNUNITS, stage D1): with the batch's registry, a pending job of
+            // the pool first (a helper job of a wide stage, or a claimant of a subject's chunks,
+            // `x_bnunits::x_claim_chunks`), then a new item; the registry's generation is read
+            // first, so that a subject that hands its chunks out after it ends the sleep below.
+            let units_seen = self.units.map(|units| units.seq());
+            if self.units.is_some() && run_pending_job() {
+                idle = 0;
+                micros = 20;
+                continue;
+            }
             match self.claim(self.handed.load(Ordering::SeqCst)) {
                 Claim::Item(i) => {
                     idle = 0;
@@ -316,6 +335,8 @@ impl<'a, R> Window<'a, R> {
                     self.search(i, state, search);
                     self.hand_over_ready(hand_over);
                 }
+                // (a claimant of a subject's chunks is a job of the pool: a thread that left the
+                // pass takes it as a free worker)
                 Claim::Done => return,
                 Claim::Full => {
                     if run_pending_job() {
@@ -326,6 +347,13 @@ impl<'a, R> Window<'a, R> {
                     idle = idle.saturating_add(1);
                     if idle < 128 {
                         std::hint::spin_loop();
+                    } else if let (Some(units), Some(units_seen)) = (self.units, units_seen) {
+                        // until the registry or the window wakes it (`Window::wake` wakes the
+                        // registry's sleepers too), at most 1 ms
+                        units.wait(units_seen, || {
+                            self.wakes.load(Ordering::SeqCst) != seen
+                                || self.failed.load(Ordering::SeqCst)
+                        });
                     } else {
                         self.sleep(seen, micros);
                         micros = (micros * 2).min(1000);
@@ -355,7 +383,9 @@ impl<'a, R> Window<'a, R> {
                 }
                 Claim::Done => return,
                 Claim::Full => {
-                    if self.assist && run_pending_job() {
+                    // EXPERIMENT (LOSAT_X_BNUNITS, stage D1): with the batch's registry also
+                    // without `assist` (a claimant of a subject's chunks is a pending job)
+                    if (self.assist || self.units.is_some()) && run_pending_job() {
                         idle = 0;
                         nap = 20;
                         continue;
@@ -410,7 +440,8 @@ impl<'a, R> Window<'a, R> {
                     self.search(i, state, search);
                 }
                 Claim::Full | Claim::Done => {
-                    if self.assist && run_pending_job() {
+                    // EXPERIMENT (LOSAT_X_BNUNITS, stage D1): as the helpers'
+                    if (self.assist || self.units.is_some()) && run_pending_job() {
                         idle = 0;
                         continue;
                     }
@@ -514,20 +545,24 @@ pub(super) fn search_in_order<S, R: Send>(
     n: usize,
     window: usize,
     assist: bool,
+    units: Option<&super::x_bnunits::XUnits>,
     init: &(impl Fn() -> S + Sync),
     search: &(impl Fn(&mut S, usize) -> R + Sync),
     hand_over: &mut (dyn FnMut(usize, R) + Send),
 ) {
-    search_in_order_bounded(n, window, assist, None, init, search, hand_over);
+    search_in_order_bounded(n, window, assist, None, units, init, search, hand_over);
 }
 
 /// No NCBI counterpart (scheduling only): `search_in_order` with a window that `bound` narrows
-/// (`WaitingBound`).
+/// (`WaitingBound`). `units`: the batch's registry (EXPERIMENT LOSAT_X_BNUNITS, stage D1;
+/// `Window::units`).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn search_in_order_bounded<S, R: Send>(
     n: usize,
     window: usize,
     assist: bool,
     bound: Option<WaitingBound<'_>>,
+    units: Option<&super::x_bnunits::XUnits>,
     init: &(impl Fn() -> S + Sync),
     search: &(impl Fn(&mut S, usize) -> R + Sync),
     hand_over: &mut (dyn FnMut(usize, R) + Send),
@@ -535,13 +570,9 @@ pub(super) fn search_in_order_bounded<S, R: Send>(
     if n == 0 {
         return;
     }
-    drive(
-        x_bn_hand_any(),
-        Window::new(n, window, assist, bound),
-        init,
-        search,
-        hand_over,
-    );
+    let mut shared = Window::new(n, window, assist, bound);
+    shared.units = units;
+    drive(x_bn_hand_any(), shared, init, search, hand_over);
 }
 
 /// No NCBI counterpart (scheduling only): the pass of `search_in_order_bounded` over the items

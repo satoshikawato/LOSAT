@@ -538,6 +538,12 @@ pub(super) struct XUnits {
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
     open: AtomicUsize,
+    /// a pass over the subjects runs (`enter_pass`)
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    in_pass: AtomicBool,
     /// the look-ahead board of the batch's loops (stage D2a, `x_ahead_loop`), with one scratch
     /// slot per thread of the pool
     #[cfg(all(
@@ -574,6 +580,11 @@ impl XUnits {
                 any(not(target_arch = "wasm32"), feature = "wasm-threads")
             ))]
             open: AtomicUsize::new(0),
+            #[cfg(all(
+                feature = "parallel",
+                any(not(target_arch = "wasm32"), feature = "wasm-threads")
+            ))]
+            in_pass: AtomicBool::new(false),
             #[cfg(all(
                 feature = "parallel",
                 any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -639,6 +650,28 @@ impl XUnits {
         self.open.load(Ordering::SeqCst) > 0
     }
 
+    /// A pass over the subjects while the guard lives (`x_bnstream::drive`; one at a time per
+    /// pool): each of its threads holds a busy guard of its own around the subjects it searches.
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(super) fn enter_pass(&self) -> InPass<'_> {
+        self.in_pass.store(true, Ordering::SeqCst);
+        InPass(self)
+    }
+
+    /// Whether this thread is in more than its subject's own search: its busy guards are the
+    /// subject's (`SubjectPasses::search_subject`) and, in a pass, the pass's; one more is the
+    /// search, stage or job below which this subject was started (stolen in a wait there).
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    fn nested_here(&self) -> bool {
+        self.idle.depth_here() > 1 + u32::from(self.in_pass.load(Ordering::SeqCst))
+    }
+
     /// Waits for a `wake` after `seen`, or until `woken` (the pass moved), at most 1 ms
     /// (`x_flow_wait`).
     #[cfg(all(
@@ -679,6 +712,23 @@ impl XUnits {
     ))]
     fn live_sub(&self) {
         self.live.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+/// A pass over the subjects (`XUnits::enter_pass`).
+pub(super) struct InPass<'u>(&'u XUnits);
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl Drop for InPass<'_> {
+    fn drop(&mut self) {
+        self.0.in_pass.store(false, Ordering::SeqCst);
     }
 }
 
@@ -926,7 +976,6 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
     ) -> Option<(std::ops::Range<usize>, crate::utils::threading::XAsk<'u>)> {
         let units = self.units;
         let ask = if waits {
-            let _pause = units.idle.pause();
             loop {
                 if self.jobs_left() == 0 {
                     return None;
@@ -1015,7 +1064,6 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
             self.stopped.load(Ordering::SeqCst)
                 || self.merged.load(Ordering::SeqCst) == self.slots.len()
         };
-        let _pause = units.idle.pause();
         while !ended() {
             let seen = units.seq();
             if !units.help() {
@@ -1045,20 +1093,22 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
                 self.roles.fetch_add(1, Ordering::SeqCst);
                 return;
             }
-            self.claimant(scope, false, new_state, search, merge);
+            let _inside = InClaimant::enter();
+            self.claimant(scope, false, false, new_state, search, merge);
         });
     }
 
     /// One claimant: the jobs it claims (`next_claim`), each job's chunks in order with its state (made
     /// at its first claim), each chunk counted alive from its claim, its list stored (`store`).
     /// `own`: the subject's own thread, whose first claim waits for nothing (no chunk of its
-    /// subject is live) and which stays until the lists are merged. A subject whose search started
-    /// on a thread already in a chunk or a claimant's run (stolen in a wait there) never waits to
-    /// claim: what it would wait for could be below it on its own thread.
+    /// subject is live) and which stays until the lists are merged. `nested`: the subject's search
+    /// started on a thread already in a chunk or a claimant's run (stolen in a wait there); it
+    /// never waits to claim: what it would wait for could be below it on its own thread.
     fn claimant<'scope, S>(
         &'scope self,
         scope: &rayon::Scope<'scope>,
         own: bool,
+        nested: bool,
         new_state: &'scope (impl Fn() -> S + Sync),
         search: &'scope (impl Fn(&mut S, usize) -> L + Sync),
         merge: &'scope (impl Fn(&mut M, usize, L) -> bool + Sync),
@@ -1066,13 +1116,11 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
         L: Send,
         M: Send,
     {
-        let inside = InClaimant::enter();
-        let nested = inside.outer || self.units.idle.depth_here() > 1;
         let mut waits = !own;
         let mut state: Option<S> = None;
         while let Some((job, ask)) = self.next_claim(waits) {
             waits = !nested;
-            // a chunk task counts its thread busy (once, on the subject's own thread)
+            // a chunk task counts its thread busy
             let _busy = self.units.idle.busy();
             let roles = self.roles.swap(0, Ordering::SeqCst);
             let roles = roles.min(self.jobs_left());
@@ -1131,11 +1179,17 @@ pub(super) fn x_claim_chunks<S, L: Send, M: Send>(
     merge: &(impl Fn(&mut M, usize, L) -> bool + Sync),
 ) -> (M, bool) {
     let claims = XChunkClaims::new(units, job_ends, threads, merged);
+    let nested = units.nested_here();
+    let inside = InClaimant::enter();
+    let nested = nested || inside.outer;
+    // Idle but for the chunks it searches (each counts the thread busy), also while the scope's
+    // end waits for the claimants.
+    let _pause = units.idle.pause();
     rayon::scope(|scope| {
         let claims = &claims;
         // Its first claim spawns the claimant jobs; the scope runs every job spawned in it, so
         // `XUnits::claims_open`'s count is back to where it was when the scope ends.
-        claims.claimant(scope, true, new_state, search, merge);
+        claims.claimant(scope, true, nested, new_state, search, merge);
     });
     // The lists left in their slots (stored after a refused merge, never merged) leave now.
     for slot in &claims.slots {

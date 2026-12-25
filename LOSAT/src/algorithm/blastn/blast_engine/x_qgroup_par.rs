@@ -327,6 +327,11 @@ where
                 (0..workers)
                     .into_par_iter()
                     .map(|_| {
+                        // EXPERIMENT (LOSAT_X_BNUNITS): the threads asleep in `x_flow_wait` run
+                        // the jobs not yet taken.
+                        if super::x_bnunits::on() {
+                            crate::utils::threading::x_flow_wake();
+                        }
                         let mut state: Option<S> = None;
                         let mut done = Vec::new();
                         loop {

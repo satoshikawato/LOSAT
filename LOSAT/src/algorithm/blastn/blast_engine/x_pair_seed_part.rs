@@ -1734,6 +1734,10 @@ fn hits_by_strips_on_pool(
                 assert!(k == slice.len() && cur == starts[r + 1]);
             });
         }
+        // EXPERIMENT (LOSAT_X_BNUNITS): the threads asleep in `x_flow_wait` run these jobs.
+        if super::super::x_bnunits::on() {
+            crate::utils::threading::x_flow_wake();
+        }
     });
     // SAFETY: the slices cover `len0 .. len0 + total` of the allocation (`reserve(total)`), and
     // every range wrote each element of its slice (the assert above; a range that panics ends

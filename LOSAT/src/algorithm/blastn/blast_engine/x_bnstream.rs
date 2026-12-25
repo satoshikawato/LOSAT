@@ -641,6 +641,7 @@ fn drive<S, R: Send>(
     if rayon::current_thread_index().is_some() && rayon::current_num_threads() > 1 {
         let shared = &shared;
         let started = AtomicUsize::new(0);
+        let _in_pass = shared.units.map(super::x_bnunits::XUnits::enter_pass);
         if hand_any {
             crate::utils::xreach::x_reach!("LOSAT_X_BNHANDANY", true);
             let hand_over = Mutex::new(hand_over);

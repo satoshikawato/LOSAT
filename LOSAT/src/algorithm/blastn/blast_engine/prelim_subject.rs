@@ -546,6 +546,8 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
     if let Some(special) = scan.special_finders {
         if let Some(index) = special.index {
             if index.is_indexed(subject.s_idx as u32) {
+                // No stage to help here: the chunk's ask goes back before its search.
+                drop(chunk_helpers(batch.x_idle, subject.s_id));
                 return super::mb_index_seeds::index_chunk_hits::<UNGAPPED>(
                     scan,
                     index,
@@ -558,6 +560,8 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             }
         }
         if special.neg_window {
+            // (as the indexed finder's)
+            drop(chunk_helpers(batch.x_idle, subject.s_id));
             return super::neg_window::neg_chunk_hits::<UNGAPPED>(
                 scan,
                 subject,

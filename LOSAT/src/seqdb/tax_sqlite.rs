@@ -565,8 +565,16 @@ impl SchemaText {
     /// byte of a UTF-8 database, or the UTF-8 bytes SQLite writes for a UTF-16 character, with
     /// ASCII in lower case.
     fn name_byte(&self, c: u32, out: &mut Vec<u8>) {
+        let at = out.len();
+        self.text_byte(c, out);
+        out[at..].make_ascii_lowercase();
+    }
+
+    /// Append unit `c` to `out` as SQLite's schema load sees the text: the byte of a UTF-8
+    /// database, or the UTF-8 bytes SQLite writes for a UTF-16 character.
+    fn text_byte(&self, c: u32, out: &mut Vec<u8>) {
         if self.enc == Enc::Utf8 || c < 0x80 {
-            out.push((c as u8).to_ascii_lowercase());
+            out.push(c as u8);
             return;
         }
         let (lead, n): (u32, u32) = if c <= 0x7ff {
@@ -863,8 +871,6 @@ fn real_text(r: f64, out: &mut dyn FnMut(u8)) {
 // SQLite 3.26.0: src/util.c:329-360 (sqlite3Pow10, the form for compilers other than MSVC)
 /// `10^e` in `long double` (x87, 64-bit significand), by squaring as SQLite computes it: each
 /// product rounded to 64 bits.
-// WIP (fix round 1f of #2346): used by the column defaults of the next step.
-#[cfg_attr(not(test), allow(dead_code))]
 fn pow10_x87(mut e: u32) -> X87 {
     let mut x = X87::from_u32(10);
     let mut r = X87::from_u32(1);
@@ -886,7 +892,6 @@ fn pow10_x87(mut e: u32) -> X87 {
 /// bits, then stored to a double), which [`X87`] models on every platform: at most 18-19
 /// significant digits are kept (the rest ignored), the exponent is first reduced by moving
 /// trailing zeros, and an exponent past 307 goes through `1e308` in double arithmetic.
-#[cfg_attr(not(test), allow(dead_code))]
 fn sqlite_atof(z: &[u8]) -> (f64, bool) {
     const LARGEST: i64 = i64::MAX;
     let space = |c: u8| matches!(c, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r');
@@ -1108,6 +1113,822 @@ fn record_size(cols: impl IntoIterator<Item = (u64, u64)>) -> u64 {
     n_hdr + n_data
 }
 
+// SQLite 3.26.0: src/sqliteInt.h:1728-1732 (SQLITE_AFF_BLOB .. SQLITE_AFF_REAL)
+/// A column's affinity, in SQLite's order: from [`Aff::Numeric`] on the numeric ones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Aff {
+    Blob,
+    Text,
+    Numeric,
+    Integer,
+    Real,
+}
+
+// SQLite 3.26.0: src/build.c:1201-1236 (sqlite3AffinityType)
+/// The affinity of the declared type `z`, as SQLite keeps its text (dequoted; a NUL ends it).
+fn affinity_type(z: &[u8]) -> Aff {
+    let key = |s: &[u8; 4]| u32::from_be_bytes(*s);
+    let mut h = 0u32;
+    let mut aff = Aff::Numeric;
+    for &c in z.iter().take_while(|&&c| c != 0) {
+        h = (h << 8) | u32::from(c.to_ascii_lowercase());
+        if h == key(b"char") || h == key(b"clob") || h == key(b"text") {
+            aff = Aff::Text;
+        } else if h == key(b"blob") && matches!(aff, Aff::Numeric | Aff::Real) {
+            aff = Aff::Blob;
+        } else if (h == key(b"real") || h == key(b"floa") || h == key(b"doub"))
+            && aff == Aff::Numeric
+        {
+            aff = Aff::Real;
+        } else if h & 0x00ff_ffff == key(b"\0int") {
+            return Aff::Integer;
+        }
+    }
+    aff
+}
+
+// SQLite 3.26.0: src/util.c:240-270 (sqlite3Dequote)
+/// `z` as `sqlite3Dequote` leaves it: a text that starts with a quote (`'`, `"`, `` ` `` or `[`
+/// closed by `]`) is the text up to the closing quote, a doubled quote standing for one; any other
+/// text is kept.
+fn dequote(z: &[u8]) -> Vec<u8> {
+    let Some(&open) = z
+        .first()
+        .filter(|q| matches!(q, b'\'' | b'"' | b'`' | b'['))
+    else {
+        return z.to_vec();
+    };
+    let q = if open == b'[' { b']' } else { open };
+    let mut out = Vec::new();
+    let mut i = 1;
+    while i < z.len() {
+        if z[i] == q {
+            if z.get(i + 1) != Some(&q) {
+                break;
+            }
+            i += 1;
+        }
+        out.push(z[i]);
+        i += 1;
+    }
+    out
+}
+
+/// SQLite's `sqlite3Isspace`: the white space that its conversions of texts to numbers skip.
+fn sqlite_space(c: u8) -> bool {
+    matches!(c, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
+}
+
+// SQLite 3.26.0: src/util.c:574-588 (compare2pow63)
+/// The 19 digits `z` against 2^63 (`9223372036854775808`): below 0 when less, 0 when equal.
+fn compare2pow63(z: &[u8]) -> i32 {
+    let pow63 = b"922337203685477580";
+    let mut c = 0i32;
+    for i in 0..18 {
+        if c != 0 {
+            break;
+        }
+        c = (i32::from(z[i]) - i32::from(pow63[i])) * 10;
+    }
+    if c == 0 {
+        c = i32::from(z[18]) - i32::from(b'8');
+    }
+    c
+}
+
+// SQLite 3.26.0: src/util.c:590-700 (sqlite3Atoi64, UTF-8)
+/// SQLite's `sqlite3Atoi64` of the UTF-8 text `z`: the value it stores and what it returns (0 an
+/// integer, 1 a text that is not one alone, 2 a value past 64 bits, 3 exactly 2^63).
+fn atoi64(z: &[u8]) -> (i64, u8) {
+    let n = z.len();
+    let mut p = 0;
+    while p < n && sqlite_space(z[p]) {
+        p += 1;
+    }
+    let mut neg = false;
+    if p < n && (z[p] == b'-' || z[p] == b'+') {
+        neg = z[p] == b'-';
+        p += 1;
+    }
+    let start = p;
+    while p < n && z[p] == b'0' {
+        p += 1;
+    }
+    let mut u = 0u64;
+    let mut i = 0;
+    while p + i < n && z[p + i].is_ascii_digit() {
+        u = u.wrapping_mul(10).wrapping_add(u64::from(z[p + i] - b'0'));
+        i += 1;
+    }
+    let v = match (u > i64::MAX as u64, neg) {
+        (true, true) => i64::MIN,
+        (true, false) => i64::MAX,
+        (false, true) => -(u as i64),
+        (false, false) => u as i64,
+    };
+    let rc = if (i == 0 && start == p) || z[p + i..].iter().any(|&c| !sqlite_space(c)) {
+        1
+    } else {
+        0
+    };
+    if i < 19 {
+        return (v, rc);
+    }
+    let c = if i > 19 {
+        1
+    } else {
+        compare2pow63(&z[p..p + 19])
+    };
+    if c < 0 {
+        return (v, rc);
+    }
+    let v = if neg { i64::MIN } else { i64::MAX };
+    (
+        v,
+        if c > 0 {
+            2
+        } else if neg {
+            rc
+        } else {
+            3
+        },
+    )
+}
+
+// SQLite 3.26.0: src/util.c:738-790 (sqlite3GetInt32)
+/// SQLite's `sqlite3GetInt32` of the token `z` (an integer literal; its end reads as a NUL): the
+/// value when it is a decimal or hexadecimal integer of 32 bits.
+fn get_int32(z: &[u8]) -> Option<i32> {
+    let at = |i: usize| z.get(i).copied().unwrap_or(0);
+    let mut p = 0;
+    let neg = at(0) == b'-';
+    if neg || at(0) == b'+' {
+        p = 1;
+    } else if at(0) == b'0' && matches!(at(1), b'x' | b'X') && at(2).is_ascii_hexdigit() {
+        p = 2;
+        while at(p) == b'0' {
+            p += 1;
+        }
+        let mut u = 0u32;
+        let mut i = 0;
+        while at(p + i).is_ascii_hexdigit() && i < 8 {
+            u = u * 16 + (at(p + i) as char).to_digit(16).unwrap_or(0);
+            i += 1;
+        }
+        return (u & 0x8000_0000 == 0 && !at(p + i).is_ascii_hexdigit()).then_some(u as i32);
+    }
+    if !at(p).is_ascii_digit() {
+        return None;
+    }
+    while at(p) == b'0' {
+        p += 1;
+    }
+    let mut v = 0i64;
+    let mut i = 0;
+    while i < 11 && at(p + i).is_ascii_digit() {
+        v = v * 10 + i64::from(at(p + i) - b'0');
+        i += 1;
+    }
+    if i > 10 || v - i64::from(neg) > 2_147_483_647 {
+        return None;
+    }
+    Some((if neg { -v } else { v }) as i32)
+}
+
+// SQLite 3.26.0: src/vdbemem.c:579-594 (doubleToInt64; NaN as x86-64 converts it)
+/// SQLite's `doubleToInt64`: `r` clamped to 64 bits, toward zero.
+fn double_to_int64(r: f64) -> i64 {
+    if r <= i64::MIN as f64 || r.is_nan() {
+        i64::MIN
+    } else if r >= i64::MAX as f64 {
+        i64::MAX
+    } else {
+        r as i64
+    }
+}
+
+/// A real of an integer value within 64 bits, as that integer (compared by value, exactly):
+/// how a real can equal an integer taxid ([`TaxonomySqlite::int_key`]).
+fn int_of_real(f: f64) -> Option<i64> {
+    (f.fract() == 0.0 && (-9.223372036854775808e18..9.223372036854775808e18).contains(&f))
+        .then_some(f as i64)
+}
+
+/// A value as SQLite's `Mem` holds it while it makes a column's default ([`value_from_expr`]):
+/// a text or a blob has its characters in UTF-8 and `true` when the `Mem` holds them in UTF-8,
+/// `false` in the database's UTF-16 (which only their length tells apart: [`mem_len`]).
+#[derive(Clone, Debug, PartialEq)]
+enum Val {
+    Null,
+    Int(i64),
+    Real(f64),
+    Text(Vec<u8>, bool),
+    Blob(Vec<u8>, bool),
+}
+
+/// The bytes of the characters `z` (UTF-8) of a `Mem` in UTF-8 (`utf8`) or in UTF-16, where a
+/// character past U+FFFF takes 4 bytes and any other 2.
+fn mem_len(z: &[u8], utf8: bool) -> u64 {
+    if utf8 {
+        return z.len() as u64;
+    }
+    z.iter()
+        .map(|&b| match b {
+            0x80..=0xbf => 0,
+            0xf0.. => 4,
+            _ => 2,
+        })
+        .sum()
+}
+
+// SQLite 3.26.0: src/vdbemem.c:611-624 (sqlite3VdbeIntegerAffinity)
+/// A real as `sqlite3VdbeIntegerAffinity` leaves it: an integer when it is one exactly, strictly
+/// within 64 bits.
+fn integer_affinity(r: f64) -> Val {
+    let ix = double_to_int64(r);
+    if r == ix as f64 && ix > i64::MIN && ix < i64::MAX {
+        Val::Int(ix)
+    } else {
+        Val::Real(r)
+    }
+}
+
+// SQLite 3.26.0: src/vdbe.c:277-300 (applyNumericAffinity, bTryForInt 1), src/vdbe.c:316-345
+// (applyAffinity), src/vdbemem.c (sqlite3VdbeMemStringify: "%lld", "%!.15g", then the encoding)
+/// `v` with affinity `aff` applied as `applyAffinity` does (a text that stringifies is made in
+/// UTF-8 when `utf8`, else in UTF-16): under a numeric affinity a text that is all a number
+/// becomes an integer (a real when not one within 64 bits) and an integral real an integer; under
+/// `TEXT` a number becomes its text; a blob, a NULL and `BLOB` change nothing.
+fn apply_affinity(v: Val, aff: Aff, utf8: bool) -> Val {
+    match (aff, v) {
+        (Aff::Numeric | Aff::Integer | Aff::Real, Val::Real(r)) => integer_affinity(r),
+        (Aff::Numeric | Aff::Integer | Aff::Real, Val::Text(z, u)) => {
+            let (r, number) = sqlite_atof(&z);
+            match atoi64(&z) {
+                _ if !number => Val::Text(z, u),
+                (i, 0) => Val::Int(i),
+                _ => integer_affinity(r),
+            }
+        }
+        (Aff::Text, Val::Int(i)) => Val::Text(i.to_string().into_bytes(), utf8),
+        (Aff::Text, Val::Real(r)) => {
+            let mut z = Vec::new();
+            real_text(r, &mut |c| z.push(c));
+            Val::Text(z, utf8)
+        }
+        (_, v) => v,
+    }
+}
+
+// SQLite 3.26.0: src/vdbemem.c:682-704 (sqlite3VdbeMemNumerify, sqlite3RealSameAsInt)
+/// `v` as `sqlite3VdbeMemNumerify` makes it a number: a text or a blob by `sqlite3Atoi64`, else
+/// by `sqlite3AtoF` (an integer still when the integer prefix has the real's bits).
+fn numerify(v: Val) -> Val {
+    match v {
+        Val::Text(z, _) | Val::Blob(z, _) => match atoi64(&z) {
+            (i, 0) => Val::Int(i),
+            (i, rc) => {
+                let (r, _) = sqlite_atof(&z);
+                if rc == 1 && r.to_bits() == (i as f64).to_bits() {
+                    Val::Int(i)
+                } else {
+                    Val::Real(r)
+                }
+            }
+        },
+        v => v,
+    }
+}
+
+// SQLite 3.26.0: src/vdbemem.c:705-760 (sqlite3VdbeMemCast, sqlite3VdbeMemIntegerify,
+// sqlite3VdbeMemRealify), :515-560 (sqlite3VdbeIntValue, sqlite3VdbeRealValue)
+/// `v` as `CAST(v AS t)` makes it, `aff` the affinity of `t` (`BLOB`: a cast to a blob).
+fn mem_cast(v: Val, aff: Aff) -> Val {
+    match (aff, v) {
+        (_, Val::Null) => Val::Null,
+        (Aff::Blob, v @ Val::Blob(..)) => v,
+        (Aff::Blob, v) => match apply_affinity(v, Aff::Text, true) {
+            Val::Text(z, u) => Val::Blob(z, u),
+            v => v,
+        },
+        (Aff::Numeric, v) => numerify(v),
+        (Aff::Integer, v) => Val::Int(match v {
+            Val::Int(i) => i,
+            Val::Real(r) => double_to_int64(r),
+            Val::Text(z, _) | Val::Blob(z, _) => atoi64(&z).0,
+            Val::Null => 0,
+        }),
+        (Aff::Real, v) => Val::Real(match v {
+            Val::Real(r) => r,
+            Val::Int(i) => i as f64,
+            Val::Text(z, _) | Val::Blob(z, _) => sqlite_atof(&z).0,
+            Val::Null => 0.0,
+        }),
+        (Aff::Text, Val::Blob(z, u)) => Val::Text(z, u),
+        (Aff::Text, v) => apply_affinity(v, Aff::Text, true),
+    }
+}
+
+/// The expression of a column's `DEFAULT` as far as [`value_from_expr`] reads it; parentheses
+/// are not kept (SQLite's parser drops them).
+#[derive(Clone, Debug, PartialEq)]
+enum Expr {
+    /// An integer literal of 32 bits (`EP_IntValue`).
+    Int32(i32),
+    /// Another integer literal or a real literal: its text.
+    Number(Vec<u8>),
+    /// A string, dequoted.
+    Str(Vec<u8>),
+    /// A blob literal: its hexadecimal digits.
+    Blob(Vec<u8>),
+    Null,
+    /// `TRUE` or `FALSE` (`TK_TRUEFALSE`).
+    Bool(bool),
+    /// A unary `+` of an expression (`TK_UPLUS`), which keeps a `-` before it from being read
+    /// with a literal after it.
+    Plus(Box<Expr>),
+    Minus(Box<Expr>),
+    /// `CAST(expr AS type)`: the type's text.
+    Cast(Box<Expr>, Vec<u8>),
+    /// Anything else (an operator, a function, a column name, ...): no value.
+    Other,
+}
+
+// SQLite 3.26.0: src/vdbemem.c:1422-1550 (valueFromExpr), src/update.c:61-80
+// (sqlite3ColumnDefault)
+/// The value of the default `e` of a column of affinity `aff` as `sqlite3ValueFromExpr` makes it
+/// in a database in UTF-8 (`utf8`) or UTF-16; `None` for an expression of no value.
+fn value_from_expr(e: &Expr, utf8: bool, aff: Aff) -> Option<Val> {
+    let literal = |e: &Expr, neg: bool| {
+        let v = match e {
+            Expr::Int32(i) => Val::Int(i64::from(*i) * if neg { -1 } else { 1 }),
+            Expr::Number(t) | Expr::Str(t) => {
+                Val::Text([if neg { &b"-"[..] } else { b"" }, t].concat(), true)
+            }
+            _ => Val::Null,
+        };
+        let a = match e {
+            Expr::Int32(_) | Expr::Number(_) if aff == Aff::Blob => Aff::Numeric,
+            _ => aff,
+        };
+        match apply_affinity(v, a, true) {
+            Val::Text(z, _) => Val::Text(z, utf8),
+            v => v,
+        }
+    };
+    match e {
+        Expr::Plus(inner) => value_from_expr(inner, utf8, aff),
+        Expr::Cast(inner, ty) => {
+            let a = affinity_type(&dequote(ty));
+            let v = value_from_expr(inner, utf8, a)?;
+            Some(apply_affinity(mem_cast(v, a), aff, true))
+        }
+        Expr::Minus(inner) if matches!(**inner, Expr::Int32(_) | Expr::Number(_)) => {
+            Some(literal(inner, true))
+        }
+        Expr::Int32(_) | Expr::Number(_) | Expr::Str(_) => Some(literal(e, false)),
+        Expr::Minus(inner) => {
+            let v = match numerify(value_from_expr(inner, utf8, aff)?) {
+                Val::Real(r) => Val::Real(-r),
+                Val::Int(i64::MIN) => Val::Real(-(i64::MIN as f64)),
+                Val::Int(i) => Val::Int(-i),
+                v => v,
+            };
+            Some(apply_affinity(v, aff, utf8))
+        }
+        Expr::Null => Some(Val::Null),
+        Expr::Blob(hex) => Some(Val::Blob(
+            hex.chunks_exact(2)
+                .map(|h| {
+                    let d = |c: u8| (c as char).to_digit(16).unwrap_or(0) as u8;
+                    d(h[0]) << 4 | d(h[1])
+                })
+                .collect(),
+            true,
+        )),
+        Expr::Bool(b) => Some(Val::Int(i64::from(*b))),
+        Expr::Other => None,
+    }
+}
+
+/// A column's default value as `OP_Column` gives it for a record whose header ends before the
+/// column ([`TaxonomySqlite::int_key`]): what a text or a blob holds is only its length, in the
+/// bytes of the record.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Dflt {
+    Null,
+    Int(i64),
+    Real(f64),
+    Text(u64),
+    Blob(u64),
+}
+
+impl Dflt {
+    /// The default of value `v` (`None`: no value, which reads as NULL).
+    fn of(v: Option<Val>) -> Dflt {
+        match v {
+            None | Some(Val::Null) => Dflt::Null,
+            Some(Val::Int(i)) => Dflt::Int(i),
+            Some(Val::Real(r)) => Dflt::Real(r),
+            Some(Val::Text(z, utf8)) => Dflt::Text(mem_len(&z, utf8)),
+            Some(Val::Blob(z, utf8)) => Dflt::Blob(mem_len(&z, utf8)),
+        }
+    }
+
+    /// The default as it can equal an integer taxid ([`int_of_real`]).
+    fn int_key(self) -> Option<i64> {
+        match self {
+            Dflt::Int(i) => Some(i),
+            Dflt::Real(r) => int_of_real(r),
+            _ => None,
+        }
+    }
+
+    // SQLite 3.26.0: src/vdbeaux.c:3339-3386 (sqlite3VdbeSerialType)
+    /// The serial type and the length of the value in a record that `OP_MakeRecord` writes.
+    // WIP (fix round 1g of #2346): used by the automatic index's record size of the next step.
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn serial(self) -> (u64, u64) {
+        match self {
+            Dflt::Null => (0, 0),
+            Dflt::Int(i) => int_serial(i),
+            Dflt::Real(_) => (7, 8),
+            Dflt::Text(n) => (n * 2 + 13, n),
+            Dflt::Blob(n) => (n * 2 + 12, n),
+        }
+    }
+}
+
+// SQLite 3.26.0: parse.y `ccons ::= CONSTRAINT nm | DEFAULT ... | NULL onconf | NOT NULL onconf
+// | PRIMARY KEY ... | UNIQUE onconf | CHECK LP expr RP | REFERENCES nm eidlist_opt refargs |
+// defer_subclause | COLLATE ids`, `defer_subclause ::= NOT DEFERRABLE ... | DEFERRABLE ...`
+/// The words that start a column constraint, which end the column's declared type.
+const CONS_WORDS: [&[u8]; 10] = [
+    b"constraint",
+    b"default",
+    b"null",
+    b"not",
+    b"primary",
+    b"unique",
+    b"check",
+    b"references",
+    b"collate",
+    b"deferrable",
+];
+
+/// The kind of a token of a definition's text ([`def_tokens`]), as SQLite's tokenizer tells them
+/// apart as far as a default needs it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Tk {
+    Word,
+    /// A name in `"`, `` ` `` or `[]` (`TK_ID`).
+    Quoted,
+    /// A string in `'` (`TK_STRING`).
+    Str,
+    Int,
+    Float,
+    /// `x'...'`.
+    Blob,
+    /// Any other character, or a token that SQLite's tokenizer finds illegal (0).
+    Punct(u8),
+}
+
+// SQLite 3.26.0: src/tokenize.c:270-560 (sqlite3GetToken; aiClass: 0x0b starts no white space
+// but goes on a run of it)
+/// The tokens of the UTF-8 text `z` of a definition, white space and comments skipped: each
+/// with its kind and its place in `z`.
+fn def_tokens(z: &[u8]) -> Vec<(Tk, usize, usize)> {
+    let at = |i: usize| z.get(i).copied().unwrap_or(0);
+    let id_char = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'$' || c >= 0x80;
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < z.len() {
+        let c = z[i];
+        let start = i;
+        let tk = match c {
+            b'\t' | b'\n' | 0x0c | b'\r' | b' ' => {
+                while i < z.len() && sqlite_space(z[i]) {
+                    i += 1;
+                }
+                continue;
+            }
+            b'-' if at(i + 1) == b'-' => {
+                while i < z.len() && z[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            b'/' if at(i + 1) == b'*' => {
+                i += 2;
+                while i < z.len() && !(z[i - 1] == b'*' && z[i] == b'/' && i > start + 2) {
+                    i += 1;
+                }
+                i += 1;
+                continue;
+            }
+            b'\'' | b'"' | b'`' => {
+                i += 1;
+                loop {
+                    match z.get(i) {
+                        None => break Tk::Punct(0),
+                        Some(&q) if q == c && at(i + 1) == c => i += 2,
+                        Some(&q) if q == c => {
+                            i += 1;
+                            break if c == b'\'' { Tk::Str } else { Tk::Quoted };
+                        }
+                        Some(_) => i += 1,
+                    }
+                }
+            }
+            b'[' => {
+                while i < z.len() && z[i] != b']' {
+                    i += 1;
+                }
+                if i < z.len() {
+                    i += 1;
+                    Tk::Quoted
+                } else {
+                    Tk::Punct(0)
+                }
+            }
+            b'x' | b'X' if at(i + 1) == b'\'' => {
+                i += 2;
+                while at(i).is_ascii_hexdigit() {
+                    i += 1;
+                }
+                let good = at(i) == b'\'' && (i - start) % 2 == 0;
+                while i < z.len() && z[i] != b'\'' {
+                    i += 1;
+                }
+                i = (i + 1).min(z.len());
+                if good {
+                    Tk::Blob
+                } else {
+                    Tk::Punct(0)
+                }
+            }
+            b'0'..=b'9' | b'.' if c != b'.' || at(i + 1).is_ascii_digit() => {
+                let mut tk = Tk::Int;
+                if c == b'0' && matches!(at(i + 1), b'x' | b'X') && at(i + 2).is_ascii_hexdigit() {
+                    // a hexadecimal integer ends at its last digit, whatever follows
+                    i += 3;
+                    while at(i).is_ascii_hexdigit() {
+                        i += 1;
+                    }
+                    out.push((tk, start, i));
+                    continue;
+                } else {
+                    while at(i).is_ascii_digit() {
+                        i += 1;
+                    }
+                    if at(i) == b'.' {
+                        i += 1;
+                        while at(i).is_ascii_digit() {
+                            i += 1;
+                        }
+                        tk = Tk::Float;
+                    }
+                    if matches!(at(i), b'e' | b'E')
+                        && (at(i + 1).is_ascii_digit()
+                            || (matches!(at(i + 1), b'+' | b'-') && at(i + 2).is_ascii_digit()))
+                    {
+                        i += 2;
+                        while at(i).is_ascii_digit() {
+                            i += 1;
+                        }
+                        tk = Tk::Float;
+                    }
+                }
+                while i < z.len() && id_char(z[i]) {
+                    tk = Tk::Punct(0);
+                    i += 1;
+                }
+                tk
+            }
+            _ if c.is_ascii_alphabetic() || c == b'_' || c >= 0x80 => {
+                while i < z.len() && id_char(z[i]) {
+                    i += 1;
+                }
+                Tk::Word
+            }
+            _ => {
+                i += 1;
+                Tk::Punct(c)
+            }
+        };
+        out.push((tk, start, i));
+    }
+    out
+}
+
+/// A reader of the expression of a `DEFAULT` over the tokens of its definition
+/// ([`column_default`]).
+struct DefaultReader<'a> {
+    z: &'a [u8],
+    toks: &'a [(Tk, usize, usize)],
+    at: usize,
+}
+
+impl DefaultReader<'_> {
+    fn peek(&self, k: usize) -> Option<(Tk, &[u8])> {
+        self.toks
+            .get(self.at + k)
+            .map(|&(tk, s, e)| (tk, &self.z[s..e]))
+    }
+
+    fn next(&mut self) -> Option<(Tk, Vec<u8>)> {
+        let t = self.peek(0).map(|(tk, s)| (tk, s.to_vec()));
+        self.at += 1;
+        t
+    }
+
+    fn word(t: &Option<(Tk, &[u8])>, w: &[u8]) -> bool {
+        matches!(t, Some((Tk::Word, s)) if s.eq_ignore_ascii_case(w))
+    }
+
+    // parse.y `ccons ::= DEFAULT scanpt term scanpt | DEFAULT LP expr RP | DEFAULT PLUS term
+    // scanpt | DEFAULT MINUS term scanpt | DEFAULT scanpt id` (id: a string, TRUE and FALSE
+    // their value; src/expr.c sqlite3ExprIdToTrueFalse)
+    /// The expression after `DEFAULT`. A `-` or `+` before a name, which SQLite's parser refuses,
+    /// is read as before a term.
+    fn default(&mut self) -> Expr {
+        match self.next() {
+            Some((Tk::Punct(b'('), _)) => self.paren(),
+            Some((Tk::Punct(b'+'), _)) => self.term(),
+            Some((Tk::Punct(b'-'), _)) => Expr::Minus(Box::new(self.term())),
+            Some(t) => self.leaf(t, true),
+            None => Expr::Other,
+        }
+    }
+
+    fn term(&mut self) -> Expr {
+        match self.next() {
+            Some(t) => self.leaf(t, true),
+            None => Expr::Other,
+        }
+    }
+
+    // SQLite 3.26.0: src/expr.c:745-765 (sqlite3ExprAlloc: EP_IntValue by sqlite3GetInt32),
+    // parse.y tokenExpr (a token that starts with a quote is dequoted), `term ::= CTIME_KW`
+    /// A literal or a name `t`; a name is a string where `id` (`DEFAULT id`), else a column of no
+    /// value as a default (SQLite's load refuses it: not constant).
+    fn leaf(&self, (tk, s): (Tk, Vec<u8>), id: bool) -> Expr {
+        match tk {
+            Tk::Int => get_int32(&s).map_or(Expr::Number(s), Expr::Int32),
+            Tk::Float => Expr::Number(s),
+            Tk::Str => Expr::Str(dequote(&s)),
+            Tk::Blob => Expr::Blob(s[2..s.len() - 1].to_vec()),
+            Tk::Word if s.eq_ignore_ascii_case(b"null") => Expr::Null,
+            Tk::Word
+                if [&b"current_date"[..], b"current_time", b"current_timestamp"]
+                    .iter()
+                    .any(|w| s.eq_ignore_ascii_case(w)) =>
+            {
+                Expr::Other
+            }
+            Tk::Word | Tk::Quoted => {
+                let name = dequote(&s);
+                if name.eq_ignore_ascii_case(b"true") || name.eq_ignore_ascii_case(b"false") {
+                    Expr::Bool(name.eq_ignore_ascii_case(b"true"))
+                } else if id {
+                    Expr::Str(name)
+                } else {
+                    Expr::Other
+                }
+            }
+            Tk::Punct(_) => Expr::Other,
+        }
+    }
+
+    /// The rest of `( expr )` after its `(`: the expression when `)` follows it, else no value
+    /// (an operator), read to the matching `)`.
+    fn paren(&mut self) -> Expr {
+        let e = self.unary();
+        if matches!(self.peek(0), Some((Tk::Punct(b')'), _))) {
+            self.at += 1;
+            return e;
+        }
+        self.close(1);
+        Expr::Other
+    }
+
+    /// Skip to after the `)` that closes `depth` parentheses.
+    fn close(&mut self, mut depth: u32) {
+        while depth > 0 {
+            match self.next() {
+                Some((Tk::Punct(b'('), _)) => depth += 1,
+                Some((Tk::Punct(b')'), _)) => depth -= 1,
+                Some(_) => {}
+                None => return,
+            }
+        }
+    }
+
+    // parse.y `expr ::= PLUS|MINUS expr [BITNOT]` (above every binary operator),
+    // `expr ::= LP expr RP`, `expr ::= CAST LP expr AS typetoken RP`, `expr ::= id LP ...`
+    /// A primary expression with its unary `+` and `-`.
+    fn unary(&mut self) -> Expr {
+        let open = matches!(self.peek(1), Some((Tk::Punct(b'('), _)));
+        let cast = Self::word(&self.peek(0), b"cast") && open;
+        let Some(t) = self.next() else {
+            return Expr::Other;
+        };
+        match t {
+            (Tk::Punct(b'+'), _) => Expr::Plus(Box::new(self.unary())),
+            (Tk::Punct(b'-'), _) => Expr::Minus(Box::new(self.unary())),
+            (Tk::Punct(b'('), _) => self.paren(),
+            _ if cast => {
+                self.at += 1;
+                let e = self.unary();
+                if !Self::word(&self.peek(0), b"as") {
+                    self.close(1);
+                    return Expr::Other;
+                }
+                self.at += 1;
+                let from = self.toks.get(self.at).map(|t| t.1);
+                let mut to = None;
+                let mut depth = 1;
+                while let Some(&(tk, _, end)) = self.toks.get(self.at) {
+                    self.at += 1;
+                    match tk {
+                        Tk::Punct(b'(') => depth += 1,
+                        Tk::Punct(b')') => depth -= 1,
+                        _ => {}
+                    }
+                    if depth == 0 {
+                        break;
+                    }
+                    to = Some(end);
+                }
+                let ty = match (from, to) {
+                    (Some(f), Some(t)) => self.z[f..t].to_vec(),
+                    _ => Vec::new(),
+                };
+                Expr::Cast(Box::new(e), ty)
+            }
+            (Tk::Word, _) if open => {
+                self.at += 1;
+                self.close(1);
+                Expr::Other
+            }
+            t => self.leaf(t, false),
+        }
+    }
+}
+
+// SQLite 3.26.0: src/build.c:1086-1124 (sqlite3AddColumn: no type is BLOB, else the type's text
+// from its first token to the end of its last, dequoted), src/build.c:1278-1310
+// (sqlite3AddDefaultValue: the last DEFAULT counts)
+/// The default of a column from the UTF-8 text `def` of its definition (its name to the end of
+/// its constraints), in a database in UTF-8 (`utf8`) or UTF-16. A `DEFAULT` of words that SQLite's
+/// parser refuses, or of an expression that its load refuses as not constant (a column's name, a
+/// subquery), is read as far as it goes (module docs, "Not reproduced").
+fn column_default(def: &[u8], utf8: bool) -> Dflt {
+    let toks = def_tokens(def);
+    let word = |k: usize, w: &[u8]| {
+        toks.get(k)
+            .is_some_and(|&(tk, s, e)| tk == Tk::Word && def[s..e].eq_ignore_ascii_case(w))
+    };
+    let mut k = 1;
+    let mut depth = 0u32;
+    let mut ty_end = None;
+    while let Some(&(tk, _, end)) = toks.get(k) {
+        if depth == 0 && CONS_WORDS.iter().any(|w| word(k, w)) {
+            break;
+        }
+        match tk {
+            Tk::Punct(b'(') => depth += 1,
+            Tk::Punct(b')') => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        ty_end = Some(end);
+        k += 1;
+    }
+    let aff = match ty_end {
+        Some(end) => affinity_type(&dequote(&def[toks[1].1..end])),
+        None => Aff::Blob,
+    };
+    let mut last = None;
+    depth = 0;
+    for j in k..toks.len() {
+        match toks[j].0 {
+            Tk::Punct(b'(') => depth += 1,
+            Tk::Punct(b')') => depth = depth.saturating_sub(1),
+            _ if depth == 0 && word(j, b"default") && !word(j - 1, b"set") => last = Some(j),
+            _ => {}
+        }
+    }
+    let Some(j) = last else {
+        return Dflt::Null;
+    };
+    let mut reader = DefaultReader {
+        z: def,
+        toks: &toks,
+        at: j + 1,
+    };
+    Dflt::of(value_from_expr(&reader.default(), utf8, aff))
+}
+
 /// SQLite file format, section 1.8 "Variable-Length Integers": big-endian, 7 bits
 /// per byte, a set high bit means more bytes follow, at most 9 bytes (the ninth
 /// carries 8 bits). Bytes past the end of `b` read as zeros; the value and the length.
@@ -1296,6 +2117,11 @@ struct CreateWords {
     table: TableTail,
     /// The columns of that table read so far.
     cols: TableCols,
+    /// The text of the table's definition being read (UTF-8, [`SchemaText::text_byte`]), from
+    /// after the `(` or `,` before it to the unit read last.
+    def: Vec<u8>,
+    /// The default of each column read so far, by place ([`column_default`]).
+    defaults: Vec<Dflt>,
 }
 
 // SQLite 3.26.0: parse.y `create_table_args ::= LP columnlist conslist_opt RP table_options`,
@@ -1419,6 +2245,10 @@ struct Layout {
     /// place [`WIDE_FROM`] or later: SQLite's automatic index then holds every column from that
     /// place on ([`TaxonomySqlite::table_plan`]).
     wide: Option<u32>,
+    /// The defaults of `taxid` and `parent` where each is a column of the record
+    /// ([`column_default`]), which a record whose header ends before it reads.
+    taxid_default: Dflt,
+    parent_default: Dflt,
 }
 
 // SQLite 3.26.0: src/sqliteInt.h:1132 (BMS, the bits of a `Bitmask`), src/where.c:763-772 and
@@ -1438,6 +2268,8 @@ const NCBI_LAYOUT: Layout = Layout {
     taxid: Col::Rowid,
     parent: Col::At(1),
     wide: None,
+    taxid_default: Dflt::Null,
+    parent_default: Dflt::Null,
 };
 
 impl TableCols {
@@ -1475,21 +2307,7 @@ impl TableCols {
                 self.n += 1;
                 Def::Type
             }
-            Def::Type
-                if !quoted
-                    && matches!(
-                        tok,
-                        b"constraint"
-                            | b"default"
-                            | b"null"
-                            | b"not"
-                            | b"primary"
-                            | b"unique"
-                            | b"check"
-                            | b"references"
-                            | b"collate"
-                    ) =>
-            {
+            Def::Type if !quoted && CONS_WORDS.contains(&tok) => {
                 Def::Cons(self.cons(Last::Other, tok, quoted))
             }
             Def::Type => {
@@ -1583,6 +2401,8 @@ impl TableCols {
             taxid,
             parent,
             wide,
+            taxid_default: Dflt::Null,
+            parent_default: Dflt::Null,
         }
     }
 
@@ -1758,6 +2578,8 @@ impl CreateWords {
                 ty: TypeText::None,
                 pk: Pk::None,
             },
+            def: Vec::new(),
+            defaults: Vec::new(),
         }
     }
 
@@ -1793,11 +2615,17 @@ impl CreateWords {
     /// Of the statement of the table `TaxidInfo`: where NCBI's query finds `taxid` and `parent`,
     /// NCBI's layout for a statement whose list this reader does not read.
     fn layout(&self) -> Layout {
-        if self.table == TableTail::Done(true) {
-            self.cols.layout()
-        } else {
-            NCBI_LAYOUT
+        if self.table != TableTail::Done(true) {
+            return NCBI_LAYOUT;
         }
+        let mut layout = self.cols.layout();
+        let default = |col: Col| match col {
+            Col::At(i) => self.defaults.get(i as usize).copied().unwrap_or(Dflt::Null),
+            _ => Dflt::Null,
+        };
+        layout.taxid_default = default(layout.taxid);
+        layout.parent_default = default(layout.parent);
+        layout
     }
 
     /// Of the statement of the table `TaxidInfo`: what fails SQLite's schema load in the words
@@ -1861,6 +2689,7 @@ impl CreateWords {
             },
             (TableTail::List { depth: 1, .. }, b',' | b')') => {
                 self.cols.end_def();
+                self.end_column_def();
                 if a == b',' {
                     TableTail::List {
                         depth: 1,
@@ -2068,8 +2897,24 @@ impl CreateWords {
                 self.step = Step::Keeps;
             }
         } else {
+            if matches!(self.table, TableTail::List { .. }) && self.is_taxid_info() {
+                SchemaText::new(self.enc).text_byte(c, &mut self.def);
+            }
             self.token(c);
         }
+    }
+
+    /// The end of a definition of the table's list, whose last unit is the `,` or `)` after it:
+    /// the default of a column ([`column_default`]), up to [`MAX_COLUMNS`] columns (more fail
+    /// the load).
+    fn end_column_def(&mut self) {
+        let n = self.cols.n as usize;
+        if self.defaults.len() < n && n <= MAX_COLUMNS as usize {
+            let def = &self.def[..self.def.len().saturating_sub(1)];
+            let default = column_default(def, self.enc == Enc::Utf8);
+            self.defaults.push(default);
+        }
+        self.def.clear();
     }
 
     /// The token at the current step is the name of the object.
@@ -3106,14 +3951,15 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                 ["index", "table", INDEX_NAME, TABLE_NAME].map(|s| encoded(enc, s));
             let mut budget = me.page_count + 64;
             me.walk_table(1, 0, &mut budget, &mut |_, pl: Payload| {
-                // the schema load
+                // the schema load; a column past the end of a row's header is NULL (serial type
+                // 0): the columns of sqlite_master have no default
                 let mut row = me.row(pl.clone())?;
                 let mut name = NameColumn::new(enc);
-                let t_name = me.column(&mut row, 1, &mut |b| name.push(b))?;
+                let t_name = me.column(&mut row, 1, &mut |b| name.push(b))?.unwrap_or(0);
                 let mut root = RootColumn::new(enc);
-                let t_root = me.column(&mut row, 3, &mut |b| root.push(b))?;
+                let t_root = me.column(&mut row, 3, &mut |b| root.push(b))?.unwrap_or(0);
                 let mut sql = SqlColumn::new(enc);
-                let t_sql = me.column(&mut row, 4, &mut |b| sql.push(b))?;
+                let t_sql = me.column(&mut row, 4, &mut |b| sql.push(b))?.unwrap_or(0);
                 // SQLite 3.26.0: src/prepare.c:75-76 (sqlite3InitCallback)
                 // A row whose root page is NULL is a corrupt schema, which fails the load.
                 let Some(root) = root.page(t_root) else {
@@ -3123,14 +3969,14 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                 // the sanity check
                 let mut row = me.row(pl)?;
                 let mut kind = Small::new();
-                let t_kind = me.column(&mut row, 0, &mut |b| kind.push(b))?;
+                let t_kind = me.column(&mut row, 0, &mut |b| kind.push(b))?.unwrap_or(0);
                 let (is_index, is_table) = (
                     kind.is_text(t_kind, &index_kw),
                     kind.is_text(t_kind, &table_kw),
                 );
                 if is_index || is_table {
                     let mut name = Small::new();
-                    let t_name = me.column(&mut row, 1, &mut |b| name.push(b))?;
+                    let t_name = me.column(&mut row, 1, &mut |b| name.push(b))?.unwrap_or(0);
                     if is_index && name.is_text(t_name, &index_name) {
                         n_index += 1;
                     }
@@ -3690,8 +4536,8 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     }
 
     // SQLite 3.26.0: src/vdbe.c:2500-2730 (OP_Column)
-    /// Column `p2` of `row` as SQLite reads it: its serial type (0 for a column past the end of
-    /// the header), and its bytes to `sink` in order. The header is read from the page or, when it
+    /// Column `p2` of `row` as SQLite reads it: its serial type (`None` for a column past the end
+    /// of the header, which reads as the column's default), and its bytes to `sink` in order. The header is read from the page or, when it
     /// is not all there, from the overflow chain (once: a later read gives the same bytes); the
     /// column bytes from the page when they are all there, else through the chain.
     fn column(
@@ -3699,13 +4545,13 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         row: &mut Row,
         p2: usize,
         sink: &mut dyn FnMut(&[u8]),
-    ) -> Result<u32, ReadError> {
+    ) -> Result<Option<u32>, ReadError> {
         if p2 >= ROW_COLUMNS {
             return self.far_column(row, p2, sink);
         }
         self.parse_header(row, p2)?;
         let Some((t, begin, end)) = row.header.column(p2) else {
-            return Ok(0);
+            return Ok(None);
         };
         if row.header.on_page >= end {
             if end > begin {
@@ -3715,7 +4561,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         } else if end > begin {
             self.read_payload(&mut row.pl, begin, end - begin, sink)?;
         }
-        Ok(t)
+        Ok(Some(t))
     }
 
     /// The serial types of `row` parsed up to column `p2` (at most 4), when not parsed yet.
@@ -3754,10 +4600,10 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         row: &mut Row,
         p2: usize,
         sink: &mut dyn FnMut(&[u8]),
-    ) -> Result<u32, ReadError> {
+    ) -> Result<Option<u32>, ReadError> {
         self.parse_header(row, ROW_COLUMNS - 1)?;
         if row.header.column(ROW_COLUMNS - 1).is_none() {
-            return Ok(0);
+            return Ok(None);
         }
         let h0 = row.header.h0;
         if row.far.is_none() {
@@ -3799,7 +4645,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             far.next = z;
         }
         let Some(&(t, end)) = far.cols.get(want) else {
-            return Ok(0);
+            return Ok(None);
         };
         let begin = match want {
             0 => start,
@@ -3813,7 +4659,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         } else if end > begin {
             self.read_payload(&mut row.pl, begin, end - begin, sink)?;
         }
-        Ok(t)
+        Ok(Some(t))
     }
 
     // -----------------------------------------------------------------------
@@ -4040,7 +4886,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             return Ok(Vec::new());
         };
         let mut row = self.row(pl)?;
-        self.int_key(&mut row, self.layout.parent, x)?;
+        self.int_key(&mut row, self.layout.parent, self.layout.parent_default, x)?;
         Err(
             corrupt("root page of the index (0 or below: the taxid is its own child without end)")
                 .into(),
@@ -4063,25 +4909,27 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     // once per reader.
     // SQLite 3.26.0: src/vdbeaux.c:3577 (sqlite3VdbeSerialGet: a NaN reads as NULL),
     // src/vdbeaux.c:3971-3977 (sqlite3IntFloatCompare)
-    /// Column `col` of `row` (the rowid `rowid` for [`Col::Rowid`]) as it can equal an integer
-    /// taxid: integers, and reals of an integer value within 64 bits (compared by value,
+    /// Column `col` of `row` (the rowid `rowid` for [`Col::Rowid`]; `default` for a column past
+    /// the end of the record's header, SQLite 3.26.0 src/vdbe.c:2641-2647) as it can equal an
+    /// integer taxid: integers, and reals of an integer value within 64 bits (compared by value,
     /// exactly); `None` for NULL, a NaN (NULL), the reserved types, texts and blobs.
-    fn int_key(&self, row: &mut Row, col: Col, rowid: i64) -> Result<Option<i64>, ReadError> {
+    fn int_key(
+        &self,
+        row: &mut Row,
+        col: Col,
+        default: Dflt,
+        rowid: i64,
+    ) -> Result<Option<i64>, ReadError> {
         let p2 = match col {
             Col::Rowid => return Ok(Some(rowid)),
             Col::At(i) => i as usize,
             Col::Missing => return Ok(None),
         };
         let mut v = Small::new();
-        let t = self.column(row, p2, &mut |b| v.push(b))?;
-        Ok(match t {
-            7 => {
-                let f = f64::from_bits(be_uint(&v.buf[..v.len]));
-                (f.fract() == 0.0
-                    && (-9.223372036854775808e18..9.223372036854775808e18).contains(&f))
-                .then_some(f as i64)
-            }
-            _ => v.int(t),
+        Ok(match self.column(row, p2, &mut |b| v.push(b))? {
+            None => default.int_key(),
+            Some(7) => int_of_real(f64::from_bits(be_uint(&v.buf[..v.len]))),
+            Some(t) => v.int(t),
         })
     }
 
@@ -4102,15 +4950,20 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         let layout = self.layout;
         self.walk_table(root, 0, &mut budget, &mut |rowid, pl| {
             let mut row = self.row(pl)?;
-            let key = self.int_key(&mut row, layout.parent, rowid)?;
+            let key = self.int_key(&mut row, layout.parent, layout.parent_default, rowid)?;
             let mut taxid = match layout.taxid {
                 Col::At(at) if layout.wide.is_some() && at >= WIDE_FROM => None,
-                col => self.int_key(&mut row, col, rowid)?,
+                col => self.int_key(&mut row, col, layout.taxid_default, rowid)?,
             };
             // The columns of the index from the 64th on, each read as `OP_Column` reads it (the
             // header parsed to it, its bytes read), `taxid` among them.
             for at in WIDE_FROM..layout.wide.unwrap_or(0) {
-                let value = self.int_key(&mut row, Col::At(at), rowid)?;
+                let default = if layout.taxid == Col::At(at) {
+                    layout.taxid_default
+                } else {
+                    Dflt::Null
+                };
+                let value = self.int_key(&mut row, Col::At(at), default, rowid)?;
                 if layout.taxid == Col::At(at) {
                     taxid = value;
                 }

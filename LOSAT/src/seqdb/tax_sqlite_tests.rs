@@ -1927,6 +1927,8 @@ fn the_table_statement_says_where_taxid_and_parent_are() {
         taxid,
         parent,
         wide: None,
+        taxid_default: Dflt::Null,
+        parent_default: Dflt::Null,
     };
     for (text, want) in [
         (
@@ -1957,6 +1959,11 @@ fn the_table_statement_says_where_taxid_and_parent_are() {
         (
             "CREATE TABLE TaxidInfo (taxid INTEGER PRIMARY KEY DESC, parent INTEGER)",
             l(at(0), at(1)),
+        ),
+        // `DEFERRABLE` starts a constraint (`defer_subclause`): the declared type ends before it
+        (
+            "CREATE TABLE TaxidInfo (taxid INTEGER DEFERRABLE PRIMARY KEY, parent INTEGER)",
+            l(rowid, at(1)),
         ),
         (
             "CREATE TABLE TaxidInfo (taxid INTEGER(10) PRIMARY KEY, parent INTEGER)",
@@ -2287,4 +2294,82 @@ fn auto_index_record_register() {
     );
     // 127 one-byte types: the header size takes 2 bytes.
     assert_eq!(record_size(std::iter::repeat_n((1, 1), 127)), 129 + 127);
+}
+
+/// The default of a column from its definition as SQLite 3.26.0's `sqlite3ValueFromExpr` makes it
+/// for `OP_Column` ([`column_default`]), in UTF-8 and in UTF-16 (the lengths of texts differ).
+#[test]
+fn column_defaults_are_sqlites() {
+    use Dflt::{Blob, Int, Null, Real, Text};
+    for (def, utf8, utf16) in [
+        ("parent INTEGER DEFAULT 7742", Int(7742), Int(7742)),
+        ("parent INTEGER DEFAULT -1", Int(-1), Int(-1)),
+        ("parent INTEGER DEFAULT +5", Int(5), Int(5)),
+        ("parent INTEGER DEFAULT '7742'", Int(7742), Int(7742)),
+        ("parent INTEGER DEFAULT 7742.0", Int(7742), Int(7742)),
+        ("parent INTEGER DEFAULT 7742.5", Real(7742.5), Real(7742.5)),
+        ("parent INTEGER DEFAULT 0x1E3E", Int(7742), Int(7742)),
+        ("parent INTEGER DEFAULT 0x80000000", Text(10), Text(20)),
+        ("parent INTEGER DEFAULT (7742)", Int(7742), Int(7742)),
+        ("parent INTEGER DEFAULT ((7742))", Int(7742), Int(7742)),
+        ("parent INTEGER DEFAULT (4/2)", Null, Null),
+        ("parent INTEGER DEFAULT (-(-7742))", Int(7742), Int(7742)),
+        ("parent INTEGER DEFAULT (-+7742)", Int(-7742), Int(-7742)),
+        // `-` of a `+`: the value of `+1.50` negated, then its text
+        ("parent TEXT DEFAULT (-+1.50)", Text(4), Text(8)),
+        ("parent TEXT DEFAULT -1.50", Text(5), Text(10)),
+        (
+            "parent INTEGER DEFAULT (- -9223372036854775808)",
+            Real(9.223372036854775808e18),
+            Real(9.223372036854775808e18),
+        ),
+        (
+            "parent INTEGER DEFAULT (CAST('7742abc' AS INTEGER))",
+            Int(7742),
+            Int(7742),
+        ),
+        (
+            "parent TEXT DEFAULT (CAST('7742' AS INTEGER))",
+            Text(4),
+            Text(4),
+        ),
+        ("parent INTEGER DEFAULT (abs(-5))", Null, Null),
+        ("parent TEXT DEFAULT 7742", Text(4), Text(8)),
+        ("parent VARCHAR(10) DEFAULT -5", Text(2), Text(4)),
+        ("parent DEFAULT 7742", Int(7742), Int(7742)),
+        ("parent DEFAULT '7742'", Text(4), Text(8)),
+        ("parent BLOB DEFAULT '5'", Text(1), Text(2)),
+        ("parent REAL DEFAULT 5", Int(5), Int(5)),
+        ("parent \"INTEGER\" DEFAULT '5'", Int(5), Int(5)),
+        ("parent INT /* c */ DEFAULT 5e0", Int(5), Int(5)),
+        ("parent INTEGER DEFAULT NULL", Null, Null),
+        ("parent INTEGER DEFAULT current_time", Null, Null),
+        ("parent INTEGER DEFAULT true", Int(1), Int(1)),
+        ("parent TEXT DEFAULT \"false\"", Int(0), Int(0)),
+        ("parent TEXT DEFAULT 'true'", Text(4), Text(8)),
+        ("parent INTEGER DEFAULT \"7742\"", Int(7742), Int(7742)),
+        ("parent INTEGER DEFAULT abc", Text(3), Text(6)),
+        ("parent INTEGER DEFAULT x'01ff'", Blob(2), Blob(2)),
+        ("parent INTEGER DEFAULT 'é'", Text(2), Text(2)),
+        ("parent INTEGER DEFAULT 1 DEFAULT 2", Int(2), Int(2)),
+        (
+            "parent INTEGER REFERENCES t ON DELETE SET DEFAULT",
+            Null,
+            Null,
+        ),
+        (
+            "parent INTEGER CHECK (parent > 0) DEFAULT 3",
+            Int(3),
+            Int(3),
+        ),
+        ("parent INTEGER", Null, Null),
+    ] {
+        assert_eq!(column_default(def.as_bytes(), true), utf8, "{def} UTF-8");
+        assert_eq!(column_default(def.as_bytes(), false), utf16, "{def} UTF-16");
+    }
+    // a column past the end of a record's header reads its default as a key
+    assert_eq!(Int(7742).int_key(), Some(7742));
+    assert_eq!(Real(7742.0).int_key(), Some(7742));
+    assert_eq!(Real(9.223372036854775808e18).int_key(), None);
+    assert_eq!(Text(4).int_key(), None);
 }

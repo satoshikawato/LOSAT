@@ -2014,7 +2014,9 @@ most 9 in BLOSUM62).
   `rps_mini_s531.aux` and `rps_mini_s531.rps.gz` are those files of `rps_mini` built by `rps/build.sh`'s steps with
   `makeprofiledb -scale 531` (NCBI BLAST+ 2.17.0; the other files are the same but `.loo`, which the rows leave at the
   scale 100): 0.267 / 531 * 531 is not 0.267 (rows `db.rps.s531.*`, `db.rpstbn.s531.*`). Line RL4 item
-  rps-late-lambda-reproduce, 2026-12-26.
+  rps-late-lambda-reproduce, 2026-12-26. `rps_mini_const.obsr` is a `.obsr` for `rps_mini` with one constant count per
+  profile (twelve `Int4`: the header and offsets of the format, then 1000 over 190, 180 and 190 columns); the row
+  `db.dl.s531.sh.8` puts it and `rps_mini.freq.gz` as the `.wcounts` in place, without which deltablast opens no `-rpsdb`.
   `rps_wide_knegmax.aux` is `rps_wide.aux` with the K `-1e400` and `rps_wide_tiled.freq.gz` a `.freq` for `rps_wide`
   (`build_wide.py tile-freq`: the rows of `rps_mini.freq`'s first profile tiled 700 times; 136 KB, a 15 MB file), both put
   in place by the rows `db.rps.auxknegmax.nan.*` and `db.dl.auxknegmax.nan.*`

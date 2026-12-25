@@ -1570,8 +1570,8 @@ fn the_traceback_set_up_reads_the_lambdas_that_the_e_values_left() {
 }
 
 // `RpsTraced::moved_lengths` reach the reports only from a batch in which a query's preliminary
-// list had an HSP, also where the e-values then drop every one; so does the set-up's refusal
-// (`TracebackSetUp::refused`), whose batch alone fails.
+// list had an HSP (row `db.rpstbn.s531.dbsize.e101.0`: also where the e-values then drop every
+// one); so does the set-up's refusal (`TracebackSetUp::refused`), which only such a batch meets.
 #[test]
 fn only_a_batch_with_preliminary_e_values_has_moved_lengths() {
     use crate::algorithm::rps_search::volumes::{ProfileLetters, RpsVolumeSet, RpsVolumeSetup};
@@ -1657,13 +1657,17 @@ fn only_a_batch_with_preliminary_e_values_has_moved_lengths() {
     );
     assert_eq!(
         search(moves, 1e-300, 560),
-        ["- false", "- true", "- true, - false"]
+        ["- false", "- false", "- false, - false"]
     );
     assert_eq!(
         search(0.267, 10.0, 560),
         ["- false", "hits false", "- false, hits false"]
     );
-    let refused = search(moves, 1e-300, i64::MAX);
+    assert_eq!(
+        search(moves, 1e-300, i64::MAX),
+        ["- false", "- false", "- false, - false"]
+    );
+    let refused = search(moves, 10.0, i64::MAX);
     assert_eq!(refused.len(), 2);
     assert_eq!(refused[0], "- false");
     assert!(

@@ -3939,17 +3939,20 @@ impl QueryScopes {
         }
     }
 
-    /// The ids that BLASTN's set-ups bind to a masked record ([`DustBound`]) in the scope of the
-    /// searched query `query` by the time its batch is searched (`span_of`): those of the batches
-    /// of its scope up to its own, every one with `whole_run`. Empty in a run without them.
+    /// The ids that BLASTN's set-ups bind to a masked record ([`DustBound`]) in the scope in which
+    /// a description line of the searched query `query` looks a display id up (`batch_span_of`, the
+    /// span that `report::query_bioseq::check` gives `FoundShown::note_described` with them): its
+    /// batch's alone beside outfmt 5 (`with_batch_starts`), whose other batches' bindings NCBI's
+    /// scope of that format's command line does not hold; else those of the batches of its scope up
+    /// to its own, every one with `whole_run`. Empty in a run without them.
     pub(crate) fn dust_bound(&self, query: usize) -> &[DustBound] {
         let Some(bound) = self.dust.as_ref().map(|pairs| pairs.bound.as_slice()) else {
             return &[];
         };
-        if bound.is_empty() || self.whole_run.is_some() {
+        if bound.is_empty() || (self.whole_run.is_some() && self.batch_starts.is_none()) {
             return bound;
         }
-        let start = self.span_of(query).start;
+        let start = self.batch_span_of(query).start;
         let from = bound.partition_point(|bound| bound.batch < start);
         let to = bound.partition_point(|bound| bound.batch <= query);
         bound.get(from..to.max(from)).unwrap_or(&[])

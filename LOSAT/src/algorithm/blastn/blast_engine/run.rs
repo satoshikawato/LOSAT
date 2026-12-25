@@ -9127,10 +9127,11 @@ impl QueryBatch {
     }
 }
 
-/// The masks of a query batch that the batch loop made where NCBI sets the batch's queries up
-/// (`-window_masker_db`, `-filtering_db`: `BatchStage::Search`'s `query_masks`), with by query
-/// whether DUST found no interval in it (`QueryBatch::dust_left`; empty with WindowMasker, which
-/// makes no DUST).
+/// The masks of a query batch made before `BatchStage::Search` where NCBI sets the batch's queries
+/// up (its `query_masks`): by the batch loop (`-window_masker_db`, `-filtering_db`), or by
+/// `refused_batch_setup_error`, which makes a refused batch's DUST masks itself where the loop made
+/// none; with by query whether DUST found no interval in it (`QueryBatch::dust_left`; empty with
+/// WindowMasker, which makes no DUST, and in a refused batch, whose search is not noted).
 struct LoopMasks {
     masks: Vec<Vec<MaskedInterval>>,
     dust_left: Vec<bool>,

@@ -921,7 +921,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-static REFUSED_ROWS: [RefusedRow; 193] = [
+static REFUSED_ROWS: &[RefusedRow] = &[
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1307,6 +1307,16 @@ static REFUSED_ROWS: [RefusedRow; 193] = [
         ncbi_err: "",
         losat_err: "uninitialised staxid in the row when it is the first row of a query",
     },
+    // The same staxid in a TBLASTX archive's first row, of a subject that no Bioseq holds
+    // (in/btx_txsnb.asn, Subject_9).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "btx_txsnb_tax",
+        kind: "FailedLookup",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "uninitialised staxid in the row when it is the first row of a query",
+    },
     // A query location of a general Seq-id of another database than SRA that neither holds:
     // NCBI asks its servers (no network here).
     RefusedRow {
@@ -1334,6 +1344,16 @@ static REFUSED_ROWS: [RefusedRow; 193] = [
     RefusedRow {
         program: "blast_formatter",
         name: "refused_tabular_locations_lcl7",
+        kind: "Undecided",
+        ncbi_status: 255,
+        ncbi_err: "x_PrintTabularReport",
+        losat_err: "a query location of a local or SRA Seq-id that neither the database nor the subjects hold",
+    },
+    // The same query with a subject that no Bioseq of the archive holds, and fields that read
+    // sequence letters (rows of review rvdocbtx2 I4).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "btx_lcsnb_7",
         kind: "Undecided",
         ncbi_status: 255,
         ncbi_err: "x_PrintTabularReport",
@@ -2600,6 +2620,58 @@ static REFUSED_ROWS: [RefusedRow; 193] = [
         ncbi_err: "",
         losat_err: "a blastn alignment whose query id names a protein query sequence",
     },
+    // Item aln-mix (line RG-KB): hand-made BLASTN sections whose query id names a protein query
+    // and whose rows mix the widths 1 and 3 (in/alnmix_n458.asn, in/alnmix_n209.asn): NCBI's merge
+    // reads a segment it has freed and crashes (exit 139); in/alnmix_nend.asn: its merge walks a
+    // start that gives no letters again and again and never ends; in/alnmix_off53.asn: its merge
+    // keeps a row's end() as a segment's start (a defined store) and goes on to a segment length
+    // below zero (no end). LOSAT refuses before its first byte. (in/alnmix_off36.asn keeps an end()
+    // in the same way and ends at Build's exception, which LOSAT gives: an ncbi/ row.)
+    RefusedRow {
+        program: "blast_formatter",
+        name: "alnmix_n458_1",
+        kind: "MergeQueryRow",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a blastn alignment whose query id names a protein query sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "alnmix_n209_1",
+        kind: "MergeQueryRow",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a blastn alignment whose query id names a protein query sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "alnmix_nend_1",
+        kind: "MergeQueryRow",
+        ncbi_status: WITHOUT_END,
+        ncbi_err: "",
+        losat_err: "a blastn alignment whose query id names a protein query sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "alnmix_off53_1",
+        kind: "MergeQueryRow",
+        ncbi_status: WITHOUT_END,
+        ncbi_err: "",
+        losat_err: "a blastn alignment whose query id names a protein query sequence",
+    },
+    // psiblast's archive of a PSSM query of the molecule other whose query letter against a gap
+    // of the subject opens a row of its own (`in/ps_other_d10.asn`): NCBI's merge of the
+    // query-anchored section, which reads the query as a nucleotide sequence, crashes (SIGSEGV)
+    // after the program line that its stream flushed; LOSAT refuses before the object's first
+    // byte.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "psotherd10_1",
+        kind: "MergePssmOther",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "it reads such a query as a nucleotide sequence there, and crashes",
+    },
     // A BLASTX archive (`-ungapped -window_size 0`, line WQA item D64-x5) whose query-anchored
     // section holds an HSP of length 0 among the aligned subjects whose segment NCBI's merge frees
     // while it still reads it (PD-LOSAT-NCBI-DEFECTS rule 3, 1.39): NCBI crashes (SIGSEGV) after
@@ -2678,9 +2750,9 @@ impl RefusedRow {
     /// The beginning (after `Error: `) and a text of LOSAT's message of a refusal of the row's
     /// kind (blast_formatter's `refusals::Refusal::reason`, the database reader's refusal of a
     /// sequence header, `ParsedHeader`, the report's `SortColumnRefusal`, the query-anchored
-    /// merge's refusal of a query row of the other molecule, `MergeQueryRow`, and BLASTX's refusal
-    /// of a section whose merge NCBI frees a segment in, `AnchoredFree`), which no message of
-    /// another kind has.
+    /// merge's refusals of a query row of the other molecule, `MergeQueryRow`, and of a PSSM query
+    /// of the molecule other, `MergePssmOther`, and BLASTX's refusal of a section whose merge NCBI
+    /// frees a segment in, `AnchoredFree`), which no message of another kind has.
     fn kind_words(&self) -> (&'static str, &'static str) {
         match self.kind {
             // `report::pairwise::unported_anchored_free`, the search's words.
@@ -2703,6 +2775,11 @@ impl RefusedRow {
                 "-outfmt 1 to 4 with a ",
                 " query sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge \
                  the query's alignments",
+            ),
+            "MergePssmOther" => (
+                "-outfmt 1 to 4 with a PSSM query of the molecule other is not supported by \
+                 LOSAT's BLAST_FORMATTER",
+                " where NCBI BLAST+ 2.17.0 cannot merge the query's alignments",
             ),
             "NotInDatabase" => (
                 "the Seq-id '",
@@ -2809,7 +2886,7 @@ fn every_refused_row_names_its_refusal_and_ncbi_s_record_fits_it() {
             assert!(row.fits(&fixtures(program), &out, &err), "{program} {name}");
         }
     }
-    for row in &REFUSED_ROWS {
+    for row in REFUSED_ROWS {
         assert!(
             fixtures(row.program)
                 .join("refused")

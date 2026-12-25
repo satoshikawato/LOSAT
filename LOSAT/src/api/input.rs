@@ -809,7 +809,10 @@ impl<'a> Inputs<'a> {
     /// come from two readings, where it meets a reader's error on that query ([`QueryEnd`]): after
     /// the checks of the options and of the formats, and the reports of the query batches before
     /// the batch of that query; [`InputRecords::inputs`] keeps the ids of one reading, with which
-    /// the search treats such a query as the command line does.
+    /// the search treats such a query as the command line does. A query of a subject record's
+    /// defline and letters is one record with it, as in one reading of both, also where they come
+    /// from two readings (the query-anchored formats, outfmt 1 to 4, stack the subject's rows on
+    /// the query's).
     pub fn new(query: &'a [FastaRecord], subject: &'a [FastaRecord]) -> Self {
         Self {
             query,

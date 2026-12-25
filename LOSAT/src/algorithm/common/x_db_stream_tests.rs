@@ -238,10 +238,8 @@ fn a_block_goes_with_the_chunk_of_its_thread() {
     ask(first);
     assert!(held().is_some());
     X_PLAN_BLOCK.with(std::cell::Cell::take);
-    // `None` with LOSAT_X_TBNPLANCUT=0, as in the gate's arm of the switches off.
-    let Some(chunk) = x_plan_chunk() else {
-        return;
-    };
+    // TBLASTN's flow takes the chunk unless LOSAT_X_TBNLOOPFREE=0 (`x_oid_flow.rs`).
+    let chunk = x_plan_chunk();
     let before = reads();
     ask(first);
     let other = held().expect("the chunk's block");
@@ -255,7 +253,6 @@ fn a_block_goes_with_the_chunk_of_its_thread() {
     assert!(Arc::ptr_eq(&held().unwrap(), &other));
     drop(chunk);
     assert!(held().is_none());
-    assert_eq!(X_PLAN_CHUNKS.with(std::cell::Cell::get), 0);
     assert_eq!(reads(), before + 1, "taken from the thread that holds it");
     drop(other);
     ask(first);

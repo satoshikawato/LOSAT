@@ -761,3 +761,175 @@ fn the_run_prefetch_answers_at_its_own_limit() {
     };
     assert_eq!((walked(unset), walked(two)), (1, 0));
 }
+
+// Line RG-XT unit U10 (review RV-L2RF1 F1's form, and the run's end at a report's load): the
+// posts of the titles of the batches that NCBI's run reaches (`reached`, by the batch's first
+// query: `tblastn_app::search`'s `batch_reached`, none after the failed batch or after the report
+// whose load ended the run, `HitLoads::prefetches`), and LOSAT's held refusals only where the run
+// reaches their batch: a batch's (`titled`) and the failed batch's (`failed_titled`). CLI cells
+// pin the failed batch's after such a load (`tests/prefetch_stop_title_posts.rs`); none reaches
+// a batch's there: with the prefetch off, LOSAT's refusal of a reported subject's title comes
+// first (`shared::check_reported_title`, `shared::TitleReads::Reports`).
+#[test]
+fn title_posts_and_held_refusals_are_those_of_the_batches_the_run_reaches() {
+    let reads = |titled: Vec<(usize, Result<shared::TitlePosts>)>| CallReads {
+        database: None,
+        excluded: None,
+        notes: BTreeMap::new(),
+        utf8: shared::CallUtf8::default(),
+        titled: std::sync::Mutex::new(titled),
+        failed_titled: std::sync::Mutex::new(Some((4, Err(anyhow::anyhow!("failed batch 4"))))),
+        title_prefetch: false,
+        title_loads: Default::default(),
+    };
+    let posts = || {
+        Ok(shared::TitlePosts {
+            seq_aligns: Default::default(),
+            loads: Ok(Default::default()),
+        })
+    };
+    let firsts = |kept: Vec<(usize, crate::report::diag_log::Posts)>| {
+        kept.into_iter().map(|(first, _)| first).collect::<Vec<_>>()
+    };
+    // The run ends at a report of the first batch: the batch of query 2, which holds a refusal,
+    // and the failed batch of query 4 are not reached.
+    let call = reads(vec![(0, posts()), (2, Err(anyhow::anyhow!("batch 2")))]);
+    assert_eq!(
+        firsts(call.take_title_posts(|first| first < 2).unwrap()),
+        [0]
+    );
+    // It reaches the batch of query 2: its refusal, before the failed batch's.
+    let call = reads(vec![(0, posts()), (2, Err(anyhow::anyhow!("batch 2")))]);
+    let refusal = call.take_title_posts(|first| first < 4).unwrap_err();
+    assert_eq!(refusal.to_string(), "batch 2");
+    // It reaches the failed batch: its refusal; one that the run does not reach is kept.
+    let call = reads(vec![(0, posts())]);
+    assert_eq!(
+        firsts(call.take_title_posts(|first| first < 4).unwrap()),
+        [0]
+    );
+    let refusal = call.take_title_posts(|_| true).unwrap_err();
+    assert_eq!(refusal.to_string(), "failed batch 4");
+}
+
+// Line RG-XT unit U10 (K-N and review RV_U10 F1, F2, `reported_subjects`): what NCBI's run reads
+// of each rank, the most that a query that reports it reads, each query asking with its batch's
+// first query (whether the run reaches that batch, `HitLoads::prefetches` there); a query in no
+// batch range asks by itself.
+#[test]
+fn what_the_run_reads_of_a_rank_is_the_most_that_a_query_that_reports_it_reads() {
+    use RankReads::{Loaded, Never, SeqAligns};
+    // Queries 0 and 1 in one batch, 2 and 3 in the next, 4 in none; ranks 0 to 5.
+    let hitlists = [
+        hitlist(&[(0, 10)]),
+        hitlist(&[(1, 10)]),
+        hitlist(&[(2, 10), (0, 10)]),
+        hitlist(&[(3, 10)]),
+        hitlist(&[(4, 10)]),
+    ];
+    let batches = [0..2, 2..4];
+    let by_batch = |reached: fn(usize) -> bool| {
+        move |_: usize, first: usize, _: usize| if reached(first) { Loaded } else { Never }
+    };
+    // The run ends at query 1's report: the batch of query 2 is not reached; query 4 asks itself.
+    let reads = rank_reads(
+        &hitlists,
+        &batches,
+        by_batch(|first| first < 2 || first == 4),
+        6,
+    );
+    assert_eq!(reads, [Loaded, Loaded, Never, Never, Loaded, Never]);
+    // Query 3 asks with its batch's first query, 2.
+    let reads = rank_reads(&hitlists, &batches, by_batch(|first| first == 2), 6);
+    assert_eq!(reads, [Loaded, Never, Loaded, Loaded, Never, Never]);
+    // Rank 0: query 0's Seq-aligns, then query 2's load; then the other way round.
+    let by_query = |of: [RankReads; 5]| move |query: usize, _: usize, _: usize| of[query];
+    let reads = rank_reads(
+        &hitlists,
+        &batches,
+        by_query([SeqAligns, SeqAligns, Loaded, Never, SeqAligns]),
+        6,
+    );
+    assert_eq!(reads, [Loaded, SeqAligns, Loaded, Never, SeqAligns, Never]);
+    let reads = rank_reads(
+        &hitlists,
+        &batches,
+        by_query([Loaded, Never, SeqAligns, SeqAligns, Never]),
+        6,
+    );
+    assert_eq!(reads, [Loaded, Never, SeqAligns, SeqAligns, Never, Never]);
+    // Rank 0: query 0's Seq-aligns, then query 2's batch, which the run does not reach: a later
+    // query that reads less leaves what an earlier one read.
+    let reads = rank_reads(
+        &hitlists,
+        &batches,
+        by_query([SeqAligns, Loaded, Never, Never, Never]),
+        6,
+    );
+    assert_eq!(reads, [SeqAligns, Loaded, Never, Never, Never, Never]);
+}
+
+// Line RG-XT unit U10 (U10G's KNOWN 1, row `db.tchar.tblastn.u10.titlesrc.0`): what LOSAT's
+// refusals of a rank check (`reported_subjects`): nothing where the run reads nothing of it; where
+// its batch's Seq-aligns alone read it, their title read and nothing that a report shows (no row,
+// description, `Hit`, name or prefetch of it is written or made); the run's reports where a load
+// reads it.
+#[test]
+fn what_the_reports_show_of_a_rank_is_what_its_read_reads() {
+    use RankReads::{Loaded, Never, SeqAligns};
+    let printed = crate::report::tabular::PrintedIds {
+        subject: true,
+        all: true,
+    };
+    let shown = shared::ParsedShown {
+        tabular: true,
+        pairwise: true,
+        structured: true,
+        joined: true,
+        sam: true,
+        taxonomy: true,
+        words: printed,
+        prefetched: true,
+        titles: shared::TitleReads::Reports,
+        holder_tables: shared::HolderTables::default(),
+    };
+    assert!(Never.shown(shown).is_none());
+    let seq_aligns = SeqAligns.shown(shown).unwrap();
+    assert_eq!(seq_aligns.titles, shared::TitleReads::SeqAligns);
+    assert!(!seq_aligns.reads_bioseq());
+    assert!(!seq_aligns.resolves_subject());
+    assert!(!seq_aligns.pairwise && !seq_aligns.tabular && !seq_aligns.prefetched);
+    assert_eq!(
+        seq_aligns.words,
+        crate::report::tabular::PrintedIds::default()
+    );
+    let loaded = Loaded.shown(shown).unwrap();
+    assert_eq!(loaded.titles, shared::TitleReads::Reports);
+    assert!(loaded.pairwise && loaded.tabular && loaded.structured && loaded.sam);
+    assert!(loaded.taxonomy && loaded.prefetched && loaded.joined);
+    assert_eq!(loaded.words, printed);
+}
+
+// Line RG-XT unit U10 (review RV_U10 F1, F2; run 4 mutation never_off): what NCBI's run reads of
+// a subject that a query reports: nothing in a batch that the run does not reach, whatever its
+// prefetch or its loads would read (the CLI test of a run restricted by a taxid list,
+// `tblastn_refuses_no_title_of_the_batches_after_a_load_that_ends_a_restricted_run`, tells Never
+// from SeqAligns too: `SeqDb::filters_header_sets` holds there); a load where the batch's prefetch
+// or a report's load reads it; the Seq-aligns alone where neither does.
+#[test]
+fn a_subject_of_a_batch_that_the_run_does_not_reach_is_read_by_nothing() {
+    use RankReads::{Loaded, Never, SeqAligns};
+    for prefetched in [false, true] {
+        for load in [HitLoad::Unread, HitLoad::Loaded, HitLoad::Throws] {
+            assert_eq!(
+                rank_read(false, prefetched, load),
+                Never,
+                "{prefetched} {load:?}"
+            );
+        }
+    }
+    assert_eq!(rank_read(true, true, HitLoad::Unread), Loaded);
+    assert_eq!(rank_read(true, false, HitLoad::Loaded), Loaded);
+    assert_eq!(rank_read(true, false, HitLoad::Throws), Loaded);
+    assert_eq!(rank_read(true, false, HitLoad::Unread), SeqAligns);
+}

@@ -19,7 +19,6 @@
 
 use crate::core::subject_pos::SubjectPos;
 use std::collections::HashSet;
-use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, Write};
 
 use anyhow::Result;
@@ -31,7 +30,7 @@ use super::serial::seqalign::{
     untranslated, Segments, Strand, GAP_VALUE,
 };
 use super::serial::seqalign_read::PairDenseg;
-use crate::seqid::ParsedSeqId;
+use crate::seqid::relation::HandleSet;
 
 /// The words of the custom specification of outfmt 17 that NCBI reads.
 ///
@@ -159,19 +158,6 @@ pub fn database_reference<'a>(
     }
 }
 
-/// Hashed `CSeq_id_Handle` key of `parsed` (`mask_handle::with_handle_key`), computed with no
-/// heap allocation: `None` for a `Textseq-id` without accession or name (NCBI's
-/// `CSeq_id_Textseq_Tree` allocates a fresh handle on every call, `seq_id_tree.cpp:1187-1198`) or
-/// a `giim` id (whose handle depends on process-wide `GiimTree` state,
-/// `seq_id_tree.cpp:2926-2941`).
-fn handle_hash(parsed: &ParsedSeqId) -> Option<u64> {
-    crate::seqid::mask_handle::with_handle_key(parsed, |key| {
-        let mut hasher = DefaultHasher::new();
-        hasher.write(key);
-        hasher.finish()
-    })
-}
-
 /// What tells two references of a document apart (`CSAM_CIGAR_Formatter::AddRow`'s set of the
 /// Bioseqs of a call, then `CSAM_Formatter`'s list of the handles of the run's references: a
 /// reference is listed in `@SQ` where its Bioseq is new in the call and its Seq-id's handle new in
@@ -202,16 +188,16 @@ pub enum SamKey<'a> {
 /// The references that a document has listed in `@SQ` ([`SamKey`]):
 /// - `numbers`: sequence keys (`SamKey::Own`, and the fallback for generated local / ordinal ids
 ///   or parsed ids without a handle key of their own);
-/// - `seen_handles`: hashed `CSeq_id_Handle` keys of parsed reference Seq-ids (`SeqId::Db`)
-///   already listed in `@SQ` (`CSAM_Headers::AddSequence`), shared by own and found references
-///   alike, computed through `mask_handle::with_handle_key` with no per-reference heap allocation
-///   (empty when references have only generated local or ordinal ids);
+/// - `seen_handles`: the `CSeq_id_Handle`s of parsed reference Seq-ids (`SeqId::Db`) already
+///   listed in `@SQ` (`CSAM_Headers::AddSequence`), shared by own and found references alike, two
+///   handles one only where NCBI's are (`relation::HandleSet` compares their bytes, not a hash of
+///   them; line RG-XT item X7-2k); empty when references have only generated local or ordinal ids;
 /// - `call_bioseqs`: the found Bioseqs already listed in the current query call
 ///   (`CSAM_CIGAR_Formatter::AddRow`'s `m_KnownRefSeqs`).
 #[derive(Default)]
 struct Listed {
     numbers: HashSet<u64>,
-    seen_handles: HashSet<u64>,
+    seen_handles: HandleSet,
     call_bioseqs: Vec<usize>,
 }
 
@@ -221,7 +207,7 @@ impl Listed {
     // whose `CSeq_id_Handle` the run has not (`CSAM_Headers::AddSequence`). Both own and found
     // references read and write `seen_handles` for parsed Seq-ids (`SeqId::Db`). Generated local
     // ids (`Query_N`, `Subject_N`) and database ordinal ids (`BL_ORD_ID`) are already distinct
-    // per `number`. When `with_handle_key` returns `None`:
+    // per `number`. When `HandleSet::insert` returns `None` (`with_handle_key`):
     // - `Ok(None)` (`Textseq-id` with neither accession nor name): NCBI's `CSeq_id_Textseq_Tree`
     //   allocates a fresh `CSeq_id_Handle` on every call (`seq_id_tree.cpp:1187-1198`), so
     //   references with distinct numbers never deduplicate;
@@ -245,8 +231,8 @@ impl Listed {
                 }
                 self.call_bioseqs.push(bioseq);
                 Ok(match reference.record.id() {
-                    SeqId::Db(parsed) => match handle_hash(parsed) {
-                        Some(hash) => self.seen_handles.insert(hash),
+                    SeqId::Db(parsed) => match self.seen_handles.insert(parsed) {
+                        Some(new) => new,
                         None => own_number.is_none_or(|number| self.numbers.insert(number)),
                     },
                     SeqId::Local(_) | SeqId::BlOrdId(_) => {
@@ -261,7 +247,7 @@ impl Listed {
     // `CSAM_Headers::AddSequence` skips a reference whose `CSeq_id_Handle` is already listed
     // across the whole run (for example two query records with one parsed Seq-id in one batch
     // or across batches). Generated local ids (`Query_N`, `Subject_N`) and database ordinal
-    // ids (`BL_ORD_ID`) are already distinct per `number`. When `with_handle_key` returns `None`
+    // ids (`BL_ORD_ID`) are already distinct per `number`. When `HandleSet::insert` returns `None`
     // (`Ok(None)` empty `Textseq-id` or `Err(TreeHandle::Giim)` `giim`), non-`SR` mode falls back
     // to `numbers` (`SR` mode already checked `numbers` above).
     fn first_own(
@@ -275,14 +261,10 @@ impl Listed {
                 if subject_as_reference && !self.numbers.insert(number) {
                     return false;
                 }
-                if let Some(hash) = handle_hash(parsed) {
-                    if !self.seen_handles.insert(hash) {
-                        return false;
-                    }
-                } else if !subject_as_reference && !self.numbers.insert(number) {
-                    return false;
+                match self.seen_handles.insert(parsed) {
+                    Some(new) => new,
+                    None => subject_as_reference || self.numbers.insert(number),
                 }
-                true
             }
             SeqId::Local(_) | SeqId::BlOrdId(_) => self.numbers.insert(number),
         }

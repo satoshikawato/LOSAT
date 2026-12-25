@@ -1061,21 +1061,23 @@ impl TabularSpec {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-878,900-908,973-986
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:93-103
     /// Whether a row whose subject has an empty Bioseq handle (`LookupFailure::empty_handle`)
-    /// throws `CAlnException::eInvalidSeqId` in `program` when reading the subject's sequence:
-    /// when no field of the subject block (`reads_subject_bioseq`) is requested, `SetFields` skips
-    /// the `try` at `tabular.cpp:833` and enters the alignment block, where
-    /// `CAlnVec::GetWholeAlnSeqString` on the subject row throws on the sequence-reading fields.
-    pub fn empty_handle_reads_letters(&self, program: crate::blastinput::app::Program) -> bool {
-        use crate::blastinput::app::Program;
-        if !self.writes_rows() || self.reads_subject_bioseq() {
-            return false;
-        }
-        self.has_any(&[QuerySeq, SubjectSeq, Positives, PercentPositives, Btop])
-            || (program != Program::Blastn
-                && self.has_any(&[Mismatches, PercentIdentical, NumIdentical]))
+    /// throws `CAlnException::eInvalidSeqId` when reading the subject's sequence: when no field of
+    /// the subject block (`reads_subject_bioseq`) is requested, `SetFields` skips the `try` at
+    /// `tabular.cpp:833`; a row that did not end at the query block's `catch` (`left`,
+    /// `TabularQuery::caught`) enters the counts' block where it opens (`opens_counts` of the
+    /// row's `num_ident` identities: `nident` alone opens it only with identities), and
+    /// `CAlnVec::GetWholeAlnSeqString` on the subject row throws on the fields that read the
+    /// letters (`tabular_seqalign::reads_letters`, `no_fetch`: BLASTN's report). The one rule of
+    /// `TabularWriter::row` and of blast_formatter's pre-pass of its rows.
+    pub fn empty_handle_reads_letters(&self, no_fetch: bool, num_ident: usize, left: bool) -> bool {
+        !left
+            && self.writes_rows()
+            && !self.reads_subject_bioseq()
+            && self.opens_counts(&num_ident)
+            && crate::report::tabular_seqalign::reads_letters(self, no_fetch)
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-878,1071-1085
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-878,900-908,1071-1085
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1233-1245
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiobj.cpp:1002-1014
     /// Whether a minus-strand subject row whose subject has an empty Bioseq handle
@@ -1083,42 +1085,46 @@ impl TabularSpec {
     /// `CAlignFormatUtil::GetFrame` (`handle.GetBioseqLength()`) where the row is `translated` (a
     /// Std-seg, `kTranslated`: TBLASTN's and TBLASTX's rows, `translated_subject`, and any
     /// Std-seg row that blast_formatter reads, whatever the archive's program): when no field of
-    /// the subject block (`reads_subject_bioseq`) is requested, `SetFields` enters the alignment
-    /// block (`opens_counts`) and calls `GetFrame` for `sframe` or `frames`. Plus-strand rows
-    /// compute `(start % 3) + 1` without touching the handle. The row's form decides this, the
-    /// report's program the letters (`empty_handle_reads_letters`).
-    pub fn empty_handle_reads_minus_frame(&self, translated: bool) -> bool {
-        if !self.writes_rows() || self.reads_subject_bioseq() {
-            return false;
-        }
-        translated && self.opens_counts(&1) && self.has_any(&[SubjectFrame, Frames])
+    /// the subject block (`reads_subject_bioseq`) is requested, a row that did not end at the
+    /// query block's `catch` (`left`) enters the counts' block where it opens (`opens_counts` of
+    /// its `num_ident` identities) and calls `GetFrame` for `sframe` or `frames`. Plus-strand
+    /// rows compute `(start % 3) + 1` without touching the handle. The row's form decides this,
+    /// the report's program the letters (`empty_handle_reads_letters`).
+    pub fn empty_handle_reads_minus_frame(
+        &self,
+        translated: bool,
+        num_ident: usize,
+        left: bool,
+    ) -> bool {
+        translated
+            && !left
+            && self.writes_rows()
+            && !self.reads_subject_bioseq()
+            && self.opens_counts(&num_ident)
+            && self.has_any(&[SubjectFrame, Frames])
     }
 
-    /// Whether a row whose subject has an empty Bioseq handle (`LookupFailure::empty_handle`) can
-    /// throw in `program` (`empty_handle_reads_letters` or, for a minus-strand subject row,
-    /// `empty_handle_reads_minus_frame`).
-    pub fn empty_handle_throws(&self, program: crate::blastinput::app::Program) -> bool {
-        self.empty_handle_reads_letters(program)
-            || self.empty_handle_reads_minus_frame(translated_subject(program))
-    }
-
-    /// Where a row whose subject has an empty Bioseq handle (`LookupFailure::empty_handle`) and
-    /// that skips the subject block stops inside `SetFields`'s alignment block in `program`'s
-    /// report: the alignment exception of the subject's letters (`empty_handle_reads_letters`,
-    /// the report's program, `RowStopKind::UnresolvedRow`), which `GetWholeAlnSeqString` meets
-    /// before `GetFrame`, then, for a minus-strand subject row that is `translated` (a Std-seg,
-    /// the row's form), the null pointer of its frame (`empty_handle_reads_minus_frame`,
-    /// `RowRefusal::EmptyHandleFrame`); `None`: no stop. The one mapping of
-    /// `failed_lookup_stop_for` (the search's rows, `translated_subject`) and `TabularWriter::row`.
+    /// Where a row whose subject has an empty Bioseq handle (`LookupFailure::empty_handle`), with
+    /// `num_ident` identities and ending at the query block's `catch` where `left`
+    /// (`TabularQuery::caught`), stops inside `SetFields`'s counts' block in a report whose
+    /// program is BLASTN where `no_fetch`: the alignment exception of the subject's letters
+    /// (`empty_handle_reads_letters`, `RowStopKind::UnresolvedRow`), which `GetWholeAlnSeqString`
+    /// meets before `GetFrame`, then, for a minus-strand subject row that is `translated` (a
+    /// Std-seg, the row's form), the null pointer of its frame (`empty_handle_reads_minus_frame`,
+    /// `RowRefusal::EmptyHandleFrame`); `None`: no stop (`TabularWriter::row`).
     pub fn empty_handle_stop(
         &self,
-        program: crate::blastinput::app::Program,
+        no_fetch: bool,
         translated: bool,
         minus_subject_frame: bool,
+        num_ident: usize,
+        left: bool,
     ) -> Option<RowStopKind> {
-        if self.empty_handle_reads_letters(program) {
+        if self.empty_handle_reads_letters(no_fetch, num_ident, left) {
             Some(RowStopKind::UnresolvedRow)
-        } else if minus_subject_frame && self.empty_handle_reads_minus_frame(translated) {
+        } else if minus_subject_frame
+            && self.empty_handle_reads_minus_frame(translated, num_ident, left)
+        {
             Some(RowStopKind::Refused(RowRefusal::EmptyHandleFrame))
         } else {
             None
@@ -1197,43 +1203,17 @@ fn failed_lookup_stops(
 }
 
 /// Why NCBI has no result for a tabular report of `spec` at a row whose subject lookups fail as
-/// `failure` says (`failed_lookup_stop_for`, for `Program::Blastp` and a plus-strand row).
+/// `failure` says (`failed_lookup_stops`): the `sallacc` of a definition line without a Seq-id
+/// (`failure.lineless`, `RowRefusal::LinelessAccession`), the null pointer of `sacc` or
+/// `saccver`, or an uninitialised `staxid`; `None`: the report has a result
+/// (`TabularWriter::row`, which also owns the stops of an empty Bioseq handle,
+/// `TabularSpec::empty_handle_stop`).
 pub fn failed_lookup_stop(
     spec: Option<&TabularSpec>,
     failure: LookupFailure,
     first: bool,
 ) -> Option<RowStopKind> {
-    failed_lookup_stop_for(
-        spec,
-        failure,
-        first,
-        crate::blastinput::app::Program::Blastp,
-        false,
-    )
-}
-
-/// Why NCBI has no result for a tabular report of `spec` in `program` at a row whose subject
-/// lookups fail as `failure` says (`failed_lookup_stops`): the empty-handle alignment-block
-/// exception (`empty_handle_reads_letters`, `RowStopKind::UnresolvedRow`, or, when
-/// `minus_subject_frame`, `empty_handle_reads_minus_frame`), the `sallacc` of a definition line
-/// without a Seq-id (`failure.lineless`, `RowRefusal::LinelessAccession`), the null pointer of
-/// `sacc` or `saccver`, or an uninitialised `staxid`; `None`: the report has a result
-/// (`TabularWriter::row`).
-pub fn failed_lookup_stop_for(
-    spec: Option<&TabularSpec>,
-    failure: LookupFailure,
-    first: bool,
-    program: crate::blastinput::app::Program,
-    minus_subject_frame: bool,
-) -> Option<RowStopKind> {
     if let Some(spec) = spec {
-        if failure.length {
-            if let Some(stop) =
-                spec.empty_handle_stop(program, translated_subject(program), minus_subject_frame)
-            {
-                return Some(stop);
-            }
-        }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:257-264
         if failure.lineless
             && !failure.bioseq
@@ -1311,7 +1291,8 @@ pub fn first_thrown_row_ends_run(spec: Option<&TabularSpec>) -> bool {
         == Some(RowStopKind::Refused(RowRefusal::NullPointerAccession))
 }
 
-/// What NCBI does at a row where it has no result (`RowStop::kind`, `failed_lookup_stop_for`).
+/// What NCBI does at a row where it has no result (`RowStop::kind`, `failed_lookup_stop`,
+/// `TabularSpec::empty_handle_stop`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowStopKind {
     /// `CAlnVec::GetBioseqHandle`'s `CAlnException::eInvalidSeqId` at a subject whose Bioseq
@@ -1357,16 +1338,16 @@ impl RowRefusal {
     }
 }
 
-/// A row at which NCBI has no result (`failed_lookup_stop_for`: a null pointer or alignment
-/// exception that ends its run, or an uninitialised number), which its writer
-/// (`TabularWriter::row`, `TabularRows::default_stop`) wrote up to the field where NCBI stops: the
-/// caller ends the run there (`row_stop_end`).
+/// A row at which NCBI has no result (`failed_lookup_stop`, `TabularSpec::empty_handle_stop`: a
+/// null pointer or alignment exception that ends its run, or an uninitialised number), which its
+/// writer (`TabularWriter::row`, `TabularRows::default_stop`) wrote up to the field where NCBI
+/// stops: the caller ends the run there (`row_stop_end`).
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RowStop {
     /// The row's subject (`TabularSubject::index`: its subject index or rank).
     pub subject: usize,
-    /// What NCBI does at the field (`failed_lookup_stop_for`).
+    /// What NCBI does at the field (`failed_lookup_stop`, `TabularSpec::empty_handle_stop`).
     pub kind: RowStopKind,
     /// Whether the stop is at the `sallacc` of a definition line without a Seq-id
     /// (`RowRefusal::LinelessAccession`, `failed_database_subject`).
@@ -1578,6 +1559,13 @@ pub struct TabularQuery<'a> {
     pub gi: i64,
     /// `qlen`: the searched length (of the `-query_loc` interval).
     pub length: usize,
+    /// Whether the row ends at the query block's `catch` (`bioseqs_found` false: `SetFields`
+    /// returns -1 before the counts' block): blast_formatter's rows that leave there
+    /// (`RowPlan::leaves`) and BLASTX's empty rows of that form (`TabularEmptyRow::Leaves`).
+    /// Such a row reads no letters of its subject (`TabularSpec::empty_handle_stop`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:776-799,873-878
+    pub caught: bool,
 }
 
 impl<'a> TabularQuery<'a> {
@@ -1589,6 +1577,7 @@ impl<'a> TabularQuery<'a> {
             accession_version: id,
             gi: 0,
             length,
+            caught: false,
         }
     }
 
@@ -1605,6 +1594,7 @@ impl<'a> TabularQuery<'a> {
                 accession_version: &ids.tabular[2],
                 gi: ids.gi,
                 length,
+                caught: false,
             },
             None => Self::local(shown_id, length),
         }
@@ -2624,14 +2614,19 @@ impl<'a> TabularWriter<'a> {
             return self.failed_row(out, rows, query, subject, kept, hsp, stage);
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-878,900-908,1071-1085
-        // When no field of the subject block is requested, an empty Bioseq handle enters the
-        // alignment block of `SetFields` and throws before `Print` writes any byte of this row.
+        // When no field of the subject block is requested, a row of an empty Bioseq handle that
+        // did not end at the query block's `catch` enters the counts' block of `SetFields` where
+        // its fields and identities open it, and throws there before `Print` writes any byte of
+        // this row (only such rows read the row's identities and the query's `caught` here).
         if let SubjectLookup::Failed(failed) = subject.lookup {
             if failed.empty_handle {
-                if let Some(kind) =
-                    self.spec
-                        .empty_handle_stop(self.program, self.translated, hsp.s_frame < 0)
-                {
+                if let Some(kind) = self.spec.empty_handle_stop(
+                    self.program == crate::blastinput::app::Program::Blastn,
+                    self.translated,
+                    hsp.s_frame < 0,
+                    hsp.num_ident,
+                    query.caught,
+                ) {
                     return Some(RowStop {
                         subject: subject.index,
                         kind,

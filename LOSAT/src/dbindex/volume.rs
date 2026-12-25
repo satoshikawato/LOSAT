@@ -12,7 +12,7 @@
 
 use std::path::Path;
 
-use super::format::{Header, HEADER_SIZE};
+use super::format::{BadHeader, Header, HEADER_SIZE};
 use super::{min_offset, Word, MAX_STRIDE, STRIDE, VERSION};
 use crate::ncbi_app::files::{text_mode_reader, LineEnds};
 use crate::ncbi_exception::{NcbiException, ThrowSite};
@@ -97,9 +97,22 @@ const CAN_NOT_OPEN: ThrowSite = load_throw(420, "CDbIndex_Exception::I/O error")
 /// names `wrong versin`).
 const WRONG_VERSION: ThrowSite = load_throw(431, "CDbIndex_Exception::wrong versin");
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:271-298
+/// The place of `CheckIndexEndianness`'s throw `bad` (`eBadData`), which `LoadIndex` reaches
+/// through `ReadIndexHeader` of the mapped volume.
+const fn header_throw(bad: BadHeader) -> ThrowSite {
+    ThrowSite {
+        file: "src/algo/blast/dbindex/dbindex.cpp",
+        line: bad.line(),
+        kind: "CDbIndex_Exception::corrupt index data",
+        function: Some("ncbi::blastdbindex::{anonymous}::CheckIndexEndianness"),
+    }
+}
+
 /// Why [`IndexVolume::open`] gives no volume: the reason that LOSAT's refusal of the volume names
 /// (`why`), and NCBI's exception where `CDbIndex::Load` throws one (`thrown`: a file that does
-/// not open, `can not open index`, or a version other than 5 and 6, `wrong index version`);
+/// not open, `can not open index`; a version other than 5 and 6, `wrong index version`; a
+/// header whose Nmer length word is over 15, `CheckIndexEndianness`'s two texts, [`BadHeader`]);
 /// without one, NCBI's reading of the volume is undefined (a version byte that its stream does
 /// not read, a header or a section past the end of the file) or LOSAT does not map it.
 #[derive(Debug)]
@@ -122,12 +135,15 @@ impl std::fmt::Display for Unread {
 
 impl IndexVolume {
     // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:413-433
+    // NCBI reference (598d8ae6): c++/include/algo/blast/dbindex/dbindex_sp.hpp:565-570
     /// `CDbIndex::Load` of `fname`, here the index volume `path`, in NCBI's order: the file opened
     /// as a stream (one that does not open is NCBI's `can not open index`, whatever its size),
     /// its version read from the stream (5 legacy, 6 the other format, `index_version`; another
     /// is NCBI's `wrong index version`, a byte that the stream does not read leaves NCBI's
-    /// version unset), then the file mapped and read (`read`). `Err` says why LOSAT does not
-    /// read it, with NCBI's exception where NCBI's load throws one ([`Unread`]).
+    /// version unset), then the file mapped, its header's Nmer length word checked (NCBI's
+    /// `CheckIndexEndianness` throws for one over 15, whatever the size: [`BadHeader`]) and the
+    /// volume read (`read`). `Err` says why LOSAT does not read it, with NCBI's exception where
+    /// NCBI's load throws one ([`Unread`]).
     pub(crate) fn open(path: &Path) -> Result<IndexVolume, Unread> {
         let thrown = |site: ThrowSite, message: &str, why: String| Unread {
             why,
@@ -156,20 +172,24 @@ impl IndexVolume {
             }
         };
         let map = MappedFile::open(path).map_err(|error| error.to_string())?;
-        Ok(Self::read(map, legacy)?)
+        // `LoadIndex`'s `ReadIndexHeader` of the map: `CheckIndexEndianness` reads the Nmer
+        // length word before any size (a file shorter than the header reads zeros past its end).
+        let header = Header::read(map.bytes())
+            .map_err(|bad| thrown(header_throw(bad), bad.message(), bad.message().to_string()))?;
+        Ok(Self::read(map, legacy, header)?)
     }
 
     // NCBI reference (598d8ae6): c++/include/algo/blast/dbindex/dbindex_sp.hpp:467-501
     // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:449-565
-    /// `LoadIndex` of the mapped index volume `map` (`legacy`: of version 5): its header, then
-    /// the sections in the writer's order. `Err`: LOSAT's refusal of a header or a section that
-    /// does not lie in the file (which NCBI reads past) or that the search could not read.
-    fn read(map: MappedFile, legacy: bool) -> Result<IndexVolume, String> {
+    /// `LoadIndex` of the mapped index volume `map` (`legacy`: of version 5) whose header
+    /// `header` passed `CheckIndexEndianness`: its header, then the sections in the writer's
+    /// order. `Err`: LOSAT's refusal of a header or a section that does not lie in the file
+    /// (which NCBI reads past) or that the search could not read.
+    fn read(map: MappedFile, legacy: bool, header: Header) -> Result<IndexVolume, String> {
         let bytes = map.bytes();
         if bytes.len() < HEADER_SIZE {
             return Err("shorter than its header".to_string());
         }
-        let header = Header::read(bytes).ok_or("index header validation failed")?;
         let (stride, ws_hint) = if legacy {
             (STRIDE, LEGACY_WS_HINT)
         } else {

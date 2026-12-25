@@ -194,3 +194,55 @@ fn a_volume_is_opened_then_read_for_its_version_then_its_header() {
         Some("shorter than its header")
     );
 }
+
+/// `LoadIndex` checks the header's Nmer length word of the mapped volume before any size
+/// (`CheckIndexEndianness`): a word over 15 throws NCBI's endianness text where its bytes reversed
+/// are 15 or less, else `index header validation failed`, in a file of any length that holds the
+/// word; a word of 15 or less in a file shorter than the header keeps LOSAT's refusal (NCBI reads
+/// past the file).
+#[test]
+fn a_header_nmer_word_over_15_throws_ncbis_header_check_whatever_the_size() {
+    let mut options = Options::default_options();
+    options.hkey_width = 8;
+    let (_dir, path) = test_volume("header", &fasta(), &options);
+    let bytes = std::fs::read(&path).unwrap();
+    let with_word = |name: &str, word: u32, len: usize| {
+        let mut bytes = bytes.clone();
+        bytes[16..20].copy_from_slice(&word.to_le_bytes());
+        bytes.truncate(len);
+        let file = path.with_file_name(name);
+        std::fs::write(&file, &bytes).unwrap();
+        file
+    };
+    let site = |line: u32| ThrowSite {
+        file: "src/algo/blast/dbindex/dbindex.cpp",
+        line,
+        kind: "CDbIndex_Exception::corrupt index data",
+        function: Some("ncbi::blastdbindex::{anonymous}::CheckIndexEndianness"),
+    };
+    let validation = (site(294), b"index header validation failed".to_vec());
+    let endianness = (
+        site(287),
+        concat!(
+            "possible index endianness mismatch: check if the index was created for the ",
+            "architecture with different endianness"
+        )
+        .as_bytes()
+        .to_vec(),
+    );
+    for (name, word, len, want) in [
+        ("word16.idx", 16, bytes.len(), Some(validation.clone())),
+        ("word16-24.idx", 16, 24, Some(validation)),
+        ("swapped.idx", 0x0C00_0000, bytes.len(), Some(endianness)),
+        ("word8-24.idx", 8, 24, None),
+    ] {
+        assert_eq!(thrown(&with_word(name, word, len)), want, "{name}");
+    }
+    assert_eq!(
+        IndexVolume::open(&with_word("word8-24.idx", 8, 24))
+            .err()
+            .map(|unread| unread.why)
+            .as_deref(),
+        Some("shorter than its header")
+    );
+}

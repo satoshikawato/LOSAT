@@ -235,11 +235,13 @@ impl Loaded {
     /// each index volume read as the search reads it (`CDbIndex::Load`, which NCBI runs when the
     /// search reaches the volume), each database volume without an index kept for the scan (a
     /// mixed search). Of an old-style index, a volume whose `CDbIndex::Load` throws (a file that
-    /// does not open, a wrong version) ends the volumes there: `CIndexedDb_Old::PreSearch` loads
-    /// the volumes in turn at the first search and throws its `could not load index` for that one
+    /// does not open, a wrong version, a header whose Nmer length word is over 15) ends the
+    /// volumes there, the first volume too: `CIndexedDb_Old::PreSearch` loads the volumes in turn
+    /// at the first search and throws its `could not load index` for that one
     /// (`LoadedIndex::load_failure`, which the search raises after the volumes before it).
-    /// `Err`: LOSAT's refusal of a volume that does not read as an index (of the new style, whose
-    /// load fails in the engine's threads, NCBI's error is not a defined report).
+    /// `Err`: LOSAT's refusal of a volume that LOSAT does not read as an index (of a new-style
+    /// index, any such volume; one that does not open is refused before, at its OID count, which
+    /// NCBI reads undefined).
     fn into_index(self) -> Result<LoadedIndex, String> {
         let mut volumes: Vec<IndexedVolume> = Vec::with_capacity(self.volumes.len());
         let mut next_oid: u32 = 0;
@@ -648,7 +650,7 @@ fn min_index_word_size(fname: &Path) -> MinWordSize {
         &mut std::io::Read::take(file, crate::dbindex::format::HEADER_SIZE as u64),
         &mut bytes,
     );
-    match read.ok().and_then(|_| Header::read(&bytes)) {
+    match read.ok().and_then(|_| Header::read(&bytes).ok()) {
         Some(header) => MinWordSize::Read(header.min_word_size()),
         None => MinWordSize::Unreadable,
     }

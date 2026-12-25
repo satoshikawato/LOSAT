@@ -169,6 +169,38 @@ fn words(bytes: &[u8]) -> Vec<Word> {
 // NCBI reference (598d8ae6): c++/include/algo/blast/dbindex/dbindex_sp.hpp:343
 pub(crate) const HEADER_SIZE: usize = 16 + 7 * 4;
 
+/// `CheckIndexEndianness`'s throw (`CDbIndex_Exception::eBadData`) for a header whose Nmer
+/// length word is over 15: where the word with its bytes reversed is 15 or less, NCBI's
+/// `possible index endianness mismatch` (line 287), otherwise `index header validation failed`
+/// (line 294).
+// NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:271-298
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BadHeader {
+    Endianness,
+    Validation,
+}
+
+impl BadHeader {
+    /// The line of NCBI's throw in `dbindex.cpp`.
+    pub(crate) const fn line(self) -> u32 {
+        match self {
+            BadHeader::Endianness => 287,
+            BadHeader::Validation => 294,
+        }
+    }
+
+    /// NCBI's message.
+    pub(crate) const fn message(self) -> &'static str {
+        match self {
+            BadHeader::Endianness => {
+                "possible index endianness mismatch: check if the index was created for the \
+                 architecture with different endianness"
+            }
+            BadHeader::Validation => "index header validation failed",
+        }
+    }
+}
+
 /// The header of an index volume: the version byte (5 legacy, 6 new), the Nmer length, the
 /// two words after it (the stride and the word size hint of the new format; `OFFSET_COMBINED`
 /// and `UNCOMPRESSED` in a legacy one), and the first and last sequences and chunks of the
@@ -235,21 +267,26 @@ impl Header {
     }
 
     /// `ReadIndexHeader<false>` of the mapped bytes `map` (the version byte is not read):
-    /// the words after the version and the width, or `None` where `CheckIndexEndianness`
-    /// throws (an Nmer length over 15). A mapping shorter than the header reads zeros past the
-    /// end of the file (the rest of the mapped page), which `map` gets here.
-    // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:252-277
+    /// the words after the version and the width, or the throw of `CheckIndexEndianness`, which
+    /// reads the Nmer length word before any other (one over 15, [`BadHeader`]). A mapping
+    /// shorter than the header reads zeros past the end of the file (the rest of the mapped
+    /// page), which `map` gets here, so only that word decides the throw, whatever the size.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:271-298
     // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:303-349
-    pub(crate) fn read(map: &[u8]) -> Option<Header> {
+    pub(crate) fn read(map: &[u8]) -> Result<Header, BadHeader> {
         let mut bytes = [0u8; HEADER_SIZE];
         let length = map.len().min(HEADER_SIZE);
         bytes[..length].copy_from_slice(&map[..length]);
         let words = words(&bytes[16..]);
         const MAX_KEY_SIZE: Word = 15;
         if words[0] > MAX_KEY_SIZE {
-            return None;
+            return Err(if words[0].swap_bytes() <= MAX_KEY_SIZE {
+                BadHeader::Endianness
+            } else {
+                BadHeader::Validation
+            });
         }
-        Some(Header {
+        Ok(Header {
             version: bytes[0],
             hkey_width: words[0],
             stride_word: words[1],

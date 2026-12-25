@@ -246,6 +246,36 @@ describe('the Data worker while the storage opens', () => {
     expect((await client.storageInfo()).sessionBytes).toBe(12);
   });
 
+  // Item WPUB-DBREAD-TABLE (2026-12-26): the page gets the record table as columns, and the worker keeps its own for the runs.
+  it('answers indexSource with columns, keeps its own copy of them, and answers reviseDataset without records', async () => {
+    const { client } = connect(beginDataSession({ token: 'tab', locks, opfs: slowOpfs(Promise.resolve()).opfs }));
+    const source = await client.addSource(new File([THREE], 'three.fa'));
+    const revision = await client.indexSource(source.sourceId, NUCLEOTIDE);
+    const { count, ...columns } = revision.records;
+    expect(count).toBe(3);
+    // No object or string per record: every other property is a typed array.
+    expect(Object.fromEntries(Object.entries(columns).map(([name, column]) => [name, (column as object).constructor.name]))).toEqual({
+      idBytes: 'Uint8Array',
+      idEnds: 'Float64Array',
+      lengths: 'Float64Array',
+      headerOffsets: 'Float64Array',
+      sequenceOffsets: 'Float64Array',
+      endOffsets: 'Float64Array',
+      kinds: 'Uint8Array',
+    });
+    const all = await client.buildRunInput([revision.revisionId]);
+    expect(recordKeyList(all.records)).toEqual([{ id: 'a', length: 6 }, { id: 'b', length: 2 }, { id: 'c', length: 3 }]);
+    const revised = await client.reviseDataset(revision.revisionId, [0]);
+    expect(revised).toMatchObject({ sourceId: source.sourceId, excluded: [0] });
+    expect(revised).not.toHaveProperty('records');
+    // The revision's run reads the worker's table, more than once.
+    for (let run = 0; run < 2; run++) {
+      const input = await client.buildRunInput([revised.revisionId]);
+      expect(decoder.decode(input.bytes)).toBe('>b\nGG\n>c three\nTTT');
+      expect(recordKeyList(input.records)).toEqual([{ id: 'b', length: 2 }, { id: 'c', length: 3 }]);
+    }
+  });
+
   // Line WPUB-DB-READ (2026-12-22): Chromium could not send the record table of 9 million reads to the page, whose card
   // said "This input cannot be read: Failed to execute 'postMessage' on 'DedicatedWorkerGlobalScope': Data cannot be cloned,
   // out of memory." It is the input's want of memory, whose card says so in LOSAT's words and offers to make a database.

@@ -29,7 +29,7 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { instantiateSerial } from 'losat';
-import { recordKeyList } from 'losat/domain';
+import { recordKeyList, shownIdList } from 'losat/domain';
 import type { HspRecord } from 'losat/ports';
 import { findReactors } from '../../build/reactors';
 import { hspTable } from '../../src/domain/hsp-table';
@@ -149,7 +149,7 @@ function search(abi: ReactorAbi, fixture: Fixture): Outputs {
     records,
     queryIds: recordKeyList(query.records).map((r) => r.id),
     subjectIds: recordKeyList(subject.records).map((r) => r.id),
-    ...(together === undefined ? {} : { shownSubjectIds: together.shownIds.subject }),
+    ...(together === undefined ? {} : { shownSubjectIds: shownIdList(together.shownIds, 'subject') }),
   };
 }
 

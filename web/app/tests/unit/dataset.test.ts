@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { recordKeys, recordMismatch } from 'losat/domain';
+import { recordId, recordIds, recordKeys, recordMismatch } from 'losat/domain';
 import {
+  duplicateMarks,
   excludedIndicesFor,
   forEachIncluded,
+  includedIndex,
   normalizeExclusion,
   recordExclusionKey,
   recordName,
+  recordsWithText,
   recordTableOf,
   tableRecord,
   type DatasetRecord,
@@ -64,6 +67,75 @@ describe('dataset revisions', () => {
     ]);
     expect(excludedIndicesFor(nextReader, excludedKeys)).toEqual([0, 4]);
   });
+
+  // The offsets of a table rise, but the binary search must not lose a record of an offset that another has too.
+  it('maps an excluded key to every record of its offset and ID, and to no other record of that offset', () => {
+    const at = (index: number, id: string, header_offset: number): DatasetRecord => ({ ...record(index, id), header_offset });
+    const table = recordTableOf([at(0, 'a', 0), at(1, 'x', 10), at(2, 'y', 10), at(3, 'x', 10), at(4, 'x', 20)]);
+    const key = (id: string, header_offset: number) => recordExclusionKey({ id, header_offset });
+    expect(excludedIndicesFor(table, new Set([key('x', 10)]))).toEqual([1, 3]);
+    expect(excludedIndicesFor(table, new Set([key('y', 10)]))).toEqual([2]);
+    // Ascending whatever the order of the keys; a key of no record finds none.
+    expect(excludedIndicesFor(table, new Set([key('x', 20), key('x', 10), key('a', 0), key('a', 5), key('x', 30)]))).toEqual([0, 1, 3, 4]);
+  });
+
+  it('gives the index of the n-th included record, and none past the last', () => {
+    const list = (count: number, excluded: number[]) => Array.from({ length: count + 2 }, (_, n) => includedIndex({ count }, excluded, n));
+    expect(list(3, [])).toEqual([0, 1, 2, undefined, undefined]);
+    expect(list(6, [0, 1, 3])).toEqual([2, 4, 5, undefined, undefined, undefined, undefined, undefined]);
+    expect(list(3, [2])).toEqual([0, 1, undefined, undefined, undefined]);
+    expect(list(2, [0, 1])).toEqual([undefined, undefined, undefined, undefined]);
+    expect(includedIndex({ count: 3 }, [], -1)).toBeUndefined();
+    expect(includedIndex({ count: 3 }, [], 0.5)).toBeUndefined();
+  });
+});
+
+describe('duplicateMarks', () => {
+  const marks = (...ids: string[]) => Array.from(duplicateMarks(recordTableOf(ids.map((id, i) => record(i, id)))));
+
+  it('marks every record of an ID that another has, an empty ID as any other', () => {
+    expect(marks('a', 'b', 'a', '', 'c', '', 'a')).toEqual([1, 0, 1, 1, 0, 1, 1]);
+    expect(marks('', 'a')).toEqual([0, 0]);
+  });
+
+  // The 32-bit FNV-1a hashes of these two words are equal.
+  it('tells apart two IDs of the same hash', () => {
+    expect(marks('costarring', 'liquid')).toEqual([0, 0]);
+    expect(marks('costarring', 'liquid', 'liquid')).toEqual([0, 1, 1]);
+    expect(marks('costarring', 'liquid', 'x', 'costarring')).toEqual([1, 0, 0, 1]);
+  });
+
+  it('marks IDs whose bytes differ and whose text is the same', () => {
+    // Bytes 0xff and 0xfe are no UTF-8: each reads as U+FFFD, as the third ID's own bytes do.
+    const idBytes = new Uint8Array([0xff, 0x0a, 0xfe, 0x0a, 0xef, 0xbf, 0xbd, 0x0a, 0x61, 0x0a]);
+    const table = { ...recordTableOf(['1', '2', '3', '4'].map((id, i) => record(i, id))), idBytes, idEnds: new Float64Array([1, 3, 7, 9]) };
+    expect(Array.from({ length: 4 }, (_, i) => recordId(table, i))).toEqual(['\ufffd', '\ufffd', '\ufffd', 'a']);
+    expect(Array.from(duplicateMarks(table))).toEqual([1, 1, 1, 0]);
+  });
+});
+
+describe('recordsWithText', () => {
+  /** The filter as it reads: each ID in lower case by itself. */
+  const byId = (ids: readonly string[], text: string) => ids.flatMap((id, i) => (id.toLowerCase().includes(text) ? [i] : []));
+
+  it('finds the records whose own ID in lower case holds the text', () => {
+    // 'ab' and 'cd' stand side by side and make 'abcd' only together. A final sigma, and an I with a dot that lower case makes
+    // two characters; a text of a byte order mark.
+    const ids = ['ab', 'cd', 'xABCDx', '', 'ΟΔΟΣ', 'ΣΟΦΟΣ', 'İZMİR', 'Ünïcode', 'abab', '\ufeffab', '配列1', '😀z', 'ab'];
+    const keys = recordIds(ids);
+    for (const text of ['abcd', 'bc', 'ab', 'b', 'ς', 'σ', 'οσ', 'ος', 'i̇', 'i', 'ünï', '\ufeff', '列', '😀', 'zz', 'b\nc', '\n', '']) {
+      expect(Array.from(recordsWithText(keys, text)), JSON.stringify(text)).toEqual(byId(ids, text));
+    }
+    expect(Array.from(recordsWithText(keys, 'abcd'))).toEqual([2]);
+    expect(Array.from(recordsWithText(recordIds([]), 'a'))).toEqual([]);
+  });
+
+  it('finds them past the block that it decodes at a time', () => {
+    // About 2.4 MB of IDs, more than two blocks of 1 MiB; more matches than the first room for them.
+    const ids = Array.from({ length: 6000 }, (_, i) => `${i % 3 === 0 ? 'ΣHit' : 'read'}${'x'.repeat(390)}é${i}`);
+    const keys = recordIds(ids);
+    for (const text of ['σhit', 'é5999', 'é1', 'x']) expect(Array.from(recordsWithText(keys, text)), text).toEqual(byId(ids, text));
+  });
 });
 
 describe('record names in the results', () => {
@@ -75,7 +147,7 @@ describe('record names in the results', () => {
 
   // line WQA's sweep, D7, 2026-11-19: a run of -parse_deflines names its records as its outputs do.
   it('names a record by the ID that the outputs show, where the engine read the ids of the deflines', () => {
-    const shown = { query: ['AB000001.1'], subject: ['s1', 'NP_000006.1'] };
+    const shown = { query: recordIds(['AB000001.1']), subject: recordIds(['s1', 'NP_000006.1']) };
     expect(recordName('gb|AB000001.1|', 'query', 0, shown)).toBe('AB000001.1');
     expect(recordName('gi|6|ref|NP_000006.1|', 'subject', 1, shown)).toBe('NP_000006.1');
     expect(recordName('gb|AB000001.1|', 'query', 0)).toBe('gb|AB000001.1|');

@@ -2,7 +2,7 @@
 // item WPUB-DBREAD-COLS, 2026-12-22): what the host takes from the frames, and the answers whose columns do not match their JSON,
 // which it refuses rather than misreading.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { recordAt, recordColumns, recordId, recordIdsText, recordKeyList, recordKeys, recordMismatch, type IndexedRecord } from '../src/domain/dataset.ts';
+import { recordAt, recordColumns, recordId, recordIds, recordIdsText, recordKeyList, recordKeys, recordMismatch, type IndexedRecord } from '../src/domain/dataset.ts';
 import { EngineAllocationError, EngineAnswerError, EngineCallError, float64Values, ReactorAbi, type AbiExports } from '../src/infra/reactor/abi.ts';
 import { ReactorInputChecker } from '../src/infra/reactor/checker.ts';
 import { answer, frame, idsFrame, keyFrames, numbersFrame, scanFrames, send, type Sent } from './support/record-frames.ts';
@@ -118,10 +118,10 @@ describe('the record columns of an answer', () => {
     expect(registerInputs(abi)).toEqual({
       query: { handle: 1, records: recordKeys(query) },
       subject: { handle: 2, records: recordKeys(subject) },
-      shownIds: { query: ['A1'], subject: ['S1.1', 'S2.1'] },
+      shownIds: { query: recordIds(['A1']), subject: recordIds(['S1.1', 'S2.1']) },
     });
     const none = engine([{ sent: answer('{"query":{"handle":1,"record_count":1},"subject":null}', keyFrames(query, 0, ['A1'])) }]).abi;
-    expect(registerInputs(none)).toEqual({ query: { handle: 1, records: recordKeys(query) }, subject: undefined, shownIds: { query: ['A1'], subject: [] } });
+    expect(registerInputs(none)).toEqual({ query: { handle: 1, records: recordKeys(query) }, subject: undefined, shownIds: { query: recordIds(['A1']), subject: recordIds([]) } });
   });
 
   it('name a record past the reader error by its ID, and refuse a record without a shown ID before it', () => {
@@ -130,7 +130,12 @@ describe('the record columns of an answer', () => {
       { id: 'b', length: 3 },
     ];
     const stopped = '{"query":{"handle":1,"record_count":2,"reader_error":"LOSAT query error: x"},"subject":null}';
-    expect(registerInputs(engine([{ sent: answer(stopped, keyFrames(query, 0, ['A'])) }]).abi).shownIds.query).toEqual(['A', 'b']);
+    const shown = (ids: string[]) => registerInputs(engine([{ sent: answer(stopped, keyFrames(query, 0, ids)) }]).abi).shownIds.query;
+    expect(shown(['A'])).toEqual(recordIds(['A', 'b']));
+    // The shown IDs' bytes are longer or shorter than the records' own.
+    expect(shown(['AB000001.1'])).toEqual(recordIds(['AB000001.1', 'b']));
+    expect(shown([''])).toEqual(recordIds(['', 'b']));
+    expect(shown([])).toEqual(recordIds(['a', 'b']));
     const { abi, released } = engine([{ sent: answer('{"query":{"handle":1,"record_count":2},"subject":null}', keyFrames(query, 0, ['A'])) }]);
     expect(thrown(() => registerInputs(abi))).toMatchObject({ name: 'EngineAnswerError', message: "the engine's answer has no shown ID of record 2" });
     expect(released).toEqual([1]);

@@ -5,8 +5,8 @@ import { EngineAllocationError, EngineStoppedError, RunOutputWriter, sha256Hex, 
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, recordColumns, recordKeyAt, recordKeyList, recordKeys, type FastaReader, type IndexedRecord, type StoredOutput } from 'losat/domain';
 import type { Compression, FileInflater, RecordScanner } from 'losat/ports';
 import { MEMORY_FULL_MESSAGE, RESULTS_REMOVED_MESSAGE, StorageRemovedError } from '../../src/infra/data/block-store';
-import { tableRecord, type RecordTable } from '../../src/domain/dataset';
-import { DataService, STORED_CHECK_READS, type DataServiceDeps } from '../../src/infra/data/data-service';
+import { recordTableOf, tableRecord, type DatasetRevision, type RecordTable } from '../../src/domain/dataset';
+import { DataService, runInputRanges, STORED_CHECK_READS, type DataServiceDeps } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { REFUSED_REASON } from '../../src/infra/data/session';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
@@ -315,6 +315,37 @@ describe('DataService sources and record tables', () => {
 
     // buildRunInput never calls the scanner again.
     expect(scans).toBe(5);
+  });
+});
+
+describe('runInputRanges', () => {
+  // Records of 10 bytes that touch, except the last: 5 bytes that belong to no record lie before it.
+  const starts = [0, 10, 20, 30, 45];
+  const records = recordTableOf(
+    starts.map((at, index) => ({ index, id: `r${index}`, header_offset: at, sequence_offset: at + 4, end_offset: at + 10, length: 5 })),
+  );
+  const revision = (excluded: number[], stop?: number): DatasetRevision => ({
+    revisionId: 'r',
+    sourceId: 's',
+    parser: 1,
+    records,
+    excluded,
+    ...(stop === undefined ? {} : { readerError: { offset: stop, defline: true, message: 'x' } }),
+  });
+
+  it('is the whole source where no record is left out', () => {
+    expect(runInputRanges(revision([]), 60)).toEqual([[0, 60]]);
+  });
+
+  it('is one range for included records that touch, and a new one after a hole', () => {
+    expect(runInputRanges(revision([0]), 60)).toEqual([[10, 40], [45, 55]]);
+    expect(runInputRanges(revision([1]), 60)).toEqual([[0, 10], [20, 40], [45, 55]]);
+    expect(runInputRanges(revision([4]), 60)).toEqual([[0, 40]]);
+    expect(runInputRanges(revision([0, 1, 2, 3, 4]), 60)).toEqual([]);
+  });
+
+  it("ends with the bytes from the reader's error on", () => {
+    expect(runInputRanges(revision([0, 4], 55), 60)).toEqual([[10, 40], [55, 60]]);
   });
 });
 

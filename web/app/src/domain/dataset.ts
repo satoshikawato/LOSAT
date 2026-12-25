@@ -4,6 +4,7 @@ import {
   recordIdsText,
   recordKeys,
   sameRecordId,
+  shownId,
   type FastaParserKind,
   type FastaReader,
   type IndexedRecord,
@@ -189,7 +190,7 @@ export function hasLetters(table: RecordTable): boolean {
  * title the name of NCBI's tabular outputs, `Query_N` or `Subject_N` (N its number in the run input).
  */
 export function recordName(id: string, role: 'query' | 'subject', index: number, shown?: ShownIds): string {
-  const parsed = shown?.[role][index];
+  const parsed = shown === undefined ? undefined : shownId(shown, role, index);
   if (parsed !== undefined) return parsed;
   return id !== '' ? id : `${role === 'query' ? 'Query' : 'Subject'}_${index + 1}`;
 }

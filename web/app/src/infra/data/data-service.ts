@@ -1194,9 +1194,9 @@ async function* readChunks(
 
 /**
  * The ranges of a source of `size` bytes that a run input takes for a revision: all of it, or its included records and, where
- * its reading ends with the reader's error, the bytes from the error on.
+ * its reading ends with the reader's error, the bytes from the error on. Exported for its test.
  */
-function runInputRanges(revision: DatasetRevision, size: number): ReadonlyArray<readonly [number, number]> {
+export function runInputRanges(revision: DatasetRevision, size: number): ReadonlyArray<readonly [number, number]> {
   if (revision.excluded.length === 0) return [[0, size]];
   const { records: table, excluded, readerError } = revision;
   // Ranges that touch are one range: a range for each run of included records, not for each record.

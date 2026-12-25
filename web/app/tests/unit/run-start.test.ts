@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { instantiateSerial, reactorControl, reopening, RunDirectory, RunOutputReceiver, WasmEngine } from 'losat';
-import { ARCHIVE_STREAM, readStoredZip, recordKeys, type FoundSubject, type OutputPlace, type RegistryFile, type RunFile } from 'losat/domain';
+import { ARCHIVE_STREAM, readStoredZip, recordIds, recordKeys, type FoundSubject, type OutputPlace, type RegistryFile, type RunFile } from 'losat/domain';
 import {
   DIAGNOSTICS_STREAM,
   FileReadError,
@@ -634,7 +634,7 @@ function fakeAbi(
       return {
         query: { handle: ++handle, records: recordKeys([{ id: 'q', length: query.size }]) },
         subject: database ? undefined : { handle: ++handle, records: recordKeys([{ id: 's', length: subject.size }]) },
-        shownIds: { query: ['Q.1'], subject: database ? [] : ['S.1'] },
+        shownIds: { query: recordIds(['Q.1']), subject: recordIds(database ? [] : ['S.1']) },
       };
     },
     release: (h: number) => void calls.push(`release ${h}`),
@@ -817,7 +817,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
     const parsed = workerRun(['-parse_deflines']);
     const result = await runtime.run(parsed.run, parsed.sink, () => undefined);
     expect(result.subjectRetained).toBe(false);
-    expect(result.shownIds).toEqual({ query: ['Q.1'], subject: ['S.1'] });
+    expect(result.shownIds).toEqual({ query: recordIds(['Q.1']), subject: recordIds(['S.1']) });
     parsed.close();
     expect(calls).toEqual([
       'validate tblastx -query q.fa -subject s.fa -num_threads 1',
@@ -847,7 +847,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
     const found = workerRun(['-parse_deflines']);
     const result = await runtimeWith(fakeAbi({ found: [{ index: 0, shownId: 'Q.1', length: 960 }] }).abi).run(found.run, found.sink, () => undefined);
     found.close();
-    expect(result.shownIds).toEqual({ query: ['Q.1'], subject: ['Q.1'], subjectLengths: { 0: 960 } });
+    expect(result.shownIds).toEqual({ query: recordIds(['Q.1']), subject: recordIds(['S.1']), foundIds: { 0: 'Q.1' }, subjectLengths: { 0: 960 } });
     // Only a run that read the IDs of its inputs finds one.
     const plain = workerRun([]);
     await expect(runtimeWith(fakeAbi({ found: [{ index: 0, shownId: 'Q.1', length: 960 }] }).abi).run(plain.run, plain.sink, () => undefined)).rejects.toThrow(
@@ -1163,7 +1163,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
       'run without a subject',
       'release 102',
     ]);
-    expect(together.shownIds).toEqual({ query: ['Q.1'], subject: [] });
+    expect(together.shownIds).toEqual({ query: recordIds(['Q.1']), subject: recordIds([]) });
     // A subject with -db, and a run of neither: refused before the inputs are read.
     await expect(runtime.run({ ...database, subject: run.subject! }, sink, () => undefined)).rejects.toThrow('a run of -db has no subject: give no subject');
     await expect(runtime.run({ ...withoutSubject }, sink, () => undefined)).rejects.toThrow('this run needs a subject (or -db)');

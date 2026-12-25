@@ -6,7 +6,7 @@
 // Pointers and lengths are unsigned 32-bit values (ABI v2 §6). JavaScript receives a Wasm
 // i32 as a signed number, so a pointer of 2 GiB or more arrives negative: every pointer
 // and length is converted with `>>> 0` before it is used as an offset into the memory.
-import { recordId, type FastaReader, type FoundSubject, type RecordColumns, type RecordKeys, type ShownIds } from '../../domain/dataset.js';
+import { recordIds, type FastaReader, type FoundSubject, type RecordColumns, type RecordIds, type RecordKeys, type ShownIds } from '../../domain/dataset.js';
 import { failureText, isInstanceOf } from '../../domain/failure.js';
 import { isPrintedKind } from '../../domain/run-files.js';
 import { parseToolFrame, type ToolFrame } from '../../domain/tool-frames.js';
@@ -416,6 +416,19 @@ function scanResponse(json: { record_count?: unknown; reader_error?: ReaderStop 
   return json.reader_error === undefined ? { records } : { records, reader_error: json.reader_error };
 }
 
+/** The IDs of `ids`, which are those of the first records of `records`, then the IDs of the records after them. */
+function withIdsAfter(ids: Pick<RecordIds, 'idBytes' | 'idEnds'>, records: RecordIds): RecordIds {
+  const { count } = records;
+  const first = ids.idEnds.length;
+  if (first === count) return { count, idBytes: ids.idBytes, idEnds: ids.idEnds };
+  const from = first === 0 ? 0 : records.idEnds[first - 1]! + 1;
+  const shift = ids.idBytes.length - from;
+  const idEnds = new Float64Array(count);
+  idEnds.set(ids.idEnds);
+  for (let i = first; i < count; i++) idEnds[i] = records.idEnds[i]! + shift;
+  return { count, idBytes: joinFrames([ids.idBytes, records.idBytes.subarray(from)]), idEnds };
+}
+
 /** The records of an input of a *register* or *inputs* response (ABI v2 §9, version 23), from its IDs and its lengths. */
 function recordKeys(input: InputResponse, frames: RecordFrames, fields: number): RecordKeys {
   const count = recordCount(input);
@@ -714,7 +727,7 @@ export class ReactorAbi {
       return holding(frames, () => {
         const read = (input: InputResponse | null | undefined, fields: number) => {
           if (input === undefined) throw new EngineAnswerError(`the engine's answer has no ${fields === 0 ? 'query' : 'subject'}`);
-          if (input === null) return { registered: undefined, shown: Object.freeze([]) };
+          if (input === null) return { registered: undefined, shown: Object.freeze(recordIds([])) };
           const registered = registeredInput(input, frames, fields);
           const { records } = registered;
           const shownIds = frames.ids(fields + SHOWN_IDS, records.count, true);
@@ -724,8 +737,7 @@ export class ReactorAbi {
           if (count < records.count && input.reader_error === undefined) {
             throw new EngineAnswerError(`the engine's answer has no shown ID of record ${count + 1}`);
           }
-          const shown = Array.from({ length: records.count }, (_, i) => (i < count ? recordId(shownIds, i) : recordId(records, i)));
-          return { registered, shown: Object.freeze(shown) };
+          return { registered, shown: Object.freeze(withIdsAfter(shownIds, records)) };
         };
         const queries = read(response.query, 0);
         const subjects = read(response.subject, SUBJECT_FIELDS);

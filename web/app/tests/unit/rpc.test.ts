@@ -247,6 +247,26 @@ describe('rpc', () => {
     expect(backing).toEqual(new Uint8Array([7, 8, 9]));
   });
 
+  // Item WPUB-DBREAD-TABLE (2026-12-26): a revision's record table, and the records of a run input, are objects of columns
+  // among the properties of an answer.
+  it('moves the columns of a plain object among the properties of an answer, once each, and copies those of an array', async () => {
+    const ids = new Uint8Array([1, 2]);
+    const lengths = new Float64Array([3, 4]);
+    const listed = new Uint8Array([5]);
+    const part = new Uint8Array([6, 7]).subarray(1);
+    const held = { records: { count: 2, ids, lengths, again: ids, part }, whole: ids, list: [{ listed }] };
+    // A buffer listed twice for the transfer would fail the post (structuredClone: DataCloneError).
+    expect(await connect().answer(held)).toEqual({
+      records: { count: 2, ids: new Uint8Array([1, 2]), lengths: new Float64Array([3, 4]), again: new Uint8Array([1, 2]), part: new Uint8Array([7]) },
+      whole: new Uint8Array([1, 2]),
+      list: [{ listed: new Uint8Array([5]) }],
+    });
+    // Moved: the served side's are empty.
+    expect([ids.byteLength, lengths.byteLength]).toEqual([0, 0]);
+    // Copied: the served side keeps them.
+    expect([listed.byteLength, part.byteLength]).toEqual([1, 1]);
+  });
+
   it('serves only the listed methods', async () => {
     await expect(connect().hidden()).rejects.toThrow('unknown method hidden');
   });

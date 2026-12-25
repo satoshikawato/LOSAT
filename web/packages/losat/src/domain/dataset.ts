@@ -42,16 +42,17 @@ export interface IndexedRecord {
   readonly residue_counts: Readonly<Record<string, number>>;
 }
 
-/**
- * The IDs and lengths of records as columns: the IDs as the engine writes them (ABI v2 §5, stream 16, column 0), and the
- * letters of each record. No string or object per record: a record's ID is decoded when it is read (`recordId`).
- */
-export interface RecordKeys {
+/** The IDs of records as the engine writes them (ABI v2 §5, stream 16): no string per record, an ID is decoded when read (`recordId`). */
+export interface RecordIds {
   readonly count: number;
   /** Each record's ID in UTF-8, followed by LF (0x0a), one after another. */
   readonly idBytes: Uint8Array;
   /** The offset in `idBytes` of the LF after each record's ID: ID `i` starts one byte after `idEnds[i - 1]` (at 0 for the first). */
   readonly idEnds: Float64Array;
+}
+
+/** The IDs and lengths (letters) of records as columns: no string or object per record. */
+export interface RecordKeys extends RecordIds {
   readonly lengths: Float64Array;
 }
 
@@ -115,23 +116,28 @@ export function recordKeyAt(keys: RecordKeys, i: number): RecordKey {
   return { id: recordId(keys, i), length: keys.lengths[i]! };
 }
 
-/** The columns of records given as IDs and lengths (the FakeScanner and the fake engine; tests). An ID must not hold LF. */
-export function recordKeys(records: readonly RecordKey[]): RecordKeys {
-  const ids = records.map((record) => {
-    if (record.id.includes('\n')) throw new Error(`the ID ${JSON.stringify(record.id)} holds LF`);
-    return idEncoder.encode(record.id);
+/** The columns of IDs given as strings (`recordKeys`; tests). An ID must not hold LF. */
+export function recordIds(ids: readonly string[]): RecordIds {
+  const encoded = ids.map((id) => {
+    if (id.includes('\n')) throw new Error(`the ID ${JSON.stringify(id)} holds LF`);
+    return idEncoder.encode(id);
   });
-  const idBytes = new Uint8Array(ids.reduce((sum, id) => sum + id.length + 1, 0));
-  const idEnds = new Float64Array(records.length);
+  const idBytes = new Uint8Array(encoded.reduce((sum, id) => sum + id.length + 1, 0));
+  const idEnds = new Float64Array(ids.length);
   let at = 0;
-  ids.forEach((id, i) => {
+  encoded.forEach((id, i) => {
     idBytes.set(id, at);
     at += id.length;
     idBytes[at] = LF;
     idEnds[i] = at;
     at += 1;
   });
-  return { count: records.length, idBytes, idEnds, lengths: Float64Array.from(records, (record) => record.length) };
+  return { count: ids.length, idBytes, idEnds };
+}
+
+/** The columns of records given as IDs and lengths (the FakeScanner and the fake engine; tests). An ID must not hold LF. */
+export function recordKeys(records: readonly RecordKey[]): RecordKeys {
+  return { ...recordIds(records.map((record) => record.id)), lengths: Float64Array.from(records, (record) => record.length) };
 }
 
 /** The records of the columns as IDs and lengths, one object each: for tests and short lists only. */
@@ -215,19 +221,34 @@ export interface RecordKey {
  * *inputs*, `shown_id`): `AB000001.1` of `>gb|AB000001.1| ...`, the first two columns of outfmt 6
  * and 7. A subject that the engine finds as a query is shown as that query in every output of the run, its ID and its
  * letters: the run reports it (ABI v2 §9 *found*; decisions D-53-1 and D-53-2), and `withFoundSubjects` puts its ID in
- * place of the one read before the search and its letters in `subjectLengths`. A run without them shows each record's
+ * `foundIds` and its letters in `subjectLengths`. `shownId` reads the ID of a record. A run without them shows each record's
  * ID (`RecordKey.id`). A run of `-db` has no subject records: `subject` is empty, and a hit's `s_idx` is its subject's
  * OID in the database, whose IDs the outputs show (ABI v2 §8).
  */
 export interface ShownIds {
-  readonly query: readonly string[];
-  readonly subject: readonly string[];
+  /** The IDs read before the search, as columns: a run may have millions of records. */
+  readonly query: RecordIds;
+  readonly subject: RecordIds;
+  /** The ID of each subject record that the run found as a query, by the record's index, in place of its ID in `subject`. */
+  readonly foundIds?: Readonly<Record<number, string>>;
   /**
    * The letters that every output of the run shows for a subject record that it found as a query, by the record's
    * index: the found query's (outfmt 6 `slen`, outfmt 0 `Length=`), in place of the record's own `RecordKey.length`.
    * Absent where the run found none, and in a run saved before decision D-53-2 (2026-12-17).
    */
   readonly subjectLengths?: Readonly<Record<number, number>>;
+}
+
+/** The ID that the outputs of a run show for record `index` of its query or subject; undefined where `shown` has no such record. */
+export function shownId(shown: ShownIds, role: InputRole, index: number): string | undefined {
+  const ids = shown[role];
+  if (!Number.isInteger(index) || index < 0 || index >= ids.count) return undefined;
+  return (role === 'subject' ? shown.foundIds?.[index] : undefined) ?? recordId(ids, index);
+}
+
+/** The IDs of `shownId` for every record of the query or the subject, in order: for tests and short lists only. */
+export function shownIdList(shown: ShownIds, role: InputRole): string[] {
+  return Array.from({ length: shown[role].count }, (_, i) => shownId(shown, role, i)!);
 }
 
 /**
@@ -247,16 +268,16 @@ export interface FoundSubject {
  */
 export function withFoundSubjects(shown: ShownIds, found: readonly FoundSubject[]): ShownIds {
   if (found.length === 0) return shown;
-  const subject = [...shown.subject];
+  const foundIds: Record<number, string> = { ...shown.foundIds };
   const subjectLengths: Record<number, number> = { ...shown.subjectLengths };
   for (const { index, shownId, length } of found) {
-    if (!Number.isInteger(index) || index < 0 || index >= subject.length) {
+    if (!Number.isInteger(index) || index < 0 || index >= shown.subject.count) {
       throw new Error(`the run reported the found subject ${index}, which is no record of its subject`);
     }
-    subject[index] = shownId;
+    foundIds[index] = shownId;
     subjectLengths[index] = length;
   }
-  return Object.freeze({ query: shown.query, subject: Object.freeze(subject), subjectLengths: Object.freeze(subjectLengths) });
+  return Object.freeze({ ...shown, foundIds: Object.freeze(foundIds), subjectLengths: Object.freeze(subjectLengths) });
 }
 
 /**

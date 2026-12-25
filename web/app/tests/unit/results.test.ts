@@ -2,7 +2,7 @@
 // sorting and filtering with engine values, the limits and the orientation, the
 // approved difference from NCBI BLAST+ of a local subject's genetic code, and the ResultsBrowser's selection by HSP identity.
 import { describe, expect, it, vi } from 'vitest';
-import { ARCHIVE_STREAM, CUSTOM_OUTPUT, recordKeys, type MessagePlace, type StoredOutput } from 'losat/domain';
+import { ARCHIVE_STREAM, CUSTOM_OUTPUT, recordIds, recordKeys, type MessagePlace, type StoredOutput } from 'losat/domain';
 import { RunCancelledError, type HspRecord, type ProgramDescription } from 'losat/ports';
 import { NotMadeError, type AppState, type Coordinator, type MadeOutput, type RunView, type ToolRunView } from '../../src/application/coordinator';
 import { developmentBuildNote, noHspReason, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
@@ -1575,7 +1575,7 @@ describe('ResultsBrowser', () => {
   // line WQA's sweep, D7, 2026-11-19: a run of -parse_deflines names its records by the IDs that its
   // outputs show (the run record's shownIds), in the query list and in the filters.
   it('lists and filters the records of a -parse_deflines run by the IDs that the outputs show', async () => {
-    const { results } = setup({ record: { shownIds: { query: ['AB000001.1', 'AB000002.1'], subject: ['NP_1.1', 'NP_2.1', 'NP_3.1'] } } });
+    const { results } = setup({ record: { shownIds: { query: recordIds(['AB000001.1', 'AB000002.1']), subject: recordIds(['NP_1.1', 'NP_2.1', 'NP_3.1']) } } });
     await results.open('r1');
     expect(results.state.get().queries.map((q) => q.id)).toEqual(['AB000001.1', 'AB000002.1']);
     results.setFilters({ queryText: 'ab000002' });
@@ -1588,7 +1588,7 @@ describe('ResultsBrowser', () => {
   // that query in every row; the Engine worker puts the found query's ID into the run's shownIds (ABI v2 §9 *found*), and
   // the app names the subject by it, as the rows do.
   it('names a subject that the run found as a query by the found query\'s ID', async () => {
-    const shownIds = { query: ['KCW91004.1'], subject: ['kco1', 'KCW91004.1', 'kcb3'] };
+    const shownIds = { query: recordIds(['KCW91004.1']), subject: recordIds(['kco1', 'KCW91004', 'kcb3']), foundIds: { 1: 'KCW91004.1' } };
     const { results, view } = setup({ record: { shownIds } });
     await results.open('r1');
     expect(recordName('KCW91004', 'subject', 1, view.record.shownIds)).toBe('KCW91004.1');
@@ -1602,7 +1602,12 @@ describe('ResultsBrowser', () => {
   // query with the found query's letters (outfmt 6 slen, outfmt 0 Length=: 960 for the record gb|KCW91004| of 360); the
   // run's shownIds keep them (ABI v2 §9 *found*), and the app shows and sorts the subject by them, as the outputs do.
   it("shows a subject that the run found as a query with the found query's letters", async () => {
-    const shownIds = { query: ['KCW91004.1', 'q1'], subject: ['kco1', 'KCW91004.1', 'kcb3'], subjectLengths: { 1: 960 } };
+    const shownIds = {
+      query: recordIds(['KCW91004.1', 'q1']),
+      subject: recordIds(['kco1', 'KCW91004', 'kcb3']),
+      foundIds: { 1: 'KCW91004.1' },
+      subjectLengths: { 1: 960 },
+    };
     const { results, view } = setup({ record: { shownIds } });
     await results.open('r1');
     const lengths = () => new Map(results.state.get().subjects.map((s) => [s.sIdx, s.length]));
@@ -1614,7 +1619,7 @@ describe('ResultsBrowser', () => {
     // The run's header (ResultsPanel's results-subject-length) reads it with the same function.
     expect(subjectLength(500, 1, view.record.shownIds)).toBe(960);
     expect(subjectLength(500, 0, view.record.shownIds)).toBe(500);
-    expect(subjectLength(500, 1, { query: [], subject: [] })).toBe(500);
+    expect(subjectLength(500, 1, { query: recordIds([]), subject: recordIds([]) })).toBe(500);
     expect(subjectLength(500, 1, undefined)).toBe(500);
   });
 

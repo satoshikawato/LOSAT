@@ -647,9 +647,9 @@ function cutValues(page: Page, table: 'subject-table' | 'hsp-table'): Promise<st
  * a header or a cell of the rows drawn that reaches past the table's box; of these and the columns of
  * numbers, a word of a header that breaks or reaches past its header, a sort mark that is not on the
  * line of its header's last word, and a value that its column cuts. The Descriptions' key columns are
- * #, Subject ID, Max Score, E value and Per. Ident, after the check box where the run has one (a search
- * of FASTA subjects); the Subject ID column holds 12ch without check boxes and at least 8ch with them
- * (the callers check it), and a longer ID ends in an ellipsis.
+ * #, Subject ID, Max Score, E value and Per. Ident, after the check box that every run's rows have; on a
+ * phone the Subject ID column holds 12ch where the mark, #, Max Score and E value leave it room and at
+ * least 8ch otherwise (the callers check it), and a longer ID ends in an ellipsis.
  */
 const keyColumnsCut = (page: Page) => columnsCut(page, 'subject-table', ['order', 'sseqid', 'maxscore', 'evalue', 'pident']);
 async function columnsCut(page: Page, table: 'subject-table' | 'hsp-table', key: readonly string[]): Promise<string[]> {

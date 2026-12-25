@@ -1,11 +1,13 @@
 // The letters of the records of this session's runs, for the extraction of sequences (`ReadResidues`, domain/extraction.ts):
 // a query or a subject from the FASTA that the run keeps (`InputSnapshot.bytes`), read by the engine's reader in the Data
-// worker. Their titles come from the same place: the definition lines in the run's input. The subjects of a `-db` run are
-// in its database, which is not read here (no extraction is offered for them).
+// worker; a subject of a `-db` run from the files of its database, read by blastdbcmd (`Coordinator.lettersTurn`). Their
+// titles come from the same places: the definition lines in the run's input, and those blastdbcmd gives with the letters.
 import { recordMismatch, recordReadings, type FastaReader, type InputRole, type RecordKey } from 'losat/domain';
-import { firstWord, type ReadResidues, type ResidueRequest } from '../domain/extraction';
+import { databaseRuns } from '../domain/database-letters';
+import { firstWord, type ReadResidues, type RecordTitle, type ResidueRequest } from '../domain/extraction';
 import type { RunRecord, RunSnapshot } from '../domain/run';
 import type { DataGateway, DatasetStore, InputIndex, ResidueRead } from '../ports/data';
+import type { LettersTurn } from './coordinator';
 
 /**
  * The Data worker is given readings of inputs together up to this many bytes, so that one reading at most is copied beyond
@@ -17,20 +19,27 @@ const READINGS = 1_000;
 export interface ResidueSources {
   /** A search run of this session. */
   readonly run: (runId: string) => { readonly snapshot: RunSnapshot; readonly record: RunRecord } | undefined;
+  /** `Coordinator.lettersTurn`. */
+  readonly lettersTurn: (runId: string, signal?: AbortSignal) => Promise<LettersTurn>;
   readonly data: Pick<DataGateway, 'indexInput' | 'openResidues' | 'nextResidues' | 'closeResidues'>;
 }
 
 /** The letters and the titles of this session's runs for one file. */
 export interface RunResidues {
   readonly read: ReadResidues;
+  /** Ends the reading, and gives the engine back; whoever made it calls it when the file is written or has failed. */
+  close(): void;
 }
 
 /**
  * The letters and the titles of this session's runs for one file. The requests that a call names one after another on one
- * input, by rising position, are read together: in one pass where the input is read whole (`recordReadings`). `signal` ends
- * the reading with the signal's reason.
+ * input, by rising position, are read together: in one pass where the input is read whole (`recordReadings`), and in as few
+ * runs of blastdbcmd as its database needs (`databaseRuns`). The first subject of a database takes the engine, after a run
+ * that has it, and keeps it until `close`: the file does not wait again for the runs in the queue. `signal` ends the
+ * reading, and the wait for the engine too, with the signal's reason.
  */
 export function openRunResidues(sources: ResidueSources, signal?: AbortSignal): RunResidues {
+  let turn: Promise<LettersTurn> | undefined;
   const whole = wholeInputs();
   return {
     async *read(requests, onTitle) {
@@ -46,9 +55,22 @@ export function openRunResidues(sources: ResidueSources, signal?: AbortSignal): 
       let next = 0;
       for (const together of byInput(requests)) {
         signal?.throwIfAborted();
+        const { runId, source } = together[0]!;
         const first = next;
         next += together.length;
-        const titleOf = (k: number, title: Uint8Array): void => onTitle?.(first + k, title);
+        const titleOf = (k: number, title: RecordTitle): void => onTitle?.(first + k, title);
+        if (source === 'database') {
+          if (readings.length > 0) yield* given();
+          let titled = 0;
+          const runs = databaseRuns(together.map(({ position, length, id, intervals }) => ({ oid: position, length, id, intervals })));
+          for await (const { letters, titles } of (await (turn ??= sources.lettersTurn(runId, signal))).read(runId, runs)) {
+            signal?.throwIfAborted();
+            // The runs have the requests in their order; a request of a long sequence has several runs, and its title comes with the first.
+            for (; titled < together.length && titles.has(together[titled]!.position); titled++) titleOf(titled, titles.get(together[titled]!.position)!);
+            yield letters;
+          }
+          continue;
+        }
         for await (const reading of inputReadings(sources, together, whole, titleOf, signal)) {
           readings.push(reading);
           bytes += sizeOf(reading.bytes);
@@ -56,6 +78,10 @@ export function openRunResidues(sources: ResidueSources, signal?: AbortSignal): 
         }
       }
       if (readings.length > 0) yield* given();
+    },
+    close() {
+      // A turn that is still waited for is ended by the signal, or here when it comes.
+      void turn?.then((given) => given.end()).catch(() => undefined);
     },
   };
 }
@@ -86,7 +112,7 @@ function readingsBlob(readings: readonly Reading[]): { readonly blob: Blob; read
   return { blob: new Blob(parts), reads };
 }
 
-/** The requests on one input together, in their order. */
+/** The requests on one input or database together, in their order. */
 function* byInput(requests: readonly ResidueRequest[]): Generator<readonly ResidueRequest[], void, void> {
   for (let at = 0, end = 0; at < requests.length; at = end) {
     const { runId, source } = requests[at]!;

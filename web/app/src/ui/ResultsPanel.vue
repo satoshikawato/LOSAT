@@ -214,7 +214,7 @@ const downloadJobs = computed(() =>
 /** What the text made from the loaded run's archive for the results screen waits for while its job is in the queue (`alignmentsWaiting`). */
 const madeWaiting = computed(() => {
   const runId = loaded.value?.run.snapshot.runId;
-  return runId === undefined ? undefined : alignmentsWaiting(runId, app.value.runs, app.value.formats);
+  return runId === undefined ? undefined : alignmentsWaiting(runId, app.value.runs, app.value.formats, app.value.letters);
 });
 /**
  * The job that makes the text of the loaded run's archive for the results screen, while it is queued or making

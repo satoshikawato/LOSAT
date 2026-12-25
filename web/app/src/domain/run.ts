@@ -248,6 +248,13 @@ export interface RunRecord {
     readonly query?: readonly RecordKey[];
     readonly subject?: readonly RecordKey[];
   };
+  /**
+   * A run of `-db`: whether the argv's list (`-seqidlist`, `-taxids`, ...) restricted the database, as the engine that
+   * applied it said (ABI v2 §9 *database*; `RuntimeInfo.databaseListApplied`). It decides which definition line of a
+   * database sequence gives the title that the run's outputs show, and so the title that the files written from the run
+   * give it. Absent for a run of `-subject` and for a run saved before the engine said it.
+   */
+  readonly databaseListApplied?: boolean;
 }
 
 /**

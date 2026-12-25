@@ -24,20 +24,26 @@ describe('waitingFor', () => {
   const run = (number: number, status: RunStatus) => ({ snapshot: { number }, status }) as unknown as AnyRunView;
   it('names the output being made, else the run that has the engine', () => {
     const runs = [run(1, 'completed'), run(2, 'running'), run(3, 'queued')];
-    expect(waitingFor(runs, undefined)).toBe('Waiting for run 2');
-    expect(waitingFor(runs, [{ runId: 'r1', runNumber: 1, value: '5' }])).toBe('Waiting for run 2');
+    expect(waitingFor(runs, undefined, undefined)).toBe('Waiting for run 2');
+    expect(waitingFor(runs, [{ runId: 'r1', runNumber: 1, value: '5' }], undefined)).toBe('Waiting for run 2');
     const making = [{ runId: 'r1', runNumber: 1, value: '6 qseqid', startedAt: 10 }, { runId: 'r1', runNumber: 1, value: '5' }];
-    expect(waitingFor([run(1, 'completed'), run(3, 'queued')], making)).toBe('Waiting for outfmt 6 qseqid of run 1');
+    expect(waitingFor([run(1, 'completed'), run(3, 'queued')], making, [{ runId: 'r1', runNumber: 1, startedAt: 5 }])).toBe('Waiting for outfmt 6 qseqid of run 1');
+  });
+  // Line WPUB-SEQDL item SEQDL-DB: the Download of a database's subjects reads them with the engine, between the runs.
+  it("names the run whose database's sequences are being read", () => {
+    const runs = [run(1, 'completed'), run(2, 'queued')];
+    expect(waitingFor(runs, undefined, [{ runId: 'r1', runNumber: 1, startedAt: 5 }])).toBe('Waiting for the sequences of run 1');
+    expect(waitingFor(runs, [{ runId: 'r1', runNumber: 1, value: '5' }], [{ runId: 'r1', runNumber: 1, startedAt: 5 }])).toBe('Waiting for the sequences of run 1');
   });
   // Line WPUB's DECISIONS 66 (Owner 2026-12-22): the outfmt 0 text that the results screen reads
   // (`Coordinator.alignments`) is no output of the run.
   it('names the alignments being made for the results screen as such', () => {
     const making = [{ runId: 'r1', runNumber: 1, value: '0', alignments: true as const, startedAt: 10 }];
-    expect(waitingFor([run(1, 'completed'), run(3, 'queued')], making)).toBe('Waiting for the alignments of run 1');
+    expect(waitingFor([run(1, 'completed'), run(3, 'queued')], making, undefined)).toBe('Waiting for the alignments of run 1');
   });
   it('is undefined while nothing has the engine', () => {
-    expect(waitingFor([run(1, 'completed'), run(2, 'queued')], [{ runId: 'r1', runNumber: 1, value: '5' }])).toBeUndefined();
-    expect(waitingFor([], [])).toBeUndefined();
+    expect(waitingFor([run(1, 'completed'), run(2, 'queued')], [{ runId: 'r1', runNumber: 1, value: '5' }], [{ runId: 'r1', runNumber: 1 }])).toBeUndefined();
+    expect(waitingFor([], [], [])).toBeUndefined();
   });
 });
 
@@ -47,17 +53,21 @@ describe('alignmentsWaiting', () => {
   const run = (number: number, status: RunStatus) => ({ snapshot: { number }, status }) as unknown as AnyRunView;
   const queued = { runId: 'r1', runNumber: 1, value: '0', alignments: true as const };
   it('says what the queued alignments of the run wait for', () => {
-    expect(alignmentsWaiting('r1', [run(1, 'completed'), run(2, 'running')], [queued])).toBe('Waiting for run 2');
+    expect(alignmentsWaiting('r1', [run(1, 'completed'), run(2, 'running')], [queued], undefined)).toBe('Waiting for run 2');
     const other = { runId: 'r3', runNumber: 3, value: '5', startedAt: 10 };
-    expect(alignmentsWaiting('r1', [run(1, 'completed'), run(3, 'completed')], [other, queued])).toBe('Waiting for outfmt 5 of run 3');
+    expect(alignmentsWaiting('r1', [run(1, 'completed'), run(3, 'completed')], [other, queued], undefined)).toBe('Waiting for outfmt 5 of run 3');
+    // Line WPUB-SEQDL item SEQDL-DB: the letters of a -db run's database read for a Download have the engine.
+    expect(alignmentsWaiting('r1', [run(1, 'completed'), run(3, 'completed')], [queued], [{ runId: 'r3', runNumber: 3, startedAt: 10 }])).toBe(
+      'Waiting for the sequences of run 3',
+    );
   });
   it('is undefined while they have the engine, for another run, and when they are not asked', () => {
-    expect(alignmentsWaiting('r1', [run(1, 'completed'), run(2, 'queued')], [{ ...queued, startedAt: 10 }])).toBeUndefined();
-    expect(alignmentsWaiting('r2', [run(1, 'completed'), run(2, 'running')], [queued])).toBeUndefined();
-    expect(alignmentsWaiting('r1', [run(1, 'completed'), run(2, 'running')], [{ runId: 'r1', runNumber: 1, value: '0' }])).toBeUndefined();
-    expect(alignmentsWaiting('r1', [run(1, 'completed')], undefined)).toBeUndefined();
+    expect(alignmentsWaiting('r1', [run(1, 'completed'), run(2, 'queued')], [{ ...queued, startedAt: 10 }], undefined)).toBeUndefined();
+    expect(alignmentsWaiting('r2', [run(1, 'completed'), run(2, 'running')], [queued], undefined)).toBeUndefined();
+    expect(alignmentsWaiting('r1', [run(1, 'completed'), run(2, 'running')], [{ runId: 'r1', runNumber: 1, value: '0' }], undefined)).toBeUndefined();
+    expect(alignmentsWaiting('r1', [run(1, 'completed')], undefined, undefined)).toBeUndefined();
   });
   it('says Waiting while nothing has the engine yet', () => {
-    expect(alignmentsWaiting('r1', [run(1, 'completed')], [queued])).toBe('Waiting');
+    expect(alignmentsWaiting('r1', [run(1, 'completed')], [queued], undefined)).toBe('Waiting');
   });
 });

@@ -28,6 +28,10 @@ LIB = "pub mod a;\n"
 CODE = "a.rs"  # under LOSAT/src, reached from lib.rs, not an owner, not in db-u32's scope
 FAMILIES = ("ncbi-env", "os-text", "direct-io", "db-u32", "web-wait", "batch-driver", "scope")
 OWNERS_HEADER = "entry\tname\treason\tcase\n"  # LOSAT/tests/scope_owners.tsv with no row
+# The fixtures' one source root. Paths under it are written from this name: the crate split's move
+# script rewrites a literal `LOSAT/src/<moved file>` in tracked text to `LOSAT/core/src/...`, and a
+# fixture of one crate must keep its files under LOSAT/src.
+SRC = "LOSAT/src"
 
 
 def write(root: Path, rel: str, text: str) -> None:
@@ -980,7 +984,7 @@ class BatchDriver(unittest.TestCase):
                 })
                 code, out = batch_run(root, [])
                 self.assertEqual(code, 2, out)
-                self.assertIn(f"LOSAT/src/blastinput/{owner}.rs:1", out)
+                self.assertIn(f"{SRC}/blastinput/{owner}.rs:1", out)
 
     def test_a_name_inside_a_longer_name_is_not_a_site(self) -> None:
         # As the old checker's leading `\b` decided: a word character before the name (`_`, a
@@ -1195,7 +1199,7 @@ class BatchDriverRatchet(unittest.TestCase):
                 self.assertEqual(code, 1, out)
                 (line,) = self.unexpected(out)
                 self.assertIn("move the code onto the one batch driver", line)
-                self.assertIn("(LOSAT/src/blastinput/batch_run.rs)", line)
+                self.assertIn(ratchet.FAMILY_BY_NAME["batch-driver"].advice, line)
         line = self.unexpected(batch_run(self.root, cases["above the row"][0])[1])[0]
         self.assertIn("under policy reasons, raise the row", line)
         self.assertIn("name the pull request (`#<number>`) or branch at the start of the row's "
@@ -1888,7 +1892,7 @@ class Base(unittest.TestCase):
                               f"{closed} (its counts may only fall), and its A sites, summed over "
                               f"the files, rose from 2 in the tree at the base {base} to 3 here",
                               out)
-                self.assertIn("go through the owner (LOSAT/src/blastinput/ncbi_environment.rs",
+                self.assertIn(f"go through the owner ({ratchet.FAMILY_BY_NAME['ncbi-env'].owner_text})",
                               out)
         code, out = self.check_rows([row(3, 3)], base, SHRINK)
         self.assertEqual(out.count("UNEXPECTED"), 1, out)  # the row itself has room
@@ -2022,7 +2026,8 @@ class Base(unittest.TestCase):
         write(self.root, web, wait)
         base = self.commit(tsv(rows, policies))
         self.assertEqual(ratchet.walked([ratchet.FAMILY_BY_NAME[name] for name in policies]),
-                         ["LOSAT/src", "LOSAT/tests/scope_owners.tsv", "web/app/tests"])
+                         ["LOSAT/core/src", "LOSAT/src", "LOSAT/tests/scope_owners.tsv",
+                          "web/app/tests"])
         code, out = self.check_rows(rows, base, policies)
         self.assertEqual(code, 0, out)
         self.assertNotIn("UNEXPECTED", out)
@@ -2035,6 +2040,40 @@ class Base(unittest.TestCase):
                      "web-wait\t-\twaitForTimeout\tfound=2 base=1"):
             self.assertIn(f"UNEXPECTED\t{line}\t", out)
         self.assertEqual(out.count("UNEXPECTED"), 3, out)
+
+    def test_a_base_from_before_the_crate_split(self) -> None:
+        # The base has one root; here the core modules are under LOSAT/core/src (git sees each
+        # move as a rename). The families name their files as this tree has them
+        # (`LOSAT/core/src/seqdb/`, the owner `LOSAT/core/src/blastinput/ncbi_environment.rs`):
+        # the base's files are judged at the same paths under LOSAT/src, so the scope and the
+        # owner stay what they were and an unchanged tree passes.
+        db = "fn f(n: u64) {\n    let a = n as u32;\n    let b = n as u32;\n}\n"
+        env = "fn e() {\n    std::env::var(\"B\");\n}\n"
+        self.src("lib.rs", LIB + "pub mod seqdb;\npub mod blastinput;\n")
+        self.src("seqdb/mod.rs", db)
+        self.src("blastinput/mod.rs", "pub mod ncbi_environment;\n")
+        self.src("blastinput/ncbi_environment.rs", env)
+        policies = {"ncbi-env": "shrink-only", "db-u32": "shrink-only"}
+        db_row = "db-u32\t{}/seqdb/mod.rs\tas u32\t2\t2\t"
+        base = self.commit(tsv([row(), db_row.format(SRC)], policies))
+        (self.root / "LOSAT/core/src").mkdir(parents=True)
+        for module in ("seqdb", "blastinput"):
+            git(self.root, "mv", f"{SRC}/{module}", f"LOSAT/core/src/{module}")
+        write(self.root, "LOSAT/core/src/lib.rs", "pub mod seqdb;\npub mod blastinput;\n")
+        self.src("lib.rs", LIB)
+        git(self.root, "add", "-A")
+        rows = [row(), db_row.format("LOSAT/core/src")]
+        self.assertEqual(run(self.root, tsv(rows, policies))[0], 0)
+        code, out = self.check_rows(rows, base, policies)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("UNEXPECTED", out)
+        # The base is counted: a site more in the moved file still fails.
+        write(self.root, "LOSAT/core/src/seqdb/mod.rs", db + "fn g(n: u64) -> u32 {\n    n as u32\n}\n")
+        code, out = self.check_rows(rows, base, policies)
+        self.assertEqual(code, 1, out)
+        self.assertIn("UNEXPECTED\tdb-u32\tLOSAT/core/src/seqdb/mod.rs\tas u32\tfound=3 listed=2\t", out)
+        self.assertIn("UNEXPECTED\tdb-u32\t-\tas u32\tfound=3 base=2\t", out)
+        self.assertEqual(out.count("UNEXPECTED"), 2, out)
 
     def test_the_base_tree_is_counted_with_the_base_lists_exemptions(self) -> None:
         # 2 loops at the base, 1 of them exempted: 1 site under a row of 2; a third loop fails.

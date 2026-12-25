@@ -278,7 +278,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Iterator, Mapping, Sequence
@@ -292,6 +292,7 @@ from check_program_edges import (  # noqa: E402  (a sibling checker: one masking
     walk_modules,
 )
 import check_scope_sites as scope_sites  # noqa: E402  (the finder of family `scope`)
+import source_roots  # noqa: E402  (the Rust source roots: LOSAT/src, LOSAT/core/src once split)
 
 LIST_NAME = "owner_sites.tsv"
 LIST_HEADER = ("family", "file", "key", "count", "frozen", "case")
@@ -1091,7 +1092,7 @@ def under(rel: str, paths: Sequence[str]) -> str | None:
 @dataclass(frozen=True)
 class Family:
     name: str
-    # A key of WALKS: "rs", every .rs under LOSAT/src; "ts", every .ts under web/app/tests.
+    # A key of WALKS: "rs", every .rs under the Rust source roots; "ts", every .ts under web/app/tests.
     language: str
     scope: tuple[str, ...]  # from the repository root; a directory ends in `/`; empty: all
     # owner file, or directory ending in `/` (every file under it) -> the keys it owns (empty:
@@ -1121,6 +1122,17 @@ class Family:
         """The keys that the owners own in `rel` (empty: every key), or None (not an owner)."""
         at = under(rel, tuple(self.owners))
         return None if at is None else self.owners[at]
+
+    def in_tree(self, root: Path) -> Family:
+        """The family with its scope and owners as the tree at `root` names their files
+        (`source_roots.in_tree`): they are written as this tree has them (`LOSAT/core/src/seqdb/`
+        once the crate is split), and a tree with one root (a pull request's base from before the
+        split) has the same files under `LOSAT/src`."""
+        scope = tuple(source_roots.in_tree(root, path) for path in self.scope)
+        owners = {source_roots.in_tree(root, path): keys for path, keys in self.owners.items()}
+        if scope == self.scope and owners == self.owners:
+            return self
+        return replace(self, scope=scope, owners=owners)
 
 
 # The keys of `direct-io` that its owners own: all but `print` (the print macros).
@@ -1300,24 +1312,27 @@ def crate_roots(src_root: Path) -> list[str]:
 
 
 def rust_code(root: Path) -> Iterator[tuple[str, str, Callable[[], Text]]]:
-    """Every .rs under LOSAT/src that is not test code as a whole: (path from the repository
-    root, text, a loader of its parsed Text). A file no crate root reaches is code unless it is
-    named `*_tests.rs` or `tests.rs`."""
-    src_root = root / RUST_SRC
-    if not (src_root / "lib.rs").is_file():
-        raise ValueError(f"{src_root}: no lib.rs (is --root the repository root?)")
-    sources, contexts, existing = walk_modules(src_root, roots=crate_roots(src_root))
-    for rel in sorted(existing):
-        ctx = contexts.get(rel)
-        if ctx.test if ctx is not None else is_test_file_name(rel):
-            continue
-        text = sources[rel].text if rel in sources else read_utf8(src_root / rel)
+    """Every .rs under the Rust source roots (`source_roots.roots`: LOSAT/src, and LOSAT/core/src
+    once the crate is split) that is not test code as a whole: (path from the repository root,
+    text, a loader of its parsed Text). Each root's module tree is walked from its own crate
+    roots; a file no crate root reaches is code unless it is named `*_tests.rs` or `tests.rs`."""
+    if not (root / RUST_SRC / "lib.rs").is_file():
+        raise ValueError(f"{root / RUST_SRC}: no lib.rs (is --root the repository root?)")
+    for top in source_roots.roots(root):
+        src_root = root / top
+        sources, contexts, existing = walk_modules(src_root, roots=crate_roots(src_root), label=top)
+        for rel in sorted(existing):
+            ctx = contexts.get(rel)
+            if ctx.test if ctx is not None else is_test_file_name(rel):
+                continue
+            text = sources[rel].text if rel in sources else read_utf8(src_root / rel)
 
-        def load(rel: str = rel, text: str = text) -> Text:
-            source = sources.get(rel) or SourceFile(rel, text)
-            return Text.rust(f"{RUST_SRC}/{rel}", source)
+            def load(rel: str = rel, text: str = text, top: str = top,
+                     sources: dict[str, SourceFile] = sources) -> Text:
+                source = sources.get(rel) or SourceFile(rel, text)
+                return Text.rust(f"{top}/{rel}", source)
 
-        yield f"{RUST_SRC}/{rel}", text, load
+            yield f"{top}/{rel}", text, load
 
 
 def web_tests(root: Path) -> Iterator[tuple[str, str, Callable[[], Text]]]:
@@ -1332,17 +1347,18 @@ def web_tests(root: Path) -> Iterator[tuple[str, str, Callable[[], Text]]]:
         yield path, text, load
 
 
-# Each language's walk: the directory it reads (from the repository root) and the walk itself.
-WALKS: dict[str, tuple[str, Callable[[Path], Iterator[Code]]]] = {
-    "rs": (RUST_SRC, rust_code),
-    "ts": (WEB_TESTS, web_tests),
+# Each language's walk: the directories it reads (from the repository root; a pull request's
+# base is read with those it has) and the walk itself.
+WALKS: dict[str, tuple[tuple[str, ...], Callable[[Path], Iterator[Code]]]] = {
+    "rs": (tuple(top for top, _, _, _ in source_roots.ROOTS), rust_code),
+    "ts": ((WEB_TESTS,), web_tests),
 }
 
 
 def walked(families: Sequence[Family]) -> list[str]:
     """The paths (from the repository root) that `count` reads for `families`: the directory of
     each one's walk and its own data (`Family.data`), sorted."""
-    return sorted({WALKS[family.language][0] for family in families}
+    return sorted({top for family in families for top in WALKS[family.language][0]}
                   | {path for family in families for path in family.data})
 
 
@@ -1371,7 +1387,7 @@ def count(
     counts: dict[Key, Count] = {}
     used: dict[ExemptKey, int] = {}
     for language, (_, files) in WALKS.items():
-        mine = [family for family in families if family.language == language]
+        mine = [family.in_tree(root) for family in families if family.language == language]
         if not mine:
             continue
         code = list(files(root))

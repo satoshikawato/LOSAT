@@ -527,6 +527,30 @@ class NamesTests(unittest.TestCase):
             self.assertIn("no lib.rs", out)
 
 
+class FileNameTests(unittest.TestCase):
+    def test_a_file_of_the_core_crate_keeps_its_root(self) -> None:
+        # LOSAT/src files are named under LOSAT/src, a core file from the repository root: the two
+        # crate roots stay two files, and a private `fn` of a core module reaches only that
+        # module of the core crate.
+        self.assertEqual(ratchet.under_src("LOSAT/src/seqid/relation.rs"), "seqid/relation.rs")
+        core = "LOSAT/core/src/seqid/relation.rs"
+        self.assertEqual(ratchet.under_src(core), core)
+        self.assertEqual(ratchet.repo_path(core), core)
+        self.assertEqual(ratchet.repo_path("seqid/relation.rs"), "LOSAT/src/seqid/relation.rs")
+        for rel, module in (("lib.rs", ""), ("a/b/mod.rs", "a/b"), ("LOSAT/core/src/lib.rs", "LOSAT/core/src"),
+                            ("LOSAT/core/src/a/b.rs", "LOSAT/core/src/a/b"),
+                            ("LOSAT/core/src/a/b/mod.rs", "LOSAT/core/src/a/b")):
+            with self.subTest(rel=rel):
+                self.assertEqual(ratchet.module_of(rel), module)
+        self.assertEqual(ratchet.region_of(core, None), "LOSAT/core/src/seqid/relation")
+        self.assertEqual(ratchet.region_of(core, "super"), "LOSAT/core/src/seqid")
+        self.assertEqual(ratchet.region_of("LOSAT/core/src/seqid.rs", "super"), "LOSAT/core/src")
+        self.assertEqual(ratchet.region_of("seqid.rs", "super"), None)
+        self.assertTrue(ratchet.in_module(core, "LOSAT/core/src/seqid"))
+        self.assertFalse(ratchet.in_module("seqid/relation.rs", "LOSAT/core/src/seqid"))
+        self.assertFalse(ratchet.in_module(core, "seqid"))
+
+
 class NarrowedTests(unittest.TestCase):
     def test_the_rows_that_take_sites_out_of_the_count(self) -> None:
         # What `check_owner_sites.py --base` reports for the owners' table (its Base class runs

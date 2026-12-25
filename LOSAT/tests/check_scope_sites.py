@@ -123,6 +123,12 @@ reaches, and in the other files an item, statement, field or match arm under a `
 defines no counted name. `LOSAT/tests/` and the other crates of the repository are not read: these
 items live in crate-private modules, which they cannot reach.
 
+Files are named by their path under `LOSAT/src` (`seqid/relation.rs`, as `scope_owners.tsv`'s
+`not-a-site file.rs:Type` rows name them), and a file under another Rust source root
+(`LOSAT/core/src` once the crate is split: `source_roots.py`) by its path from the repository root
+(`LOSAT/core/src/seqid/relation.rs`), so that the crate roots of the two crates stay two files. A
+`fn` private to a module of the core crate can be called from that module of the core crate only.
+
 `scope_owners.tsv` is the family's data, so `check_owner_sites.py --base <commit>` compares it with
 its copy at that commit as it compares the list (`compare`): an added `not-a-site`, `owner` or
 `typed` row takes sites out of the count (a `typed` row leaves its name counted only on the
@@ -152,6 +158,7 @@ from typing import Callable, Iterator, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_program_edges as program_edges  # noqa: E402  (masking and the test spans of a file)
+import source_roots  # noqa: E402  (the Rust source roots: LOSAT/src, LOSAT/core/src once split)
 
 CRATE = "LOSAT"
 SRC = "src"
@@ -446,7 +453,7 @@ class Method:
     """A `fn` of an owner's block."""
     name: str
     owner: str
-    file: str  # under LOSAT/src
+    file: str  # under LOSAT/src, or from the repository root under another root (`under_src`)
     line: int
     region: str | None  # the module (path under LOSAT/src) it can be called from; None: anywhere
 
@@ -478,10 +485,14 @@ class Derived:
 
 def module_of(rel: str) -> str:
     """The module path of a file under LOSAT/src (`a/b.rs`, `a/b/mod.rs` -> `a/b`; a crate root
-    -> ``)."""
+    -> ``), or of a file under another source root, as a path from the repository root
+    (`LOSAT/core/src/a/b.rs` -> `LOSAT/core/src/a/b`; its crate root -> `LOSAT/core/src`)."""
     path = rel[:-3] if rel.endswith(".rs") else rel
     if path.endswith("/mod"):
         path = path[:-4]
+    split = source_roots.split_path(rel)
+    if split is not None and split[1] in ("lib.rs", "main.rs"):
+        return split[0]
     return "" if path in ("lib", "main") else path
 
 
@@ -732,7 +743,7 @@ def holders(rel: str, source: "program_edges.SourceFile", owners: dict[str, str]
         if owner is None or source.in_test(at):
             return
         table = derived.receivers if anywhere else derived.local.setdefault(rel, {})
-        table.setdefault(name, {}).setdefault(owner, f"{CRATE}/{SRC}/{rel}:{source.line(at)}")
+        table.setdefault(name, {}).setdefault(owner, f"{repo_path(rel)}:{source.line(at)}")
 
     for colon in SINGLE_COLON_RE.finditer(masked):
         if not near(named, colon.end()):
@@ -1111,7 +1122,13 @@ Code = tuple[str, str, Callable[[], Source]]  # (file from the repository root, 
 
 
 def under_src(rel: str) -> str:
+    """A path from the repository root as this module names the file (the module docstring)."""
     return rel[len(SRC_PREFIX):] if rel.startswith(SRC_PREFIX) else rel
+
+
+def repo_path(rel: str) -> str:
+    """The path from the repository root of a file as this module names it (`under_src`)."""
+    return rel if source_roots.split_path(rel) is not None else SRC_PREFIX + rel
 
 
 def bind(root: Path, code: Sequence[Code]
@@ -1176,7 +1193,7 @@ def name_here(entry: str, name: str, base: Base) -> tuple[str, str]:
     block = BLOCK_ENTRY_RE.fullmatch(name)
     if entry != NOT_A_SITE or block is None:
         return entry, name
-    here = base.path_here(SRC_PREFIX + block.group(1))  # type: ignore[attr-defined]
+    here = base.path_here(repo_path(block.group(1)))  # type: ignore[attr-defined]
     return entry, f"{under_src(here)}:{block.group(2)}"
 
 
@@ -1217,12 +1234,12 @@ def print_names(derived: Derived) -> None:
     print("\t".join(("name", "defined", "callable", "receivers")))
     for typed, table in ((False, derived.methods), (True, derived.typed)):
         for name, defs in sorted(table.items()):
-            where = " ".join(f"{d.owner}@{CRATE}/{SRC}/{d.file}:{d.line}" for d in defs)
+            where = " ".join(f"{d.owner}@{repo_path(d.file)}:{d.line}" for d in defs)
             regions = sorted({d.region or "*" for d in defs})
             print(f"{name}\t{where}\t{','.join(regions)}\t{TYPED if typed else '*'}")
     print("\t".join(("receiver", "holds", "declared", "callable")))
     held = [(name, "*", owners) for name, owners in derived.receivers.items()]
-    held += [(name, f"{CRATE}/{SRC}/{rel}", owners) for rel, table in derived.local.items()
+    held += [(name, repo_path(rel), owners) for rel, table in derived.local.items()
              for name, owners in table.items()]
     for name, where, owners in sorted(held):
         for owner, declared in sorted(owners.items()):

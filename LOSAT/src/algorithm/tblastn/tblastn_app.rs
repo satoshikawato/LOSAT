@@ -24,6 +24,7 @@ use crate::blastinput::query_batch::QueryBatches;
 use crate::blastinput::seq_range::QueryInput;
 use crate::core::composition_adjustment::redo_alignment::BlastCompoAdjustMode;
 use crate::report::archive::requests::RunRequests;
+use crate::report::diag_log::Posts;
 use crate::report::tabular::SubjectFetch;
 
 /// Whether `error` may fail one batch, after the reports of the batches before, rather than the
@@ -3621,9 +3622,7 @@ fn search(
                                 // prefetch warning without loading any subject.
                                 prefetch_posts.push((
                                     span.start,
-                                    crate::report::diag_log::Posts::of_lines(prefetch_warning(
-                                        "tblastn",
-                                    )),
+                                    Posts::of_lines(prefetch_warning("tblastn")),
                                 ));
                             } else if taxdb_found || database.parsed_seqids() {
                                 let prefetched = |query: usize| {

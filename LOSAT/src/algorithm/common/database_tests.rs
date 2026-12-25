@@ -1263,6 +1263,89 @@ fn a_failed_header_read_keeps_the_posts_of_the_seq_aligns_before_it() {
     );
 }
 
+// Line RG-XT unit U10 (review RV-L2RF1 F1, F2): LOSAT's refusals of a batch's loads' posts are
+// held with them (`TitlePosts::loads`), which a stop of the batch's prefetch drops, as it drops
+// the posts (NCBI makes no load after the stop): the refusal where NCBI's data source may still hold
+// a sequence of `tc_fam`'s family A in the third batch of A, B, A (rule 3), also in the batch's
+// first form (TBLASTN's, `batch_title_posts_before_loads`, which returned it at once), and the
+// refusal of the order of NCBI's warning of a UTF8String header (803.10) among the loads' posts
+// alone. That warning among the Seq-aligns' posts refuses the batch at once: it writes them where
+// its prefetch stops too.
+#[test]
+fn a_batch_holds_the_refusals_of_its_loads_posts_with_them() {
+    let base =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/tchar/tc_fam_p");
+    let db = SeqDb::open(base.to_str().unwrap(), SeqType::Protein).unwrap();
+    db.note_replaced_title();
+    let (a, b) = (0..=5u32, 6..=10u32);
+    let parts = |reads: std::ops::RangeInclusive<u32>, utf8| {
+        batch_title_posts_before_loads(&db, reads, utf8, true, "TBLASTN")
+    };
+    const ORDER: &str = "also post NCBI BLAST+'s warning of a UTF8String header (803.10)";
+    const HELD: &str = "NCBI's data source may still hold its sequence from a batch before";
+    // The Seq-aligns' posts (the first reads of A's records) with the warning: at once.
+    let Err(at_once) = parts(a.clone(), true) else {
+        panic!("the Seq-aligns' posts with the warning refuse the batch at once");
+    };
+    let at_once = at_once.to_string();
+    assert!(
+        at_once.starts_with("database sequence 0 has a stored title") && at_once.contains(ORDER),
+        "{at_once}"
+    );
+    // A's records are in the cache now: the loads' posts alone with the warning (the first batch of
+    // NCBI's cache of released blobs, which holds none of them): held.
+    let (first, _) = parts(a.clone(), true).unwrap();
+    assert!(first.seq_aligns.is_empty());
+    let order = first.loads.unwrap_err().to_string();
+    assert!(order.contains(ORDER), "{order}");
+    let (second, _) = parts(b, false).unwrap();
+    assert!(!second.seq_aligns.is_empty());
+    assert!(!second.loads.as_ref().unwrap().is_empty());
+    // A again, with the warning: the data source's refusal, held, before the warning's order.
+    let (third, unasked) = parts(a, true).unwrap();
+    assert!(third.seq_aligns.is_empty() && unasked.is_none());
+    let held = third.loads.as_ref().unwrap_err().to_string();
+    assert!(
+        held.starts_with("database sequence 0 has a stored title") && held.contains(HELD),
+        "{held}"
+    );
+    // Where the prefetch does not stop, the batch's posts raise it.
+    assert!(third.joined().unwrap_err().to_string().contains(HELD));
+}
+
+// Line RG-XT unit U10 (review RV-L2RF1 F4): the loads of a stopping prefetch that may read a title
+// that posts before its stop (`stop_load_title_refusal`): those before the stop, then those of
+// unknown order with the reason, then the sequences given instead of a stopping id.
+#[test]
+fn a_prefetch_stop_asks_its_loads_before_the_stop_of_unknown_order_and_given_instead() {
+    let subjects: Vec<PrefetchSubject<'_>> = [10, 11, 12, 13]
+        .into_iter()
+        .map(|ordinal| PrefetchSubject {
+            ordinal,
+            parsed: None,
+            flipped: false,
+            load: None,
+        })
+        .collect();
+    let before = [
+        LoadBeforeStop::Yes,
+        LoadBeforeStop::No,
+        LoadBeforeStop::Unknown("its order"),
+        LoadBeforeStop::Yes,
+    ];
+    let instead = [(1, vec![20, 21])];
+    assert_eq!(
+        stop_loads(&before, &subjects, &instead).collect::<Vec<_>>(),
+        [
+            (10, None),
+            (13, None),
+            (12, Some("its order")),
+            (20, Some(INSTEAD)),
+            (21, Some(INSTEAD)),
+        ]
+    );
+}
+
 // Line RG-XT L2R-F1 (X7-2h PR 2): NCBI BLAST+ 2.17.0 makes all of a batch's Seq-aligns before its
 // prefetch, so a batch whose prefetch stops posts the titles of all of their reads before the stop
 // error (`tests/prefetch_stop_title_posts.rs`), and none of the loads after the stop; a load

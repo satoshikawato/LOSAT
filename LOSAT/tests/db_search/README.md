@@ -805,6 +805,13 @@ those two where the word is printed (`psubjb_at`, whose word is taken after NCBI
 `nsubj_t` alone with the taxonomy database LOSAT writes NCBI's word `Homo`, the organism's (line RG item T5; refused
 before).
 
+Copies with a GI that only a query after the run's end shows (line RG-XT unit U10; row `db.tchar.tblastn.u10.titlesrc.0`):
+`make_ids.py --titlesrcgi-only` writes `ids/ndupg_a` and `ids/ndupg_t` (`ndupg.fna`, `gi|9006|gb|EEN00096.1|` without a
+title, the letters of `bptg/na`'s seq A, without a taxid and with 9606, through `ids/ndupg_at.nal`); the query
+`ids/ndupg_q.faa` is `pdup_q.faa`'s pdq, then `bptg/h2.faa`'s b3_A. The lookup of a GI does not throw in a list with
+`multidb/nnp` (no accession table), that of `ndupe_at`'s accession does: in one batch with the prefetch off, NCBI's
+outfmt 0 ends the run at pdq's first alignment and never shows the copies that only b3_A's report shows.
+
 An empty title without parsed Seq-ids (line DBID H3; rows `db.id.bare.*`): `make_ids.py --emptytitle-only` writes
 `ids/nbare_t` and `ids/pbare_t` (`nbare.fna` and `pbare.faa`, the letters of `ndup.fna` and `pdup.faa` under `>` alone,
 without `-parse_seqids`, taxid 9606). The Bioseq that NCBI's formatters fetch has a source for the taxid, so outfmt 0
@@ -3189,6 +3196,12 @@ query start is `-1020`.
   `make_multidb.py` (its docstring tells, per mode, which records they hold and which come from `ids/ids_q.faa`, from
   `multidb/nnp.fa` or from seeded random letters); commits 2104f0950, dfa9763cd and db2e5a338 (2026-11-16), 6b1b2a43d,
   bfa554af4 and dc934f255 (2026-11-17), 1a529b829 (2026-11-18).
+- `multidb/xpPc.fa` (line DBID-HLB 2c, review rv2c3 N1; lib test
+  `a_later_record_sets_tables_refuse_that_sets_holders_of_some_batches`): `multidb/xpP.fa` with the holder's id
+  `gi|5201|ref|NP_100001.1|lcl|Subject_9` and the protein title `, ,`; NCBI BLAST+ 2.17.0 `makeblastdb -in xpPc.fa
+  -dbtype prot -parse_seqids -blastdb_version 5 -out xpPc` (2026-12-22).
+- `multidb/pq_m1.faa` (line DBID-HLB item b3-db, rows `db.hlb.ps.phi.m1.*`): the first record of `multidb/pq_m12.faa`
+  alone (qm1, two occurrences of `tests/fixtures/phi/nglst.pat`) (2026-12-23).
 - `xpost/s60*.faa`: written by `make_xpost_inputs.py` (commit be806c7d4, 2026-11-16).
 - `xpost/m2b_*_qm.*`: made by agent4's `m2/probe_m2b.py`, and `xpost/db/{nST,pA,pB,pR3}/*.fa` by the probes of K4h review 2,
   as `make_xpost_inputs.py`'s docstring says (commit 135255760, 2026-11-16); neither script is in this repository, and the
@@ -3258,16 +3271,19 @@ and formats `6`, `7` and `11` where `-html` is ignored, with the `rc/` directori
 ## Titles with bytes outside the visible ASCII range (line RG-KB item 9(b))
 
 `tchar/` (rows `db.tchar.*`): `tchar/make_tchar.py` (run from `LOSAT/` with the directory of NCBI's makeblastdb,
-and the stems to write, or none for all) writes the databases (version 4 except `tc_v5_*`) `tc_p`, `tc_b_p`, `tc_big_p`, `tc_big2_p`,
+and the stems to write, or none for all) writes the databases (version 4 except `tc_v5_*`, `tc_fam5_*`, `tc_u85_*`, `tc_du5_*`
+and `tc_v5z_*`) `tc_p`, `tc_b_p`, `tc_big_p`, `tc_big2_p`,
 `tc_x_p`, `tc_dmg_p`, `tc_ps_p`, `tc_u8_p`, `tc_tax_p`, `tc_fam_p`, `tc_du_p`, `tc_h1_p`, `tc_h2_p`, `tc_h3_p`,
-`tc_v5_p` (proteins) and `tc_n`, `tc_b_n`, `tc_big_n`, `tc_big2_n`, `tc_x_n`, `tc_dmg_n`, `tc_ps_n`, `tc_u8_n`, `tc_tax_n`,
-`tc_fam_n`, `tc_du_n`, `tc_h1_n`, `tc_h2_n`, `tc_h3_n`, `tc_v5_n` (their
+`tc_v5_p`, `tc_fam5_p`, `tc_u85_p`, `tc_du5_p`, `tc_v5z_p` (proteins) and `tc_n`, `tc_b_n`, `tc_big_n`, `tc_big2_n`, `tc_x_n`,
+`tc_dmg_n`, `tc_ps_n`, `tc_u8_n`, `tc_tax_n`, `tc_fam_n`, `tc_du_n`, `tc_h1_n`, `tc_h2_n`, `tc_h3_n`, `tc_v5_n`, `tc_fam5_n`,
+`tc_u85_n`, `tc_du5_n`, `tc_v5z_n` (their
 back-translations), the aliases `tc_alias_p.pal` and `tc_alias_n.nal`
 (`tc_*` then `tc_b_*`), `tc_bigal_p.pal` and `tc_bigal_n.nal` (`tc_big_*` then `tc_big2_*`), `tc_h12_p.pal` and
 `tc_h12_n.nal` (`tc_h1_*` and `tc_h2_*`), `tc_h31_p.pal` and `tc_h31_n.nal` (`tc_h3_*` and `tc_h1_*`), `tc_h3t_p.pal`
 and `tc_h3t_n.nal` (`tc_h3_*` and `tc_*`) and the queries
 `tc_q1`, `tc_q2`, `tc_qslot`, `tc_qu8`, `tc_qkeep`, `tc_q260`, `tc_q200`, `tc_q201`, `tc_qslotu`, `tc_qslotu1`,
-`tc_qabc`, `tc_qbac`, `tc_qacb`, `tc_qaba`, `tc_qdu`, `tc_qh1`, `tc_qh1r`, `tc_qh2`, `tc_qh3t` and `tc_qv5` (`.faa`,
+`tc_qabc`, `tc_qbac`, `tc_qacb`, `tc_qaba`, `tc_qdu`, `tc_qh1`, `tc_qh1r`, `tc_qh2`, `tc_qh3t`, `tc_qv5`, `tc_qv5aba`,
+`tc_qv5u2`, `tc_qv5du` and `tc_qv5z` (`.faa`,
 `.fna`;
 `make_tchar.write_queries()` writes them alone). makeblastdb stores each byte outside ' '..'~' of a FASTA
 title as `#`; the script rewrites those stored titles to raw bytes (0x00, 0x01, 0x1B, 0x7F, 0x80, 0xC3 0xA9, 0xE9,
@@ -3280,7 +3296,15 @@ volume's). `tc_dmg_*` holds OID 0 with 0xE9 and OID 1 whose title tag is rewritt
 after the post of OID 0); `tc_ps_*` has parsed Seq-ids (`-parse_seqids`); `tc_v5_*` is version 5
 (`-blastdb_version 5`, `-parse_seqids`, one `lcl|` id whose title has 0xE9), a volume beside the version 5 databases of
 `multidb/`; `tc_qv5` holds its record's letters (the library test
-`a_format_whose_batches_stop_checks_the_titles_of_its_own_runs_reports`, after `multidb/`'s ldo_c with `BATCH_SIZE=1`); `tc_u8_*` holds a UTF8String title,
+`a_format_whose_batches_stop_checks_the_titles_of_its_own_runs_reports`, after `multidb/`'s ldo_c with `BATCH_SIZE=1`);
+`tc_fam5_*`, `tc_u85_*` and `tc_du5_*` hold `tc_fam_*`'s, `tc_u8_*`'s and `tc_du_*`'s records as version 5 databases without
+parsed ids (no accession table: the lookup of `tc_v5_*`'s `lcl|` id in a list with one stops NCBI's prefetch), and
+`tc_v5z_*` (version 5, `-parse_seqids`) one clean title whose `lcl|` id holds 0xE9; the queries `tc_qv5aba` (`tc_qv5`'s w1,
+then FAM's A, B, A), `tc_qv5u2` (w1, then `tc_qu8`'s second query), `tc_qv5du` (w1, then `tc_qdu`'s) and `tc_qv5z`
+(w1, then V5Z's letters), a batch each with `BATCH_SIZE=50`, read batches after the one that stops
+(`tests/prefetch_stop_title_posts.rs`, line RG-XT unit U10), and `multidb/u10_mpa.faa` (`multidb/mix2_qt`'s mix2_u,
+then one query of P69905's letters followed by those of FAM's A) shows A after a `Hit` that throws in one batch
+(row `db.tchar.tblastn.u10.mpa15`); `tc_u8_*` holds a UTF8String title,
 which `tc_qu8`'s first query reads (NCBI's warning 803.10), and titles with 0xE9 for the second query. `tc_tax_*`
 holds `tc_*`'s subjects with taxid 9606 (rows `tax.*`, with the taxonomy databases of `tests/seqdb/taxdb`);
 `tc_fam_*` holds 14 titles with 0xE9 in three families (OIDs 0 to 5, 6 to 10, 11 to 13), one query each, which

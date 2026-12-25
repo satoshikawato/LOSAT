@@ -12848,11 +12848,30 @@ impl HitLoads {
     /// none looks a taxid up
     /// (NCBI's `x_SetTaxInfo` and `x_SetTaxInfoAll` return at no taxid, tabular.cpp:605-606,
     /// 671-672); one that deltablast's domain database gives ([`CallReads::domain`]) is loaded.
-    /// A report's own question is [`HitLoads::loaded_in`].
+    /// A report's own question is [`HitLoads::loaded_in`]; the question in the scope of a report
+    /// is [`HitLoads::loaded_at`].
     pub fn loaded(&self, key: usize) -> bool {
-        let loaded = match self.load(key) {
+        self.loads_for_rows(key, self.load(key), || self.writes_shown_records(key))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+    /// [`HitLoads::loaded`] in the scope of report `report` ([`HitLoads::load_in`],
+    /// [`HitLoads::writes_shown_records_in`]): where the call's reports are of more than one
+    /// scope, a subject whose loads gave another sequence in some scopes and itself in others is
+    /// loaded as itself in the latter (line DBID hlb), which the call's answer, of every scope's
+    /// loads, does not tell. The call's answer where its reports are of one scope.
+    pub fn loaded_at(&self, report: usize, key: usize) -> bool {
+        self.loads_for_rows(key, self.load_in(report, key), || {
+            self.writes_shown_records_in(report, key)
+        })
+    }
+
+    /// [`HitLoads::loaded`] of the subject `key` whose load is `load` (`writes`: whether the
+    /// writers write the record of the other sequence that it gives).
+    fn loads_for_rows(&self, key: usize, load: HitLoad, writes: impl FnOnce() -> bool) -> bool {
+        let loaded = match load {
             HitLoad::Loaded | HitLoad::Placed | HitLoad::Refused(_) => true,
-            HitLoad::Shown(_) => self.writes_shown_records(key),
+            HitLoad::Shown(_) => writes(),
             HitLoad::Throws | HitLoad::Unread => false,
         };
         loaded
@@ -12902,6 +12921,15 @@ impl HitLoads {
     /// ([`HitLoads::passes`]).
     pub fn run_ended(&self) -> bool {
         self.reached.is_some()
+    }
+
+    /// Whether a subject of the reports given may be read by no load ([`HitLoad::Unread`]: one
+    /// that only the reports after the run's end, or the `Hit`s after one that threw, show, or one
+    /// whose lookup throws and no row of which reads it): where it is false, every load answer is
+    /// another, so a caller that asks each subject's answer only for such subjects asks nothing
+    /// (`tblastn::database::rank_reads`).
+    pub fn leaves_unread(&self) -> bool {
+        !self.unread.is_empty() || self.made_found.values().any(|&found| found)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp (`SeqidToOid`,
@@ -13317,6 +13345,31 @@ impl HitLoads {
         let shown = ShownInstead::new(Some(holder), ShownBy::Holder, line);
         loads.shown.insert(key, shown);
         loads.note_shown(key, shown, &Default::default());
+        loads
+    }
+
+    /// Loads of a call of two reports of two scopes (line DBID hlb's O2 shape) whose formats
+    /// write the holders' records: the load of the subject `key` in the first gives the sequence
+    /// `holder` by its definition line `line`, as [`HitLoads::writing_holder`]'s; the load in the
+    /// second gives its own record `own` ([`HitLoads::loaded_at`]; the tables' taxonomy,
+    /// `ListedTitles::tabular_taxonomy`).
+    #[cfg(test)]
+    pub(crate) fn writing_holder_then_own(
+        key: usize,
+        holder: DbSequence,
+        line: u32,
+        own: &ParsedSubject,
+    ) -> Self {
+        let mut loads = Self {
+            writes_shown: true,
+            ..Self::default()
+        };
+        let shown = ShownInstead::new(Some(holder), ShownBy::Holder, line);
+        loads.show(key, shown);
+        loads.note_shown(key, shown, &Default::default());
+        loads.next_scope(1);
+        loads.note_own(key, HitLoad::Loaded, own);
+        loads.scoped.end = 2;
         loads
     }
 

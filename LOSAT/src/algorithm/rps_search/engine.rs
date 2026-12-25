@@ -629,8 +629,9 @@ impl RpsRun<'_> {
         // another context writes: the diagonal table's entries of earlier contexts read as empty
         // (`wordfinder.rs`) and each context's scan starts its own runs of hits.
         let mut units: Vec<(usize, usize)> = Vec::new();
-        // The longest context searched, which bounds the diagonals of the workers' tables
-        // (`wordfinder::diag_table_length`).
+        // The longest piece of a context that one scan reads (a context above `MAX_DBSEQ_LEN`
+        // letters is searched in chunks, `prelim::scan_length`), which bounds the diagonals of the
+        // workers' tables (`wordfinder::diag_table_length`).
         let mut longest = 0usize;
         let mut first_unit = Vec::with_capacity(self.queries.len());
         let mut remaining = Vec::with_capacity(self.queries.len());
@@ -656,6 +657,8 @@ impl RpsRun<'_> {
             }
             remaining.push(std::sync::atomic::AtomicUsize::new(count));
         }
+        // The longest context's length, at most `MAX_DBSEQ_LEN` (one test per volume).
+        let longest = super::prelim::scan_length(longest);
         let searched_units: Vec<std::sync::Mutex<Option<Result<Vec<BlastpPreliminaryHsp>>>>> =
             units.iter().map(|_| std::sync::Mutex::new(None)).collect();
         // The rest of a query's search on this volume, run by the worker that searched its last

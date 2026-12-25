@@ -213,6 +213,8 @@ mod report_counts_cli;
 mod rps_pipeline;
 #[path = "../rpsbproc_fixtures.rs"]
 mod rpsbproc_fixtures;
+#[path = "../rpstblastn_long_query.rs"]
+mod rpstblastn_long_query;
 #[path = "../search_environment.rs"]
 mod search_environment;
 #[path = "../seq_id_first_line.rs"]

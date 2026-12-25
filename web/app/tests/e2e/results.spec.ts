@@ -1880,13 +1880,26 @@ test("a Range's Try again leaves the focus on the Range's label, which is text a
   // The reads fail until the test says so, from before the subject is chosen (a section read once is kept): the second
   // Range's section fails as it is read, and so does the first Range's HSP, which the Alignments show in full.
   const { failNext } = await watchReads(page);
+  // The FakeEngine's outfmt 0 holds two of the three subjects: the third's text is made from the run's archive, and
+  // once it is made, every section that could not be read is read again (AlignmentsView's watch of the made text). It
+  // is made before the reads fail, so that its end reads nothing before Try again.
+  const partial = page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]');
+  if (!BUILD_HAS_ENGINE) await expect(partial).toHaveAttribute('data-made', 'ready');
   await failNext(1000);
   await subjectWithTwoHsps(page);
   const second = rangeBlocks(page).nth(1);
   const section = second.getByTestId('range-section');
   await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
+  // The section can fail just outside the 300 px below the window in which blocks are read before they come into view
+  // (1 px below it in Chromium at the tests' 1280x720 window): the block comes back into view by the scroll and is read
+  // again (a failed block is read again on its return), and that read must fail too. So the reads fail until the
+  // browser has reported the block in view and every read asked is answered: in CI the return was reported after
+  // failNext(0), the read came through, and there was no Try again (dev run 51689655764).
+  await expect(section).toBeInViewport();
   await expect(section).toHaveAttribute('data-state', 'failed');
+  await settledSections(page);
   await failNext(0);
+  await expect(section).toHaveAttribute('data-state', 'failed');
   // Reached with the keyboard: Firefox shows the keyboard's ring on the label only after the focus moved by a key.
   await section.getByTestId('range-retry').focus();
   await page.keyboard.press('Shift+Tab');
@@ -1974,6 +1987,180 @@ test('the Show later and Show earlier matches that bring the last or the first R
   await page.keyboard.press('Tab');
   expect.soft(await focusedInRange(page), 'Tab after Show earlier left').toBe('range-next@1');
 });
+
+// A press of "Show later matches" or "Show earlier matches" from the keyboard keeps the focused button where it was
+// (keep-in-place.ts: the control that the last key was pressed on, while it has the focus and is on the screen): its ring
+// stays in view, and the Ranges that it brings come above it (Show later) or under it (Show earlier). After Show earlier,
+// Tab goes on to the first Range that it brought with no scroll, and the press that brings the first Range leaves that
+// Range's label where the button was. A press of the mouse keeps what it kept before: the Range being read (Show
+// earlier), also as the sections of the Ranges it brought are read above it, and the page (Show later).
+const ALIGNMENTS_WINDOWS = [
+  [1280, 720],
+  [390, 844],
+] as const;
+
+/** A run whose two subjects have more Ranges than four windows (a repeated unit searched against itself); their number. */
+async function manyRanges(page: Page, width: number, height: number): Promise<number> {
+  await page.setViewportSize({ width, height });
+  await program(page, 'blastn');
+  await watchReads(page);
+  const repeat = repeats(20, 60);
+  await openFiles(page, 'query', [{ name: 'repeat.fna', text: repeat }]);
+  const again = Buffer.from(repeat.toString().replace('>repeat', '>again'));
+  await openFiles(page, 'subject', [{ name: 'repeats.fna', text: Buffer.concat([repeat, again]) }]);
+  await run(page, 1);
+  await openRun(page, 1);
+  await show(page, 'hits');
+  const total = Number(await alignmentsSection(page).getByTestId('hsp-list').getAttribute('data-count'));
+  expect(total).toBeGreaterThan(101);
+  await expect(rangeBlocks(page)).toHaveCount(26);
+  return total;
+}
+/** The second subject, its last Range chosen in the HSP table: the window of Ranges is at its end. */
+async function lastRangeOfSecond(page: Page, total: number): Promise<void> {
+  await subjectRows(page).nth(1).click();
+  await expect(page.getByTestId('alignments-subject')).toHaveAttribute('data-subject', String(await subjectIndex(subjectRows(page).nth(1))));
+  await expect(rangeBlocks(page)).toHaveCount(26);
+  await alignmentsSection(page).getByTestId('hsp-sort-rank').click();
+  await hspRows(page).first().click();
+  await expect(rangeBlocks(page).last()).toHaveAttribute('data-n', String(total));
+}
+/** Waits until the sections of the Ranges on the screen are read, and no more are asked (settledSections). */
+async function readOnScreen(page: Page): Promise<void> {
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>('[data-testid="alignments"] [data-testid="range-section"]')]
+          .filter((section) => section.getBoundingClientRect().bottom > 0 && section.getBoundingClientRect().top < window.innerHeight)
+          .every((section) => section.dataset['state'] !== 'pending'),
+      ),
+    )
+    .toBe(true);
+  await settledSections(page);
+}
+const scrollOf = (page: Page) => page.evaluate(() => window.scrollY);
+/**
+ * Scrolls `button` into the window until it stays there: the sections that come into view with it are read, and push it
+ * down as they come (the Range being read keeps its place).
+ */
+async function bringIntoView(page: Page, button: Locator): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        await button.scrollIntoViewIfNeeded();
+        await readOnScreen(page);
+        const box = (await button.boundingBox())!;
+        return box.y >= 0 && box.y + box.height <= page.viewportSize()!.height;
+      },
+      { timeout: 60_000 },
+    )
+    .toBe(true);
+}
+/** `now` is where `was` was, within a px. */
+const samePlace = (now: number, was: number, what: string) => expect.soft(Math.abs(now - was), `${what}: ${was} then ${now}`).toBeLessThanOrEqual(1);
+
+for (const [width, height] of ALIGNMENTS_WINDOWS) {
+  test(`a key press of Show later or Show earlier matches keeps the focused button where it was; after Show earlier, Tab goes on to the first Range it brought, with no scroll (${width}x${height})`, async ({
+    page,
+  }) => {
+    test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine gives a subject at most 2 HSPs: one window of Ranges');
+    test.slow();
+    const total = await manyRanges(page, width, height);
+
+    // Show later, with Enter: the 25 Ranges come above the button.
+    const later = page.getByTestId('alignments-show-later');
+    await bringIntoView(page, later);
+    await later.focus();
+    const laterTop = await topIn(later);
+    await page.keyboard.press('Enter');
+    await expect(rangeBlocks(page)).toHaveCount(51);
+    await readOnScreen(page);
+    expect.soft(await focusedInRange(page), 'Show later pressed').toBe('alignments-show-later@');
+    samePlace(await topIn(later), laterTop, 'Show later pressed: the button');
+
+    // Show earlier, with Space, from the end of the second subject's Ranges until the first comes: the Ranges come under
+    // the button.
+    await lastRangeOfSecond(page, total);
+    const earlier = page.getByTestId('alignments-show-earlier');
+    await bringIntoView(page, earlier);
+    await earlier.focus();
+    const top = await topIn(earlier);
+    const tall = (await earlier.boundingBox())!.height;
+    let start = total - 26;
+    for (let press = 1; ; press++) {
+      await page.keyboard.press('Space');
+      if (start <= 25) break;
+      start -= 25;
+      await expect(rangeBlocks(page).first()).toHaveAttribute('data-n', String(start + 1));
+      await readOnScreen(page);
+      expect.soft(await focusedInRange(page), `Show earlier pressed ${press}`).toBe('alignments-show-earlier@');
+      samePlace(await topIn(earlier), top, `Show earlier pressed ${press}: the button`);
+      if (press === 1) {
+        const scroll = await scrollOf(page);
+        await page.keyboard.press('Tab');
+        expect.soft(await focusedInRange(page), 'Tab after Show earlier pressed').toBe(`range-next@${start + 1}`);
+        samePlace(await scrollOf(page), scroll, 'Tab after Show earlier pressed: the page');
+        await page.keyboard.press('Shift+Tab');
+        expect(await focusedInRange(page)).toBe('alignments-show-earlier@');
+      }
+    }
+    await expect(earlier).toHaveCount(0);
+    await readOnScreen(page);
+    expect.soft(await focusedInRange(page), 'Show earlier pressed, the first Range brought').toBe('range-label@1');
+    const label = await topIn(rangeBlocks(page).first().getByTestId('range-label'));
+    expect.soft(Math.abs(label - top), `the first Range's label (${label}) where the button was (${top})`).toBeLessThanOrEqual(tall);
+    const scroll = await scrollOf(page);
+    await page.keyboard.press('Tab');
+    expect.soft(await focusedInRange(page), 'Tab after Show earlier left').toBe('range-next@1');
+    samePlace(await scrollOf(page), scroll, 'Tab after Show earlier left: the page');
+  });
+
+  test(`a mouse press of Show later matches leaves the page where it was, and of Show earlier matches the Range being read, as the sections it brought are read too (${width}x${height})`, async ({
+    page,
+  }) => {
+    test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine gives a subject at most 2 HSPs: one window of Ranges');
+    test.slow();
+    const total = await manyRanges(page, width, height);
+    const click = async (button: Locator) => {
+      const box = (await button.boundingBox())!;
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    };
+
+    const later = page.getByTestId('alignments-show-later');
+    await bringIntoView(page, later);
+    const scroll = await scrollOf(page);
+    await click(later);
+    await expect(rangeBlocks(page)).toHaveCount(51);
+    await readOnScreen(page);
+    samePlace(await scrollOf(page), scroll, 'Show later clicked: the page');
+
+    // The Range being read: the first whose block starts on the screen.
+    const rangeRead = () =>
+      page.evaluate(() => {
+        const block = [...document.querySelectorAll<HTMLElement>('[data-testid="alignments"] section.range-block')].find(
+          (b) => b.getBoundingClientRect().top >= 0 && b.getBoundingClientRect().top < window.innerHeight,
+        );
+        return { n: block!.dataset['n']!, top: block!.getBoundingClientRect().top };
+      });
+    const topOfRange = (n: string) => topIn(page.getByTestId('alignments').locator(`section.range-block[data-n="${n}"]`));
+    await lastRangeOfSecond(page, total);
+    const earlier = page.getByTestId('alignments-show-earlier');
+    await bringIntoView(page, earlier);
+    const read = await rangeRead();
+    // The click keeps the Range being read where it was, and so do the sections of the Ranges that it brought onto the
+    // screen above it, read as they come (each kept the first of them that started on the screen: the Range being read
+    // went 942 px down, out of the view).
+    const { hold, release } = await holdReads(page);
+    await hold();
+    await click(earlier);
+    await expect(rangeBlocks(page).first()).toHaveAttribute('data-n', String(total - 26 - 25 + 1));
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    samePlace(await topOfRange(read.n), read.top, `Show earlier clicked: Range ${read.n}`);
+    await release();
+    await readOnScreen(page);
+    samePlace(await topOfRange(read.n), read.top, `Show earlier clicked, the sections it brought read: Range ${read.n}`);
+  });
+}
 
 test('many queries; view filters change the view, not the search; the notices tell filtered out, no hits and a failed run apart', async ({
   page,

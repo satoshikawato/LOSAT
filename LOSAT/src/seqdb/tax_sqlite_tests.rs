@@ -2402,8 +2402,9 @@ fn column_defaults_are_sqlites() {
         ("parent INTEGER DEFAULT (abc)", Null, Null),
         ("parent INTEGER", Null, Null),
     ] {
-        assert_eq!(column_default(def.as_bytes(), true), utf8, "{def} UTF-8");
-        assert_eq!(column_default(def.as_bytes(), false), utf16, "{def} UTF-16");
+        let dflt = |utf8| Dflt::of(column_default(def.as_bytes(), utf8).1);
+        assert_eq!(dflt(true), utf8, "{def} UTF-8");
+        assert_eq!(dflt(false), utf16, "{def} UTF-16");
     }
     // a column past the end of a record's header reads its default as a key
     assert_eq!(Int(7742).int_key(), Some(7742));
@@ -2471,20 +2472,31 @@ fn a_wide_table_keeps_its_far_columns_and_its_rowid_place() {
 /// the query of its parent (src/vdbe.c:2526-2527), with SQLite's error 18.
 #[test]
 fn an_oversized_index_entry_fails_the_query_of_its_parent() {
+    let child = Child {
+        key: Some(SeekKey::Text(b"x".as_slice().into())),
+        out: 0,
+    };
     let index = AutoIndex {
         narrow: vec![(5, 7), (9, 8)],
         wide: vec![(5, 1 << 40)],
-        oversized: vec![9],
+        other: vec![(SeekKey::Int(5), child.clone())],
+        oversized: vec![SeekKey::Int(9), SeekKey::Text(b"9".as_slice().into())],
     };
-    let mut out = Vec::new();
-    index.children(5, &mut out).unwrap();
-    assert_eq!(out, [7, 1 << 40]);
-    assert!(
-        matches!(index.children(9, &mut out), Err(ReadError::Format(e)) if e == TOO_BIG),
-        "{out:?}"
-    );
-    index.children(8, &mut out).unwrap();
-    assert_eq!(out, [7, 1 << 40]);
+    let (mut out, mut others) = (Vec::new(), Vec::new());
+    index
+        .children(&SeekKey::Int(5), &mut out, &mut others)
+        .unwrap();
+    assert_eq!((&out[..], &others[..]), (&[7, 1 << 40][..], &[&child][..]));
+    for x in [SeekKey::Int(9), SeekKey::Text(b"9".as_slice().into())] {
+        assert!(
+            matches!(index.children(&x, &mut out, &mut others), Err(ReadError::Format(e)) if e == TOO_BIG),
+            "{x:?}"
+        );
+    }
+    index
+        .children(&SeekKey::Int(8), &mut out, &mut others)
+        .unwrap();
+    assert_eq!((out.len(), others.len()), (2, 1));
 }
 
 // --- whole files made here: defaults, the record of the automatic index, the rowid of a wide
@@ -2592,19 +2604,26 @@ fn leaf_cell(rowid: i64, (bytes, size): &(Vec<u8>, u64), ovfl: u32) -> Vec<u8> {
 /// payload past its local bytes goes on through [`FILL`] bytes up to its size, which SQLite reads
 /// as any other chain (see [`payload_prefix_reads_long_and_looping_overflow_chains_as_sqlite_does`]).
 fn taxidinfo_db(sql: &str, rows: &[(i64, (Vec<u8>, u64))]) -> Vec<u8> {
+    taxidinfo_db_in(Enc::Utf8, sql, rows)
+}
+
+/// [`taxidinfo_db`] in the encoding `enc` (the texts of `sqlite_master` in it; those of `rows`
+/// as given).
+fn taxidinfo_db_in(enc: Enc, sql: &str, rows: &[(i64, (Vec<u8>, u64))]) -> Vec<u8> {
     let leaves = if rows.len() == 1 {
         0
     } else {
         rows.len() as u32
     };
     let ovfl = 3 + leaves;
+    let [table, name, sql] = ["table", "TaxidInfo", sql].map(|s| encoded(enc, s));
     let text = |s: &[u8]| 2 * s.len() as u64 + 13;
     let schema = record(&[
-        (text(b"table"), b"table"),
-        (text(b"TaxidInfo"), b"TaxidInfo"),
-        (text(b"TaxidInfo"), b"TaxidInfo"),
+        (text(&table), &table),
+        (text(&name), &name),
+        (text(&name), &name),
         (1, &[2]),
-        (text(sql.as_bytes()), sql.as_bytes()),
+        (text(&sql), &sql),
     ]);
     let mut db = btree_page(100, &[leaf_cell(1, &schema, ovfl)], None);
     let cells: Vec<Vec<u8>> = rows
@@ -2640,7 +2659,14 @@ fn taxidinfo_db(sql: &str, rows: &[(i64, (Vec<u8>, u64))]) -> Vec<u8> {
         (28, pages),
         (40, 1),
         (44, 4),
-        (56, 1),
+        (
+            56,
+            match enc {
+                Enc::Utf8 => 1,
+                Enc::Utf16Le => 2,
+                Enc::Utf16Be => 3,
+            },
+        ),
         (92, 1),
         (96, 3_026_000),
     ] {
@@ -2856,5 +2882,131 @@ fn the_rowid_column_of_a_wide_table_is_not_read_from_the_record() {
                 "{k}: {got:?}"
             );
         }
+    }
+}
+
+/// A value of a row's record in the files [`taxidinfo_db`] makes: its serial type and bytes.
+type Cell = (u64, Vec<u8>);
+
+/// The file of the table `TaxidInfo (k INTEGER PRIMARY KEY, taxid <taxid>, parent <parent>)` in
+/// `enc` whose rows, by rowid from 1, hold the `(taxid, parent)` given, as given.
+fn pairs_db(enc: Enc, taxid: &str, parent: &str, rows: &[(Cell, Cell)]) -> Vec<u8> {
+    let sql =
+        format!("CREATE TABLE TaxidInfo (k INTEGER PRIMARY KEY, taxid {taxid}, parent {parent})");
+    let rows: Vec<(i64, (Vec<u8>, u64))> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, (t, p))| (i as i64 + 1, record(&[(0, &[]), (t.0, &t.1), (p.0, &p.1)])))
+        .collect();
+    taxidinfo_db_in(enc, &sql, &rows)
+}
+
+fn int_cell(i: i64) -> Cell {
+    (6, i.to_be_bytes().to_vec())
+}
+
+fn real_cell(r: f64) -> Cell {
+    (7, r.to_bits().to_be_bytes().to_vec())
+}
+
+fn text_cell(b: &[u8]) -> Cell {
+    (2 * b.len() as u64 + 13, b.to_vec())
+}
+
+fn blob_cell(b: &[u8]) -> Cell {
+    (2 * b.len() as u64 + 12, b.to_vec())
+}
+
+/// Under the table plan a `taxid` of any value is a child as SQLite 3.26.0 reads it (fix (1) of
+/// Q-TAXCOLS, fix round 1 of #2346; probe t_text: NCBI reads a `taxid TEXT` table as the intact
+/// file). The query seeks the children of a result by the key the result makes under the affinity
+/// of `parent` (src/wherecode.c:744-757): under `INTEGER` a text that is all a number is that
+/// number ('9.605e3' seeks 9605, '1e3' 1000), not under `TEXT` or none; a real, a text that is
+/// not a number and a blob seek themselves (equal to a parent of their value, a real by value, a
+/// text or a blob by its bytes); a NULL seeks nothing, nor is a NULL parent sought. NCBI reads
+/// each result by `sqlite3_column_int` (src/vdbemem.c:548-566): the integer a text or a blob
+/// starts with ('9.605e3' gives 9, '7229abc' 7229, a NULL 0), a real's `doubleToInt64`, an
+/// integer's low 32 bits; each result once.
+#[test]
+fn a_taxid_of_any_value_is_a_child_as_sqlite_reads_it() {
+    let (int, real, text, blob) = (int_cell, real_cell, text_cell, blob_cell);
+    let null: Cell = (0, Vec::new());
+    let rows = [
+        (text(b"9606"), int(7742)),
+        (text(b"9605"), int(9606)),
+        (text(b"9.605e3"), int(7742)),
+        (int(100), int(9605)),
+        (real(7227.5), int(7742)),
+        (int(200), real(7227.5)),
+        (blob(b"7228"), int(7742)),
+        (int(300), int(7228)),
+        (int(301), blob(b"7228")),
+        (null.clone(), int(7742)),
+        (int(400), null.clone()),
+        (text(b"1e3"), int(7742)),
+        (int(1000), int(7742)),
+        (int(500), int(1000)),
+        (text(b"7229abc"), int(7742)),
+        (int(600), int(7229)),
+        (int(601), text(b"7229abc")),
+        (int(800), text(b"7742")),
+        (real(3e9), int(7742)),
+        (int(700), int(3_000_000_000)),
+        (int(9606), int(7742)),
+    ];
+    let low = 3_000_000_000i64 as i32;
+    for (parent, want) in [
+        (
+            "INTEGER",
+            &[
+                low, 0, 1, 9, 100, 200, 301, 500, 601, 700, 1000, 7227, 7228, 7229, 9605, 9606,
+            ][..],
+        ),
+        (
+            "TEXT",
+            &[
+                low, 0, 1, 9, 200, 301, 500, 601, 700, 1000, 7227, 7228, 7229, 9605, 9606,
+            ][..],
+        ),
+        (
+            "",
+            &[
+                low, 0, 1, 9, 200, 301, 500, 601, 700, 1000, 7227, 7228, 7229, 9605, 9606,
+            ][..],
+        ),
+    ] {
+        let data = pairs_db(Enc::Utf8, "TEXT", parent, &rows);
+        assert_eq!(sorted_descendants(&data, 7742).unwrap(), want, "{parent:?}");
+    }
+    // An integer of a `REAL` column `taxid` is read as a real (`OP_RealAffinity`): 2^53 + 1 is
+    // 2^53, whose low 32 bits are 0, and seeks 2^53.
+    let rows = [(int((1 << 53) + 1), int(7742)), (int(5), int(1 << 53))];
+    for (taxid, want) in [("REAL", &[0, 5][..]), ("INTEGER", &[1][..])] {
+        let data = pairs_db(Enc::Utf8, taxid, "INTEGER", &rows);
+        assert_eq!(sorted_descendants(&data, 7742).unwrap(), want, "{taxid}");
+    }
+}
+
+/// In a database in UTF-16 SQLite reads a text as a number by the low bytes of its units up to
+/// the first unit whose high byte is not 0, and such a unit makes it not a number to
+/// `sqlite3AtoF` (src/util.c): '96\u{100}5' gives NCBI 96 and seeks itself; ' 97 ' is 97.
+#[test]
+fn a_text_taxid_in_utf16_reads_its_units() {
+    for enc in [Enc::Utf16Le, Enc::Utf16Be] {
+        let text = |s: &str| text_cell(&encoded(enc, s));
+        let rows = [
+            (text("9606"), int_cell(7742)),
+            (int_cell(100), int_cell(9606)),
+            (text("96\u{100}5"), int_cell(7742)),
+            (int_cell(200), int_cell(96)),
+            (text(" 97 "), int_cell(7742)),
+            (int_cell(300), int_cell(97)),
+        ];
+        let data = pairs_db(enc, "TEXT", "INTEGER", &rows);
+        assert_eq!(
+            sorted_descendants(&data, 7742).unwrap(),
+            [96, 97, 100, 300, 9606],
+            "{enc:?}"
+        );
     }
 }

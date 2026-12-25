@@ -309,6 +309,10 @@ const INDEX_CASES: &[(&str, Ncbi)] = &[
     ("as_select_idx", Ncbi::Intact),
     ("c_col2000", Ncbi::Intact),
     ("wr_ncbi", Ncbi::Intact),
+    // `taxid TEXT PRIMARY KEY` (its taxids texts) with NCBI's index: SQLite seeks the children of a
+    // text by its number under the `INTEGER` column `parent`, and NCBI reads the text's integer
+    // (probe t_text of fix round 1 of #2346, 2026-12-25)
+    ("t_text", Ncbi::Intact),
     // a stored statement `CREATE TABLE TaxidInfo AS SELECT ...` or one of 2001 columns fails the
     // load (probes as_select_text, c_col2001)
     ("as_select_text", Ncbi::Warns),

@@ -40,3 +40,8 @@ rustflags = ["-C", "target-feature=+simd128"]
 # Explicit target scope keeps command/reactor Wasm code generation unchanged.
 [target.'cfg(target_arch = "x86_64")']
 rustflags = ["-C", "llvm-args=-align-loops=64", "-C", "llvm-args=-max-bytes-for-alignment=63"]
+
+# No NCBI counterpart: link the C runtime into losat.exe, so that it starts on a Windows without
+# the Visual C++ Redistributable (VCRUNTIME140.dll). Cargo joins these flags with the block above.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

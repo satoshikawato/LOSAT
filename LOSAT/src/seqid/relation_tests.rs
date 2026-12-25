@@ -615,8 +615,9 @@ fn an_id_without_own_keys_has_no_weak_keys() {
 
 // Fix round 6 of item L2Q of line RG-F3 (review R-L2Q-5 N-1): a handle key is a hash
 // (`hash_handle_bytes`), which two handles may share. A Bioseq found by a key is the first whose
-// ids hold the handle itself; a handle whose key an earlier other handle took is kept apart
-// (`collided`); a handle of the key that no Bioseq holds finds none, as one of a key no Bioseq has.
+// ids hold the handle itself; a handle whose key an earlier other handle took is kept apart (a
+// slot of its own under the key, after the earlier one's); a handle of the key that no Bioseq
+// holds finds none, as one of a key no Bioseq has.
 #[test]
 fn added_handles_confirm_a_key_by_the_handle() {
     let added = ["lcl|alpha", "lcl|beta", "lcl|beta"].map(id);
@@ -634,18 +635,18 @@ fn added_handles_confirm_a_key_by_the_handle() {
     handles.add_handle(key, 1, &beta, &ids_of);
     handles.add_handle(key, 2, &beta, &ids_of);
     handles.add_handle(key, 2, &alpha, &ids_of);
-    assert_eq!(handles.exact.len(), 1);
-    assert_eq!(handles.collided, [(key, 1)]);
+    assert_eq!(handles.keys.len, 2);
+    assert_eq!(handles.keys.holder(key, |_| true), Some((key, 0)));
     assert_eq!(handles.holder(key, &alpha, &ids_of), Some(0));
     assert_eq!(handles.holder(key, &beta, &ids_of), Some(1));
     assert_eq!(handles.holder(key, &gamma, &ids_of), None);
     // `finds` takes a key's Bioseq only where its ids hold the handle: `alpha`'s key made to
     // hold Bioseq 1 (`beta`'s) finds none for `alpha`, whose other ids it does not match either.
     let mut wrong = AddedHandles::default();
-    wrong.exact.insert(key, 1);
+    wrong.keys.add(key, (key, 1), |(key, _)| key);
     assert_eq!(wrong.finds(&added[0], NameBlockers::Unknown, ids_of), None);
     let built = AddedHandles::new(added.iter().enumerate(), ids_of);
-    assert!(built.collided.is_empty());
+    assert_eq!(built.keys.len, 2);
     assert_eq!(
         built.finds(&added[0], NameBlockers::Unknown, ids_of),
         Some(Finds::One(0))
@@ -658,6 +659,274 @@ fn added_handles_confirm_a_key_by_the_handle() {
         built.finds(&id("lcl|gamma"), NameBlockers::Unknown, ids_of),
         None
     );
+}
+
+// Line RG-XT item X7-2k: a `HandleSet` (the handles of a SAM run's `@SQ` lines,
+// `CSAM_Headers::AddSequence`) holds a handle by its bytes, not by its key, a hash, which two
+// handles may share: two handles of one key are two, each held where it comes again, as
+// `CSeq_id_Handle::operator==` tells them apart.
+#[test]
+fn a_handle_set_tells_two_handles_of_one_key_apart() {
+    let handle = |text: &str| with_handle_key(&id(text), <[u8]>::to_vec).expect("a handle");
+    let (alpha, beta, gamma) = (handle("lcl|alpha"), handle("lcl|beta"), handle("lcl|gamma"));
+    // `beta` and `gamma` added under `alpha`'s key, as if the three hashed alike.
+    let key = hash_handle_bytes(&alpha);
+    let one_key = |_: &[u8]| key;
+    let mut set = HandleSet::default();
+    assert_eq!(set.capacity(), 0);
+    assert!(set.insert_handle(&alpha, one_key));
+    assert!(set.insert_handle(&beta, one_key));
+    assert!(!set.insert_handle(&alpha, one_key));
+    assert!(!set.insert_handle(&beta, one_key));
+    assert!(set.insert_handle(&gamma, one_key));
+    assert!(!set.insert_handle(&gamma, one_key));
+    // A handle that is the start of a held one is another handle.
+    assert!(set.insert_handle(&alpha[..alpha.len() - 1], one_key));
+    assert!(!set.insert_handle(&alpha, one_key));
+    assert_eq!(set.keys.len, 4);
+    // A handle of 128 bytes or more: its length takes two bytes.
+    let long = handle(&format!("lcl|{}", "n".repeat(200)));
+    assert!(long.len() >= 128);
+    assert!(set.insert_handle(&long, one_key));
+    assert!(!set.insert_handle(&long, one_key));
+    assert!(!set.insert_handle(&beta, one_key));
+
+    // By the ids themselves: a local id in any letter case is one handle, a packed accession is
+    // one handle in GenBank and EMBL, a name makes another; a text id with neither accession nor
+    // name, and a `giim` id, have no handle to keep.
+    let mut set = HandleSet::default();
+    assert_eq!(set.insert(&id("lcl|alpha")), Some(true));
+    assert_eq!(set.insert(&id("lcl|ALPHA")), Some(false));
+    assert_eq!(set.insert(&id("gb|AF000001.1|")), Some(true));
+    assert_eq!(set.insert(&id("emb|af000001.1|")), Some(false));
+    assert_eq!(set.insert(&id("gb|AF000001.1|NAME")), Some(true));
+    assert_eq!(
+        set.insert(&ParsedSeqId::Genbank(TextseqId::default())),
+        None
+    );
+    let giim = ParsedSeqId::Giim(crate::seqid::model::GiimportId {
+        id: 7,
+        db: None,
+        release: None,
+    });
+    assert_eq!(set.insert(&giim), None);
+    set.clear();
+    assert_eq!(set.insert(&id("lcl|alpha")), Some(true));
+    assert!(set.capacity() > 0);
+}
+
+// Line RG-XT item X7-2k (review S2): `HandleKeys`, the open-addressing table of `AddedHandles` and
+// `HandleSet`. An empty table allocates nothing and finds nothing; one item is found by its key's
+// slot, not by another key's; the table grows where an item would fill more than 7/8 of its slots;
+// it finds the items of a key in the order added, where keys share their slot or their low bits
+// and where a run of full slots wraps past the last slot when the table grows. (The keys here are
+// below 2^25: one tag for all, `key_tag`, so that a lookup asks each item of its run.)
+#[test]
+fn handle_keys_find_the_items_of_a_key_in_the_order_added() {
+    let visited = |keys: &HandleKeys<usize>, key: u64| {
+        let mut seen = Vec::new();
+        let found = keys.holder(key, |item| {
+            seen.push(item);
+            false
+        });
+        assert_eq!(found, None);
+        seen
+    };
+    let mut keys = HandleKeys::<usize>::default();
+    assert_eq!((keys.tags.capacity(), keys.slots.capacity()), (0, 0));
+    assert_eq!(keys.holder(5, |_| true), None);
+    keys.add(5, 40, |_| 5);
+    assert_eq!((keys.len, keys.tags.len(), keys.slots.len()), (1, 8, 8));
+    assert_eq!(keys.holder(5, |item| item == 40), Some(40));
+    assert_eq!(keys.holder(5, |item| item == 41), None);
+    assert_eq!(keys.holder(6, |_| true), None);
+    keys.clear();
+    assert_eq!((keys.len, keys.slots.len()), (0, 8));
+    assert_eq!(keys.tags, [0; 8]);
+    assert_eq!(keys.holder(5, |_| true), None);
+
+    // Items 0-2 under key 7, the last of 8 slots: their run wraps to slots 0 and 1. The table
+    // grows at the 8th item, moving the runs from an empty slot on: key 7's items stay in the
+    // order added (moved from slot 0 on, item 1 would come before item 0).
+    let wrapping = |item: usize| if item < 3 || item == 7 { 7 } else { 2 };
+    let mut keys = HandleKeys::<usize>::default();
+    for item in 0..7 {
+        keys.add(wrapping(item), item, wrapping);
+    }
+    // Each full slot and its item: slot 6 is empty.
+    let full: Vec<(usize, usize)> = (0..8)
+        .filter(|&at| keys.tags[at] != 0)
+        .map(|at| (at, keys.slots[at]))
+        .collect();
+    assert_eq!(
+        full,
+        [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (7, 0)]
+    );
+    keys.add(wrapping(7), 7, wrapping);
+    assert_eq!(keys.slots.len(), 16);
+    assert_eq!(visited(&keys, 7), [0, 1, 2, 7]);
+    assert_eq!(visited(&keys, 2), [3, 4, 5, 6]);
+
+    // One key for all: the table doubles past 7, 14 and 28 items, and finds each item, in order.
+    let mut keys = HandleKeys::<usize>::default();
+    let sizes: Vec<usize> = (0..30)
+        .map(|item| {
+            keys.add(3, item, |_| 3);
+            keys.slots.len()
+        })
+        .collect();
+    assert_eq!(
+        [sizes[6], sizes[7], sizes[13], sizes[14], sizes[27], sizes[28]],
+        [8, 16, 16, 32, 32, 64]
+    );
+    assert_eq!(visited(&keys, 3), (0..30).collect::<Vec<usize>>());
+    for item in 0..30 {
+        assert_eq!(keys.holder(3, |other| other == item), Some(item));
+    }
+
+    // Three keys with the same low 6 bits (`AddedHandles`'s slots, a key beside each item): one
+    // slot for all three while the table has 64 slots or fewer, keys 1 and 129 one at 128; each
+    // key's items in order.
+    let key_of = |item: usize| (item % 3) as u64 * 64 + 1;
+    let mut keys = HandleKeys::<(u64, usize)>::default();
+    for item in 0..100 {
+        keys.add(key_of(item), (key_of(item), item), |(key, _)| key);
+    }
+    assert_eq!((keys.len, keys.slots.len()), (100, 128));
+    for key in [1, 65, 129] {
+        let mut seen = Vec::new();
+        let found = keys.holder(key, |(other, item)| {
+            if other == key {
+                seen.push(item);
+            }
+            false
+        });
+        assert_eq!(found, None);
+        let added: Vec<usize> = (0..100).filter(|&item| key_of(item) == key).collect();
+        assert_eq!(seen, added);
+    }
+}
+
+// Line RG-XT item X7-2k (review S2, the tags; review round 3 F2): a lookup asks `holds` only of
+// the items of its run whose tag (`key_tag`: the key's bits 25-31 folded with its top 7 bits) is
+// its key's, and passes the others unread; the items of two keys of one slot and one tag are
+// asked, and `holds` tells them apart. The keys below lie under 2^32, as every key does where
+// `usize` has 32 bits (wasm32: FxHash's state is a `usize`), so that a tag of bits that such a key
+// leaves 0 fails here.
+#[test]
+fn handle_keys_pass_the_items_of_another_tag() {
+    // Keys 9, 9 + 2^28 and 9 + 2^26 share their slot in every table below 2^25 slots, not their tag.
+    let (low, high, other) = (9, 9 | (1 << 28), 9 | (1 << 26));
+    assert_eq!([low, high, other].map(key_tag), [0x80, 0x88, 0x82]);
+    // A 64-bit key's top 7 bits fold in: 2^60 alone gives 2^28's tag, the two together none.
+    assert_eq!(
+        [1 << 60, (1 << 60) | (1 << 28), u64::MAX].map(key_tag),
+        [0x88, 0x80, 0x80]
+    );
+    let key_of = |item: usize| if item.is_multiple_of(2) { low } else { high };
+    let mut keys = HandleKeys::<usize>::default();
+    for item in 0..20 {
+        keys.add(key_of(item), item, key_of);
+    }
+    assert_eq!((keys.len, keys.tags.len()), (20, 32));
+    let asked = |key: u64| {
+        let mut asked = Vec::new();
+        assert_eq!(
+            keys.holder(key, |item| {
+                asked.push(item);
+                false
+            }),
+            None
+        );
+        asked
+    };
+    for key in [low, high] {
+        let added: Vec<usize> = (0..20).filter(|&item| key_of(item) == key).collect();
+        assert_eq!(asked(key), added);
+        for &item in &added {
+            assert_eq!(keys.holder(key, |held| held == item), Some(item));
+        }
+    }
+    // A key of the slot with a third tag asks none of them.
+    assert!(asked(other).is_empty());
+    // Keys 9 and 9 + 2^24: one slot and one tag (`AddedHandles`'s slots, a key beside each item).
+    let near = 9 | (1 << 24);
+    assert_eq!(key_tag(near), key_tag(low));
+    let mut keys = HandleKeys::<(u64, usize)>::default();
+    for (item, key) in [low, near, low, near].into_iter().enumerate() {
+        keys.add(key, (key, item), |(key, _)| key);
+    }
+    for (key, items) in [(low, [0, 2]), (near, [1, 3])] {
+        let mut asked = Vec::new();
+        let found = keys.holder(key, |(held, item)| {
+            asked.push(item);
+            held == key && item == items[1]
+        });
+        assert_eq!(found, Some((key, items[1])));
+        assert_eq!(asked, (0..=items[1]).collect::<Vec<usize>>());
+    }
+}
+
+// Review round 3 F2 of line RG-XT item X7-2k: the tag is taken from bits that a key below 2^32
+// fills, as every key is where `usize` has 32 bits (wasm32, the Web: FxHash's state is a `usize`,
+// so `hash_handle_bytes` gives keys below 2^32). The 128 keys of slot 5 that differ in bits 25-31
+// have 128 tags; the keys of 1,000 handles cut to their low 32 bits (on wasm32 the keys themselves)
+// have nearly every tag. A tag of the top bits alone gives all of them one tag.
+#[test]
+fn keys_below_2_pow_32_have_tags_of_their_own() {
+    let tags_of = |keys: &mut dyn Iterator<Item = u64>| {
+        let mut seen = [false; 256];
+        for key in keys {
+            seen[usize::from(key_tag(key))] = true;
+        }
+        seen.iter().filter(|&&tag| tag).count()
+    };
+    assert_eq!(tags_of(&mut (0..128u64).map(|bits| 5 | (bits << 25))), 128);
+    let mut keys = (0..1000).map(|n| {
+        let handle = with_handle_key(&id(&format!("lcl|rd{n:010}")), <[u8]>::to_vec);
+        hash_handle_bytes(&handle.expect("a handle")) & 0xffff_ffff
+    });
+    let tags = tags_of(&mut keys);
+    assert!(tags >= 100, "{tags} tags of 128");
+}
+
+// Line RG-XT item X7-2k (review S2): a `HandleSet` of 300 handles holds each once and tells each
+// from the others by its bytes as its table grows from 8 slots to 512, which takes each handle's
+// key again from the bytes: under their own keys, under keys alike in their low 32 bits (every
+// handle's slot the same), under keys of one tag (their bits 25-31 and top 7 bits cleared), and
+// under one key for all (one slot and one tag).
+#[test]
+fn a_handle_set_keeps_its_handles_apart_as_it_grows() {
+    let handles: Vec<Vec<u8>> = (0..300)
+        .map(|n| with_handle_key(&id(&format!("lcl|rd{n:010}")), <[u8]>::to_vec).expect("a handle"))
+        .collect();
+    let forms: [fn(&[u8]) -> u64; 4] = [
+        hash_handle_bytes,
+        |handle| hash_handle_bytes(handle) << 32,
+        |handle| hash_handle_bytes(handle) & !((0x7f << 57) | (0x7f << 25)),
+        |_| 1,
+    ];
+    for key_of in forms {
+        let mut set = HandleSet::default();
+        for handle in &handles {
+            assert!(set.insert_handle(handle, key_of));
+        }
+        for handle in &handles {
+            assert!(!set.insert_handle(handle, key_of));
+        }
+        assert_eq!((set.keys.len, set.keys.tags.len()), (300, 512));
+        // A handle that is the start of a held one is another handle.
+        let first = &handles[0];
+        assert!(set.insert_handle(&first[..first.len() - 1], key_of));
+        assert!(!set.insert_handle(first, key_of));
+    }
+    // Through the ids: a local id in any letter case is one handle.
+    let mut set = HandleSet::default();
+    for n in 0..300 {
+        assert_eq!(set.insert(&id(&format!("lcl|rd{n:010}"))), Some(true));
+    }
+    assert_eq!(set.insert(&id("lcl|RD0000000299")), Some(false));
+    assert_eq!(set.insert(&id("lcl|rd0000000300")), Some(true));
 }
 
 #[test]

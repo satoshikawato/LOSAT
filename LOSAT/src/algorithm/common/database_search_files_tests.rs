@@ -1,10 +1,10 @@
 //! The room that a search's preparation of its database makes for the files that the search opens
 //! while its threads run (`restrict_database`, `SeqDb::reserve_on_demand_files`), on Linux, each
 //! test in a child process of its own, where no other test opens a file (`lib_child_support`):
-//! after the preparation, the search's reads of every volume, and the openings of the rest of the
-//! room, take descriptors that the process's table of open files already holds, so the table does
-//! not grow while the threads run (where Linux makes them wait about 100 ms, the kernel's
-//! `expand_fdtable`).
+//! after the preparation, the search's reads of every volume take descriptors that the process's
+//! table of open files already holds, so the table does not grow while the threads run (where Linux
+//! makes them wait about 100 ms, the kernel's `expand_fdtable`); the reports' lookups of Seq-ids
+//! open past the room, as without it.
 
 use std::fs::File;
 use std::path::Path;
@@ -18,9 +18,9 @@ use crate::seqdb::{SearchProfiles, SeqType};
 use crate::utils::test_dir::TempDir;
 
 /// The volumes of the search: one database of one volume in each of 30 directories. The room for
-/// their files (`SeqDb::on_demand_files`: the header and sequence files of each volume, and the
-/// masks' files with a database mask) and the files that the test holds before it fill the
-/// table of 512 descriptors, more than half of it the room.
+/// their files (`SeqDb::on_demand_files`: the header and sequence files of each volume, 60, and
+/// the masks' files with a database mask) passes the end of the table where the test ends the
+/// files that it holds before it.
 const VOLUMES: usize = 30;
 
 /// The descriptors that the test takes before it opens the databases (the process's own, and
@@ -65,17 +65,21 @@ fn copies(fixture: &str, exts: &[&str], dirs: &mut Vec<TempDir>) -> String {
 
 /// Prepares the search of the nucleotide databases `name` as BLASTN does (`open_search_database`,
 /// then `restrict_database` with the database mask `mask`, then the formatter's opening of the
-/// names, `open_names_at_formatter`), then reads each volume's sequences and headers, with
-/// `lookups` also the lookup of each sequence's Seq-id as the reports make it
-/// (`SeqDb::seqid_lookup`), and opens `/dev/null` for the rest of the room: the files that the
-/// formatter and the reads keep open are within the room, and the table of open files does not
-/// grow.
+/// names, `open_names_at_formatter`), then reads each volume's sequences and headers: the files
+/// that the formatter and the reads open are those that the room counted
+/// (`SeqDb::on_demand_files`), no more and no fewer, and the table of open files does not grow.
+/// With `lookups`, the lookups of each sequence's Seq-id as the reports make them
+/// (`SeqDb::seqid_lookup`) then open their files past the room, which does not count them: they
+/// open at their first use for a reported subject, as without the room, and the table grows only
+/// to hold them.
 ///
-/// Before the preparation the test opens `/dev/null` until the descriptors held and the count of
-/// the room (`SeqDb::on_demand_files`) end where a table ends: the preparation's files, an id
-/// mask's columns, move from the count to the held ones, so the room made at its end ends there
-/// too, and a room made from a smaller count, or none, leaves the openings after it to grow the
-/// table (the files held after the preparation fit a table of half the size or less).
+/// Before the preparation the test opens `/dev/null` until the descriptors held after it (with
+/// the files that it opens and keeps, an id mask's columns: `DbMaskOption::validate_at_open`) end
+/// one below the end of a table: each file that opens after the preparation but the first takes a
+/// descriptor past it, so a room made from a smaller count, or none, leaves those openings to grow
+/// the table. The free descriptor below the end, and one below the end of the room's table, take
+/// the counts of the descriptors and of the table (`open_descriptors`, `table_size`), which open a
+/// file each.
 fn the_search_opens_its_files_in_the_room(name: &str, mask: Option<&DbMaskOption>, lookups: bool) {
     let own = open_descriptors();
     assert!(own <= FIRST_FREE, "the process holds {own} descriptors");
@@ -86,10 +90,20 @@ fn the_search_opens_its_files_in_the_room(name: &str, mask: Option<&DbMaskOption
     let mut db = open_search_database(name.as_bytes(), SeqType::Nucleotide, &settings)
         .expect("the databases open");
     assert_eq!(db.volumes().len(), VOLUMES, "one volume for each name");
-    let count = db.on_demand_files(mask.is_some(), SearchProfiles::None);
+    let masked = mask.is_some();
+    // The files that the preparation opens and keeps: the columns of a mask given by its id, which
+    // the count holds with the mask and not without it; a mask given by the name of its algorithm
+    // opens them where the search makes its formatter.
+    let prepared = match mask {
+        Some(mask) if !matches!(mask.algorithm, FilteringAlgorithm::Name(_)) => {
+            db.on_demand_files(true, SearchProfiles::None)
+                - db.on_demand_files(false, SearchProfiles::None)
+        }
+        _ => 0,
+    };
     let before = open_descriptors();
-    let table = table_holding(before + count);
-    let padding: Vec<File> = (before + count..table)
+    let edge = table_holding(before + prepared + 1);
+    let padding: Vec<File> = (before + prepared..edge - 1)
         .map(|_| File::open("/dev/null").expect("/dev/null"))
         .collect();
     restrict_database(
@@ -103,18 +117,25 @@ fn the_search_opens_its_files_in_the_room(name: &str, mask: Option<&DbMaskOption
         "blastn",
     )
     .expect("the search's database is prepared");
-    let size = table_size();
+    let held = open_descriptors();
     assert_eq!(
-        size,
-        table,
-        "the room of {count} after {before} held and {} more ends at the end of the table",
+        held,
+        edge - 1,
+        "the {before} descriptors held before the preparation, its {prepared} files and {} more \
+         end one below the end of the table of {edge}",
         padding.len()
     );
-    let held = open_descriptors();
+    // The count of the room made at the preparation's end (nothing has opened since).
+    let room = db.on_demand_files(masked, SearchProfiles::None);
+    let size = table_size();
     assert!(
-        table_holding(held) < table,
-        "the {held} descriptors held after the preparation fit a smaller table than {table}: \
-         without the room, the openings after it would grow the table"
+        size > edge && size == table_holding(held + room),
+        "the room of {room} after the {held} descriptors held grew the table of {edge} to hold it \
+         before the openings after the preparation: {size}"
+    );
+    assert!(
+        held + room < size,
+        "a descriptor below the end of the table of {size} is left for the counts"
     );
     // A mask given by the name of its algorithm opens the columns of every volume here.
     open_names_at_formatter(
@@ -128,44 +149,55 @@ fn the_search_opens_its_files_in_the_room(name: &str, mask: Option<&DbMaskOption
         &mut std::io::sink(),
     )
     .expect("the formatter's opening of the names");
-    let at_formatter = open_descriptors() - held;
-    let lookup = lookups.then(|| db.seqid_lookup().expect("the lookup of Seq-ids"));
     for ordinal in 0..db.num_oids() {
         db.read_sequence(ordinal).expect("a sequence");
-        let set = db.defline_set(ordinal).expect("a header");
-        if let Some(lookup) = &lookup {
-            // Every holder of the Seq-id: the lookup reaches the ISAMs of every volume, as that
-            // of a hit in the last volume does (the first holder stops the lookup).
-            let id = set.alignment_id().expect("a parsed Seq-id");
-            let holders = lookup.seqid_to_oids(id, true).expect("a lookup");
-            assert!(
-                holders.len() >= VOLUMES,
-                "each copy holds the Seq-id of {ordinal}: {holders:?}"
-            );
-        }
+        db.defline_set(ordinal).expect("a header");
     }
-    // The rest of the count: the files of the masks that the formatter opened are no longer in it.
-    let opened = open_descriptors() - held - at_formatter;
-    let room = db.on_demand_files(mask.is_some(), SearchProfiles::None);
-    // The sequence and header files of every volume, and with the lookups an ISAM's two.
-    let least = if lookups { 4 * VOLUMES } else { 2 * VOLUMES };
+    // The files that the formatter keeps (a mask's columns, where its name opens them) and the
+    // sequence and header files of every volume: the room's count.
+    let opened = open_descriptors() - held;
     assert!(
-        opened >= least,
+        opened >= 2 * VOLUMES,
         "the reads opened the files of every volume: {opened}"
     );
-    assert!(
-        opened <= room,
-        "the reads keep {opened} files open, more than the room of {room}"
+    assert_eq!(
+        opened, room,
+        "the formatter and the reads keep {opened} files open, the room counted {room}"
     );
-    let rest: Vec<File> = (opened..room)
-        .map(|_| File::open("/dev/null").expect("/dev/null"))
-        .collect();
     assert_eq!(
         table_size(),
         size,
-        "the {at_formatter} files of the formatter, the {opened} of the reads and {} more of the \
-         room, after {held} held, took no growth of the table of {size}",
-        rest.len()
+        "the {opened} files opened after the preparation, after {held} held, took no growth of \
+         the table of {size}"
+    );
+    if !lookups {
+        return;
+    }
+    let lookup = db.seqid_lookup().expect("the lookup of Seq-ids");
+    for ordinal in 0..db.num_oids() {
+        // Every holder of the Seq-id: the lookup reaches the ISAMs of every volume, as that of a
+        // hit in the last volume does (the first holder stops the lookup).
+        let set = db.defline_set(ordinal).expect("a header");
+        let id = set.alignment_id().expect("a parsed Seq-id");
+        let holders = lookup.seqid_to_oids(id, true).expect("a lookup");
+        assert!(
+            holders.len() >= VOLUMES,
+            "each copy holds the Seq-id of {ordinal}: {holders:?}"
+        );
+    }
+    let all = open_descriptors();
+    let looked_up = all - held - opened;
+    assert!(
+        looked_up >= 2 * VOLUMES,
+        "the lookups opened an ISAM's two files of every volume past the room: {looked_up}"
+    );
+    // The table that the files held need, with the file that the count of the table opens: the
+    // room ends below the lookups' files and grew the table no further than they do.
+    assert_eq!(
+        table_size(),
+        table_holding(all + 1),
+        "the {all} descriptors held after the lookups need the table, not the room of {room} \
+         after {held}"
     );
 }
 
@@ -189,8 +221,8 @@ fn a_search_opens_the_files_of_its_volumes_in_the_room() {
 
 // With `-db_soft_mask 11`, the mask's column files of every volume open in the preparation
 // (`DbMaskOption::validate_at_open`) and stay open: the count holds the columns not yet open, and
-// the room made after them ends at the end of the table (the threads of a search of 38 masked
-// databases waited about 100 ms at the volumes' files where it did not).
+// the room made after them holds the volumes' files (the threads of a search of 38 masked
+// databases waited about 100 ms at those files where it did not).
 #[test]
 fn a_masked_search_opens_the_files_of_its_volumes_in_the_room() {
     let test = "a_masked_search_opens_the_files_of_its_volumes_in_the_room";
@@ -226,12 +258,14 @@ fn a_search_masked_by_name_opens_the_mask_files_in_the_room() {
 }
 
 // The reports' lookups of the Seq-ids of a version 4 database made with `-parse_seqids` open an
-// ISAM of each volume that they reach, its index and data files, while the threads run: the
-// threads of a search of 35 such databases with `-seqidlist` or `-negative_seqidlist` waited about
-// 100 ms at them.
+// ISAM of each volume that they reach, its index and data files, at their first use for a reported
+// subject, which the room made before the threads start cannot know: a room that counted them
+// for every volume grew the table past the files of a search whose hits did not reach every
+// volume (#2162, review 7, B-1). The room ends below them, and they grow the table only as their
+// files need it, as they do without the room.
 #[test]
-fn the_lookups_of_a_search_open_their_files_in_the_room() {
-    let test = "the_lookups_of_a_search_open_their_files_in_the_room";
+fn the_lookups_of_the_reports_open_their_files_past_the_room() {
+    let test = "the_lookups_of_the_reports_open_their_files_past_the_room";
     if !lib_child_support::in_child(module_path!(), test, &[]) {
         return;
     }

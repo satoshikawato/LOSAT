@@ -1231,3 +1231,11 @@ pub(super) fn gapped_hsp_list(
     }
     chunk_prelim_hits
 }
+
+#[cfg(all(
+    test,
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[path = "prelim_hsp_list_tests.rs"]
+mod tests;

@@ -1,0 +1,548 @@
+use super::super::prelim_subject::ErrorCell;
+use super::super::{
+    build_blastna_matrix, x_few_subj, BlastnTiming, PrelimReap, QueryContextIndex, SeqRanges,
+    UngappedData,
+};
+use super::x_ask::cut_at::CutAt;
+use super::*;
+use crate::utils::threading::{with_search_pool, SearchPool};
+use std::sync::atomic::Ordering;
+
+/// Where the chunk of these tests starts in its subject.
+const CHUNK_OFFSET: usize = 64;
+
+/// Random numbers (xorshift).
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, bound: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % bound as u64) as usize
+    }
+
+    /// `n` bases in blastna.
+    fn bases(&mut self, n: usize) -> Vec<u8> {
+        (0..n).map(|_| self.below(4) as u8).collect()
+    }
+}
+
+/// The queries of a batch (two contexts each), one subject chunk and its initial hits.
+struct Lists {
+    contexts: Vec<QueryContext>,
+    queries: Vec<FastaRecord>,
+    /// The contexts' letters, a sentinel between two.
+    concat: Vec<u8>,
+    /// The chunk's letters.
+    subject: Vec<u8>,
+    hits: Vec<UngappedHit>,
+}
+
+impl Lists {
+    fn new(contexts: &[Vec<u8>], subject: Vec<u8>) -> Lists {
+        let mut lists = Lists {
+            contexts: Vec::new(),
+            queries: (0..contexts.len() / 2)
+                .map(|index| FastaRecord::new(format!("Query_{index}"), b"q", b"ACGT"))
+                .collect(),
+            concat: Vec::new(),
+            subject,
+            hits: Vec::new(),
+        };
+        for (index, letters) in contexts.iter().enumerate() {
+            if index > 0 {
+                lists.concat.push(15);
+            }
+            lists.contexts.push(QueryContext {
+                query_idx: index as u32 / 2,
+                frame: [1, -1][index % 2],
+                query_offset: lists.concat.len() as i32,
+                len: letters.len(),
+                masks: Vec::new(),
+            });
+            lists.concat.extend_from_slice(letters);
+        }
+        lists
+    }
+
+    /// Adds the initial hit of context `context` over `length` letters from `(q, s)` with the word
+    /// hit at `seed`.
+    fn hit(
+        &mut self,
+        context: usize,
+        (q, s): (usize, usize),
+        length: usize,
+        score: i32,
+        seed: (usize, usize),
+    ) {
+        let ctx = &self.contexts[context];
+        let start = ctx.query_offset as usize;
+        self.hits.push(UngappedHit::saved(
+            context as u32,
+            ctx,
+            start + seed.0,
+            seed.1,
+            &UngappedData {
+                q_start: start + q,
+                s_start: s,
+                length,
+                score,
+            },
+        ));
+    }
+
+    /// `n` hits of `queries` queries, sorted. The subject holds each context (120 letters) in
+    /// exact pieces of 18 to 39 letters with mismatches, an insertion or a deletion between them;
+    /// a hit covers a part of a piece, some also letters after it. Alignments from different
+    /// pieces of a context so share a start or an end with other scores.
+    fn random(seed: u64, queries: usize, n: usize) -> Lists {
+        let mut rng = Rng(seed);
+        let contexts: Vec<Vec<u8>> = (0..queries * 2).map(|_| rng.bases(120)).collect();
+        let mut subject = Vec::new();
+        let mut pieces = Vec::new();
+        for (context, letters) in contexts.iter().enumerate() {
+            let pad = 8 + rng.below(5);
+            subject.extend(rng.bases(pad));
+            let mut q = 0;
+            while q + 18 <= letters.len() {
+                let length = (18 + rng.below(22)).min(letters.len() - q);
+                pieces.push((context, q, subject.len(), length));
+                subject.extend_from_slice(&letters[q..q + length]);
+                q += length;
+                match rng.below(3) {
+                    0 => {
+                        let end = (q + 3 + rng.below(4)).min(letters.len());
+                        subject.extend(letters[q..end].iter().map(|&base| (base + 1) % 4));
+                        q = end;
+                    }
+                    1 => {
+                        let inserted = 4 + rng.below(7);
+                        subject.extend(rng.bases(inserted));
+                    }
+                    _ => q += 4 + rng.below(7),
+                }
+            }
+        }
+        subject.extend(rng.bases(16));
+        let mut lists = Lists::new(&contexts, subject);
+        for _ in 0..n {
+            let (context, q, s, length) = pieces[rng.below(pieces.len())];
+            let from = rng.below(length - 11);
+            let mut covered = 12 + rng.below(length - from - 11);
+            if rng.below(4) == 0 {
+                covered = (covered + 6).min(120 - q - from);
+            }
+            let score = [14, 26, 60, 90, 130][rng.below(5)];
+            let word = from + rng.below(8);
+            lists.hit(
+                context,
+                (q + from, s + from),
+                covered,
+                score,
+                (q + word, s + word),
+            );
+        }
+        x_sort_chunk_hits(&mut lists.hits);
+        lists
+    }
+
+    /// Runs `f` on a thread of `pool` with what the gapped loop reads of these lists.
+    fn with<T: Send>(
+        &self,
+        pool: &SearchPool<'_>,
+        form: Form,
+        f: impl FnOnce(&GappedPrelim<'_>, &mut Scratch) -> T + Send,
+    ) -> T {
+        let letters: Vec<&[u8]> = self
+            .contexts
+            .iter()
+            .map(|ctx| &self.concat[ctx.query_offset as usize..][..ctx.len])
+            .collect();
+        let index = QueryContextIndex::new(&self.contexts, false);
+        let cutoffs = vec![15; self.contexts.len()];
+        let (reward, penalty, gap_open, gap_extend) = if form.dp {
+            (1, -3, 5, 2)
+        } else {
+            (1, -2, 0, 0)
+        };
+        let matrix = build_blastna_matrix(reward, penalty);
+        let packed: Vec<u8> = [&[0u8; CHUNK_OFFSET][..], &self.subject]
+            .concat()
+            .chunks(4)
+            .map(|bases| {
+                (0..4).fold(0, |byte, at| {
+                    byte << 2 | bases.get(at).copied().unwrap_or(0)
+                })
+            })
+            .collect();
+        let good_init_extends = AtomicU64::new(0);
+        let timing = BlastnTiming::new();
+        let error = ErrorCell::new(None);
+        let batch = PrelimBatch {
+            query_context_index: &index,
+            query_concat_length: self.concat.len(),
+            diag_container_query_length: self.concat.len(),
+            encoded_query_concat_blastna: &self.concat,
+            encoded_query_concat_blastna_with_sentinels: &[],
+            encoded_queries_blastna: &letters,
+            query_lengths: &[],
+            queries: &self.queries,
+            query_contexts: &self.contexts,
+            query_eff_searchsp: &[],
+            cutoff_scores: &cutoffs,
+            hit_saving_cutoff_scores: &cutoffs,
+            x_dropoff_scores: &[],
+            reduced_cutoff_scores: &[],
+            timing_ref: Some(&timing),
+            effective_word_size: 11,
+            scan_step: 1,
+            scan_range: 0,
+            window_size: 0,
+            neg_window: 0,
+            offset_array_size: 0,
+            use_direct_lookup: false,
+            small_na_compressed_query: &[],
+            small_na_aligned_one_byte: false,
+            min_ungapped_score: 0,
+            diag_array_length: 0,
+            diag_mask: 0,
+            score_matrix: &matrix,
+            nucl_score_table: &[0; 256],
+            reward,
+            penalty,
+            matrix_only: false,
+            gap_open,
+            gap_extend,
+            use_dp: form.dp,
+            x_drop_gapped: 40,
+            min_diag_separation: form.separation,
+            good_init_extends: &good_init_extends,
+            requested_parallel: true,
+            use_parallel: true,
+            num_threads: pool.threads(),
+            parallel_pool: pool,
+            x_qgroup_batch: true,
+            x_ahead_window: form.ahead.then_some(crate::utils::xahead::WINDOW),
+            x_greedy_spec: false,
+            x_strips: false,
+            x_kind: x_few_subj::Kind::Other,
+            subject_besthit: false,
+            lcase_masking: false,
+            db_mask: None,
+            db_oids: None,
+            db_mask_error: &error,
+            program: "blastn",
+            mb_index: None,
+            encoded_query_concat_nomask: &self.concat,
+            search_karlin_ref: &[],
+            round_down_evalue_score: false,
+            prelim_reap: PrelimReap::RawScore(0),
+            percent_identity: 0.0,
+            debug_mode: false,
+            blastn_debug: false,
+            blastn_trace_enabled: false,
+            verbose: false,
+            debug_window: None,
+        };
+        let s_len = self.subject.len();
+        let x_prelim_subject = XPrelimSubject::new(!form.dp, &packed, CHUNK_OFFSET + s_len);
+        let chunk = SubjectChunk {
+            offset: CHUNK_OFFSET,
+            length: s_len,
+            seq_ranges: SeqRanges::Inline {
+                range: (0, s_len as i32),
+            },
+            masked: false,
+            overlap: 0,
+        };
+        let gapped = GappedPrelim {
+            batch: &batch,
+            s_idx: 0,
+            s_id: "s",
+            x_prelim_subject: &x_prelim_subject,
+            chunk: &chunk,
+            s_seq_packed: &packed[CHUNK_OFFSET / COMPRESSION_RATIO..],
+            s_len,
+            reuse_prelim_hits: form.ahead,
+            total_ungapped: self.hits.len(),
+        };
+        pool.install(|| f(&gapped, &mut Scratch::new()))
+    }
+}
+
+/// How the loop aligns (dynamic programming or greedy), whether it has look-ahead helpers, and the
+/// tree's diagonal separation.
+#[derive(Clone, Copy, Debug)]
+struct Form {
+    dp: bool,
+    ahead: bool,
+    separation: i32,
+}
+
+/// The owner's tree, scratches and list.
+struct Scratch {
+    tree: BlastIntervalTree,
+    gap: GapAlignScratch,
+    greedy: GreedyAlignScratch,
+    helpers: Vec<(GapAlignScratch, GreedyAlignScratch)>,
+    list: Vec<PrelimHit>,
+}
+
+impl Scratch {
+    fn new() -> Scratch {
+        Scratch {
+            tree: BlastIntervalTree::new(0, 1, 0, 1),
+            gap: GapAlignScratch::new(),
+            greedy: GreedyAlignScratch::new(),
+            helpers: Vec::new(),
+            list: Vec::new(),
+        }
+    }
+
+    /// The state of a new chunk: an empty tree with the chunk's ranges and an empty list.
+    fn state(&mut self, gapped: &GappedPrelim<'_>) -> GappedListState<'_> {
+        self.list.clear();
+        self.tree.reset_with_bounds(
+            0,
+            (gapped.batch.query_concat_length + 1) as i32,
+            0,
+            (gapped.s_len + 1) as i32,
+        );
+        GappedListState {
+            interval_tree: &mut self.tree,
+            gap_scratch: &mut self.gap,
+            greedy_align_scratch: &mut self.greedy,
+            x_helper_scratch: Some(&mut self.helpers),
+            prelim_hits: &mut self.list,
+        }
+    }
+}
+
+/// The HSPs that a loop kept (every field), in order within each query, with the alignments it ran
+/// and the hits the tree held.
+type Kept = (Vec<String>, usize, usize);
+
+fn kept(list: &[PrelimHit], calls: usize, skipped: usize) -> Kept {
+    let mut hits: Vec<&PrelimHit> = list.iter().collect();
+    hits.sort_by_key(|hit| hit.query_idx);
+    let hits = hits.iter().map(|hit| format!("{hit:?}")).collect();
+    (hits, calls, skipped)
+}
+
+/// The owner loop over `hits` to its end.
+fn owner_loop(gapped: &GappedPrelim<'_>, scratch: &mut Scratch, hits: &[UngappedHit]) -> Kept {
+    let state = scratch.state(gapped);
+    let (calls, skipped, stopped) = gapped_score_list(gapped, hits, x_ask::Ask::NEVER, state);
+    assert_eq!(stopped, None);
+    kept(&scratch.list, calls, skipped)
+}
+
+/// The loop stopped before hit `at` and the rest per query (`cut_rest`). A list's last hit is
+/// never a stop.
+fn cut_loop(
+    gapped: &GappedPrelim<'_>,
+    scratch: &mut Scratch,
+    hits: &[UngappedHit],
+    cut: &CutAt,
+    at: usize,
+) -> Kept {
+    let mut hits = hits.to_vec();
+    let mut state = scratch.state(gapped);
+    cut.set(at);
+    let (mut calls, mut skipped, stopped) = x_ask::with_ask(true, |ask| {
+        gapped_score_list(gapped, &hits, ask, state.reborrow())
+    });
+    assert_eq!(stopped, (at + 1 < hits.len()).then_some(at));
+    if stopped.is_some() {
+        let (more_calls, more_skipped) = cut_rest(gapped, &mut hits[at..], state);
+        calls += more_calls;
+        skipped += more_skipped;
+    }
+    kept(&scratch.list, calls, skipped)
+}
+
+/// The chunk's purged and sorted list and the alignments run, from the production call. With no
+/// cut it is asked for at an index past the list.
+fn chunk_list(
+    gapped: &GappedPrelim<'_>,
+    scratch: &mut Scratch,
+    hits: &[UngappedHit],
+    cut: &CutAt,
+    at: usize,
+) -> (Vec<String>, u64) {
+    let timing = gapped.batch.timing_ref.expect("the test's counters");
+    let before = timing.gapped_calls.load(Ordering::Relaxed);
+    let drive = GappedDrive {
+        x_census: &None,
+        x_order: &None,
+        gapped_start_time: None,
+    };
+    cut.set(at);
+    let list = gapped_hsp_list(gapped, &drive, &mut hits.to_vec(), scratch.state(gapped));
+    let calls = timing.gapped_calls.load(Ordering::Relaxed) - before;
+    (list.iter().map(|hit| format!("{hit:?}")).collect(), calls)
+}
+
+/// The owner loop's result for `lists` at every cut, the last hit and the index past it included;
+/// returns the owner's result.
+fn check_every_cut(lists: &Lists, threads: usize, form: Form) -> Kept {
+    let cut = CutAt::hold();
+    with_search_pool(threads, "blastn", |pool| {
+        Ok(lists.with(pool, form, |gapped, scratch| {
+            let hits = &lists.hits;
+            let owner = owner_loop(gapped, scratch, hits);
+            let whole = chunk_list(gapped, scratch, hits, &cut, hits.len());
+            assert_eq!(whole.1, owner.1 as u64);
+            for at in 0..hits.len() {
+                let what = format!("cut at {at} of {}, {threads} threads, {form:?}", hits.len());
+                assert!(cut_loop(gapped, scratch, hits, &cut, at) == owner, "{what}");
+                assert!(
+                    chunk_list(gapped, scratch, hits, &cut, at) == whole,
+                    "{what}: the chunk's list"
+                );
+            }
+            owner
+        }))
+    })
+    .unwrap()
+}
+
+// No NCBI counterpart (EXPERIMENT LOSAT_X_BNQGANY): where the loop stops for an idle thread
+// changes nothing: for every index of random lists of 1 to 40 queries (both strands), with dynamic
+// programming and greedy alignments, with and without look-ahead helpers, on 2 and 8 threads, the
+// loop cut there keeps the owner loop's HSPs, each query's in order, with as many alignments and
+// contained hits, and the chunk's list is the same. A task that did not replay the kept HSPs into
+// its tree, replayed another query's, lost the order of a query's hits or gave the new HSPs before
+// the kept ones fails here.
+#[test]
+fn a_loop_cut_at_any_hit_keeps_the_owner_loops_hsps() {
+    let mut contained = 0;
+    for dp in [true, false] {
+        for (index, (queries, n)) in [(1, 12), (2, 2), (2, 3), (5, 40), (17, 70), (40, 70)]
+            .into_iter()
+            .enumerate()
+        {
+            let lists = Lists::random(0x5DEE_CE66 + index as u64, queries, n);
+            for (threads, separation) in [(2, 0), (8, [50, 6][usize::from(!dp)])] {
+                let form = Form {
+                    dp,
+                    ahead: false,
+                    separation,
+                };
+                let (_, calls, skipped) = check_every_cut(&lists, threads, form);
+                assert_eq!(calls + skipped, n);
+                contained += skipped;
+            }
+            if n >= 2 * crate::utils::xahead::WINDOW {
+                let form = Form {
+                    dp,
+                    ahead: true,
+                    separation: 0,
+                };
+                check_every_cut(&lists, 4, form);
+            }
+        }
+    }
+    assert!(contained > 50, "{contained} hits contained");
+}
+
+// No NCBI counterpart (EXPERIMENT LOSAT_X_BNQGANY): the same at every index of a list of 300 hits
+// of 12 queries (dynamic programming, 2 threads), about half of them contained.
+#[test]
+fn a_long_list_cut_at_any_hit_keeps_the_owner_loops_hsps() {
+    let lists = Lists::random(0x2545_F491, 12, 300);
+    let form = Form {
+        dp: true,
+        ahead: false,
+        separation: 0,
+    };
+    let (_, calls, skipped) = check_every_cut(&lists, 2, form);
+    assert!(calls >= 24 && skipped >= 50, "{calls} {skipped}");
+}
+
+/// The queries of the two lists below: query 0's plus strand of 200 letters, whose letters 150 to
+/// 190 lie in the subject at the returned offset, and query 1's plus strand, whose first 80 letters
+/// follow. `start` is the subject up to there: 40 letters, then what query 0's first 100 letters
+/// become.
+fn two_queries(seed: u64, start: impl FnOnce(&[u8], &mut Rng) -> Vec<u8>) -> (Lists, usize, usize) {
+    let mut rng = Rng(seed);
+    let contexts: Vec<Vec<u8>> = (0..4).map(|_| rng.bases(200)).collect();
+    let mut subject = rng.bases(40);
+    let first = start(&contexts[0], &mut rng);
+    subject.extend(first);
+    subject.extend(rng.bases(60));
+    let other = subject.len();
+    subject.extend_from_slice(&contexts[0][150..190]);
+    subject.extend(rng.bases(20));
+    let second = subject.len();
+    subject.extend_from_slice(&contexts[2][..80]);
+    subject.extend(rng.bases(20));
+    (Lists::new(&contexts, subject), other, second)
+}
+
+/// The two lists' form.
+const TWO_QUERIES: Form = Form {
+    dp: true,
+    ahead: false,
+    separation: 0,
+};
+
+/// The alignments run and the hits contained in the owner loop over the hits `take` of `lists`.
+fn counts(lists: &Lists, take: &[usize]) -> (usize, usize) {
+    let hits: Vec<UngappedHit> = take.iter().map(|&at| lists.hits[at]).collect();
+    with_search_pool(2, "blastn", |pool| {
+        Ok(lists.with(pool, TWO_QUERIES, |gapped, scratch| {
+            let (_, calls, skipped) = owner_loop(gapped, scratch, &hits);
+            (calls, skipped)
+        }))
+    })
+    .unwrap()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:558-585
+// The tree is not monotone, first case: a better HSP with the same start takes a kept one out of
+// it. Query 0's first HSP `f` is q0-80 (60 matches, 6 mismatches, 14 matches: score 56); the
+// second, `h`, is q0-60 with score 60 and unlinks `f`; the third hit lies in `f` and not in `h`,
+// so it is extended (and gives an HSP elsewhere). Tasks that asked the tree of the cut as it was,
+// `f` in it, would skip the third hit at the cut between `f` and `h`.
+#[test]
+fn a_cut_before_a_better_hsp_with_the_same_start_unlinks_the_kept_one() {
+    let (mut lists, other, second) = two_queries(0x9E37_79BB, |query, _| {
+        let mut letters = query[..80].to_vec();
+        for base in &mut letters[60..66] {
+            *base = (*base + 1) % 4;
+        }
+        letters
+    });
+    lists.hit(0, (66, 106), 14, 100, (68, 108));
+    lists.hit(0, (10, 50), 40, 95, (20, 60));
+    lists.hit(2, (5, second + 5), 30, 90, (10, second + 10));
+    lists.hit(0, (67, 107), 11, 30, (160, other + 10));
+    lists.hit(2, (40, second + 40), 30, 20, (50, second + 50));
+    assert_eq!(counts(&lists, &[0, 3]), (1, 1), "`f` alone holds the hit");
+    assert_eq!(counts(&lists, &[0, 1, 3]), (3, 0), "`h` unlinks `f`");
+    let (_, calls, skipped) = check_every_cut(&lists, 2, TWO_QUERIES);
+    assert_eq!((calls, skipped), (4, 1));
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:558-585
+// Second case: the tree refuses an HSP that starts where a better one starts. Query 0's first HSP
+// `f` is q0-80 with score 80; the second, `h`, is q0-100 over an insertion of 10 letters (score
+// 75) and is refused; the third hit lies in `h` and not in `f`, so it is extended. A task whose
+// tree did not hold `f` would take `h` in and skip the third hit at the cut between `f` and `h`.
+#[test]
+fn a_cut_before_a_worse_hsp_with_the_same_start_still_refuses_it() {
+    let (mut lists, other, second) = two_queries(0x9E37_79BB, |query, rng| {
+        [&query[..80], &rng.bases(10), &query[80..100]].concat()
+    });
+    lists.hit(0, (10, 50), 40, 100, (20, 60));
+    lists.hit(0, (82, 132), 16, 95, (84, 134));
+    lists.hit(2, (5, second + 5), 30, 90, (10, second + 10));
+    lists.hit(0, (84, 134), 12, 30, (160, other + 10));
+    lists.hit(2, (40, second + 40), 30, 20, (50, second + 50));
+    assert_eq!(counts(&lists, &[1, 3]), (1, 1), "`h` alone holds the hit");
+    assert_eq!(counts(&lists, &[0, 1, 3]), (3, 0), "`f` refuses `h`");
+    let (_, calls, skipped) = check_every_cut(&lists, 2, TWO_QUERIES);
+    assert_eq!((calls, skipped), (4, 1));
+}

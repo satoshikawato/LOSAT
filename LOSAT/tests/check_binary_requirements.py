@@ -148,6 +148,8 @@ def read_pe(data: bytes) -> Needs:
     for index in range(section_count):
         # VirtualSize, VirtualAddress, SizeOfRawData, PointerToRawData
         sections.append(struct.unpack_from("<IIII", data, optional + optional_size + index * 40 + 8))
+    if any(raw + raw_size > len(data) for _, _, raw_size, raw in sections):
+        raise Unreadable("cut or damaged file: a section ends after the end of the file")
 
     def file_offset(rva: int) -> int:
         for _, address, raw_size, raw in sections:

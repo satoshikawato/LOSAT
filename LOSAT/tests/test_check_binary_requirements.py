@@ -142,6 +142,11 @@ class ElfTests(unittest.TestCase):
     def test_no_symbol_versions_fails(self) -> None:
         with self.assertRaisesRegex(br.Unreadable, "no symbol versions"):
             br.read_needs(elf(["libm.so.6", "libc.so.6"], {}, [("exp", None)]))
+        # The version needs are there, the version indexes (section 4) are not.
+        data = bytearray(elf(["libm.so.6", "libc.so.6"], GLIBC, [("exp", "GLIBC_2.2.5")]))
+        struct.pack_into("<I", data, struct.unpack_from("<Q", data, 40)[0] + 4 * 64 + 4, 1)
+        with self.assertRaisesRegex(br.Unreadable, "no symbol versions"):
+            br.read_needs(bytes(data))
 
     def test_another_class_byte_order_or_machine_fails(self) -> None:
         for offset, value, message in ((4, 1, "64-bit little-endian"), (5, 2, "64-bit little-endian"),
@@ -192,6 +197,13 @@ class PeTests(unittest.TestCase):
         for size in (0x400, 0x400 + 10, 0x400 + 20):
             with self.subTest(size=size), self.assertRaisesRegex(br.Unreadable, "cut or damaged file|no string"):
                 br.read_needs(data[:size])
+
+    def test_a_section_past_the_end_of_the_file_fails(self) -> None:
+        data = bytearray(pe(["KERNEL32.dll"]))
+        # SizeOfRawData one byte past the end
+        struct.pack_into("<I", data, 0x158, len(data) - 0x400 + 1)
+        with self.assertRaisesRegex(br.Unreadable, "a section ends after the end"):
+            br.read_needs(bytes(data))
 
     def test_an_unknown_machine_fails(self) -> None:
         data = bytearray(pe(["KERNEL32.dll"]))

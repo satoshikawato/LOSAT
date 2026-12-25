@@ -1,4 +1,5 @@
 use super::*;
+use crate::core::composition_adjustment::compo_scale::PosMatrixInfo;
 use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::Value;
 
@@ -2049,5 +2050,89 @@ fn a_titled_pssm_query_with_a_feature_table_keeps_its_title() {
             let kept = &title["title \"".len()..title.len() - "\", ".len()];
             assert_eq!(names.title, kept.as_bytes(), "{case}");
         }
+    }
+}
+
+// Design question Q1 of PS4b, by an LD_PRELOAD probe of NCBI 2.17.0 (`psiblast -in_pssm
+// tk.asn -db paja -comp_based_stats 1 -num_threads 1`, `PS/tmp/q1/`): in
+// `Blast_RedoAlignmentCore_MT`, `Blast_KarlinBlkUngappedCalc` of the factor-1 PSSM gives
+// Lambda 0.32206865605351226 and K 0.13750086820961227, and every `BLAST_SpougeStoE` of the
+// redo gets Lambda 0.267/32 and K 0.042084934723385127 (= K * 0.041 / 0.13395614448848181).
+#[test]
+fn the_matrix_information_of_the_tk_pssm_is_ncbis() {
+    let pssm =
+        crate::blastinput::pssm_text::read_pssm_with_parameters(&gunzip("pssm/ps4_tk_paja.asn.gz"))
+            .unwrap();
+    let search = crate::algorithm::pssm_search::in_pssm::psi_search_of(pssm).unwrap();
+    let query: Vec<u8> = search
+        .query
+        .seq()
+        .iter()
+        .map(|&c| crate::utils::matrix::aa_char_to_ncbistdaa(c))
+        .collect();
+    let sbp = crate::algorithm::pssm_search::in_pssm::score_block(
+        crate::config::ScoringMatrix::Blosum62,
+        crate::core::psi::KarlinBlk {
+            lambda: 0.267,
+            k: 0.041,
+            h: 0.14,
+        },
+    )
+    .unwrap();
+    assert_eq!(sbp.ideal_k, 0.13395614448848181);
+    let info = PosMatrixInfo::new(
+        &query,
+        &search.freq_ratios,
+        &sbp,
+        32.0,
+        file_ungapped(&search),
+    )
+    .unwrap();
+    assert_eq!(info.ungapped_lambda, 0.32206865605351226 / 32.0);
+    assert_eq!(info.gapped_k, 0.042084934723385127);
+    assert_eq!(info.start_matrix.len(), 398);
+}
+
+// Review S1 of PS4b: the tk PSSM with every frequency ratio 5e-5 (`ps4_tk_eps`) has
+// factor-1 scores of -24 to -17 for the 20 letters, so NCBI's `Blast_ScoreFreqNew` gives
+// NULL, `Blast_KarlinBlkUngappedCalc` returns 1 and the redo keeps the file's ungapped block:
+// an LD_PRELOAD probe of NCBI 2.17.0 (`psiblast -in_pssm tk_eps.asn -db paja`) saw Lambda
+// 0.31673860011845001 and K 0.13910107343338302 in the redo and K 0.042574710048176159 in
+// every redo e-value.
+#[test]
+fn a_factor_1_pssm_without_score_frequencies_keeps_the_files_block() {
+    let pssm =
+        crate::blastinput::pssm_text::read_pssm_with_parameters(&gunzip("pssm/ps4_tk_eps.asn.gz"))
+            .unwrap();
+    let search = crate::algorithm::pssm_search::in_pssm::psi_search_of(pssm).unwrap();
+    let query: Vec<u8> = search
+        .query
+        .seq()
+        .iter()
+        .map(|&c| crate::utils::matrix::aa_char_to_ncbistdaa(c))
+        .collect();
+    let sbp = crate::algorithm::pssm_search::in_pssm::score_block(
+        crate::config::ScoringMatrix::Blosum62,
+        crate::core::psi::KarlinBlk {
+            lambda: 0.267,
+            k: 0.041,
+            h: 0.14,
+        },
+    )
+    .unwrap();
+    let kbp_psi = file_ungapped(&search);
+    assert_eq!(kbp_psi.lambda, 0.31673860011845001);
+    assert_eq!(kbp_psi.k, 0.13910107343338302);
+    let info = PosMatrixInfo::new(&query, &search.freq_ratios, &sbp, 32.0, kbp_psi).unwrap();
+    assert_eq!(info.ungapped_lambda, 0.31673860011845001 / 32.0);
+    assert_eq!(info.gapped_k, 0.042574710048176159);
+}
+
+/// The ungapped block of a PSSM file (all three values present).
+fn file_ungapped(search: &crate::algorithm::pssm_search::PsiSearch) -> crate::core::psi::KarlinBlk {
+    crate::core::psi::KarlinBlk {
+        lambda: search.stats.lambda_ungapped.unwrap(),
+        k: search.stats.kappa_ungapped.unwrap(),
+        h: search.stats.h_ungapped.unwrap(),
     }
 }

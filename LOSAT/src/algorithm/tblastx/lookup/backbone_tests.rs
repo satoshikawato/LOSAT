@@ -588,3 +588,72 @@ fn test_build_ncbi_lookup_representative_neighbor_counts_match_bruteforce() {
         );
     }
 }
+
+// The zero guarantee of `XStore::x_zeroed`: a block carved zeroed reads as zero after blocks
+// carved before it were written (dirty `x_filled` and `x_uninit` blocks of the same regions), for
+// every element type of the lookup tables, across a change of region, and for length 0.
+#[test]
+fn zeroed_blocks_read_zero_after_dirty_blocks() {
+    use crate::algorithm::tblastx::lookup::BackboneCell;
+    use crate::utils::x_mapped::X_MAPPED_BYTES;
+    use crate::utils::x_regions::X_BLOCK_ALIGN;
+    use std::mem::MaybeUninit;
+    let regions = XRegions::new();
+    // Dirty blocks first, so that a zeroed block carved later could not be zero by luck of an
+    // untouched region.
+    let _dirty32 = XStore::x_filled(&regions, 5000, u32::MAX);
+    let mut dirty_bytes = XStore::<MaybeUninit<u8>>::x_uninit(Some(&regions), 7000);
+    for element in dirty_bytes.iter_mut() {
+        element.write(0xA5);
+    }
+    let _dirty_bytes = unsafe { dirty_bytes.x_assume_init() };
+    // A zeroed block of each type, three times: the third round starts after a block larger than
+    // a region, which makes a new region.
+    for round in 0..3 {
+        if round == 2 {
+            let _big = XStore::x_filled(&regions, X_MAPPED_BYTES / 4 + 1000, -1i32);
+        }
+        let a = XStore::<u32>::x_zeroed(&regions, 3001);
+        let b = XStore::<i32>::x_zeroed(&regions, 17);
+        let c = XStore::<usize>::x_zeroed(&regions, 4099);
+        let d = XStore::<BackboneCell>::x_zeroed(&regions, 1001);
+        assert!(a.iter().all(|&v| v == 0));
+        assert!(b.iter().all(|&v| v == 0));
+        assert!(c.iter().all(|&v| v == 0));
+        assert!(d
+            .iter()
+            .all(|cell| cell.num_used == 0 && cell.entries.iter().all(|&v| v == 0)));
+        assert_eq!(a.as_ptr().addr() % X_BLOCK_ALIGN, 0);
+        assert_eq!(d.as_ptr().addr() % X_BLOCK_ALIGN, 0);
+        // Writing them dirties them; later blocks of the same round must still be zero.
+        let mut a = a;
+        a.fill(7);
+        let mut d = d;
+        d.fill(BackboneCell {
+            num_used: 9,
+            entries: [9; AA_HITS_PER_CELL],
+        });
+        let e = XStore::<u32>::x_zeroed(&regions, 3001);
+        assert!(e.iter().all(|&v| v == 0));
+    }
+    let empty = XStore::<u32>::x_zeroed(&regions, 0);
+    assert!(empty.is_empty());
+    assert_eq!(empty.capacity(), 0);
+}
+
+// `BackboneCell`'s `XZeroed` impl says that zero bytes are its `Default`: the bytes of a default
+// cell are all zero.
+#[test]
+fn backbone_cell_default_is_zero_bytes() {
+    use crate::algorithm::tblastx::lookup::BackboneCell;
+    let cell = BackboneCell::default();
+    // SAFETY: `BackboneCell` is `#[repr(C)]` of four `i32`: no padding, every byte is initialised.
+    let bytes = unsafe {
+        std::slice::from_raw_parts(
+            (&raw const cell).cast::<u8>(),
+            std::mem::size_of::<BackboneCell>(),
+        )
+    };
+    assert_eq!(bytes.len(), 16);
+    assert!(bytes.iter().all(|&b| b == 0));
+}

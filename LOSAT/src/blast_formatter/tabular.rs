@@ -1851,9 +1851,6 @@ struct LoaderState {
     pending_met: Vec<(PackedGenbankFamily, ParsedSeqId)>,
     /// Reusable buffer for [`write_found_key`] lookups in `earlier`.
     key_buf: Vec<u8>,
-    /// Whether the lookups now are of a hit that NCBI's report does not look up
-    /// (`LoaderRun::unregistered`): they register no handle.
-    unread: bool,
 }
 
 impl LoaderState {
@@ -2046,17 +2043,6 @@ impl LoaderRun {
         }
     }
 
-    /// `f`, whose lookups are of a hit that NCBI's report does not look up
-    /// (`Subjects::index_unread`): they register no handle in the loaders' maps (`resolve`),
-    /// which the earlier objects' handles of a later object would show (`earlier_unpacked`;
-    /// line RG-F3 item WKF, review R-WKF-1 H1 and H2, archive MU).
-    fn unregistered<T>(&self, f: impl FnOnce() -> T) -> T {
-        let before = std::mem::replace(&mut self.state.borrow_mut().unread, true);
-        let out = f();
-        self.state.borrow_mut().unread = before;
-        out
-    }
-
     /// The OID that NCBI's `x_GetOid` gives for `id` in the database `name` (`db`) where the
     /// map holds the id's handle, whose lookup in the database gave `found` (an OID, or none):
     /// the OID of the latest load of an earlier object that registered it (the loads are in the
@@ -2099,22 +2085,20 @@ impl LoaderRun {
         let mut state = self.state.borrow_mut();
         let slot = state.slot(name, protein);
         if state.earlier[slot].is_empty() {
-            if (found.is_some() || may_lack_found_key(id)) && !state.unread {
+            if found.is_some() || may_lack_found_key(id) {
                 state.pending_handles.push((slot, id.clone()));
             }
             return Ok(None);
         }
         state.key_buf.clear();
         if !write_found_key(id, &mut state.key_buf) {
-            if !state.unread {
-                state.note_handle_slot(slot, None);
-            }
+            state.note_handle_slot(slot, None);
             return Ok(None);
         }
         let registered = state.earlier[slot].get(state.key_buf.as_slice()).copied();
         let Some(registered) = registered else {
             // A lookup that finds the id registers its handle (`m_Ids.insert`, bdbloader.cpp:421).
-            if found.is_some() && !state.unread {
+            if found.is_some() {
                 let key = FoundKey(state.key_buf.clone());
                 state.note_handle_slot(slot, Some(key));
             }
@@ -2669,7 +2653,8 @@ pub(super) enum SubjectSource {
     /// A Seq-align id that no Bioseq of the request and no database sequence holds and for which
     /// NCBI asks no server (`asks_no_server`): NCBI's scope gets no Bioseq for it
     /// (`ParsedSubject::no_bioseq`, whose `scope_finds_none` the reports' empty-handle branches
-    /// read).
+    /// read). Also the subject, whatever its id, of a hit that NCBI's report never looks up
+    /// (`Subjects::index_unread`), which no branch writes.
     NoBioseq(Arc<ParsedSubject>),
 }
 
@@ -2778,7 +2763,13 @@ impl SubjectSource {
         scope: &ScopeBioseqs<'_, '_>,
         query: &QueryEntry<'_>,
     ) -> bool {
-        self.sequence(scope) == query.scope_sequence()
+        match self {
+            // The id of a hit that is never looked up can be one that no later id finds
+            // (`FoundKey::of`: `None`).
+            SubjectSource::NoBioseq(subject) => FoundKey::of(subject.alignment_id())
+                .is_some_and(|key| ScopeSequence::Unresolved(key) == query.scope_sequence()),
+            _ => self.sequence(scope) == query.scope_sequence(),
+        }
     }
 }
 
@@ -2873,19 +2864,6 @@ pub(super) fn first_read_texts(
     )
 }
 
-/// What a subject's admission notes of its load (`Subjects::subject_index`).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Note {
-    /// The load (`LoaderRun::note_source`) and its definition lines' ids in the handles
-    /// (`ScopeBioseqs::note_load`).
-    Load,
-    /// The load; not the handles: the prefetch's pieces noted them before.
-    Noted,
-    /// Nothing yet: NCBI's report does not look the hit up, so does not load it
-    /// (`Subjects::index_unread`).
-    Unread,
-}
-
 /// The object's subjects in the order of their loads (the prefetch's pass, `Subjects::prefetch`,
 /// then the rows' first Seq-align of each), with the Seq-align subject ids
 /// found for each, and the database's lookup and header reader kept open for the object.
@@ -2912,12 +2890,9 @@ pub(super) struct Subjects<'db> {
     /// (sorted: an entry is added at the subject's admission, `subject_index`); no entry for the
     /// other subjects, whose lookups see the same at any moment.
     looked: Vec<(usize, Option<u32>)>,
-    /// The Seq-align subject ids that `index_unread` found, each with its subject index: ids of
-    /// hits that NCBI's report never looks up. A read of one (`index_of`) looks it up anew.
+    /// The Seq-align subject ids of the hits that NCBI's report never looks up (`index_unread`),
+    /// each with its subject index. A read of one (`index_of`) looks it up.
     unread_at: FxHashMap<ParsedSeqId, usize>,
-    /// The subjects that `index_unread` admitted, whose load neither the loaders nor the handles
-    /// have noted: their first read notes it (`subject_index`).
-    unnoted: FxHashSet<usize>,
     /// Whether a Seq-align subject id found a database subject made for another id
     /// (`ParsedSubject::is_alignment_id`, `subject_index`): only then can a hit's description line
     /// be another than the one of the subject kept for its sequence
@@ -2982,37 +2957,30 @@ impl<'db> Subjects<'db> {
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1082-1084
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1550-1551
-    /// `index_of` of the Seq-align subject id `id` of a hit that NCBI's report never looks up
-    /// (the pairwise report's hits past its description table and alignments, without the
-    /// prefetch): the subject that the id's lookup gives (`source_of`), but without the handles
-    /// of the lookup, without a moment (`looked_at`) and without a load, neither in the loaders
-    /// and the handles nor in the scope's places (`ScopeWalk`, whose load a later lookup of
-    /// another id would find), which only NCBI's lookups make. So no answer of those places
-    /// refuses it either (`loaded_source`: another sequence there, or none where `x_GetOid`
-    /// does not keep the lookup's sequence): NCBI never asks its scope, its loader or its
-    /// servers for such a hit. A later read of the id (`index_of`, another query's shown hit)
-    /// looks it up anew, at its own moment, and loads it then (line RG-F3 item WKF, review
-    /// R-WKF-1 H1 and H2, archives MTL and MU; line RG-KB item 12i-d2, review rvi12d4 R4-1 and
-    /// R4-2: `kb12ic/al9`'s one hit under `-num_descriptions 0 -num_alignments 0`, and an
-    /// unread hit whose load would answer another query's read hit that `x_GetOid` does not keep).
-    pub(super) fn index_unread(
-        &mut self,
-        inputs: &ObjectInputs<'db>,
-        scope: &ScopeBioseqs<'_, '_>,
-        id: &ParsedSeqId,
-    ) -> Result<usize> {
+    /// The subject index of the Seq-align subject id `id` of a hit that NCBI's report never looks
+    /// up (the pairwise report's hits past its description table and alignments, without the
+    /// prefetch): the subject that a read hit's look-up of the same id gave, else one of the id
+    /// alone (`SubjectSource::NoBioseq`), as the report takes nothing of such a hit but its
+    /// Seq-aligns' scores. NCBI asks its scope, its loader or its servers for no such hit, so
+    /// neither does LOSAT: an id that the database does not hold, or whose look-up or record
+    /// LOSAT refuses, refuses nothing here (line RG-KB item 12i-d2-unreadlk), and no load or
+    /// handle of it is there for a later look-up to find (line RG-F3 item WKF, review R-WKF-1 H1
+    /// and H2, archives MTL and MU; line RG-KB item 12i-d2, review rvi12d4 R4-1 and R4-2). A
+    /// later read of the id (`index_of`, another query's shown hit) looks it up at its own
+    /// moment: the subject is of no sequence (`by_sequence`).
+    pub(super) fn index_unread(&mut self, database: Option<&SeqDb>, id: &ParsedSeqId) -> usize {
         if let Some(index) = self.known(id) {
-            return Ok(index);
+            return index;
         }
         if let Some(&index) = self.unread_at.get(id) {
-            return Ok(index);
+            return index;
         }
-        let (source, _) = inputs
-            .loaders
-            .unregistered(|| self.source_of(inputs, scope, id))?;
-        let index = self.subject_index(inputs, scope, id, source, Note::Unread)?;
+        let source = SubjectSource::NoBioseq(Arc::new(ParsedSubject::no_bioseq(id.clone())));
+        let index = self.sources.len();
+        self.facts.push(no_bioseq_facts(database));
+        self.sources.push(source);
         self.unread_at.insert(id.clone(), index);
-        Ok(index)
+        index
     }
 
     /// `source_of` of `id` and its load where it is a database sequence (`ScopeWalk::report_load`,
@@ -3276,8 +3244,7 @@ impl<'db> Subjects<'db> {
         source: SubjectSource,
         load_noted: bool,
     ) -> Result<usize> {
-        let note = if load_noted { Note::Noted } else { Note::Load };
-        let index = self.subject_index(inputs, scope, id, source, note)?;
+        let index = self.subject_index(inputs, scope, id, source, load_noted)?;
         let key_at = self.keys.len();
         self.key_at.insert(id.clone(), key_at);
         self.keys.push((id.clone(), index));
@@ -3287,8 +3254,7 @@ impl<'db> Subjects<'db> {
 
     /// The subject index of the sequence `source`: a database sequence that no subject is yet is
     /// a load of the object, in the order of NCBI's loads (`LoaderRun::note_source`), whose
-    /// handles the scope notes as `note` says; a subject that `index_unread` admitted is loaded
-    /// at its first read. The Seq-align subject id `id` that found `source` is noted where it is
+    /// handles the scope notes unless `load_noted`. The Seq-align subject id `id` that found `source` is noted where it is
     /// not the subject's own (`other_ids`).
     fn subject_index(
         &mut self,
@@ -3296,22 +3262,14 @@ impl<'db> Subjects<'db> {
         scope: &ScopeBioseqs<'_, '_>,
         id: &ParsedSeqId,
         source: SubjectSource,
-        note: Note,
+        load_noted: bool,
     ) -> Result<usize> {
         let sequence = source.sequence(scope);
         if let Some(&index) = self.by_sequence.get(&sequence) {
-            if note != Note::Unread && !self.unnoted.is_empty() && self.unnoted.remove(&index) {
-                Self::note(inputs, scope, &self.sources[index], note);
-            }
             return Ok(self.note_found_id(index, id));
         }
         let facts = source_facts(inputs, scope, &source)?;
-        match note {
-            Note::Unread => {
-                self.unnoted.insert(self.sources.len());
-            }
-            Note::Load | Note::Noted => Self::note(inputs, scope, &source, note),
-        }
+        Self::note(inputs, scope, &source, load_noted);
         if scope.keeps_handles() && display_asks(&source) {
             self.looked.push((self.sources.len(), None));
         }
@@ -3334,18 +3292,18 @@ impl<'db> Subjects<'db> {
         index
     }
 
-    /// The load of the subject `source` in the loaders and, as `note` says, its ids in the
+    /// The load of the subject `source` in the loaders and, unless `load_noted`, its ids in the
     /// handles.
     fn note(
         inputs: &ObjectInputs<'db>,
         scope: &ScopeBioseqs<'_, '_>,
         source: &SubjectSource,
-        note: Note,
+        load_noted: bool,
     ) {
         if let Some(database) = inputs.database {
             inputs.loaders.note_source(database, source);
         }
-        if note == Note::Load {
+        if !load_noted {
             scope.note_load(source);
         }
     }
@@ -3448,13 +3406,18 @@ fn source_facts(
             (query.nucleotide, query.length)
         }
         // NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:71-85
-        // No Bioseq: no length (the reports that write one write their own, `Hit_len` 0 and
-        // `len` -1). Its residue type is the scope's for an id that nothing holds, as a query
-        // location's (`unheld_id_nucleotide`): not nucleotide without a database, whatever the
-        // program. A TBLASTX archive's tabular row of such a subject so converts its Std-seg
-        // without `CreateTranslatedDensegFromNADenseg` (`tabular.cpp:913-924`, rows `btx_txqcv_*`).
-        SubjectSource::NoBioseq(_) => (unheld_id_nucleotide(inputs.database.map(|(_, db)| db)), 0),
+        SubjectSource::NoBioseq(_) => no_bioseq_facts(inputs.database.map(|(_, db)| db)),
     })
+}
+
+/// `source_facts` of a subject that no Bioseq holds (`SubjectSource::NoBioseq`): no length (the
+/// reports that write one write their own, `Hit_len` 0 and `len` -1). Its residue type is the
+/// scope's for an id that nothing holds, as a query location's (`unheld_id_nucleotide`): not
+/// nucleotide without a database, whatever the program. A TBLASTX archive's tabular row of such
+/// a subject so converts its Std-seg without `CreateTranslatedDensegFromNADenseg`
+/// (`tabular.cpp:913-924`, rows `btx_txqcv_*`).
+fn no_bioseq_facts(database: Option<&SeqDb>) -> (bool, i64) {
+    (unheld_id_nucleotide(database), 0)
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2972-3006
@@ -3465,7 +3428,7 @@ fn source_facts(
 /// type for any Seq-id, which the scope takes as found; without a database no place knows the id
 /// (`eMol_not_set`, not nucleotide), whatever the program. The one rule of a query location
 /// that nothing holds (`QueryEntry::unresolved`) and of a subject that no Bioseq holds
-/// (`SubjectSource::NoBioseq` in `source_facts`).
+/// (`no_bioseq_facts`).
 fn unheld_id_nucleotide(database: Option<&SeqDb>) -> bool {
     database.is_some_and(|db| db.seqtype() != SeqType::Protein)
 }

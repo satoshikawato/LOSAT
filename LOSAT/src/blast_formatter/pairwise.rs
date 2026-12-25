@@ -1443,10 +1443,12 @@ pub(super) fn print_object(
         }
         let ended = end.is_some();
         let hits = runs.len();
-        let (held_in_hits, refusal) =
-            hits_of_one_subject((&runs, &joined), &subjects.sources, (view, sort), || {
-                sorted_hits_join(sort_inputs)
-            });
+        let (held_in_hits, refusal) = hits_of_one_subject(
+            (&runs, &joined),
+            &subjects.sources,
+            (view, sort, read_hits.sort_leaves_unread()),
+            || sorted_hits_join(sort_inputs),
+        );
         let refusal = refusal
             .and_then(|()| refuse_another_line_in_hits(&subjects, &runs, &run_ids, formatting));
         // As every error of the plan: the deferred tables before it first (NCBI's table of
@@ -3057,14 +3059,15 @@ fn write_query_range(
 /// Bioseq whichever hit shows it: NCBI BLAST+ 2.17.0 on a Bioseq shown in the hit of another whose
 /// ids match and the first of a later hit shows its longer segment's row first, review 17 B1 of
 /// line DBID), and the refusal of the query's report: `refuse_bioseq_in_hits` for `view` and
-/// `sort` if so, else, under a sort and with a subject in two hits, the join of two hits that
-/// `sorted_join` finds (`sorted_hits_join`). A subject that no sequence holds
+/// `sort` if so, else, under a sort and with a subject in two hits or a hit that the report does
+/// not read (`unread`, `ReadHits::sort_leaves_unread`: whether its subject is in another hit is
+/// not known), the join of two hits that `sorted_join` finds (`sorted_hits_join`). A subject that no sequence holds
 /// (`SubjectSource::NoBioseq`) has no Bioseq of which NCBI makes rows (its query-anchored display
 /// mixes only the Seq-aligns whose subject a sequence holds), so it is not counted as held.
 fn hits_of_one_subject(
     (runs, joined): (&[u32], &JoinedBioseqs<'_>),
     sources: &[SubjectSource],
-    (view, sort): (PairwiseView, crate::report::hit_sort::ReportSort),
+    (view, sort, unread): (PairwiseView, crate::report::hit_sort::ReportSort, bool),
     sorted_join: impl FnOnce() -> bool,
 ) -> (bool, Result<()>) {
     let held = |source: u32| {
@@ -3086,12 +3089,12 @@ fn hits_of_one_subject(
             refuse_bioseq_in_hits(view != PairwiseView::Pairwise, sort),
         );
     }
-    if sort.sorts() && bioseq_in_hits(runs.iter().copied().enumerate()) && sorted_join() {
+    let in_two_hits = || unread || bioseq_in_hits(runs.iter().copied().enumerate());
+    if sort.sorts() && in_two_hits() && sorted_join() {
         return (
             false,
             Err(refused(
-                "a query in which a subject that no sequence holds (a local or SRA Seq-id) is in \
-                 two hits, with two hits of matching subject ids that the sort of -sorthits or \
+                "a query with two hits of matching subject ids that the sort of -sorthits or \
                  -sorthsps (1 to 4) puts next to each other, where NCBI BLAST+ joins them in one \
                  hit",
             )),
@@ -6841,8 +6844,8 @@ fn sorted_hits_join(inputs: SortInputs<'_, '_>) -> bool {
 }
 
 /// The hits of one query that NCBI's pairwise report reads (its description table, then its
-/// alignments) and so looks up (`Subjects::index_of`); the others' subjects come without the
-/// handles of a lookup (`Subjects::index_unread`) (line RG-F3 item WKF).
+/// alignments) and so looks up (`Subjects::index_of`); the others' subjects come without a
+/// look-up (`Subjects::index_unread`) (line RG-F3 item WKF).
 struct ReadHits {
     /// Under a sort, before the prefetch: the sorted first hits (`sorted_read_hits`; a hit past
     /// it is read). After the prefetch every hit is loaded.
@@ -6882,8 +6885,16 @@ impl ReadHits {
         }
     }
 
+    /// Whether a sort leaves a hit unread: its subject is then another than that of a read hit
+    /// of the same sequence.
+    fn sort_leaves_unread(&self) -> bool {
+        self.sorted
+            .as_ref()
+            .is_some_and(|read| read.contains(&false))
+    }
+
     /// The subject index of the Seq-align subject id `id` of the hit `hit`: looked up where the
-    /// report reads the hit (`Subjects::index_of`), else found without the handles of a lookup
+    /// report reads the hit (`Subjects::index_of`), else without a look-up
     /// (`Subjects::index_unread`).
     fn index<'db>(
         &self,
@@ -6895,7 +6906,7 @@ impl ReadHits {
         if self.reads(hit) {
             subjects.index_of(inputs, scope, id)
         } else {
-            subjects.index_unread(inputs, scope, id)
+            Ok(subjects.index_unread(inputs.database.map(|(_, db)| db), id))
         }
     }
 }

@@ -2116,8 +2116,7 @@ fn a_subject_local_id_among_other_ids_takes_the_generated_title_s_first_word() {
 
 /// The handles that a later object starts with (`LoaderRun::earlier_unpacked`): the unpacked
 /// accessions of the ids that the earlier objects' loads and found lookups registered, not the
-/// current object's, and none of a lookup that NCBI's report does not make (`unregistered`;
-/// review R-WKF-1 H1 and H2, archives MG0 and MU).
+/// current object's.
 #[test]
 fn earlier_unpacked_holds_the_earlier_objects_registered_ids() {
     let format = super::super::refusals::TABULAR_FORMATS;
@@ -2134,10 +2133,6 @@ fn earlier_unpacked_holds_the_earlier_objects_registered_ids() {
     let database: LoaderDatabase = (b"db".to_vec(), true);
     let run = LoaderRun::default();
     run.note_load_in(&database, 3, [&namex, &packed]);
-    // A lookup that NCBI's report does not make registers nothing; a made one does.
-    run.unregistered(|| run.resolve_in(&database, &namey, Some(4), format))
-        .unwrap();
-    assert!(!run.state.borrow().unread);
     run.resolve_in(&database, &looked, Some(5), format).unwrap();
     assert!(run.earlier_unpacked(u32::MAX).is_empty());
     run.next_object();
@@ -2159,6 +2154,43 @@ fn earlier_unpacked_holds_the_earlier_objects_registered_ids() {
     assert_eq!(run.earlier_unpacked(u32::MAX).len(), 2);
     run.next_object();
     assert_eq!(run.earlier_unpacked(u32::MAX).len(), 3);
+}
+
+/// The subject of a hit that NCBI's report never looks up (`Subjects::index_unread`): one of the
+/// Seq-align id alone, whatever the id (an accession or a GI that no place holds, for which NCBI
+/// would ask its servers; a giim id, which no later id finds), once for each id, and none that a
+/// later read of the id finds (line RG-KB item 12i-d2-unreadlk).
+#[test]
+fn an_unread_hits_subject_is_its_id_alone() {
+    let ids = [
+        b"gb|ZZ999999.1|".as_slice(),
+        b"gi|999999999",
+        b"gim|5",
+        b"lcl|nowhere",
+    ]
+    .map(|text| {
+        let flags = crate::seqid::accguide::parse_flags::ANY_RAW;
+        crate::seqid::parse::seq_id_from_text(text, flags, &mut |_| {}).expect("a Seq-id")
+    });
+    assert!(FoundKey::of(&ids[2]).is_none());
+    let query = QueryEntry::unresolved(&ids[3], true, None);
+    let scope = ScopeBioseqs::new(&[], &[], &LoaderRun::default(), false);
+    let mut subjects = Subjects::default();
+    for _ in 0..2 {
+        for (at, id) in ids.iter().enumerate() {
+            assert_eq!(subjects.index_unread(None, id), at);
+            assert!(subjects.known(id).is_none());
+        }
+    }
+    assert!(subjects.by_sequence.is_empty());
+    assert_eq!(subjects.facts, [(false, 0); 4]);
+    for (source, id) in subjects.sources.iter().zip(&ids) {
+        let SubjectSource::NoBioseq(subject) = source else {
+            panic!("a subject of the id alone");
+        };
+        assert_eq!(subject.alignment_id(), id);
+        assert_eq!(source.is_sequence_of(&scope, &query), *id == ids[3]);
+    }
 }
 
 /// A report's read of a subject builds the classes of definition lines

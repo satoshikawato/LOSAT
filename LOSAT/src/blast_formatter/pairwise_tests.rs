@@ -952,27 +952,39 @@ fn one_bioseq_in_two_hits_is_refused_where_ncbi_joins_its_rows_or_hits() {
     let of = |runs: &[u32], joined: &JoinedBioseqs<'_>, sources: &[SubjectSource], shown, join| {
         hits_of_one_subject((runs, joined), sources, shown, || join)
     };
-    let (held, refusal) = of(&runs, &joined, &[], (anchored, unsorted), false);
+    let (held, refusal) = of(&runs, &joined, &[], (anchored, unsorted, false), false);
     assert!(held && refusal.is_err());
     let (held, refusal) = of(
         &runs,
         &joined,
         &[],
-        (PairwiseView::Pairwise, unsorted),
+        (PairwiseView::Pairwise, unsorted, false),
         false,
     );
     assert!(held && refusal.is_ok());
-    let (held, refusal) = of(&runs, &joined, &[], (PairwiseView::Pairwise, sorted), false);
+    let (held, refusal) = of(
+        &runs,
+        &joined,
+        &[],
+        (PairwiseView::Pairwise, sorted, false),
+        false,
+    );
     assert!(held && refusal.is_err());
     let none = JoinedBioseqs::default();
     let nowhere = [SubjectSource::NoBioseq(kcd8_gi_subject())];
-    let (held, refusal) = of(&[0, 1, 0], &none, &nowhere, (anchored, unsorted), true);
+    let (held, refusal) = of(
+        &[0, 1, 0],
+        &none,
+        &nowhere,
+        (anchored, unsorted, false),
+        true,
+    );
     assert!(!held && refusal.is_ok());
     let (held, refusal) = of(
         &[0, 1, 0],
         &none,
         &nowhere,
-        (PairwiseView::Pairwise, sorted),
+        (PairwiseView::Pairwise, sorted, false),
         true,
     );
     assert!(!held && refusal.is_err());
@@ -980,9 +992,16 @@ fn one_bioseq_in_two_hits_is_refused_where_ncbi_joins_its_rows_or_hits() {
         &[0, 1, 0],
         &none,
         &nowhere,
-        (PairwiseView::Pairwise, sorted),
+        (PairwiseView::Pairwise, sorted, false),
         false,
     );
+    assert!(!held && refusal.is_ok());
+    // A hit that the report does not read (source 1) has a subject of its own, whatever read hit
+    // has its id: under a sort the sort's join decides there too.
+    let unread = (PairwiseView::Pairwise, sorted, true);
+    let (held, refusal) = of(&[0, 1], &none, &[], unread, true);
+    assert!(!held && refusal.is_err());
+    let (held, refusal) = of(&[0, 1], &none, &[], unread, false);
     assert!(!held && refusal.is_ok());
 }
 

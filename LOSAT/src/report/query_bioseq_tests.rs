@@ -4050,10 +4050,10 @@ fn check_refuses_an_earlier_batchs_query_beside_outfmt_5() {
 // (`FoundWriters::split`) refuses a sequence whose letters the two scopes take apart
 // (`FoundShown::scopes_take_other_letters`) where the round makes a PSSM, with a plain refusal
 // (the error ends the call before the round's reports, as both parents of the merge refused such
-// a call), and passes it where it makes none; the same letters, of other
-// queries too, pass. outfmt 5's walk notes a find of several queries as the sequence's first
-// lookup takes it among the queries that NCBI's scope holds there (`FoundShown::several_span`,
-// decision KB-84-2011-B1), and the comparison reads that note.
+// a call), and passes it where it makes none; the same letters, of other queries too, pass.
+// outfmt 5's walk notes a find of several queries as the sequence's first lookup takes it among
+// the queries that NCBI's scope holds there (`FoundShown::several_span`, decision KB-84-2011-B1),
+// and the comparison reads that note.
 #[test]
 fn a_split_walk_refuses_a_pssm_whose_letters_the_two_scopes_take_apart() {
     use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
@@ -4125,12 +4125,16 @@ fn a_split_walk_refuses_a_pssm_whose_letters_the_two_scopes_take_apart() {
     // a round that makes a PSSM, the two scopes take other letters, and the call is refused in the
     // words of both scopes, after the notes.
     let found = |seen: &FoundShown, scope| seen.numbered_from(0).in_scope(scope).of(3, 1).is_some();
-    for search_reads in [SearchReads::Psiblast, SearchReads::Deltablast] {
+    for (search_reads, words) in [
+        (SearchReads::Psiblast, "(psiblast)"),
+        (SearchReads::Deltablast, "(deltablast)"),
+    ] {
         let (refused, seen) = checked(3, search_reads);
         let refused = refused.unwrap_err();
         let refused = refused.to_string();
         assert!(
             refused.contains("which the run's scope (outfmt 5) and the scope of")
+                && refused.contains(words)
                 && !refused.contains("which NCBI BLAST+'s scope can match weakly"),
             "{refused}"
         );

@@ -3901,8 +3901,7 @@ pub(crate) fn untitled_effect(reason: &str) -> String {
 
 /// `check`'s refusal, before the round's reports (the error ends the call in `prefetch_call`), of
 /// a database sequence `subject` (`oid`) that a call of outfmt 5 and formats of one batch's scope
-/// notes apart
-/// (`FoundWriters::split`) where the two scopes take other letters for it
+/// notes apart (`FoundWriters::split`) where the two scopes take other letters for it
 /// ([`FoundShown::scopes_take_other_letters`]) and the round makes psiblast's or deltablast's next
 /// or saved PSSM (`effect`, `SearchReads::effect`): NCBI makes each format's PSSM of its own
 /// scope's find, LOSAT one PSSM for the call's formats.

@@ -727,7 +727,8 @@ pub(crate) struct ScopeIndex {
     /// Bioseqs in their order, noted where the key turns several, so that the Bioseqs that hold an
     /// id's own keys ([`ScopeIndex::own_holders`]) are read without a look at every Bioseq (review
     /// 3 of PR #2182, M1). Empty where no own key is held twice; the adds of a query reader's
-    /// records ([`ScopeIndex::add_keys`]) note none.
+    /// records ([`ScopeIndex::add_keys`]) note none. A list per key, not a [`HandleKeys`]: an own
+    /// key stands for several handles, and all its Bioseqs are wanted, not the first of a handle.
     shared_own: FxHashMap<u64, Vec<usize>>,
 }
 

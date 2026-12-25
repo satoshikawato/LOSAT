@@ -1169,7 +1169,9 @@ fn subject_holding_own_handle(
 /// scope index hold, by the id's own keys ([`OwnKeys`]) and handle bytes (two handles of one own
 /// key, such as `lcl id 5` and `lcl str "5"`, are kept apart): made for the lookups of one index
 /// and its Bioseqs, which no lookup changes (`ScopeBioseqs::own_finds`, `located_queries`), so
-/// that each id's holders are walked once however many places ask it.
+/// that each id's holders are walked once however many places ask it. It keeps answers by the
+/// handle's bytes themselves, `Several` among them, which names no Bioseq to confirm a hashed key
+/// by, as `AddedHandles` does.
 #[derive(Default)]
 pub(super) struct OwnHandleFinds(RefCell<FxHashMap<OwnKeys, FxHashMap<Box<[u8]>, Finds>>>);
 

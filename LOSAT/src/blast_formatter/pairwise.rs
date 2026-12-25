@@ -76,7 +76,7 @@ use crate::report::serial::seqalign::{Segments, Strand};
 use crate::report::serial::seqalign_read::{
     iter_set, AlnScores, PairDenseg, ReadAlign, ReadStop, TableValues,
 };
-use crate::report::tabular_seqalign::{row_extent, GeneticCodes, RowLetters};
+use crate::report::tabular_seqalign::{row_extent, translation_error, GeneticCodes, RowLetters};
 use crate::seqdb::{RebuildDna, SeqType};
 use crate::seqid::defline_set::{compare, Sic};
 use crate::seqid::id_scope::Finds;
@@ -2042,7 +2042,8 @@ fn object_config(
 /// `skips`, nor in a hit whose first shown Seq-align's id `Match`es that of the one shown last;
 /// at each shown one where the heading's title cannot be made or the `-html` registry's read
 /// throws, `display_starts` of the source as the writers show it, `shown_sources`, of a
-/// `protein` subject or not, `config`'s `html_registry_throws`), but
+/// `protein` subject or not, `config`'s `html_registry_throws`), and under `-html` at each one of a
+/// local subject id whose subject row it reaches, a skipped one or not (`local_rows_read`), but
 /// in the merged view of outfmt 1 to 4 only under `-html` for a subject whose row in that view has
 /// a local id (`merged_row_ids`: the id through which the view first reached the subject's Bioseq;
 /// a self-hit that the view adds without `fPreserveRows`, TBLASTX's and BLASTX's of a minus query
@@ -2082,7 +2083,7 @@ fn note_shown_subjects_read(
             let at = pq.runs[subject as usize] as usize;
             display_starts(&sources[at], &shown_sources[at], protein, html_throws)
         };
-        let display = (of_query(skips, q), same_ids, starts);
+        let display = (of_query(&skips.skipped, q), same_ids, starts);
         let shown = shown_runs(pq, &order, num_alignments, display);
         let described = if pq.table_rows > 0 || pq.sorted_table {
             described_sources(pq, &order, num_descriptions)
@@ -2114,7 +2115,41 @@ fn note_shown_subjects_read(
             shown.iter().filter(|shown| !extracts(shown)).map(source),
             SubjectRead::Loads,
         );
+        if html && view == PairwiseView::Pairwise {
+            let before_subject = of_query(&skips.before_subject, q);
+            loaders.note_subjects_read(
+                local_rows_read(pq, (&order, num_alignments), before_subject)
+                    .iter()
+                    .map(|&at| &sources[at as usize]),
+                SubjectRead::Extracts(scope),
+            );
+        }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1262-1268
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1981
+/// The sources of the subjects whose taxid outfmt 0's display asks under `-html` for their row's
+/// local id (`GetTaxidForSeqid`, which extracts the subject's definition lines): at each Seq-align
+/// of the first `count` hits of `pq` in the order `order` whose own subject id is local, as
+/// `x_PrepareRowData` comes to its subject row, before that row's letters are read. So also at one
+/// that the display then skips for a throw of its subject row, but not at one whose throw comes
+/// first (`before_subject`: `DisplaySkips::before_subject` of the query), nor at one that is never
+/// converted (`PlannedQuery::never_converted`).
+fn local_rows_read(
+    pq: &PlannedQuery<'_>,
+    (order, count): (&HitOrder, usize),
+    before_subject: &[usize],
+) -> Vec<u32> {
+    shown_aligns(pq, order, count)
+        .into_iter()
+        .filter(|&i| {
+            matches!(pq.aligns[i].seq_id(1), Ok(ParsedSeqId::Local(_)))
+                && before_subject.binary_search(&i).is_err()
+                && pq.never_converted(i).is_none()
+        })
+        .map(|i| pq.runs[pq.subject_of(i) as usize])
+        .collect()
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1981
@@ -2440,12 +2475,12 @@ fn described_sources(pq: &PlannedQuery<'_>, order: &HitOrder, count: usize) -> V
 /// matches, `joined_aligns`), and extracts the definition lines of outfmt 0's heading
 /// (`x_PrintDefLine`) only at a Seq-align that tries one (`x_pairwise_par::DisplayedHits`, the
 /// writer's rule, `QueryGroup::heading`): not at one that its per-Seq-align `try` skips before the
-/// heading (`skipped`, indices of `aligns` in order: `DisplaySkips`), which sets no `previousId`,
-/// nor in a hit whose first shown Seq-align's id `Match`es that of the one shown last (`same_ids`,
-/// of two indices of `aligns`); `starts` by subject (`HeadingStarts`). So the heading is at a
-/// hit's first Seq-align that the display shows, after the sort maybe a joined Bioseq's (the
-/// writer's `QueryGroup::heading_subject`), and a hit whose Seq-aligns are all skipped, or that
-/// continues the alignments before, reads its Bioseqs without one. A subject that comes again
+/// heading (`skipped`, indices of `aligns` in order: `DisplaySkips::skipped`), which sets no
+/// `previousId`, nor in a hit whose first shown Seq-align's id `Match`es that of the one shown last
+/// (`same_ids`, of two indices of `aligns`); `starts` by subject (`HeadingStarts`). So the heading
+/// is at a hit's first Seq-align that the display shows, after the sort maybe a joined Bioseq's
+/// (the writer's `QueryGroup::heading_subject`), and a hit whose Seq-aligns are all skipped, or
+/// that continues the alignments before, reads its Bioseqs without one. A subject that comes again
 /// right after itself in its hit without a heading is given once: its first read is the same read.
 fn shown_runs(
     pq: &PlannedQuery<'_>,
@@ -3387,16 +3422,16 @@ fn untranslatable(widths: [u32; 2], codes: &GeneticCodes) -> bool {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1981
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3956-3966
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2093-2110
-/// Whether the display of the alignment `aln`, whose row `row` reads the Bioseq `key(row)`,
-/// throws at a read of its rows' letters (`LetterCache::read_map_rows`: `x_PrepareRowData`'s
-/// `GetWholeAlnSeqString` of each row, its first step, before the display writes anything of
-/// the alignment; on the display's map, `aln`, whose anchor in outfmt 1 and 2 leaves the
-/// insertions' letters to the reads of each block of lines, `x_DoFills`), which NCBI's `catch`
-/// takes: outfmt 0's per-HSP `try` writes `Sequence with id <id> no longer exists in
+/// The row at whose letters' read the display of the alignment `aln`, whose row `row` reads the
+/// Bioseq `key(row)`, throws, `None` where every row reads (`LetterCache::read_map_rows`:
+/// `x_PrepareRowData`'s `GetWholeAlnSeqString` of each row, its first step, before the display
+/// writes anything of the alignment; on the display's map, `aln`, whose anchor in outfmt 1 and 2
+/// leaves the insertions' letters to the reads of each block of lines, `x_DoFills`), which NCBI's
+/// `catch` takes: outfmt 0's per-HSP `try` writes `Sequence with id <id> no longer exists in
 /// database...alignment skipped` in place of the HSP (`PairwiseEdge::NullbSkipTranslate`,
 /// `UnreadRows`), a query-anchored section's per-group `try` writes the group's heading alone
 /// (`query_anchored::unread_groups`). Asked where a Bioseq of the display does not read whole
-/// (`validate_object_hits`); `false` (the reads do not throw: NCBI writes the alignment, or in
+/// (`validate_object_hits`); at `None` (the reads do not throw: NCBI writes the alignment, or in
 /// outfmt 1 and 2 its blocks up to one whose insertion's read throws) the caller refuses, as
 /// LOSAT's writer reads its Bioseqs' letters whole (`letters_refusal`), and a read that LOSAT
 /// refuses is the error.
@@ -3405,11 +3440,11 @@ fn rows_unread<'r>(
     aln: &AlnMap<'_>,
     scope: &ScopeBioseqs<'_, 'r>,
     key: impl Fn(usize) -> Option<BioseqKey>,
-) -> Result<bool> {
+) -> Result<Option<usize>> {
     match letters.read_map_rows(aln, scope, key) {
-        Err(LetterEnd::Exception(_)) => Ok(true),
-        Err(LetterEnd::Refusal(error)) => Err(error),
-        Ok(()) => Ok(false),
+        Err((row, LetterEnd::Exception(_))) => Ok(Some(row)),
+        Err((_, LetterEnd::Refusal(error))) => Err(error),
+        Ok(()) => Ok(None),
     }
 }
 
@@ -3615,14 +3650,24 @@ type UnreadRows = Vec<(usize, Vec<usize>)>;
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1981
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3956-3966
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1255-1283
 /// The Seq-aligns (indices of `aligns`, in order) of each query (by its index in the plan; none
-/// where it has none) that outfmt 0's per-Seq-align `try` skips before the heading
-/// (`PairwiseEdge::skips_pairwise_hsp`, the edges that the writer gives their HSPs): scores that
-/// only the display reads and that stop (`display_skips`), a row that it cannot translate
-/// (`untranslatable`, `read_aln_rows`) or whose letters' read throws (`UnreadRows`). None of
-/// them sets `previousId` or extracts definition lines (`note_shown_subjects_read`); only the
-/// pairwise view's are noted (`validate_object_hits`).
-type DisplaySkips = Vec<(usize, Vec<usize>)>;
+/// where it has none) that outfmt 0's per-Seq-align `try` skips before the heading, for
+/// `note_shown_subjects_read`; only the pairwise view's are noted (`validate_object_hits`).
+#[derive(Default)]
+struct DisplaySkips {
+    /// All of them (`PairwiseEdge::skips_pairwise_hsp`, the edges that the writer gives their
+    /// HSPs, and the alignments of `PairwiseConfig::unreadable_query`): scores that only the
+    /// display reads and that stop (`display_skips`), a row that it cannot translate
+    /// (`untranslatable`, `read_aln_rows`) or whose letters' read throws (`UnreadRows`,
+    /// `LettersCheck::UnreadableQuery`). None of them sets `previousId` or extracts definition
+    /// lines for a heading.
+    skipped: Vec<(usize, Vec<usize>)>,
+    /// Those whose throw comes before the display reaches the subject row (row 1): the scores'
+    /// (`GetAlnScores`), or one of the query row's letters or of their translation. The others
+    /// throw at the subject row, whose taxid `-html` asks first (`local_rows_read`).
+    before_subject: Vec<(usize, Vec<usize>)>,
+}
 
 /// The entries of the query `q` in `by_query` (`OtherRows`, `UnreadRows`; none where it has none).
 fn of_query<T>(by_query: &[(usize, Vec<T>)], q: usize) -> &[T] {
@@ -3718,7 +3763,7 @@ fn validate_object_hits<'r>(
     // The HSPs that outfmt 0 skips and the merged groups of the query-anchored sections whose
     // display writes their heading alone (`UnreadRows`).
     let mut unread_by_query: UnreadRows = Vec::new();
-    let mut skips_by_query: DisplaySkips = Vec::new();
+    let mut skips_by_query = DisplaySkips::default();
     // The queries of a query-anchored view a Bioseq of whose section does not read whole, whose
     // groups are read as their display reads them (`rows_unread`, `section_unread_groups`).
     let mut unread_sections: Vec<bool> = vec![false; planned.len()];
@@ -3741,7 +3786,8 @@ fn validate_object_hits<'r>(
         // Whether the reads of the query's HSPs read their letters (`ended`).
         let reads_letters = ended != Some(q);
         let mut unread = Vec::new();
-        let mut skipped = Vec::new();
+        // Its Seq-aligns of `DisplaySkips::skipped` and of `DisplaySkips::before_subject`.
+        let (mut skipped, mut before_subject) = (Vec::new(), Vec::new());
         // Whether the Bioseqs of the query rows of the query's HSPs are ones that NCBI's display
         // cannot read (`LettersCheck::UnreadableQuery`): all of them, whose display NCBI catches at
         // each alignment, or none; some and not others is refused.
@@ -3831,6 +3877,7 @@ fn validate_object_hits<'r>(
                 let (.., edge) = hsp_scores(align, table_sink, readers).map_err(table_err)?;
                 if edge.skips_pairwise_hsp() {
                     skipped.push(i);
+                    before_subject.push(i);
                 }
                 continue;
             }
@@ -3861,6 +3908,8 @@ fn validate_object_hits<'r>(
                         SubjectSource::Query(at) => check_read((0, at))?,
                         _ => LettersCheck::Whole,
                     } == LettersCheck::Whole);
+            // The row whose letters' read throws in the pairwise view.
+            let mut unread_row = None;
             if !whole && view != PairwiseView::Pairwise {
                 unread_sections[q] = true;
             } else if !whole {
@@ -3868,7 +3917,9 @@ fn validate_object_hits<'r>(
                 let mut buffers = MapBuffers::default();
                 let aln = AlnMap::new_in(&denseg, &mut buffers).map_err(refused)?;
                 let keys = row_keys((row, lookups.entry(queries, row)), source);
-                if !rows_unread(letters, &aln, scope, |at| keys.get(at).copied().flatten())? {
+                unread_row =
+                    rows_unread(letters, &aln, scope, |at| keys.get(at).copied().flatten())?;
+                if unread_row.is_none() {
                     return Err(letters_refusal());
                 }
                 unread.push(i);
@@ -3933,11 +3984,27 @@ fn validate_object_hits<'r>(
             // alone, before the object's first byte (`pairwise_hit` reads each HSP checked).
             core.check_edit_script(&ds, (rows_nucleotide, translated), lengths)
                 .map_err(table_err)?;
-            // The display skips the HSP (`DisplaySkips`) where its letters' read throws (`whole`),
-            // its scores stop there (`core.edge`), or its row cannot be translated, as the
-            // writer's HSP of it (`build_query_hits`, `pairwise_hit`).
+            // The display skips the HSP (`DisplaySkips`) where its letters' read throws (`whole`,
+            // `unreadable_row`), its scores stop there (`core.edge`), or its row cannot be
+            // translated, as the writer's HSP of it (`build_query_hits`, `pairwise_hit`).
             let untranslated = untranslatable(ds.widths, codes);
-            let mut skips = !whole || untranslated || core.edge.skips_pairwise_hsp();
+            let mut skips =
+                !whole || unreadable_row || untranslated || core.edge.skips_pairwise_hsp();
+            // Whether it does before it reaches the subject row. Where the subject row throws, so
+            // that `read_aln_rows` below is not asked, whether the query row translates is told
+            // by its length.
+            let mut skips_first = unreadable_row
+                || core.edge.skips_pairwise_hsp()
+                || unread_row == Some(0)
+                || ((unread_row.is_some() || untranslated)
+                    && core.aln.width(0) == 3
+                    && translation_error(
+                        &core.aln,
+                        0,
+                        lengths.map(|length| length as u64),
+                        codes.display_for_widths(ds.widths),
+                    )
+                    .is_some());
             // A row that the display cannot translate is not read (`untranslatable`).
             if reads_rows && (core.aln.width(0) == 3 || core.aln.width(1) == 3) && !untranslated {
                 let plus = pair_plus(ds.strands, ds.first_minus);
@@ -3952,12 +4019,16 @@ fn validate_object_hits<'r>(
                         (row, lookups.entry(queries, row)),
                     )
                     .map_err(unread_letters)?;
-                skips |= read_aln_rows(&core.aln, &row_letters)
-                    .map_err(read_stop)?
-                    .is_none();
+                if let Err(row) = read_aln_rows(&core.aln, &row_letters).map_err(read_stop)? {
+                    skips = true;
+                    skips_first |= row == 0;
+                }
             }
             if skips && view == PairwiseView::Pairwise {
                 skipped.push(i);
+                if skips_first {
+                    before_subject.push(i);
+                }
             }
             if core.length == 0 {
                 zero_len_queries[q] = true;
@@ -3976,8 +4047,13 @@ fn validate_object_hits<'r>(
         if !unread.is_empty() {
             unread_by_query.push((q, unread));
         }
-        if !skipped.is_empty() && view == PairwiseView::Pairwise {
-            skips_by_query.push((q, skipped));
+        if view == PairwiseView::Pairwise {
+            if !skipped.is_empty() {
+                skips_by_query.skipped.push((q, skipped));
+            }
+            if !before_subject.is_empty() {
+                skips_by_query.before_subject.push((q, before_subject));
+            }
         }
     }
 
@@ -4207,11 +4283,9 @@ fn validate_object_hits<'r>(
                         if whole {
                             return Ok(false);
                         }
-                        if rows_unread(letters, aln, scope, |row| bioseq_of(aln.seq_key(row)))? {
-                            Ok(true)
-                        } else {
-                            Err(letters_refusal())
-                        }
+                        rows_unread(letters, aln, scope, |row| bioseq_of(aln.seq_key(row)))?
+                            .map(|_| true)
+                            .ok_or_else(letters_refusal)
                     },
                 )?;
                 if !groups.is_empty() {
@@ -6216,19 +6290,19 @@ struct HspCore<'s> {
 /// Decodes the two rows of `aln` in order as `CAlnVec::GetWholeAlnSeqString` (a translated row in
 /// the archive's genetic codes, `RowLetters::codes`), each with the columns of its segments that
 /// the gap character fills past the letters that its Bioseq holds (`AlnMap::whole_aln_row`):
-/// `None` where a row of width 3 throws `TranslateNAToAA` (a slice clipped at the end of its
+/// the row (`Err`) of width 3 that throws `TranslateNAToAA` (a slice clipped at the end of its
 /// Bioseq that is not whole codons, as a protein Bioseq that NCBI's scope finds for a nucleotide
 /// row gives), whose HSP outfmt 0 skips (`PairwiseEdge::NullbSkipTranslate`); a row whose letters
 /// do not read otherwise is refused.
 fn read_aln_rows(
     aln: &AlnMap<'_>,
     letters: &RowLetters<'_>,
-) -> std::result::Result<Option<AlnRows>, ReadStop> {
+) -> std::result::Result<std::result::Result<AlnRows, usize>, ReadStop> {
     let mut rows = AlnRows::default();
     for (row, (out, fills)) in rows.letters.iter_mut().zip(&mut rows.fills).enumerate() {
         match aln.whole_aln_row(row, letters, out, fills) {
             Ok(()) => {}
-            Err(error) if TranslateNaToAa::is(&error) => return Ok(None),
+            Err(error) if TranslateNaToAa::is(&error) => return Ok(Err(row)),
             Err(_) => {
                 return Err(ReadStop::Unsupported(
                     "an alignment row whose letters do not read",
@@ -6236,7 +6310,7 @@ fn read_aln_rows(
             }
         }
     }
-    Ok(Some(rows))
+    Ok(Ok(rows))
 }
 
 /// The two rows of an HSP's map (`read_aln_rows`): each row's letters and the columns of its
@@ -7526,7 +7600,7 @@ fn pairwise_hit(
         .map(|letters| read_aln_rows(&core.aln, letters))
         .transpose()?;
     let edge = match rows {
-        Some(None) => PairwiseEdge::NullbSkipTranslate,
+        Some(Err(_)) => PairwiseEdge::NullbSkipTranslate,
         _ => core.edge,
     };
     let (
@@ -7537,7 +7611,7 @@ fn pairwise_hit(
         subject_stored_gaps,
         query_seq,
         subject_seq,
-    ) = if let (Some(Some(rows)), Some(letters)) = (rows, letters) {
+    ) = if let (Some(Ok(rows)), Some(letters)) = (rows, letters) {
         let AlnRows {
             letters: [query_row, subject_row],
             fills: [query_fills, subject_fills],

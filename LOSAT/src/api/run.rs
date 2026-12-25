@@ -798,7 +798,8 @@ pub(super) fn run_local(
 ) -> anyhow::Result<RunEnd> {
     // The call's code runs on this thread with the call's own diagnostic stream (one batch of
     // `run_batches` after another's of another call, too), and its searches' workers with it
-    // (`utils::threading::with_search_pool`).
+    // (`utils::threading::with_search_pool`, or the pool that the call's searches share,
+    // `CallStart::with_pool`).
     let _run = start.enter();
     let pssm_streams = own_pssm_streams(&command);
     let result = run_local_entry(command, inputs, outputs, start);

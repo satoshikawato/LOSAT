@@ -3394,3 +3394,77 @@ fn a_phi_blast_subject_of_the_query_s_seq_id_has_its_own_pattern_row() {
     );
     assert_eq!(rows(false), format!("{pattern}{query}{subject}{second}"));
 }
+
+// PD-LOSAT-NCBI-DEFECTS exception #2276. The query's record of the 65 residues twice against that
+// record (`-parse_deflines`), pattern occurrence 2 at 95..=99 (0-based): the HSP of the query's
+// 66..130 with the subject's 1..65 has the pattern row above its Query row and none below its
+// Sbjct row, whose positions end before the pattern's first: the subject's feature starts at no
+// column (`GetAlnPosFromSeqPos` -1), where NCBI's `x_SetFeatureInfo` writes one byte before its
+// string (undefined behaviour; NCBI BLAST+ 2.17.0 aborted in our runs of outfmt 0 of that
+// record). LOSAT writes what NCBI writes below a Sbjct row that lies right of the pattern:
+// occurrence 1's HSP of the query's 1..65 with the subject's 66..130, which NCBI writes in the
+// same run before it aborts (docs/evidence/phi_pattern_row_abort/), and in outfmt 1 row
+// db.hlb.px.off.1.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4383-4391
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2962-2964
+#[test]
+fn a_phi_blast_sbjct_row_that_ends_before_the_pattern_has_no_pattern_row() {
+    use super::psiblast_round::phi_round::PatternRow;
+    use crate::core::subject_pos::{StoredStarts, WidePositions};
+    use crate::report::serial::seqalign::Strand;
+    let letters = "SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRIISKYSG";
+    let pattern = PatternRow {
+        from: 95,
+        to: 99,
+        subject_matches: true,
+    };
+    // The feature's columns: 30..=34 on the query's row (65..=129), none on the subject's
+    // (0..=64).
+    let (mut cells, mut wide) = (Vec::new(), WidePositions::default());
+    wide.push_cells(&mut cells, [65, 0]);
+    let mut rows = crate::report::query_anchored::HspAlnVec::default();
+    rows.set(
+        StoredStarts {
+            cells: &cells,
+            wide: &wide,
+        },
+        &[65],
+        &[Strand::Plus; 2],
+        [1, 1],
+        60,
+    )
+    .unwrap();
+    assert_eq!(
+        (pattern.feature(&rows), pattern.subject_feature(&rows)),
+        (Some((30, 34)), None)
+    );
+    let hit = Hit {
+        length: 65,
+        q_start: 66,
+        q_end: 130,
+        s_start: 1,
+        s_end: 65,
+        ..make_hit()
+    };
+    let mut output = Vec::new();
+    write_alignment_with_sequences(
+        &mut output,
+        &hit,
+        letters,
+        letters,
+        Default::default(),
+        None,
+        &PairwiseConfig::default(),
+        &pattern,
+    )
+    .unwrap();
+    let first = &letters[..60];
+    let expected = format!(
+        "pattern{}*****{}\nQuery    66   {first}  125\n              {first}\n\
+         Sbjct    1    {first}  60\n\nQuery    126  SKYSG  130\n              SKYSG\n\
+         Sbjct    61   SKYSG  65\n\n",
+        " ".repeat(37),
+        " ".repeat(25),
+    );
+    assert_eq!(String::from_utf8(output).unwrap(), expected);
+}

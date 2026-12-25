@@ -1200,7 +1200,10 @@ impl StrategyExport {
     /// (`Posts::write` of its request mark), after the reports of the batches before it: releases
     /// the encoded requests through `first` to the strategy stream, interleaving any `803.7`
     /// posts and strategy write-failure diagnostics on `diagnostics` (and `archive` for outfmt
-    /// 11).
+    /// 11). Out of line: a batch's request mark comes once a batch, and inlined its strategy code
+    /// sat in `diag_log::Posts::write`, which every query's posts go through (p4ab row sis1 of PR
+    /// #2285: one more instruction for each query of every command line).
+    #[inline(never)]
     pub(crate) fn release_through(
         &self,
         first: usize,

@@ -53,8 +53,8 @@ pub struct TableRowText {
     pub query_cover: String,
     /// E value, as the table writes an E-value.
     pub e_value: String,
-    /// Per. Ident as NCBI's Web table writes it: two decimals and `%` (BLAST+'s `-sorthits` text
-    /// rounds the same number to a whole one).
+    /// Per. Ident as NCBI's Web table writes it: two decimals and `%` (`-outfmt 0 -sorthits`
+    /// writes the same number as Max Ident, a whole number).
     pub percent_identity: String,
 }
 
@@ -82,8 +82,8 @@ impl TableRow {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:947-954
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1821
     /// The scores and the E-value as `GetScoreString` writes them, the cover as `N%`, and the
-    /// identity as NCBI's Web table does (`NStr::DoubleToString`, two decimals, and `%`); BLAST+'s
-    /// `-sorthits` text rounds the same number to a whole one.
+    /// identity as NCBI's Web table does (`NStr::DoubleToString`, two decimals, and `%`);
+    /// `-outfmt 0 -sorthits` writes the same number as Max Ident, a whole number.
     pub fn text(&self) -> TableRowText {
         use super::outfmt6::{
             format_bitscore_ncbi, format_evalue_ncbi, format_total_bitscore_ncbi,

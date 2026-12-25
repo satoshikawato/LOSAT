@@ -2251,14 +2251,17 @@ pub(super) fn prefetch_reported_subjects(
                         (report_at(format), rows_at(format), of.throw),
                     )
                 });
-            let posts = database.as_answer_run(answer, || {
-                other_answer_prefetch_posts(
-                    prep,
-                    (other, &walks[answer], one_by_one),
-                    &batch_seq_aligns,
-                    reports_unchanged_by_load_throws,
-                )
-            })?;
+            let posts = database.as_answer_run(
+                (answer, answer_keeps_scope(outputs, &answers, answer)),
+                || {
+                    other_answer_prefetch_posts(
+                        prep,
+                        (other, &walks[answer], one_by_one),
+                        &batch_seq_aligns,
+                        reports_unchanged_by_load_throws,
+                    )
+                },
+            )?;
             other_posts.push((answer, posts));
         }
     }
@@ -2844,6 +2847,23 @@ pub(super) fn answer_formats(
     answer: usize,
 ) -> impl Iterator<Item = usize> + '_ {
     (0..formats).filter(move |&format| answers.answer_of(format) == answer)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+/// Whether the formatter of the run alone of the formats of the answer `answer` keeps its scope
+/// across the batches (`FormatThrow::outfmt_keeps_scope` of its first format).
+fn answer_keeps_scope(
+    outputs: &ReportOutputs<'_>,
+    answers: &crate::report::db_subject::FormatAnswers,
+    answer: usize,
+) -> bool {
+    answer_formats(answers, outputs.formats.len(), answer)
+        .next()
+        .is_some_and(|format| {
+            crate::report::db_subject::FormatThrow::outfmt_keeps_scope(
+                outputs.formats[format].outfmt,
+            )
+        })
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360

@@ -9523,10 +9523,12 @@ impl TaxdbRun {
     /// had looked the taxonomy database up and claimed the warning in the call's state, which the
     /// first format's run, which reads nothing then, posts at its own read of a later batch).
     /// What a reader met and what the database can write are the search's and stay.
+    /// `keeps_scope`: whether the formatter of that answer's formats keeps its scope across the
+    /// batches ([`TaxdbRun::set_keeps_scope`], of the later format, not of the call's first).
     pub(crate) fn as_answer_run<T>(
         &self,
         db: &SeqDb,
-        answer: usize,
+        (answer, keeps_scope): (usize, bool),
         model: impl FnOnce() -> T,
     ) -> T {
         let mut run = {
@@ -9536,6 +9538,7 @@ impl TaxdbRun {
                 None => AnswerRun::default(),
             }
         };
+        run.lookups.keeps_scope = keeps_scope;
         self.swap_run(db, &mut run);
         let modelled = model();
         self.swap_run(db, &mut run);
@@ -9547,13 +9550,12 @@ impl TaxdbRun {
     }
 
     /// Swaps the run's state that the order of its prefetches decides with `run`'s
-    /// ([`TaxdbRun::as_answer_run`]); the run's settings of its volume lookups (a sequential run,
-    /// a scope kept across batches) stay, as at [`TaxdbRun::restart`].
+    /// ([`TaxdbRun::as_answer_run`]); whether the run is sequential stays, as at
+    /// [`TaxdbRun::restart`]; whether its scope is kept across batches is each run's own.
     fn swap_run(&self, db: &SeqDb, run: &mut AnswerRun) {
         {
             let mut lookups = self.volume_lookups.lock().expect("the volume lookups");
             run.lookups.sequential = lookups.sequential;
-            run.lookups.keeps_scope = lookups.keeps_scope;
             std::mem::swap(&mut *lookups, &mut run.lookups);
         }
         if let Some(lazy) = self.lazy.get() {
@@ -9648,8 +9650,9 @@ impl TaxdbRun {
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2638-2653
     /// Mirrors `CBlastFormat::ResetScopeHistory` at the end of a query batch (or of a query's
     /// rounds in psiblast, `psiblast_app.cpp:513`): clears live-scope state on recorded blobs
-    /// unless the run keeps its scope (`set_keeps_scope`). Returns without locking when the run
-    /// has not recorded an offset-error taxid.
+    /// unless the run keeps its scope (`set_keeps_scope`), and on those of the other answers' runs
+    /// ([`TaxdbRun::as_answer_run`]), whose batch ends there too, each by its own formatter's
+    /// rule. Returns without locking when the run has not recorded an offset-error taxid.
     pub(crate) fn reset_scope(&self) {
         for record in self.loaded.0.read().expect("the run's records").iter() {
             record.write().expect("the run's record").reset_scope();
@@ -9665,6 +9668,12 @@ impl TaxdbRun {
             .lock()
             .expect("the volume lookups")
             .reset_scope();
+        for (_, run) in (self.answer_runs.lock())
+            .expect("the answers' runs")
+            .iter_mut()
+        {
+            run.lookups.reset_scope();
+        }
     }
 
     /// Keeps the run's record of its lookups ([`VolumeLookups`]: what each volume's slot of the

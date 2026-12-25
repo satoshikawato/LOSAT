@@ -6165,11 +6165,11 @@ fn an_other_answers_run_keeps_its_own_lookups_texts_of_opening_and_utf8_posts() 
     let wrong_magic = vec![crate::seqdb::taxdb::MSG_WRONG_MAGIC.to_string()];
     // Before the handle opens, no run has handed the texts: the first lookup, in an answer's run,
     // hands them to that run; the call's run, a process of its own, gets them at its own first.
-    assert_eq!(run.as_answer_run(&db, 1, opening), wrong_magic);
+    assert_eq!(run.as_answer_run(&db, (1, true), opening), wrong_magic);
     assert_eq!(opening(), wrong_magic);
     assert!(opening().is_empty());
-    assert!(run.as_answer_run(&db, 1, opening).is_empty());
-    assert_eq!(run.as_answer_run(&db, 2, opening), wrong_magic);
+    assert!(run.as_answer_run(&db, (1, true), opening).is_empty());
+    assert_eq!(run.as_answer_run(&db, (2, true), opening), wrong_magic);
     assert!(opening().is_empty());
     // The volume lookups of an answer's run are its own, with the run's settings: a load of the
     // sequence 0 meets a blob of a lookup before only in the same run.
@@ -6180,33 +6180,47 @@ fn an_other_answers_run_keeps_its_own_lookups_texts_of_opening_and_utf8_posts() 
         let _ = lookups.offset_slot(0, 0, &by(0), &[99990, 150], 99990);
         read
     };
-    assert_eq!(run.as_answer_run(&db, 1, lookups_of), BlobRead::Fresh);
-    assert_ne!(run.as_answer_run(&db, 1, lookups_of), BlobRead::Fresh);
-    assert_eq!(run.as_answer_run(&db, 2, lookups_of), BlobRead::Fresh);
+    assert_eq!(
+        run.as_answer_run(&db, (1, true), lookups_of),
+        BlobRead::Fresh
+    );
+    assert_ne!(
+        run.as_answer_run(&db, (1, true), lookups_of),
+        BlobRead::Fresh
+    );
+    assert_eq!(
+        run.as_answer_run(&db, (2, true), lookups_of),
+        BlobRead::Fresh
+    );
     assert_eq!(lookups_of(), BlobRead::Fresh);
     assert_ne!(lookups_of(), BlobRead::Fresh);
     // NCBI's warning of a UTF8String header, once per process: a load of an answer's run that
     // claims it leaves the call's run to post it at its own read, and the reverse.
     db.note_scope_utf8();
-    assert!(run.as_answer_run(&db, 1, || db
+    assert!(run.as_answer_run(&db, (1, true), || db
         .claim_utf8_post(crate::seqdb::Utf8Load::Prefetch)
         && !db.take_utf8_post()));
     assert!(!db.utf8_posted());
-    assert!(run.as_answer_run(&db, 1, || db.utf8_posted()
+    assert!(run.as_answer_run(&db, (1, true), || db.utf8_posted()
         && !db.claim_utf8_post(crate::seqdb::Utf8Load::Prefetch)));
-    assert!(run.as_answer_run(&db, 2, || {
+    assert!(run.as_answer_run(&db, (2, true), || {
         db.end_scope_utf8_loads();
         !db.scope_utf8_loads()
     }));
     assert!(db.scope_utf8_loads());
     assert!(db.take_utf8_post() && !db.take_utf8_post());
-    assert!(run.as_answer_run(&db, 3, || db.scope_utf8_seen() && db.take_utf8_post()));
-    assert!(run.as_answer_run(&db, 2, || !db.utf8_posted() && !db.scope_utf8_loads()));
+    assert!(run.as_answer_run(&db, (3, true), || db.scope_utf8_seen()
+        && db.take_utf8_post()));
+    assert!(run.as_answer_run(&db, (2, true), || !db.utf8_posted()
+        && !db.scope_utf8_loads()));
     assert!(db.utf8_posted());
     // `TaxdbRun::restart`: the answers' runs start again with the run's.
     run.restart();
-    assert_eq!(run.as_answer_run(&db, 1, opening), wrong_magic);
-    assert!(run.as_answer_run(&db, 1, || db
+    assert_eq!(run.as_answer_run(&db, (1, true), opening), wrong_magic);
+    assert!(run.as_answer_run(&db, (1, true), || db
         .claim_utf8_post(crate::seqdb::Utf8Load::Prefetch)));
-    assert_eq!(run.as_answer_run(&db, 1, lookups_of), BlobRead::Fresh);
+    assert_eq!(
+        run.as_answer_run(&db, (1, true), lookups_of),
+        BlobRead::Fresh
+    );
 }

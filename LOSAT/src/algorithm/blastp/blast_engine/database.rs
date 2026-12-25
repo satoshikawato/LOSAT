@@ -598,6 +598,13 @@ impl BlastpDatabase {
         self.taxdb.as_answer_run(&self.db, answer, model)
     }
 
+    /// Takes `main`'s state of NCBI's warning of a UTF8String header for this database's reads
+    /// (`SeqDb::share_utf8_post_of`): deltablast's domain database, where it opens, shares
+    /// `-db`'s, as NCBI posts the warning once per process.
+    pub(super) fn share_utf8_post_of(&mut self, main: &BlastpDatabase) {
+        self.db.share_utf8_post_of(&main.db);
+    }
+
     /// Takes `main`'s taxonomy database handle for this database's lookups
     /// (`shared::TaxdbRun::share_taxdb_of`): deltablast's domain database shares `-db`'s, as
     /// NCBI's process has one.
@@ -3512,11 +3519,11 @@ impl ListedTitles<'_> {
         ranks.extend(&read_after);
         let db = domain.seqdb();
         // NCBI's warning of a UTF8String header is posted once per process
-        // (`SeqDb::take_utf8_post`, shared by the two databases as the domain search's reads
-        // share it, `DeltaRun`'s `CddDomains`): once the run has posted it, the domain loader's
-        // load of such a header posts nothing (probe `u8a` of line DBID item dlz, a domain hit
-        // whose header the domain search read first).
-        let utf8_posted = db.utf8_posted() || main.seqdb().utf8_posted();
+        // (`SeqDb::take_utf8_post`, whose state the domain database shares with `-db`,
+        // `SeqDb::share_utf8_post_of`): once the run has posted it, the domain loader's load of
+        // such a header posts nothing (probe `u8a` of line DBID item dlz, a domain hit whose
+        // header the domain search read first).
+        let utf8_posted = db.utf8_posted();
         let refuse = |rank: usize, reason: &str| {
             shared::parsed_refusal(
                 self.oid(rank),
@@ -3649,7 +3656,8 @@ impl ListedTitles<'_> {
         let mut answers = answers.lock().expect("deltablast's loader answers");
         let batch_load = prefetch_runs(batch_prefetch, hit_lists.len());
         let mut shown = Vec::new();
-        let utf8_posted = domain.seqdb().utf8_posted() || main.seqdb().utf8_posted();
+        // Of both databases (`SeqDb::share_utf8_post_of`).
+        let utf8_posted = domain.seqdb().utf8_posted();
         let refuse = |rank: usize, reason: &str| {
             shared::parsed_refusal(
                 self.oid(rank),

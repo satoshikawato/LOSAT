@@ -3177,6 +3177,23 @@ pub(super) fn x_bn_rank_once(csr: bool) -> bool {
     }
     on && csr
 }
+
+/// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNSCANTILE, in the strict set: on unless it is `0`)
+/// the serial scan of a contiguous table laid out as packed CSR (`two_stage_scan`) tests each word
+/// in the head's bits without a branch on the word's bit (`x_dc_csr::XTile`): the word is written
+/// to a small tile with its rank and kept by adding its bit to the tile's count, so the reads of
+/// the bits of the words that follow (a random read of a 4 MiB head for 4^12 cells) go on while it
+/// is out, and no word's rank is computed twice. The words, their order, runs and every value are
+/// the same. `packed`: the table's head is packed (`x_reach!` marks the packed heads' scans, own
+/// side, and the scans of other heads and of tables with chains, reference side).
+pub(super) fn x_bn_scan_tile(packed: bool) -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let on = *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNSCANTILE"));
+    if on {
+        crate::utils::xreach::x_reach!("LOSAT_X_BNSCANTILE", packed);
+    }
+    on && packed
+}
 /// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNTBRANGE) the traceback of a database search decodes
 /// a sequence of at least `x_tb_range_min` bases in the ranges of its HSPs only, as NCBI's partial
 /// fetch does (`database::traceback_listed`).

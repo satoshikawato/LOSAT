@@ -41,7 +41,7 @@ use super::pair_extend;
 use super::prelim_subject::ScanBatch;
 use super::{
     scan_subject_disc_words_with_ranges, scan_subject_kmers_with_ranges, select_mb_scan_kind,
-    x_bn_pv_once, x_bn_rank_once, x_dc_csr, x_mb_hit_prefetch, DiagHashTable, DiagStruct,
+    x_bn_pv_once, x_bn_rank_once, x_bn_scan_tile, x_dc_csr, x_mb_hit_prefetch, DiagHashTable, DiagStruct,
     OffsetPair, SmallNaWord, SubjectChunk, UngappedHit, OFFSET_ARRAY_SIZE,
 };
 use crate::algorithm::blastn::lookup::{TwoStageLookup, XHeadFifo};
@@ -513,12 +513,11 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
         // `x_scan_csr!(head, |k| test)`: the scan of `head` whose per-word closure
         // keeps a word `k` for the ring when `test` holds (`XWordBatch`).
         let rank_once = x_bn_rank_once(true);
-        macro_rules! x_scan_csr {
-            ($head:expr, |$k:ident| $has:expr) => {{
-                use x_dc_csr::XHead;
-                let head = $head;
-                let mut x_on_word_csr = |(kmer_start, s_range, index): (usize, usize, u64),
-                                         e: usize| {
+        // `x_on_word_csr!(head)`: the closure that takes a word that leaves the ring of `head`,
+        // with its run's element of the head, to the batch of offset pairs.
+        macro_rules! x_on_word_csr {
+            ($head:expr) => {
+                |(kmer_start, s_range, index): (usize, usize, u64), e: usize| {
                     if offset_pairs_len >= OFFSET_ARRAY_SIZE {
                         pair_extend::extend_offset_pairs(
                             scan,
@@ -531,9 +530,9 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
                         );
                     }
                     let run: &[u32] = if rank_once {
-                        head.run_at(e)
+                        $head.run_at(e)
                     } else {
-                        head.run(index as usize)
+                        $head.run(index as usize)
                     };
                     if (debug_mode || blastn_debug) && run.len() > 1000 {
                         crate::report::ostream::diag_line!(
@@ -564,7 +563,14 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
                             true,
                         );
                     }
-                };
+                }
+            };
+        }
+        macro_rules! x_scan_csr {
+            ($head:expr, |$k:ident| $has:expr) => {{
+                use x_dc_csr::XHead;
+                let head = $head;
+                let mut x_on_word_csr = x_on_word_csr!(head);
                 let mut ring = head.ring::<(usize, usize, u64)>();
                 let mb_scan_kind = select_mb_scan_kind(lut_word_length, scan_step, subject_masked);
                 // The per-word closure holds what it reads by value (`move`: the debug switch,
@@ -601,6 +607,30 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
             }};
         }
         match csr.x_packed() {
+            // EXPERIMENT (LOSAT_X_BNSCANTILE): a packed head's scan, whatever the size of its
+            // bits, with no branch on a word's bit (`x_dc_csr::XTile`): each word's bit and rank
+            // come from one read of the head's bits, the words of non-empty cells go to the
+            // ring in the scan's order with their ranks, as through `x_scan_csr!` below. The
+            // presence vector is not read: its bit is set for every non-empty cell, so the words
+            // it keeps in front of the head's bits (a head of more than 4^11 cells) are the words
+            // of non-empty cells either way.
+            Some(packed) if x_bn_scan_tile(true) => {
+                let head = packed;
+                let mut x_on_word_csr = x_on_word_csr!(head);
+                x_scan_tiled(
+                    head,
+                    search_seq_packed,
+                    s_len,
+                    word_length,
+                    lut_word_length,
+                    scan_step,
+                    subject_seq_ranges,
+                    subject_masked,
+                    debug_enabled,
+                    &mut *dbg_total_s_positions,
+                    &mut x_on_word_csr,
+                );
+            }
             Some(packed) if x_bn_pv_once(&packed) => {
                 x_scan_csr!(packed, |k| packed.x_present(k as usize))
             }
@@ -608,10 +638,14 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
                 x_scan_csr!(packed, |k| pv_view.has_hits(k)
                     && packed.x_present(k as usize))
             }
-            None => x_scan_csr!(csr, |k| pv_view.has_hits(k)),
+            None => {
+                x_bn_scan_tile(false);
+                x_scan_csr!(csr, |k| pv_view.has_hits(k))
+            }
         }
     } else {
         x_bn_rank_once(false);
+        x_bn_scan_tile(false);
         let mb_scan_kind = select_mb_scan_kind(lut_word_length, scan_step, subject_masked);
         // A word whose chain is empty (the presence vector, which `for_each_hit` tests first)
         // adds no pair: tested here, inline in the scan, so such a word makes no call to
@@ -790,6 +824,74 @@ where
     E: FnMut((usize, usize, u64), usize),
 {
     words.keep(kmer_start, s_range, kmer);
+}
+
+/// No NCBI counterpart (scheduling only): EXPERIMENT (LOSAT_X_BNSCANTILE) the scan of a subject
+/// chunk over a packed head through its tile (`x_dc_csr::XTile`): every word of the scan
+/// (`scan_subject_kmers_with_ranges`, counted in `total` when `count`, the debug summary) steps the
+/// tile; the words of non-empty cells go to the head's ring in the scan's order with their ranks
+/// and leave it through `emit`, all of them by the end, as the words that pass the test of
+/// `x_scan_csr!` leave its ring.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1523-1536
+/// (`s_MBScanSubject_Any`: the presence test of each word in the scan's loop, the retrieve only for
+/// a word with hits)
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn x_scan_tiled<E: FnMut((usize, usize, u64), usize)>(
+    head: x_dc_csr::XPacked<'_>,
+    packed: &[u8],
+    s_len: usize,
+    word_length: usize,
+    lut_word_length: usize,
+    scan_step: usize,
+    subject_seq_ranges: &[(i32, i32)],
+    subject_masked: bool,
+    count: bool,
+    total: &mut usize,
+    emit: &mut E,
+) {
+    use x_dc_csr::XHead;
+    let mut ring = head.ring::<(usize, usize, u64)>();
+    let mut tile = x_dc_csr::XTile::<(usize, usize, u64)>::default();
+    let mb_scan_kind = select_mb_scan_kind(lut_word_length, scan_step, subject_masked);
+    // (as in `x_scan_csr!`: the closure holds what it reads by value and the places it writes as
+    // its own references; a full tile goes to the ring out of line, `x_hand_on`, so the scan
+    // inlines the closure)
+    let (tile_ref, ring_ref, emit_ref) = (&mut tile, &mut ring, &mut *emit);
+    scan_subject_kmers_with_ranges(
+        packed,
+        s_len,
+        word_length,
+        lut_word_length,
+        scan_step,
+        subject_seq_ranges,
+        subject_masked,
+        mb_scan_kind,
+        move |kmer_start, s_range, current_lut_kmer| {
+            if count {
+                *total += 1;
+            }
+            let w = (kmer_start, s_range, current_lut_kmer);
+            if tile_ref.step(head, w, current_lut_kmer as usize) {
+                x_hand_on(&mut *tile_ref, &mut *ring_ref, &mut *emit_ref);
+            }
+        },
+    );
+    tile.hand_on(&mut ring, emit);
+    x_dc_csr::XRing::flush(&mut ring, |w| w.2 as usize, emit);
+}
+
+/// No NCBI counterpart (call layout only): EXPERIMENT (LOSAT_X_BNSCANTILE) a full tile of the scan
+/// of a packed head to its ring (`XTile::hand_on`), out of line, so the scan's closure is the
+/// word's step and this call (once per `TILE` words with hits, or per word while the ring fills).
+#[inline(never)]
+fn x_hand_on<T: Copy, E: FnMut(T, usize)>(
+    tile: &mut x_dc_csr::XTile<T>,
+    ring: &mut x_dc_csr::XRingPacked<'_, T>,
+    emit: &mut E,
+) {
+    tile.hand_on(ring, emit);
 }
 
 #[cfg(test)]

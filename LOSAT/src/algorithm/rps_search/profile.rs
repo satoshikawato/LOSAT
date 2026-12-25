@@ -205,14 +205,9 @@ impl<'a> TracebackProfile<'a> {
     }
 
     /// The refusal of the first read that left NCBI's data, after recording `read`.
-    fn refuse(&self, read: ProfileRead) -> Result<()> {
-        Err(self.refused(read))
-    }
-
-    /// The error of `refuse`, for a caller whose value is not `()`.
-    fn refused(&self, read: ProfileRead) -> anyhow::Error {
+    fn refuse<T>(&self, read: ProfileRead) -> Result<T> {
         self.record(read);
-        anyhow::anyhow!(self.refusal(self.fault().unwrap_or(read)))
+        Err(anyhow::anyhow!(self.refusal(self.fault().unwrap_or(read))))
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:968-982
@@ -244,9 +239,7 @@ impl<'a> TracebackProfile<'a> {
                 owned.push(after);
                 Ok(Cow::Owned(owned))
             }
-            _ => self
-                .refuse(ProfileRead::Rows)
-                .map(|()| Cow::Borrowed(&[][..])),
+            _ => self.refuse(ProfileRead::Rows),
         }
     }
 
@@ -258,9 +251,9 @@ impl<'a> TracebackProfile<'a> {
         &self,
         files: &RpsVolumeFiles,
         bytes: &'b mut Vec<u8>,
-    ) -> Result<impl ExactSizeIterator<Item = [f64; BLASTAA_SIZE]> + Clone + 'b> {
+    ) -> Result<impl ExactSizeIterator<Item = [f64; BLASTAA_SIZE]> + 'b> {
         if !self.rows_in_pointers() {
-            return Err(self.refused(ProfileRead::Rows));
+            return self.refuse(ProfileRead::Rows);
         }
         files
             .freq_ratios(self.start, self.length(), bytes)
@@ -270,7 +263,7 @@ impl<'a> TracebackProfile<'a> {
                     self.program
                 )
             })?
-            .ok_or_else(|| self.refused(ProfileRead::Rows))
+            .map_or_else(|| self.refuse(ProfileRead::Rows), Ok)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2309-2340

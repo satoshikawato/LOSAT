@@ -1035,7 +1035,7 @@ impl RpsVolumeFiles {
         start: usize,
         count: usize,
         bytes: &'b mut Vec<u8>,
-    ) -> std::io::Result<Option<impl ExactSizeIterator<Item = [f64; 28]> + Clone + 'b>> {
+    ) -> std::io::Result<Option<impl ExactSizeIterator<Item = [f64; 28]> + 'b>> {
         let row_bytes = self.alphabet * 4;
         let Some((freq, file_length)) = self.freq.as_ref() else {
             return Ok(Some(freq_ratio_rows(&[], row_bytes)));
@@ -1264,12 +1264,11 @@ fn mmap_fail_message(shown: &[u8], extension: &str) -> Vec<u8> {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:985-1006
 /// The frequency-ratio rows of `bytes` (little-endian integers, `row_bytes` a row), each made
-/// when it is read: its integers over `FREQ_RATIO_SCALE`, then 0.0 up to column 28. A reader
-/// that passes over the rows twice clones the iterator, so no `f64` copy of the profile stays.
+/// when it is read: its integers over `FREQ_RATIO_SCALE`, then 0.0 up to column 28.
 fn freq_ratio_rows(
     bytes: &[u8],
     row_bytes: usize,
-) -> impl ExactSizeIterator<Item = [f64; 28]> + Clone + '_ {
+) -> impl ExactSizeIterator<Item = [f64; 28]> + '_ {
     bytes.chunks_exact(row_bytes).map(|row| {
         let mut ratios = [0.0; 28];
         for (ratio, value) in ratios.iter_mut().zip(row.as_chunks::<4>().0) {

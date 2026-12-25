@@ -103,28 +103,29 @@ pub(crate) struct PosMatrixInfo {
 impl PosMatrixInfo {
     /// `s_MatrixInfoInit` for a position-based search: the query `query` (NCBIstdaa, as the
     /// search holds it: O as X), the PSSM's frequency ratios `freq_ratios` (a row of 28 per
-    /// position, 0.0 where the PSSM has none; the rows are read twice, the second time from a
-    /// clone of the iterator, so a source that converts its rows needs no copy of them), the
-    /// score block `sbp` (the search matrix's), the scaling factor `scale_factor`
-    /// (`SCALING_FACTOR`, 32) and the search's `kbp_psi[0]` (`kbp_psi`: the PSSM file's ungapped
-    /// values, or `kbp_std`'s), which stays where the factor-1 PSSM has no score frequencies
-    /// (`Blast_ScoreFreqNew` NULL, review S1 of PS4b). `None` when the factor-1 PSSM has score
-    /// frequencies but no Karlin-Altschul parameters (NCBI goes on with a Lambda of -1).
+    /// position, 0.0 where the PSSM has none; each row is read once), the score block `sbp`
+    /// (the search matrix's), the scaling factor `scale_factor` (`SCALING_FACTOR`, 32) and the
+    /// search's `kbp_psi[0]` (`kbp_psi`: the PSSM file's ungapped values, or `kbp_std`'s), which
+    /// stays where the factor-1 PSSM has no score frequencies (`Blast_ScoreFreqNew` NULL, review
+    /// S1 of PS4b). `None` when the factor-1 PSSM has score frequencies but no Karlin-Altschul
+    /// parameters (NCBI goes on with a Lambda of -1).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2215-2227
     pub(crate) fn new(
         query: &[u8],
-        freq_ratios: impl ExactSizeIterator<Item = [f64; BLASTAA_SIZE]> + Clone,
+        freq_ratios: impl ExactSizeIterator<Item = [f64; BLASTAA_SIZE]>,
         sbp: &PsiScoreBlk,
         scale_factor: f64,
         kbp_psi: crate::core::psi::KarlinBlk,
     ) -> Option<Self> {
-        let start_freq_ratios = pos_based_start_freq_ratios(query, freq_ratios.clone(), sbp);
         let scaled =
             crate::core::psi::scale_pos_matrix(query, freq_ratios, sbp, scale_factor, kbp_psi);
         if !(scaled.kbp_psi.lambda > 0.0 && scaled.kbp_psi.k > 0.0) {
             return None;
         }
+        // The rows that the scaling is done with become the redo's in place.
+        let mut start_freq_ratios = scaled.freq_ratios;
+        pos_based_start_freq_ratios(query, &mut start_freq_ratios, sbp);
         Some(Self {
             start_freq_ratios,
             start_matrix: scaled.start_matrix,
@@ -134,35 +135,28 @@ impl PosMatrixInfo {
     }
 }
 
-/// `s_GetPosBasedStartFreqRatios`: each row starts as the matrix's frequency ratios of the query
-/// letter; a cell takes the PSSM's ratio over the letter's standard probability where both
-/// letters are standard, the column is neither `*` nor X, and the PSSM's ratio is above 1e-4.
+/// `s_GetPosBasedStartFreqRatios`, over the PSSM's ratios `rows` in place: each row starts as the
+/// matrix's frequency ratios of the query letter; a cell takes the PSSM's ratio over the letter's
+/// standard probability where both letters are standard, the column is neither `*` nor X, and the
+/// PSSM's ratio is above 1e-4.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:606-631
-fn pos_based_start_freq_ratios(
-    query: &[u8],
-    freq_ratios: impl Iterator<Item = [f64; BLASTAA_SIZE]>,
-    sbp: &PsiScoreBlk,
-) -> Vec<[f64; BLASTAA_SIZE]> {
+fn pos_based_start_freq_ratios(query: &[u8], rows: &mut [[f64; BLASTAA_SIZE]], sbp: &PsiScoreBlk) {
     let standard_prob = crate::stats::karlin_calc::compute_std_aa_composition();
-    query
-        .iter()
-        .zip(freq_ratios)
-        .map(|(&residue, numerator)| {
-            let mut row = sbp.freq_ratios[residue as usize];
-            for (j, ratio) in row.iter_mut().enumerate() {
-                if standard_prob[residue as usize] > POS_EPSILON
-                    && standard_prob[j] > POS_EPSILON
-                    && j != ncbistdaa::STOP as usize
-                    && j != ncbistdaa::X as usize
-                    && numerator[j] > POS_EPSILON
-                {
-                    *ratio = numerator[j] / standard_prob[j];
-                }
+    for (&residue, numerator) in query.iter().zip(rows) {
+        let mut row = sbp.freq_ratios[residue as usize];
+        for (j, ratio) in row.iter_mut().enumerate() {
+            if standard_prob[residue as usize] > POS_EPSILON
+                && standard_prob[j] > POS_EPSILON
+                && j != ncbistdaa::STOP as usize
+                && j != ncbistdaa::X as usize
+                && numerator[j] > POS_EPSILON
+            {
+                *ratio = numerator[j] / standard_prob[j];
             }
-            row
-        })
-        .collect()
+        }
+        *numerator = row;
+    }
 }
 
 /// The score probabilities of a matrix (`scoreArray`): `probs[s - obs_min]` is the probability

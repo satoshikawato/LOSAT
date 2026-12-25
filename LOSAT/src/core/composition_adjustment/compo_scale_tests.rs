@@ -102,6 +102,37 @@ fn the_matrix_information_of_the_tk_pssm_is_ncbis() {
     assert_eq!(info.ungapped_lambda, 0.32206865605351226 / 32.0);
     assert_eq!(info.gapped_k, 0.042084934723385127);
     assert_eq!(info.start_matrix.len(), 398);
+
+    // The scaling hands back the file's ratios bit for bit, and the redo's start ratios, made
+    // over them in place, are those of `s_GetPosBasedStartFreqRatios` from the file's ratios.
+    let bits = |rows: &[[f64; BLASTAA_SIZE]]| -> Vec<u64> {
+        rows.iter().flatten().map(|ratio| ratio.to_bits()).collect()
+    };
+    let scaled = crate::core::psi::scale_pos_matrix(
+        &query,
+        search.freq_ratios.iter().copied(),
+        &sbp,
+        32.0,
+        file_ungapped(&search),
+    );
+    assert_eq!(bits(&scaled.freq_ratios), bits(&search.freq_ratios));
+    let standard_prob = crate::stats::karlin_calc::compute_std_aa_composition();
+    let mut from_the_file = 0;
+    let mut start: Vec<[f64; BLASTAA_SIZE]> = Vec::new();
+    for (&residue, ratios) in query.iter().zip(&search.freq_ratios) {
+        let residue = usize::from(residue);
+        start.push(std::array::from_fn(|j| {
+            // (The standard probabilities of `*` and X are 0.)
+            if standard_prob[residue] > 1e-4 && standard_prob[j] > 1e-4 && ratios[j] > 1e-4 {
+                from_the_file += 1;
+                ratios[j] / standard_prob[j]
+            } else {
+                sbp.freq_ratios[residue][j]
+            }
+        }));
+    }
+    assert!(from_the_file > 0);
+    assert_eq!(bits(&info.start_freq_ratios), bits(&start));
 }
 
 /// The ungapped block of a PSSM file (all three values present).

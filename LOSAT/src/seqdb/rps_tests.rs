@@ -479,8 +479,12 @@ fn the_redos_matrix_information_from_the_freq_bytes_is_that_of_the_copied_rows()
         state % below
     };
     let dir = scratch("freq-info");
-    let mut compared = 0;
-    for alphabet in [28, 26] {
+    // Of the 80 profiles of each alphabet, this generator's ratios give a negative mean score or
+    // no usable score range (the given block stays), so matrix information, for all 80 of 26
+    // columns, and for the 60 of 28 columns that do not read the row after the rows (all zeros
+    // there). Three quarters of each are asked for.
+    for (alphabet, least) in [(28, 45), (26, 60)] {
+        let mut compared = 0;
         for _ in 0..20 {
             let base = write_volume(&dir, alphabet, AUX);
             let mut freq = vec![RPS_MAGIC_NUM_28, 2, 0, 4, 7];
@@ -521,8 +525,11 @@ fn the_redos_matrix_information_from_the_freq_bytes_is_that_of_the_copied_rows()
             // The next volume is written over these files. (Windows does not write a mapped file.)
             drop(files);
         }
+        assert!(
+            compared >= least,
+            "{alphabet} columns: {compared} of 80 profiles had matrix information"
+        );
     }
-    assert!(compared >= 40, "{compared} of 160 profiles had parameters");
 }
 
 #[test]

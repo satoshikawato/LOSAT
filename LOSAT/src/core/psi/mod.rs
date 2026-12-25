@@ -298,8 +298,10 @@ pub(crate) fn create_pssm_with_options(
 /// `stages::scale_pos_matrix`): the redo's `startMatrix`, and `kbp_psi[0]` and the gapped K that
 /// `_PSIUpdateLambdaK` leaves in the redo's copy of the score block (`kbp_gap_psi[0]->K`,
 /// `stages::gapped_psi_k`): those of the factor-1 PSSM, or, where NCBI's `Blast_ScoreFreqNew`
-/// gives no score frequencies for it, the copy's `kbp_psi[0]` as it was and its K.
+/// gives no score frequencies for it, the copy's `kbp_psi[0]` as it was and its K. `freq_ratios`
+/// are the PSSM's ratios, as given.
 pub(crate) struct PosScaledMatrix {
+    pub(crate) freq_ratios: Vec<[f64; BLASTAA_SIZE]>,
     pub(crate) start_matrix: Vec<[i32; BLASTAA_SIZE]>,
     pub(crate) kbp_psi: KarlinBlk,
     pub(crate) gapped_k: f64,
@@ -317,10 +319,11 @@ pub(crate) fn scale_pos_matrix(
     scaling_factor: f64,
     kbp_psi: KarlinBlk,
 ) -> PosScaledMatrix {
-    let (start_matrix, factor_one) =
+    let (freq_ratios, start_matrix, factor_one) =
         stages::scale_pos_matrix(query, freq_ratios, sbp, scaling_factor);
     let kbp_psi = factor_one.unwrap_or(kbp_psi);
     PosScaledMatrix {
+        freq_ratios,
         start_matrix,
         kbp_psi,
         gapped_k: stages::gapped_psi_k(kbp_psi, sbp),

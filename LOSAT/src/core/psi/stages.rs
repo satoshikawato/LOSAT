@@ -1423,7 +1423,8 @@ fn impala_scale_matrix(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:715-743
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_posit.c:357-386
-/// `s_ScalePosMatrix` of the position-based composition-based statistics: the scaled PSSM
+/// `s_ScalePosMatrix` of the position-based composition-based statistics: the rows of
+/// `freq_ratios` as they were read (the caller needs no copy of its own), the scaled PSSM
 /// (`posPrivateMatrix`, the redo's `startMatrix`) and `kbp_psi[0]` of the factor-1 PSSM
 /// (`posMatrix`), or `None` where `_PSIUpdateLambdaK` leaves `kbp_psi[0]` as it was
 /// (`factor_one_score_range_is_valid`). `posMatrix` and `posPrivateMatrix` start zeroed
@@ -1435,7 +1436,11 @@ pub(super) fn scale_pos_matrix(
     freq_ratios: impl ExactSizeIterator<Item = [f64; BLASTAA_SIZE]>,
     sbp: &PsiScoreBlk,
     scaling_factor: f64,
-) -> (Vec<[i32; BLASTAA_SIZE]>, Option<KarlinBlk>) {
+) -> (
+    Vec<[f64; BLASTAA_SIZE]>,
+    Vec<[i32; BLASTAA_SIZE]>,
+    Option<KarlinBlk>,
+) {
     let std_probs = crate::stats::karlin_calc::compute_std_aa_composition();
     let mut internal = InternalPssm::new(query.len());
     assert_eq!(internal.freq_ratios.len(), freq_ratios.len());
@@ -1461,7 +1466,7 @@ pub(super) fn scale_pos_matrix(
             }
         }
     }
-    (internal.scaled_pssm, kbp_psi)
+    (internal.freq_ratios, internal.scaled_pssm, kbp_psi)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:1795-1815

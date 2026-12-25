@@ -23,8 +23,33 @@ const PV_ARRAY_MASK: usize = 31;
 /// concatenated profiles (`query_bias`) and with its own threshold
 /// (`makeprofiledb::rps_files`).
 pub(crate) struct ThinBackbone {
-    chains: Vec<Vec<i32>>,
+    hits: WordHits,
     word_length: usize,
+}
+
+/// Where a thin backbone keeps the hits of each word index until `finalize`.
+enum WordHits {
+    /// `LOSAT_X_PSSMCELL` (on by default): the final table's cells (`XCellHits`).
+    Cells(XCellHits),
+    /// `LOSAT_X_PSSMCELL=0`: one chain per word index (NCBI's thin backbone, `BlastLookupAddWordHit`).
+    Chains(Vec<Vec<i32>>),
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:340-360
+/// LOSAT_X_PSSMCELL: the hits of each word index in the cells of the final table (NCBI's large
+/// backbone, `AaLookupBackboneCell`): the first `AA_HITS_PER_CELL` in the cell's entries as they
+/// come, in the cell `BlastAaLookupFinalize` gives a word of that many hits. The next hit moves
+/// them to a chain of `spills`, which takes that word's later hits; until `finalize` the cell's
+/// count stays `AA_HITS_PER_CELL + 1` and its cursor is the chain's index in `spills`. `finalize`
+/// keeps the cells as the table's backbone and moves the chains to the overflow array in index
+/// order (`XCellHits::finalize`), the order of NCBI's loop over the thin backbone, so the table is
+/// the one of NCBI's chains: the same counts, entries, cursors, overflow and presence bits. NCBI's
+/// thin backbone holds a chain for every word index that has a hit (`blast_lookup.c` 33-77), each
+/// copied into the large backbone that `BlastAaLookupFinalize` allocates; here a word of at most
+/// `AA_HITS_PER_CELL` hits has no chain and the backbone is allocated once.
+struct XCellHits {
+    cells: Vec<BackboneCell>,
+    spills: Vec<Vec<i32>>,
 }
 
 /// `ilog2(BLASTAA_SIZE) + 1`: the bits of a letter in a word's index.
@@ -36,18 +61,33 @@ impl ThinBackbone {
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:225-247
     pub(crate) fn new(word_length: usize) -> Self {
+        Self::new_in(word_length, crate::utils::xswitch::on("LOSAT_X_PSSMCELL"))
+    }
+
+    /// `new` with the hits kept in the final table's cells (`in_cells`, `LOSAT_X_PSSMCELL`) or in
+    /// one chain per word index (`LOSAT_X_PSSMCELL=0`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:225-247
+    fn new_in(word_length: usize, in_cells: bool) -> Self {
         let mut backbone_size = 0usize;
         for i in 0..word_length {
             backbone_size |= (BLASTAA_SIZE - 1) << (i * CHARSIZE);
         }
         backbone_size += 1;
-        ThinBackbone {
-            // Built through an iterator of this module rather than `vec![...; n]`, so that the PSSM
-            // table shares no `SpecFromElem` instance with blastp's and tblastx's builders (design
-            // §4.3: no generic helper shared with the default path).
-            chains: (0..backbone_size).map(|_| Vec::new()).collect(),
-            word_length,
-        }
+        // Built through an iterator of this module rather than `vec![...; n]`, so that the PSSM
+        // table shares no `SpecFromElem` instance with blastp's and tblastx's builders (design
+        // §4.3: no generic helper shared with the default path).
+        let hits = if in_cells {
+            WordHits::Cells(XCellHits {
+                cells: (0..backbone_size)
+                    .map(|_| BackboneCell::default())
+                    .collect(),
+                spills: Vec::new(),
+            })
+        } else {
+            WordHits::Chains((0..backbone_size).map(|_| Vec::new()).collect())
+        };
+        ThinBackbone { hits, word_length }
     }
 
     /// `BlastAaLookupIndexQuery` of a PSSM (`s_AddPSSMNeighboringWords`): the words of `rows`
@@ -69,15 +109,26 @@ impl ThinBackbone {
         locations: &[(i64, i64)],
     ) {
         let word_length = self.word_length;
-        add_pssm_neighboring_words(
-            self,
-            rows,
-            word_length,
-            CHARSIZE,
-            threshold,
-            query_bias,
-            locations,
-        );
+        match &mut self.hits {
+            WordHits::Cells(cells) => add_pssm_neighboring_words(
+                cells,
+                rows,
+                word_length,
+                CHARSIZE,
+                threshold,
+                query_bias,
+                locations,
+            ),
+            WordHits::Chains(chains) => add_pssm_neighboring_words(
+                chains,
+                rows,
+                word_length,
+                CHARSIZE,
+                threshold,
+                query_bias,
+                locations,
+            ),
+        }
     }
 
     /// `BlastAaLookupFinalize` with `eBackbone` of the backbone, for a table of `query_length`
@@ -143,8 +194,8 @@ pub(crate) fn build_pssm_lookup_in<R: PssmRows>(
 /// `query_bias`.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:623-658
-fn add_pssm_neighboring_words<R: PssmRows>(
-    thin: &mut ThinBackbone,
+fn add_pssm_neighboring_words<R: PssmRows, H: AddWordHit>(
+    thin: &mut H,
     rows: &R,
     wordsize: usize,
     charsize: usize,
@@ -191,8 +242,8 @@ fn add_pssm_neighboring_words<R: PssmRows>(
 /// `s_AddPSSMWordHits` of the word at `offset` of `rows`, stored at `offset + query_bias`.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:681-693
-fn add_pssm_word_hits<R: PssmRows>(
-    thin: &mut ThinBackbone,
+fn add_pssm_word_hits<R: PssmRows, H: AddWordHit>(
+    thin: &mut H,
     rows: &R,
     (offset, query_bias): (usize, i32),
     wordsize: usize,
@@ -223,8 +274,8 @@ fn add_pssm_word_hits<R: PssmRows>(
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:695-748
 /// `info->matrix` is the PSSM from the word's first position (`matrix` advanced by `from`, then to
 /// the offset), so `matrix[current_pos]` is the row of query position `offset + current_pos`.
-fn add_pssm_word_hits_core<R: PssmRows>(
-    thin: &mut ThinBackbone,
+fn add_pssm_word_hits_core<R: PssmRows, H: AddWordHit>(
+    thin: &mut H,
     info: &mut PssmNeighbors<'_, R>,
     score: i64,
     current_pos: usize,
@@ -255,12 +306,11 @@ fn add_pssm_word_hits_core<R: PssmRows>(
     }
 }
 
-/// `BlastLookupAddWordHit`: the offset appended to the chain of the word's index.
+/// `BlastLookupAddWordHit`: the offset appended to the hits of the word's index.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_lookup.c:33-77
-/// NCBI's chain header (its allocated size and count) is the `Vec`'s; the offsets are the same.
-fn blast_lookup_add_word_hit(
-    thin: &mut ThinBackbone,
+fn blast_lookup_add_word_hit<H: AddWordHit>(
+    thin: &mut H,
     wordsize: usize,
     charsize: usize,
     seq: &[u8],
@@ -270,11 +320,57 @@ fn blast_lookup_add_word_hit(
     for &residue in &seq[..wordsize] {
         index = (index << charsize) | residue as usize;
     }
-    thin.chains[index].push(query_offset);
+    thin.add_word_hit(index, query_offset);
+}
+
+/// What `BlastLookupAddWordHit` appends a hit to: the hits of each word index of a thin backbone,
+/// in the order they are added.
+trait AddWordHit {
+    /// `query_offset` appended to the hits of the word index `index`.
+    fn add_word_hit(&mut self, index: usize, query_offset: i32);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_lookup.c:33-77
+/// LOSAT_X_PSSMCELL=0: NCBI's chain of the word's index (its allocated size and count are the
+/// `Vec`'s; the offsets are the same).
+impl AddWordHit for Vec<Vec<i32>> {
+    #[inline]
+    fn add_word_hit(&mut self, index: usize, query_offset: i32) {
+        self[index].push(query_offset);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_lookup.c:33-77
+/// LOSAT_X_PSSMCELL: the hit in the cell while it holds fewer than `AA_HITS_PER_CELL`; the
+/// `AA_HITS_PER_CELL + 1`-th moves the cell's hits and itself to a new chain of `spills` (the
+/// cell's entries cleared, its cursor the chain's index, its count `AA_HITS_PER_CELL + 1` from then
+/// on); a later hit goes to that chain. A chain starts at the capacity of `LOSAT_X_PSSMCELL=0`'s
+/// chain at that many hits and grows as it does.
+impl AddWordHit for XCellHits {
+    #[inline]
+    fn add_word_hit(&mut self, index: usize, query_offset: i32) {
+        let cell = &mut self.cells[index];
+        let used = cell.num_used as usize;
+        if used < AA_HITS_PER_CELL {
+            cell.entries[used] = query_offset;
+            cell.num_used += 1;
+        } else if used == AA_HITS_PER_CELL {
+            let mut chain = Vec::with_capacity(AA_HITS_PER_CELL + 1);
+            chain.extend_from_slice(&cell.entries);
+            chain.push(query_offset);
+            cell.entries = [0; AA_HITS_PER_CELL];
+            cell.set_cursor(self.spills.len());
+            cell.num_used += 1;
+            self.spills.push(chain);
+        } else {
+            self.spills[cell.cursor()].push(query_offset);
+        }
+    }
 }
 
 /// `BlastAaLookupFinalize` with the large backbone (`Int4` cells): the presence vector, the cells
-/// with up to `AA_HITS_PER_CELL` hits in place, the others in the overflow array in index order.
+/// with up to `AA_HITS_PER_CELL` hits in place, the others in the overflow array in index order
+/// (`XCellHits::finalize`; `finalize_chains` with `LOSAT_X_PSSMCELL=0`), and the table's values.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:282-366
 fn finalize(
@@ -285,36 +381,15 @@ fn finalize(
     mask: usize,
     threshold: i32,
 ) -> BlastAaLookupTable<BackboneCell> {
-    let backbone_size = thin.chains.len();
-    let mut overflow_cells_needed = 0usize;
-    let mut longest_chain = 0usize;
-    for chain in &thin.chains {
-        if chain.len() > AA_HITS_PER_CELL {
-            overflow_cells_needed += chain.len();
-        }
-        longest_chain = longest_chain.max(chain.len());
-    }
-    // Built through an iterator of this module (see `ThinBackbone`'s chains).
-    let mut backbone: Vec<BackboneCell> = (0..backbone_size)
-        .map(|_| BackboneCell::default())
-        .collect();
-    let mut pv = vec![0u32; x_pv_words(backbone_size, mask)];
-    let mut overflow = vec![0i32; overflow_cells_needed];
-    let mut overflow_cursor = 0usize;
-    for (i, chain) in thin.chains.into_iter().enumerate() {
-        if chain.is_empty() {
-            continue;
-        }
-        pv[i >> PV_ARRAY_BTS] |= 1u32 << (i & PV_ARRAY_MASK);
-        backbone[i].num_used = chain.len() as i32;
-        if chain.len() <= AA_HITS_PER_CELL {
-            backbone[i].entries[..chain.len()].copy_from_slice(&chain);
-        } else {
-            backbone[i].set_cursor(overflow_cursor);
-            overflow[overflow_cursor..overflow_cursor + chain.len()].copy_from_slice(&chain);
-            overflow_cursor += chain.len();
-        }
-    }
+    let Finalized {
+        backbone,
+        overflow,
+        pv,
+        longest_chain,
+    } = match thin.hits {
+        WordHits::Cells(cells) => cells.finalize(mask),
+        WordHits::Chains(chains) => finalize_chains(chains, mask),
+    };
     BlastAaLookupTable {
         backbone: backbone.into(),
         overflow: overflow.into(),
@@ -331,6 +406,128 @@ fn finalize(
         threshold,
         // NCBI's PSSM table keeps no per-letter row maximum (`row_max` is the recursion's).
         row_max: Vec::new(),
+    }
+}
+
+/// The parts of a finalized table that depend on the hits: the backbone, the overflow array, the
+/// presence vector and the longest chain.
+struct Finalized {
+    backbone: Vec<BackboneCell>,
+    overflow: Vec<i32>,
+    pv: Vec<u32>,
+    longest_chain: usize,
+}
+
+/// `BlastAaLookupFinalize`'s loop over the thin backbone's chains (`LOSAT_X_PSSMCELL=0`): the
+/// presence vector, the cells with up to `AA_HITS_PER_CELL` hits in place, the others in the
+/// overflow array in index order.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:282-366
+fn finalize_chains(chains: Vec<Vec<i32>>, mask: usize) -> Finalized {
+    let backbone_size = chains.len();
+    let mut overflow_cells_needed = 0usize;
+    let mut longest_chain = 0usize;
+    for chain in &chains {
+        if chain.len() > AA_HITS_PER_CELL {
+            overflow_cells_needed += chain.len();
+        }
+        longest_chain = longest_chain.max(chain.len());
+    }
+    // Built through an iterator of this module (see `ThinBackbone::new_in`).
+    let mut backbone: Vec<BackboneCell> = (0..backbone_size)
+        .map(|_| BackboneCell::default())
+        .collect();
+    let mut pv = vec![0u32; x_pv_words(backbone_size, mask)];
+    let mut overflow = vec![0i32; overflow_cells_needed];
+    let mut overflow_cursor = 0usize;
+    for (i, chain) in chains.into_iter().enumerate() {
+        if chain.is_empty() {
+            continue;
+        }
+        pv[i >> PV_ARRAY_BTS] |= 1u32 << (i & PV_ARRAY_MASK);
+        backbone[i].num_used = chain.len() as i32;
+        if chain.len() <= AA_HITS_PER_CELL {
+            backbone[i].entries[..chain.len()].copy_from_slice(&chain);
+        } else {
+            backbone[i].set_cursor(overflow_cursor);
+            overflow[overflow_cursor..overflow_cursor + chain.len()].copy_from_slice(&chain);
+            overflow_cursor += chain.len();
+        }
+    }
+    Finalized {
+        backbone,
+        overflow,
+        pv,
+        longest_chain,
+    }
+}
+
+impl XCellHits {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:327-360
+    /// LOSAT_X_PSSMCELL: `BlastAaLookupFinalize` of the cells: the cells are the backbone; a cell
+    /// of more than `AA_HITS_PER_CELL` hits gets its chain's length as its count and the chain's
+    /// place in the overflow array as its cursor, the chains placed in index order as NCBI's loop
+    /// places them (they were made in the order of their words' fourth hits), each freed once it
+    /// is copied; the presence bit of every cell with a hit.
+    fn finalize(self, mask: usize) -> Finalized {
+        let XCellHits {
+            cells: mut backbone,
+            mut spills,
+        } = self;
+        x_pssm_cell_count(spills.len());
+        let overflow_cells_needed = spills.iter().map(Vec::len).sum();
+        let mut overflow = Vec::with_capacity(overflow_cells_needed);
+        let mut pv = vec![0u32; x_pv_words(backbone.len(), mask)];
+        let mut longest_chain = 0usize;
+        for (i, cell) in backbone.iter_mut().enumerate() {
+            if cell.num_used == 0 {
+                continue;
+            }
+            pv[i >> PV_ARRAY_BTS] |= 1u32 << (i & PV_ARRAY_MASK);
+            let mut count = cell.num_used as usize;
+            if count > AA_HITS_PER_CELL {
+                let chain = std::mem::take(&mut spills[cell.cursor()]);
+                count = chain.len();
+                cell.num_used = count as i32;
+                cell.set_cursor(overflow.len());
+                overflow.extend_from_slice(&chain);
+            }
+            longest_chain = longest_chain.max(count);
+        }
+        Finalized {
+            backbone,
+            overflow,
+            pv,
+            longest_chain,
+        }
+    }
+}
+
+// No NCBI counterpart: counters (with the `xstats` feature) of the tables finalized from their
+// cells (`LOSAT_X_PSSMCELL`) and of their chains, for the line at exit; they change no value.
+static X_PSSMCELL_TABLES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static X_PSSMCELL_CHAINS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// EXPERIMENT (LOSAT_X_PSSMCELL): counts (with the `xstats` feature) a table finalized from its
+/// cells, `chains` of its words with more than `AA_HITS_PER_CELL` hits.
+// No NCBI counterpart: adds to counters; it does not change any value NCBI computes.
+fn x_pssm_cell_count(chains: usize) {
+    crate::utils::xstats::add(&X_PSSMCELL_TABLES, 1);
+    crate::utils::xstats::add(&X_PSSMCELL_CHAINS, chains as u64);
+}
+
+/// LOSAT_X_PSSMCELL: with LOSAT_X_STATS, the `[X_STATS] PSSMCELL tables=N chains=M` line at exit
+/// (only when N is not zero): the PSSM lookup tables finalized from their cells and the words of
+/// more than `AA_HITS_PER_CELL` hits among them; none with `LOSAT_X_PSSMCELL=0`.
+// No NCBI counterpart: prints counters; it does not change any value NCBI computes.
+pub(crate) fn x_pssm_cell_print_summary() {
+    if std::env::var_os("LOSAT_X_STATS").is_none() {
+        return;
+    }
+    let tables = X_PSSMCELL_TABLES.load(std::sync::atomic::Ordering::Relaxed);
+    let chains = X_PSSMCELL_CHAINS.load(std::sync::atomic::Ordering::Relaxed);
+    if tables > 0 {
+        crate::report::ostream::diag_line!("[X_STATS] PSSMCELL tables={tables} chains={chains}");
     }
 }
 

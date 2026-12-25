@@ -163,3 +163,252 @@ fn debruijn_pssm_cells_hold_the_brute_force_neighbours() {
         }
     }
 }
+
+/// The hits of `thin`'s cells (`LOSAT_X_PSSMCELL`).
+fn cells_of(thin: &mut ThinBackbone) -> &mut XCellHits {
+    match &mut thin.hits {
+        WordHits::Cells(cells) => cells,
+        WordHits::Chains(_) => panic!("a backbone of chains"),
+    }
+}
+
+/// The hits of `thin`'s chains (`LOSAT_X_PSSMCELL=0`).
+fn chains_of(thin: &mut ThinBackbone) -> &mut Vec<Vec<i32>> {
+    match &mut thin.hits {
+        WordHits::Chains(chains) => chains,
+        WordHits::Cells(_) => panic!("a backbone of cells"),
+    }
+}
+
+/// Every value of two finalized tables equal: each cell's count and entries (unused slots and
+/// cursors included), the overflow array, the presence vector and the table's values.
+fn assert_same_table(a: &BlastAaLookupTable<BackboneCell>, b: &BlastAaLookupTable<BackboneCell>) {
+    assert_eq!(a.backbone.len(), b.backbone.len());
+    for (i, (x, y)) in a.backbone.iter().zip(b.backbone.iter()).enumerate() {
+        assert_eq!((x.num_used, x.entries), (y.num_used, y.entries), "cell {i}");
+    }
+    assert_eq!(a.overflow[..], b.overflow[..]);
+    assert_eq!(a.pv, b.pv);
+    assert_eq!(a.frame_bases, b.frame_bases);
+    assert_eq!(a.num_contexts, b.num_contexts);
+    assert_eq!(
+        (
+            a.query_length,
+            a.word_length,
+            a.alphabet_size,
+            a.charsize,
+            a.mask
+        ),
+        (
+            b.query_length,
+            b.word_length,
+            b.alphabet_size,
+            b.charsize,
+            b.mask
+        )
+    );
+    assert_eq!(
+        (a.longest_chain, a.threshold, &a.row_max),
+        (b.longest_chain, b.threshold, &b.row_max)
+    );
+}
+
+/// A pseudo-random generator for the tests below (an LCG; its high bits).
+struct Lcg(u64);
+
+impl Lcg {
+    fn next(&mut self) -> u32 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) as u32
+    }
+
+    /// A value in `lo..=hi`.
+    fn range(&mut self, lo: i32, hi: i32) -> i32 {
+        lo + (self.next() % (hi - lo + 1) as u32) as i32
+    }
+}
+
+/// A PSSM of `len` rows of scores in `lo..=hi`, some letters scoring `hi` at every row (words of
+/// them reach any threshold, so their cells take long chains).
+fn random_pssm(rng: &mut Lcg, len: usize, lo: i32, hi: i32) -> QueryPssm {
+    let rows = (0..len)
+        .map(|_| {
+            let mut row = [0i32; BLASTAA_SIZE];
+            for (letter, score) in row.iter_mut().enumerate() {
+                *score = if letter == 1 || letter == 11 {
+                    hi
+                } else {
+                    rng.range(lo, hi)
+                };
+            }
+            row
+        })
+        .collect();
+    pssm(rows)
+}
+
+/// The table of the profiles `profiles`, each added at its offset in their concatenation (as
+/// makeprofiledb adds a volume's profiles), built in cells (`in_cells`) or in chains.
+fn build_profiles(
+    profiles: &[&QueryPssm],
+    word_length: usize,
+    threshold: i64,
+    in_cells: bool,
+) -> BlastAaLookupTable<BackboneCell> {
+    let mut thin = ThinBackbone::new_in(word_length, in_cells);
+    let mut bias = 0usize;
+    for rows in profiles {
+        thin.add_pssm_words(*rows, bias as i32, threshold, &[(0, rows.len() as i64 - 1)]);
+        bias += rows.len() + 1;
+    }
+    thin.finalize(bias, threshold as i32)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:282-366
+// The cells (`LOSAT_X_PSSMCELL`) against a vector per word, in every cell: the count, the hits,
+// the unused slots, the cursor, the presence bits, the overflow order and the longest chain; the
+// chains (`=0`) give the same table. The first chains arise in reverse index order, later hits
+// go to cells in place and to chains, and the hits per word range from 1 to hundreds.
+#[test]
+fn pssm_cell_build_preserves_every_cell_and_cursor() {
+    for (seed, moduli, n) in [
+        (771u64, [12u32, 16, 24], 16_384usize),
+        (1, [28, 28, 28], 4_096),
+        (0xdead_beef, [3, 5, 7], 8_192),
+        (42, [28, 2, 28], 60_000),
+        (7, [1, 1, 28], 1_000),
+    ] {
+        let mut cells = ThinBackbone::new_in(3, true);
+        let mut chains = ThinBackbone::new_in(3, false);
+        let mut expected = vec![Vec::new(); cells_of(&mut cells).cells.len()];
+        assert_eq!(expected.len(), 28_540);
+        let mut append = |word: [u8; 3], offset: i32| {
+            let key = word.iter().fold(0usize, |k, &c| (k << 5) | usize::from(c));
+            expected[key].push(offset);
+            blast_lookup_add_word_hit(cells_of(&mut cells), 3, 5, &word, offset);
+            blast_lookup_add_word_hit(chains_of(&mut chains), 3, 5, &word, offset);
+        };
+        for i in 0..9 {
+            append([27; 3], i);
+            append([0; 3], i + 1);
+        }
+        let mut rng = Lcg(seed);
+        for _ in 0..n {
+            let state = rng.next();
+            let [a, b, c, _] = state.to_le_bytes();
+            let word = [
+                (u32::from(a) % moduli[0]) as u8,
+                (u32::from(b) % moduli[1]) as u8,
+                (u32::from(c) % moduli[2]) as u8,
+            ];
+            append(word, state as i32);
+        }
+        let result = cells.finalize(24_000, 11);
+        assert_same_table(&result, &chains.finalize(24_000, 11));
+        let mask = (1usize << 15) - 1;
+        let mut pv = vec![0u32; x_pv_words(expected.len(), mask)];
+        let mut overflow = Vec::new();
+        let mut longest = 0;
+        for (key, chain) in expected.iter().enumerate() {
+            let cell = &result.backbone[key];
+            assert_eq!(cell.num_used as usize, chain.len());
+            assert_eq!(result.get_hits(key), chain.as_slice());
+            longest = longest.max(chain.len());
+            if !chain.is_empty() {
+                pv[key >> PV_ARRAY_BTS] |= 1u32 << (key & PV_ARRAY_MASK);
+            }
+            let mut reference = BackboneCell::default();
+            if chain.len() > AA_HITS_PER_CELL {
+                reference.set_cursor(overflow.len());
+                overflow.extend_from_slice(chain);
+            } else {
+                reference.entries[..chain.len()].copy_from_slice(chain);
+            }
+            assert_eq!(cell.entries, reference.entries, "seed {seed} cell {key}");
+        }
+        assert!(longest > AA_HITS_PER_CELL, "seed {seed}");
+        assert_eq!(result.pv, pv);
+        assert_eq!(result.overflow[..], overflow[..]);
+        assert_eq!(result.longest_chain as usize, longest);
+        assert_eq!((result.query_length, result.threshold), (24_000, 11));
+    }
+}
+
+// The cells (`LOSAT_X_PSSMCELL`) and the chains (`=0`) give equal tables of random PSSMs: word
+// sizes 2 to 4, thresholds from every word to none, lookup segments (masked ranges, an empty
+// one), PSSMs of 0 to 300 rows; and the empty table of PHI-BLAST (`phi_hooks`).
+#[test]
+fn pssm_cells_and_chains_give_equal_tables() {
+    let mut rng = Lcg(2026_1225);
+    for word_length in [2usize, 3, 4] {
+        for len in [0usize, 1, 2, 3, 4, 17, 120, 300] {
+            if word_length == 4 && len > 120 {
+                continue;
+            }
+            let rows = random_pssm(&mut rng, len, -5, 9);
+            let last = len as i64 - 1;
+            for threshold in [-200i32, 0, 9, 11, 13, 17, 27, 1_000] {
+                // Keep the debug build's count of words small: every word of a long PSSM at a low
+                // threshold, or of four letters, is millions.
+                if (threshold < 9 && len > 17)
+                    || (word_length == 4 && threshold < 27)
+                    || (len == 300 && threshold < 13)
+                {
+                    continue;
+                }
+                for locations in [
+                    vec![(0, last)],
+                    vec![(0, last / 3), (last / 2, last)],
+                    vec![(5, 2)],
+                    Vec::new(),
+                ] {
+                    let build = |in_cells: bool| {
+                        let mut thin = ThinBackbone::new_in(word_length, in_cells);
+                        thin.add_pssm_words(&rows, 0, i64::from(threshold), &locations);
+                        thin.finalize(rows.len(), threshold)
+                    };
+                    assert_same_table(&build(true), &build(false));
+                }
+            }
+        }
+    }
+    let empty = |in_cells: bool| {
+        let mut thin = ThinBackbone::new_in(3, in_cells);
+        thin.add_pssm_words(&QueryPssm::new(Vec::new()), 0, 0, &[]);
+        thin.finalize(0, 0)
+    };
+    let table = empty(true);
+    assert_same_table(&table, &empty(false));
+    assert_eq!((table.overflow.len(), table.longest_chain), (0, 0));
+    assert!(table.pv.iter().all(|&bits| bits == 0));
+}
+
+// A makeprofiledb volume (`makeprofiledb::rps_files`): many profiles in one backbone, each at its
+// offset in their concatenation, with a high threshold (chains of a few hits) and with one every
+// word reaches (`-threshold -5`-like: every cell a chain of every position); the cells and the
+// chains give equal tables.
+#[test]
+fn pssm_cells_and_chains_give_equal_makeprofiledb_tables() {
+    let mut rng = Lcg(5);
+    let profiles: Vec<QueryPssm> = (0..30)
+        .map(|i| {
+            let len = 40 + rng.range(0, 80) as usize;
+            random_pssm(&mut rng, len, -4 - (i % 3), 6 + (i % 5))
+        })
+        .collect();
+    let refs: Vec<&QueryPssm> = profiles.iter().collect();
+    for threshold in [13i64, 9] {
+        let table = build_profiles(&refs, 3, threshold, true);
+        assert_same_table(&table, &build_profiles(&refs, 3, threshold, false));
+        assert!(table.longest_chain > 100, "threshold {threshold}");
+        assert!(!table.overflow.is_empty());
+    }
+    let few: Vec<&QueryPssm> = refs[..3].to_vec();
+    let positions: usize = few.iter().map(|rows| rows.len() - 2).sum();
+    let table = build_profiles(&few, 3, -1_000, true);
+    assert_same_table(&table, &build_profiles(&few, 3, -1_000, false));
+    assert_eq!(table.longest_chain as usize, positions);
+}

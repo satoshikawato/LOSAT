@@ -2,11 +2,12 @@
 // A FASTA file of the Descriptions or of the Alignments (fasta-files.ts): while one is written, what it does, how far it
 // is, and its Cancel, in both places, as the next file waits for it; then its result where it was asked: its name, size
 // and count, and the HSPs that it does not have and why.
-import { computed, onBeforeUpdate, onUpdated, ref } from 'vue';
+import { computed, ref } from 'vue';
 import type { NotWritten } from '../application/sequence-files';
 import { savedText, type FastaFiles } from './fasta-files';
 import { formatCount, formatCounted } from './format';
 import LosatLoader from './LosatLoader.vue';
+import { useKeepFocus } from './useKeepFocus';
 
 const props = defineProps<{ files: FastaFiles; place: string }>();
 /** The focus was on Cancel, which left: the parent moves it to its download button (WA2-AX-04). */
@@ -29,12 +30,7 @@ const hspsText = (hsps: readonly string[]) =>
 const placeOf = ({ runNumber, round, hsps }: Pick<NotWritten, 'runNumber' | 'round' | 'hsps'>) =>
   `Run ${runNumber}, ${round === 0 ? '' : `round ${round}, `}${hspsText(hsps)}`;
 
-const hasFocus = () => root.value?.contains(document.activeElement) === true;
-let focusInside = false;
-onBeforeUpdate(() => (focusInside = hasFocus()));
-onUpdated(() => {
-  if (focusInside && !hasFocus() && (document.activeElement === null || document.activeElement === document.body)) emit('focus-lost');
-});
+useKeepFocus(root, () => emit('focus-lost'));
 </script>
 
 <template>

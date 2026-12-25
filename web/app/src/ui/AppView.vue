@@ -32,6 +32,7 @@ import type { ToolDraft } from '../application/tool-draft';
 import { fastaFiles } from './fasta-files';
 import { NO_MARKS, type SubjectMarks } from './subject-marks';
 import { useStore } from './useStore';
+import { holdFocus } from './useKeepFocus';
 import LiveAnnouncer from './LiveAnnouncer.vue';
 import LosatLoader from './LosatLoader.vue';
 import LosatLogo from './LosatLogo.vue';
@@ -374,8 +375,9 @@ async function useAsMaskData(data: MaskDataHandover): Promise<void> {
 /**
  * Back or Forward moved between the tabs' history entries (tab-history.ts). The form comes back where
  * it was scrolled, with the focus where it was (it stays mounted, so "Run LOSAT" has it again after
- * Back); a focus that is not there to give back goes to the form's tab, without scrolling, when it
- * was on the other tab or went with the results. The results come back from their heading, as
+ * Back; a place that held it, as an input's card, holds it again); a focus that is not there to give
+ * back, or that its place no longer takes, goes to the form's tab, without scrolling, when it was on
+ * the other tab or went with the results. The results come back from their heading, as
  * "Run LOSAT" shows them: their panel mounts again and its views read their content afterwards
  * (outputs, alignments), so a position further down could not be met (review of 6fff89265).
  */
@@ -399,9 +401,15 @@ async function arrived(): Promise<void> {
   const panel = document.getElementById(panelId);
   const active = document.activeElement;
   const onTab = MAIN_TABS.some((main) => main.id === active?.id) || TOOL_TABS.some((tool) => tool.id === active?.id);
-  if (saved.focus instanceof HTMLElement && saved.focus.isConnected && panel?.contains(saved.focus)) {
-    saved.focus.focus({ preventScroll: true });
-  } else if (active === null || active === document.body || !active.isConnected || onTab) {
+  const place = saved.focus;
+  if (place instanceof HTMLElement && place.isConnected && panel?.contains(place)) {
+    place.focus({ preventScroll: true });
+    // A place that is no control (an input's card, a notice) took the focus only while it held it (holdFocus), and the
+    // other tab's focus ended that: it holds it again.
+    if (document.activeElement !== place) holdFocus(place);
+    if (document.activeElement === place) return;
+  }
+  if (active === null || active === document.body || !active.isConnected || onTab) {
     if (isToolTab(next)) toolTabs.value?.focus({ preventScroll: true });
     else mainTabs.value?.focus({ preventScroll: true });
   }

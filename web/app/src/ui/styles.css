@@ -210,6 +210,12 @@ summary:focus-visible {
   outline-offset: 1px;
 }
 
+/* A place that holds the focus that its button left (holdFocus: a Range's label, the Results heading, a notice, an
+   input's card) keeps the browser's ring, off its letters and its border: with no offset it touched them (WA2-AX-04). */
+[data-held-focus]:focus-visible {
+  outline-offset: 2px;
+}
+
 button.link {
   display: inline-flex;
   align-items: center;

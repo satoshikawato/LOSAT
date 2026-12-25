@@ -347,6 +347,39 @@ impl<'a> BatchScopes<'a> {
         )
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:144-155
+    /// The input records that the `-query_loc` range skips in the one scope that NCBI keeps for a
+    /// `-subject` run (`QueryScopeSpan::Run`), as it holds them at the reports of the batch
+    /// `batch` (`query_batches`; psiblast's and deltablast's rounds: the round's batch whatever
+    /// `batch`): those of the run's batches up to that one's end, each as `skipped_records` gives
+    /// a batch's (whose rules for a run without them hold here), with how many searched queries
+    /// the run has read by then (`SpanSkipped::covers`).
+    pub(super) fn run_skipped_records(
+        self,
+        batch: Option<&'a RangedBatch>,
+    ) -> crate::report::query_bioseq::SpanSkipped<'a> {
+        if self.args.query_range.is_none() || self.in_pssm().is_some() {
+            return crate::report::query_bioseq::no_skipped(0);
+        }
+        let (records, batch, skipped) = self.batch_input(|_| batch);
+        let read = records.get(..batch.end).zip(skipped.get(..batch.end));
+        let covers = read.map_or(0, |(_, skipped)| {
+            skipped.iter().filter(|&&skip| !skip).count()
+        });
+        crate::report::query_bioseq::span_skipped(
+            Some(skipped),
+            read.map(|(records, skipped)| {
+                skipped
+                    .iter()
+                    .zip(records)
+                    .enumerate()
+                    .map(|(number, (&skip, record))| (number, skip, record))
+            }),
+            covers,
+            crate::report::query_bioseq::QueryRecordRef::of,
+        )
+    }
+
     /// NCBI's scope of queries of the batch of the searched queries `span`, the one producer for
     /// the prefetch (`shared::PrefetchQueries`), the check of line RG item X7 (`to_end` as
     /// `scope_records`; review 1 of X7-1, S1) and its notes before the holders are decided

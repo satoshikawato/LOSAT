@@ -12744,7 +12744,8 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
 /// lists `hit_lists` of the call's queries `query_records` whose subject (by subject index, its
 /// ordinal) is one of them, with its record `records_parsed`: as `resolve_seen_queries` checks a
 /// database's subjects (the scope of the run, `QueryScopeSpan::Run`; the holders of a batch's
-/// pairs are the queries up to the batch's last, `query_batches`), with nothing loaded
+/// pairs are the records read up to the batch's last, those that `-query_loc` skips too,
+/// `batch_scopes`), with nothing loaded
 /// (`SeenRun::loads_found`, `load_texts`) and the found letters read by the rows
 /// (`NOT_COMPARED`). The finds, numbered by the run's searched queries, with the run's searched
 /// query of the call's first (`FoundShown::numbered_from`); `None` without the run's scopes. Each
@@ -12756,16 +12757,14 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
 fn check_subject_finds(
     finds: &crate::blastinput::query_batch::SubjectFinds,
     records_parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    (hit_lists, query_batches): (&[Option<BlastpHitList>], &[seq_range::RangedBatch]),
+    (hit_lists, batch_scopes): (&[Option<BlastpHitList>], report_prep::BatchScopes<'_>),
     query_records: &[FastaRecord],
     args: &ResolvedBlastpArgs,
     requested_formats: &[BlastpReport],
-    (reports, refusals): (
-        &BlastpReports<'_>,
-        &mut [crate::api::local_blast::FormatOutput<'_>],
-    ),
+    refusals: &mut [crate::api::local_blast::FormatOutput<'_>],
     can_show: bool,
 ) -> Result<Option<(crate::report::query_bioseq::FoundShown, usize)>> {
+    let reports = batch_scopes.reports;
     let Some(scopes) = reports.query_scopes else {
         return Ok(None);
     };
@@ -12794,6 +12793,17 @@ fn check_subject_finds(
     // archive (`FoundWriter::SubjectArchive`).
     let writers = BlastpReport::found_writers(args, requested_formats, reports.psi_round);
     let mut seen = crate::report::query_bioseq::FoundShown::default();
+    // What the run's scope found at a record's first lookup, from the calls before, as
+    // `resolve_seen_queries` carries it (psiblast's and deltablast's rounds search one query a
+    // call).
+    if let Some(run) = reports.record_hits {
+        seen.with_first_reports(
+            run.first_reports
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
+        );
+    }
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`), which
     // share the notes `seen`.
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
@@ -12852,24 +12862,34 @@ fn check_subject_finds(
             }
             Ok(())
         };
-        // The holders of a batch's pairs are the queries up to the batch's last, as
-        // `resolve_seen_queries` gives them.
+        // The holders of a batch's pairs are the records that NCBI's reader has added to the run's
+        // scope by the batch's end: the queries up to the batch's last, as `resolve_seen_queries`
+        // gives them, and the records that the `-query_loc` range skips among them.
+        let mut check_batch = |queries: std::ops::Range<usize>,
+                               end: usize,
+                               batch: Option<&seq_range::RangedBatch>|
+         -> Result<()> {
+            let skipped = |_: usize| batch_scopes.run_skipped_records(batch);
+            let end = end.min(skipped(0).covers);
+            let held = |query: usize| record(query).filter(|_| query < end);
+            let batch_run = crate::report::query_bioseq::SeenRun {
+                known: run.known.clone(),
+                record: &held,
+                skipped: &skipped,
+                shown: run.shown.clone(),
+                ..run
+            };
+            check(queries, &batch_run)
+        };
         let mut checked = 0;
         if all_queries.is_none() {
-            for batch in query_batches {
+            for batch in batch_scopes.query_batches {
                 let end = scopes.first() + batch.searched.end;
-                let held = |query: usize| record(query).filter(|_| query < end);
-                let batch_run = crate::report::query_bioseq::SeenRun {
-                    known: run.known.clone(),
-                    record: &held,
-                    shown: run.shown.clone(),
-                    ..run
-                };
-                check(batch.searched.clone(), &batch_run)?;
+                check_batch(batch.searched.clone(), end, Some(batch))?;
                 checked = checked.max(batch.searched.end);
             }
         }
-        check(checked..hit_lists.len(), &run)
+        check_batch(checked..hit_lists.len(), usize::MAX, None)
     };
     // Where every format has now failed alone, the call ends here
     // (`query_bioseq::ended_if_all_failed`), by the refusal's exit, as each format's run alone
@@ -12877,6 +12897,11 @@ fn check_subject_finds(
     // a call that ends well releases (`CallRequests::release`; line RG item X7-2h PR 1, audit of
     // the `-subject` finds checks).
     let judged = crate::report::query_bioseq::per_format(&writers, &mut *refusals, walk);
+    if let Some(run) = reports.record_hits {
+        *run.first_reports
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = seen.first_reports().clone();
+    }
     crate::report::query_bioseq::ended_if_all_failed(judged, &*refusals)?;
     Ok(Some((seen, scopes.first())))
 }
@@ -14645,11 +14670,11 @@ fn prefetch_call<'a>(
         Some(finds) => check_subject_finds(
             finds,
             &records_parsed,
-            (&hit_lists, &query_batches),
+            (&hit_lists, batch_scopes),
             query_records,
             &args,
             &requested_formats,
-            (reports, &mut outputs.formats[..]),
+            &mut outputs.formats[..],
             ranges.query_input.range_length.is_none(),
         )?,
         None => None,

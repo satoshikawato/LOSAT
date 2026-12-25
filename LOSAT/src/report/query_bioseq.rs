@@ -341,6 +341,12 @@ pub struct FoundShown {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FirstReports {
     first: rustc_hash::FxHashMap<u64, usize>,
+    /// By the display id's own key (`ReportedKeys::display`), the query's Bioseq that the scope
+    /// found for a `-subject` record's display id at its first lookup
+    /// ([`FoundShown::note_described`] under [`OfSeveral::Refused`]): NCBI keeps the one scope of
+    /// a `-subject` run over its batches, and with it what that lookup resolved. A database
+    /// search's description lines keep none here: their scope holds one batch.
+    described: rustc_hash::FxHashMap<u64, Arc<FoundBioseq>>,
 }
 
 impl FirstReports {
@@ -767,8 +773,10 @@ impl FoundShown {
     /// found query is then written whole, [`FoundFrom::of`]), nor where it does not note a
     /// Seq-align id's find ([`NotNoted`]: several queries under [`OfSeveral::Refused`], a weak
     /// find that NCBI's exact rule does not surely take; several under `several`
-    /// [`OfSeveral::FirstAdded`] give the first added, item b5-2 of line RG-KB). Noted into the
-    /// notes that `to` names ([`NoteTo`]).
+    /// [`OfSeveral::FirstAdded`] give the first added, item b5-2 of line RG-KB). A `-subject`
+    /// record's (`several` [`OfSeveral::Refused`]) is the query that the run's first lookup of the
+    /// display id found (`FirstReports::described`). Noted into the notes that `to` names
+    /// ([`NoteTo`]).
     pub(crate) fn note_described<'r>(
         &mut self,
         (query, ordinal): (usize, u32),
@@ -787,12 +795,25 @@ impl FoundShown {
         if self.notes_at(to).pairs.contains_key(&(query, ordinal)) {
             return Err(NotNoted::NoHolder);
         }
-        let first = span.start;
-        let holder = self.span_holder(span, known, (&record, skipped), several, |holders| {
-            (holders.display_found(keys), display)
-        })?;
-        let record = |holder| holder_record(holder, first, &record, skipped);
-        let made = self.holder_bioseq(holder, display, &record, protein)?;
+        let first_lookup = keys
+            .display
+            .first()
+            .filter(|_| several == OfSeveral::Refused);
+        let kept = first_lookup.and_then(|key| self.first_reports.described.get(key));
+        let made = if let Some(kept) = kept {
+            Arc::clone(kept)
+        } else {
+            let first = span.start;
+            let holder = self.span_holder(span, known, (&record, skipped), several, |holders| {
+                (holders.display_found(keys), display)
+            })?;
+            let record = |holder| holder_record(holder, first, &record, skipped);
+            let made = self.holder_bioseq(holder, display, &record, protein)?;
+            if let Some(&key) = first_lookup {
+                self.first_reports.described.insert(key, Arc::clone(&made));
+            }
+            made
+        };
         self.note_in(to, made, |notes, made| {
             notes.described.insert((query, ordinal), made);
         });
@@ -821,7 +842,8 @@ impl FoundShown {
     /// not hold the whole span, the scope finds no single query, or the query it finds is a
     /// searched one past the skipped records that the holders hold
     /// ([`SpanHolders::found_holder`]). A find of several records gives the first added under
-    /// `several` [`OfSeveral::FirstAdded`], none under [`OfSeveral::Refused`].
+    /// `several` [`OfSeveral::FirstAdded`], and under [`OfSeveral::Refused`] where the searched
+    /// queries alone do not give several.
     fn span_holder<'r, 'i>(
         &mut self,
         span: std::ops::Range<usize>,
@@ -831,7 +853,7 @@ impl FoundShown {
             &SkippedOf<'_, 'r>,
         ),
         several: OfSeveral,
-        find: impl FnOnce(
+        find: impl Fn(
             &crate::seqid::relation::QueryIndex,
         ) -> (
             Option<crate::seqid::relation::Found>,
@@ -850,11 +872,20 @@ impl FoundShown {
             // Several records of the span's scope (a query file that repeats an id): NCBI's scope
             // finds the first added (decision XT-X7-2g, settled by item b5-2 of line RG-KB),
             // which `SpanHolders::first_added` gives where it is determined; a `-subject`
-            // record's stays refused (`OfSeveral::Refused`).
-            (Some(Found::Several { weak }), id) if several == OfSeveral::FirstAdded => holders
-                .first_added(id, (record, skipped))
-                .map(|item| (item, weak))
-                .ok_or(NotNoted::NoHolder),
+            // record's stays refused where several searched queries hold the id
+            // (`OfSeveral::Refused`).
+            (Some(Found::Several { weak }), id)
+                if several == OfSeveral::FirstAdded
+                    || !matches!(
+                        find(&holders.searched_index(record)).0,
+                        Some(Found::Several { .. })
+                    ) =>
+            {
+                holders
+                    .first_added(id, (record, skipped))
+                    .map(|item| (item, weak))
+                    .ok_or(NotNoted::NoHolder)
+            }
             _ => Err(NotNoted::NoHolder),
         }
     }
@@ -1182,7 +1213,9 @@ struct SpanHolders {
     /// The next searched query to read (`read`).
     next: usize,
     /// How many of the span's skipped records (`SeenRun::skipped`, in their order) `read` has
-    /// added, and whether any is left to add.
+    /// added, and whether any is left to add: also where the producer gives those of the batches
+    /// read so far alone (`SpanSkipped::covers`), which it is asked again after `read` reads
+    /// more queries.
     skipped_added: usize,
     skipped_left: bool,
     /// The searched query from which the span's scope may hold skipped records that `read` did
@@ -1205,7 +1238,7 @@ impl SpanHolders {
             next: first,
             skipped_added: 0,
             skipped_left: true,
-            skipped_through: usize::MAX,
+            skipped_through: 0,
             handles: None,
         }
     }
@@ -1227,6 +1260,7 @@ impl SpanHolders {
         ),
     ) -> &mut Self {
         let mut skipped_records = None;
+        let read_before = (self.next, self.holders.is_empty());
         for h in self.next.max(span.start)..span.end {
             let Some(found) = record(h) else {
                 break;
@@ -1234,6 +1268,10 @@ impl SpanHolders {
             self.add_skipped(h - self.first, skipped, &mut skipped_records);
             self.add(h, found);
             self.next = h + 1;
+        }
+        // Nothing more read since the last call: the skipped records are those added then.
+        if read_before == (self.next, false) {
+            return self;
         }
         self.add_skipped(self.next - self.first, skipped, &mut skipped_records);
         self
@@ -1252,7 +1290,11 @@ impl SpanHolders {
             return;
         }
         let records = records.get_or_insert_with(|| skipped(self.first));
-        self.skipped_through = self.first.saturating_add(records.covers);
+        // The most that a call of the span's gave: a later batch's caller that holds the records
+        // of its own batch alone gives none of the span's (`SpanSkipped::default`).
+        self.skipped_through = self
+            .skipped_through
+            .max(self.first.saturating_add(records.covers));
         while let Some(next) = records.records.get(self.skipped_added) {
             if next.after > due {
                 return;
@@ -1260,7 +1302,28 @@ impl SpanHolders {
             self.add(SKIPPED_HOLDER.saturating_add(next.number), next.record);
             self.skipped_added += 1;
         }
-        self.skipped_left = false;
+        self.skipped_left = records.covers != usize::MAX;
+    }
+
+    /// The ids of the searched queries among the holders, by their places in `index`.
+    fn searched_index<'r>(
+        &self,
+        record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+    ) -> crate::seqid::relation::QueryIndex {
+        let mut index = crate::seqid::relation::QueryIndex::default();
+        for (place, &holder) in self.holders.iter().enumerate() {
+            let found = Some(holder)
+                .filter(|&holder| holder < SKIPPED_HOLDER)
+                .and_then(record);
+            for id in found
+                .and_then(|found| found.believed)
+                .iter()
+                .flat_map(|believed| &believed.ids)
+            {
+                index.add(place, id);
+            }
+        }
+        index
     }
 
     /// Adds the record `found` of the holder `holder` at the next place.
@@ -3440,8 +3503,10 @@ pub(crate) enum OfSeveral {
     /// sequence's find (`Named::Database`; decision XT-X7-2g, settled by item b5-2 of line
     /// RG-KB).
     FirstAdded,
-    /// None (`NotNoted::NoHolder`): a `-subject` record's find (`Named::Record`) by its Seq-align
-    /// id or its display id, which LOSAT keeps refused, as line RG-XT item X7-6 does (rows
+    /// None (`NotNoted::NoHolder`) where several searched queries hold the id, else the first
+    /// added of the records with those that `-query_loc` skips: a `-subject` record's find
+    /// (`Named::Record`) by its Seq-align id or its display id. LOSAT keeps the several searched
+    /// queries refused, as line RG-XT item X7-6 does (rows
     /// `db.x76.blastn.sev_later.f6.reject`, `db.x76.blastn.sev_other.f6.reject`,
     /// `db.x76.blastn.disp_several.f0.reject`): NCBI's scope of a `-subject` search also holds
     /// the records and keeps a sequence's first lookup for the run
@@ -3454,7 +3519,8 @@ pub(crate) enum OfSeveral {
 pub(crate) type SkippedOf<'s, 'r> = dyn Fn(usize) -> SpanSkipped<'r> + 's;
 
 /// The input records that a `-query_loc` range skips in a span's scope (`SeenRun::skipped`): those
-/// of the batch of the span's first searched query.
+/// of the batch of the span's first searched query, or those of every batch read so far where the
+/// caller holds them (a `-subject` run, whose one scope keeps its batches).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SpanSkipped<'r> {
     /// The skipped records, in their order.
@@ -3471,8 +3537,8 @@ pub(crate) struct SpanSkipped<'r> {
 pub(crate) struct SkippedRecord<'r> {
     /// Its number among the run's input records.
     pub number: usize,
-    /// How many searched queries of its batch the reader reads before it: NCBI's reader adds it to
-    /// the scope after those (`SpanHolders`; a span starts at its batch's first searched query,
+    /// How many searched queries of the span the reader reads before it: NCBI's reader adds it to
+    /// the scope after those (`SpanHolders`; a span starts at a batch's first searched query,
     /// `QueryScopes::span_of`).
     pub after: usize,
     pub record: QueryRecordRef<'r>,
@@ -3771,7 +3837,7 @@ pub(crate) fn check(
             // The query that the line finds is one of the batch's span, also where the run's
             // scope for outfmt 5 holds others that the display id matches: none for a later
             // batch's query, which the line's scope does not hold. A `-subject` record found by
-            // several queries is not noted (`OfSeveral::Refused`).
+            // several searched queries is not noted (`OfSeveral::Refused`).
             let noted = seen.note_described(
                 (query, ordinal),
                 (subject, keys),

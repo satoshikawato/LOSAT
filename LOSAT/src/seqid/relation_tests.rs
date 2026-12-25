@@ -594,7 +594,8 @@ fn query_handles_find_every_form_past_their_marks() {
 // a block whose room never changes and which never moves, and is read back from its place, block
 // after block; the room left unused is at most an eighth of the forms' bytes and the tails of the
 // full blocks. A store that takes another's forms writes them in one run, into one new block with
-// room for them and an eighth of its own forms, or into its last block where they all fit.
+// room for the larger of them and an eighth of its own forms, or into its last block where they
+// all fit.
 #[test]
 fn form_blocks_write_each_form_once() {
     // Lengths 1 to 150: one and two bytes of LEB128 length.
@@ -656,7 +657,7 @@ fn form_blocks_write_each_form_once() {
     assert_eq!(
         run.blocks[1].capacity(),
         blocks.len / 8,
-        "room for them and an eighth of the forms before"
+        "room for the larger of them and an eighth of the forms before: the eighth"
     );
     let room: Vec<(*const u8, usize)> = run
         .blocks

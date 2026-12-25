@@ -21,11 +21,21 @@ presence, or are the same handle; the rows run them with `-parse_deflines` again
   (`seqid::mask_handle::mask_handle_key`) share their 64-bit `FxHash` (rustc-hash 2.1.4 `hash_bytes`: the
   names differ in the key's third 16-byte block, and in the fifth by the difference that the third left in
   the hash's state, which cancels it), the letters of `names` (X = `KCW99999`).
+- Added 2026-12-25 (review 5 of the item): `embwgs` (`qn_embwgs.fna`) `gb|JAAAAA010000001.1|`,
+  `emb|JAAAAA010000001.1|`, a WGS accession (a prefix of six letters), which does not pack, so `gb|` and `emb|`
+  are two handles, the letters of `names`; `long` (`qp_long.faa`, `qn_long.fna`) `gb|X.1|KCNA`, `gb|X.1|KCNB`
+  with the letters of `names`' records 2 and 1 (the second record the longer: read as a repeat of the first,
+  its letters would pass the first's end); `rpsnames` and `rpsreft` (`qp_rps*.faa` for rpsblast, `qn_rps*.fna`
+  for rpstblastn, against `../rps/rps_mini`) the ids of `names` and `reft`, record 1 the fragment of the
+  profile `gnl|CDD|101` (`YP_009220601.1` residues 1-190 of `../../fasta/WSSV.faa`), record 2 that of
+  `gnl|CDD|102` (`YP_009220529.1` residues 301-480; 180 aa, so read in record 1's letters it hits 101), the
+  nucleotide files each residue as one codon (`../q1c/make_q1c_inputs.py`'s `CODON`).
 - `s.faa`, `s.fna`: `lcl|s_kcb9` and `lcl|s_kcw`, the letters of `kcb9` and `KCW91010.1`.
 
 NCBI BLAST+ 2.17.0 reads record 2 as a Bioseq of its own (its own letters) in every shape but `ncase` and
 `emb`, whose two ids are one Seq-id handle (the name without case; `gb|` and `emb|` of an accession that packs
-share the GenBank tree); a record 3 repeats the first earlier record with its handle.
+share the GenBank tree); a record 3 repeats the first earlier record with its handle. Each record is in one
+query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope holds one batch).
 
 ## Inputs of the P4 A/B (no manifest row reads them)
 

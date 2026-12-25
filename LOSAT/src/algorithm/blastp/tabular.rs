@@ -223,7 +223,7 @@ impl SubjectValues<'_> {
     fn subject<'s>(
         &'s self,
         names: Option<&'s TabularNames>,
-        qcovs: i32,
+        qcovs: i64,
         index: usize,
     ) -> TabularSubject<'s> {
         TabularSubject {

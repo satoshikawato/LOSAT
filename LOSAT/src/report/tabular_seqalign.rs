@@ -227,7 +227,7 @@ pub(crate) fn row_scores(align: &ReadAlign<'_>, spec: &TabularSpec) -> Result<Ro
 #[derive(Debug)]
 pub(crate) struct RowPlan {
     scores: RowScores,
-    qcovhsp: i32,
+    qcovhsp: i64,
     /// The Dense-seg of the counts' block (`None` where it does not open).
     ds: Option<PairDenseg>,
     /// Whether the row ends at the query block's `catch` (tabular.cpp:782-799, `bioseqs_found`
@@ -877,13 +877,14 @@ fn empty_hsp<'r>() -> TabularHsp<'r> {
 /// span of the query (the absolute difference of row 0's `GetSeqStop` and `GetSeqStart`, plus 1)
 /// in percent of the query's length, 0.5 added below 99 (`serial::seqalign::query_coverage`): of
 /// the Dense-seg `ds`, or the Seq-align's own range (`None`: a Std-seg's or discontinuous
-/// segments', `ReadAlign::row_range`, whose exceptions are NCBI's). A value
-/// whose cast is undefined (past the `int` range, a query of length 0) is refused.
+/// segments', `ReadAlign::row_range`, whose exceptions are NCBI's). A value past the `int` range,
+/// whose cast is undefined, is kept in 64 bits as `qcovs` is (`report::tabular::percent_of_query`);
+/// one that is no 64-bit integer, or of a query of length 0, is refused.
 fn query_coverage_per_hsp(
     align: &ReadAlign<'_>,
     ds: Option<&PairDenseg>,
     query_length: i64,
-) -> Result<i32, ReadStop> {
+) -> Result<i64, ReadStop> {
     let value = match align.named_real("hsp_percent_coverage") {
         Some(value) => value,
         None => {
@@ -903,19 +904,21 @@ fn query_coverage_per_hsp(
             crate::report::serial::seqalign::query_coverage(0, span, query_length)
         }
     };
-    int_of(value)
+    whole_percent(value)
 }
 
-/// `(int)` of a `double` whose value fits (the cast of every other is undefined: refused).
-fn int_of(value: f64) -> Result<i32, ReadStop> {
-    if value.is_nan() || value <= f64::from(i32::MIN) - 1.0 || value >= 2147483648.0 {
-        return Err(ReadStop::Unsupported("a coverage past the int range"));
+/// `(int)` of a `double` percent, in 64 bits: what an archive's `hsp_percent_coverage` holds past
+/// those (2^63, not a number) is refused.
+fn whole_percent(value: f64) -> Result<i64, ReadStop> {
+    const LIMIT: f64 = 9_223_372_036_854_775_808.0;
+    if !(-LIMIT..LIMIT).contains(&value) {
+        return Err(ReadStop::Unsupported("a coverage past the 64-bit range"));
     }
-    Ok(value.trunc() as i32)
+    Ok(value as i64)
 }
 
 /// The coverages of each row (`qcovs`, `qcovus`; -1 for `N/A`), by Seq-align.
-pub(crate) type SubjectScores = Vec<(i32, i32)>;
+pub(crate) type SubjectScores = Vec<(i64, i64)>;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:812-821
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:572-660
@@ -929,7 +932,7 @@ pub(crate) type SubjectScores = Vec<(i32, i32)>;
 /// program is BLASTN (`blastn`), each unless the first Seq-align has its score, and none where
 /// the query's length as an `int` is not above 0; per group of adjacent Seq-aligns whose subject
 /// ids match, set on the group's first where its covered length (an `int`) is not 0
-/// (`report::tabular::coverage_percent`, the search programs' rule). A row's coverage is its
+/// (`report::tabular::percent_of_query`, the search programs' rule). A row's coverage is its
 /// Seq-align's score, else `N/A` where its subject's FASTA id is not that of the last row with a
 /// score, else that row's. A score is read only where a field prints it, as NCBI reads it.
 pub(crate) fn subject_scores(
@@ -944,12 +947,12 @@ pub(crate) fn subject_scores(
     if !printed.iter().any(|&kind| kind) {
         return Ok(vec![(-1, -1); aligns.len()]);
     }
-    let named = |align: &ReadAlign<'_>, kind: usize| -> Result<Option<i32>, ReadStop> {
+    let named = |align: &ReadAlign<'_>, kind: usize| -> Result<Option<i64>, ReadStop> {
         match align.named_int(names[kind])? {
             Some(value) => {
-                Ok(Some(i32::try_from(value).map_err(|_| {
-                    ReadStop::Unsupported("a coverage past the int range")
-                })?))
+                let value = i32::try_from(value)
+                    .map_err(|_| ReadStop::Unsupported("a coverage past the int range"))?;
+                Ok(Some(i64::from(value)))
             }
             None => Ok(None),
         }
@@ -978,7 +981,7 @@ pub(crate) fn subject_scores(
     let query_length = Some(query_length)
         .and_then(|length| i32::try_from(length).ok())
         .filter(|&length| length > 0);
-    let mut inserted: Vec<[Option<i32>; 2]> = vec![[None, None]; aligns.len()];
+    let mut inserted: Vec<[Option<i64>; 2]> = vec![[None, None]; aligns.len()];
     if let (true, Some(query_length)) = (compute.iter().any(|&kind| kind), query_length) {
         let mut left = 0;
         while left < aligns.len() {
@@ -992,16 +995,17 @@ pub(crate) fn subject_scores(
                 if !compute[kind] {
                     continue;
                 }
-                // `GetMasterCoverage` and `GetUniqSeqCoverage` give an `int`, at most the
-                // query's length (the `TSeqPos` range of a query gap is empty, range.hpp:158-166).
+                // `GetMasterCoverage` and `GetUniqSeqCoverage` give an `int`: a search's is at
+                // most the query's length (the `TSeqPos` range of a query gap is empty,
+                // range.hpp:158-166), an archive's sum of ranges past the query may wrap below 0.
                 let covered = if kind == 0 {
                     master_coverage(group)? as i32
                 } else {
                     uniq_seq_coverage(group)? as i32
                 };
-                if covered > 0 {
-                    inserted[left][kind] = Some(crate::report::tabular::coverage_percent(
-                        covered as usize,
+                if covered != 0 {
+                    inserted[left][kind] = Some(crate::report::tabular::percent_of_query(
+                        i64::from(covered),
                         query_length as usize,
                     ));
                 }
@@ -1010,7 +1014,7 @@ pub(crate) fn subject_scores(
         }
     }
     // The rows' state (`m_QueryCovSubject`, `m_QueryCovUniqSubject`): `N/A` and -1 at first.
-    let mut kept: [(Vec<u8>, i32); 2] = [(b"N/A".to_vec(), -1), (b"N/A".to_vec(), -1)];
+    let mut kept: [(Vec<u8>, i64); 2] = [(b"N/A".to_vec(), -1), (b"N/A".to_vec(), -1)];
     let mut out = Vec::with_capacity(aligns.len());
     let mut fasta = Vec::new();
     for (align, inserted) in aligns.iter().zip(&inserted) {

@@ -466,7 +466,7 @@ pub(crate) fn write_blastn_tabular(
 /// identities are the default row's (`write_hsp_rows`).
 fn tabular_hsp<'r>(
     hsp: &BlastnHsp,
-    qcovhsp: i32,
+    qcovhsp: i64,
     rows: Option<(&'r [u8], &'r [u8])>,
 ) -> TabularHsp<'r> {
     let gaps = hsp.gap_info.as_deref().map_or(0, |ops| {
@@ -511,7 +511,7 @@ fn uniq_subject_coverage(
     query_length: usize,
     q_offset: usize,
     ungapped: bool,
-) -> i32 {
+) -> i64 {
     if query_length == 0 {
         return -1;
     }

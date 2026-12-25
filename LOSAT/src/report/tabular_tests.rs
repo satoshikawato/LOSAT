@@ -320,7 +320,7 @@ fn query_coverage_per_hsp(
     context_length: i32,
     seqalign_span: i32,
     query_length: i32,
-) -> i32 {
+) -> i64 {
     QueryCoveragePerHsp::of_subject(ungapped, hsps, context_length, query_length)
         .of_hsp(span, seqalign_span)
 }

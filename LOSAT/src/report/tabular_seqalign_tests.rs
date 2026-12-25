@@ -138,6 +138,44 @@ fn qcovs_is_set_on_the_first_row_of_each_subject() {
     assert_eq!(scores[1].0, 60);
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:631-643
+// The `int` sum of an archive's query ranges wraps below 0: `InsertSubjectScores` sets every
+// score but that of a sum of 0, and a percent in (-1.5, 0) becomes 0. A percent past `int` (an
+// undefined cast) stays in 64 bits, `qcovhsp`'s too.
+#[test]
+fn qcovs_of_a_wrapped_sum_is_the_percent_of_the_negative_int() {
+    let align = |from: u32, len: u32| {
+        value(&format!(
+            "Seq-align ::= {{ type partial, dim 2, segs denseg {{ dim 2, numseg 1, ids {{ local \
+             str \"q1\", local str \"s1\" }}, starts {{ {from}, 10 }}, lens {{ {len} }} }} }}"
+        ))
+    };
+    let qcovs = |second: u32, length: i64| {
+        let (first, second) = (align(0, 2147483646), align(2147483646, second));
+        let set = [
+            V::new(named::SEQ_ALIGN, &first),
+            V::new(named::SEQ_ALIGN, &second),
+        ];
+        let read = read_set(&set, false);
+        subject_scores(&read, Some(length), &spec("qcovs"), b"qcovs", false).unwrap()[0].0
+    };
+    // Sums of -4 and -14 of 1000 letters (0), of -15 (-1, shown as `N/A`), of -4 of 100.
+    assert_eq!(qcovs(2147483646, 1000), 0);
+    assert_eq!(qcovs(2147483636, 1000), 0);
+    assert_eq!(qcovs(2147483635, 1000), -1);
+    assert_eq!(qcovs(2147483646, 100), -3);
+
+    let long = align(0, 2147483646);
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &long)], false);
+    let scores = subject_scores(&read, Some(10), &spec("qcovs"), b"qcovs", false).unwrap();
+    assert_eq!(scores[0].0, 21474836460);
+    let ds = read[0].dense_seg(false).unwrap();
+    let qcovhsp = query_coverage_per_hsp(&read[0], Some(&ds), 10).unwrap();
+    assert_eq!(qcovhsp, 21474836460);
+    assert_eq!(whole_percent(-0.9).unwrap(), 0);
+    assert!(whole_percent(1e300).is_err() && whole_percent(f64::NAN).is_err());
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4838-4896
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1150-1155
 // `GetUniqSeqCoverage` reads the first Seq-align's ranges in every form; a later one whose

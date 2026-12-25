@@ -432,8 +432,8 @@ impl SubjectValues<'_> {
     pub(crate) fn nucleotide_subject<'s>(
         &'s self,
         names: Option<&'s TabularNames>,
-        qcovs: i32,
-        qcovus: i32,
+        qcovs: i64,
+        qcovus: i64,
     ) -> TabularSubject<'s> {
         TabularSubject {
             id: &self.id,
@@ -459,8 +459,8 @@ impl SubjectValues<'_> {
         &'s self,
         names: Option<&'s TabularNames>,
         nucleotide: bool,
-        qcovs: i32,
-        qcovus: i32,
+        qcovs: i64,
+        qcovus: i64,
     ) -> TabularSubject<'s> {
         TabularSubject {
             nucleotide,

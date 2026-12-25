@@ -165,7 +165,7 @@ impl SubjectValues<'_> {
     fn subject<'s>(
         &'s self,
         names: Option<&'s crate::report::tabular::TabularNames>,
-        qcovs: i32,
+        qcovs: i64,
         oid: usize,
     ) -> TabularSubject<'s> {
         TabularSubject {

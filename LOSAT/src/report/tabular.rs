@@ -1839,8 +1839,8 @@ pub struct TabularSubject<'a> {
     /// Whether the subject is a nucleotide sequence (`sstrand` is `plus` / `minus`, else `N/A`).
     pub nucleotide: bool,
     /// `qcovs` and `qcovus` of the subject's HSPs; -1 for `N/A`.
-    pub qcovs: i32,
-    pub qcovus: i32,
+    pub qcovs: i64,
+    pub qcovus: i64,
     /// Whether NCBI's `GetSeqIdList` finds the subject's ids (`SubjectLookup`).
     pub lookup: SubjectLookup<'a>,
     /// The caller's index of the subject (its subject index or rank), which `TabularRows` keeps
@@ -2218,7 +2218,7 @@ pub struct TabularHsp<'a> {
     /// row of BLASTX (`blastx::empty_rows::MappedAlignment`).
     pub ops: &'a [GapEditOp],
     /// `qcovhsp` (the integer of NCBI's `hsp_percent_coverage`).
-    pub qcovhsp: i32,
+    pub qcovhsp: i64,
 }
 
 impl TabularHsp<'_> {
@@ -3203,7 +3203,7 @@ fn push_num(out: &mut Vec<u8>, value: impl std::fmt::Display) {
     let _ = write!(out, "{value}");
 }
 
-fn push_coverage(out: &mut Vec<u8>, value: i32) {
+fn push_coverage(out: &mut Vec<u8>, value: i64) {
     if value < 0 {
         out.extend_from_slice(NA);
     } else {
@@ -3357,15 +3357,24 @@ fn push_alignment_row(out: &mut Vec<u8>, row: &[u8], ops: &[GapEditOp], which: A
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:629-643
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2940-2985
 /// (`s_MergeRangeList`: sorted by start, a range that intersects the last is merged).
-pub fn coverage_percent(covered: usize, query_length: usize) -> i32 {
+pub fn coverage_percent(covered: usize, query_length: usize) -> i64 {
     if covered == 0 || query_length == 0 {
         return -1;
     }
+    percent_of_query(covered as i64, query_length)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:637-643
+/// `covered` query letters, not 0, in percent of `query_length`: 0.5 added below 99, cut to an
+/// integer. Only an archive's Seq-aligns give a negative count (NCBI's `int` sum wrapped) or one
+/// past the query's length. A percent past `int`, whose cast is undefined in NCBI, is kept in 64
+/// bits (its largest is 100 * (2^31 - 1)), as every coverage of the tabular rows.
+pub(crate) fn percent_of_query(covered: i64, query_length: usize) -> i64 {
     let mut pct = 100.0 * covered as f64 / query_length as f64;
     if pct < 99.0 {
         pct += 0.5;
     }
-    pct as i32
+    pct as i64
 }
 
 /// The length of the union of inclusive intervals (`GetMasterCoverage` after
@@ -3497,9 +3506,9 @@ impl QueryCoveragePerHsp {
     /// The `qcovhsp` of one of the subject's HSPs: `span` letters in its query context,
     /// `seqalign_span` in its Seq-align.
     #[inline]
-    pub fn of_hsp(self, span: i32, seqalign_span: i32) -> i32 {
+    pub fn of_hsp(self, span: i32, seqalign_span: i32) -> i64 {
         let covered = if self.seqalign { seqalign_span } else { span };
-        crate::report::serial::seqalign::query_coverage(0, covered, self.length) as i32
+        crate::report::serial::seqalign::query_coverage(0, covered, self.length) as i64
     }
 }
 

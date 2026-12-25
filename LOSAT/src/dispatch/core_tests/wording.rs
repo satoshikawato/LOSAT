@@ -5,15 +5,17 @@
 //!
 //! No NCBI counterpart: test plumbing.
 
-// The predicate of the names of NCBI's Toolkit (`names_internals`), which `wording`'s tests use too.
+// The predicate of the names of NCBI's Toolkit (`names_internals`), which `wording`'s tests
+// use too.
 #[path = "../../../tests/toolkit_names_support/mod.rs"]
 mod toolkit_names_support;
 use toolkit_names_support::names_internals;
 
 // LOSAT's own refusals of a punctuation-only title (the sites that previously named NCBI's
 // `x_CleanAndCompress`) are rendered from their live producers and checked by the same
-// `names_internals` predicate as `wording`'s `frozen_messages_name_no_internals_of_ncbis_toolkit`. None of
-// them has a frozen `.err` file, so this test pins them directly without scanning comments.
+// `names_internals` predicate as `wording`'s `frozen_messages_name_no_internals_of_ncbis_toolkit`.
+// None of them has a frozen `.err` file, so this test pins them directly without scanning
+// comments.
 #[test]
 fn punctuation_title_refusals_name_no_internals_of_ncbis_toolkit() {
     use std::sync::Arc;

@@ -1,6 +1,6 @@
 //! Whether a text names NCBI's C++ Toolkit (`names_internals`): the predicate of the unit tests of
-//! `wording` (`wording_tests.rs`: the table's texts, the frozen messages) and of the test of LOSAT's
-//! refusals of a punctuation-only title, which renders them from the programs' producers
+//! `wording` (`wording_tests.rs`: the table's texts, the frozen messages) and of the test of
+//! LOSAT's refusals of a punctuation-only title, which renders them from the programs' producers
 //! (`dispatch/core_tests/wording.rs`), read by both through `#[path]`: one copy, outside the source
 //! directory of either crate once the shared layer and the programs are two crates.
 //!

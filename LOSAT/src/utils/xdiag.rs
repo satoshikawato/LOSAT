@@ -11,8 +11,9 @@
 //! The rule for a new diagnostic variable: one that no test, script or CI step sets is read through
 //! this module and listed in `NAMES` and in the list of `docs/agents/diagnostics.md` ("Diagnostic
 //! build"); one that they set is read directly with `std::env`, because a test of a default build
-//! would not see it otherwise. The tests below check the list, the docs block, and that no other
-//! file reads a listed name directly.
+//! would not see it otherwise. The tests below check the list and the docs block;
+//! `source_scans_tests` checks that no other file reads a listed name directly and that no test,
+//! script or workflow sets one.
 //!
 //! No NCBI counterpart: these are LOSAT debugging variables and NCBI BLAST+ has no equivalent;
 //! this module only decides whether LOSAT reads them, and it does not change any value NCBI

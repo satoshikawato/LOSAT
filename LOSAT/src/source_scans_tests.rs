@@ -294,7 +294,7 @@ fn lossy_arguments_are_the_balanced_call_arguments() {
     );
 }
 
-// A refusal of LOSAT's that quotes NCBI's message takes it through `quoted_ncbi_message`
+// A refusal of LOSAT's that quotes NCBI's message takes it through `wording::quoted_ncbi_message`
 // (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12; review R-TAGD-2 L1, 2026-12-05): a new
 // `from_utf8_lossy` of an exception's `get_msg()` or of a database error's `ncbi_message()` /
 // `ncbi_request_message()` outside [`RAW_NCBI_MESSAGE_QUOTES`] fails here, and so does a listed
@@ -367,7 +367,6 @@ fn ncbi_messages_are_quoted_in_losats_words() {
 
 // `ncbi_exception`: the one owner of NCBI's exception report.
 
-/// The source files of the crate below `dir`, with their paths.
 // The text of an exception report has one owner: a second format string for it (as four
 // modules had until 2026-11-08: winmask, the Seq-id parser, the taxid map and the seqid list
 // filter) fails here. Test files (`tests.rs`, `*_tests.rs`, files under a `tests/` directory)

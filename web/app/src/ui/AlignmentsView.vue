@@ -15,10 +15,11 @@ import { sameHsp, type HspId, type RangeEntry, type ResultsBrowser, type Results
 import { windowAround } from '../domain/result-index';
 import { formatCount } from './format';
 import HspTable from './HspTable.vue';
-import { keepInPlace, NOWHERE, topOf, type Place } from './keep-in-place';
+import { keepInPlace, listenToReader, NOWHERE, placeKept, topOf, type Place } from './keep-in-place';
 import LosatLoader from './LosatLoader.vue';
 import OutputText from './OutputText.vue';
 import { vScrollFocus } from './scroll-focus';
+import { holdFocus, useKeepFocus } from './useKeepFocus';
 
 /**
  * `waiting`: what the job that makes the text from the run's archive waits for while it is in the queue (`alignmentsWaiting`);
@@ -86,13 +87,16 @@ const shown = computed(() => ranges.value.slice(win.value.start, win.value.end))
 /**
  * Applies a change of the blocks (Ranges added above, a section read) and keeps in its place what is
  * read (keep-in-place.ts): the reader's place first (the Dot Plot under the pointer or with the
- * focus); else the Range being read (rangeAnchor), measured only then. Out of view, the Alignments
+ * focus, or the control that the last key was pressed on, "Show earlier matches"); else the Range
+ * being read: the place that the last keeping kept, while nothing moved it since (placeKept: the
+ * reader did not scroll, and a click of "Show earlier matches" brought Ranges onto the screen above
+ * it), else rangeAnchor, measured only then. Out of view, the Alignments
  * keep only the reader's place: a block that grows above the plot moves it as much.
  */
 function keepRangesInPlace(change: () => void): Promise<void> {
   if (!inView) return keepInPlace(NOWHERE, change);
   let anchor: Place | undefined;
-  return keepInPlace(() => (anchor ??= rangeAnchor())(), change);
+  return keepInPlace(placeKept() ?? (() => (anchor ??= rangeAnchor())()), change);
 }
 
 /**
@@ -115,11 +119,18 @@ function rangeAnchor(): Place {
   return () => topOf(cut);
 }
 
+/** The first Range that the last "Show earlier matches" or "Show later matches" brought (`useKeepFocus` below). */
+let brought: RangeEntry | undefined;
 function showEarlier(): void {
-  void keepRangesInPlace(() => (win.value = { start: Math.max(0, win.value.start - REACH), end: win.value.end }));
+  const start = Math.max(0, win.value.start - REACH);
+  brought = ranges.value[start];
+  void keepRangesInPlace(() => (win.value = { start, end: win.value.end }));
 }
 function showLater(): void {
-  win.value = { start: win.value.start, end: Math.min(ranges.value.length, win.value.end + REACH) };
+  brought = ranges.value[win.value.end];
+  // The reader's place only: pressed with a key, the button keeps its place and the Ranges it brings come above it; with
+  // the mouse, the page stays.
+  void keepInPlace(NOWHERE, () => (win.value = { start: win.value.start, end: Math.min(ranges.value.length, win.value.end + REACH) }));
 }
 
 // --- moving the selection ------------------------------------------------------------------------
@@ -136,10 +147,14 @@ async function reveal(id: HspId, focus = false): Promise<void> {
   if (winDirty) syncWin();
   flushArrived();
   await nextTick();
-  const label = root.value?.querySelector<HTMLElement>(`[data-testid="range-${key(id)}"] .range-label`);
-  if (label === null || label === undefined) return;
+  const label = labelOf(id);
+  if (label === undefined) return;
   label.scrollIntoView({ block: 'start' });
-  if (focus) label.focus({ preventScroll: true });
+  if (focus) holdFocus(label);
+}
+/** The label of a Range shown ("Range 2: 1 to 120"), which takes the focus moved to its Range (holdFocus). */
+function labelOf(id: HspId): HTMLElement | undefined {
+  return root.value?.querySelector<HTMLElement>(`[data-testid="range-${key(id)}"] .range-label`) ?? undefined;
 }
 defineExpose({ reveal });
 
@@ -160,7 +175,10 @@ function selectSubject(offset: number): void {
 /** Sections read for this run's Ranges, by `${qIdx}-${round}-${rank}`: the text, or null where it could not be read. */
 const sections = reactive(new Map<string, string | null>());
 const reading = new Set<string>();
-/** Failed blocks that left the screen: they are read again when they come back into view. */
+/**
+ * Failed blocks that went more than 300 px out of the window, or out of view with the Alignments: they are read again
+ * when they come back into view (a read of the section clears the mark).
+ */
 const away = new Set<string>();
 
 /**
@@ -201,6 +219,7 @@ function read(range: RangeEntry): void {
   const k = sectionKey(range.id);
   if (sections.has(k) || reading.has(k) || arrived.has(k)) return;
   reading.add(k);
+  away.delete(k);
   const runId = props.state.runId;
   props.results
     .readSection(range.id)
@@ -215,14 +234,20 @@ function read(range: RangeEntry): void {
 
 /** Reads a failed section again ("Try again", or its block back in view). */
 function retry(range: RangeEntry): void {
-  const k = sectionKey(range.id);
-  away.delete(k);
-  sections.delete(k);
+  sections.delete(sectionKey(range.id));
   read(range);
+}
+
+/** The Range of a block whose section waits to be read, or could not be read (its `data-lazy` element). */
+function rangeOf(element: Element): RangeEntry | undefined {
+  const k = (element as HTMLElement).dataset['range'];
+  return shown.value.find((range) => key(range.id) === k);
 }
 
 let observer: IntersectionObserver | undefined;
 let viewObserver: IntersectionObserver | undefined;
+/** Ends the page's listening to the reader's acts, which the keeping of the Alignments' places needs (keep-in-place.ts). */
+let stopListening: (() => void) | undefined;
 /** Observes the blocks whose section waits to be read, or could not be read (after each change of the blocks shown). */
 function observe(): void {
   if (observer === undefined || root.value === undefined) return;
@@ -234,13 +259,44 @@ function observe(): void {
   observeDirty = false;
   for (const element of root.value.querySelectorAll<HTMLElement>('[data-lazy]')) observer.observe(element);
 }
+/** The browser's reports on the Alignments: in view, with the 300 px below the window, or not. */
+function viewChanged(entries: IntersectionObserverEntry[]): void {
+  // The browser may tell several reports at once, oldest first, all on the Alignments (for example, they came into view
+  // and left it again before the page took them): the last is their state now. An empty list (takeRecords with nothing
+  // queued) changes nothing.
+  const last = entries.at(-1);
+  if (last === undefined) return;
+  const visible = last.isIntersecting;
+  if (visible === inView) return;
+  inView = visible;
+  if (!visible) {
+    observer?.disconnect();
+    observeDirty = true;
+    return;
+  }
+  // While the Alignments were out of view, so were their blocks, which they did not watch: each one that could not be
+  // read, also where its read failed meanwhile, is read again as it comes back into view, whether or not the browser
+  // told its own leave before the Alignments' (review DEVRED finding 3).
+  for (const element of root.value?.querySelectorAll<HTMLElement>('[data-lazy]') ?? []) {
+    const range = rangeOf(element);
+    if (range === undefined) continue;
+    const k = sectionKey(range.id);
+    if ((arrived.has(k) ? arrived.get(k) : sections.get(k)) === null) away.add(k);
+  }
+  if (winDirty) void keepRangesInPlace(syncWin);
+  flushArrived();
+  if (observeDirty) void nextTick(observe);
+}
 onMounted(() => {
+  stopListening = listenToReader();
   observer = new IntersectionObserver(
     (entries) => {
+      // The Alignments' report of the same frame is taken first, whatever the browser's order of the two callbacks: a
+      // block's report of a frame in which the Alignments leave is not acted on (review REREAD finding 1).
+      viewChanged(viewObserver?.takeRecords() ?? []);
       if (!inView) return;
       for (const item of entries) {
-        const k = (item.target as HTMLElement).dataset['range'];
-        const range = shown.value.find((r) => key(r.id) === k);
+        const range = rangeOf(item.target);
         if (range === undefined) continue;
         const sk = sectionKey(range.id);
         if (sections.get(sk) !== null) {
@@ -253,26 +309,12 @@ onMounted(() => {
   );
   // Zero top margin so scrolling past Alignments down to Dot Plot stops observing off-screen
   // Range blocks immediately, while 300px bottom margin pre-loads ranges approaching from below.
-  viewObserver = new IntersectionObserver(
-    (entries) => {
-      const visible = entries.some((entry) => entry.isIntersecting);
-      if (visible === inView) return;
-      inView = visible;
-      if (!visible) {
-        observer?.disconnect();
-        observeDirty = true;
-        return;
-      }
-      if (winDirty) void keepRangesInPlace(syncWin);
-      flushArrived();
-      if (observeDirty) void nextTick(observe);
-    },
-    { rootMargin: '0px 0px 300px 0px' },
-  );
+  viewObserver = new IntersectionObserver(viewChanged, { rootMargin: '0px 0px 300px 0px' });
   if (root.value !== undefined) viewObserver.observe(root.value);
   observe();
 });
 onUnmounted(() => {
+  stopListening?.();
   observer?.disconnect();
   viewObserver?.disconnect();
   if (arrival !== 0) cancelAnimationFrame(arrival);
@@ -288,8 +330,8 @@ watch(
   { immediate: true },
 );
 
-// The sections that could not be read without the made text are read again once it is made (the notice's Try again after
-// a cancel or a failure of the page's side; review MAIN N2): they are read as they are in view.
+// Every section that could not be read is read again once the made text is made (the first time, or again after the
+// notice's Try again after a cancel or a failure of the page's side; review MAIN N2), each as its block is in view.
 watch(
   () => props.state.made?.phase,
   (phase) => {
@@ -305,6 +347,35 @@ function retryMade(): void {
   const first = ranges.value[0];
   if (first !== undefined) retry(first);
 }
+/**
+ * The place of the subject's made text, which its outfmt 0 heading, the notice of why it is not shown, or the line of its
+ * making fills. Their Try again and Cancel leave as the job goes on (pressed, or Cancel as the job ends): the focus on one
+ * of them stays in this place, which then holds the job's next words, and not on the page's body (WA2-AX-04), as a source
+ * card keeps it when its buttons go (SourceCard's rewrite). Tab goes on from it to the button that came in their place.
+ * The place can take the focus only while it holds it (holdFocus): a click on its text focuses nothing.
+ */
+const madePlace = ref<HTMLElement>();
+useKeepFocus(madePlace, () => {
+  if (madePlace.value !== undefined) holdFocus(madePlace.value);
+});
+/**
+ * A Range's "Try again" leaves as it is pressed ("Reading the alignment…" comes in its place), and "Show earlier matches"
+ * or "Show later matches" as the press brings the first or the last Range. The focus on one of them goes to a Range's
+ * label, and not to the page's body (WA2-AX-04): Try again's own Range, or the first Range that the press brought, where
+ * the button's Tab would have gone on. Tab goes on from it to the Range's buttons.
+ */
+useKeepFocus(
+  (focus) => {
+    if (root.value?.contains(focus) !== true) return undefined;
+    if (focus.closest('.range-more') !== null) return () => (brought === undefined ? undefined : labelOf(brought.id));
+    const label = focus.closest('section.range-block')?.querySelector<HTMLElement>('.range-label') ?? undefined;
+    return label === undefined ? undefined : () => label;
+  },
+  (target: () => HTMLElement | undefined) => {
+    const label = target();
+    if (label?.isConnected === true) holdFocus(label);
+  },
+);
 /** The name of a Range's section for a screen reader: of the run's outfmt 0, or of the text made from its archive. */
 const sectionLabel = (range: RangeEntry) => (range.text === 'stored' ? `Range ${range.n} in outfmt 0` : `Range ${range.n} from the run's archive`);
 
@@ -331,19 +402,22 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
           </button>
         </span>
       </div>
-      <pre v-if="heading !== undefined" v-scroll-focus="'outfmt 0 heading'" class="output subject-heading" data-testid="detail-heading">{{ heading }}</pre>
-      <p v-if="subject.noHeading !== undefined" class="notice" data-testid="alignments-not-shown">
-        {{ subject.noHeading
-        }}<template v-if="retryable">
-          <button type="button" class="link" data-testid="alignments-retry" @click="retryMade">Try again</button></template
-        >
-      </p>
-      <p v-else-if="subject.text === 'making' && state.made?.phase === 'making'" class="muted" aria-busy="true" data-testid="alignments-making">
-        <LosatLoader /><template v-if="waiting !== undefined">{{ waiting }} before making</template><template v-else>Making</template> the
-        description and alignments of this subject from the run's archive (blast_formatter)…<template v-if="cancellable">
-          <button type="button" class="link" data-testid="alignments-cancel" @click="emit('cancel')">Cancel</button></template
-        >
-      </p>
+      <div ref="madePlace" data-testid="alignments-made">
+        <pre v-if="heading !== undefined" v-scroll-focus="'outfmt 0 heading'" class="output subject-heading" data-testid="detail-heading">{{ heading }}</pre>
+        <p v-if="subject.noHeading !== undefined" class="notice" data-testid="alignments-not-shown">
+          {{ subject.noHeading }}
+          <template v-if="retryable">
+            <button type="button" class="link" data-testid="alignments-retry" @click="retryMade">Try again</button></template
+          >
+        </p>
+        <p v-else-if="subject.text === 'making' && state.made?.phase === 'making'" class="muted" aria-busy="true" data-testid="alignments-making">
+          <LosatLoader /><template v-if="waiting !== undefined">{{ waiting }} before making</template><template v-else>Making</template> the
+          description and alignments of this subject from the run's archive (blast_formatter)…
+          <template v-if="cancellable">
+            <button type="button" class="link" data-testid="alignments-cancel" @click="emit('cancel')">Cancel</button></template
+          >
+        </p>
+      </div>
       <!-- The fields on one line of the template: the spaces between them are part of the text. -->
       <p class="alignments-summary" data-testid="alignments-summary">
         <span><strong>Sequence ID:</strong> {{ subject.first.sseqid }}</span>  <span><strong>Length:</strong> {{ formatCount(subject.length) }}</span>  <span><strong>Number of Matches:</strong> {{ formatCount(subject.hspCount) }}<template v-if="ranges.length < subject.hspCount"> ({{ formatCount(ranges.length) }} shown)</template><template v-if="subject.atHspLimit"> <span class="badge" title="The subject has as many HSPs as -max_hsps keeps" data-testid="hsp-limit">max</span></template></span>
@@ -365,7 +439,7 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
         :data-n="range.n"
       >
         <div class="range-head">
-          <h4 class="range-label" tabindex="-1" data-testid="range-label">Range {{ range.n }}: {{ range.from }} to {{ range.to }}</h4>
+          <h4 class="range-label" data-testid="range-label">Range {{ range.n }}: {{ range.from }} to {{ range.to }}</h4>
           <span class="range-buttons">
             <button
               type="button"

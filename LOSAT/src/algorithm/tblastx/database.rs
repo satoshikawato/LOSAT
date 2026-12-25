@@ -451,7 +451,9 @@ pub(crate) fn drop_unaligned(
     // tblastx fetches every subject with HSPs with `check_oid_exclusion` (the ungapped
     // re-evaluation of a nucleotide subject: `run_impl::search_query_batch`).
     let mut aligned = shared::SeqAligned::of(&database.db, true)?;
-    aligned.retain(ordered, |hsp| Some(hsp.hit.s_idx));
+    let ordinal = |hsp: &TblastxHsp| Some(hsp.hit.s_idx);
+    aligned.read_in_file_order([ordered.as_slice()], ordinal);
+    aligned.retain(ordered, ordinal);
     aligned.first_utf8()
 }
 

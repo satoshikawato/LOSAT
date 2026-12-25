@@ -286,8 +286,9 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
             pssm_versions: Default::default(),
         });
     }
-    // The batches' search writes the tabular format (`Batches::search_batch`), not the archive;
-    // the batches hold the end that the call gives the query records (`CallQueries`).
+    // The batches' search writes the tabular format (`Batches::search_batch`), not the archive,
+    // nor a query-anchored format, so the call makes no copies of the query records; the batches
+    // hold the end that the call gives them (`CallQueries`).
     let queries = check_inputs(
         search,
         inputs,
@@ -622,8 +623,9 @@ impl Batches<'_> {
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
                 args.pssm_versions = self.pssm_versions.clone();
-                // The command line checks the PSSM files of all its queries before its first
-                // byte: the first batch checks the run's, where the command line does.
+                // The command line checks the PSSM files of all its queries once, after its
+                // prologs and before its first query batch's request and reports: the first batch
+                // checks the run's, where the command line does.
                 args.pssm_check = if self.searched_one {
                     PssmCheckScope::Checked
                 } else {

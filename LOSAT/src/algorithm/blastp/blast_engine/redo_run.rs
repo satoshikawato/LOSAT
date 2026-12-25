@@ -1303,15 +1303,16 @@ pub(in crate::algorithm::blastp) fn sw_endless_after(
 /// strategy request. LOSAT gives NCBI's one-thread output at every `-num_threads`. The error names
 /// the batch's first query (`batch_start`), as the error of a header file that a batch reaches does
 /// (`ErrorAfterBatchReports`). In BLASTP that is a query of the search of all queries (the only
-/// call that runs `-use_sw_tback`, `x_query_block_plan`), whose batches before `search` searches
-/// again and reports alone. In PSIBLAST and DELTABLAST each round of a query is one search of that
-/// query alone (`pssm_hooks::pssm_traceback`, `batch_start` 0; DELTABLAST's round 1 of a batch
-/// searches each query's PSSM in turn, as `CDeltaBlast::Run` does; PSIBLAST's round 1 of a FASTA
-/// query is the BLASTP redo of its batch of one query, psiblast_app.cpp:468), and
-/// `psi_round` writes the error after the reports of the queries and rounds before (DELTABLAST:
-/// of the query batches and rounds before, `search_delta_batch`): NCBI's application saves the
-/// round's PSSM (`-save_each_pssm`) before the round's search, and the exception of that search
-/// leaves the rounds' loop before the round's formatting and `PrintEpilog`.
+/// call that runs `-use_sw_tback`, `x_query_block_plan`), whose batches before
+/// `search_after_formatter` searches again and reports alone. In PSIBLAST and DELTABLAST each round
+/// of a query is one search of that query alone (`pssm_hooks::pssm_traceback`, `batch_start` 0;
+/// DELTABLAST's round 1 of a batch searches each query's PSSM in turn, as `CDeltaBlast::Run` does;
+/// PSIBLAST's round 1 of a FASTA query is the BLASTP redo of its batch of one query,
+/// psiblast_app.cpp:468), and `psi_round` writes the error after the reports of the queries and
+/// rounds before (DELTABLAST: of the query batches and rounds before, `search_delta_batch`): NCBI's
+/// application saves the round's PSSM (`-save_each_pssm`) before the round's search, and the
+/// exception of that search leaves the rounds' loop before the round's formatting and
+/// `PrintEpilog`.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3775-3779
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/traceback_stage.cpp:251-253

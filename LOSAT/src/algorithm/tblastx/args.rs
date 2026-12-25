@@ -208,13 +208,14 @@ pub struct TblastxArgs {
     pub(crate) batch_scope: Option<crate::blastinput::query_batch::BatchScope>,
     /// The file that NCBI BLAST+ reads for a `-matrix` that its tables do not have
     /// (`ncbi_environment::ApplicationSettings::matrix_file`), found before the search by the
-    /// command line and the library API (`find_matrix_file`); `None` in LOSAT Web. Not a public
-    /// option.
+    /// command line, the library API and LOSAT Web (`find_matrix_file`); `None` without such a
+    /// file. Not a public option.
     pub matrix_file: Option<std::path::PathBuf>,
-    /// The settings by which a search of records of the library (`api::run`) looks up `matrix_file`
-    /// at its entry (`run_local`), from the call's application start; `None` elsewhere (the command
-    /// line and a database search have their settings, LOSAT Web has no file system). Not a public
-    /// option.
+    /// The settings by which a search of records of the library (`api::run`) or of LOSAT Web
+    /// (`web/adapter`) looks up `matrix_file` at its entry (`run_local`), from its run's
+    /// application start (`api::start::give_subject_matrix_search`). LOSAT Web also sets it on its
+    /// `-db` search, which does not use it; `None` elsewhere (the command line and a database
+    /// search of the library have their settings). Not a public option.
     pub matrix_search: Option<crate::blastinput::ncbi_environment::MatrixSearch>,
     // The command line of the run as the SAM `@PG` line shows it: every argument followed by one
     // space, raw bytes (`GetCmdlineArgs`); `None` where there is no command line (the library, the

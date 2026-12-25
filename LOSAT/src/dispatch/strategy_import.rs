@@ -6,12 +6,14 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:532-628
 
+use std::path::Path;
+
 use anyhow::Result;
 
 use super::Commands;
 use crate::blastinput::app::Program;
 use crate::report::archive::read::import::{
-    import_into, start, Command, ImportRun, Kept, Start, StrategyArgs,
+    import_into, start, Command, EarlyArguments, ImportRun, Kept, Source, Start, StrategyArgs,
 };
 use crate::report::archive::read::options::EProgram;
 
@@ -27,7 +29,7 @@ use crate::report::archive::read::options::EProgram;
 /// returned as they are. The one import of the command line, the library API and LOSAT Web.
 pub(crate) fn apply(
     command: Commands,
-    source: Option<&[u8]>,
+    source: Source<'_>,
     diagnostics: &mut dyn std::io::Write,
 ) -> Result<Commands> {
     use crate::algorithm::{blastn, blastp, blastx, tblastn, tblastx};
@@ -51,16 +53,79 @@ pub(crate) fn apply(
     }
 }
 
+/// Where [`apply_in_run`] writes the error archive of an import that fails.
+pub(crate) enum ErrorArchiveTo<'a> {
+    /// The command line's output: its `-out` file, else its standard output.
+    CommandLine,
+    /// The bytes of a caller that names no file (the library API and LOSAT Web, which give the
+    /// strategy's bytes): what the command line's output of the same arguments holds.
+    Bytes(&'a mut Vec<u8>),
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:128-133
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:913-929
+/// [`apply`] at the start of a run, the one import of the command line, the library API and
+/// LOSAT Web. NCBI reads the strategy inside `Run`, so an error of the import ends as the run's
+/// later errors end: where the arguments' `-outfmt` text is 11 (`ArchiveHandle::with_outfmt_text`),
+/// the error archive of the posts until then and of the error (`PrintErrorArchive`) is the output,
+/// written to `archive`. (The run of an import that is done saves the import's warnings itself,
+/// [`before_database`].) The library API's arguments have no `-outfmt` (its formats are named at
+/// each call, after the strategy is read), so its import writes none.
+///
+/// [`before_database`]: crate::report::archive::read::import::before_database
+pub(crate) fn apply_in_run(
+    command: Commands,
+    source: Source<'_>,
+    diagnostics: &mut (dyn std::io::Write + Send),
+    archive: ErrorArchiveTo<'_>,
+) -> Result<Commands> {
+    use crate::report::archive::{
+        options::OptionInputs, write_run_error_archive, write_run_error_archive_into,
+        ArchiveHandle, DiagTee, OptionsHandle,
+    };
+    let Some((program, arguments)) = arguments(&command) else {
+        return Ok(command);
+    };
+    let outfmt = arguments.outfmt.to_os_string();
+    let app = program.ncbi_name();
+    let handle = ArchiveHandle::for_program(
+        &OptionInputs::new(program, app),
+        None,
+        &OptionsHandle::default(),
+    )
+    .with_outfmt_text(crate::utils::os_bytes::os_str_bytes(&outfmt));
+    if !handle.error_archive_enabled() {
+        return apply(command, source, diagnostics);
+    }
+    let out = arguments.out.map(Path::to_path_buf);
+    let mut diagnostics = DiagTee::new(diagnostics, handle.clone());
+    apply(command, source, &mut diagnostics).inspect_err(|error| match archive {
+        ErrorArchiveTo::CommandLine => {
+            write_run_error_archive(Some(&handle), error, out.as_deref(), app, &outfmt)
+        }
+        ErrorArchiveTo::Bytes(bytes) => write_run_error_archive_into(&handle, error, bytes),
+    })
+}
+
 /// Whether the arguments `command` give a strategy that is not imported yet ([`apply`] imports
 /// it).
 pub(crate) fn imports(command: &Commands) -> bool {
+    arguments(command).is_some()
+}
+
+/// The running program of the arguments `command` and what it takes of them before the database
+/// arguments, where they give a strategy that is not imported yet.
+fn arguments(command: &Commands) -> Option<(Program, EarlyArguments<'_>)> {
+    fn of<A: StrategyArgs>(args: &A) -> Option<(Program, EarlyArguments<'_>)> {
+        args.imports().then(|| (A::PROGRAM, args.early()))
+    }
     match command {
-        Commands::Blastn(args) => args.imports(),
-        Commands::Blastp(args) => args.imports(),
-        Commands::Blastx(args) => args.imports(),
-        Commands::Tblastn(args) => args.imports(),
-        Commands::Tblastx(args) => args.imports(),
-        _ => false,
+        Commands::Blastn(args) => of(args),
+        Commands::Blastp(args) => of(args),
+        Commands::Blastx(args) => of(args),
+        Commands::Tblastn(args) => of(args),
+        Commands::Tblastx(args) => of(args),
+        _ => None,
     }
 }
 
@@ -69,7 +134,7 @@ pub(crate) fn imports(command: &Commands) -> bool {
 fn import<A: StrategyArgs>(
     args: A,
     variant: fn(A) -> Commands,
-    source: Option<&[u8]>,
+    source: Source<'_>,
     diagnostics: &mut dyn std::io::Write,
 ) -> Result<Commands> {
     use crate::algorithm::{blastn::BlastnArgs, blastx::BlastxArgs, tblastx::TblastxArgs};
@@ -79,7 +144,7 @@ fn import<A: StrategyArgs>(
     let start = start(
         &Command {
             path: &kept.path,
-            bytes: source,
+            source,
             program,
             override_query: kept.query.as_os_str() != "-",
             override_subject: kept.database.is_some(),

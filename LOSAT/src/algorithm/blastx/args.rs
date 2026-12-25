@@ -182,11 +182,12 @@ pub struct BlastxArgs {
     /// settings (`api::start::give_subject_taxdb`); `None` on the command line, which passes its
     /// settings. Not a public option.
     pub taxdb_setting: Option<crate::algorithm::common::database::TaxdbSetting>,
-    /// The settings by which a search of the library looks up the file of an unknown matrix
-    /// (`ResolvedOptions::find_matrix_file`), from its application start: set by `api::run` for an
-    /// ungapped search whose `-matrix` NCBI's tables do not have (`unknown_matrix_name`) and by
-    /// `run_local_database`; `None` for the command line, which looks it up with its own
-    /// settings (`native::run`), and LOSAT Web, which has no file system. Not a public option.
+    /// The settings by which a search of the library or of LOSAT Web looks up the file of an
+    /// unknown matrix (`ResolvedOptions::find_matrix_file`), from its run's application start: set
+    /// for a `-subject` search whose ungapped `-matrix` NCBI's tables do not have
+    /// (`unknown_matrix_name`) by `api::start::give_subject_matrix_search` (`api::run`'s call and
+    /// LOSAT Web's run) and by `run_local_database`; `None` for the command line, which looks it up
+    /// with its own settings (`native::run`). Not a public option.
     pub matrix_search: Option<crate::blastinput::ncbi_environment::MatrixSearch>,
     /// The position in the whole input of the first of these records, where the library searches
     /// each query batch as a call of its own (`api::run_batches`); 0 on the command line, whose
@@ -568,8 +569,8 @@ pub struct ResolvedOptions {
     pub unknown_matrix: bool,
     /// The file that NCBI BLAST+ reads for `unknown_matrix`'s name
     /// (`ncbi_environment::ApplicationSettings::matrix_file`), found by the command line and the
-    /// library API after the options are resolved (`find_matrix_file`); `None` in LOSAT Web. The
-    /// first query batch is refused then
+    /// library API and LOSAT Web after the options are resolved (`find_matrix_file`); `None`
+    /// without such a file. The first query batch is refused then
     /// (`query_setup::matrix_error_message`).
     pub matrix_file: Option<std::path::PathBuf>,
     pub gap_open: i32,

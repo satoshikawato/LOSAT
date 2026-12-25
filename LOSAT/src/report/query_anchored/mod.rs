@@ -21,7 +21,11 @@
 //! each merged and written on its own, under `For reading frame <f> of query sequence:` when more
 //! than one group has HSPs (`write_section`). BLASTN's, BLASTP's and TBLASTN's are all in the
 //! first group, added with `fPreserveRows`; TBLASTX's with `fForceTranslation`, and BLASTX's of a
-//! minus frame with `fNegativeStrand`, which `Add` reads as `fForceTranslation` (`AddFlags`).
+//! minus frame with `fNegativeStrand`, which `Add` reads as `fForceTranslation` (`AddFlags`), but
+//! for an HSP of length 0, which has no widths (`HspStrands::no_widths`: the first group, with
+//! `fPreserveRows`), and for one whose query row has neither strand in its archive's Seq-align
+//! (`blast_formatter`'s input, `HspStrands::strandless_query`): grouped under a minus frame, but
+//! added with `fPreserveRows`, as its first strand is not minus.
 
 mod aln_mix;
 pub(crate) mod aln_vec;
@@ -106,24 +110,22 @@ impl HspStrands {
     /// of the row's low end (as its rows show, `blast_formatter::pairwise::hsp_core`):
     /// `s_GetStdsegMasterFrame` reads every strand but plus as minus, so the HSP's group is the
     /// minus frame of the row's high end `high` (1-based) in the query's record of `length`
-    /// nucleotides. A row that starts with a gap keeps the minus frame of the record's length
-    /// (`master_frame`; its first interval reads no strand): the frame that the plus frame of the
-    /// row gave is negative only there. NCBI BLAST+ 2.17.0 groups such BLASTX and TBLASTX HSPs
-    /// under -1, -2 and -3.
+    /// nucleotides (`seqalign::minus_frame_of_high_end`). A row that starts with a gap keeps the
+    /// minus frame of the record's length (`master_frame`; its first interval reads no strand):
+    /// the frame that the plus frame of the row gave is negative only there. NCBI BLAST+ 2.17.0
+    /// groups such BLASTX and TBLASTX HSPs under -1, -2 and -3.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:427-438
     pub(crate) fn strandless_query(self, high: usize, length: usize) -> Self {
         if self.query_frame <= 0 {
             return self;
         }
-        let frame = crate::report::tabular_seqalign::frame(
-            high as i64 - 1,
-            crate::report::serial::seqalign::Strand::Minus,
-            length.max(high) as i64,
-            crate::core::subject_pos::AlignRow::Query,
-        );
         Self {
-            query_frame: frame as i8,
+            query_frame: crate::report::serial::seqalign::minus_frame_of_high_end(
+                high,
+                length,
+                crate::core::subject_pos::AlignRow::Query,
+            ),
             ..self
         }
     }
@@ -481,21 +483,16 @@ impl Hsps {
         groups
     }
 
-    /// The flag that `DisplaySeqalign` adds HSP `strands`' Dense-seg with.
-    ///
-    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
-    /// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmix.hpp:69-103
-    /// `fNegativeStrand` is a merge flag: as the add flag of a BLASTX HSP in a minus query frame
-    /// (the Dense-seg's first width is 3 and its first strand minus) it is `fForceTranslation`. A
-    /// Dense-seg without widths (`HspStrands::no_widths`) is added with `fPreserveRows`.
+    /// The flag that `DisplaySeqalign` adds HSP `strands`' Dense-seg with (`AddFlags::of`): its
+    /// first width is the query's, 1 where it has no widths (`HspStrands::no_widths`, added with
+    /// `fPreserveRows`).
     fn add_flags(&self, strands: HspStrands) -> AddFlags {
-        if self.translate_nuc_to_nuc
-            || (self.query_width == 3 && strands.query_minus && !strands.no_widths)
-        {
-            AddFlags::ForceTranslation
+        let first_width = if strands.no_widths {
+            1
         } else {
-            AddFlags::PreserveRows
-        }
+            self.query_width
+        };
+        AddFlags::of(self.translate_nuc_to_nuc, first_width, strands.query_minus)
     }
 }
 
@@ -511,6 +508,27 @@ const K_FRAME_CONVERSION: [&str; K_NUM_FRAME] = ["+1", "+2", "+3", "-1", "-2", "
 pub(crate) enum AddFlags {
     PreserveRows,
     ForceTranslation,
+}
+
+impl AddFlags {
+    /// The flag that `DisplaySeqalign` adds a Dense-seg with: `fForceTranslation` under TBLASTX
+    /// (`translate_nuc_to_nuc`, `eTranslateNucToNucAlignment`); `fNegativeStrand` for one whose
+    /// first width is 3 (`first_width`, 1 where it has no widths) and whose first strand is minus
+    /// (`first_minus`): a BLASTX HSP in a minus query frame. `fNegativeStrand` is a merge flag: as
+    /// an add flag it is `fForceTranslation`. Any other is added with `fPreserveRows`. The one rule
+    /// for the merged section's HSPs (`Hsps::add_flags`) and for the rows that `blast_formatter`
+    /// reads of the view's Seq-aligns (a self-hit has a row of its own only where it is added with
+    /// `fPreserveRows`, `CAlnMixSequences::Add`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
+    /// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmix.hpp:69-103
+    pub(crate) fn of(translate_nuc_to_nuc: bool, first_width: u32, first_minus: bool) -> AddFlags {
+        if translate_nuc_to_nuc || (first_width == 3 && first_minus) {
+            AddFlags::ForceTranslation
+        } else {
+            AddFlags::PreserveRows
+        }
+    }
 }
 
 /// A gap's start in [`Denseg::starts`] (NCBI's -1).
@@ -657,8 +675,9 @@ impl HspAlnVec {
     /// last is before the first. A first column of -1 (the positions start right of the row's
     /// range) is none too, as the query-anchored rows' (`query_feature_columns`): there NCBI
     /// writes one byte before its feature's string (`x_SetFeatureInfo`), undefined behaviour
-    /// (NCBI BLAST+ 2.17.0 aborted in our runs, on a row of 65 columns). A minus-strand row has
-    /// none: PHI-BLAST's sequences are proteins.
+    /// (NCBI BLAST+ 2.17.0 aborted in our runs, on a row of 65 columns): an approved exception,
+    /// PD-LOSAT-NCBI-DEFECTS exception #2276. A minus-strand row has none: PHI-BLAST's sequences
+    /// are proteins.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4352-4389
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2962-2964
@@ -1198,7 +1217,7 @@ pub(crate) fn database_label(
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:210-226
 /// Whether the `-subject` record `subject` is query `query`'s own Bioseq in the query's section,
 /// whose rows `CAlnMix` tells apart by their Bioseq handles: where NCBI's scope finds a query's
-/// Bioseq for the record (`found`: `FoundShown::of_with_own` of the call's query and the record's
+/// Bioseq for the record (`found`: `FoundFrom::of_with_own` of the call's query and the record's
 /// subject index, line RG-XT item X7-6; the callers without a find give `None`), whether that is
 /// the query's own; else whether the query is one record with the subject (the same definition
 /// line and letters, `BelievedIds::shared`) and the subject has its id.
@@ -1220,7 +1239,7 @@ pub(crate) fn subject_is_query_record(
 /// search's query `query` ([`aborted_section`]; `pairwise::section_aborts` decides): where the
 /// query is one record with a subject (`BelievedIds::shared`), or where NCBI's scope finds the
 /// query's own Bioseq for a subject that the query reports (`reports_own`, of
-/// [`subject_is_query_record`] with `FoundShown::of_with_own`, line RG-XT item X7-6), asked only
+/// [`subject_is_query_record`] with `FoundFrom::of_with_own`, line RG-XT item X7-6), asked only
 /// where the scope finds a query for some record (`finds`, as a database search's
 /// `finds_queries`; false for the callers without a find).
 pub(crate) fn subject_section_asked(
@@ -1405,6 +1424,12 @@ fn unasked_merge_stop(error: aln_mix::MixError) -> io::Error {
         aln_mix::MixError::NcbiWrapsLength => {
             internal("a section whose merge NCBI BLAST+ takes a length below zero in")
         }
+        aln_mix::MixError::NcbiRunsWithoutEnd => {
+            internal("a section whose merge NCBI BLAST+ does not end in")
+        }
+        aln_mix::MixError::NcbiStepsOffStarts => {
+            internal("a section whose merge NCBI BLAST+ reads or steps outside a row's starts in")
+        }
         aln_mix::MixError::NcbiThrows(exception) => exception.into_io_error(),
     }
 }
@@ -1528,11 +1553,22 @@ pub(crate) fn write_decorated_section<W: Write + ?Sized, D: super::pairwise::Row
 ///   stops where its stream last flushed), with a read of freed memory where
 ///   `FillUnalignedRegions` replaces the last reference to a segment that `x_CreateDenseg` then
 ///   reads (`aln_mix::MixError::NcbiFreesSegment`: the rows of the widths 3 and 1 can leave a
-///   fill's start on a start of the row), or with a segment length below zero where a match's walk
-///   finds the next start before its own position (`aln_mix::MixError::NcbiWrapsLength`: NCBI then
-///   runs forever or goes on with lengths near 2^32). Those four are NCBI failures without a
-///   checkable valid result (AGENTS.md rule 3), so LOSAT refuses there (`UnreadableMergeRefusal`),
-///   after the bytes of the report before the section, which NCBI writes before its failure.
+///   fill's start on a start of the row, and the merge's cut of a segment after 0 letters frees
+///   it in the same way), with a segment length below zero where a match's walk finds the next
+///   start before its own position (`aln_mix::MixError::NcbiWrapsLength`: NCBI then runs forever
+///   or goes on with lengths near 2^32), without end where a match's walk makes segments of 0
+///   letters and stays where it is (`aln_mix::MixError::NcbiRunsWithoutEnd`), or with a read or
+///   step of a segment's start iterator that is a row's `end()`, a step back before a row's first
+///   start, or a read of a row's `end()` where the walk of a match's second row passes the first
+///   row's last start because a cut written through a segment's start iterator that names another
+///   of its starts on that row left the match's segments there shorter than the match
+///   (`aln_mix::MixError::NcbiStepsOffStarts`). Each of those six
+///   is an NCBI failure without a checkable valid result (AGENTS.md rule 3): undefined behavior
+///   (the read past the end, the free, the iterator outside the starts), a crash, a length that
+///   wraps, or no end. So LOSAT refuses there (`UnreadableMergeRefusal`), after the bytes of the
+///   report before the section, which NCBI writes before its failure. A start iterator at a row's
+///   `end()` that NCBI only stores and compares is no failure: the merge goes on with it to the
+///   section's own end (see `aln_mix::MixError::NcbiStepsOffStarts`).
 ///
 /// The merge reads the HSPs' positions and lengths only (no
 /// `fCalcScore`), so the encoding of the PSSM's sequence plays no part. A PSSM query is never one
@@ -1572,7 +1608,8 @@ pub(crate) fn write_unreadable_section<W: Write + ?Sized>(
 }
 
 /// How NCBI BLAST+ 2.17.0 ends where its merge of the HSPs of a query that its display cannot
-/// read hits undefined behavior, crashes, or wraps a segment length (`write_unreadable_section`).
+/// read hits undefined behavior, crashes, wraps a segment length, runs without end, or reads or
+/// steps outside a row's starts (`write_unreadable_section`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MergeFailure {
     /// `CObjectException` where `Build` reads past the end of a row's starts
@@ -1586,6 +1623,13 @@ pub(crate) enum MergeFailure {
     /// A segment length below zero (`aln_mix::MixError::NcbiWrapsLength`), after which NCBI runs
     /// forever or goes on with lengths near 2^32.
     Wraps,
+    /// A walk that makes segments of 0 letters and does not move
+    /// (`aln_mix::MixError::NcbiRunsWithoutEnd`): NCBI runs at the same memory without end.
+    Endless,
+    /// A read or step of a segment's start iterator that is a row's `end()`, a step back before a
+    /// row's first start, or a read of a row's `end()` by a second row's walk that passes the
+    /// first row's last start (`aln_mix::MixError::NcbiStepsOffStarts`): undefined behavior.
+    OffStarts,
 }
 
 impl MergeFailure {
@@ -1596,6 +1640,8 @@ impl MergeFailure {
             aln_mix::MixError::NcbiNullSecondRow => Some(Self::Crash),
             aln_mix::MixError::NcbiFreesSegment => Some(Self::Freed),
             aln_mix::MixError::NcbiWrapsLength => Some(Self::Wraps),
+            aln_mix::MixError::NcbiRunsWithoutEnd => Some(Self::Endless),
+            aln_mix::MixError::NcbiStepsOffStarts => Some(Self::OffStarts),
             _ => None,
         }
     }
@@ -1642,6 +1688,8 @@ impl std::fmt::Display for UnreadableMergeRefusal {
             MergeFailure::Crash => "crashes",
             MergeFailure::Freed => "reads memory that it has freed",
             MergeFailure::Wraps => "computes a segment length below zero",
+            MergeFailure::Endless => "never ends",
+            MergeFailure::OffStarts => "reads or steps outside a row's starts",
         };
         match &self.of {
             MergeOf::PssmOther(program) => write!(
@@ -1731,7 +1779,10 @@ pub(crate) fn merge_stop(hsps: &Hsps) -> io::Result<Option<MergeStop>> {
             // the other molecule, `write_unreadable_section`, is never a subject's Bioseq): input
             // that a search does not make.
             Err(
-                error @ (aln_mix::MixError::NcbiReadsPastEnd | aln_mix::MixError::NcbiWrapsLength),
+                error @ (aln_mix::MixError::NcbiReadsPastEnd
+                | aln_mix::MixError::NcbiWrapsLength
+                | aln_mix::MixError::NcbiRunsWithoutEnd
+                | aln_mix::MixError::NcbiStepsOffStarts),
             ) => return Err(unasked_merge_stop(error)),
             Err(aln_mix::MixError::Internal(what)) => return Err(internal(what)),
         }
@@ -1775,7 +1826,9 @@ pub(crate) fn section_frees(hsps: &Hsps) -> io::Result<bool> {
             Err(
                 error @ (aln_mix::MixError::NcbiNullSecondRow
                 | aln_mix::MixError::NcbiReadsPastEnd
-                | aln_mix::MixError::NcbiWrapsLength),
+                | aln_mix::MixError::NcbiWrapsLength
+                | aln_mix::MixError::NcbiRunsWithoutEnd
+                | aln_mix::MixError::NcbiStepsOffStarts),
             ) => return Err(unasked_merge_stop(error)),
             Err(aln_mix::MixError::Internal(what)) => return Err(internal(what)),
         }
@@ -2521,10 +2574,11 @@ fn display_row_data_set<D: super::pairwise::RowDecoration>(
 /// first: positions left of the row's range (the last is -1) have none, also on a subject's row.
 /// A first column of -1 (positions right of the row's range, or a first letter in an insertion)
 /// is none too: there NCBI writes one byte before its feature's string (`x_SetFeatureInfo`),
-/// undefined behaviour (NCBI BLAST+ 2.17.0 aborted in our runs, on rows of 130 columns), and
-/// none is its own result for the positions left of the row. A minus-strand row has none
-/// here: PHI-BLAST's sequences are proteins. The one test of the feature's rows
-/// (`write_feature_line`) and of its id's width (`prepare_rows`).
+/// undefined behaviour (NCBI BLAST+ 2.17.0 aborted in our runs, on rows of 130 columns):
+/// LOSAT's none there is an approved exception, PD-LOSAT-NCBI-DEFECTS exception #2276; none is
+/// also NCBI's own result for the positions left of the row. A minus-strand row has none here:
+/// PHI-BLAST's sequences are proteins. The one test of the feature's rows (`write_feature_line`)
+/// and of its id's width (`prepare_rows`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4349-4389
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2962-2964

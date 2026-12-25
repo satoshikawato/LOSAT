@@ -31,6 +31,7 @@ import OutputText from './OutputText.vue';
 import PrintedText from './PrintedText.vue';
 import RunFiles from './RunFiles.vue';
 import TabList from './TabList.vue';
+import { useKeepFocus } from './useKeepFocus';
 import { useStore } from './useStore';
 
 /**
@@ -122,6 +123,20 @@ const job = computed(() =>
   app.value.formats?.find((format) => format.alignments !== true && format.runId === props.run.snapshot.runId && format.value === value.value),
 );
 const refused = computed(() => known.value?.kind === 'refused');
+const formatSelect = ref<HTMLSelectElement>();
+const exportButton = ref<HTMLButtonElement>();
+/**
+ * The line of the output being made leaves with its Cancel (`FormatProgress`): the focus goes to Download, which made it,
+ * or to the format's select where Download cannot be pressed (the archive lost, or the output refused as it was made).
+ * The line leaves as the page is patched, before Download's `disabled`: its state decides. Download itself, made disabled
+ * under the focus as blast_formatter refuses the format that its press made, gives it to the select too, where another
+ * format is picked (useKeepFocus: the browser takes the focus of a disabled button to the page's body).
+ */
+function keepFocus(): void {
+  if (lost.value === undefined && !refused.value) exportButton.value?.focus();
+  else formatSelect.value?.focus();
+}
+useKeepFocus(exportButton, keepFocus);
 /** The value is made from the archive and is not made yet, nor being made: Download makes it (line WUX's D-33-2, 2026-12-09). */
 const notMade = computed(() => known.value === undefined && kept.value === undefined && lost.value === undefined && job.value === undefined);
 const binary = computed(() => isBinaryFormat(value.value));
@@ -217,7 +232,7 @@ watch(
       <div class="outputs-format">
         <label class="outputs-format-label" :for="`${ids}-format`">Output format</label>
         <span class="select-clip">
-          <select :id="`${ids}-format`" :value="choice?.key" data-testid="output-format" @change="chosenKey = ($event.target as HTMLSelectElement).value">
+          <select :id="`${ids}-format`" ref="formatSelect" :value="choice?.key" data-testid="output-format" @change="chosenKey = ($event.target as HTMLSelectElement).value">
             <option v-for="option in choices" :key="option.key" :value="option.key" :data-testid="`output-format-${option.key}`">{{ option.label }}</option>
           </select>
         </span>
@@ -283,8 +298,8 @@ watch(
       <p v-if="notMade" class="results-message" data-testid="outputs-not-made">Download makes this format from the search's archive.</p>
       <!-- Next to Download, whose failure it also tells; where the text would be when the text could not be read. -->
       <p v-if="lost === undefined && output.problem" class="results-message error" role="alert" data-testid="outputs-problem" :data-failed="output.failed">{{ output.problem }}</p>
-      <FormatProgress v-if="job" :key="`${job.runId}:${job.value}`" :coordinator="coordinator" :job="job" />
-      <button data-testid="export-output" :disabled="lost !== undefined || refused" @click="reader.export(run, value)">Download</button>
+      <FormatProgress v-if="job" :key="`${job.runId}:${job.value}`" :coordinator="coordinator" :job="job" @focus-lost="keepFocus" />
+      <button ref="exportButton" data-testid="export-output" :disabled="lost !== undefined || refused" @click="reader.export(run, value)">Download</button>
       <button v-if="archive" type="button" class="primary-action" data-testid="format-archive-action" @click="emit('format-archive', archive)">
         Format archive…
       </button>

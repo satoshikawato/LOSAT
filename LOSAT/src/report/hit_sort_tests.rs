@@ -72,6 +72,87 @@ fn hsp_scores_read_the_seqalign_identities() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:171-230
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1460
+/// A translated row of a plus frame whose segments run from its high end (RG-KB
+/// bf-strandless-gapped-high; the HSPs of `serial::seqalign_tests`'s
+/// `a_strandless_row_from_its_high_end_keeps_the_seq_aligns_segments`): its `Hit` ends are
+/// `CAlnMap`'s, its first segment's start above its last segment's stop, while the sorts and the
+/// Query cover read the Std-seg's `GetSeqRange`, the least and greatest nucleotide of its
+/// intervals: 3-92 of `in/bfsh_bx.asn`'s Query_2 row (NCBI BLAST+ 2.17.0: Query cover 93 % under
+/// `-sorthits 4`), 3-200 of `in/bfsh_tn.asn`'s split subject row (it sorts at 2 under
+/// `-sorthsps 4`). A row of a minus frame and blastp's protein rows of frame 1 keep their ends.
+#[test]
+fn a_row_from_its_high_end_reads_the_std_seg_range() {
+    use crate::common::GapEditOp::{Del, Sub};
+    let pairwise = |(q_start, q_end), (s_start, s_end), gap_info, frames: [Option<i8>; 2]| {
+        let mut hit = PairwiseHit::from(crate::common::Hit {
+            identity: 0.0,
+            length: 32,
+            mismatch: 0,
+            gapopen: 1,
+            q_start,
+            q_end,
+            s_start,
+            s_end,
+            e_value: 0.07,
+            bit_score: 22.7,
+            num_ident: 0,
+            query_frame: frames[0].map_or(0, i32::from),
+            query_length: 150,
+            q_idx: 0,
+            s_idx: 0,
+            raw_score: 47,
+            sort_query_offset: 0,
+            sort_query_end: 0,
+            sort_subject_offset: 0,
+            sort_subject_end: 0,
+            has_sort_offsets: false,
+            gap_info: Some(gap_info),
+            num_positives: 0,
+        });
+        hit.query_frame = frames[0];
+        hit.subject_frame = frames[1];
+        hit
+    };
+    let ranges = |hit: &PairwiseHit| {
+        let scores = HspScores::of(hit);
+        (
+            scores.query_from,
+            scores.query_to,
+            scores.query_sort_start,
+            scores.subject_from,
+        )
+    };
+    // BLASTX, query frame +3: `Query  12 ... 11`, 27 + 3 residues from its high end 92.
+    let blastx = pairwise(
+        (12, 11),
+        (759, 790),
+        vec![Sub(27), Del(2), Sub(3)],
+        [Some(3), None],
+    );
+    assert_eq!(ranges(&blastx), (2, 91, 2, 758));
+    // TBLASTN, subject frame +3: `Sbjct  102 ... 98`, 33 + 1 + 32 residues from 200.
+    let tblastn = pairwise(
+        (101, 165),
+        (102, 98),
+        vec![Sub(33), Del(1), Sub(32)],
+        [None, Some(3)],
+    );
+    assert_eq!(ranges(&tblastn), (100, 164, 100, 2));
+    // A minus-frame row: from its stop to its start.
+    let minus = pairwise(
+        (92, 3),
+        (759, 790),
+        vec![Sub(27), Del(2), Sub(3)],
+        [Some(-2), None],
+    );
+    assert_eq!(ranges(&minus), (2, 91, 2, 758));
+    // blastp: protein rows of frame 1, from start to end.
+    let blastp = pairwise((5, 40), (7, 42), vec![Sub(36)], [Some(1), Some(1)]);
+    assert_eq!(ranges(&blastp), (4, 39, 4, 6));
+}
+
 #[test]
 fn hsp_comparators_break_ties_by_e_value() {
     let a = hsp(50.0, 1e-5, 40, 50, (10, 59), 3);

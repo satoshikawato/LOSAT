@@ -138,6 +138,140 @@ fn chain_order_case_checked_against_every_history() {
     }
 }
 
+/// A chunk with more operations than its log holds hands over no log: it is taken when every
+/// bucket's reach is at most its one-thread length, and searched again on the one-thread table when
+/// not, also when its decisions would be the same. Both give NCBI's decisions and lengths, and the
+/// next chunk of the table is logged again.
+#[test]
+fn chunk_past_the_log_is_taken_or_searched_again() {
+    let b = 7;
+    let bucket = bucket_of(b);
+    // `order_case` with hits inside its first extension after it, more than the log holds; whole
+    // (the chain's order decides its last two hits) and without those two (it decides nothing).
+    let past_the_log = |hits: usize| {
+        let mut chunk = order_case(b);
+        chunk.truncate(hits);
+        let inside = hit(b + 512 * 5, 200, 1010);
+        chunk.splice(1..1, std::iter::repeat_n(inside, LOG_OPERATIONS));
+        chunk
+    };
+    let mut spec = DiagHashTable::new(0);
+    spec.offset = 3000;
+    for (hits, order_decides) in [(5, true), (3, false)] {
+        let chunk = past_the_log(hits);
+        spec.begin_spec();
+        let got: Vec<bool> = chunk.iter().map(|&h| one_hit(&mut spec, h)).collect();
+        let full = spec.spec.as_ref().unwrap();
+        assert_eq!(full.logged, 0, "a run that does not fit leaves the log");
+        assert!(full.buckets[bucket].ops.capacity() <= KEPT_CAPACITY);
+        let history = spec.end_spec();
+        assert_eq!(history.ops.capacity(), 0);
+        assert_eq!((history.buckets[0].made, history.buckets[0].reach), (2, 2));
+        for cells in 0..5u32 {
+            let mut ncbi = table_after(b, cells as i32);
+            let want: Vec<bool> = chunk.iter().map(|&h| one_hit(&mut ncbi, h)).collect();
+            let mut l = ChainLengths::new(0);
+            l.len[bucket] = cells;
+            let taken = l.take(&history).is_ok();
+            assert_eq!(taken, cells >= 2, "{cells} old cells: taken");
+            assert_eq!(got == want, taken || !order_decides, "{cells} old cells");
+            if !taken {
+                assert_eq!(l.chain_len(bucket), cells, "{cells} old cells: unchanged");
+                let mut exact = DiagHashTable::new(0);
+                exact.offset = ncbi.offset;
+                exact.begin_exact(&l);
+                let again: Vec<bool> = chunk.iter().map(|&h| one_hit(&mut exact, h)).collect();
+                assert_eq!(again, want, "{cells} old cells: searched again");
+                l.take_table(&exact);
+            }
+            assert_eq!(lengths(&l), lengths_of(&ncbi), "{cells} old cells: lengths");
+        }
+        // The next chunk of the same table has its log.
+        spec.begin_spec();
+        for h in order_case(b) {
+            one_hit(&mut spec, h);
+        }
+        let next = spec.end_spec();
+        // The run's start, five hits and three inserts.
+        assert_eq!(next.ops.len(), 9);
+    }
+}
+
+/// `hits` on tables with 0 to 4 old cells in bucket `b`: a chunk's history without them, whether
+/// the check takes it for each count, and in every case NCBI's decisions and lengths, by the check or
+/// by the search again.
+fn against_old_cells(b: i32, hits: &[Hit]) -> (ChunkHistory, Vec<bool>) {
+    let bucket = bucket_of(b);
+    let mut spec = DiagHashTable::new(0);
+    spec.offset = 3000;
+    spec.begin_spec();
+    let got: Vec<bool> = hits.iter().map(|&h| one_hit(&mut spec, h)).collect();
+    let history = spec.end_spec();
+    let mut all_taken = Vec::new();
+    for cells in 0..5u32 {
+        let mut ncbi = table_after(b, cells as i32);
+        let want: Vec<bool> = hits.iter().map(|&h| one_hit(&mut ncbi, h)).collect();
+        let mut l = ChainLengths::new(0);
+        l.len[bucket] = cells;
+        let taken = l.take(&history).is_ok();
+        if taken {
+            assert_eq!(got, want, "{cells} old cells: decisions");
+        } else {
+            let mut exact = DiagHashTable::new(0);
+            exact.offset = ncbi.offset;
+            exact.begin_exact(&l);
+            let again: Vec<bool> = hits.iter().map(|&h| one_hit(&mut exact, h)).collect();
+            assert_eq!(again, want, "{cells} old cells: searched again");
+            l.take_table(&exact);
+        }
+        assert_eq!(lengths(&l), lengths_of(&ncbi), "{cells} old cells: lengths");
+        all_taken.push(taken);
+    }
+    (history, all_taken)
+}
+
+/// The runs of a bucket (module doc, item 5): a run whose reach is at most the cells made before it
+/// leaves no operation, one that reaches further is kept with them and replayed from as many dead
+/// cells, and a hit before a closed run's end takes the log away.
+#[test]
+fn runs_of_a_bucket_keep_only_what_the_check_needs() {
+    let b = 7;
+    let at = |hits: Vec<Hit>, start: i32| -> Vec<Hit> {
+        let moved = |h: Hit| hit(h.diag, h.s_off + start, h.end + start);
+        hits.into_iter().map(moved).collect()
+    };
+    // The same run three times: the later ones find the cells of the first.
+    let repeated = [0, 2000, 4000]
+        .map(|start| at(order_case(b), start))
+        .concat();
+    let (history, taken) = against_old_cells(b, &repeated);
+    assert_eq!(history.ops.len(), 9, "the first run");
+    assert_eq!((history.buckets[0].made, history.buckets[0].reach), (2, 2));
+    assert_eq!(taken, [false, false, true, true, true]);
+    // A later run on more diagonals than the first made cells, which the order does not decide.
+    let wide: Vec<Hit> = (0..4)
+        .map(|k| hit(b + 512 * (10 + k), 100 + k, 1000 + k))
+        .chain([hit(b + 512 * 20, 1001, 1100)])
+        .collect();
+    let two = [order_case(b), at(wide, 2000)].concat();
+    let (history, taken) = against_old_cells(b, &two);
+    let starts: Vec<Op> = history
+        .ops
+        .iter()
+        .copied()
+        .filter(|op| matches!(op, Op::Run { .. }))
+        .collect();
+    assert_eq!(starts, [Op::Run { cells: 0 }, Op::Run { cells: 2 }]);
+    assert_eq!((history.buckets[0].made, history.buckets[0].reach), (4, 4));
+    assert_eq!(taken, [false, false, true, true, true]);
+    // A scan that steps back into the first run after it was closed.
+    let mut back = repeated;
+    back.push(hit(b + 512 * 6, 980, 1000));
+    let (history, taken) = against_old_cells(b, &back);
+    assert_eq!((history.ops.len(), history.buckets[0].reach), (0, u32::MAX));
+    assert_eq!(taken, [false; 5]);
+}
+
 /// A xorshift64* stream for the chunks below.
 struct Rng(u64);
 
@@ -162,6 +296,10 @@ fn chunk_hits(rng: &mut Rng, len: i32) -> Vec<Hit> {
     let mut pos = 0;
     while pos < len - 100 {
         pos += rng.below(24);
+        if rng.below(16) == 0 {
+            // Past every level: the buckets' runs end.
+            pos += 150;
+        }
         let s_off = (pos - rng.below(9)).max(0);
         let b = if rng.below(2) == 0 { 3 } else { 7 };
         let diag = b + 512 * rng.below(6);
@@ -182,12 +320,15 @@ fn chunks_checked_in_ordinal_order_give_one_thread_decisions() {
     let mut spec = DiagHashTable::new(0);
     let mut exact = DiagHashTable::new(0);
     let mut l = ChainLengths::new(0);
-    // Near the offset's limit, so that the one-thread table is emptied during the run.
-    ncbi.offset = i32::MAX / 4 - 40_000;
-    l.offset = ncbi.offset;
     let mut dto = 0i32;
     let (mut taken, mut flipped, mut resets) = (0, 0, 0);
-    for _ in 0..400 {
+    for chunk in 0..400 {
+        // Every 20th chunk starts near the limit again (a larger offset leaves the old cells
+        // dead), so the chunks after it meet an emptied table, whose short chains flip decisions.
+        if chunk % 20 == 0 {
+            ncbi.offset = i32::MAX / 4 - 5_000;
+            l.offset = ncbi.offset;
+        }
         let len = 1000 + rng.below(3000);
         let hits = chunk_hits(&mut rng, len);
         let want: Vec<bool> = hits.iter().map(|&h| one_hit(&mut ncbi, h)).collect();
@@ -231,7 +372,7 @@ fn chunks_checked_in_ordinal_order_give_one_thread_decisions() {
         );
     }
     eprintln!("taken {taken}, searched again {flipped}, tables emptied {resets}");
-    assert!(taken > 0 && resets > 0);
+    assert!(taken > 0 && flipped > 0 && resets > 0);
 }
 
 // Sequences of one to three chunks, each searched without the history on a worker's table whose

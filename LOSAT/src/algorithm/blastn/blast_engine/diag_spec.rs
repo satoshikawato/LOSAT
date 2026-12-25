@@ -10,7 +10,7 @@
 //! one-thread one (or finds that it cannot, and the chunk is searched again on the one-thread
 //! table, `begin_exact`).
 //!
-//! One-hit decisions (window 0; na_ungapped.c:798-948, LOSAT's folds `na_scan.rs`,
+//! One-hit decisions (window 0; na_ungapped.c:798-944, LOSAT's folds `na_scan.rs`,
 //! `pair_extend.rs`, `x_pair_seed.rs`, `x_pair_seed_na.rs`, which take the same steps). A hit on
 //! diagonal `d` at `s_off_pos` (offset included) reads the cell of `d` (na_ungapped.c:833-836:
 //! the first cell of `d` in the chain of its bucket, `DiagHashTable::retrieve`) and is rejected
@@ -55,7 +55,7 @@
 //! goes to the TAIL (`insert_spec`), so each chain is in the order its cells were made (rank 1 at
 //! the head). This is the one-thread chain of item 3 for any `L` at least the cells made. Per
 //! bucket it counts the cells made (`made`) and `reach`: the largest rank of the last writable
-//! cell of an insert that had two writable cells or more.
+//! cell of an insert that had two writable cells or more (in the runs of 5 that count).
 //!
 //! The check (`ChainLengths::take`), per bucket with `L` dead cells in the one-thread table:
 //! - `reach <= L`: the one-thread search writes the same cells and makes cells at the same
@@ -74,11 +74,50 @@
 //!   (`begin_exact`: `L` dead cells per bucket, NCBI's form), and that table gives the lengths
 //!   after it (`ChainLengths::take_table`).
 //!
+//! 5. A bucket's hits fall into runs: a run ends before a hit at least a word's length past every
+//!    level written in the bucket. A word starts less than its length before its scan position, so
+//!    when the scan does not step back every later hit is past those levels too, and every cell of
+//!    the bucket is dead for the rest of the chunk, as at the chunk's start (item 2). So each run
+//!    starts from a chain of dead cells: `n` here (the cells made so far, in the order of their
+//!    ranks) and `max(L, n)` in the one-thread table, and the check above holds for the run with
+//!    `max(L, n)` for `L`: the `n` dead cells here are the first `n` of its chain by rank. A run whose
+//!    reach is at most its `n` passes for every `L`: it is neither counted in `reach` nor kept in the
+//!    log. A run that is kept makes cells past its `n`, so a bucket keeps at most as many runs as it
+//!    makes cells, usually its first ones; the replay starts each from `max(L, n)` dead cells, `L`
+//!    being the length after the run before. A later hit below a closed run's levels (a scan that
+//!    steps back, over soft masks stored out of order) breaks the argument: the bucket then has
+//!    the largest reach and no log, so the chunk is searched again.
+//!
+//! The log is bounded: it holds `LOG_OPERATIONS` operations of a chunk's open and kept runs. A run
+//! that finds it full has no log, and if it would be kept its bucket hands over none. The case
+//! `reach <= L` reads no log; a bucket with `reach > L` and no log has nothing to replay, and the
+//! chunk is searched again as one whose decisions differ. Repeats need both bounds: every pair of
+//! copies gives hits that the table rejects, which save nothing, on many diagonals of a bucket at
+//! one place of the subject. Interspersed repeats are runs of their own; one long tandem array is
+//! one run.
+//!
+//! The memory it takes, beside the chains: a worker's log is at most `LOG_OPERATIONS` entries of 20
+//! bytes, at most twice that in its vectors' capacities (2.5 MiB, and `KEPT_CAPACITY` entries of
+//! each bucket, 0.6 MiB), and a chunk hands over at most `LOG_OPERATIONS` of them (1.25 MiB) and 512
+//! buckets of 20 bytes. What waits for the hand-over is then, at worst:
+//! - a database: within the bound that the waiting blocks have (`x_waiting_bytes` counts it);
+//! - a subject set: 1.26 MiB for each chunk of the 64 subjects per thread that can wait
+//!   (`X_BNSTREAM_SUBJECTS_PER_THREAD`), 81 MiB per thread for subjects of one chunk that all fill
+//!   their logs while the first of them is still searched;
+//! - a long subject: 1.26 MiB for each chunk of a batch (two per thread; with a hard-masked
+//!   database a chunk is one of the ranges of 5,000,000 letters).
+//!
 //! Buckets the chunk does not touch keep their length. When the one-thread offset reaches a
 //! quarter of the largest 4-byte integer at a chunk's end the table is emptied
 //! (blast_extend.c:174-179, run.rs `advance_diag_table_offset`): every length is 0 again
 //! (`ChainLengths::end_chunk`, which follows the one-thread offset from the chunks' lengths in
 //! ordinal order).
+//!
+//! A search again repeats what the first search did besides its hits: the counters are taken back
+//! (`take_back`), LOSAT_TIMING's times keep both searches (both took their time), and the lines of
+//! the trace, of `-verbose` and of LOSAT_DEBUG_BLASTN are written by both. An error that the first
+//! search recorded in the batch (a full hit list, a refused chunk merge, a sequence that a fetch
+//! excluded) stays recorded.
 //!
 //! Where it is used: the sequences of a database and the subjects of a subject set that the pool's
 //! workers search (`subject_passes.rs`, `OrdinalOwner`), and the chunk batches of a long subject
@@ -89,14 +128,37 @@
 //! below 0 has its own table (`neg_window.rs`) and is always searched on one thread (`run.rs`
 //! `search`), so that table has the one-thread history.
 //!
-//! Two-hit tables (dc-megablast) do not use this: with nondecreasing `s_off` and a window of 40,
-//! every stale cell is dead for the rest of the chunk, so which one an insert writes changes no
-//! decision; an old cell less than 41 letters before the chunk's start is not stale but decides as
-//! no cell.
+//! Two-hit tables (window `W` above 0: dc-megablast, and any contiguous word with `-window_size`)
+//! do not use this when the scan ranges of the chunk ascend: which stale cell an insert writes then
+//! changes no saved hit. The word has `w` letters and is found by a lookup word of `l` letters, so
+//! it starts at most `w - l` letters before its scan position, and a word scanned after one at
+//! `s_i` starts at `s_j >= s_i - (w - l)`. The insert at `s_i` takes a cell when
+//! `s_i - level > W + Delta + 1`, `Delta` being the smaller of the scan range and `W - w`
+//! (na_ungapped.c:823, 418, 939-941):
+//! - `W >= w`: `Delta >= 0`, so a stale cell has `level + W + 1 < s_i <= s_j + w - l`. Read by the
+//!   later word it is as no cell: it does not reject it (`s_j < level` is false), it is out of its
+//!   window (`s_j + w > level + W`), and it is too old for a neighbouring diagonal
+//!   (`level < s_j + w - W`). So every stale cell is dead for the rest of the chunk.
+//! - `W < w`: no neighbouring diagonal is read, every word that is not rejected is out of the
+//!   window of its cell, and only a word followed by a second one (`2w` letters that match) is
+//!   extended (`s_TypeOfWord`). A cell that rejects such a word at `s_j` ends at `s_j + 2w` or
+//!   after, or it was left by a word of the same run of matches whose extension stayed below the
+//!   cutoff. The first is not stale for an insert at `s_i <= s_j + w - l`; without the second the
+//!   word is extended to the same segment, below the cutoff again: one more extension, no hit.
+//!
+//! A cell of an earlier chunk that is not stale at the chunk's start decides as no cell too: its
+//! level is at most the offset less `W`.
+//!
+//! The exception is a database whose soft masks (`-db_soft_mask`) are stored out of order: a
+//! chunk's scan ranges are the complement of its masks in their stored order and can step back
+//! (`x_pair_seed_disc.rs` `latest_ranges_ascend`). After such a step a cell that was stale can
+//! reject a word, and which cells are left depends on the chains' lengths, as with one hit. A
+//! two-hit search of such a chunk by a pool's worker can therefore still differ from the
+//! one-thread one; nothing here checks it. (With one hit no step above needs ascending ranges.)
 
 use super::{DiagHashTable, DIAGHASH_NUM_BUCKETS};
 
-/// The bucket of a diagonal (na_ungapped.c:368, 404; run.rs `retrieve`, `insert_inl`).
+/// The bucket of a diagonal (na_ungapped.c:368, 403; run.rs `retrieve`, `insert_inl`).
 #[inline(always)]
 pub(super) fn bucket_of(diag: i32) -> usize {
     ((diag as u32).wrapping_mul(0x9E370001) % DIAGHASH_NUM_BUCKETS as u32) as usize
@@ -124,19 +186,109 @@ pub(super) enum Op {
         s_off: i32,
         window_size: i32,
     },
+    /// The start of a run whose bucket had made `cells` cells, all dead (module doc, item 5).
+    Run { cells: u32 },
 }
+
+/// A bucket of a table searched without the history.
+#[derive(Clone, Debug)]
+struct SpecBucket {
+    /// The last cell of its chain (0: none), the cells the chunk made, and its reach over the runs
+    /// that are kept.
+    tail: u32,
+    made: u32,
+    reach: u32,
+    /// The open run: the cells made before it, its reach, and whether an operation of it is not
+    /// in the log (the log was full).
+    run_made: u32,
+    run_reach: u32,
+    run_unlogged: bool,
+    /// The largest level written in the chunk, and at the end of the last closed run.
+    max_level: i32,
+    closed_level: i32,
+    /// Whether the chunk touched it, and whether it hands over no log.
+    seen: bool,
+    unlogged: bool,
+    /// The operations of the runs that are kept (the first `kept`) and of the open run.
+    kept: usize,
+    ops: Vec<Op>,
+}
+
+impl SpecBucket {
+    fn new() -> Self {
+        Self {
+            tail: 0,
+            made: 0,
+            reach: 0,
+            run_made: 0,
+            run_reach: 0,
+            run_unlogged: false,
+            max_level: i32::MIN,
+            closed_level: i32::MIN,
+            seen: false,
+            unlogged: false,
+            kept: 0,
+            ops: Vec::new(),
+        }
+    }
+
+    /// Drops the operations after the first `len`, and returns how many.
+    fn truncate(&mut self, len: usize) -> usize {
+        let dropped = self.ops.len() - len;
+        self.ops.truncate(len);
+        if self.ops.capacity() > KEPT_CAPACITY {
+            self.ops.shrink_to(KEPT_CAPACITY.max(2 * len));
+        }
+        dropped
+    }
+
+    /// The bucket hands over no log. Returns how many operations it held.
+    fn drop_log(&mut self) -> usize {
+        self.unlogged = true;
+        self.kept = 0;
+        self.truncate(0)
+    }
+
+    /// The end of the open run: kept when its reach is above the cells it started with, else
+    /// dropped. Returns how many operations left the log.
+    fn close_run(&mut self) -> usize {
+        let mut dropped = 0;
+        if self.run_reach > self.run_made {
+            self.reach = self.reach.max(self.run_reach);
+            if self.run_unlogged {
+                dropped = self.drop_log();
+            }
+            self.kept = self.ops.len();
+        } else {
+            dropped = self.truncate(self.kept);
+        }
+        self.run_made = self.made;
+        self.run_reach = 0;
+        self.run_unlogged = false;
+        self.closed_level = self.max_level;
+        dropped
+    }
+}
+
+/// The operations a chunk's log holds at most (module doc): 1.25 MiB. It sizes the form and changes
+/// no result: a bucket whose run does not fit is checked without a log. In ref_prok_rep_genomes
+/// searched with 200 draft contigs, 149,291 chunks had operations, 17,372,939 in all (116 per
+/// chunk), and only 512 of the chunks had a bucket (1,743 buckets) whose reach was above its
+/// one-thread length, the only case that reads the log.
+pub(super) const LOG_OPERATIONS: usize = 1 << 16;
+
+/// The capacity a bucket's log keeps when its operations are dropped.
+const KEPT_CAPACITY: usize = 64;
 
 /// The state of a table searched without the history (`DiagHashTable::spec`).
 pub(super) struct Spec {
-    /// Per bucket: the last cell of its chain (0: none), the cells the chunk made, its reach, and
-    /// whether the chunk touched it.
-    tail: Vec<u32>,
-    made: Vec<u32>,
-    reach: Vec<u32>,
-    seen: Vec<bool>,
-    /// The buckets the chunk touched, and its operations with their buckets.
+    buckets: Vec<SpecBucket>,
+    /// The buckets the chunk touched.
     touched: Vec<u16>,
-    ops: Vec<(u16, Op)>,
+    /// The operations in the buckets' logs (at most `LOG_OPERATIONS`).
+    logged: usize,
+    /// The word's length (`1 - window_size` of the inserts, module doc).
+    word: i32,
     /// What the chunk added to the search's counters, which a search again would count a second
     /// time.
     counts: ChunkCounts,
@@ -148,12 +300,10 @@ pub(super) struct Spec {
 impl Spec {
     fn new() -> Self {
         Self {
-            tail: vec![0; DIAGHASH_NUM_BUCKETS],
-            made: vec![0; DIAGHASH_NUM_BUCKETS],
-            reach: vec![0; DIAGHASH_NUM_BUCKETS],
-            seen: vec![false; DIAGHASH_NUM_BUCKETS],
+            buckets: vec![SpecBucket::new(); DIAGHASH_NUM_BUCKETS],
             touched: Vec::new(),
-            ops: Vec::new(),
+            logged: 0,
+            word: 0,
             counts: ChunkCounts::default(),
             chunks: Vec::new(),
         }
@@ -161,15 +311,53 @@ impl Spec {
 
     #[inline(always)]
     fn see(&mut self, bucket: usize) {
-        if !self.seen[bucket] {
-            self.seen[bucket] = true;
+        if !self.buckets[bucket].seen {
+            self.buckets[bucket].seen = true;
             self.touched.push(bucket as u16);
+        }
+    }
+
+    /// Logs an operation of the bucket's open run, or notes that the log is full.
+    #[inline(always)]
+    fn log(&mut self, bucket: usize, op: Op) {
+        let b = &mut self.buckets[bucket];
+        if b.unlogged || b.run_unlogged {
+            return;
+        }
+        // A run's first operation comes after its start.
+        let starts = b.ops.len() == b.kept;
+        if self.logged + usize::from(starts) < LOG_OPERATIONS {
+            if starts {
+                b.ops.push(Op::Run { cells: b.run_made });
+                self.logged += 1;
+            }
+            b.ops.push(op);
+            self.logged += 1;
+        } else {
+            b.run_unlogged = true;
+            self.logged -= b.truncate(b.kept);
+        }
+    }
+
+    /// A hit of the bucket at `s_off_pos`: ends the open run when it is past every level by a
+    /// word's length (module doc, item 5).
+    #[inline(always)]
+    fn at_hit(&mut self, bucket: usize, s_off_pos: i32) {
+        self.see(bucket);
+        let b = &mut self.buckets[bucket];
+        if s_off_pos < b.closed_level {
+            b.reach = u32::MAX;
+            self.logged -= b.drop_log();
+        } else if b.max_level > b.closed_level && s_off_pos >= b.max_level.saturating_add(self.word)
+        {
+            self.logged -= b.close_run();
         }
     }
 }
 
 /// What a bucket's search without the history hands over: the cells it made, its reach, and the
-/// range of its operations in `ChunkHistory::ops` (empty when its reach is 0).
+/// range of its operations in `ChunkHistory::ops` (empty when its reach is 0, or when it hands
+/// over no log).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct BucketHistory {
     pub(super) bucket: u16,
@@ -225,8 +413,9 @@ impl super::database::XWaitingBytes for ChunkEnd {
     }
 }
 
-/// The check found a decision of the chunk that the one-thread table does not make: the chunk is
-/// searched again on that table (`DiagHashTable::begin_exact`).
+/// The check found a decision of the chunk that the one-thread table does not make, or cannot
+/// tell without a bucket's log: the chunk is searched again on that table
+/// (`DiagHashTable::begin_exact`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Flip;
 
@@ -285,7 +474,8 @@ impl ChainLengths {
     }
 
     /// The check of a chunk searched without the history (the module doc): `Ok` when its decisions
-    /// are the one-thread table's, with the lengths after it; `Flip` (lengths unchanged) when not.
+    /// are the one-thread table's, with the lengths after it; `Flip` (lengths unchanged) when not,
+    /// or when a bucket needs a log that it does not hand over.
     /// The caller then ends the chunk (`end_chunk`) with its length.
     pub(super) fn take(&mut self, history: &ChunkHistory) -> Result<(), Flip> {
         let mut after = Vec::with_capacity(history.buckets.len());
@@ -293,8 +483,10 @@ impl ChainLengths {
             let dead = self.len[b.bucket as usize];
             let len = if b.reach <= dead {
                 dead.max(b.made)
+            } else if b.ops_start == b.ops_end {
+                return Err(Flip);
             } else {
-                replay(dead, &history.ops[b.ops_start as usize..b.ops_end as usize])?
+                replay(dead, &history.ops[b.ops_start as usize..b.ops_end as usize])?.max(b.made)
             };
             after.push(len);
         }
@@ -424,14 +616,19 @@ pub(super) fn take_back(chunks: &[ChunkEnd], batch: &super::prelim_subject::Prel
     }
 }
 
-/// A bucket's operations on its one-thread chain of `dead` dead cells (module doc, item 3): the
-/// chain's length after them, or `Flip` at the first hit whose decision differs from the logged
+/// A bucket's kept runs on its one-thread chain of `dead` dead cells (module doc, items 3 and 5):
+/// the chain's length after them, or `Flip` at the first hit whose decision differs from the logged
 /// one.
 fn replay(dead: u32, ops: &[Op]) -> Result<u32, Flip> {
     // The chain from its head: (diagonal, level).
     let mut chain: Vec<(i32, i32)> = vec![(DEAD_DIAG, DEAD_LEVEL); dead as usize];
     for op in ops {
         match *op {
+            Op::Run { cells } => {
+                let len = chain.len().max(cells as usize);
+                chain.clear();
+                chain.resize(len, (DEAD_DIAG, DEAD_LEVEL));
+            }
             Op::Hit {
                 diag,
                 s_off_pos,
@@ -508,39 +705,35 @@ impl DiagHashTable {
             .spec
             .as_deref_mut()
             .expect("end_spec on a table that is not searched without the history");
-        let reach = &spec.reach;
-        spec.ops.retain(|&(bucket, _)| reach[bucket as usize] > 0);
-        // A stable sort: each bucket's operations stay in the order of the search.
-        spec.ops.sort_by_key(|&(bucket, _)| bucket);
         spec.touched.sort_unstable();
+        for &bucket in &spec.touched {
+            spec.logged -= spec.buckets[bucket as usize].close_run();
+        }
         let mut history = ChunkHistory {
             buckets: Vec::with_capacity(spec.touched.len()),
-            ops: Vec::with_capacity(spec.ops.len()),
+            ops: Vec::with_capacity(spec.logged),
         };
-        let mut at = 0;
         for &bucket in &spec.touched {
-            let b = bucket as usize;
-            let start = at;
-            while at < spec.ops.len() && spec.ops[at].0 == bucket {
-                history.ops.push(spec.ops[at].1);
-                at += 1;
-            }
+            let b = &mut spec.buckets[bucket as usize];
+            let start = history.ops.len();
+            history.ops.extend_from_slice(&b.ops);
             history.buckets.push(BucketHistory {
                 bucket,
-                made: spec.made[b],
-                reach: spec.reach[b],
+                made: b.made,
+                reach: b.reach,
                 ops_start: start as u32,
-                ops_end: at as u32,
+                ops_end: history.ops.len() as u32,
             });
-            spec.tail[b] = 0;
-            spec.made[b] = 0;
-            spec.reach[b] = 0;
-            spec.seen[b] = false;
-            self.backbone[b] = 0;
+            b.truncate(0);
+            *b = SpecBucket {
+                ops: std::mem::take(&mut b.ops),
+                ..SpecBucket::new()
+            };
+            self.backbone[bucket as usize] = 0;
         }
-        debug_assert_eq!(at, spec.ops.len());
+        debug_assert_eq!(history.ops.len(), spec.logged);
+        spec.logged = 0;
         spec.touched.clear();
-        spec.ops.clear();
         self.occupancy = 1;
         history
     }
@@ -595,6 +788,16 @@ impl DiagHashTable {
         }
     }
 
+    /// The end of a chunk that never reads the table and is never searched again (one that a
+    /// megablast index covers, `mb_index_seeds.rs`), on a table searched without the history: what
+    /// it noted (`note_saved`, `note_gapped`) belongs to no `ChunkEnd`. Nothing on any other table.
+    #[inline]
+    pub(super) fn drop_counts(&mut self) {
+        if let Some(spec) = self.spec.as_deref_mut() {
+            spec.counts = ChunkCounts::default();
+        }
+    }
+
     /// A chunk's scan (LOSAT_TIMING's count), on a table searched without the history; nothing on
     /// any other table.
     #[inline]
@@ -628,15 +831,15 @@ impl DiagHashTable {
     pub(super) fn note_hit(&mut self, diag: i32, s_off_pos: i32, last_hit: i32) {
         if let Some(spec) = self.spec.as_deref_mut() {
             let bucket = bucket_of(diag);
-            spec.see(bucket);
-            spec.ops.push((
-                bucket as u16,
+            spec.at_hit(bucket, s_off_pos);
+            spec.log(
+                bucket,
                 Op::Hit {
                     diag,
                     s_off_pos,
                     rejected: s_off_pos < last_hit,
                 },
-            ));
+            );
         }
     }
 
@@ -661,15 +864,18 @@ impl DiagHashTable {
             .expect("insert_spec on a table that is not searched without the history");
         spec.see(bucket);
         spec.counts.extended += 1;
-        spec.ops.push((
-            bucket as u16,
+        spec.word = 1 - window_size;
+        spec.log(
+            bucket,
             Op::Insert {
                 diag,
                 level,
                 s_off,
                 window_size,
             },
-        ));
+        );
+        let b = &mut spec.buckets[bucket];
+        b.max_level = b.max_level.max(level);
         let mut index = self.backbone[bucket];
         let mut rank = 0u32;
         let mut first = 0u32;
@@ -687,9 +893,8 @@ impl DiagHashTable {
             index = cell.next;
         }
         if first != 0 {
-            if spec.reach[bucket] < last_rank {
-                spec.reach[bucket] = last_rank;
-            }
+            let b = &mut spec.buckets[bucket];
+            b.run_reach = b.run_reach.max(last_rank);
             let cell = &mut self.chain[first as usize];
             cell.diag = diag;
             cell.level = level;
@@ -709,14 +914,15 @@ impl DiagHashTable {
         cell.hit_len = hit_len;
         cell.hit_saved = hit_saved;
         cell.next = 0;
-        let tail = spec.tail[bucket];
+        let b = &mut spec.buckets[bucket];
+        let tail = b.tail;
         if tail == 0 {
             self.backbone[bucket] = cell_index;
         } else {
             self.chain[tail as usize].next = cell_index;
         }
-        spec.tail[bucket] = cell_index;
-        spec.made[bucket] += 1;
+        b.tail = cell_index;
+        b.made += 1;
         self.occupancy = self.occupancy.saturating_add(1);
         true
     }

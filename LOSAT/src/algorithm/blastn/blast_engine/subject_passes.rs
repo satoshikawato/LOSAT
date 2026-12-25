@@ -480,8 +480,9 @@ impl SubjectPasses<'_> {
                 // hash without the history of the one-thread table, and the hand-over in subject order
                 // makes each subject's decisions that table's (`OrdinalOwner::search_again`,
                 // `diag_spec.rs`); the one-thread loop keeps its table from one subject to the next, as
-                // NCBI's does. The diagonal array (queries of at most 8,000 letters), two-hit tables and
-                // the traceback pass (no scan) are the same whatever came before.
+                // NCBI's does. The diagonal array (queries of at most 8,000 letters), two-hit tables
+                // (`diag_spec.rs`: a subject's scan ranges ascend) and the traceback pass (no scan)
+                // give the same hits whatever came before.
                 let unordered_hash =
                     scan.is_some_and(|scan| scan.window_size == 0 && !scan.use_array_indexing);
                 let new_worker_state = || {
@@ -771,7 +772,8 @@ impl SubjectPasses<'_> {
                 // order makes each sequence's decisions that table's (`OrdinalOwner::hand_over`,
                 // `diag_spec.rs`); the one-thread loop keeps its table from one sequence to the
                 // next, as NCBI's does. The diagonal array (queries of at most 8,000 letters) and
-                // two-hit tables are the same whatever came before (`diag_spec.rs`).
+                // two-hit tables give the same hits whatever came before, two-hit tables except
+                // where stored soft masks are out of order (`diag_spec.rs`).
                 let unordered_hash = scan.window_size == 0 && !scan.use_array_indexing;
                 let new_scratch = |used: database::ScratchUse| {
                     let mut state = self.new_scratch();

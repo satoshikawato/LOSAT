@@ -33,7 +33,8 @@
 //!   history from other first sequences. The one-hit diagonal hash carries the chains of earlier
 //!   sequences into a sequence's decisions: a worker searches without them, and the merge checks
 //!   each sequence against NCBI's one-thread table in ordinal order and searches it again on that
-//!   table when its decisions differ (`diag_spec.rs`; `DbOwner::hand_over` in `subject_passes.rs`);
+//!   table when its decisions differ (`diag_spec.rs`; `OrdinalOwner::hand_over` in
+//!   `subject_passes.rs`);
 //! - the round's results are merged in ordinal order (blast_engine.c:1553-1554; the sequences that
 //!   keep nothing change no hit list), so the hit lists receive the one-thread order's updates. No
 //!   floating-point operation changes order: each sequence's kernel and each update are the

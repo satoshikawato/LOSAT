@@ -1367,7 +1367,8 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
                     // A worker searches its chunks on a one-hit diagonal hash without the history
                     // of the one-thread table, and the merge in chunk order makes each chunk's
                     // decisions that table's (`diag_spec.rs`). The diagonal array and two-hit
-                    // tables are the same whatever came before.
+                    // tables give the same hits whatever came before, two-hit tables except where
+                    // stored soft masks are out of order (`diag_spec.rs`).
                     let unordered_hash = scan.window_size == 0 && !scan.use_array_indexing;
                     let new_scratches = || {
                         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:991-1041

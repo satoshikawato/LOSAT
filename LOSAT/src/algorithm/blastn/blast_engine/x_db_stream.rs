@@ -48,7 +48,7 @@
 //!   `map_init`). The one-hit diagonal hash carries the chains of earlier sequences into a
 //!   sequence's decisions: a worker searches without them, and the merge checks each sequence
 //!   against NCBI's one-thread table in ordinal order and searches it again on that table when
-//!   its decisions differ (`diag_spec.rs`; `DbOwner::hand_over` in `subject_passes.rs`);
+//!   its decisions differ (`diag_spec.rs`; `OrdinalOwner::hand_over` in `subject_passes.rs`);
 //! - a block that fails stops the hand-over: the first error in ordinal order is returned after
 //!   the results of every block before it are merged (as a round returns the first error of the
 //!   round after merging the blocks before it), and blocks that are not claimed yet are not

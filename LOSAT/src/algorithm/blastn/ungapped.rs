@@ -28,6 +28,13 @@ pub struct ReevaluatedUngapped {
 /// first letter of the HSP's context (NCBI's `query_start`); `subject` is the subject in BLASTNA.
 /// Returns `None` when the HSP is to be deleted (its best score is below `cutoff_score`).
 ///
+/// `subject` has no sentinel bytes. An HSP can pass its end: a `-db_hard_mask` chunk, or a
+/// `-db_soft_mask` word, that ends in the last packed byte's letters past the sequence. NCBI then
+/// reads the sentinel after the last letter, which scores `INT4_MIN / 2` against every query
+/// letter: the sum starts over there and the best stretch stays, or is dropped if it is below the
+/// cutoff. The walk here ends at the last letter, which gives the same HSP.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:1122-1127
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:676-735
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:440-484 (`s_UpdateReevaluatedHSP`
 /// with `gapped` false)
@@ -40,6 +47,7 @@ pub fn reevaluate_with_ambiguities_ungapped(
     cutoff_score: i32,
     matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE],
 ) -> Option<ReevaluatedUngapped> {
+    let hsp_length = hsp_length.min(subject.len().saturating_sub(s_offset));
     let mut score: i32 = 0;
     let mut sum: i32 = 0;
     let (mut best_q_start, mut best_q_end, mut current_q_start) = (q_offset, q_offset, q_offset);

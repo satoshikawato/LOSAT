@@ -309,7 +309,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
         // EXPERIMENT (LOSAT_X_BNEXTFIRST): the word, before the context (the subject's bound of
         // the check below first, as there).
         let x_word = if EXT_FIRST {
-            if kmer_start + lut_word_length > s_len {
+            if kmer_start + lut_word_length > s_range {
                 continue;
             }
             let Some(found) = word_extend_pair(
@@ -357,7 +357,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
 
         // Skip only if sequences are too short for lut_word_length match
         // (word_length check happens in extension phase)
-        if q_off0 + lut_word_length > q_context_end || kmer_start + lut_word_length > s_len {
+        if q_off0 + lut_word_length > q_context_end || kmer_start + lut_word_length > s_range {
             continue;
         }
 
@@ -538,7 +538,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:41-69 (s_MBLookup)
         let mut is_seed_masked = |s_pos: usize, q_pos: usize| -> bool {
-            if s_pos + lut_word_length > s_len {
+            if s_pos + lut_word_length > s_range {
                 return true;
             }
             let kmer = mask_lookup_index(
@@ -925,7 +925,7 @@ pub(super) struct LutHit {
 ///
 /// Preconditions, which the caller (`extend_offset_pairs`) checks before the call: the hit is
 /// dropped unless `q_off0 + lut_word_length <= q_context_end` and `kmer_start + lut_word_length <=
-/// s_len`, and `s_range` is at most the subject's length. The unchecked reads of the packed
+/// s_range`, and `s_range` is at most the letters of the packed subject. The unchecked reads of the packed
 /// subject and of the sentinel query buffer below rely on them.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1093-1095,1120-1124,1138-1144

@@ -376,7 +376,7 @@ pub(super) fn extend_offset_pairs(
         let ctx = &scan.query_contexts[context_idx];
         let q_context_start = ctx.query_offset as usize;
         let q_context_end = q_context_start + ctx.len;
-        if q_off0 + lut_word_length > q_context_end || kmer_start + lut_word_length > s_len {
+        if q_off0 + lut_word_length > q_context_end || kmer_start + lut_word_length > s_range {
             continue;
         }
         let Some((q_ext_start, s_ext_start, _, _)) = word_extend_pair(
@@ -400,7 +400,7 @@ pub(super) fn extend_offset_pairs(
             continue;
         };
         let mut is_seed_masked = |s_pos: usize, q_pos: usize| -> bool {
-            if s_pos + lut_word_length > s_len {
+            if s_pos + lut_word_length > s_range {
                 return true;
             }
             let kmer = mask_lookup_index(

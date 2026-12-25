@@ -1260,7 +1260,8 @@ fn scan_subject_kmers_range_mb_any<F>(
 ) where
     F: FnMut(usize, u64) -> bool,
 {
-    if subject_len < lut_word_length || !(9..=12).contains(&lut_word_length) {
+    // (as `scan_subject_kmers_range`: a masked subject's range can end past its length)
+    if (!subject_masked && subject_len < lut_word_length) || !(9..=12).contains(&lut_word_length) {
         return;
     }
 
@@ -2471,10 +2472,12 @@ fn scan_subject_kmers_range<F>(
 ) where
     F: FnMut(usize, u64) -> bool,
 {
-    if subject_len < lut_word_length || lut_word_length == 0 {
+    // (a masked subject's range can end in the last packed byte's letters past its length; its
+    // caller gives ranges inside the packed letters)
+    if lut_word_length == 0 || start > end {
         return;
     }
-    if start > end || start + lut_word_length > subject_len {
+    if !subject_masked && start + lut_word_length > subject_len {
         return;
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:165-176

@@ -187,14 +187,14 @@ pub(super) fn fold_two_hit_reg<const PT: bool, const TOW: bool>(
 fn word_of(x: &Inputs<'_>, seed: &Seed, check_double: bool) -> (u8, usize, usize, usize) {
     let two_stage = x.two_stage;
     let lut_word_length = two_stage.lut_word_length();
-    let s_len = x.s_len;
+    let s_range = seed.s_range as usize;
     let search_seq_packed = x.search_seq_packed;
     let ctx = &x.query_contexts[seed.context as usize];
     let q_context_end = ctx.query_offset as usize + ctx.len;
     let query_mask = ctx.masks.as_slice();
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:41-69 (s_MBLookup)
     let mut is_seed_masked = |s_pos: usize, q_pos: usize| -> bool {
-        if s_pos + lut_word_length > s_len {
+        if s_pos + lut_word_length > s_range {
             return true;
         }
         let kmer = mask_lookup_index(
@@ -212,7 +212,7 @@ fn word_of(x: &Inputs<'_>, seed: &Seed, check_double: bool) -> (u8, usize, usize
         seed.s as usize,
         !query_mask.is_empty(),
         q_context_end,
-        seed.s_range as usize,
+        s_range,
         two_stage.word_length(),
         lut_word_length,
         check_double,

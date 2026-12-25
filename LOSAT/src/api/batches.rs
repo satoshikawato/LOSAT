@@ -252,11 +252,13 @@ pub struct Batches<'a> {
 /// ends such a run with exit status 6 after its reports. A batch in which the run ends with exit status 0 and no message (a database header
 /// record that ends before NCBI's read enters its elements, which NCBI's search programs take as
 /// the end of the run) is the last: it has no HSPs and carries its diagnostics (with the first
-/// batch, the run's own), what the command line writes to its standard error up to that end. A batch is searched by one `run_local` call, each with its own thread pool of
-/// `-num_threads` threads. Of a database, the batches of BLASTP, psiblast and BLASTN read the
-/// database that the first opened (the call's, `api::held`; BLASTN's mixer's size opens it for the
-/// first batch), as the command line's batches read its run's one opening; the other programs'
-/// batches open it again (line LIB-SESSION, later steps). Each
+/// batch, the run's own), what the command line writes to its standard error up to that end. A batch is searched by one `run_local` call; the batches of
+/// one call share one thread pool of `-num_threads` threads, which the call holds from its first
+/// batch to its end (on a thread of its own; none with 1 thread), as the formats of one `run`
+/// share theirs. Of a database, the batches of BLASTP, psiblast and BLASTN read the database that
+/// the first opened (the call's, `api::held`; BLASTN's mixer's size opens it for the first batch),
+/// as the command line's batches read its run's one opening; the other programs' batches open it
+/// again (line LIB-SESSION, later steps). Each
 /// batch reads the taxonomy database again, so what NCBI writes once per run about it comes with
 /// every batch that reads one.
 pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches<'a>, Error> {
@@ -785,7 +787,12 @@ impl Iterator for Batches<'_> {
         }
         let (range, reached) = self.next_range();
         self.next_query = range.end;
-        let batch = self.search_batch(range, !reached);
+        // Every batch of the call runs on the call's one pool (`CallStart::pool`).
+        let batch = self
+            .start
+            .pool()
+            .run(|| self.search_batch(range, !reached))
+            .unwrap_or_else(|error| Err(Error::search(&error)));
         self.searched_one = true;
         // A run that ends with an error keeps it (`RunLog::end`).
         self.log_end_due &= batch.is_ok();

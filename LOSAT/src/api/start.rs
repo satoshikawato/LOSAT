@@ -179,6 +179,14 @@ pub(crate) struct CallStart {
     /// (`BlastpDatabase::open_held`, `give_back`), so a search that panics drops the database it
     /// read and the slot holds only a database that no search was reading.
     databases: std::panic::AssertUnwindSafe<super::held::HeldDatabases>,
+    /// The call's thread pool of `-num_threads` threads (`utils::threading::HeldPool`), which
+    /// every batch of `run_batches` searches on: its pool thread starts at the first batch (none
+    /// with 1 thread) and ends with the call. `run`, `run_collect` and `run_to_file` do not use
+    /// it: their one `with_run_pool` on the caller's thread is the call's one pool.
+    /// `AssertUnwindSafe`: a call that panics on the pool thread gives its panic back to its
+    /// caller (`PoolHandle::run`) after the pool's work has ended, and the pool serves the next
+    /// call as before.
+    pool: std::panic::AssertUnwindSafe<crate::utils::threading::HeldPool>,
     /// Whether a post of the start (the configuration load's) to the file of `-logfile` failed
     /// (`DiagTarget::write_failed`), which the run's end reads (`RunLog::end`) where the run does
     /// not keep the target (`log`).
@@ -277,6 +285,10 @@ impl CallStart {
                 .then_some(started.target)
                 .filter(|target| !matches!(target, DiagTarget::Stderr)),
             dry_run: search.dry_run(),
+            pool: std::panic::AssertUnwindSafe(crate::utils::threading::HeldPool::new(
+                super::run::num_threads(&command),
+                program,
+            )),
             command: std::panic::AssertUnwindSafe(command),
             diag,
             databases: Default::default(),
@@ -314,6 +326,12 @@ impl CallStart {
     /// without them.
     pub(crate) fn settings(&self) -> ApplicationSettings {
         self.settings.clone()
+    }
+
+    /// Where the call's next batch runs (`HeldPool::handle`): on the call's pool thread, or in
+    /// place with 1 thread.
+    pub(super) fn pool(&mut self) -> crate::utils::threading::PoolHandle {
+        self.pool.handle()
     }
 
     /// The call's databases, which every search of the call reads (`api::held`).

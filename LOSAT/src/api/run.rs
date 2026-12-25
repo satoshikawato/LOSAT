@@ -547,7 +547,7 @@ pub(super) fn query_range_of(command: &Commands) -> Option<SequenceRange> {
 }
 
 /// `-num_threads` of the program's arguments.
-fn num_threads(command: &Commands) -> usize {
+pub(super) fn num_threads(command: &Commands) -> usize {
     match command {
         Commands::Blastp(a) => a.num_threads,
         Commands::Tblastn(a) => a.num_threads,

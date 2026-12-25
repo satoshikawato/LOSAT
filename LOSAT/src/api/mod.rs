@@ -77,9 +77,10 @@
 //!   tool's and that of a start that ends the program lose their last ones; LOSAT's own refusals
 //!   have no `Error: `; text that a search writes before the failure is not in it).
 //! - `-num_threads` is an option like any other, checked as on the command line. A search of
-//!   two or more threads builds its own thread pool for the call and cannot start from inside
-//!   a Rayon worker; one of one thread can. Searches may run on several threads of a process at
-//!   once; each has its own pool and its own outputs.
+//!   two or more threads builds its own thread pool for the call (`run_batches`: one for all the
+//!   batches of the call, on a thread of its own that ends with the iterator) and cannot start
+//!   from inside a Rayon worker; one of one thread can. Searches may run on several threads of a
+//!   process at once; each has its own pool and its own outputs.
 //! - A call of a BLASTP, psiblast or BLASTN search of a database opens the database once: the searches
 //!   of its formats, of an archive alone and its query batches ([`run_batches`]) read that one
 //!   opening, as the command line's run reads one opening for all its query batches.

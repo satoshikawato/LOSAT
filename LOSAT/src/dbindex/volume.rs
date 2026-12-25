@@ -144,6 +144,9 @@ impl IndexVolume {
     /// `CheckIndexEndianness` throws for one over 15, whatever the size: [`BadHeader`]) and the
     /// volume read (`read`). `Err` says why LOSAT does not read it, with NCBI's exception where
     /// NCBI's load throws one ([`Unread`]).
+    /// NCBI's stream opens a directory or waits for a FIFO's writer, as `File::open` does; the
+    /// search reaches only regular files here, as NCBI's does: each index volume is found by
+    /// `SeqDB_ResolveDbPath`, whose test is that of a regular file (`Database::resolve_db_path`).
     pub(crate) fn open(path: &Path) -> Result<IndexVolume, Unread> {
         let thrown = |site: ThrowSite, message: &str, why: String| Unread {
             why,

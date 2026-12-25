@@ -777,7 +777,7 @@ pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>, C: Classes = No
     /// element stated as `NULL`, `next_element`): when not, no part of it holds one
     /// (`view::V::holds_null_element` is false for each, `ObjectStream::null_element_read`).
     null_element: bool,
-    /// What the reader saw of the Seq-ids kept in the object being read (`shared_id`,
+    /// What the reader saw of the Seq-ids kept in the object being read (`note_pir_or_prf`,
     /// `ObjectStream::seq_ids_read`).
     seq_ids: SeqIdsRead,
     /// Whether `CSeq_descr::PostRead` notes any `AutodefOptions` `User-object` in the object being

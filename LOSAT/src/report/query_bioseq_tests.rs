@@ -7304,7 +7304,7 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
 // A `-subject` record that is the same record as a query (NCBI 2.17.0: `psiblast -query
 // (gb|KCW91004.1|, gb|KCW91004|) -subject (gb|KCW91004|) -parse_deflines` shows the first query in
 // the record's place): a find of the query of an earlier batch that the record's id finds
-// weakly, refused from the identical query's batch on.
+// weakly, refused; so with a later query of the record's id and other contents.
 #[test]
 fn a_subject_record_identical_to_a_later_query_is_a_find_of_an_earlier_one() {
     use crate::blastinput::app::Program;
@@ -7326,16 +7326,15 @@ fn a_subject_record_identical_to_a_later_query_is_a_find_of_an_earlier_one() {
     let table = || FoundWriter::Table(None);
     let named = || words("gb|KCW91004.1|", "BLASTP");
     for (queries, expected) in [
-        // The batches before the identical query's show the first query; the run stops there.
+        // Refused at the found query's batch, of the first batch or a later one.
         (
             "gb|KCW91004.1| / =gb|KCW91004|",
-            Err((Some(1), vec![4], named())),
+            Err((Some(0), vec![], named())),
         ),
         (
-            "gb|KCW91004.1| lcl|qa / lcl|qb / =gb|KCW91004|",
-            Err((Some(3), vec![4], named())),
+            "lcl|qa gb|KCW91004.1| / lcl|qb / =gb|KCW91004|",
+            Err((Some(1), vec![], named())),
         ),
-        // No query of the first batch finds it: refused at the found query's batch.
         (
             "lcl|qa / gb|KCW91004.1| / =gb|KCW91004|",
             Err((Some(1), vec![], named())),
@@ -7350,7 +7349,7 @@ fn a_subject_record_identical_to_a_later_query_is_a_find_of_an_earlier_one() {
         // batch or of one before, it is the find itself.
         (
             "gb|KCW91004.1| / gb|KCW91004|",
-            Err((Some(1), vec![4], named())),
+            Err((Some(0), vec![], named())),
         ),
         ("gb|KCW91004.1| gb|KCW91004|", Ok(vec![4])),
         ("gb|KCW91004| / gb|KCW91004.1|", Ok(vec![4])),

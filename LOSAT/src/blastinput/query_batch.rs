@@ -1363,12 +1363,16 @@ impl SubjectFinds {
     /// The scope's first lookup of a record decides for the run. Where a query with the record's id
     /// itself is of a later batch than another query, which the lookup finds weakly (an accession
     /// with a version for the record's without one), NCBI's lookup meets that other query first and
-    /// keeps it (`QueryFinds::record_hidden`): the record is a find of it, judged as above, in the
-    /// batches before the later query's, whatever that query's contents. From the later query's
-    /// batch on NCBI also searches and shows that query as the other one, which LOSAT does not: the
-    /// find is refused there (`RefusedFind::query` the later query's number). `same_batch(a, b)`,
-    /// with `read`: whether the queries `a < b` of the scope are of one batch, or were judged at
-    /// the batch of `b` before.
+    /// keeps it (`QueryFinds::record_hidden`): the record is a find of it in the batches before the
+    /// later query's, whatever that query's contents, and from that batch on NCBI also searches and
+    /// shows the later query as the other one, which LOSAT does not. Such a find is refused, naming
+    /// the other query (`RefusedFind::query`). A run that resolves each batch once it is read
+    /// (BLASTN, TBLASTX, BLASTX) has reported the batches before by then, with the find, and stops
+    /// at the later query's; one that reads its queries before it searches
+    /// (`QueryBatches::resolve_run_finds`) stops at the other query's batch, before it reports one
+    /// with the find: its reports ask the run's scope, which holds the later query already.
+    /// `same_batch(a, b)`, with `read`: whether the queries `a < b` of the scope are of one batch,
+    /// or were judged at the batch of `b` before.
     ///
     /// A record that is the same record as a query read (`Collision::Shared`) is otherwise that
     /// query's, shows as itself, and is no find, but where the scope finds it weakly alone: the
@@ -1426,16 +1430,16 @@ impl SubjectFinds {
                 continue;
             }
             let ids = subject.bioseq_ids();
-            // The number of the query of a later batch that has the record's id itself, in whose
-            // batch and after it the find is refused (0: in every batch of the call).
-            let mut later = None;
+            // Whether a query of a later batch than the found one's has the record's id itself (in
+            // a call after others: may have).
+            let mut later = false;
             let met = match scope.collision(ids, "subject") {
                 Collision::None => continue,
                 Collision::Shared(_) if read.start == 0 => {
                     let Some(id) = scope.finds_weakly(ids) else {
                         continue;
                     };
-                    later = Some(0);
+                    later = true;
                     id
                 }
                 met => {
@@ -1449,13 +1453,13 @@ impl SubjectFinds {
                     };
                     if let Some(hidden) = hidden {
                         found = Some(hidden.find);
-                        later = Some(hidden.hider);
+                        later = true;
                     }
                     match met {
                         Collision::Differs { id } => id,
                         // Without a weak find the record is its identical query. (With one that
                         // nothing hides, the scope does not hold the identical query.)
-                        _ if !weak && later.is_none() => continue,
+                        _ if !weak && !later => continue,
                         _ => 0,
                     }
                 }
@@ -1501,7 +1505,7 @@ impl SubjectFinds {
                     query,
                 );
             let refused = unseen
-                || (later.is_some() && read.start == 0)
+                || later
                 || first.is_some_and(|first| first >= read.start)
                 || (mapper
                     && query.is_some_and(|query| {
@@ -1509,25 +1513,16 @@ impl SubjectFinds {
                     }))
                 || (own && ((archive && !archived) || refuses_own))
                 || (!own && refuses_display);
-            // Where the run stops for the record: at the found query, else at the later query with
-            // the record's id itself.
-            let stop = if refused {
-                Some(first)
-            } else {
-                later.map(Some)
-            };
-            if let Some(query) = stop {
+            if refused {
                 // A find of none numbered is the first query's; of one query's finds, the first
                 // record's.
                 let earliest = |query: Option<usize>| query.unwrap_or(0);
                 if refusal
                     .as_ref()
-                    .is_none_or(|&(kept, _)| earliest(query) < earliest(kept))
+                    .is_none_or(|&(kept, _)| earliest(first) < earliest(kept))
                 {
-                    refusal = Some((query, named.clone()));
+                    refusal = Some((first, named));
                 }
-            }
-            if refused {
                 continue;
             }
             debug_assert!(resolved.finds.last().is_none_or(|&last| last < index));
@@ -3917,7 +3912,9 @@ impl QueryBatches {
     /// find stops the run at the batch of its found query, as the read's refusal of the record did
     /// there, after the reports of the batches before, which write the other records' finds
     /// (`stop_at_refused_find`; line RG-XT item X7-6): a record found as a query of a later batch
-    /// than the first is refused there, and shows as itself in the batches before.
+    /// than the first is refused there, and shows as itself in the batches before; one whose id a
+    /// query of a later batch has itself stops the run at the found query's batch, not at that
+    /// one's (`SubjectFinds::resolve`).
     ///
     /// Each format of the run is judged as its command line alone (`query_bioseq::per_format`,
     /// line RG item X7-2h; `refusals`, 1:1 with `writers.writers`): a refusal that the reports'

@@ -22,9 +22,10 @@ class LosatError(Exception):
     query, writes nothing before that error, unless its start or what it reads before that input
     writes something or fails first (a malformed line of `.ncbirc`, a `-conffile` that does not
     load, an `-outfmt` value that it refuses, a `-db` taxid or seqid list, the reader's warnings
-    of the subject records): there the exception is not the command line's. A tool writes its
-    refusal of an option to its diagnostics (`diagnostics_bytes`). What they hold depends on the
-    call, not on the class of the exception."""
+    of the subject records; a `-logfile` file, which it opens first and where tblastx writes the
+    error): there the exception is not the command line's. A tool writes its refusal of an option
+    to its diagnostics (`diagnostics_bytes`). What they hold depends on the call, not on the class
+    of the exception."""
 
     message_bytes: bytes
     diagnostics_bytes: bytes

@@ -420,7 +420,7 @@ fn a_strategys_subjects_keep_the_threads_of_the_command_line() {
         let cli = crate::cli::try_parse_from(argv)
             .unwrap_or_else(|error| panic!("{program} {file}: {error}"));
         let mut posted = Vec::new();
-        let command = super::import::apply(cli.command, None, &mut posted)
+        let command = super::import::apply(cli.command, super::import::Source::File, &mut posted)
             .unwrap_or_else(|error| panic!("{program} {file}: {error:#}"));
         let threads = match &command {
             Commands::Blastn(args) => args.num_threads,
@@ -447,7 +447,7 @@ fn imported(running: &str, file: &str, options: &[&str]) -> crate::cli::Commands
     let cli = crate::cli::try_parse_from(argv)
         .unwrap_or_else(|error| panic!("{running} {file}: {error}"));
     let mut posted = Vec::new();
-    super::import::apply(cli.command, None, &mut posted)
+    super::import::apply(cli.command, super::import::Source::File, &mut posted)
         .unwrap_or_else(|error| panic!("{running} {file}: {error:#}"))
 }
 
@@ -709,6 +709,29 @@ fn a_strategy_names_what_its_run_reads() {
             Some(run.reads.clone()),
             read(file, false),
             "{running} {file}"
+        );
+    }
+}
+
+/// A run keeps the strategy's subject Bioseqs only where it writes the archive.
+#[test]
+fn a_strategys_subject_bioseqs_are_kept_for_the_archive_alone() {
+    use crate::cli::Commands;
+    for (options, kept) in [
+        (&["-outfmt", "11"][..], Some(2)),
+        (&["-outfmt", "11", "-parse_deflines"][..], Some(2)),
+        (&["-outfmt", "6"][..], None),
+        (&[][..], None),
+        (&["-outfmt", "11", "-subject", "other.fa"][..], None),
+    ] {
+        let Commands::Blastp(args) = imported("blastp", "blastp.sub.ss", options) else {
+            panic!("not blastp");
+        };
+        let run = args.import.expect("the import");
+        assert_eq!(
+            run.subject_bioseqs.map(|bioseqs| bioseqs.len()),
+            kept,
+            "{options:?}"
         );
     }
 }

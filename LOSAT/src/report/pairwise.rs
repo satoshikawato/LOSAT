@@ -4530,10 +4530,12 @@ fn blastn_row_segments(
 /// whose rows the writer reaches as the engine made them, `blastx_mapped_empty_rows`: one segment
 /// of length 0 without widths, `seqalign::empty_row_segments`), for the report
 /// (`BlastxSections::alignments`) and the checks of the search and of the archive
-/// (`anchored_section_stop`). NCBI adds BLASTX's HSPs with `fPreserveRows`, so a subject whose
-/// Seq-id names the query's own record (`is_query`: a database sequence of an archive, read by
-/// blast_formatter, or of the search, for which the scope finds the query's own Bioseq, line RG
-/// item X7-3) is merged as the query's `m_AnotherRow`. `parsed`: the subjects' records, the
+/// (`anchored_section_stop`). NCBI adds BLASTX's HSPs of a plus query frame, and one of length 0
+/// (no widths) in any frame, with `fPreserveRows`, so a subject whose Seq-id names the query's own
+/// record (`is_query`: a database sequence of an archive, read by blast_formatter, or of the
+/// search, for which the scope finds the query's own Bioseq, line RG item X7-3) is merged there as
+/// the query's `m_AnotherRow`; those of a minus frame that have letters, with `fNegativeStrand`
+/// (`Hsps::add_flags`), which puts it on the query's own row. `parsed`: the subjects' records, the
 /// records that the report of the section's query writes in their places (`FoundRecords`: the
 /// writer's and the search's check read the one list, `AnchoredFinds::refuse_aborts`; none for an
 /// archive) and the loads of the writer's call, as `section_hsps_of` takes them.
@@ -4574,6 +4576,10 @@ fn query_row_strands(
     query_length: usize,
     strands: super::query_anchored::HspStrands,
 ) -> super::query_anchored::HspStrands {
+    // A search lists none: its HSPs' strands are their rows'.
+    if strandless.is_empty() {
+        return strands;
+    }
     if u32::try_from(hsp).is_ok_and(|hsp| strandless.binary_search(&hsp).is_ok()) {
         strands.strandless_query(hit.hit.q_start.max(hit.hit.q_end), query_length)
     } else {

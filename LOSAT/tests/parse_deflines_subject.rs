@@ -2,10 +2,15 @@
 //! object manager would show as another sequence (`dropin-survey-20261029/DI7/DECISIONS.md` 12),
 //! on a whole run of the binary of each search program.
 //!
-//! NCBI keeps the queries and the subjects in one scope and finds a sequence again by its id: of
-//! two subjects with one id it shows the first for both, a subject with the id of a query is shown
-//! with the query's title, and a subject's accession without a version is one sequence with the
-//! query's version of it (probe `DI7/ws/pd_sub.py`, 2026-11-01; the other way, the subject is
+//! NCBI keeps the queries and the subjects in one scope and finds a sequence again by its id. Of
+//! two subjects with one id without an accession it shows the earlier record for both (its id,
+//! title, length and letters); of one accession given twice as the same `gb` or `emb` Seq-id
+//! (`gb|X.1|` twice) it reads the first's letters for the second and shows the second's title and
+//! length for both; in both cases it stops with an error instead (exit status 3) where
+//! the earlier record is shorter. Other pairs of one accession differ again
+//! (`believed::subject_pair_reason`). A subject with the id of a query is shown with the query's
+//! title, and a subject's accession without a version is one sequence with the query's version of
+//! it (probe `DI7/ws/pd_sub.py`, 2026-11-01; the other way, the subject is
 //! itself: fix round 1 of line RG-X item X7-1w). A record given as both query and subject is
 //! searched, except where NCBI stops (BLASTX, TBLASTN; probe `DI7/ws/pd_self.py`, DECISIONS 15,
 //! 19); outfmt 0 draws its masks at the first row whose Seq-id matches the mask's and whose range
@@ -324,14 +329,38 @@ fn a_subject_s_version_beside_the_query_without_one_is_its_own_record() {
     }
 }
 
+// NCBI reads `-subject` into a scope without a data loader, so a subject `gnl|BL_ORD_ID|n` names
+// no sequence of a database or of the subject set: its reports show the title's first word in its
+// place and keep the id among `sall*` (NCBI BLAST+ 2.17.0, probe of 2026-12-23; the rows
+// `pd.ord.*` of `tests/outfmt0_manifest.tsv`). A query so named is still refused, in every run:
+// with `-db` NCBI's database loader finds it as the database's sequence n; how NCBI reads one
+// beside `-subject`, as here, is not compared.
 #[test]
-fn a_subject_named_as_a_database_ordinal_is_refused() {
+fn a_subject_named_as_a_database_ordinal_is_its_own_record() {
+    for (program, query_letters, subject_letters) in PROGRAMS {
+        let (status, stdout, stderr) = run(
+            "ordinal",
+            program,
+            query_letters,
+            subject_letters,
+            &["q1 a"],
+            &["gnl|BL_ORD_ID|7 s1 x"],
+            "6 sseqid sallseqid sacc saccver",
+        );
+        assert_eq!(status, 0, "{program}: {stderr}");
+        assert!(stderr.is_empty(), "{program}: {stderr}");
+        let stdout = String::from_utf8_lossy(&stdout);
+        assert!(!stdout.is_empty(), "{program}: no hit");
+        for line in stdout.lines() {
+            assert_eq!(line, "s1\tgnl|BL_ORD_ID|7\ts1\ts1", "{program}");
+        }
+    }
     refused(
-        "ordinal",
-        &["q1 a"],
-        &["gnl|BL_ORD_ID|7 x"],
+        "ordinal-query",
+        &["gnl|BL_ORD_ID|7 a"],
+        &["s1 x"],
         "6",
-        "the subject Seq-id gnl|BL_ORD_ID|7 of -parse_deflines names a database ordinal",
+        "the query Seq-id gnl|BL_ORD_ID|7 of -parse_deflines names a database ordinal",
     );
 }
 

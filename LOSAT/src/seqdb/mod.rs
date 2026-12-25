@@ -1249,50 +1249,11 @@ pub fn db_argument_name_bytes(value: &[u8]) -> &[u8] {
 /// A run's state of NCBI's warning of a UTF8String header that the order of its posts and loads
 /// decides, kept apart from the database's for another run of the same search
 /// ([`SeqDb::swap_utf8_run`]): a new run's is all false.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Utf8RunState {
     posted: bool,
     claimed: bool,
     ended: bool,
-    /// For a call, the member that the warning of the search's own read names where the call's
-    /// run posts it (`with_search_post`).
-    search: Option<String>,
-}
-
-impl Utf8RunState {
-    // NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
-    /// This run's state for a call whose own run posts the warning of the search's read that
-    /// names `member` (`None`: it posts none): the search's reads are the same in every run of
-    /// the search's formats, so this run posts it there too unless one of its loads did before
-    /// (`ERR_POST_X_ONCE`, once per process). The posts of the call's run that every format's run
-    /// is counted to hold carry that post (LOSAT Web's stream 3 takes each line as many times as
-    /// the run of a format writes it most), so a load of this run whose warning names the same
-    /// member writes no text of its own (`SeqDb::search_posts_member`), one that names another
-    /// writes its own; after the call this run has posted it (`end_call`).
-    pub fn with_search_post(&mut self, member: Option<String>) {
-        self.search = member;
-    }
-
-    /// The end of the call of `with_search_post`: where the call's run posts the warning of the
-    /// search's read, this run has posted it (at its own load before, or at that read).
-    pub fn end_call(&mut self) {
-        if self.search.take().is_some() {
-            self.posted = true;
-        }
-    }
-
-    /// Whether this run has posted the warning (once per process), or claimed it for a load of
-    /// it, which writes it (`SeqDb::claim_utf8_post`).
-    pub fn posted(&self) -> bool {
-        self.posted || self.claimed
-    }
-
-    /// This run has posted the warning before its next load: a read whose post the run of every
-    /// format makes came before (a domain search's, deltablast's `-show_domain_hits`), or a load of
-    /// the same run on the other database of its process posted it.
-    pub fn post(&mut self) {
-        self.posted = true;
-    }
 }
 
 /// A contiguous range of sequences inside one volume, as planned by
@@ -1831,9 +1792,6 @@ pub struct SeqDb {
     utf8_claimed: AtomicBool,
     /// Whether the loads modelled now are not NCBI's (`SeqDb::without_scope_utf8_loads`).
     scope_utf8_held: AtomicBool,
-    /// In the state of another run of the search (`SeqDb::swap_utf8_run`), the member that the
-    /// call's run's warning of the search's read names (`Utf8RunState::with_search_post`).
-    utf8_search_member: std::sync::Mutex<Option<String>>,
     /// NCBI's DB-split scan stop when `m_NumThreads` is positive (`seqdbimpl.cpp:339-344,699-707`):
     /// when true, preliminary block reads stop at the first OID whose `GetSequence` length is
     /// negative.
@@ -3290,7 +3248,6 @@ impl SeqDb {
             scope_utf8_ended: AtomicBool::new(false),
             utf8_claimed: AtomicBool::new(false),
             scope_utf8_held: AtomicBool::new(false),
-            utf8_search_member: std::sync::Mutex::new(None),
             mt_stop_at_negative: false,
             replaced_titles: AtomicBool::new(false),
             title_caches: Default::default(),
@@ -5121,26 +5078,6 @@ impl SeqDb {
         state.posted = self.utf8_posted.swap(state.posted, Relaxed);
         state.claimed = self.utf8_claimed.swap(state.claimed, Relaxed);
         state.ended = self.scope_utf8_ended.swap(state.ended, Relaxed);
-        std::mem::swap(
-            &mut *self
-                .utf8_search_member
-                .lock()
-                .expect("the search's UTF8 member"),
-            &mut state.search,
-        );
-    }
-
-    /// Whether the call's run posts the warning of the search's read naming `member`, where this
-    /// state is another run's (`Utf8RunState::with_search_post`): that post stands for this run's
-    /// of a load whose warning names the same member. Never in the call's own state.
-    #[cold]
-    #[inline(never)]
-    pub fn search_posts_member(&self, member: &str) -> bool {
-        self.utf8_search_member
-            .lock()
-            .expect("the search's UTF8 member")
-            .as_deref()
-            == Some(member)
     }
 
     /// Notes that a reader read a title that holds a byte outside ' ' ..= '~' (a reported

@@ -473,13 +473,6 @@ pub(super) fn search_refusing_posts_with(
 /// with a format's receiver are the lines of that format's run alone (multisets of lines). The
 /// second format's run alone writes a line beside the first format's (the case is pinned).
 pub(super) fn assert_later_receivers_as_alone(argv: &[&str], formats: &[&str]) {
-    assert_receivers_as_alone(argv, formats, Some(true));
-}
-
-/// [`assert_later_receivers_as_alone`], where the second format's receiver holds a line of its
-/// own (`Some(true)`), none (`Some(false)`: the lines of its run alone are the search's), or
-/// either (`None`).
-pub(super) fn assert_receivers_as_alone(argv: &[&str], formats: &[&str], own_line: Option<bool>) {
     let marked: Vec<(&str, bool)> = formats
         .iter()
         .enumerate()
@@ -511,8 +504,8 @@ pub(super) fn assert_receivers_as_alone(argv: &[&str], formats: &[&str], own_lin
         shared.remove(at);
     }
     assert!(
-        formats.len() < 2 || own_line.is_none_or(|own| own != later[1].is_empty()),
-        "{what}: outfmt {} gives a line of its own: {own_line:?}",
+        formats.len() < 2 || !later[1].is_empty(),
+        "{what}: outfmt {} gives a line of its own",
         formats[1]
     );
     for (at, &outfmt) in formats.iter().enumerate() {

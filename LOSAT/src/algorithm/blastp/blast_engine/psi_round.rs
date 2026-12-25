@@ -1660,10 +1660,7 @@ fn search_delta_batch(
         &cdd_queries,
         query_input.range_length,
         pool,
-        (
-            &mut *outputs.diagnostics,
-            outputs.later_warnings.as_deref_mut(),
-        ),
+        &mut *outputs.diagnostics,
         args.archive.as_ref(),
         subject_source.database(),
     )?;

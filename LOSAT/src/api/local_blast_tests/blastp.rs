@@ -8,10 +8,10 @@ use super::lib_child_support;
 use super::support::{
     assert_all_failed_call_ends_run, assert_failed_alone_as_alone, assert_formats_as_alone,
     assert_later_batch_find_as_alone, assert_later_receivers_as_alone, assert_observer_ranges,
-    assert_receivers_as_alone, assert_refusals_as_alone, assert_refused_beside_outfmt_5,
-    assert_tabular_ranges, db_search_volumes, field, fixture_letters, pdbnorm_1ab8_letters,
-    read_records, reader_records, run_formats, run_formats_with, search_refusing,
-    search_refusing_posts, temp_path, with_padded_first_record, Run, TempFasta,
+    assert_refusals_as_alone, assert_refused_beside_outfmt_5, assert_tabular_ranges,
+    db_search_volumes, field, fixture_letters, pdbnorm_1ab8_letters, read_records, reader_records,
+    run_formats, run_formats_with, search_refusing, search_refusing_posts, temp_path,
+    with_padded_first_record, Run, TempFasta,
 };
 use crate::algorithm::blastp::BlastpArgs;
 use crate::api::local_blast::{run_local_blastp, FormatOutput, OutputSink, ReportOutputs};
@@ -2111,97 +2111,6 @@ fn a_later_formats_load_of_a_utf8_holder_before_a_later_batchs_read_is_refused_a
             "{name}: {refused:?}"
         );
         assert_refusals_as_alone(&argv, &["8", "0"]);
-    }
-}
-
-// NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
-// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:349-380
-// deltablast -show_domain_hits posts NCBI's warning of a UTF8String header once per process for
-// either database: the domain search's read of q_serpin's domain hit on deltatest_utf8 (OID 0, a
-// UTF8String title) and the main search's read of q1's hit (pdo_none's OID 0, a UTF8String title)
-// each post it in every format's run, whichever comes first (NCBI BLAST+ 2.17.0, -evalue 1e-5
-// -max_target_seqs 1, each twice: -db dbs with q_serpin one (803.10) in outfmt 6, 0, 5, 8 and 11;
-// -db "pdo_none pds" with q1 and q_serpin in either order, BATCH_SIZE=1 or one batch, one in
-// outfmt 6 and 8; line WQA's walk F2, point 4 (b), probe4, 2026-12-25): a later format's receiver
-// holds no line of its own, its answer's runs on either database post nothing after
-// (`TaxdbRun::as_answer_run`). q0's hit (pds's OID 1, `gb|DUP00001.1|`) has the holder
-// pdo_none's OID 0, whose header holds a UTF8String: outfmt 6 (and 0), whose prefetch posts at
-// that load in NCBI's run alone, is refused, in the call as alone.
-#[test]
-fn a_later_formats_receiver_posts_a_utf8_header_once_with_deltablasts_domain_search() {
-    let test = "a_later_formats_receiver_posts_a_utf8_header_once_with_deltablasts_domain_search";
-    let batched = lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]);
-    let (q0, q1, serpin) = (
-        fixture_letters("tests/db_search/t5/hd_q0.faa"),
-        fixture_letters("tests/db_search/t5/hd_q1.faa"),
-        fixture_letters("tests/db_search/delta/q_serpin.faa"),
-    );
-    let pair = db_search_volumes(&["t5/pdo_none", "t5/pds"]);
-    let dbs = db_search_volumes(&["delta/dbs"]);
-    let domain = db_search_volumes(&["delta/deltatest_utf8"]);
-    // (name, -db, records, whether q0's holder refuses outfmt 6)
-    let cases = [
-        ("delta_utf8_s.faa", &dbs, &[("qserp", &serpin)][..], false),
-        (
-            "delta_utf8_q1s.faa",
-            &pair,
-            &[("q1", &q1), ("qserp", &serpin)][..],
-            false,
-        ),
-        (
-            "delta_utf8_sq1.faa",
-            &pair,
-            &[("qserp", &serpin), ("q1", &q1)][..],
-            false,
-        ),
-        (
-            "delta_utf8_q0s.faa",
-            &pair,
-            &[("q0", &q0), ("qserp", &serpin)][..],
-            true,
-        ),
-        (
-            "delta_utf8_sq0.faa",
-            &pair,
-            &[("qserp", &serpin), ("q0", &q0)][..],
-            true,
-        ),
-    ];
-    for (name, database, records, held) in cases {
-        let records: Vec<(&str, &[u8])> = (records.iter())
-            .map(|&(id, letters)| (id, letters.as_slice()))
-            .collect();
-        let query = TempFasta::new(name, &records);
-        let query = query.0.display().to_string();
-        let argv = [
-            "losat",
-            "deltablast",
-            "-query",
-            query.as_str(),
-            "-db",
-            database.as_str(),
-            "-rpsdb",
-            domain.as_str(),
-            "-show_domain_hits",
-            "-evalue",
-            "1e-5",
-            "-max_target_seqs",
-            "1",
-        ];
-        eprintln!("{name} BATCH_SIZE=1: {batched}");
-        if held {
-            let refused = assert_refusals_as_alone(&argv, &["8", "6"]);
-            assert!(
-                refused[0].is_none()
-                    && (refused[1].as_deref())
-                        .is_some_and(|why| why.contains("where a header holds a UTF8String")),
-                "{name}: {refused:?}"
-            );
-            assert_refusals_as_alone(&argv, &["8", "0"]);
-        } else {
-            assert_receivers_as_alone(&argv, &["8", "6"], Some(false));
-            assert_receivers_as_alone(&argv, &["8", "0"], None);
-        }
     }
 }
 

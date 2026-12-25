@@ -2039,12 +2039,7 @@ pub(super) fn prefetch_reported_subjects(
     let mut other_posts = Vec::new();
     if let (Some(other), Some(database)) = (other_reads.as_ref(), database) {
         for (answer, _) in (answers.answers().iter().enumerate()).filter(|(_, of)| of.by_other) {
-            let search = listed_titles
-                .as_ref()
-                .and_then(|titles| titles.utf8.as_ref());
-            let formats: Vec<usize> =
-                answer_formats(&answers, format_plans.len(), answer).collect();
-            let posts = database.as_answer_run((answer, &formats, search), || {
+            let posts = database.as_answer_run(answer, || {
                 other_answer_prefetch_posts(
                     prep,
                     (other, &walks[answer]),

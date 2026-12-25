@@ -6166,11 +6166,11 @@ fn an_other_answers_run_keeps_its_own_lookups_texts_of_opening_and_utf8_posts() 
     let wrong_magic = vec![crate::seqdb::taxdb::MSG_WRONG_MAGIC.to_string()];
     // Before the handle opens, no run has handed the texts: the first lookup, in an answer's run,
     // hands them to that run; the call's run, a process of its own, gets them at its own first.
-    assert_eq!(run.as_answer_run(&db, (1, &[], None), opening), wrong_magic);
+    assert_eq!(run.as_answer_run(&db, 1, opening), wrong_magic);
     assert_eq!(opening(), wrong_magic);
     assert!(opening().is_empty());
-    assert!(run.as_answer_run(&db, (1, &[], None), opening).is_empty());
-    assert_eq!(run.as_answer_run(&db, (2, &[], None), opening), wrong_magic);
+    assert!(run.as_answer_run(&db, 1, opening).is_empty());
+    assert_eq!(run.as_answer_run(&db, 2, opening), wrong_magic);
     assert!(opening().is_empty());
     // The volume lookups of an answer's run are its own, with the run's settings: a load of the
     // sequence 0 meets a blob of a lookup before only in the same run.
@@ -6181,125 +6181,29 @@ fn an_other_answers_run_keeps_its_own_lookups_texts_of_opening_and_utf8_posts() 
         let _ = lookups.offset_slot(0, 0, &by(0), &[99990, 150], 99990);
         read
     };
-    assert_eq!(
-        run.as_answer_run(&db, (1, &[], None), lookups_of),
-        BlobRead::Fresh
-    );
-    assert_ne!(
-        run.as_answer_run(&db, (1, &[], None), lookups_of),
-        BlobRead::Fresh
-    );
-    assert_eq!(
-        run.as_answer_run(&db, (2, &[], None), lookups_of),
-        BlobRead::Fresh
-    );
+    assert_eq!(run.as_answer_run(&db, 1, lookups_of), BlobRead::Fresh);
+    assert_ne!(run.as_answer_run(&db, 1, lookups_of), BlobRead::Fresh);
+    assert_eq!(run.as_answer_run(&db, 2, lookups_of), BlobRead::Fresh);
     assert_eq!(lookups_of(), BlobRead::Fresh);
     assert_ne!(lookups_of(), BlobRead::Fresh);
     // NCBI's warning of a UTF8String header, once per process: a load of an answer's run that
     // claims it leaves the call's run to post it at its own read, and the reverse.
     db.note_scope_utf8();
-    assert!(
-        run.as_answer_run(&db, (1, &[], None), || db.claim_utf8_post()
-            && !db.take_utf8_post())
-    );
+    assert!(run.as_answer_run(&db, 1, || db.claim_utf8_post() && !db.take_utf8_post()));
     assert!(!db.utf8_posted());
-    assert!(run.as_answer_run(&db, (1, &[], None), || db.utf8_posted()
-        && !db.claim_utf8_post()));
-    assert!(run.as_answer_run(&db, (2, &[], None), || {
+    assert!(run.as_answer_run(&db, 1, || db.utf8_posted() && !db.claim_utf8_post()));
+    assert!(run.as_answer_run(&db, 2, || {
         db.end_scope_utf8_loads();
         !db.scope_utf8_loads()
     }));
     assert!(db.scope_utf8_loads());
     assert!(db.take_utf8_post() && !db.take_utf8_post());
-    assert!(
-        run.as_answer_run(&db, (3, &[], None), || db.scope_utf8_seen()
-            && db.take_utf8_post())
-    );
-    assert!(run.as_answer_run(&db, (2, &[], None), || !db.utf8_posted()
-        && !db.scope_utf8_loads()));
+    assert!(run.as_answer_run(&db, 3, || db.scope_utf8_seen() && db.take_utf8_post()));
+    assert!(run.as_answer_run(&db, 2, || !db.utf8_posted() && !db.scope_utf8_loads()));
     assert!(db.utf8_posted());
     // `TaxdbRun::restart`: the answers' runs start again with the run's.
     run.restart();
-    assert_eq!(run.as_answer_run(&db, (1, &[], None), opening), wrong_magic);
-    assert!(run.as_answer_run(&db, (1, &[], None), || db.claim_utf8_post()));
-    assert_eq!(
-        run.as_answer_run(&db, (1, &[], None), lookups_of),
-        BlobRead::Fresh
-    );
-}
-
-#[test]
-fn an_other_answers_run_takes_the_post_of_the_searchs_read_that_the_calls_run_makes() {
-    // `TaxdbRun::as_answer_run` with the search's read (line WQA's walk F2, piece (d), open point
-    // 2's residual, 2026-12-25): the search's reads are the same in every run of its formats, and
-    // NCBI posts the warning of a UTF8String header once per process. Where the call's run posts
-    // that read's warning, the answer's run has posted it after the call; a load of its own before
-    // that read whose warning names the same member writes no text (the call's post stands for
-    // it), one naming another member writes its own.
-    let db = database("sprot", Some(&variant("bad_magic")));
-    let run = TaxdbRun::default();
-    db.note_scope_utf8();
-    let title = "Blast-def-line-set.E.title";
-    let name = "Blast-def-line-set.E.seqid.E.genbank.name";
-    let read = Utf8Read {
-        query: 1,
-        path: title.to_owned(),
-    };
-    assert!(run.as_answer_run(&db, (1, &[], Some(&read)), || {
-        db.scope_utf8_loads()
-            && db.claim_utf8_post()
-            && db.search_posts_member(title)
-            && !db.search_posts_member(name)
-    }));
-    // The call's own state names no such member and has posted nothing.
-    assert!(!db.search_posts_member(title));
-    assert!(!db.utf8_posted() && db.scope_utf8_loads());
-    // After the call, no load of the answer's run posts it again.
-    assert!(run.as_answer_run(&db, (1, &[], None), || {
-        db.utf8_posted() && !db.scope_utf8_loads() && !db.claim_utf8_post()
-    }));
-    // An answer's run whose loads claimed nothing before the read posts it at the read.
-    assert!(run.as_answer_run(&db, (2, &[], Some(&read)), || !db.utf8_posted()));
-    assert!(run.as_answer_run(&db, (2, &[], None), || db.utf8_posted()));
-    // Where the call's run has posted (or claimed) the warning before, it posts none of the
-    // search's read: the answer's run keeps its own.
-    assert!(db.take_utf8_post());
-    assert!(run.as_answer_run(&db, (3, &[], Some(&read)), || {
-        !db.search_posts_member(title) && db.claim_utf8_post()
-    }));
-    assert!(run.as_answer_run(&db, (4, &[], Some(&read)), || !db.utf8_posted()));
-}
-
-#[test]
-fn an_answers_formats_post_once_for_both_databases_of_the_process_and_after_a_domain_search() {
-    // `TaxdbRun::as_answer_run` with the answer's formats, `share_format_utf8_of` and
-    // `note_search_utf8_post` (line WQA's walk F2, piece (d), point 4 (b), 2026-12-25): NCBI posts
-    // the warning of a UTF8String header once per process, for deltablast's `-db` and its domain
-    // database alike. Where a load of an answer's run posts it, a later run of those formats, also
-    // on the other database, posts nothing, and a later post of the domain search is no line of
-    // their run (it names them); after the domain search's post, every answer's run has posted it.
-    let (main_db, domain_db) = (
-        database("sprot", Some(&variant("bad_magic"))),
-        database("sprot", Some(&variant("bad_magic"))),
-    );
-    let (main, domain) = (TaxdbRun::default(), TaxdbRun::default());
-    domain.share_format_utf8_of(&main);
-    main_db.note_scope_utf8();
-    domain_db.note_scope_utf8();
-    // Formats 1 and 3 (one answer) post at a load of their run; format 2's run loads nothing.
-    assert!(main.as_answer_run(&main_db, (1, &[1, 3], None), || main_db.claim_utf8_post()));
-    assert!(main.as_answer_run(&main_db, (2, &[2], None), || !main_db.utf8_posted()));
-    assert!(!main_db.utf8_posted() && main_db.claim_utf8_post());
-    // The domain section's run of formats 1 and 3 has posted it.
-    assert!(domain.as_answer_run(&domain_db, (1, &[1, 3], None), || {
-        domain_db.utf8_posted() && !domain_db.claim_utf8_post()
-    }));
-    // The domain search's post names the formats whose run posted before.
-    assert_eq!(domain.note_search_utf8_post(), vec![1, 3]);
-    assert!(main.as_answer_run(&main_db, (2, &[2], None), || main_db.utf8_posted()));
-    assert!(domain.as_answer_run(&domain_db, (4, &[4], None), || domain_db.utf8_posted()));
-    // A search of the batches again forgets the loads' posts, not the search's.
-    main.restart();
-    assert_eq!(main.note_search_utf8_post(), Vec::<usize>::new());
-    assert!(main.as_answer_run(&main_db, (5, &[5], None), || main_db.utf8_posted()));
+    assert_eq!(run.as_answer_run(&db, 1, opening), wrong_magic);
+    assert!(run.as_answer_run(&db, 1, || db.claim_utf8_post()));
+    assert_eq!(run.as_answer_run(&db, 1, lookups_of), BlobRead::Fresh);
 }

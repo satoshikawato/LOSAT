@@ -839,7 +839,9 @@ impl XSubjectSide {
     /// `plan_bytes` of the plan of a subject of `length` bases, from the
     /// length alone: the frames `i + 1` and `-(i + 1)` (`i + 3 <= length`)
     /// hold `(length - i) / 3` residues and two sentinels each
-    /// (`x_subject_translate::x_packed_frames`, `x_frame`).
+    /// (`x_subject_translate::x_packed_frames`, `x_frame`). With `LOSAT_X_TBNPAGES` a frame of a
+    /// plan made from a thread's pools of one page holds at most a quarter more than its bytes
+    /// (`x_subject_translate::x_take_frame`), not the capacity of a longer plan's frame.
     fn plan_bytes_of(length: usize) -> usize {
         (0..3)
             .filter(|&i| i + 3 <= length)

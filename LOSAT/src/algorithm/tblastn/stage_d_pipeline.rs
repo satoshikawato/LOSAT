@@ -4208,7 +4208,10 @@ fn run_preliminary_subjects_into(
                 let _close = super::x_oid_flow::XCloseOnDrop(flow);
                 reduce_subjects()
             });
-            // LOSAT_X_TBNLOOPFREE: the owner's loop has ended too.
+            // LOSAT_X_TBNLOOPFREE: the owner's loop has ended too (LOSAT_X_TBNPAGES: first the
+            // page it kept from its last subject and the buffers it kept beyond one plan's, on
+            // this thread, as `XOidFlow::work` does, not at the end of the search's traceback).
+            super::search_seed::x_leave_page();
             super::x_oid_flow::x_loop_free();
             reduced
         })?,

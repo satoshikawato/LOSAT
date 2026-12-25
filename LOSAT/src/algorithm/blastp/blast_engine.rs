@@ -8106,8 +8106,10 @@ fn search_after_formatter(
     let x_initial_lookup: std::sync::Mutex<Option<x_lookup_ahead::XAheadLookup>> =
         std::sync::Mutex::new(None);
     // The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`),
-    // and the archive's listing of the records, made before the search.
-    let record_hits = RunRecords::of_run(&subjects.records, outputs);
+    // and the archive's listing of the records, made before the search
+    // (`RunRecords::archive_queries`: the query records whose handles its lookups know).
+    let archive_queries = RunRecords::archive_queries(args.app, query_records, &batches);
+    let record_hits = RunRecords::of_run(&subjects.records, archive_queries, outputs);
     // The searches and reports of the batches up to the input record `input_done` and
     // the searched query `searched_done`; `stopped`: the PSSM files of a PSSM's stop at the last
     // of them (`BlastpReports::stopped_pssms`).
@@ -11515,18 +11517,50 @@ struct RunRecords {
 }
 
 impl RunRecords {
-    /// The records of a run of the `-subject` records `subjects` (none for `-db`) and the
-    /// outputs `outputs`.
-    fn of_run(subjects: &[FastaRecord], outputs: &ReportOutputs<'_>) -> Self {
+    /// The records of a run of the `-subject` records `subjects` (none for `-db`), the query
+    /// records `queries` (`db_subject::ArchiveQueries`) and the outputs `outputs`.
+    fn of_run(
+        subjects: &[FastaRecord],
+        queries: crate::report::db_subject::ArchiveQueries<'_>,
+        outputs: &ReportOutputs<'_>,
+    ) -> Self {
         let believed = subjects.iter().map(FastaRecord::believed);
         let listing = crate::report::db_subject::ArchiveListing::of_run(
             believed.clone(),
             outputs.writes_archive(),
+            queries,
         );
         RunRecords {
             hits: std::sync::Mutex::default(),
             refusable: crate::report::db_subject::reads_refusable(believed, &listing),
             listing,
+        }
+    }
+
+    /// The query records whose handles the archive's lookups of the run's records know
+    /// (`of_run`'s `queries`), of a run of `app` that reads `query_records` in the batches
+    /// `batches`: blastp's first archive looks the records up with the handles of the input records
+    /// of its first batch (`QueryBatches::input_span`), and that lookup fixes every later archive's
+    /// listing (`db_subject::ArchiveQueries::FirstBatch`). Not known (`Unknown`, as before line RG-KB
+    /// item 12i-d3): a run that searches no batch (`batches.starts` empty), whose stop in its first
+    /// batch leaves where NCBI's reading of that batch ended unknown, and the other programs' runs
+    /// (psiblast's and deltablast's lookups come in other loops).
+    fn archive_queries<'q>(
+        app: BlastpApp,
+        query_records: &'q [FastaRecord],
+        batches: &crate::blastinput::query_batch::QueryBatches,
+    ) -> crate::report::db_subject::ArchiveQueries<'q> {
+        match app {
+            BlastpApp::Blastp if !batches.starts.is_empty() => {
+                query_records.get(batches.input_span(0)).map_or(
+                    crate::report::db_subject::ArchiveQueries::Unknown,
+                    crate::report::db_subject::ArchiveQueries::FirstBatch,
+                )
+            }
+            BlastpApp::Blastp
+            | BlastpApp::Psiblast
+            | BlastpApp::Rpsblast
+            | BlastpApp::Deltablast => crate::report::db_subject::ArchiveQueries::Unknown,
         }
     }
 }
@@ -11566,6 +11600,27 @@ impl<'a> BlastpReports<'a> {
             }
             (run, _) => run.map(|run| &run.listing),
         }
+    }
+
+    /// The archive's listing of a call's `archive_believed` records: the run's
+    /// (`archive_listing`), or the call's own, made once in `own`, where the run has none (a call
+    /// that reports nothing, whose lookups know no query handles: `ArchiveQueries::Unknown`).
+    fn archive_listing_or_own<'l>(
+        &self,
+        own: &'l std::cell::OnceCell<crate::report::db_subject::ArchiveListing>,
+        archive_believed: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
+    ) -> &'l crate::report::db_subject::ArchiveListing
+    where
+        'a: 'l,
+    {
+        self.archive_listing().unwrap_or_else(|| {
+            own.get_or_init(|| {
+                crate::report::db_subject::archive_listed(
+                    archive_believed,
+                    crate::report::db_subject::ArchiveQueries::Unknown,
+                )
+            })
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291
@@ -15308,16 +15363,8 @@ fn prefetch_call<'a>(
             };
             (reads, believed, archive_believed, archive_written)
         });
-        // The archive's listing of the call's `archive_believed`: the run's
-        // (`BlastpReports::archive_listing`), or the call's own where the run has none (a call
-        // that reports nothing).
+        // The call's own archive listing, where the run has none (`archive_listing_or_own`).
         let own_listing = std::cell::OnceCell::new();
-        let archive_listing = |archive_believed| {
-            reports.archive_listing().unwrap_or_else(|| {
-                own_listing
-                    .get_or_init(|| crate::report::db_subject::archive_listed(archive_believed))
-            })
-        };
         let own_hits = std::sync::Mutex::default();
         let mut held = weak.is_some().then(|| {
             reports
@@ -15380,7 +15427,7 @@ fn prefetch_call<'a>(
                         if archive { archive_believed } else { believed },
                         lookups,
                         if archive {
-                            archive_listing(archive_believed)
+                            reports.archive_listing_or_own(&own_listing, archive_believed)
                         } else {
                             crate::report::db_subject::ArchiveListing::own()
                         },
@@ -15837,6 +15884,7 @@ fn report_call(
             own_listing = crate::report::db_subject::ArchiveListing::of_run(
                 subject_records.iter().map(FastaRecord::believed),
                 database.is_none() && outputs.writes_archive(),
+                crate::report::db_subject::ArchiveQueries::Unknown,
             );
             &own_listing
         }

@@ -4622,3 +4622,50 @@ fn a_batchs_one_prefetch_fails_for_every_call_where_one_calls_subject_fails_it()
     assert_eq!(others(&[true, true]), [true, true]);
     assert_eq!(others(&[false]), [false]);
 }
+
+// Line RG-KB item 12i-d3: blastp's archive listing takes the handles of the input records that the
+// run's first batch reads (`QueryBatches::input_span`), those of a later batch none (NCBI's reader
+// reads one batch at a time); a run that searches no batch, and the other programs, give `Unknown`.
+#[test]
+fn the_archive_queries_are_the_input_records_of_the_first_batch() {
+    use crate::blastinput::query_batch::QueryBatches;
+    use crate::report::db_subject::ArchiveQueries;
+    let records: Vec<FastaRecord> = (0..5)
+        .map(|index| FastaRecord::new(format!("q{index}"), b"", b"MKV"))
+        .collect();
+    let batches = |starts: Vec<(usize, usize)>, input_done: usize| QueryBatches {
+        warnings: vec![Vec::new(); records.len()],
+        input_done,
+        searched_done: starts.last().map_or(0, |&(_, searched)| searched + 1),
+        starts,
+        stop: None,
+        stop_batch: None,
+        query_scopes: None,
+        scope_refusal: false,
+        stop_set_up: None,
+        xml_refusals: Vec::new(),
+    };
+    let first = |app: BlastpApp, batches: &QueryBatches| match RunRecords::archive_queries(
+        app, &records, batches,
+    ) {
+        ArchiveQueries::FirstBatch(read) => {
+            assert!(std::ptr::eq(read.as_ptr(), records.as_ptr()));
+            Some(read.len())
+        }
+        ArchiveQueries::Unknown => None,
+    };
+    // Two batches, the first of the input records 0 to 2 (one of them not searched), and one
+    // batch that ends at the run's last searched record.
+    let two = batches(vec![(0, 0), (3, 2)], 5);
+    assert_eq!(first(BlastpApp::Blastp, &two), Some(3));
+    assert_eq!(first(BlastpApp::Blastp, &batches(vec![(0, 0)], 4)), Some(4));
+    // A run that stops in its first batch.
+    assert_eq!(first(BlastpApp::Blastp, &batches(Vec::new(), 0)), None);
+    for app in [
+        BlastpApp::Psiblast,
+        BlastpApp::Rpsblast,
+        BlastpApp::Deltablast,
+    ] {
+        assert_eq!(first(app, &two), None);
+    }
+}

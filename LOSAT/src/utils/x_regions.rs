@@ -1,6 +1,7 @@
-//! The storage of a lookup table's arrays (`XStore`): a vector of its own, or a block carved from
-//! regions that the tables of one TBLASTX query batch share (`XRegions`) and that are returned
-//! together when the last of those tables is dropped.
+//! The storage of a lookup table's arrays (`XStore`): a vector of its own, a vector lent by a pool
+//! and given back to it when the array is dropped (`XStore::x_uninit_pooled`), or a block carved
+//! from regions that the tables of one TBLASTX query batch share (`XRegions`) and that are
+//! returned together when the last of those tables is dropped.
 //!
 //! No NCBI counterpart: these choose only where the arrays of LOSAT's lookup tables lie in memory
 //! and when that memory is returned; no value NCBI computes changes, and a table reads the same
@@ -46,6 +47,7 @@
 //! TBLASTX group build (`x_pair_lut.rs` `x_build_group`), freed when the build ends: one owner of
 //! such regions, and their unused tails go back as the tables' do.
 
+use crate::utils::x_mapped::{XLender, XPool};
 use std::alloc::Layout;
 use std::mem::{ManuallyDrop, MaybeUninit};
 use std::ptr::NonNull;
@@ -200,12 +202,18 @@ unsafe impl XZeroed for usize {}
 enum XStoreOwner {
     /// A vector's buffer of this capacity (`Vec::from_raw_parts` gives it back).
     Heap(usize),
+    /// A vector's buffer of this capacity lent by `pool`, given back to it (`x_uninit_pooled`).
+    Lent {
+        capacity: usize,
+        pool: &'static dyn XLender,
+    },
     /// A block of these regions, freed with them (the field is only held).
     Regions { _regions: Arc<XRegions> },
 }
 
 /// No NCBI counterpart: an array of a lookup table (module doc), read and written as a slice: a
-/// vector of its own (`From<Vec<T>>`) or a block of a batch's `XRegions`.
+/// vector of its own (`From<Vec<T>>`), a vector lent by a pool and given back to it when the
+/// array is dropped (`x_uninit_pooled`), or a block of a batch's `XRegions`.
 pub struct XStore<T> {
     ptr: NonNull<T>,
     len: usize,
@@ -237,14 +245,24 @@ impl<T> Default for XStore<T> {
 
 impl<T> Drop for XStore<T> {
     fn drop(&mut self) {
-        if let XStoreOwner::Heap(capacity) = self.owner {
-            // SAFETY: `ptr`, `len` and `capacity` are those of the vector `From<Vec<T>>` took
-            // apart (or of one whose element type has `T`'s size and alignment,
-            // `x_assume_init`), and the vector is rebuilt once, here.
-            drop(unsafe { Vec::from_raw_parts(self.ptr.as_ptr(), self.len, capacity) });
+        match self.owner {
+            XStoreOwner::Heap(capacity) => {
+                // SAFETY: `ptr`, `len` and `capacity` are those of the vector `From<Vec<T>>` took
+                // apart (or of one whose element type has `T`'s size and alignment,
+                // `x_assume_init`), and the vector is rebuilt once, here.
+                drop(unsafe { Vec::from_raw_parts(self.ptr.as_ptr(), self.len, capacity) });
+            }
+            XStoreOwner::Lent { capacity, pool } => {
+                // SAFETY: `ptr`, `len` and `capacity` are those of the vector of `pool`'s element
+                // type, `MaybeUninit<T>` (any bytes are valid ones), that `x_uninit_pooled` took
+                // apart (`T` itself after `x_assume_init`, of the same layout); given back once,
+                // here.
+                unsafe { pool.x_give_parts(self.ptr.cast::<u8>(), self.len, capacity) };
+            }
+            // A block of regions: its elements are `Copy` (`x_uninit`), and the `Arc` frees the
+            // regions with the last block.
+            XStoreOwner::Regions { .. } => {}
         }
-        // A block of regions: its elements are `Copy` (`x_uninit`), and the `Arc` frees the
-        // regions with the last block.
     }
 }
 
@@ -307,13 +325,13 @@ impl<T> XStore<T> {
     /// vector's capacity; a block's length).
     pub fn capacity(&self) -> usize {
         match self.owner {
-            XStoreOwner::Heap(capacity) => capacity,
+            XStoreOwner::Heap(capacity) | XStoreOwner::Lent { capacity, .. } => capacity,
             XStoreOwner::Regions { .. } => self.len,
         }
     }
 
-    /// No NCBI counterpart: the elements as a vector: the vector itself, or a copy of a block of
-    /// regions.
+    /// No NCBI counterpart: the elements as a vector: the vector itself (a lent one the pool then
+    /// forgets: it is the caller's), or a copy of a block of regions.
     pub fn into_vec(self) -> Vec<T>
     where
         T: Clone,
@@ -322,6 +340,13 @@ impl<T> XStore<T> {
             XStoreOwner::Heap(capacity) => {
                 let me = ManuallyDrop::new(self);
                 // SAFETY: as in `Drop`; `me` is never dropped, so the vector is rebuilt once.
+                unsafe { Vec::from_raw_parts(me.ptr.as_ptr(), me.len, capacity) }
+            }
+            XStoreOwner::Lent { capacity, pool } => {
+                let me = ManuallyDrop::new(self);
+                pool.x_disown_at(me.ptr.as_ptr() as usize);
+                // SAFETY: as in `Drop` (the vector's allocation has `T`'s layout); `me` is never
+                // dropped, so the vector is rebuilt once.
                 unsafe { Vec::from_raw_parts(me.ptr.as_ptr(), me.len, capacity) }
             }
             XStoreOwner::Regions { .. } => self.to_vec(),
@@ -358,25 +383,42 @@ impl<T> XStore<T> {
 
 impl<T> XStore<MaybeUninit<T>> {
     /// No NCBI counterpart: `len` elements to be written, carved from `regions`, or a vector's
-    /// buffer without them (as `Vec::with_capacity(len).spare_capacity_mut()`) of `x_mapped`'s
-    /// capacity: glibc maps an array of `X_MAPPED_FROM` bytes or more and returns it when it is
-    /// dropped, and its free leaves the mmap threshold as it is (`utils/x_mapped.rs`; the tables of
-    /// `x_pair_lut_wide.rs` without regions). Only `Copy` elements are carved: a block of regions
-    /// never drops its elements.
+    /// buffer without them (as `Vec::with_capacity(len).spare_capacity_mut()`). Only `Copy`
+    /// elements are carved: a block of regions never drops its elements.
     pub(crate) fn x_uninit(regions: Option<&Arc<XRegions>>, len: usize) -> Self
     where
         T: Copy,
     {
         match regions {
             Some(regions) if len > 0 && std::mem::size_of::<T>() > 0 => regions.x_carve::<T>(len),
-            _ => {
-                let capacity =
-                    crate::utils::x_mapped::x_mapped_capacity(len, std::mem::size_of::<T>());
-                // Nothing is written: the elements past `len` are capacity only.
-                let mut vec = Vec::from(Box::<[T]>::new_uninit_slice(capacity));
-                vec.truncate(len);
-                Self::from(vec)
-            }
+            _ => Self::from(Vec::from(Box::<[T]>::new_uninit_slice(len))),
+        }
+    }
+
+    /// No NCBI counterpart: `len` elements to be written in a vector of `pool` (`XPool::reserve`:
+    /// an idle buffer of `X_MAPPED_FROM` bytes or more, its pages resident, else one of `x_mapped`'s
+    /// capacity, which glibc maps and whose free leaves the mmap threshold as it is), given back to
+    /// `pool` when the array is dropped (`XPool::give`: kept up to the pool's idle bound, else
+    /// freed), so that a later array takes its pages resident instead of faulting new ones (the
+    /// tables of `x_pair_lut_wide.rs` without regions, one per query batch). The elements are
+    /// whatever its last user left in it; elsewhere than 64-bit glibc the pool lends and keeps
+    /// none, and the vector is one of `len`.
+    pub(crate) fn x_uninit_pooled(pool: &'static XPool<MaybeUninit<T>>, len: usize) -> Self
+    where
+        T: Copy + Send + 'static,
+    {
+        let mut vec: Vec<MaybeUninit<T>> = Vec::new();
+        pool.reserve(&mut vec, len);
+        // SAFETY: `reserve` gave room for `len` elements, and a `MaybeUninit` needs no value.
+        unsafe { vec.set_len(len) };
+        let mut vec = ManuallyDrop::new(vec);
+        Self {
+            ptr: NonNull::new(vec.as_mut_ptr()).expect("a vector's pointer is not null"),
+            len,
+            owner: XStoreOwner::Lent {
+                capacity: vec.capacity(),
+                pool,
+            },
         }
     }
 

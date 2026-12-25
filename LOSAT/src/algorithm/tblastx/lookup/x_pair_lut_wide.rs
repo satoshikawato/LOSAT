@@ -76,14 +76,37 @@
 //! before they are put by stripe (step 2). No chain is made: the reference builder holds the chains
 //! and the table at once. The buffers that grow with the lists or the backbone (a range's targets,
 //! ends, cells and spans, the counts, and the tables without regions) take `x_mapped`'s capacity
-//! (`utils/x_mapped.rs`): glibc maps each one of `X_MAPPED_FROM` bytes or more and returns it when
-//! it is dropped, and its free leaves the mmap threshold as it is, so a batch's build leaves none of
-//! them in the brk heap, where a smaller block made after it would keep the heap from shrinking.
+//! (`utils/x_mapped.rs`): glibc maps each one of `X_MAPPED_FROM` bytes or more, and its free leaves
+//! the mmap threshold as it is, so a batch's build leaves none of them in the brk heap, where a
+//! smaller block made after it would keep the heap from shrinking. Each is taken from a pool of its
+//! element type and given back to it when it is done (`X_WIDE_U32` and the pools beside it: a
+//! range's targets and ends after its lists, the cells, spans and counts after the tables, a table
+//! without regions when it is dropped), so that the build of a later query batch writes pages
+//! already resident instead of mapping and faulting new ones; each pool frees its idle buffers
+//! beyond its bound of touched bytes (`x_pool_idle_bytes`), the oldest first.
 
 use super::*;
-use crate::utils::x_mapped::x_mapped_capacity;
+use crate::utils::x_mapped::{x_pool_idle_bytes, XPool, X_MAPPED_BYTES};
 use crate::utils::x_regions::{XRegions, XStore};
+use std::mem::MaybeUninit;
 use std::sync::Arc;
+
+// No NCBI counterpart: the idle buffers of the joint build, kept between builds (module comment,
+// Memory; `utils/x_mapped.rs` module header). Each was mapped anew by every build before
+// (BLASTX `-word_size 4`, AP027131 x AP027133 on one thread: 31 % more minor faults and 4.4 % more
+// time than the brk heap's reuse).
+/// The idle buffers of the joint build's `u32` arrays: a range's targets and the counts.
+static X_WIDE_U32: XPool<u32> = XPool::new(x_pool_idle_bytes);
+/// The idle buffers of a range's ends of its lists (`x_wide_list_part`).
+static X_WIDE_ENDS: XPool<usize> = XPool::new(x_pool_idle_bytes);
+/// The idle buffers of the lists' cells (`XWideListPart::cells`).
+static X_WIDE_CELLS: XPool<u16> = XPool::new(x_pool_idle_bytes);
+/// The idle buffers of the lists' spans (`XWideListPart::spans`).
+static X_WIDE_SPANS: XPool<XWideSpan> = XPool::new(x_pool_idle_bytes);
+/// The idle backbones of the tables without regions (`XStore::x_uninit_pooled`).
+static X_WIDE_BACKBONES: XPool<MaybeUninit<BackboneCell>> = XPool::new(x_pool_idle_bytes);
+/// The idle overflow arrays of the tables without regions (`XStore::x_uninit_pooled`).
+static X_WIDE_OVERFLOWS: XPool<MaybeUninit<i32>> = XPool::new(x_pool_idle_bytes);
 
 /// No NCBI counterpart: the letter width of the lookup alphabet (`charsize`, ilog2(28) + 1), as a
 /// constant.
@@ -697,6 +720,15 @@ struct XWideListPart {
     q_bounds: Vec<(u32, u32)>,
 }
 
+impl Drop for XWideListPart {
+    /// The cells and spans go to `X_WIDE_CELLS` and `X_WIDE_SPANS`, which free them beyond their
+    /// idle bound (module comment, Memory).
+    fn drop(&mut self) {
+        X_WIDE_CELLS.give(&mut self.cells);
+        X_WIDE_SPANS.give(&mut self.spans);
+    }
+}
+
 /// No NCBI counterpart: the lists T(s) of the sources (step 2), by ranges of sources: range r holds
 /// the sources `bounds[r]..bounds[r + 1]`.
 struct XWideLists {
@@ -765,10 +797,16 @@ fn x_wide_list_part(
     stripes: XWideStripes,
     groups: usize,
 ) -> XWideListPart {
-    // The lists' buffers take `x_mapped`'s capacity (module comment, Memory).
-    let mut targets: Vec<u32> = Vec::new();
-    let mut ends: Vec<usize> =
-        Vec::with_capacity(x_mapped_capacity(range.len(), std::mem::size_of::<usize>()));
+    // The lists' buffers come from the pools of the joint build (module comment, Memory): the
+    // targets take an idle buffer up front, whatever the range's lists will need (a mapped one,
+    // of `X_MAPPED_BYTES` or more, holds them until they pass its room), so that their growth
+    // frees no block of 1-2 MiB, which glibc may have mapped and whose free would raise its mmap
+    // threshold.
+    let mut targets: Vec<u32> = X_WIDE_U32
+        .take(X_MAPPED_BYTES.div_ceil(std::mem::size_of::<u32>()))
+        .unwrap_or_default();
+    let mut ends: Vec<usize> = Vec::new();
+    X_WIDE_ENDS.reserve(&mut ends, range.len());
     let mut q_bounds = vec![(u32::MAX, 0u32); groups];
     for i in range {
         let runs = sources.runs_of(i);
@@ -776,6 +814,7 @@ fn x_wide_list_part(
         let first = usize::try_from(sources.offsets[runs[0].from as usize])
             .expect("NCBI BLAST query offset must fit");
         let before = targets.len();
+        let held = targets.as_ptr();
         x_wide_targets(
             &query[first..],
             word_length,
@@ -783,7 +822,7 @@ fn x_wide_list_part(
             threshold,
             &mut targets,
         );
-        crate::utils::x_mapped::x_mapped_grown(&mut targets);
+        X_WIDE_U32.x_grown(&mut targets, held);
         ends.push(targets.len());
         if targets.len() > before {
             for &run in runs {
@@ -810,15 +849,10 @@ fn x_wide_list_part(
         cell_starts[j + 1] += cell_starts[j];
         span_starts[j + 1] += span_starts[j];
     }
-    // Zeroed by the allocator (a mapped block is not written), every cell written below.
-    let mut cells: Vec<u16> = vec![0; x_mapped_capacity(targets.len(), 2)];
-    cells.truncate(targets.len());
+    // Every cell and span is written below: a pooled buffer's old elements are not set first.
+    let mut cells: Vec<u16> = X_WIDE_CELLS.x_filled(targets.len(), 0);
     let span_count = span_starts[stripes.count] as usize;
-    let mut spans: Vec<XWideSpan> = Vec::with_capacity(x_mapped_capacity(
-        span_count,
-        std::mem::size_of::<XWideSpan>(),
-    ));
-    spans.resize(span_count, XWideSpan::default());
+    let mut spans: Vec<XWideSpan> = X_WIDE_SPANS.x_filled(span_count, XWideSpan::default());
     let mut cell_at: Vec<u32> = cell_starts[..stripes.count].to_vec();
     let mut span_at: Vec<u32> = span_starts[..stripes.count].to_vec();
     let mask = (1u32 << stripes.bits) - 1;
@@ -834,6 +868,9 @@ fn x_wide_list_part(
         };
         span_at[j] += 1;
     });
+    // The range's targets and ends are done (module comment, Memory).
+    X_WIDE_U32.give(&mut targets);
+    X_WIDE_ENDS.give(&mut ends);
     XWideListPart {
         cells,
         cell_starts,
@@ -913,8 +950,22 @@ struct XWideStripe {
     used: usize,
 }
 
+/// No NCBI counterpart: a table's array of `len` elements to be written (step 3 (b)): carved from
+/// `regions` (TBLASTX's tables of a query batch), else a vector of `pool`, given back to it when
+/// the table is dropped (module comment, Memory).
+fn x_wide_store<T: Copy + Send + 'static>(
+    regions: Option<&Arc<XRegions>>,
+    pool: &'static XPool<MaybeUninit<T>>,
+    len: usize,
+) -> XStore<MaybeUninit<T>> {
+    match regions {
+        Some(_) => XStore::x_uninit(regions, len),
+        None => XStore::x_uninit_pooled(pool, len),
+    }
+}
+
 /// No NCBI counterpart: a table being built (step 3 (b)): its backbone and overflow array to be
-/// written (`XStore::x_uninit`), its presence vector, and its totals.
+/// written (`x_wide_store`), its presence vector, and its totals.
 struct XWideTable {
     backbone: XStore<std::mem::MaybeUninit<BackboneCell>>,
     overflow: XStore<std::mem::MaybeUninit<i32>>,
@@ -1063,7 +1114,9 @@ impl XPairLutQuery {
         // 3 (a). Each stripe's counts: its cells' in each table (`groups` blocks of
         // `stripe_len(j)`), the stripes' blocks in stripe order; and each table's totals in it.
         let counted_len = groups * backbone_size;
-        let mut counts: Vec<u32> = Vec::with_capacity(x_mapped_capacity(counted_len, 4));
+        // From the pool of the targets, done by now (module comment, Memory).
+        let mut counts: Vec<u32> = Vec::new();
+        X_WIDE_U32.reserve(&mut counts, counted_len);
         let mut blocks: Vec<(usize, &mut [std::mem::MaybeUninit<u32>])> =
             Vec::with_capacity(stripes.count);
         {
@@ -1138,8 +1191,8 @@ impl XPairLutQuery {
                     && crate::algorithm::tblastx::x_scan_bf::x_scan_bf_takes(used, backbone_size);
                 let backbone_len = if compact { used } else { backbone_size };
                 XWideTable {
-                    backbone: XStore::x_uninit(regions, backbone_len),
-                    overflow: XStore::x_uninit(regions, overflow_size),
+                    backbone: x_wide_store(regions, &X_WIDE_BACKBONES, backbone_len),
+                    overflow: x_wide_store(regions, &X_WIDE_OVERFLOWS, overflow_size),
                     pv: vec![0u32; pv_size],
                     longest,
                     compact,
@@ -1313,6 +1366,8 @@ impl XPairLutQuery {
                 }
             },
         );
+        // The counts are done (module comment, Memory).
+        X_WIDE_U32.give(&mut counts);
 
         built
             .into_iter()

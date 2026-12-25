@@ -258,3 +258,43 @@ fn pool_lends_near_buffers_forgets_kept_ones_and_clears() {
     assert!(pool.take(1).is_none());
     assert_eq!(pool.state.lock().unwrap().idle_touched, 0);
 }
+
+#[test]
+fn a_lent_buffer_moved_by_its_pushes_is_forgotten() {
+    let pool: XPool<u32> = XPool::new(|| 64 << 20);
+    // A buffer the pool does not hold is grown as `x_mapped_grown` grows it.
+    let mut fresh: Vec<u32> = Vec::with_capacity(X_MAPPED_FROM / 4);
+    let held = fresh.as_ptr();
+    fresh.push(1);
+    pool.x_grown(&mut fresh, held);
+    let mapped = if X_MAPPED_ALLOCATOR {
+        X_MAPPED_BYTES.div_ceil(4)
+    } else {
+        X_MAPPED_FROM / 4
+    };
+    assert_eq!(fresh.capacity(), mapped);
+    assert_eq!(pool.x_lent_count(), 0);
+    fresh.resize(X_MAPPED_FROM / 4, 2);
+    pool.give(&mut fresh);
+    let lent = pool.take(X_MAPPED_FROM / 4);
+    assert_eq!(lent.is_some(), X_MAPPED_ALLOCATOR);
+    let Some(mut v) = lent else {
+        return;
+    };
+    assert_eq!(pool.x_lent_count(), 1);
+    // Pushes within its room: the pool keeps the address it lent it at.
+    let held = v.as_ptr();
+    v.extend(0..1000u32);
+    pool.x_grown(&mut v, held);
+    assert_eq!(v.as_ptr(), held);
+    assert_eq!(v.capacity(), mapped);
+    assert_eq!(pool.x_lent_count(), 1);
+    // Pushes that moved it (`Vec`'s growth past its room; here another buffer): the pool forgets
+    // the address, which a buffer mapped there later would otherwise inherit.
+    let mut moved = v.clone();
+    pool.x_grown(&mut moved, held);
+    assert_eq!(pool.x_lent_count(), 0);
+    assert!(moved.iter().copied().eq(0..1000u32));
+    pool.give(&mut v);
+    assert_eq!(pool.x_idle_count(), 1);
+}

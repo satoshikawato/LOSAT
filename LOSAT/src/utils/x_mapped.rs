@@ -31,9 +31,13 @@
 //! `XPool::x_take_resident`, `XShownEncoded`) and the range of such a sequence in the redo of a
 //! PSSM search (`pssm_search/redo1.rs`, `X_BYTES` too), TBLASTN's `-db` reads
 //! and, while a `-db` stream is open, its large frames (`X_BYTES` too, `tblastn/x_db_stream.rs`),
-//! the scratch of the ungapped hits' sort (`blastn` `X_SORT`, its own bound) and the arenas of
+//! the scratch of the ungapped hits' sort (`blastn` `X_SORT`, its own bound), the arenas of
 //! BLASTX's bucket fill, done after each build (`tblastx/lookup/x_clut_direct.rs` `X_BX_ARENAS`,
-//! its own pool with the bound of `X_BYTES`); a buffer that
+//! its own pool with the bound of `X_BYTES`), and the buffers of the joint build of 4-letter
+//! words (BLASTP, BLASTX, TBLASTN and TBLASTX at `-word_size 4`, `tblastx/lookup/x_pair_lut_wide.rs`
+//! `X_WIDE_U32` and the pools beside it, one by element type, each with the bound of `X_BYTES`):
+//! its lists and counts, done after each build, and its tables without regions, done when they are
+//! dropped (`utils/x_regions.rs` `XStore::x_uninit_pooled`); a buffer that
 //! its thread keeps from one subject to the next (the ungapped hits) is mapped but not pooled,
 //! since idle copies of it would only add to those in use. A worker that keeps its own buffer
 //! below `X_MAPPED_FROM` from one read to the next (the database blocks of BLASTN and BLASTP,
@@ -197,7 +201,7 @@ pub(crate) fn x_mapped_growth<T>(v: &Vec<T>, additional: usize) -> usize {
 /// `X_MAPPED_FROM` bytes it is raised to `x_mapped_capacity` of itself (glibc grows a block it maps
 /// by remapping it, without a copy), so the block is mapped, returned when it is dropped, and its
 /// free leaves the mmap threshold as it is; below that, and elsewhere, nothing changes. The caller
-/// calls it between its pushes (`x_pair_lut_wide.rs`, once per query word).
+/// calls it between its pushes (`XPool::x_grown`, where no idle buffer of the pool holds them).
 pub(crate) fn x_mapped_grown<T>(v: &mut Vec<T>) {
     let capacity = x_mapped_capacity(v.capacity(), std::mem::size_of::<T>());
     if capacity > v.capacity() {
@@ -404,12 +408,28 @@ impl<T: Copy> XPool<T> {
         x_reserve_mapped(v, additional);
     }
 
+    /// No NCBI counterpart: `x_mapped_grown(v)` for a buffer that its own pushes grow, maybe lent
+    /// by `take` (the joint build's targets, `tblastx/lookup/x_pair_lut_wide.rs`, once per query
+    /// word), with `before` its address at the last call: where the pushes since then moved it
+    /// (`Vec`'s growth past its room), the pool forgets the address it may have lent it at, as
+    /// `x_disown` before a move.
+    pub(crate) fn x_grown(&self, v: &mut Vec<T>, before: *const T) {
+        if v.as_ptr() != before {
+            self.x_forget(before as usize);
+        }
+        x_mapped_grown(v);
+    }
+
     /// Forgets the buffer at `v`, lent by `take` and kept by its
     /// user (a TBLASTN store made of a read buffer, freed and never given back) or about to be moved
     /// by it (a BLASTX bucket-fill arena grown past its room, `XBucketChunks::open`), so that a
     /// buffer mapped later at the same address does not inherit its touched bytes.
     pub(crate) fn x_disown(&self, v: &[T]) {
-        let addr = v.as_ptr() as usize;
+        self.x_forget(v.as_ptr() as usize);
+    }
+
+    /// `x_disown` of the buffer lent at `addr`.
+    fn x_forget(&self, addr: usize) {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.lent.retain(|&(a, _)| a != addr);
     }
@@ -474,6 +494,42 @@ impl<T: Copy> XPool<T> {
     pub(crate) fn x_idle_count(&self) -> usize {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.idle.len()
+    }
+
+    /// The number of lent buffers whose touched bytes the pool keeps by their address.
+    #[cfg(test)]
+    pub(crate) fn x_lent_count(&self) -> usize {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.lent.len()
+    }
+}
+
+/// No NCBI counterpart: a pool as the owner of a buffer it lent, for a holder that does not name
+/// the pool's element type (`utils/x_regions.rs` `XStore`, whose elements are `MaybeUninit<T>`
+/// until they are written and `T` after).
+pub(crate) trait XLender: Sync {
+    /// `give` of the vector of `len` elements and `capacity` at `ptr`, rebuilt (freed where the
+    /// pool keeps none).
+    ///
+    /// # Safety
+    /// `ptr`, `len` and `capacity` are those of a vector of the pool's element type (or of one
+    /// whose element type has its size and alignment), taken apart once and used no more, whose
+    /// first `len` elements are valid values of the pool's element type.
+    unsafe fn x_give_parts(&self, ptr: std::ptr::NonNull<u8>, len: usize, capacity: usize);
+
+    /// `x_disown` of the buffer at `addr`, which its holder keeps as a vector of its own.
+    fn x_disown_at(&self, addr: usize);
+}
+
+impl<T: Copy + Send> XLender for XPool<T> {
+    unsafe fn x_give_parts(&self, ptr: std::ptr::NonNull<u8>, len: usize, capacity: usize) {
+        // SAFETY: (caller) the parts of a vector of `T`'s layout whose `len` elements are valid.
+        let mut v = unsafe { Vec::from_raw_parts(ptr.cast::<T>().as_ptr(), len, capacity) };
+        self.give(&mut v);
+    }
+
+    fn x_disown_at(&self, addr: usize) {
+        self.x_forget(addr);
     }
 }
 

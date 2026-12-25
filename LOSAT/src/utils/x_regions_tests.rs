@@ -279,3 +279,42 @@ fn backbone_cell_default_is_zero_bytes() {
     assert_eq!(bytes.len(), 16);
     assert!(bytes.iter().all(|&b| b == 0));
 }
+
+// A pooled array is a vector of its pool, given back to it when it is dropped, so that the next
+// array of its size takes the same pages on 64-bit glibc; one kept as a vector is the caller's and
+// the pool forgets it; a small one is a vector of its own, freed when it is dropped.
+#[test]
+fn a_pooled_array_goes_back_to_its_pool() {
+    use crate::utils::x_mapped::{XPool, X_MAPPED_FROM};
+    static POOL: XPool<MaybeUninit<u32>> = XPool::new(|| 64 << 20);
+    let len = X_MAPPED_FROM / 4 + 10;
+    let mut a = XStore::<MaybeUninit<u32>>::x_uninit_pooled(&POOL, len);
+    assert_eq!(a.len(), len);
+    assert!(a.capacity() >= len);
+    for (k, element) in a.iter_mut().enumerate() {
+        element.write(k as u32);
+    }
+    // SAFETY: every element was written above.
+    let a = unsafe { a.x_assume_init() };
+    assert!(a.iter().copied().eq(0..len as u32));
+    let addr = a.as_ptr().addr();
+    drop(a);
+    assert_eq!(POOL.contains_idle(addr), X_MAPPED_ALLOCATOR);
+    let b = XStore::<MaybeUninit<u32>>::x_uninit_pooled(&POOL, len);
+    assert_eq!(b.len(), len);
+    if X_MAPPED_ALLOCATOR {
+        assert_eq!(b.as_ptr().addr(), addr);
+        assert!(!POOL.contains_idle(addr));
+        assert_eq!(POOL.x_lent_count(), 1);
+    }
+    let kept = b.into_vec();
+    assert_eq!(kept.len(), len);
+    assert_eq!(POOL.x_lent_count(), 0);
+    drop(kept);
+    let small = XStore::<MaybeUninit<u32>>::x_uninit_pooled(&POOL, 10);
+    assert_eq!(small.len(), 10);
+    let small_addr = small.as_ptr().addr();
+    drop(small);
+    assert!(!POOL.contains_idle(small_addr));
+    assert_eq!(POOL.x_idle_count(), 0);
+}

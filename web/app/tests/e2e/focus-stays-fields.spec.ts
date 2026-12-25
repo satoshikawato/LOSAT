@@ -1,8 +1,8 @@
 // Review FOCUSDEV finding 2 (line WPUB-COLTITLE, 2026-12-24): buttons of the Search form's fields and of the Outputs'
-// Columns go as they are pressed ("Whole record", a database's "Clear", "Clear -no_taxid_expansion", "Exclude record #n",
-// a column's ↑ ↓ ×, and "std", which turns disabled), and the focus on them fell to the page's body (WA2-AX-04): a
-// keyboard user's next Tab started again at the top of the page, and a screen reader said nothing. Each now gives it to
-// the control that takes its place, which shows the keyboard's ring; the next Tab goes on from there. Each is reached by
+// Columns go as they are pressed ("Whole record", a database's "Clear", "Clear -no_taxid_expansion", "Exclude record
+// #n", a column's ↑ ↓ ×, and "std", which turns disabled), and the focus on them fell to the page's body (WA2-AX-04),
+// where no control had it: no ring showed, and Enter did nothing. Each now gives it to the control that takes its
+// place, which shows the keyboard's ring and takes Enter or Space; the next Tab goes on from there. Each is reached by
 // keys and pressed with Enter and with Space.
 import { expect, type Locator, type Page } from '@playwright/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
@@ -185,8 +185,9 @@ test.describe('ParameterField', () => {
     }
   });
 
-  // Step MAINCLEAR1 (line WPUB-COLTITLE, 2026-12-25): on main, "Use Counts file", which goes with the conflict's line as
-  // it is pressed, sent the focus to the page's body; it gives it to the row's Choose file… now, as on dev (#2151).
+  // Steps MAINCLEAR1 and CLEARFIX1 (line WPUB-COLTITLE, 2026-12-25): "Use Counts file", which goes with the conflict's
+  // line as it is pressed, gives its focus to the row's Choose file… (ParameterField's useCountsFile: on dev since #2151,
+  // which this test checks by keys; on main since the port of #2362, before which the focus fell to the page's body).
   test('"Use Counts file" gives its focus to the row\'s Choose file…', async ({ page }) => {
     await openSearch(page);
     await program(page, 'blastn');

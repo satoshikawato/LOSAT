@@ -1995,10 +1995,11 @@ Rebuilding less:
   as before.
   Stage D2c: a claimant, the subject's thread too, joins its own subject's oldest open chunk, else claims the next
   chunk at once (`XChunkClaims::next_claim`). A chunk is open from its claim until its stage's seats are taken, its
-  last strip is handed out, no stage can take it, or its scan ends. At an open chunk the claimant offers itself and
-  runs pending jobs of the pool or waits (at most 1 ms at a time) until it ran a job, the offer was taken up (the stage
-  started a participant job for it) or the chunk closed, which wakes it; an offer not taken up goes back, and it
-  chooses again. One claimant of a subject chooses at a time, and a claimed chunk is open at once, so threads that
+  last strip is handed out, no stage can take it, or its scan ends. At an open chunk the claimant runs a
+  pending job of the pool or, with none, sleeps (at most 1 ms at a time) with its offer standing; the stage that takes
+  the offer up starts a participant job for it and wakes it, and so does the chunk when it closes. An offer not taken up
+  goes back at the end of the sleep, so none stands while its claimant runs a job. After one job, or once the chunk is
+  closed, the claimant chooses again. One claimant of a subject chooses at a time, and a claimed chunk is open at once, so threads that
   leave a scan together join the next chunk instead of claiming one each. No chunk of another subject holds a claim up.
   A claimant stays counted busy while it chooses and offers: a thread is idle, and may help any chunk's stage, only
   when it has nothing to claim. The subject's first claim offers nothing (nor do the claims of a subject's thread whose

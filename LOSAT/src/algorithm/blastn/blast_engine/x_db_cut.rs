@@ -173,10 +173,11 @@ pub(super) fn x_db_cut_block_bytes(db: &SeqDb, pool: &SearchPool<'_>, parallel: 
 /// block and length reads (an error that does not come back on a second read).
 ///
 /// A deferred sequence is a block of its own at every cut, and the kernel reads its bytes only
-/// where it searches it (not a sequence that a database index gives no seeds, nor one whose mask
-/// read failed): a failed read of them here is the search's error when it is the cut's (the cut
-/// search read them and failed there first, as the one-thread order does); another one means
-/// that the search did not read them, and the blocks after it are read on.
+/// where it searches it, chunk by chunk (not a sequence that a database index gives no seeds, nor
+/// one whose mask read failed, nor a hard-masked gap): a failed read of them here (all its bytes
+/// past its first job, in one read) is the search's error when it is the cut's (the cut search
+/// read them and failed there first, as the one-thread order does); another one means that the
+/// search did not read them, and the blocks after it are read on.
 pub(super) fn x_one_thread_error(database: &BlastnDatabase, error: anyhow::Error) -> anyhow::Error {
     let (db, program) = (&database.db, database.program);
     let mut next_ordinal = 0u32;

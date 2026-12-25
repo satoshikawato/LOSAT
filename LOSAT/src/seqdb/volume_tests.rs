@@ -1256,7 +1256,7 @@ fn mt_scan_reads_the_excluded_oids_after_the_last_included_one() {
     assert!(past_end(&err, "10001..10002", 4), "1: {err:?}");
     let mut kept = Vec::new();
     let err = db
-        .x_read_nucleotide_stage_block(range, 1_250_001, Some(&mut kept))
+        .x_read_nucleotide_stage_block(range, Some(1_250_001), Some(&mut kept))
         .unwrap_err();
     assert!(past_end(&err, "10001..10002", 4), "1 (into): {err:?}");
     // The list includes OID 0, so the block holds the check, not the scan without blocks.
@@ -2019,7 +2019,7 @@ fn the_stage_reads_irregular_and_empty_blocks_whole() {
                 let whole = db.read_nucleotide_search_block(range);
                 let mut kept = Vec::new();
                 for kept in [None, Some(&mut kept)] {
-                    let stage = db.x_read_nucleotide_stage_block(range, 1_250_001, kept);
+                    let stage = db.x_read_nucleotide_stage_block(range, Some(1_250_001), kept);
                     match (&whole, stage) {
                         (Ok(whole), Ok(stage)) => {
                             assert_eq!(stage.len(), whole.len(), "{name} {first}..{end}");

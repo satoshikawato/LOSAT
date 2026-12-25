@@ -514,10 +514,12 @@ fn scan_na_lookup(
 }
 
 /// The search of one chunk of a subject for a window below 0: `prelim_subject::prelim_chunk_hits`
-/// with the reference scans and the steps of this module over the search's one diagonal table
-/// (made by the first chunk, kept in the scratch), whose offset passes on after the chunk (also
-/// a chunk shorter than the word, which has no scan). The chunk's HSP list is the other word
-/// finders' (`prelim_subject::chunk_hsp_list`).
+/// with the reference scans and the steps of this module over the search's one diagonal table (made
+/// by the first chunk, kept in the scratch), whose offset passes on after the chunk (also a chunk
+/// shorter than the word, which has no scan). The chunk's HSP list is the other word finders'
+/// (`prelim_subject::chunk_hsp_list`). The chunk's ranges and letters are the caller's
+/// (`subject_seq_ranges`, and `s_seq_packed` as far as those ranges reach,
+/// `SubjectChunk::packed_range`).
 ///
 /// Kept out of its one caller, `prelim_chunk_hits`, whose other chunks run the default word
 /// finders: a window below 0 is only an imported search strategy's.
@@ -531,7 +533,8 @@ pub(super) fn neg_chunk_hits<const UNGAPPED: bool>(
     scan: &ScanBatch<'_>,
     subject: &PrelimSubject<'_>,
     chunk: &SubjectChunk,
-    soft_ranges: &[(i32, i32)],
+    subject_seq_ranges: &[(i32, i32)],
+    s_seq_packed: &[u8],
     gap_scratch: &mut GapAlignScratch,
     subject_scratch: &mut SubjectScratch,
     reuse_prelim_hits: bool,
@@ -541,15 +544,6 @@ pub(super) fn neg_chunk_hits<const UNGAPPED: bool>(
     subject_scratch.prelim_hits.clear();
     subject_scratch.ungapped_hits.clear();
     let s_len = chunk.length;
-    let subject_seq_ranges = chunk.seq_ranges.as_slice(
-        soft_ranges,
-        &mut subject_scratch.seq_ranges_scratch,
-        chunk.offset as i32,
-        s_len as i32,
-    );
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:243-250
-    // The chunk's letters, as far as its ranges reach (`SubjectChunk::packed`).
-    let s_seq_packed = chunk.packed(subject.s_seq_packed_full, subject_seq_ranges);
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:42-65,109-157
     // The table: the array of the query block's length plus the window (a power of 2, which

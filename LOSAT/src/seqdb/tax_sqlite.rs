@@ -67,7 +67,8 @@
 //!   rows whose type is `index` or `table` ([`TaxonomySqlite::open`]);
 //! * the query of [`TaxonomySqlite::descendants`] takes the plan of SQLite's planner ([`Plan`]):
 //!   the index of NCBI's form, on the columns `parent` and `taxid` of `TaxidInfo` ([`Tail`]), the
-//!   one loaded last of several, where `taxid` is the rowid; without one, an automatic index on the
+//!   one loaded last of several whose collations the query can use ([`Coll`], [`Schema::plan`]),
+//!   where `taxid` is the rowid; without one, an automatic index on the
 //!   column `parent` of `TaxidInfo`, which SQLite makes at each query from one walk of the table
 //!   and this reader once, reading `parent` and `taxid` where the table's statement puts them
 //!   ([`TaxonomySqlite::table_plan`], [`Layout`]); without the table `TaxidInfo`, or without its
@@ -130,9 +131,9 @@
 //!   listed taxids alone, which ends with "Taxonomy ID(s) not found", exit status 1, where none of
 //!   them has a sequence). The texts are not checked here past the first words and the name that
 //!   [`CreateWords`] reads, the words of an index after its name ([`Tail`]: its table, the names of
-//!   its columns and the end of the list, not their expressions) and the list of columns of the
-//!   table `TaxidInfo` ([`TableTail`]: names, declared types and primary keys, not the expressions
-//!   of its constraints). So where the file opens here LOSAT expands the taxids; where the damage
+//!   its columns with their parentheses and `COLLATE`s and the end of the list, not their
+//!   expressions) and the list of columns of the table `TaxidInfo` ([`TableTail`]: names, declared
+//!   types, `COLLATE`s and primary keys, not the expressions of its constraints). So where the file opens here LOSAT expands the taxids; where the damage
 //!   reaches the words of the index `TaxidInfoCompositeIdx_parent` after its name, it expands them
 //!   through the table plan. The files NCBI distributes do not show the difference. An approved difference:
 //!   `PD-LOSAT-NCBI-DEFECTS #2321` (Owner 2026-12-24 09:4x JST 「すべて推奨通り」: Q-TAXSQL-PARSE=C).
@@ -2281,10 +2282,14 @@ struct CreateWords {
     tok: Vec<u8>,
     /// The name of the index's table, once read.
     on: Option<Vec<u8>>,
-    /// The index's columns read so far are NCBI's, `parent` then `taxid`.
+    /// The index's columns read so far are NCBI's, `parent` then `taxid` (each with or without a
+    /// `COLLATE`).
     ncbi: bool,
     /// The index's first column is `parent`, in either order.
     parent_first: bool,
+    /// The collations of the outermost `COLLATE` of the index's first two columns, where each is
+    /// a name ([`Term::coll`]).
+    coll: [Option<Coll>; 2],
     /// Of the statement of a table named `TaxidInfo`: where the words after its name are.
     table: TableTail,
     /// The columns of that table read so far.
@@ -2361,6 +2366,38 @@ enum Last {
     Primary,
     /// `PRIMARY KEY`.
     Key,
+    /// `COLLATE`, whose name is the next token.
+    Collate,
+}
+
+// SQLite 3.26.0: parse.y `ccons ::= COLLATE ids`, `ids ::= ID|STRING`; src/build.c:1454-1480
+// (sqlite3AddCollateType: the name dequoted, the last `COLLATE` of a column winning) and
+// :1506-1516 (sqlite3LocateCollSeq: while the schema loads, any name makes an entry, so it loads);
+// src/build.c:3350-3367 (sqlite3CreateIndex: an index's column takes the outermost `COLLATE` of
+// its term, else the column's, else `BINARY`); src/main.c:3082-3086 (the collations SQLite has:
+// `BINARY`, `NOCASE`, `RTRIM`); src/build.c:4530-4562 and src/prepare.c:697-704
+// (sqlite3KeyInfoOfIndex: an index the plan opens with a collation SQLite does not have fails the
+// prepare, which is retried without that index, src/where.c:2955)
+/// The collation of a column or of an index's column, by its name (dequoted, case-blind).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Coll {
+    /// `BINARY`, the default, and the collation of the term of NCBI's query ([`Schema::plan`]).
+    Binary,
+    /// `NOCASE` or `RTRIM`: SQLite has them, but they are not the term's.
+    BuiltIn,
+    /// Any other name, which the schema load takes but SQLite has no collation of.
+    Other,
+}
+
+impl Coll {
+    /// The collation of a name as [`SchemaText::name_byte`] gives it.
+    fn of(name: &[u8]) -> Coll {
+        match name {
+            b"binary" => Coll::Binary,
+            b"nocase" | b"rtrim" => Coll::BuiltIn,
+            _ => Coll::Other,
+        }
+    }
 }
 
 /// The declared type of a column as far as read ([`TableCols`]).
@@ -2403,6 +2440,10 @@ struct TableCols {
     /// The declared type of the column being read so far.
     ty: TypeText,
     pk: Pk,
+    /// The collations of `taxid` and `parent`: of the last `COLLATE` of each one's definition,
+    /// else `BINARY`.
+    taxid_coll: Coll,
+    parent_coll: Coll,
 }
 
 /// Where NCBI's query finds a column of `TaxidInfo` ([`Layout`]).
@@ -2429,6 +2470,10 @@ struct Layout {
     /// ([`column_default`]), which a record whose header ends before it reads.
     taxid_default: Dflt,
     parent_default: Dflt,
+    /// The collations of `taxid` and `parent` their definitions declare ([`TableCols`]), which an
+    /// index's column takes without a `COLLATE` of its own ([`Schema::plan`]).
+    taxid_coll: Coll,
+    parent_coll: Coll,
 }
 
 // SQLite 3.26.0: src/where.c:800-815 (constructAutomaticIndex: every column from the 64th on),
@@ -2489,6 +2534,8 @@ const NCBI_LAYOUT: Layout = Layout {
     wide: None,
     taxid_default: Dflt::Null,
     parent_default: Dflt::Null,
+    taxid_coll: Coll::Binary,
+    parent_coll: Coll::Binary,
 };
 
 impl TableCols {
@@ -2557,9 +2604,20 @@ impl TableCols {
     }
 
     /// A token of a column's constraints after `last`: `PRIMARY KEY` makes the column the primary
-    /// key, a `DESC` right after marks it so.
+    /// key, a `DESC` right after marks it so; the name after `COLLATE` (a word or a quoted name)
+    /// is the column's collation, the last one winning.
     fn cons(&mut self, last: Last, tok: &[u8], quoted: bool) -> Last {
         match (last, quoted, tok) {
+            (Last::Collate, ..) => {
+                let at = Some(self.n - 1);
+                if at == self.taxid {
+                    self.taxid_coll = Coll::of(tok);
+                } else if at == self.parent {
+                    self.parent_coll = Coll::of(tok);
+                }
+                Last::Other
+            }
+            (_, false, b"collate") => Last::Collate,
             (Last::Primary, false, b"key") => {
                 self.pk = Pk::Column {
                     at: self.n - 1,
@@ -2607,6 +2665,8 @@ impl TableCols {
             wide,
             taxid_default: Dflt::Null,
             parent_default: Dflt::Null,
+            taxid_coll: self.taxid_coll,
+            parent_coll: self.parent_coll,
         }
     }
 
@@ -2626,8 +2686,9 @@ impl TableCols {
 /// The words of an index's statement after its name ([`CreateWords`]), read token by token: the
 /// table's name, then the columns, of which the query cares whether the first is the name `parent`
 /// (in either order: an index the query can seek by the parent) and whether they are exactly
-/// `parent, taxid` (NCBI's index), then whether the list ends the statement (`WHERE` makes a
-/// partial index, which NCBI's query cannot use). A word or quoted name is a name, case-blind and
+/// `parent, taxid` (NCBI's index), each a name in parentheses or not, with the collations of their
+/// `COLLATE`s ([`Column`]), then whether the list ends the statement (`WHERE` makes a partial
+/// index, which NCBI's query cannot use). A word or quoted name is a name, case-blind and
 /// with its quotes taken off; comments and white space are skipped as SQLite's tokenizer skips
 /// them.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -2648,15 +2709,36 @@ enum Tail {
     Done(Option<bool>),
 }
 
-/// The words of a column of an index's list ([`Tail::List`]).
+/// A column of an index's list that is a name ([`Column`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Term {
+    /// The name is the one looked for (`parent` first, then `taxid`).
+    hit: bool,
+    /// The name is a text in `'`, which names a column under one `COLLATE` at most; under two it
+    /// stays a text, an expression.
+    string: bool,
+    /// The collation of the last `COLLATE`, the outermost one; `None` without a `COLLATE`.
+    coll: Option<Coll>,
+}
+
+// SQLite 3.26.0: parse.y:968 (`expr ::= LP expr RP`: a term in parentheses is that term),
+// `expr ::= expr COLLATE ids` (a new node over the term, so the last `COLLATE` is the outermost),
+// `sortlist ::= sortlist COMMA expr sortorder`; src/build.c:1330-1336 and :3323 (sqlite3StringToId:
+// a text in `'`, or one under a single `COLLATE`, is a name), :3326 (sqlite3ExprSkipCollate: a
+// name under any `COLLATE` is the column)
+/// The words of a column of an index's list ([`Tail::List`]): a name, in parentheses or not, with
+/// any `COLLATE`s, then `ASC` or `DESC` or nothing; anything else is an expression.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Column {
-    Start,
-    /// A name, which `bool` says is the one looked for (`parent` first, then `taxid`).
-    Name(bool),
+    /// Before the name, inside `open` parentheses of the column.
+    Start { open: u32 },
+    /// After the name, a `COLLATE`'s name or a `)`, inside `open` parentheses of the column.
+    Name { term: Term, open: u32 },
+    /// After `COLLATE`, before its name.
+    Collate { term: Term, open: u32 },
     /// A name followed by `ASC` or `DESC`.
-    Ordered(bool),
-    /// An expression or a name with other words (`COLLATE`).
+    Ordered(Term),
+    /// An expression.
     Other,
 }
 
@@ -2760,6 +2842,7 @@ impl CreateWords {
             on: None,
             ncbi: false,
             parent_first: false,
+            coll: [None; 2],
             table: TableTail::Open,
             cols: TableCols {
                 n: 0,
@@ -2767,6 +2850,8 @@ impl CreateWords {
                 parent: None,
                 ty: TypeText::None,
                 pk: Pk::None,
+                taxid_coll: Coll::Binary,
+                parent_coll: Coll::Binary,
             },
             def: Vec::new(),
             defaults: Vec::new(),
@@ -3034,15 +3119,21 @@ impl CreateWords {
         };
     }
 
-    /// Of an index's statement: the name of its table, if read, and whether the index is NCBI's
-    /// (on the columns `parent` and then `taxid` of `TaxidInfo`) and whether the query can seek it
-    /// by the parent (its first column `parent`), both of a statement that the list of columns
-    /// ends.
-    fn index_form(&self) -> (Option<&[u8]>, bool, bool) {
+    /// Of an index's statement: the name of its table, if read, whether the index is of NCBI's
+    /// form (on the columns `parent` and then `taxid` of `TaxidInfo`) and whether its first column
+    /// is `parent`, both of a statement that the list of columns ends, and the collations of the
+    /// `COLLATE`s of its first two columns ([`CreateWords::coll`]), which decide with the table's
+    /// whether the query uses it ([`Schema::plan`]).
+    fn index_form(&self) -> (Option<&[u8]>, bool, bool, [Option<Coll>; 2]) {
         let whole = self.tail == Tail::Done(Some(true));
         let on = self.on.as_deref();
         let taxid_info = whole && on == Some(b"taxidinfo".as_slice());
-        (on, taxid_info && self.ncbi, taxid_info && self.parent_first)
+        (
+            on,
+            taxid_info && self.ncbi,
+            taxid_info && self.parent_first,
+            self.coll,
+        )
     }
 
     /// A word (`quoted` false) or a quoted name of the tail ends; its text is in `tok`.
@@ -3053,6 +3144,9 @@ impl CreateWords {
             return;
         }
         let word = |w: &[u8]| !quoted && tok == w;
+        // the quote is still the token's ([`CreateWords::end_name`], [`CreateWords::end`])
+        let string = quoted && matches!(self.lex, Lex::Quoted { close: 0x27, .. });
+        let collate = word(b"collate");
         self.tail = match self.tail {
             Tail::On if word(b"on") => Tail::Table,
             Tail::Table => {
@@ -3062,9 +3156,28 @@ impl CreateWords {
             Tail::List { depth, col, at } => {
                 let want: &[u8] = if col == 0 { b"parent" } else { b"taxid" };
                 let at = match at {
-                    _ if depth > 1 => at,
-                    Column::Start => Column::Name(tok == want),
-                    Column::Name(hit) if word(b"asc") || word(b"desc") => Column::Ordered(hit),
+                    Column::Start { open } => Column::Name {
+                        term: Term {
+                            hit: tok == want,
+                            string,
+                            coll: None,
+                        },
+                        open,
+                    },
+                    Column::Name { term, .. } if collate && term.string && term.coll.is_some() => {
+                        Column::Other
+                    }
+                    Column::Name { term, open } if collate => Column::Collate { term, open },
+                    Column::Collate { term, open } => Column::Name {
+                        term: Term {
+                            coll: Some(Coll::of(&tok)),
+                            ..term
+                        },
+                        open,
+                    },
+                    Column::Name { term, open: 0 } if word(b"asc") || word(b"desc") => {
+                        Column::Ordered(term)
+                    }
                     _ => Column::Other,
                 };
                 Tail::List { depth, col, at }
@@ -3086,29 +3199,35 @@ impl CreateWords {
                 Tail::List {
                     depth: 1,
                     col: 0,
-                    at: Column::Start,
+                    at: Column::Start { open: 0 },
                 }
             }
             (Tail::List { depth, col, at }, b'(') => Tail::List {
                 depth: depth + 1,
                 col,
-                at: if depth == 1 { Column::Other } else { at },
+                at: match at {
+                    Column::Start { open } => Column::Start { open: open + 1 },
+                    _ => Column::Other,
+                },
             },
             (Tail::List { depth: 1, col, at }, b',' | b')') => {
                 let plain = match at {
-                    Column::Name(hit) => Some((hit, false)),
-                    Column::Ordered(hit) => Some((hit, true)),
+                    Column::Name { term, open: 0 } => Some((term, false)),
+                    Column::Ordered(term) => Some((term, true)),
                     _ => None,
                 };
-                if col == 0 {
-                    self.parent_first = matches!(plain, Some((true, _)));
+                if let Some(coll) = self.coll.get_mut(col as usize) {
+                    *coll = plain.and_then(|(term, _)| term.coll);
                 }
-                self.ncbi &= col < 2 && plain == Some((true, false));
+                if col == 0 {
+                    self.parent_first = matches!(plain, Some((term, _)) if term.hit);
+                }
+                self.ncbi &= col < 2 && matches!(plain, Some((term, false)) if term.hit);
                 if a == b',' {
                     Tail::List {
                         depth: 1,
                         col: col + 1,
-                        at: Column::Start,
+                        at: Column::Start { open: 0 },
                     }
                 } else {
                     self.ncbi &= col == 1;
@@ -3118,14 +3237,19 @@ impl CreateWords {
             (Tail::List { depth, col, at }, b')') => Tail::List {
                 depth: depth - 1,
                 col,
-                at,
+                at: match at {
+                    Column::Name { term, open } if open > 0 => Column::Name {
+                        term,
+                        open: open - 1,
+                    },
+                    _ => Column::Other,
+                },
             },
-            (Tail::List { depth: 1, col, .. }, _) if a != b';' => Tail::List {
-                depth: 1,
+            (Tail::List { depth, col, .. }, _) if a != b';' => Tail::List {
+                depth,
                 col,
                 at: Column::Other,
             },
-            (Tail::List { depth, col, at }, _) if a != b';' => Tail::List { depth, col, at },
             (Tail::After, b';') => Tail::Done(Some(true)),
             _ => Tail::Done(None),
         };
@@ -3632,6 +3756,8 @@ struct Index {
     ncbi: bool,
     /// An index of `TaxidInfo` whose first column is `parent`, that the list of columns ends.
     parent_first: bool,
+    /// The collations of the `COLLATE`s of the first two columns ([`CreateWords::index_form`]).
+    coll: [Option<Coll>; 2],
 }
 
 /// What SQLite's schema load makes of the `sqlite_master` rows, as far as NCBI's query reads it:
@@ -3750,7 +3876,7 @@ impl Schema {
                 self.temp.insert(words.name, object == Object::TempView);
             }
             Object::Index => {
-                let (on, ncbi, parent_first) = words.index_form();
+                let (on, ncbi, parent_first, coll) = words.index_form();
                 match on.map(|on| self.main.get(on)) {
                     Some(None) => return failed("an index on no table"),
                     Some(Some(Named::View)) => return failed("an index on a view"),
@@ -3764,6 +3890,7 @@ impl Schema {
                     root: root.atoi(),
                     ncbi,
                     parent_first,
+                    coll,
                 });
             }
         }
@@ -3773,14 +3900,23 @@ impl Schema {
     // SQLite 3.26.0: src/build.c:452-470 (sqlite3FindTable: the temporary schema first),
     // src/build.c:3577-3581 (sqlite3CreateIndex puts a new index first), src/where.c:2208-2213
     // (whereLoopInsert keeps the first of equal costs), :2970-2972 (an index of root page 0 or
-    // below is taken for the rowid)
+    // below is taken for the rowid); the collations ([`Coll`]): src/whereexpr.c:121-138
+    // (exprCommute: the term `T.parent = D.taxid` compares under the collation of `D.taxid`),
+    // src/select.c:2064-2067 and src/callback.c:204-216 (`D.taxid`, the column of `SELECT ?1`, has
+    // none: `BINARY`), src/where.c:271-286 and :344-356 (whereScanNext, whereScanInit: the index's
+    // column must have the term's collation, compared case-blind, but for the table's `INTEGER
+    // PRIMARY KEY`, which is the rowid), src/wherecode.c:1330-1347 (an index taken for the rowid
+    // seeks the table by `D.taxid`, opening no index: no collation of its columns is looked up)
     /// The plan of NCBI's query on `TaxidInfo`, looked up in the temporary schema, then in the
     /// main one: without the column `taxid` or `parent` none (src/resolve.c:470-490, "no such
     /// column", the query's columns in its order); an index loaded last of those that are NCBI's
     /// or that the query seeks by the parent at a root page of 0 or below, else the table, else
-    /// none. An index of NCBI's form on a table whose `taxid` is not the rowid gives the children
-    /// that the table gives: its entries hold the rows' `taxid` (the table plan reads them from
-    /// the rows).
+    /// none. The query seeks an index by the parent where its first column's collation (its own
+    /// `COLLATE`, else that of the column `parent`) is `BINARY` or `parent` is the rowid; an index
+    /// at a root page above 0, which the plan opens, also needs collations SQLite has on both
+    /// columns (an index with another is left out). An index of NCBI's form on a table whose
+    /// `taxid` is not the rowid gives the children that the table gives: its entries hold the
+    /// rows' `taxid` (the table plan reads them from the rows).
     fn plan(&self) -> Plan {
         let name: &[u8] = b"taxidinfo";
         if let Some(&view) = self.temp.get(name) {
@@ -3795,12 +3931,15 @@ impl Schema {
             Some(&Named::Table(_, layout, ..)) if layout.parent == Col::Missing => {
                 Plan::NoColumn(NO_SUCH_PARENT)
             }
-            Some(&Named::Table(table, layout, ..)) => match self
-                .indexes
-                .iter()
-                .rev()
-                .find(|ix| ix.ncbi || (ix.parent_first && ix.root <= 0))
-            {
+            Some(&Named::Table(table, layout, ..)) => match self.indexes.iter().rev().find(|ix| {
+                let coll = [
+                    ix.coll[0].unwrap_or(layout.parent_coll),
+                    ix.coll[1].unwrap_or(layout.taxid_coll),
+                ];
+                let seeks = layout.parent == Col::Rowid || coll[0] == Coll::Binary;
+                let opens = ix.root <= 0 || !coll.contains(&Coll::Other);
+                seeks && ((ix.ncbi && opens) || (ix.parent_first && ix.root <= 0))
+            }) {
                 Some(ix) if layout.taxid == Col::Rowid || ix.root <= 0 => Plan::Index {
                     index: ix.root,
                     table,

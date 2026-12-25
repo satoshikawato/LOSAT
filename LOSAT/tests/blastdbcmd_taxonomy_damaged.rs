@@ -250,6 +250,17 @@ const INDEX_CASES: &[(&str, Ncbi)] = &[
     // `INTEGER PRIMARY KEY`) with an index on `parent`: the table plan reads `parent` and `taxid`
     // where the table's statement puts them (review 1 of #2346, probe rv_swapcols)
     ("i_swapcols", Ncbi::Intact),
+    // an index of NCBI's form that the query does not use, the table plan: the collation of its
+    // first column (its own last `COLLATE`, else the column's, whose name SQLite's schema load
+    // takes whatever it is) is not the query's `BINARY`, at any root page; or at a root page above
+    // 0 its second column's is one SQLite does not have, which fails the prepare, retried without
+    // the index (SQLite 3.26.0: src/where.c:271-286 and :344-356, src/build.c:4530-4562 and
+    // src/where.c:2955; probe set p3 of line RL4, 2026-12-25)
+    ("c_coll_nocase", Ncbi::Intact),
+    ("c_coll_nocase_root0", Ncbi::Intact),
+    ("c_coll_foo_root0", Ncbi::Intact),
+    ("i_coll_nocase_root0", Ncbi::Intact),
+    ("i_coll_foo1", Ncbi::Intact),
     // the index's row with a NULL or empty `sql` (or one that a NUL byte starts), which makes no
     // index, on a b-tree of `TaxidInfo` or of `T2`, or with the root page 'x': the table plan
     ("n_sql_empty", Ncbi::Intact),
@@ -280,6 +291,16 @@ const INDEX_CASES: &[(&str, Ncbi)] = &[
     // the same for the index on the column `parent` alone at root page 0, which SQLite also takes
     // for the table's rowid (probe rv_parent_root0: NCBI never ends)
     ("r_parent_zero", Ncbi::Malformed),
+    // the same for an index whose first column is `parent` in parentheses or under a last
+    // `COLLATE` of `BINARY` (its name in any case and quotes, over the column's `NOCASE`), whatever
+    // the collation of its second column, at root page 0 (SQLite 3.26.0: parse.y:968,
+    // src/build.c:3350-3367, src/where.c:2970-2981; probe set p3 of line RL4, 2026-12-25)
+    ("i_coll_binary_root0", Ncbi::Malformed),
+    ("i_coll_binq_root0", Ncbi::Malformed),
+    ("c_nocase_i_binary_root0", Ncbi::Malformed),
+    ("i_coll_twice_root0", Ncbi::Malformed),
+    ("i_coll_nocase1_root0", Ncbi::Malformed),
+    ("i_paren_root0", Ncbi::Malformed),
     // a row whose name is NULL, with a NULL `sql`, fails the load
     ("x_nullname", Ncbi::Warns),
     // a non-empty text that does not begin with `CREATE` and a space fails the load: the index's,

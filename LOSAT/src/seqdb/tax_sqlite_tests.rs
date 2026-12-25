@@ -1548,6 +1548,12 @@ fn a_row_named_taxidinfo_on_page_1_without_a_statement_opens() {
 /// The table and the form of an index's statement `text` ([`CreateWords::index_form`]), the same in
 /// UTF-8 and in UTF-16 of both byte orders, fed in pieces of each size.
 fn index_form_of(text: &str) -> (Option<String>, bool, bool) {
+    let (on, ncbi, parent_first, _) = index_colls_of(text);
+    (on, ncbi, parent_first)
+}
+
+/// [`index_form_of`] with the collations of the `COLLATE`s of the first two columns.
+fn index_colls_of(text: &str) -> (Option<String>, bool, bool, [Option<Coll>; 2]) {
     let utf16 = |be: bool| -> Vec<u8> {
         text.encode_utf16()
             .flat_map(|u| if be { u.to_be_bytes() } else { u.to_le_bytes() })
@@ -1565,9 +1571,9 @@ fn index_form_of(text: &str) -> (Option<String>, bool, bool) {
             let Sql::Create(words) = sql.finish(13) else {
                 panic!("not a statement: {text:?}");
             };
-            let (on, ncbi, parent_first) = words.index_form();
+            let (on, ncbi, parent_first, coll) = words.index_form();
             let on = on.map(|on| String::from_utf8_lossy(on).into_owned());
-            all.push((on, ncbi, parent_first));
+            all.push((on, ncbi, parent_first, coll));
         }
     }
     assert!(all.iter().all(|x| *x == all[0]), "{text:?}: {all:?}");
@@ -1648,7 +1654,7 @@ fn an_index_has_ncbis_form_by_the_tokens_after_its_name() {
         ),
         (
             "CREATE INDEX x ON TaxidInfo(parent COLLATE nocase, taxid)",
-            (t.clone(), false, false),
+            (t.clone(), true, true),
         ),
         (
             "CREATE INDEX x ON TaxidInfo(parent+0, taxid)",
@@ -1656,7 +1662,7 @@ fn an_index_has_ncbis_form_by_the_tokens_after_its_name() {
         ),
         (
             "CREATE INDEX x ON TaxidInfo((parent), taxid)",
-            (t.clone(), false, false),
+            (t.clone(), true, true),
         ),
         (
             "CREATE INDEX x ON TaxidInfo(taxid, parent)",
@@ -1710,6 +1716,111 @@ fn an_index_has_ncbis_form_by_the_tokens_after_its_name() {
         ),
     ] {
         assert_eq!(index_form_of(text), want, "{text:?}");
+    }
+}
+
+/// SQLite 3.26.0 takes a column of an index's list in parentheses for the column itself (parse.y:968),
+/// and under any `COLLATE`s too, the last one the outermost, whose collation the column takes
+/// (src/build.c:3326 and :3350-3367; names dequoted, case-blind); a text in `'` names a column
+/// under one `COLLATE` at most, under two it stays a text (src/build.c:1330-1336, :3323). Probes
+/// i_coll_binary_root0, i_coll_binq_root0, i_coll_twice_root0, i_coll_foo1, i_paren_root0 (set p3).
+#[test]
+fn an_index_column_is_a_name_in_parentheses_or_under_its_last_collate() {
+    let t = Some("taxidinfo".to_string());
+    let (binary, builtin, other) = (Some(Coll::Binary), Some(Coll::BuiltIn), Some(Coll::Other));
+    for (text, want) in [
+        (
+            "CREATE INDEX x ON TaxidInfo(parent COLLATE BINARY,taxid)",
+            (t.clone(), true, true, [binary, None]),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(parent COLLATE \"binary\", taxid)",
+            (t.clone(), true, true, [binary, None]),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(parent COLLATE 'NoCase', taxid COLLATE [rtrim])",
+            (t.clone(), true, true, [builtin, builtin]),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(parent COLLATE nocase /* c */ COLLATE binary, taxid)",
+            (t.clone(), true, true, [binary, None]),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(parent COLLATE binary COLLATE rtrim, taxid)",
+            (t.clone(), true, true, [builtin, None]),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(parent, taxid COLLATE foo)",
+            (t.clone(), true, true, [None, other]),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(parent, taxid COLLATE \"\")",
+            (t.clone(), true, true, [None, other]),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo( ( (parent) ) , (taxid))",
+            (t.clone(), true, true, [None, None]),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo((parent COLLATE nocase) COLLATE binary, taxid)",
+            (t.clone(), true, true, [binary, None]),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo((parent) COLLATE nocase, taxid)",
+            (t.clone(), true, true, [builtin, None]),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo((parent) DESC, taxid)",
+            (t.clone(), false, true, [None, None]),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(parent COLLATE nocase DESC, taxid)",
+            (t.clone(), false, true, [builtin, None]),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo('parent' COLLATE binary, taxid)",
+            (t.clone(), true, true, [binary, None]),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(('parent') COLLATE binary, taxid)",
+            (t.clone(), true, true, [binary, None]),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(\"parent\" COLLATE nocase COLLATE binary, taxid)",
+            (t.clone(), true, true, [binary, None]),
+        ),
+        // a text in `'` under two `COLLATE`s, a sum, a function or a word inside the parentheses
+        // after the name: expressions
+        (
+            "CREATE INDEX x ON TaxidInfo('parent' COLLATE nocase COLLATE binary, taxid)",
+            (t.clone(), false, false, [None, None]),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(('parent' COLLATE nocase) COLLATE binary, taxid)",
+            (t.clone(), false, false, [None, None]),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(parent COLLATE binary + 0, taxid)",
+            (t.clone(), false, false, [None, None]),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo((parent)+0, taxid)",
+            (t.clone(), false, false, [None, None]),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(abs(parent), taxid)",
+            (t.clone(), false, false, [None, None]),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo((parent DESC), taxid)",
+            (t.clone(), false, false, [None, None]),
+        ),
+        (
+            "CREATE INDEX x ON TaxidInfo(parent, (taxid) COLLATE foo, x)",
+            (t.clone(), false, true, [None, other]),
+        ),
+    ] {
+        assert_eq!(index_colls_of(text), want, "{text:?}");
     }
 }
 
@@ -1884,6 +1995,94 @@ fn the_schema_load_keeps_names_and_plans_as_sqlite() {
     );
 }
 
+/// The query's term compares under `BINARY` (src/whereexpr.c:121-138), so it seeks an index by the
+/// parent only where the index's first column has that collation (its own last `COLLATE`, else the
+/// column's), or where `parent` is the rowid (src/where.c:271-286, :344-356); an index at a root
+/// page above 0 also needs collations SQLite has on its columns, the rowid's declared one too, or
+/// the prepare is retried without it (src/build.c:4530-4562, src/where.c:2955); at root page 0 or
+/// below no collation is looked up (src/wherecode.c:1330-1347). Probe set p3 of line RL4.
+#[test]
+fn the_plan_takes_an_index_by_the_collations_of_its_columns() {
+    let table = |parent: &str| {
+        let sql = format!("CREATE TABLE TaxidInfo (taxid INTEGER PRIMARY KEY, parent {parent})");
+        ("TaxidInfo", 2, sql)
+    };
+    let index = |root, cols: &str| ("i", root, format!("CREATE INDEX i ON TaxidInfo({cols})"));
+    let plan = |rows: &[(&str, i32, String)]| {
+        let rows: Vec<_> = rows.iter().map(|(n, r, t)| (*n, *r, t.as_str())).collect();
+        plan_of(&rows)
+    };
+    let at = |index| Ok(Plan::Index { index, table: 2 });
+    let (int, nocase, foo) = ("INTEGER", "INTEGER COLLATE NOCASE", "INTEGER COLLATE foo");
+    for (parent, cols, root, want) in [
+        (nocase, "parent,taxid", 6, Ok(Plan::Table(2))),
+        (nocase, "parent,taxid", 0, Ok(Plan::Table(2))),
+        (foo, "parent,taxid", 0, Ok(Plan::Table(2))),
+        (int, "parent COLLATE NOCASE,taxid", 0, Ok(Plan::Table(2))),
+        (int, "parent COLLATE NOCASE", 0, Ok(Plan::Table(2))),
+        (int, "parent COLLATE BINARY,taxid", 0, at(0)),
+        (int, "parent COLLATE \"binary\",taxid", 0, at(0)),
+        (nocase, "parent COLLATE BINARY,taxid", 0, at(0)),
+        (nocase, "parent COLLATE BINARY", -1, at(-1)),
+        (int, "parent COLLATE NOCASE COLLATE BINARY,taxid", 0, at(0)),
+        (int, "(parent),taxid", 0, at(0)),
+        (int, "parent,taxid COLLATE foo", 6, Ok(Plan::Table(2))),
+        (int, "parent,taxid COLLATE foo", 0, at(0)),
+        (int, "parent,taxid COLLATE NOCASE", 0, at(0)),
+        (int, "parent,taxid COLLATE NOCASE", 6, at(6)),
+        (
+            nocase,
+            "parent COLLATE binary,taxid COLLATE rtrim",
+            6,
+            at(6),
+        ),
+    ] {
+        let rows = [table(parent), index(root, cols)];
+        assert_eq!(plan(&rows), want, "{parent} ({cols}) at {root}");
+    }
+    // an index left out for a collation SQLite does not have: an older one serves
+    let ncbi = (
+        "n",
+        3,
+        "CREATE INDEX n ON TaxidInfo(parent,taxid)".to_string(),
+    );
+    assert_eq!(
+        plan(&[
+            table(int),
+            ncbi.clone(),
+            index(6, "parent,taxid COLLATE foo")
+        ]),
+        at(3)
+    );
+    assert_eq!(
+        plan(&[table(nocase), ncbi, index(0, "parent COLLATE binary")]),
+        at(0)
+    );
+    // `parent` the rowid: no collation to match; `taxid`'s declared one counts at a root page
+    // above 0
+    let swapped = |taxid: &str, parent: &str| {
+        let sql = format!("CREATE TABLE TaxidInfo (taxid {taxid}, parent {parent})");
+        ("TaxidInfo", 2, sql)
+    };
+    let pk_nocase = "INTEGER PRIMARY KEY COLLATE NOCASE";
+    assert_eq!(
+        plan(&[
+            swapped("INTEGER", pk_nocase),
+            index(0, "parent COLLATE foo")
+        ]),
+        at(0)
+    );
+    let pk_foo = "INTEGER PRIMARY KEY COLLATE foo";
+    assert_eq!(
+        plan(&[swapped(pk_foo, "INTEGER"), index(6, "parent,taxid")]),
+        Ok(Plan::Table(2))
+    );
+    assert_eq!(
+        plan(&[swapped(pk_foo, "INTEGER"), index(0, "parent,taxid")]),
+        at(0)
+    );
+}
+
 // --- the columns of the table `TaxidInfo` (review 1 of #2346, 2026-12-25) ---
 
 /// Where NCBI's query finds `taxid` and `parent` by the statement `text` of the table `TaxidInfo`
@@ -1914,6 +2113,44 @@ fn layout_of(text: &str) -> Layout {
     all.swap_remove(0)
 }
 
+/// SQLite 3.26.0 takes a column's collation from the last `COLLATE` of its definition, its name
+/// dequoted and case-blind, any name loading (src/build.c:1454-1480, :1506-1516); a `COLLATE`
+/// inside parentheses (a `DEFAULT`, a `CHECK`) is an expression's. Probes c_coll_nocase,
+/// c_coll_foo_root0 (set p3).
+#[test]
+fn the_table_statement_says_the_collations_of_taxid_and_parent() {
+    let (b, n, o) = (Coll::Binary, Coll::BuiltIn, Coll::Other);
+    for (text, want) in [
+        (
+            "CREATE TABLE TaxidInfo (taxid INTEGER PRIMARY KEY, parent INTEGER)",
+            (b, b),
+        ),
+        (
+            "CREATE TABLE TaxidInfo (taxid INTEGER PRIMARY KEY, parent INTEGER COLLATE NOCASE)",
+            (b, n),
+        ),
+        (
+            "CREATE TABLE TaxidInfo (taxid INTEGER PRIMARY KEY COLLATE \"RTRIM\", parent COLLATE foo)",
+            (n, o),
+        ),
+        (
+            "CREATE TABLE TaxidInfo (taxid INTEGER, parent INTEGER COLLATE foo NOT NULL COLLATE 'Binary')",
+            (b, b),
+        ),
+        (
+            "CREATE TABLE TaxidInfo (taxid INTEGER CONSTRAINT c COLLATE [nocase], parent INTEGER)",
+            (n, b),
+        ),
+        (
+            "CREATE TABLE TaxidInfo (x COLLATE nocase, taxid INTEGER, parent INTEGER DEFAULT (1 COLLATE nocase) CHECK (parent COLLATE foo > 0))",
+            (b, b),
+        ),
+    ] {
+        let layout = layout_of(text);
+        assert_eq!((layout.taxid_coll, layout.parent_coll), want, "{text:?}");
+    }
+}
+
 /// SQLite 3.26.0 puts a column where the table's statement declares it and takes a primary key of
 /// one column whose declared type is `INTEGER` (case-blind, the type's text dequoted, which ends
 /// at its closing quote) for the rowid, but for `PRIMARY KEY DESC` on the column itself
@@ -1929,6 +2166,8 @@ fn the_table_statement_says_where_taxid_and_parent_are() {
         wide: None,
         taxid_default: Dflt::Null,
         parent_default: Dflt::Null,
+        taxid_coll: Coll::Binary,
+        parent_coll: Coll::Binary,
     };
     for (text, want) in [
         (

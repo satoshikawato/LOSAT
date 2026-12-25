@@ -1814,19 +1814,25 @@ Rebuilding less:
   the end of the stage instead of after the first block), mlst -0.9 MiB, the others equal within the runs' spread.
   Every pooled buffer is written before it is read (zeroed and read into, or BLASTNA letters or a chunk copy's bases
   written whole), so values and order never change; it only chooses where the bytes live and when they are freed.
-  The chunk copy (1-32 MiB for subjects of 1 Mbp or more) joined the switch on 2026-12-25: before, a plain `Vec`
-  zeroed by `calloc` and freed into the arena of the thread that dropped it; at the private-memory high of `draft200`
-  with BlobToolKit's megablast options against ref_prok_rep_genomes at 16 threads (RssAnon 359,404 KiB, NCBI 283,955;
-  heaptrack of dev 7069e043ba) 110,088 KiB of the 144,964 KiB free and resident in the thread arenas were space such
-  copies had left. Its bases are appended into the buffer's room with no zero pass, and the bytes, the copies made
-  and the calls that read them are those of `=0`. Not mapped: the merge of the
+  The chunk copy (one chunk of the subject, at most `MAX_DBSEQ_LEN` = 5,000,000 bases, 4.77 MiB; from the pool from
+  1,048,573 bases on, where its room of 4 x ceil(length / 4) bytes reaches 1 MiB) joined the switch on 2026-12-25
+  (64-bit Linux with glibc only): before, a plain `Vec` zeroed by `calloc` and freed into the arena of the thread that
+  dropped it; at the private-memory high of `draft200` with BlobToolKit's megablast options against
+  ref_prok_rep_genomes at 16 threads (RssAnon 359,404 KiB, NCBI 283,955; heaptrack of dev 7069e043ba, whose copy then
+  held the whole subject, 1-32 MiB) 110,088 KiB of the 144,964 KiB free and resident in the thread arenas were space
+  such copies had left. Its bases are written into the buffer's room with no zero pass (the loop over a zeroed
+  buffer's chunks of 4 that `=0` ran before, on room that is not cleared), and the bytes, the copies made and the
+  calls that read them are those of `=0`. A copy given back is kept while the bytes it touched are within the pool's
+  idle bound (`LOSAT_X_POOLIDLE` below) and freed at once otherwise. Not mapped: the merge of the
   folded strips (`x_pair_seed_part.rs`) and the per-query sorts of `LOSAT_X_QGROUPPAR`. With other allocators (macOS,
   Windows, musl, Wasm) and on 32 bits (glibc's ceiling is 512 KiB there) the capacities are those of `Vec` and nothing
   is pooled. No shadow (allocation only). Tests: the unit tests of `utils/x_mapped.rs` (capacities, the sort against
   `sort_by` for 0-200,003 elements and runs of 4, the pools' lending and idle bound) and of
   `blastn/alignment/x_greedy_prelim.rs` (the chunk copy's bases with and without a pool for lengths around 1 MiB, a
   pooled buffer of 0xFF bytes overwritten and given back at its address, nothing given back without the pool, below
-  1 MiB or with no copy made); the gate runs every BLASTN fixture with `=0` as well.
+  1 MiB or with no copy made, and fenced score-only calls on chunks of 1 MiB or more whose copies reuse one pooled
+  buffer that held 0xFF bytes and then a longer copy's bases, with each call's result that of the chunk's bases); the
+  gate runs every BLASTN fixture with `=0` as well.
   Memory measured on the workstation (node 0, untimed, v4-MEM's `mem_run.py`: VmHWM every 50 ms; with the switch and
   without it in the same run, rotated order; every output equal to NCBI 2.17.0's; v4-B `results/b16ab/mem8.tsv`,
   `mem9.tsv` with the max RSS of the timed runs `ab8.tsv`, `ab9.tsv`; 5-23 runs per arm), max RSS median with /

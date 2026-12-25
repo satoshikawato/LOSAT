@@ -29,7 +29,9 @@ fn x_random_subject(len: usize, mut state: u64) -> (Vec<u8>, Vec<u8>) {
 /// The one-byte copy of a packed subject (IUPAC letters resolved as the engine packs them)
 /// holds the resolved base at every position, and `XPrelimSubject::chunk` returns the bases of
 /// the chunk that starts at a multiple of 4 (to the subject's end, or fewer), made once per chunk,
-/// with a pool (LOSAT_X_BNMAPPED) and without one.
+/// reserved through a pool (LOSAT_X_BNMAPPED; `XPool::reserve`) and without one. These copies
+/// are below 1 MiB, where the pool lends nothing, so both arms are a `Vec` of the copy's bytes
+/// (a pooled buffer: `a_pooled_chunk_copy_overwrites_what_its_buffer_held`).
 #[test]
 fn x_unpack_ncbi2na_gives_the_resolved_bases() {
     const LETTERS: &[u8] = b"ACGTacgtNRYKMSWBDHVnrykmswbdhv-";
@@ -165,7 +167,11 @@ fn a_chunk_copy_goes_back_only_when_pooled_and_from_1_mib() {
     let (packed, _) = x_random_subject(len, 0xB0B0_CAFE_F00D_0001);
     let subject = XPrelimSubject::new(true, &packed);
     static POOL: XPool<u8> = XPool::new(|| 64 << 20);
-    // Without the pool: a `Vec`, freed.
+    // Without the pool: a `Vec`, freed. A copy made with `None` holds no pool, so this cannot
+    // give to `POOL`; it shows that the `None` arm gives nothing, not that `LOSAT_X_BNMAPPED=0`
+    // makes `None`: that is the wiring in `blast_engine/prelim_subject.rs` (`chunk_hsp_list`:
+    // `XPrelimChunkCopy::new(super::x_bn_mapped().then_some(&X_BYTES))`), which this unit test
+    // does not cover (the switch is read once per process, and `X_BYTES` is shared by the tests).
     let plain = XPrelimChunkCopy::new(None);
     subject.chunk(&plain, 0, len).expect("enabled");
     drop(plain);
@@ -202,7 +208,10 @@ fn a_chunk_copy_goes_back_only_when_pooled_and_from_1_mib() {
 /// the chunk's start to its end and leaves `max_dist` where those calls leave it: hits of a query
 /// made of mutated pieces of the subject (alignments within the margins and past them), chunks at
 /// offset 0 and inside the subject, hits at the ends of chunks, linear and affine scores, the
-/// chunk's copy with a pool (LOSAT_X_BNMAPPED) and without one.
+/// chunk's copy reserved through a pool (LOSAT_X_BNMAPPED; `XPool::reserve`) and without one.
+/// These chunks are below 1 MiB, where the pool lends nothing, so both arms are a `Vec` of the
+/// copy's bytes (fenced calls on pooled copies:
+/// `fenced_calls_on_pooled_copies_read_only_the_chunk`).
 #[test]
 fn score_only_on_windows_gives_the_whole_copy_result() {
     const SUBJECT_LEN: usize = 30_000;
@@ -334,4 +343,107 @@ fn score_only_on_windows_gives_the_whole_copy_result() {
         fenced * 20 > calls && fenced * 2 < calls,
         "calls {calls}, fenced {fenced}"
     );
+}
+
+/// No NCBI counterpart (LOSAT_X_BNMAPPED): fenced score-only calls on chunks of 1 MiB or more run
+/// on copies made in a buffer of the pool and read only their chunk. The pool first holds a
+/// buffer of 4 MiB of 0xFF bytes: a chunk of 2 MiB at the subject's start takes it (at its
+/// address), its copy holds the chunk's bases, the call's result is that of the chunk's bases, and
+/// the copy goes back at that address when it is dropped. A chunk of `X_MAPPED_FROM - 3` bases
+/// (the shortest the pool lends: its room of `4 * ceil(len / 4)` bytes is 1 MiB), 4 bases into the
+/// subject, then takes the same buffer, which holds the first copy's bases (4 bases off, so other
+/// bytes) and 0xFF past them: its copy holds exactly its own bases, none of the stale tail, and a
+/// call whose alignment runs to the chunk's end gives the result of the chunk's bases, which stop
+/// there although the query goes on matching the subject's next bases. Without 64-bit glibc the
+/// pool lends nothing and the same calls run on `Vec`s of the copies' bytes.
+#[test]
+fn fenced_calls_on_pooled_copies_read_only_the_chunk() {
+    static POOL: XPool<u8> = XPool::new(|| 64 << 20);
+    let (packed, codes) = x_random_subject(2 * X_MAPPED_FROM + 8, 0x0FE4_CED0_C0DE_0001);
+    let mut stale = vec![0xFFu8; 4 << 20];
+    let addr = stale.as_ptr() as usize;
+    assert_eq!(POOL.give(&mut stale), X_MAPPED_ALLOCATOR);
+    let mut state = 0x1234_5678_9ABC_DEF1u64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    // (the chunk's offset and length, the start of the query's piece in the chunk)
+    for (chunk_offset, len, piece) in [
+        (0usize, 2 * X_MAPPED_FROM, X_MAPPED_FROM),
+        (4, X_MAPPED_FROM - 3, X_MAPPED_FROM - 3 - 3_000),
+    ] {
+        // 6,000 bases of the subject from the piece's start, 1 % substituted, then 50 random
+        // bases; the seed 100 bases into the piece, its ungapped hit 10 bases on each side, so
+        // that the alignment runs past the call's window (`X_WINDOW_MARGIN`) and meets a fence.
+        let start = chunk_offset + piece;
+        let mut query: Vec<u8> = codes[start..start + 6_000]
+            .iter()
+            .map(|&base| {
+                if next() % 100 == 0 {
+                    (base + 1 + (next() % 3) as u8) % 4
+                } else {
+                    base
+                }
+            })
+            .collect();
+        query.extend((0..50).map(|_| (next() % 4) as u8));
+        let (q_off, s_off) = (100usize, piece + 100);
+        let context = ContextQuery {
+            buf: &query,
+            start: 0,
+            len: query.len() as i32,
+        };
+        let prelim = XPrelimSubject::new(true, &packed);
+        let chunk_copy = XPrelimChunkCopy::new(Some(&POOL));
+        let (mut windows, mut whole) = (GreedyAlignScratch::new(), GreedyAlignScratch::new());
+        let got = prelim.score_only(
+            &chunk_copy,
+            chunk_offset,
+            len,
+            (s_off - 10, s_off + 10),
+            context,
+            q_off as i32,
+            s_off,
+            1,
+            -2,
+            0,
+            0,
+            20,
+            &mut windows,
+        );
+        let want = x_greedy_gapped_alignment_score_only(
+            &codes[chunk_offset..],
+            context,
+            len,
+            q_off as i32,
+            s_off,
+            1,
+            -2,
+            0,
+            0,
+            20,
+            &mut whole,
+        );
+        assert_eq!(got, want, "chunk {chunk_offset}+{len}");
+        assert_eq!(windows.max_dist, whole.max_dist);
+        let made = chunk_copy.copy.get().expect("the call met a fence");
+        assert_eq!(made.len(), len, "the copy's length is the chunk's");
+        assert!(
+            made.as_slice() == &codes[chunk_offset..chunk_offset + len],
+            "chunk {chunk_offset}+{len}: bytes the buffer held left in the copy"
+        );
+        if X_MAPPED_ALLOCATOR {
+            assert_eq!(made.as_ptr() as usize, addr, "taken from the pool");
+            assert_eq!(POOL.x_idle_count(), 0);
+        }
+        drop(chunk_copy);
+        if X_MAPPED_ALLOCATOR {
+            assert!(POOL.contains_idle(addr), "given back at its address");
+            assert_eq!(POOL.x_idle_count(), 1);
+            assert_eq!(POOL.x_lent_count(), 0);
+        }
+    }
 }

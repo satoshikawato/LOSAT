@@ -3,11 +3,12 @@
 //!
 //! NCBI's one-thread search keeps one diagonal hash for every chunk of every subject, in ordinal
 //! order (blast_extend.c:174-182: the offset moves on by the chunk's length and the window, and
-//! the table is emptied only when the offset reaches `INT4_MAX / 4`). A thread of a parallel
-//! search does not know what that table holds when its chunk starts. What follows shows what it
-//! does hold that can change a decision, how a thread searches a chunk without knowing it, and how
-//! the hand-over in ordinal order turns that search into the one-thread one (or finds that it
-//! cannot, and the chunk is searched again on the one-thread table, `begin_exact`).
+//! the table is emptied only when the offset reaches a quarter of the largest 4-byte integer). A
+//! thread of a parallel search does not know what that table holds when its chunk starts. What
+//! follows shows what it does hold that can change a decision, how a thread searches a chunk
+//! without knowing it, and how the hand-over in ordinal order turns that search into the
+//! one-thread one (or finds that it cannot, and the chunk is searched again on the one-thread
+//! table, `begin_exact`).
 //!
 //! One-hit decisions (window 0; na_ungapped.c:798-948, LOSAT's folds `na_scan.rs`,
 //! `pair_extend.rs`, `x_pair_seed.rs`, `x_pair_seed_na.rs`, which take the same steps). A hit on
@@ -73,10 +74,11 @@
 //!   (`begin_exact`: `L` dead cells per bucket, NCBI's form), and that table gives the lengths
 //!   after it (`ChainLengths::take_table`).
 //!
-//! Buckets the chunk does not touch keep their length. When the one-thread offset reaches
-//! `INT4_MAX / 4` at a chunk's end the table is emptied (blast_extend.c:174-179, run.rs
-//! `advance_diag_table_offset`): every length is 0 again (`ChainLengths::end_chunk`, which follows
-//! the one-thread offset from the chunks' lengths in ordinal order).
+//! Buckets the chunk does not touch keep their length. When the one-thread offset reaches a
+//! quarter of the largest 4-byte integer at a chunk's end the table is emptied
+//! (blast_extend.c:174-179, run.rs `advance_diag_table_offset`): every length is 0 again
+//! (`ChainLengths::end_chunk`, which follows the one-thread offset from the chunks' lengths in
+//! ordinal order).
 //!
 //! Two-hit tables (dc-megablast) do not use this: with nondecreasing `s_off` and a window of 40,
 //! every stale cell is dead for the rest of the chunk, so which one an insert writes changes no

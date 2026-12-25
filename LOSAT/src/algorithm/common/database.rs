@@ -13575,8 +13575,8 @@ fn load_places(
     let mut ordinals = std::collections::HashSet::new();
     // Each handle (its bytes) with its number, the index of one subject with those bytes: a
     // sequence's first subject numbers its handle in the one pass that finds the handles that two
-    // sequences have (`shared`); only a subject of a sequence seen before looks its handle up
-    // again, after it.
+    // sequences have (`shared`); a subject of a sequence seen before looks its handle up in a
+    // second pass after it, numbering it there where no subject before had it.
     let mut handles: std::collections::HashMap<&[u8], usize> = Default::default();
     let mut shared = std::collections::HashSet::new();
     let mut places = Vec::with_capacity(subjects.len());
@@ -13607,7 +13607,8 @@ fn load_places(
         .enumerate()
     {
         if let (None, Some(handle)) = (place.handle, handle.as_deref()) {
-            // A subject of a sequence seen before: its handle's number from the same map.
+            // A subject of a sequence seen before: its handle's number from the same map, its own
+            // index where no subject before it had that handle.
             place.handle = Some(*handles.entry(handle).or_insert(index));
         }
         place.unknown = many.or_else(|| {

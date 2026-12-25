@@ -3,7 +3,7 @@
 
 No NCBI counterpart: this checks LOSAT's own refusal (line WQA D23, Owner decision Q-D23=A of
 2026-11-24: a `-logfile` naming a file the run reads is refused), not ported behavior. The refusal
-predicts the run's reads (LOSAT/src/report/log_inputs.rs, collect_run_inputs and the database
+predicts the run's reads (LOSAT/src/log_inputs.rs, collect_run_inputs and the database
 files it resolves) with code apart from the code that opens them. A read the prediction misses
 lets `-logfile` append into an input (leaks: line WQA D19b, D35, D40); a file the run looks for and
 does not find, named by `-logfile`, is created as the log and then read as an input (leaks: D41);

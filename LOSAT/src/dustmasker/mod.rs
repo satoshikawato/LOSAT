@@ -11,8 +11,8 @@ mod work;
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 
+use crate::log_inputs::tool_log_target;
 use crate::ncbi_app::Tool;
-use crate::report::log_inputs::tool_log_target;
 
 /// The name in LOSAT's refusals.
 const PROGRAM: &str = "DUSTMASKER";
@@ -111,11 +111,11 @@ pub(crate) fn check_in(
 /// for_out)` (`log_inputs::masker_read_parts`: `-in`, or the files that reading the database of
 /// `-infmt blastdb` checks or opens, `log_inputs::tool_read_files`).
 pub(crate) fn read_files<S: AsRef<OsStr> + Clone>(words: &[S]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
-    crate::report::log_inputs::tool_read_files(
+    crate::log_inputs::tool_read_files(
         TOOL.program,
         crate::seqdb::SeqType::Nucleotide,
         words,
-        crate::report::log_inputs::masker_read_parts(TOOL.program, words),
+        crate::log_inputs::masker_read_parts(TOOL.program, words),
     )
 }
 

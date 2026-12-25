@@ -98,7 +98,7 @@ impl Imported {
 
 /// The databases and files that a strategy names and that the run of its import then opens, which
 /// its command line does not name (line RG-F item F2f): the input set of LOSAT's refusal of a
-/// `-logfile` that names a file the run reads (`report::log_inputs`, line WQA D23), which NCBI's
+/// `-logfile` that names a file the run reads (`log_inputs`, line WQA D23), which NCBI's
 /// application opens before it reads the strategy. The names are the strategy's whether the
 /// import then takes them or refuses the strategy: the file of `-logfile` is open by then, and the
 /// posts of a failed import go into it.
@@ -718,7 +718,7 @@ pub(crate) struct ImportRun {
     /// `options::RemoteOptions::built`): the archive's options (`options::OptionInputs::imported`).
     pub(crate) recorded: Vec<crate::report::archive::options::Param>,
     /// The databases and files that the strategy makes the run open (the library API's input set
-    /// of `-logfile`'s refusal, `report::log_inputs`).
+    /// of `-logfile`'s refusal, `log_inputs`).
     pub(crate) reads: StrategyReads,
 }
 

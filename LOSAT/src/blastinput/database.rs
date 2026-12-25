@@ -10809,7 +10809,7 @@ fn tabular_spec_for_taxdb(
 
 /// Whether any format in `outfmts` looks every taxid up for a `-subject` search (`x_CheckTaxDB`
 /// plural names or outfmt 18, `TabularSpec::looks_up_every_taxid`): the taxonomy files of a run
-/// (`report::log_inputs::db_use`).
+/// (`log_inputs::db_use`).
 pub(crate) fn outfmts_need_subject_taxdb<O: AsRef<[u8]>>(
     outfmts: impl IntoIterator<Item = O>,
     kind: crate::report::archive::options::RequestKind,

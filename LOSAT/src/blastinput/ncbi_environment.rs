@@ -2268,7 +2268,7 @@ impl ApplicationStart {
 
     /// The registry files that this application start reads or looks up during configuration load
     /// (`.ncbirc` / `ncbi.ini`, `<program>.ini`, `-conffile`), for self-referencing `-logfile`
-    /// checks (`report::log_inputs`).
+    /// checks (`log_inputs`).
     pub(crate) fn registry_inputs(&self) -> &[PathBuf] {
         &self.registry_inputs
     }

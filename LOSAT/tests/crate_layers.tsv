@@ -139,6 +139,7 @@ dustmasker::app	losat
 dustmasker::fasta	losat
 dustmasker::masker	losat
 dustmasker::work	losat
+log_inputs	losat
 makembindex	losat
 makembindex::work	losat
 makeprofiledb	losat
@@ -173,7 +174,6 @@ report::formatter_registry	core
 report::hit_sort	core
 report::html	core
 report::html_ids	core
-report::log_inputs	losat
 report::ostream	core
 report::outfmt6	core
 report::outputs	core

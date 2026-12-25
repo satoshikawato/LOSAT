@@ -119,13 +119,13 @@ pub fn side_file_base(out: &str, number: u32) -> String {
     String::from_utf8_lossy(&base).into_owned()
 }
 
-pub use crate::report::log_inputs::SearchDatabases;
+pub use crate::log_inputs::SearchDatabases;
 
 /// File names that `seqdb` checks or opens for the databases `databases` of a search of `program`
 /// with `arguments` ([`SearchDatabases`]: `-db` and the strategy's database with the run's use,
 /// BLASTN's `-filtering_db` and a strategy's repeat filter database with the reads of their
 /// sequences alone, `DbUse::REPEATS`: the repeat search looks up no Seq-id nor name of its hits;
-/// `report::log_inputs::db_use`), and the taxonomy files that the search looks for along the
+/// `log_inputs::db_use`), and the taxonomy files that the search looks for along the
 /// search path (`seqdb::taxdb::lookup_files`: `taxdb.bti` for a search of a database or one whose
 /// report looks every taxid up, the `taxdb.btd` beside it where it looks names up,
 /// `seqdb::TaxonomyRead`, and `taxonomy4blast.sqlite3` for a
@@ -145,7 +145,7 @@ pub fn search_database_read_files(
     } = databases;
     let strategy_db = strategy.and_then(|reads| reads.database.as_deref());
     let strategy_filtering_db = strategy.and_then(|reads| reads.filtering_db.as_deref());
-    let (mut db_use, lookups) = crate::report::log_inputs::db_use(program.name(), arguments);
+    let (mut db_use, lookups) = crate::log_inputs::db_use(program.name(), arguments);
     // LOSAT Web writes outfmt 13 and 14 as the files of `-out results`, which the command that it
     // shows carries (docs/web/abi_v2.md, stream 4): its search reaches its report as that
     // command's does, never NCBI's XInclude error of a run without a file `-out`.
@@ -245,7 +245,7 @@ pub fn search_database_read_files(
 /// strategies (`import::imports_strategies`), where the `-logfile` of `arguments` (the words after
 /// the program's name) names no file (`special_log_target`: none, `-`, empty, `/dev/null`), so
 /// that a run without one reads nothing more, as on the command line
-/// (`report::log_inputs::check_disk_logfile_with`), and for bytes that do not read as a strategy
+/// (`log_inputs::check_disk_logfile_with`), and for bytes that do not read as a strategy
 /// (the run's import reports them).
 pub fn strategy_reads(
     program: &str,

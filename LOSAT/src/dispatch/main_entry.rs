@@ -210,10 +210,10 @@ fn run_main_entry() -> Result<()> {
         Some(start) => {
             let refusal_name = crate::cli::reader::tool(start.program())
                 .map_or(start.program(), |tool| tool.refusal_name);
-            match crate::report::log_inputs::run_log_target(
+            match crate::log_inputs::run_log_target(
                 &crate::report::run_files::RunFiles::Disk,
                 &argv[2..],
-                crate::report::log_inputs::Supplied::default(),
+                crate::log_inputs::Supplied::default(),
                 start,
                 crate::blastinput::ncbi_environment::log_file(&argv[2..]),
             ) {

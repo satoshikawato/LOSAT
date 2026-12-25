@@ -614,7 +614,7 @@ fn a_strategy_s_filter_string_names_what_its_run_reads() {
 }
 
 /// Line RG-F item F2f: what a strategy makes the run read, which `-logfile` must not name
-/// (`report::log_inputs`, line WQA D23): the strategy reader's names (`import::strategy_reads`, read
+/// (`log_inputs`, line WQA D23): the strategy reader's names (`import::strategy_reads`, read
 /// before the file of `-logfile` is opened) equal those that the import keeps for the run
 /// (`ImportRun::reads`, the library API's), and the database's type is that of the strategy's
 /// program, not of the running one.

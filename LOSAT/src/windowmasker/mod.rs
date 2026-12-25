@@ -18,9 +18,9 @@ mod work;
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 
+use crate::log_inputs::tool_log_target;
 use crate::ncbi_app::Tool;
 use crate::ncbi_version::Component;
-use crate::report::log_inputs::tool_log_target;
 
 /// The name in LOSAT's refusals.
 const PROGRAM: &str = "WINDOWMASKER";
@@ -157,11 +157,11 @@ pub(crate) fn check_in(
 ///   whose presence the database's resolution checks, `DatabaseFiles::looked_up`), and `-ustat`
 ///   of masking.
 pub(crate) fn read_files<S: AsRef<OsStr> + Clone>(words: &[S]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
-    crate::report::log_inputs::tool_read_files(
+    crate::log_inputs::tool_read_files(
         TOOL.program,
         crate::seqdb::SeqType::Nucleotide,
         words,
-        crate::report::log_inputs::windowmasker_read_parts(words),
+        crate::log_inputs::windowmasker_read_parts(words),
     )
 }
 

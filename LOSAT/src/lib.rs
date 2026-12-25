@@ -138,6 +138,9 @@ pub use dispatch::main_entry::main_entry;
 // No NCBI counterpart: the reports of a run's end, only where a variable asks for one (cited in
 // the module).
 pub(crate) mod xexit;
+// No NCBI counterpart: the files that a run reads and the check of `-logfile` against them (cited
+// in the module).
+pub(crate) mod log_inputs;
 // No NCBI counterpart: the sides that the conditional switches took (`LOSAT_X_REACH`), written
 // into its directory. The command line writes them at a run's end (`xexit::write`); a
 // process that searches through `api` writes none, so the tests of a switch whose rule only the

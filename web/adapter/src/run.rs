@@ -845,7 +845,7 @@ fn search_run_files(words: &[&str], registry: &crate::files::RegisteredRegistry)
         .and_then(|name| crate::files::strategy(Path::new(&name)))
         .and_then(|bytes| strategy_reads(program.name(), arguments, &bytes, override_subject));
     // The strategy's window masker counts: its database (a `FilterString`'s `W -d`), else its
-    // taxid's, as the command line counts them (`report::log_inputs`).
+    // taxid's, as the command line counts them (`log_inputs`).
     if let Some(reads) = &reads {
         if let Some(taxid) = reads.window_masker_taxid {
             push_taxid(&mut registered, &taxid.to_string());

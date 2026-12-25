@@ -1,7 +1,7 @@
 //! NCBI's walk of a directory for the databases in it (`FindBlastDBs`, `CBlastDbFinder`): the
 //! names that end in `.pin`, `.pal`, `.nin` or `.nal`, in double quotes, sorted. The one owner of
 //! the walk: `losat blastdbcmd -list` and `losat blastdbcheck -dir` read it, and so does the check
-//! of their `-logfile` (`report::log_inputs`), with the files that the run creates before the
+//! of their `-logfile` (`log_inputs`), with the files that the run creates before the
 //! walk; the run then takes the check's walk ([`Found`]).
 
 use crate::blastinput::ncbi_environment::PathRules;
@@ -245,7 +245,7 @@ struct Made {
 
 // No NCBI counterpart: NCBI's run walks the directory once, after it has created the file of
 // `-logfile` (and blastdbcmd's `-out`, blastdbcheck's report); LOSAT's `-logfile` check walks it
-// before the run creates them (`report::log_inputs`), and the run takes that walk with the files
+// before the run creates them (`log_inputs`), and the run takes that walk with the files
 // that it has created since ([`Found::run_walk`]) in place of a walk of its own.
 /// The files of a directory that one walk found ([`find`]): those on disk, and those that the run
 /// would create there before its walk.

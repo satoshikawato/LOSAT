@@ -12,8 +12,8 @@ mod work;
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 
+use crate::log_inputs::tool_log_target;
 use crate::ncbi_app::Tool;
-use crate::report::log_inputs::tool_log_target;
 
 /// The name in LOSAT's refusals.
 const PROGRAM: &str = "CONVERT2BLASTMASK";

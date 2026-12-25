@@ -15,8 +15,8 @@ mod work;
 use std::ffi::OsString;
 use std::io::{Read, Write};
 
+use crate::log_inputs::tool_log_target;
 use crate::ncbi_app::Tool;
-use crate::report::log_inputs::tool_log_target;
 
 /// makeprofiledb's name in LOSAT's refusals (`<what> is not supported by LOSAT's
 /// MAKEPROFILEDB`, `crate::seqmasks_io::run::unsupported`).

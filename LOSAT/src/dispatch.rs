@@ -209,14 +209,14 @@ pub(crate) fn tool(program: &str) -> Option<&'static Tool> {
 /// `Commands::Rpsbproc`; a program on `ncbi_app` whose `Tool::dry_run` is a body, read from
 /// there: makeprofiledb's); every other program keeps NCBI's default `DryRun`, which reads
 /// nothing (`dispatch::main_entry`, `ncbi_app`). For the runs and the `-logfile` check
-/// (`report::log_inputs`; one owner).
+/// (`log_inputs`; one owner).
 pub(crate) fn dry_run_reads_inputs(program: &str) -> bool {
     program == "rpsbproc" || tool(program).is_some_and(|tool| tool.dry_run.is_some())
 }
 
 // No NCBI counterpart: NCBI's application opens `-logfile` before its reader reads the arguments
 // and reads its inputs only once the reader has accepted them; LOSAT checks the file of
-// `-logfile` against the run's inputs before it opens it (`report::log_inputs`).
+// `-logfile` against the run's inputs before it opens it (`log_inputs`).
 /// The [`reading`] of the arguments `words` of the run of `program` in its files `files`, if
 /// `program` is on NCBI's reader (`ncbi_app`'s programs and `cli::reader`'s, each with its `Tool`).
 pub(crate) fn program_reading<S: AsRef<OsStr>>(

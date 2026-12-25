@@ -1305,7 +1305,7 @@ fn gi_mask_list(root: &AliasNode, names: usize) -> Option<Vec<Vec<u8>>> {
     )
 }
 
-// No NCBI counterpart: the `-logfile` check (`report::log_inputs`, line WQA D26) counts the files
+// No NCBI counterpart: the `-logfile` check (`log_inputs`, line WQA D26) counts the files
 // that `blastdb_aliastool` reads when it opens the alias file that it has just written
 // (`writedb::alias_file::create_alias_file`), before the file is there. The run writes the file
 // into the folder of its name and then opens its name on the search path, whose first folder is
@@ -1837,7 +1837,7 @@ pub(crate) fn database_of_file(file: &[u8], seqtype: SeqType) -> Option<&[u8]> {
 // reading `dbname` checks or opens, so a write name equal to a missing alias/index/group-alias or
 // component file is refused instead of diverging from the command line, which creates the file
 // and then reads it back (line WQA D19b); the command line refuses the same files for `-logfile`
-// (line WQA D23, `report::log_inputs`), both from `SeqDb::read_paths` (line WQA D26).
+// (line WQA D23, `log_inputs`), both from `SeqDb::read_paths` (line WQA D26).
 /// The files that reading a BLAST database checks or opens ([`database_files`]), each once.
 #[derive(Debug, Default)]
 pub(crate) struct DatabaseFiles {

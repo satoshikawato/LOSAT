@@ -750,11 +750,11 @@ pub struct Inputs<'a> {
 impl<'a> Inputs<'a> {
     /// What the call's start reads of these inputs beyond the call's words (`Search::words`,
     /// which name each of them as the command line does) where it refuses a `-logfile` that names
-    /// a file the run reads (`report::log_inputs`, line WQA D23): the words' options of what the
+    /// a file the run reads (`log_inputs`, line WQA D23): the words' options of what the
     /// call holds in memory (`search::IN_MEMORY`), and what the strategy makes the run read (its
     /// import's, which named the database the inputs show).
-    pub(crate) fn supplied(&self) -> crate::report::log_inputs::Supplied<'a> {
-        crate::report::log_inputs::Supplied {
+    pub(crate) fn supplied(&self) -> crate::log_inputs::Supplied<'a> {
+        crate::log_inputs::Supplied {
             in_memory: super::search::IN_MEMORY,
             strategy: self.strategy.and_then(super::strategy::Strategy::reads),
         }

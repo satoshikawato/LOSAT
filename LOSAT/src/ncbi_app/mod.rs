@@ -639,7 +639,7 @@ pub(crate) fn prints(tool: &Tool, words: &[OsString]) -> Option<&'static str> {
 /// (`args::Reading::open`), with what NCBI's application writes for each outcome; the arguments,
 /// or the exit status of the command line that the reader ends. The one producer of these bytes
 /// for every caller of the reader. The reading is `checked` where the `-logfile` check of the run
-/// made it (`report::log_inputs::check_disk_logfile_with`, of the same words), so that the run
+/// made it (`log_inputs::check_disk_logfile_with`, of the same words), so that the run
 /// reads its arguments once.
 ///
 /// - `-h`: the short usage (`short_usage`) on `out`, exit status 0.
@@ -777,7 +777,7 @@ pub(crate) type Body = fn(
 /// refusal reason, also where `-logfile` names a file that the run of the program with the words
 /// and the start reads; with the target, the check's reading of the arguments, which the run
 /// opens (`read`; `None` where the check read none). The program gives it: the files that a run
-/// reads are the programs' (`report::log_inputs::tool_log_target`).
+/// reads are the programs' (`log_inputs::tool_log_target`).
 pub(crate) type LogCheck = fn(
     files: &OpenFiles,
     words: &[OsString],

@@ -618,7 +618,7 @@ pub(crate) struct Args {
     /// system, or LOSAT Web's files (`OpenFiles`), which the application gives the arguments.
     files: OpenFiles,
     /// The walk of the directory of `-list` (blastdbcmd) or `-dir` (blastdbcheck) that the
-    /// `-logfile` check of the run made (`report::log_inputs`), which the run takes in place of a
+    /// `-logfile` check of the run made (`log_inputs`), which the run takes in place of a
     /// walk of its own (`seqdb::find::find_blast_dbs`); `None` where the check made none.
     walked: Option<std::sync::Arc<crate::seqdb::find::Found>>,
     /// The names that the options' readers read (`given_option`, `option_or_default`, `flag`),
@@ -1006,7 +1006,7 @@ pub(crate) fn parse_in(
 // the dependencies, and no opening after it is made.
 /// A reading of a program's arguments ([`reading`]) before the openings of its `fPreOpen` keys:
 /// the one reading of a run, which the `-logfile` check makes first where it reads the arguments
-/// (`report::log_inputs`, [`Reading::checked`]) and which the run then opens ([`Reading::open`],
+/// (`log_inputs`, [`Reading::checked`]) and which the run then opens ([`Reading::open`],
 /// `ncbi_app::read`).
 #[derive(Debug)]
 pub(crate) struct Reading {

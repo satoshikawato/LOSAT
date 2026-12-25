@@ -5,7 +5,7 @@ use crate::seqdb::id_list::IdListKind;
 
 /// The use of `program` with the options `options` (a name and its value, `None` for a flag),
 /// once they are all read: `blastdbcmd`'s `-entry` other than `all` notes the kinds of its ids
-/// ([`entry_kinds`]) after the option, as `report::log_inputs::db_use` notes its reader's.
+/// ([`entry_kinds`]) after the option, as `log_inputs::db_use` notes its reader's.
 fn use_of(program: &str, options: &[(&str, Option<&str>)]) -> DbUse {
     let mut db_use = DbUse::of_program(program);
     for (name, value) in options {

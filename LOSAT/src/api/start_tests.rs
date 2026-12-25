@@ -1253,7 +1253,7 @@ fn an_argument_error_posts_to_the_calls_logfile() {
 
 // No NCBI counterpart: NCBI's application reads its arguments once per run (cited at
 // `dispatch::main_entry`). LOSAT's `-logfile` check reads them before the start opens the file
-// (`report::log_inputs`), and the run's reader takes that reading (`ncbi_app::read`): a library
+// (`log_inputs`), and the run's reader takes that reading (`ncbi_app::read`): a library
 // call's start reads the words of the call's reader (`Search::words`: its inputs' words, `-out`
 // too), and a caller's start (`begin_with`, LOSAT Web's) those of `web_adapter::try_parse_cli`, so
 // that every run reads its arguments once, with a disk `-logfile` or without (line WQA D40 review
@@ -1309,7 +1309,7 @@ fn a_run_reads_its_arguments_once() {
 #[test]
 fn a_calls_pattern_and_strategy_in_memory_are_no_files_of_its_run() {
     use crate::blastinput::ncbi_environment::ApplicationStart;
-    use crate::report::log_inputs::{check_disk_logfile_with, Supplied};
+    use crate::log_inputs::{check_disk_logfile_with, Supplied};
     use crate::report::run_files::OpenFiles;
     use std::ffi::OsStr;
     let (query, subject) = proteins();

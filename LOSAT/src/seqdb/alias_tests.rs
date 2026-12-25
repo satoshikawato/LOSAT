@@ -1096,7 +1096,7 @@ fn each_tool_reads_what_its_options_ask_for() {
         } else {
             SeqType::Nucleotide
         };
-        let (db_use, _) = crate::report::log_inputs::db_use(program, &words);
+        let (db_use, _) = crate::log_inputs::db_use(program, &words);
         files(name.as_bytes(), seqtype, db_use)
     };
     let check = |program: &str, words: &str, name: &str, read: &[&str], unread: &[&str]| {
@@ -1383,8 +1383,7 @@ fn each_tool_reads_what_its_options_ask_for() {
     );
     check("blast_formatter", "", "v", &sequences, &columns);
     let archived = |name: &str, taxid_list: bool, filtering: bool| {
-        let (mut db_use, _) =
-            crate::report::log_inputs::db_use("blast_formatter", &["-outfmt", "8"]);
+        let (mut db_use, _) = crate::log_inputs::db_use("blast_formatter", &["-outfmt", "8"]);
         db_use.note_archive_options(taxid_list, filtering, None);
         files(name.as_bytes(), SeqType::Nucleotide, db_use)
     };
@@ -1392,8 +1391,7 @@ fn each_tool_reads_what_its_options_ask_for() {
     // open trace): SAM of an archive that is not blastn's ends the run before the database
     // opens; the organism report reads the letters of nucleotide subjects alone.
     let of_program = |outfmt: &str, name: &'static str, nucleotide: bool| {
-        let (mut db_use, _) =
-            crate::report::log_inputs::db_use("blast_formatter", &["-outfmt", outfmt]);
+        let (mut db_use, _) = crate::log_inputs::db_use("blast_formatter", &["-outfmt", outfmt]);
         let program = crate::seqdb::db_use::ProgramType {
             name,
             subject_nucleotide: nucleotide,

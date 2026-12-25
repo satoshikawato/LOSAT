@@ -1035,7 +1035,7 @@ fn first_mask_specifier(outfmt: &[u8]) -> Option<usize> {
 }
 
 /// What the request of the `-outfmt` value `given` reads of each sequence it writes
-/// ([`OutputReads`], which `report::log_inputs` notes in the run's `DbUse`); nothing for a format
+/// ([`OutputReads`], which `log_inputs` notes in the run's `DbUse`); nothing for a format
 /// the request refuses before it reads a sequence.
 pub(crate) fn output_reads(given: &[u8]) -> OutputReads {
     let nothing = OutputReads {

@@ -226,7 +226,7 @@ pub(crate) enum Caller {
 /// start (`Caller::NoStart`) gives `cerr` (`DiagTarget::Stderr`): the posts are then the report's.
 /// An argv that names no program on this reader is read by the top level (`top_level`). The reader
 /// takes `checked`, the reading of the same words that the start's `-logfile` check made
-/// (`report::log_inputs::run_log_target`), in place of a reading of its own (`ncbi_app::read`);
+/// (`log_inputs::run_log_target`), in place of a reading of its own (`ncbi_app::read`);
 /// `None` where the start made none.
 pub(crate) fn read_args(
     argv: &[OsString],

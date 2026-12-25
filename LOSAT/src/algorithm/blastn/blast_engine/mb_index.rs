@@ -656,7 +656,7 @@ pub(crate) struct OldStyleName {
 /// The names of `indexnames` that `CIndexedDb_Old` reads, in its order (`SeqDB_CompareVolume` of
 /// the names that `split_old_style_names` gives; none for an empty value): the run's loader
 /// (`Loader::old_style`) and the check of `-logfile` against the run's inputs
-/// (`report::log_inputs`) read the same names.
+/// (`log_inputs`) read the same names.
 pub(crate) fn old_style_names(indexnames: &[u8]) -> Vec<OldStyleName> {
     if indexnames.is_empty() {
         return Vec::new();

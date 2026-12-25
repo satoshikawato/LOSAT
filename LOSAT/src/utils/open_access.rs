@@ -1,6 +1,6 @@
 //! Whether the file system lets the process open a file, asked without the open
 //! ([`open_permits`]): the `-logfile` check's questions whether an output file or a list file
-//! opens (`report::run_files::disk_can_create`, `report::log_inputs`), and whether the run's write
+//! opens (`report::run_files::disk_can_create`, `log_inputs`), and whether the run's write
 //! of an alias file succeeds (`seqdb::alias::run_creates`).
 //!
 //! NCBI's own question of the file system, `CDirEntry::CheckAccess` (makeblastdb's output

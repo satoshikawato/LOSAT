@@ -18,8 +18,8 @@ use crate::blastinput::ncbi_environment::{
     log_file, run_messages_follow_log, ApplicationSettings, ApplicationStart, DiagTarget, TextPlace,
 };
 use crate::dispatch::Commands;
+use crate::log_inputs::{run_log_target, Supplied};
 use crate::ncbi_app::args::Reading;
-use crate::report::log_inputs::{run_log_target, Supplied};
 use crate::report::run_files::RunFiles;
 
 /// A start whose `-logfile` file is open (`open`), before its configuration load (`load`).
@@ -27,7 +27,7 @@ pub(super) struct Opened {
     pub(super) start: ApplicationStart,
     pub(super) target: DiagTarget,
     /// The reading of the arguments that the `-logfile` check made
-    /// (`report::log_inputs::run_log_target`), which the run's reader takes in place of a reading
+    /// (`log_inputs::run_log_target`), which the run's reader takes in place of a reading
     /// of its own (`ncbi_app::read`): the one reading of a run, on every caller's path (the command
     /// line's entry, `ncbi_app`, makeblastdb, the library, LOSAT Web). `None` where the check read
     /// none.
@@ -39,7 +39,7 @@ pub(super) struct Opened {
 /// `Search::words`), of this process (its environment and its registry files), up to the
 /// configuration load: the file of `-logfile` is opened (appended to). `Err` with LOSAT's refusal
 /// of the start, which refuses a `-logfile` naming a file that the run reads, of its words or of
-/// the call's inputs `supplied` (`report::log_inputs`).
+/// the call's inputs `supplied` (`log_inputs`).
 pub(super) fn open<S: AsRef<OsStr> + Clone>(
     program: &str,
     words: &[S],

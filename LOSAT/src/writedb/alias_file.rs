@@ -152,7 +152,7 @@ fn alias_file_name(file_name: &[u8], seqtype: SeqType) -> Vec<u8> {
     [file_name, alias_extension(seqtype).as_bytes()].concat()
 }
 
-// No NCBI counterpart: the `-logfile` check (`report::log_inputs`, line WQA D26) counts the files
+// No NCBI counterpart: the `-logfile` check (`log_inputs`, line WQA D26) counts the files
 // of the run's reading of the new alias file before the run writes it. The header is left out:
 // its lines are comments, which the reader skips.
 /// The files that [`create_alias_file`] of `databases` with the list `list_file` under the key
@@ -346,7 +346,7 @@ fn joined_volumes(volume_names: &[Vec<u8>]) -> Vec<u8> {
     concatenated
 }
 
-// No NCBI counterpart: the `-logfile` check (`report::log_inputs`, line WQA D26) counts the files
+// No NCBI counterpart: the `-logfile` check (`log_inputs`, line WQA D26) counts the files
 // that [`create_volumes_alias_file`] reads: the lookups of its volumes up to the first that is
 // not found, then, when all are found, their reading as one database (it then writes the alias
 // file, which it does not read).
@@ -509,7 +509,7 @@ fn oid_mask_files(
     files
 }
 
-// No NCBI counterpart: the `-logfile` check (`report::log_inputs`, line WQA D26) counts the files
+// No NCBI counterpart: the `-logfile` check (`log_inputs`, line WQA D26) counts the files
 // that [`create_oid_mask_db`] reads: those of the input database, the mask files it checks, and
 // the reading of the new database, whose alias files it has written then
 // ([`WrittenAlias::of_files`]).

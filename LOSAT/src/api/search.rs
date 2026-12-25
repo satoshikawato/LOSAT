@@ -318,7 +318,7 @@ const DATABASE: &str = "-db";
 /// file that its run reads: its query and subject records (`-query`, `-subject`), psiblast's
 /// pattern (`-phi_pattern`) and the bytes of its strategy (`-import_search_strategy`). An argv
 /// holds none of them (`validate`), so every one comes from the call; the start's `-logfile` check
-/// reads them as such (`report::log_inputs::Supplied::in_memory`).
+/// reads them as such (`log_inputs::Supplied::in_memory`).
 pub(crate) const IN_MEMORY: &[&str] =
     &["query", "subject", "phi_pattern", "import_search_strategy"];
 

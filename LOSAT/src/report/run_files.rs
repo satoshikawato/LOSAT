@@ -97,7 +97,7 @@ pub trait FileReceiver: Send + Sync {
     /// 2026-11-28): a `-logfile` name of a file in that directory (`log_name`, `output_name`:
     /// a new file there or one of the run's files) opens there, through the file system, as the
     /// command line opens it in its directory, and the command line's refusal of a `-logfile`
-    /// naming an input (`report::log_inputs::check_disk_logfile_with`) applies, as on `Disk`; only
+    /// naming an input (`log_inputs::check_disk_logfile_with`) applies, as on `Disk`; only
     /// the names outside it and the devices take the model's reading. Default: `false`, the run
     /// reads the files of its working directory and writes none of them (LOSAT's refusal of a name
     /// of one of them, `LogName::Existing`, `OutputName::Existing`; psiblast's PSSM file of such a

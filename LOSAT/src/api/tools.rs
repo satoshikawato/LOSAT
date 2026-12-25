@@ -352,16 +352,16 @@ pub(crate) fn makeblastdb_call(
             return Err(reason);
         }
         match call {
-            MakeblastdbCall::WebCheck => crate::report::log_inputs::run_log_target(
+            MakeblastdbCall::WebCheck => crate::log_inputs::run_log_target(
                 files,
                 argv,
-                crate::report::log_inputs::Supplied::default(),
+                crate::log_inputs::Supplied::default(),
                 start,
                 name,
             ),
             MakeblastdbCall::Library | MakeblastdbCall::WebRun => {
                 let (log, reading) =
-                    crate::report::log_inputs::tool_log_target(&opened_files, argv, start, name)?;
+                    crate::log_inputs::tool_log_target(&opened_files, argv, start, name)?;
                 let target = match log {
                     ToolLog::Target(target) => target,
                     ToolLog::Stdout => DiagTarget::stream(Box::new(PendingWriter(pending.clone()))),

@@ -1,5 +1,5 @@
 //! Whether two names are one file: the check that a `-logfile` file is not one of the run's
-//! input files ([`same_file_target`], [`LogTarget`]: `report::log_inputs`), the canonical
+//! input files ([`same_file_target`], [`LogTarget`]: `log_inputs`), the canonical
 //! path of a directory ([`canonical_path`], `writedb::gi_mask`), and the identity of a folder
 //! ([`folder_identity`], `seqdb::alias`: the files of makeprofiledb's removal).
 //!

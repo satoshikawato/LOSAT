@@ -253,7 +253,7 @@ fn the_run_s_errors_go_to_the_logfile() {
 // ARCH3): nothing reads a blast_formatter run's list then (`received_log_target` builds its view of
 // the list only for the name of a file; `strategy_target` is reached from a search's
 // `-export_search_strategy` alone), and the archive is not read for it
-// (`report::log_inputs_tests::blast_formatter_reads_the_archive_for_a_log_file_alone`).
+// (`log_inputs_tests::blast_formatter_reads_the_archive_for_a_log_file_alone`).
 #[test]
 fn read_files_collects_archive_only_for_logfile() {
     let words = |items: &[&str]| {

@@ -9,8 +9,8 @@ mod work;
 use std::ffi::OsString;
 use std::io::{Read, Write};
 
+use crate::log_inputs::tool_log_target;
 use crate::ncbi_app::Tool;
-use crate::report::log_inputs::tool_log_target;
 
 /// The text of `makembindex -help` (NCBI 2.17.0's, frozen). Its part before `OPTIONAL
 /// ARGUMENTS` is the usage that `-h` and the argument errors print.

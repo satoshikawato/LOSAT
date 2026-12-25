@@ -231,7 +231,7 @@ fn names_to_aggregate(
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:548-570
 /// `x_GetDbsToAggregate`: the names of the value `dbs` (`None`: not given) split at spaces, else
 /// the names of the list file whose bytes `list` reads ([`list_file_names`]), as bytes. Also the
-/// databases of the new alias file that the `-logfile` check reads (`report::log_inputs`).
+/// databases of the new alias file that the `-logfile` check reads (`log_inputs`).
 pub(crate) fn aggregate_names<E>(
     dbs: Option<&[u8]>,
     list: impl FnOnce() -> Result<Vec<u8>, E>,
@@ -423,7 +423,7 @@ fn exclude_model(mask: i32) -> bool {
 
 /// The options of blastdb_aliastool that choose the alias file that its run makes and opens
 /// ([`alias_plan`]): their values as the run reads them ([`AliasOptions::of_args`]), also those
-/// of the command line that the `-logfile` check reads (`report::log_inputs`). `None`: not given.
+/// of the command line that the `-logfile` check reads (`log_inputs`). `None`: not given.
 #[derive(Debug, Default)]
 pub(crate) struct AliasOptions {
     pub(crate) db: Option<Vec<u8>>,

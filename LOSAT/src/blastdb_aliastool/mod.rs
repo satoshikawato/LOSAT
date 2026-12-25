@@ -15,8 +15,8 @@ pub(crate) use work::{aggregate_names, alias_mode, AliasMode, AliasOptions, Alia
 
 use std::ffi::OsString;
 
+use crate::log_inputs::tool_log_target;
 use crate::ncbi_app::Tool;
-use crate::report::log_inputs::tool_log_target;
 
 /// The name in LOSAT's refusals.
 const PROGRAM: &str = "BLASTDB_ALIASTOOL";

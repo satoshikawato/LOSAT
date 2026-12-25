@@ -142,7 +142,7 @@ const DISK_SEPARATOR: ThrowSite = ThrowSite {
 /// it cannot be read (one of 4095 bytes or more). On Windows a name from a separator follows the disk of the working directory as it is
 /// (`/tmp/x/db` is `C:\/tmp/x/db`), and a name with a disk's ':' that is not a disk's path
 /// (`C:db`) is NCBI's exception. makeblastdb's `-logfile` check takes the output database's name
-/// from here too (`report::log_inputs`), as the build's removal and opening use it.
+/// from here too (`log_inputs`), as the build's removal and opening use it.
 pub(crate) fn create_absolute_path(dbname: &[u8]) -> Result<Vec<u8>, WriteDbError> {
     let cwd = || {
         crate::blastinput::ncbi_environment::ncbi_cwd()

@@ -25,10 +25,10 @@ use std::io::{Read, Write};
 
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::cli::{NativeError, BLAST_FORMATTER_HELP as HELP};
+use crate::log_inputs::tool_log_target;
 use crate::ncbi_app::args::Args;
 use crate::ncbi_app::files::{self, Cin};
 use crate::ncbi_app::{Diag, Tool};
-use crate::report::log_inputs::tool_log_target;
 use crate::report::run_files::RunFiles;
 
 use refusals::Refusal;
@@ -125,7 +125,7 @@ pub(crate) fn check_in(
 
 pub(crate) use archive::{archive_databases, ArchiveDatabases};
 
-// No NCBI counterpart: the `-logfile` check (`report::log_inputs::db_use`, line WQA D35, WQA
+// No NCBI counterpart: the `-logfile` check (`log_inputs::db_use`, line WQA D35, WQA
 // DECISIONS 62) reads what the run's formats look up in the taxonomy name database, as the native
 // open trace shows it.
 /// Whether blast_formatter's `-outfmt` `value` makes its report look every taxid of a `-subject`
@@ -158,7 +158,7 @@ pub(crate) fn outfmt_looks_up_every_taxid(value: &[u8]) -> bool {
 /// (`log_inputs::check_disk_logfile_with`).
 pub(crate) fn read_files<S: AsRef<OsStr> + Clone>(words: &[S]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     let log = crate::blastinput::ncbi_environment::log_file(words);
-    if crate::report::log_inputs::disk_log_name(log).is_none() {
+    if crate::log_inputs::disk_log_name(log).is_none() {
         return (Vec::new(), Vec::new());
     }
     let mut for_logfile = Vec::new();
@@ -172,8 +172,8 @@ pub(crate) fn read_files<S: AsRef<OsStr> + Clone>(words: &[S]) -> (Vec<Vec<u8>>,
         }
     });
     let archive = last.map_or_else(ArchiveDatabases::default, |path| archive_databases(&path));
-    let (run_use, lookups) = crate::report::log_inputs::db_use(TOOL.program, words);
-    for_logfile.extend(crate::report::log_inputs::tool_database_files(
+    let (run_use, lookups) = crate::log_inputs::db_use(TOOL.program, words);
+    for_logfile.extend(crate::log_inputs::tool_database_files(
         TOOL.program,
         words,
         &archive.databases,

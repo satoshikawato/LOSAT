@@ -29,11 +29,11 @@ use std::ffi::OsString;
 use std::io::{Read, Write};
 
 use crate::blastinput::ncbi_environment::ApplicationSettings;
+use crate::log_inputs::tool_log_target;
 use crate::ncbi_app::args::Args;
 use crate::ncbi_app::files::Cin;
 use crate::ncbi_app::{database_error, Diag, Tool};
 use crate::ncbi_str::{int_with_commas, with_commas};
-use crate::report::log_inputs::tool_log_target;
 use crate::report::ostream::CutBuffer;
 use crate::seqdb::{SearchPath, SeqDb, SeqDbError, SeqType, TaxidList};
 
@@ -157,7 +157,7 @@ fn check_body(
 pub(crate) fn read_files<S: AsRef<std::ffi::OsStr> + Clone>(
     words: &[S],
 ) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
-    crate::report::log_inputs::outputs_read_back(TOOL.program, words)
+    crate::log_inputs::outputs_read_back(TOOL.program, words)
 }
 
 /// blastdbcmd's `Run` (`CBlastDBCmdApp::Run`) on the arguments that NCBI's reader read.

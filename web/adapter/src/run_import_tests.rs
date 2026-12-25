@@ -838,7 +838,7 @@ fn a_logfile_naming_what_a_strategy_run_ignores_is_not_refused() {
 
 /// Review 2 N2 (line RG-F item F2f): a strategy's window masker database (a `FilterString`'s
 /// `W -d`), which the run reads in the place of its taxid's counts, counts on LOSAT Web as on the
-/// command line (`report::log_inputs`): a counts file that the host registered under its name is a
+/// command line (`log_inputs`): a counts file that the host registered under its name is a
 /// file of the run (`search_run_files`' `registered`), whose `-logfile` is refused at `validate`.
 /// LOSAT's import later refuses the `FilterString` itself; the names are read before.
 #[test]

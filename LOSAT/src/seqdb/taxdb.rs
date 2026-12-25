@@ -93,8 +93,8 @@ pub(crate) fn is_taxdb_file(path: &[u8]) -> bool {
 }
 
 // No NCBI counterpart: `-logfile` must not name a file that the run reads (line WQA D23,
-// `Q-D23=A`). The command line (`report::log_inputs`) and LOSAT Web's receiver
-// (`web_adapter::search_database_read_files`, `report::log_inputs::tool_read_files` and
+// `Q-D23=A`). The command line (`log_inputs`) and LOSAT Web's receiver
+// (`web_adapter::search_database_read_files`, `log_inputs::tool_read_files` and
 // `tool_database_files`) read a name against the taxonomy files that the run checks or opens (line
 // WQA D35, WQA DECISIONS 62), as the native open trace shows them: every run that searches or reads
 // the sequences of a database looks for `taxdb.bti` along its search path whatever its report (a

@@ -528,3 +528,45 @@ fn a_search_with_taxids_ends_as_ncbis_on_each_kind_of_index_definition() {
         assert_eq!(output.status.code(), Some(rc), "{case}");
     }
 }
+
+/// A view `TaxidInfo` (`idx_rv_view.sqlite3`, line RL4 probe rv_view: NCBI BLAST+ 2.17.0 reads it,
+/// and `blastdbcmd -taxids 7742` writes 3 sequences) is refused in LOSAT's words, by `blastdbcmd`
+/// and by a search, and not called a damaged file or an invalid list; with `-no_taxid_expansion`
+/// the file is not read. `PD-LOSAT-NCBI-DEFECTS #2346` (Owner 2026-12-26 00:07 JST 「推奨通り」:
+/// Q-TAXVIEW=A).
+#[test]
+fn a_view_named_taxidinfo_is_refused_in_losats_words() {
+    let refusal = |program: &str| {
+        format!(
+            "Error: taxonomy4blast.sqlite3: the descendants of taxid 7742 are not readable (LOSAT \
+             does not read the view TaxidInfo of this file); this database is not supported by \
+             LOSAT's {program}\n"
+        )
+    };
+    let view = "idx_rv_view.sqlite3";
+    let output = blastdbcmd_with(view, &["-taxids", "7742", "-outfmt", "%a %T"]);
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        refusal("blastdbcmd")
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let query = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/taxfilter/q.fna");
+    let search = |more: &[&str]| {
+        let mut words = vec!["blastn", "-db", "tfe_n", "-query", query.to_str().unwrap()];
+        words.extend(["-outfmt", "6 qseqid sseqid staxid"]);
+        words.extend_from_slice(more);
+        losat_with(view, &words)
+    };
+    let output = search(&["-taxids", "7742"]);
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+    assert_eq!(String::from_utf8_lossy(&output.stderr), refusal("BLASTN"));
+    assert_eq!(output.status.code(), Some(1));
+    let output = search(&["-taxids", "9606", "-no_taxid_expansion"]);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        include_str!("seqdb/taxsqlite/idx_i_parent.blastn.out")
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert_eq!(output.status.code(), Some(0));
+}

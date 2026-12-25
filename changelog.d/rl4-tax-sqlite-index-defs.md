@@ -22,4 +22,5 @@
   on it stops with "[1] no such table: TaxidInfo" before "Invalid taxidlist file" (`blastdbcmd`:
   exit status 255), as NCBI BLAST+'s does. An index whose entries differ from the taxonomy table,
   which SQLite's own check reports as damaged, can still give other descendants than NCBI BLAST+,
-  which may read another index there; a view named like the taxonomy table is not read.
+  which may read another index there; a view named like the taxonomy table, which NCBI BLAST+
+  reads, is refused with a message that LOSAT does not read it.

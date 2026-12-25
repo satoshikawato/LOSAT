@@ -2033,9 +2033,9 @@ fn plan_of(rows: &[(&str, i32, &str)]) -> Result<Plan, String> {
 /// a table of the main schema fails (src/build.c:3150-3200); names are case-blind and without
 /// their quotes. A TEMP table or view goes into the temporary schema, which the query searches
 /// first (probe rv_temp_shadow: the step fails as on a damaged file); a view `TaxidInfo` is not
-/// read (probe rv_view: an open question to the Owner). The plan takes the index loaded last of
-/// those that are NCBI's or that the query seeks by the parent at a root page of 0 or below
-/// (src/where.c:2970-2972; probe rv_parent_root0), else the table.
+/// read (probe rv_view, [`a_view_named_taxidinfo_is_refused_in_losats_words`]). The plan takes the
+/// index loaded last of those that are NCBI's or that the query seeks by the parent at a root page
+/// of 0 or below (src/where.c:2970-2972; probe rv_parent_root0), else the table.
 #[test]
 fn the_schema_load_keeps_names_and_plans_as_sqlite() {
     let table = (
@@ -2121,7 +2121,7 @@ fn the_schema_load_keeps_names_and_plans_as_sqlite() {
     );
     assert_eq!(
         plan_of(&[("v", 0, "CREATE VIRTUAL TABLE TaxidInfo USING fts4(x)")]),
-        Ok(Plan::View)
+        Ok(Plan::Virtual)
     );
     // the plan: NCBI's index loaded last, or a parent-first index at root page 0 or below
     let parent = |root| ("p", root, "CREATE INDEX p ON TaxidInfo(parent)");
@@ -3025,7 +3025,8 @@ fn leaf_cell(rowid: i64, (bytes, size): &(Vec<u8>, u64), ovfl: u32) -> Vec<u8> {
 }
 
 /// A database in UTF-8 of pages of 65,536 bytes whose `sqlite_master` holds the table `TaxidInfo`
-/// made by `sql` at root page 2 and nothing else (so the query takes the table plan), with the
+/// made by `sql` at root page 2 and a row of NCBI's index without a statement, which NCBI's sanity
+/// check counts and the schema load makes nothing of (so the query takes the table plan), with the
 /// `rows` (rowid, record; in rowid order) one to a leaf page under an interior root (the root a
 /// leaf for one row). The last page is an overflow page that names itself the next page: a
 /// payload past its local bytes goes on through [`FILL`] bytes up to its size, which SQLite reads
@@ -3043,7 +3044,8 @@ fn taxidinfo_db_in(enc: Enc, sql: &str, rows: &[(i64, (Vec<u8>, u64))]) -> Vec<u
         rows.len() as u32
     };
     let ovfl = 3 + leaves;
-    let [table, name, sql] = ["table", "TaxidInfo", sql].map(|s| encoded(enc, s));
+    let [table, name, sql, index, index_name] =
+        ["table", "TaxidInfo", sql, "index", INDEX_NAME].map(|s| encoded(enc, s));
     let text = |s: &[u8]| 2 * s.len() as u64 + 13;
     let schema = record(&[
         (text(&table), &table),
@@ -3052,7 +3054,15 @@ fn taxidinfo_db_in(enc: Enc, sql: &str, rows: &[(i64, (Vec<u8>, u64))]) -> Vec<u
         (1, &[2]),
         (text(&sql), &sql),
     ]);
-    let mut db = btree_page(100, &[leaf_cell(1, &schema, ovfl)], None);
+    let index_row = record(&[
+        (text(&index), &index),
+        (text(&index_name), &index_name),
+        (text(&name), &name),
+        (1, &[2]),
+        (0, &[]),
+    ]);
+    let master = [leaf_cell(1, &schema, ovfl), leaf_cell(2, &index_row, ovfl)];
+    let mut db = btree_page(100, &master, None);
     let cells: Vec<Vec<u8>> = rows
         .iter()
         .map(|(r, rec)| leaf_cell(*r, rec, ovfl))
@@ -3100,6 +3110,30 @@ fn taxidinfo_db_in(enc: Enc, sql: &str, rows: &[(i64, (Vec<u8>, u64))]) -> Vec<u
         db[at..at + 4].copy_from_slice(&u32::to_be_bytes(v));
     }
     db
+}
+
+/// A view `TaxidInfo` (line RL4 probe rv_view: a view of the table `T0`, which NCBI BLAST+ 2.17.0
+/// reads: 3 sequences for `blastdbcmd -taxids 7742`) is refused in LOSAT's words, which are no
+/// SQLite error, for every taxid that makes a query and for one the table does not hold; the file
+/// opens, and a taxid of 0 or below makes no query. An approved difference:
+/// `PD-LOSAT-NCBI-DEFECTS #2346` (Owner 2026-12-26 00:07 JST 「推奨通り」: Q-TAXVIEW=A).
+#[test]
+fn a_view_named_taxidinfo_is_refused_in_losats_words() {
+    let data = load("idx_rv_view.sqlite3");
+    let taxonomy = TaxonomySqlite::open(&data).expect("NCBI's sanity check passes");
+    for taxid in [7742, 9606, 1, 4_242_424] {
+        let error = taxonomy
+            .descendants(taxid)
+            .expect_err("the view is refused");
+        assert!(QueryReadFailure::of(&error).is_none(), "{taxid}: {error:?}");
+        assert!(
+            matches!(&error, ReadError::Format(text) if text == VIEW_REFUSAL),
+            "{taxid}: {error:?}"
+        );
+    }
+    for taxid in [0, -1] {
+        assert_eq!(taxonomy.descendants(taxid).unwrap(), Vec::<i32>::new());
+    }
 }
 
 /// A row written before `ALTER TABLE TaxidInfo ADD COLUMN parent ...` ends its record before the

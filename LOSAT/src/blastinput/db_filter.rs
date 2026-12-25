@@ -20,7 +20,7 @@ use crate::cli::NativeError;
 use crate::ncbi_str::{string_to_int, ALLOW_LEADING_SPACES, ALLOW_TRAILING_SPACES};
 use crate::seqdb::file::DbFile;
 use crate::seqdb::lmdb_read::ReadError;
-use crate::seqdb::tax_sqlite::{QueryReadFailure, TaxonomySqlite};
+use crate::seqdb::tax_sqlite::{QueryReadFailure, TaxonomySqlite, VIEW_REFUSAL};
 use crate::seqdb::{id_list, seqidlist, DbList, GiList, PigList, SearchPath, SeqidList, TaxidList};
 use crate::utils::os_bytes::os_str_bytes;
 
@@ -384,6 +384,17 @@ impl DbFilterArgs {
                 tax_ids.insert(taxid);
                 match taxonomy.descendants(taxid) {
                     Ok(descendants) => tax_ids.extend(descendants),
+                    // A view `TaxidInfo`, which NCBI reads and LOSAT does not
+                    // (`PD-LOSAT-NCBI-DEFECTS #2346`), refused in the words of `blastdbcmd`.
+                    Err(ReadError::Format(reason)) if reason == VIEW_REFUSAL => {
+                        return Err(crate::algorithm::common::database::refusal(
+                            &format!(
+                                "{TAXONOMY_FILE}: the descendants of taxid {taxid} are not \
+                                 readable ({reason})"
+                            ),
+                            &program.to_ascii_uppercase(),
+                        ));
+                    }
                     // An error of SQLite's step (a read that fails, a damaged file): the
                     // statement's destructor posts it before the per-id `catch`; a failed
                     // prepare (no table `TaxidInfo`) posts nothing (`tax_sqlite::QueryReadFailure`;

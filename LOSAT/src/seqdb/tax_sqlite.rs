@@ -144,9 +144,13 @@
 //!   as its words go, an expression that it does not take for a value as NULL
 //!   ([`column_default`]), and expands the taxids.
 //! * A table `TaxidInfo` made `WITHOUT ROWID` is read with NCBI's columns (the rowid the taxid,
-//!   the second column the parent); a view or a virtual table `TaxidInfo`, which NCBI reads (line
-//!   RL4 probe rv_view: 3 sequences), fails the query as without the table (Owner question
-//!   Q-TAXVIEW).
+//!   the second column the parent).
+//! * A view `TaxidInfo`, which NCBI reads through its definition (line RL4 probe rv_view: 3
+//!   sequences), is not read: the query is refused in LOSAT's words ([`VIEW_REFUSAL`]). An approved
+//!   difference: `PD-LOSAT-NCBI-DEFECTS #2346` (Owner 2026-12-26 00:07 JST 「推奨通り」: Q-TAXVIEW=A).
+//! * A virtual table `TaxidInfo` fails the query as without the table ("\[1\] no such table:
+//!   TaxidInfo"); the SQLite that NCBI links has none of the modules a virtual table names, and its
+//!   prepare fails by the module's name (SQLite 3.26.0 src/vtab.c:642).
 //! * A database in WAL mode (header bytes 18/19 equal 2) is refused: the
 //!   write-ahead log is a second file this reader does not see.
 //! * SQLite's planner can also take an index of another form on `TaxidInfo` for the join (such as
@@ -240,6 +244,12 @@ const NO_SUCH_TABLE: &str = "[1] no such table: TaxidInfo";
 /// `taxid` or `parent` (src/resolve.c:470-490, the result columns first).
 const NO_SUCH_TAXID: &str = "[1] no such column: T.taxid";
 const NO_SUCH_PARENT: &str = "[1] no such column: T.parent";
+
+/// The error of [`TaxonomySqlite::descendants`] on a file whose `TaxidInfo` is a view, which NCBI
+/// reads and LOSAT does not: LOSAT's own words, no SQLite error ([`QueryReadFailure::of`] gives
+/// `None`), so that the callers refuse the file and do not call it damaged. An approved difference:
+/// `PD-LOSAT-NCBI-DEFECTS #2346` (Owner 2026-12-26 00:07 JST 「推奨通り」: Q-TAXVIEW=A).
+pub const VIEW_REFUSAL: &str = "LOSAT does not read the view TaxidInfo of this file";
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/tax4blastsqlite.cpp:40-48
 /// NCBI's query, as the prepare's exception quotes it.
@@ -2973,8 +2983,10 @@ enum Lex {
 enum Object {
     /// `CREATE TABLE`: a table of the main schema.
     Table,
-    /// `CREATE VIEW` or `CREATE VIRTUAL TABLE`: a name among the tables of the main schema.
+    /// `CREATE VIEW`: a name among the tables of the main schema.
     View,
+    /// `CREATE VIRTUAL TABLE`: a name among the tables of the main schema.
+    Virtual,
     /// `CREATE TEMP TABLE` (`TEMPORARY`): a table of the temporary schema, which SQLite's name
     /// lookup searches before the main schema.
     TempTable,
@@ -3876,7 +3888,8 @@ impl CreateWords {
             (Step::Create, b"unique") => Step::Unique,
             (Step::Create, b"virtual") => Step::Virtual,
             (Step::Create, b"table") => Step::Kind(Object::Table),
-            (Step::Create, b"view") | (Step::Virtual, b"table") => Step::Kind(Object::View),
+            (Step::Create, b"view") => Step::Kind(Object::View),
+            (Step::Virtual, b"table") => Step::Kind(Object::Virtual),
             (Step::Temp, b"table") => Step::Kind(Object::TempTable),
             (Step::Temp, b"view") => Step::Kind(Object::TempView),
             (Step::Create | Step::Unique, b"index") => Step::Kind(Object::Index),
@@ -3948,7 +3961,12 @@ impl CreateWords {
             } => Step::Keeps,
             Step::Makes { exists, .. }
             | Step::TwoPart {
-                object: Object::Table | Object::View | Object::TempTable | Object::TempView,
+                object:
+                    Object::Table
+                    | Object::View
+                    | Object::Virtual
+                    | Object::TempTable
+                    | Object::TempView,
                 exists,
             } => {
                 if exists {
@@ -4119,8 +4137,10 @@ enum Named {
     /// what the automatic index needs of a wide table's columns, and the affinities and the
     /// defaults of `taxid` and `parent`.
     Table(i32, Layout, WideCols, KeyCols),
-    /// A view or a virtual table, which this reader does not read.
+    /// A view, which this reader does not read.
     View,
+    /// A virtual table, which this reader does not read.
+    Virtual,
 }
 
 /// An index of the schema load ([`Schema::indexes`]).
@@ -4224,7 +4244,7 @@ impl Schema {
         };
         let twice = |what: &str| if exists { Ok(()) } else { failed(what) };
         match object {
-            Object::Table | Object::View => {
+            Object::Table | Object::View | Object::Virtual => {
                 if self.main.contains_key(&words.name) {
                     return twice("a table made twice");
                 }
@@ -4241,6 +4261,7 @@ impl Schema {
                         words.wide_cols(),
                         words.key_cols(),
                     ),
+                    Object::Virtual => Named::Virtual,
                     _ => Named::View,
                 };
                 self.main.insert(words.name, named);
@@ -4256,6 +4277,7 @@ impl Schema {
                 match on.map(|on| self.main.get(on)) {
                     Some(None) => return failed("an index on no table"),
                     Some(Some(Named::View)) => return failed("an index on a view"),
+                    Some(Some(Named::Virtual)) => return failed("an index on a virtual table"),
                     _ => {}
                 }
                 if self.index_names.contains_key(&words.name) {
@@ -4301,6 +4323,7 @@ impl Schema {
         match self.main.get(name) {
             None => Plan::NoTable,
             Some(Named::View) => Plan::View,
+            Some(Named::Virtual) => Plan::Virtual,
             Some(&Named::Table(_, layout, ..)) if layout.taxid == Col::Missing => {
                 Plan::NoColumn(NO_SUCH_TAXID)
             }
@@ -4364,9 +4387,12 @@ enum Plan {
     Table(i32),
     /// No table `TaxidInfo`: the query fails when it is prepared.
     NoTable,
-    /// `TaxidInfo` is a view or a virtual table, which this reader does not read: the query
-    /// fails as without the table (module docs, "Not reproduced").
+    /// `TaxidInfo` is a view (of the main or the temporary schema), which this reader does not
+    /// read: the query is refused in LOSAT's words ([`VIEW_REFUSAL`]).
     View,
+    /// `TaxidInfo` is a virtual table, which this reader does not read: the query fails as without
+    /// the table (module docs, "Not reproduced").
+    Virtual,
     /// `TaxidInfo` is a table of the temporary schema, which is empty: the query's first step
     /// fails as on a damaged file.
     Temp,
@@ -5986,7 +6012,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     /// The children come from the plan of the schema load ([`Plan`]): the index of NCBI's form,
     /// or without one SQLite's automatic index on the table ([`Self::table_plan`]); without the
     /// table `TaxidInfo` the query fails when it is prepared ("\[1\] no such table: TaxidInfo",
-    /// [`QueryReadFailure`]).
+    /// [`QueryReadFailure`]); a view `TaxidInfo` is refused ([`VIEW_REFUSAL`]).
     ///
     /// `taxid <= 0` gives an empty list without a query; a taxid that is not in
     /// the file gives an empty list. A result taxid is `sqlite3_column_int`,
@@ -6011,7 +6037,8 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         }
         let x = i64::from(taxid);
         match self.plan {
-            Plan::NoTable | Plan::View => Err(NO_SUCH_TABLE.to_string().into()),
+            Plan::NoTable | Plan::Virtual => Err(NO_SUCH_TABLE.to_string().into()),
+            Plan::View => Err(VIEW_REFUSAL.to_string().into()),
             Plan::NoColumn(error) => Err(error.to_string().into()),
             // SQLite 3.26.0: src/btree.c:2106 (getAndInitPage: a page past the database's pages)
             // The table plan's walk of the temporary table reads a page of an empty database.

@@ -1,0 +1,81 @@
+# Rows of line RG-KB item aln-bothgap (ad-RG-KB-83, 2026-12-24): a Seq-align whose Dense-seg has segments without letters in either row (starts -1 and -1) beside its other segments, as a hand-made archive has them (the searches whose archives blast_formatter formats write none). NCBI BLAST+ 2.17.0 blast_formatter (ws, env_blast, the conda build), every run three times with the same bytes, under unshare -rn (probe of agent alnag1 of ad-RG-KB-75, 2026-12-23, remaining-gaps-20261112/K/kb/m75/alnag1/ws_probe.sh).
+# in/aln_bothgap_mid.asn: in/bn.asn with its HSP's one segment of 120 cut into 60, a segment of 5 without letters and 60 (starts 0 100 -1 -1 60 160); in/aln_bothgap_ends.asn: segments of 7 and 9 without letters before and after the 120 (both by remaining-gaps-20261112/K/kb/m75/alnag1/mk.py). Outfmt 1 to 4 are the reports of in/bn.asn (qa1_subject to qa4_subject): the query-anchored formats leave the segment out. Outfmt 0 shows it: '-' in both rows inside the alignment, the end character (a space) at its ends, '|' between, with its columns in the counts of the score lines.
+aln_bothgap_mid_0	-archive in/aln_bothgap_mid.asn -outfmt 0
+aln_bothgap_mid_1	-archive in/aln_bothgap_mid.asn -outfmt 1
+aln_bothgap_mid_2	-archive in/aln_bothgap_mid.asn -outfmt 2
+aln_bothgap_mid_3	-archive in/aln_bothgap_mid.asn -outfmt 3
+aln_bothgap_mid_4	-archive in/aln_bothgap_mid.asn -outfmt 4
+aln_bothgap_ends_0	-archive in/aln_bothgap_ends.asn -outfmt 0
+aln_bothgap_ends_1	-archive in/aln_bothgap_ends.asn -outfmt 1
+aln_bothgap_ends_2	-archive in/aln_bothgap_ends.asn -outfmt 2
+aln_bothgap_ends_3	-archive in/aln_bothgap_ends.asn -outfmt 3
+aln_bothgap_ends_4	-archive in/aln_bothgap_ends.asn -outfmt 4
+# Rows from aln_bothgap_bp_mid_0 on (ad-RG-KB-83/-84, 2026-12-24): the same on the rows of the other programs. NCBI BLAST+ 2.17.0 blast_formatter (ws, env_blast, the conda build), every run three times with the same bytes, under unshare -rn (remaining-gaps-20261112/K/kb/m83/alnbg3/run_alnbg3.sh, wsq 17342). Inputs by remaining-gaps-20261112/K/kb/m83/alnbg3/mk2.py, each the first HSP of an archive here edited: in/aln_bothgap_bp_mid.asn and in/aln_bothgap_bp_ends.asn (blastp Dense-seg of in/bp_subject.asn: its segment of 40 cut into 20, 5 without letters and 20; 7 and 9 without letters before and after the 40); in/aln_bothgap_bnm_mid.asn and in/aln_bothgap_bnm_ends.asn (blastn Dense-seg of in/e6_minus.asn, whose query row is on the minus strand: 200, 5 without letters and 200; 7 and 9 before and after the 400); in/aln_bothgap_bx_*.asn, in/aln_bothgap_tx_*.asn (blastx and tblastx Std-segs of in/bx.asn and in/tx.asn: a segment of two empty locations after the first (_mid), before the first and after the last (_ends)) and in/aln_bothgap_tn_*.asn (tblastn Std-seg of in/tn.asn, query 100..199 and subject 100..399 minus, cut into 100..149/250..399 and 150..199/100..249 with such a segment between (_mid), or with one before and one after (_ends)). blastp: outfmt 1 to 4 are the reports of in/bp_subject.asn (qa1_blastp_subject to qa4_blastp_subject) and outfmt 0 shows the segment as on BLASTN's rows, the middle line showing the identical character ('-', a space at the ends). blastn with a minus-strand query row: as the rows above, on the reversed display. A Std-seg's segment of two empty locations has length 0 (CreateDensegFromStdseg): in the middle of a blastx or tblastn Std-seg it changes no report (aln_bothgap_bx_mid_0 = pw0_bx, _1 = qa1_bx; aln_bothgap_tn_mid_0 = pw0_tn, _2 = qa2_tn); at its ends, and anywhere in a tblastx one, NCBI throws at the alignment's range (CSeq_align::GetSeqRange: 'Row seqids not consistent', 'Row is empty') before any report, as LOSAT does in its words.
+aln_bothgap_bp_mid_0	-archive in/aln_bothgap_bp_mid.asn -outfmt 0
+aln_bothgap_bp_mid_1	-archive in/aln_bothgap_bp_mid.asn -outfmt 1
+aln_bothgap_bp_mid_2	-archive in/aln_bothgap_bp_mid.asn -outfmt 2
+aln_bothgap_bp_mid_3	-archive in/aln_bothgap_bp_mid.asn -outfmt 3
+aln_bothgap_bp_mid_4	-archive in/aln_bothgap_bp_mid.asn -outfmt 4
+aln_bothgap_bp_ends_0	-archive in/aln_bothgap_bp_ends.asn -outfmt 0
+aln_bothgap_bp_ends_1	-archive in/aln_bothgap_bp_ends.asn -outfmt 1
+aln_bothgap_bp_ends_2	-archive in/aln_bothgap_bp_ends.asn -outfmt 2
+aln_bothgap_bp_ends_3	-archive in/aln_bothgap_bp_ends.asn -outfmt 3
+aln_bothgap_bp_ends_4	-archive in/aln_bothgap_bp_ends.asn -outfmt 4
+aln_bothgap_bnm_mid_0	-archive in/aln_bothgap_bnm_mid.asn -outfmt 0
+aln_bothgap_bnm_mid_1	-archive in/aln_bothgap_bnm_mid.asn -outfmt 1
+aln_bothgap_bnm_mid_2	-archive in/aln_bothgap_bnm_mid.asn -outfmt 2
+aln_bothgap_bnm_mid_3	-archive in/aln_bothgap_bnm_mid.asn -outfmt 3
+aln_bothgap_bnm_mid_4	-archive in/aln_bothgap_bnm_mid.asn -outfmt 4
+aln_bothgap_bnm_ends_0	-archive in/aln_bothgap_bnm_ends.asn -outfmt 0
+aln_bothgap_bnm_ends_1	-archive in/aln_bothgap_bnm_ends.asn -outfmt 1
+aln_bothgap_bnm_ends_2	-archive in/aln_bothgap_bnm_ends.asn -outfmt 2
+aln_bothgap_bnm_ends_3	-archive in/aln_bothgap_bnm_ends.asn -outfmt 3
+aln_bothgap_bnm_ends_4	-archive in/aln_bothgap_bnm_ends.asn -outfmt 4
+aln_bothgap_bx_mid_0	-archive in/aln_bothgap_bx_mid.asn -outfmt 0
+aln_bothgap_bx_mid_1	-archive in/aln_bothgap_bx_mid.asn -outfmt 1
+aln_bothgap_bx_mid_2	-archive in/aln_bothgap_bx_mid.asn -outfmt 2
+aln_bothgap_bx_mid_3	-archive in/aln_bothgap_bx_mid.asn -outfmt 3
+aln_bothgap_bx_mid_4	-archive in/aln_bothgap_bx_mid.asn -outfmt 4
+aln_bothgap_bx_ends_0	-archive in/aln_bothgap_bx_ends.asn -outfmt 0
+aln_bothgap_bx_ends_1	-archive in/aln_bothgap_bx_ends.asn -outfmt 1
+aln_bothgap_bx_ends_2	-archive in/aln_bothgap_bx_ends.asn -outfmt 2
+aln_bothgap_bx_ends_3	-archive in/aln_bothgap_bx_ends.asn -outfmt 3
+aln_bothgap_bx_ends_4	-archive in/aln_bothgap_bx_ends.asn -outfmt 4
+aln_bothgap_tn_mid_0	-archive in/aln_bothgap_tn_mid.asn -outfmt 0
+aln_bothgap_tn_mid_1	-archive in/aln_bothgap_tn_mid.asn -outfmt 1
+aln_bothgap_tn_mid_2	-archive in/aln_bothgap_tn_mid.asn -outfmt 2
+aln_bothgap_tn_mid_3	-archive in/aln_bothgap_tn_mid.asn -outfmt 3
+aln_bothgap_tn_mid_4	-archive in/aln_bothgap_tn_mid.asn -outfmt 4
+aln_bothgap_tn_ends_0	-archive in/aln_bothgap_tn_ends.asn -outfmt 0
+aln_bothgap_tn_ends_1	-archive in/aln_bothgap_tn_ends.asn -outfmt 1
+aln_bothgap_tn_ends_2	-archive in/aln_bothgap_tn_ends.asn -outfmt 2
+aln_bothgap_tn_ends_3	-archive in/aln_bothgap_tn_ends.asn -outfmt 3
+aln_bothgap_tn_ends_4	-archive in/aln_bothgap_tn_ends.asn -outfmt 4
+aln_bothgap_tx_mid_0	-archive in/aln_bothgap_tx_mid.asn -outfmt 0
+aln_bothgap_tx_mid_1	-archive in/aln_bothgap_tx_mid.asn -outfmt 1
+aln_bothgap_tx_mid_2	-archive in/aln_bothgap_tx_mid.asn -outfmt 2
+aln_bothgap_tx_mid_3	-archive in/aln_bothgap_tx_mid.asn -outfmt 3
+aln_bothgap_tx_mid_4	-archive in/aln_bothgap_tx_mid.asn -outfmt 4
+aln_bothgap_tx_ends_0	-archive in/aln_bothgap_tx_ends.asn -outfmt 0
+aln_bothgap_tx_ends_1	-archive in/aln_bothgap_tx_ends.asn -outfmt 1
+aln_bothgap_tx_ends_2	-archive in/aln_bothgap_tx_ends.asn -outfmt 2
+aln_bothgap_tx_ends_3	-archive in/aln_bothgap_tx_ends.asn -outfmt 3
+aln_bothgap_tx_ends_4	-archive in/aln_bothgap_tx_ends.asn -outfmt 4
+# Rows from aln_bothgap_bp_endgap_0 on (ad-RG-KB-84/-87, 2026-12-24): the shapes of the first review of the item. NCBI BLAST+ 2.17.0 blast_formatter (ws, env_blast, the conda build), every run three times with the same bytes, under unshare -rn (remaining-gaps-20261112/K/kb/m84/alnbg8/ws/run_alnbg6.sh step 4, wsq 17442). Inputs by remaining-gaps-20261112/K/kb/m84/alnbg8/mk3.py, each an archive here with only its named HSPs' Dense-seg, its masks or its scores edited (U = a segment without letters in either row, D = a gap in the query row, I = a gap in the subject row, S = letters in both): in/aln_bothgap_bp_endgap.asn (in/d60_bp_endgap_l.asn, HSP 1 U7 D2 S50 U5 D2 S40 D2 U4, HSP 3 I2 U5 S60: such segments beside the end gaps and between two gaps); in/aln_bothgap_bp_endgap_g.asn (in/d60_bp_endgap_g.asn, of type global: HSP 1 D2 U5 S50 D2 S40 D2, HSP 2 S45 D25 S43 U4, HSP 3 I2 U5 S60); in/aln_bothgap_bp_mask.asn (in/mask_p.asn, query masked at 20..39: U7 S60 U9); in/aln_bothgap_bn_mask.asn (in/aln_bothgap_ends.asn with the query masked at 0..9, the mask right after the 7 columns without letters); in/d60_swgap_mask.asn (in/d60_swgap_subp.asn, whose HSP 2 query row starts with a gap of 95 as a -use_sw_tback search writes it, with the query masked at 0..9 and 100..119; no segment without letters); in/aln_bothgap_bp_neg.asn (in/aln_bothgap_bp_mid.asn with HSP 1's score and blast_score negated). The lower case of outfmt 0 falls on the masked residues, whatever columns come before them; a negative score changes neither the segments shown nor the counts: aln_bothgap_bp_neg_N is aln_bothgap_bp_mid_N but for the raw score (-204) in the outfmt 0 score line.
+aln_bothgap_bp_endgap_0	-archive in/aln_bothgap_bp_endgap.asn -outfmt 0
+aln_bothgap_bp_endgap_1	-archive in/aln_bothgap_bp_endgap.asn -outfmt 1
+aln_bothgap_bp_endgap_2	-archive in/aln_bothgap_bp_endgap.asn -outfmt 2
+aln_bothgap_bp_endgap_3	-archive in/aln_bothgap_bp_endgap.asn -outfmt 3
+aln_bothgap_bp_endgap_4	-archive in/aln_bothgap_bp_endgap.asn -outfmt 4
+aln_bothgap_bp_endgap_g_0	-archive in/aln_bothgap_bp_endgap_g.asn -outfmt 0
+aln_bothgap_bp_mask_0	-archive in/aln_bothgap_bp_mask.asn -outfmt 0
+aln_bothgap_bp_mask_0h	-archive in/aln_bothgap_bp_mask.asn -outfmt 0 -html
+aln_bothgap_bn_mask_0	-archive in/aln_bothgap_bn_mask.asn -outfmt 0
+aln_bothgap_bn_mask_0h	-archive in/aln_bothgap_bn_mask.asn -outfmt 0 -html
+d60_swgap_mask_0	-archive in/d60_swgap_mask.asn -outfmt 0
+d60_swgap_mask_0h	-archive in/d60_swgap_mask.asn -outfmt 0 -html
+aln_bothgap_bp_neg_0	-archive in/aln_bothgap_bp_neg.asn -outfmt 0
+aln_bothgap_bp_neg_1	-archive in/aln_bothgap_bp_neg.asn -outfmt 1
+aln_bothgap_bp_neg_2	-archive in/aln_bothgap_bp_neg.asn -outfmt 2
+aln_bothgap_bp_neg_3	-archive in/aln_bothgap_bp_neg.asn -outfmt 3
+aln_bothgap_bp_neg_4	-archive in/aln_bothgap_bp_neg.asn -outfmt 4

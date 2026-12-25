@@ -1,6 +1,8 @@
 //! The word finders of RPS-BLAST (`s_BlastRPSWordFinder_TwoHit`, `s_BlastRPSWordFinder_OneHit`):
-//! the scan's hits, bucket by bucket, on NCBI's diagonal table of the concatenation, extended
-//! with PS4a's PSSM ungapped kernels on the whole concatenation.
+//! the scan's hits, bucket by bucket, on NCBI's diagonal table of the concatenation, extended on
+//! the whole concatenation: a pair of hits by `x_pair::extend_pair` (LOSAT_X_RPSPAIR, default on;
+//! its walk to the right is PS4a's `pssm_extend_right`), or with `LOSAT_X_RPSPAIR=0` by PS4a's
+//! `pssm_extend_two_hit`, and a single hit (`-window_size 0`) by PS4a's `pssm_extend_one_hit`.
 //!
 //! The diagonal table has `L` entries, `L` the smallest power of two at least the concatenated
 //! length `Lc` plus the window (`s_BlastDiagTableNew` of `concat_db.length`,
@@ -256,11 +258,12 @@ impl RpsWordScratch {
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:265-283
 ///
-/// The extensions read the rows as `RpsRowsWhole` where `Lc` is the rows' count (every search
-/// but one over an alias file whose `LENGTH` and `NSEQ` give another `Lc`), else as `RpsRows`
-/// with `Lc` and NCBI's step past the rows, out of line (`word_finder_other_length`): the same
-/// scan, whose common instantiation carries neither the bound nor the step (fix rounds 6 and 8
-/// of line RG D1a-4).
+/// The bucket-sliding finder's extensions read the rows as `RpsRowsWhole` where `Lc` is the rows'
+/// count (every search but one over an alias file whose `LENGTH` and `NSEQ` give another `Lc`),
+/// else as `RpsRows` with `Lc` and NCBI's step past the rows, out of line
+/// (`word_finder_sliding_other`): the same scan, whose common instantiation carries neither the
+/// bound nor the step (fix rounds 6 and 8 of line RG D1a-4). The full-table finder
+/// (`word_finder_full`, out of line) reads them as `RpsRows` in every search.
 ///
 /// LOSAT_X_RPSPAIR (`x_pair`, default on) picks the two-hit step of every finder below once here;
 /// `=0` runs the step before it.

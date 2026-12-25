@@ -79,7 +79,7 @@ impl<'a> RpsRows<'a> {
 /// of a search without `Lc`: no code of the step, and one value fewer to keep in the loops.
 /// `wordfinder::word_finder` scans with it in every search whose `Lc` is the rows' count (every
 /// database but one whose alias file's `LENGTH` and `NSEQ` give another `Lc`), and with `RpsRows`
-/// (the bound and the step) out of line otherwise (`wordfinder::word_finder_other_length`): one
+/// (the bound and the step) out of line otherwise (`wordfinder::word_finder_sliding_other`): one
 /// generic scan, the same function wherever both are valid.
 #[derive(Clone, Copy)]
 pub(crate) struct RpsRowsWhole<'a> {

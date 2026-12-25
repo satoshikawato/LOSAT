@@ -1,6 +1,6 @@
 //! LOSAT_X_RPSPAIR (speed, default on): the two-hit step of RPS-BLAST's word finder
-//! (`wordfinder::two_hit_block`) with the diagonal entry's update as one branch-free test
-//! (`take_pair`) and the extension of a pair (`extend_pair`) for RPS-BLAST's fixed word of three
+//! (`wordfinder::two_hit_block`) with the diagonal entry's update as one branch-free test and
+//! store (`take_pair`) and the extension of a pair (`extend_pair`) for RPS-BLAST's fixed word of three
 //! letters: the word's three scores are read once, the turning point is chosen from them, and the
 //! walk to the left takes them again instead of reading the rows a second time; it then walks two
 //! letters a step. The walk to the right is `pssm_extend_right`, the one `pssm_extend_two_hit`
@@ -59,9 +59,15 @@ pub(super) fn take_pair(entry: &mut u32, here: i32, window: i32) -> Option<i32> 
         distance >= window
     };
     let extend = !flagged & !restart & (distance >= RPS_WORDSIZE as i32);
-    if restart {
-        entry.set(here, false);
-    }
+    // The reference's `entry.set(here, false)` where it restarts, else the entry as read, as one
+    // store of a select (no branch around the store): `set(here, false)` writes
+    // `(here as u32 & 0x7fff_ffff) | (u32::from(false) << 31)` (`RpsDiag for u32`,
+    // `wordfinder.rs`), which is `here as u32 & 0x7fff_ffff`, and `raw` is the entry's own bits.
+    *entry = if restart {
+        here as u32 & 0x7fff_ffff
+    } else {
+        raw
+    };
     extend.then_some(last)
 }
 

@@ -189,7 +189,8 @@ fn extend_pair_keeps_the_first_strict_maximum_of_the_word() {
 
 /// `take_pair` against the reference's two branches as `two_hit_block` wrote them (the path of
 /// `LOSAT_X_RPSPAIR=0`), for both states of the entry, at the window's and the word's edges and
-/// at the 31-bit field's ends, the entry visited again and again.
+/// at the 31-bit field's ends, the entry visited again and again; then on 2^20 random entries,
+/// hits and windows, `here - last_hit` wrapping around in both directions.
 #[test]
 fn take_pair_matches_both_diagonal_states_and_window_edges() {
     fn previous(entry: &mut u32, here: i32, window: i32) -> Option<i32> {
@@ -240,4 +241,47 @@ fn take_pair_matches_both_diagonal_states_and_window_edges() {
             }
         }
     }
+    // Random draws of (last hit, here, window, flag): any `last_hit` of the 31-bit field, any
+    // `here` of `i32`, windows from 1 to `i32::MAX`, either flag, so that `here - last_hit`
+    // wraps around both ends of `i32`; the entry's bits after the step are the same.
+    let mut wrapped = [0u32; 2];
+    for trial in 0..1 << 20 {
+        let last = ((draws.next() << 1) as i32) >> 1;
+        let flagged = draws.next() & 1 != 0;
+        let window = match trial % 5 {
+            0 => i32::MAX,
+            1 => draws.range(1, 4),
+            2 => draws.next().max(1) as i32,
+            _ => draws.range(1, 1 << 16),
+        };
+        let here = match trial % 7 {
+            0 => last.wrapping_add(window),
+            1 => last.wrapping_add(window - 1),
+            2 => last.wrapping_add(draws.range(-4, 4)),
+            3 => i32::MIN.wrapping_add(draws.range(0, 1 << 10)),
+            4 => i32::MAX.wrapping_sub(draws.range(0, 1 << 10)),
+            _ => ((draws.next() << 1) ^ draws.next()) as i32,
+        };
+        if here.checked_sub(last).is_none() {
+            wrapped[usize::from(last < 0)] += 1;
+        }
+        let mut expected = 0u32;
+        expected.set(last, flagged);
+        let mut actual = expected;
+        let pair = previous(&mut expected, here, window);
+        assert_eq!(
+            take_pair(&mut actual, here, window),
+            pair,
+            "last {last} here {here} window {window} flagged {flagged}"
+        );
+        assert_eq!(
+            actual, expected,
+            "last {last} here {here} window {window} flagged {flagged}"
+        );
+    }
+    // Both ways round: `here` far above a negative last hit and far below a positive one.
+    assert!(
+        wrapped.iter().all(|&n| n > 0),
+        "wrap-around draws {wrapped:?}"
+    );
 }

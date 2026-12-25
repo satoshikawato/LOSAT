@@ -44,7 +44,7 @@ import {
   type ToolValidation,
   type ValidationResult,
 } from 'losat/ports';
-import { buildArgv, commandWords, madeCommandWords, optionValue, runTask, type CommandEnv } from '../domain/argv';
+import { buildArgv, commandWords, madeCommandWords, optionValue, runTask, type CommandEnv, type CommandInputs } from '../domain/argv';
 import { countsName, parseTaxid, type CountsOrigin } from '../domain/counts';
 import {
   archiveFileName,
@@ -112,6 +112,8 @@ export type SequenceInput =
       readonly dataset: {
         /** The user's file name, for the user's file as given (no `from`); a made input has none: the coordinator names it. */
         readonly name?: string;
+        /** The name that a compressed file has when it is decompressed (`InputSnapshot.plainName`). */
+        readonly plainName?: string;
         readonly revisionIds: readonly string[];
         /** What a file that LOSAT makes (pasted text, several files, a file with records left out) is made of. */
         readonly from?: readonly InputPart[];
@@ -297,6 +299,11 @@ export function runCommandEnv(snapshot: RunSnapshot): CommandEnv | undefined {
   return snapshot.database?.blastdbEnv ? { blastdb: snapshot.database.blastdbEnv } : undefined;
 }
 
+/** A run's inputs as its commands know them (`CommandInputs`): what each holds, and a compressed one's name decompressed. */
+export function runCommandInputs(snapshot: RunSnapshot): CommandInputs {
+  return { query: snapshot.query, subject: snapshot.subject };
+}
+
 /**
  * The steps of the `Command:` line of an output of a run (WUX-3 design §5.4), each the words of one command; the shell
  * runs each after the one before has succeeded (` && `): the one command of a stored output (`commandWords`, with the
@@ -304,7 +311,7 @@ export function runCommandEnv(snapshot: RunSnapshot): CommandEnv | undefined {
  * blast_formatter's). Run details shows the run's own command alone (`ownRunOutput`).
  */
 export function formatCommand(snapshot: RunSnapshot, served: FormatServed): readonly (readonly string[])[] {
-  return served.kind === 'made' ? served.command : [commandWords(snapshot.argv, served.output, runCommandEnv(snapshot))];
+  return served.kind === 'made' ? served.command : [commandWords(snapshot.argv, served.output, runCommandEnv(snapshot), runCommandInputs(snapshot))];
 }
 
 /**
@@ -319,7 +326,7 @@ export function madeFormat(
 ): { readonly argv: readonly string[]; readonly command: readonly (readonly string[])[] } {
   const archiveName = archiveFileName(snapshot);
   const argv = madeFormatterArgv(snapshot.argv, archiveName, value, description, snapshot.conffile?.name);
-  return { argv, command: madeCommandWords(snapshot.argv, archiveName, argv, runCommandEnv(snapshot)) };
+  return { argv, command: madeCommandWords(snapshot.argv, archiveName, argv, runCommandEnv(snapshot), runCommandInputs(snapshot)) };
 }
 
 /**
@@ -334,7 +341,7 @@ export function madeAlignments(
 ): { readonly argv: readonly string[]; readonly command: readonly (readonly string[])[] } {
   const archiveName = archiveFileName(snapshot);
   const argv = alignmentsFormatterArgv(snapshot.argv, archiveName, alignments, description, snapshot.conffile?.name);
-  return { argv, command: madeCommandWords(snapshot.argv, archiveName, argv, runCommandEnv(snapshot)) };
+  return { argv, command: madeCommandWords(snapshot.argv, archiveName, argv, runCommandEnv(snapshot), runCommandInputs(snapshot)) };
 }
 
 /**
@@ -1350,7 +1357,9 @@ export class Coordinator {
     try {
       let runInput: Promise<RunInput>;
       let revisionIds: readonly string[];
+      let plainName: string | undefined;
       if ('dataset' in input) {
+        plainName = input.dataset.plainName;
         revisionIds = Object.freeze([...input.dataset.revisionIds]);
         const key = JSON.stringify(revisionIds);
         const cached = this.runInputs.get(key);
@@ -1366,6 +1375,8 @@ export class Coordinator {
         const file = 'file' in input ? input.file : new File([input.text], name, { type: 'text/plain' });
         const source = await this.deps.data.addSource(file);
         made.sources.push(source.sourceId);
+        // The data layer decompresses a compressed file and gives the name without the suffix.
+        if (source.inflatedFrom !== undefined) plainName = source.name;
         const revision = await this.deps.data.indexSource(source.sourceId, reader);
         revisionIds = Object.freeze([revision.revisionId]);
         runInput = this.deps.data.buildRunInput(revisionIds);
@@ -1375,6 +1386,7 @@ export class Coordinator {
       const from = 'dataset' in input ? input.dataset.from : 'text' in input ? [{ name: 'pasted text', records: records.length, leftOut: [], leftOutCount: 0 }] : undefined;
       return Object.freeze({
         name,
+        ...(plainName === undefined ? {} : { plainName }),
         bytes,
         sha256,
         revisionIds,

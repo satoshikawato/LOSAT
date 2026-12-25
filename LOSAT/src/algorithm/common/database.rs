@@ -318,9 +318,11 @@ pub(crate) fn restrict_database(
     // The last step of the preparation, after the list and the mask, whose column files the
     // search keeps open: the room for the files that the search's threads and its reports open
     // at their first reads, made before the threads start (a search's own pool, and a library
-    // call's run pool, start them at the search's `with_search_pool`, after this).
-    // Deltablast's domain database makes its room after LOSAT's refusal of several volumes
-    // (`SearchProfiles::DomainDatabase`).
+    // call's run pool, start them at the search's `with_search_pool`, after this). Two
+    // preparations run while the pool of a search runs, the CLI's too: deltablast's domain
+    // database, at its first round, whose files the room of `-db` holds (`seqdb::DOMAIN_FILES`;
+    // its own room comes after LOSAT's refusal of several volumes,
+    // `SearchProfiles::DomainDatabase`), and blastn's `-filtering_db` repeat database.
     if profiles != crate::seqdb::SearchProfiles::DomainDatabase {
         db.reserve_on_demand_files(mask.is_some(), profiles);
     }

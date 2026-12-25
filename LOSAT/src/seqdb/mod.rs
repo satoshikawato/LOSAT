@@ -4166,7 +4166,10 @@ impl SeqDb {
     /// its first search too: `utils::threading::with_run_pool`), for every file that the search
     /// opens after this and keeps open (`on_demand_files`, `masked` and `profiles` as there). The
     /// last step of a search's preparation of its database (`restrict_database` of the search
-    /// programs), after its list and its mask.
+    /// programs), after its list and its mask. Deltablast's domain database and blastn's
+    /// `-filtering_db` repeat database are prepared while the pool of a search runs, the CLI's
+    /// too: the room of `-db` holds the domain database's files (`DOMAIN_FILES`), whose own room
+    /// comes after LOSAT's refusal of several volumes (`SearchProfiles::DomainDatabase`).
     /// Elsewhere than on Unix nothing is reserved, and nothing is counted (the count looks for the
     /// masks' files).
     pub(crate) fn reserve_on_demand_files(&self, masked: bool, profiles: SearchProfiles) {

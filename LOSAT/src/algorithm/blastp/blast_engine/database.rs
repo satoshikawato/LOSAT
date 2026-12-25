@@ -499,7 +499,6 @@ impl BlastpDatabase {
                 seqdb: &self.db,
                 lookup: None,
                 indexed: None,
-                other_database: None,
             },
             || {
                 let oids = self.oid_map();

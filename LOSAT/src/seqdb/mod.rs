@@ -5089,7 +5089,10 @@ impl SeqDb {
     /// (deltablast's `-rpsdb`, which takes `-db`'s where the domain search opens it). Called where
     /// this database opens, before any read of it has posted or claimed the warning.
     pub fn share_utf8_post_of(&mut self, other: &SeqDb) {
-        debug_assert!(!self.utf8_posted(), "the UTF8String post shared after a read posted it");
+        debug_assert!(
+            !self.utf8_posted(),
+            "the UTF8String post shared after a read posted it"
+        );
         self.utf8_post = std::sync::Arc::clone(&other.utf8_post);
     }
 

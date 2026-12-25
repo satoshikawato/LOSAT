@@ -7485,7 +7485,6 @@ fn check_held_xml2_reports(
             seqdb: domain.seqdb(),
             lookup: lookup.as_ref(),
             indexed: indexed.as_ref(),
-            other_database: Some(database.seqdb()),
         });
     }
     databases.push(ScopeDatabase {
@@ -7493,7 +7492,6 @@ fn check_held_xml2_reports(
         seqdb: database.seqdb(),
         lookup: main.0.as_ref(),
         indexed: main.1.as_ref(),
-        other_database: domain.map(|domain| domain.seqdb()),
     });
     let searched = &searched_queries[..batches.searched_done.min(searched_queries.len())];
     // The searched batches, whose number decides what the scope gives a dropped query
@@ -7684,9 +7682,9 @@ fn refuse_dropped_loads(
 /// alone (`blast_xml::SubjectNameCache::held`). A sequence whose Seq-align id a query of the
 /// batch whose result makes the report has is that query's record where the held report is made
 /// (`report_prep`'s finds of the making scope, `held_report::MadeRecord::of_found`). `first`: the
-/// run's searched query of the call's first query (`BlastpRanges::searched_base`); `database`: the
-/// call's `-db`, whose posts of NCBI's warning of a UTF8String header the domain database's asks
-/// take into account (`ScopeDatabase::other_database`). The report asks the scope for the query
+/// run's searched query of the call's first query (`BlastpRanges::searched_base`). The domain
+/// database's asks take `-db`'s posts of NCBI's warning of a UTF8String header into account, as
+/// it shares their state (`SeqDb::share_utf8_post_of`). The report asks the scope for the query
 /// itself first, which `-db`'s loader answers with a sequence that the query's batch loaded where
 /// it holds the query's Seq-id: the run checks that once per batch, at its end
 /// (`refuse_dropped_loads`, before this).
@@ -7694,7 +7692,6 @@ fn refuse_dropped_loads(
 #[inline(never)]
 fn refuse_dropped_hits(
     titles: &database::ListedTitles<'_>,
-    database: Option<&database::BlastpDatabase>,
     hit_lists: &[Option<BlastpHitList>],
     args: &ResolvedBlastpArgs,
     query_records: &[FastaRecord],
@@ -7715,7 +7712,6 @@ fn refuse_dropped_hits(
             seqdb: side.database().seqdb(),
             lookup: lookup.as_ref(),
             indexed: indexed.as_ref(),
-            other_database: database.map(database::BlastpDatabase::seqdb),
         });
     titles.refuse_dropped_hits(hit_lists, |query| DroppedReport {
         query: query_records
@@ -14420,7 +14416,6 @@ fn prefetch_call<'a>(
         .and_then(|()| match &listed_titles {
             Some(titles) if dropped => refuse_dropped_hits(
                 titles,
-                database,
                 &hit_lists,
                 &args,
                 query_records,

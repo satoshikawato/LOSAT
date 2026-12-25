@@ -987,7 +987,6 @@ fn a_dropped_query_is_found_in_the_first_database_that_holds_its_id_alone() {
             seqdb: db,
             lookup: lookup.as_ref(),
             indexed: indexed.as_ref(),
-            other_database: None,
         }];
         found_dropped_query(&id(text), None, &databases, 1, "PSIBLAST")
             .map_err(|error| error.to_string())
@@ -1028,7 +1027,6 @@ fn a_dropped_query_is_found_in_the_first_database_that_holds_its_id_alone() {
             seqdb: &indexed,
             lookup: lookup.as_ref(),
             indexed: None,
-            other_database: None,
         }];
         found_dropped_query(
             &id(text),
@@ -1085,14 +1083,12 @@ fn a_dropped_query_is_found_in_the_first_database_that_holds_its_id_alone() {
                 seqdb: &domain_db,
                 lookup: domain.as_ref(),
                 indexed: None,
-                other_database: None,
             },
             ScopeDatabase {
                 sequence: DATABASE_SEQUENCE,
                 seqdb: &indexed,
                 lookup: main.as_ref(),
                 indexed: None,
-                other_database: None,
             },
         ];
         found_dropped_query(&id(text), None, &databases, 1, "DELTABLAST")
@@ -1130,7 +1126,6 @@ fn a_dropped_querys_find_is_the_lookups_first_holder_with_that_definition_line()
             seqdb: &db,
             lookup: Some(&lookup),
             indexed: None,
-            other_database: None,
         }];
         found_dropped_query(&id(text), None, &databases, batches, "PSIBLAST")
             .map_err(|error| error.to_string())
@@ -1299,7 +1294,6 @@ fn the_refusals_of_a_holder_say_it_holds_an_id_that_the_search_takes_as_the_same
         seqdb: &shared,
         lookup: None,
         indexed: None,
-        other_database: None,
     };
     for unsure in [
         Unsure::OtherBatch(1),
@@ -4571,7 +4565,6 @@ fn a_dropped_query_is_found_in_the_database_by_a_weak_id() {
             seqdb: &db,
             lookup: lookup.as_ref(),
             indexed: None,
-            other_database: None,
         }];
         found_dropped_query(&id(text), None, &databases, batches, "PSIBLAST")
             .map_err(|error| error.to_string())
@@ -4599,7 +4592,6 @@ fn a_dropped_query_whose_kept_bioseq_the_run_decides_is_refused() {
         seqdb: &name_alone,
         lookup: Some(&lookup),
         indexed: None,
-        other_database: None,
     }];
     for several_batches in [false, true] {
         assert_eq!(
@@ -4630,7 +4622,6 @@ fn a_dropped_query_whose_kept_bioseq_the_run_decides_is_refused() {
         seqdb: &own,
         lookup: Some(&lookup),
         indexed: None,
-        other_database: None,
     }];
     assert_eq!(
         found_dropped_query(&id("pir|AB12|"), None, &databases, 1, "psiblast")
@@ -4664,7 +4655,6 @@ fn a_dropped_query_that_a_case_variant_holds_is_refused_in_a_run_of_several_batc
             seqdb: &shared,
             lookup: Some(&lookup),
             indexed: None,
-            other_database: None,
         }];
         found_dropped_query(&id(text), None, &databases, batches, "PSIBLAST")
             .map_err(|error| error.to_string())
@@ -4697,7 +4687,6 @@ fn a_dropped_query_that_a_case_variant_holds_is_refused_in_a_run_of_several_batc
             seqdb: &mixed,
             lookup: lookup.as_ref(),
             indexed: indexed.as_ref(),
-            other_database: None,
         }];
         found_dropped_query(&id(text), None, &databases, batches, "PSIBLAST")
             .map_err(|error| error.to_string())
@@ -4733,7 +4722,6 @@ fn db_database(db: &crate::seqdb::SeqDb) -> ScopeDatabase<'_, '_> {
         seqdb: db,
         lookup: None,
         indexed: None,
-        other_database: None,
     }
 }
 
@@ -4758,7 +4746,6 @@ fn a_scope_database_serves_the_first_holder_and_is_unsure_of_other_batches_holde
         seqdb: &shared,
         lookup: Some(&lookup),
         indexed: None,
-        other_database: None,
     };
     let serves = |database: &ScopeDatabase<'_, '_>, text: &str, several_batches: bool| {
         database
@@ -4811,7 +4798,6 @@ fn a_scope_database_serves_the_first_holder_and_is_unsure_of_other_batches_holde
         seqdb: &mixed,
         lookup: Some(&lookup),
         indexed: indexed.as_ref(),
-        other_database: None,
     };
     for text in ["ref|NP_100001.1|", "ref|np_100001.1|"] {
         assert_eq!(
@@ -4857,7 +4843,6 @@ fn a_scope_database_is_unsure_of_a_loaded_holder_other_than_the_served_one() {
         seqdb: &shared,
         lookup: None,
         indexed: None,
-        other_database: None,
     };
     let loaded = |text: &str, served: Option<u32>, oids: &[u32]| {
         database
@@ -4945,7 +4930,6 @@ fn a_batch_s_dropped_queries_are_checked_once_against_every_call_s_loads() {
         seqdb: &shared,
         lookup: None,
         indexed: None,
-        other_database: None,
     };
     let refusal = |result: anyhow::Result<()>| result.unwrap_err().to_string();
     let expected = "the query lcl|555 has the Seq-id of the database sequence 1, which holds the \
@@ -5074,7 +5058,6 @@ fn a_domain_database_is_unsure_of_another_holder_in_a_run_of_one_batch() {
         seqdb: &shared,
         lookup: Some(&lookup),
         indexed: None,
-        other_database: None,
     };
     let serves = |text: &str, loads| domain.serves(&id(text), loads).unwrap();
     assert_eq!(serves("lcl|555", LoaderLoads::AfterSearch), Served::Kept(0));
@@ -5100,7 +5083,6 @@ fn a_domain_database_is_unsure_of_another_holder_in_a_run_of_one_batch() {
         seqdb: &shared,
         lookup: Some(&lookup),
         indexed: None,
-        other_database: None,
     };
     let refusal = found_dropped_query(&id("lcl|555"), None, &[domain, main()], 1, "deltablast")
         .unwrap_err()
@@ -5140,7 +5122,6 @@ fn a_domain_database_is_unsure_of_another_holder_in_a_run_of_one_batch() {
         seqdb: &domqid,
         lookup: Some(&domqid_lookup),
         indexed: None,
-        other_database: None,
     };
     assert_eq!(
         found_dropped_query(
@@ -5206,14 +5187,12 @@ fn a_scope_database_serves_only_what_its_loader_keeps() {
         seqdb: &main_db,
         lookup: Some(&main_lookup),
         indexed: None,
-        other_database: None,
     };
     let domain = ScopeDatabase {
         sequence: DOMAIN_DATABASE_SEQUENCE,
         seqdb: &domain_db,
         lookup: Some(&domain_lookup),
         indexed: None,
-        other_database: None,
     };
     for several_batches in [false, true] {
         let serves = |database: &ScopeDatabase<'_, '_>, text: &str| {
@@ -5280,7 +5259,6 @@ fn a_scope_database_is_unsure_where_the_header_read_posts_the_utf8_warning() {
         seqdb: &plain_db,
         lookup: Some(&plain_lookup),
         indexed: None,
-        other_database: None,
     };
     let utf8_db = open_protein_db("dlz/u8dom");
     let utf8_lookup = utf8_db.seqid_lookup().unwrap();
@@ -5315,11 +5293,16 @@ fn a_scope_database_is_unsure_where_the_header_read_posts_the_utf8_warning() {
             Served::Kept(1)
         );
     }
-    // The run has posted the warning by the scope's other database, or by this one.
+    // The run has posted the warning by the scope's other database, whose state this one shares
+    // (`SeqDb::share_utf8_post_of`), or by this one.
     let posted_db = open_protein_db("x7r/domqid");
     assert!(posted_db.take_utf8_post());
+    let mut shared_db = open_protein_db("dlz/u8dom");
+    shared_db.share_utf8_post_of(&posted_db);
+    let shared_lookup = shared_db.seqid_lookup().unwrap();
     let other_posted = ScopeDatabase {
-        other_database: Some(&posted_db),
+        seqdb: &shared_db,
+        lookup: Some(&shared_lookup),
         ..utf8
     };
     let own_db = open_protein_db("dlz/u8dom");
@@ -5335,8 +5318,12 @@ fn a_scope_database_is_unsure_where_the_header_read_posts_the_utf8_warning() {
         assert_eq!(serves(database, "gb|Query_1|", true), Served::Nothing);
     }
     // The other database has not posted it: still unsure.
+    let mut unposted_db = open_protein_db("dlz/u8dom");
+    unposted_db.share_utf8_post_of(&plain_db);
+    let unposted_lookup = unposted_db.seqid_lookup().unwrap();
     let other_unposted = ScopeDatabase {
-        other_database: Some(&plain_db),
+        seqdb: &unposted_db,
+        lookup: Some(&unposted_lookup),
         ..utf8
     };
     assert_eq!(
@@ -5401,7 +5388,6 @@ fn a_dropped_report_asks_the_domain_database_only_for_a_sequence_found_as_a_quer
         seqdb: &domain_db,
         lookup: domain_lookup.as_ref(),
         indexed: None,
-        other_database: None,
     };
     let report = DroppedReport {
         domain: Some(&domain),
@@ -5505,7 +5491,6 @@ fn a_dropped_reports_hit_is_the_database_the_catch_or_the_domain_database() {
         seqdb: &domain_db,
         lookup: domain_lookup.as_ref(),
         indexed: None,
-        other_database: None,
     };
     let with_domain = DroppedReport {
         domain: Some(&domain),

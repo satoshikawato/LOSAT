@@ -2324,6 +2324,48 @@ impl<'a, A: Copy> LineCheck<'a, A> {
             .insert(id, answer);
         Ok(answer)
     }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2303-2316
+    /// Reads the headers of `ids` (the sequences that the caller's checks of a batch will ask
+    /// about, as `read` takes them) once each, in ascending order, which is the order of the
+    /// database's files, and keeps their answers for those checks. In the order of the hit lists
+    /// (or of a stream sorted otherwise), each read of a header file that is not in the page
+    /// cache is a small read from storage of its own (the kernel reads ahead only where reads
+    /// come in file order) and one thread waits for each in turn; NCBI reads the headers in the
+    /// hit lists' order too, from its memory map of the file, whose faults read whole windows
+    /// around each record. The reads post nothing and a kept answer is the one a new read gives;
+    /// an error is not kept, so the caller's check reads that header again at its own place and
+    /// decides there. What the checks keep, exclude and note is therefore the same as without
+    /// these reads (`SeqAligned::read_in_file_order`, `FetchExcluded::read_in_file_order`).
+    pub(crate) fn read_in_file_order(&self, ids: impl IntoIterator<Item = u32>) {
+        for id in ascending_distinct(ids) {
+            // An error is read again (and decided) by the caller's check.
+            let _ = self.read(id);
+        }
+    }
+}
+
+/// The ids of `ids` once each, in ascending order. A batch's hit lists name a subject once for
+/// each query that found it (the preliminary lists of a fetch check up to 1,050 per query in
+/// blastp), so the ids are gathered in a set, which holds each subject once: what this holds
+/// grows with the batch's distinct subjects, not with its items, and only those are sorted.
+fn ascending_distinct(ids: impl IntoIterator<Item = u32>) -> Vec<u32> {
+    let mut ascending: Vec<u32> = distinct_ids(ids).into_iter().collect();
+    ascending.sort_unstable();
+    ascending
+}
+
+/// The set of `ids`, inserted one at a time, so that its table grows with the distinct ids
+/// only: `collect` (`extend` on an empty set) would first make room for the iterator's length
+/// hint, which counts every item where the length is known. `for_each` lets the callers'
+/// flattened hit lists walk each list in a loop of its own, as `collect` does; a `for` loop asks
+/// the flattening for every item in turn.
+fn distinct_ids(ids: impl IntoIterator<Item = u32>) -> rustc_hash::FxHashSet<u32> {
+    let mut distinct = rustc_hash::FxHashSet::default();
+    ids.into_iter().for_each(|id| {
+        distinct.insert(id);
+    });
+    distinct
 }
 
 /// A subject of the items of `FetchExcluded::retain` whose header holds a UTF8String where a
@@ -2466,6 +2508,18 @@ impl<'a> FetchExcluded<'a> {
     /// The database whose fetches this checks.
     pub(crate) fn db(&self) -> &'a SeqDb {
         self.check.db
+    }
+
+    /// Reads the headers of `ordinals` (the subjects of the items that a batch's checks of its
+    /// lists will be given, `retain`, `retain_noting` or `marks_noting`, where those read them in
+    /// another order: the hit lists', the redo's or decreasing ordinal) in the order of the
+    /// database's files and keeps their answers for those checks
+    /// (`LineCheck::read_in_file_order`): an error is not kept, so a check reads that header
+    /// again at its item, and what the checks exclude and return (the UTF8String reads and the
+    /// headers that cannot be read, in the items' order; the first of the latter where it is
+    /// the error) is the same as without these reads.
+    pub(crate) fn read_in_file_order(&self, ordinals: impl IntoIterator<Item = u32>) {
+        self.check.read_in_file_order(ordinals);
     }
 
     /// Whether the fetch of `ordinal` excludes it; the reader's error where its header cannot
@@ -2812,11 +2866,26 @@ impl<'a> SeqAligned<'a> {
         })
     }
 
+    /// Reads the headers of the subjects of `lists` (the items the batch's `retain`s will be
+    /// given; `ordinal` names an item's subject as there) in the order of the database's files
+    /// and keeps their answers for `retain` (`LineCheck::read_in_file_order`): an error is not
+    /// kept, so `retain` reads that header again at its place in NCBI's order, and what it keeps
+    /// and notes (`first_utf8`, the stop after a failed read) is the same as without these reads.
+    pub(crate) fn read_in_file_order<'t, T: 't>(
+        &self,
+        lists: impl IntoIterator<Item = &'t [T]>,
+        ordinal: impl Fn(&T) -> Option<u32>,
+    ) {
+        self.check
+            .read_in_file_order(lists.into_iter().flatten().filter_map(ordinal));
+    }
+
     /// `items` (hit lists, or the HSPs of a batch) without those on a subject that gets no
     /// Seq-align, in their order; `ordinal` names an item's subject (`None`: no database
     /// ordinal, kept). The calls of a batch give its items in NCBI's order of the Seq-aligns
     /// (query by query, each in hit-list order), so that the first read that took a
-    /// UTF8String for a VisibleString is NCBI's (`first_utf8`).
+    /// UTF8String for a VisibleString is NCBI's (`first_utf8`). The batch's subjects are read
+    /// first in the order of the database's files (`read_in_file_order`).
     pub(crate) fn retain<T>(&mut self, items: &mut Vec<T>, ordinal: impl Fn(&T) -> Option<u32>) {
         // A header that cannot be read counts as kept: the reads of the reports then give its
         // error, as before (NCBI's `GetSeqIDs` fails at the same Seq-align).
@@ -3234,17 +3303,29 @@ impl PrefetchFormat {
         self,
         rows: crate::report::tabular::SubjectFetch,
     ) -> crate::report::tabular::SubjectFetch {
-        use crate::blastinput::app::output_format::{
-            ARCHIVE_FORMAT, ASN_BINARY, ASN_TEXT, JSON_SEQALIGN,
-        };
-        if matches!(
-            self.outfmt,
-            ASN_TEXT | ASN_BINARY | ARCHIVE_FORMAT | JSON_SEQALIGN
-        ) {
+        if self.reports_load_no_subject() {
             crate::report::tabular::SubjectFetch::Never
         } else {
             rows
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:713-723
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:737-739
+    /// Whether the format's reports load no subject: the Seq-annots (8, 9 and 12) and the archive
+    /// (11), which `s_IsPrefetchFormat` leaves out and whose writers read no Bioseq of a subject
+    /// (`report_rows`), so that blast_formatter builds no definition line class when it formats
+    /// an object in them (its build point after the object). At `PRE_FETCH_SEQS_LIMIT=2147483647`
+    /// NCBI's prefetch returns before `s_IsPrefetchFormat` and loads the subjects for 8, 9 and 12
+    /// too, which builds the class; LOSAT's blast_formatter refuses that run (`Refusal::Prefetch`).
+    pub(crate) fn reports_load_no_subject(self) -> bool {
+        use crate::blastinput::app::output_format::{
+            ARCHIVE_FORMAT, ASN_BINARY, ASN_TEXT, JSON_SEQALIGN,
+        };
+        matches!(
+            self.outfmt,
+            ASN_TEXT | ASN_BINARY | ARCHIVE_FORMAT | JSON_SEQALIGN
+        )
     }
 
     /// Whether a batch's prefetch reads its Seq-aligns (their subject ids and ranges,
@@ -7161,8 +7242,8 @@ pub(crate) fn seq_align_title_posts(
 /// prefetch meets, [`PrefetchLookups::now`] before that prefetch or [`PrefetchLookups::of_batch`]
 /// after it: the run's reads are [`TitleReads::Prefetched`]) by the posts of those loads
 /// ([`prefetch_title_posts`]): with that warning, LOSAT's refusal, which names the first of
-/// `reads` whose title posts (the order of that warning among the Seq-aligns' posts is not
-/// modelled).
+/// `reads` whose title posts (the order of that warning among the Seq-aligns' or the loads' posts
+/// is not modelled, [`utf8_title_order_refusal`]).
 pub(crate) fn batch_title_posts(
     db: &SeqDb,
     reads: impl IntoIterator<Item = u32> + Clone,
@@ -7175,11 +7256,14 @@ pub(crate) fn batch_title_posts(
 
 /// The posts of a batch's title reads ([`batch_title_parts`]): those of its Seq-aligns, then
 /// those of its prefetch's loads (empty without a prefetch), or LOSAT's refusal of those loads
-/// ([`prefetch_title_posts`]; asked before the prefetch, as the run's record of its lookups then
-/// is). A stop of that prefetch comes after the Seq-aligns and before every load that posts
-/// ([`prefetch_stop`] refuses a posting load before the stop, and models the texts of the loads
-/// before it), so a batch whose prefetch stops writes the Seq-align posts alone, and the loads'
-/// part, posts or refusal, goes where the prefetch does not stop.
+/// ([`prefetch_title_posts`], asked before the prefetch, as the run's record of its lookups then
+/// is, or the order of NCBI's warning of a UTF8String header among them,
+/// [`utf8_title_order_refusal`]). A stop of that prefetch comes after the Seq-aligns and before
+/// every load that posts ([`prefetch_stop`] refuses a posting load before the stop, and models
+/// the texts of the loads before it), so a batch whose prefetch stops writes the Seq-align posts
+/// alone, and the loads' part, posts or refusal, goes where the prefetch does not stop. LOSAT's
+/// refusal where NCBI crashes at a load of the prefetch ([`batch_loads_error`]) takes the batch's
+/// posts as a stop does: the loads' part goes with the refusal.
 pub(crate) struct TitlePosts {
     pub(crate) seq_aligns: crate::report::diag_log::Posts,
     pub(crate) loads: Result<crate::report::diag_log::Posts>,
@@ -7236,42 +7320,57 @@ fn batch_title_loads(
         seq_aligns: seq_align_title_posts(db, reads.clone(), program),
         loads: Ok(Default::default()),
     };
+    // The batch writes its Seq-aligns' posts where its prefetch stops too.
+    if utf8_posted && !posts.seq_aligns.is_empty() {
+        return Err(utf8_title_order_refusal(db, reads, program));
+    }
     let mut unasked = None;
     if let Some(lookups) = prefetch {
         if db.replaced_titles() {
             let mut loads = crate::report::diag_log::Posts::default();
-            posts.loads = match prefetch_title_posts(
+            // The refusal of the loads is theirs, asked here (`lookups`) or not ([`TitlePosts`]).
+            posts.loads = prefetch_title_posts(
                 db,
                 lookups,
                 &mut reads.clone().into_iter(),
                 &mut loads,
                 program,
-            ) {
-                Ok(check) => {
-                    unasked = check;
-                    Ok(loads)
-                }
-                // Asked here (`lookups`), the refusal of the loads is theirs ([`TitlePosts`]).
-                Err(error) if lookups.is_some() => Err(error),
-                Err(error) => return Err(error),
-            };
+            )
+            .map(|check| {
+                unasked = check;
+                loads
+            });
         } else {
             db.note_unmodelled_prefetch();
         }
     }
-    let loads_post = !posts.loads.as_ref().is_ok_and(|loads| loads.is_empty());
-    if utf8_posted && (!posts.seq_aligns.is_empty() || loads_post) {
-        let prefix = program.to_ascii_lowercase();
-        let posting = reads.into_iter().find(|&ordinal| {
-            db.location_of(ordinal)
-                .is_some_and(|at| !db.title_posts_at(at, &prefix).is_empty())
-        });
-        bail!(
-            "database sequence {} has a stored title with a byte outside ' ' to '~', in a query batch whose reads also post NCBI BLAST+'s warning of a UTF8String header (803.10), whose order among their error messages LOSAT does not reproduce; this is not supported by LOSAT's {program}",
-            posting.map_or_else(|| "?".to_string(), |ordinal| db.oid(ordinal).to_string())
-        );
+    // The loads' posts with that warning: their refusal, which a stop of the prefetch drops.
+    if utf8_posted && posts.loads.as_ref().is_ok_and(|loads| !loads.is_empty()) {
+        posts.loads = Err(utf8_title_order_refusal(db, reads, program));
     }
     Ok((posts, unasked))
+}
+
+/// LOSAT's refusal of a batch whose reads post NCBI's warning of a UTF8String header (803.10) and
+/// a title with a byte outside ' ' to '~' (the posts of its Seq-aligns' or its loads' `reads`,
+/// [`batch_title_loads`]): the order of that warning among those posts is not modelled. It names
+/// the first of `reads` whose title posts.
+#[cold]
+#[inline(never)]
+fn utf8_title_order_refusal(
+    db: &SeqDb,
+    reads: impl IntoIterator<Item = u32>,
+    program: &str,
+) -> anyhow::Error {
+    let prefix = program.to_ascii_lowercase();
+    let posting = reads.into_iter().find(|&ordinal| {
+        db.location_of(ordinal)
+            .is_some_and(|at| !db.title_posts_at(at, &prefix).is_empty())
+    });
+    anyhow::anyhow!(
+        "database sequence {} has a stored title with a byte outside ' ' to '~', in a query batch whose reads also post NCBI BLAST+'s warning of a UTF8String header (803.10), whose order among their error messages LOSAT does not reproduce; this is not supported by LOSAT's {program}",
+        posting.map_or_else(|| "?".to_string(), |ordinal| db.oid(ordinal).to_string())
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:755-772
@@ -7449,6 +7548,39 @@ fn prefetch_title_refusal(db: &SeqDb, ordinal: u32, why: &str, program: &str) ->
         "database sequence {} has a stored title with a byte outside ' ' to '~' (NCBI BLAST+ shows it as '#' and writes an error message each time it reads the definition line), in a query batch whose prefetch LOSAT does not model: {why}; this is not supported by LOSAT's {program}",
         db.oid(ordinal)
     )
+}
+
+/// Why NCBI may load a sequence given instead of a stopping id at a prefetch stop
+/// ([`prefetch_stop`], [`stop_loads`]).
+const INSTEAD: &str = "the sequence that NCBI's BLAST database data loader gives for a stopping id before it whose lookup NCBI may not make, which NCBI loads where it does not";
+
+/// The loads of a stopping prefetch ([`prefetch_stop`]) that may come before its stop, as
+/// [`stop_load_title_refusal`] takes them: the ordinal ids of the batch's `subjects` that NCBI
+/// loads before the stop (`before`, by subject: [`LoadBeforeStop::Yes`], without a reason), then
+/// those of unknown order ([`LoadBeforeStop::Unknown`], with its reason), then the sequences given
+/// `instead` of a stopping id whose lookup NCBI may not make (by the stopping subject, each with
+/// [`INSTEAD`]).
+fn stop_loads<'a>(
+    before: &'a [LoadBeforeStop],
+    subjects: &'a [PrefetchSubject<'_>],
+    instead: &'a [(usize, Vec<u32>)],
+) -> impl Iterator<Item = (u32, Option<&'static str>)> + 'a {
+    let sure = before
+        .iter()
+        .zip(subjects)
+        .filter(|(before, _)| **before == LoadBeforeStop::Yes)
+        .map(|(_, subject)| (subject.ordinal, None));
+    let unknown = before
+        .iter()
+        .zip(subjects)
+        .filter_map(|(before, subject)| match before {
+            LoadBeforeStop::Unknown(why) => Some((subject.ordinal, Some(*why))),
+            _ => None,
+        });
+    let given = instead
+        .iter()
+        .flat_map(|(_, holders)| holders.iter().map(|&holder| (holder, Some(INSTEAD))));
+    sure.chain(unknown).chain(given)
 }
 
 /// LOSAT's refusal of a prefetch stop where one of `loads`, the ordinal ids of the loads that
@@ -14088,7 +14220,6 @@ fn prefetch_stop(
     // record of an empty `taxdb.btd`, where NCBI faults, is refused whichever load makes it,
     // `TaxdbRun::volume_load`), so where those of unknown order write nothing after the others, no
     // part of them writes anything before the stop.
-    const INSTEAD: &str = "the sequence that NCBI's BLAST database data loader gives for a stopping id before it whose lookup NCBI may not make, which NCBI loads where it does not";
     let mut unknown = None;
     // Where a load's lookup reads a header with a UTF8String where a VisibleString is expected
     // (`ParsedSubject::scope_utf8`), NCBI's warning comes at that load (`load_read_texts`), after
@@ -14285,18 +14416,7 @@ fn prefetch_stop(
     }
     // The loads before the stop, those of unknown order and the sequences given instead, as
     // above: none of them may read a title that posts (`stop_load_title_refusal`).
-    let loads = (0..subjects.len())
-        .filter(|&index| before[index] == LoadBeforeStop::Yes)
-        .map(|index| (subjects[index].ordinal, None))
-        .chain((0..subjects.len()).filter_map(|index| match before[index] {
-            LoadBeforeStop::Unknown(why) => Some((subjects[index].ordinal, Some(why))),
-            _ => None,
-        }))
-        .chain(
-            instead
-                .iter()
-                .flat_map(|(_, holders)| holders.iter().map(|&holder| (holder, Some(INSTEAD)))),
-        );
+    let loads = stop_loads(&before, subjects, &instead);
     if let Some(refusal) = stop_load_title_refusal(db, loads, program) {
         return refusal;
     }

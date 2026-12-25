@@ -149,8 +149,11 @@ pub(super) fn search_rounds(
                         let mut files = RoundFiles::new(&plan.request, args.app.ncbi_name());
                         let xml2_carries =
                             crate::algorithm::blastp::held_report::HeldCarries::default();
-                        let record_hits =
-                            super::RunRecords::of_run(subject_source.fasta_records(), outputs);
+                        let record_hits = super::RunRecords::of_run(
+                            subject_source.fasta_records(),
+                            super::RunRecords::archive_queries(args.app, query_records, &batches),
+                            outputs,
+                        );
                         crate::utils::threading::with_search_pool(
                             args.num_threads,
                             "blastp",
@@ -2542,7 +2545,11 @@ fn run_queries(
     let xml2_carries = crate::algorithm::blastp::held_report::HeldCarries::default();
     // The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`),
     // and the archive's listing of the records, made before the rounds' searches.
-    let record_hits = super::RunRecords::of_run(subject_source.fasta_records(), outputs);
+    let record_hits = super::RunRecords::of_run(
+        subject_source.fasta_records(),
+        super::RunRecords::archive_queries(args.app, query_records, batches),
+        outputs,
+    );
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506-515
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:288
     // Their start comes before the query loop (`PrintProlog`; deltablast's before its batch loop),
@@ -4093,10 +4100,7 @@ pub(super) fn round_outcome(
 ) -> Result<(Option<FoundBefore>, Option<NextPssm>)> {
     let key = |s_idx: u32| keys.key(s_idx);
     // PHI-BLAST's round 1 (item PS8b): the round's outcome is its first occurrence's result.
-    let first_occurrence = phi.map(|phi| phi_first_occurrence(hit_lists, phi));
-    let hit_lists = first_occurrence
-        .as_ref()
-        .map_or(hit_lists, std::slice::from_ref);
+    let hit_lists = super::phi_hooks::PhiCall::pssm_input(phi, hit_lists);
     let hsps: Vec<&crate::algorithm::blastp::hsp::BlastpHsp> = hit_lists
         .first()
         .and_then(Option::as_ref)
@@ -4204,28 +4208,6 @@ pub(super) fn round_outcome(
         archive_keys: None,
     });
     Ok((found_before, next))
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:290-310
-/// The result of the first pattern occurrence of PHI-BLAST's round 1 (the first result of the
-/// round's result set, whose Seq-aligns and ancillary data the next round's PSSM reads): the
-/// query's hit list split by occurrence as its reports split it
-/// (`phi_hooks::split_hit_list_by_occurrence`), its first part.
-#[cold]
-#[inline(never)]
-fn phi_first_occurrence(
-    hit_lists: &[Option<BlastpHitList>],
-    phi: &super::phi_hooks::PhiCall,
-) -> Option<BlastpHitList> {
-    let mut list = hit_lists.first().cloned().flatten()?;
-    super::phi_hooks::split_hit_list_by_occurrence(Some(&mut list), phi.occurrences(0), |_, hsp| {
-        hsp.take_phi_occurrence()
-            .expect("every PHI HSP carries a PhiOccurrenceIndex from phi_traceback")
-            .index()
-    })
-    .into_iter()
-    .next()
-    .flatten()
 }
 
 /// What the two-part description table of a round after one with an inclusion set reads of the

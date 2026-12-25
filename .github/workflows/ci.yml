@@ -195,7 +195,8 @@ jobs:
       # No NCBI counterpart: crates.io refuses a .crate file over 10 MiB. What it is sent is the crate
       # of a release's source, which has no development comments (scripts/release_source.py), so that
       # is what is measured. `cargo package --no-verify` packs what `cargo publish` would, without the
-      # build. (LOSAT/tests is no part of the crate.)
+      # build; outside a Git repository it leaves out the dot files (about 2 KB). (LOSAT/tests is no
+      # part of the crate.)
       - name: Release source tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_release_source.py'
       - name: Crate size (crates.io takes 10 MiB)

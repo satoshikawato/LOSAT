@@ -28,12 +28,14 @@ def source(text: str) -> str:
 
 
 class Strip(unittest.TestCase):
-    def check(self, before: str, after: str, public_docs: bool = False) -> None:
+    def check(self, before: str, after: str, public_docs: bool = False, again: bool = True) -> None:
+        """`before` without its comments is `after`, and (`again`) so is `after`."""
         before, after = source(before), source(after)
         stripped = release_source.strip(before, public_docs)
         self.assertEqual(stripped, after)
         self.assertEqual(release_source.code_only(stripped), release_source.code_only(before))
-        self.assertEqual(release_source.strip(stripped, public_docs), stripped)
+        if again:
+            self.assertEqual(release_source.strip(stripped, public_docs), stripped)
 
     def test_a_removed_comment_leaves_an_empty_line(self) -> None:
         self.check(
@@ -95,6 +97,7 @@ class Strip(unittest.TestCase):
             "fn f<'a, 'b>(r#type: &'a str) -> &'a str { 'l: loop {} } // it's \"so\n",
             "fn f<'a, 'b>(r#type: &'a str) -> &'a str { 'l: loop {} }\n",
         )
+        self.check("m!('r\"a\\\" // b\"); // c\n", "m!('r\"a\\\" // b\");\n")
 
     def test_a_citation_stays_without_its_explanation(self) -> None:
         self.check(
@@ -110,7 +113,7 @@ class Strip(unittest.TestCase):
             fn b() {}
             // NCBI reference (598d8ae6): c++/src/a/blast_engine.c:772-775 and
             // :1429-1432 (s_Translate) once each.
-            // NCBI unit test (598d8ae6): c++/src/a/unit_test.cpp
+            // NCBI unit test (598d8ae6): c++/src/a/unit_test.cpp, the third.
             // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/a.cpp:7 (F)
             fn c() {}
             """,
@@ -118,7 +121,7 @@ class Strip(unittest.TestCase):
 
 
             /// NCBI reference (598d8ae6): c++/src/a/blast_stat.c:4090-4130
-
+            /// blast_stat.c:12
             fn a() {}
             // NCBI reference (598d8ae6): c++/src/a/blast_parameters.c:457-463;
             // core/blast_kappa.c:2372-2384,2390
@@ -136,7 +139,7 @@ class Strip(unittest.TestCase):
         self.check(
             """
             // The reporter throws (NCBI reference (598d8ae6): c++/src/r.cpp:405-427). So does this.
-            // See r.cpp:12, which is no citation.
+            // See strip.rs:12, which is no citation, at 10:30.
             x();
             """,
             """
@@ -164,6 +167,106 @@ class Strip(unittest.TestCase):
             """,
         )
 
+    def test_the_lines_of_a_citation_go_on_below_it(self) -> None:
+        self.check(
+            """
+            // NCBI reference (598d8ae6): c++/src/a/blast_engine.c:478-483,804-855,
+            // 1318-1331,1368-1369,1429
+            a();
+            // NCBI reference (598d8ae6): c++/src/a/blast_args.cpp:2874-2886 (the types) and
+            // 2960-2977 (the formats, with
+            // the list's size).
+            b();
+            // Read as in blast_gapalign.c:426-429 (the same at
+            // 783-786 in `Blast_SemiGappedAlign`, 1032-1035 and 1387), once.
+            c();
+            // The number (alnmerger.cpp:757 or
+            // 780) is not used; line_of.c:1428-
+            // 1432, reads it. See defline.cpp:
+            // 60,
+            // 125; more.
+            d();
+            // As in alnvec.cpp:
+            // 31-46, or tabular.cpp:605 or 671, (the same at
+            // 60-66).
+            e(); // column.cpp:12 or 34.
+            """,
+            """
+            // NCBI reference (598d8ae6): c++/src/a/blast_engine.c:478-483,804-855,
+            // 1318-1331,1368-1369,1429
+            a();
+            // NCBI reference (598d8ae6): c++/src/a/blast_args.cpp:2874-2886 (the types) and
+            // 2960-2977
+
+            b();
+            // blast_gapalign.c:426-429 (the same at
+            // 783-786 in `Blast_SemiGappedAlign`, 1032-1035 and 1387)
+            c();
+            // alnmerger.cpp:757 or
+            // 780) is not used; line_of.c:1428-
+            // 1432, reads it. See defline.cpp:
+            // 60,
+            // 125
+            d();
+            // alnvec.cpp:
+            // 31-46, or tabular.cpp:605 or 671, (the same at
+            // 60-66)
+            e(); // column.cpp:12 or 34
+            """,
+        )
+
+    def test_a_number_below_a_citation_is_not_its_line(self) -> None:
+        self.check(
+            """
+            // NCBI reference (598d8ae6): c++/src/a/dust.hpp:75-84
+            // 4 marks a base, in
+            // 172-174 % of the 6 kb.
+            a();
+            // NCBI reference (598d8ae6): c++/src/a/filter.c:1147-1154: the default
+            // 12, 2.2 and 2.5.
+            b();
+            """,
+            """
+            // NCBI reference (598d8ae6): c++/src/a/dust.hpp:75-84
+
+
+            a();
+            // NCBI reference (598d8ae6): c++/src/a/filter.c:1147-1154
+
+            b();
+            """,
+        )
+
+    def test_the_short_forms_of_a_citation(self) -> None:
+        self.check(
+            """
+            // The list is sorted as in `Blast_HSPListSortByScore` (blast_hits.c:1374-1391), of
+            // which core/blast_hits.h:20, too, says so.
+            a();
+            // NCBI reference (598d8ae6): c++/src/a/na_ungapped.c:970-971
+            // (`s_BlastNaExtendDirect`), :641-642 (`s_BlastnDiag`) and :809, once.
+            //
+            // The scan (lines 40-48) and the sort, at 1001-1014, are its.
+            b();
+            // Without a citation: lines 40-48, 1001-1014 and :12.
+            c();
+            """,
+            """
+            // blast_hits.c:1374-1391
+            // core/blast_hits.h:20
+            a();
+            // NCBI reference (598d8ae6): c++/src/a/na_ungapped.c:970-971
+            // :641-642 (`s_BlastnDiag`) and :809
+
+            // lines 40-48) and the sort, at 1001-1014
+            b();
+
+            c();
+            """,
+            # The file that the last line of b's comment belongs to is no longer in one comment with it.
+            again=False,
+        )
+
     def test_a_citation_whose_path_is_on_the_next_line(self) -> None:
         self.check(
             """
@@ -187,7 +290,7 @@ class Strip(unittest.TestCase):
             b();
             // ruzstd 0.9.1 reference: src/decoding/block.rs:10-20
             c();
-            // Note 2: the caller has read a.c:12.
+            // Note 2: the caller has read a.rs:12.
             d();
             // The caller: nothing.
             e();
@@ -215,6 +318,7 @@ class Strip(unittest.TestCase):
             // The caller checks it.
             unsafe { a(i) } // SAFETY: `n` is
                             // the length.
+
             // Safety: the same.
             unsafe { a(i) }
 
@@ -235,6 +339,7 @@ class Strip(unittest.TestCase):
             // The caller checks it.
             unsafe { a(i) } // SAFETY: `n` is
                             // the length.
+
             // Safety: the same.
             unsafe { a(i) }
 
@@ -261,6 +366,9 @@ class Strip(unittest.TestCase):
             /* The tables are of Arm Optimized Routines (MIT,
                THIRD_PARTY_NOTICES section 4). */
             const A: u8 = 1; // MIT License
+            // SPDX-ID: MIT
+            const B: u8 = 1; // All Rights Reserved.
+            const C: u8 = 1; // Without warranty.
             """
         self.check(notice, notice)
 
@@ -288,6 +396,11 @@ class Strip(unittest.TestCase):
             public_docs=True,
         )
         self.check(text, "\n" * 6 + "pub fn run() {}\n\n")
+
+    def test_a_file_whose_code_would_change_is_an_error(self) -> None:
+        with mock.patch.object(release_source, "strip", return_value="fn b() {}\n"):
+            with self.assertRaisesRegex(release_source.SourceError, "a.rs: its code would change"):
+                release_source.source_of("a.rs", b"fn a() {}\n")
 
     def test_what_does_not_end_is_an_error(self) -> None:
         for text in ("a /* b /* c */", 'let a = "b;', 'r#"a"'):
@@ -336,6 +449,11 @@ class Commit(Repository):
         "LOSAT/src/a.rs": "// Why.\nfn a() {}\n",
         "LOSAT/src/api/b.rs": "/// Public.\npub fn b() {} // so\n",
         "LOSAT/src/plain.rs": "fn plain() {}\n",
+        "LOSAT/src/lib.rs": "//! Public.\nmod a; // so\n",
+        "LOSAT/src/record.rs": "/// Public.\nmod b; // so\n",
+        "LOSAT/build.rs": "/// Why.\nfn main() {}\n",
+        "LOSAT/build/c.rs": "/// Why.\nfn c() {}\r\n",
+        "web/adapter/src/lib.rs": "/// Public.\nmod d; // so\n",
         "LOSAT/examples/e.rs": "// For users.\nfn main() {}\n",
         "LOSAT/tests/t.rs": "// A test.\n",
         "python/src/lib.rs": "/// The docstring.\n// Why.\nfn p() {}\n",
@@ -349,16 +467,32 @@ class Commit(Repository):
         return code, out.getvalue().strip(), err.getvalue()
 
     def test_the_commit_changes_only_comments_of_the_released_rust_files(self) -> None:
+        (self.root / "LOSAT/build.rs").chmod(0o755)
+        self.git("commit", "--quiet", "-a", "-m", "two")
+        self.head = self.git("rev-parse", "HEAD")
         code, commit, _ = self.run_main("commit")
         self.assertEqual(code, 0)
         self.assertEqual(self.git("rev-parse", f"{commit}^"), self.head)
         self.assertEqual(
             self.git("diff", "--name-only", self.head, commit).split(),
-            ["LOSAT/src/a.rs", "LOSAT/src/api/b.rs", "python/src/lib.rs"],
+            [
+                "LOSAT/build.rs",
+                "LOSAT/build/c.rs",
+                "LOSAT/src/a.rs",
+                "LOSAT/src/api/b.rs",
+                "LOSAT/src/lib.rs",
+                "LOSAT/src/record.rs",
+                "python/src/lib.rs",
+                "web/adapter/src/lib.rs",
+            ],
         )
+        self.assertNotIn("mode", self.git("diff", "--summary", self.head, commit))
         self.assertEqual(self.git("show", f"{commit}:LOSAT/src/a.rs"), "fn a() {}")
         self.assertEqual(self.git("show", f"{commit}:LOSAT/src/api/b.rs"), "/// Public.\npub fn b() {}")
         self.assertEqual(self.git("show", f"{commit}:python/src/lib.rs"), "/// The docstring.\n\nfn p() {}")
+        self.assertEqual(self.git("show", f"{commit}:LOSAT/build.rs"), "fn main() {}")
+        for path in ("LOSAT/src/lib.rs", "LOSAT/src/record.rs", "web/adapter/src/lib.rs"):
+            self.assertIn("Public.\nmod", self.git("show", f"{commit}:{path}"))
         self.assertIn(self.head, self.git("show", "-s", "--format=%B", commit))
         # The checkout is as it was.
         self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
@@ -370,10 +504,42 @@ class Commit(Repository):
             self.assertEqual(self.run_main("commit", "HEAD")[1], commit)
             self.assertEqual(self.run_main("verify", commit)[0], 0)
 
+    def test_the_users_git_settings_do_not_matter(self) -> None:
+        # A signed commit, whose signature `git show` checks when the settings say so.
+        verifier = self.root / ".git/verifier"
+        verifier.write_text("#!/bin/sh\necho 'gpg: no key' >&2\nexit 1\n")
+        verifier.chmod(0o755)
+        header, message = self.git("cat-file", "commit", "HEAD").split("\n\n", 1)
+        signature = "gpgsig -----BEGIN PGP SIGNATURE-----\n \n AAAA\n -----END PGP SIGNATURE-----"
+        file = self.root / ".git/signed"
+        file.write_text(f"{header}\n{signature}\n\n{message}\n", encoding="utf-8")
+        signed = self.git("hash-object", "-w", "-t", "commit", str(file))
+        _, commit, _ = self.run_main("commit", signed)
+        for name, value in (
+            ("log.showSignature", "true"),
+            ("i18n.logOutputEncoding", "ISO-8859-1"),
+            ("i18n.commitEncoding", "ISO-8859-1"),
+            ("core.autocrlf", "input"),
+        ):
+            settings = {
+                "GIT_CONFIG_COUNT": "2",
+                "GIT_CONFIG_KEY_0": "gpg.program",
+                "GIT_CONFIG_VALUE_0": str(verifier),
+                "GIT_CONFIG_KEY_1": name,
+                "GIT_CONFIG_VALUE_1": value,
+            }
+            with self.subTest(name), mock.patch.dict(os.environ, settings):
+                self.assertEqual(self.run_main("commit", signed)[1], commit)
+
     def test_verify_refuses_any_other_commit(self) -> None:
         code, _, error = self.run_main("verify", "HEAD")
         self.assertEqual(code, 1)
         self.assertIn("0 parents", error)
+        commit = release_source.release_source("HEAD")
+        self.git("checkout", "--quiet", "-b", "other")
+        self.git("commit", "--quiet", "--allow-empty", "-m", "other")
+        merge = self.git("commit-tree", f"{commit}^{{tree}}", "-p", self.head, "-p", "HEAD", "-m", "merge")
+        self.assertIn("2 parents", self.run_main("verify", merge)[2])
         (self.root / "LOSAT/src/a.rs").write_text("fn a() { b() }\n")
         self.git("commit", "--quiet", "-a", "-m", "two")
         code, _, error = self.run_main("verify", "HEAD")

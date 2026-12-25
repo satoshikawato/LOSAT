@@ -9,7 +9,8 @@ SOURCE_DIRS. The commented source is the tag's parent.
 
 What stays:
  - the citations of the source that the code follows: `NCBI reference (598d8ae6): c++/...:10-20`,
-   `LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/...:30`. The explanation around them goes;
+   `LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/...:30`, and their short forms: `blast_stat.c:12`, and
+   below another citation `:20-31` and `lines 20-31`. The explanation around them goes;
  - why an `unsafe` is sound: from `SAFETY`, `Safety:` or `# Safety` to the end of the comment;
  - copyright and license notices, and any other comment that names a license, whole;
  - the documentation comments of PUBLIC_DOCS.
@@ -44,12 +45,12 @@ ROOT = Path(__file__).resolve().parents[1]
 # The Rust code of what a release publishes: the crate and the binaries, the Python package, the
 # Web package. (The crate's examples are left as they are: their comments are for its users.)
 SOURCE_DIRS = ("LOSAT/build.rs", "LOSAT/build/", "LOSAT/src/", "python/src/", "web/adapter/src/")
-# Where documentation comments (`///`, `//!`) stay: the crate's public API, and the bindings, where
-# they are more than comments (PyO3 makes them the docstrings of the Python package).
+# Where documentation comments (`///`, `//!`) stay: the crate's public API, the Python bindings, where
+# they are more than comments (PyO3 makes them the docstrings of the package), and the Web package's.
 PUBLIC_DOCS = ("LOSAT/src/lib.rs", "LOSAT/src/record.rs", "LOSAT/src/api/", "python/src/", "web/adapter/src/")
 
 # What starts a comment, or a literal that may hold the text of one.
-START = re.compile(r"""//|/\*|\b[bc]?r(?P<hashes>\#*)"|"|'(?:\\.[^'\n]*|[^\\'\n])'""")
+START = re.compile(r"""//|/\*|(?<!')\b[bc]?r(?P<hashes>\#*)"|"|'(?:\\.[^'\n]*|[^\\'\n])'""")
 STRING_REST = re.compile(r'(?:[^"\\]|\\.)*"', re.S)
 BLOCK_EDGE = re.compile(r"/\*|\*/")
 
@@ -64,16 +65,29 @@ NCBI_LABEL = r"\bNCBI (?:reference|unit test)s? \("
 PROJECT_LABEL = (
     r"^\s*(?=[^:]*\d)[A-Za-z][\w.+-]*(?: [\w.+-]*\d[\w.+-]*)?(?: reference)?(?: \([^()]*\))?:(?=\s+[\w+-]+[./]|$)"
 )
-LINES = r":\d+(?:-\d+)?(?:,\s?:?\d+(?:-\d+)?)*"
-# A path and lines in NCBI's trees: a citation with or without a label.
-NCBI_LINES = rf"(?:c\+\+|RpsbProc)/[\w.+/-]*[\w+]{LINES}"
-CITATION = re.compile(f"{NCBI_LABEL}|{PROJECT_LABEL}|{NCBI_LINES}")
-# What a citation names: a path of NCBI's trees, or any path (or the path before) with its lines;
-# then a short note in parentheses, such as the function's name.
+# A short note in parentheses after lines, such as the function's name.
+NOTE = r"(?:\s\([^()]*\))?"
+# The lines of a citation after its first: ranges, or a line before what may follow it in a list.
+RANGE = r"\d+-\d+(?![\w%-]|\.\d| %)"
+ONE_LINE = r"\d+(?=[,;:)]|\.(?!\d)|\s\(|\s*$)"
+LISTED = rf"(?:{NOTE}(?:,? (?:and|or)|[,;])\s?:?(?:{RANGE}|{ONE_LINE}))*"
+LINES = rf":\d+(?:-\d+)?{LISTED}"
+# A file in NCBI's trees, or of a kind that LOSAT has none of (`blast_stat.c`). With lines (also on
+# the next line) it is a citation, labelled or not.
+NCBI_FILE = r"(?:(?:c\+\+|RpsbProc)/[\w.+/-]*[\w+]|[\w.+/-]+\.(?:c|cpp|h|hpp|inl|inc|asn|prt|def|lib|ac))"
+CITATION = f"{NCBI_LABEL}|{PROJECT_LABEL}|{NCBI_FILE}(?:{LINES}|:$)"
+# Other lines of the file of a citation above: `:20-31`, `lines 20-31`, and `120-131` alone.
+SAME_FILE = rf"(?<![\w:.{{\[-])(?:{LINES}|lines? \d+(?:-\d+)?{LISTED}|(?=\d{{3,5}}-\d{{3,5}}\b){RANGE}{LISTED})"
+STARTS = re.compile(CITATION)
+STARTS_BELOW = re.compile(f"{CITATION}|{SAME_FILE}")
+# What a citation names: a path of NCBI's trees, or any path (or the path before) with its lines.
 CITED = re.compile(
-    rf"(?:(?:c\+\+|RpsbProc)/[\w.+/-]*[\w+](?:{LINES})?|[\w.+-]+(?:/[\w.+-]+)*\.\w+{LINES}|(?<!\S){LINES})"
-    r"(?:\s\([^()]*\))?"
+    rf"(?:(?:c\+\+|RpsbProc)/[\w.+/-]*[\w+](?:{LINES})?|[\w.+-]+(?:/[\w.+-]+)*\.\w+{LINES}|{SAME_FILE}){NOTE}"
 )
+# Lines at the start of the line of text below a citation: a range, or, when that ends in the middle
+# of a list (`a.c:12-14,`) or before one (`a.c:`), also a line alone.
+WRAPPED = re.compile(rf"\s*(?P<range>{RANGE})?(?(range)|{ONE_LINE}){LISTED}{NOTE}")
+OPEN_LIST = re.compile(r"(?:\.\w+:|\d-|[\d)](?:,| and| or))\s*$")
 
 
 class SourceError(Exception):
@@ -170,22 +184,39 @@ def whole_comments(found: Sequence[Comment]) -> list[list[Comment]]:
 
 def citations(lines: Sequence[str]) -> dict[int, str]:
     """The citations in the lines of a comment, by line, without the text around them. One goes on
-    to the next line when that line starts with a path or lines."""
+    to the next line when that line starts with a path or lines, and is then kept to its end."""
     starts: dict[int, int] = {}
-    goes_on = set()
+    ends: dict[int, int] = {}
     for at, line in enumerate(lines):
-        if at - 1 in starts and CITED.match(line.lstrip()):
-            starts[at] = 0
-            goes_on.add(at)
-        elif citation := CITATION.search(line):
+        if at - 1 in starts:
+            wrapped = WRAPPED.match(line)
+            if wrapped and (wrapped["range"] or OPEN_LIST.search(lines[at - 1])):
+                starts[at], ends[at] = 0, wrapped.end()
+                continue
+            if CITED.match(line.lstrip()):
+                starts[at] = ends[at] = 0
+                continue
+        if citation := (STARTS_BELOW if starts else STARTS).search(line):
             starts[at] = citation.start()
     found = {}
+    depth = 0
     for at, start in starts.items():
         text = lines[at][start:]
-        cited = [match.end() for match in CITED.finditer(text)]
-        if cited and at + 1 not in goes_on:
-            text = text[: cited[-1]]
-        if cited or at + 1 in goes_on or re.match(NCBI_LABEL, text):
+        cited = [ends.get(at, 0), *(match.end() for match in CITED.finditer(text))]
+        # The parentheses that the citation has opened so far, and not closed.
+        depth = depth if at in ends else 0
+        if any(cited) and at + 1 not in ends:
+            end = max(cited)
+            depth += text.count("(", 0, end) - text.count(")", 0, end)
+            # They are kept whole when they close on this line.
+            closing = end
+            while depth > 0 and (edge := re.search(r"[()]", text[closing:])):
+                depth += 1 if edge.group() == "(" else -1
+                closing += edge.end()
+            text = text[: end if depth > 0 else closing]
+        else:
+            depth += text.count("(") - text.count(")")
+        if any(cited) or at + 1 in ends or re.match(NCBI_LABEL, text):
             found[at] = " " + text.strip()
     return found
 
@@ -321,7 +352,11 @@ def release_source(revision: str) -> str:
         )
         tree = git("write-tree", env=index).decode().strip()
     # Everything else of the commit comes from its parent, so that its id does too.
-    name, email, date = git("show", "-s", "--format=%an%n%ae%n%cd", "--date=raw", parent).decode().splitlines()
+    name, email, date = git(
+        # Not as the user's settings would show it.
+        "-c", "log.showSignature=false", "-c", "i18n.logOutputEncoding=UTF-8",
+        "show", "-s", "--format=%an%n%ae%n%cd", "--date=raw", parent,
+    ).decode().splitlines()
     who = {
         f"GIT_{role}_{field}": value
         for role in ("AUTHOR", "COMMITTER")

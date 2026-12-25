@@ -127,11 +127,12 @@ review. Do not edit an artifact or checksum after the workflow creates it.
 ## Release source
 
 From v0.2.1 on, a release's tag is on a commit that `scripts/release_source.py` makes: a child of the
-commit of `main` that is released, without the development comments of the Rust files and with nothing
-else changed (the maintainer's decision of 2026-12-26, `docs/decisions/OWNER_DECISIONS.md`). The
-binaries, the wheels, the crate on crates.io and the Bioconda package are all built from that tag.
-`main` and `dev` keep their comments, and the tag's parent is the commented source. Every line and
-column of the code stays where it was, so both commits build the same binaries.
+commit of `main` that is released, without the development comments of the packages' Rust source
+(`SOURCE_DIRS` in the script) and with nothing else changed (the maintainer's decision of 2026-12-26,
+`docs/decisions/OWNER_DECISIONS.d/PR_NUMBER.md`). The binaries, the wheels, the crate on crates.io and
+the Bioconda package are all built from that tag. `main` and `dev` keep their comments, and the tag's
+parent is the commented source. Every line and column of the code stays where it was, so both commits
+build the same binaries.
 
 ```bash
 git switch --detach <commit of main to release>
@@ -143,11 +144,13 @@ git push origin "$source:refs/heads/release-source/v<version>"
    `rust lint` of `ci.yml`, the unit tests that scan sources, `cargo fmt --check` (a removed comment
    leaves an empty line) and `check_pure_rust_runtime_boundary.py` (it knows `LOSAT/build.rs` by its
    hash). The last two fail on a release source.
-2. The release-candidate workflow runs on the branch `release-source/v<version>`, whose head is its
-   candidate. It first runs `python3 scripts/release_source.py verify HEAD`, then its source checks,
-   the certification lineage and `cargo test` on `HEAD^`, and it builds every artifact, the crate
+2. The release-candidate workflow of v0.2.1 is still to be written; `release-readiness-v020.yml`
+   refuses a release source. It must run on the branch `release-source/v<version>`, whose head is its
+   candidate: first `python3 scripts/release_source.py verify HEAD`, then its source checks, the
+   certification lineage and `cargo test` on `HEAD^`, and it must build every artifact, the crate
    included, from the candidate.
-3. The tag goes on that head (`git tag -a v<version> "$source"`). The branch can then be deleted.
+3. The tag goes on that head: `git tag -a v<version> -m "LOSAT v<version>" "$source"`, then
+   `git push origin v<version>`. After that the branch can be deleted.
 
 The commit's id depends only on its parent and on the script as it is there, so anyone can make it
 again: `python3 scripts/release_source.py verify v<version>`, run on the tag, fails when the tag's

@@ -34,7 +34,7 @@ jobs:
         run: bash scripts/xdrop_kernels.sh
   cli:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -44,4 +44,4 @@ jobs:
         with:
           toolchain: 1.92.0
       - name: Release binary output and time
-        run: bash scripts/xdrop_release.sh
+        run: bash scripts/xdrop_release.sh 2

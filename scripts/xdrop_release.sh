@@ -86,7 +86,13 @@ check_oracles() {
 }
 build base "$base"
 check_oracles base
-for i in 3 1 2; do
+# With no argument, compare all three variants. A CI retry can run just
+# the variant left unfinished when the original one-hour limit elapsed.
+if [[ $# == 0 ]]; then
+    set -- 3 1 2
+fi
+for i in "$@"; do
+    [[ "$i" =~ ^[123]$ ]] || exit 2
     trial=${stages[i]}
     echo "X-drop release comparison: $base -> $trial"
     git diff --stat "$base" "$trial" -- "$paths"

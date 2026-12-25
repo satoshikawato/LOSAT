@@ -1436,6 +1436,7 @@ fn the_bit_scores_read_lambda_as_the_first_e_value_at_the_scale_leaves_it() {
         let base = x_drop_run(&gumbel, &options, 15.0, 25.0);
         let run = RpsRun {
             queries: vec![cutoff_query(&letters, 20_000_000)],
+            batches: &[1],
             gapped: KarlinParams {
                 lambda,
                 ..base.gapped
@@ -1489,41 +1490,61 @@ fn the_bit_scores_read_lambda_as_the_first_e_value_at_the_scale_leaves_it() {
 }
 
 // `RpsRun::lambda_after`: BLOSUM62 11/1's 0.267 moves by one step at the scale 531 and stays at
-// 100. A final X-drop whose raw value differs at the two Lambdas (the traceback's setup reads the
-// moved one with the Gumbel block) is refused.
+// 100. `RpsRun::final_x_drops`: the traceback's setup reads the smallest Lambda of a batch's
+// valid contexts, of which the preliminary e-values moved one (only with the Gumbel block).
 #[test]
-fn lambda_moves_once_or_the_volume_is_refused() {
+fn the_final_x_drop_reads_the_smallest_lambda_of_the_batch() {
     let gumbel = crate::stats::spouge::lookup_protein_gumbel_params(
         &crate::config::ProteinScoringSpec::default(),
         1_000_000,
     )
     .unwrap();
     let options = RpsSearch::default();
-    let after = |last: f64, gumbel_block: bool, scale: i32| {
-        let mut run = x_drop_run(&gumbel, &options, 15.0, last);
-        if !gumbel_block {
-            run.gumbel = None;
-        }
-        let (gap_open, gap_extend) = (11 * scale, scale);
-        let scale = f64::from(scale);
-        let (_, x_drop_final) = run
-            .gapped_x_drops(0.267, scale, gap_open, gap_extend)
-            .unwrap();
-        run.lambda_after(scale, gap_open, gap_extend, x_drop_final)
-            .map_err(|error| error.to_string())
+    let letters = vec![1u8; 32];
+    // The raw final X-drops of an invalid query and a valid one in one batch, then of two valid
+    // ones in another.
+    let raw = |lambda: f64, last: f64, block: Option<&BlastGumbelBlk>, scale: i32| {
+        let mut invalid = cutoff_query(&letters, 0);
+        invalid.frames[0].valid = false;
+        let valid = || cutoff_query(&letters, 1_000_000);
+        let base = x_drop_run(&gumbel, &options, 15.0, last);
+        let run = RpsRun {
+            queries: vec![invalid, valid(), valid(), valid()],
+            batches: &[2, 2],
+            gapped: KarlinParams {
+                lambda,
+                ..base.gapped
+            },
+            gumbel: block,
+            ..base
+        };
+        let costs = (11 * scale, scale);
+        let at = f64::from(scale);
+        let (_, first) = run.gapped_x_drops(lambda, at, costs.0, costs.1).unwrap();
+        let after = run.lambda_after(at).unwrap();
+        let x_drops = run.final_x_drops(after, at, costs, first).unwrap();
+        let raw: Vec<i32> = x_drops.iter().map(|x_drop| x_drop / scale).collect();
+        (after, raw)
     };
-    let moved = 0.267 / 531.0 * 531.0;
-    assert_ne!(moved, 0.267);
-    assert_eq!(after(25.0, true, 100), Ok(0.267));
-    assert_eq!(after(25.0, true, 531), Ok(moved));
-    // 65 raw at 0.267, 64 at the moved Lambda.
-    let edge = 25.037_972_434_627_96;
-    assert_eq!(after(edge, false, 531), Ok(moved));
-    let refused = after(edge, true, 531).unwrap_err();
-    assert!(
-        refused.starts_with("a profile database of the scale 531 (NCBI BLAST+ divides Lambda"),
-        "{refused}"
+    let up = 0.267 / 531.0 * 531.0;
+    assert!(up > 0.267);
+    assert_eq!(
+        raw(0.267, 25.0, Some(&gumbel), 100),
+        (0.267, vec![64, 64, 64, 64])
     );
+    // 65 raw at 0.267, 64 at the moved Lambda, which is the smallest only where it is alone.
+    let edge = 25.037_972_434_627_96;
+    assert_eq!(raw(0.267, edge, None, 531), (up, vec![65; 4]));
+    assert_eq!(
+        raw(0.267, edge, Some(&gumbel), 531),
+        (up, vec![64, 64, 65, 65])
+    );
+    // A Lambda that moves down is the smallest of any batch.
+    let edge = 15.793_182_612_611_48;
+    let down = 0.267 / 1033.0 * 1033.0;
+    assert!(down < 0.267);
+    assert_eq!(raw(0.267, edge, None, 1033), (down, vec![40; 4]));
+    assert_eq!(raw(0.267, edge, Some(&gumbel), 1033), (down, vec![41; 4]));
 }
 
 // Line PS item PS12d: RPSTBLASTN refuses a Smith-Waterman alignment (switched back) that starts

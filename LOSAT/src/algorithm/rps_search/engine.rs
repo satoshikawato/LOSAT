@@ -302,13 +302,13 @@ fn sum_stats_refusal(program: &str) -> anyhow::Error {
     )
 }
 
-/// The refusal of a scale whose Lambda is not settled by NCBI's first e-value
+/// The refusal of a scale whose Lambda NCBI's first e-value does not settle
 /// (`RpsRun::lambda_after`).
 #[cold]
 #[inline(never)]
 fn lambda_scale_refusal(scale: f64, program: &str) -> anyhow::Error {
     anyhow::anyhow!(
-        "a profile database of the scale {scale} (NCBI BLAST+ divides Lambda by the scale for each e-value and multiplies it back, which at this scale changes Lambda more than once or moves the final X-drop) is not supported by LOSAT's {program}"
+        "a profile database of the scale {scale} (NCBI BLAST+ divides Lambda by the scale for each e-value and multiplies it back, which at this scale changes Lambda more than once) is not supported by LOSAT's {program}"
     )
 }
 
@@ -487,7 +487,7 @@ impl RpsRun<'_> {
     ///
     /// The kernels then size their memory from the X-drop over the gap extension, in `Int4`
     /// (`kernel_x_drop_fits`); `gap_open` and `gap_extend` are the scaled gap costs. `lambda` is
-    /// the gapped Lambda at that setup (`lambda_after`).
+    /// the gapped Lambda at that setup (`final_x_drops`).
     fn gapped_x_drops(
         &self,
         lambda: f64,
@@ -558,32 +558,49 @@ impl RpsRun<'_> {
     /// by the scale and multiplies it back: one rounding step away from the table's at some scales
     /// (0.267 at 531). Every later e-value repeats that step, so each reads Lambda over the scale
     /// as it was before. The refusal where a second step would move it again (no table Lambda does
-    /// at a whole scale), or where the traceback's setup, which reads the moved Lambda after the
-    /// preliminary e-values (with the Gumbel block), would get another final X-drop than
-    /// `x_drop_final` (the smallest Lambda of the batch's contexts, of which one has moved).
+    /// at a whole scale).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1862-1895
-    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback_mt_priv.c:220
-    fn lambda_after(
-        &self,
-        scale: f64,
-        gap_open: i32,
-        gap_extend: i32,
-        x_drop_final: i32,
-    ) -> Result<f64> {
-        let lambda = self.gapped.lambda;
-        let after = lambda / scale * scale;
-        if after == lambda {
-            return Ok(lambda);
-        }
-        let settled = after / scale == lambda / scale;
-        let same_x_drop = self.gumbel.is_none()
-            || self.gapped_x_drops(after, scale, gap_open, gap_extend)?.1 == x_drop_final;
-        if settled && same_x_drop {
+    fn lambda_after(&self, scale: f64) -> Result<f64> {
+        let divided = self.gapped.lambda / scale;
+        let after = divided * scale;
+        if after / scale == divided {
             Ok(after)
         } else {
             Err(lambda_scale_refusal(scale, self.program))
         }
+    }
+
+    /// Each query's final X-drop. The traceback's setup of a query batch computes it again, from
+    /// the smallest Lambda of the batch's valid contexts: with the Gumbel block the preliminary
+    /// e-values have moved the first one's to `lambda_after`, the others keep the table's (whose
+    /// final X-drop is `x_drop_final`). `gap_open` and `gap_extend` are the scaled gap costs.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback_mt_priv.c:220
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:455-469
+    fn final_x_drops(
+        &self,
+        lambda_after: f64,
+        scale: f64,
+        (gap_open, gap_extend): (i32, i32),
+        x_drop_final: i32,
+    ) -> Result<Vec<i32>> {
+        let mut x_drops = vec![x_drop_final; self.queries.len()];
+        let lambda = self.gapped.lambda;
+        if lambda_after == lambda || self.gumbel.is_none() {
+            return Ok(x_drops);
+        }
+        let (_, moved) = self.gapped_x_drops(lambda_after, scale, gap_open, gap_extend)?;
+        let mut start = 0;
+        for &count in self.batches {
+            let batch = start..start + count;
+            start = batch.end;
+            let contexts = self.queries[batch.clone()].iter().flat_map(|q| &q.frames);
+            if lambda_after < lambda || contexts.filter(|context| context.valid).count() == 1 {
+                x_drops[batch].fill(moved);
+            }
+        }
+        Ok(x_drops)
     }
 
     /// Every query's traced results on the volume `files`, whose profiles' `.psq` letters are
@@ -624,10 +641,11 @@ impl RpsRun<'_> {
         let at_scale = self
             .gapped_x_drops(self.gapped.lambda, scale, gap_open, gap_extend)
             .and_then(|(gapped, last)| {
-                let after = self.lambda_after(scale, gap_open, gap_extend, last)?;
-                Ok((gapped, last, after))
+                let after = self.lambda_after(scale)?;
+                let finals = self.final_x_drops(after, scale, (gap_open, gap_extend), last)?;
+                Ok((gapped, finals, after))
             });
-        let (x_drop_gapped, x_drop_final, lambda_after) = match at_scale {
+        let (x_drop_gapped, x_drops_final, lambda_after) = match at_scale {
             Ok(values) => values,
             Err(refusal) => return self.refused_volume(refusal),
         };
@@ -712,7 +730,7 @@ impl RpsRun<'_> {
             karlin_k: &files.aux.karlin_k,
             gap_open,
             gap_extend,
-            x_drop_final,
+            x_drops_final,
             gapped: self.gapped,
             expect_value: self.evalue,
             hitlist_size: self.hitlist_size,

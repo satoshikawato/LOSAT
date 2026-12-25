@@ -43,10 +43,11 @@ pub(crate) struct RpsTraceback<'a> {
     pub(crate) scale: f64,
     /// The `.aux` K of each profile.
     pub(crate) karlin_k: &'a [f64],
-    /// The gap costs and the final X-drop at the scale.
+    /// The gap costs at the scale.
     pub(crate) gap_open: i32,
     pub(crate) gap_extend: i32,
-    pub(crate) x_drop_final: i32,
+    /// Each query's final X-drop at the scale (`RpsRun::final_x_drops`).
+    pub(crate) x_drops_final: Vec<i32>,
     /// `kbp_gap_std` (BLOSUM62 11/1's table values), whose K each list replaces.
     pub(crate) gapped: KarlinParams,
     /// `hit_options->expect_value`.
@@ -354,7 +355,7 @@ impl RpsTraceback<'_> {
                         },
                         gap_open: self.gap_open,
                         gap_extend: self.gap_extend,
-                        x_drop_final: self.x_drop_final,
+                        x_drop_final: self.x_drops_final[q_idx as usize],
                         contained_before: true,
                         // rpsblast's and rpstblastn's databases are BLOSUM62's (the others are refused).
                         matrix: crate::config::ScoringMatrix::Blosum62,
@@ -389,7 +390,7 @@ impl RpsTraceback<'_> {
                         subject: TraceSubject::One(letters),
                         gap_open: self.gap_open,
                         gap_extend: self.gap_extend,
-                        x_drop_final: self.x_drop_final,
+                        x_drop_final: self.x_drops_final[q_idx as usize],
                         contained_before: false,
                         // rpsblast's and rpstblastn's databases are BLOSUM62's (the others are refused).
                         matrix: crate::config::ScoringMatrix::Blosum62,

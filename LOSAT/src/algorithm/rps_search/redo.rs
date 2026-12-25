@@ -195,7 +195,7 @@ impl RpsTraceback<'_> {
                 },
                 k.glibc_ln(),
                 (redo.gap_open, redo.gap_extend),
-                (redo.x_drop_final_bits, self.x_drop_final),
+                (redo.x_drop_final_bits, self.x_drops_final[q_idx as usize]),
                 matrix,
                 std::mem::take(&mut scratch.gap),
             )

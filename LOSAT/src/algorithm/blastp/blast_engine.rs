@@ -12740,7 +12740,7 @@ fn check_subject_finds(
     Ok(Some((seen, scopes.first())))
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
 /// The records that the pairwise reports write for the `-subject` records (`records_parsed`, by
 /// subject index) of the final hit lists `hit_lists` whose description line writes the title of
 /// the query that the scope finds by the record's display id alone (`seen`,

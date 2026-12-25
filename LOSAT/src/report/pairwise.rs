@@ -6731,7 +6731,7 @@ fn parsed_subject(
         .filter(|subject| !subject.shown_as_record())
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
 /// The record in the place of the subject `s_idx` among `parsed` that the reports show as a record
 /// read without `-parse_deflines` (`ParsedSubject::shown_as_record`, which `parsed_subject` leaves
 /// out): a `-subject` record's own, or a found query's (`FoundRecords`, under `-subject` or `-db`),

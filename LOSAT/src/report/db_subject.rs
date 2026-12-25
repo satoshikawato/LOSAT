@@ -11231,7 +11231,6 @@ impl HitLoads {
             FormatThrow::Unread => None,
         };
         loads.writes_shown = run.is_some();
-        loads.row_reads.one_by_one = reports.iter().any(|(read, _)| read.one_by_one);
         // The subjects that a load reads (as themselves or as another sequence: a subject in
         // `loaded` before any load gives another sequence for it was read as itself,
         // `HitLoads::note_shown`), and those counted as loaded that no load reads (`counted`: a
@@ -11464,6 +11463,10 @@ impl HitLoads {
                 if !call.held {
                     continue;
                 }
+            } else {
+                // Some report of the call reads its subjects one by one (`RowReads`): every report
+                // reaches this test, and nothing in this walk reads the flag.
+                loads.row_reads.one_by_one = true;
             }
             if call.held {
                 // The arrival of this report's results: NCBI makes the held report before it,

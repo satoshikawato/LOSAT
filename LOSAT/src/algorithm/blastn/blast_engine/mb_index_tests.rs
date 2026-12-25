@@ -155,8 +155,7 @@ fn an_old_style_index_volume_that_does_not_open_fails_as_ncbis_presearch() {
     );
     let refusal = loaded(false)
         .into_index()
-        .err()
-        .expect("a new-style index volume that does not open is refused");
+        .expect_err("a new-style index volume that does not open is refused");
     assert!(
         refusal.starts_with(&format!(
             "a MegaBLAST index volume that LOSAT does not read ({}: ",

@@ -118,7 +118,7 @@ const fn header_throw(bad: BadHeader) -> ThrowSite {
 #[derive(Debug)]
 pub(crate) struct Unread {
     pub(crate) why: String,
-    pub(crate) thrown: Option<NcbiException>,
+    pub(crate) thrown: Option<Box<NcbiException>>,
 }
 
 impl From<String> for Unread {
@@ -147,7 +147,7 @@ impl IndexVolume {
     pub(crate) fn open(path: &Path) -> Result<IndexVolume, Unread> {
         let thrown = |site: ThrowSite, message: &str, why: String| Unread {
             why,
-            thrown: Some(NcbiException::new(site, message)),
+            thrown: Some(Box::new(NcbiException::new(site, message))),
         };
         let file = std::fs::File::open(path)
             .map_err(|error| thrown(CAN_NOT_OPEN, "can not open index", error.to_string()))?;

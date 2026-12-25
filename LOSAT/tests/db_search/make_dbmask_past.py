@@ -19,7 +19,8 @@ Nucleotide sequences (1001 bases, 251 bytes of packed data = 1004 bases; every f
   OID 4 [0, 1004): to the end of the packed data; the last one BLASTN keeps
   OID 5 [0, 1005): one base more; BLASTN refuses it
   OID 6 [0, 1010): one word (3 residues) past a frame; the last right end the translated searches keep
-  OID 7 [-11, 1001): one word before a frame; the last left end they keep; BLASTN refuses it
+  OID 7 [-11, 1001): one word before a frame, which they would keep, but [0, 336) on frame -3, whose word at the end
+    sentinel's place reads past NCBI's translation of the sequence: refused there; BLASTN refuses it too
   OID 8 [0, 1011) and OID 9 [-12, 1001): one base more, one residue more in a frame; the translated searches refuse them
 Protein sequences (400 residues):
   OID 0 the mask runs past the end; OID 1 [0, 403) and OID 2 [-3, 400): one word of 3 past the sequence, kept (with
@@ -115,8 +116,8 @@ protein = ["".join(rng.choice(AA) for _ in range(400)) for _ in PROTEIN]
 
 past_n, past_p = HERE / "dbmask/past", HERE / "dbmaskp/past"
 build(past_n, "nucl", "dust", nucleotide, NUCLEOTIDE,
-      {"k5": "LAST_OID 5", "k8": "LAST_OID 8", "f2k5": "FIRST_OID 2\nLAST_OID 5", "f6": "FIRST_OID 6",
-       "f8": "FIRST_OID 8", "f10": "FIRST_OID 10"})
+      {"k5": "LAST_OID 5", "k7": "LAST_OID 7", "f2k5": "FIRST_OID 2\nLAST_OID 5", "f6": "FIRST_OID 6",
+       "f8": "FIRST_OID 8", "f9": "FIRST_OID 9", "f10": "FIRST_OID 10"})
 build(past_p, "prot", "seg", protein, PROTEIN, {"k3": "LAST_OID 3", "f5": "FIRST_OID 5"})
 (past_n / "q.fna").write_text(fasta((f"q{oid} OID {oid} 939-998", seq[939:999]) for oid, seq in enumerate(nucleotide)))
 (past_n / "q.faa").write_text(fasta((f"q{oid} OID {oid} frame +1 308-332", tail) for oid, tail in enumerate(tails)))

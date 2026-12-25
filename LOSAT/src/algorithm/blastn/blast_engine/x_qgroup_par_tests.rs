@@ -703,3 +703,265 @@ fn runs_nested_in_a_pass_with_look_ahead_helpers_do_not_hang() {
         }
     }
 }
+
+/// Whole searches whose preliminary loops are all stopped at a chosen hit
+/// (`x_ask::cut_at::CutAt`), against one thread's report.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+mod whole_searches {
+    use super::super::super::{run_local, run_local_database, x_ask::cut_at::CutAt};
+    use super::super::CUT;
+    use super::draw;
+    use crate::api::local_blast::{OutputSink, ReportOutputs};
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, FastaRecord, ReaderConfig};
+    use crate::blastinput::ncbi_environment::ApplicationSettings;
+    use std::sync::atomic::Ordering;
+
+    fn random_letters(seed: &mut u64, count: usize) -> Vec<u8> {
+        (0..count)
+            .map(|_| b"ACGT"[draw(seed, 4) as usize])
+            .collect()
+    }
+
+    /// `letters` with one letter inserted or left out every 90 to 189 letters, so that one gapped
+    /// alignment covers several initial hits on different diagonals.
+    fn with_gaps(seed: &mut u64, letters: &[u8]) -> Vec<u8> {
+        let mut copy = Vec::with_capacity(letters.len() + 16);
+        let mut left = 90 + draw(seed, 100);
+        for &letter in letters {
+            if left > 0 {
+                left -= 1;
+                copy.push(letter);
+                continue;
+            }
+            left = 90 + draw(seed, 100);
+            if draw(seed, 2) == 0 {
+                copy.extend([letter, b"ACGT"[draw(seed, 4) as usize]]);
+            }
+        }
+        copy
+    }
+
+    /// Six copies `with_gaps` of each query, the queries in turn, every second round on the other
+    /// strand: no query has more than about an eighth of the initial hits.
+    fn copies(seed: &mut u64, queries: &[Vec<u8>]) -> Vec<u8> {
+        let mut letters = Vec::new();
+        for round in 0..6 {
+            for query in queries {
+                let mut copy = with_gaps(seed, query);
+                if round % 2 == 1 {
+                    copy.reverse();
+                    for letter in &mut copy {
+                        *letter = match *letter {
+                            b'A' => b'T',
+                            b'C' => b'G',
+                            b'G' => b'C',
+                            _ => b'A',
+                        };
+                    }
+                }
+                letters.extend(copy);
+                letters.extend(random_letters(seed, 50));
+            }
+        }
+        letters
+    }
+
+    fn fasta(name: &str, records: &[Vec<u8>]) -> String {
+        records
+            .iter()
+            .enumerate()
+            .map(|(k, letters)| format!(">{name}{k}\n{}\n", String::from_utf8_lossy(letters)))
+            .collect()
+    }
+
+    fn records(text: &str, config: ReaderConfig) -> Vec<FastaRecord> {
+        read_all(
+            &mut FastaInputSource::from_bytes(text.as_bytes(), config),
+            &mut |_| Ok(()),
+        )
+        .unwrap()
+    }
+
+    enum Target {
+        Subjects(Vec<FastaRecord>),
+        Database(String),
+    }
+
+    fn report(queries: &[FastaRecord], target: &Target, task: &str, threads: &str) -> String {
+        let (option, name) = match target {
+            Target::Subjects(_) => ("-subject", "memory-subject"),
+            Target::Database(name) => ("-db", name.as_str()),
+        };
+        let argv = [
+            "losat",
+            "blastn",
+            "-query",
+            "memory-query",
+            option,
+            name,
+            "-task",
+            task,
+            "-outfmt",
+            "6",
+            "-num_threads",
+            threads,
+        ];
+        let args = crate::cli::try_parse_from(argv).unwrap().blastn();
+        let (mut output, mut diagnostics) = (Vec::new(), Vec::new());
+        let end = crate::api::QueryEnd::Input;
+        {
+            let mut outputs =
+                ReportOutputs::single("6", OutputSink::Writer(&mut output), &mut diagnostics);
+            match target {
+                Target::Subjects(subjects) => {
+                    run_local(args, queries, &end, subjects, &mut outputs)
+                }
+                Target::Database(_) => {
+                    let settings = ApplicationSettings::default();
+                    run_local_database(args, queries, &end, settings, &mut outputs)
+                }
+            }
+            .unwrap();
+        }
+        String::from_utf8(output).unwrap()
+    }
+
+    /// At 4 threads, with every preliminary loop stopped at each hit of `cuts`, the report is one
+    /// thread's, and stages were cut.
+    fn same_report_at_every_cut(
+        queries: &[Vec<u8>],
+        target: &Target,
+        tasks: &[&str],
+        cuts: &[usize],
+    ) {
+        let queries = records(
+            &fasta("q", queries),
+            ReaderConfig::query("BLASTN", false, false),
+        );
+        for &task in tasks {
+            let expected = report(&queries, target, task, "1");
+            assert!(
+                expected.lines().count() > 40,
+                "{task}: a report of many HSPs"
+            );
+            let cut = CutAt::hold();
+            for &at in cuts {
+                cut.set(at);
+                let before = CUT.load(Ordering::Relaxed);
+                let found = report(&queries, target, task, "4");
+                assert!(
+                    CUT.load(Ordering::Relaxed) > before,
+                    "{task}: no stage was cut at hit {at}"
+                );
+                assert!(
+                    found == expected,
+                    "{task}: the report of the stages cut at hit {at} differs from one thread's"
+                );
+            }
+        }
+    }
+
+    /// Eight queries of 1,200 letters and four subjects of near-equal length with their copies.
+    fn queries_and_subjects() -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+        let mut seed = 0xD1B4_2078_0000_0B25u64;
+        let queries: Vec<Vec<u8>> = (0..8).map(|_| random_letters(&mut seed, 1_200)).collect();
+        let subjects = (0..4).map(|_| copies(&mut seed, &queries)).collect();
+        (queries, subjects)
+    }
+
+    const CUTS: [usize; 7] = [0, 1, 2, 7, 31, 32, 33];
+
+    /// `-subject` with four records that the pool searches in parallel (near-equal lengths, so not
+    /// one at a time under LOSAT_X_BNFEWSUBJ, whose stages are never cut).
+    #[test]
+    fn subjects_searched_in_parallel_cut_at_any_hit_give_one_threads_report() {
+        let (queries, subjects) = queries_and_subjects();
+        let subjects = records(
+            &fasta("s", &subjects),
+            ReaderConfig::subject("BLASTN", false, false),
+        );
+        same_report_at_every_cut(
+            &queries,
+            &Target::Subjects(subjects),
+            &["megablast", "blastn"],
+            &CUTS,
+        );
+    }
+
+    /// A nucleotide database of `subjects` in the directory `dir`: its `-db` name.
+    fn database(dir: &std::path::Path, subjects: &[Vec<u8>]) -> Target {
+        let name = dir.join("subjects");
+        let args = crate::writedb::makeblastdb::MakedbArgs {
+            input: std::ffi::OsString::from("-"),
+            input_type: "fasta".to_string(),
+            dbtype: "nucl".to_string(),
+            title: Some(std::ffi::OsString::from("subjects")),
+            out: Some(name.as_os_str().to_os_string()),
+            blastdb_version: 5,
+            max_file_sz: std::ffi::OsString::from("1GB"),
+            metadata_output_prefix: None,
+            oid_masks: None,
+            logfile: None,
+            parse_seqids: false,
+            hash_index: false,
+            taxid: None,
+            taxid_map: None,
+            mask_data: None,
+            mask_id: None,
+            mask_desc: None,
+            gi_mask: false,
+            gi_mask_name: None,
+            randomize: false,
+        };
+        let now = crate::writedb::time::LocalTime {
+            year: 2026,
+            month: 12,
+            day: 26,
+            hour: 12,
+            minute: 0,
+            second: 0,
+            unix_seconds: 1_798_254_000,
+        };
+        let text = fasta("s", subjects);
+        let (mut log, mut messages) = (Vec::new(), Vec::new());
+        let status = crate::writedb::makeblastdb::run_with(
+            &args,
+            &ApplicationSettings::default(),
+            Some(&now),
+            crate::writedb::Platform::host(),
+            &mut text.as_bytes(),
+            &mut log,
+            &mut messages,
+        );
+        assert_eq!(status, 0, "{}", String::from_utf8_lossy(&messages));
+        Target::Database(name.to_str().expect("a UTF-8 path").to_string())
+    }
+
+    /// `-db` with the same four records.
+    #[test]
+    fn a_database_search_cut_at_any_hit_gives_one_threads_report() {
+        let (queries, subjects) = queries_and_subjects();
+        let dir = crate::utils::test_dir::TempDir::unique("blastn-qgroup-cut");
+        let target = database(&dir, &subjects);
+        same_report_at_every_cut(&queries, &target, &["megablast", "blastn"], &CUTS);
+    }
+
+    /// A database of one subject longer than a chunk (`MAX_DBSEQ_LEN`, 5,000,000 letters), whose
+    /// two chunks are tasks of the pool: copies of the queries at the start of the first chunk and
+    /// in the second.
+    #[test]
+    fn a_long_subject_in_chunks_cut_at_any_hit_gives_one_threads_report() {
+        let mut seed = 0xD1B4_2078_0000_0B26u64;
+        let queries: Vec<Vec<u8>> = (0..8).map(|_| random_letters(&mut seed, 1_200)).collect();
+        let mut subject = copies(&mut seed, &queries);
+        let random = 5_000_500 - subject.len();
+        subject.extend(random_letters(&mut seed, random));
+        subject.extend(copies(&mut seed, &queries));
+        let dir = crate::utils::test_dir::TempDir::unique("blastn-qgroup-cut-long");
+        let target = database(&dir, &[subject]);
+        same_report_at_every_cut(&queries, &target, &["megablast"], &[0, 7, 33]);
+    }
+}

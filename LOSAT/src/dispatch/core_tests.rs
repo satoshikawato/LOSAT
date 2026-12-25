@@ -1,8 +1,11 @@
 //! The tests of the shared layer's items (`cli` and its reader, `ncbi_version`, `wording`,
-//! `ncbi_xmlhelp`, `ncbi_app`, `blastinput`'s value conversions and list options, `writedb`) that
-//! run or name programs: they live on the program side, under the command line's owner, in files
-//! named after the module they test (`<old path with / -> _>.rs`), as the shared layer names no
-//! program, in its tests neither (`tests/check_program_edges.py`).
+//! `ncbi_xmlhelp`, `ncbi_app`, `blastinput`'s value conversions and list options, `writedb`,
+//! `report::archive`'s strategy reader and requests, `seqdb`'s search path and RPS-BLAST
+//! databases) that run or name programs, or that read files named from the working directory,
+//! `LOSAT/`: they live on the program side, under the command line's owner, in files named after
+//! the module they test (`<old path with / -> _>.rs`), as the shared layer names no program, in
+//! its tests neither (`tests/check_program_edges.py`), and runs its tests in its own directory
+//! once it is a crate of its own.
 //!
 //! No NCBI counterpart: test plumbing.
 
@@ -21,6 +24,12 @@ mod makeblastdb_run_support;
 mod ncbi_app;
 mod ncbi_version;
 mod ncbi_xmlhelp;
+mod report_archive_option_walk;
+mod report_archive_read_strategy;
+#[cfg(unix)]
+mod seqdb;
+mod seqdb_rps;
+mod seqdb_rps_cd_data;
 mod wording;
 mod writedb;
 mod writedb_raw_source;

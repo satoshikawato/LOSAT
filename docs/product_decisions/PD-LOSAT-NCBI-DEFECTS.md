@@ -6045,7 +6045,8 @@ the search itself is valid and its `-num_threads 1` result is deterministic).
     (`LOSAT/tests/import_search_strategy.rs`) runs them at 2, 4 and 8 threads against those bytes for
     the five programs (a search of the subjects once per thread fails it), and
     `a_strategys_subjects_keep_the_threads_of_the_command_line`
-    (`LOSAT/src/report/archive/read/strategy_tests.rs`) checks that the import keeps `-num_threads 4`.
+    (`LOSAT/src/dispatch/core_tests/report_archive_read_strategy.rs`) checks that the import keeps
+    `-num_threads 4`.
 
 ## Approved exception 34 (a strategy's negative window and intron length past `Int4`, and a negative window at more than one thread, version 1.119)
 

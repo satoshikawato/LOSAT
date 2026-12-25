@@ -12,9 +12,10 @@ Small NCBI BLAST databases for the unit tests in `LOSAT/src/seqdb/tests.rs`.
 - `expected/date_pairs.tsv`: the date blastdbcmd reports for a database of two volumes with
   the given date strings (first, second, reported or `ERROR`).
 - `expected/search_path/`: what NCBI's blastp and blastdbcmd 2.17.0 do with the name given to
-  `-db` (tests `a_name_is_found_where_ncbi_finds_it`,
-  `relative_directories_are_used_as_they_are_written`,
-  `files_that_cannot_be_opened_give_ncbis_errors` in `LOSAT/src/seqdb/tests.rs` and
+  `-db` (tests `a_name_is_found_where_ncbi_finds_it` and
+  `files_that_cannot_be_opened_give_ncbis_errors` in `LOSAT/src/seqdb/tests.rs`,
+  `relative_directories_are_used_as_they_are_written` in `LOSAT/src/dispatch/core_tests/seqdb.rs`,
+  which read the tables through `LOSAT/tests/search_path_support/mod.rs`, and
   `the_registry_value_of_blastdb_is_ncbis` in `LOSAT/src/blastinput/ncbi_environment.rs`).
   - `layout.tsv`, `open_layout.tsv`: a directory tree made of the databases of `db/` (lines
     `dir`, `copy`, `text`, `symlink`, `patch`, `trunc`, `mode`); the tests build it in a

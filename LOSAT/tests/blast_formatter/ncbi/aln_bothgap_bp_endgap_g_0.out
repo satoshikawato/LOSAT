@@ -1,0 +1,124 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set.
+           4 sequences; 359 total letters
+
+
+
+Query= bq1 blastp query one
+
+Length=90
+
+> ps1 subject one
+Length=96
+
+ NW Score = 468
+ Identities = 90/101 (89%), Positives = 90/101 (89%), Gaps = 11/101 (11%)
+
+Query  1          LLWFKISRMCDGFPCIAQGFLYFTYVWCYWELFAWILIVKDIFKHHWETM--S  51
+                  LLWFKISRMCDGFPCIAQGFLYFTYVWCYWELFAWILIVKDIFKHHWETM  S
+Sbjct  1   MK-----LLWFKISRMCDGFPCIAQGFLYFTYVWCYWELFAWILIVKDIFKHHWETMGWS  55
+
+Query  52  NPDTECAVDDGPMVVPPVGMMRDTWPARKTFEIQVDVQC    90
+           NPDTECAVDDGPMVVPPVGMMRDTWPARKTFEIQVDVQC  
+Sbjct  56  NPDTECAVDDGPMVVPPVGMMRDTWPARKTFEIQVDVQCKR  96
+
+
+> ps2 subject two
+Length=113
+
+ NW Score = 303
+ Identities = 73/117 (62%), Positives = 74/117 (63%), Gaps = 25/117 (21%)
+
+Query  1    LLWFKISRMCDGFPCIAQGFLYFTYVWCYWELFAWILIVKDIFKH---------------  45
+            LLWFKISRMCDGFPCIAQGFLYF Y W  WELFAWIL  K +                  
+Sbjct  1    LLWFKISRMCDGFPCIAQGFLYFYYQWQCWELFAWILGYKFLRTECCYWTIGSCFWMEAG  60
+
+Query  46   ----------HWETMSNPDTECAVDDGPMVVPPVGMMRDTWPARKTFEIQVDV      88
+                       WET SNPDTECAVD  PMVVPPVGM  DTWPAR TFE QVDV    
+Sbjct  61   FHGRKEWWITKWETYSNPDTECAVDGWPMVVPPVGMRFDTWPARCTFEEQVDV      113
+
+
+> ps4 subject four
+Length=60
+
+ NW Score = 221
+ Identities = 45/67 (67%), Positives = 45/67 (67%), Gaps = 7/67 (10%)
+
+Query  9   MC-----DGFPCIAQGFLYFTYVWCYWELFAWILIVKDIFKHHWETMSNPDTECAVDDGP  63
+                  D FPCI QGF  F YV CYWEL AWILIV D FK  WE MSNPDTECAVD  P
+Sbjct  1          DPFPCIRQGFWGFIYVCCYWELVAWILIVNDWFKTDWEAMSNPDTECAVDQCP  53
+
+Query  64  MVVPPVG  70
+            VVPPVG
+Sbjct  54  QVVPPVG  60
+
+
+
+Lambda      K        H
+   0.331    0.144    0.547 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 21243
+
+
+Query= bq2 blastp query two
+
+Length=70
+
+> ps3 subject three
+Length=90
+
+ NW Score = 335
+ Identities = 65/70 (93%), Positives = 65/70 (93%), Gaps = 0/70 (0%)
+
+Query  1   TSAQECWHDGNQSFIWASMIAMKSMDILMIVVGTNKCGPSHTMHTEEFIDAVREIVVIQH  60
+           TSAQECWH GNQSFIWASMIAMKSMD LMIVVG NKCGPSHTMHTEEFIDAVREIVVIQH
+Sbjct  11  TSAQECWHIGNQSFIWASMIAMKSMDTLMIVVGDNKCGPSHTMHTEEFIDAVREIVVIQH  70
+
+Query  61  WQVPVVLALG  70
+           WQ PVVLA G
+Sbjct  71  WQFPVVLARG  80
+
+
+
+Lambda      K        H
+   0.331    0.144    0.547 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 21243
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 359
+  Number of sequences in database:  4
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

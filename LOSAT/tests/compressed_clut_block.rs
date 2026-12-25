@@ -12,8 +12,9 @@
 //! with `-word_size 6` and `-word_size 7`, blastx `-task blastx-fast` and with `-word_size 6`, at 1
 //! and 2 threads; and blastx `-task blastx-fast` on a batch whose one table has more than 65,536
 //! letters (`XBxCompressedLookup::Wide`, the `i32` table). On other CPUs both arms run
-//! `scan_subject`. That reports equal NCBI's is the business of the programs' fixtures. A build without the `parallel` feature runs the one-thread
-//! cases only. That the default scans by blocks and `=0` does not is read from the
+//! `scan_subject`. That reports equal NCBI's is the business of the programs' fixtures. A build
+//! without the `parallel` feature runs the one-thread cases only. That the default scans by blocks
+//! and `=0` does not is read from the
 //! `[X_STATS] CLUTBLOCK calls= by_blocks=` line (`LOSAT_X_STATS`): with AVX2 and POPCNT every call
 //! of the default ran by blocks, with `=0` none, with the same calls
 //! (`the_default_scans_by_blocks_and_zero_does_not`).

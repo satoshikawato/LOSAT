@@ -533,7 +533,10 @@ fn run_loop_owner_helps_another_loop_while_its_index_runs() {
         assert_eq!(values, [Some(100), Some(101)]);
         assert!(!b_thread.gave_up());
         assert_eq!(b_thread.read(|thread| *thread), owner);
-        assert_eq!(b.take(0, &mut (), &|index, _| index + 10), Some(10));
+        assert_eq!(
+            b.take_or(0, &mut (), &|index, _| index + 10, || false),
+            Some(10)
+        );
         assert!(g_b.finish().is_none());
     });
 }

@@ -1,0 +1,51 @@
+name: Native BLASTP integration builds
+on:
+  push:
+    branches: ['codex/mix-native-a8c5ffa2']
+    paths:
+      - '.github/workflows/mix-build.yml'
+      - 'scripts/mix/port.patch'
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: "8388608"
+  BLAST_USAGE_REPORT: "false"
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [dev, mix]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            LOSAT/src
+            LOSAT/build
+            LOSAT/tests/fixtures/wording
+            scripts/mix
+      - name: Verify and build
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          tag=${{ matrix.variant }}
+          sha256sum LOSAT/Cargo.* LOSAT/build.rs >build/input-$tag.txt
+          find LOSAT/src -type f -exec sha256sum {} + | sort -k2 >>build/input-$tag.txt
+          if [[ $tag == mix ]]; then git apply --check scripts/mix/port.patch; git apply scripts/mix/port.patch; fi
+          rustup toolchain install 1.92.0 --profile minimal --no-self-update
+          rustc +1.92.0 -Vv >build/rust-$tag
+          cargo +1.92.0 build --locked --manifest-path LOSAT/Cargo.toml --release --bin losat
+          cp LOSAT/target/release/losat build/$tag
+          sha256sum build/$tag | tee build/$tag.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mix-${{ matrix.variant }}
+          path: build
+          retention-days: 7
+      - if: matrix.variant == 'mix'
+        run: |
+          python3 LOSAT/tests/check_fp_contract.py source
+          python3 LOSAT/tests/check_fp_contract.py binary --losat build/mix

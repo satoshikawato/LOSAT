@@ -2346,14 +2346,17 @@ fn a_load_beside_a_prefetch_s_throw_is_unsure_until_a_report_reads_it() {
             .unwrap(),
         )),
     };
-    let sources = [source(1), source(2), source(3)];
+    let sources = [source(1), source(2), source(3), source(4)];
     let run = LoaderRun::default();
     // An object whose prefetch throws, over the sequences `oids`.
     let throwing = |oids: std::ops::RangeInclusive<u32>| {
         for oid in oids.clone() {
             run.note_load_in(&database, oid, [&id(oid)]);
         }
-        run.note_loads_unsure(&sources[*oids.start() as usize - 1..*oids.end() as usize]);
+        run.note_loads_unsure(
+            &sources[*oids.start() as usize - 1..*oids.end() as usize],
+            Unsure::Prefetch,
+        );
     };
     // The OID for the id of `oid` that the database's lookup does not find; `None`: refused.
     let later = |oid: u32| match run.resolve_in(&database, &id(oid), None, format) {
@@ -2389,6 +2392,25 @@ fn a_load_beside_a_prefetch_s_throw_is_unsure_until_a_report_reads_it() {
     run.next_object();
     assert!(!run.reads_noted() && !run.subjects_read_unsure());
     assert_eq!([later(1), later(2), later(3)], [Some(1), Some(2), Some(3)]);
+    // No prefetch, and rows that load no subject (rows `pigl_unread_*`): the classes of the
+    // definition lines are not built, and a later id is refused only where the database's lookup of
+    // it throws; a sequence that an earlier object loaded for certain stays so.
+    run.note_load_in(&database, 3, [&id(3)]);
+    run.note_load_in(&database, 4, [&id(4)]);
+    run.note_loads_unsure(&sources[2..], Unsure::Rows);
+    assert!(!run.subjects_read() && !run.subjects_read_unsure() && !run.reads_noted());
+    run.next_object();
+    assert_eq!([later(3), later(4)], [Some(3), Some(4)]);
+    let unread = |oid: u32| run.left_unread(&database.0, database.1, oid);
+    assert_eq!([unread(3), unread(4)], [false, true]);
+    // A prefetch's throw over it decides, whichever comes first.
+    throwing(4..=4);
+    run.next_object();
+    assert_eq!((unread(4), later(4)), (false, None));
+    run.note_load_in(&database, 4, [&id(4)]);
+    run.note_loads_unsure(&sources[3..], Unsure::Rows);
+    run.next_object();
+    assert_eq!((unread(4), later(4)), (false, None));
 }
 
 /// A subject's first-look moment (`Subjects::looked_at`) is kept only where a lookup of its

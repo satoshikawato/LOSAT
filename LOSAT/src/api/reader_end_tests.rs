@@ -1156,46 +1156,65 @@ fn a_failed_call_gives_what_run_wrote_before_its_error() {
     }
 }
 
-// A refusal of the records at the start of the call (`run::check_inputs`: under
-// `-parse_deflines`, two `-subject` records of one accession with two versions, refused for the
-// tabular format) fails `run_batches_written` with what `run` writes to its diagnostics for the
-// same refusal (`run::refused_inputs`, the one end of both), and no report.
+// A refusal of the records at the start of the call (`run::check_inputs`) fails
+// `run_collect_written` and `run_batches_written` with what `run` writes to its diagnostics for
+// the same refusal (`run::refused_inputs`, the one end of all three), and no report: under
+// `-parse_deflines`, records read without their ids, which every call refuses, and a `-subject` id
+// with a range in the BLAST archive (outfmt 11), which the batches, a tabular search, read.
 #[test]
 fn a_refusal_at_the_start_gives_what_run_wrote_before_it() {
     let search = validate(Program::Blastp, &["-parse_deflines"]).unwrap();
-    let subject = std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/db_search/x7s7/s_v3.fa"
-    ))
-    .unwrap();
     let query: &[u8] = b">q1 other\nMKVLAAGIVGLLLAAQPALAWWKKRR\n";
-    let read = read_input_records(&search, query, &subject).expect("the records read");
-    let (writers, diagnostics, result) = run_written(&search, read.inputs(), &["6"]);
-    let error = result.expect_err("the refusal");
-    assert!(matches!(error, Error::Search(_)), "{error:?}");
-    assert!(error.to_string().contains("gb|LOCUSV|"), "{error}");
-    assert!(writers[0].is_empty());
-    let failed = match run_batches_written(&search, read.inputs()) {
-        Ok(_) => panic!("the start refuses the records"),
-        Err(failed) => failed,
-    };
-    assert_eq!(failed.error, error);
-    assert_eq!(failed.diagnostics, diagnostics);
-    assert!(failed.reports.is_empty());
-    let failed = run_collect_written(&search, read.inputs(), &["6"]).unwrap_err();
-    assert_eq!(failed.error, error);
-    assert_eq!(failed.diagnostics, diagnostics);
-    assert!(failed.reports.len() == 1 && failed.reports[0].bytes.is_empty());
-    // A `Failed` is an error over its error: its text, its source, and `?` into a boxed error.
-    let boxed = || -> Result<(), Box<dyn std::error::Error>> {
-        run_collect_written(&search, read.inputs(), &["6"])?;
-        Ok(())
-    };
-    let boxed = boxed().expect_err("the refusal");
-    assert_eq!(boxed.to_string(), error.to_string());
-    assert_eq!(failed.to_string(), error.to_string());
-    assert!(std::error::Error::source(&failed).is_none());
-    assert!(std::error::Error::source(&*boxed).is_none());
+    let subject: &[u8] = b">rs:3-20 r\nMKVLAAGIVGLLLAAQPALAWWKKRR\n";
+    let without_ids = validate(Program::Blastp, &[]).unwrap();
+    let without_ids =
+        read_input_records(&without_ids, query, subject).expect("the records read without ids");
+    let ranged = read_input_records(&search, query, subject).expect("the records read");
+    let cases: [(Inputs<'_>, &[&str], &str); 3] = [
+        (
+            without_ids.inputs(),
+            &["6"],
+            "needs the records of read_inputs",
+        ),
+        (ranged.inputs(), &["11"], "a subject Seq-id with a range"),
+        // The refusal comes before the search of the format that reads the id.
+        (
+            ranged.inputs(),
+            &["6", "11"],
+            "a subject Seq-id with a range",
+        ),
+    ];
+    for (inputs, formats, text) in cases {
+        let (writers, diagnostics, result) = run_written(&search, inputs, formats);
+        let error = result.expect_err(text);
+        assert!(error.to_string().contains(text), "{error}");
+        assert!(writers.iter().all(Vec::is_empty), "{formats:?}: {text}");
+        let failed = run_collect_written(&search, inputs, formats).expect_err(text);
+        assert_eq!(failed.error, error);
+        assert_eq!(failed.diagnostics, diagnostics);
+        assert_eq!(failed.reports.len(), formats.len());
+        assert!(failed.reports.iter().all(|report| report.bytes.is_empty()));
+        // The batches write no archive, so only the first case's records are refused there.
+        match run_batches_written(&search, inputs) {
+            Ok(_) => assert!(matches!(error, Error::Search(_)), "{error:?}"),
+            Err(failed) => {
+                assert!(matches!(error, Error::Argv(_)), "{error:?}");
+                assert_eq!(failed.error, error);
+                assert_eq!(failed.diagnostics, diagnostics);
+                assert!(failed.reports.is_empty());
+            }
+        }
+        // A `Failed` is an error over its error: its text, its source, and `?` into a boxed error.
+        let boxed = || -> Result<(), Box<dyn std::error::Error>> {
+            run_collect_written(&search, inputs, formats)?;
+            Ok(())
+        };
+        let boxed = boxed().expect_err(text);
+        assert_eq!(boxed.to_string(), error.to_string());
+        assert_eq!(failed.to_string(), error.to_string());
+        assert!(std::error::Error::source(&failed).is_none());
+        assert!(std::error::Error::source(&*boxed).is_none());
+    }
 }
 
 // A failed post to the file of `-logfile` (`/dev/full`, which takes tblastx's warning of

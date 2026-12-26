@@ -939,10 +939,11 @@ impl<'h> QueryGroup<'h> {
 /// The writer's reads of the rows of one query (`rows`, all of the query `q_idx`, in the order of
 /// the rows; `joins` (with `rejoins`) and `reading` as the writer's sections give them, `tblastx`
 /// TBLASTX's sort):
-/// its group (`QueryGroup::sorted`), the subjects shown in each hit (its own first, then the
-/// copies, each once, in the order of their first row: the writer reads a hit's copies with the
-/// hit and has no order of them, so that order is the model's rule, `PairwiseReads::hits`), the
-/// hits of its description lines
+/// its group (`QueryGroup::sorted`), the subjects shown in each hit (each once: the subjects of
+/// each hit before the sort in the order of their first row, those hits in the order in which the
+/// sort put them in the hit, so that the hit's own comes first: the writer reads a hit's copies
+/// with the hit and has no order of them, so that order is the model's rule,
+/// `PairwiseReads::hits`), the hits of its description lines
 /// (`QueryGroup::described_subjects`) and of its alignments (`QueryGroup::aligned`). The tests of
 /// each program's `pairwise_read_order` compare their model with it (review 2 of line DBID
 /// pfoff-3, L5): the groups, their order and what the description lines and alignments show. The
@@ -959,10 +960,14 @@ pub(crate) fn writer_reads(
     let query_hits: Vec<(HspIndex, &PairwiseHit)> = rows.iter().enumerate().collect();
     let titles: Vec<Arc<[u8]>> = Vec::new();
     let (joins, rejoins) = joins;
+    // The hit before the sort that shows each subject (`QueryGroup::new`).
+    let subjects = || rows.iter().map(|row| row.hit.s_idx);
+    let unsorted: FxHashMap<u32, u32> =
+        subjects().zip(shown_subjects(subjects(), &joins)).collect();
     let Some(group) = QueryGroup::sorted(
         &query_hits,
         &titles,
-        (joins, &rejoins),
+        (&joins, &rejoins),
         reading.sort,
         (tblastx, super::hit_sort::GivenScores::NONE, &[]),
     ) else {
@@ -981,6 +986,15 @@ pub(crate) fn writer_reads(
                 }
             }
         }
+    }
+    // A hit that the sort joined shows the subjects of each hit it joins after those of the one
+    // before it (a stable sort: the others keep the order of their rows).
+    for (shown, own) in &mut members {
+        own.sort_by_key(|&own| {
+            group.subject_hits[shown]
+                .iter()
+                .position(|hit| unsorted[&hit.hit.s_idx] == unsorted[&(own as u32)])
+        });
     }
     super::db_subject::PairwiseReads {
         hits: group

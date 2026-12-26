@@ -116,7 +116,7 @@ fn score_gapped_chunk<S: super::score::TbnScore, const ONE_HIT: bool>(
     query_frames: &[QueryFrame],
     context_offsets: &[i32],
     total_query_length: i32,
-    frame: &QueryFrame,
+    frame: &super::search_seed::XFrame,
     chunk: TranslatedChunk,
     subject_sequence: &[u8],
     subject_frame: &[u8],
@@ -335,15 +335,16 @@ pub(super) struct XOneHitBuffers {
 }
 
 impl XOneHitBuffers {
-    /// The buffers of the unit of `chunk` of frame `frame_index` of `frames` (the subject's six
+    /// The buffers of the unit of `chunk` of frame `frame_index` of `plan` (the subject's six
     /// frames in NCBI's order, `subject` their source).
     fn new(
-        frames: &[QueryFrame],
+        plan: &super::search_seed::XSubjectPlan,
         frame_index: usize,
         chunk: TranslatedChunk,
         subject: super::x_subject_store::XPrelimSubject<'_>,
         db_gencode: u8,
     ) -> Result<Self> {
+        let frames = &plan.frames;
         const NCBI_FRAMES: [i8; 6] = [1, 2, 3, -1, -2, -3];
         // Every frame of a subject of 5 bases or more is made, in this order (`x_generate_frames`,
         // `x_packed_lean_plan`); a shorter subject has no word.
@@ -362,13 +363,14 @@ impl XOneHitBuffers {
         // last chunk, or one that the frame goes on past by a few letters).
         if chunk.offset + chunk.length + HSP_MAX_WINDOW - 1 > frame.aa_len {
             let mut held = Vec::new();
-            for next in &frames[frame_index + 1..] {
+            for (index, next) in frames.iter().enumerate().skip(frame_index + 1) {
                 let wanted = (HSP_MAX_WINDOW - 1).saturating_sub(after_frame.len());
                 if wanted == 0 {
                     break;
                 }
                 let n = next.aa_len.min(wanted);
-                if next.aa_seq.is_empty() {
+                let aa_seq = plan.aa_seq(index);
+                if aa_seq.is_empty() {
                     // A frame of a plan without residues (LOSAT_X_TBNUNITXLATE): its first
                     // letters, translated as its units translate theirs.
                     let super::x_subject_store::XPrelimSubject::Nt(SubjectNt::Packed(store)) =
@@ -387,7 +389,7 @@ impl XOneHitBuffers {
                     )?;
                     after_frame.extend_from_slice(&held[range][..n]);
                 } else {
-                    after_frame.extend_from_slice(&next.aa_seq[1..1 + n]);
+                    after_frame.extend_from_slice(&aa_seq[1..1 + n]);
                 }
                 if n == next.aa_len {
                     // The NULLB after the frame.
@@ -408,7 +410,7 @@ impl XOneHitBuffers {
     /// the first letter of `chunk` on.
     fn frame_byte(
         &self,
-        frame: &QueryFrame,
+        frame: &super::search_seed::XFrame,
         chunk: TranslatedChunk,
         subject_frame: &[u8],
         position: usize,
@@ -439,7 +441,7 @@ impl XOneHitBuffers {
     /// NULLB (`past_translation`; PD-LOSAT-NCBI-DEFECTS exception 3).
     fn subject_window(
         &self,
-        frame: &QueryFrame,
+        frame: &super::search_seed::XFrame,
         chunk: TranslatedChunk,
         subject_frame: &[u8],
         s_start: usize,
@@ -502,7 +504,7 @@ fn x_gapped_start_negative<S: super::score::TbnScore>(
     score: S,
     one_hit: Option<&XOneHitBuffers>,
     query_sequence: &[u8],
-    frame: &QueryFrame,
+    frame: &super::search_seed::XFrame,
     chunk: TranslatedChunk,
     subject_frame: &[u8],
     q_start: usize,
@@ -534,7 +536,7 @@ fn x_gapped_start_negative<S: super::score::TbnScore>(
 fn x_score_only_past_chunk<S: super::score::TbnScore>(
     score: S,
     query_sequence: &[u8],
-    frame: &QueryFrame,
+    frame: &super::search_seed::XFrame,
     chunk: TranslatedChunk,
     subject_frame: &[u8],
     one_hit: Option<&XOneHitBuffers>,
@@ -1277,23 +1279,25 @@ fn x_preliminary_protein_hsps_by_unit<
         walked
     };
     let x_in_order = hard_start.is_some()
-        || plan.subject.units.iter().any(|(_, _, ranges)| {
-            crate::algorithm::common::translated_chunks::scan_lead(ranges) > 0
+        || plan.subject.units().iter().any(|unit| {
+            crate::algorithm::common::translated_chunks::scan_lead(plan.subject.ranges(unit)) > 0
         });
     let run_unit = |state: &mut UnitState<'_, S::Scratch>,
                     unit: usize|
      -> Result<Vec<(usize, GappedHsp)>> {
-        let (frame_index, chunk, ranges) = &plan.subject.units[unit];
-        let frame = &plan.subject.frames[*frame_index];
-        let chunk = *chunk;
+        let x_unit = &plan.subject.units()[unit];
+        let frame = &plan.subject.frames[x_unit.frame];
+        let aa_seq = plan.subject.aa_seq(x_unit.frame);
+        let chunk = x_unit.chunk;
         // The letters before the chunk that the unit's scan reads (masks stored out of order).
-        let x_lead = crate::algorithm::common::translated_chunks::scan_lead(ranges);
+        let x_lead =
+            crate::algorithm::common::translated_chunks::scan_lead(plan.subject.ranges(x_unit));
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:805-812
         // EXPERIMENT (LOSAT_X_TBNUNITXLATE): the frame from `x_lead` residues before the chunk's
         // first one on: the plan's, or for a plan without residues those the unit reads,
         // translated into a buffer of the query batch (`XUnitResiduesPool`).
         let mut x_held = None;
-        let x_residues: &[u8] = if frame.aa_seq.is_empty() {
+        let x_residues: &[u8] = if aa_seq.is_empty() {
             let XPrelimSubject::Nt(SubjectNt::Packed(store)) = subject else {
                 bail!("TBLASTN: a plan without residues of a subject that is not packed");
             };
@@ -1311,7 +1315,7 @@ fn x_preliminary_protein_hsps_by_unit<
             )?;
             &held.1[range]
         } else {
-            &frame.aa_seq[1 + chunk.offset - x_lead..]
+            &aa_seq[1 + chunk.offset - x_lead..]
         };
         let subject_residues = &x_residues[x_lead..];
         let subject_sequence = &subject_residues[..chunk.length];
@@ -1327,8 +1331,8 @@ fn x_preliminary_protein_hsps_by_unit<
         // 0` only, in the gapped score).
         let x_one_hit = if ONE_HIT && !UNGAPPED {
             Some(XOneHitBuffers::new(
-                &plan.subject.frames,
-                *frame_index,
+                &plan.subject,
+                x_unit.frame,
                 chunk,
                 subject,
                 db_gencode,
@@ -1515,7 +1519,7 @@ fn x_preliminary_protein_hsps_by_unit<
     // Dispatch point: NCBI visits the units one after another. With a pool the units run in
     // parallel (map_init gives each thread its own state); without one the loop below runs them in
     // order. The results are collected by unit index.
-    let unit_count = plan.subject.units.len();
+    let unit_count = plan.subject.units().len();
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:162-175
     // A window below 0 carries the diagonal table from unit to unit, so its units run in order on
     // this thread, as the one search thread of NCBI's `-num_threads 1` does (`NegDiagonals`); so do
@@ -1558,10 +1562,10 @@ fn x_preliminary_protein_hsps_by_unit<
             walk.start_on_ncbi_table(start);
             let mut walk_frame: Option<usize> = None;
             for unit in 0..unit_count {
-                let (frame_index, chunk, _) = &plan.subject.units[unit];
-                if walk_frame != Some(*frame_index) {
-                    walk.frame(plan.subject.frames[*frame_index].aa_len);
-                    walk_frame = Some(*frame_index);
+                let super::search_seed::XUnit { frame, chunk, .. } = &plan.subject.units()[unit];
+                if walk_frame != Some(*frame) {
+                    walk.frame(plan.subject.frames[*frame].aa_len);
+                    walk_frame = Some(*frame);
                 }
                 let clears = state.two_hit.offset() >= i32::MAX / 4;
                 let res = match walk.chunk(chunk.offset, chunk.ncbi_length) {
@@ -1629,10 +1633,10 @@ fn x_preliminary_protein_hsps_by_unit<
     let mut unit = 0usize;
     for frame_index in 0..plan.subject.frames.len() {
         let mut per_frame = Vec::new();
-        while unit < unit_count && plan.subject.units[unit].0 == frame_index {
+        while unit < unit_count && plan.subject.units()[unit].frame == frame_index {
             #[cfg(test)]
             probe_replay_unit(unit);
-            let chunk = plan.subject.units[unit].1;
+            let chunk = plan.subject.units()[unit].chunk;
             let unit_hsps = purged.next().expect("one result per unit")?;
             unit += 1;
             if unit_hsps.is_empty() {
@@ -1715,16 +1719,17 @@ fn x_run_one_word_unit<S: super::score::TbnScore, const UNGAPPED: bool>(
     use crate::algorithm::common::hard_chunk_scan::{
         short_chunk_tree_refusal, OneWord, WordContext,
     };
-    let (frame_index, chunk, _) = &plan.subject.units[unit];
-    let frame = &plan.subject.frames[*frame_index];
-    let chunk = *chunk;
+    let x_unit = &plan.subject.units()[unit];
+    let frame = &plan.subject.frames[x_unit.frame];
+    let aa_seq = plan.subject.aa_seq(x_unit.frame);
+    let chunk = x_unit.chunk;
     let chunk_offset = u32::try_from(chunk.offset)?;
     let word_size_i32 = i32::try_from(profile.word_size)?;
     anyhow::ensure!(
-        !frame.aa_seq.is_empty(),
+        !aa_seq.is_empty(),
         "TBLASTN: one-word hard chunk reached a frame without residues"
     );
-    let stored = &frame.aa_seq[1..1 + frame.aa_len];
+    let stored = &aa_seq[1..1 + frame.aa_len];
     let mut word_letters = Vec::with_capacity(profile.word_size + 1);
     if chunk.offset < stored.len() {
         let end = (chunk.offset + profile.word_size).min(stored.len());

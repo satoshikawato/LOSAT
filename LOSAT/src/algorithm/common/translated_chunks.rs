@@ -69,9 +69,10 @@ impl TranslatedChunk {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:246-264:
 // Advance through overlapping subject chunks via `s_GetNextSubjectChunk` until the full range ends.
 /// The chunks of a frame of `frame_length` residues in NCBI's order: the one chunk schedule
-/// (`unmasked_translated_chunks` lists it; EXPERIMENT, LOSAT_X_TBNPAGES: the units of a subject
-/// without soft masking are made from it, `tblastn::x_subject_translate::x_unmasked_units_into`).
-pub(crate) fn x_unmasked_chunks(frame_length: usize) -> impl Iterator<Item = TranslatedChunk> {
+/// (`unmasked_translated_chunks` lists it).
+pub(crate) fn x_unmasked_chunks(
+    frame_length: usize,
+) -> impl Iterator<Item = TranslatedChunk> + Clone {
     use crate::core::subject_split::{DBSEQ_CHUNK_OVERLAP, MAX_DBSEQ_LEN};
     let mut offset = Some(0usize);
     std::iter::from_fn(move || {
@@ -91,13 +92,6 @@ pub(crate) fn x_unmasked_chunks(frame_length: usize) -> impl Iterator<Item = Tra
 /// The chunks of `x_unmasked_chunks`, as a list.
 pub(crate) fn unmasked_translated_chunks(frame_length: usize) -> Vec<TranslatedChunk> {
     x_unmasked_chunks(frame_length).collect()
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:261-274:
-// without soft masking, each chunk has one range [0, subject->length].
-/// The scan range of `chunk` of a subject without soft masking (`translated_chunk_scan_ranges`).
-pub(crate) fn unmasked_chunk_range(chunk: &TranslatedChunk) -> Result<(i32, i32)> {
-    Ok((0, i32::try_from(chunk.length)?))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:813-826
@@ -187,7 +181,7 @@ pub(crate) fn translated_chunk_scan_ranges(
     if !soft_masked {
         return unmasked_translated_chunks(frame_length)
             .into_iter()
-            .map(|chunk| Ok((chunk, vec![unmasked_chunk_range(&chunk)?])))
+            .map(|chunk| Ok((chunk, vec![(0, i32::try_from(chunk.length)?)])))
             .collect();
     }
     let frame_ranges = translated_scan_ranges(

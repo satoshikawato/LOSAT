@@ -1362,14 +1362,14 @@ fn x_plan_bytes_of_a_length_are_the_bytes_of_its_plan() {
     for length in (1..=40).chain([1_000, 4_999, 100_003]) {
         let subject = x_test_subject(length);
         let bytes = XSubjectSide::plan_bytes_of(length);
-        let letters = x_subject_plan(&subject, 1, false).unwrap();
+        let letters = x_subject_plan(&subject, 1, false, false).unwrap();
         assert_eq!(
             XSubjectSide::plan_bytes(&letters),
             bytes,
             "{length} bases, letters"
         );
         let store = PackedNucleotide::from_subject_letters(&subject).expect("letters");
-        let packed = x_packed_subject_plan(&store, 1).unwrap();
+        let packed = x_packed_subject_plan(&store, 1, false).unwrap();
         assert_eq!(
             XSubjectSide::plan_bytes(&packed),
             bytes,

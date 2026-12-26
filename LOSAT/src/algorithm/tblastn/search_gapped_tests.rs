@@ -486,7 +486,7 @@ fn one_hit_bytes_after_a_unit_translated_frame_are_the_translation_buffer() {
             .map(|i| b"ACGT"[(i * 7 + i / 3 + i / 11) % 4])
             .collect();
         let store = PackedNucleotide::from_subject_letters(&letters).unwrap();
-        let full = x_packed_subject_plan(&store, 1).unwrap();
+        let full = x_packed_subject_plan(&store, 1, false).unwrap();
         let lean = x_packed_lean_plan(&store, 1).unwrap();
         assert!(lean.frames.iter().all(|frame| frame.aa_seq.is_empty()));
         let subject = XPrelimSubject::Nt(SubjectNt::Packed(&store));

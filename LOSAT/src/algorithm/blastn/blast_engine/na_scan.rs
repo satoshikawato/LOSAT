@@ -7,9 +7,9 @@
 //! the seed's context, its diagonal and the `last_hit` test, in two-hit mode the
 //! off-diagonal search of a single word (`pair_extend::off_diagonal_found`, which the steps of
 //! the offset pairs of a two-stage table call too), the bound of a seed that cannot reach the
-//! cutoff (LOSAT_X_BNSEEDBOUND, `x_ungap_count::SeedBound`), the ungapped extension, the cutoff
-//! test and the save of the initial hit. A seed goes through these steps as the scan finds it (no batch
-//! of offset pairs) and has no word extension (the word is the lookup word).
+//! cutoff (LOSAT_X_BNSEEDBOUND, `x_ungap_count::SeedBound::rejects`), the ungapped extension, the
+//! cutoff test and the save of the initial hit. A seed goes through these steps as the scan finds
+//! it (no batch of offset pairs) and has no word extension (the word is the lookup word).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684 (the loop of
 //! `BlastNaWordFinder`, :1597-1695), where `scansub` is a scanner of
@@ -34,7 +34,8 @@ use super::{
     scan_subject_kmers_with_ranges, select_mb_scan_kind, x_push_ungapped, DiagHashTable,
     DiagStruct, SubjectChunk, UngappedHit,
 };
-use crate::algorithm::blastn::x_ungap_count::{extend_counted_from_word, DirectWord, SeedBound};
+use crate::algorithm::blastn::extension::UngappedData;
+use crate::algorithm::blastn::x_ungap_count::extend_counted_seed;
 
 /// What the scan of one subject chunk with a table that is not two-stage reads: the batch's word
 /// finder (`ScanBatch` or `special_subject`'s copy: the tables, the word length `safe_k`,
@@ -89,6 +90,75 @@ pub(super) struct NaScanState<'s> {
     pub(super) dbg_gapped_attempted: &'s mut usize,
 }
 
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241,752
+/// LOSAT_X_BNSEEDBOUND: whether the batch's bound of the seeds (`ScanBatch::seed_bound`; none:
+/// `false`) proves that the exact extension of the seed at query offset `q_off` and chunk offset
+/// `s_off` cannot reach `cutoff`, its context's cutoff. A call, not inlined, that reads the bound
+/// and the buffers through `x`: the scan's loop keeps no value for it, so a lookup hit that never
+/// gets here (most of them in two-hit mode) costs what it costs without the bound.
+#[inline(never)]
+fn seed_rejected(
+    x: &NaScanInputs<'_>,
+    q_off: usize,
+    s_off: usize,
+    context_idx: usize,
+    cutoff: i32,
+) -> bool {
+    let scan = x.scan;
+    scan.seed_bound.as_ref().is_some_and(|bound| {
+        bound.rejects(
+            scan.encoded_query_concat_blastna,
+            x.search_seq_packed,
+            q_off,
+            s_off,
+            x.s_len,
+            scan.x_dropoff_scores[context_idx],
+            cutoff,
+        )
+    })
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:740-749
+/// The ungapped extension of the seed at query offset `q_off` (in the concatenated query) and
+/// chunk offset `s_off`: the exact walk, with the seed's word from the bound of the seeds
+/// (LOSAT_X_BNSEEDBOUND; without a word when it is off), or the approximate one. Not inlined, and
+/// it reads what only an extension needs through `x`, for the reason at `seed_rejected`.
+#[inline(never)]
+fn extend_seed(
+    x: &NaScanInputs<'_>,
+    q_off: usize,
+    s_off: usize,
+    context_idx: usize,
+) -> UngappedData {
+    let scan = x.scan;
+    let x_dropoff = scan.x_dropoff_scores[context_idx];
+    if scan.exact_ungapped {
+        extend_counted_seed(
+            scan.encoded_query_concat_blastna,
+            x.search_seq_packed,
+            q_off,
+            s_off,
+            x.s_len,
+            x_dropoff,
+            scan.score_matrix,
+            scan.seed_bound.as_ref(),
+        )
+    } else {
+        extend_hit_ungapped_approx_ncbi(
+            scan.encoded_query_concat_blastna,
+            x.search_seq_packed,
+            q_off,
+            s_off,
+            s_off + scan.safe_k,
+            x.s_len,
+            x_dropoff,
+            scan.nucl_score_table,
+            scan.reduced_cutoff_scores[context_idx],
+            scan.score_matrix,
+        )
+    }
+}
+
 /// The scan of one subject chunk with a table that is not two-stage and the steps of each seed
 /// it finds, in the scan's order: the subject's words (`scan_subject_kmers_with_ranges` with the
 /// word length as the lookup word length), the lookup hits of each word (the direct table, else
@@ -132,7 +202,6 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
         na_lookup_ref,
         query_context_index,
         query_contexts,
-        encoded_query_concat_blastna,
         cutoff_scores,
         use_array_indexing,
         diag_array_length,
@@ -140,10 +209,6 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
         diag_array_size,
         window_size,
         scan_range,
-        x_dropoff_scores,
-        reduced_cutoff_scores,
-        score_matrix,
-        nucl_score_table,
         exact_ungapped,
         debug_enabled,
         debug_window,
@@ -170,11 +235,6 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
         None
     };
     let mut scan_pause_ns: u64 = 0;
-    // LOSAT_X_BNSEEDBOUND (`x_ungap_count::SeedBound`, `ScanBatch::seed_bound`): the bound of the
-    // seeds and the word their extensions take (none: every seed walks as before).
-    let seed_bound = scan.seed_bound.as_ref();
-    let seed_word = seed_bound.map_or(DirectWord::default(), SeedBound::word);
-    let mut bound_rejected: u64 = 0;
     let mb_scan_kind = select_mb_scan_kind(safe_k, scan_step, subject_masked);
     // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): the level bound's constants of the seeds
     // (`s_end` adds `safe_k`) are the batch's (`scan.x_lv_seeds`: the word length is `safe_k`
@@ -390,28 +450,19 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
                     }
                 }
 
-                // LOSAT_X_BNSEEDBOUND (`x_ungap_count::SeedBound`): a seed whose exact extension
-                // cannot reach its context's cutoff fails as its extension would (below: without
-                // a found off-diagonal hit, a hit is saved only at the cutoff), with the insert
-                // of the branch below, the same as that of a failed extension (`hit_ready`
-                // false) and the debug counter of one.
-                if hit_ready && !off_found {
-                    if let Some(bound) = seed_bound {
-                        if bound.below_cutoff(
-                            encoded_query_concat_blastna,
-                            search_seq_packed,
-                            q_off0,
-                            kmer_start,
-                            s_len,
-                            x_dropoff_scores[context_idx],
-                            cutoff_score,
-                        ) {
-                            hit_ready = false;
-                            bound_rejected += 1;
-                            if debug_enabled {
-                                *dbg_ungapped_low += 1;
-                            }
-                        }
+                // LOSAT_X_BNSEEDBOUND (`seed_rejected`): a seed whose exact extension cannot reach
+                // its context's cutoff fails as its extension would (below: without a found
+                // off-diagonal hit, a hit is saved only at the cutoff), with the insert of the
+                // branch below, the same as that of a failed extension (`hit_ready` false) and
+                // the debug counter of one.
+                if hit_ready
+                    && !off_found
+                    && exact_ungapped
+                    && seed_rejected(x, q_off0, kmer_start, context_idx, cutoff_score)
+                {
+                    hit_ready = false;
+                    if debug_enabled {
+                        *dbg_ungapped_low += 1;
                     }
                 }
 
@@ -446,40 +497,12 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
                 // sentinel (a raw X-drop of 2^30 or more) reads the contexts before it. The word
                 // keeps the lookup hit's offsets, so `q_off` is the hit's `q_off0`.
                 let q_off_concat = q_off0;
-                let x_dropoff = x_dropoff_scores[context_idx];
-                let reduced_cutoff = reduced_cutoff_scores[context_idx];
                 let ungapped_start = if timing_enabled {
                     Some(std::time::Instant::now())
                 } else {
                     None
                 };
-                let ungapped = if exact_ungapped {
-                    // `extend_hit_ungapped_exact_ncbi`'s walk, with the seed's word
-                    // (LOSAT_X_BNSEEDBOUND; none when it is off).
-                    extend_counted_from_word(
-                        encoded_query_concat_blastna,
-                        search_seq_packed,
-                        q_off_concat,
-                        s_off,
-                        s_len,
-                        x_dropoff,
-                        score_matrix,
-                        seed_word,
-                    )
-                } else {
-                    extend_hit_ungapped_approx_ncbi(
-                        encoded_query_concat_blastna,
-                        search_seq_packed,
-                        q_off_concat,
-                        s_off,
-                        s_end,
-                        s_len,
-                        x_dropoff,
-                        nucl_score_table,
-                        reduced_cutoff,
-                        score_matrix,
-                    )
-                };
+                let ungapped = extend_seed(x, q_off_concat, s_off, context_idx);
                 if let Some(ungapped_start) = ungapped_start {
                     let elapsed_ns = ungapped_start.elapsed().as_nanos() as u64;
                     if let Some(timing) = timing_ref {
@@ -530,7 +553,7 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
                             ungapped_se.saturating_add(chunk.offset),
                             ungapped_score,
                             cutoff_score,
-                            x_dropoff,
+                            scan.x_dropoff_scores[context_idx],
                             off_found,
                             off_found || ungapped_score >= cutoff_score
                         ),
@@ -637,7 +660,6 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
             }
         },
     );
-    crate::algorithm::blastn::x_ungap_count::seed_bound_add_rejected(bound_rejected);
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:193-207
     if let Some(scan_start) = scan_start {
         let elapsed_ns = scan_start.elapsed().as_nanos() as u64;

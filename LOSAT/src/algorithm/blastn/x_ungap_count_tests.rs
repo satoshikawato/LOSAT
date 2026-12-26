@@ -187,7 +187,7 @@ fn seed_case(
     (query, packed)
 }
 
-/// `extend_counted_from_word` with the word of a hit (each pair, words of 1 to 12 letters, hits
+/// `walk` with the word of a hit (each pair, words of 1 to 12 letters, hits
 /// near both ends of the query and the subject, X-drops 0 to past every walk, below 0 and
 /// `INT_MIN`) gives the ported loops' four results; no word where a match of two canonical letters
 /// is not the same score above 0.
@@ -206,8 +206,7 @@ fn direct_word_matches_ported_ungapped_walk() {
                 let q_len = q + k + next(&mut rng) as usize % 32;
                 let (query, packed) = seed_case(&mut rng, round, q, s, k, n, q_len);
                 for drop in [0, 1, 5, 12, 28, 40, 1 << 30, -1, i32::MIN] {
-                    let got =
-                        extend_counted_from_word(&query, &packed, q, s, n, drop, &matrix, word);
+                    let got = walk(&query, &packed, q, s, n, drop, &matrix, word);
                     let expected =
                         extend_hit_ungapped_exact_ported(&query, &packed, q, s, n, drop, &matrix);
                     assert_eq!(key(got), key(expected), "{reward}/{penalty} k {k} X {drop}");
@@ -224,12 +223,14 @@ fn direct_word_matches_ported_ungapped_walk() {
     assert_eq!(DirectWord::new(7, &matrix).len, 0);
 }
 
-/// The bound of each pair, for words of 1 to 12 letters at random places (also within 8 letters
-/// of either end of the query or the subject, every phase of the packed subject, ambiguity codes
-/// and sentinels in the flanks), X-drops from 0 to past 8 times the largest cell, `x_limit`'s
-/// edges, below 0 and `INT_MIN`, and cutoffs at and around each walk's score and `INT_MAX`:
-/// it never rejects a seed whose ported walk reaches the cutoff (equality reaches it), and it
-/// rejects some seeds of the pairs whose X-drops can fall below `x_limit`.
+/// The bound of each pair, for words of 1 to 12 letters at random places (also within 8 letters of
+/// either end of the query or the subject, every phase of the packed subject, ambiguity codes and
+/// sentinels in the flanks), X-drops from 0 to past 8 times the largest cell, `x_limit`'s edges,
+/// below 0 and `INT_MIN`, and cutoffs at and around each walk's score and `INT_MAX`: it never
+/// rejects a seed whose ported walk reaches the cutoff (equality reaches it), and it rejects some
+/// seeds of the pairs whose X-drops can fall below `x_limit`; `SeedBound::rejects` answers as
+/// `below_cutoff`, and `extend_counted_seed` gives every seed, with the bound or without one, the
+/// ported walk's four results.
 #[test]
 fn seed_bound_rejects_only_seeds_below_the_cutoff() {
     let mut rng = 0xc8f0_db2a_04a2_4199;
@@ -278,6 +279,12 @@ fn seed_bound_rejects_only_seeds_below_the_cutoff() {
                         extend_hit_ungapped_exact_ported(&query, &packed, q, s, n, drop, &matrix);
                     let score = walked.score;
                     let at = format!("{reward}/{penalty} k {k} q {q} s {s} n {n} X {drop}");
+                    // The callers' extension, with the bound's word or without a bound: the walk.
+                    for seed in [None, Some(&bound)] {
+                        let got =
+                            extend_counted_seed(&query, &packed, q, s, n, drop, &matrix, seed);
+                        assert_eq!(key(got), key(walked), "{at} bound {}", seed.is_some());
+                    }
                     for cutoff in [
                         score,
                         score.saturating_sub(1),
@@ -294,6 +301,12 @@ fn seed_bound_rejects_only_seeds_below_the_cutoff() {
                             assert!((0..limit).contains(&drop), "{at}");
                             rejected += 1;
                         }
+                        // The callers' question.
+                        assert_eq!(
+                            bound.rejects(&query, &packed, q, s, n, drop, cutoff),
+                            below,
+                            "{at} cutoff {cutoff}"
+                        );
                     }
                 }
             }
@@ -378,9 +391,7 @@ fn full_width_words_match_all_ungapped_results_at_every_alignment() {
                 let (query, packed) = seed_case(&mut rng, 0, q, s, width, size, q_len);
                 for drop in [0, 12, 28, -1, i32::MIN] {
                     assert_eq!(
-                        key(extend_counted_from_word(
-                            &query, &packed, q, s, size, drop, &matrix, word
-                        )),
+                        key(walk(&query, &packed, q, s, size, drop, &matrix, word)),
                         key(extend_hit_ungapped_exact_ported(
                             &query, &packed, q, s, size, drop, &matrix
                         )),

@@ -6,15 +6,15 @@
 //!
 //! Where it runs. The exact extension (word sizes below 11, blastn-short among them, and the exact
 //! pass that follows `extend_hit_ungapped_approx_ncbi` when its score reaches the reduced cutoff)
-//! runs this walk from two kinds of callers. The word finders of a table that is not two-stage
+//! runs `walk` from two kinds of callers. The word finders of a table that is not two-stage
 //! (`na_scan::scan_na_lookup` and the PAIRPARNA fold `x_pair_seed_na::fold_na_t`) call
-//! `extend_counted_from_word` directly, with the seed's word (LOSAT_X_BNSEEDBOUND, below; no word
-//! with the switch off). Every other caller (the other word finders, `pair_extend`,
-//! `x_pair_seed`, `x_pair_seed_disc` and `neg_window`, the word finder of a window below 0, and
-//! the exact pass of `extend_hit_ungapped_approx_ncbi`) goes through
-//! `extension::extend_hit_ungapped_exact_ncbi`, which calls `extend_hit_ungapped_exact_counted`,
-//! the same walk without a word. The loop-for-loop port (`extend_hit_ungapped_exact_ported`,
-//! `cfg(test)`) is the reference of the unit test below.
+//! `extend_counted_seed` (from their `extend_seed`), with the seeds' bound (LOSAT_X_BNSEEDBOUND,
+//! below; none with the switch off), which gives the walk the seed's word. Every other caller (the
+//! other word finders, `pair_extend`, `x_pair_seed`, `x_pair_seed_disc` and `neg_window`, the word
+//! finder of a window below 0, and the exact pass of `extend_hit_ungapped_approx_ncbi`) goes
+//! through `extension::extend_hit_ungapped_exact_ncbi`, which calls
+//! `extend_hit_ungapped_exact_counted`, the walk without a word. The loop-for-loop port
+//! (`extend_hit_ungapped_exact_ported`, `cfg(test)`) is the reference of the unit test below.
 //!
 //! Why the result is the same. The pair `(s, base)` is subject position `p = 4 * s + 3 - base`
 //! (`base` is 3 minus `p` modulo 4, and `NCBI2NA_UNPACK_BASE` of `ch` and `base` is the base at
@@ -45,12 +45,12 @@
 //! searches whose table is not two-stage: blastn-short and the other word sizes 4 to 8 when the
 //! query block is large enough for a full-width table, `coordination::choose_na_lookup_table`;
 //! a two-stage table, such as blastn-short's of 6 letters for one 24-nt primer, never takes it)
-//! hands the extension the word it found (`DirectWord`, `extend_counted_from_word`), whose cells
-//! the right walk adds without reading them, and first asks `SeedBound::below_cutoff` whether the
-//! walk can reach the context's cutoff at all, from the eight letters on each side of the word
-//! (the proof is at `SeedBound`). A seed that cannot gets what a failed extension gets (the
-//! diagonal's insert of a seed below the cutoff), without the walk. `=0`: every seed is extended
-//! by `extend_hit_ungapped_exact_counted`, as before.
+//! first asks `SeedBound::rejects` whether the walk of a seed can reach its context's cutoff at
+//! all, from the eight letters on each side of the word (the proof is at `SeedBound`). A seed that
+//! cannot gets what a failed extension gets (the diagonal's insert of a seed below the cutoff),
+//! without the walk; any other seed is walked by `extend_counted_seed` with the word it was found
+//! by (`DirectWord`), whose cells the right walk adds without reading them. `=0`: every seed is
+//! walked without a word, as before.
 
 use super::extension::UngappedData;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -71,8 +71,8 @@ fn cell(matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE], code: u8, base: usize) -> i
 /// The arguments are those of `extend_hit_ungapped_exact_ncbi`: the query buffer without its outer
 /// sentinels (BLASTNA, one byte a letter), the packed subject (ncbi2na, four bases a byte, at least
 /// `subject_len.div_ceil(4)` bytes), the offsets of the hit, the subject length, the X-drop as a
-/// positive number and the BLASTNA matrix. The walk of `extend_counted_from_word` without a word.
-#[inline(always)]
+/// positive number and the BLASTNA matrix. `walk` without a word (its word step compiles away).
+#[inline(never)]
 pub(crate) fn extend_hit_ungapped_exact_counted(
     q_seq: &[u8],
     s_seq_packed: &[u8],
@@ -82,7 +82,7 @@ pub(crate) fn extend_hit_ungapped_exact_counted(
     x_dropoff: i32,
     matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE],
 ) -> UngappedData {
-    extend_counted_from_word(
+    walk(
         q_seq,
         s_seq_packed,
         q_off,
@@ -95,12 +95,44 @@ pub(crate) fn extend_hit_ungapped_exact_counted(
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:148-241
-/// `extend_hit_ungapped_exact_counted` for a hit whose word `word` certifies (LOSAT_X_BNSEEDBOUND;
-/// `DirectWord::default()` certifies none): the right walk takes the word's cells as the loop
-/// would and starts its loop after them.
+/// The exact extension of a hit of a table whose key is the whole word (`na_scan::scan_na_lookup`
+/// and the PAIRPARNA fold `x_pair_seed_na::fold_na_t`), with the seeds' bound `seed`
+/// (LOSAT_X_BNSEEDBOUND): `walk` with the word the bound gives (`SeedBound::word`), or without a
+/// word for `None` (as `extend_hit_ungapped_exact_counted`). The word comes from the bound here,
+/// not from the word finders. Inlined into their own extension calls (`na_scan::extend_seed`,
+/// `x_pair_seed_na`'s `NaInputs::extend_seed`), which read the bound where they are called, so that
+/// the finders' loops keep no value for it.
 #[allow(clippy::too_many_arguments)]
-#[inline(never)]
-pub(crate) fn extend_counted_from_word(
+#[inline(always)]
+pub(crate) fn extend_counted_seed(
+    q_seq: &[u8],
+    s_seq_packed: &[u8],
+    q_off: usize,
+    s_off: usize,
+    subject_len: usize,
+    x_dropoff: i32,
+    matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE],
+    seed: Option<&SeedBound>,
+) -> UngappedData {
+    walk(
+        q_seq,
+        s_seq_packed,
+        q_off,
+        s_off,
+        subject_len,
+        x_dropoff,
+        matrix,
+        seed.map_or(DirectWord::default(), SeedBound::word),
+    )
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:148-241
+/// The walk of `extend_hit_ungapped_exact_counted` for a hit whose word `word` certifies
+/// (LOSAT_X_BNSEEDBOUND; `DirectWord::default()` certifies none): the right walk takes the word's
+/// cells as the loop would and starts its loop after them.
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn walk(
     q_seq: &[u8],
     s_seq_packed: &[u8],
     q_off: usize,
@@ -212,17 +244,9 @@ pub(crate) fn seed_bound_on() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNSEEDBOUND"))
 }
 
-/// No NCBI counterpart: the seeds that `SeedBound::below_cutoff` rejected, counted only while
-/// LOSAT_X_STATS is set (`seed_bound_add_rejected`).
+/// No NCBI counterpart: the seeds that `SeedBound::rejects` rejected, counted only while
+/// LOSAT_X_STATS is set (`SeedBound::count`).
 static X_SEED_BOUND_REJECTED: AtomicU64 = AtomicU64::new(0);
-
-/// No NCBI counterpart: adds a scan's count of rejected seeds to the LOSAT_X_STATS line.
-#[inline]
-pub(crate) fn seed_bound_add_rejected(rejected: u64) {
-    if rejected != 0 && crate::utils::xstats::on() {
-        X_SEED_BOUND_REJECTED.fetch_add(rejected, Ordering::Relaxed);
-    }
-}
 
 /// No NCBI counterpart: the summary line `main` prints at exit under LOSAT_X_STATS (`utils/xexit.rs`);
 /// it prints a counter and changes no value NCBI computes.
@@ -325,7 +349,7 @@ fn mismatches<const LEFT: bool>(query: &[u8], q: usize, bases: u64) -> u8 {
 /// `DirectWord` `word`) cannot reach the cutoff, from the eight cells on each side of its word,
 /// built once from the matrix of the search (any reward and penalty).
 ///
-/// The walk (`extend_counted_from_word`, with `X` the X-drop as a positive number). To the left,
+/// The walk (`walk`, with `X` the X-drop as a positive number). To the left,
 /// with `cj` the cell of step `j`, `Pj` the sum of the first `j` cells and `Mj` the largest of 0
 /// and `P1` .. `Pj`, `sum` after step `j` is `rj = Pj - Mj` (the smaller of 0 and the `sum` of the
 /// step before plus `cj`); the walk stops at the first `j` where the `sum` of the step before plus
@@ -350,7 +374,7 @@ fn mismatches<const LEFT: bool>(query: &[u8], q: usize, bases: u64) -> u8 {
 /// A seed is rejected only when every condition below holds; otherwise the walk runs (each is a
 /// condition of the proof for that seed, not a choice between searches): `0 <= X < x_limit`
 /// (`x_limit` the smaller of the largest loss of any mask, past which no mask can stop the walk
-/// -- the general form of the experiment's `X < 24`, 8 times 3 for reward 1 and penalty -3 -- and
+/// -- 24, 8 times 3, for reward 1 and penalty -3 -- and
 /// `c_min - i32::MIN + 1`), a cutoff above `k * reward` and eight cells on each side within the
 /// query buffer and the subject (`q >= 8`, `s >= 8`, `q + k + 8` and `s + k + 8` at most the
 /// lengths; the walk's step counts are then at least 8 and `k + 8`). An invalid context (cutoff
@@ -364,6 +388,9 @@ pub(crate) struct SeedBound {
     x_limit: i64,
     /// `(a, da)` per mask of eight cells (bit `j` the class of step `j`).
     prefix: [(i32, i32); 256],
+    /// LOSAT_X_STATS, read when the bound is built: `SeedBound::rejects` counts the seeds it
+    /// rejects.
+    count: bool,
 }
 
 impl SeedBound {
@@ -389,30 +416,36 @@ impl SeedBound {
                 c_min = c_min.min(v);
             }
         }
-        let mut prefix = [(0i32, 0i32); 256];
-        let mut max_loss = 0i64;
-        for (mask, entry) in prefix.iter_mut().enumerate() {
-            let (mut sum, mut peak, mut loss) = (0i64, 0i64, 0i64);
-            for j in 0..8 {
-                sum += if mask >> j & 1 == 0 { u0 } else { u1 };
-                peak = peak.max(sum);
-                loss = loss.max(peak - sum);
+        // `(sum, peak, loss)` after the first `steps` cells, per mask of them: each step gives the
+        // masks with its bit clear and set from the mask of the steps before it.
+        let mut walks = [(0i64, 0i64, 0i64); 256];
+        for steps in 0..8 {
+            for mask in 0..1usize << steps {
+                let (sum, peak, loss) = walks[mask];
+                let step = |cell: i64| {
+                    let sum = sum + cell;
+                    let peak = peak.max(sum);
+                    (sum, peak, loss.max(peak - sum))
+                };
+                walks[mask] = step(u0);
+                walks[mask | 1 << steps] = step(u1);
             }
-            max_loss = max_loss.max(loss);
-            let cut = |v: i64| v.min(i64::from(i32::MAX)) as i32;
-            *entry = (cut(peak), cut(loss));
         }
+        let cut = |v: i64| v.min(i64::from(i32::MAX)) as i32;
+        let prefix = walks.map(|(_, peak, loss)| (cut(peak), cut(loss)));
+        let max_loss = walks.iter().map(|walk| walk.2).max().unwrap_or(0);
         Some(Self {
             word,
             word_score: (k as i64).saturating_mul(i64::from(matrix[0])),
             x_limit: max_loss.min(c_min - i64::from(i32::MIN) + 1),
             prefix,
+            count: crate::utils::xstats::on(),
         })
     }
 
     /// No NCBI counterpart: the word the extension of a seed takes.
     #[inline(always)]
-    pub(crate) fn word(&self) -> DirectWord {
+    fn word(&self) -> DirectWord {
         self.word
     }
 
@@ -423,7 +456,7 @@ impl SeedBound {
     /// `SeedBound`). `false` where the proof's conditions do not hold.
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
-    pub(crate) fn below_cutoff(
+    pub(super) fn below_cutoff(
         &self,
         query: &[u8],
         packed: &[u8],
@@ -451,6 +484,29 @@ impl SeedBound {
         let (b, db) = self.prefix[right as usize];
         i64::from(da.min(db)) > x
             && self.word_score + i64::from(a) + i64::from(b) < i64::from(cutoff)
+    }
+
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241,752
+    /// `below_cutoff`, which counts the seeds it rejects under LOSAT_X_STATS. Inlined into the word
+    /// finders' own questions (`na_scan::seed_rejected`, `x_pair_seed_na`'s
+    /// `NaInputs::seed_rejected`), which are calls.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    pub(crate) fn rejects(
+        &self,
+        query: &[u8],
+        packed: &[u8],
+        q: usize,
+        s: usize,
+        subject_len: usize,
+        x_dropoff: i32,
+        cutoff: i32,
+    ) -> bool {
+        let rejected = self.below_cutoff(query, packed, q, s, subject_len, x_dropoff, cutoff);
+        if rejected && self.count {
+            X_SEED_BOUND_REJECTED.fetch_add(1, Ordering::Relaxed);
+        }
+        rejected
     }
 }
 

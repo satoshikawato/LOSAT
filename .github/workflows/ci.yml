@@ -56,7 +56,7 @@ jobs:
 
   # The checks of `rust` other than cargo test; the tests are built in `rust-tests` and run in
   # `rust-tests-run`, the public API check in `public-api`, and `rust` (the check the rulesets
-  # require) passes when all four jobs do.
+  # require) passes when all four jobs do, and `workflow-codeql` and `review-record` where they run.
   rust-lint:
     name: rust lint
     needs: [scope]
@@ -263,6 +263,10 @@ jobs:
       # the paths that the crate's Rust files name.
       - name: CI scope tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_ci_scope.py'
+      # No NCBI counterpart: when a pull request's description holds the record of its review (job
+      # `review-record`).
+      - name: Review record check tests
+        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_review_record.py'
       # No NCBI counterpart: the runs of db_search_fixtures.py end at their abort without a core dump
       # (soft RLIMIT_CORE 1 byte; line PS item PS-RPSFULL).
       - name: Fixture harness limit tests
@@ -651,14 +655,52 @@ jobs:
       contents: read
       security-events: write
 
+  # The review record of a pull request that changes .github/ (Owner, 2026-12-26): its description
+  # names the reviewed commit and 0 open findings, or this job, and with it `rust`, fails (the form
+  # and the rules: LOSAT/tests/check_review_record.py). A maintainer merges such a pull request by
+  # hand, and 10 of 20 merged from 2026-12-12 to 12-25 (Dependabot's and merges of main left out)
+  # showed no review. The description is read when the job runs: after the record is written,
+  # `gh run rerun <run> --failed` repeats this job and `rust`, not the tests that passed. A draft
+  # needs the record too, as this workflow does not run again when a draft is marked ready. A pull
+  # request into a third branch is compared with dev, which `scope` does not do: its base can become
+  # dev without a new run (#719, merged five seconds later). A job of its own, so that a rerun is
+  # short and the token that reads pull requests is given to no job that runs more of a pull
+  # request's code.
+  review-record:
+    name: review record
+    needs: [scope]
+    if: >-
+      needs.scope.outputs.workflows == 'true' ||
+      (github.event_name == 'pull_request' && github.base_ref != 'dev' && github.base_ref != 'main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: LOSAT/tests/check_review_record.py
+          sparse-checkout-cone-mode: false
+      - name: Review record of a change of .github/
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_PROMPT_DISABLED: '1'
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 -I LOSAT/tests/check_review_record.py --repo "$GITHUB_REPOSITORY" --pr "$PR_NUMBER"
+
   # The check to require in the rulesets: it always runs and fails if a job it needs failed or was
   # cancelled (`semver checks (report)` is not one of them). A skipped job passes: `workflow-codeql`
-  # on a pull request that does not change .github/ and on pushes, and the jobs that `scope` leaves
-  # out; when `scope` itself fails, they are skipped too and `rust` fails on it.
+  # and `review-record` on a pull request that does not change .github/ and on pushes, and the jobs
+  # that `scope` leaves out; when `scope` itself fails, they are skipped too and `rust` fails on it.
+  # A run started by hand on a branch other than dev and main reports `rust (workflow_dispatch)`, as
+  # web.yml's gate does: it skips those two jobs and tests the branch without dev, and its pass on
+  # the same commit would let the pull request merge before the pull request's own run ends.
   rust:
-    name: rust
+    name: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' && 'rust (workflow_dispatch)' || 'rust' }}
     if: always()
-    needs: [scope, rust-lint, rust-tests, rust-tests-run, public-api, workflow-codeql]
+    needs: [scope, rust-lint, rust-tests, rust-tests-run, public-api, workflow-codeql, review-record]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

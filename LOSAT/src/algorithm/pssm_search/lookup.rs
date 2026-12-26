@@ -27,14 +27,6 @@ pub(crate) struct ThinBackbone {
     word_length: usize,
 }
 
-/// LOSAT_X_PSSMCELL: the memory of the chains of a finalized backbone (`XCellHits::blocks`,
-/// emptied), which the backbone of the next volume of makeprofiledb takes
-/// (`ThinBackbone::with_space`), so that a run writes the chains of all its volumes in the memory
-/// of the longest ones. Empty with `LOSAT_X_PSSMCELL=0`.
-// No NCBI counterpart: where LOSAT keeps the chains; it changes no value.
-#[derive(Default)]
-pub(crate) struct ChainSpace(Vec<i32>);
-
 /// Where a thin backbone keeps the hits of each word index until `finalize`.
 enum WordHits {
     /// `LOSAT_X_PSSMCELL` (on by default): the final table's cells (`XCellHits`).
@@ -120,16 +112,6 @@ impl ThinBackbone {
         ThinBackbone { hits, word_length }
     }
 
-    /// The backbone, before its first word, with its chains written in the memory of `space`.
-    // No NCBI counterpart: where LOSAT keeps the chains; it changes no value.
-    pub(crate) fn with_space(mut self, space: ChainSpace) -> Self {
-        if let WordHits::Cells(cells) = &mut self.hits {
-            debug_assert!(cells.blocks.is_empty() && space.0.is_empty());
-            cells.blocks = space.0;
-        }
-        self
-    }
-
     /// `BlastAaLookupIndexQuery` of a PSSM (`s_AddPSSMNeighboringWords`): the words of `rows`
     /// over the lookup segments `locations`, each stored at its offset plus `query_bias`, kept
     /// when their score reaches `threshold` (`lookup->threshold`).
@@ -178,15 +160,6 @@ impl ThinBackbone {
         query_length: usize,
         threshold: i32,
     ) -> BlastAaLookupTable<BackboneCell> {
-        self.finalize_keeping_space(query_length, threshold).0
-    }
-
-    /// `finalize`, and the memory of the backbone's chains for the next backbone (`with_space`).
-    pub(crate) fn finalize_keeping_space(
-        self,
-        query_length: usize,
-        threshold: i32,
-    ) -> (BlastAaLookupTable<BackboneCell>, ChainSpace) {
         let word_length = self.word_length;
         let mask = (1usize << (word_length * CHARSIZE)) - 1;
         finalize(self, query_length, word_length, CHARSIZE, mask, threshold)
@@ -377,8 +350,8 @@ impl AddWordHit for Vec<Vec<i32>> {
 /// the chain's last one when that is full (`x_spill_next`). The cell of a chain holds that next
 /// slot as its cursor and the low 32 bits of the end of the chain's last block as its third entry
 /// (`x_spill_set`), so a hit of a word of more hits than its cell holds (most hits of a low
-/// threshold) is one compare, one store and one increment of the cursor, and a chain is never
-/// copied as it grows (no `realloc` per chain).
+/// threshold) is two compares (the count, then the slot against the block's end), one store and one
+/// increment of the cursor, and a chain is never copied as it grows (no `realloc` per chain).
 impl AddWordHit for XCellHits {
     #[inline]
     fn add_word_hit(&mut self, index: usize, query_offset: i32) {
@@ -405,8 +378,7 @@ impl AddWordHit for XCellHits {
 
 /// LOSAT_X_PSSMCELL: the slots of block `block` (from 0) of a chain: `SPILL_BLOCK` for the first
 /// two, doubled every second block up to `SPILL_DOUBLINGS` doublings, so a chain of `n` hits takes
-/// `O(log n)` blocks while they grow and the free slots of its last block stay below about half
-/// its hits and below 512 bytes.
+/// `O(log n)` blocks while they grow and its last block has at most 125 free slots (500 bytes).
 // No NCBI counterpart: where LOSAT keeps a chain (NCBI's chain is one `realloc`ed array).
 #[inline(always)]
 fn x_spill_size(block: usize) -> usize {
@@ -536,20 +508,17 @@ fn finalize(
     charsize: usize,
     mask: usize,
     threshold: i32,
-) -> (BlastAaLookupTable<BackboneCell>, ChainSpace) {
-    let (
-        Finalized {
-            backbone,
-            overflow,
-            pv,
-            longest_chain,
-        },
-        space,
-    ) = match thin.hits {
+) -> BlastAaLookupTable<BackboneCell> {
+    let Finalized {
+        backbone,
+        overflow,
+        pv,
+        longest_chain,
+    } = match thin.hits {
         WordHits::Cells(cells) => cells.finalize(mask),
-        WordHits::Chains(chains) => (finalize_chains(chains, mask), ChainSpace::default()),
+        WordHits::Chains(chains) => finalize_chains(chains, mask),
     };
-    let table = BlastAaLookupTable {
+    BlastAaLookupTable {
         backbone: backbone.into(),
         overflow: overflow.into(),
         pv,
@@ -565,8 +534,7 @@ fn finalize(
         threshold,
         // NCBI's PSSM table keeps no per-letter row maximum (`row_max` is the recursion's).
         row_max: Vec::new(),
-    };
-    (table, space)
+    }
 }
 
 /// The parts of a finalized table that depend on the hits: the backbone, the overflow array, the
@@ -629,11 +597,11 @@ impl XCellHits {
     /// place in the overflow array as its cursor and 0 as its third entry, the chains placed in
     /// index order as NCBI's loop places them (`x_spill_hits`); the presence bit of every cell with
     /// a hit. The overflow array is reserved for every slot of `blocks` and cut to its length at
-    /// the end. Returns the memory of `blocks` too.
-    fn finalize(self, mask: usize) -> (Finalized, ChainSpace) {
+    /// the end.
+    fn finalize(self, mask: usize) -> Finalized {
         let XCellHits {
             cells: mut backbone,
-            mut blocks,
+            blocks,
         } = self;
         let mut overflow = Vec::with_capacity(blocks.len());
         let mut path = Vec::new();
@@ -661,16 +629,15 @@ impl XCellHits {
             }
             longest_chain = longest_chain.max(count);
         }
-        blocks.clear();
+        drop(blocks);
         overflow.shrink_to_fit();
         x_pssm_cell_count(chains);
-        let table = Finalized {
+        Finalized {
             backbone,
             overflow,
             pv,
             longest_chain,
-        };
-        (table, ChainSpace(blocks))
+        }
     }
 }
 

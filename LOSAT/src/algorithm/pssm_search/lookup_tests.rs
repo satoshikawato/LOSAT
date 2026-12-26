@@ -511,31 +511,6 @@ fn pssm_cells_and_chains_give_equal_makeprofiledb_tables() {
     assert_eq!(table.longest_chain as usize, positions);
 }
 
-// makeprofiledb's volumes one after another in the memory of the chains of the volume before
-// (`ThinBackbone::with_space`): a volume of long chains, then one of fewer and shorter ones, then
-// the first again; each table equals the one built in memory of its own, and with
-// `LOSAT_X_PSSMCELL=0` no memory is handed on.
-#[test]
-fn pssm_cell_volumes_share_the_memory_of_their_chains() {
-    let mut rng = Lcg(11);
-    let long = random_pssm(&mut rng, 200, -4, 7);
-    let short = random_pssm(&mut rng, 60, -4, 6);
-    for in_cells in [true, false] {
-        let mut space = ChainSpace::default();
-        for (rows, threshold) in [(&long, 5i64), (&short, 9), (&long, 5)] {
-            let kept = space.0.capacity();
-            let mut thin = ThinBackbone::new_in(3, in_cells).with_space(space);
-            thin.add_pssm_words(rows, 0, threshold, &[(0, rows.len() as i64 - 1)]);
-            let (table, next) = thin.finalize_keeping_space(rows.len() + 1, threshold as i32);
-            assert!(!table.overflow.is_empty());
-            assert_same_table(&table, &build_profiles(&[rows], 3, threshold, false));
-            assert!(next.0.is_empty() && next.0.capacity() >= kept);
-            assert_eq!(next.0.capacity() > 0, in_cells);
-            space = next;
-        }
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:695-748
 // The recursion's word indexes (`prefix` of `add_pssm_word_hits_core`) against a model that shares
 // none of it: at each position every word of the alphabet is scored letter by letter, and a word

@@ -5,7 +5,6 @@
 use std::io::{Read, Write};
 use std::path::Path;
 
-use crate::algorithm::pssm_search::lookup::ChainSpace;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::ncbi_app::args::Args;
 use crate::ncbi_app::files::{self, Cin, OutputDevice};
@@ -233,9 +232,6 @@ struct Params<'a> {
     /// The run's files, which note a failed write of a file that the run makes by its name
     /// (`writedb::alias_file::create_alias_file`).
     files: crate::report::run_files::OpenFiles,
-    /// The memory of the word table's chains of the volume before (`RpsVolume::close`), which the
-    /// next volume's table takes (`RpsVolume::add_first`).
-    chain_space: ChainSpace,
 }
 
 impl Params<'_> {
@@ -443,7 +439,6 @@ fn init<'a>(
         db_ver,
         taxids,
         user_taxids,
-        chain_space: ChainSpace::default(),
     })
 }
 
@@ -1104,7 +1099,7 @@ fn make_vol(
             });
         }
     }
-    params.chain_space = rps.close()?;
+    rps.close()?;
     Ok(())
 }
 
@@ -1164,10 +1159,7 @@ fn add_profiles(
             } else {
                 update_statistics(&rps.params, &mut pssm_w_parameters, seq_size)?;
             }
-            rps.add_first(
-                f64::from(rps.params.scale_factor) * word_score_threshold,
-                std::mem::take(&mut params.chain_space),
-            )?;
+            rps.add_first(f64::from(rps.params.scale_factor) * word_score_threshold)?;
         } else {
             fill_in_rps_db_parameters(&rps.params, &pssm_w_parameters)?;
             if sm == Scoremat::FreqOnly {

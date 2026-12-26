@@ -3610,8 +3610,7 @@ Rebuilding less:
   cost about a quarter of makeprofiledb `-threshold -5` with `=0` (callgrind, `grow_one` and the allocator). `finalize`
   keeps the cells as the table's backbone (no second backbone) and moves the chains into the overflow array in index
   order, the order of `BlastAaLookupFinalize`'s loop (blast_aalookup.c:327-360), so every count, entry, cursor, overflow
-  offset, presence bit and the longest chain are those of the chains. makeprofiledb hands the memory of `blocks` from a
-  volume's table to the next volume's (`ChainSpace`), so a run of several volumes grows it once. With `=0`
+  offset, presence bit and the longest chain are those of the chains. With `=0`
   (`WordHits::Chains`) the build keeps one `Vec<i32>` per word index (28,540 headers of 24 bytes = 669 KiB at word size
   3, one heap block per word with a hit) and `finalize` copies them into a new 446 KiB backbone, as NCBI's thin backbone
   does. The form takes every input: no rule picks a side. Both sides share the recursion that finds the words

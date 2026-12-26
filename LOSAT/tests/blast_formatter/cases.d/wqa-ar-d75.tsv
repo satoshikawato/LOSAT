@@ -153,3 +153,9 @@ d75_two_1	-archive in/d75_two.asn -outfmt 1
 d75_two_5	-archive in/d75_two.asn -outfmt 5
 d75_two_6	-archive in/d75_two.asn -outfmt "6 sseqid stitle sseq"
 d75_two_17	-archive in/d75_two.asn -outfmt 17
+# Rows d75_nna_17sr, d75_lcr_17sr, d75_noznoz_1sh1d0a2_np, d75_held3r_0sh1d1 and d75_cjw_0sp1d1 (line WQA-AR item D75, review round 12 of PR #2182, H1 M1 L1), frozen by I-D75Z7y of ad-WQA-AR-65, 2026-12-27; the conditions of the rows d75_sra1_* (the two `17 SR` rows of the official build, whose stack traces end with addresses of the system's library). d75_nna.asn: `lcl|nope` and `lcl|NOPE` in one hit, neither in the database. d75_held3r.asn: d75_held3.asn where the joined total shows as the first hit's; d75_cjw.asn: d75_cj.asn with a best bit score above 99,999. Refused (REFUSED_ROWS in masker_fixtures.rs): d75_nna_17sr, d75_lcr_17sr.
+d75_nna_17sr	-archive in/d75_nna.asn -outfmt "17 SR"
+d75_lcr_17sr	-archive in/d75_lcr.asn -outfmt "17 SR"
+d75_noznoz_1sh1d0a2_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_noznoz.asn -outfmt 1 -sorthits 1 -num_descriptions 0 -num_alignments 2
+d75_held3r_0sh1d1	-archive in/d75_held3r.asn -outfmt 0 -sorthits 1 -num_descriptions 1
+d75_cjw_0sp1d1	-archive in/d75_cjw.asn -outfmt 0 -sorthsps 1 -num_descriptions 1

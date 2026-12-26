@@ -2277,6 +2277,23 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "one subject Bioseq in two hits, whose query-anchored rows",
     },
+    // A subject that no sequence holds as the reference of the SAM records.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_nna_17sr",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "a subject that no sequence holds with the subjects as the references",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_lcr_17sr",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "a subject that no sequence holds with the subjects as the references",
+    },
     // The second Seq-align of a hit, `gb|AB000013.1|`, whose id matches the first one's,
     // `gb|AB000013|`: the database holds version 2 alone, so NCBI asks its servers for it; without
     // the prefetch, which asks for every id first, only the hit's own reads do.

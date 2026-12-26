@@ -1855,7 +1855,7 @@ impl ReportedSubjects {
                         || crate::report::query_bioseq::found_load_effect(run, subject).is_some()
                     {
                         checked?;
-                    } else if checked.is_err() || unread.of(named.0, named.1).is_some() {
+                    } else if checked.is_err() || !unread.is_empty() {
                         self.found_unread.insert(list.oid);
                     }
                 }

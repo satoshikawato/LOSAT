@@ -39,8 +39,9 @@ presence, or are the same handle; the rows run them with `-parse_deflines` again
   `ref|X.1|`, `gb|X.1|KCNA`; `dbnameref` (`qp_dbnameref.faa`) the reverse. With one query a batch (psiblast,
   or `BATCH_SIZE=1`) and outfmt 5, NCBI's scope of the run keeps what the first report found for the sequence:
   record 1, also where record 2 joins the scope later. Where record 2 holds the sequence's own handle
-  (`dbnameoff`), NCBI then searches record 1's letters in its place, which LOSAT refuses (rows
-  `db.ppn.*.dbnameoff.db.*f5.reject`).
+  (`dbnameoff`), NCBI then searches record 1's letters in its place and shows it as record 1 (rows
+  `db.ppn.*.dbnameoff.db.*f5`). `dbgi` (`qp_dbgi.faa`) `gb|X.1|KCNA`, `gi|77|gb|X.1|`, `gb|X.1|`: record 2, whose
+  Seq-loc id is its gi, is read in its own letters there, record 3 as record 1.
 - `s.faa`, `s.fna`: `lcl|s_kcb9` and `lcl|s_kcw`, the letters of `kcb9` and `KCW91010.1`.
 
 NCBI BLAST+ 2.17.0 reads record 2 as a Bioseq of its own (its own letters) in every shape but `ncase` and

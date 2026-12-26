@@ -9350,8 +9350,15 @@ fn blastn_query_scopes(
             // Beside outfmt 5, the other formats of a database search keep one batch's scope;
             // outfmt 5 finds a later batch's query (`QueryScopes::with_batch_starts`), and the
             // description lines look a display id up in their batch's scope alone
-            // (`QueryScopes::with_batch_keys`).
+            // (`QueryScopes::with_batch_keys`). A call of outfmt 5 alone reads each batch by the
+            // finds of the reports before it (`check_batch_found_queries`).
             .with_batch_starts(!subject_records)
+            .with_finds_kept(
+                !subject_records
+                    && formats
+                        .iter()
+                        .all(|format| *format == BlastnOutputFormat::Xml),
+            )
             .with_batch_keys(
                 !subject_records
                     && formats
@@ -9510,7 +9517,8 @@ fn batch_reported_subjects(
 /// `query_bioseqs` where the run writes them and returning any refusal held until after the
 /// batch's prefetch (`BatchQueries::held`). Each format of the call is judged as its command line
 /// alone (`query_bioseq::per_format`, line RG item X7-2h): `refusals`, 1:1 with `output_formats`,
-/// fail the call or the format alone.
+/// fail the call or the format alone. The run's scopes `query_scopes` then keep the finds by which
+/// NCBI reads a later batch's query (`QueryScopes::keep_finds`), which the loop reads after.
 #[allow(clippy::too_many_arguments)]
 fn check_batch_found_queries(
     database: &database::BlastnDatabase,
@@ -9523,7 +9531,7 @@ fn check_batch_found_queries(
     batch_records: &x_query_stream::BatchRecords<'_>,
     (batch_lengths, batch_input_lengths, batch_skipped): (&[usize], &[usize], &[bool]),
     (start, input, ranged, xml): (usize, std::ops::Range<usize>, bool, bool),
-    query_scopes: Option<&crate::blastinput::query_batch::QueryScopes>,
+    kept_scopes: Option<&mut crate::blastinput::query_batch::QueryScopes>,
     (batch_scope, scope_first, earlier): (
         &dyn Fn(usize) -> crate::seqid::relation::QueryIndex,
         usize,
@@ -9532,6 +9540,7 @@ fn check_batch_found_queries(
     query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
     program: &str,
 ) -> Result<Option<anyhow::Error>> {
+    let query_scopes = kept_scopes.as_deref();
     let searched = batch_records.searched();
     // The found queries' letters where a report or the caller's hit records
     // (`hits_collected`, whose rows read them) read them, none else (the one rule of the kept
@@ -9740,7 +9749,11 @@ fn check_batch_found_queries(
     // (`FailsAlone`) is dropped at once. A call whose formats have then all failed alone at a
     // `-parse_deflines` check ends here, before the batch's prefetch (`BatchQueries::held`).
     let checked = crate::report::query_bioseq::per_format(&writers, &mut *refusals, walk);
-    batch_queries.held(checked, &*refusals)
+    let held = batch_queries.held(checked, &*refusals);
+    if let Some(scopes) = kept_scopes {
+        scopes.keep_finds(query_bioseqs.take_finds_kept());
+    }
+    held
 }
 
 /// The `-subject` records of a run under `-parse_deflines` as the reports show them
@@ -11213,7 +11226,7 @@ fn run_in_pool(
                 &batch_records,
                 (&batch_lengths, &batch_input_lengths, &batch_skipped),
                 (start, input_start..input_end, ranged, xml),
-                query_scopes.as_ref(),
+                query_scopes.as_mut(),
                 // The scope of a batch read batch by batch numbers the batch's records from its
                 // first.
                 (

@@ -301,7 +301,7 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
             );
             let error = scope.add(
                 None,
-                one(&gb_name),
+                &believed(&gb_name),
                 &made(one(&gb_name)),
                 (1, 2),
                 program,
@@ -319,7 +319,7 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
             );
             let added = scope.add(
                 None,
-                one(&gb_unversioned),
+                &believed(&gb_unversioned),
                 &made(one(&gb_unversioned)),
                 (1, 2),
                 program,
@@ -2184,13 +2184,14 @@ fn xml_results_show_and_join_the_queries_whose_seq_ids_match() {
 fn only_another_form_of_a_scope_s_id_may_match_it() {
     let fasta: &[u8] = b">ref|NP_000001.1| a\nMKV\n>ref|NP_000002.1| b\nMKV\n>ref|np_000001| c\nMKV\n>pdb|1ABC|A d\nMKV\n>pdb|1ABC|B e\nMKV\n>pdb|1ABC| f\nMKV\n>ref|NP_000002.2| g\nMKV\n>h x\nMKV\n";
     let records = parsed_records(fasta);
-    let ids = |n: usize| &records[n].believed().unwrap().ids;
+    let believed = |n: usize| records[n].believed().unwrap();
+    let ids = |n: usize| &believed(n).ids;
     let made = |n: usize| crate::seqid::relation::RecordHandles::of(ids(n));
     let mut scope = super::QueryScope::default();
     let others: Vec<bool> = (0..records.len())
         .map(|n| {
             scope
-                .add(None, ids(n), &made(n), (n, 3), "BLASTP", "BLASTP")
+                .add(None, believed(n), &made(n), (n, 3), "BLASTP", "BLASTP")
                 .unwrap()
         })
         .collect();
@@ -2200,11 +2201,11 @@ fn only_another_form_of_a_scope_s_id_may_match_it() {
     );
     let mut first = super::QueryScope::default();
     assert!(!first
-        .add(None, ids(2), &made(2), (0, 3), "BLASTP", "BLASTP")
+        .add(None, believed(2), &made(2), (0, 3), "BLASTP", "BLASTP")
         .unwrap());
     let mut first = super::QueryScope::default();
     first
-        .add(None, ids(0), &made(0), (0, 3), "BLASTP", "BLASTP")
+        .add(None, believed(0), &made(0), (0, 3), "BLASTP", "BLASTP")
         .unwrap();
     assert!(first.add_after_refusal(None, ids(2), &made(2), (1, 3)));
 }
@@ -2943,6 +2944,115 @@ fn a_later_batch_may_be_first_with_the_handle_of_an_own_key_that_an_earlier_one_
         subject.add_batch(records, &[false], at).unwrap();
     }
     assert!(!subject.later_batch_holds(0, &id("gb|KCW91010.1|")));
+}
+
+// Line RG-XT item pp-names-distinct-bioseq (rows `db.ppn.*.dbnameoff.*f5`, `db.ppn.bp.dbgi.*`): the
+// find that a report tells of a Seq-id which a later batch's query holds first (`find_to_keep`,
+// `KeptFind`), kept by the run's scope before that query is read (`keep_finds`), in the scope that
+// reads its batches as the search goes and in one read again from the first batch: the query whose
+// Seq-loc id it is, and every later one of the handle, is counted by the letters of the query found
+// and is its repeat; a query that has the id beside a better one is read as itself, and so is every
+// one without the find, or in a scope that does not follow finds.
+#[test]
+fn the_run_s_scope_reads_a_later_query_as_the_query_that_it_keeps_for_its_id() {
+    use super::{BatchCount, KeptFind, QueryScopeSpan, QueryScopes, RepeatQuery};
+    let batches: [&[u8]; 5] = [
+        b">gb|KCW91010.1|KCNA a\nMKVL\n",
+        b">lcl|other b\nMK\n",
+        b">gi|77|gb|KCW91010.1| c\nMK\n",
+        b">gb|KCW91010.1| d\nMK\n",
+        b">lcl|valid e\nMKVLA\n>emb|KCW91010.1| f\nMKVLA\n",
+    ];
+    let records = batches.map(parsed_records);
+    let id = &records[3][0].believed().expect("a parsed id").best;
+    let scopes = |follows: bool| {
+        QueryScopes::new(QueryScopeSpan::Run, "BLASTP")
+            .with_batch_starts(true)
+            .with_finds_kept(follows)
+    };
+    // Adds the batches `from` on to `scopes`: the letters that the reader counts of each record.
+    let read = |scopes: &mut QueryScopes, from: usize, to: usize| {
+        let mut count = BatchCount::of(Some(&*scopes)).unwrap();
+        let mut first: usize = records[..from].iter().map(Vec::len).sum();
+        let mut letters = Vec::new();
+        if from > 0 {
+            // A count of its own of a scope that holds batches starts past them.
+            count.scope = super::QueryScope::starting_at(first);
+        }
+        for batch in &records[from..to] {
+            for record in batch {
+                letters.push(count.count(
+                    record.believed(),
+                    record.seq().len(),
+                    false,
+                    scopes.run_scope(),
+                ));
+            }
+            let counted = count.take_counted();
+            count.end_batch();
+            let skipped = vec![false; batch.len()];
+            scopes
+                .add_counted_batch(batch, &skipped, first, Some(counted))
+                .unwrap();
+            first += batch.len();
+        }
+        letters
+    };
+    let repeats = |scopes: &QueryScopes| QueryScopes::repeats_in(Some(scopes), 0..6).to_vec();
+    // No find: query 2 is the first with the handle, which query 3 and, past its end, query 5 repeat.
+    let mut none = scopes(true);
+    assert_eq!(read(&mut none, 0, 5), [4, 2, 2, 2, 5, 2]);
+    let of_c = |past_end| RepeatQuery {
+        past_end,
+        first_input: 2,
+        first_length: 2,
+    };
+    assert_eq!(repeats(&none), [(3, of_c(None)), (5, of_c(Some(2)))]);
+    assert!(none.may_keep_finds());
+    // The report of the first batch finds query 0 for the id: a scope that follows no find tells
+    // none, nor does one that did not hold the query found at that lookup.
+    assert!(none.later_batch_holds(0, id));
+    let find = none.find_to_keep(0, id, 0).expect("the find of query 0");
+    assert_eq!((find.query, find.held), (0, 1));
+    assert_eq!(none.find_to_keep(0, id, 1), None);
+    let mut unfollowed = scopes(false);
+    read(&mut unfollowed, 0, 5);
+    assert!(!unfollowed.may_keep_finds());
+    assert_eq!(unfollowed.find_to_keep(0, id, 0), None);
+    // Kept from the first batch (a run read again) and after two batches (as the search goes).
+    let of_a = |past_end| RepeatQuery {
+        past_end,
+        first_input: 0,
+        first_length: 4,
+    };
+    let expected = [(3, of_a(None)), (5, of_a(Some(4)))];
+    let mut again = scopes(true);
+    again.keep_finds(vec![find.clone()]);
+    assert_eq!(read(&mut again, 0, 5), [4, 2, 2, 4, 5, 4]);
+    assert_eq!(repeats(&again), expected);
+    assert!(!again.later_batch_holds(0, id), "the find is kept");
+    let mut searching = scopes(true).with_whole_run_of(&records.concat());
+    assert_eq!(read(&mut searching, 0, 2), [4, 2]);
+    assert!(searching.later_batch_holds(0, id));
+    searching.keep_finds(vec![find.clone()]);
+    assert!(!searching.later_batch_holds(0, id));
+    assert_eq!(read(&mut searching, 2, 5), [2, 4, 5, 4]);
+    assert_eq!(repeats(&searching), expected);
+    // A handle keeps its first find; of a search of all batches, the first batch's finds stay.
+    let later = KeptFind {
+        query: 1,
+        held: 2,
+        ..find.clone()
+    };
+    again.keep_finds(vec![later.clone()]);
+    assert_eq!(again.adding.kept, [find.clone()]);
+    assert_eq!(
+        KeptFind::of_first_batch(vec![later, find.clone()]),
+        [find.clone()]
+    );
+    // A scope of one batch keeps none.
+    let batch = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP").with_finds_kept(true);
+    assert!(!batch.finds_kept);
 }
 
 // Line RG item X7-2h (lead answer L17, review RV2H-1 B2-1): with both spans, a run's scope keeps
@@ -4035,6 +4145,11 @@ fn a_later_batch_meets_an_earlier_batchs_record_only_across_batches() {
     let superset = b">sp|P0C000|NAMEA_HUMAN a\nMKVLAMKVLA\n>gb||NAMEA_HUMAN b\nMKV\n";
     assert!(meets(superset, fixed(5), None));
     assert!(!meets(superset, fixed(100), None));
+    // A query that is first with the handle of an own key that an earlier batch's holds by another
+    // (a name, then none): outfmt 5 may read it as that one (`QueryScopes::keep_finds`).
+    let handle = b">gb|KCW91010.1|KCNA a\nMKVLA\n>gb|KCW91010.1| b\nMKV\n";
+    assert!(meets(handle, fixed(5), None));
+    assert!(!meets(handle, fixed(100), None));
     // Generated ids: records whose deflines have no id of their own (`Query_N`, believed none)
     // meet no record, under -parse_deflines too, and records read without it have no ids.
     assert!(!meets(b">\nMKVLA\n>\nMKV\n", fixed(1), None));

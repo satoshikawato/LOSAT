@@ -4550,6 +4550,108 @@ fn a_domain_hit_of_a_querys_id_leaves_the_first_lookup_of_the_dbs_sequence_of_it
     }
 }
 
+// Line RG-XT item pp-names-distinct-bioseq (rows `db.ppn.*.dbnameoff.*f5`): the sequence
+// `gb|KCW91010.1|` is reported by the first batch's `gb|KCW91010.1|KCNA`, which NCBI's scope finds
+// for it, and a later batch's query is the first with the sequence's own handle: NCBI keeps the
+// find and reads that query as the first. The check notes the find for the program that follows it
+// (`QueryScopes::with_finds_kept`) and refuses the sequence in any other; once the scope keeps the
+// find it notes none, and a report of the later query's batch finds the first query too. A first
+// report by a batch that holds the handle tells nothing.
+#[test]
+fn check_notes_the_find_by_which_ncbi_reads_a_later_batchs_query_of_the_sequences_own_id() {
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    let read = |fasta: &[u8]| {
+        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    let batches = [
+        read(b">gb|KCW91010.1|KCNA one\nMKVL\n"),
+        read(b">lcl|other two\nMKV\n"),
+        read(b">gb|KCW91010.1| three\nMKV\n"),
+    ];
+    let records: Vec<_> = batches.iter().flatten().collect();
+    let oid = || crate::seqdb::Oid::of_unrestricted(5);
+    let hsps = ReportedHsps {
+        num_ident: 1,
+        ranges: &Vec::new,
+        minus: false,
+    };
+    let writers = blastp_writers(vec![FoundWriter::Xml]);
+    let scopes = |follows: bool, finds| {
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP")
+            .with_batch_starts(true)
+            .with_finds_kept(follows);
+        scopes.keep_finds(finds);
+        for (start, batch) in batches.iter().enumerate() {
+            scopes.add_batch(batch, &[false], start).unwrap();
+        }
+        scopes
+    };
+    // The check of the report of the batch of `query` (one query a batch).
+    let checked = |seen: &mut FoundShown, scopes: &QueryScopes, query: usize| {
+        let record = |at: usize| {
+            records
+                .get(at)
+                .filter(|_| at <= query)
+                .map(|record| QueryRecordRef::of(record))
+        };
+        check(
+            seen,
+            &db_record(&[("gb|KCW91010.1|", "subject", None)]),
+            Named::Database(&oid),
+            (query, 1),
+            &hsps,
+            &BatchQueries::Shown(scopes),
+            &SeenRun {
+                can_show: true,
+                known: 0..usize::MAX,
+                record: &record,
+                skipped: &no_skipped,
+                protein: true,
+                writers: Some(&writers),
+                shown: Default::default(),
+                taxdb: false,
+                loads_found: false,
+                load_texts: false,
+                found: NOT_COMPARED,
+                other_batches: None,
+            },
+            "BLASTP",
+        )
+    };
+    let shown = |seen: &FoundShown, query: usize| {
+        seen.of(query, 1)
+            .map(|bioseq| bioseq.tabular_ids()[0].clone())
+    };
+    let first = Some(b"gb|KCW91010.1|KCNA".to_vec());
+    let unfollowed = scopes(false, Vec::new());
+    let error = checked(&mut FoundShown::default(), &unfollowed, 0).unwrap_err();
+    assert!(error.to_string().contains("not supported by"), "{error}");
+    let following = scopes(true, Vec::new());
+    let mut seen = FoundShown::default();
+    for query in [0, 1] {
+        checked(&mut seen, &following, query).unwrap();
+        assert_eq!(shown(&seen, query), first, "{query}");
+    }
+    let finds = seen.take_finds_kept();
+    assert_eq!(finds.len(), 2, "one a report");
+    assert_eq!(finds[0], finds[1], "of the first lookup");
+    let kept = scopes(true, finds);
+    let mut seen = FoundShown::default();
+    for query in [0, 1, 2] {
+        checked(&mut seen, &kept, query).unwrap();
+        assert_eq!(shown(&seen, query), first, "{query}");
+    }
+    assert!(seen.take_finds_kept().is_empty());
+    // The first report is of the batch that holds the handle.
+    let mut seen = FoundShown::default();
+    checked(&mut seen, &following, 2).unwrap();
+    assert_eq!(shown(&seen, 2), Some(b"gb|KCW91010.1|".to_vec()));
+    assert!(seen.take_finds_kept().is_empty());
+}
+
 // Decision KB-84-2011-B1 with outfmt 5 alone (no split walk): outfmt 5's scope finds a later
 // batch's query by the Seq-align id itself (`gb|AAQ00009|`, batch 3, the sequence's own record),
 // which the walk does not hold, as NCBI's scope does not at the reporting batch. The queries that

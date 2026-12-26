@@ -2967,6 +2967,12 @@ impl QueryHandles {
             .flatten()
     }
 
+    /// How many handles the table of other handles holds: 0 where every record holds the own keys
+    /// of its ids by the handle of the first record that holds them.
+    pub(crate) fn past_another_handle(&self) -> usize {
+        self.other_records.len()
+    }
+
     /// Notes the id `id` of the record `item` in the table of other handles, where the record of
     /// the ids `first`, the first with the own key of `id`, does not hold its handle, nor any
     /// record noted before: what [`Self::add`] leaves in the table for a reader that has every

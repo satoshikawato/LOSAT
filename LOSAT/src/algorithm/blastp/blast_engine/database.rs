@@ -3457,6 +3457,12 @@ impl ListedTitles<'_> {
         self.seen.first_reports()
     }
 
+    /// The finds by which NCBI reads a later batch's query, noted by the call's walks (`seen`,
+    /// `FoundShown::take_finds_kept`).
+    pub(super) fn take_finds_kept(&mut self) -> Vec<crate::blastinput::query_batch::KeptFind> {
+        self.seen.take_finds_kept()
+    }
+
     /// Takes the run's first reports noted by its calls before (`first_reports`).
     pub(super) fn with_first_reports(
         &mut self,

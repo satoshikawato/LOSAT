@@ -307,6 +307,10 @@ pub struct FoundShown {
     /// The run's first reports of the sequences that the scope finds as queries
     /// ([`FirstReports`]), noted by [`check`] and read by [`FoundShown::several_span`].
     first_reports: FirstReports,
+    /// The finds noted by [`check`] by which NCBI reads a later batch's query
+    /// (`query_batch::KeptFind`), which the program takes to the run's scope before it reads that
+    /// batch ([`FoundShown::take_finds_kept`]). Empty in an ordinary run.
+    finds_kept: Vec<crate::blastinput::query_batch::KeptFind>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057
@@ -712,6 +716,7 @@ impl FoundShown {
             protein,
             (OfSeveral::FirstAdded, NoteTo::Notes),
         )
+        .map(|_| ())
     }
 
     /// Notes a `-parse_deflines` find with the scope's own weakness (`expected_weak`: from
@@ -720,7 +725,8 @@ impl FoundShown {
     /// finds an own-id query past `scope` (`true` vs `false`, review 2 of line XT item X7-2a-1,
     /// N3) or finds a searched query weakly when `scope` found a skipped query by its own id
     /// (`false` vs `true`). A find of several records: as `several` says ([`OfSeveral`]); noted
-    /// into the notes that `to` names ([`NoteTo`]).
+    /// into the notes that `to` names ([`NoteTo`]). The holder of the noted Bioseq
+    /// ([`Self::span_holder`]'s number).
     #[allow(clippy::too_many_arguments)]
     fn note_found<'r>(
         &mut self,
@@ -738,7 +744,7 @@ impl FoundShown {
         ),
         protein: bool,
         (several, to): (OfSeveral, NoteTo),
-    ) -> Result<(), NotNoted> {
+    ) -> Result<usize, NotNoted> {
         let first = span.start;
         let (holder, weak) =
             self.span_holder(span, known, (&record, skipped), several, |holders| {
@@ -750,7 +756,7 @@ impl FoundShown {
         let record = |holder| holder_record(holder, first, &record, skipped);
         let made = self.holder_bioseq((holder, weak), reported, &record, protein)?;
         self.note_in(to, made, |notes, made| notes.add_pair(query, ordinal, made));
-        Ok(())
+        Ok(holder)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
@@ -971,6 +977,12 @@ impl FoundShown {
     /// ([`FirstReports::noted`]); returns the run's first searched query that reports it.
     fn first_report(&mut self, keys: &crate::seqid::relation::ReportedKeys, query: usize) -> usize {
         self.first_reports.noted(keys, query)
+    }
+
+    /// The finds by which NCBI reads a later batch's query, noted since the last take
+    /// (`query_batch::QueryScopes::keep_finds`), in the order of the reports.
+    pub(crate) fn take_finds_kept(&mut self) -> Vec<crate::blastinput::query_batch::KeptFind> {
+        std::mem::take(&mut self.finds_kept)
     }
 
     /// The run's first reports noted so far ([`FirstReports`]), which a caller whose calls each
@@ -3545,9 +3557,10 @@ pub(crate) fn span_skipped<'r, R>(
 ///   writes that title ([`NotNoted`], [`QueryRecordRef::titles_read`]). Of several queries that
 ///   the id finds weakly, the pick among the records that the scope holds at the sequence's first
 ///   lookup ([`FoundShown::several_span`], [`FirstReports`], decision KB-84-2011-B1); none where
-///   those find nothing (NCBI keeps the sequence itself: refused), nor where a later batch's query
-///   is the first with the id itself (`QueryScopes::later_batch_holds`: NCBI searches the pick in
-///   that query's place, refused).
+///   those find nothing (NCBI keeps the sequence itself: refused). Where a later batch's query is
+///   the first with the id itself (`QueryScopes::later_batch_holds`), NCBI reads that query as the
+///   pick: noted for the reading of that batch (`query_batch::KeptFind`), refused where the program
+///   does not follow it (`QueryScopes::find_to_keep`).
 /// - A generated id (`BatchQueries::Generated`), for the HSPs `hsps` of the sequence: noted in
 ///   `seen` ([`FoundShown::note_generated_to`]: no holder is written for it); LOSAT's refusal
 ///   where a report writes the title of the found query's whole Bioseq, which LOSAT does not make
@@ -3821,15 +3834,15 @@ pub(crate) fn check(
     // which LOSAT refuses, else the sequence itself, which passes only as that query's own record
     // (`own_record_of_another_batch`). So where the own key of the id finds several queries, whose
     // handles it does not tell (`BatchOfFind::Untold`), and a batch after the first lookup's holds
-    // the id's handle first (`QueryScopes::later_batch_holds`; rows `db.ppn.*.dbnameoff.*.reject`:
-    // `gb|KCW91010.1|KCNA`, which reports `gb|KCW91010.1|`, then `gb|KCW91010.1|` in the next
-    // batch, which NCBI searches in the first query's letters).
-    let later_own_id = !found.weak()
-        && match batch {
-            BatchOfFind::Later => true,
-            BatchOfFind::Untold => scopes.later_batch_holds(first, subject.alignment_id()),
-            BatchOfFind::Reporting | BatchOfFind::Earlier => false,
-        };
+    // the id's handle first (`later_handle`, `QueryScopes::later_batch_holds`; rows
+    // `db.ppn.*.dbnameoff.*f5`: `gb|KCW91010.1|KCNA`, which reports `gb|KCW91010.1|`, then
+    // `gb|KCW91010.1|` in the next batch, which NCBI searches in the first query's letters and
+    // shows as that one): the program reads the later query so by the find noted here
+    // (`KeptFind`), else LOSAT refuses it.
+    let later_own_id = batch == BatchOfFind::Later && !found.weak();
+    let later_handle = batch == BatchOfFind::Untold
+        && !found.weak()
+        && scopes.later_batch_holds(first, subject.alignment_id());
     let later_span = later_own_id.then(|| span.clone());
     let record = |holder| (run.record)(holder).map(|held| held.titles_read(titles_read()));
     let kept = several_kept_refused(named, run, batch);
@@ -3851,8 +3864,25 @@ pub(crate) fn check(
             run.protein,
             (named.of_several(), to),
         )
+        // A query that NCBI reads as an earlier one (`KeptFind`) is still a Bioseq of its own in
+        // the scope, whose record the caller may hold in the earlier one's view: refused where the
+        // walk of another handle of its own key ends at it.
+        .and_then(|holder| {
+            match crate::blastinput::query_batch::QueryScopes::repeat(Some(scopes), holder) {
+                Some(_) => Err(NotNoted::NoHolder),
+                None => Ok(holder),
+            }
+        })
     });
-    if noted == Some(Ok(())) && !later_own_id {
+    let find = match noted {
+        Some(Ok(holder)) if later_handle => {
+            scopes.find_to_keep(first, subject.alignment_id(), holder)
+        }
+        _ => None,
+    };
+    let unfollowed = later_own_id || (later_handle && find.is_none());
+    seen.finds_kept.extend(find);
+    if matches!(noted, Some(Ok(_))) && !unfollowed {
         if !earlier_batch(
             named,
             run,
@@ -3895,8 +3925,7 @@ pub(crate) fn check(
     // as the sequence itself (`own_record_of_another_batch`). A later batch's query found by the
     // Seq-align id itself is that only where no query that NCBI's scope holds at the sequence's
     // first lookup finds it (`FoundShown::held_at_first_lookup`), else NCBI searches that held
-    // query in its place, also where LOSAT notes the held find (`later_own_id`); of several
-    // queries it is none (`own_record_of_another_batch` takes one query's find).
+    // query in its place, also where LOSAT notes the held find (`later_own_id`).
     let held_takes_later = later_span.is_some_and(|span| {
         seen.held_at_first_lookup(
             (query, first),

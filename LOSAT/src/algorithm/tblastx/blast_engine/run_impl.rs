@@ -4644,7 +4644,8 @@ fn add_batch_to_scopes(
 /// (`xml_matrix`). Beside outfmt 5, the other formats of a database search keep one batch's
 /// scope: outfmt 5 finds a later batch's query (`QueryScopes::with_batch_starts`), and the
 /// description lines look a display id up in their batch's scope alone
-/// (`QueryScopes::with_batch_keys`).
+/// (`QueryScopes::with_batch_keys`). A call of outfmt 5 alone reads each batch by the finds of the
+/// reports before it (`BatchReports::keep_finds`).
 fn tblastx_query_scopes(
     args: &TblastxArgs,
     query_runs: &QueryRuns<'_>,
@@ -4652,7 +4653,9 @@ fn tblastx_query_scopes(
     outputs: &ReportOutputs<'_>,
     xml_matrix: Option<crate::report::blast_xml::matrix::XmlMatrixFailure>,
 ) -> Option<QueryScopes> {
-    use crate::blastinput::query_batch::{outfmts_describe_beside_xml, outfmts_have_xml};
+    use crate::blastinput::query_batch::{
+        outfmts_describe_beside_xml, outfmts_have_both_spans, outfmts_have_xml,
+    };
     let outfmts = || outputs.formats.iter().map(|format| format.outfmt);
     let xml = args.parse_deflines && outfmts_have_xml(outfmts());
     let strand = crate::algorithm::blastn::args::QueryStrand::from_option(&args.strand);
@@ -4669,6 +4672,7 @@ fn tblastx_query_scopes(
         .with_strand(strand)
         .with_xml_matrix_failure(xml_matrix)
         .with_batch_starts(!subject_records)
+        .with_finds_kept(!subject_records && xml && !outfmts_have_both_spans(outfmts()))
         .with_batch_keys(!subject_records && outfmts_describe_beside_xml(outfmts()))
     })
 }
@@ -5460,6 +5464,7 @@ fn run_batch_loop(
                 ordered,
                 prefetch_format,
             ));
+            reports.keep_finds();
             // The sequences that the batch reports, read once each where NCBI fetches them before
             // the batch's reports (`BlastFormatter_PreFetchSequenceData`, below), when a report
             // reads their letters, else their lengths alone (the index and the last byte of each):
@@ -6007,6 +6012,15 @@ struct BatchReports<'a> {
 }
 
 impl BatchReports<'_> {
+    /// The run's scopes keep the finds of the batch's check by which NCBI reads a later batch's
+    /// query (`QueryScopes::keep_finds`), which the loop reads after.
+    fn keep_finds(&self) {
+        let finds = self.seen.borrow_mut().take_finds_kept();
+        if let Some(scopes) = self.query_scopes.borrow_mut().as_mut() {
+            scopes.keep_finds(finds);
+        }
+    }
+
     /// Notes the finds of the batch just resolved whose found query's Bioseq the archive writes
     /// (`SubjectFinds::archived`, `archived`).
     fn note_archived(&self, finds: &crate::blastinput::query_batch::SubjectFinds) {

@@ -372,7 +372,7 @@ pub(crate) fn x_tbx_store() -> bool {
 }
 
 // No NCBI counterpart: LOSAT_X_STATS counters; they do not change any value NCBI computes.
-/// Records resolved with the table (`[0]`) and letter by letter (`[1]`, `LOSAT_X_TBXRESOLVE=0`).
+/// Records resolved with the table (`[0]`) and letter by letter (`[1]`, `=0`), once a query batch.
 static X_RESOLVED: [std::sync::atomic::AtomicU64; 2] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 

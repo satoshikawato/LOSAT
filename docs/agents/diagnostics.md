@@ -4053,7 +4053,7 @@ Rebuilding less:
   compares every cell of the table with the resolve and every frame of both walks). Class always, with no rule of
   its own (since #2430; `LOSAT_X_REACH` no longer records it): a record of A, C, G and T only copies its letters on
   either side, and a `-db` sequence is read from its stored codes. With `LOSAT_X_STATS` the run prints the records
-  resolved each way: `[X_STATS] TBXRESOLVE table= letters=`.
+  resolved each way, counted once per query batch: `[X_STATS] TBXRESOLVE table= letters=`.
   Found by the gate-gap audit's `-subject` packing item (line G, 2026-10-24): with the fruit fly genome FASTA as
   `-subject`, `translate` took 2.31 s against 0.91 s for the same genome as `-db` (`LOSAT_TIMING`, 3 transcripts,
   one thread), and `resolve_ncbi4na_base` plus its caller were 15 % of the cycles. Measured on the workstation

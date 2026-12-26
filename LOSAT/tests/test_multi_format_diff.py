@@ -71,6 +71,15 @@ class ErrorTextTests(unittest.TestCase):
     ALONE = {"5": result(1, b"", stderr=b"error of 5"), "0": result(1, b"", stderr=b"error of 0"),
              "6": result(0, b"b")}
 
+    # The list of kept calls is empty since PR #2285; its entries before it test the mechanism.
+    KEPT = {("scope.repeat.tblastn.find.batches", "[5,0]"): "0", ("scope.repeat.tblastn.find.onebatch", "[5,0]"): "0",
+            ("scope.repeat.blastx.find.onebatch", "[5,0]"): "0"}
+
+    def setUp(self):
+        patch = mock.patch.dict(diff.KEPT_ERROR_TEXT, self.KEPT)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def classes(self, formats, stderr, kept=None):
         multi = result(1, *([b""] * len(formats)), stderr=stderr)
         return [diff.classify(format, number, formats, self.ALONE, multi, kept)
@@ -84,6 +93,17 @@ class ErrorTextTests(unittest.TestCase):
         self.assertEqual(self.classes(("5", "0"), b"error of 0"), ["ERROR-TEXT", "BOTH-REFUSE"])
         self.assertEqual(self.classes(("6", "0", "5"), b"a third text"), ["COLLATERAL", "ERROR-TEXT", "BOTH-REFUSE"])
         self.assertIn("ERROR-TEXT", diff.STOP_CLASSES)
+
+    def test_the_posts_of_a_first_format_that_writes_alone_come_before_the_error(self):
+        # Rows db.hlb.bp.o3.b1 and db.hlb.ps.o3 (PRE_FETCH_SEQS_LIMIT=1), [15,7,...]: 15 alone writes and posts, 7 fails.
+        alone = {**self.ALONE, "15": result(0, b"c", stderr=b"post of 15\n")}
+        for stderr, first in ((b"post of 15\nerror of 0", "BOTH-REFUSE"), (b"error of 0", "ERROR-TEXT"),
+                              (b"another post\nerror of 0", "ERROR-TEXT"), (b"post of 15\nerror of 5", "ERROR-TEXT")):
+            multi = result(1, b"", b"", b"", stderr=stderr)
+            self.assertEqual(diff.classify("0", 1, ("15", "0", "5"), alone, multi), first, stderr)
+        # The posts of a later format, or of a first format that fails alone, are not the call's.
+        multi = result(1, b"", b"", stderr=b"post of 15\nerror of 0")
+        self.assertEqual(diff.classify("0", 0, ("0", "15"), alone, multi), "ERROR-TEXT")
 
     def test_a_kept_call_keeps_only_the_error_it_names(self):
         self.assertEqual(self.classes(("5", "0"), b"error of 0", kept="0"), ["ERROR-TEXT-KEPT", "BOTH-REFUSE"])
@@ -840,6 +860,23 @@ class NotRunTests(unittest.TestCase):
         self.assertEqual(skipped, {f"blastp ({diff.NOT_RUN_PROCESS})": 1,
                                    f"rpsblast ({diff.NOT_RUN_PROGRAM})": 1})
         self.assertIn(f"blastp ({diff.NOT_RUN_PROCESS}): 1", diff.summary([], skipped, 0))
+
+    def test_the_split_record_cells_run_the_record_set_lists(self):
+        # Line DBID hlb 2c, review rv2c3 N1: the db.hlb cells (O2 and O3, blastp and psiblast) run the lists whose
+        # throw answers give two record sets, with a table in a later set.
+        cases, _ = diff.manifest_cases({}, set(diff.PROGRAMS))
+        hlb = [case for case in cases if case.stem.startswith("db.hlb.")]
+        self.assertEqual({case.program for case in hlb}, {"blastp", "psiblast"})
+        for shape in ("multidb/xpP", "multidb/s95pP"):
+            self.assertTrue(any(shape in " ".join(case.argv) for case in hlb), shape)
+        for case in hlb:
+            for one in diff.RECORD_SET_LISTS:
+                self.assertIn(one, case.lists, case.stem)
+            # The rows db.hlb.px.* (PHI-BLAST's reports, item hlb-phiout) search with prefetch.
+            if not case.stem.startswith("db.hlb.px."):
+                self.assertIn("PRE_FETCH_SEQS_LIMIT", case.env, case.stem)
+        self.assertTrue(all(one not in case.lists for case in cases if not case.stem.startswith("db.hlb.")
+                            for one in diff.RECORD_SET_LISTS[2:]))
 
     def test_no_cwd_row_of_the_manifest_is_run(self):
         rows = [row for row in diff.fixtures.read_manifest()[1]

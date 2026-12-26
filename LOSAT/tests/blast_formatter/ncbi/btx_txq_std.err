@@ -1,0 +1,3 @@
+Error: NCBI C++ Exception:
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/objtools/alnmgr/alnmap.cpp", line 732: Error: (CAlnException::eInvalidDenseg) CAlnVec::x_GetSeqLeftSeg(): Invalid Dense-seg: Row 1 contains gaps only.
+

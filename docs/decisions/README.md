@@ -50,5 +50,8 @@ request:
 python3 -I LOSAT/tests/check_decision_fragments.py --root . --base "$(git merge-base HEAD origin/dev)" --pr <n>
 ```
 
+A pull request that merges `main` into dev brings the fragments of `main`'s pull requests; they pass
+with the content they have on `main` (`--main origin/main`; CI passes it).
+
 Without `--base` it checks only the fragments' names and the form of the Product Decision
 fragments. `python3 scripts/line_ids.py check` reads the rows of `LINE_IDS.md` and of `LINE_IDS.d/`.

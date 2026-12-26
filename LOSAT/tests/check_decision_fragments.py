@@ -21,7 +21,10 @@ Checks:
   record's file is next to it.
 - b. With `--base <commit> --pr <number>` (a pull request into dev; CI passes the first parent of
   the merge commit it checked out): every fragment that is not at the base is named `<number>.md`,
-  and the main files take no new entry. For each Product Decision record at the base, the header's
+  or is a file that `--main <commit>` holds with the same content (the pull request merges `main`
+  into dev, and the fragment came with a pull request into `main`; CONTRIBUTING.md, "Changes that
+  go to `main` first"), and the main files take no new entry. For each Product Decision record at
+  the base, the header's
   `- Date:` field (its version list) may not hold more version entries, more exception
   introductions (`exception N,`) or more lines than at the base; check_pd_numbers.py's functions
   read it. Its body, from its first heading (`## ` to `###### `) on, may not hold more such
@@ -38,10 +41,11 @@ Checks:
   the form of the main files (`exception 42,`).
 
 Without `--base` (a push to dev, a plain local run) only a and c run; on a branch,
-`--base "$(git merge-base HEAD origin/dev)" --pr <number>` runs b as CI does. The check reads the
-base with `git ls-tree` and `git show` and never fetches.
+`--base "$(git merge-base HEAD origin/dev)" --pr <number>` runs b as CI does (with
+`--main origin/main` when the branch merges `main`). The check reads the base and `main` with
+`git ls-tree` and `git show` and never fetches.
 
-Usage: check_decision_fragments.py [--root DIR] [--base COMMIT --pr NUMBER]
+Usage: check_decision_fragments.py [--root DIR] [--base COMMIT --pr NUMBER [--main COMMIT]]
 Exit status 0 when every check passes, 1 otherwise (one `::error` line per finding).
 """
 
@@ -208,11 +212,12 @@ def check_pd_fragment(root: Path, display: Path) -> list[Finding]:
 
 
 class Base:
-    """A pull request's base commit, read with `git ls-tree` and `git show` only."""
+    """A pull request's base commit, or `main`'s, read with `git ls-tree` and `git show` only."""
 
-    def __init__(self, root: Path, sha: str) -> None:
+    def __init__(self, root: Path, sha: str, option: str = "--base") -> None:
         self.root = root
         self.sha = sha
+        self.option = option
 
     def git(self, *args: str) -> subprocess.CompletedProcess[bytes]:
         return subprocess.run(["git", "-C", str(self.root), *args], capture_output=True, check=False)
@@ -220,7 +225,7 @@ class Base:
     def check(self) -> None:
         if self.git("cat-file", "-e", f"{self.sha}^{{commit}}").returncode != 0:
             raise ValueError(
-                f"--base {self.sha}: no such commit in {self.root} (fetch it first: "
+                f"{self.option} {self.sha}: no such commit in {self.root} (fetch it first: "
                 f"git fetch --no-tags --depth=1 origin {self.sha})"
             )
 
@@ -235,6 +240,11 @@ class Base:
                 f"{listed.stderr.decode('utf-8', 'replace').strip()}"
             )
         return {name for name in listed.stdout.decode("utf-8").split("\0") if name}
+
+    def holds(self, path: Path) -> bool:
+        """Whether the commit has the file with the content that it has in the working tree."""
+        shown = self.git("show", f"{self.sha}:{path.as_posix()}")
+        return shown.returncode == 0 and shown.stdout == (self.root / path).read_bytes()
 
     def text(self, path: Path) -> str:
         shown = self.git("show", f"{self.sha}:{path.as_posix()}")
@@ -315,7 +325,7 @@ def table_rows(text: str) -> list[tuple[int, str]]:
 
 
 def check_base(
-    root: Path, base: Base, number: int, fragments: list[tuple[Path, Path]]
+    root: Path, base: Base, number: int, fragments: list[tuple[Path, Path]], main_tip: Base | None
 ) -> list[Finding]:
     """Check b."""
     findings: list[Finding] = []
@@ -323,13 +333,16 @@ def check_base(
     own = f"{number}.md"
     for directory, display in fragments:
         if display.as_posix() not in at_base and display.name != own:
+            if main_tip is not None and main_tip.holds(display):
+                continue
             findings.append(
                 Finding(
                     display,
                     None,
                     f"this pull request adds the fragment {display.name}; its fragments are named "
                     f"{own} ({README[directory]}); if it is the fragment of a pull request this one "
-                    f"is built on, merge that one first",
+                    f"is built on, merge that one first; one that comes with a merge of `main` "
+                    f"has the content that it has on `main`",
                 )
             )
 
@@ -408,13 +421,15 @@ def check_base(
     return findings
 
 
-def check_root(root: Path, base: Base | None = None, number: int | None = None) -> list[Finding]:
+def check_root(
+    root: Path, base: Base | None = None, number: int | None = None, main_tip: Base | None = None
+) -> list[Finding]:
     findings, fragments = check_names(root)
     for directory, display in fragments:
         if directory == PD_DIR:
             findings.extend(check_pd_fragment(root, display))
     if base is not None and number is not None:
-        findings.extend(check_base(root, base, number, fragments))
+        findings.extend(check_base(root, base, number, fragments, main_tip))
     return findings
 
 
@@ -430,19 +445,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--base", metavar="COMMIT", help="a pull request's base commit (with --pr)")
     parser.add_argument("--pr", metavar="NUMBER", type=positive, help="the pull request's number")
+    parser.add_argument("--main", metavar="COMMIT", help="`main`, whose fragments a merge of it brings")
     args = parser.parse_args(argv)
     if (args.base is None) != (args.pr is None):
         parser.error("--base and --pr go together")
-    base = None
+    if args.main is not None and args.base is None:
+        parser.error("--main goes with --base and --pr")
+    base = main_tip = None
     if args.base is not None:
         base = Base(args.root, args.base)
         try:
             base.check()
+            if args.main is not None:
+                main_tip = Base(args.root, args.main, "--main")
+                main_tip.check()
         except ValueError as error:
             print(f"::error::{error}")
             return 1
     try:
-        findings = check_root(args.root, base, args.pr)
+        findings = check_root(args.root, base, args.pr, main_tip)
     except ValueError as error:
         print(f"::error::{error}")
         return 1

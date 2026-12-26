@@ -55,7 +55,8 @@ git switch --no-track -c <prefix>/<topic> origin/dev   # fix, feature, perf, doc
 - `~/.cargo/config.toml` on the Linux machine builds the dev and test profiles with line tables
   only and no incremental cache (a full `cargo test --no-run`, default and `--all-features`:
   5.0 GB -> 1.7 GB, same build time); release is unchanged. Do not override it.
-- `cargo test --all-features` needs `LOSAT_BLASTX_WORKER_LOG` set to a writable file, as in CI.
+- `cargo test --all-features` runs without `LOSAT_BLASTX_WORKER_LOG`; CI sets it to test the worker
+  log too.
 - The integration tests are eight binaries. `--test <suite> <file>::` runs one file. A new file under
   `LOSAT/tests/` goes into its program's suite root `LOSAT/tests/suites/<program>.rs` (`common` for the
   command line, the output formats and the shared parts); `tests/suite_layout.rs` checks it. A file

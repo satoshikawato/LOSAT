@@ -168,11 +168,12 @@ Before opening a PR, please check:
 ## Branches and auto-merge
 
 - `dev` is the integration branch. Work branches start from `origin/dev` and their pull requests target `dev`.
-- `dev` goes to `main` once a week, in one pull request from a branch `promote/<date>` at a `dev` commit (a promotion with no change of its own). From the promotion of v0.2.0 on, a session of the engineering-quality line (or, when none runs, the release line) opens it on Tuesday (JST):
-  1. Pick the newest `dev` commit whose `ci.yml` run passed: the run that Dev head (`.github/workflows/dev-head.yml`) started, or a push run. Do not promote a commit whose run failed or is still running. The release `web-engine` must hold the web engine of that commit before the merge, or https://losat.app is not published; if it is missing, start its build on `promote/<date>` after step 2 ([web/deploy/README.md](web/deploy/README.md), "Before a merge into `main`").
+- `dev` goes to `main` once a week, in one pull request from a branch `promote/<date>` at a `dev` commit (a promotion with no change of its own). From the promotion of v0.2.0 on, a session of the release line opens it on Tuesday (JST):
+  1. Pick the newest `dev` commit that has every change of `main` (`python3 scripts/check_main_in_dev.py --dev <sha> --max-hours 0`) and whose `ci.yml` run passed: the run that Dev head (`.github/workflows/dev-head.yml`) started, or a push run. Do not promote a commit whose run failed or is still running. The release `web-engine` must hold the web engine of that commit before the merge, or https://losat.app is not published; if it is missing, start its build on `promote/<date>` after step 2 ([web/deploy/README.md](web/deploy/README.md), "Before a merge into `main`").
   2. `git push origin <sha>:refs/heads/promote/<YYYY-MM-DD>` and `gh pr create --draft --base main --head promote/<YYYY-MM-DD>`. The body lists the pull requests merged into `dev` since the last promotion (`git log --first-parent --merges <last promotion>..<sha>`).
   3. The repository owner marks it ready. `platform checks result` runs the pull-request set (every `outputs (<id>)` job, the compare job and every `cargo test (<id>)` job), and auto-merge merges the pull request when it and the other required checks pass, unless the pull request changes `.github/` or has 3,000 or more changed files, in which case a maintainer merges it or dispatches Auto-merge on `main`.
   4. The push to `main` runs the full set of platform checks (five platforms) when the engine, the Cargo files or the workflow changed, as they do in a promotion. With the weekly run (Sunday 19:23 UTC) these are the two full-set runs that the switch lifetime rule counts (`AGENTS.md`, "Lifetime").
+- Between promotions a change reaches `main` only as described in "Changes that go to `main` first" below.
 - After the promotion is merged, the same session checks which switches graduate (on `dev` for 7 days and in two passing full-set runs after reaching `main`) and opens one pull request per graduation, into `dev`.
 - Pull requests of this repository get auto-merge (merge commit) when they are opened as ready or marked ready for review (`.github/workflows/auto-merge.yml`), except Dependabot's pull requests into `main` (its security updates), which the repository owner merges or closes (Owner, 2026-12-05), and pull requests that change `.github/` or have 3,000 or more changed files (a maintainer merges them or dispatches Auto-merge on `main`). A pull request opened or marked ready with a merge conflict starts no run of that workflow: once the conflict is resolved, turn auto-merge on with `gh pr merge --auto --merge <number>`.
 - A pull request into `dev` merges when `rust`, `fast output regressions` and `web result` pass. The pull request into `main` merges when those and `platform checks result` pass (the rulesets are set by the repository owner).
@@ -184,3 +185,24 @@ Before opening a PR, please check:
 - Draft pull requests are not merged; mark one ready to turn auto-merge on, except for a pull request that changes `.github/` or has 3,000 or more changed files (a maintainer merges it or dispatches Auto-merge on `main`).
 - Turn it off for one pull request with "Disable auto-merge" on its page.
 - A push that changes the pull request's files under `.github/` after auto-merge was turned on turns it off (`.github/workflows/auto-merge-recheck.yml`; Owner, 2026-12-21): a maintainer reviews the change and turns it on again. Other pushes leave it on, also on a pull request that changes `.github/`.
+
+### Changes that go to `main` first
+
+`dev` is to have every change of `main`, apart from the last day's, in its history, so that a promotion has nothing to resolve.
+
+- These changes go to `main` before the promotion, each in one pull request; everything else waits for it:
+  - a change that the repository owner names for `main`;
+  - the texts and figures of a release, and after its tag a fix that changes `.github/` only (`RELEASE.md`, "Release checklist" and "Publish");
+  - a security update by Dependabot.
+- The branch starts from `origin/main`, with `--base main`:
+  - a change that `dev` does not have gets no second pull request into `dev`;
+  - a change that `dev` already has is carried over with `(port of #<n>)` in the title. Open it as a draft as soon as the change is meant for `main`: the open pull request is the reminder. While `main` is frozen for a release (`RELEASE.md`, "Publish"), no port is merged.
+- Whoever made the pull request marks it ready, and auto-merge merges it; one that changes `.github/` waits for a maintainer, as does Dependabot's.
+- Within a day of the merge, whoever made the pull request merges `main` into `dev` (for Dependabot's, or when its maker works no longer, the release line does): a branch from `origin/dev`, `git merge --no-ff --no-commit origin/main`, the commit, and a pull request into `dev`. One such merge covers every change that `main` got until then.
+  - For a port, `dev`'s side is the right one, also in files that merge without a conflict: read `git diff origin/dev` before the commit.
+  - A change that `dev` must not have is merged all the same and undone in that merge.
+  - A decision fragment that came with a pull request into `main` keeps its name and content (`LOSAT/tests/check_decision_fragments.py --main`).
+  - When the merge changes `.github/`, a maintainer merges it, so mark it ready the same day.
+  - A cherry-pick or a squash does not do: the histories stay apart and the next merge meets the same conflicts again.
+- A promotion of a commit that has every change of `main` needs no such merge: its commit on `main` has the files of that `dev` commit.
+- `.github/workflows/main-release-state.yml` runs `scripts/check_main_in_dev.py` every day, which fails while `main` holds a change for more than 24 hours that `dev` does not have, and names its pull request.

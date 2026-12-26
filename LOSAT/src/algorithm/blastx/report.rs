@@ -1500,22 +1500,27 @@ pub(super) fn pairwise_hits(
 // by the row's width (three nucleotides a residue here), counted from the segment's end on the
 // minus strand.
 /// The outfmt 0 query row `row` of a display alignment (`DisplayAlignment::qseq`, of the 1-based
-/// record positions `ends`, `qstart` and `qend`, on the frame `frame`) with its masks in lower
-/// case, which it sets as row 0 of `masks` (`HspMasks`, the rows' builder's, which keeps its
-/// buffers from row to row): the query's masks of the row's frame (`query_masks`, `masks_by_frame`;
-/// record positions) at the row's columns of `x_FillLocList` (`query_anchored::fill_row_loc_list`:
-/// the row's nucleotides from its first to its last, three a residue, on the strand of its ends,
-/// `LocRow::of_ends`), in the masks' order, which `x_OutputSeq` puts in lower case. A mask of
-/// another frame never shows on the row (`x_OutputSeq` passes over it), so the row does not hold
-/// it. The row comes back so, as the hit records that the library API and LOSAT Web hand out show
-/// it. An HSP without query letters (an ungapped HSP of length 0, `-window_size 0`) has no mask.
-/// `subject` is the subject's row where the rows' Seq-ids match: a mask that misses the query's row
-/// and meets the subject's range goes to its columns (`x_FillLocList` takes the first row whose id
-/// matches, line RG-KB item 12d).
+/// record positions `ends`, `qstart` and `qend`, shown on the frame `frame`) with its masks in
+/// lower case, which it sets as row 0 of `masks` (`HspMasks`, the rows' builder's, which keeps
+/// its buffers from row to row): the query's masks of the row's shown frame (`query_masks`,
+/// `masks_by_frame`; record positions) at the row's columns of `x_FillLocList`
+/// (`query_anchored::fill_row_loc_list`: the row's nucleotides from its first to its last, three
+/// a residue, on the strand of its ends, `LocRow::of_ends`), in the masks' order, which
+/// `x_OutputSeq` puts in lower case. The shown frame is the row's but on a minus row past the end
+/// of blast_formatter's query record read now shorter than the one searched
+/// (`report::pairwise::shown_frame`), whose masks are those of that frame. A mask of another
+/// frame never shows on the row (`x_OutputSeq` passes over it), so the row does not hold it. The
+/// row comes back so, as the hit records that the library API and LOSAT Web hand out show it. An
+/// HSP without query letters (an ungapped HSP of length 0, `-window_size 0`) has no mask. A `-`
+/// at a column of `stored` (`PairwiseHit::query_stored_gaps`: a column where the row has letters
+/// that its Bioseq does not give, as blast_formatter's protein Bioseq of a query row past its
+/// end) is a residue of the row. `subject` is the subject's row where the rows' Seq-ids match: a
+/// mask that misses the query's row and meets the subject's range goes to its columns
+/// (`x_FillLocList` takes the first row whose id matches, line RG-KB item 12d).
 fn query_row_masks<R: Fn(usize) -> bool>(
     row: String,
     ends: (usize, usize),
-    frame: i8,
+    (frame, stored): (i8, &crate::report::row_letters::ColumnRuns),
     query_masks: &[(i8, MaskSeek<u32>)],
     subject: Option<crate::report::query_anchored::LocRow<'_, R>>,
     masks: &mut crate::report::query_anchored::HspMasks,
@@ -1532,11 +1537,13 @@ fn query_row_masks<R: Fn(usize) -> bool>(
     let letters = row.as_bytes();
     // The row's range and strand are those of its ends (`LocRow::of_ends`): the search
     // (`query_endpoints`) and blast_formatter (`hsp_core`) write a minus frame's ends down from
-    // the high end, so their direction is the frame's sign. An archive's row of no strand (frame
-    // 0, which NCBI's programs do not write) is a plus-strand row, as `IsPositiveStrand` reads it.
+    // the high end, so their direction is the frame's sign, also on a minus row past the end of
+    // blast_formatter's record, where the shown frame `frame` (-1, 0 or +1) picks only the masks. An
+    // archive's row of no strand (frame 0, which NCBI's programs do not write) is a plus-strand
+    // row, as `IsPositiveStrand` reads it. A stored `-` is a residue of the query (in order).
     let query_row = crate::report::query_anchored::LocRow::of_ends(
         letters,
-        |column: usize| crate::report::query_anchored::holds_residue(letters[column]),
+        crate::report::query_anchored::shown_residue(letters, stored),
         ends,
         3,
     );
@@ -1562,8 +1569,10 @@ fn query_row_masks<R: Fn(usize) -> bool>(
 
 /// One row's step of the pairwise rows' masks, as BLASTX's search (`pairwise_hits`) and
 /// blast_formatter take it: the hit's query row of its record positions (`q_start`, `q_end`) and
-/// frame with its masks in lower case (`query_row_masks`, through the subject's row where `pair`
-/// says the rows' Seq-ids match); the rows' one `HspMasks` (`row_masks`) is cleared at each row
+/// frame with the masks of its shown frame in its record of `query_length` nucleotides
+/// (`PairwiseHit::shown_query_frame`; the search's row lies inside its record, where it is the
+/// row's frame) in lower case (`query_row_masks`, through the subject's row where `pair` says the
+/// rows' Seq-ids match); the rows' one `HspMasks` (`row_masks`) is cleared at each row
 /// under `-html`, where the row's masks then go to `html_masks` (the rows' order). The lists are
 /// otherwise left to the next row (`query_anchored::output_seq`).
 #[inline]
@@ -1592,12 +1601,12 @@ pub(crate) fn lower_row_masks(
                 1,
             )
         });
-    if let Some(frame) = hit.query_frame {
+    if let Some(shown) = hit.shown_query_frame(hit.hit.query_length) {
         if let Some(row) = hit.query_seq.take() {
             hit.query_seq = Some(query_row_masks(
                 row,
                 (hit.hit.q_start, hit.hit.q_end),
-                frame,
+                (shown, &hit.query_stored_gaps),
                 query_masks,
                 subject_row,
                 row_masks,

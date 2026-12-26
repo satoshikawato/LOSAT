@@ -1,0 +1,89 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>TBLASTX 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: n.fa
+           5 sequences; 1,000 total letters
+
+
+
+<b>Query=</b> AB000012.1 accession hit
+
+Length=150
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value   N
+
+<a title="Show report for AB000012.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB000012.1?report=genbank&log$=nucltop&blast_rank=1&RID=" >AB000012.1 </a>accession hit                                              <a href=#AB000012.1>427</a>     4e-124  1
+SRA:srahit sra hit                                                    <a href=#SRA:srahit>239</a>     2e-67   1
+nowhere plain hit                                                     <a href=#nowhere>237</a>     5e-67   1
+subjA local hit                                                       <a href=#subjA>235</a>     3e-66   1
+fill1 filler one                                                      <a href=#fill1>16.2</a>    2.7     1
+
+
+
+For reading frame +1 of query sequence:
+
+For reading frame +2 of query sequence:
+
+For reading frame +3 of query sequence:
+
+For reading frame -1 of query sequence:
+
+AB000012.1  1    KVCSAAIIAVP*QHSSGSLNDWGPTAP*KHAPEHVSQEKGATLHPLRMVG----------  180
+srahit      399                                 -----------------------------  313
+nowhere     399                                   ---------------------------  319
+subjA       399                                 -----------------------------  313
+
+AB000012.1  181  ------<font color="#000000">----------</font>--------------------------------------------  360
+srahit      312  ------------------------------------------------------------  133
+nowhere     318  ------------------------------------------------------------  139
+subjA       312  ------------------------------------------------------------  133
+
+AB000012.1  361  ----------------------------------------------  498
+srahit      132  -------------                                   94
+nowhere     138  -------------                                   100
+subjA       132  -------------                                   94
+
+For reading frame -2 of query sequence:
+
+AB000012.1  96   *ACFTGKGSYI  128
+fill1       327  DVVRASCDNCS  295
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 102200
+
+
+  Database: n.fa
+    Posted date:  Dec 8, 2026  12:01 PM
+  Number of letters in database: 1,000
+  Number of sequences in database:  5
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

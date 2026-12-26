@@ -5160,3 +5160,66 @@ bfsh_vsolo_sorthits4h	-archive in/bfsh_vsolo.asn -sorthits 4 -html
 bfsh_vsolo_1sorthits4	-archive in/bfsh_vsolo.asn -outfmt 1 -sorthits 4
 bfsh_vsolo_sorthsps2	-archive in/bfsh_vsolo.asn -sorthsps 2
 bfsh_vsolo_sorthsps4	-archive in/bfsh_vsolo.asn -sorthsps 4
+# Rows of item 6i (agent 6I-4 of ad-RG-F3-71, 2026-12-08; remaining-gaps-20261112/F/f3/impl_6i.md): tblastn and tblastx archives whose database was rebuilt so that an OID now holds a shorter sequence than the one the search aligned. The archives in/6i_{tn150,tn151,tnc,tnd,tng,txg,tx150}.asn are NCBI BLAST+ 2.17.0's own searches (tblastn, tblastx; -outfmt 11, twice, identical, rc 0) with the database name of the search (db/n) renamed to the rebuilt database in/db/6i_{t150,t151,c400,d150,g396} (its only edit); each database was made by NCBI's makeblastdb (6i_d150 with -parse_seqids) from the search's FASTA with the hit subject of OID 2 cut to 150, 151, 400 and 396 nt (6i_t150, 6i_t151, 6i_c400, 6i_g396), and for 6i_d150 every 500-nt hit subject (OIDs 1-4: subjA, nowhere, SRA:srahit, AB000012.1) cut to 150 nt, the filler fill1 left at its 400 nt (remaining-gaps-20261112/F/f3/tmp/6i1/tools/gen6i.py and tmp/6i4/tools/mk6i.py). NCBI's blast_formatter (the official release build on the local machine, under unshare -rn) ran twice on each row with identical bytes and rc 0, and the bytes equal those of the same cells of the investigation (tmp/6i1/ncbi) but for the database's posted date: a translated row read past the current end shows '-' for the letters it does not reach, its frame from the current length (no Frame line for frame 0); a row whose read ends inside a codon is the 'Sequence with id ... no longer exists in database...alignment skipped' line at -outfmt 0 and drops its reading-frame group at -outfmt 1 to 4.
+6i_tn150_0	-archive in/6i_tn150.asn -outfmt 0
+6i_tn150_0h	-archive in/6i_tn150.asn -outfmt 0 -html
+6i_tn150_1	-archive in/6i_tn150.asn -outfmt 1
+6i_tn151_0	-archive in/6i_tn151.asn -outfmt 0
+6i_tn151_1	-archive in/6i_tn151.asn -outfmt 1
+6i_tnc_0	-archive in/6i_tnc.asn -outfmt 0
+6i_tnc_0s2	-archive in/6i_tnc.asn -outfmt 0 -sorthsps 2
+6i_tnd_0	-archive in/6i_tnd.asn -outfmt 0
+6i_tng_0	-archive in/6i_tng.asn -outfmt 0
+6i_txg_0	-archive in/6i_txg.asn -outfmt 0
+6i_txg_1	-archive in/6i_txg.asn -outfmt 1
+6i_tx150_0	-archive in/6i_tx150.asn -outfmt 0
+6i_tx150_1	-archive in/6i_tx150.asn -outfmt 1
+# Rows from 6i_qx_1 on (item 6i, agent 6I-5b of ad-RG-F3-71, 2026-12-08; remaining-gaps-20261112/F/f3/impl_6i.md): in/6i_qx.asn is NCBI BLAST+ 2.17.0's own tblastx search (-outfmt 11, rc 0) whose -query is the accession AB000012.1 read from its database (the database of in/6i_tnd.asn's search, made with -parse_seqids; NCBI read it through a registry file naming that database as its data loader), so its query is a seq-loc-list of 0..499 on AB000012.1; the database name of the search (db/n) is renamed to in/db/6i_d150 (its only edit), where the query's record, as the subject's, now holds 150 nt (remaining-gaps-20261112/F/f3/tmp/6i5/tools/mk6i5.py). NCBI's blast_formatter (the official release build on the local machine, under unshare -rn, no registry file) ran twice on each row with identical bytes and rc 0: a minus query row past the current end of the query shows '-' for the letters it does not reach and sits in the reading-frame group of its frame from the current length (-outfmt 1), and the query's masks keep their html colour over those '-' columns (-outfmt 0 -html); 6i_tnd_0h is the -html heading rank (blast_rank) of a subject after subjects whose every alignment is skipped.
+6i_qx_1	-archive in/6i_qx.asn -outfmt 1
+6i_qx_0h	-archive in/6i_qx.asn -outfmt 0 -html
+6i_tnd_0h	-archive in/6i_tnd.asn -outfmt 0 -html
+# Rows from 6i_tnd_B_0 on (item 6i, review R-6I-1b of PR #1997, 2026-12-08, and agent 6I-R2 of ad-RG-F3-93, 2026-12-23; remaining-gaps-20261112/F/f3/tmp/r6i1/REVIEW.md M2 and L1): in/6i_tnd_B.asn and in/6i_tnd_C.asn are in/6i_tnd.asn with its Seq-aligns reordered by hand (the review's r6i1/p5/tnd_B.asn and tnd_C.asn). 6i_tnd_B: the "nowhere" run is nowhere#2, nowhere#3, then nowhere#1 renamed lcl|NOWHERE, the HSP whose row ends inside a codon past the current end of the in/db/6i_d150 record: its skip line names that Seq-align's own id text (NOWHERE). 6i_tnd_C: the Seq-aligns nowhere#2, AB000012#1 (skipped), nowhere#3, AB000012#2, fill1: no subject heading after the skipped Seq-align (the subject before it stays the previous one), and the -html heading ranks count no subject whose every alignment is skipped. NCBI's blast_formatter (the official release build on the local machine, under unshare -rn) ran twice on each row with identical bytes and rc 0, on 2026-12-08 and again on 2026-12-23 with the same bytes.
+6i_tnd_B_0	-archive in/6i_tnd_B.asn -outfmt 0
+6i_tnd_B_0h	-archive in/6i_tnd_B.asn -outfmt 0 -html
+6i_tnd_C_0	-archive in/6i_tnd_C.asn -outfmt 0
+6i_tnd_C_0h	-archive in/6i_tnd_C.asn -outfmt 0 -html
+# Rows from 6i_bxp_0 on (item 6i, review R-6IR-1 H1 of PR #1997 and agent 6I-R4 of ad-RG-F3-94, 2026-12-23; remaining-gaps-20261112/F/f3/tmp/r6ir/REVIEW.md H1): in/6i_bxp.asn is NCBI BLAST+ 2.17.0's own blastx search (-outfmt 11, rc 0), blastx -query XP_000001.1 -db db/p -outfmt 11, whose query NCBI read through a registry file (.ncbirc DATA_LOADERS=blastdb, BLASTDB_NUCL_DATA_LOADER naming a -parse_seqids nucleotide database that holds the 500 nt of AB000012.1 as ref|XP_000001.1|), so that its query is a seq-loc-list 0..499 on XP_000001.1; its subject database name db/p edited by hand to in/db/6i_bxp. in/db/6i_bxp (makeblastdb -dbtype prot -parse_seqids -title p.fa from the review's r6ir/bxp/mk/p.fa) holds three records, all hits: the 60-residue protein ref|XP_000001.1| (also the query's Bioseq, its self hit) and m1, f1; blast_formatter reads only it (the archive's subject database), where NCBI's scope finds the query's Bioseq the 60-residue protein: a hand-made input, not normal use. NCBI's bytes: two runs on the local machine (offline, unshare -rn), identical, rc 0, empty stderr.
+6i_bxp_0	-archive in/6i_bxp.asn -outfmt 0
+6i_bxp_0h	-archive in/6i_bxp.asn -outfmt 0 -html
+6i_bxp_1	-archive in/6i_bxp.asn -outfmt 1
+6i_bxp_1h	-archive in/6i_bxp.asn -outfmt 1 -html
+6i_bxp_2	-archive in/6i_bxp.asn -outfmt 2
+6i_bxp_3	-archive in/6i_bxp.asn -outfmt 3
+6i_bxp_4	-archive in/6i_bxp.asn -outfmt 4
+# Rows from 6i_bxp171_1 on (item 6i, review R-6IR-2 L4 of PR #1997 and agent 6I-R5 of ad-RG-F3-94, 2026-12-23; remaining-gaps-20261112/F/f3/tmp/r6ir2/REVIEW.md L4): they guard decision D6IR4-2, a minus query row of a protein Bioseq read reversed without complement (no 6i_bxp row reads letters there: its minus rows 170..21 lie past the 60 residues). in/6i_bxp171.asn is in/6i_bxp.asn with its subject database name edited by hand to in/db/6i_bxp171 (its only edit). in/db/6i_bxp171 (makeblastdb -dbtype prot -parse_seqids -title p.fa from the review's r6ir2/bxp/v171/mk/p.fa) holds the same three records as in/db/6i_bxp but ref|XP_000001.1| lengthened to 171 residues, so that the query's minus rows read the protein's letters (-outfmt 1: XP_000001.1  50  LLKGGWEFFIYHLERKRHFMWMCWWCDVYG  21, residues 21-50 reversed): a hand-made input, not normal use. NCBI's bytes: two runs on the local machine (offline, unshare -rn), identical, rc 0, empty stderr.
+6i_bxp171_1	-archive in/6i_bxp171.asn -outfmt 1
+6i_bxp171_1h	-archive in/6i_bxp171.asn -outfmt 1 -html
+# Rows from 6i_qu_0 on (item 6i, review R-6IR-5 H1 of PR #2300 and agent 6I-R8 of ad-RG-F3-97, 2026-12-24; remaining-gaps-20261112/F/f3/tmp/s97/r6ir5/REVIEW.md H1): a translated query row of neither strand (its Std-segs' query strand `unknown`) is grouped at -outfmt 1 to 4 under the minus frame of its high end in the query's Bioseq, which past the Bioseq's end is -1, 0 or +1 (frame 0: in no group), and shown at -outfmt 0 in the plus frame of its low end. The archives are hand edits by remaining-gaps-20261112/F/f3/tmp/s97/r6ir5/probe/edit.py (`edit.py <in> <out> unknown <mode>`: the query strand of the Std-segs of every Seq-align, or with mode minus of those whose query strand is minus, set to `unknown`): in/6i_qu.asn = in/6i_qx.asn, mode minus (its 20 minus query rows; database in/db/6i_d150, where the query AB000012.1 now holds 150 nt); in/6i_qua.asn = in/6i_qx.asn, mode all; in/6i_bxu.asn = in/6i_bxp.asn, mode minus (its one minus query row, 20..469, past the 60 residues of the protein Bioseq that NCBI's scope finds); in/6i_bxua.asn = in/6i_bxp.asn, mode all (NCBI's frames +1, 0, 0, 0: three HSPs in no group); in/6i_qfu.asn = in/6i_qu.asn with its subject database name edited by hand to in/db/6i_qfu (its only other edit), the control with the row inside the record (grouped under -1 to -3 as before the change): in/db/6i_qfu is NCBI BLAST+ 2.17.0 makeblastdb -in n.fa -dbtype nucl -parse_seqids from remaining-gaps-20261112/F/f3/tmp/6i1/fa/d_orig/n.fa (AB000012.1 of 500 nt, as the search of in/6i_qx.asn read it). Hand-made inputs, not normal use. NCBI's bytes: the official release build on the local machine, two runs per row (offline, unshare -rn, 2026-12-24 07:27-07:28 JST), identical, rc 0, empty stderr.
+6i_qu_0	-archive in/6i_qu.asn -outfmt 0
+6i_qu_0h	-archive in/6i_qu.asn -outfmt 0 -html
+6i_qu_1	-archive in/6i_qu.asn -outfmt 1
+6i_qu_1h	-archive in/6i_qu.asn -outfmt 1 -html
+6i_qu_2	-archive in/6i_qu.asn -outfmt 2
+6i_qu_3	-archive in/6i_qu.asn -outfmt 3
+6i_qu_4	-archive in/6i_qu.asn -outfmt 4
+6i_qua_0	-archive in/6i_qua.asn -outfmt 0
+6i_qua_1	-archive in/6i_qua.asn -outfmt 1
+6i_qua_2	-archive in/6i_qua.asn -outfmt 2
+6i_qua_3	-archive in/6i_qua.asn -outfmt 3
+6i_qua_4	-archive in/6i_qua.asn -outfmt 4
+6i_bxu_0	-archive in/6i_bxu.asn -outfmt 0
+6i_bxu_0h	-archive in/6i_bxu.asn -outfmt 0 -html
+6i_bxu_1	-archive in/6i_bxu.asn -outfmt 1
+6i_bxu_1h	-archive in/6i_bxu.asn -outfmt 1 -html
+6i_bxu_2	-archive in/6i_bxu.asn -outfmt 2
+6i_bxu_3	-archive in/6i_bxu.asn -outfmt 3
+6i_bxu_4	-archive in/6i_bxu.asn -outfmt 4
+6i_bxua_0	-archive in/6i_bxua.asn -outfmt 0
+6i_bxua_1	-archive in/6i_bxua.asn -outfmt 1
+6i_bxua_1h	-archive in/6i_bxua.asn -outfmt 1 -html
+6i_bxua_2	-archive in/6i_bxua.asn -outfmt 2
+6i_bxua_3	-archive in/6i_bxua.asn -outfmt 3
+6i_bxua_4	-archive in/6i_bxua.asn -outfmt 4
+6i_qfu_0	-archive in/6i_qfu.asn -outfmt 0
+6i_qfu_1	-archive in/6i_qfu.asn -outfmt 1
+6i_qfu_2	-archive in/6i_qfu.asn -outfmt 2

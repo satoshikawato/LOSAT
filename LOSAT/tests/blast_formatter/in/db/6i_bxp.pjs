@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "6i_bxp",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "p.fa",
+  "number-of-letters": 370,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-23T14:37:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49994,
+  "bytes-to-cache": 486,
+  "files": [
+    "6i_bxp.pdb",
+    "6i_bxp.phr",
+    "6i_bxp.pin",
+    "6i_bxp.pog",
+    "6i_bxp.pos",
+    "6i_bxp.pot",
+    "6i_bxp.psq",
+    "6i_bxp.ptf",
+    "6i_bxp.pto"
+  ]
+}

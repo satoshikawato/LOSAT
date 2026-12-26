@@ -1,0 +1,92 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: n.fa
+           3 sequences; 1,216 total letters
+
+
+
+Query= qn test nucleotide query
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+s3 hit three                                                          136     5e-59  2
+s2 filler two                                                         15.7    1.2    1
+s1 filler one                                                         14.4    3.2    1
+
+
+
+For reading frame +1 of query sequence:
+
+Query_1  1    MFHRKRELHYIHFEWSGKLLQFEIPKPPNYAHMVHHDWAFVAHGACIPNCFAMNQAKCDE  180
+2        61   ...W.G..E..QY...WYS..................L.......*P.FW.           213
+2        346                                                    ..........  375
+1        18                                 ..LYNI..                        41
+0        379                             .T.PTYSC*E.TSL.RSR.                323
+
+Query_1  181  WNDYHLHQAHRHPTRYPGYGNWQSQKRYYFPERGMRSDGY  300
+2        376  .......---------------------------------  495
+
+For reading frame +2 of query sequence:
+
+Query_1  2    CFTGKGSYITSTSNGRGSYFNSKYQNPLITLIWSTTIGHS  121
+2        62   ..I.R.NLSIYSMS.L.TAC..RSPSLQ.MR..         160
+0        176                                 V.LKNS..A  150
+
+For reading frame +3 of query sequence:
+
+For reading frame -1 of query sequence:
+
+Query_1  300  IPVGSHASLREIIPLLTLPIAVARVSSWMPVGLMQMIIVPFVAFSLVHSKTIRNTSAMGD  121
+2        495  ---------------------------------------------------           343
+2        204                                                      .RLGPVC.  181
+
+Query_1  120  ECPIVVDHMSVIRGFWYFELK*LPRPFEVDVM*LPFPVKH  1
+2        180  .G*VMMN..RI.WRLGDL..QAV...LILYILKF.L.M..  61
+
+For reading frame -2 of query sequence:
+
+Query_1  296  PSDLMPRSGK*YRF*LCQLP*PGYLVGCRWA*CK**SFHSSHLAWFIAKQLGIQAPWATN  117
+2        491  ----------------------------------------------M..R            342
+2        194                                                        ..C..K  177
+2        187                                                VRRR..HDE.Y.H.  146
+
+Query_1  116  AQSWWTI*A*LGGFGISN*SNFPDHSKWM*CSSLFL*N  3
+2        176  .R.**..C.*F..L....CKLYQ...YCIYS..P.Q*.  63
+2        145  LEA.                                    134
+
+For reading frame -3 of query sequence:
+
+Query_1  292  RISCLAQGNNTASDFANCRSQGI*LDAGGPDANDNRSIRRI*LGS*QN  149
+2        487  ------------------------------------------------  344
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 33781
+
+
+  Database: n.fa
+    Posted date:  Dec 8, 2026  12:01 PM
+  Number of letters in database: 1,216
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

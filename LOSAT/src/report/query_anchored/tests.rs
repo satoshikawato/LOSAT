@@ -2276,3 +2276,106 @@ fn push_dense_seg_reads_each_segment_from_the_stored_cells() {
         assert_eq!(read, expected, "{query_offset} {subject_offset}");
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:428-438
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2013-2035
+/// A BLASTX query row of neither strand (`blastx_section_hsps` of `strandless`) is grouped under
+/// the minus frame of its first segment's stop (`HspStrands::strandless_query` of
+/// `seqalign::first_segment_stop`), `GetStop` of the first Std-seg's query interval in
+/// `s_GetStdsegMasterFrame`. A row that runs from its high end (query 12 to 11, Sub 27 / Del 2 /
+/// Sub 3: high end 92) starts with that end, and past the Bioseq's end its group is the `int`
+/// remainder's: +1 (group 0) in a Bioseq of 90 nucleotides, none in 91, -1 in 89, and -1, -2,
+/// -3 in 92, 93, 94; the hit's start 12 would give -1 in 90. A row that runs up with three
+/// segments (query 3 to 92, Sub 10 / Ins 1 / Sub 19) stops its first at 32: -2 in 60 and -3 in
+/// 61 (its high end 92 would give +1 and none), -1 in 62 and -2 in 120 as its high end.
+#[test]
+fn a_strandless_query_row_is_grouped_by_its_first_segments_stop() {
+    use crate::common::GapEditOp::{Del, Ins, Sub};
+    let group_of = |query, subject, ops, length| blastx_group(query, subject, ops, length, &[0]);
+    let high_end_first =
+        |length| group_of((12, 11), (759, 790), vec![Sub(27), Del(2), Sub(3)], length);
+    assert_eq!(high_end_first(90), Some("+1"));
+    assert_eq!(high_end_first(91), None);
+    assert_eq!(high_end_first(89), Some("-1"));
+    assert_eq!(high_end_first(92), Some("-1"));
+    assert_eq!(high_end_first(93), Some("-2"));
+    assert_eq!(high_end_first(94), Some("-3"));
+    let up = |length| group_of((3, 92), (1, 29), vec![Sub(10), Ins(1), Sub(19)], length);
+    assert_eq!(up(60), Some("-2"));
+    assert_eq!(up(61), Some("-3"));
+    assert_eq!(up(62), Some("-1"));
+    assert_eq!(up(120), Some("-2"));
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:428-438
+/// A BLASTX query row of strand plus is grouped under the plus frame of its first Std-seg's
+/// start (`GetStart` in `s_GetStdsegMasterFrame`), the hit's frame +3, in every record. A row
+/// that runs from its high end (query 12 to 11, Sub 27 / Del 2 / Sub 3: 12 to its high end 92,
+/// then 3 to 11) is under +3 in a Bioseq of 120 or 92 nucleotides, which holds it, and of 90, 91
+/// and 89, past whose end the minus frame of its high end is +1, none and -1 (NCBI BLAST+ 2.17.0
+/// merges such a row in a record of 61 residues and stops, rows 6i_bsh_bxp61_*); a row that runs
+/// up (query 3 to 92, Sub 10 / Ins 1 / Sub 19) is under +3 inside the Bioseq and past its end.
+#[test]
+fn a_plus_query_row_is_grouped_by_its_starts_plus_frame() {
+    use crate::common::GapEditOp::{Del, Ins, Sub};
+    for length in [120, 92, 90, 91, 89] {
+        let ops = vec![Sub(27), Del(2), Sub(3)];
+        let group = blastx_group((12, 11), (759, 790), ops, length, &[]);
+        assert_eq!(group, Some("+3"), "from the high end, {length}");
+    }
+    for length in [120, 62, 61, 60] {
+        let ops = vec![Sub(10), Ins(1), Sub(19)];
+        let group = blastx_group((3, 92), (1, 29), ops, length, &[]);
+        assert_eq!(group, Some("+3"), "up, {length}");
+    }
+}
+
+/// The query-anchored group (`K_FRAME_CONVERSION`; `None`: no group) of the one HSP of a BLASTX
+/// hit in frame +3 whose query and subject rows run from and to `(q_start, q_end)` and `(s_start,
+/// s_end)` with the edit script `ops`, of a query of `length` nucleotides (`blastx_section_hsps`):
+/// a query row of neither strand where `strandless` lists the HSP (`&[0]`), else of strand plus.
+fn blastx_group(
+    (q_start, q_end): (usize, usize),
+    (s_start, s_end): (usize, usize),
+    ops: Vec<crate::common::GapEditOp>,
+    length: usize,
+    strandless: &[u32],
+) -> Option<&'static str> {
+    let mut hit = crate::report::pairwise::PairwiseHit::from(crate::common::Hit {
+        identity: 0.0,
+        length: 32,
+        mismatch: 0,
+        gapopen: 1,
+        q_start,
+        q_end,
+        s_start,
+        s_end,
+        e_value: 0.07,
+        bit_score: 22.7,
+        num_ident: 0,
+        query_frame: 0,
+        query_length: length,
+        q_idx: 0,
+        s_idx: 0,
+        raw_score: 47,
+        sort_query_offset: 0,
+        sort_query_end: 0,
+        sort_subject_offset: 0,
+        sort_subject_end: 0,
+        has_sort_offsets: false,
+        gap_info: Some(ops),
+        num_positives: 0,
+    });
+    hit.query_frame = Some(3);
+    let titles: Vec<std::sync::Arc<[u8]>> = vec![std::sync::Arc::from(&b"t"[..])];
+    let group = crate::report::x_pairwise_par::QueryGroup::new(&[(0, &hit)], &titles, |_, _| false)
+        .unwrap();
+    let hsps =
+        crate::report::pairwise::blastx_section_hsps(1, &group, (&[], None), |_| false, strandless);
+    let groups = hsps.groups();
+    let found: Vec<usize> = (0..K_NUM_FRAME)
+        .filter(|&g| groups[g].contains(&0))
+        .collect();
+    assert!(found.len() <= 1, "{found:?}");
+    found.first().map(|&g| K_FRAME_CONVERSION[g])
+}

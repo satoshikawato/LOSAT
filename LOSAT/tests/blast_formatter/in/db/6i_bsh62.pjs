@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "6i_bsh62",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "p.fa",
+  "number-of-letters": 372,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-25T04:02:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49996,
+  "bytes-to-cache": 488,
+  "files": [
+    "6i_bsh62.pdb",
+    "6i_bsh62.phr",
+    "6i_bsh62.pin",
+    "6i_bsh62.pog",
+    "6i_bsh62.pos",
+    "6i_bsh62.pot",
+    "6i_bsh62.psq",
+    "6i_bsh62.ptf",
+    "6i_bsh62.pto"
+  ]
+}

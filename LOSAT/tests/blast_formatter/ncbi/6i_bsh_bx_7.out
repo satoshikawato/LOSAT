@@ -1,0 +1,10 @@
+# BLASTX 2.17.0+
+# Query: XP_000001.1 protein record of the query id
+# Database: in/db/6i_bxp
+# Fields: query id, subject id, q. start, q. end, s. start, s. end, query frame, sbjct frame, query/sbjct frames, subject strand
+# 4 hits found
+ref|XP_000001.1|	m1	246	242	1	149	0	0	0/0	N/A
+ref|XP_000001.1|	m1	440	472	90	100	2	0	2/0	N/A
+ref|XP_000001.1|	f1	95	400	29	130	2	0	2/0	N/A
+ref|XP_000001.1|	ref|XP_000001.1|	95	187	29	59	2	0	2/0	N/A
+# BLAST processed 1 queries

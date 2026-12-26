@@ -424,6 +424,7 @@ fn query_masks_convert_with_ncbis_frame_formulas() {
     assert!(query_row_masks(
         &mut plus,
         1,
+        true,
         0,
         29,
         &masks,
@@ -437,6 +438,7 @@ fn query_masks_convert_with_ncbis_frame_formulas() {
     assert!(query_row_masks(
         &mut minus,
         -1,
+        false,
         0,
         29,
         &masks,
@@ -449,6 +451,7 @@ fn query_masks_convert_with_ncbis_frame_formulas() {
     assert!(!query_row_masks(
         &mut other,
         2,
+        true,
         1,
         27,
         &masks,
@@ -469,7 +472,7 @@ fn row_masks_keep_the_order_of_the_shown_masks() {
     let mut row = b"AAAAAAAAAA".to_vec();
     let mut row_masks = crate::report::query_anchored::HspMasks::default();
     assert!(
-        query_row_masks(&mut row, -1, 0, 29, &masks, None, &mut row_masks),
+        query_row_masks(&mut row, -1, false, 0, 29, &masks, None, &mut row_masks),
         "masks meet the row"
     );
     assert_eq!(row_masks.row(0), Some((&[(2, 3, -1), (6, 7, -1)][..], -1)));
@@ -552,7 +555,16 @@ fn mask_seek_lowercases_the_letters_of_the_full_scan() {
             let mut full = vec![b'A'; ((high - low + 1) / 3) as usize];
             let mut seek = full.clone();
             lowercase_query_row_full_scan(&mut full, frame, low, high, &masks);
-            let met = query_row_masks(&mut seek, frame, low, high, &masks, None, &mut row_masks);
+            let met = query_row_masks(
+                &mut seek,
+                frame,
+                frame > 0,
+                low,
+                high,
+                &masks,
+                None,
+                &mut row_masks,
+            );
             assert_eq!(seek, full, "frame {frame} low {low} high {high}");
             // A lower-case letter has its mask (an empty range meets a row and shows none).
             assert!(met || !full.iter().any(u8::is_ascii_lowercase));

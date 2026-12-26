@@ -158,6 +158,31 @@ fn with_hsp(mut hsps: Hsps, query: SeqKey) -> Hsps {
     hsps
 }
 
+/// A TBLASTX HSP whose rows are a protein and a nucleotide sequence is left out of the merge
+/// (`CAlnMix::x_ExtendDSWithWidths` throws), so a section of such HSPs merges no group; one whose
+/// rows are both proteins is merged at width 1 with its Dense-seg's lengths in nucleotides, one
+/// whose rows are both nucleotide sequences at width 3 with lengths in residues.
+#[test]
+fn a_tblastx_hsp_of_both_molecules_is_not_merged() {
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:176-225
+    let merged = |query: bool, subject: bool| {
+        let mut hsps = Hsps::of_translated_nucleotides(60);
+        push_btop(&mut hsps, 0, 1, 1, "10");
+        hsps.set_subject_proteins(&[subject]);
+        if query {
+            hsps.set_other_query_row(SeqKey::Query, true);
+        }
+        match aln_mix::merge(&hsps, &[0]) {
+            Ok(merged) => merged.map(|merged| (merged.widths, merged.lens)),
+            Err(error) => panic!("{error:?}"),
+        }
+    };
+    assert_eq!(merged(true, false), None);
+    assert_eq!(merged(false, true), None);
+    assert_eq!(merged(true, true), Some((vec![1, 1], vec![30])));
+    assert_eq!(merged(false, false), Some((vec![3, 3], vec![10])));
+}
+
 /// Each row's sequence and width in the merged Dense-seg of the HSPs `group` of `hsps`
 /// (`aln_mix::merge`, whose `x_Merge` sets the widths by each sequence's molecule); `None` where
 /// the merged Dense-seg has no widths (the mix holds one kind: the Dense-segs' widths stay).
@@ -340,9 +365,10 @@ fn a_failed_merge_of_a_query_row_of_the_other_molecule_is_refused() {
     assert_eq!(refusal.failure, MergeFailure::Crash);
     assert_eq!(
         error.to_string(),
-        "-outfmt 1 to 4 with a protein alignment whose query id names a nucleotide query \
-         sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge the query's \
-         alignments (it mixes the nucleotide sequence's rows with protein rows there, and crashes)"
+        "-outfmt 1 to 4 with a query id that names a nucleotide sequence where the program or the \
+         subjects call for a protein sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 \
+         cannot merge the query's alignments (it reads the query's rows as nucleotide rows there, \
+         and crashes)"
     );
     assert_eq!(early.to_string(), error.to_string());
     let protein = UnreadableMergeRefusal {
@@ -350,7 +376,8 @@ fn a_failed_merge_of_a_query_row_of_the_other_molecule_is_refused() {
         failure: MergeFailure::Wraps,
     };
     assert!(protein.to_string().contains(
-        "with a blastn alignment whose query id names a protein query sequence is not supported"
+        "with a query id that names a protein sequence where the program or the subjects call for \
+         a nucleotide sequence is not supported"
     ));
 }
 
@@ -773,7 +800,7 @@ fn a_length_below_zero_is_refused() {
 }
 
 /// The HSPs of `rows` (subject, qstart, sstart, BTOP) of a blast_formatter archive's BLASTN
-/// section whose query row names a protein (`pairwise::archive_section_hsps` marks it so): its
+/// section whose query row names a protein (blast_formatter's `archive_hsps` marks it so): its
 /// rows of the width 1, the subjects' 3.
 fn protein_row_section(rows: &[(u32, u32, u32, &str)]) -> Hsps {
     let mut hsps = Hsps::of_nucleotides();
@@ -1027,9 +1054,10 @@ fn a_walk_that_does_not_move_is_refused() {
     assert_eq!(failure, MergeFailure::Endless);
     assert_eq!(
         text,
-        "-outfmt 1 to 4 with a blastn alignment whose query id names a protein query sequence is \
-         not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge the query's alignments (it \
-         mixes the protein's rows with nucleotide rows there, and never ends)"
+        "-outfmt 1 to 4 with a query id that names a protein sequence where the program or the \
+         subjects call for a nucleotide sequence is not supported by LOSAT where NCBI BLAST+ \
+         2.17.0 cannot merge the query's alignments (it reads the query's rows as protein rows \
+         there, and never ends)"
     );
 }
 

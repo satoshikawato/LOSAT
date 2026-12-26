@@ -1378,6 +1378,112 @@ fn a_query_row_of_the_other_molecule_than_the_rows_is_kept_whatever_the_subjects
     assert_eq!(rows, [(SeqKey::Query, true), (SeqKey::Row(1), false)]);
 }
 
+/// A BLASTX section's query row is marked as a protein's (`other_query_rows`) where the query's
+/// Bioseq is a protein (`mol aa`), not where its molecule is `other`, which `IsProtein` denies:
+/// its rows are the translation of its letters (blast_formatter rows `6i_bxoth_*`).
+#[test]
+fn a_blastx_query_of_the_molecule_other_is_no_protein_row() {
+    let (value, count) = parse_query_bioseqs(&[
+        query_seq("q1", "protein", true),
+        query_seq("q2", "nucleotide", false),
+        query_seq("q3", "other", false).replace("mol na", "mol other"),
+    ]);
+    let queries = query_entries_of(&value, count);
+    assert!(!queries[2].nucleotide);
+    let rows = [0, 1, 2].map(|at: usize| {
+        other_query_rows(
+            &queries[at],
+            &[SeqKey::Query],
+            (&queries, &QueryLookups::new()),
+            (&[], &[], &[]),
+            None,
+            (Some(Translated::Blastx), true),
+        )
+    });
+    assert_eq!(rows, [vec![(SeqKey::Query, true)], vec![], vec![]]);
+}
+
+/// The query row of a TBLASTN section is marked where the query's Bioseq is no protein, and
+/// TBLASTX's where it is one, each by the same question as BLASTX's.
+#[test]
+fn a_tblastn_or_tblastx_query_of_the_other_molecule_is_marked() {
+    let (value, count) = parse_query_bioseqs(&[
+        query_seq("q1", "protein", true),
+        query_seq("q2", "nucleotide", false),
+        query_seq("q3", "other", false).replace("mol na", "mol other"),
+    ]);
+    let queries = query_entries_of(&value, count);
+    let rows = |program: Translated| {
+        [0, 1, 2].map(|at: usize| {
+            other_query_rows(
+                &queries[at],
+                &[SeqKey::Query],
+                (&queries, &QueryLookups::new()),
+                (&[], &[], &[]),
+                None,
+                (Some(program), true),
+            )
+        })
+    };
+    let other = |protein: bool| vec![(SeqKey::Query, protein)];
+    assert_eq!(
+        rows(Translated::Tblastn),
+        [vec![], other(false), other(false)]
+    );
+    assert_eq!(rows(Translated::Tblastx), [other(true), vec![], vec![]]);
+}
+
+/// A BLASTN report's untranslated rows are nucleotide rows whatever the query's Bioseq
+/// (`nucleotide_rows`), so its minus-strand HSPs of one of the molecule `other` or `aa` are
+/// written; another report's are where the Bioseq is no protein. In a protein report one of `other` with protein letters keeps the protein rows, whose
+/// writer shows its alignments without the letters.
+#[test]
+fn rows_are_nucleotide_rows_by_the_report_and_the_query() {
+    let (value, count) = parse_query_bioseqs(&[
+        query_seq("q1", "nucleotide", false),
+        query_seq("q2", "other", false).replace("mol na", "mol other"),
+        query_seq("q3", "protein", true),
+        query_seq("q4", "protein letters", true).replace("mol aa", "mol other"),
+    ]);
+    let queries = query_entries_of(&value, count);
+    let rows =
+        |nucleotide: bool| [0, 1, 2, 3].map(|at: usize| nucleotide_rows(&queries[at], nucleotide));
+    assert_eq!(rows(true), [true; 4]);
+    assert_eq!(rows(false), [true, true, false, false]);
+}
+
+/// An untranslated section's rows take their molecules from `IsProtein` too: a query Bioseq of the
+/// molecule `other` is no protein, so BLASTN's (`rows_protein` false) is not marked and BLASTP's is
+/// marked as no protein, as one of the molecule `na` (blast_formatter rows `6i_bnoth_*`,
+/// `6i_bpnoth_*`). A subject of the molecule `other` is no protein either, so it marks no row of
+/// BLASTN's as the protein subject does (the last case).
+#[test]
+fn an_untranslated_row_of_the_molecule_other_is_no_protein_row() {
+    let (value, count) = parse_query_bioseqs(&[
+        query_seq("q1", "nucleotide", false),
+        query_seq("q2", "other", false).replace("mol na", "mol other"),
+        query_seq("q3", "protein", true),
+    ]);
+    let queries = query_entries_of(&value, count);
+    let sources = [0, 1, 2].map(SubjectSource::Query);
+    let rows = |query: usize, subject: u32, rows_protein: bool| {
+        other_query_rows(
+            &queries[query],
+            &[SeqKey::Query],
+            (&queries, &QueryLookups::new()),
+            (&[], &sources, &[subject]),
+            None,
+            (None, rows_protein),
+        )
+    };
+    for query in [0, 1] {
+        assert!(rows(query, 0, false).is_empty());
+        assert_eq!(rows(query, 2, true), [(SeqKey::Query, false)]);
+        assert_eq!(rows(query, 2, false), [(SeqKey::Query, false)]);
+    }
+    assert!(rows(0, 1, false).is_empty());
+}
+
 #[test]
 fn mask_check_refuses_only_masks_whose_rows_differ_from_the_query_ids() {
     use crate::seqid::model::{ObjectId, TextseqId};

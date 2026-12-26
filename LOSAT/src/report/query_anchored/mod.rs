@@ -106,21 +106,30 @@ impl HspStrands {
     /// The strands of an HSP whose translated query row has a strand other than plus and minus in
     /// its archive's Seq-align (`PairwiseConfig::strandless_query_rows`), made in the plus frame
     /// of the row's low end (as its rows show, `blast_formatter::pairwise::hsp_core`):
-    /// `s_GetStdsegMasterFrame` reads every strand but plus as minus, so the HSP's group is the
-    /// minus frame of the row's high end `high` (1-based) in the query's record of `length`
-    /// nucleotides (`seqalign::minus_frame_of_high_end`). A row that starts with a gap keeps the
-    /// minus frame of the record's length (`master_frame`; its first interval reads no strand):
-    /// the frame that the plus frame of the row gave is negative only there. NCBI BLAST+ 2.17.0
-    /// groups such BLASTX and TBLASTX HSPs under -1, -2 and -3.
+    /// `s_GetStdsegMasterFrame` reads every strand but plus as minus, of the stop of the first
+    /// Std-seg's query interval (`GetStop`), so the HSP's group is the minus frame of the stop
+    /// `stop` (1-based) of the row's first segment (`seqalign::first_segment_stop`) in the query's
+    /// Bioseq of `length` nucleotides (`seqalign::minus_frame_of_high_end`, the one formula of
+    /// `shown_frame` too): -1, -2 or -3 inside the Bioseq; -1, 0 or +1 past its end
+    /// (blast_formatter's: a database record now shorter than the one searched, a protein Bioseq
+    /// that NCBI's scope finds for the nucleotide row), where frame 0 is in no group
+    /// (`Hsps::groups`). That stop is the row's high end where the row has one segment or runs
+    /// from its high end (`high_end_row`), and lies codons below it in a row of more segments that
+    /// runs up: the same frame inside the Bioseq, but past its end (the `int` remainder of a
+    /// negative distance) the frame of that stop, as NCBI BLAST+ 2.17.0 groups a row whose first
+    /// segment ends inside the Bioseq of 60 or 61 residues and its high end past it under -2 or
+    /// -3. A row that starts with a gap keeps the minus frame of the record's length
+    /// (`master_frame`; its first interval reads no strand): the frame that the plus frame of the
+    /// row gave is negative only there. NCBI BLAST+ 2.17.0 groups such BLASTX and TBLASTX HSPs so.
     ///
-    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:427-438
-    pub(crate) fn strandless_query(self, high: usize, length: usize) -> Self {
+    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-438
+    pub(crate) fn strandless_query(self, stop: usize, length: usize) -> Self {
         if self.query_frame <= 0 {
             return self;
         }
         Self {
             query_frame: crate::report::serial::seqalign::minus_frame_of_high_end(
-                high,
+                stop,
                 length,
                 crate::core::subject_pos::AlignRow::Query,
             ),
@@ -169,6 +178,7 @@ struct HspMeta {
 
 /// The HSPs of one query's section in the order of its Seq-align set after the sort and the
 /// prune of the report (`PruneSeqalign`): each with its subject's key and its segments.
+#[derive(Clone)]
 pub(crate) struct Hsps {
     segments: Vec<Segment>,
     /// The subject starts of `segments` that 32 bits do not hold, by segment index (empty for
@@ -211,8 +221,14 @@ pub(crate) struct Hsps {
     /// query rows, each with whether it is a protein: a PSSM query of the molecule `other`
     /// (`pairwise::UnreadableQuery`, `set_query_unreadable`), a protein query Bioseq that a
     /// BLASTN archive's Seq-align id finds, a nucleotide one that a BLASTP archive's finds
-    /// (`set_other_query_row`). Each gives its rows' `Hsp::query_protein` (`Hsps::hsp`), by which
-    /// the merge sets the rows' widths (`aln_mix::merge`).
+    /// (`set_other_query_row`), and a translated program's query whose Bioseq NCBI's scope finds of
+    /// the other molecule: a protein under BLASTX and TBLASTX, none under TBLASTN (a record of the
+    /// archive's database that carries the query's Seq-id, or a query Bioseq of another molecule;
+    /// `set_other_query_rows`). Each gives its rows' `Hsp::query_protein` (`Hsps::hsp`),
+    /// by which the merge sets the rows' widths (`aln_mix::merge`). Such a BLASTX protein is read
+    /// at width 1 only where the merge sets the widths (a minus frame, added with
+    /// `fForceTranslation`); in a plus frame of protein subjects the merge keeps the Dense-seg's
+    /// width 3 and gives a Dense-seg with no widths.
     other_queries: Vec<(SeqKey, bool)>,
     /// The program run, in LOSAT's words, of the report of a query whose letters NCBI's display
     /// cannot read (`set_query_unreadable`, `pairwise::UnreadableQuery::program`), whose merge
@@ -350,7 +366,8 @@ impl Hsps {
     /// (`pairwise::UnreadableQuery`), whose Dense-seg rows are those of a protein query and whose
     /// Bioseq is not a protein (`other_queries`). The writer (`write_unreadable_section`)
     /// and blast_formatter's checks before the object's first byte (`refuse_other_row_merge`,
-    /// `merge_stop`) mark the same section so, and refuse its failed merge in one text.
+    /// `merge_stop`) mark the same section so, and refuse its failed merge in one text, but where
+    /// `merge_stop` finds the query's own Bioseq to be the cause (`MergeStop::Aborts`).
     pub(crate) fn set_query_unreadable(&mut self, program: &str) {
         self.other_queries.push((SeqKey::Query, false));
         self.unreadable_program = Some(program.into());
@@ -359,7 +376,13 @@ impl Hsps {
     /// Marks the Bioseq of the query rows `query` (`Hsp::query`) as of the other molecule than
     /// the section's rows (`other_queries`), a protein if `protein`: blast_formatter's
     /// untranslated Seq-aligns whose query id finds a query Bioseq of the molecule that the
-    /// subjects or the section's rows are not (`ReportSequences::other_query_row`).
+    /// subjects or the section's rows are not, and a translated program's query whose Bioseq NCBI's
+    /// scope finds of the other molecule than the program's (a protein's minus rows are read
+    /// reversed without complement: `ReportSequences::other_query_row`, `OfQuery::is_protein`).
+    /// TBLASTN's that is no protein is shown at width 1 with nucleotide subjects, and TBLASTX's
+    /// protein is not merged with a nucleotide subject (`aln_mix::Mix::add`). The merge reads BLASTX's such
+    /// query at width 1 only where it sets the widths (a minus frame, `fForceTranslation`); a plus
+    /// frame of protein subjects keeps the Dense-seg's width 3 and has a Dense-seg with no widths.
     pub(crate) fn set_other_query_row(&mut self, query: SeqKey, protein: bool) {
         if !self.other_queries.contains(&(query, protein)) {
             self.other_queries.push((query, protein));
@@ -465,7 +488,8 @@ impl Hsps {
     /// The query's first Std-seg holds the HSP's first letter on the query's strand: its frame is
     /// that of the HSP in the query's record (`HspStrands::query_frame`, which the program gives),
     /// except for a query row of neither strand, which is shown in a plus frame and grouped under
-    /// a minus one (`HspStrands::strandless_query`).
+    /// the minus frame of its first segment's stop, in no group where that is 0 (past the Bioseq's
+    /// end, `HspStrands::strandless_query`).
     /// A BLASTX Dense-seg without widths (`HspStrands::no_widths`, an HSP of length 0) is in the
     /// first group (the `else` above).
     fn groups(&self) -> [Vec<usize>; K_NUM_FRAME] {
@@ -885,8 +909,9 @@ pub(crate) trait Sequences {
     /// (`row_letters::seq_string_range`): a database subject whose rows show another sequence's
     /// letters (a holder shorter than the subject, line DBID hr-2), `blast_formatter`'s subjects
     /// (the Bioseq that NCBI's scope finds for a subject's Seq-id, which can be shorter than its
-    /// rows; its query-anchored subjects, `ReportSequences::subject_size`), the tabular formats'
-    /// rows. `None` where every row lies in its sequence.
+    /// rows; its query-anchored subjects, `ReportSequences::subject_size`) and queries (a
+    /// database record now shorter than the one searched, `ReportSequences::query_size`), the
+    /// tabular formats' rows. `None` where every row lies in its sequence.
     fn size(&self, _seq: SeqKey) -> Option<u64> {
         None
     }
@@ -965,6 +990,13 @@ pub(crate) trait ReportSequences: Sync {
         None
     }
 
+    /// The size of query `q_idx`'s sequence vector where its rows can read past its end
+    /// (`Sequences::size`): blast_formatter's query read now from a database whose record is
+    /// shorter than the one searched (line RG-F3 item 6i).
+    fn query_size(&self, _q_idx: usize) -> Option<u64> {
+        None
+    }
+
     /// Whether the Bioseq that NCBI's scope finds for each subject's Seq-id is a protein, by
     /// subject index (`IsProtein`, `Hsps::set_subject_proteins`, `Sequences::is_protein`), where
     /// it can be of another kind than the program's subjects (`blast_formatter`'s archive: a
@@ -992,7 +1024,12 @@ pub(crate) trait ReportSequences: Sync {
     /// Whether the Bioseq of query `q_idx`'s HSPs' query row `query` (`hsp_query`) is of the
     /// other molecule than the subjects' or the section's rows' (`Hsps::set_other_query_row`),
     /// and then whether it is a protein: blast_formatter's BLASTN Seq-aligns whose query id finds a protein query Bioseq,
-    /// and BLASTP's that find a nucleotide one. `None` in the search programs.
+    /// BLASTP's that find a nucleotide one, TBLASTN's query whose Bioseq is no protein
+    /// (`Some(false)`), TBLASTX's that is one, and BLASTX's that is one
+    /// (`Some(true)` for `SeqKey::Query`: its minus rows are read reversed without
+    /// complement, and the merge reads its rows at width 1 only where it sets the widths, a minus
+    /// frame added with `fForceTranslation`; a plus frame of protein subjects keeps the
+    /// Dense-seg's width 3 and has a Dense-seg with no widths). `None` in the search programs.
     fn other_query_row(&self, _q_idx: usize, _query: SeqKey) -> Option<bool> {
         None
     }
@@ -1073,17 +1110,21 @@ impl Sequences for OfQuery<'_> {
 
     fn size(&self, seq: SeqKey) -> Option<u64> {
         match seq {
-            SeqKey::Query | SeqKey::Row(_) => None,
+            SeqKey::Query => self.sequences.query_size(self.q_idx),
+            SeqKey::Row(_) => None,
             SeqKey::Subject(s_idx) => self.sequences.subject_size(self.q_idx, s_idx),
         }
     }
 
-    /// A subject's Bioseq as NCBI's scope finds it (`ReportSequences::subject_proteins`); the
-    /// query's (and a query row's of another Bioseq, `SeqKey::Row`) and the program's subjects'
-    /// rows keep the reading they have without it.
+    /// A subject's Bioseq as NCBI's scope finds it (`ReportSequences::subject_proteins`), and the
+    /// query's where it is a protein of the other molecule than the section's rows
+    /// (`ReportSequences::other_query_row`: blast_formatter's BLASTX or TBLASTX query whose Bioseq
+    /// is a protein, its minus rows reversed); a query row's of another Bioseq (`SeqKey::Row`), the
+    /// query's otherwise and the program's subjects' rows keep the reading they have without it.
     fn is_protein(&self, seq: SeqKey) -> bool {
         match seq {
-            SeqKey::Query | SeqKey::Row(_) => false,
+            SeqKey::Query => self.sequences.other_query_row(self.q_idx, seq) == Some(true),
+            SeqKey::Row(_) => false,
             SeqKey::Subject(s_idx) => self
                 .subject_proteins
                 .and_then(|found| found.get(s_idx as usize).copied())
@@ -1424,8 +1465,8 @@ fn unasked_merge_stop(error: aln_mix::MixError) -> io::Error {
         aln_mix::MixError::NcbiFreesSegment => {
             internal("a section whose merge NCBI BLAST+ frees a segment in")
         }
-        // `merge_stop` maps it to `MergeStop::Aborts` (NCBI's SIGSEGV) or, in a section with a
-        // query row of the other molecule, to the writer's refusal (`merge_error`), and
+        // `merge_stop` maps it to `MergeStop::Aborts` (NCBI's SIGSEGV) or, where a query row of the
+        // other molecule is the cause, to the writer's refusal (`merge_error`), and
         // `write_unreadable_section` and `refuse_other_row_merge` refuse it, so this arm is
         // reached only by input that none of them asks: a translated row's segments have their
         // HSP's frame, or an untranslated section of an edited archive whose subjects' found
@@ -1704,20 +1745,20 @@ impl std::fmt::Display for UnreadableMergeRefusal {
                  LOSAT's {program} where NCBI BLAST+ 2.17.0 cannot merge the query's alignments \
                  (it reads such a query as a nucleotide sequence there, and {end})"
             ),
-            MergeOf::QueryRow { protein: true } => write!(
-                f,
-                "-outfmt 1 to 4 with a blastn alignment whose query id names a protein query \
-                 sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge the \
-                 query's alignments (it mixes the protein's rows with nucleotide rows there, and \
-                 {end})"
-            ),
-            MergeOf::QueryRow { protein: false } => write!(
-                f,
-                "-outfmt 1 to 4 with a protein alignment whose query id names a nucleotide query \
-                 sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge the \
-                 query's alignments (it mixes the nucleotide sequence's rows with protein rows \
-                 there, and {end})"
-            ),
+            MergeOf::QueryRow { protein } => {
+                let (found, wanted) = if *protein {
+                    ("protein", "nucleotide")
+                } else {
+                    ("nucleotide", "protein")
+                };
+                write!(
+                    f,
+                    "-outfmt 1 to 4 with a query id that names a {found} sequence where the \
+                     program or the subjects call for a {wanted} sequence is not supported by \
+                     LOSAT where NCBI BLAST+ 2.17.0 cannot merge the query's alignments (it reads \
+                     the query's rows as {found} rows there, and {end})"
+                )
+            }
         }
     }
 }
@@ -1764,9 +1805,24 @@ pub(crate) fn merge_stop(hsps: &Hsps) -> io::Result<Option<MergeStop>> {
             // A section with query rows of the other molecule than the subjects' or the section's
             // rows' (blast_formatter's `Hsps::set_other_query_row`; a search marks none): the
             // writer's refusal of its merge (`merge_error`), one text for this check and the
-            // writer (also for its null row below).
+            // writer (also for its null row below). Where the merge of the same HSPs, every row of
+            // the program's molecules, stops on the query's own Bioseq too, that Bioseq is the
+            // cause, not the mark (blast_formatter row `6i_tna700oth_1`: kb12h_tn_a700_db_1's
+            // query of the molecule `other`). The subjects' found molecules go with the marks: in
+            // an untranslated section a subject of the other molecule marks the query row too, and
+            // is the cause itself in the row `6i_v_sA_1`.
             Err(error) if !hsps.other_queries.is_empty() && MergeFailure::of(&error).is_some() => {
-                return Err(merge_error(hsps, error))
+                let of_program = Hsps {
+                    other_queries: Vec::new(),
+                    subject_proteins: Vec::new(),
+                    ..hsps.clone()
+                };
+                return match aln_mix::merge(&of_program, indices) {
+                    Err(aln_mix::MixError::NcbiAborts | aln_mix::MixError::NcbiNullSecondRow) => {
+                        Ok(Some(MergeStop::Aborts))
+                    }
+                    _ => Err(merge_error(hsps, error)),
+                };
             }
             // Else a match of the query's own Bioseq's row alone that comes to a row the merge left
             // without a start has NCBI write through a null row (SIGSEGV; blast_formatter row

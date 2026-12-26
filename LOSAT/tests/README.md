@@ -602,9 +602,9 @@ value, and after another plain value a comment whose `#` is glued to text (`#145
 a double quote, a `${{` or (in `if:`) a single quote left open. CI installs PyYAML from
 `requirements-github-yaml.txt`, by version and wheel hash.
 
-`check_review_record.py --repo <owner/name> (--pr <number> | --branch <name>)` (tested by
-`test_check_review_record.py`) fails the job `review record` of `ci.yml`, and with it `rust`, when a
-pull request into dev or main changes `.github/` and its description has no line
+`check_review_record.py --repo <owner/name> --pr <number>` (tested by `test_check_review_record.py`)
+fails the job `review record` of `ci.yml`, and with it `rust`, when a pull request changes `.github/`
+and its description has no line
 `Review record: <full SHA of the reviewed commit>, 0 open findings`, or when its change of `.github/`
 is no longer the one at that commit. It reads GitHub through `gh api`, not the working tree; its
 docstring has the rules and the exceptions.

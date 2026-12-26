@@ -81,7 +81,8 @@ without `--base` it checks only the fragments' names and form.
 ## Review record of a change of `.github/`
 
 A PR that changes `.github/` needs this line in its body (Owner, 2026-12-26), or `review record` and
-with it `rust` fails, on a draft too:
+with it `rust` fails, on a draft too. Two exceptions: Dependabot's PRs with only its own commits,
+and a promotion whose files under `.github/` are those of `dev`.
 
 ```text
 Review record: <full SHA of the reviewed commit>, 0 open findings
@@ -95,9 +96,10 @@ Review record: <full SHA of the reviewed commit>, 0 open findings
    and `rust` only. Then hand the PR to the Owner.
 
 A push that leaves the PR's change of `.github/` as it was reviewed keeps the record (other files, a
-merge of `origin/dev` that touches none of the PR's `.github/` files). Any other needs a review and a
-new line; the last line counts. The rules are in `LOSAT/tests/check_review_record.py`; it can be run
-from a branch: `python3 -I LOSAT/tests/check_review_record.py --repo satoshikawato/LOSAT --pr <n>`.
+merge of `origin/dev` that touches none of the PR's `.github/` files), as long as the reviewed commit
+stays in the branch (no rebase). Any other needs a review and a new line; the last line counts. The
+rules are in `LOSAT/tests/check_review_record.py`; it can be run from a branch:
+`python3 -I LOSAT/tests/check_review_record.py --repo satoshikawato/LOSAT --pr <n>`.
 
 ## Watch CI
 

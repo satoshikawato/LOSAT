@@ -869,6 +869,7 @@ fn alignment_rows_of_one_column_step_one_letter() {
             "ACDEW",
             Default::default(),
             None,
+            &[],
             &config,
             &PlainRows,
         )
@@ -919,6 +920,7 @@ fn alignment_rows_of_one_column_step_one_letter() {
         "MQ",
         Default::default(),
         None,
+        &[],
         &config,
         &PlainRows,
     )
@@ -1072,6 +1074,7 @@ fn a_translated_row_ends_where_ncbi_s_wrapped_screen_ends() {
                 "MRKVL",
                 Default::default(),
                 None,
+                &[],
                 &PairwiseConfig {
                     program: "blastp".into(),
                     ..config(line_length)
@@ -1148,8 +1151,9 @@ fn sbjct_positions_past_int4_are_their_values() {
                     "ACGTA",
                     Default::default(),
                     None,
+                    &[],
                     &blastn_config,
-                    &PlainRows,
+                    &PlainRows
                 )),
                 rows(
                     "ACGTA",
@@ -1310,6 +1314,7 @@ fn a_query_row_past_int4_keeps_ncbis_int_and_a_subject_row_its_values() {
             subject,
             Default::default(),
             None,
+            &[],
             &config,
             decoration,
         )
@@ -1379,6 +1384,7 @@ fn a_query_row_past_int4_keeps_ncbis_int_and_a_subject_row_its_values() {
             &s8_minus,
             Default::default(),
             None,
+            &[],
             &config,
             &PlainRows,
         )
@@ -1430,6 +1436,7 @@ fn the_writer_s_estimate_of_an_hsp_holds_at_every_line_length() {
             &letters,
             Default::default(),
             None,
+            &[],
             &PairwiseConfig {
                 line_length,
                 program: "blastp".into(),
@@ -1637,7 +1644,7 @@ fn test_write_hsp_info() {
     let config = PairwiseConfig::default();
 
     let mut output = Vec::new();
-    write_hsp_info(&mut output, &hit, &config, false).unwrap();
+    write_hsp_info(&mut output, &hit, &config, false, &[]).unwrap();
     let output_str = String::from_utf8(output).unwrap();
 
     assert!(output_str.contains("Score ="));
@@ -1657,10 +1664,10 @@ fn matrix_only_hsp_header_is_the_raw_score() {
         ..PairwiseConfig::default()
     };
     let mut raw = Vec::new();
-    write_hsp_info(&mut raw, &hit, &config, true).unwrap();
+    write_hsp_info(&mut raw, &hit, &config, true, &[]).unwrap();
     let raw = String::from_utf8(raw).unwrap();
     let mut full = Vec::new();
-    write_hsp_info(&mut full, &hit, &config, false).unwrap();
+    write_hsp_info(&mut full, &hit, &config, false, &[]).unwrap();
     let full = String::from_utf8(full).unwrap();
     let header = format!(" Score = {}\n\n", hit.hit.raw_score);
     assert!(raw.starts_with(&header), "{raw}");
@@ -1738,7 +1745,7 @@ fn blastn_strand_comes_from_the_hsp_frame() {
         hit.query_seq = Some("G".to_string());
         hit.subject_seq = Some("G".to_string());
         let mut output = Vec::new();
-        write_hsp_info(&mut output, &hit, &config, false).unwrap();
+        write_hsp_info(&mut output, &hit, &config, false, &[]).unwrap();
         let output = String::from_utf8(output).unwrap();
         assert!(output.contains(strand), "{output}");
     }
@@ -2100,6 +2107,7 @@ fn html_rows_put_each_mask_of_the_rows_list_in_a_span() {
             &subject,
             Default::default(),
             masks,
+            &[],
             &config,
             &PlainRows,
         )
@@ -2188,6 +2196,7 @@ fn a_minus_subject_rows_masks_cross_a_line_break() {
             subject,
             Default::default(),
             masks,
+            &[],
             &config,
             &PlainRows,
         )
@@ -2360,7 +2369,7 @@ fn header_gaps_leave_out_the_query_rows_end_gaps() {
             gap_info: Some(ops),
             ..make_hit()
         })
-        .query_range_lengths();
+        .query_range_lengths(0);
         (length, gaps, gap_opens)
     };
     // 95 identities and 5 mismatches in each: the rest of `length` are gap columns.
@@ -2372,8 +2381,48 @@ fn header_gaps_leave_out_the_query_rows_end_gaps() {
     assert_eq!(counts(104, 1, vec![Ins(4), Sub(100)]), (104, 4, 1));
     assert_eq!(counts(103, 1, vec![Sub(50), Del(3), Sub(50)]), (103, 3, 1));
     let plain = PairwiseHit::from(make_hit());
-    assert_eq!(plain.query_range_lengths().gaps, 0);
-    assert_eq!(plain.query_range_lengths().length, plain.hit.length);
+    assert_eq!(plain.query_range_lengths(0).gaps, 0);
+    assert_eq!(plain.query_range_lengths(0).length, plain.hit.length);
+}
+
+/// A crafted BLASTP archive's HSP with a negative raw score and a segment without letters in
+/// either row ([Sub20, both-gap 5, Sub20]): blast_formatter puts that segment's columns back
+/// (`put_back`), and its header counts them as for any score; the `raw_score < 0` rule takes off
+/// only columns past the edit script and those, the trailing segment of a remapped `-subject`
+/// PHI-BLAST HSP (`AlignLengths::within_query_range_for_score`, `put_back` 0 for a search).
+#[test]
+fn a_negative_score_keeps_the_columns_put_back() {
+    use crate::common::GapEditOp::Sub;
+    use crate::report::serial::seqalign::AlignLengths;
+    let hit = PairwiseHit {
+        gaps: Some(10),
+        ..PairwiseHit::from(Hit {
+            length: 45,
+            gapopen: 2,
+            raw_score: -204,
+            gap_info: Some(vec![Sub(20), Sub(20)]),
+            ..make_hit()
+        })
+    };
+    let counts = |put_back: usize| {
+        let AlignLengths {
+            length,
+            gaps,
+            gap_opens,
+        } = hit.query_range_lengths(put_back);
+        (length, gaps, gap_opens)
+    };
+    assert_eq!(counts(5), (45, 10, 2));
+    assert_eq!(hit.header_gaps(false, 5), 10);
+    // Outfmt 0's segments of the edit script, to which the writer puts the both-gap one back.
+    let mut segments = crate::report::serial::seqalign::Segments::default();
+    blastp_row_segments(&hit.hit, 5, &mut segments);
+    assert_eq!(segments.lens(), [20, 20]);
+    // A search's HSP of these counts: its 5 columns past the edit script are the trailing segment.
+    assert_eq!(counts(0), (40, 5, 1));
+    let mut segments = crate::report::serial::seqalign::Segments::default();
+    blastp_row_segments(&hit.hit, 0, &mut segments);
+    assert_eq!(segments.lens(), [20, 20, 5]);
 }
 
 #[test]
@@ -2990,7 +3039,7 @@ fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
         blastp_report_group(
             view.report_sort(sort),
             0,
-            (&rows, &[]),
+            (&rows, crate::report::hit_sort::GivenScores::NONE),
             &titles,
             section_joins(parsed),
         )
@@ -3007,7 +3056,7 @@ fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
             sort,
             num_alignments,
             0,
-            (&rows, &[]),
+            (&rows, crate::report::hit_sort::GivenScores::NONE),
             &titles,
             (parsed, FoundRecords::default()),
         )
@@ -3047,7 +3096,11 @@ fn the_modelled_section_group_sorts_by_the_seq_scores_that_sorthits_3_compares()
         hsps: None,
     };
     let order = |seq: &[(u32, [f64; 2])]| {
-        blastp_report_group(sort, 0, (&rows, seq), &titles, |_, _| false)
+        let given = crate::report::hit_sort::GivenScores {
+            seq_scores: seq,
+            row_ranges: &[],
+        };
+        blastp_report_group(sort, 0, (&rows, given), &titles, |_, _| false)
             .expect("hits")
             .aligned(3)
             .to_vec()
@@ -3055,6 +3108,54 @@ fn the_modelled_section_group_sorts_by_the_seq_scores_that_sorthits_3_compares()
     let seq = [(0, [-1.0, 10.0]), (1, [-1.0, 50.0]), (2, [-1.0, 90.0])];
     assert_eq!(order(&seq), [2, 1, 0]);
     assert_eq!(order(&[]), [0, 1, 2]);
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:171-230
+// Item bf-nobioseq-shape F1: the sorts read the rows' ranges that an archive's Seq-align stores
+// where its Dense-seg does not cover them (`PairwiseConfig::row_ranges`), as NCBI's `GetSeqRange`:
+// under `-sorthits 4` the subject whose query row is stored as 1-60 covers more of the query than
+// its row's ends 1-30 say, and comes first.
+#[test]
+fn the_modelled_section_group_sorts_by_the_row_ranges_an_archive_stores() {
+    let hit = |s_idx: u32| {
+        PairwiseHit::from(Hit {
+            s_idx,
+            q_start: 1,
+            q_end: 30,
+            s_start: 1,
+            s_end: 30,
+            length: 30,
+            raw_score: 100,
+            bit_score: 100.0,
+            e_value: 0.01,
+            query_length: 100,
+            ..make_hit()
+        })
+    };
+    let rows = [hit(0), hit(1), hit(2)];
+    let titles: Vec<Arc<[u8]>> = (0..3).map(|_| Arc::from(&b"t"[..])).collect();
+    let sort = crate::report::hit_sort::ReportSort {
+        hits: Some(4),
+        hsps: None,
+    };
+    let order = |ranges: &[(u32, crate::report::hit_sort::GivenRowRanges)]| {
+        let given = crate::report::hit_sort::GivenScores {
+            seq_scores: &[],
+            row_ranges: ranges,
+        };
+        blastp_report_group(sort, 0, (&rows, given), &titles, |_, _| false)
+            .expect("hits")
+            .aligned(3)
+            .to_vec()
+    };
+    let own = order(&[]);
+    assert_ne!(own[0], 1);
+    let stored = order(&[(1, [Some((1, 60)), None])]);
+    assert_eq!(stored[0], 1);
+    assert_eq!(
+        stored[1..],
+        own.iter().copied().filter(|&s| s != 1).collect::<Vec<_>>()[..]
+    );
 }
 
 // Line DBID hlb 2b fix 2, review rv2 P-B1: the crash models asked before the reports read the
@@ -3122,8 +3223,16 @@ fn the_crash_models_read_the_found_record_in_a_subjects_place() {
     };
     let sort = crate::report::hit_sort::ReportSort::default();
     let frees = |found: FoundRecords<'_>| {
-        blastp_section_frees(view, sort, 2, 0, (&rows, &[]), &titles, (&parsed, found))
-            .expect("a merge")
+        blastp_section_frees(
+            view,
+            sort,
+            2,
+            0,
+            (&rows, crate::report::hit_sort::GivenScores::NONE),
+            &titles,
+            (&parsed, found),
+        )
+        .expect("a merge")
     };
     let found = [((0, 1), query)];
     assert!(frees(FoundRecords::new(&found)));
@@ -3205,7 +3314,7 @@ fn blastn_sections_read_the_found_record_in_a_subjects_place() {
         let group = blastp_report_group(
             view.report_sort(sort),
             0,
-            (&rows, &[]),
+            (&rows, crate::report::hit_sort::GivenScores::NONE),
             &titles,
             section_joins(&parsed),
         )
@@ -3220,7 +3329,7 @@ fn blastn_sections_read_the_found_record_in_a_subjects_place() {
             sort,
             1,
             0,
-            (&rows, &[]),
+            (&rows, crate::report::hit_sort::GivenScores::NONE),
             &titles,
             &parsed,
             is_query,
@@ -3280,7 +3389,7 @@ fn write_hsp_identities_shows_positives_for_rpstblastn_and_psitblastn() {
             show_frame: false,
             ..PairwiseConfig::default()
         };
-        write_hsp_identities(&mut out, &hit, &config).unwrap();
+        write_hsp_identities(&mut out, &hit, &config, 0).unwrap();
         let text = String::from_utf8(out).unwrap();
         assert!(
             text.contains("Positives = 10/10 (100%)"),
@@ -3294,7 +3403,7 @@ fn write_hsp_identities_shows_positives_for_rpstblastn_and_psitblastn() {
         show_frame: false,
         ..PairwiseConfig::default()
     };
-    write_hsp_identities(&mut out, &hit, &config).unwrap();
+    write_hsp_identities(&mut out, &hit, &config, 0).unwrap();
     let text = String::from_utf8(out).unwrap();
     assert!(
         !text.contains("Positives"),
@@ -3365,6 +3474,7 @@ fn a_phi_blast_subject_of_the_query_s_seq_id_has_its_own_pattern_row() {
             letters,
             Default::default(),
             None,
+            &[],
             &PairwiseConfig::default(),
             &PatternRow {
                 from: 30,
@@ -3446,6 +3556,7 @@ fn a_phi_blast_sbjct_row_that_ends_before_the_pattern_has_no_pattern_row() {
         letters,
         Default::default(),
         None,
+        &[],
         &PairwiseConfig::default(),
         &pattern,
     )

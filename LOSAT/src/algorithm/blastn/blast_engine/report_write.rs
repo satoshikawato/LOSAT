@@ -145,7 +145,7 @@ pub(super) fn refuse_pairwise_reports(
                 sort,
                 report.num_alignments,
                 q_idx,
-                (&rows, &[]),
+                (&rows, crate::report::hit_sort::GivenScores::NONE),
                 subject_titles,
                 report.database_parsed,
                 is_query,
@@ -607,8 +607,15 @@ pub(super) fn write_structured_xml(
                 parsed: report.database_parsed,
                 parsed_taxonomy: &xml_parsed_taxonomy,
                 loads: report.database_loads,
+                // outfmt 5 reads the run's scope's finds, XML2 and JSON one batch's
+                // (`QueryScopeSpan::of`, `FoundFrom::in_scope`; decision KB-65-PERFMT).
                 found: crate::report::blast_xml::FoundHits {
-                    query_bioseqs: report.database_seen,
+                    query_bioseqs: report.database_seen.in_scope(
+                        crate::blastinput::query_batch::QueryScopeSpan::of(
+                            false,
+                            xml2_kind.is_none(),
+                        ),
+                    ),
                     protein: false,
                 },
             }

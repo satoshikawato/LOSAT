@@ -67,7 +67,19 @@
 //! paths (`-verbose`, LOSAT_DEBUG_BLASTN, BLEMIR_DEBUG, LOSAT_DEBUG_COORDS, the trace of
 //! `utils/blastn_trace`), which print in the loop's order. Each job of `run` makes its state
 //! (tree, alignment scratch) when it takes its first query, so a stage makes at most one state per
-//! job that found work.
+//! job that found work. Each task's tree has the ranges of the tree it stands in for and that
+//! tree's grid once the task's HSPs need that many cells, else a grid sized by its HSPs
+//! (`x_group_grid_cells`: 64 cells per HSP; the grid only answers the tree's question, so its size
+//! changes no answer): a query with many HSPs gets no coarser grid than that tree's, and a query
+//! with few does not zero a grid sized by the batch's range.
+//!
+//! The stages' bookkeeping follows the subject's HSPs, not the batch's queries (`Census`): what a
+//! stage plans, slices, runs and concatenates is its queries with HSPs, counted in a dense scratch
+//! per thread that is zeroed through the queries it touched (a chunk's initial hits, in any order)
+//! or read off the runs of a list in query order (the traceback's kept HSPs). A batch of many
+//! short queries against a database, where most subjects are hit by a few of them, then pays per
+//! subject for its HSPs, where a census of every query of the batch cost each subject with hits
+//! time and memory in proportion to the batch.
 //!
 //! With LOSAT_X_BNQGANY, a `-db` search's traceback (`database::traceback_listed`) hands its
 //! listed sequences out through `run` too (`Stage::Listed`), the sequence with the most kept HSPs
@@ -94,7 +106,8 @@
 //! time (`gapped_ns` is added once per call) while other subjects' stages run.
 //!
 //! The chunk's ungapped hits are grouped by query in place (a counting sort's destinations, 4
-//! bytes per hit, applied by swaps), so the stage holds no second copy of them.
+//! bytes per hit, applied by swaps; the queries' next destinations in the thread's dense
+//! scratch), so the stage holds no second copy of them.
 //!
 //! Programs that reach it: BLASTN only (megablast, dc-megablast, blastn, blastn-short), from
 //! `search_query_batch` (the subject loop, its subjects searched in parallel, and a `-db`
@@ -167,15 +180,132 @@ impl Stage {
     }
 }
 
-/// The number of HSPs of each of `num_queries` queries in `query_of` (query indices). The
-/// preliminary stage's list, a chunk's initial hits, holds fewer than `X_HITS_MAX`, so each of
-/// its counts is a `u32`.
-pub(super) fn counts(query_of: impl Iterator<Item = u32>, num_queries: usize) -> Vec<u32> {
-    let mut counts = vec![0u32; num_queries];
-    for query in query_of {
-        counts[query as usize] += 1;
+// No NCBI counterpart (scheduling only): the dense scratch of `Census::of` and
+// `group_in_place`, one per thread.
+thread_local! {
+    /// One entry per query of the batch, zero between uses: `Census::of` counts a list's HSPs in it
+    /// and `group_in_place` keeps its next destinations in it, each zeroing the entries of the
+    /// queries it touched (the census's queries) before it returns. It grows to the largest batch
+    /// the thread has worked on, 4 bytes per query, and is never scanned.
+    static SEEN: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The HSPs of a stage per query, for the queries that have any: each query with HSPs (a group)
+/// and its count, and, once laid out (`plan`, for a stage that runs per query), the groups in
+/// ascending query order with where each group's HSPs start in the list grouped by query. The
+/// stage's bookkeeping follows its HSPs (h) and its queries with HSPs (t), never the batch's
+/// queries (Q): `of` counts in O(h + t) with the thread's dense scratch, `of_runs` reads a list
+/// in query order in O(h), laying out sorts the t groups, and the plan, the grouping, the slices,
+/// the results and their concatenation go over the groups. A query without HSPs adds nothing to
+/// the layout (its slice is empty), so the groups are the dense form's non-empty slices in the
+/// same order, at the same places.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Census {
+    /// (query, count) per group: in the order of each query's first HSP until laid out, then
+    /// ascending by query (the queries are distinct).
+    groups: Vec<(u32, u32)>,
+    /// Empty until laid out; then t + 1 entries: group `g`'s HSPs are `starts[g]..starts[g + 1]`
+    /// and the last entry is the list's length.
+    starts: Vec<usize>,
+}
+
+impl Census {
+    /// The census of `query_of` (query indices of a list in any order, each below `num_queries`):
+    /// the counts in the thread's dense scratch, the queries in the order of their first HSP. The
+    /// preliminary stage's list, a chunk's initial hits, holds fewer than `X_HITS_MAX`, so each
+    /// count is a `u32`.
+    pub(super) fn of(query_of: impl Iterator<Item = u32>, num_queries: usize) -> Census {
+        SEEN.with_borrow_mut(|seen| {
+            if seen.len() < num_queries {
+                seen.resize(num_queries, 0);
+            }
+            let mut queries: Vec<u32> = Vec::new();
+            for query in query_of {
+                debug_assert!((query as usize) < num_queries, "a query of the batch");
+                let count = &mut seen[query as usize];
+                if *count == 0 {
+                    queries.push(query);
+                }
+                *count += 1;
+            }
+            let groups = queries
+                .into_iter()
+                .map(|query| (query, std::mem::take(&mut seen[query as usize])))
+                .collect();
+            Census {
+                groups,
+                starts: Vec::new(),
+            }
+        })
     }
-    counts
+
+    /// The census of a list whose query indices never decrease (each query's HSPs one slice), laid
+    /// out; `None` when an index decreases.
+    pub(super) fn of_runs(query_of: impl Iterator<Item = u32>) -> Option<Census> {
+        let mut groups: Vec<(u32, u32)> = Vec::new();
+        let mut starts = vec![0usize];
+        let mut len = 0usize;
+        for (at, query) in query_of.enumerate() {
+            match groups.last().map(|&(last, _)| last) {
+                Some(last) if query < last => return None,
+                Some(last) if query == last => {}
+                Some(_) => {
+                    starts.push(at);
+                    groups.push((query, 0));
+                }
+                None => groups.push((query, 0)),
+            }
+            let group = groups.len() - 1;
+            groups[group].1 += 1;
+            len = at + 1;
+        }
+        if len > 0 {
+            starts.push(len);
+        }
+        Some(Census { groups, starts })
+    }
+
+    /// The number of groups (queries with HSPs).
+    pub(super) fn len(&self) -> usize {
+        self.groups.len()
+    }
+
+    /// The query of group `group` (the tasks need only their slices).
+    #[cfg(test)]
+    pub(super) fn query(&self, group: u32) -> u32 {
+        self.groups[group as usize].0
+    }
+
+    /// Where group `group`'s HSPs lie in the list grouped by query (laid out).
+    pub(super) fn range(&self, group: u32) -> std::ops::Range<usize> {
+        debug_assert!(self.laid_out(), "a census is laid out before it is sliced");
+        self.starts[group as usize]..self.starts[group as usize + 1]
+    }
+
+    /// The number of HSPs.
+    pub(super) fn total(&self) -> u64 {
+        self.groups.iter().map(|&(_, count)| u64::from(count)).sum()
+    }
+
+    fn laid_out(&self) -> bool {
+        self.starts.len() == self.groups.len() + 1
+    }
+
+    /// The groups in ascending query order with their starts (a no-op once laid out).
+    fn lay_out(&mut self) {
+        if self.laid_out() {
+            return;
+        }
+        self.groups.sort_unstable_by_key(|&(query, _)| query);
+        self.starts.clear();
+        self.starts.reserve_exact(self.groups.len() + 1);
+        let mut at = 0usize;
+        self.starts.push(at);
+        for &(_, count) in &self.groups {
+            at += count as usize;
+            self.starts.push(at);
+        }
+    }
 }
 
 /// What a stage does with its HSPs per query.
@@ -189,10 +319,15 @@ enum Choice {
     Queries,
 }
 
-fn choose(counts: &[u32]) -> Choice {
-    let total: u64 = counts.iter().map(|&count| u64::from(count)).sum();
-    let largest = counts.iter().copied().max().unwrap_or(0);
-    let with_hsps = counts.iter().filter(|&&count| count > 0).count();
+fn choose(census: &Census) -> Choice {
+    let total = census.total();
+    let largest = census
+        .groups
+        .iter()
+        .map(|&(_, count)| count)
+        .max()
+        .unwrap_or(0);
+    let with_hsps = census.len();
     if total == 0 {
         Choice::Empty
     } else if with_hsps < 2 || u64::from(largest) * 4 > total {
@@ -202,11 +337,12 @@ fn choose(counts: &[u32]) -> Choice {
     }
 }
 
-/// The order in which the queries with HSPs are handed out (most HSPs first, then query order),
-/// or `None` when the owner loop stays: no HSPs, fewer than two queries with HSPs, or one query
-/// with more than a quarter of the HSPs (counted as `owner=` unless there are no HSPs).
-pub(super) fn plan(counts: &[u32], stage: Stage) -> Option<Vec<u32>> {
-    match choose(counts) {
+/// The order in which the groups are handed out (most HSPs first, then query order), with the
+/// census laid out, or `None` when the owner loop stays: no HSPs, fewer than two queries with
+/// HSPs, or one query with more than a quarter of the HSPs (counted as `owner=` unless there are
+/// no HSPs).
+pub(super) fn plan(census: &mut Census, stage: Stage) -> Option<Vec<u32>> {
+    match choose(census) {
         Choice::Empty => return None,
         Choice::Owner => {
             crate::utils::xreach::x_reach!("LOSAT_X_QGROUPPAR", false);
@@ -217,10 +353,13 @@ pub(super) fn plan(counts: &[u32], stage: Stage) -> Option<Vec<u32>> {
             crate::utils::xreach::x_reach!("LOSAT_X_QGROUPPAR", true);
         }
     }
-    let mut order: Vec<u32> = (0..counts.len() as u32)
-        .filter(|&query| counts[query as usize] > 0)
-        .collect();
-    order.sort_by(|&a, &b| counts[b as usize].cmp(&counts[a as usize]).then(a.cmp(&b)));
+    census.lay_out();
+    // The groups are in query order, so the group index breaks ties as the query does.
+    let mut order: Vec<u32> = (0..census.len() as u32).collect();
+    order.sort_by(|&a, &b| {
+        let count = |group: u32| census.groups[group as usize].1;
+        count(b).cmp(&count(a)).then(a.cmp(&b))
+    });
     if let Some((stages, queries)) = stage.counters() {
         stages.fetch_add(1, Ordering::Relaxed);
         queries.fetch_add(order.len() as u64, Ordering::Relaxed);
@@ -228,41 +367,42 @@ pub(super) fn plan(counts: &[u32], stage: Stage) -> Option<Vec<u32>> {
     Some(order)
 }
 
-/// Where each query's HSPs start in a list ordered by query whose per-query counts are `counts`
-/// (one more entry than `counts`: the last is the list's length).
-pub(super) fn starts(counts: &[u32]) -> Vec<usize> {
-    let mut starts = Vec::with_capacity(counts.len() + 1);
-    let mut at = 0usize;
-    starts.push(at);
-    for &count in counts {
-        at += count as usize;
-        starts.push(at);
-    }
-    starts
-}
-
-/// Groups `items` by query (`query_of`) in place, each query's items in their order in `items`:
-/// the destinations of a counting sort (4 bytes per item) applied by swaps, so no second copy of
-/// the items is made. With `starts(counts)` the slice of query `q` is then
-/// `starts[q]..starts[q + 1]`. `items` is a list of initial hits, which holds fewer than
-/// `X_HITS_MAX` (a full one ends the search before it is grouped,
-/// `prelim_subject::chunk_hsp_list`), so each destination is a `u32`.
-pub(super) fn group_in_place<T>(items: &mut [T], query_of: impl Fn(&T) -> u32, counts: &[u32]) {
+/// Groups `items` by query (`query_of`; `census` is theirs, laid out) in place, each query's items
+/// in their order in `items`: the destinations of a counting sort (4 bytes per item, the next
+/// destination of each query in the thread's dense scratch) applied by swaps, so no second copy of
+/// the items is made. The slice of group `g` is then `census.range(g)`. `items` is a list of
+/// initial hits, which holds fewer than `X_HITS_MAX` (a full one ends the search before it is
+/// grouped, `prelim_subject::chunk_hsp_list`), so each destination is a `u32`.
+pub(super) fn group_in_place<T>(items: &mut [T], query_of: impl Fn(&T) -> u32, census: &Census) {
     debug_assert!(
         items.len() < super::x_hits_max(),
         "a full list ends the search before it is grouped"
     );
-    let mut next = starts(counts);
-    next.pop();
-    let mut destination: Vec<u32> = items
-        .iter()
-        .map(|item| {
-            let query = query_of(item) as usize;
-            let at = next[query];
-            next[query] += 1;
-            at as u32
-        })
-        .collect();
+    debug_assert!(census.laid_out(), "a census is laid out before it groups");
+    debug_assert_eq!(census.total(), items.len() as u64, "the census of `items`");
+    let mut destination: Vec<u32> = SEEN.with_borrow_mut(|next| {
+        if let Some(&(last, _)) = census.groups.last() {
+            if next.len() <= last as usize {
+                next.resize(last as usize + 1, 0);
+            }
+        }
+        for (&(query, _), &start) in census.groups.iter().zip(&census.starts) {
+            next[query as usize] = start as u32;
+        }
+        let destination: Vec<u32> = items
+            .iter()
+            .map(|item| {
+                let next = &mut next[query_of(item) as usize];
+                let at = *next;
+                *next += 1;
+                at
+            })
+            .collect();
+        for &(query, _) in &census.groups {
+            next[query as usize] = 0;
+        }
+        destination
+    });
     // Each swap puts the item at `at` where it belongs, so at most one swap per item.
     for at in 0..items.len() {
         while destination[at] as usize != at {
@@ -273,38 +413,25 @@ pub(super) fn group_in_place<T>(items: &mut [T], query_of: impl Fn(&T) -> u32, c
     }
 }
 
-/// Whether the query indices of `query_of` never decrease (each query's items are one slice).
-pub(super) fn in_query_order(mut query_of: impl Iterator<Item = u32>) -> bool {
-    let Some(mut last) = query_of.next() else {
-        return true;
-    };
-    for query in query_of {
-        if query < last {
-            return false;
-        }
-        last = query;
-    }
-    true
-}
-
-/// Runs `task` once for every query of `order` on `pool`: the threads take the queries from an
+/// Runs `task` once for every item of `order` (indices below `items`: a stage's groups, the
+/// census's, or a database's listed sequences) on `pool`: the threads take the items from an
 /// atomic counter in the order given, each job with a state of its own that `new_state` makes when
-/// the job takes its first query (a job that finds every query taken makes none; serially one
-/// state, none for an empty `order`). Returns each query's result at its query index (`None` for
-/// the queries not in `order`).
+/// the job takes its first item (a job that finds every item taken makes none; serially one
+/// state, none for an empty `order`). Returns each item's result at its index (`None` for the
+/// items not in `order`), so a stage's results are its groups' in query order.
 pub(super) fn run<S, R>(
     pool: &SearchPool<'_>,
     stage: Stage,
     order: &[u32],
-    num_queries: usize,
+    items: usize,
     new_state: impl Fn() -> S + Sync,
     task: impl Fn(&mut S, u32) -> R + Sync,
 ) -> Vec<Option<R>>
 where
     R: Send,
 {
-    let mut results: Vec<Option<R>> = Vec::with_capacity(num_queries);
-    results.resize_with(num_queries, || None);
+    let mut results: Vec<Option<R>> = Vec::with_capacity(items);
+    results.resize_with(items, || None);
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -331,18 +458,18 @@ where
                         let mut done = Vec::new();
                         loop {
                             let at = next.fetch_add(1, Ordering::Relaxed);
-                            let Some(&query) = order.get(at) else {
+                            let Some(&item) = order.get(at) else {
                                 break;
                             };
                             let state = state.get_or_insert_with(&new_state);
-                            done.push((query, task(state, query)));
+                            done.push((item, task(state, item)));
                         }
                         done
                     })
                     .collect()
             });
-            for (query, result) in parts.into_iter().flatten() {
-                results[query as usize] = Some(result);
+            for (item, result) in parts.into_iter().flatten() {
+                results[item as usize] = Some(result);
             }
             return results;
         }
@@ -350,9 +477,9 @@ where
     let _ = stage;
     let _ = pool;
     let mut state: Option<S> = None;
-    for &query in order {
+    for &item in order {
         let state = state.get_or_insert_with(&new_state);
-        results[query as usize] = Some(task(state, query));
+        results[item as usize] = Some(task(state, item));
     }
     results
 }

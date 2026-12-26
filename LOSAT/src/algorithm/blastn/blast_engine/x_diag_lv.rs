@@ -78,10 +78,13 @@
 //!
 //! Which programs reach it: BLASTN only (every task: megablast, dc-megablast, blastn,
 //! blastn-short), `-subject` and `-db`, when the query block is longer than 8000 letters (the
-//! diagonal hash; a shorter block uses the diagonal array, which this does not touch). No other
-//! program has a `DiagHashTable` (BLASTP, BLASTX, TBLASTN and TBLASTX keep diagonal arrays of
-//! their own). The Web reactors receive no environment, so they run the default set: this switch
-//! and LOSAT_X_DIAGLV2 (below) are on there.
+//! diagonal hash; a shorter block uses the diagonal array, NCBI's other structure, which has no
+//! chain to walk: the switch has no rule of its own and is not recorded, `LOSAT_X_REACH`). No
+//! other program has a `DiagHashTable` (BLASTP, BLASTX, TBLASTN and TBLASTX keep diagonal arrays
+//! of their own). The Web reactors receive no environment, so they run the default set: this
+//! switch and LOSAT_X_DIAGLV2 (below) are on there. With LOSAT_X_STATS, `main` prints at exit the
+//! chunks whose reference fold read the diagonal hash and those that took the level bounds
+//! (`print_summary`).
 //!
 //! With the switch off the table has no bounds (`max_level` empty), `insert` does one length
 //! test of the empty vector, the clear fills an empty vector, and the callers call `retrieve`.
@@ -441,6 +444,37 @@ impl DiagHashTable {
                 }
             })
             .collect();
+    }
+}
+
+// No NCBI counterpart: the chunks whose reference fold read the diagonal hash (index 0) and those
+// of them whose table kept the level bounds (index 1), counted only where LOSAT_X_STATS is set
+// (`xstats::on`, `x_count_chunk`) for `print_summary`; they change no value NCBI computes.
+static X_HASH_CHUNKS: [std::sync::atomic::AtomicU64; 2] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// No NCBI counterpart: counts a chunk whose reference fold reads the diagonal hash, with the
+/// level bounds (`bounds`) or without, for `print_summary` (the caller tests `xstats::on`).
+pub(super) fn x_count_chunk(bounds: bool) {
+    use std::sync::atomic::Ordering::Relaxed;
+    X_HASH_CHUNKS[0].fetch_add(1, Relaxed);
+    X_HASH_CHUNKS[1].fetch_add(u64::from(bounds), Relaxed);
+}
+
+/// EXPERIMENT (LOSAT_X_DIAGLV, LOSAT_X_STATS): the summary line `main` prints at exit once a
+/// chunk's reference fold read the diagonal hash: `[X_STATS] DIAGLV hash_chunks=<n>
+/// bounds_chunks=<n>`, those chunks and the ones of them that took the level bounds. No NCBI
+/// counterpart: it prints counters and changes no value NCBI computes.
+pub(super) fn print_summary() {
+    use std::sync::atomic::Ordering::Relaxed;
+    if !crate::utils::xstats::on() {
+        return;
+    }
+    let [hash, bounds] = X_HASH_CHUNKS.each_ref().map(|c| c.load(Relaxed));
+    if hash > 0 {
+        crate::report::ostream::diag_line!(
+            "[X_STATS] DIAGLV hash_chunks={hash} bounds_chunks={bounds}"
+        );
     }
 }
 

@@ -1,0 +1,3 @@
+Warning: (1202.17) [blastn] CScope::GetSynonyms: Bioseq[gb|KCW91010.1|KCNA]: id gb|KCW91010.1| is resolved to another Bioseq[gb|KCW91010.1|]
+Warning: (1202.17) [blastn] CScope::GetSynonyms: Bioseq[gb|KCW91010.1|KCNA]: id gb|KCW91010.1|KCNB is resolved to another Bioseq[gb|KCW91010.1|KCNB]
+Warning: (1202.17) [blastn] CScope::GetSynonyms: Bioseq[gb|KCW91010.1|KCNA]: id gb|KCW91010.1| is resolved to another Bioseq[gb|KCW91010.1|]

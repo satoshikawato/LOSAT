@@ -844,6 +844,23 @@ impl Value {
         }
     }
 
+    /// The members at the positions `indices` of a SEQUENCE value (each as `member` reads it:
+    /// the first member at its position, when set), read in one pass over the members.
+    pub(crate) fn members<const N: usize>(&self, indices: [usize; N]) -> [Option<&Value>; N] {
+        let mut found = [None; N];
+        if let Value::Sequence(members) = self {
+            for (position, value) in members {
+                let position = usize::from(*position);
+                for (slot, &index) in found.iter_mut().zip(&indices) {
+                    if position == index && slot.is_none() {
+                        *slot = Some(value);
+                    }
+                }
+            }
+        }
+        found
+    }
+
     /// `member` taken out of the SEQUENCE value.
     pub(crate) fn take_member(&mut self, index: usize) -> Option<Value> {
         match self {

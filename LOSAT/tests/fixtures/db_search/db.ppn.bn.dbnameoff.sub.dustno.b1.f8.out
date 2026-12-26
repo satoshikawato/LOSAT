@@ -1,0 +1,230 @@
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "blastn",
+          data int 1
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "n/a",
+          data bool FALSE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 600
+        },
+        {
+          id str "blast_score",
+          value int 600
+        },
+        {
+          id str "e_value",
+          value real { 0, 10, 0 }
+        },
+        {
+          id str "bit_score",
+          value real { 110911008563644, 10, -11 }
+        },
+        {
+          id str "num_ident",
+          value int 600
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 63, 10, 0 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 1,
+        ids {
+          genbank {
+            name "KCNA",
+            accession "KCW91010",
+            version 1
+          },
+          local str "kcb9"
+        },
+        starts {
+          0,
+          0
+        },
+        lens {
+          600
+        },
+        strands {
+          plus,
+          plus
+        }
+      }
+    },
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 360
+        },
+        {
+          id str "blast_score",
+          value int 360
+        },
+        {
+          id str "e_value",
+          value real { 0, 10, 0 }
+        },
+        {
+          id str "bit_score",
+          value real { 665914169075352, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 360
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 38, 10, 0 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 1,
+        ids {
+          genbank {
+            name "KCNA",
+            accession "KCW91010",
+            version 1
+          },
+          genbank {
+            accession "KCW91010",
+            version 1
+          }
+        },
+        starts {
+          600,
+          0
+        },
+        lens {
+          360
+        },
+        strands {
+          plus,
+          plus
+        }
+      }
+    }
+  }
+}
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "blastn",
+          data int 1
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "n/a",
+          data bool FALSE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 360
+        },
+        {
+          id str "blast_score",
+          value int 360
+        },
+        {
+          id str "e_value",
+          value real { 0, 10, 0 }
+        },
+        {
+          id str "bit_score",
+          value real { 665914169075352, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 360
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 755, 10, -1 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 1,
+        ids {
+          genbank {
+            accession "KCW91010",
+            version 1
+          },
+          genbank {
+            accession "KCW91010",
+            version 1
+          }
+        },
+        starts {
+          0,
+          0
+        },
+        lens {
+          360
+        },
+        strands {
+          plus,
+          plus
+        }
+      }
+    }
+  }
+}

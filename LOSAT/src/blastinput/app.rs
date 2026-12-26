@@ -229,7 +229,8 @@ impl ErrorAfterBatchReports {
     /// `error` of a batch whose prefetch failed after NCBI made all of its Seq-aligns from the
     /// reads `reads` (as `after_seq_aligns` takes them), where it is an `ErrorAfterBatchReports`
     /// that names no read: NCBI posted the titles of all of them before the error (the
-    /// prefetch's own loads before its stop post nothing, `common::database::prefetch_stop`).
+    /// prefetch's own loads before its stop post nothing, `common::database::prefetch_stop`; a
+    /// refusal where NCBI crashes at a load is LOSAT's, which takes no loads' posts either).
     #[cold]
     #[inline(never)]
     pub(crate) fn of_seq_aligns(

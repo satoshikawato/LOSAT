@@ -216,7 +216,8 @@ fn the_formatting_and_x_drop_values_are_ncbis() {
             .line_length,
         Some(2_147_483_647)
     );
-    // `-sum_stats true` reaches the search, which refuses it (`rps_hooks::rps_search`).
+    // `-sum_stats true` reaches the search, which refuses each query whose preliminary list keeps
+    // an HSP (`rps_search::engine::sum_stats_refusal`).
     assert!(
         parse(&["-sum_stats", "true"])
             .unwrap()

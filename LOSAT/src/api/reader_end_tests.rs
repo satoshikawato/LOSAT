@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
-use crate::api::{run, run_batches, validate, Program};
+use crate::api::{run, run_batches, run_batches_written, run_collect_written, validate, Program};
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::cli::{try_parse_from, Cli, Commands};
 
@@ -1028,5 +1028,218 @@ fn a_query_that_two_readings_refuse_ends_the_search_in_its_batch() {
             "{name}"
         );
         assert_eq!(batches_error, Some(refusal), "{name}");
+    }
+}
+
+/// `run`'s search of `inputs` in the formats `formats`: what its writers hold when it returns, the
+/// report of each format and the diagnostics, and its error.
+fn run_written(
+    search: &Search,
+    inputs: Inputs<'_>,
+    formats: &[&str],
+) -> (Vec<Vec<u8>>, Vec<u8>, Result<(), Error>) {
+    let mut writers: Vec<Vec<u8>> = formats.iter().map(|_| Vec::new()).collect();
+    let mut diagnostics = Vec::new();
+    let mut reports: Vec<(&str, &mut (dyn std::io::Write + Send))> = formats
+        .iter()
+        .copied()
+        .zip(
+            writers
+                .iter_mut()
+                .map(|writer| writer as &mut (dyn std::io::Write + Send)),
+        )
+        .collect();
+    let result = run(search, inputs, &mut reports, &mut diagnostics);
+    drop(reports);
+    (writers, diagnostics, result)
+}
+
+/// The diagnostics of `run_batches_written`'s batches of `inputs` up to the end of the batches,
+/// with `Batches::failed_diagnostics` after them, and the error that ends them.
+fn batches_written(search: &Search, inputs: Inputs<'_>) -> (Vec<u8>, Option<Error>) {
+    let mut batches = match run_batches_written(search, inputs) {
+        Ok(batches) => batches,
+        Err(failed) => return (failed.diagnostics, Some(failed.error)),
+    };
+    let mut diagnostics = Vec::new();
+    let mut ended = None;
+    for batch in batches.by_ref() {
+        match batch {
+            Ok(batch) => diagnostics.extend_from_slice(&batch.diagnostics),
+            Err(error) => ended = Some(error),
+        }
+    }
+    diagnostics.extend_from_slice(batches.failed_diagnostics());
+    (diagnostics, ended)
+}
+
+// Line LIB-API item 2 (error-output): a call that fails gives what it wrote before its error.
+// `run_collect_written`'s failure holds, per requested format in its order, the bytes that `run`'s
+// writer of that format holds for the same call, and `run`'s diagnostics; the batches'
+// diagnostics, with `Batches::failed_diagnostics` of the batch that fails, are `run`'s
+// diagnostics. A reader error in a later query batch, after the reports of the batches before (one
+// format; two formats, which `-num_alignments` puts in two searches), and in the first batch,
+// before any tabular row (empty bytes). The subjects end with a record without letters, whose
+// warning NCBI writes once per run (`input_files::write_empty_subject_warnings`), so that the
+// diagnostics hold the run's own messages.
+#[test]
+fn a_failed_call_gives_what_run_wrote_before_its_error() {
+    for case in cases() {
+        let name = case.program.name();
+        let mut subject = fasta_named(&["s1".to_string()], &case.subject);
+        subject.extend_from_slice(b">empty\n");
+        for options in [&[][..], &["-num_alignments", "5"]] {
+            let search = validate(case.program, options).expect("the options");
+            let formats: &[&str] = match options.is_empty() {
+                true => &["6"],
+                false => &["6", "0"],
+            };
+            // The bad record after the first batch's records, and among them: after two records of
+            // 2000 letters at most, which the first batch of every program holds. Blastn's first
+            // batch (the mixer's first, 5000 letters) is full after one record of `cases`' 5000
+            // letters, so that the bad record after two of those is read by a later batch,
+            // after the reports of the batches before it, by the command line too (NCBI 2.17.0
+            // writes q1's and q2's).
+            let short = &case.query[..case.query.len().min(2000)];
+            for (records, sequence, later) in
+                [(case.records, &case.query[..], true), (2, short, false)]
+            {
+                let context = format!(
+                    "{name} {options:?} {records} records of {} letters",
+                    sequence.len()
+                );
+                let query = with_bad_record(fasta(records, sequence));
+                let read =
+                    read_input_records(&search, &query, &subject).expect("the subject reads");
+                let (writers, diagnostics, result) = run_written(&search, read.inputs(), formats);
+                let error = result.expect_err(&context);
+                assert!(
+                    error.message().starts_with(bad_line().as_bytes()),
+                    "{context}: {error}"
+                );
+                let failed =
+                    run_collect_written(&search, read.inputs(), formats).expect_err(&context);
+                assert_eq!(failed.error, error, "{context}");
+                assert!(
+                    failed.diagnostics == diagnostics,
+                    "{context}: the diagnostics {:?} and run's {:?}",
+                    String::from_utf8_lossy(&failed.diagnostics),
+                    String::from_utf8_lossy(&diagnostics)
+                );
+                assert_eq!(failed.reports.len(), formats.len(), "{context}");
+                for ((report, outfmt), written) in failed.reports.iter().zip(formats).zip(&writers)
+                {
+                    assert_eq!(report.outfmt, *outfmt, "{context}");
+                    assert!(
+                        report.bytes == *written,
+                        "{context}: the report of outfmt {outfmt}"
+                    );
+                    assert!(report.spans.is_empty() && report.subject_headings.is_empty());
+                }
+                // The tabular report holds the batches before the error, or nothing.
+                assert_eq!(writers[0].is_empty(), !later, "{context}");
+                if later {
+                    assert!(!diagnostics.is_empty(), "{context}: the run's warning");
+                }
+                if formats.len() == 1 {
+                    let (written, ended) = batches_written(&search, read.inputs());
+                    assert_eq!(ended, Some(error), "{context}: the batches");
+                    assert!(
+                        written == diagnostics,
+                        "{context}: the batches' diagnostics {:?} and run's {:?}",
+                        String::from_utf8_lossy(&written),
+                        String::from_utf8_lossy(&diagnostics)
+                    );
+                }
+            }
+        }
+    }
+}
+
+// A refusal of the records at the start of the call (`run::check_inputs`: under
+// `-parse_deflines`, two `-subject` records of one accession with two versions, refused for the
+// tabular format) fails `run_batches_written` with what `run` writes to its diagnostics for the
+// same refusal (`run::refused_inputs`, the one end of both), and no report.
+#[test]
+fn a_refusal_at_the_start_gives_what_run_wrote_before_it() {
+    let search = validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let subject = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/db_search/x7s7/s_v3.fa"
+    ))
+    .unwrap();
+    let query: &[u8] = b">q1 other\nMKVLAAGIVGLLLAAQPALAWWKKRR\n";
+    let read = read_input_records(&search, query, &subject).expect("the records read");
+    let (writers, diagnostics, result) = run_written(&search, read.inputs(), &["6"]);
+    let error = result.expect_err("the refusal");
+    assert!(matches!(error, Error::Search(_)), "{error:?}");
+    assert!(error.to_string().contains("gb|LOCUSV|"), "{error}");
+    assert!(writers[0].is_empty());
+    let failed = match run_batches_written(&search, read.inputs()) {
+        Ok(_) => panic!("the start refuses the records"),
+        Err(failed) => failed,
+    };
+    assert_eq!(failed.error, error);
+    assert_eq!(failed.diagnostics, diagnostics);
+    assert!(failed.reports.is_empty());
+    let failed = run_collect_written(&search, read.inputs(), &["6"]).unwrap_err();
+    assert_eq!(failed.error, error);
+    assert_eq!(failed.diagnostics, diagnostics);
+    assert!(failed.reports.len() == 1 && failed.reports[0].bytes.is_empty());
+    // A `Failed` is an error over its error: its text, its source, and `?` into a boxed error.
+    let boxed = || -> Result<(), Box<dyn std::error::Error>> {
+        run_collect_written(&search, read.inputs(), &["6"])?;
+        Ok(())
+    };
+    let boxed = boxed().expect_err("the refusal");
+    assert_eq!(boxed.to_string(), error.to_string());
+    assert_eq!(failed.to_string(), error.to_string());
+    assert!(std::error::Error::source(&failed).is_none());
+    assert!(std::error::Error::source(&*boxed).is_none());
+}
+
+// A failed post to the file of `-logfile` (`/dev/full`, which takes tblastx's warning of
+// `-max_target_seqs 1`, `RunLog::sink`) ends the call after its reports with LOSAT's error of a
+// failed write (`RunLog::end`), as the command line's run writes its reports and then that error
+// (`cli::log_end`): `run_collect_written`'s failure holds the whole reports, those of the call
+// without `-logfile`, and the diagnostics, as `run`'s writers do (Linux only: `/dev/full`).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_logfile_post_keeps_the_whole_reports() {
+    let case = cases()
+        .into_iter()
+        .find(|case| matches!(case.program, Program::Tblastx))
+        .expect("tblastx's case");
+    let plain = validate(Program::Tblastx, &["-max_target_seqs", "1"]).expect("the options");
+    let search = validate(
+        Program::Tblastx,
+        &["-max_target_seqs", "1", "-logfile", "/dev/full"],
+    )
+    .expect("the options");
+    let query = fasta(1, &case.query);
+    let subject = fasta_named(&["s1".to_string()], &case.subject);
+    let read = read_input_records(&search, &query, &subject).expect("the records read");
+    let formats = ["6", "0"];
+    let whole = run_collect_written(&plain, read.inputs(), &formats).expect("the plain call");
+    let (writers, diagnostics, result) = run_written(&search, read.inputs(), &formats);
+    let error = result.expect_err("the failed post");
+    assert!(
+        error.to_string().contains("BLAST failed to write output"),
+        "{error}"
+    );
+    let failed =
+        run_collect_written(&search, read.inputs(), &formats).expect_err("the failed post");
+    assert_eq!(failed.error, error);
+    assert!(failed.diagnostics == diagnostics);
+    assert_eq!(failed.reports.len(), formats.len());
+    let reports = failed.reports.iter().zip(&whole.reports).zip(&writers);
+    for ((report, expected), written) in reports {
+        let outfmt = &expected.outfmt;
+        assert_eq!(&report.outfmt, outfmt);
+        assert!(!written.is_empty(), "the report of outfmt {outfmt}");
+        assert!(
+            report.bytes == *written && *written == expected.bytes,
+            "the report of outfmt {outfmt}"
+        );
     }
 }

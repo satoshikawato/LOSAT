@@ -4871,6 +4871,36 @@ bfstr_tx_u_8	-archive in/bfstr_tx_u.asn -outfmt 8
 bfstr_tx_u_11	-archive in/bfstr_tx_u.asn -outfmt 11
 bfstr_tx_u_12	-archive in/bfstr_tx_u.asn -outfmt 12
 bfstr_tx_u_15	-archive in/bfstr_tx_u.asn -outfmt 15
+# Rows psother_* and psothern_* (line RG-KB item bf-psi-other, agents bfpsi2 and bfpsi3 of ad-RG-KB-66, 2026-12-22): blast_formatter on psiblast's archive of a PSSM query of the molecule other, whose protein letters NCBI's alignment display reads in IUPACna (Incompatible sequence codings: 2 -> 1). in/ps_other.asn: psiblast -in_pssm <the PSSM of tests/fixtures/pssm/ps6c_other_iupacaa.asn.gz, gunzipped> -db ../db_search/paja -num_threads 1 -outfmt 11, run in this directory; in/ps_other_none.asn: the same with -evalue 1e-200 (no hits). NCBI BLAST+ 2.17.0, the official release build on the local machine (ws closed to new runs), frozen locally: every NCBI run under unshare -rn, each row run three times with identical bytes. NCBI writes no -subject archive (rc 3) and no tblastn archive (rc 255) of this PSSM.
+psother_0	-archive in/ps_other.asn
+psother_0h	-archive in/ps_other.asn -html
+psother_1	-archive in/ps_other.asn -outfmt 1
+psother_2	-archive in/ps_other.asn -outfmt 2
+psother_3	-archive in/ps_other.asn -outfmt 3
+psother_4	-archive in/ps_other.asn -outfmt 4
+psother_1h	-archive in/ps_other.asn -outfmt 1 -html
+psother_5	-archive in/ps_other.asn -outfmt 5
+psother_6	-archive in/ps_other.asn -outfmt 6
+psother_7	-archive in/ps_other.asn -outfmt 7
+psother_8	-archive in/ps_other.asn -outfmt 8
+psother_9	-archive in/ps_other.asn -outfmt 9
+psother_10	-archive in/ps_other.asn -outfmt 10
+psother_11	-archive in/ps_other.asn -outfmt 11
+psother_12	-archive in/ps_other.asn -outfmt 12
+psother_13	-archive in/ps_other.asn -outfmt 13 -out @OUT@/o.json
+psother_14	-archive in/ps_other.asn -outfmt 14 -out @OUT@/o.xml
+psother_15	-archive in/ps_other.asn -outfmt 15
+psother_16	-archive in/ps_other.asn -outfmt 16
+psother_17	-archive in/ps_other.asn -outfmt 17
+psother_18	-archive in/ps_other.asn -outfmt 18
+psother_6q	-archive in/ps_other.asn -outfmt '6 qseqid sseqid evalue qseq'
+psothern_0	-archive in/ps_other_none.asn
+psothern_1	-archive in/ps_other_none.asn -outfmt 1
+psothern_0h	-archive in/ps_other_none.asn -html
+# Rows psotherd10_1, psotherd20_1 and psotheri20_1 (line RG-KB item bf-psi-other, agent bfpsi5 of ad-RG-KB-67, 2026-12-22): blast_formatter -outfmt 1 on psiblast's archives of the PSSM of the psother_* rows against one subject, the PSSM's query with its 11th letter deleted (in/psother_d10.faa), its 21st letter deleted (in/psother_d20.faa) or a letter inserted after its 20th (in/psother_i20.faa). in/db/psother_<x>: makeblastdb -in in/psother_<x>.faa -dbtype prot -out in/db/psother_<x> -blastdb_version 4; in/ps_other_<x>.asn: psiblast -in_pssm <the PSSM> -db in/db/psother_<x> -num_threads 1 -outfmt 11, run in this directory. NCBI BLAST+ 2.17.0, the official release build on the local machine (ws closed to new runs), frozen locally: every NCBI run under unshare -rn, each row run three times with identical bytes. NCBI's merge of the query-anchored section, which reads the query as a nucleotide sequence, crashes on psotherd10_1 (SIGSEGV after the program line; LOSAT refuses before the first byte), stops with its CAlnException on psotherd20_1 and finishes on psotheri20_1.
+psotherd10_1	-archive in/ps_other_d10.asn -outfmt 1
+psotherd20_1	-archive in/ps_other_d20.asn -outfmt 1
+psotheri20_1	-archive in/ps_other_i20.asn -outfmt 1
 # Rows bfstr_bxg_two_*, bfstr_bxg_mix_1, bfstr_tx_mix_1 and bfstr_tng_* (line RG-KB item bf-strandless, review rvbfstr1 F3, agent fxbfstr4 of ad-RG-KB-73, 2026-12-23): gapped rows of neither strand and frame groups that mix such a row with a minus-strand HSP. in/bfstr_bxg_two.asn is in/bx.asn with the query rows of its alignments 0 (a gapped plus-strand HSP of Query_1, Std-segs from the low end) and 1 (an ungapped minus-strand HSP of Query_1) set to strand unknown; in/bfstr_bxg_mix.asn sets only alignment 0's query row unknown and keeps alignment 1 minus: both fall in group -2, where the strandless HSP is added as plus, so -outfmt 1 leaves the minus HSP out; in/bfstr_tx_mix.asn is in/tx_subj.asn's Seq-align of Query_1 and Subject_1 with query masks in five frames and the query rows of its plus-strand Std-segs set unknown, the minus ones kept; all three by remaining-gaps-20261112/K/kb/m73/rvbfstr1/probe/mkp.py. in/bfstr_tng.asn is in/kb12h_tn_o1_db.asn (a TBLASTN -db archive of in/db/kb12h_tn_o1) with every subject row's strand plus set to unknown (gapped subject rows). NCBI BLAST+ 2.17.0 blast_formatter (the official release build on the local machine), each row run three times with identical bytes under unshare -rn, BLAST_USAGE_REPORT=false.
 bfstr_bxg_two_0	-archive in/bfstr_bxg_two.asn
 bfstr_bxg_two_1	-archive in/bfstr_bxg_two.asn -outfmt 1
@@ -4906,10 +4936,118 @@ bfml_d_0	-archive in/bfml_d.asn -outfmt 0
 bfml_d_0_html	-archive in/bfml_d.asn -outfmt 0 -html
 bfml_g_0	-archive in/bfml_g.asn -outfmt 0
 bfml_g_0_html	-archive in/bfml_g.asn -outfmt 0 -html
+# Rows kb12id2_al1_0 to kb12id2_al5_18 (line RG-KB item 12i-d2, agents i12d5 to i12d8 of ad-RG-KB-77 and ad-RG-KB-78, 2026-12-23): NCBI BLAST+ 2.17.0 blast_formatter on ws (the conda build env_blast), every NCBI run under env -i, prlimit 8 GiB, timeout 60 and unshare -rn, in this directory, by remaining-gaps-20261112/K/kb/m77/i12d5/ws/frz.py; each row's bytes are the same in three NCBI runs. in/kb12id2_al<n>.asn is the archive that NCBI BLAST+ 2.17.0 writes in this directory for `blastp -query ../db_search/kb12ic/zq.faa -db ../db_search/kb12ic/al<n> -outfmt 11` (the same bytes in two runs), of the alias databases of tests/db_search/README.md's `kb12ic/` section, whose volumes NCBI orders by name. al1 (aA `lcl|AB12|gb||AB12` with `pir|AB12` on its second line, then aB `pir|AB12`): the hit pir|AB12| (aB's letters) names aA's sequence, whose Bioseq NCBI writes. al3 (aAh, aA's lines with letters that hit too, then aB): the hits pir|AB12| and lcl|AB12 name that one sequence, and NCBI writes each hit's description line by its own Seq-align id (`pir|AB12| other loc`, `AB12 other loc`), where LOSAT keeps one subject per sequence: LOSAT refuses -outfmt 0 (also -html and PRE_FETCH_SEQS_LIMIT=0: a hit whose description line NCBI takes from its own id), 1 to 4 (one subject Bioseq in two hits) and 18 (Seq-aligns of one subject under ids that do not match) (refused/, REFUSED_ROWS of tests/masker_fixtures.rs). al5 (aM `pir|ABCDE12`, a name of 5 letters that NCBI does not pack, ordered before aN `lcl|ABCDE12|gb||ABCDE12` with `pir|ABCDE12` on its second line): pir|ABCDE12| finds aM's own id. LOSAT gives NCBI's bytes in every other row. Rows kb12id2_al<n>_np<f> run with PRE_FETCH_SEQS_LIMIT=0.
+kb12id2_al1_0	-archive in/kb12id2_al1.asn -outfmt 0
+kb12id2_al1_0h	-archive in/kb12id2_al1.asn -html -outfmt 0
+kb12id2_al1_1	-archive in/kb12id2_al1.asn -outfmt 1
+kb12id2_al1_2	-archive in/kb12id2_al1.asn -outfmt 2
+kb12id2_al1_3	-archive in/kb12id2_al1.asn -outfmt 3
+kb12id2_al1_4	-archive in/kb12id2_al1.asn -outfmt 4
+kb12id2_al1_5	-archive in/kb12id2_al1.asn -outfmt 5
+kb12id2_al1_6	-archive in/kb12id2_al1.asn -outfmt 6
+kb12id2_al1_6c	-archive in/kb12id2_al1.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+kb12id2_al1_7	-archive in/kb12id2_al1.asn -outfmt 7
+kb12id2_al1_7c	-archive in/kb12id2_al1.asn -outfmt "7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+kb12id2_al1_10	-archive in/kb12id2_al1.asn -outfmt 10
+kb12id2_al1_10c	-archive in/kb12id2_al1.asn -outfmt "10 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+kb12id2_al1_13	-archive in/kb12id2_al1.asn -outfmt 13 -out @OUT@/o.json
+kb12id2_al1_14	-archive in/kb12id2_al1.asn -outfmt 14 -out @OUT@/o.xml
+kb12id2_al1_15	-archive in/kb12id2_al1.asn -outfmt 15
+kb12id2_al1_16	-archive in/kb12id2_al1.asn -outfmt 16
+kb12id2_al1_17	-archive in/kb12id2_al1.asn -outfmt 17
+kb12id2_al1_17sqsr	-archive in/kb12id2_al1.asn -outfmt "17 SQ SR"
+kb12id2_al1_18	-archive in/kb12id2_al1.asn -outfmt 18
+kb12id2_al1_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al1.asn -outfmt 0
+kb12id2_al1_np5	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al1.asn -outfmt 5
+kb12id2_al1_np6	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al1.asn -outfmt 6
+kb12id2_al3_0	-archive in/kb12id2_al3.asn -outfmt 0
+kb12id2_al3_0h	-archive in/kb12id2_al3.asn -html -outfmt 0
+kb12id2_al3_1	-archive in/kb12id2_al3.asn -outfmt 1
+kb12id2_al3_2	-archive in/kb12id2_al3.asn -outfmt 2
+kb12id2_al3_3	-archive in/kb12id2_al3.asn -outfmt 3
+kb12id2_al3_4	-archive in/kb12id2_al3.asn -outfmt 4
+kb12id2_al3_5	-archive in/kb12id2_al3.asn -outfmt 5
+kb12id2_al3_6	-archive in/kb12id2_al3.asn -outfmt 6
+kb12id2_al3_6c	-archive in/kb12id2_al3.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+kb12id2_al3_7	-archive in/kb12id2_al3.asn -outfmt 7
+kb12id2_al3_7c	-archive in/kb12id2_al3.asn -outfmt "7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+kb12id2_al3_10	-archive in/kb12id2_al3.asn -outfmt 10
+kb12id2_al3_10c	-archive in/kb12id2_al3.asn -outfmt "10 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+kb12id2_al3_13	-archive in/kb12id2_al3.asn -outfmt 13 -out @OUT@/o.json
+kb12id2_al3_14	-archive in/kb12id2_al3.asn -outfmt 14 -out @OUT@/o.xml
+kb12id2_al3_15	-archive in/kb12id2_al3.asn -outfmt 15
+kb12id2_al3_16	-archive in/kb12id2_al3.asn -outfmt 16
+kb12id2_al3_17	-archive in/kb12id2_al3.asn -outfmt 17
+kb12id2_al3_17sqsr	-archive in/kb12id2_al3.asn -outfmt "17 SQ SR"
+kb12id2_al3_18	-archive in/kb12id2_al3.asn -outfmt 18
+kb12id2_al3_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al3.asn -outfmt 0
+kb12id2_al3_np5	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al3.asn -outfmt 5
+kb12id2_al3_np6	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al3.asn -outfmt 6
+kb12id2_al5_0	-archive in/kb12id2_al5.asn -outfmt 0
+kb12id2_al5_5	-archive in/kb12id2_al5.asn -outfmt 5
+kb12id2_al5_6c	-archive in/kb12id2_al5.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+kb12id2_al5_16	-archive in/kb12id2_al5.asn -outfmt 16
+kb12id2_al5_18	-archive in/kb12id2_al5.asn -outfmt 18
+# Rows kb12id2_al6_0 to kb12id2_al7_np6 (line RG-KB item 12i-d2, agents i12d7 and i12d8 of ad-RG-KB-78, 2026-12-23): as the rows kb12id2_al1_0 to kb12id2_al5_18 before them (NCBI BLAST+ 2.17.0 on ws, env_blast, three identical runs per row; archives of `blastp -query ../db_search/kb12ic/zq.faa -db ../db_search/kb12ic/al<n> -outfmt 11`, the same bytes in two runs), by remaining-gaps-20261112/K/kb/m78/i12d7/ws/s2.sh. al6 (aN `lcl|ABCDE12|gb||ABCDE12` with `pir|ABCDE12` on its second line, then aZ `pir|ABCDE12`): the hit pir|ABCDE12| (aZ's letters) names aN's sequence, whose Bioseq (gb||ABCDE12, aN's letters) NCBI writes: a `pir` accession alone that does not pack finds a Bioseq by its name alone too (seq_id_tree.cpp's FindMatch asks the name match on both branches). al7 (aP `gb|AB000001.1|` with `gb|AB000002.1|` on its second line, then aQ `gb|AB000002.1|`): the hits gb|AB000002.1| (aQ's letters) and gb|AB000001.1| name aP's sequence, whose Bioseq NCBI writes for both, with each hit's description line by its own id (`AB000002.1 acc two`, `AB000001.1 loc one`); LOSAT writes the same bytes (dev 643ea78254 too). LOSAT gives NCBI's bytes in every row. NCBI ran al6 with an aN of the same letters and ids built at 1:29 PM; the posted date of al6 is the later of its volumes' (aZ's, 1:29 PM), so aN's earlier date in this copy (the al5 rows') changes no byte.
+kb12id2_al6_0	-archive in/kb12id2_al6.asn -outfmt 0
+kb12id2_al6_0h	-archive in/kb12id2_al6.asn -html -outfmt 0
+kb12id2_al6_1	-archive in/kb12id2_al6.asn -outfmt 1
+kb12id2_al6_2	-archive in/kb12id2_al6.asn -outfmt 2
+kb12id2_al6_3	-archive in/kb12id2_al6.asn -outfmt 3
+kb12id2_al6_4	-archive in/kb12id2_al6.asn -outfmt 4
+kb12id2_al6_5	-archive in/kb12id2_al6.asn -outfmt 5
+kb12id2_al6_6	-archive in/kb12id2_al6.asn -outfmt 6
+kb12id2_al6_6c	-archive in/kb12id2_al6.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+kb12id2_al6_7	-archive in/kb12id2_al6.asn -outfmt 7
+kb12id2_al6_7c	-archive in/kb12id2_al6.asn -outfmt "7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+kb12id2_al6_10	-archive in/kb12id2_al6.asn -outfmt 10
+kb12id2_al6_10c	-archive in/kb12id2_al6.asn -outfmt "10 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+kb12id2_al6_13	-archive in/kb12id2_al6.asn -outfmt 13 -out @OUT@/o.json
+kb12id2_al6_14	-archive in/kb12id2_al6.asn -outfmt 14 -out @OUT@/o.xml
+kb12id2_al6_15	-archive in/kb12id2_al6.asn -outfmt 15
+kb12id2_al6_16	-archive in/kb12id2_al6.asn -outfmt 16
+kb12id2_al6_17	-archive in/kb12id2_al6.asn -outfmt 17
+kb12id2_al6_17sqsr	-archive in/kb12id2_al6.asn -outfmt "17 SQ SR"
+kb12id2_al6_18	-archive in/kb12id2_al6.asn -outfmt 18
+kb12id2_al6_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al6.asn -outfmt 0
+kb12id2_al6_np5	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al6.asn -outfmt 5
+kb12id2_al6_np6	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al6.asn -outfmt 6
+kb12id2_al7_0	-archive in/kb12id2_al7.asn -outfmt 0
+kb12id2_al7_0h	-archive in/kb12id2_al7.asn -html -outfmt 0
+kb12id2_al7_1	-archive in/kb12id2_al7.asn -outfmt 1
+kb12id2_al7_2	-archive in/kb12id2_al7.asn -outfmt 2
+kb12id2_al7_3	-archive in/kb12id2_al7.asn -outfmt 3
+kb12id2_al7_4	-archive in/kb12id2_al7.asn -outfmt 4
+kb12id2_al7_5	-archive in/kb12id2_al7.asn -outfmt 5
+kb12id2_al7_6	-archive in/kb12id2_al7.asn -outfmt 6
+kb12id2_al7_6c	-archive in/kb12id2_al7.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+kb12id2_al7_7	-archive in/kb12id2_al7.asn -outfmt 7
+kb12id2_al7_7c	-archive in/kb12id2_al7.asn -outfmt "7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+kb12id2_al7_10	-archive in/kb12id2_al7.asn -outfmt 10
+kb12id2_al7_10c	-archive in/kb12id2_al7.asn -outfmt "10 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+kb12id2_al7_13	-archive in/kb12id2_al7.asn -outfmt 13 -out @OUT@/o.json
+kb12id2_al7_14	-archive in/kb12id2_al7.asn -outfmt 14 -out @OUT@/o.xml
+kb12id2_al7_15	-archive in/kb12id2_al7.asn -outfmt 15
+kb12id2_al7_16	-archive in/kb12id2_al7.asn -outfmt 16
+kb12id2_al7_17	-archive in/kb12id2_al7.asn -outfmt 17
+kb12id2_al7_17sqsr	-archive in/kb12id2_al7.asn -outfmt "17 SQ SR"
+kb12id2_al7_18	-archive in/kb12id2_al7.asn -outfmt 18
+kb12id2_al7_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al7.asn -outfmt 0
+kb12id2_al7_np5	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al7.asn -outfmt 5
+kb12id2_al7_np6	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al7.asn -outfmt 6
+# Rows kb12id2_al2_0 to kb12id2_al8_np6 (line RG-KB item 12i-d2, agents fx12d2a to fx12d2c of ad-RG-KB-79 and ad-RG-KB-80, 2026-12-23): NCBI BLAST+ 2.17.0 blast_formatter on ws (the conda build env_blast), every NCBI run under env -i, prlimit 8 GiB, timeout 300 (al2) or 120 (al8) and unshare -rnu with the host name rgkb-probe, so that NCBI's ask of its servers names no machine, in this directory, by remaining-gaps-20261112/K/kb/m79/fx12d2a/ws/frz2.py; each row's stdout and exit status are the same in three NCBI runs, and its stderr too but for the addresses of the stack trace of al8's -outfmt 6 rows. in/kb12id2_al<n>.asn is the archive that NCBI BLAST+ 2.17.0 writes in this directory for `blastp -query ../db_search/kb12ic/zq.faa -db ../db_search/kb12ic/al<n> -outfmt 11` (the same bytes in two runs). al2 (aA `lcl|AB12|gb||AB12` with `pir|AB12` on its second line, then aBx `gb|AB34|NAMEX` best and `pir|AB12`): the handle of the hit gb|AB34|NAMEX skips the name match by which NCBI's scope would get aA's Bioseq for the hit pir|AB12|, so NCBI asks its servers (exit status 0). al8 (aAo `lcl|AB12|gb||AB12` alone, aA's letters, then aB `pir|AB12`): the lookup of the hit pir|AB12| (aB's letters) gives aAo, which NCBI's data loader does not keep for it (`x_GetOid`: none of aAo's ids is pir|AB12|), so NCBI asks its servers, writes the description line `pir|AB12| Unknown` and stops (exit status 255). LOSAT refuses every row (refused/, REFUSED_ROWS of tests/masker_fixtures.rs). Rows kb12id2_al<n>_np<f> run with PRE_FETCH_SEQS_LIMIT=0.
+kb12id2_al2_0	-archive in/kb12id2_al2.asn -outfmt 0
+kb12id2_al2_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al2.asn -outfmt 0
+kb12id2_al2_6	-archive in/kb12id2_al2.asn -outfmt 6
+kb12id2_al2_np6	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al2.asn -outfmt 6
+kb12id2_al8_0	-archive in/kb12id2_al8.asn -outfmt 0
+kb12id2_al8_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al8.asn -outfmt 0
+kb12id2_al8_6	-archive in/kb12id2_al8.asn -outfmt 6
+kb12id2_al8_np6	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al8.asn -outfmt 6
 # Rows bfml_g_0_ll13 and bfml_g_0_html_ll13 (line RG-KB item bf-minus-loc, review round 1 LOW-3, agent bfml3 of ad-RG-KB-66, 2026-12-22): NCBI BLAST+ 2.17.0 blast_formatter (the official release build on the local machine) of in/bfml_g.asn with -line_length 13, each run three times with identical bytes under unshare -rn, BLAST_USAGE_REPORT=false, in this directory. Of the query masks that reach the minus-strand subject row of the same Seq-id, the one past its high end starts the first line and the one across its gap columns crosses two line breaks: each of its three lines shows its part in lower case, under -html in a span of its own that closes at the line's last letter on the two lines it goes on past, and the subject row's positions count down across the breaks.
 bfml_g_0_ll13	-archive in/bfml_g.asn -outfmt 0 -line_length 13
 bfml_g_0_html_ll13	-archive in/bfml_g.asn -outfmt 0 -line_length 13 -html
-# Rows bfsh_* (line RG-KB item bf-strandless-gapped-high, agents bfsh1-bfsh2 of ad-RG-KB-75, 2026-12-23): translated rows of a strand other than minus whose segments run from the high end (the order of a minus-strand HSP), gapped or not; these rows are gapped and of strand unknown. in/bfsh_bx.asn is in/bx.asn with the query row of its alignment 3 (Query_2) made three Std-segs (nucleotides 11-91, a gap, 2-10) of strand unknown; in/bfsh_bxm.asn adds query masks in frames 3, 2 and -2; in/bfsh_tn.asn is in/tn_subj.asn with its Std-segs 4 and 0 split three ways, the subject row's strand minus set unknown; in/bfsh_txq.asn and in/bfsh_txs.asn are in/tx_subj.asn with the first Std-seg of a Dense-diag Seq-align whose query (resp. subject) row is minus made its own Seq-align, split three ways, that row set unknown (remaining-gaps-20261112/K/kb/m75/bfsh1/mk/mk.py split, mktx.py). NCBI BLAST+ 2.17.0 blast_formatter on ws, each row run three times with identical bytes under prlimit --as 8 GiB and timeout 60, env -i, BLAST_USAGE_REPORT=false. NCBI shows such a row in -outfmt 0 (CAlnMap's GetSeqStart and GetSeqStop are its first segment's start and its last segment's stop), stops -outfmt 1 to 4 in CAlnMixSegments::Build (exit 255), shows no XML or JSON mask on it (its GetSeqStart is past its GetSeqStop: bfsh_bxm_5, 15, 16), and splits a TBLASTX Seq-align per Std-seg, so the gap Std-seg is an HSP with an empty row (-outfmt 0 to 4: exit 255, Row is empty). LOSAT refused the BLASTX and TBLASTN archives in -outfmt 0 to 4 before. TBLASTX's XML and JSON of these archives (and txq's tabular), which LOSAT still refuses, are not here.
+# Rows bfsh_* (line RG-KB item bf-strandless-gapped-high, agents bfsh1-bfsh2 of ad-RG-KB-75, 2026-12-23): translated rows of a strand other than minus whose segments run from the high end (the order of a minus-strand HSP), gapped or not; these rows are gapped and of strand unknown. in/bfsh_bx.asn is in/bx.asn with the query row of its alignment 3 (Query_2) made three Std-segs (nucleotides 11-91, a gap, 2-10) of strand unknown; in/bfsh_bxm.asn adds query masks in frames 3, 2 and -2; in/bfsh_tn.asn is in/tn_subj.asn with its Std-segs 4 and 0 split three ways, the subject row's strand minus set unknown; in/bfsh_txq.asn and in/bfsh_txs.asn are in/tx_subj.asn with the first Std-seg of a Dense-diag Seq-align whose query (resp. subject) row is minus made its own Seq-align, split three ways, that row set unknown (remaining-gaps-20261112/K/kb/m75/bfsh1/mk/mk.py split, mktx.py). NCBI BLAST+ 2.17.0 blast_formatter on ws, each row run three times with identical bytes under prlimit --as 8 GiB and timeout 60, env -i, BLAST_USAGE_REPORT=false. NCBI shows such a row in -outfmt 0 (CAlnMap's GetSeqStart and GetSeqStop are its first segment's start and its last segment's stop), stops -outfmt 1 to 4 in CAlnMixSegments::Build (exit 255), shows no XML or JSON mask on it (its GetSeqStart is past its GetSeqStop: bfsh_bxm_5, 15, 16), and splits a TBLASTX Seq-align per Std-seg, so the gap Std-seg is an HSP with an empty row (-outfmt 0 to 4: exit 255, Row is empty). LOSAT refused the BLASTX and TBLASTN archives in -outfmt 0 to 4 before. TBLASTX's XML and JSON of these archives and their tabular rows that read the counts' block, which LOSAT refused, are the rows of cases.d/bf-strandless-tx-rows.tsv.
 bfsh_bx_0	-archive in/bfsh_bx.asn
 bfsh_bx_0h	-archive in/bfsh_bx.asn -html
 bfsh_bx_1	-archive in/bfsh_bx.asn -outfmt 1

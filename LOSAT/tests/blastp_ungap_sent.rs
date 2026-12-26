@@ -10,10 +10,15 @@
 //! That reports equal NCBI's is the business of the BLASTP fixtures. The default run is compared
 //! with the run of `LOSAT_X_BPUNGAPSENT=0` (the closure the path replaces), and `LOSAT_X_REACH`
 //! shows that the default run took the path (new side). blastp-fast (word size 5, the compressed
-//! table) stays on the closure without the path: its reach shows no new side.
+//! tables) and the other word sizes (`-word_size` 2, 4, 6, 7) take the same path; so do queries
+//! and subjects with the letters of the highest codes (U, *, O, J: 24 to 27, below the path's
+//! bound of 32; a query's O is read as X, with a warning, and so is the O of a `-subject` FASTA
+//! subject, so their highest code is J's 27; database subjects keep O's 26), and X-drops on either side of the path's bound of 127
+//! (`-xdrop_ungap`), where the default and `=0` runs must still agree.
 //!
 //! The queries are the first 30 proteins of AP027131 (a query block of 30 contexts), the subjects
-//! the first 150 proteins of the related AP027133, so there are long walks and HSPs.
+//! the first 150 proteins of the related AP027133, so there are long walks and HSPs; the variants
+//! run on the first 5 and 40.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -71,12 +76,17 @@ struct Inputs {
 
 impl Inputs {
     fn new() -> Self {
+        Self::of(head("AP027131.faa", 30), head("AP027133.faa", 150))
+    }
+
+    /// The inputs of the given query and subject FASTA texts.
+    fn of(query_text: String, subject_text: String) -> Self {
         let dir = temp_path("inputs");
         std::fs::create_dir_all(&dir).unwrap();
         let query = dir.join("query.faa");
         let subject = dir.join("subject.faa");
-        std::fs::write(&query, head("AP027131.faa", 30)).unwrap();
-        std::fs::write(&subject, head("AP027133.faa", 150)).unwrap();
+        std::fs::write(&query, query_text).unwrap();
+        std::fs::write(&subject, subject_text).unwrap();
         let db = dir.join("db");
         let (mut command, _log) = losat(&[]);
         let made = command
@@ -204,31 +214,194 @@ fn reports_do_not_depend_on_the_sentinel_extension() {
     }
 }
 
-/// blastp-fast (word size 5) keeps the closure without the path: the same report as with
-/// `LOSAT_X_BPUNGAPSENT=0`, and the default run does not take the path.
+/// `text` with every `every`-th letter of its sequence lines replaced in turn by the letters of
+/// the highest codes (U 24, * 25, O 26, J 27; NCBIstdaa), the closest to the path's bound of 32.
+/// In a query and in a `-subject` FASTA subject, O is read as X (21; a query's with a warning), so
+/// their highest code is J's; a database subject keeps O (26, as makeblastdb writes it).
+fn with_high_codes(text: &str, every: usize) -> String {
+    let mut out = String::new();
+    let mut at = 0usize;
+    for line in text.lines() {
+        if line.starts_with('>') {
+            out.push_str(line);
+        } else {
+            for c in line.chars() {
+                at += 1;
+                out.push(if at.is_multiple_of(every) {
+                    ['U', '*', 'O', 'J'][at / every % 4]
+                } else {
+                    c
+                });
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// The default run and the run of `LOSAT_X_BPUNGAPSENT=0` give the same report, standard error
+/// and exit status; `taken` (when given) is whether the default run took the path. The default
+/// run reports hits (an empty report would compare nothing).
+fn assert_same(what: &str, args: &[&str], taken: Option<bool>) {
+    let reach = reach_support::Reach::new("bpungapsent-v");
+    let on = blastp(args, &[reach.var()]);
+    assert_eq!(on.code, Some(0), "{what}: {}", on.stderr);
+    assert!(!on.stdout.is_empty(), "{what}: an empty report");
+    if let Some(taken) = taken {
+        let (new, _) = reach.sides("LOSAT_X_BPUNGAPSENT");
+        assert_eq!(new, taken, "{what}: the path taken");
+    }
+    let off = blastp(args, &[OFF]);
+    assert_eq!(off.code, on.code, "{what} off: {}", off.stderr);
+    assert!(off.stdout == on.stdout, "{what} off: report differs");
+    assert_eq!(off.messages(), on.messages(), "{what} off");
+}
+
+/// blastp-fast (word size 5, the compressed tables) takes the sentinel walks: the same report as
+/// with `LOSAT_X_BPUNGAPSENT=0`, on `-subject` and `-db` at 1 and 2 threads, and with
+/// `-ungapped`.
 #[test]
-fn blastp_fast_keeps_the_closure_without_the_path() {
+fn blastp_fast_reports_do_not_depend_on_the_sentinel_extension() {
     let inputs = Inputs::new();
+    let query = inputs.query.to_str().unwrap();
+    let subject = inputs.subject.to_str().unwrap();
+    let db = inputs.db.to_str().unwrap();
+    for (source, target) in [("-subject", subject), ("-db", db)] {
+        for threads in ["1", "2"] {
+            let args = [
+                "-query",
+                query,
+                source,
+                target,
+                "-task",
+                "blastp-fast",
+                "-outfmt",
+                "6",
+                "-evalue",
+                "10",
+                "-num_threads",
+                threads,
+            ];
+            assert_same(&format!("fast {source} n{threads}"), &args, Some(true));
+        }
+    }
     let args = [
         "-query",
-        inputs.query.to_str().unwrap(),
+        query,
         "-subject",
-        inputs.subject.to_str().unwrap(),
+        subject,
         "-task",
         "blastp-fast",
+        "-ungapped",
+        "-comp_based_stats",
+        "F",
         "-outfmt",
         "6",
     ];
-    let reach = reach_support::Reach::new("bpungapsent-fast");
-    let on = blastp(&args, &[reach.var()]);
-    assert_eq!(on.code, Some(0), "{}", on.stderr);
-    let off = blastp(&args, &[OFF]);
-    assert_eq!(off.code, Some(0), "{}", off.stderr);
-    assert!(off.stdout == on.stdout, "report differs");
-    // The word size of blastp-fast refuses the path: the search marks the reference side.
-    assert_eq!(
-        reach.sides("LOSAT_X_BPUNGAPSENT"),
-        (false, true),
-        "the path was taken on blastp-fast, or the search never reached the switch"
+    assert_same("fast -ungapped", &args, Some(true));
+}
+
+/// Every word size takes the path: the table of single letters with `-word_size` 2 and 4, the
+/// compressed tables with 6 and 7; and the letters of the highest codes, in the query and the
+/// subjects, on both tables.
+#[test]
+fn other_word_sizes_and_high_codes_take_the_path() {
+    let inputs = Inputs::of(head("AP027131.faa", 5), head("AP027133.faa", 40));
+    let query = inputs.query.to_str().unwrap();
+    let subject = inputs.subject.to_str().unwrap();
+    let db = inputs.db.to_str().unwrap();
+    for (task, word) in [
+        ("blastp", "2"),
+        ("blastp", "4"),
+        ("blastp-fast", "6"),
+        ("blastp-fast", "7"),
+    ] {
+        for (source, target) in [("-subject", subject), ("-db", db)] {
+            let args = [
+                "-query",
+                query,
+                source,
+                target,
+                "-task",
+                task,
+                "-word_size",
+                word,
+                "-outfmt",
+                "6",
+            ];
+            assert_same(
+                &format!("{task} -word_size {word} {source}"),
+                &args,
+                Some(true),
+            );
+        }
+    }
+    let high = Inputs::of(
+        with_high_codes(&head("AP027131.faa", 5), 37),
+        with_high_codes(&head("AP027133.faa", 40), 53),
     );
+    let query = high.query.to_str().unwrap();
+    let subject = high.subject.to_str().unwrap();
+    let db = high.db.to_str().unwrap();
+    for task in ["blastp", "blastp-fast"] {
+        for (source, target) in [("-subject", subject), ("-db", db)] {
+            for threads in ["1", "2"] {
+                let args = [
+                    "-query",
+                    query,
+                    source,
+                    target,
+                    "-task",
+                    task,
+                    "-outfmt",
+                    "6",
+                    "-num_threads",
+                    threads,
+                ];
+                assert_same(
+                    &format!("high codes {task} {source} n{threads}"),
+                    &args,
+                    Some(true),
+                );
+            }
+        }
+    }
+}
+
+/// X-drops on either side of the path's bound (`-xdrop_ungap` in bits; about 58.2 bits is 127 for
+/// BLOSUM62's ungapped lambda, and each query's lambda moves it a little): a block whose X-drops
+/// are all in 1..=127 takes the path, another runs the reference closure, and both give the
+/// report of `=0`. Far from the bound the side is asserted; near it only the agreement.
+#[test]
+fn xdrop_at_the_bound_gives_the_reports_of_the_reference() {
+    let inputs = Inputs::of(head("AP027131.faa", 3), head("AP027133.faa", 40));
+    let query = inputs.query.to_str().unwrap();
+    for task in ["blastp", "blastp-fast"] {
+        for (xdrop, taken) in [
+            ("0.5", Some(true)),
+            ("40", Some(true)),
+            ("57.5", None),
+            ("58", None),
+            ("58.25", None),
+            ("58.5", None),
+            ("58.75", None),
+            ("59", None),
+            ("60", None),
+            ("80", Some(false)),
+        ] {
+            let args = [
+                "-query",
+                query,
+                "-subject",
+                inputs.subject.to_str().unwrap(),
+                "-task",
+                task,
+                "-xdrop_ungap",
+                xdrop,
+                "-outfmt",
+                "6",
+            ];
+            assert_same(&format!("{task} -xdrop_ungap {xdrop}"), &args, taken);
+        }
+    }
 }

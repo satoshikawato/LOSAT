@@ -71,7 +71,7 @@ n_mol_na_stdaa	same
 n_mol_notset	same	
 n_mol_other	same	
 n_mol_rna	same	
-n_molinfo_tsa	refused	a MolInfo descriptor changes the title (report::defline does not model it)
+n_molinfo_tsa	same	
 n_nested	same	
 n_nested_deep	same	
 n_orig_blank	same	
@@ -114,5 +114,5 @@ r_notset	same
 r_other	same	
 r_ref	same	
 r_virtual_data	same	
-t_set_title	refused	a nested set's descriptors join its Bioseqs' (not modelled)
+t_set_title	same	
 t_space_only	same	

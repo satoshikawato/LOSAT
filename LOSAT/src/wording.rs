@@ -173,21 +173,24 @@ pub const DATABASE_ERROR: &str = "LOSAT database error:";
 pub const DATABASE_CREATION_ERROR: &str = "LOSAT database creation error:";
 pub const OPTIONS_ERROR: &str = "LOSAT options error:";
 pub const QUERY_ERROR: &str = "LOSAT query error:";
+pub const INDEXED_DATABASE_ERROR: &str = "LOSAT indexed database error:";
 pub const NCBI_QUERY_OPTIONS_ERROR: &str = "BLAST query/options error:";
 pub const NCBI_ENGINE_ERROR: &str = "BLAST engine error:";
 pub const NCBI_DATABASE_ERROR: &str = "BLAST Database error:";
 pub const NCBI_DATABASE_CREATION_ERROR: &str = "BLAST Database creation error:";
 pub const NCBI_OPTIONS_ERROR: &str = "BLAST options error:";
 pub const NCBI_QUERY_ERROR: &str = "BLAST query error:";
+pub const NCBI_INDEXED_DATABASE_ERROR: &str = "Indexed BLAST database error:";
 
 /// NCBI's prefixes and LOSAT's (`BLAST engine error:` -> `LOSAT engine error:`).
-pub const ERROR_PREFIXES: [(&str, &str); 6] = [
+pub const ERROR_PREFIXES: [(&str, &str); 7] = [
     (NCBI_QUERY_OPTIONS_ERROR, QUERY_OPTIONS_ERROR),
     (NCBI_ENGINE_ERROR, ENGINE_ERROR),
     (NCBI_DATABASE_ERROR, DATABASE_ERROR),
     (NCBI_DATABASE_CREATION_ERROR, DATABASE_CREATION_ERROR),
     (NCBI_OPTIONS_ERROR, OPTIONS_ERROR),
     (NCBI_QUERY_ERROR, QUERY_ERROR),
+    (NCBI_INDEXED_DATABASE_ERROR, INDEXED_DATABASE_ERROR),
 ];
 
 /// The footer of LOSAT's `LOSAT query/options error:` messages (NCBI's [`NCBI_USER_MANUAL_FOOTER`]).
@@ -407,6 +410,7 @@ const METHOD_PREFIXES: &[(&str, &str)] = &[
 /// class alone is left out (`Cannot memory map file '`).
 const CLASS_PREFIXES: &[(&str, &str)] = &[
     ("CFastaReader: ", "FASTA input: "),
+    ("CIndexedDb: ", "Database index: "),
     (
         "CMemoryFile: Cannot memory map file '",
         "Cannot memory map file '",
@@ -964,7 +968,7 @@ pub fn losat_bytes(text: &[u8]) -> Cow<'_, [u8]> {
         }
         if let Some((ncbi, losat)) = ERROR_PREFIXES
             .iter()
-            .find(|(ncbi, _)| rest[0] == b'B' && rest.starts_with(ncbi.as_bytes()))
+            .find(|(ncbi, _)| matches!(rest[0], b'B' | b'I') && rest.starts_with(ncbi.as_bytes()))
         {
             out.extend_from_slice(losat.as_bytes());
             i += ncbi.len();

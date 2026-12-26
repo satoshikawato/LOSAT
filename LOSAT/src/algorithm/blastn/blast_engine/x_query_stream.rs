@@ -8,8 +8,9 @@
 //! NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:277-279
 //! NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-170
 //!
-//! Without the switch `search_cli` reads every record of the query file before the search
-//! (`read_queries`) and the loop cuts its batches from them. With the switch acting (where
+//! Without the switch the command line reads every record of the query file before the search,
+//! after the prolog (`CliQueries::read`, `read_queries`), and the loop cuts its batches from them.
+//! With the switch acting (where
 //! `LOSAT_X_RPTSTREAM` is not refused before the reading and `-parse_deflines` is off, on a regular
 //! file of the rule's size: below), the records are read in one of two ways (`Mode`):
 //! - in one pass (`Mode::Live`), wherever `x_query_scan_par` does not read the file in parts (one
@@ -1104,6 +1105,12 @@ impl<'a> Queries<'a> {
         matches!(self, Queries::Streamed(store) if store.is_live())
     }
 
+    /// The `-query_loc` flag of every record of the run (`QueryInput::skipped`) for the found
+    /// queries' check, held unless a live stream reads the records batch by batch (`Mode::Live`).
+    pub(super) fn run_skipped<'q>(&self, input: &'q QueryInput) -> Option<&'q [bool]> {
+        (!self.is_live()).then_some(input.skipped.as_slice())
+    }
+
     /// Whether the input has 0 records and ends at normal EOF (the empty-report path before the
     /// batch loop).
     pub(super) fn is_empty_input(&self, reading_is_end: bool) -> bool {
@@ -1156,6 +1163,26 @@ impl<'a> Queries<'a> {
             Queries::Records { input, .. } => input.get(ordinal)?.believed_shared(),
             Queries::Taken(store) => store.believed(ordinal),
             Queries::Streamed(_) => None,
+        }
+    }
+
+    /// The Seq-ids that `-parse_deflines` read of the input records `wanted` (ascending and
+    /// distinct) of the batches before (`query_batch::DustAsks::earlier`): of those that the loop
+    /// took out of a store, as its earlier records have them (`Store::earlier_records`: the file is
+    /// read again once for all of them); `None` for a record without them or not at hand.
+    pub(super) fn earlier_ids(
+        &self,
+        wanted: &[usize],
+    ) -> Vec<Option<std::sync::Arc<crate::blastinput::fasta_reader::believed::BelievedIds>>> {
+        let read = match self {
+            Queries::Taken(store) => store.earlier_records(wanted).and_then(|read| read.ok()),
+            _ => None,
+        };
+        match read {
+            Some(records) => (records.iter())
+                .map(|record| record.as_ref()?.believed_shared())
+                .collect(),
+            None => wanted.iter().map(|&input| self.believed(input)).collect(),
         }
     }
 

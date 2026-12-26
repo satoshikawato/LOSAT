@@ -222,9 +222,10 @@ fn an_unknown_matrix_comes_after_the_options_and_the_queries() {
 
 // No NCBI counterpart: NCBI 2.17.0 reads a name that starts with `identity` (any case) as
 // IDENTITY's table without IDENTITY's statistics and aborts (`free(): invalid size`, exit status
-// 134) when it sets up the first batch with letters; LOSAT refuses that batch before anything is
-// written, as its other refusals of NCBI defects. Without queries NCBI reads no matrix
-// (`empty_identityx`: the prolog and the epilog with `Matrix: IDENTITYX`, exit status 0).
+// 134) when it sets up the first batch with letters, after its prolog; LOSAT refuses that batch
+// where NCBI aborts, after the prolog and before the first batch's reports, as its other refusals
+// of NCBI defects. Without queries NCBI reads no matrix (`empty_identityx`: the prolog and the
+// epilog with `Matrix: IDENTITYX`, exit status 0); the refused run's output is that run's prolog.
 #[test]
 fn a_name_read_as_identity_without_its_statistics_is_refused() {
     for (name, subject) in [
@@ -238,7 +239,25 @@ fn a_name_read_as_identity_without_its_statistics_is_refused() {
             "1",
         );
         assert_eq!(output.status.code(), Some(1), "{name}");
-        assert!(output.stdout.is_empty(), "{name}");
+        let empty = run(
+            &["-query", "-", subject[0], subject[1], "-matrix", name],
+            "1",
+        );
+        assert_eq!(empty.status.code(), Some(0), "{name} without queries");
+        assert!(
+            !output.stdout.is_empty()
+                && output.stdout.ends_with(b"\n\n")
+                && empty.stdout.starts_with(&output.stdout),
+            "{name}: the prolog of the run without queries"
+        );
+        // The whole prolog: what the run without queries writes after it is its epilog.
+        let epilog = &empty.stdout[output.stdout.len()..];
+        let epilog = &epilog[epilog.iter().take_while(|&&byte| byte == b'\n').count()..];
+        assert!(
+            epilog.starts_with(b"  Database: "),
+            "{name}: the epilog follows the refused run's bytes: {}",
+            String::from_utf8_lossy(epilog)
+        );
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             stderr.contains(&format!("-matrix {name} is read as IDENTITY"))

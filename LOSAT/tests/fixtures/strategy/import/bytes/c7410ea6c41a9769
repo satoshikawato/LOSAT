@@ -1,0 +1,84 @@
+BLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set.
+           1 sequences; 24 total letters
+
+
+
+Query= lcl|Q1 Homo sapiens, *** SEQUENCING IN PROGRESS ***, 2 unordered
+pieces
+
+Length=30
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+                                                                      22.0    2e-04
+
+
+> 
+Length=24
+
+ Score = 22.0 bits (23),  Expect = 2e-04
+ Identities = 22/30 (73%), Gaps = 8/30 (27%)
+ Strand=Plus/Plus
+
+Query  1   ACGTACGTACGNNNNNNNNTACGTACGTAC  30
+           |||||||||||        |||||||||||
+Sbjct  1   ACGTACGTACG--------TACGTACGTAC  22
+
+
+ Score = 22.0 bits (23),  Expect = 2e-04
+ Identities = 22/30 (73%), Gaps = 8/30 (27%)
+ Strand=Plus/Minus
+
+Query  1   ACGTACGTACGNNNNNNNNTACGTACGTAC  30
+           |||||||||||        |||||||||||
+Sbjct  24  ACGTACGTACG--------TACGTACGTAC  3
+
+
+ Score = 21.1 bits (22),  Expect = 2e-04
+ Identities = 11/11 (100%), Gaps = 0/11 (0%)
+ Strand=Plus/Minus
+
+Query  1   ACGTACGTACG  11
+           |||||||||||
+Sbjct  12  ACGTACGTACG  2
+
+
+ Score = 21.1 bits (22),  Expect = 2e-04
+ Identities = 11/11 (100%), Gaps = 0/11 (0%)
+ Strand=Plus/Plus
+
+Query  1   ACGTACGTACG  11
+           |||||||||||
+Sbjct  13  ACGTACGTACG  23
+
+
+
+Lambda      K        H
+   0.634    0.408    0.912 
+
+Gapped
+Lambda      K        H
+   0.625    0.410    0.780 
+
+Effective search space used: 520
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 24
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 2 -3
+Gap Penalties: Existence: 5, Extension: 2

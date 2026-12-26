@@ -1,0 +1,14 @@
+# TBLASTN 2.17.0+
+# Query: qp test protein query
+# Database: in/db/6h_n
+# Fields: query id, subject id, q. start, q. end, s. start, s. end, % query coverage per subject, % query coverage per hsp
+# 8 hits found
+qp	Unknown	0	0	0	0	100	100
+qp	Unknown	0	0	0	0	100	100
+qp	Unknown	0	0	0	0	100	100
+qp	Unknown	0	0	0	0	100	15
+qp	Unknown	0	0	0	0	100	24
+qp	dbj|AB000012.1|	1	100	101	400	100	100
+qp	dbj|AB000012.1|	16	39	375	304	100	24
+qp	fill1	28	46	379	323	19	19
+# BLAST processed 1 queries

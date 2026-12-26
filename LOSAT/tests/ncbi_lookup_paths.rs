@@ -178,14 +178,37 @@ fn a_matrix_file_that_ncbi_reads_is_refused() {
             ("data/MYMAT", vec![]),
         ] {
             file(at);
+            // No query, no batch: NCBI reads no matrix (an empty pipe: the report without
+            // queries).
+            let mut empty = args.clone();
+            empty.extend(["-query", "-"]);
+            let without_queries = run_in(Path::new(BIN), &empty, &dir, &envs, b"");
+            assert_eq!(
+                without_queries.status.code(),
+                Some(0),
+                "{program} {at} empty query"
+            );
             let output = run_in(Path::new(BIN), &with_query, &dir, &envs, b"");
             let stderr = String::from_utf8_lossy(&output.stderr);
-            // TBLASTX refuses before it writes anything; BLASTX, which reads its query as it
-            // searches, refuses the first batch where NCBI reads the file, after the prolog, in
-            // the frame of the batch's error.
+            // TBLASTX refuses the first batch where NCBI reads the file, after the prolog (the
+            // prolog of the run without queries), before the batch's reports; BLASTX, which reads
+            // its query as it searches, refuses it there in the frame of the batch's error.
             if program == "TBLASTX" {
                 assert_eq!(output.status.code(), Some(1), "{program} {at}: {stderr}");
-                assert!(output.stdout.is_empty(), "{program} {at}");
+                assert!(
+                    !output.stdout.is_empty()
+                        && output.stdout.ends_with(b"\n\n")
+                        && without_queries.stdout.starts_with(&output.stdout),
+                    "{program} {at}: the prolog of the run without queries"
+                );
+                // The whole prolog: what the run without queries writes after it is its epilog.
+                let epilog = &without_queries.stdout[output.stdout.len()..];
+                let epilog = &epilog[epilog.iter().take_while(|&&byte| byte == b'\n').count()..];
+                assert!(
+                    epilog.starts_with(b"  Database: "),
+                    "{program} {at}: the epilog follows the refused run's bytes: {}",
+                    String::from_utf8_lossy(epilog)
+                );
             } else {
                 assert_eq!(output.status.code(), Some(3), "{program} {at}: {stderr}");
                 assert!(
@@ -207,12 +230,6 @@ fn a_matrix_file_that_ncbi_reads_is_refused() {
                 "{program} {at} -db: {output:?}"
             );
             check_library(&with_db, &dir, &envs, &output, program);
-            // No query, no batch: NCBI reads no matrix (an empty pipe: the report without
-            // queries).
-            let mut empty = args.clone();
-            empty.extend(["-query", "-"]);
-            let output = run_in(Path::new(BIN), &empty, &dir, &envs, b"");
-            assert_eq!(output.status.code(), Some(0), "{program} {at} empty query");
         }
         // BLASTMAT that is a file, and no file at all: NCBI's error of the first batch.
         file("bm/MYMAT");

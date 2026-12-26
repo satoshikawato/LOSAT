@@ -2,8 +2,9 @@ use super::*;
 use crate::utils::thread_wait_tests::Signal;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// The waits the tests run: the flow's condition only, and with the pool's jobs (100 us).
-const HELPS: [Option<Duration>; 2] = [None, Some(Duration::from_micros(100))];
+/// The waits the tests run: the flow's condition only (`LOSAT_X_TBNFLOWHELP=0`), and with the
+/// pool's jobs (`X_FLOW_HELP_WAIT`, every wait of the flow by default).
+const HELPS: [Option<Duration>; 2] = [None, Some(X_FLOW_HELP_WAIT)];
 
 /// Runs a flow as `run_preliminary_subjects` does: the owner takes back the lists in order
 /// inside a scope of the pool whose other threads run `work`. Returns the subjects in the
@@ -173,7 +174,8 @@ fn the_waiting_owner_runs_the_parts_of_a_long_subject() {
 }
 
 // LOSAT_X_TBNLOOPFREE: every thread of the pool, and the owner after its reduction, ends its
-// loop over the chunks without the buffers it kept between subjects (here the kept frames).
+// loop over the chunks without the buffers it kept between subjects (here the kept frames); the
+// serial loop keeps them (stage_d_pipeline_tests.rs).
 #[test]
 fn a_thread_frees_its_kept_frames_when_its_loop_ends() {
     use crate::algorithm::tblastn::x_subject_translate::{x_kept_frames, x_reuse_frame};

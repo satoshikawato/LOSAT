@@ -330,7 +330,8 @@ fn the_query_row_keeps_ncbis_tseqpos_and_its_guards() {
 
 /// A Std-seg's segments and rows are checked as a Dense-seg's (`check_pair`, on the cells its
 /// Dense-seg is made of): a segment length of 2^31 - 1 is refused also where only the lengths
-/// are read (`std_alignment_length`), a row without letters only where the Dense-seg is. (A
+/// are read (`std_alignment_length`); a row without letters converts as NCBI's
+/// (`converted_dense_seg`, `PairDenseg::rows_with_letters`), refused only by `dense_seg`. (A
 /// query start past 2^31 - 1 is refused before, in its interval; a subject start whose letters
 /// end past 2^63 - 1 is a BLAST archive's: `archive/read/read_tests.rs`.)
 #[test]
@@ -352,6 +353,14 @@ fn a_std_segs_lengths_and_letters_are_checked_as_a_dense_segs() {
         assert_eq!(
             read[0].std_alignment_length().map_err(refusal),
             alignment_length,
+            "{refused}"
+        );
+        assert_eq!(
+            read[0]
+                .converted_dense_seg(false)
+                .map(|ds| ds.rows_with_letters())
+                .map_err(refusal),
+            alignment_length.map(|_| [false, true]),
             "{refused}"
         );
     }

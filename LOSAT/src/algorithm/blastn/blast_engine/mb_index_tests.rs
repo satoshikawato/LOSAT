@@ -91,3 +91,199 @@ fn a_number_of_index_volumes_that_the_text_read_cuts_is_refused() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:1036-1056
+/// An old-style index volume after the first that `CDbIndex::Load` does not open (mode 000; line
+/// RL4 item mbidx-later-volume-unopenable, probe case `old.v2` with NCBI BLAST+ 2.17.0: exit
+/// status 2) ends the volumes there: the index loads with the volumes before it and keeps
+/// `CIndexedDb_Old::PreSearch`'s exception, which `CATCH_ALL` reports as an indexed database error
+/// with exit status 2. A new-style index keeps LOSAT's refusal here (in a run such a volume is
+/// refused before, at its OID count, which NCBI reads undefined).
+#[cfg(unix)]
+#[test]
+fn an_old_style_index_volume_that_does_not_open_fails_as_ncbis_presearch() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut options = crate::dbindex::Options::default_options();
+    options.hkey_width = 8;
+    let fasta = format!(
+        ">s1\n{}\n>s2\n{}\n",
+        crate::dbindex::test_letters(300, 7),
+        crate::dbindex::test_letters(120, 11)
+    );
+    let (_dir, first) = crate::dbindex::test_volume("oidx", &fasta, &options);
+    let second = first.with_file_name("oidx.01.idx");
+    std::fs::copy(&first, &second).unwrap();
+    std::fs::set_permissions(&second, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::File::open(&second).is_ok() {
+        // A user that reads any file (root) cannot see the error.
+        std::fs::set_permissions(&second, std::fs::Permissions::from_mode(0o600)).unwrap();
+        return;
+    }
+    let bytes = |path: &Path| crate::utils::os_bytes::path_bytes(path).into_owned();
+    let loaded = |old_style: bool| Loaded {
+        first: bytes(&first),
+        old_style,
+        volumes: [&first, &second]
+            .into_iter()
+            .map(|path| Entry {
+                path: bytes(path),
+                has_index: true,
+                n_oids: 2,
+            })
+            .collect(),
+    };
+    let index = loaded(true)
+        .into_index()
+        .expect("an old-style index loads up to the volume that does not open");
+    assert_eq!(index.volumes.len(), 1);
+    assert_eq!(index.volumes[0].n_oids, 2);
+    let error = crate::cli::NativeError::exception(
+        index
+            .load_failure
+            .as_ref()
+            .expect("the load of the second volume failed"),
+    );
+    assert_eq!(error.exit, 2);
+    assert_eq!(
+        error.text().as_ref(),
+        [
+            b"LOSAT indexed database error: Database index: could not load index".as_slice(),
+            &bytes(&second),
+            b": can not open index\n\n",
+        ]
+        .concat()
+    );
+    let refusal = loaded(false)
+        .into_index()
+        .expect_err("a new-style index volume that does not open is refused");
+    assert!(
+        refusal.starts_with(&format!(
+            "a MegaBLAST index volume that LOSAT does not read ({}: ",
+            second.display()
+        )),
+        "{refusal}"
+    );
+    std::fs::set_permissions(&second, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:1036-1056
+// NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:271-298
+// NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:413-433
+/// An old-style index volume that opens but whose `CDbIndex::Load` throws (a version other than 5
+/// and 6, a header whose Nmer length word is over 15; probe cases `wrongver`, `hdr16` and
+/// `firstver` of review 1 of #2364 with NCBI BLAST+ 2.17.0: exit status 2) ends the volumes there,
+/// the first one too, with `CIndexedDb_Old::PreSearch`'s exception and NCBI's text of the throw.
+#[test]
+fn an_old_style_index_volume_that_does_not_load_fails_as_ncbis_presearch() {
+    let mut options = crate::dbindex::Options::default_options();
+    options.hkey_width = 8;
+    let fasta = format!(
+        ">s1\n{}\n>s2\n{}\n",
+        crate::dbindex::test_letters(300, 7),
+        crate::dbindex::test_letters(120, 11)
+    );
+    let (_dir, good) = crate::dbindex::test_volume("oidx", &fasta, &options);
+    let bytes = |path: &Path| crate::utils::os_bytes::path_bytes(path).into_owned();
+    let good_bytes = std::fs::read(&good).unwrap();
+    for (name, at, word, what) in [
+        ("version", 0, 7u32, b"wrong index version".as_slice()),
+        ("header", 16, 16, b"index header validation failed"),
+    ] {
+        let mut edited = good_bytes.clone();
+        edited[at..at + 4].copy_from_slice(&word.to_le_bytes());
+        let bad = good.with_file_name(format!("{name}.idx"));
+        std::fs::write(&bad, &edited).unwrap();
+        for (volumes, before) in [(vec![&good, &bad], 1), (vec![&bad, &good], 0)] {
+            let index = Loaded {
+                first: bytes(volumes[0]),
+                old_style: true,
+                volumes: volumes
+                    .iter()
+                    .map(|path| Entry {
+                        path: bytes(path),
+                        has_index: true,
+                        n_oids: 2,
+                    })
+                    .collect(),
+            }
+            .into_index()
+            .expect("an old-style index loads up to the volume that does not load");
+            assert_eq!(index.volumes.len(), before, "{name}");
+            let error = crate::cli::NativeError::exception(
+                index
+                    .load_failure
+                    .as_ref()
+                    .expect("the load of the volume failed"),
+            );
+            assert_eq!(error.exit, 2, "{name}");
+            assert_eq!(
+                error.text().as_ref(),
+                [
+                    b"LOSAT indexed database error: Database index: could not load index"
+                        .as_slice(),
+                    &bytes(&bad),
+                    b": ",
+                    what,
+                    b"\n\n",
+                ]
+                .concat(),
+                "{name}"
+            );
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:906-942
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5747-5771
+/// Line RL4 item rps-files-not-regular (review 1 of PR #2340, L1): `min_index_word_size` reads
+/// the first index volume under the one rule of the files that NCBI maps
+/// (`utils::mapped_file::open_regular_file`), with its three results as before: the header's
+/// minimum of a file that maps, `Unreadable` where `CMemoryFile` throws (a missing path, a
+/// directory, a FIFO, a file of more bytes that does not open, a header whose width is over 15)
+/// and `Empty` for a file of 0 bytes, which NCBI does not open (readable or not).
+#[cfg(unix)]
+#[test]
+fn the_minimum_word_size_of_an_index_reads_its_file_as_ncbis_map() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = crate::utils::test_dir::TempDir::unique("mb-index-min-ws");
+    let header = |width: u32, stride: u32| {
+        let mut bytes = vec![0u8; crate::dbindex::format::HEADER_SIZE];
+        bytes[0] = 6;
+        bytes[16..20].copy_from_slice(&width.to_le_bytes());
+        bytes[20..24].copy_from_slice(&stride.to_le_bytes());
+        bytes
+    };
+    let read = |path: &Path| match min_index_word_size(path) {
+        MinWordSize::Read(min_ws) => format!("read {min_ws}"),
+        MinWordSize::Unreadable => "unreadable".to_string(),
+        MinWordSize::Empty => "empty".to_string(),
+    };
+    let volume = dir.join("v.00.idx");
+    std::fs::write(&volume, header(12, 5)).unwrap();
+    assert_eq!(read(&volume), "read 16");
+    let wide = dir.join("wide.00.idx");
+    std::fs::write(&wide, header(16, 1)).unwrap();
+    assert_eq!(read(&wide), "unreadable");
+    let link = dir.join("link.00.idx");
+    std::os::unix::fs::symlink(&volume, &link).unwrap();
+    assert_eq!(read(&link), "read 16");
+    assert_eq!(read(&dir.join("missing.00.idx")), "unreadable");
+    let sub = dir.join("dir.00.idx");
+    std::fs::create_dir(&sub).unwrap();
+    assert_eq!(read(&sub), "unreadable");
+    let fifo = dir.join("fifo.00.idx");
+    if crate::utils::test_dir::make_fifo(&fifo) {
+        assert_eq!(read(&fifo), "unreadable");
+    }
+    let empty = dir.join("empty.00.idx");
+    std::fs::write(&empty, []).unwrap();
+    assert_eq!(read(&empty), "empty");
+    std::fs::set_permissions(&empty, std::fs::Permissions::from_mode(0o000)).unwrap();
+    assert_eq!(read(&empty), "empty");
+    std::fs::set_permissions(&volume, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::File::open(&volume).is_err() {
+        assert_eq!(read(&volume), "unreadable");
+    } else {
+        eprintln!("skipped: a file of mode 000 opens here (root)");
+    }
+}

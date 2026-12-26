@@ -378,6 +378,17 @@ impl QueryInput {
         }
     }
 
+    /// The first `input` input records with their first `searched` searched queries.
+    pub(crate) fn first_queries(&self, input: usize, searched: usize) -> Self {
+        Self {
+            placements: Placements(self.placements.0.iter().take(searched).copied().collect()),
+            ordinals: self.ordinals[..searched].to_vec(),
+            input_lengths: self.input_lengths[..input].to_vec(),
+            skipped: self.skipped[..input].to_vec(),
+            range_length: self.range_length,
+        }
+    }
+
     /// The input position of searched query `index` (`Query_<n>` is this plus one).
     pub fn ordinal(&self, index: usize) -> usize {
         self.ordinals.get(index).copied().unwrap_or(index)

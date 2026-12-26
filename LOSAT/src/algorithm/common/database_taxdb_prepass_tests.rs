@@ -4552,6 +4552,7 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_is_left_out_of_its_prefetch()
             .get(h)
             .map(|believed| crate::report::query_bioseq::QueryRecordRef {
                 believed: Some(believed),
+                own: None,
                 local_id: "",
                 title: b"q",
                 length: 3,
@@ -5409,18 +5410,18 @@ fn one_by_one_query_reads_stops_at_throw_and_collapses_joined_copies() {
     // XML2/JSON (`joins_copies = true`, `ends_on_throw = true`): collapses adjacent copy 1 and
     // stops at throwing rank 2 without a phantom read of rank 3.
     assert_eq!(
-        one_by_one_query_reads([0, 1, 2, 3], parsed, &loads, true, true),
+        one_by_one_query_reads([0, 1, 2, 3], parsed, loads.merged(), true, true),
         vec![0, 2]
     );
     // BLAST XML (`joins_copies = true`, `ends_on_throw = false`): collapses adjacent copy 1 and
     // continues to rank 3.
     assert_eq!(
-        one_by_one_query_reads([0, 1, 2, 3], parsed, &loads, true, false),
+        one_by_one_query_reads([0, 1, 2, 3], parsed, loads.merged(), true, false),
         vec![0, 2, 3]
     );
     // Tabular (`joins_copies = false`, `ends_on_throw = false`): reads every reached entry.
     assert_eq!(
-        one_by_one_query_reads([0, 1, 2, 3], parsed, &loads, false, false),
+        one_by_one_query_reads([0, 1, 2, 3], parsed, loads.merged(), false, false),
         vec![0, 1, 2, 3]
     );
 }

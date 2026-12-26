@@ -16,35 +16,47 @@ afterEach(() => vi.unstubAllGlobals());
 
 /** An element of the component that holds `inside`. */
 const element = (...inside: unknown[]) => ({ contains: (node: unknown) => inside.includes(node) });
-const button = { name: 'Cancel' };
-const other = { name: 'Download' };
-const elsewhere = { name: 'a control of another component' };
+/** A control, which an update can make disabled (`:disabled`). */
+const control = (name: string) => {
+  const self = { name, disabled: false, matches: (selector: string) => selector === ':disabled' && self.disabled };
+  return self;
+};
+const button = control('Cancel');
+const other = control('Download');
+const elsewhere = control('a control of another component');
+beforeEach(() => {
+  for (const each of [button, other, elsewhere]) each.disabled = false;
+});
 
 /**
- * A component that keeps its focus with `keep` (which calls useKeepFocus). `update(after)` updates it: the focus is
- * where the test put it as the update starts, and `after` (a stand-in of the page's body, or of what the update did not
- * remove) as it ends, as when the update removed the focused button.
+ * A component that keeps its focus with `keep` (which calls useKeepFocus). `update(after, patch)` updates it: the focus
+ * is where the test put it as the update starts, and `after` (a stand-in of the page's body, or of what the update did
+ * not remove) as it ends, as when the update removed the focused button; `patch` is what else the update does to the
+ * page (makes a control disabled).
  */
 function component(keep: () => void) {
   const Kept = defineComponent({
     setup: () => {
       keep();
       let after: unknown;
+      let patching: (() => void) | undefined;
       // Registered after useKeepFocus's: it runs after the composable has seen where the focus was.
       onBeforeUpdate(() => {
         if (after !== undefined) page.activeElement = after;
+        patching?.();
       });
       const instance = getCurrentInstance();
       return {
-        update: async (to: unknown) => {
+        update: async (to: unknown, patch?: () => void) => {
           after = to;
+          patching = patch;
           instance?.proxy?.$forceUpdate();
           await nextTick();
         },
       };
     },
   });
-  const { state, stop } = runSetup<{ update: (after: unknown) => Promise<void> }>(Kept, () => ({}));
+  const { state, stop } = runSetup<{ update: (after: unknown, patch?: () => void) => Promise<void> }>(Kept, () => ({}));
   return { update: state.update, stop };
 }
 
@@ -61,6 +73,25 @@ describe('useKeepFocus', () => {
     // The body stays the body through the next update: nothing was in the component as it started.
     await update(body);
     expect(lost).toHaveBeenCalledTimes(2);
+  });
+
+  it('calls `lost` when the update made the control that had the focus disabled: the browser takes it to the body after the update', async () => {
+    const lost = vi.fn();
+    const { update } = component(() => useKeepFocus(shallowRef(element(button, other) as unknown as HTMLElement), lost));
+    page.activeElement = button;
+    await update(button, () => (button.disabled = true));
+    expect(lost).toHaveBeenCalledTimes(1);
+    // Made disabled and pressable again in the same update: the focus stays on it.
+    button.disabled = false;
+    page.activeElement = other;
+    await update(other, () => {
+      other.disabled = true;
+      other.disabled = false;
+    });
+    // A control made disabled while the focus was in another component.
+    page.activeElement = elsewhere;
+    await update(elsewhere, () => (elsewhere.disabled = true));
+    expect(lost).toHaveBeenCalledTimes(1);
   });
 
   it('leaves a focus that was elsewhere, or that stayed on a control, alone', async () => {

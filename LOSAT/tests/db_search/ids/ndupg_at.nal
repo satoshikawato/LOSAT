@@ -1,0 +1,5 @@
+#
+# Alias file of line RG-XT, unit U10
+#
+TITLE ndupg_at (two databases, parsed Seq-ids)
+DBLIST ndupg_a ndupg_t

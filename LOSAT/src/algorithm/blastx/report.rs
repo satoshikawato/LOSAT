@@ -5,7 +5,7 @@ use super::{
 };
 use crate::algorithm::tblastx::report::display_codon;
 use crate::common::GapEditOp;
-use crate::report::query_warnings::{messages_of, QueryRead, INVALID_QUERY_MESSAGE};
+use crate::report::query_warnings::{messages_of, QueryRead};
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3563-3581
 use super::empty_rows::SubjectLoc;
 use super::PROTEIN_SUBJECTS;
@@ -757,6 +757,7 @@ fn found_writers_of(
             crate::report::query_bioseq::WrittenFinds::All
         },
         alone: false,
+        split: false,
     }
 }
 
@@ -768,19 +769,6 @@ pub(super) fn subject_found_writers(
     formats: &[FoundFormat],
 ) -> crate::report::query_bioseq::FoundWriters<'static> {
     found_writers_of(formats, true)
-}
-
-/// Whether the reports `writers` (`found_writers` or `subject_found_writers` of a run's formats,
-/// or the formats of them that `report::query_bioseq::per_format` walks) show NCBI's bytes for a
-/// reported sequence that the scope finds as a query of its batch by its `-parse_deflines` id,
-/// without `-query_loc` (`ranged`): `FoundWriters::shows_shown`, which keeps RPSTBLASTN's
-/// refusal and shows a find in the `-subject` archive (outfmt 11), whose finds are
-/// `SubjectFinds::resolve`'s (line RG-XT item X7-6c).
-pub(super) fn shows_query_bioseqs_in(
-    writers: &crate::report::query_bioseq::FoundWriters<'_>,
-    ranged: bool,
-) -> bool {
-    !ranged && writers.shows_shown()
 }
 
 /// The number of HSPs that the reports of `batches` show (`has_seqalign`).
@@ -1548,7 +1536,7 @@ fn query_row_masks<R: Fn(usize) -> bool>(
     // 0, which NCBI's programs do not write) is a plus-strand row, as `IsPositiveStrand` reads it.
     let query_row = crate::report::query_anchored::LocRow::of_ends(
         letters,
-        |column: usize| letters[column] != b'-',
+        |column: usize| crate::report::query_anchored::holds_residue(letters[column]),
         ends,
         3,
     );
@@ -1599,7 +1587,7 @@ pub(crate) fn lower_row_masks(
             crate::report::query_anchored::LocRow::of_ends(
                 sseq,
                 // A stored `-` is a residue of the subject (in order).
-                move |column: usize| sseq[column] != b'-' || stored.contains(column as u32),
+                crate::report::query_anchored::shown_residue(sseq, stored),
                 (hit.hit.s_start, hit.hit.s_end),
                 1,
             )
@@ -1896,10 +1884,10 @@ pub(super) fn query_warning_cold(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:615-640
 /// The messages of a query's result in the order of its warning (`query_warning_cold`; BLAST
-/// XML's `Iteration_message`): the Karlin-Altschul message of a batch NCBI did not search, then
-/// the query's own (`report::query_warnings::messages_of`: the message of its set-up, a read
-/// past its earlier record's end (`past_first`) or a record without letters; a database that a
-/// list left empty, in a searched batch).
+/// XML's `Iteration_message`), `report::query_warnings::messages_of`'s: the Karlin-Altschul
+/// message of a batch NCBI did not search, the message of the query's set-up (a read past its
+/// earlier record's end (`past_first`) or a record without letters), and a database that a list
+/// left empty, in a searched batch.
 #[cold]
 #[inline(never)]
 pub(super) fn query_messages(
@@ -1908,19 +1896,14 @@ pub(super) fn query_messages(
     search_skipped: bool,
     filtered_empty: bool,
 ) -> Vec<String> {
-    let mut messages = Vec::new();
-    if search_skipped {
-        messages.push(INVALID_QUERY_MESSAGE.to_string());
-    }
-    messages.extend(messages_of(
+    messages_of(
         &query.sequence,
         QueryRead::Translated,
         past_first,
-        true,
-        false,
+        !search_skipped,
+        None,
         filtered_empty && !search_skipped,
-    ));
-    messages
+    )
 }
 
 /// Whether a query can have a warning (`query_warning_cold`): a batch NCBI did not search, a list

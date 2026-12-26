@@ -286,8 +286,10 @@ fn cases() -> Vec<Case> {
 ///   the records on the `=0` side whichever the switch says, so one case is enough.
 /// - `LOSAT_X_TBNBATCHRULE`: new only where a batch is searched on its own (`batch1_sub`,
 ///   `warn_sub`).
-/// - `LOSAT_X_TBNOWNPOOLS`, `LOSAT_X_TBNFLOWHELP`: new in the multi-batch cases below (ref only
-///   in `batch1_sub` and `warn_sub`). `batches_sub_bin` is `batches_sub`'s search and is left out.
+/// - `LOSAT_X_TBNOWNPOOLS`: new in the multi-batch cases below (ref only in `batch1_sub` and
+///   `warn_sub`). `LOSAT_X_TBNFLOWHELP` (class always): it acts in every wait of
+///   the subject flow, which runs in the multi-batch cases below and not in `batch1_sub` and
+///   `warn_sub`. `batches_sub_bin` is `batches_sub`'s search and is left out.
 /// - `LOSAT_X_TBNKEEPFEW` is not here: with `-subject` and these inputs the default run reaches
 ///   its ref side only (or not at all), so a `=0` run would repeat the default path, and no
 ///   fixture reaches the new side (it needs a database of about 30 Mb). The review checked it by

@@ -6312,8 +6312,8 @@ fn the_copies_of_a_record_in_one_row_each_have_its_values() {
         let mut joined: Vec<(String, TableRow, usize)> = Vec::new();
         let mut subjects = 0usize;
         for subject in outcome.queries().flat_map(|query| query.subjects()) {
-            let row = *subject
-                .row
+            let row = *outcome
+                .subject_row(&subject)
                 .unwrap_or_else(|| panic!("{context}: subject {} has no row", subject.s_idx));
             let id = subject.hsps[0].subject_id.to_string_lossy().into_owned();
             let copy = joined
@@ -6381,8 +6381,8 @@ fn the_rows_of_a_later_batch_of_queries_are_those_of_its_subjects() {
         let mut ours: Vec<[String; 6]> = subjects
             .iter()
             .map(|subject| {
-                let row = subject
-                    .row
+                let row = outcome
+                    .subject_row(subject)
                     .unwrap_or_else(|| panic!("{context}: subject {} has no row", subject.s_idx));
                 let [max, total, cover, e_value, identity] = table_cells(&row);
                 [
@@ -6727,7 +6727,9 @@ fn the_query_cover_is_the_tables_and_not_qcovs() {
         let hsp = &subjects[0].hsps[0];
         assert_eq!((hsp.q_start, hsp.q_end), (1, letters), "{options:?}");
         let length = hsp.query_length;
-        let row = subjects[0].row.expect("the subject's row");
+        let row = outcome
+            .subject_row(&subjects[0])
+            .expect("the subject's row");
         let tables = table_rows(std::str::from_utf8(&outcome.reports[0].bytes).unwrap());
         assert_eq!(tables.len(), 1, "{options:?}");
         assert_eq!(tables[0].len(), 1, "{options:?}");

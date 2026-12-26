@@ -205,7 +205,7 @@ fn search_records(
         archive.is_some() || args.strategy.is_some(),
         true,
         // A `-subject` search keeps the run's scope for every format (`QueryScopeSpan::of`).
-        false,
+        (false, false),
         xml_matrix,
         args.parse_deflines,
         args.batch_scope.as_ref(),
@@ -286,6 +286,7 @@ fn search_records(
             batch_scope: args.batch_scope.as_ref(),
             after_calls: args.first_query_ordinal > 0,
             batch_starts: false,
+            batch_keys: false,
             database: None,
             archive,
             strategy: args.strategy.as_ref(),
@@ -353,6 +354,10 @@ struct RunReports<'a> {
     /// search whose formats have both spans (`query_batch::outfmts_have_both_spans`, outfmt 5
     /// beside another format); never a `-subject` search.
     batch_starts: bool,
+    /// Whether the scopes keep each batch's keys (`QueryScopes::with_batch_keys`): a database
+    /// search with a description table beside outfmt 5
+    /// (`query_batch::outfmts_describe_beside_xml`).
+    batch_keys: bool,
     database: Option<DatabaseReports<'a>>,
     /// The BLAST archive (outfmt 11), when it is requested.
     archive: Option<&'a crate::report::archive::ArchiveHandle>,
@@ -402,8 +407,9 @@ fn query_strand(resolved: &[ResolvedOptions]) -> crate::algorithm::blastn::args:
 /// as the command line's read does
 /// (`blast_xml::scan_query_stream`): LOSAT's refusal of two queries of one scope with one id stops
 /// the run at its batch (`QueryScopes::read_ahead`; line WQA D10 round 4, 2026-11-20), and the
-/// batch that a reader error ends adds nothing (review M3, 2026-11-20). `batch_starts`: the
-/// scopes keep each batch's start (`RunReports::batch_starts`).
+/// batch that a reader error ends adds nothing (review M3, 2026-11-20). `batch_starts`,
+/// `batch_keys`: the scopes keep each batch's start and keys (`RunReports::batch_starts`,
+/// `RunReports::batch_keys`).
 #[allow(clippy::too_many_arguments)]
 fn scan_xml_titles(
     resolved: &[ResolvedOptions],
@@ -414,7 +420,7 @@ fn scan_xml_titles(
     batch_size: usize,
     keep_whole: bool,
     subject_set: bool,
-    batch_starts: bool,
+    (batch_starts, batch_keys): (bool, bool),
     xml_matrix: Option<crate::report::blast_xml::matrix::XmlMatrixFailure>,
     parse_deflines: bool,
     batch_scope: Option<&crate::blastinput::query_batch::BatchScope>,
@@ -446,6 +452,7 @@ fn scan_xml_titles(
             .with_strand(strand)
             .with_xml_matrix_failure(xml_matrix)
             .with_batch_starts(batch_starts)
+            .with_batch_keys(batch_keys)
     });
     let count = crate::blastinput::query_batch::BatchCount::of(query_scopes.as_ref());
     // A matrix name that NCBI's BLAST XML report data does not know fails the report data before
@@ -810,6 +817,7 @@ fn write_run(
         batch_scope,
         after_calls,
         batch_starts,
+        batch_keys,
         ref database,
         archive,
         strategy,
@@ -858,6 +866,7 @@ fn write_run(
             .with_query_range(query_range)
             .with_strand(strand)
             .with_batch_starts(batch_starts)
+            .with_batch_keys(batch_keys)
         })
     }));
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:254-254
@@ -1766,6 +1775,10 @@ fn search_database(
     let batch_starts = crate::blastinput::query_batch::outfmts_have_both_spans(
         outputs.formats.iter().map(|format| format.outfmt),
     );
+    // And the description lines look a display id up in their batch's scope alone.
+    let batch_keys = crate::blastinput::query_batch::outfmts_describe_beside_xml(
+        outputs.formats.iter().map(|format| format.outfmt),
+    );
     let xml_scan = scan_xml_titles(
         &resolved,
         query_records,
@@ -1775,7 +1788,7 @@ fn search_database(
         batch_size,
         archive.is_some() || args.strategy.is_some(),
         false,
-        batch_starts,
+        (batch_starts, batch_keys),
         xml_matrix,
         args.parse_deflines,
         args.batch_scope.as_ref(),
@@ -1799,6 +1812,7 @@ fn search_database(
             batch_scope: args.batch_scope.as_ref(),
             after_calls: args.first_query_ordinal > 0,
             batch_starts,
+            batch_keys,
             database: Some(DatabaseReports {
                 database: &database,
                 pairwise: &pairwise,

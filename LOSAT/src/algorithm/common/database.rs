@@ -5378,8 +5378,10 @@ fn query_with_shown_ids(program: &str) -> &'static str {
 /// with `-parse_deflines` (or of the PSSM query of `-in_pssm`), or, with `generated`, the local
 /// ids `Query_N` of queries read without it (`report::query_bioseq::GENERATED_QUERY_ID`; line RG
 /// item X7-1: in outfmt 0 too, probe `bp.qgi.f0`). Beside outfmt 5, whose scope is the run's, a
-/// query of an earlier batch, or several, whose batches that scope does not tell, is refused with
-/// the words of that find (`DisplayFind::Run`, `report::query_bioseq::earlier_batch_refusal`).
+/// query of an earlier batch is refused with the words of that find (`DisplayFind::Run`,
+/// `report::query_bioseq::earlier_batch_refusal`); several queries, whose batches that scope does
+/// not tell, are judged by the reporting batch's keys, as the description lines alone
+/// (`DisplayIdScope::find`).
 fn refuse_display_id_of_a_query(
     subject: &crate::report::db_subject::ParsedSubject,
     oid: crate::seqdb::Oid,
@@ -5468,7 +5470,8 @@ pub(crate) struct DisplayIdScope<'s> {
 enum DisplayFind {
     /// A query, or several, of the batch that reports the sequence.
     Batch,
-    /// Beside outfmt 5, a query of an earlier batch, or several queries of the run.
+    /// Beside outfmt 5, a query of an earlier batch; or several queries of the run where the
+    /// batches keep no keys, which no call reaches (`DisplayIdScope::find`).
     Run(crate::report::query_bioseq::EarlierFind),
 }
 
@@ -5495,7 +5498,18 @@ impl<'s> DisplayIdScope<'s> {
     /// What the scope finds by the display id of a sequence with the scope keys `keys`. Not a
     /// query of a later batch: each format writes that sequence as its command line alone (the
     /// description lines' scope does not hold the query, and outfmt 5 does not look a display id
-    /// up).
+    /// up). Several queries of the run's scope, whose batches it does not tell, are looked up in
+    /// the reporting batch's scope alone where the batches keep their keys
+    /// (`QueryScopes::with_batch_keys` beside outfmt 5): the description lines' own scope, as
+    /// their command line alone (nothing where it finds none; review rv2011b M2 of line RG-KB).
+    /// Without the keys such a find is refused in the words of both outcomes, which no call
+    /// reaches: the batches keep their starts (`BatchOfFind::Untold` needs them) only in a
+    /// database search whose call writes outfmt 5, and every builder of the run's `QueryScopes`
+    /// that keeps them keeps the keys too where that call writes outfmt 0 to 4
+    /// (`query_batch::outfmts_describe_beside_xml`; BLASTN by its typed formats), the only reports
+    /// that ask this scope. The arm is the refusal of a builder that would not (review rv2011g L2
+    /// of line RG-KB). Not taken: keys wherever starts are kept, which would hold one key set per
+    /// batch in calls that never read it (a command line with outfmt 5 alone).
     fn find(&self, keys: &crate::seqid::relation::ReportedKeys) -> Option<DisplayFind> {
         use crate::blastinput::query_batch::BatchOfFind;
         use crate::report::query_bioseq::EarlierFind;
@@ -5508,10 +5522,13 @@ impl<'s> DisplayIdScope<'s> {
         match batch {
             BatchOfFind::Reporting => Some(DisplayFind::Batch),
             BatchOfFind::Earlier => Some(DisplayFind::Run(EarlierFind::Display { weak })),
-            BatchOfFind::Untold => Some(DisplayFind::Run(EarlierFind::Several {
-                display: true,
-                weak,
-            })),
+            BatchOfFind::Untold => match scopes.batch_keys_of(query) {
+                Some(batch) => batch.display_found(keys).map(|_| DisplayFind::Batch),
+                None => Some(DisplayFind::Run(EarlierFind::Several {
+                    display: true,
+                    weak,
+                })),
+            },
             BatchOfFind::Later => None,
         }
     }
@@ -5710,22 +5727,38 @@ pub(crate) fn refuse_reported_ids_of_queries<R: Fn() -> Vec<std::ops::Range<usiz
 #[derive(Debug)]
 pub(crate) struct ParsedRefusal {
     text: String,
-    /// Whether the refusal is one that a format's command line alone does not make
-    /// ([`interim_refusal`]).
-    interim: bool,
+    /// What the refusal is to the formats of a call ([`RefusalKind`]).
+    kind: RefusalKind,
+}
+
+/// What a [`ParsedRefusal`] is to the formats of a call (`report::query_bioseq::per_format`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RefusalKind {
+    /// A refusal of the format's command line alone.
+    Alone,
+    /// One that a format's command line alone does not make ([`interim_refusal`]).
+    Interim,
+    /// One of the formats that keep the run's scope beside formats of one batch's
+    /// ([`run_scope_refusal`]).
+    RunScope,
 }
 
 impl ParsedRefusal {
     fn of(text: String) -> Self {
         Self {
             text,
-            interim: false,
+            kind: RefusalKind::Alone,
         }
     }
 
     /// Whether the refusal is [`interim_refusal`]'s.
     pub(crate) fn interim(&self) -> bool {
-        self.interim
+        self.kind == RefusalKind::Interim
+    }
+
+    /// Whether the refusal is [`run_scope_refusal`]'s.
+    pub(crate) fn of_run_scope(&self) -> bool {
+        self.kind == RefusalKind::RunScope
     }
 }
 
@@ -5755,7 +5788,25 @@ pub(crate) fn interim_refusal(
 ) -> anyhow::Error {
     anyhow::Error::new(ParsedRefusal {
         text: refusal_text(oid, reason, program),
-        interim: true,
+        kind: RefusalKind::Interim,
+    })
+}
+
+/// [`parsed_refusal`] of a find of several queries of the run's scope, whose batches the scope
+/// does not tell, in a walk of a call's formats that keep the run's scope (outfmt 5) and one
+/// batch's (`report::query_bioseq::earlier_batch_refusal` of `EarlierFind::Several`): each of
+/// those formats alone writes the find of its own scope (item b5-2 of line RG-KB), which may
+/// differ, so the call's later walks note each scope's finds apart and each format writes as its
+/// command line alone (`report::query_bioseq::per_format`, `FoundWriters::split`; decision
+/// KB-65-PERFMT).
+pub(crate) fn run_scope_refusal(
+    oid: crate::seqdb::Oid,
+    reason: &str,
+    program: &str,
+) -> anyhow::Error {
+    anyhow::Error::new(ParsedRefusal {
+        text: refusal_text(oid, reason, program),
+        kind: RefusalKind::RunScope,
     })
 }
 
@@ -14995,8 +15046,13 @@ fn kept_bioseq(
     }
 }
 
-/// [`loader_keeps_header`] of a header with parsed Seq-ids, the definition lines `set`.
-fn loader_keeps(set: &crate::seqid::DeflineSet, loader_id: &crate::seqid::ParsedSeqId) -> bool {
+/// [`loader_keeps_header`] of a header with parsed Seq-ids, the definition lines `set`; also
+/// blast_formatter's test of the database sequence that its lookup of an archive's Seq-id gives
+/// (`blast_formatter::tabular::database_sequence_of`).
+pub(crate) fn loader_keeps(
+    set: &crate::seqid::DeflineSet,
+    loader_id: &crate::seqid::ParsedSeqId,
+) -> bool {
     holds_loader_id(set.ids(), loader_id)
 }
 

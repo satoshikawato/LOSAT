@@ -36,6 +36,7 @@ pub(super) use crate::algorithm::common::database::{PreliminaryReadError, Utf8Re
 use crate::blastinput::app::ErrorAfterBatchReports;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
+use crate::blastinput::query_batch::QueryScopeSpan;
 #[cfg(all(test, unix))]
 use crate::cli::NativeError;
 use crate::report::blast_xml::HitTaxonomy;
@@ -109,27 +110,53 @@ pub(super) struct BlastpDatabase {
     /// numbers the statistics read (`SeqDb::statistics`: a total that is not positive reads the
     /// length of OID 0 there, line RG T8n).
     formatter_reads: shared::FormatterReads,
-    /// rpsblast: the search units of the database and their statistics, built once per run where
-    /// the database opens (`rps_hooks::with_units`); `None` for every other search.
-    rps_units: Option<crate::algorithm::rps_search::volumes::RpsUnits>,
+    /// rpsblast: the search units of the database and their statistics (`RpsUnitsAtFormatter`:
+    /// the options set where the database opens, `rps_hooks::with_units`; the units built from
+    /// the statistics read at the formatter, `read_at_formatter`); `None` for every other search.
+    rps_units: Option<RpsUnitsAtFormatter>,
     /// rpsblast: what the RPS searches of this database keep from search to search (its
     /// volumes' set-up and the workers' scratch; `rps_hooks::rps_search`).
     rps_state: std::sync::Mutex<crate::algorithm::rps_search::engine::RpsRunState>,
 }
 
+/// rpsblast's search units of its database (`rps_search::volumes::RpsUnits`): the run's options
+/// that they read, set where the database opens, and the units, built once from the statistics
+/// that the reads at the formatter read (`BlastpDatabase::read_at_formatter`; line WQA-LOG item
+/// D35-RPSOID0), as rpstblastn builds its own (`RpsTblastnSearch::for_database`). NCBI reads the
+/// database's numbers for its search units at their search (`CLocalRPSBlast::Run`, the setup's
+/// read of OID 0), after its formatter: a search that ends before (an empty query, the error of
+/// an XInclude format written to standard output) reads none.
+struct RpsUnitsAtFormatter {
+    /// `-searchsp` (0: none).
+    searchsp: i64,
+    /// `-dbsize` (0: none).
+    dbsize: i64,
+    /// The units, once `read_at_formatter` has run.
+    units: std::sync::OnceLock<crate::algorithm::rps_search::volumes::RpsUnits>,
+}
+
 impl BlastpDatabase {
-    /// The database with rpsblast's search units `units` (`rps_hooks::with_units`).
-    pub(super) fn with_rps_units(
-        mut self,
-        units: crate::algorithm::rps_search::volumes::RpsUnits,
-    ) -> Self {
-        self.rps_units = Some(units);
+    /// The database of rpsblast's search, with the options of its search units, `-searchsp`
+    /// (`searchsp`, 0: none) and `-dbsize` (`dbsize`): the units are built where the search reads
+    /// the database at its formatter (`read_at_formatter`; `rps_hooks::with_units`).
+    pub(super) fn with_rps_search(mut self, searchsp: i64, dbsize: i64) -> Self {
+        self.rps_units = Some(RpsUnitsAtFormatter {
+            searchsp,
+            dbsize,
+            units: std::sync::OnceLock::new(),
+        });
         self
     }
 
-    /// rpsblast's search units (`with_rps_units`), `None` for every other search.
+    /// rpsblast's search units (`with_rps_search`), `None` for every other search. LOSAT's
+    /// internal error (a panic) where the reads at the formatter have not run
+    /// (`read_at_formatter`), as `FormatterReads::statistics`.
     pub(super) fn rps_units(&self) -> Option<&crate::algorithm::rps_search::volumes::RpsUnits> {
-        self.rps_units.as_ref()
+        self.rps_units.as_ref().map(|rps| {
+            rps.units.get().expect(
+                "LOSAT internal error: rpsblast's search units were asked for before the reads at its database's formatter (`BlastpDatabase::read_at_formatter`)",
+            )
+        })
     }
 
     /// What the RPS searches of this database keep from search to search (`RpsRunState`), held
@@ -608,9 +635,27 @@ impl BlastpDatabase {
     /// the check of its Seq-ids; a database with parsed Seq-ids, line DBID: BLASTP (ID2a) and
     /// psiblast read it): once, right after the search's check of the XInclude formats
     /// (`make_formatter`), or where deltablast opens its domain database
-    /// (`delta_hooks::open_side`).
+    /// (`delta_hooks::open_side`). rpsblast's search units are built here, from the statistics
+    /// read (`RpsUnits::of`, with the refusals of its volumes' own reads of OID 0), once: the one
+    /// read of the statistics of every search of the database.
     pub(super) fn read_at_formatter(&self) -> Result<()> {
-        self.formatter_reads.read(&self.db, self.program)
+        self.formatter_reads.read(&self.db, self.program)?;
+        if let Some(rps) = self
+            .rps_units
+            .as_ref()
+            .filter(|rps| rps.units.get().is_none())
+        {
+            let units = crate::algorithm::rps_search::volumes::RpsUnits::of(
+                &self.db,
+                self.statistics(),
+                rps.searchsp,
+                rps.dbsize,
+                self.program,
+            )?;
+            // Set once: a later call skips the build (`filter` above).
+            let _ = rps.units.set(units);
+        }
+        Ok(())
     }
 
     /// The opened database: rpsblast reads its volume's path and its profiles' consensus
@@ -665,17 +710,6 @@ impl BlastpDatabase {
     /// formatter (`read_at_formatter`).
     pub(super) fn statistics(&self) -> crate::seqdb::DbStatistics {
         self.formatter_reads.statistics()
-    }
-
-    /// The numbers the statistics read (`SeqDb::statistics`), read now, with the error of their
-    /// read of OID 0: rpsblast's search units, built where the database opens
-    /// (`rps_hooks::with_units`, as each volume's own, `RpsUnit::of_volume`). A protein
-    /// database's length of OID 0 is its index's, so this opens no file that NCBI's formatter
-    /// does not; every other reader takes the statistics read at the formatter (`statistics`).
-    pub(super) fn statistics_at_open(&self) -> Result<crate::seqdb::DbStatistics> {
-        self.db
-            .statistics()
-            .map_err(|error| shared::database_error(error, self.program))
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:904-906
@@ -3282,29 +3316,58 @@ impl ListedTitles<'_> {
         query: usize,
         rank: usize,
     ) -> Option<(&crate::report::shown_bioseq::FoundBioseq, bool)> {
+        self.found_at_in(QueryScopeSpan::Batch, query, rank)
+    }
+
+    /// [`ListedTitles::found_at`] in the notes of the scope `scope` that a report keeps
+    /// (`FoundFrom::in_scope`): outfmt 5's rows of a call that keeps the run's scope apart from
+    /// one batch's read the run's (decision KB-65-PERFMT, review rv2011b H1).
+    pub(super) fn found_at_in(
+        &self,
+        scope: QueryScopeSpan,
+        query: usize,
+        rank: usize,
+    ) -> Option<(&crate::report::shown_bioseq::FoundBioseq, bool)> {
         self.seen()
+            .in_scope(scope)
             .of_with_own(query, *self.listed.ordinals.get(rank)?)
     }
 
+    /// Whether the call keeps the run's scope's notes apart from one batch's
+    /// (`FoundShown::keeps_scopes_apart`): its outfmt 5 then reads rows of its own
+    /// (`report_prep::format_record_sets`).
+    pub(super) fn keeps_scopes_apart(&self) -> bool {
+        self.seen.keeps_scopes_apart()
+    }
+
     /// The query Bioseq that the scope of the call's query `query` finds by the display id of the
-    /// subject of rank `rank` only (`seen`, `FoundShown::note_described`): the Bioseq whose title
-    /// the subject's description line in the pairwise report writes (line RG item X7-3).
+    /// subject of rank `rank` only (`seen`, `FoundShown::note_described`), in the notes of the
+    /// scope `scope` (`FoundFrom::in_scope`): the Bioseq whose title the subject's description
+    /// line in the pairwise report writes (line RG item X7-3).
     pub(super) fn described_at(
         &self,
+        scope: QueryScopeSpan,
         query: usize,
         rank: usize,
     ) -> Option<&crate::report::shown_bioseq::FoundBioseq> {
-        self.seen
-            .described_query(self.seen_first + query, *self.listed.ordinals.get(rank)?)
+        self.seen()
+            .in_scope(scope)
+            .described_query(query, *self.listed.ordinals.get(rank)?)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
     /// The record of the subject of rank `rank` whose description line in the pairwise report of
     /// the call's query `query` writes the title of the query Bioseq that the scope finds by its
-    /// display id (`described_at`): the subject's own record with that title
-    /// (`ParsedSubject::set_described_as`; its id, heading, `Length=` and rows stay the subject's).
-    fn described_subject(&self, query: usize, rank: usize) -> Option<ParsedSubject> {
-        let bioseq = self.described_at(query, rank)?;
+    /// display id (`described_at` in the notes of `scope`): the subject's own record with that
+    /// title (`ParsedSubject::set_described_as`; its id, heading, `Length=` and rows stay the
+    /// subject's).
+    fn described_subject(
+        &self,
+        scope: QueryScopeSpan,
+        query: usize,
+        rank: usize,
+    ) -> Option<ParsedSubject> {
+        let bioseq = self.described_at(scope, query, rank)?;
         Some(crate::report::pairwise::described_record(
             self.parsed.get(rank)?.as_deref()?,
             bioseq,
@@ -3320,22 +3383,26 @@ impl ListedTitles<'_> {
     fn shown_query_record(&self, query: usize, rank: usize) -> Option<Arc<ParsedSubject>> {
         match self.found_at(query, rank) {
             Some((bioseq, _)) => Some(Arc::clone(&bioseq.record)),
-            None => self.described_subject(query, rank).map(Arc::new),
+            None => self
+                .described_subject(QueryScopeSpan::Batch, query, rank)
+                .map(Arc::new),
         }
     }
 
     /// The records that the pairwise reports write for the subjects of the final hit lists
     /// `hit_lists` whose description line shows a found query's title (`described_subject`), by
-    /// (the call's query, rank), ascending. Not for a
-    /// subject found by its Seq-align id (`found_at`, whose record the reports write) nor one whose
-    /// loads give another sequence (`held`, `ReportedPrefetch::shown_records`: refused, line DBID
-    /// hr2dl D-6). Empty where no description line shows one.
+    /// (the call's query, rank), ascending, in the notes of the scope `scope` of the record set
+    /// that recounts them (`report_prep::format_record_sets`). Not for a subject found by its
+    /// Seq-align id (`found_at_in`, whose record the reports write) nor one whose loads give
+    /// another sequence (`held`, `ReportedPrefetch::shown_records`: refused, line DBID hr2dl D-6).
+    /// Empty where no description line shows one.
     pub(super) fn described_records(
         &self,
+        scope: QueryScopeSpan,
         hit_lists: &[Option<BlastpHitList>],
         held: &[(usize, crate::report::shown_bioseq::ShownBioseq)],
     ) -> Vec<crate::report::pairwise::FoundRecord> {
-        if !self.seen.describes_any() {
+        if !self.seen().in_scope(scope).describes_any() {
             return Vec::new();
         }
         let mut records = Vec::new();
@@ -3349,11 +3416,11 @@ impl ListedTitles<'_> {
                     continue;
                 };
                 if held.iter().any(|&(held_rank, _)| held_rank == rank)
-                    || self.found_at(query, rank).is_some()
+                    || self.found_at_in(scope, query, rank).is_some()
                 {
                     continue;
                 }
-                if let Some(record) = self.described_subject(query, rank) {
+                if let Some(record) = self.described_subject(scope, query, rank) {
                     records.push(((query as u32, rank as u32), Arc::new(record)));
                 }
             }
@@ -3415,6 +3482,20 @@ impl ListedTitles<'_> {
     /// gives back (`restore_seen`) after it asks the call's finds before the call's own steps do.
     pub(super) fn seen_state(&self) -> (crate::report::query_bioseq::FoundShown, usize) {
         (self.seen.clone(), self.seen_first)
+    }
+
+    /// The run's first reports noted so far (`query_bioseq::FirstReports`, `seen`'s), which
+    /// `blast_engine::resolve_seen_queries` gives the run's next call.
+    pub(super) fn first_reports(&self) -> &crate::report::query_bioseq::FirstReports {
+        self.seen.first_reports()
+    }
+
+    /// Takes the run's first reports noted by its calls before (`first_reports`).
+    pub(super) fn with_first_reports(
+        &mut self,
+        first_reports: crate::report::query_bioseq::FirstReports,
+    ) {
+        self.seen.with_first_reports(first_reports);
     }
 
     /// Puts back the query Bioseqs noted before (`seen_state`).

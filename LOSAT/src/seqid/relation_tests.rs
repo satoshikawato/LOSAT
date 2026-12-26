@@ -223,8 +223,9 @@ fn generated_ids_are_found_in_any_case_and_spelled_as_their_records() {
     assert!(both.spells(&reported("lcl|Query_1", None)));
 }
 
-/// The lookup of `ScopeBioseqs::queries_holding` in a data source of the Bioseqs `added` (one id
-/// each, added in order): the keys, and where they find several, the Bioseqs' handles.
+/// The lookup of the one rule of Bioseqs added one by one ([`ScopeIndex::finds_added`]) in a
+/// data source of the Bioseqs `added` (one id each, added in order): the keys, and where they
+/// find several, the Bioseqs' handles.
 fn first_added(added: &[ParsedSeqId], text: &str) -> Option<Finds> {
     first_added_id(added, &id(text))
 }
@@ -235,15 +236,88 @@ fn first_added_id(added: &[ParsedSeqId], sought: &ParsedSeqId) -> Option<Finds> 
     for (item, each) in added.iter().enumerate() {
         index.add(item, each);
     }
-    let ids_of = |item: usize| [&added[item]];
-    match index.finds_first_added(sought, NameBlockers::Unknown) {
-        Some(Finds::Several) => AddedHandles::new(added.iter().enumerate(), ids_of).finds(
-            sought,
-            NameBlockers::Unknown,
-            ids_of,
-        ),
-        found => found,
+    index.finds_added(
+        (&OwnKeys::of(sought), sought),
+        NameBlockers::Unknown,
+        &std::cell::OnceCell::new(),
+        || added.iter().enumerate(),
+        |item: usize| [&added[item]],
+    )
+}
+
+/// [`first_added`] of Bioseqs that hold several ids each (`bioseqs`, the ids' texts).
+fn first_added_records(bioseqs: &[&[&str]], sought: &str) -> Option<Finds> {
+    let ids: Vec<Vec<ParsedSeqId>> = bioseqs
+        .iter()
+        .map(|texts| texts.iter().map(|&text| id(text)).collect())
+        .collect();
+    let mut index = ScopeIndex::default();
+    for (item, each) in ids.iter().enumerate() {
+        for held in each {
+            index.add(item, held);
+        }
     }
+    let sought = id(sought);
+    index.finds_added(
+        (&OwnKeys::of(&sought), &sought),
+        NameBlockers::Unknown,
+        &std::cell::OnceCell::new(),
+        || {
+            ids.iter()
+                .enumerate()
+                .flat_map(|(item, each)| each.iter().map(move |held| (item, held)))
+        },
+        |item: usize| ids[item].iter(),
+    )
+}
+
+// Item b5-2 of line RG-KB (probe `m53/b5`, NCBI BLAST+ 2.17.0 blastp, rc 0 at 1 and 4 threads,
+// 2026-12-08): a query file that repeats a local id finds the first record added. The one rule's
+// handles are made once, by the first lookup whose keys find several, and kept for the next.
+#[test]
+fn finds_added_takes_the_first_record_of_a_repeated_id_and_keeps_its_handles() {
+    let added = [
+        "lcl|kco1",
+        "lcl|kcb1",
+        "lcl|kco1",
+        "gb|AB000011.1|",
+        "gb|AB000011.2|",
+    ]
+    .map(id);
+    let mut index = ScopeIndex::default();
+    for (item, each) in added.iter().enumerate() {
+        index.add(item, each);
+    }
+    let handles = std::cell::OnceCell::new();
+    let made = std::cell::Cell::new(0);
+    let find = |text: &str| {
+        let sought = id(text);
+        index.finds_added(
+            (&OwnKeys::of(&sought), &sought),
+            NameBlockers::Unknown,
+            &handles,
+            || {
+                made.set(made.get() + 1);
+                added.iter().enumerate()
+            },
+            |item: usize| [&added[item]],
+        )
+    };
+    // One Bioseq of the keys: no handles are made.
+    assert_eq!(find("lcl|kcb1"), Some(Finds::One(1)));
+    assert_eq!(find("lcl|nothere"), None);
+    assert_eq!(made.get(), 0);
+    // The repeated local id: the first record added (the keys alone find several).
+    assert_eq!(index.finds(&id("lcl|kco1")), Some(Finds::Several));
+    assert_eq!(find("lcl|kco1"), Some(Finds::One(0)));
+    assert_eq!(find("gb|AB000011.1|"), Some(Finds::One(3)));
+    assert_eq!(made.get(), 0);
+    // Keys that find several (the versions that an id without one matches weakly): the handles
+    // are made once, by this lookup, then kept; the latest version's first Bioseq.
+    assert_eq!(find("gb|AB000011|"), Some(Finds::One(4)));
+    assert_eq!(made.get(), 1);
+    assert_eq!(find("gb|AB000011|"), Some(Finds::One(4)));
+    assert_eq!(made.get(), 1);
 }
 
 // Item L2Q of line RG-F3 (2026-12-05; NCBI BLAST+ 2.17.0 blast_formatter of edge archives
@@ -288,10 +362,11 @@ fn finds_first_added_takes_the_ids_own_handle_first() {
         first_added(&named, "gb|AB000011.1|NAMEQ"),
         Some(Finds::One(0))
     );
-    // Neither holds its handle and both are of its version: NCBI's pick follows its set's order.
+    // Neither holds its handle and both are of its version: NCBI's pick follows its set's order,
+    // the packed `gb|AB000011.1|` before the named one, which it takes last (decision KB-60-FOLD).
     assert_eq!(
         first_added(&named, "gb|AB000011.1|OTHER"),
-        Some(Finds::Several)
+        Some(Finds::One(0))
     );
     let unpacked = ["gb|ABCDE12345.1|", "emb|ABCDE12345.1|"].map(id);
     assert_eq!(
@@ -310,6 +385,184 @@ fn finds_first_added_takes_the_ids_own_handle_first() {
     // A version is better than none.
     let versions = ["gb|AB000011|NAMEQ", "gb|AB000011.1|"].map(id);
     assert_eq!(first_added(&versions, "gb|AB000011|"), Some(Finds::One(1)));
+}
+
+// Review rv_b57 LOW-2 of line RG-KB item b5-2 (2026-12-09): a `pir` or `prf` accession alone that
+// packs finds an id of that name alone only where the name's tree holds no unpacked accession of
+// its prefix, which the search programs' lookups do not know (`NameBlockers::Unknown`). Such a
+// handle may be in NCBI's set of matching handles: the choice is left open (`Several`, refused)
+// unless a handle that surely matches is better than it, and every other.
+#[test]
+fn finds_added_leaves_the_choice_open_where_a_name_may_match() {
+    let unknown = NameBlockers::Unknown;
+    assert_eq!(
+        weak_match_with(&id("pir|AB12|"), &id("pir||AB12"), unknown),
+        None
+    );
+    assert_eq!(
+        weak_match_with(&id("pir|ABXY|"), &id("pir||ABXY"), unknown),
+        Some(true)
+    );
+    assert_eq!(
+        weak_match_with(&id("pir|AB12|"), &id("gb|AB12.1|"), unknown),
+        Some(true)
+    );
+    assert_eq!(
+        weak_match_with(&id("pir|AB12|"), &id("pir||AB13"), unknown),
+        Some(false)
+    );
+    // Known handles answer for the trees they keep alone (`NameBlockers::blocks_packed`, line
+    // RG-KB item 12i-d2): of another tree they know nothing, and the name may match as under
+    // unknown handles; in a kept tree that holds no unpacked accession of the prefix, it matches.
+    let name = id("pir||AB12");
+    let unkept = UnpackedAccessions::in_trees(!(1 << handle_tree(&name)), []);
+    let unkept = NameBlockers::Known(&unkept, unkept.now());
+    assert_eq!(weak_match_with(&id("pir|AB12|"), &name, unkept), None);
+    let kept = UnpackedAccessions::in_trees(1 << handle_tree(&name), []);
+    let kept = NameBlockers::Known(&kept, kept.now());
+    assert_eq!(weak_match_with(&id("pir|AB12|"), &name, kept), Some(true));
+    // `pir||AB12` may match `pir|AB12|`, and `gb|AB12.1|` does, in another tree: if NCBI's set
+    // holds both, neither is better, and its order follows the records' addresses.
+    let other_tree = ["pir||AB12", "gb|AB12.1|"].map(id);
+    assert_eq!(first_added(&other_tree, "pir|AB12|"), Some(Finds::Several));
+    let other_tree = ["gb|AB12.1|", "pir||AB12"].map(id);
+    assert_eq!(first_added(&other_tree, "pir|AB12|"), Some(Finds::Several));
+    // A name that does not pack matches surely: two trees, neither better.
+    let not_packed = ["pir||ABXY", "gb|ABXY.1|"].map(id);
+    assert_eq!(first_added(&not_packed, "pir|ABXY|"), Some(Finds::Several));
+}
+
+// Decision KB-60-FOLD of line RG-KB item b5-2 (Owner-delegated 2026-09-29/10-07): the query
+// Bioseqs added one by one take NCBI's walk of the handles that an id matches weakly from the one
+// owner of that choice (`weak_match_choice_of`), as `blast_formatter`'s `-subject` Bioseqs do. Its
+// set orders the handles by packed value (`CSeq_id_Handle::operator<`): a packed accession (no
+// name, no release) before a named one, which the walk takes last where the one taken before is
+// not better than it (one version, or another tree). Without the fold each of these is `Several`:
+// `AddedHandles::finds` took only a handle better than every other (`better_handle`), and none is.
+#[test]
+fn finds_added_takes_the_handle_that_ncbi_s_walk_ends_at() {
+    // One version with a name and without, in either order: the named record.
+    let named = ["gb|AB000011.1|NAMEQ", "gb|AB000011.1|"].map(id);
+    assert_eq!(first_added(&named, "gb|AB000011|"), Some(Finds::One(0)));
+    let plain_first = ["gb|AB000011.1|", "gb|AB000011.1|NAMEQ"].map(id);
+    assert_eq!(
+        first_added(&plain_first, "gb|AB000011|"),
+        Some(Finds::One(1))
+    );
+    assert_eq!(
+        first_added(&plain_first, "gb|AB000011.1|OTHER"),
+        Some(Finds::One(1))
+    );
+    // Two trees, the later version packed: no handle is better than the other's, and the named
+    // one comes last.
+    let trees = ["tpg|AB000011.2|", "gb|AB000011.1|NAMEQ"].map(id);
+    assert_eq!(first_added(&trees, "gb|AB000011|"), Some(Finds::One(1)));
+    let trees = ["gb|AB000011.1|NAMEQ", "tpg|AB000011.2|"].map(id);
+    assert_eq!(first_added(&trees, "gb|AB000011|"), Some(Finds::One(0)));
+    // One tree, the later version named: it is better, as before the fold.
+    let better = ["gb|AB000011.2|NAMEQ", "gb|AB000011.1|"].map(id);
+    assert_eq!(first_added(&better, "gb|AB000011|"), Some(Finds::One(0)));
+    // Two unpacked handles of two trees: their order follows addresses, still `Several`.
+    let unpacked = ["gb|ABCDE12345.1|", "tpg|ABCDE12345.1|NAMEQ"].map(id);
+    assert_eq!(
+        first_added(&unpacked, "gb|ABCDE12345|"),
+        Some(Finds::Several)
+    );
+    // Every handle's first Bioseq is one record: that record, in each order of the handles (a
+    // record of `gb|AB000011.1|` and `tpg|AB000011.1|`, one packed value, then a repeat of the
+    // `gb` id); and where a `pir` name that may match is that record's too.
+    let find = first_added_records;
+    let one_record: &[&[&str]] = &[&["gb|AB000011.1|", "tpg|AB000011.1|"], &["gb|AB000011.1|"]];
+    assert_eq!(find(one_record, "gb|AB000011|"), Some(Finds::One(0)));
+    let two_records: &[&[&str]] = &[&["gb|AB000011.1|"], &["tpg|AB000011.1|"]];
+    assert_eq!(find(two_records, "gb|AB000011|"), Some(Finds::Several));
+    let maybe: &[&[&str]] = &[&["gb|AB12.1|", "pir||AB12"], &["gb|AB12.1|"]];
+    assert_eq!(find(maybe, "pir|AB12|"), Some(Finds::One(0)));
+    let maybe_elsewhere: &[&[&str]] = &[&["gb|AB12.1|"], &["pir||AB12"]];
+    assert_eq!(find(maybe_elsewhere, "pir|AB12|"), Some(Finds::Several));
+}
+
+// The walk where NCBI's set may or may not hold a handle (`weak_match_choice_of`, `sure` false):
+// a holder only where every set ends at it, none where a walk may take no handle; with every
+// handle sure it is `weak_match_choice`.
+#[test]
+fn a_weak_match_that_may_be_held_leaves_the_choice_open() {
+    let ids = |texts: &[&str]| texts.iter().map(|text| id(text)).collect::<Vec<_>>();
+    let choice = |ids: &[ParsedSeqId], holders: &[usize], sure: &[bool]| {
+        let held: Vec<(&ParsedSeqId, usize)> = ids.iter().zip(holders.iter().copied()).collect();
+        weak_match_choice_of(&held, |at| sure[at])
+    };
+    let versions = ids(&["gb|LOCUSV.1|", "gb|LOCUSV.3|"]);
+    assert_eq!(choice(&versions, &[0, 1], &[true, true]), Some(1));
+    // The better one may be missing: then the other.
+    assert_eq!(choice(&versions, &[0, 1], &[true, false]), None);
+    // The worse one may be missing: the better wins either way.
+    assert_eq!(choice(&versions, &[0, 1], &[false, true]), Some(1));
+    // Only a handle that may be held: a walk may take none.
+    assert_eq!(choice(&versions[..1], &[0], &[false]), None);
+    assert_eq!(choice(&[], &[], &[]), None);
+    // A packed handle, then a name of another tree that may be held: one holder or two.
+    let packed_then_name = ids(&["gb|AB12.1|", "pir||AB12"]);
+    assert_eq!(choice(&packed_then_name, &[0, 1], &[true, false]), None);
+    assert_eq!(choice(&packed_then_name, &[3, 3], &[true, false]), Some(3));
+}
+
+// Decision KB-62-LOW1 of line RG-KB item b5-2 (review rv_fx61 LOW-1; Owner-delegated
+// 2026-09-29/10-07): a member of one packed value that a sure member is better than, with no
+// member of another tree, never ends NCBI's walk (`x_GetSeqMatch` skips it after that member,
+// or takes that member after it), so the walk ends at the other members only. Before, every
+// member of such a group was a possible end: these were `None` and `Several`.
+#[test]
+fn a_handle_that_a_sure_one_is_better_than_never_ends_the_walk() {
+    let ids = |texts: &[&str]| texts.iter().map(|text| id(text)).collect::<Vec<_>>();
+    let choice = |ids: &[ParsedSeqId], holders: &[usize]| {
+        let held: Vec<(&ParsedSeqId, usize)> = ids.iter().zip(holders.iter().copied()).collect();
+        weak_match_choice(&held)
+    };
+    // Unpacked (named): two handles of version 2 of one tree in record 0, version 1 in record 1.
+    let one_tree = ids(&[
+        "gb|KCW91004.2|KCNA",
+        "emb|KCW91004.2|KCNB",
+        "gb|KCW91004.1|KCNC",
+    ]);
+    assert_eq!(choice(&one_tree, &[0, 0, 1]), Some(0));
+    assert_eq!(choice(&one_tree, &[1, 1, 0]), Some(1));
+    // Two holders of version 2 still leave the choice to addresses.
+    assert_eq!(choice(&one_tree, &[0, 1, 1]), None);
+    // The query records of the review's case (`-parse_deflines`, a database sequence
+    // `gb|KCW91004|`): record 0.
+    let records: &[&[&str]] = &[
+        &["gb|KCW91004.2|KCNA", "emb|KCW91004.2|KCNB"],
+        &["gb|KCW91004.1|KCNC"],
+    ];
+    assert_eq!(
+        first_added_records(records, "gb|KCW91004|"),
+        Some(Finds::One(0))
+    );
+    // A member of another tree lets version 1 end the walk (version 2, then `tpg`, then version
+    // 1): two holders, refused as before.
+    let trees = ids(&[
+        "gb|KCW91004.2|KCNA",
+        "gb|KCW91004.1|KCNC",
+        "tpg|KCW91004.1|KCND",
+    ]);
+    assert_eq!(choice(&trees, &[0, 1, 1]), None);
+    let records: &[&[&str]] = &[
+        &["gb|KCW91004.2|KCNA"],
+        &["gb|KCW91004.1|KCNC", "tpg|KCW91004.1|KCND"],
+    ];
+    assert_eq!(
+        first_added_records(records, "gb|KCW91004|"),
+        Some(Finds::Several)
+    );
+    // Version 2 packed as well, walked before the named ones: version 1 is skipped after it.
+    let packed_before = ids(&[
+        "gb|KCW91004.2|",
+        "gb|KCW91004.1|KCNC",
+        "gb|KCW91004.2|KCNA",
+        "emb|KCW91004.2|KCNB",
+    ]);
+    assert_eq!(choice(&packed_before, &[0, 1, 0, 0]), Some(0));
 }
 
 // Fix round 2 of item L2Q of line RG-F3 (review R-L2Q-2b H-A; probes `lc1`, `lc3`, `gn1`, `pt1` and
@@ -1273,6 +1526,28 @@ fn a_weak_match_takes_the_better_handle_or_the_later_packed_one() {
     );
 }
 
+// `weak_match_ends` gives every holder that the walk of `weak_match_choice` may end at, once each,
+// in the order of `held`, and `None` where it takes no handle (item wm-wdb of line RG-KB, for
+// makeblastdb's feature lookups): every handle of one unpacked group of two trees may end it; of
+// `gb|AB000001.1|NAMEB` and the packed `gb|AB000001.1|`, the walk takes the packed one first.
+#[test]
+fn the_walk_s_ends_are_every_holder_it_may_end_at() {
+    let ids = |texts: &[&str]| texts.iter().map(|text| id(text)).collect::<Vec<_>>();
+    let ends = |ids: &[ParsedSeqId], holders: &[usize]| {
+        let held: Vec<(&ParsedSeqId, usize)> = ids.iter().zip(holders.iter().copied()).collect();
+        weak_match_ends(&held)
+    };
+    assert_eq!(ends(&[], &[]), vec![None]);
+    let trees = ids(&["gb|LOCUSY.1|", "tpg|LOCUSY.2|", "dbj|LOCUSY.1|N"]);
+    assert_eq!(ends(&trees, &[7, 4, 7]), vec![Some(7), Some(4)]);
+    let named = ids(&["gb|AB000001.1|NAMEB", "gb|AB000001.1|"]);
+    assert_eq!(ends(&named, &[0, 1]), vec![Some(0)]);
+    assert_eq!(
+        weak_match_choice(&[(&named[0], 0), (&named[1], 1)]),
+        Some(0)
+    );
+}
+
 // A PDB id without a chain compares equal to an id of another chain of its molecule
 // (`CPDB_seq_id::Match`), so NCBI's data loader keeps such a sequence that the lookup gives for
 // it, but its handle matches only its own molecule and chain: the scope finds no Bioseq of the
@@ -1412,13 +1687,48 @@ fn a_loaded_find_asks_the_one_owner_of_the_blocker_rule() {
             NameBlockers::Known(&set, set.now()),
         );
         assert_eq!(known, if blocks { NotFound } else { Found }, "{other}");
+        // The load registers its own lines' handles before the scope matches its Bioseq: they
+        // block the name under known handles too, which leave it open (line RG-KB item 12i-d2).
         let opened = NameBlockers::Known(&open, open.now());
         assert_eq!(
             loaded_find(&line, registered, &asked, opened),
-            Found,
+            if blocks { NotFound } else { Found },
+            "{other}"
+        );
+        // Known handles that do not keep the name's tree know nothing of it: the rest of the
+        // run decides where the own lines do not block (`NameBlockers::blocks_packed`).
+        let unkept = UnpackedAccessions::in_trees(1 << handle_tree(&asked), []);
+        assert!(!unkept.keeps(tree));
+        assert_eq!(
+            loaded_find(
+                &line,
+                registered,
+                &asked,
+                NameBlockers::Known(&unkept, unkept.now())
+            ),
+            if blocks { NotFound } else { Unsure },
             "{other}"
         );
     }
+}
+
+// Line RG-KB item 12i-d2: a database load built of the line that holds a `pir` or `prf`
+// accession alone by its local form (`lcl|AB12|gb||AB12` for `pir|AB12|`) is found by the name
+// alone; a Bioseq that holds the id itself, or one without that name, is not.
+#[test]
+fn a_bioseq_is_found_by_a_name_alone_only_without_its_own_id() {
+    let by_name = |bioseq: &[&str], asked: &str| {
+        let bioseq: Vec<ParsedSeqId> = bioseq.iter().map(|&text| id(text)).collect();
+        found_by_name_alone(&bioseq, &id(asked))
+    };
+    assert!(by_name(&["lcl|AB12", "gb||AB12"], "pir|AB12|"));
+    assert!(by_name(&["lcl|ABCDE12", "gb||ABCDE12"], "pir|ABCDE12|"));
+    assert!(by_name(&["lcl|AB12", "emb||ab12"], "prf|AB12|"));
+    assert!(!by_name(&["lcl|AB12", "gb||AB12", "pir|AB12"], "pir|AB12|"));
+    assert!(!by_name(&["pir|AB12"], "pir|AB12|"));
+    assert!(!by_name(&["lcl|AB12", "gb|AB12|"], "pir|AB12|"));
+    assert!(!by_name(&["lcl|777"], "gi|777"));
+    assert!(!by_name(&["lcl|AB12", "gb||AB12"], "pir|AB12.1|"));
 }
 
 // The generated ids of a run without `-parse_deflines` (`Query_N`, `Subject_N`) are local ids;

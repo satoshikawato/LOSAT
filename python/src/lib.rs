@@ -10,14 +10,16 @@ mod table_row;
 
 use losat::api::{self, Program, ValueKind};
 use pyo3::prelude::*;
-use pyo3::types::PyBytes;
+use pyo3::types::{PyBytes, PyList};
 
 pyo3::create_exception!(
     pylosat,
     LosatError,
     pyo3::exceptions::PyException,
     "A failure that LOSAT reports. The message is the command line's text for the same failure, \
-     with one U+FFFD per maximal ill-formed subpart of its bytes; `message_bytes` holds the bytes."
+     with one U+FFFD per maximal ill-formed subpart of its bytes; `message_bytes` holds the bytes. \
+     `diagnostics_bytes`, `output_bytes` and `reports` hold what the call wrote before the \
+     failure: its diagnostics, a tool's standard output, and the reports of `Search.run`."
 );
 pyo3::create_exception!(
     pylosat,
@@ -38,10 +40,59 @@ pyo3::create_exception!(
     "A search that fails, with the command line's message."
 );
 
+/// What a call wrote before its error, which its exception carries: the diagnostics (what the
+/// command line writes to its standard error up to the error), a tool's standard output, and the
+/// reports of `run` with reports, one `(outfmt, bytes)` per requested format. Empty where the call
+/// wrote nothing: an error before the call ran (a search's argv, an input that is not read).
+#[derive(Default)]
+pub(crate) struct Written {
+    pub(crate) diagnostics: Vec<u8>,
+    pub(crate) output: Vec<u8>,
+    pub(crate) reports: Vec<(String, Vec<u8>)>,
+}
+
+/// An API error and what its call wrote before it (`Written`).
+pub(crate) struct Failure {
+    pub(crate) error: api::Error,
+    pub(crate) written: Written,
+}
+
+impl From<api::Error> for Failure {
+    fn from(error: api::Error) -> Self {
+        Failure {
+            error,
+            written: Written::default(),
+        }
+    }
+}
+
+impl From<api::Failed> for Failure {
+    /// What the engine's writers held at the error (`api::run_collect_written`,
+    /// `api::run_batches_written`).
+    fn from(failed: api::Failed) -> Self {
+        let reports = failed
+            .reports
+            .into_iter()
+            .map(|report| (report.outfmt, report.bytes))
+            .collect();
+        Failure {
+            error: failed.error,
+            written: Written {
+                diagnostics: failed.diagnostics,
+                output: Vec::new(),
+                reports,
+            },
+        }
+    }
+}
+
 /// The Python exception of an API error: its message is the error's text (`Display`: one U+FFFD
-/// per maximal ill-formed subpart), and its attribute `message_bytes` the error's bytes
-/// (`Error::message`, made from what the command line writes by the rules of `api::Error`).
-pub(crate) fn exception(error: api::Error) -> PyErr {
+/// per maximal ill-formed subpart), its attribute `message_bytes` the error's bytes
+/// (`Error::message`, made from what the command line writes by the rules of `api::Error`), and
+/// `diagnostics_bytes`, `output_bytes` and `reports` what the call wrote before the error
+/// (`Written`), the bytes of the engine's writers.
+pub(crate) fn exception(failure: impl Into<Failure>) -> PyErr {
+    let Failure { error, written } = failure.into();
     let text = error.to_string();
     let raised = match &error {
         api::Error::Argv(_) => ArgumentError::new_err(text),
@@ -50,8 +101,18 @@ pub(crate) fn exception(error: api::Error) -> PyErr {
         _ => LosatError::new_err(text),
     };
     Python::attach(|py| {
-        let bytes = PyBytes::new(py, error.message());
-        match raised.value(py).setattr("message_bytes", bytes) {
+        let value = raised.value(py);
+        let reports = written
+            .reports
+            .iter()
+            .map(|(outfmt, bytes)| (outfmt.as_str(), PyBytes::new(py, bytes)));
+        let set = PyList::new(py, reports).and_then(|reports| {
+            value.setattr("message_bytes", PyBytes::new(py, error.message()))?;
+            value.setattr("diagnostics_bytes", PyBytes::new(py, &written.diagnostics))?;
+            value.setattr("output_bytes", PyBytes::new(py, &written.output))?;
+            value.setattr("reports", reports)
+        });
+        match set {
             Ok(()) => raised,
             Err(failed) => failed,
         }

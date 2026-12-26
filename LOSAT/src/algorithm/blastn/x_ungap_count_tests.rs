@@ -144,3 +144,261 @@ fn a_seed_in_the_last_three_letters_takes_no_block_to_the_right() {
         assert!(blocks.score > 0 && blocks.q_start + blocks.length <= s_off + 12);
     }
 }
+
+/// The scoring pairs of the seed bound's tests (LOSAT_X_BNSEEDBOUND): NCBI's usual pairs, a pair
+/// whose bound never rejects (X-drops at or above 8 times the penalty) and one whose mismatch
+/// loses nothing (`x_limit` 0).
+const PAIRS: [(i32, i32); 8] = [
+    (1, -3),
+    (1, -2),
+    (2, -3),
+    (1, -1),
+    (4, -5),
+    (1, -4),
+    (3, -2),
+    (2, 0),
+];
+
+/// Random subject bases packed into exactly `n.div_ceil(4)` bytes (the last byte's unused bases
+/// random too), and a query of `q_len` BLASTNA letters (canonical, or any of the 16 codes in a
+/// third of the rounds) with the subject's word at `s..s + k` copied to `q..q + k`.
+fn seed_case(
+    rng: &mut u64,
+    round: usize,
+    q: usize,
+    s: usize,
+    k: usize,
+    n: usize,
+    q_len: usize,
+) -> (Vec<u8>, Vec<u8>) {
+    let mut packed = vec![0u8; n.div_ceil(4)];
+    for byte in &mut packed {
+        *byte = next(rng) as u8;
+    }
+    let mut query = vec![0u8; q_len];
+    for letter in &mut query {
+        let v = next(rng);
+        *letter = (v & if round.is_multiple_of(3) { 15 } else { 3 }) as u8;
+    }
+    for j in 0..k {
+        let p = s + j;
+        query[q + j] = (packed[p / 4] >> (2 * (3 - p % 4))) & 3;
+    }
+    (query, packed)
+}
+
+/// `walk` with the word of a hit (each pair, words of 1 to 12 letters, hits
+/// near both ends of the query and the subject, X-drops 0 to past every walk, below 0 and
+/// `INT_MIN`) gives the ported loops' four results; no word where a match of two canonical letters
+/// is not the same score above 0.
+#[test]
+fn direct_word_matches_ported_ungapped_walk() {
+    let mut rng = 0xdefa_1712_362a_437e;
+    for (reward, penalty) in PAIRS {
+        let mut matrix = crate::algorithm::blastn::alignment::build_blastna_matrix(reward, penalty);
+        for k in 1..=12 {
+            let word = DirectWord::new(k, &matrix);
+            assert_eq!((word.len, word.score), (k, reward * k as i32));
+            for round in 0..300 {
+                let q = next(&mut rng) as usize % 32;
+                let s = next(&mut rng) as usize % 32;
+                let n = s + k + next(&mut rng) as usize % 32;
+                let q_len = q + k + next(&mut rng) as usize % 32;
+                let (query, packed) = seed_case(&mut rng, round, q, s, k, n, q_len);
+                for drop in [0, 1, 5, 12, 28, 40, 1 << 30, -1, i32::MIN] {
+                    let got = walk(&query, &packed, q, s, n, drop, &matrix, word);
+                    let expected =
+                        extend_hit_ungapped_exact_ported(&query, &packed, q, s, n, drop, &matrix);
+                    assert_eq!(key(got), key(expected), "{reward}/{penalty} k {k} X {drop}");
+                }
+            }
+        }
+        assert_eq!(DirectWord::new(0, &matrix).len, 0);
+        matrix[2 * 17] = reward + 1;
+        assert_eq!(DirectWord::new(7, &matrix).len, 0);
+        assert!(SeedBound::new(7, &matrix).is_none());
+    }
+    let mut matrix = crate::algorithm::blastn::alignment::build_blastna_matrix(1, -3);
+    matrix[0] = 0;
+    assert_eq!(DirectWord::new(7, &matrix).len, 0);
+}
+
+/// The bound of each pair, for words of 1 to 12 letters at random places (also within 8 letters of
+/// either end of the query or the subject, every phase of the packed subject, ambiguity codes and
+/// sentinels in the flanks), X-drops from 0 to past 8 times the largest cell, `x_limit`'s edges,
+/// below 0 and `INT_MIN`, and cutoffs at and around each walk's score and `INT_MAX`: it never
+/// rejects a seed whose ported walk reaches the cutoff (equality reaches it), and it rejects some
+/// seeds of the pairs whose X-drops can fall below `x_limit`; `SeedBound::rejects` answers as
+/// `below_cutoff`, and `extend_counted_seed` gives every seed, with the bound or without one, the
+/// ported walk's four results.
+#[test]
+fn seed_bound_rejects_only_seeds_below_the_cutoff() {
+    let mut rng = 0xc8f0_db2a_04a2_4199;
+    for (reward, penalty) in PAIRS {
+        let matrix = crate::algorithm::blastn::alignment::build_blastna_matrix(reward, penalty);
+        let mut rejected = 0u64;
+        let mut x_limit = 0;
+        for k in 1..=12 {
+            let bound = SeedBound::new(k, &matrix).unwrap();
+            assert_eq!(bound.word().len, k);
+            x_limit = bound.x_limit;
+            // The largest loss of eight cells is 8 times the penalty (a mismatch is the largest
+            // cell of its class), never past `c_min - i32::MIN + 1`.
+            assert_eq!(x_limit, i64::from(8 * (-penalty).max(0)));
+            let limit = x_limit as i32;
+            let drops = [
+                0,
+                1,
+                2,
+                3,
+                5,
+                7,
+                8,
+                10,
+                16,
+                20,
+                22,
+                limit - 1,
+                limit,
+                limit + 1,
+                8 * 4 * reward + 1,
+                1 << 30,
+                (1 << 30) + 1,
+                i32::MAX,
+                -1,
+                i32::MIN,
+            ];
+            for round in 0..400 {
+                let q = next(&mut rng) as usize % 24;
+                let s = next(&mut rng) as usize % 24;
+                let n = s + k + next(&mut rng) as usize % 24;
+                let q_len = q + k + next(&mut rng) as usize % 24;
+                let (query, packed) = seed_case(&mut rng, round, q, s, k, n, q_len);
+                for drop in drops {
+                    let walked =
+                        extend_hit_ungapped_exact_ported(&query, &packed, q, s, n, drop, &matrix);
+                    let score = walked.score;
+                    let at = format!("{reward}/{penalty} k {k} q {q} s {s} n {n} X {drop}");
+                    // The callers' extension, with the bound's word or without a bound: the walk.
+                    for seed in [None, Some(&bound)] {
+                        let got =
+                            extend_counted_seed(&query, &packed, q, s, n, drop, &matrix, seed);
+                        assert_eq!(key(got), key(walked), "{at} bound {}", seed.is_some());
+                    }
+                    for cutoff in [
+                        score,
+                        score.saturating_sub(1),
+                        score.saturating_add(1),
+                        score.saturating_add(5),
+                        16,
+                        23,
+                        40,
+                        i32::MAX,
+                    ] {
+                        let below = bound.below_cutoff(&query, &packed, q, s, n, drop, cutoff);
+                        if below {
+                            assert!(score < cutoff, "{at} cutoff {cutoff} score {score}");
+                            assert!((0..limit).contains(&drop), "{at}");
+                            rejected += 1;
+                        }
+                        // The callers' question.
+                        assert_eq!(
+                            bound.rejects(&query, &packed, q, s, n, drop, cutoff),
+                            below,
+                            "{at} cutoff {cutoff}"
+                        );
+                    }
+                }
+            }
+        }
+        if x_limit > 0 {
+            assert!(rejected > 1000, "{reward}/{penalty}: {rejected}");
+        } else {
+            assert_eq!(rejected, 0, "{reward}/{penalty}");
+        }
+    }
+}
+
+/// The flank reads at every phase of the packed subject, up to its last base (the packed subject
+/// exactly `n.div_ceil(4)` bytes): `bases_at` gives the eight bases, and `mismatches` the class
+/// of each cell (set: a canonical letter against another base, or a sentinel) in the walk's order
+/// on each side.
+#[test]
+fn flank_classes_match_the_letters_at_every_phase() {
+    let mut rng = 0x5eed_f1a4_c0de_0001;
+    for n in 8..40usize {
+        let mut packed = vec![0u8; n.div_ceil(4)];
+        for byte in &mut packed {
+            *byte = next(&mut rng) as u8;
+        }
+        let base = |p: usize| (packed[p / 4] >> (2 * (3 - p % 4))) & 3;
+        for s in 0..=n - 8 {
+            let bases = bases_at(&packed, s);
+            for j in 0..8 {
+                assert_eq!((bases >> (8 * j)) as u8, base(s + j), "n {n} s {s} j {j}");
+            }
+            for _ in 0..8 {
+                let letters: Vec<u8> = (0..8).map(|_| (next(&mut rng) & 15) as u8).collect();
+                let class = |j: usize| {
+                    let l = letters[j];
+                    (l < 4 && l != base(s + j)) || l == 15
+                };
+                let left = mismatches::<true>(&letters, 0, bases);
+                let right = mismatches::<false>(&letters, 0, bases);
+                for j in 0..8 {
+                    assert_eq!(left >> j & 1 == 1, class(7 - j));
+                    assert_eq!(right >> j & 1 == 1, class(j));
+                }
+            }
+        }
+    }
+}
+
+/// Each entry of the bound's table is the walk of its eight cells at their classes' largest
+/// scores: the largest prefix sum from 0 and the largest loss from a peak.
+#[test]
+fn prefix_table_is_the_walk_of_the_largest_cells() {
+    let matrix = crate::algorithm::blastn::alignment::build_blastna_matrix(2, -3);
+    let bound = SeedBound::new(8, &matrix).unwrap();
+    // 2/-3: the largest clear cell is the match (2), the largest set one the mismatch (-3).
+    for mask in 0..256usize {
+        let mut walk = Vec::new();
+        let (mut sum, mut peak) = (0, 0);
+        for j in 0..8 {
+            sum += if mask >> j & 1 == 0 { 2 } else { -3 };
+            peak = i32::max(peak, sum);
+            walk.push(peak - sum);
+        }
+        assert_eq!(bound.prefix[mask], (peak, walk.into_iter().max().unwrap()));
+    }
+}
+
+/// The experiment's test of full-width words at every alignment (the exact extension's half):
+/// words of 8 to 12 letters at every subject phase and offset below 32, at X-drops 0, 12, 28,
+/// -1 and `INT_MIN`, give the ported loops' results.
+#[test]
+fn full_width_words_match_all_ungapped_results_at_every_alignment() {
+    let mut rng = 0xc6fb_ab66_6de0_7a6d;
+    for (reward, penalty) in [(1, -3), (2, -3), (1, -2)] {
+        let matrix = crate::algorithm::blastn::alignment::build_blastna_matrix(reward, penalty);
+        for width in 8..=12 {
+            let word = DirectWord::new(width, &matrix);
+            for n in 0..384 {
+                let q = next(&mut rng) as usize % 40;
+                let s = n % 32;
+                let size = s + width + next(&mut rng) as usize % 40;
+                let q_len = q + width + next(&mut rng) as usize % 40;
+                let (query, packed) = seed_case(&mut rng, 0, q, s, width, size, q_len);
+                for drop in [0, 12, 28, -1, i32::MIN] {
+                    assert_eq!(
+                        key(walk(&query, &packed, q, s, size, drop, &matrix, word)),
+                        key(extend_hit_ungapped_exact_ported(
+                            &query, &packed, q, s, size, drop, &matrix
+                        )),
+                        "width={width} n={n} X={drop}"
+                    );
+                }
+            }
+        }
+    }
+}

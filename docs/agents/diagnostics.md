@@ -394,6 +394,7 @@ export LOSAT_X_BNQGANY=1
 export LOSAT_X_BNQPACK=1
 export LOSAT_X_BNQPARTS=1
 export LOSAT_X_BNSCANTILE=1
+export LOSAT_X_BNSEEDBOUND=1
 export LOSAT_X_BNSEEDLISTS=1
 export LOSAT_X_BNSORTINPLACE=1
 export LOSAT_X_BNSTORE=1
@@ -1730,8 +1731,8 @@ Rebuilding less:
   lookup hit to its word before it looks up the hit's query context (`pair_extend::extend_offset_pairs`, its form
   `EXT_FIRST`), as NCBI's `s_BlastNaExtend` does (the context is looked up in `s_BlastnDiag*ExtendInitialHit`, for a word
   that was found). The extension reads neither the context nor its bounds (the query's sentinels end it), so the same
-  hits extend to the same words; a hit whose word is not found does nothing more. The order before looked up the context,
-  its cutoff and the diagonal of every hit first. Not for a table whose width is the word size (`-task blastn`'s 11 of 11:
+  hits extend to the same words; a hit whose word is not found does nothing more. The order before looks up the context
+  of every hit first. Not for a table whose width is the word size (`-task blastn`'s 11 of 11:
   nothing to extend), the small-query table (its extension takes the context's bounds), nor with LOSAT_DEBUG_BLASTN, the
   debug window or blastn traces, which print or count a hit before its extension (`x_reach!` marks the form per batch).
   Evidence (workstation, Xeon 6338, one thread; the base = dev 9f630198e; every report identical): instructions
@@ -1877,6 +1878,42 @@ Rebuilding less:
   when a query batch's preliminary stage ends (`x_clear_idle` next to the lookup drop, `run.rs`), so the bound holds
   only while preliminary stages run; the first large sort of the next batch maps one again. Two searches of one process
   at once (pylosat threads) share the pool: one search's clear frees the other's idle scratch (time only).
+- `LOSAT_X_BNSEEDBOUND=1` (BLASTN, the searches whose lookup table is not two-stage: `-task blastn-short` and the other
+  word sizes 4 to 8 when the query block is large enough for a full-width table (`coordination.rs`
+  `choose_na_lookup_table`: word 7 at 250 lookup entries or more, about the unmasked letters of both strands, word 8 at
+  8,500 or more, words 4 to 6 always; below that a two-stage table of 6 or 7 letters, such as blastn-short with one
+  24-nt primer, which never takes the bound), speed; in the strict set from the pull request that added it
+  (perf/spd-rt-c3a, line SPD-RT item c3a, a port of the round-tiles experiment's 8-letter flank bound): on unless it is
+  `0`) the word finder of such a table (`blastn/blast_engine/na_scan.rs` `scan_na_lookup` and the fold of
+  `LOSAT_X_PAIRPARNA`, `x_pair_seed_na.rs` `fold_na_t`) asks, for each seed that would be extended (no off-diagonal hit
+  found), whether its exact ungapped extension can reach its context's cutoff (`blastn/x_ungap_count.rs` `SeedBound`):
+  the seed's word is a run of matches (the table's key is the whole word, its letters canonical), and the eight cells on
+  each side, read as one bit each (a canonical letter against another base or a sentinel, or not) through a table of 256
+  entries built once per query batch or chunk from the matrix (the largest prefix gain and the largest loss from a peak at
+  each class's largest score, any reward and penalty), bound the walk's score; a seed below the cutoff gets the diagonal's insert of
+  a failed extension without the walk. The question and the extension are calls (`seed_rejected` and `extend_seed` of
+  `na_scan.rs` and of `x_pair_seed_na.rs`, not inlined) that read the bound and the buffers through the scan's inputs,
+  so that the loop keeps no value for them: in two-hit mode few seeds reach them. The other seeds' walks add the word's
+  cells without reading them
+  (`extend_counted_seed`, which takes the word from the bound). The bound rejects only where the raw ungapped X-drop is
+  below 8 times the penalty (`x_limit`: 24 for 1/-3 and 2/-3, 8 for 1/-1, 40 for 4/-5); at the default X-drops that is
+  blastn-short's 1/-3, rarely 2/-3, never 1/-1 or 4/-5, but a lower `-xdrop_ungap` brings the raw X-drop of 1/-1 or 4/-5
+  below its limit and the bound then rejects there too. A seed within 8 letters of an end of the concatenated query
+  buffer (the first context's start or the last one's end) or of the subject is extended; a seed next to an inner
+  context boundary is bounded through the sentinel between the contexts (its cells are in the mismatch class). With `=0`
+  there is no bound: every seed is walked, without a word; the two calls stay, so `=0` runs a few percent more
+  instructions than a build from before the switch on searches with many extended seeds (compare speed with such a build,
+  not with `=0`). Off under the trace lines and the debug window
+  (each prints the extension's score); the debug counters count a rejected seed as a failed extension, and
+  `LOSAT_TIMING`'s `ungapped_extend` calls drop by the rejected seeds (diagnostic lines only). No rule: it acts on every
+  seed of these tables, so it records no `LOSAT_X_REACH` side; with `LOSAT_X_STATS` the line `[X_STATS] BNSEEDBOUND
+  rejected=<seeds>` at exit counts the rejected seeds (none with `=0`, no line then). Tests: lib tests in
+  `x_ungap_count_tests.rs` (the walk with the word against the ported loops, the bound (`SeedBound::rejects`) and
+  `extend_counted_seed` against the ported walk for eight scoring pairs, words of 1 to 12 letters, every phase and end,
+  X-drops past the limit, cutoffs at the score), `x_pair_seed_na_tests.rs` (the fold with the bound against the fold
+  without it: hits and diagonal hash, unequal contexts, an invalid context); `tests/blastn_seed_bound.rs` compares
+  reports with `=0` at 1 and 2 threads, and in two-hit mode (blastn-short `-window_size 40`, the diagonal hash and the
+  array) at 1 thread, and reads the `X_STATS` line (more than none rejected in every case).
 - `LOSAT_X_BNSORTINPLACE=1` (BLASTN, every task, memory; in the strict set from the pull request that added it
   (feature/rg-x-c4, line RG-X item C4): on unless it is `0`) a subject chunk's initial hits are sorted by score in
   place, with no scratch (`blastn/blast_engine/run.rs` `x_sort_ungapped_hits`): the gapped search's list, the

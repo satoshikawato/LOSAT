@@ -16,6 +16,8 @@
 //! 19); outfmt 0 draws its masks at the first row whose Seq-id matches the mask's and whose range
 //! meets it, as NCBI does (line RG-KB item 12d, 2026-11-29). The reports that NCBI writes as LOSAT
 //! does are the `pd.*` rows of `tests/outfmt0_manifest.tsv`.
+//!
+//! The last test is of two queries with one id: the order of the messages of the second.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -1464,5 +1466,89 @@ fn lower_case_of_a_kept_found_subject_under_subject_loc_is_kept_at_the_searched_
                 }
             }
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1027-1054
+// NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_types.hpp:295-304
+/// The messages of a query that repeats an earlier query's id with more letters, in the order of
+/// NCBI BLAST+ 2.17.0 (`ncbi`: its words, `{read}` for the message of the read past the earlier
+/// record's end; probe of 2026-12-26, the same with `-db`): in the warning of outfmt 6 and in the
+/// `Iteration_message` of outfmt 5.
+#[test]
+fn the_messages_of_a_query_read_past_its_earlier_record_are_in_ncbi_s_order() {
+    let not_computed = "Could not calculate ungapped Karlin-Altschul parameters due to an invalid query sequence or its translation. Please verify the query sequence(s) and/or filtering options";
+    let reset = "Composition-based statistics cannot be used with the IDENTITY matrix, resetting the composition-based statistics option to 0";
+    let protein = "MKVLAAGIVGLLLAQWERTYHKDENPSTCWFGRRKLMDEVQ";
+    let nucleotides = "ATGAAAGTTCTGGCGGCGGGTATTGTGGGTCTGCTGCTGGCGCAGTGGGAACGTACC";
+    let identity: &[&str] = &["-matrix", "IDENTITY"];
+    let twice = |letters: &str| format!(">q1 a\n{letters}\n>q1 b\n{letters}{letters}\n");
+    let unknown = twice(&"X".repeat(30));
+    let valid = twice(protein);
+    let mixed = format!("{valid}>q4\n{}\n", "X".repeat(30));
+    let translated = twice(&"N".repeat(30));
+    // A batch that is not searched; IDENTITY's reset with a batch of valid queries, with a query
+    // of X beside them, and with a batch that is not searched.
+    let not_searched = format!("{not_computed} {{read}}");
+    let around = format!("{{read}} {reset} {{read}}");
+    let before = format!("{{read}} {reset}");
+    let after = format!("{reset} {{read}}");
+    let dir = temp_dir("message-order");
+    for (name, program, queries, end, options, ncbi) in [
+        ("n", "blastx", &translated, 30, &[][..], &not_searched),
+        ("n", "tblastx", &translated, 30, &[][..], &not_searched),
+        ("valid", "blastp", &valid, 41, identity, &around),
+        ("mixed", "blastp", &mixed, 41, identity, &before),
+        ("x", "blastp", &unknown, 30, identity, &after),
+        ("valid", "tblastn", &valid, 41, identity, &around),
+        ("mixed", "tblastn", &mixed, 41, identity, &before),
+        ("x", "tblastn", &unknown, 30, identity, &after),
+    ] {
+        let case = format!("{program}.{name}");
+        let letters = match program {
+            "tblastn" | "tblastx" => nucleotides,
+            _ => protein,
+        };
+        let (query, subject) = (dir.join(format!("{case}.q")), dir.join(format!("{case}.s")));
+        std::fs::write(&query, queries).unwrap();
+        std::fs::write(&subject, format!(">s1 s\n{letters}\n")).unwrap();
+        let read = format!("CSeqVector_CI: cannot locate segment at {end}");
+        let messages = ncbi.replace("{read}", &read);
+        let search = |outfmt: &str| {
+            let output = losat()
+                .arg(program)
+                .arg("-query")
+                .arg(&query)
+                .arg("-subject")
+                .arg(&subject)
+                .args(["-parse_deflines", "-num_threads", "1", "-outfmt", outfmt])
+                .args(options)
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert!(output.status.success(), "{case} outfmt {outfmt}: {stderr}");
+            (String::from_utf8(output.stdout).unwrap(), stderr)
+        };
+        // The second query's line; NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+        let (_, stderr) = search("6");
+        assert_eq!(
+            stderr.lines().nth(1),
+            Some(&*losat::wording::losat_text(&format!(
+                "Warning: [{program}] q1 a: {messages} "
+            ))),
+            "{case} outfmt 6"
+        );
+        let (stdout, _) = search("5");
+        assert_eq!(
+            stdout
+                .lines()
+                .filter(|line| line.contains("<Iteration_message>"))
+                .nth(1)
+                .map(str::trim_start),
+            Some(&*losat::wording::losat_text(&format!(
+                "<Iteration_message>q1 a:  q1 a: {messages}  No hits found</Iteration_message>"
+            ))),
+            "{case} outfmt 5"
+        );
     }
 }

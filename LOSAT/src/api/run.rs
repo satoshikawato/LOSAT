@@ -21,9 +21,8 @@ use super::input::{check_subject_id_families, is_protein, Inputs, Role};
 use super::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
     run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
-    run_local_database_tblastx, run_local_tblastn, run_local_tblastx, with_run_pool,
-    FormatObserver, FormatOutput, FoundSubject, HspIndex, OutFile, OutputSink, PostsFirst,
-    ReportOutputs, ReportedSubject,
+    run_local_database_tblastx, run_local_tblastn, run_local_tblastx, FormatObserver, FormatOutput,
+    FoundSubject, HspIndex, OutFile, OutputSink, PostsFirst, ReportOutputs, ReportedSubject,
 };
 use super::parts::Parts;
 use super::program::Program;
@@ -833,7 +832,8 @@ pub(super) fn run_local(
 ) -> anyhow::Result<RunEnd> {
     // The call's code runs on this thread with the call's own diagnostic stream (one batch of
     // `run_batches` after another's of another call, too), and its searches' workers with it
-    // (`utils::threading::with_search_pool`).
+    // (`utils::threading::with_search_pool`, or the pool that the call's searches share,
+    // `CallStart::with_pool`).
     let _run = start.enter();
     let pssm_streams = own_pssm_streams(&command);
     let result = run_local_entry(command, inputs, outputs, start);
@@ -1464,7 +1464,8 @@ pub fn run(
         .collect();
     // The call's error over its searches: that of its first format that fails alone.
     let calls = call_steps(start.command_ref(), &formats, &numbers, &groups);
-    with_run_pool(threads, search.program().name(), || -> Result<(), Error> {
+    let app = search.program().name();
+    CallStart::with_pool(start.enter(), threads, app, || -> Result<(), Error> {
         // The joined archives whose end waits for the searches that `LOSAT_X_PSIARCH=0` runs
         // before the archives' own search: the group after which it comes
         // (`alone::archive_end_group`), and the archives' counted writers and refusals.
@@ -1704,7 +1705,7 @@ pub fn run_to_file(
     let inputs = queries.of(inputs);
     let command = start.command();
     let posts = file.posts();
-    with_run_pool(threads, app, || -> Result<(), Error> {
+    CallStart::with_pool(start.enter(), threads, app, || -> Result<(), Error> {
         let mut sink = log.sink(&mut *diagnostics, true);
         let result = {
             // The file's posts, in their place among the run's messages (`PostsFirst`).
@@ -2140,9 +2141,10 @@ fn collect(
     let inputs = queries.of(inputs);
     // The call's error over its searches: that of its first format that fails alone.
     let calls = call_steps(start.command_ref(), formats, &numbers, groups);
-    // The searches of one call share one thread pool (`with_run_pool`), as the command line's
-    // one search has one.
-    with_run_pool(threads, search.program().name(), || -> Result<(), Error> {
+    // The searches of one call share one thread pool (`CallStart::with_pool`), as the command
+    // line's one search has one.
+    let app = search.program().name();
+    CallStart::with_pool(start.enter(), threads, app, || -> Result<(), Error> {
         // The joined archives whose end waits for the searches that `LOSAT_X_PSIARCH=0` runs
         // before the archives' own search: the group after which it comes
         // (`alone::archive_end_group`), the group whose search collected them, and their ends.

@@ -604,12 +604,12 @@ impl<'h> QueryGroup<'h> {
     /// The group of `query_hits` grouped by `joins` (`new`), sorted by `sort` (`sort`) and its
     /// hits read again after the sort (`read_sorted_hits`, `regroup`, by the Seq-align ids
     /// `seq_align_ids` where given, else by `rejoins`, `QuerySections::rejoins`): the one place
-    /// where the writer's grouping and order of one query's subjects are built, for the report itself (`for_sections`) and for what is decided
-    /// before it is written (the described subjects of every program's refusals,
-    /// `pairwise::blastp_described_subjects`), so that the refusal model cannot drift from the
-    /// report.
-    /// `given`: what an archive gives of the HSPs that the sorts read
-    /// (`QuerySections::given_scores`); `seq_align_ids`: those of `QuerySections::seq_align_ids`.
+    /// where the writer's grouping and order of one query's subjects are built, for the report
+    /// itself (`for_sections`) and for what is decided before it is written (the described subjects
+    /// of every program's refusals, `pairwise::blastp_described_subjects`), so that the refusal
+    /// model cannot drift from the report. `given`: what an archive gives of the HSPs that the
+    /// sorts read (`QuerySections::given_scores`); `seq_align_ids`: those of
+    /// `QuerySections::seq_align_ids`.
     pub(crate) fn sorted(
         query_hits: &[(HspIndex, &'h PairwiseHit)],
         subject_titles: &[Arc<[u8]>],

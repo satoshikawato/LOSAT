@@ -1031,11 +1031,11 @@ fn sorthits_widens_the_identity_column_and_refuses_an_identity_outside_int() {
         let mut out = Vec::new();
         write_blastn_description_table(
             &mut out,
-            &[0, 1],
+            (&keys(&[0, 1]), &own),
             true,
-            &hits,
-            GivenRows::of(&config, &first),
-            &titles,
+            &by_key(&hits),
+            GivenRows::of(&config, &by_key(&first)),
+            &by_key(&titles),
             &[],
             &[],
             false,

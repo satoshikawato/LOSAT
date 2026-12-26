@@ -5617,12 +5617,13 @@ pub(crate) enum LoaderLoads {
     /// (`Unsure::DomainReports`).
     DomainReports,
     /// Any load of a deltablast run with `-show_domain_hits`, for an id whose own ask registers
-    /// nothing: the `Hit` written as the catch of the id's load that throws
+    /// nothing: the `Hit` written as a load of the id that gives no sequence
     /// (`ListedTitles::refuse_held_catch`), and [`ScopeDatabase::answers`]. As `OtherBatches`
     /// (`Unsure::OtherBatch`), but the sequence that the lookup gives first for the id is no other
     /// holder where all its ids have the id's handle: only the id's own ask looks it up, whose
     /// load the loader does not keep or which throws. By another of its ids the run can load it.
-    AnyOfRun,
+    /// Nor is `own` a holder, the OID of the sequence whose `Hit` is asked about, where given.
+    AnyOfRun { own: Option<u32> },
 }
 
 impl Served {
@@ -5705,7 +5706,7 @@ impl ScopeDatabase<'_, '_> {
     /// (`LoaderLoads::AnyOfRun`): the caller's run is of several query batches or rounds.
     pub(crate) fn answers(&self, subject: &ParsedSubject) -> bool {
         !matches!(
-            self.serves_loading(subject.alignment_id(), LoaderLoads::AnyOfRun),
+            self.serves_loading(subject.alignment_id(), LoaderLoads::AnyOfRun { own: None }),
             Ok((Served::Nothing, _))
         )
     }
@@ -5795,7 +5796,7 @@ impl ScopeDatabase<'_, '_> {
         // do (`DroppedQueries::refuse_batch_loads`, from the answer's `DomainAsk`).
         if matches!(
             loads,
-            LoaderLoads::OtherBatches | LoaderLoads::DomainReports | LoaderLoads::AnyOfRun
+            LoaderLoads::OtherBatches | LoaderLoads::DomainReports | LoaderLoads::AnyOfRun { .. }
         ) {
             if let Some(unsure) = self.other_holder(holders, id, served.given(), loads)? {
                 return Ok((Served::Unsure(unsure), None));
@@ -5901,7 +5902,7 @@ impl ScopeDatabase<'_, '_> {
     /// `DroppedQueries::refuse_batch_loads`). A Seq-id that no pure key names (a `giim` id)
     /// counts every sequence the lookups give.
     /// With `loads` `AnyOfRun` the sequence left out is not `served` but the first that the lookup
-    /// gives for `id`, and only where each of its ids has that handle.
+    /// gives for `id`, and only where each of its ids has that handle, and its `own`.
     /// `Unsure::OtherBatch` (`loads` `OtherBatches`, `AnyOfRun`) or `Unsure::DomainReports`
     /// (`DomainReports`) of that sequence, `Unsure::LookupFails` where those lookups fail; `Err`:
     /// the read of a header fails.
@@ -5916,15 +5917,18 @@ impl ScopeDatabase<'_, '_> {
         if matches!(key, Ok(None)) {
             return Ok(None);
         }
-        let Ok((first, oids)) = lookup.seqid_to_oids(id, true).and_then(|mut oids| {
+        let Ok((first, mut oids)) = lookup.seqid_to_oids(id, true).and_then(|mut oids| {
             let first = oids.first().copied();
             oids.extend(case_holders(lookup, id)?);
             Ok((first, oids))
         }) else {
             return Ok(Some(Unsure::LookupFails));
         };
+        if let LoaderLoads::AnyOfRun { own: Some(own) } = loads {
+            oids.retain(|&oid| oid != own);
+        }
         let left_out = match (loads, first, &key) {
-            (LoaderLoads::AnyOfRun, Some(first), Ok(Some(key))) => {
+            (LoaderLoads::AnyOfRun { .. }, Some(first), Ok(Some(key))) => {
                 match self.seqdb.read_header(self.seqdb.ordinal_of(first))? {
                     crate::seqdb::SequenceHeader::Parsed(set) => set
                         .ids()
@@ -5933,7 +5937,7 @@ impl ScopeDatabase<'_, '_> {
                     crate::seqdb::SequenceHeader::Ordinal(_) => None,
                 }
             }
-            (LoaderLoads::AnyOfRun, ..) => None,
+            (LoaderLoads::AnyOfRun { .. }, ..) => None,
             _ => served,
         };
         // `-db`'s loads of the domain reports: every other holder, as LOSAT records none of them;
@@ -5943,7 +5947,7 @@ impl ScopeDatabase<'_, '_> {
         let unsure = match loads {
             LoaderLoads::DomainReports => Unsure::DomainReports,
             LoaderLoads::OtherBatches
-            | LoaderLoads::AnyOfRun
+            | LoaderLoads::AnyOfRun { .. }
             | LoaderLoads::AfterSearch
             | LoaderLoads::Domain => Unsure::OtherBatch,
         };

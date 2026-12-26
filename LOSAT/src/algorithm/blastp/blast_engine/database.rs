@@ -2750,6 +2750,25 @@ struct DomainAnswer<'w> {
     read_after: bool,
 }
 
+/// The load of a subject's Seq-align id that gives NCBI's scope no sequence, whose `Hit`
+/// `ListedTitles::refuse_held_catch` checks: which databases' other sequences of the id NCBI can
+/// show in its place.
+#[derive(Clone, Copy)]
+enum CaughtLoad {
+    /// A load that throws and is written as its catch, of a `-db` subject or, by `-db`'s loader,
+    /// of a domain section's: a sequence of either database. (Where the domain loader's build
+    /// throws for a `-db` subject NCBI does not ask `-db`; LOSAT's own walk of `-db`'s loads
+    /// would show its sequence.)
+    Reported,
+    /// The domain loader's build of a domain section's subject throws: a sequence of the domain
+    /// database alone, as the scope then does not ask `-db`'s loader.
+    DomainThrows,
+    /// Neither loader serves a domain section's subject, of this ordinal id in the domain
+    /// database: a sequence of either database but the subject itself, which the domain loader
+    /// does not serve for the id.
+    Unserved(u32),
+}
+
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3408-3460
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/PDB_seq_id.cpp:53-66
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
@@ -3760,14 +3779,26 @@ impl ListedTitles<'_> {
                     Some(LoaderShown::Ordinal(sequence)) => sequence.ordinal,
                     // The `Hit` is written as the catch of the load, no sequence's ask.
                     Some(LoaderShown::Throws) => {
-                        return match answers.bioseq_loads || prefetch_runs {
-                            true => {
-                                self.refuse_held_catch((answer.rank, answer.id), (domain, main))
-                            }
-                            false => Ok(()),
-                        }
+                        return self.refuse_held_catch(
+                            (&answers, prefetch_runs),
+                            (answer.rank, answer.id),
+                            (domain, main),
+                            CaughtLoad::Reported,
+                        )
                     }
-                    None => self.listed.ordinals[answer.rank],
+                    // `-db`'s loader is asked, whose load of the id throws: the same catch.
+                    None => {
+                        let subject = self.parsed.get(answer.rank).and_then(Option::as_ref);
+                        if subject.is_some_and(|subject| subject.bioseq_load_throws()) {
+                            self.refuse_held_catch(
+                                (&answers, prefetch_runs),
+                                (answer.rank, answer.id),
+                                (domain, main),
+                                CaughtLoad::Reported,
+                            )?;
+                        }
+                        self.listed.ordinals[answer.rank]
+                    }
                 };
                 let ask = LoaderAsk {
                     section: false,
@@ -4047,7 +4078,8 @@ impl ListedTitles<'_> {
             // build, `ParsedSubject::bioseq_load_throws`), every format's catch of the walk is
             // that of the own load, which the subject's record writes (its length the domain
             // database's first, `ParsedSubject::caught_length`); `answered` then refuses it where
-            // another sequence holds the id (`refuse_held_catch`). Else it is refused below.
+            // another sequence holds the id (`refuse_held_catch`), as it does where the domain
+            // loader serves nothing and `-db`'s load throws. Else it is refused below.
             if !matches!(served, Some(LoaderShown::Throws))
                 || subject.is_some_and(|subject| subject.bioseq_load_throws())
             {
@@ -4114,7 +4146,10 @@ impl ListedTitles<'_> {
     /// (`loader_throws_reason`), and where another sequence of either database holds the id, which
     /// NCBI's scope shows once the run has loaded it (`refuse_held_catch`; NCBI BLAST+ 2.17.0 with
     /// `pdbdualdomh`: the row `qdn pdb|1AB1|A 220 2.14e-150` where the first query's section
-    /// loaded that sequence, rc 0). Each hit that a loader answers is an ask of the run's
+    /// loaded that sequence, rc 0). The same refusal holds for a subject that neither database
+    /// serves (that row again with `-db` `dlz/pg`, which does not hold the id), and, of the domain
+    /// database's sequences alone, for one whose load by the domain loader throws (that row with
+    /// `pdbdomkh` and `-num_iterations 2`). Each hit that a loader answers is an ask of the run's
     /// `answers` (`LoaderAnswers`), refused where one of its handle shows another sequence
     /// (`joined_ask`), where the section's prefetch (`batch_prefetch`) runs a load of the batch
     /// (`LoaderAsk::batch_load`); `last_report`, whether the section is part of the batch's last
@@ -4228,6 +4263,16 @@ impl ListedTitles<'_> {
                 let id = subject.alignment_id();
                 self.joined_ask(&mut answers, (rank, (id, held), ask), (domain, main))?;
             }
+            // The domain loader's build throws, which ends the scope's walk there: `-db`'s loader
+            // is not asked, and the subject's own record writes the catch.
+            if read.throws {
+                self.refuse_held_catch(
+                    (&answers, batch_load),
+                    (rank, subject.alignment_id()),
+                    (domain, main),
+                    CaughtLoad::DomainThrows,
+                )?;
+            }
             if read.bioseq || read.throws {
                 continue;
             }
@@ -4282,15 +4327,25 @@ impl ListedTitles<'_> {
                         held_at_prefetch.get_or_init(prefetch_scope)
                     }) =>
                 {
-                    if answers.bioseq_loads || batch_load {
-                        self.refuse_held_catch((rank, id), (domain, main))?;
-                    }
+                    self.refuse_held_catch(
+                        (&answers, batch_load),
+                        (rank, id),
+                        (domain, main),
+                        CaughtLoad::Reported,
+                    )?;
                     caught.push(rank)
                 }
                 Some(LoaderShown::Throws) => {
                     return Err(refuse(rank, &Self::loader_throws_reason("-db")))
                 }
-                Some(LoaderShown::Ordinal(_)) | None => {}
+                // Neither loader serves the id: the `Hit` is written as that of a sequence that is
+                // not there.
+                Some(LoaderShown::Ordinal(_)) | None => self.refuse_held_catch(
+                    (&answers, batch_load),
+                    (rank, id),
+                    (domain, main),
+                    CaughtLoad::Unserved(ordinal),
+                )?,
             }
         }
         if let Some((rank, error)) = faults.into_iter().next() {
@@ -4308,36 +4363,50 @@ impl ListedTitles<'_> {
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:266-272
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-387
-    /// LOSAT's refusal of the subject of rank `rank`, whose `Hit` is written as the catch of a load
-    /// of its Seq-align id `id` that throws (`domain_walk`, `section_shown`), where another
-    /// sequence of the domain database `domain` or of `-db` (`main`) holds the id: each load
-    /// registers every id of its sequence for the whole run, which the loader answers before its
-    /// lookup, so that NCBI writes that sequence once the run has loaded it. Which sequences NCBI
-    /// has loaded by the `Hit` depends on the order of the reports, the prefetch and the PSSMs'
-    /// reads, so that the holder alone decides (`ScopeDatabase::serves_loading`,
-    /// `LoaderLoads::AnyOfRun`). Without a refusal no load of the run gives a sequence for the id
-    /// later either, so a later `-db` subject of the id is its own walk's.
+    /// LOSAT's refusal of the subject of rank `rank`, whose `Hit` is written as a load of its
+    /// Seq-align id `id` that gives no sequence (`domain_shown`, `section_shown`; `load`, which one:
+    /// `CaughtLoad`), where another sequence of the domain database `domain` or of `-db` (`main`)
+    /// holds the id: each load registers every id of its sequence for the whole run, which the
+    /// loader answers before its lookup, so that NCBI writes that sequence once the run has loaded
+    /// it. Only where the run loads a Bioseq at all: a format of the call or a PSSM reads one
+    /// (`LoaderAnswers::bioseq_loads` of `answers`), or the batch's prefetch or a PSSM's read asks
+    /// the scope for the ids (`batch_load`). Which sequences NCBI has loaded by the `Hit` depends
+    /// on the order of the reports, the prefetch and the PSSMs' reads, so that the holder alone
+    /// decides (`ScopeDatabase::serves_loading`, `LoaderLoads::AnyOfRun`). Without a refusal no
+    /// load of the run gives a sequence for the id later either, so a later `-db` subject of the id
+    /// is its own walk's.
     fn refuse_held_catch(
         &self,
+        (answers, batch_load): (&LoaderAnswers, bool),
         (rank, id): (usize, &crate::seqid::ParsedSeqId),
         (domain, main): (&BlastpDatabase, &BlastpDatabase),
+        load: CaughtLoad,
     ) -> Result<()> {
         use crate::report::query_bioseq::{
             LoaderLoads, ScopeLookups, Served, Unsure, DATABASE_SEQUENCE, DOMAIN_DATABASE_SEQUENCE,
         };
-        for (sequence, place, database, other) in [
-            (
-                DOMAIN_DATABASE_SEQUENCE,
-                "the domain database (-rpsdb)",
-                domain,
-                main,
-            ),
-            (DATABASE_SEQUENCE, "-db", main, domain),
-        ] {
+        if !(answers.bioseq_loads || batch_load) {
+            return Ok(());
+        }
+        let (own, asks_main) = match load {
+            CaughtLoad::Reported => (None, true),
+            CaughtLoad::DomainThrows => (None, false),
+            CaughtLoad::Unserved(ordinal) => (Some(domain.seqdb().oid(ordinal).get()), true),
+        };
+        let of_domain = (
+            DOMAIN_DATABASE_SEQUENCE,
+            "the domain database (-rpsdb)",
+            (domain, main),
+            own,
+        );
+        let of_main = (DATABASE_SEQUENCE, "-db", (main, domain), None);
+        for (sequence, place, (database, other), own) in
+            std::iter::once(of_domain).chain(asks_main.then_some(of_main))
+        {
             let lookups = ScopeLookups::of(database.seqdb());
             let (served, _) = lookups
                 .database(sequence, Some(other.seqdb()))
-                .serves_loading(id, LoaderLoads::AnyOfRun)
+                .serves_loading(id, LoaderLoads::AnyOfRun { own })
                 .map_err(|error| shared::database_error(error, self.program))?;
             let holder = match served {
                 Served::Unsure(Unsure::OtherBatch(oid)) => {

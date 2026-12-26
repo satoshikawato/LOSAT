@@ -6939,10 +6939,15 @@ fn a_domain_database_answers_an_id_that_another_of_its_sequences_holds() {
         assert_eq!(serves(id_of_record, LoaderLoads::Domain), Served::Nothing);
         if answers {
             let held = Served::Unsure(Unsure::OtherBatch(2));
-            assert_eq!(serves(id_of_record, LoaderLoads::AnyOfRun), held);
+            let any = LoaderLoads::AnyOfRun { own: None };
+            assert_eq!(serves(id_of_record, any), held);
             let first = id("gb|AB600003.1|");
             assert_eq!(serves(&first, LoaderLoads::OtherBatches), Served::Kept(2));
-            assert_eq!(serves(&first, LoaderLoads::AnyOfRun), held);
+            assert_eq!(serves(&first, any), held);
+            // The sequence whose own `Hit` is asked about is no other holder of its id.
+            let own = LoaderLoads::AnyOfRun { own: Some(2) };
+            assert_eq!(serves(id_of_record, own), Served::Nothing);
+            assert_eq!(serves(&first, own), Served::Kept(2));
         }
     }
 }

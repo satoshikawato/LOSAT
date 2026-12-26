@@ -3891,11 +3891,17 @@ fn a_domain_section_hit_whose_db_load_throws_is_the_catch_where_every_format_cat
 ///   220 2.14e-150`, rc 0): OID 2 before the `Hit`, after it, in no section, and with the prefetch.
 /// - The same with the holder in `-db`: `pdbdualx`, whose OID 2 has the id alone.
 /// - The main report's `Hit` (`domain_shown`) of `-db`'s dual record whose load by the domain
-///   database throws alike: the holder in the domain database (`pdbdualx` as such) and in `-db`.
+///   database throws alike: the holder in the domain database (`pdbdualx` as such) and in `-db`;
+///   and of the same record where the domain loader serves none (`pdbdualdomh`, `pdbdualdomn`) and
+///   `-db`'s own load throws.
+/// - The domain section's `Hit` of the dual record that `-db` (`dlz/pg`) does not hold: the row
+///   above again; and that of `pdbdomkh`, whose own load throws, so that a holder in `-db`, which
+///   NCBI's scope then does not ask, does not count (`pdbdualdom` with `pdbdualx`).
 ///
 /// The catch stays where no other sequence holds the id (`pdbdualdomn`, `pdbdualdom`: the record
-/// that the lookup gives is no other holder), and where the run loads no Bioseq (outfmt 8, `slen`
-/// alone, with no PSSM).
+/// that the lookup gives is no other holder; `dlz/dg`: nor is the `Hit`'s own record `lcl|777 ^A
+/// gi|777`, which the loader does not serve for `gi|777`), and where the run loads no Bioseq
+/// (outfmt 8, `slen` alone, with no PSSM).
 #[test]
 fn a_catch_is_refused_where_another_sequence_of_either_database_holds_its_id() {
     use crate::blastinput::app::Program;
@@ -3915,6 +3921,8 @@ fn a_catch_is_refused_where_another_sequence_of_either_database_holds_its_id() {
         open_db("pdbdualdom"),
     );
     let (main, main_held) = (open_db("pdbdual"), open_db("pdbdualx"));
+    let (throws_held, main_without) = (open_db("pdbdomkh"), open_db("../dlz/pg"));
+    let (two_handles, main_gi) = (open_db("../dlz/dg"), open_db("../dlz/pg2"));
     // One query's hit list of the sequences `oids`, in their order.
     let listed_hits = |oids: &[u32]| {
         let mut hit_list = BlastpHitList::new(10);
@@ -4009,10 +4017,26 @@ fn a_catch_is_refused_where_another_sequence_of_either_database_holds_its_id() {
         let answers = run(outfmt, false);
         let error = section(&answers, (&alone, &main_held), &[1], off).unwrap_err();
         refused(error, of_main);
-        // The main report's call of it (`domain_shown`'s answer to a load that throws).
+        // A section's `Hit` that neither database serves, and one whose domain load throws.
+        for databases in [(&held, &main_without), (&throws_held, &main)] {
+            let error = section(&run(outfmt, false), databases, &[1], off).unwrap_err();
+            refused(error, of_domain);
+        }
+        for databases in [
+            (&alone, &main_without),
+            (&two_handles, &main_gi),
+            (&throws, &main_held),
+        ] {
+            let caught = section(&run(outfmt, false), databases, &[1], off).unwrap();
+            assert!(caught.is_empty(), "{outfmt}");
+        }
+        // The main report's calls of it (`domain_shown`'s answer to a load that throws, by the
+        // domain database or, where that serves none, by `-db`).
         for (databases, place) in [
             ((&main_held, &main), of_domain),
             ((&throws, &main_held), of_main),
+            ((&held, &main), of_domain),
+            ((&alone, &main_held), of_main),
         ] {
             let error = main_report(&run(outfmt, false), databases, outfmt).unwrap_err();
             refused(error, place);
@@ -4039,10 +4063,18 @@ fn a_catch_is_refused_where_another_sequence_of_either_database_holds_its_id() {
         let error = section(&run(outfmt, true), (&held, &main), &[2, 1], off).unwrap_err();
         refused(error, of_domain);
         let databases = (&main_held, &main);
-        let shown = main_report(&run(outfmt, false), databases, outfmt).unwrap();
-        assert_eq!(shown, 0, "{outfmt}");
-        let error = main_report(&run(outfmt, true), databases, outfmt).unwrap_err();
-        refused(error, of_domain);
+        for databases in [databases, (&held, &main)] {
+            let shown = main_report(&run(outfmt, false), databases, outfmt).unwrap();
+            assert_eq!(shown, 0, "{outfmt}");
+            let error = main_report(&run(outfmt, true), databases, outfmt).unwrap_err();
+            refused(error, of_domain);
+        }
+        for databases in [(&held, &main_without), (&throws_held, &main)] {
+            let caught = section(&run(outfmt, false), databases, &[1], off).unwrap();
+            assert!(caught.is_empty(), "{outfmt}");
+            let error = section(&run(outfmt, true), databases, &[1], off).unwrap_err();
+            refused(error, of_domain);
+        }
     }
 }
 

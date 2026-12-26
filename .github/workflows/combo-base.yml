@@ -1,0 +1,40 @@
+name: BLASTP combo reference 311a78d3
+on:
+  push:
+    branches: ['codex/blastp-combo-311a78d3']
+    paths: ['scripts/combined/base_api.rs', '.github/workflows/combo-base.yml']
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+      - name: Build pristine dev plus an external API client
+        run: |
+          set -eu
+          rustc -vV
+          test "$(git rev-parse HEAD:LOSAT)" = "8be1b372e8e283e45ddbd6832ea935673f4d2e02"
+          cp scripts/combined/base_api.rs "$RUNNER_TEMP/"
+          mkdir -p LOSAT/examples bin
+          cp "$RUNNER_TEMP/base_api.rs" LOSAT/examples/
+          cd LOSAT
+          cargo build --release --locked --bin losat --example base_api
+          cp target/release/losat ../bin/base
+          cp target/release/examples/base_api ../bin/
+          sha256sum ../bin/*
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: combined-reference
+          path: bin/
+          retention-days: 5

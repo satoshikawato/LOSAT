@@ -2605,6 +2605,10 @@ fn titles_and_taxids_in_one_pass_give_the_answers_of_the_two_checks() {
 // in a pool. (A path in the system's temporary directory: Unix spelling.)
 #[cfg(unix)]
 #[test]
+#[cfg_attr(
+    not(feature = "parallel"),
+    ignore = "needs threads: a build without the parallel feature has none"
+)]
 fn blocks_are_allowed_only_when_every_title_reads_and_is_reported() {
     let allowed = |database: &BlastpDatabase| -> [bool; 2] {
         [1, 4].map(|threads| {

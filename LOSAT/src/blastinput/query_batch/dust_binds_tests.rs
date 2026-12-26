@@ -1,0 +1,300 @@
+use super::super::{BatchCount, DustAsks, QueryScopeSpan, QueryScopes, RepeatQuery};
+use crate::blastinput::fasta_reader::FastaRecord;
+
+fn nucleotides(fasta: &[u8]) -> Vec<FastaRecord> {
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    let config = ReaderConfig::query("BLASTN", false, false).with_parse_deflines(true);
+    let mut source = FastaInputSource::from_bytes(fasta, config);
+    read_all(&mut source, &mut |_| Ok(())).unwrap()
+}
+
+/// DUST's stand-in: it masks a run of four A.
+fn masks(letters: &[u8]) -> bool {
+    letters.windows(4).any(|four| four == b"AAAA")
+}
+
+/// Reads the batches `batches` as BLASTN's loop does: the letters that its reader counts of each
+/// record, and the refusal of a batch.
+fn read(scopes: &mut QueryScopes, batches: &[Vec<FastaRecord>]) -> (Vec<usize>, Option<String>) {
+    let (letters, refusal, _) = read_batches(scopes, batches, (false, false));
+    (letters, refusal)
+}
+
+/// `read` with the warnings of NCBI's scope, `requested` in a run that writes each batch's request
+/// before its set-up, `archive` in one that writes the BLAST archive.
+fn read_batches(
+    scopes: &mut QueryScopes,
+    batches: &[Vec<FastaRecord>],
+    (requested, archive): (bool, bool),
+) -> (Vec<usize>, Option<String>, String) {
+    let mut warnings = Vec::new();
+    let ids = |wanted: &[usize]| {
+        let ids_of = |&record: &usize| batches.iter().flatten().nth(record)?.believed_shared();
+        wanted.iter().map(ids_of).collect::<Vec<_>>()
+    };
+    let mut count = BatchCount::of(Some(&*scopes)).unwrap();
+    let mut letters = Vec::new();
+    let mut first = 0;
+    for batch in batches {
+        for record in batch {
+            letters.push(count.count(
+                record.believed(),
+                record.seq().len(),
+                false,
+                scopes.run_scope(),
+            ));
+        }
+        let mut counted = count.take_counted();
+        count.end_batch();
+        let skipped = vec![false; batch.len()];
+        let asks = DustAsks {
+            masks: &masks,
+            requested,
+            archive,
+            earlier: &ids,
+        };
+        warnings.extend(scopes.bind_dusted(&mut counted, batch, &skipped, first, &asks));
+        if let Err(refusal) = scopes.add_counted_batch(batch, &skipped, first, Some(counted)) {
+            let warnings = String::from_utf8(warnings).unwrap();
+            return (letters, Some(refusal.to_string()), warnings);
+        }
+        for (at, record) in batch.iter().enumerate() {
+            if QueryScopes::repeat(Some(&*scopes), first + at).is_none() {
+                scopes.note_dusted(first + at, record, |_| masks(record.seq()));
+            }
+        }
+        first += batch.len();
+    }
+    (letters, None, String::from_utf8(warnings).unwrap())
+}
+
+/// NCBI's warning of the id `id` that the Bioseq `asks` shares with the Bioseq `held`.
+fn warning(asks: &str, id: &str, held: &str) -> String {
+    format!(
+        "Warning: (1202.17) [blastn] CScope::GetSynonyms: Bioseq[{asks}]: id {id} is resolved to \
+         another Bioseq[{held}]\n"
+    )
+}
+
+fn id(text: &str) -> crate::seqid::ParsedSeqId {
+    let records = nucleotides(format!(">{text} x\nACGT\n").as_bytes());
+    records[0].believed().unwrap().best.clone()
+}
+
+fn repeat_of(first_input: usize, first_length: usize) -> RepeatQuery {
+    RepeatQuery {
+        past_end: None,
+        first_input,
+        first_length,
+    }
+}
+
+// Line RG-XT item pp-names-distinct-bioseq, review RVPPNW G1 (rows `db.ppn.bn.dust*`; NCBI BLAST+
+// 2.17.0's answer in each pair): in one batch, a query that shares the accession and version of
+// one before it whose letters DUST masks is that one's repeat, whatever their names, in either
+// scope span; of another tree or version, or where DUST masks neither, it is itself; where DUST
+// masks the later one alone, it is itself too, and NCBI writes a warning.
+#[test]
+fn a_query_of_one_accession_is_a_repeat_of_the_one_before_that_dust_masks() {
+    for (first, second, dusted, expected) in [
+        (
+            "gb|ZZZ91010.1|KCNA",
+            "gb|ZZZ91010.1|",
+            [true, false],
+            Some(true),
+        ),
+        (
+            "gb|ZZZ91010.1|KCNA",
+            "gb|ZZZ91010.1|KCNB",
+            [true, false],
+            Some(true),
+        ),
+        (
+            "gb|ZZZ91010.1|",
+            "gb|ZZZ91010.1|KCNA",
+            [true, false],
+            Some(true),
+        ),
+        (
+            "gb|ZZZ91010.1|KCNA",
+            "emb|ZZZ91010.1|KCNA",
+            [true, true],
+            Some(true),
+        ),
+        (
+            "gb|ZZZ91010.1|KCNA",
+            "gb|ZZZ91010.1|",
+            [false, false],
+            Some(false),
+        ),
+        (
+            "gb|ZZZ91010.1|",
+            "ref|ZZZ91010.1|",
+            [true, true],
+            Some(false),
+        ),
+        (
+            "gb|ZZZ91010.1|KCNA",
+            "gb|ZZZ91010.2|",
+            [true, true],
+            Some(false),
+        ),
+        ("gb|ZZZ91010.1|KCNA", "gb|ZZZ91010.1|", [false, true], None),
+        ("gb|ZZZ91010.1|", "gb|ZZZ91010.1|KCNA", [false, true], None),
+    ] {
+        let letters = |dusted: bool| if dusted { "ACGTAAAACG" } else { "ACGTACGTCG" };
+        let fasta = format!(
+            ">{first} a\n{}\n>{second} b\n{}\n",
+            letters(dusted[0]),
+            &letters(dusted[1])[..9]
+        );
+        let batch = nucleotides(fasta.as_bytes());
+        for span in [QueryScopeSpan::Batch, QueryScopeSpan::Run] {
+            let mut scopes = QueryScopes::new(span, "BLASTN");
+            let (counted, refusal, warnings) =
+                read_batches(&mut scopes, std::slice::from_ref(&batch), (false, true));
+            assert_eq!(counted, [10, 9], "the reader looks no id up: {second}");
+            assert_eq!(refusal, None, "{first} {second} {span:?}");
+            // An id without its name is a handle that exists, then a synonym of its own.
+            let lines = match expected {
+                Some(_) => 0,
+                None => 1 + usize::from(second.ends_with("KCNA")),
+            };
+            assert_eq!(warnings, warning(second, first, first).repeat(lines));
+            let repeats = expected.unwrap_or(false);
+            assert_eq!(
+                QueryScopes::repeats_in(Some(&scopes), 0..2),
+                repeats.then_some((1, repeat_of(0, 10))).as_slice(),
+                "{first} {second} {span:?}"
+            );
+            // The reports take the first query for a sequence of either id, and a masked one
+            // that is no repeat for its own.
+            let bound = if repeats {
+                Some(0)
+            } else {
+                dusted[1].then_some(1)
+            };
+            assert_eq!(scopes.dust_bound((1, 1), &id(second)), bound, "{second}");
+        }
+    }
+}
+
+// Review RVPPNY H1: the request of `-export_search_strategy` looks each query's id up before DUST
+// does, so a query that DUST would bind is its own record, and NCBI writes the warning.
+#[test]
+fn a_request_resolves_the_queries_before_dust_binds_them() {
+    let batch = nucleotides(
+        b">gb|ZZZ91010.1|KCNA a\nACGTAAAACG\n>gb|ZZZ91010.1| b\nACGTACGTC\n>lcl|o\nACGT\n",
+    );
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTN");
+    let (_, refusal, warnings) =
+        read_batches(&mut scopes, std::slice::from_ref(&batch), (true, false));
+    assert_eq!(refusal, None);
+    let line = warning("gb|ZZZ91010.1|KCNA", "gb|ZZZ91010.1|", "gb|ZZZ91010.1|");
+    assert_eq!(warnings, line.repeat(2));
+    assert!(QueryScopes::repeats_in(Some(&scopes), 0..3).is_empty());
+}
+
+// The same scope in a later batch, which only outfmt 5 and `-subject` keep: the reader finds the
+// masked query for the id without its name, and counts the later query by its letters; a query of
+// another name is itself, as its handle did not exist when DUST asked for the synonyms.
+#[test]
+fn a_later_batchs_query_is_a_repeat_of_the_masked_one_whose_id_without_a_name_it_has() {
+    let batches = |second: &str, first_letters: &str| {
+        let first = format!(">gb|ZZZ91010.1|KCNA a\n{first_letters}\n>lcl|o\nACGT\n");
+        let later = format!(">{second} b\nACGTACG\n");
+        [nucleotides(first.as_bytes()), nucleotides(later.as_bytes())]
+    };
+    for (second, letters, repeats) in [
+        ("gb|ZZZ91010.1|", "ACGTAAAACG", true),
+        ("gb|ZZZ91010.1|", "ACGTACGTCG", false),
+        ("gb|ZZZ91010.1|KCNB", "ACGTAAAACG", false),
+    ] {
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_batch_starts(true);
+        let (counted, refusal) = read(&mut scopes, &batches(second, letters));
+        assert_eq!(refusal, None);
+        assert_eq!(counted, [10, 4, if repeats { 10 } else { 7 }], "{second}");
+        assert_eq!(
+            QueryScopes::repeats_in(Some(&scopes), 0..3),
+            repeats.then_some((2, repeat_of(0, 10))).as_slice(),
+            "{second} {letters}"
+        );
+        let bare = id("gb|ZZZ91010.1|");
+        // The id without a name is the masked query's, whatever the later one is.
+        let masked = letters == "ACGTAAAACG";
+        assert_eq!(scopes.dust_bound((2, 2), &bare), masked.then_some(0));
+        // A scope of one batch forgets the first query.
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTN");
+        let (counted, refusal) = read(&mut scopes, &batches(second, letters));
+        assert_eq!((counted, refusal), (vec![10, 4, 7], None));
+        assert!(QueryScopes::repeats_in(Some(&scopes), 0..3).is_empty());
+    }
+    // A query that DUST bound in its own batch stays bound: a later one of its id is the masked
+    // one's repeat, not its own.
+    let pair =
+        nucleotides(b">gb|ZZZ91010.1|KCNA a\nACGTAAAACG\n>gb|ZZZ91010.1|KCNB b\nACGTACGTC\n");
+    let later = nucleotides(b">gb|ZZZ91010.1|KCNB c\nACGTAC\n");
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_batch_starts(true);
+    let (counted, refusal) = read(&mut scopes, &[pair, later]);
+    assert_eq!((counted, refusal), (vec![10, 9, 10], None));
+    assert_eq!(
+        QueryScopes::repeats_in(Some(&scopes), 0..3),
+        [(1, repeat_of(0, 10)), (2, repeat_of(0, 10))]
+    );
+    // DUST masks the later batch's query of another name: the earlier one's handle is its own.
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
+    let masked = nucleotides(b">gb|ZZZ91010.1|KCNB b\nACGTAAAACG\n");
+    let [first, _] = batches("lcl|x", "ACGTACGTCG");
+    let (_, refusal, warnings) = read_batches(&mut scopes, &[first, masked.clone()], (false, true));
+    let line = warning(
+        "gb|ZZZ91010.1|KCNB",
+        "gb|ZZZ91010.1|KCNA",
+        "gb|ZZZ91010.1|KCNA",
+    );
+    assert_eq!((refusal, warnings), (None, line));
+    // The earlier one masked too: its id without its name, which packs, comes first in the set.
+    let first = nucleotides(b">gb|ZZZ91010.1|KCNA a\nACGTAAAACG\n");
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_batch_starts(true);
+    let (_, refusal, warnings) = read_batches(&mut scopes, &[first, masked.clone()], (false, true));
+    let line = |id| warning("gb|ZZZ91010.1|KCNB", id, "gb|ZZZ91010.1|KCNA");
+    let nameless = line("gb|ZZZ91010.1|");
+    let lines = nameless.clone() + &line("gb|ZZZ91010.1|KCNA") + &nameless;
+    assert_eq!((refusal, warnings), (None, lines));
+    // An unnamed query, then the masked one of a name: a later unnamed one is the first's repeat.
+    let plain = |letters: &str| nucleotides(format!(">gb|ZZZ91010.1| a\n{letters}\n").as_bytes());
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_batch_starts(true);
+    let run = [plain("ACGTACG"), masked, plain("ACGTA")];
+    let (_, refusal, warnings) = read_batches(&mut scopes, &run, (false, true));
+    let line = warning("gb|ZZZ91010.1|KCNB", "gb|ZZZ91010.1|", "gb|ZZZ91010.1|");
+    assert_eq!((refusal, warnings), (None, line.repeat(2)));
+    assert_eq!(
+        QueryScopes::repeats_in(Some(&scopes), 0..3),
+        [(2, repeat_of(0, 7))]
+    );
+}
+
+// Review RVPPNY H3: the order of the warnings of several handles that do not pack is not NCBI's
+// for certain, and neither is an archive that holds them; nor what became of an id that no report
+// or set-up surely looked up.
+#[test]
+fn an_archive_of_warnings_in_no_sure_order_is_refused() {
+    let batch = nucleotides(
+        b">gb|ZZZ91010.1|A a\nACGT\n>gb|ZZZ91010.1|B b\nACGT\n>gb|ZZZ91010.1|C c\nACGTAAAACG\n",
+    );
+    for archive in [false, true] {
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTN");
+        let batches = std::slice::from_ref(&batch);
+        let (_, refusal, warnings) = read_batches(&mut scopes, batches, (false, archive));
+        let line = |held: &str| warning("gb|ZZZ91010.1|C", held, held);
+        let lines = line("gb|ZZZ91010.1|A") + &line("gb|ZZZ91010.1|B");
+        match archive {
+            false => assert_eq!((refusal, warnings), (None, lines)),
+            true => assert!(refusal.is_some_and(|text| text.contains("a warning of its scope"))),
+        }
+    }
+    let later = nucleotides(b">gb|ZZZ91010.1|B b\nACGTAAAACG\n");
+    let first = nucleotides(b">gi|7|gb|ZZZ91010.1|A a\nACGT\n");
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
+    let (_, refusal) = read(&mut scopes, &[first, later]);
+    assert!(refusal.is_some_and(|text| text.contains("a warning of its scope")));
+}

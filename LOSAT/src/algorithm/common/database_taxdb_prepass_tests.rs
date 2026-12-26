@@ -4552,6 +4552,7 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_is_left_out_of_its_prefetch()
             .get(h)
             .map(|believed| crate::report::query_bioseq::QueryRecordRef {
                 believed: Some(believed),
+                own: None,
                 local_id: "",
                 title: b"q",
                 length: 3,

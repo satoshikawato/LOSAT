@@ -39,14 +39,14 @@ pub(crate) fn read_seq_id_into<I: Input, P: PostSink, C: Classes>(
                 3 => ParsedSeqId::Giim(giimport_id(r, ty)?),
                 4 => ParsedSeqId::Genbank(textseq_id(r, ty)?),
                 5 => ParsedSeqId::Embl(textseq_id(r, ty)?),
-                6 => ParsedSeqId::Pir(textseq_id(r, ty)?),
+                6 => ParsedSeqId::Pir(pir_or_prf(r, ty)?),
                 7 => ParsedSeqId::Swissprot(textseq_id(r, ty)?),
                 8 => ParsedSeqId::Patent(patent_seq_id(r, ty)?),
                 9 => ParsedSeqId::Other(textseq_id(r, ty)?),
                 10 => ParsedSeqId::General(dbtag(r, ty)?),
                 11 => ParsedSeqId::Gi(r.integer(ty)?),
                 12 => ParsedSeqId::Ddbj(textseq_id(r, ty)?),
-                13 => ParsedSeqId::Prf(textseq_id(r, ty)?),
+                13 => ParsedSeqId::Prf(pir_or_prf(r, ty)?),
                 14 => ParsedSeqId::Pdb(pdb_seq_id(r, ty)?),
                 15 => ParsedSeqId::Tpg(textseq_id(r, ty)?),
                 16 => ParsedSeqId::Tpe(textseq_id(r, ty)?),
@@ -57,6 +57,18 @@ pub(crate) fn read_seq_id_into<I: Input, P: PostSink, C: Classes>(
             Ok(())
         },
     )
+}
+
+/// The `Textseq-id` of a `pir` or `prf` Seq-id, noted in the object's `SeqIdsRead`
+/// (`TypedReader::note_pir_or_prf`): the one place that a Seq-id of that kind is read.
+#[inline]
+fn pir_or_prf<I: Input, P: PostSink, C: Classes>(
+    r: &mut TypedReader<I, P, C>,
+    ty: u16,
+) -> R<TextseqId> {
+    let text = textseq_id(r, ty)?;
+    r.note_pir_or_prf();
+    Ok(text)
 }
 
 /// An INTEGER of Int4 storage (`ReadInt4`: the number fits).

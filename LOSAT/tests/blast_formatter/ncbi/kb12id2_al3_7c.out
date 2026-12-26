@@ -1,0 +1,8 @@
+# BLASTP 2.17.0+
+# Query: lcl|zzq other query
+# Database: ../db_search/kb12ic/al3
+# Fields: query id, query gi, query acc., query acc.ver, query length, subject id, subject ids, subject gi, subject gis, subject acc., subject acc.ver, subject accs., subject length, q. start, q. end, s. start, s. end, query seq, subject seq, evalue, bit score, score, alignment length, % identity, identical, mismatches, positives, gap opens, gaps, % positives, query/sbjct frames, query frame, sbjct frame, BTOP, subject tax ids, subject sci names, subject com names, subject blast names, subject super kingdoms, subject title, subject titles, subject strand, % query coverage per subject, % query coverage per hsp, % query coverage per uniq subject
+# 2 hits found
+lcl|zzq	0	lcl|zzq	lcl|zzq	24	gb||AB12	gb||AB12;pir|AB12|	0	0;0	AB12	AB12	AB12;AB12	19	1	20	1	20	KTPAIRLLDKAKIPYELHKK	KTPAIRLLDKAKIPYELHK-	1.27e-13	42.0	97	20	95.000	19	1	19	0	0	95.00	1/1	1	1	19K-	0	N/A	N/A	N/A	N/A	other loc	other loc<>other acc	N/A	83	83	N/A
+lcl|zzq	0	lcl|zzq	lcl|zzq	24	gb||AB12	gb||AB12;pir|AB12|	0	0;0	AB12	AB12	AB12;AB12	19	1	19	1	19	KTPAIRLLDKAKIPYELHK	KTPAIRLLDKAKIPYELHK	4.38e-13	40.4	93	19	100.000	19	0	19	0	0	100.00	1/1	1	1	19	0	N/A	N/A	N/A	N/A	other loc	other loc<>other acc	N/A	79	79	N/A
+# BLAST processed 1 queries

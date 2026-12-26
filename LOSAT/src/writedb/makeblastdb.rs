@@ -1436,8 +1436,13 @@ fn add_asn_and_close(
 // build. Apart from that the resolution follows NCBI's rules, the volume of the
 // same name in the current directory included, except one that the removal
 // before the build kept where NCBI's removal unlinks it (PD-LOSAT-NCBI-DEFECTS
-// exception #2199-2: NCBI's open does not find it, nor does this one). For the
-// same reason the `dbname` of the metadata is the file name of the one path.
+// exception #2199-2: NCBI's open does not find it, nor does this one), and,
+// in a working directory NCBI cannot read (4095 bytes or more) with a `.` on
+// the search path (`BLASTDB` or the registry), the open of a name without a
+// folder (`-out db`): NCBI finds it through that `.`, looks for its volume as
+// `/db.pin` and ends with exit status 2, while LOSAT opens it where the search
+// path found it (exception #2199, Q-DELDB-LONG2=A and Q-DELDB-LONGCFG=A). As the
+// path is one name, the `dbname` of the metadata is its file name.
 /// The end of `x_BuildDatabase` after a successful build: resolves the new
 /// database and writes its metadata file.
 fn open_new_database(

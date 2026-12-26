@@ -2241,11 +2241,14 @@ impl FoundWriters<'_> {
     /// Also asked ([`shown_apart`]) of the reports that keep one batch's scope (`batch_view`) for a
     /// query of the reporting batch that an earlier batch's query hides
     /// ([`hidden_find_of_the_batch`]): `held` its record, `found` its letters compared over all the
-    /// pair's HSPs.
+    /// pair's HSPs. `listed`: the database has a positive list, whose Seq-aligns name the lines that
+    /// the titles, the fields of several lines and the organism report read (`use_this_seqid`):
+    /// they count as apart.
     pub(crate) fn held_effect(
         &self,
         (subject, held): (&ParsedSubject, &ParsedSubject),
         (protein, taxdb, minus, generated): (bool, bool, bool, bool),
+        listed: bool,
         found: &dyn Fn() -> FoundMatch,
     ) -> Option<&'static str> {
         let all_ids = |record: &ParsedSubject| {
@@ -2296,21 +2299,43 @@ impl FoundWriters<'_> {
             sam_name: sam_name(subject.sam_id_found_as(held)) != sam_name(subject.sam_id()),
             other_id: held.alignment_id() != subject.alignment_id(),
             gi: held.tabular_gi() != subject.tabular_gi(),
-            all_gis: !all_same(|held, own| held.gi == own.gi),
+            all_gis: listed || !all_same(|held, own| held.gi == own.gi),
             titles: [
-                held.is_record()
+                listed
+                    || held.is_record()
                     || subject.is_record()
                     || held.first_title() != subject.first_title(),
-                held.is_record() || subject.is_record() || titles(held) != titles(subject),
+                listed
+                    || held.is_record()
+                    || subject.is_record()
+                    || titles(held) != titles(subject),
             ],
-            all_taxids: taxids(held) != taxids(subject),
-            all_names: taxids(held) != taxids(subject),
-            tax_lines: [held, subject]
-                .iter()
-                .any(|record| taxids(record).iter().any(|&id| id != 0))
-                && held.tax_deflines(protein) != subject.tax_deflines(protein),
+            all_taxids: listed || taxids(held) != taxids(subject),
+            all_names: listed || taxids(held) != taxids(subject),
+            tax_lines: listed
+                || [held, subject]
+                    .iter()
+                    .any(|record| taxids(record).iter().any(|&id| id != 0))
+                    && held.tax_deflines(protein) != subject.tax_deflines(protein),
         };
         self.found_effect(shows, 1, (taxdb, minus), found)
+    }
+
+    /// Whether a report of the run shows every other record in a sequence's place apart
+    /// (`found_effect`: the pairwise, query-anchored and structured reports, BLAST XML and the
+    /// `-subject` archive), so that no comparison is needed.
+    pub(crate) fn writes_records_apart(&self) -> bool {
+        self.writers.iter().any(|writer| match writer {
+            FoundWriter::Pairwise
+            | FoundWriter::Anchored
+            | FoundWriter::Xml
+            | FoundWriter::Structured
+            | FoundWriter::SubjectArchive => true,
+            FoundWriter::Table(_)
+            | FoundWriter::TaxReport
+            | FoundWriter::Sam { .. }
+            | FoundWriter::Annots => false,
+        })
     }
 
     /// The one per-writer comparison of a record that NCBI's formatters read in a reported
@@ -4433,6 +4458,7 @@ fn shown_apart(
             .held_effect(
                 (subject, &record),
                 (run.protein, run.taxdb, hsps.minus, false),
+                false,
                 &compared,
             )
             .is_some()

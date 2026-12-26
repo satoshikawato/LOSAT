@@ -13317,8 +13317,12 @@ impl HitLoads {
     /// LOSAT does not know), and with outfmt 5's own walk `run` of the same reports beside them
     /// ([`CallWalks`]) those for which it may show another record than these loads. Not one that no
     /// load reads or whose lookup throws, which is no record. Outfmt 5's answer is not asked for a
-    /// subject that it shows as a query in every report.
+    /// subject that it shows as a query in every report. None where no format of the call reads a
+    /// subject (`FormatThrow::Unread`): the loads are the batches' prefetches alone.
     pub(crate) fn unsettled(&self, run: Option<&HitLoads>) -> Vec<Unsettled> {
+        if !self.writes_shown && self.refused.is_none() {
+            return Vec::new();
+        }
         let mut keys: Vec<usize> = std::iter::once(self)
             .chain(run)
             .flat_map(|loads| {

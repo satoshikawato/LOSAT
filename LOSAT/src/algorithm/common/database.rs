@@ -4173,6 +4173,42 @@ impl Lines {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
+/// The keys by which NCBI's scope finds a loaded Bioseq, of one definition line's ids, for a
+/// subject's Seq-align id: those of the ids that it takes for that id (`defline_set::scope_keys`)
+/// and of those that the id matches weakly (`id_scope::weak_keys`, a superset).
+struct AnsweringLines {
+    scope: Vec<u64>,
+    weak: Vec<u64>,
+}
+
+impl AnsweringLines {
+    fn of(subject: &crate::report::db_subject::ParsedSubject) -> Self {
+        let (mut scope, mut weak) = (Vec::new(), Vec::new());
+        crate::seqid::defline_set::scope_keys(subject.alignment_id(), &mut scope);
+        crate::seqid::id_scope::weak_keys(subject.alignment_id(), &mut weak);
+        AnsweringLines { scope, weak }
+    }
+
+    /// The definition lines of `set` whose ids the scope may take for the Seq-align id, in order.
+    fn lines<'s>(&'s self, set: &'s crate::seqid::DeflineSet) -> impl Iterator<Item = usize> + 's {
+        let mut held = Vec::new();
+        let mut holds = move |id: &crate::seqid::ParsedSeqId| {
+            held.clear();
+            crate::seqid::defline_set::scope_keys(id, &mut held);
+            if held.iter().any(|key| self.scope.contains(key)) {
+                return true;
+            }
+            held.clear();
+            crate::seqid::id_scope::kind_keys(id, &mut held);
+            held.iter().any(|key| self.weak.contains(key))
+        };
+        (set.deflines.iter().enumerate())
+            .filter(move |(_, defline)| defline.ids.iter().any(&mut holds))
+            .map(|(line, _)| line)
+    }
+}
+
 /// Whether a Seq-id of the lines `lines` of the sequence `ordinal` of `db` is one `CSeq_id_Handle`
 /// with the key `handle` (`seqid::mask_handle::mask_handle_key`).
 fn holds_handle(db: &SeqDb, ordinal: u32, handle: &[u8], lines: Lines) -> bool {
@@ -6831,7 +6867,8 @@ impl<'d> ShownHolders<'d> {
     /// Whether a report of `writers` writes a value that differs between the records `own` and
     /// `held`, each with the ordinal id of the sequence whose letters it reads, in one database
     /// sequence's place: `FoundWriters::held_effect`, with how the letters compare (the lengths;
-    /// the letters, read where a report shows them, `same_letters`).
+    /// the letters, read where a report shows them, `same_letters`). Under a positive list the
+    /// titles and the fields of several lines count as apart (the Seq-aligns' `use_this_seqid`).
     fn records_apart(
         &self,
         writers: &crate::report::query_bioseq::FoundWriters<'_>,
@@ -6850,7 +6887,12 @@ impl<'d> ShownHolders<'d> {
         };
         let taxdb = self.db.taxdb_found();
         Ok(writers
-            .held_effect((own, held), (self.protein(), taxdb, true, true), &|| found)
+            .held_effect(
+                (own, held),
+                (self.protein(), taxdb, true, true),
+                self.db.has_positive_list(),
+                &|| found,
+            )
             .is_some())
     }
 
@@ -6876,14 +6918,19 @@ impl<'d> ShownHolders<'d> {
             return (loads, refusal);
         }
         let batch_writers = run.as_ref().and(self.writers).map(|all| all.batch_view());
-        let writers = batch_writers.as_ref().or(self.writers);
+        let writers = (batch_writers.as_ref().or(self.writers))
+            .filter(|writers| !writers.writes_records_apart());
+        let headers = HeaderReader::new(self.db, false);
         for subject in unsettled {
             let (Ok(ordinal), Some(record)) = (u32::try_from(subject.key), parsed(subject.key))
             else {
                 continue;
             };
             let one = subject.records
-                && writers.is_some_and(|writers| self.one_record_for_id(writers, ordinal, record));
+                && writers.is_some_and(|writers| {
+                    self.one_record_for_id(&headers, writers, (ordinal, record))
+                        .unwrap_or(false)
+                });
             if one {
                 loads.settle(run.as_ref().filter(|_| subject.run_record), subject.key);
             }
@@ -6899,54 +6946,71 @@ impl<'d> ShownHolders<'d> {
         (loads, refusal)
     }
 
-    /// Whether the reports `writers` write the same bytes whichever sequence NCBI's scope or its
-    /// data loader gives for the Seq-align id of the subject `ordinal` (`subject`): each that may
-    /// hold the id (`HeaderReader::id_holders`), read as the loader reads it for the id, writes as
-    /// the subject's own record (`records_apart`), and no load writes a text of its own
-    /// (`LookupTexts`, a header's UTF8String). `false` where LOSAT cannot tell.
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-939
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+    /// Whether the reports `writers` surely write the same bytes whichever answer NCBI's scope and
+    /// its data loader give for the Seq-align id of the subject `ordinal` (`subject`) in the run's
+    /// batches. Each load gives a Bioseq: the lookup's ([`scope_bioseq`]), and that of each
+    /// sequence that may hold the id (`HeaderReader::id_holders`, the subject itself among them)
+    /// where the loader asks for its blob by the id ([`other_bioseq`]). And each definition line
+    /// of those sequences by which the scope may hold them for the id ([`AnsweringLines`]: a blob
+    /// loaded for another id of the sequence is built from that id's line) writes as the subject's
+    /// own record (`records_apart`). No load writes a text of its own (`LookupTexts`, a header's
+    /// UTF8String), and no line spells the id in another letter case. `false` where LOSAT cannot
+    /// tell; an error where a read fails.
     fn one_record_for_id(
         &self,
+        headers: &HeaderReader<'_>,
         writers: &crate::report::query_bioseq::FoundWriters<'_>,
-        ordinal: u32,
-        subject: &crate::report::db_subject::ParsedSubject,
-    ) -> bool {
+        (ordinal, subject): (u32, &crate::report::db_subject::ParsedSubject),
+    ) -> Result<bool> {
+        use crate::seqid::relation::LoadedFind;
         let texts = *self.texts.get_or_init(|| LookupTexts::of(self.db));
-        if self.db.has_positive_list()
-            || texts.any()
+        if texts.any()
             || subject.header_utf8()
             || subject.lookup_throws().is_some()
-            || subject.bioseq_load_throws()
+            || !scope_bioseq(self.db, ordinal, subject, self.program)?.bioseq
         {
-            return false;
+            return Ok(false);
         }
-        let alike = |holder: u32| -> Result<bool> {
+        let Some(holders) = headers.id_holders(subject) else {
+            return Ok(false);
+        };
+        let holders: Vec<u32> = (holders.into_iter())
+            .map(|oid| self.db.ordinal_of(oid))
+            .collect();
+        if !holders.contains(&ordinal) {
+            return Ok(false);
+        }
+        let answering = AnsweringLines::of(subject);
+        let fasta = subject.alignment_fasta();
+        for holder in holders {
             let record = sequence_record(self.db, holder, self.program)?;
-            let set = bioseq_lines(self.db, holder)
-                .map_err(|error| database_error(error, self.program))?;
-            let Some(line) = set.bioseq_defline(subject.alignment_id()) else {
-                return Ok(false);
-            };
-            let in_case = differs_in_case_only(
-                &subject.alignment_fasta(),
-                std::slice::from_ref(record.alignment_id()),
-            );
-            if record.header_utf8() || in_case {
+            let set = record.defline_set();
+            let loaded = other_bioseq(set, holder, subject)
+                .is_some_and(|read| read.bioseq == LoadedFind::Found);
+            if !loaded || record.header_utf8() {
                 return Ok(false);
             }
-            let Ok(held) =
-                crate::report::db_subject::ParsedSubject::shown_by(&record, line, subject)
-            else {
-                return Ok(false);
-            };
-            Ok(!self.records_apart(writers, (subject, ordinal), (&held, holder))?)
-        };
-        HeaderReader::new(self.db, false)
-            .id_holders(subject)
-            .is_some_and(|holders| {
-                (holders.into_iter())
-                    .map(|oid| self.db.ordinal_of(oid))
-                    .all(|holder| holder == ordinal || alike(holder).unwrap_or(false))
-            })
+            let own = (holder == ordinal).then(|| set.bioseq_defline(&subject.loader_id()));
+            for line in answering.lines(set) {
+                if differs_in_case_only(&fasta, &set.deflines[line].ids) {
+                    return Ok(false);
+                }
+                if own == Some(Some(line)) {
+                    continue;
+                }
+                let held =
+                    crate::report::db_subject::ParsedSubject::shown_by(&record, line, subject)
+                        .map_err(|reason| {
+                            parsed_refusal(self.db.oid(ordinal), &reason, self.program)
+                        })?;
+                if self.records_apart(writers, (subject, ordinal), (&held, holder))? {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
     }
 
     /// The record of the holder `holder` as the reports read a reported sequence

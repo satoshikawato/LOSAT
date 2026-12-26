@@ -2394,6 +2394,7 @@ fn a_holder_is_written_where_every_report_writes_it_as_the_subject() {
         .held_effect(
             (&own, held),
             (program == Program::Blastp, false, true, true),
+            false,
             &|| found,
         )
     };
@@ -2455,11 +2456,29 @@ fn a_holder_is_written_where_every_report_writes_it_as_the_subject() {
             alone: false,
             split: false,
         }
-        .held_effect((&one, held), (false, false, false, false), &|| alike)
+        .held_effect((&one, held), (false, false, false, false), false, &|| alike)
     };
     assert_eq!(title_effect(&stitle, &two), None);
     assert!(title_effect(&spec("6 qseqid salltitles"), &two).is_some());
     assert_eq!(title_effect(&spec("6 qseqid staxids"), &two), None);
+    // Under a positive list the titles and the fields of several lines count as apart.
+    let listed = |fields: &crate::report::tabular::TabularSpec| {
+        FoundWriters {
+            program: Program::Blastn,
+            writers: vec![table(fields)],
+            search_reads: SearchReads::None,
+            finds: WrittenFinds::All,
+            alone: false,
+            split: false,
+        }
+        .held_effect((&one, &two), (false, false, false, false), true, &|| alike)
+    };
+    for fields in ["stitle", "salltitles", "staxids", "sallgi"] {
+        assert!(listed(&spec(&format!("6 qseqid {fields}"))).is_some());
+    }
+    for fields in ["sacc", "slen", "evalue sseq", "staxid", "sgi"] {
+        assert_eq!(listed(&spec(&format!("6 qseqid {fields}"))), None);
+    }
     // Of a record of one line of the same accession (`pir||AB12` for `pir|AB12|`: `AB12` for both)
     // `sallacc` is the same and `sallseqid` not; SAM lists it as another subject with `SR`.
     let sam = |reference| FoundWriter::Sam {
@@ -2481,9 +2500,12 @@ fn a_holder_is_written_where_every_report_writes_it_as_the_subject() {
             alone: false,
             split: false,
         }
-        .held_effect((&stored, &weak), (false, false, false, generated), &|| {
-            alike
-        })
+        .held_effect(
+            (&stored, &weak),
+            (false, false, false, generated),
+            false,
+            &|| alike,
+        )
     };
     assert_eq!(weak_effect(table(&sallacc), false), None);
     assert_eq!(weak_effect(table(&sallacc), true), Some(TABLE_EFFECT));
@@ -2502,9 +2524,12 @@ fn a_holder_is_written_where_every_report_writes_it_as_the_subject() {
             alone: false,
             split: false,
         }
-        .held_effect((&versions[0], held), (false, false, false, false), &|| {
-            alike
-        })
+        .held_effect(
+            (&versions[0], held),
+            (false, false, false, false),
+            false,
+            &|| alike,
+        )
     };
     assert_eq!(named(&versions[0]), None);
     assert_eq!(named(&versions[1]), Some(SAM_EFFECT));

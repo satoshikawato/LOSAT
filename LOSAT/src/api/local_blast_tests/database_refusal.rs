@@ -1492,6 +1492,88 @@ fn a_sequence_that_outfmt_5_shows_as_a_query_alone_is_written_beside_it() {
     }
 }
 
+// Line RG-XT item X7-2g-R3, review RVR3FP O1, O2 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`,
+// `PRE_FETCH_SEQS_LIMIT=0`, `line2.py` and `null.py` of `h/lead139/RVR3FP/probe`): the second query
+// finds the merged record H and then the sequence S, the others S alone. H holds S's id twice:
+// - in its first line, and weakly in its second, by which its own load puts it into the scope: NCBI
+//   writes `gb|AAQ00007|` for the first query and `gi|5|gb|AAQ00007.1|` for the second (`same` for
+//   both, the one title, which LOSAT writes);
+// - with the version, after a line without it, of which the loader builds the Bioseq: the scope
+//   finds none for S (`N/A`), where H's lookup comes first, and for the third query where it does not.
+// LOSAT took S's own record for all of them. Refused, as before; BLASTN writes the first table alone.
+#[test]
+fn a_record_that_a_load_may_not_give_is_not_taken_for_one() {
+    let test = "a_record_that_a_load_may_not_give_is_not_taken_for_one";
+    let variables = [("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "0")];
+    if !lib_child_support::in_child(module_path!(), test, &variables) {
+        return;
+    }
+    let [one, two, three] = [11, 12, 13].map(|seed| drawn(true, seed));
+    let changed = (two.iter().enumerate()).map(|(at, &letter)| match (at % 20, letter) {
+        (1, b'A') => b'C',
+        (1, _) => b'A',
+        _ => letter,
+    });
+    let sequence: Vec<u8> = one.iter().copied().chain(changed).collect();
+    let merged = [two.clone(), three].concat();
+    let queries = [
+        ("lcl|q1 plain", one.clone()),
+        ("lcl|q2 plain", two),
+        ("lcl|q3 plain", one),
+    ];
+    let titles = "6 qseqid stitle";
+    for (holder, subject, holder_first, table) in [
+        (
+            "gb|AAQ00007| same\x01gi|5|gb|AAQ00007.1| same",
+            "gb|AAQ00007| same",
+            true,
+            "6 qseqid sseqid",
+        ),
+        (
+            "gb|AAQ00007| same\x01gb|AAQ00007.1| same",
+            "gb|AAQ00007.1| same",
+            true,
+            titles,
+        ),
+        (
+            "gb|AAQ00007| same\x01gi|5|gb|AAQ00007.1| same",
+            "gb|AAQ00007.1| same",
+            false,
+            titles,
+        ),
+    ] {
+        let holders = [(holder, merged.clone())];
+        let subjects = [(subject, sequence.clone())];
+        let mut databases = [(&holders[..], &[][..]), (&subjects[..], &[][..])];
+        if !holder_first {
+            databases.reverse();
+        }
+        for (program, options) in [
+            ("blastn", &["-task", "blastn", "-dust", "no"][..]),
+            ("tblastx", &["-seg", "no"][..]),
+        ] {
+            one_query_batches(program, &queries, &databases, options, |argv| {
+                let both = [(table, false), ("7 qseqid sseqid stitle", false)];
+                let refused = search_refusing(argv, &both).0;
+                assert!(refused.is_err(), "{program}: {subject}: {table}");
+                if program == "tblastx" {
+                    let refused = search_refusing(argv, &both[..1]).0;
+                    assert!(refused.is_err(), "{subject}: {table} alone");
+                }
+                if table != titles {
+                    let (written, report, _) = search_refusing(argv, &[(titles, false)]);
+                    assert_eq!(written, Ok(()), "{program}: {titles}");
+                    let report = String::from_utf8_lossy(&report[0]);
+                    for query in ["q1", "q2", "q3"] {
+                        assert!(report.contains(&format!("{query}\tsame\n")), "{report}");
+                    }
+                    assert!(report.lines().all(|row| row.ends_with("\tsame")));
+                }
+            });
+        }
+    }
+}
+
 // The same in ONE database (`wk0.py` of `h/lead137/R3FL/probe`): `sp|P00001.1|NAME_B` and
 // `sp||NAME_B`, which NCBI's scope takes for one another weakly where it reads the subjects one by
 // one (`PRE_FETCH_SEQS_LIMIT=0`).

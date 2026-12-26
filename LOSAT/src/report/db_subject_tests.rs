@@ -11385,6 +11385,10 @@ fn the_subjects_of_a_call_without_one_record_are_unsettled() {
     assert_eq!(asked(&several(), Some(&found)), Some((false, true, false)));
     found.kept_instead.insert(0, h);
     assert_eq!(asked(&own(), Some(&found)), Some((true, false, true)));
+    // No format reads the subject: what the batches' prefetches gave is no record.
+    let mut unread = several();
+    unread.writes_shown = false;
+    assert_eq!(asked(&unread, None), None);
     // The record taken: the subject's own, or outfmt 5's.
     let mut loads = several();
     loads.settle(None, 0);

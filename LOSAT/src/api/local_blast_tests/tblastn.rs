@@ -815,12 +815,12 @@ fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_forma
 // (`stage_e_report::render`) are each format's (line RG item X7-2h, review RV2H-1 A-F5): a query
 // whose own record is a reported database sequence, whose query-anchored section NCBI BLAST+
 // 2.17.0 aborts on (rows db.x73.tbn.own_ref.mp1d.*), refuses outfmt 1 and 3 alone, and outfmt 0
-// and 6 write it. A second query found for a database sequence whose lookup by its id throws (row
-// db.x73.tbn.thr.f0.reject) refuses outfmt 0 alone, and outfmt 6 and 7 write it. The query
-// lcl|kcz2 hits gi|91008|lcl|kcd8, whose display id NCBI's scope finds as the record lcl|kcd8
-// that `-query_loc` skips: outfmt 0 writes that record's title (rows db.x73.tn.disp.skip.ql.*),
-// so no format refuses. The other formats of a call write as their command lines alone (LOSAT
-// Web's outfmt 0 beside the argv's 6).
+// and 8 write it. A second query found for a database sequence whose lookup by its id throws (row
+// db.x73.tbn.thr.f0.reject) refuses outfmt 0 alone, and outfmt 8 writes it. (The tables refuse
+// both.) The query lcl|kcz2 hits gi|91008|lcl|kcd8, whose display id NCBI's scope finds as the
+// record lcl|kcd8 that `-query_loc` skips: outfmt 0 writes that record's title (rows
+// db.x73.tn.disp.skip.ql.*), so no format refuses. The other formats of a call write as their
+// command lines alone (LOSAT Web's outfmt 0 beside the argv's 6).
 #[test]
 fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as_alone() {
     let own = [
@@ -836,7 +836,7 @@ fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as
     ];
     assert_formats_as_alone(
         &own,
-        &[("6", false), ("1", true), ("0", false), ("3", true)],
+        &[("8", false), ("1", true), ("0", false), ("3", true)],
     );
     let throws = [
         "losat",
@@ -849,7 +849,7 @@ fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as
         "1e-5",
         "-parse_deflines",
     ];
-    assert_formats_as_alone(&throws, &[("6", false), ("0", true), ("7", false)]);
+    assert_formats_as_alone(&throws, &[("8", false), ("0", true)]);
     let skipped = [
         "losat",
         "tblastn",

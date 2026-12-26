@@ -421,7 +421,6 @@ fn the_sequences_a_query_hides_are_taken_by_ordinal_id_before_the_ranks() {
     let every = crate::report::query_bioseq::ScopeFinds {
         every: true,
         generated: false,
-        ..Default::default()
     };
     assert_eq!(hidden, std::collections::HashMap::from([(5, every)]));
     let mut ranks: Vec<i32> = hitlists[0].lists().iter().map(|list| list.oid).collect();

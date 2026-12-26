@@ -963,10 +963,10 @@ fn tools_refuse_the_database_files_that_they_read() {
     assert_allowed("blastdb_aliastool", &unopened, &["made.nal"]);
     #[cfg(unix)]
     assert_refused("blastdb_aliastool", &piped(&dir), &["made.nal"]);
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
         let fifo = dir.join("list.fifo");
-        rustix::fs::mkfifoat(rustix::fs::CWD, &fifo, rustix::fs::Mode::RUSR).unwrap();
+        crate::utils::test_dir::make_fifo(&fifo);
         let from_fifo = piped(&fifo);
         assert_refused("blastdb_aliastool", &from_fifo, &["made.nal"]);
         assert_allowed("blastdb_aliastool", &from_fifo, &["v.nin"]);

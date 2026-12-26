@@ -131,12 +131,7 @@ fn the_minimum_word_size_of_an_index_reads_its_file_as_ncbis_map() {
     std::fs::create_dir(&sub).unwrap();
     assert_eq!(read(&sub), "unreadable");
     let fifo = dir.join("fifo.00.idx");
-    rustix::fs::mkfifoat(
-        rustix::fs::CWD,
-        &fifo,
-        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
-    )
-    .unwrap();
+    crate::utils::test_dir::make_fifo(&fifo);
     assert_eq!(read(&fifo), "unreadable");
     let empty = dir.join("empty.00.idx");
     std::fs::write(&empty, []).unwrap();

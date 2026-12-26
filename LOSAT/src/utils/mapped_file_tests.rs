@@ -43,12 +43,7 @@ fn a_path_that_is_not_a_regular_file_is_refused_before_it_is_opened() {
         assert!(MappedFile::open(&empty_dir).is_err());
     }
     let fifo = dir.join("fifo.loo");
-    rustix::fs::mkfifoat(
-        rustix::fs::CWD,
-        &fifo,
-        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
-    )
-    .unwrap();
+    crate::utils::test_dir::make_fifo(&fifo);
     assert!(MappedFile::open(&fifo).is_err());
     let sub = dir.join("dir.loo");
     std::fs::create_dir(&sub).unwrap();

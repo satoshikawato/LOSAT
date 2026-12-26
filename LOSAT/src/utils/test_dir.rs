@@ -2,8 +2,8 @@
 //! a test's directory (`TempDir`), a copy of a fixture database with a UTF8String title
 //! (`d4_with_utf8_title`), the name NCBI's database reader gives such a directory (`ncbi_dir`)
 //! and its files (`ncbi_path`, `lists_file`, `name_in_dir`), and a path of NCBI's text from Linux
-//! as NCBI's code writes it on the platform (`ncbi_platform_path`), and a link to a directory of
-//! 0 bytes (`link_a_directory_of_0_bytes`).
+//! as NCBI's code writes it on the platform (`ncbi_platform_path`), a link to a directory of
+//! 0 bytes (`link_a_directory_of_0_bytes`), and a named pipe (`make_fifo`).
 //!
 //! No NCBI counterpart for the first four: test plumbing; the product code that needs a temporary
 //! directory handles WASI itself (`blastinput::input_files::temporary_directory`).
@@ -73,6 +73,21 @@ pub(crate) fn link_a_directory_of_0_bytes(link: &std::path::Path) -> bool {
             false
         }
     }
+}
+
+/// Makes the named pipe `path`, which its owner may read and write. By the `mkfifo` command, as the
+/// tests of `LOSAT/tests` make theirs: rustix has no `mkfifoat` on macOS, where a test that calls it
+/// stops the whole test binary from compiling.
+///
+/// The tests call this instead of `rustix::fs::mkfifoat`; `clippy.toml` refuses the latter.
+#[cfg(unix)]
+pub(crate) fn make_fifo(path: &std::path::Path) {
+    let made = std::process::Command::new("mkfifo")
+        .args(["-m", "600"])
+        .arg(path)
+        .status()
+        .expect("mkfifo");
+    assert!(made.success(), "mkfifo {}: {made}", path.display());
 }
 
 /// A directory of a test's files, `<temp_dir>/<name>`: made empty when it is made, and removed

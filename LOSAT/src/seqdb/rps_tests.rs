@@ -521,14 +521,7 @@ fn a_profile_file_that_is_not_a_regular_file_is_ncbis_error_of_its_map() {
             format!("Cannot memory map RPS-BLAST database file: {shown}{extension}").into_bytes(),
         ))
     };
-    let fifo = |path: &Path| {
-        rustix::fs::mkfifoat(
-            rustix::fs::CWD,
-            path,
-            rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
-        )
-        .unwrap();
-    };
+    let fifo = crate::utils::test_dir::make_fifo;
     let moved = |path: &Path| {
         let mut aside = path.as_os_str().to_os_string();
         aside.push(".kept");

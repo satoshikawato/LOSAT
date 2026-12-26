@@ -1449,8 +1449,15 @@ fn is_open_pipe<const N: usize>(
 /// named pipe), and opening one duplicates the descriptor: nothing is made, emptied or waited
 /// for. `None` for a pipe elsewhere, a named pipe, which is not opened here, since its reader
 /// would see the writer come and go.
+// The name's device and inode, and the descriptor's:
 // XNU xnu-12377.121.6: bsd/vfs/kpi_vfs.c:3060-3063
+// XNU xnu-12377.121.6: bsd/sys/cdefs.h:831-833
 // XNU xnu-12377.121.6: bsd/kern/sys_pipe.c:456-565
+// The open duplicates the descriptor:
+// XNU xnu-12377.121.6: bsd/miscfs/devfs/devfs_fdesc_support.c:438-471
+// XNU xnu-12377.121.6: bsd/kern/kern_descrip.c:1853-1944
+// The file system of `/dev` makes no named pipe:
+// XNU xnu-12377.121.6: bsd/miscfs/devfs/devfs_vnops.c:1372-1396
 #[cfg(target_os = "macos")]
 fn descriptor_metadata(
     path: &std::path::Path,
@@ -1464,7 +1471,8 @@ fn descriptor_metadata(
     opened.metadata().ok()
 }
 
-/// Elsewhere a name of a descriptor's pipe gives the pipe's own device and inode.
+/// On Linux a name of a descriptor's pipe gives the pipe's own device and inode; no other system is
+/// asked differently.
 #[cfg(all(unix, not(target_os = "macos")))]
 fn descriptor_metadata(
     _path: &std::path::Path,

@@ -53,10 +53,31 @@
     "losat-baselines/memlimit-pilot-20261223/out/core_nt.jsonl": "ed3db66da636f42d94f114f05a6d4446bbd85fb051677c3d75b0a8393b5945bf",
     "losat-baselines/memlimit-pilot-20261223/out/grch38.jsonl": "2fc7667abc7dce25277618feb505ee85dd072bd1efc8b1ba12baaf98a71cae04",
     "losat-baselines/memlimit-pilot-20261223/out/grch38_low.jsonl": "6ed0b1b23a05e9fb44a79983f161018da8ea73a61bf4dfbce6a26d31e108bea1",
+    "losat-baselines/memlimit-pilot-20261223/out/grch38_mid.jsonl": "c3b00be9e9112b9b5e1621a24d171803fa25871205d986b52f4991f202ea901c",
     "losat-baselines/memlimit-pilot-20261223/out/mapped.jsonl": "c991236d0a1d3583dbc70801c7ac57bdbd92dab8530237202c27a22107f0f51d",
     "losat-baselines/memlimit-pilot-20261223/out/reads1e7.jsonl": "2558111f1d958c805d53c1b0e5212af6e5e50b68959bed116c4a95574a434539",
     "losat-baselines/memlimit-pilot-20261223/out/reverse.jsonl": "923eb2434df68a658894631e6d2b8814fb228e50277815849e1a19774626ef45",
-    "losat-baselines/memlimit-pilot-20261223/out/short.jsonl": "45317c1419d0d37ab192ee9ee08e02b750d4889265aaca607033ceb104c1e19b"
+    "losat-baselines/memlimit-pilot-20261223/out/short.jsonl": "45317c1419d0d37ab192ee9ee08e02b750d4889265aaca607033ceb104c1e19b",
+    "losat-baselines/memlimit-pilot-20261223/out_r2/core_nt.jsonl": "02cc44c33d85e2b8e5d41005221711ed83a2137b44429c35fd458363ad979e1d",
+    "losat-baselines/memlimit-pilot-20261223/out_r2/grch38.jsonl": "1a1f0195025435418b49976d6ad8e62a0792ee346142ed53733332f1f6bcd30e",
+    "losat-baselines/memlimit-pilot-20261223/out_r2/mapped.jsonl": "5b8dc9d327ea9b0b7b41e0a94479a90148fa5771a381f142401de8a18111ddfa",
+    "losat-baselines/memlimit-pilot-20261223/out_r2/reads1e7.jsonl": "aca5ce39c9d1c0ead963f17f89531037c316c120a7bcfecc83086d5d48467811",
+    "losat-baselines/memlimit-pilot-20261223/out_r2/reverse.jsonl": "2abdcb6748a89c98a9a618f851698abd53df6d81868bf01acdd9ffd8f23f1483",
+    "losat-baselines/memlimit-pilot-20261223/out_r2/short.jsonl": "b9e2f639ce4e852ed13e2f77f14ffed717d6cbcc95d66e749732f351695deb1b",
+    "losat-baselines/memlimit-pilot-20261223/out_r3/core_nt.jsonl": "a9ffc738c7936bbeebd03069c9571d138d1af07d4103283e8ca013c20f28ad76",
+    "losat-baselines/memlimit-pilot-20261223/out_r3/grch38.jsonl": "8acb86a76aba82fdb52aa68eb2c1e8edd10fed0798d45caa0f278cb07e9bc5fa",
+    "losat-baselines/memlimit-pilot-20261223/out_r3/mapped.jsonl": "8378cc42f23934720f7fbea0bca092a707dc88c670cdfb80962453e91a4b3c08",
+    "losat-baselines/memlimit-pilot-20261223/out_r3/reads1e7.jsonl": "f24e7f7e19c7c560dd45f1536584bd0857c58e786b254409013e198227d1da98",
+    "losat-baselines/memlimit-pilot-20261223/out_r3/reverse.jsonl": "b1e3a90a0f8226e8024598466f08a743abc951743bb6c5f4dd504b6caf0832d8",
+    "losat-baselines/memlimit-pilot-20261223/out_r3/short.jsonl": "cae1bfddf994dc24e07bb5c87499820ba460d818ef4d23fd65ba1cd94d67c7b6",
+    "losat-baselines/memlimit-pilot-20261223/out_r4/grch38.jsonl": "695886dafda26e70d88bb05346ca03c8094dd375d1a8dc6dee10e57fd7df98d1",
+    "losat-baselines/memlimit-pilot-20261223/out_r4/mapped.jsonl": "0be18cb9f380c2818ff60bb698a736ae4e225f6c7945a50e4c69fc03b70a743a",
+    "losat-baselines/memlimit-pilot-20261223/out_r4/reads1e7.jsonl": "22c6ec658872a22347709f88e996fc52d00e117a6c7197c7453b94361a39aa81",
+    "losat-baselines/memlimit-pilot-20261223/out_r4/short.jsonl": "48a7ca1cdc614d96855ea6fcaf9cfd96a6ec637e7d17e9e926e0e87b30624bc1",
+    "losat-baselines/memlimit-pilot-20261223/out_r5/grch38.jsonl": "43de7dd2ca342e1f295b9a34ed4a1007604468ad8f2b0509a01da9ffe8954ccf",
+    "losat-baselines/memlimit-pilot-20261223/out_r5/mapped.jsonl": "237e89c0965bb36ab2c033361edae4fdab6e0b6800646c6ff830aa155e1c17b3",
+    "losat-baselines/memlimit-pilot-20261223/out_r5/reads1e7.jsonl": "7362aaf8bd9cb934377cbb8c171a8411a5d18ea1fb1347a090d02b0440140ed1",
+    "losat-baselines/memlimit-pilot-20261223/out_r5/short.jsonl": "64743e75d26eb8f5014deda4c2e4b53bccf654b5a6762fc4b8368ce5e3231ffc"
   },
   "v22_sources": {
     "search_cases.tsv": [
@@ -913,6 +934,10 @@
         "build": "6739af03d"
       },
       {
+        "input": "losat-baselines/memlimit-pilot-20261223/out/grch38_mid.jsonl",
+        "build": "6739af03d"
+      },
+      {
         "input": "losat-baselines/memlimit-pilot-20261223/out/mapped.jsonl",
         "build": "6739af03d"
       },
@@ -926,6 +951,86 @@
       },
       {
         "input": "losat-baselines/memlimit-pilot-20261223/out/short.jsonl",
+        "build": "6739af03d"
+      },
+      {
+        "input": "losat-baselines/memlimit-pilot-20261223/out_r2/core_nt.jsonl",
+        "build": "6739af03d"
+      },
+      {
+        "input": "losat-baselines/memlimit-pilot-20261223/out_r2/grch38.jsonl",
+        "build": "6739af03d"
+      },
+      {
+        "input": "losat-baselines/memlimit-pilot-20261223/out_r2/mapped.jsonl",
+        "build": "6739af03d"
+      },
+      {
+        "input": "losat-baselines/memlimit-pilot-20261223/out_r2/reads1e7.jsonl",
+        "build": "6739af03d"
+      },
+      {
+        "input": "losat-baselines/memlimit-pilot-20261223/out_r2/reverse.jsonl",
+        "build": "6739af03d"
+      },
+      {
+        "input": "losat-baselines/memlimit-pilot-20261223/out_r2/short.jsonl",
+        "build": "6739af03d"
+      },
+      {
+        "input": "losat-baselines/memlimit-pilot-20261223/out_r3/core_nt.jsonl",
+        "build": "6739af03d"
+      },
+      {
+        "input": "losat-baselines/memlimit-pilot-20261223/out_r3/grch38.jsonl",
+        "build": "6739af03d"
+      },
+      {
+        "input": "losat-baselines/memlimit-pilot-20261223/out_r3/mapped.jsonl",
+        "build": "6739af03d"
+      },
+      {
+        "input": "losat-baselines/memlimit-pilot-20261223/out_r3/reads1e7.jsonl",
+        "build": "6739af03d"
+      },
+      {
+        "input": "losat-baselines/memlimit-pilot-20261223/out_r3/reverse.jsonl",
+        "build": "6739af03d"
+      },
+      {
+        "input": "losat-baselines/memlimit-pilot-20261223/out_r3/short.jsonl",
+        "build": "6739af03d"
+      },
+      {
+        "input": "losat-baselines/memlimit-pilot-20261223/out_r4/grch38.jsonl",
+        "build": "6739af03d"
+      },
+      {
+        "input": "losat-baselines/memlimit-pilot-20261223/out_r4/mapped.jsonl",
+        "build": "6739af03d"
+      },
+      {
+        "input": "losat-baselines/memlimit-pilot-20261223/out_r4/reads1e7.jsonl",
+        "build": "6739af03d"
+      },
+      {
+        "input": "losat-baselines/memlimit-pilot-20261223/out_r4/short.jsonl",
+        "build": "6739af03d"
+      },
+      {
+        "input": "losat-baselines/memlimit-pilot-20261223/out_r5/grch38.jsonl",
+        "build": "6739af03d"
+      },
+      {
+        "input": "losat-baselines/memlimit-pilot-20261223/out_r5/mapped.jsonl",
+        "build": "6739af03d"
+      },
+      {
+        "input": "losat-baselines/memlimit-pilot-20261223/out_r5/reads1e7.jsonl",
+        "build": "6739af03d"
+      },
+      {
+        "input": "losat-baselines/memlimit-pilot-20261223/out_r5/short.jsonl",
         "build": "6739af03d"
       }
     ]

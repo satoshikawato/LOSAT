@@ -3704,7 +3704,8 @@ that walk can end at two records (their order in memory decides).
 - Still refused, where NCBI writes the record: the same accession with and without its version in BLASTN (`u1`, `1u`),
   a name with and without an accession (`gb||KCNAMEE` and `gb|KCW91005.1|KCNAMEE`, in any program), `pir||KCPIR7` beside
   `gb|KCPIR7.1|` in BLASTP (handles of two trees), and these ids in `tblastn` and `blastx` (a protein query with the
-  id of a DNA database sequence, made-up input). No row is frozen for them.
+  id of a DNA database sequence, made-up input) with `-outfmt` `5`, `6`, `7`, `10`, `13` to `16` and `20`; their
+  `-outfmt` `0` to `4` are written. No row is frozen for them.
 
 Row `db.b5psi.dl.cdd0.it2` (`../db_search_manifest/deltablast.b5psi.tsv`; review R4-4 of PR 2011, 2026-12-24), frozen
 from NCBI BLAST+ 2.17.0 with `-rpsdb ../delta/deltatest -evalue 1e-10 -parse_deflines -num_iterations 2

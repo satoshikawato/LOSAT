@@ -27,3 +27,9 @@
   aborts on the merge of such a sequence's alignments, `blastp`, `psiblast` and `blastn` now refuse
   the run after the report's opening lines, before the query's report (before, they wrote rows that
   NCBI BLAST+ does not write).
+- With `-parse_deflines` and `-query_loc`, `-outfmt 0` to `4` of `blastx`, `tblastn`, `tblastx` and
+  `rpstblastn` now give a description line the title of a query record that the range skips (one
+  shorter than the range) where NCBI BLAST+ 2.17.0 does; LOSAT refused these runs.
+- With `-parse_deflines`, where a query file repeats a Seq-id in one batch and the database holds
+  that id, `-outfmt 1` to `4` of `blastx`, `rpstblastn`, `tblastn` and `tblastx` now write the
+  sections of both queries as NCBI BLAST+ 2.17.0 writes them.

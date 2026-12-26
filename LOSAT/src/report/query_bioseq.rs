@@ -3360,8 +3360,8 @@ pub(crate) struct SeenRun<'s, 'r> {
     /// each with its number among the run's input records and its place among the searched
     /// queries ([`SkippedRecord`]): NCBI's scope holds them, and a description line's lookup by a
     /// display id finds them (`FoundShown::note_described`; line RG item X7-3 b-6b), the first
-    /// added of several records too (`SpanHolders::first_added`). [`no_skipped`] where the run skips none or its reports write no found
-    /// title.
+    /// added of several records too (`SpanHolders::first_added`). [`no_skipped`] where the run skips
+    /// none or its reports write no found title.
     pub skipped: &'s SkippedOf<'s, 'r>,
     pub protein: bool,
     pub writers: Option<&'s FoundWriters<'s>>,
@@ -3590,16 +3590,17 @@ pub(crate) fn no_skipped<'r>(_: usize) -> SpanSkipped<'r> {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:450-453
-/// `SeenRun::skipped` of a run under `-query_loc`, the one producer of BLASTP's and BLASTN's: the
-/// records that the range skips among `batch` (the input records of the batch of the span's first
-/// searched query, each with its number among the run's input records, whether the range skips
-/// it, and what `record` makes its record of; `None` where the caller does not hold that batch),
-/// of which `covers` searched queries of the span from its first come before the batch's end;
-/// `no_skipped` where the range skips none of the run's input records (`run_skipped`, the run's
-/// `seq_range::QueryInput::skipped`; `None` where the caller does not hold every record's flag):
-/// NCBI's reader skips a record only where the range starts past its end, so the span's scope then
-/// holds no skipped record, outfmt 5's scope of the run included, and no record that the holders
-/// do not hold comes before a searched query (review rv2_b59 LOW-A of line RG-KB item b5-2).
+/// `SeenRun::skipped` of a run under `-query_loc`, the one producer of BLASTP's, BLASTN's, BLASTX's
+/// (RPSTBLASTN's too), TBLASTN's and TBLASTX's: the records that the range skips among `batch` (the
+/// input records of the batch of the span's first searched query, each with its number among the
+/// run's input records, whether the range skips it, and what `record` makes its record of; `None`
+/// where the caller does not hold that batch), of which `covers` searched queries of the span from
+/// its first come before the batch's end; `no_skipped` where the range skips none of the run's
+/// input records (`run_skipped`, the run's `seq_range::QueryInput::skipped`; `None` where the
+/// caller does not hold every record's flag): NCBI's reader skips a record only where the range
+/// starts past its end, so the span's scope then holds no skipped record, outfmt 5's scope of the
+/// run included, and no record that the holders do not hold comes before a searched query (review
+/// rv2_b59 LOW-A of line RG-KB item b5-2).
 pub(crate) fn span_skipped<'r, R>(
     run_skipped: Option<&[bool]>,
     batch: Option<impl Iterator<Item = (usize, bool, R)>>,

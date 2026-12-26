@@ -7,7 +7,7 @@
 // length, and its ID last (NCBI's Accession). Sorting uses the engine's numbers; ties keep the
 // engine's order.
 import { computed, ref, watch } from 'vue';
-import type { ResultsBrowser, ResultsState, SubjectEntry } from '../application/results';
+import type { OccurrenceEntry, ResultsBrowser, ResultsState, SubjectEntry } from '../application/results';
 import { headingTitle } from '../domain/outfmt0';
 import type { SubjectSortKey } from '../domain/result-index';
 import { formatCount } from './format';
@@ -16,10 +16,16 @@ import { useColumnWidths, type MeasuredColumn } from './useColumnWidths';
 import { focusPressed } from './useSideScroll';
 import VirtualRows from './VirtualRows.vue';
 
-const props = defineProps<{ results: ResultsBrowser; state: ResultsState }>();
+const props = defineProps<{
+  results: ResultsBrowser;
+  state: ResultsState;
+  /** psiblast's PHI-BLAST round: the pattern occurrence whose description table this is (NCBI's outfmt 0 has one each). */
+  occurrence?: OccurrenceEntry;
+}>();
 const ROW_PX = 28;
 const MAX_ROWS = 10;
-const selectedPosition = computed(() => props.state.subjects.findIndex((subject) => subject.sIdx === props.state.sIdx));
+const subjects = computed(() => props.occurrence?.subjects ?? props.state.subjects);
+const selectedPosition = computed(() => subjects.value.findIndex((subject) => subject.sIdx === props.state.sIdx));
 const unit = computed(() => props.state.loaded?.units.subject ?? '');
 const scroller = ref<HTMLElement>();
 /** The band of the heading, which useColumnWidths watches: shown and hidden with the table, beside the scroller. */
@@ -35,12 +41,12 @@ function sortBy(key: SubjectSortKey, descending: boolean): void {
 // The descriptions are read from outfmt 0 for the subjects in view (and a screenful more): the run's stored outfmt 0,
 // else the text that blast_formatter makes from the run's archive (line WPUB's DECISIONS 66, Owner 2026-12-22).
 watch(
-  () => [props.state.subjects, props.state.qIdx, props.state.round] as const,
+  () => [subjects.value, props.state.qIdx, props.state.round] as const,
   ([subjects]) => props.results.requestHeadings(subjects.slice(0, 3 * MAX_ROWS).map((subject) => subject.sIdx)),
   { immediate: true },
 );
 function onScroll(position: number): void {
-  props.results.requestHeadings(props.state.subjects.slice(position, position + 2 * MAX_ROWS).map((s) => s.sIdx));
+  props.results.requestHeadings(subjects.value.slice(position, position + 2 * MAX_ROWS).map((s) => s.sIdx));
 }
 
 /** The cells of the values of NCBI's table: the `data-field` of each and its value in `text`. */
@@ -56,8 +62,9 @@ const NO_ROW = "No value: NCBI's table writes no row for this subject.";
 
 /**
  * The columns of numbers and the Subject ID are as wide as the widest of their texts in the list
- * (the subjects listed for the chosen query and round, after the filters; the Subject ID since W4b
- * screen review L8) and of their headers' words (useColumnWidths). The Subject ID column is held
+ * (the subjects listed for the chosen query and round, after the filters, or in a PHI-BLAST round
+ * for the table's pattern occurrence; the Subject ID since W4b screen review L8) and of their
+ * headers' words (useColumnWidths). The Subject ID column is held
  * within 10ch and 24ch in styles.css (a longer ID ends in an ellipsis and has its title); a number
  * is never cut, so the table scrolls sideways where the numbers do not fit. On a wide screen the
  * columns of numbers keep their former widths in ch as minimums (styles.css). The Description has
@@ -70,7 +77,7 @@ const MEASURED: readonly MeasuredColumn<SubjectEntry>[] = [
   { field: 'length', text: (subject) => formatCount(subject.length), num: true },
   { field: 'sseqid', text: (subject) => subject.first.sseqid, num: false },
 ];
-const widths = useColumnWidths(scroller, band, samples, () => props.state.subjects, MEASURED, [
+const widths = useColumnWidths(scroller, band, samples, () => subjects.value, MEASURED, [
   () => props.state.loaded,
   () => props.state.qIdx,
   () => props.state.round,
@@ -90,19 +97,29 @@ function description(subject: SubjectEntry): string {
 </script>
 
 <template>
-  <div class="result-table subject-table" data-testid="subject-table">
+  <div class="result-table subject-table" data-testid="subject-table" :data-occurrence="occurrence?.occurrence">
     <div ref="band" class="tool-band">
       <h3>
         Sequences producing significant alignments
-        <span class="muted small" data-testid="subject-count">{{ formatCount(state.subjects.length) }} shown</span>
+        <!-- The space after the caption is written out: Vue drops the whitespace between two elements on separate lines. -->
+        <template v-if="occurrence !== undefined"
+          ><span data-testid="subject-occurrence"
+            >for pattern occurrence {{ occurrence.occurrence
+            }}<template v-if="occurrence.position !== undefined"> at position {{ occurrence.position }}</template></span
+          >{{ ' ' }}</template
+        >
+        <span class="muted small" data-testid="subject-count">{{ formatCount(subjects.length) }} shown</span>
       </h3>
     </div>
+    <p v-if="occurrence !== undefined && occurrence.total === 0" class="muted small" data-testid="subject-none">
+      No hits found for this pattern occurrence.
+    </p>
     <div
       ref="scroller"
       class="table-scroll"
       role="grid"
-      aria-label="Subjects"
-      :aria-rowcount="state.subjects.length + 1"
+      :aria-label="occurrence === undefined ? 'Subjects' : `Subjects, pattern occurrence ${occurrence.occurrence}`"
+      :aria-rowcount="subjects.length + 1"
       :style="{ '--row-gutter': `${gutter}px`, ...widths }"
     >
       <div class="table-head subject-grid" role="row" aria-rowindex="1">
@@ -162,7 +179,7 @@ function description(subject: SubjectEntry): string {
         <span data-col="sseqid" role="columnheader">Subject ID</span>
       </div>
       <VirtualRows
-        :count="state.subjects.length"
+        :count="subjects.length"
         :row-px="ROW_PX"
         :max-rows="MAX_ROWS"
         :reveal="selectedPosition"
@@ -175,7 +192,7 @@ function description(subject: SubjectEntry): string {
       >
         <template #row="{ position, tabindex }">
           <div
-            v-for="subject in [state.subjects[position]!]"
+            v-for="subject in [subjects[position]!]"
             :key="subject.sIdx"
             role="row"
             :aria-rowindex="position + 2"

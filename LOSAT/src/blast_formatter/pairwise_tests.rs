@@ -1314,6 +1314,55 @@ fn a_blastx_query_of_the_molecule_other_is_no_protein_row() {
     assert_eq!(rows, [vec![(SeqKey::Query, true)], vec![], vec![]]);
 }
 
+/// The query row of a TBLASTN section is marked where the query's Bioseq is no protein, and
+/// TBLASTX's where it is one, each by the same question as BLASTX's.
+#[test]
+fn a_tblastn_or_tblastx_query_of_the_other_molecule_is_marked() {
+    let (value, count) = parse_query_bioseqs(&[
+        query_seq("q1", "protein", true),
+        query_seq("q2", "nucleotide", false),
+        query_seq("q3", "other", false).replace("mol na", "mol other"),
+    ]);
+    let queries = query_entries_of(&value, count);
+    let rows = |program: Translated| {
+        [0, 1, 2].map(|at: usize| {
+            other_query_rows(
+                &queries[at],
+                &[SeqKey::Query],
+                (&queries, &QueryLookups::new()),
+                (&[], &[], &[]),
+                None,
+                (Some(program), true),
+            )
+        })
+    };
+    let other = |protein: bool| vec![(SeqKey::Query, protein)];
+    assert_eq!(
+        rows(Translated::Tblastn),
+        [vec![], other(false), other(false)]
+    );
+    assert_eq!(rows(Translated::Tblastx), [other(true), vec![], vec![]]);
+}
+
+/// Untranslated rows are nucleotide rows where the query's Bioseq is no protein
+/// (`nucleotide_rows`): one of the molecule `other` too, so BLASTN's minus-strand HSPs of it are
+/// written. In a protein report one of `other` with protein letters keeps the protein rows, whose
+/// writer shows its alignments without the letters.
+#[test]
+fn rows_of_a_query_of_the_molecule_other_are_nucleotide_rows() {
+    let (value, count) = parse_query_bioseqs(&[
+        query_seq("q1", "nucleotide", false),
+        query_seq("q2", "other", false).replace("mol na", "mol other"),
+        query_seq("q3", "protein", true),
+        query_seq("q4", "protein letters", true).replace("mol aa", "mol other"),
+    ]);
+    let queries = query_entries_of(&value, count);
+    let rows =
+        |nucleotide: bool| [0, 1, 2, 3].map(|at: usize| nucleotide_rows(&queries[at], nucleotide));
+    assert_eq!(rows(true), [true, true, false, true]);
+    assert_eq!(rows(false), [true, true, false, false]);
+}
+
 /// An untranslated section's rows take their molecules from `IsProtein` too: a query Bioseq of the
 /// molecule `other` is no protein, so BLASTN's (`rows_protein` false) is not marked and BLASTP's is
 /// marked as no protein, as one of the molecule `na` (blast_formatter rows `6i_bnoth_*`,

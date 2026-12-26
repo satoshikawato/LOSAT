@@ -220,9 +220,10 @@ pub(crate) struct Hsps {
     /// query rows, each with whether it is a protein: a PSSM query of the molecule `other`
     /// (`pairwise::UnreadableQuery`, `set_query_unreadable`), a protein query Bioseq that a
     /// BLASTN archive's Seq-align id finds, a nucleotide one that a BLASTP archive's finds
-    /// (`set_other_query_row`), and a BLASTX archive's query whose Bioseq NCBI's scope finds a
-    /// protein (a record of the archive's protein database that carries the nucleotide query's
-    /// Seq-id; `set_other_query_rows`). Each gives its rows' `Hsp::query_protein` (`Hsps::hsp`),
+    /// (`set_other_query_row`), and a translated program's query whose Bioseq NCBI's scope finds of
+    /// the other molecule: a protein under BLASTX and TBLASTX, none under TBLASTN (a record of the
+    /// archive's database that carries the query's Seq-id, or a query Bioseq of another molecule;
+    /// `set_other_query_rows`). Each gives its rows' `Hsp::query_protein` (`Hsps::hsp`),
     /// by which the merge sets the rows' widths (`aln_mix::merge`). Such a BLASTX protein is read
     /// at width 1 only where the merge sets the widths (a minus frame, added with
     /// `fForceTranslation`); in a plus frame of protein subjects the merge keeps the Dense-seg's
@@ -373,9 +374,11 @@ impl Hsps {
     /// Marks the Bioseq of the query rows `query` (`Hsp::query`) as of the other molecule than
     /// the section's rows (`other_queries`), a protein if `protein`: blast_formatter's
     /// untranslated Seq-aligns whose query id finds a query Bioseq of the molecule that the
-    /// subjects or the section's rows are not, and BLASTX's query whose Bioseq NCBI's scope finds
-    /// a protein, whose minus rows are read reversed without complement
-    /// (`ReportSequences::other_query_row`, `OfQuery::is_protein`). The merge reads BLASTX's such
+    /// subjects or the section's rows are not, and a translated program's query whose Bioseq NCBI's
+    /// scope finds of the other molecule than the program's (a protein's minus rows are read
+    /// reversed without complement: `ReportSequences::other_query_row`, `OfQuery::is_protein`).
+    /// TBLASTN's that is no protein is shown at width 1 with nucleotide subjects, and TBLASTX's
+    /// protein is not merged with a nucleotide subject (`aln_mix::Mix::add`). The merge reads BLASTX's such
     /// query at width 1 only where it sets the widths (a minus frame, `fForceTranslation`); a plus
     /// frame of protein subjects keeps the Dense-seg's width 3 and has a Dense-seg with no widths.
     pub(crate) fn set_other_query_row(&mut self, query: SeqKey, protein: bool) {
@@ -1019,8 +1022,9 @@ pub(crate) trait ReportSequences: Sync {
     /// Whether the Bioseq of query `q_idx`'s HSPs' query row `query` (`hsp_query`) is of the
     /// other molecule than the subjects' or the section's rows' (`Hsps::set_other_query_row`),
     /// and then whether it is a protein: blast_formatter's BLASTN Seq-aligns whose query id finds a protein query Bioseq,
-    /// BLASTP's that find a nucleotide one, and BLASTX's query whose Bioseq NCBI's scope finds a
-    /// protein (`Some(true)` for `SeqKey::Query`: its minus rows are read reversed without
+    /// BLASTP's that find a nucleotide one, TBLASTN's query whose Bioseq is no protein
+    /// (`Some(false)`), TBLASTX's that is one, and BLASTX's that is one
+    /// (`Some(true)` for `SeqKey::Query`: its minus rows are read reversed without
     /// complement, and the merge reads its rows at width 1 only where it sets the widths, a minus
     /// frame added with `fForceTranslation`; a plus frame of protein subjects keeps the
     /// Dense-seg's width 3 and has a Dense-seg with no widths). `None` in the search programs.
@@ -1112,8 +1116,8 @@ impl Sequences for OfQuery<'_> {
 
     /// A subject's Bioseq as NCBI's scope finds it (`ReportSequences::subject_proteins`), and the
     /// query's where it is a protein of the other molecule than the section's rows
-    /// (`ReportSequences::other_query_row`: blast_formatter's BLASTX query whose Bioseq is a
-    /// protein, its minus rows reversed); a query row's of another Bioseq (`SeqKey::Row`), the
+    /// (`ReportSequences::other_query_row`: blast_formatter's BLASTX or TBLASTX query whose Bioseq
+    /// is a protein, its minus rows reversed); a query row's of another Bioseq (`SeqKey::Row`), the
     /// query's otherwise and the program's subjects' rows keep the reading they have without it.
     fn is_protein(&self, seq: SeqKey) -> bool {
         match seq {

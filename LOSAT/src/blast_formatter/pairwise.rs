@@ -3185,12 +3185,7 @@ fn refuse_writer_groups(planned: &[PlannedQuery<'_>], shown: &[SourceShown]) -> 
 /// program's writer stays for TBLASTX and psiblast (`keep`). Rows of a translated subject whose
 /// genetic code is 0 (a TBLASTN object under BLASTX, BLASTP or BLASTN) get TBLASTN's writer, whose
 /// display of each HSP stops at that code (`untranslatable`).
-///
-/// Untranslated rows are nucleotide rows where the query's Bioseq is no protein
-/// (`QueryEntry::found_protein`, `CAlnMixSeq::m_IsAA`), so a minus-strand HSP of a blastn query of
-/// the molecule `other` is written (rows `6i_bnf_oth_*`). Only a query of `other` whose every read
-/// throws keeps its protein rows under a protein program: psiblast's and blastp's letters of such
-/// a query are a protein's, and NCBI shows its alignments without them (`protein_rows`).
+/// Untranslated rows are nucleotide rows by their query (`nucleotide_rows`).
 fn object_rows(
     planned: &[PlannedQuery<'_>],
     queries: &[QueryEntry<'_>],
@@ -3209,17 +3204,7 @@ fn object_rows(
                 let ds = align.dense_seg(false).ok()?;
                 match ds.widths {
                     [1, 1] if ds.translated => None,
-                    [1, 1] => {
-                        let query = &queries[q];
-                        let unreadable = || {
-                            query.bioseq().is_some_and(|bioseq| {
-                                matches!(read_query_bioseq(bioseq, true), Ok(None))
-                            })
-                        };
-                        let rows_nucleotide = !query.found_protein()
-                            && (nucleotide || query.nucleotide() || !unreadable());
-                        Some((None, rows_nucleotide))
-                    }
+                    [1, 1] => Some((None, nucleotide_rows(&queries[q], nucleotide))),
                     [3, 1] => Some((Some(Translated::Blastx), false)),
                     [1, 3] => Some((Some(Translated::Tblastn), false)),
                     _ => None,
@@ -3227,6 +3212,21 @@ fn object_rows(
             })
         })
         .unwrap_or((program, nucleotide))
+}
+
+/// Whether the untranslated rows of the query `query` are nucleotide rows, in an object of a
+/// BLASTN report (`nucleotide`) or another program's: its Bioseq is no protein
+/// (`QueryEntry::found_protein`, `CAlnMixSeq::m_IsAA`), so a minus-strand HSP of a blastn query of
+/// the molecule `other` is written (rows `6i_bnfoth_*`).
+fn nucleotide_rows(query: &QueryEntry<'_>, nucleotide: bool) -> bool {
+    // In a protein report a query of `other` with protein letters keeps BLASTP's rows: each read
+    // of it throws, and that writer shows its alignments without them (`protein_rows`).
+    let unreadable = || {
+        query
+            .bioseq()
+            .is_some_and(|bioseq| matches!(read_query_bioseq(bioseq, true), Ok(None)))
+    };
+    !query.found_protein() && (nucleotide || query.nucleotide() || !unreadable())
 }
 
 /// Whether the object's HSPs are written by BLASTP's writer: untranslated protein rows (`rows`
@@ -4816,7 +4816,8 @@ struct QueryArchiveSequences<'a, 'r> {
 /// translated section's one query row is marked by the same question, where the answer is not the
 /// program's molecule: a protein under BLASTX and TBLASTX, no protein under TBLASTN (a query
 /// location read from the archive's database, whose record carries the query's Seq-id, or a query
-/// Bioseq of the molecule `other`). The merge then reads the row as NCBI's (`aln_mix::merge`: the
+/// Bioseq of the molecule `other`; rows `6i_bxoth_*`, `6i_tnloc_*`, `6i_tnoth_*`, `6i_txaa_*`).
+/// The merge then reads the row as NCBI's (`aln_mix::merge`: the
 /// widths where the mix holds both kinds, no merge of a TBLASTX HSP of both kinds), and a
 /// protein's rows read its letters (`query_anchored::Sequences::is_protein`).
 fn other_query_rows<'r>(
@@ -4832,15 +4833,13 @@ fn other_query_rows<'r>(
     (translated, rows_protein): (Option<Translated>, bool),
 ) -> Vec<(SeqKey, bool)> {
     let mut other_rows = Vec::new();
-    match translated {
-        Some(program) => {
-            let protein = query.found_protein();
-            if protein != (program == Translated::Tblastn) {
-                other_rows.push((SeqKey::Query, protein));
-            }
-            return other_rows;
+    if let Some(program) = translated {
+        let protein = query.found_protein();
+        // (An unresolved location has no Bioseq to ask; its report ends at its block.)
+        if query.found() && protein != (program == Translated::Tblastn) {
+            other_rows.push((SeqKey::Query, protein));
         }
-        None => {}
+        return other_rows;
     }
     let subjects_of = |protein: bool| {
         runs.iter().any(|&at| {
@@ -5313,20 +5312,18 @@ fn archive_hsps(
         Some(Translated::Tblastn) => {
             tblastn_section_hsps(num_alignments, group, (parsed, None), is_query)
         }
-        Some(Translated::Blastx) | None => {
-            crate::report::pairwise::archive_section_hsps(
-                num_alignments,
-                group,
-                parsed,
-                (
-                    nucleotide,
-                    rows_nucleotide,
-                    translated == Some(Translated::Blastx),
-                ),
-                strandless,
-                (is_query, query_of),
-            )
-        }
+        Some(Translated::Blastx) | None => crate::report::pairwise::archive_section_hsps(
+            num_alignments,
+            group,
+            parsed,
+            (
+                nucleotide,
+                rows_nucleotide,
+                translated == Some(Translated::Blastx),
+            ),
+            strandless,
+            (is_query, query_of),
+        ),
     };
     hsps.set_subject_proteins(found);
     match unreadable {

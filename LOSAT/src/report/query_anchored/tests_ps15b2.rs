@@ -158,6 +158,31 @@ fn with_hsp(mut hsps: Hsps, query: SeqKey) -> Hsps {
     hsps
 }
 
+/// A TBLASTX HSP whose rows are a protein and a nucleotide sequence is left out of the merge
+/// (`CAlnMix::x_ExtendDSWithWidths` throws), so a section of such HSPs merges no group; one whose
+/// rows are both proteins is merged at width 1 with its Dense-seg's lengths in nucleotides, one
+/// whose rows are both nucleotide sequences at width 3 with lengths in residues.
+#[test]
+fn a_tblastx_hsp_of_both_molecules_is_not_merged() {
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:176-225
+    let merged = |query: bool, subject: bool| {
+        let mut hsps = Hsps::of_translated_nucleotides(60);
+        push_btop(&mut hsps, 0, 1, 1, "10");
+        hsps.set_subject_proteins(&[subject]);
+        if query {
+            hsps.set_other_query_row(SeqKey::Query, true);
+        }
+        match aln_mix::merge(&hsps, &[0]) {
+            Ok(merged) => merged.map(|merged| (merged.widths, merged.lens)),
+            Err(error) => panic!("{error:?}"),
+        }
+    };
+    assert_eq!(merged(true, false), None);
+    assert_eq!(merged(false, true), None);
+    assert_eq!(merged(true, true), Some((vec![1, 1], vec![30])));
+    assert_eq!(merged(false, false), Some((vec![3, 3], vec![10])));
+}
+
 /// Each row's sequence and width in the merged Dense-seg of the HSPs `group` of `hsps`
 /// (`aln_mix::merge`, whose `x_Merge` sets the widths by each sequence's molecule); `None` where
 /// the merged Dense-seg has no widths (the mix holds one kind: the Dense-segs' widths stay).
@@ -773,7 +798,7 @@ fn a_length_below_zero_is_refused() {
 }
 
 /// The HSPs of `rows` (subject, qstart, sstart, BTOP) of a blast_formatter archive's BLASTN
-/// section whose query row names a protein (`pairwise::archive_section_hsps` marks it so): its
+/// section whose query row names a protein (blast_formatter's `archive_hsps` marks it so): its
 /// rows of the width 1, the subjects' 3.
 fn protein_row_section(rows: &[(u32, u32, u32, &str)]) -> Hsps {
     let mut hsps = Hsps::of_nucleotides();

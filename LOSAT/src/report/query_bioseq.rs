@@ -73,7 +73,7 @@ pub struct ReadSource<'r> {
 /// sequence: where such queries and their earlier one alone share the accession of a sequence and
 /// no report shows what tells them apart, the earlier one is written whichever NCBI finds
 /// ([`FoundShown::joined_first`]).
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct JoinedQueries {
     /// Each such query with its earlier one, by their numbers in the run, ascending.
     queries: Vec<(usize, usize)>,
@@ -893,8 +893,8 @@ impl FoundShown {
         let shown = |of: fn(&FoundWriter<'_>) -> bool| {
             writers.is_none_or(|writers| writers.writers.iter().any(of))
         };
-        self.joined.ids_shown = shown(FoundWriter::shows_found_ids);
-        self.joined.record_shown = shown(FoundWriter::shows_found_record);
+        self.joined.ids_shown = shown(|writer| writer.shows_found_ids());
+        self.joined.record_shown = shown(|writer| writer.shows_found_record());
     }
 
     /// The earlier query of the queries of `holders` with an own key of the reported id `id`, where

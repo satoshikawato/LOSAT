@@ -1963,13 +1963,13 @@ fn runs_differ_finds_a_run_whose_first_id_is_another_than_its_subject_s() {
     assert!(plan.runs_differ(&[gi, record]));
 }
 
-// Review r3 L3 of D64-x5 (line WQA, agent I-D64x5w2, 2026-12-23): `rows_unread` is true where a
-// row's read throws (a Bioseq whose data holds 400 of its 1,500 letters, read at 100..219: the
-// exception of NCBI's sequence vector, which the display's `catch` takes) and false where every
+// Review r3 L3 of D64-x5 (line WQA, agent I-D64x5w2, 2026-12-23): `rows_unread` gives the
+// row whose read throws (a Bioseq whose data holds 400 of its 1,500 letters, read at 100..219: the
+// exception of NCBI's sequence vector, which the display's `catch` takes) and none where every
 // row reads, which its caller refuses (`letters_refusal`, the refusal's one owner); a row of no
 // Bioseq of the request is not read.
 #[test]
-fn rows_unread_is_false_where_every_row_reads() {
+fn rows_unread_gives_the_row_that_throws_and_none_where_every_row_reads() {
     use crate::report::serial::seqalign::Strand;
     let nucleotide = |id: &str, length: usize, held: usize| {
         format!(
@@ -2000,8 +2000,113 @@ fn rows_unread_is_false_where_every_row_reads() {
         })
         .expect("no refusal")
     };
-    assert!(!unread([Some(0), Some(0)]));
-    assert!(unread([Some(0), Some(1)]));
-    assert!(unread([Some(1), None]));
-    assert!(!unread([Some(0), None]));
+    assert_eq!(unread([Some(0), Some(0)]), None);
+    assert_eq!(unread([Some(0), Some(1)]), Some(1));
+    assert_eq!(unread([Some(1), Some(1)]), Some(0));
+    assert_eq!(unread([Some(1), None]), Some(0));
+    assert_eq!(unread([Some(0), None]), None);
+}
+
+// `read_aln_rows` gives the row whose translation throws `TranslateNAToAA`, the query's first
+// (`DisplaySkips::before_subject`).
+#[test]
+fn read_aln_rows_gives_the_first_row_that_does_not_translate() {
+    use crate::report::serial::seqalign::Strand;
+    use crate::report::tabular_seqalign::{pair_denseg, RowSequence, RowSource};
+    let pair = PairDenseg::new(&[0, 0], [10], [Strand::Plus, Strand::Plus], [3, 3]);
+    let denseg = pair_denseg(&pair);
+    let mut buffers = MapBuffers::default();
+    let aln = AlnMap::new_in(&denseg, &mut buffers).expect("a two-row Dense-seg");
+    let codes = GeneticCodes::new(1, 1).display_for_widths(pair.widths);
+    let held = [b'A'; 30];
+    // Ten codons of each row; 29 letters clip the last one.
+    for (sizes, throws) in [
+        ([30, 30], None),
+        ([30, 29], Some(1)),
+        ([29, 30], Some(0)),
+        ([29, 29], Some(0)),
+    ] {
+        let [query, subject] = sizes.map(|size| RowSequence {
+            letters: RowSource::Held(&held[..size], 0),
+            size: size as u64,
+            protein: false,
+            gap_letters: false,
+        });
+        let letters = RowLetters {
+            query,
+            subject,
+            codes,
+        };
+        let Ok(rows) = read_aln_rows(&aln, &letters) else {
+            panic!("{sizes:?}: refused");
+        };
+        assert_eq!(rows.err(), throws, "{sizes:?}");
+    }
+}
+
+// Under `-html`, outfmt 0's display asks the taxid of a subject row of a local id before it reads
+// the row (showalign.cpp:1262-1268), which extracts its Bioseq's definition lines: also at a
+// Seq-align that it then skips for a throw of that row (`DisplaySkips::skipped`), but not where the
+// throw comes first (`DisplaySkips::before_subject`), nor without `-html` or for another id.
+#[test]
+fn a_skipped_seq_align_reads_its_local_subject_s_definition_lines_only_from_its_own_row() {
+    use crate::report::serial::asn_types::{table::named, view::V};
+    let (value, count) = parse_query_bioseqs(&["seq { id { local str \"s1\" }, descr { user { \
+         type str \"ASN1_BlastDefLine\", data { { label str \"ASN1_BlastDefLine\", num 1, \
+         data oss { '30'H } } } } }, inst { repr raw, mol aa, length 4, \
+         seq-data iupacaa \"ACDE\" } }"
+        .to_string()]);
+    let queries = query_entries_of(&value, count);
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default());
+    let sources = [SubjectSource::Query(0)];
+    let shown = [SourceShown {
+        title: Arc::from(&b""[..]),
+        parsed: None,
+        source: SourceTaxname::default(),
+        length: 4,
+        oid: None,
+    }];
+    let sort = ReportSort {
+        hits: None,
+        hsps: None,
+    };
+    let config = crate::report::pairwise::PairwiseConfig::default();
+    let local = identity_align("s1", 9, (None, false));
+    let gi = {
+        use crate::report::serial::asn_input::Names;
+        use crate::report::serial::asn_types::read_document;
+        let text = "Seq-align ::= { type partial, dim 2, segs denseg { dim 2, numseg 1, \
+                    ids { local str \"q1\", gi 7 }, starts { 0, 0 }, lens { 10 } } }";
+        let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+        assert!(posts.is_empty(), "{posts:?}");
+        value.unwrap()
+    };
+    let reads = |align, html: bool, skips: &DisplaySkips| {
+        let set = [V::new(named::SEQ_ALIGN, align)];
+        let mut pq: PlannedQuery<'_> = plan_of(vec![0], vec![0], 1, Vec::new());
+        pq.aligns = crate::report::serial::seqalign_read::read_set(&set, false);
+        let run = LoaderRun::default();
+        note_shown_subjects_read(
+            &[pq],
+            (sort, false, 0),
+            (1, PairwiseView::Pairwise, html),
+            (skips, &config, true),
+            (&sources, &shown, &scope, &run),
+        );
+        run.subjects_read()
+    };
+    let at_subject = DisplaySkips {
+        skipped: vec![(0, vec![0])],
+        before_subject: Vec::new(),
+    };
+    let before_subject = DisplaySkips {
+        skipped: vec![(0, vec![0])],
+        before_subject: vec![(0, vec![0])],
+    };
+    assert!(reads(&local, true, &at_subject));
+    assert!(!reads(&local, false, &at_subject));
+    assert!(!reads(&gi, true, &at_subject));
+    assert!(!reads(&local, true, &before_subject));
+    // One that the display does not skip reads them for its heading.
+    assert!(reads(&gi, false, &DisplaySkips::default()));
 }

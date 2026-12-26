@@ -4203,9 +4203,11 @@ reported sequence found as a query by its own or weak id shows that query's whol
   query: NCBI's scope of a `-subject` search is the run's, so every description line writes what the first of them
   that looked the display ID up found among the records read by then: version 1 of `s1repl2`, version 2 of `l2s3rep`, the
   record's own title for `reps1l2`; of `repl0`, whose `l0` NCBI then searches and shows as the record, LOSAT refuses
-  the run (rows `db.qlo.{bp,bn}.sub.sevd.repl0.f0.reject`).
+  the run (rows `db.qlo.{bp,bn}.sub.sevd.repl0.f0.reject`,
+  `db.qlo.bn.sub.sam.repl0.f17.reject`).
   Two files hold a query that repeats the record: `qpp_sevd_l1own.faa` (`l1`, then the record of `sp_sevd.fa`
-  itself, one batch: the repeat is found) and `qpp_sevd_repown.faa` (`rep`, `l1`, the record; psiblast's batches of one
+  itself: in one batch the repeat is found; in psiblast's batches of one query the record is found as `l1` first, and
+  LOSAT refuses the run, row `db.qlo.ps.sub.sevd.l1own.f0.reject`) and `qpp_sevd_repown.faa` (`rep`, `l1`, the record; psiblast's batches of one
   query: the first report looks the ID up before both, so the record's own title stays).
 - `sn_sevd.{nhr,nin,nnd,nni,nog,nsd,nsi,nsq}`: the database of `sn_sevd.fa` (rows `db.qlo.bn.sam.*`), made with NCBI BLAST+
   2.17.0:

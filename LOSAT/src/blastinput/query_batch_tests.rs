@@ -3350,6 +3350,7 @@ fn a_subject_sets_finds_of_one_record_name_it_as_subject_zero() {
         finds: vec![1, 3],
         named: vec![local("s1"), local("s3")],
         queries: vec![0, 2],
+        twins: vec![3],
         archived: vec![(1, 0), (3, 2)],
     };
     assert_eq!(set.queries(), &[0, 2]);
@@ -3359,6 +3360,10 @@ fn a_subject_sets_finds_of_one_record_name_it_as_subject_zero() {
     assert!(one.queries().is_empty() && one.archived().is_empty());
     assert_eq!(one.named(0), Some(&local("s3")));
     assert_eq!(one.named(3), None);
+    // A record that a query repeats stays one there (`SubjectFinds::check_name`).
+    use crate::report::query_bioseq::Named;
+    assert!(matches!(one.check_name(0), Some(Named::Twin(id)) if *id == local("s3")));
+    assert!(matches!(set.of_one(1).check_name(0), Some(Named::Record(_))));
     assert_eq!(set.of_one(1).named(0), Some(&local("s1")));
     for subject in [0, 2, 4, usize::MAX] {
         let none = set.of_one(subject);

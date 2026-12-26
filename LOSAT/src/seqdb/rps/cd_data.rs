@@ -35,8 +35,10 @@ struct CdFile {
 }
 
 impl CdFile {
-    /// Opens `<base><extension>`: NCBI's errors for a file that cannot be mapped and for a wrong
-    /// magic number; an empty (0-byte) file (NCBI dereferences a null mapping and crashes) is
+    /// Opens `<base><extension>`: NCBI's errors for a file that cannot be mapped (a path that is
+    /// not a regular file among them, `FreqSource::open`) and for a wrong magic number; an empty
+    /// (0-byte) file, readable or not (NCBI does not open it, then dereferences a null mapping
+    /// and crashes), is
     /// LOSAT's refusal. For a 1-to-3-byte file, POSIX mmap zero-fills the remainder of the last
     /// page so NCBI's 4-byte `magic_number` read is defined; LOSAT zero-pads the available bytes
     /// to 4 and applies the same magic check. The profile count and offset table are read only
@@ -60,12 +62,17 @@ impl CdFile {
                 .concat(),
             )
         };
-        let source = FreqSource::open(&PathBuf::from(path)).map_err(|_| map_error())?;
+        let empty = || {
+            RpsOpenError::Refused(format!(
+                "a profile database whose {extension} file is empty (NCBI BLAST+ crashes on a null mapping) is not supported by LOSAT's {program}"
+            ))
+        };
+        let Some(source) = FreqSource::open(&PathBuf::from(path)).map_err(|_| map_error())? else {
+            return Err(empty());
+        };
         let len = source.len().map_err(|_| map_error())? as u64;
         if len == 0 {
-            return Err(RpsOpenError::Refused(format!(
-                "a profile database whose {extension} file is empty (NCBI BLAST+ crashes on a null mapping) is not supported by LOSAT's {program}"
-            )));
+            return Err(empty());
         }
         let mut magic_bytes = [0u8; 4];
         let to_read = usize::try_from(len.min(4)).unwrap_or(4);

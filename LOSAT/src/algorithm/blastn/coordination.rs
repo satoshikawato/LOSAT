@@ -779,6 +779,37 @@ pub(crate) fn apply_dust_masking<L: QueryLetters + ?Sized>(
     }
 }
 
+/// DUST as the search reads its queries' letters (`apply_dust_masking`), for one query asked
+/// alone: the queries of a batch that share an accession under two Seq-ids, which it may bind to
+/// one Bioseq (`query_batch::QueryScopes::bind_dusted`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DustReading {
+    params: (u32, usize, usize),
+    minus: bool,
+}
+
+impl DustReading {
+    /// The reading of a search with the arguments `args`, whose `-dust` is read
+    /// (`BlastnArgs::resolve_dust`); `None` without DUST.
+    pub(crate) fn of(args: &BlastnArgs) -> Option<Self> {
+        Some(Self {
+            params: args.dust.params()?,
+            minus: QueryStrand::from_option(&args.strand) == QueryStrand::Minus,
+        })
+    }
+
+    /// Whether DUST masks one of `letters`, a query's searched interval.
+    pub(crate) fn masks(self, letters: &[u8]) -> bool {
+        let (level, window, linker) = self.params;
+        let masker = crate::utils::dust::DustMasker::new(level, window, linker);
+        let masked = match self.minus {
+            true => masker.mask_sequence(&super::lookup::reverse_complement(letters)),
+            false => masker.mask_sequence(letters),
+        };
+        !masked.is_empty()
+    }
+}
+
 /// Build lookup tables based on configuration. `x_keep`: the batch loop's keep of
 /// LOSAT_X_MBLUTKEEP for the megablast table (`lookup::x_mb_lut_keep`), `None` elsewhere.
 pub(crate) fn build_lookup_tables<R: InputRecord>(

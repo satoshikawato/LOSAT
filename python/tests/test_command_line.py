@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from conftest import CASES, fasta
-from pylosat import Search, SearchError, Sequences
+from pylosat import InputError, Search, SearchError, Sequences
 
 COLUMNS = (
     "qaccver saccver length mismatch gapopen qstart qend sstart send score nident positive "
@@ -244,6 +244,138 @@ def test_a_query_record_that_the_reader_refuses_ends_the_search_in_its_batch(
     with pytest.raises(SearchError) as run:
         search.run(*inputs)
     assert run.value.message_bytes == written.value.message_bytes
+
+
+WARNING = b"Warning: [blastp] Examining 5 or more matches is recommended\n"
+
+
+@pytest.fixture
+def later_batch_error(many_batches, losat_exit, tmp_path):
+    """A blastp search that fails in its last query batch, whose last record the reader refuses,
+    after the reports of the batches before; its options post a warning first. The search, its
+    inputs, and the command line's exit status, stdout and stderr with `-outfmt 6` and 7."""
+    query_file, subject = many_batches
+    query = tmp_path / "query.faa"
+    query.write_bytes(Path(query_file).read_bytes() + b">bad\nACGTAC%%%%\n")
+    words = ("-query", str(query), "-subject", subject, "-max_target_seqs", "1")
+    written = {outfmt: losat_exit("blastp", *words, "-outfmt", outfmt) for outfmt in ("6", "7")}
+    for status, stdout, stderr in written.values():
+        assert status != 0
+        assert stdout, "the reports of the batches before the error"
+        assert stderr.startswith(WARNING)
+    search = Search("blastp", max_target_seqs=1)
+    inputs = (Sequences.from_fasta(query), Sequences.from_fasta(subject))
+    return search, inputs, words, written
+
+
+def test_an_error_after_the_first_reports_carries_them_and_the_diagnostics(later_batch_error):
+    # What the command line writes before it ends: the reports of the batches before the error
+    # on standard output, its warning and then the error on standard error.
+    search, inputs, _, written = later_batch_error
+    with pytest.raises(SearchError) as raised:
+        search.run(*inputs, outfmt=["6", "7"])
+    error = raised.value
+    assert error.reports == [(outfmt, stdout) for outfmt, (_, stdout, _) in written.items()]
+    for _, _, stderr in written.values():
+        assert error.diagnostics_bytes + error.message_bytes == stderr
+    assert error.output_bytes == b""
+
+
+def test_an_error_of_a_report_in_a_file_carries_the_diagnostics(
+    later_batch_error, losat_exit, tmp_path
+):
+    search, inputs, words, _ = later_batch_error
+    out = tmp_path / "command_line.tsv"
+    status, stdout, stderr = losat_exit("blastp", *words, "-outfmt", "6", "-out", str(out))
+    assert (status != 0, stdout) == (True, b"")
+    with pytest.raises(SearchError) as raised:
+        search.run_to_file(*inputs, outfmt="6", path=tmp_path / "library.tsv")
+    assert (tmp_path / "library.tsv").read_bytes() == out.read_bytes()
+    error = raised.value
+    assert error.diagnostics_bytes + error.message_bytes == stderr
+    assert (error.output_bytes, error.reports) == (b"", [])
+
+
+def test_an_error_of_a_later_batch_carries_what_its_batch_wrote(later_batch_error):
+    # A step's error carries what its own batch wrote before it; the batches before gave theirs,
+    # and together they are the command line's standard error before its error. `Search.run`
+    # without reports holds the whole call's.
+    search, inputs, _, written = later_batch_error
+    _, _, stderr = written["6"]
+    seen = []
+    with pytest.raises(SearchError) as raised:
+        for batch in search.batches(*inputs):
+            seen.append(batch)
+    assert seen, "the batches before the error"
+    error = raised.value
+    before = b"".join(batch.diagnostics_bytes for batch in seen)
+    assert before.startswith(WARNING)
+    assert before + error.diagnostics_bytes + error.message_bytes == stderr
+    assert (error.output_bytes, error.reports) == (b"", [])
+    with pytest.raises(SearchError) as typed:
+        search.run(*inputs)
+    assert typed.value.diagnostics_bytes + typed.value.message_bytes == stderr
+    assert (typed.value.output_bytes, typed.value.reports) == (b"", [])
+
+
+def test_an_error_before_any_output_carries_empty_bytes(losat_exit, tmp_path):
+    # A first query batch without a query: the command line writes no report and the error alone.
+    query = tmp_path / "query.faa"
+    query.write_bytes(b"\n; a comment\n\n")
+    subject = fasta("outfmt0/e2e_many_subject.faa")
+    status, stdout, stderr = losat_exit(
+        "blastp", "-query", str(query), "-subject", subject, "-outfmt", "6"
+    )
+    assert (status != 0, stdout) == (True, b"")
+    search = Search("blastp")
+    inputs = (Sequences.from_fasta(query), Sequences.from_fasta(subject))
+    with pytest.raises(SearchError) as reported:
+        search.run(*inputs, outfmt="6")
+    assert reported.value.reports == [("6", b"")]
+    with pytest.raises(SearchError) as typed:
+        search.run(*inputs)
+    with pytest.raises(SearchError) as in_file:
+        search.run_to_file(*inputs, outfmt="6", path=tmp_path / "library.tsv")
+    with pytest.raises(SearchError) as batches:
+        next(search.batches(*inputs))
+    for raised in (reported, typed, in_file, batches):
+        error = raised.value
+        assert (error.diagnostics_bytes, error.output_bytes) == (b"", b"")
+        assert error.message_bytes == stderr
+    for raised in (typed, in_file, batches):
+        assert raised.value.reports == []
+    # An input that is not read fails before the search: nothing written, and each requested
+    # report empty.
+    missing = str(tmp_path / "missing.faa")
+    status, stdout, _ = losat_exit("blastp", "-query", missing, "-subject", subject, "-outfmt", "6")
+    assert (status != 0, stdout) == (True, b"")
+    with pytest.raises(InputError) as unread:
+        search.run(Sequences.from_fasta(missing), inputs[1], outfmt=["6", "7"])
+    error = unread.value
+    assert (error.diagnostics_bytes, error.output_bytes) == (b"", b"")
+    assert error.reports == [("6", b""), ("7", b"")]
+
+
+def test_an_input_that_is_not_read_fails_as_the_command_line(losat_exit, tmp_path):
+    # The command line reads its subjects before it opens its query, and writes nothing before
+    # that error (the warning of `-max_target_seqs 1` comes after its inputs are read): a subject
+    # that does not open, or whose record the reader refuses, is the error where both fail.
+    subject = fasta("outfmt0/e2e_many_subject.faa")
+    missing, unread = str(tmp_path / "missing.faa"), str(tmp_path / "unread.faa")
+    bad = tmp_path / "bad.faa"
+    bad.write_bytes(b">bad\nMKT%%%%\n")
+    search = Search("blastp", max_target_seqs=1)
+    for query, subject_input in ((missing, unread), (missing, str(bad)), (missing, subject)):
+        status, stdout, stderr = losat_exit(
+            "blastp", "-query", query, "-subject", subject_input, "-max_target_seqs", "1"
+        )
+        assert (status, stdout) == (1, b"")
+        inputs = (Sequences.from_fasta(query), Sequences.from_fasta(subject_input))
+        with pytest.raises(InputError) as raised:
+            search.run(*inputs, outfmt="6")
+        error = raised.value
+        assert (error.diagnostics_bytes, error.output_bytes) == (b"", b"")
+        assert error.message_bytes == stderr.rstrip(b"\n")
 
 
 def test_a_query_of_comment_lines_only_fails_as_the_command_line(losat_fails, tmp_path):

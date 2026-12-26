@@ -19,13 +19,12 @@ use super::{SeqDbAssert, SeqDbError};
 /// GI-mask data file of a volume that is not found, which NCBI maps by the empty name
 /// (`gi_mask::GiMaskFiles::open`).
 pub(super) fn not_a_file(path: &[u8]) -> Vec<u8> {
-    [
-        b"To be memory mapped the file must exist: '".as_slice(),
-        path,
-        b"'",
-    ]
-    .concat()
+    [NOT_A_FILE_PREFIX.as_bytes(), path, b"'"].concat()
 }
+
+/// The start of [`not_a_file`]'s message, before the path (also the key of its place in
+/// `seqdb::DATABASE_ERROR_SITES`).
+pub(super) const NOT_A_FILE_PREFIX: &str = "To be memory mapped the file must exist: '";
 
 /// Why NCBI's OID list of the alias files cannot be built: the error of an OID list file, or
 /// LOSAT's refusal where NCBI crashes.

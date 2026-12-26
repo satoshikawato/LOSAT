@@ -2095,7 +2095,8 @@ pub(super) fn prefetch_reported_subjects(
                                             )
                                         }),
                                         |rank| titles.parsed_subject(rank),
-                                        hit_loads,
+                                        // In the scope of the query's batch.
+                                        hit_loads.in_report(query),
                                         joins_copies,
                                         ends_on_throw,
                                     );
@@ -6395,17 +6396,15 @@ pub(super) fn report_values<'a>(
                     .map_or(0, |counts| counts.iter().sum())
         })
     };
-    // The prefetch reads the subjects of the batch's results before the cut, as the count;
-    // deltablast's one prefetch of a batch fails at another call's too
-    // (`BlastpReports::batch_others`).
+    // The prefetch reads the subjects of the batch's results before the cut, as the count, but
+    // not one that the batch's scope finds as a query (`ListedTitles::prefetch_fails`, after the
+    // finds of `resolve_seen_queries`); deltablast's one prefetch of a batch fails at another
+    // call's too (`BlastpReports::batch_others`).
     let fails = |span: Range<usize>| {
         setup.reports.batch_others.prefetch_fails
-            || listed_titles.as_ref().is_some_and(|titles| {
-                crate::algorithm::common::database::BatchPrefetch::prefetch_fails_among(
-                    database::ListedTitles::reported_ranks(&hit_lists[span])
-                        .map(|rank| titles.parsed_subject(rank)),
-                )
-            })
+            || listed_titles
+                .as_ref()
+                .is_some_and(|titles| titles.prefetch_fails(&hit_lists[span.clone()], span))
     };
     let batches_of = |format| {
         crate::algorithm::common::database::BatchPrefetch::at(

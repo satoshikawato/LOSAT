@@ -54,7 +54,6 @@ use crate::algorithm::blastp::encoding::EncodedProtein;
 use crate::algorithm::blastp::hsp::{BlastCompoHeap, BlastpHitList};
 use crate::algorithm::blastp::x_prelim_compact::{x_expanded_lists, XPrelimHsp};
 use crate::algorithm::blastp::{tabular, x_query_blocks, x_seed_fused, x_ungapped_sent};
-use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::x_bpclut_on;
 use crate::algorithm::tblastx::lookup::QueryContext;
 use crate::algorithm::tblastx::translation::QueryFrame;
 use crate::api::local_blast::ReportOutputs;
@@ -536,11 +535,6 @@ pub(super) fn call_lookup(
     } else {
         None
     };
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2746-2748
-    // Exact blastp (`AaLookupTable`) builds no compressed table: LOSAT_X_BPCLUT does not act.
-    if matches!(args.lookup_table_type, BlastpLookupTableType::AaLookupTable) && x_bpclut_on() {
-        crate::utils::xreach::x_reach!("LOSAT_X_BPCLUT", false);
-    }
     let (lookup, mut contexts) = match args.lookup_table_type {
         // rpsblast: the queries' contexts; the search scans with the database's prebuilt table
         // (`rps_hooks::rps_contexts`).
@@ -712,8 +706,9 @@ pub(super) struct BlastpDbExtent<'a> {
     /// (`BLAST_GapAlignSetUp`): `total_db_len` and `num_subjects`, or an RPS search's first unit's
     /// without `x_AdjustDbSize`'s `DbSeqNum`.
     pub(super) setup_numbers: (i64, i32),
-    /// rpsblast: the search units of the database (`rps_hooks::with_units`, line RG D1a-4), whose
-    /// first unit's numbers these are (`rps_hooks::RpsSetup`) and whose search reads each unit's.
+    /// rpsblast: the search units of the database (built at `BlastpDatabase::read_at_formatter`,
+    /// line RG D1a-4), whose first unit's numbers these are (`rps_hooks::RpsSetup`) and whose
+    /// search reads each unit's.
     pub(super) rps_units: Option<&'a crate::algorithm::rps_search::volumes::RpsUnits>,
 }
 
@@ -740,8 +735,9 @@ pub(super) fn db_extent<'a>(
             .sum::<i64>(),
         Some(database) => database.total_letters(),
     };
-    // rpsblast: the search units of the database (`rps_hooks::with_units`, line RG D1a-4), whose
-    // first unit's numbers the set-up reads in place of the database's (`rps_hooks::RpsSetup`).
+    // rpsblast: the search units of the database (built at `BlastpDatabase::read_at_formatter`,
+    // line RG D1a-4), whose first unit's numbers the set-up reads in place of the database's
+    // (`rps_hooks::RpsSetup`).
     let rps_units = database
         .filter(|_| args.rps_search.is_some())
         .and_then(BlastpDatabase::rps_units);
@@ -888,35 +884,41 @@ fn check_setup_count(args: &ResolvedBlastpArgs, setup_numbers: (i64, i32)) -> Re
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:969-980
-/// Whether the setup of the call's first searched batch fails with NCBI's
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:982-987 (cited at
+// `RpsUnit::setup_error`)
+/// NCBI's engine error of the setup of the call's first searched batch, where it fails:
 /// `stats::setup::SUBJECT_LENGTH_TOO_SHORT` (`setup_subject_length` of the extent's setup
-/// numbers; rpsblast: every unit's, `RpsUnit::setup_subject_length`, one owner with rpstblastn's,
-/// the first unit's numbers being the set-up's), after LOSAT's refusal of its division by a count
-/// of 0 (`check_setup_count`): both only where a query of the call is valid (`any_valid`), as NCBI
-/// meets them in a batch (`CLocalBlast::Run`, cited at `setup_count_refused`). The checks read
-/// the subjects alone.
+/// numbers), or rpsblast's error of a unit (`RpsUnits::setup_error`, one owner with rpstblastn's:
+/// that length, then the hit-saving parameters of `-sum_stats true`, `RpsSearch::sum_stats`; the
+/// first unit's numbers are the set-up's), after LOSAT's refusal of its division by a count of 0
+/// (`check_setup_count`): all only where a query of the call is valid (`any_valid`), as NCBI meets
+/// them in a batch (`CLocalBlast::Run`, cited at `setup_count_refused`). The checks read the
+/// subjects alone.
 pub(super) fn setup_fails(
     args: &ResolvedBlastpArgs,
     extent: &BlastpDbExtent<'_>,
     any_valid: bool,
-) -> Result<bool> {
+) -> Result<Option<&'static str>> {
     if !any_valid {
-        return Ok(false);
+        return Ok(None);
     }
     let (setup_total, setup_count) = extent.setup_numbers;
     check_setup_count(args, extent.setup_numbers)?;
     let gumbel = args.has_gumbel();
-    Ok(extent.rps_units.map_or_else(
-        || {
-            crate::stats::setup::setup_subject_length(
-                setup_total,
-                setup_count,
-                gumbel.then_some((extent.cutoff_subject_length, false)),
-            )
-            .is_none()
-        },
-        |units| units.subject_length_too_short(gumbel),
-    ))
+    Ok(match extent.rps_units {
+        Some(units) => units.setup_error(
+            gumbel,
+            args.rps_search.as_ref().is_some_and(|rps| rps.sum_stats),
+            true,
+        ),
+        None => crate::stats::setup::setup_subject_length(
+            setup_total,
+            setup_count,
+            gumbel.then_some((extent.cutoff_subject_length, false)),
+        )
+        .is_none()
+        .then_some(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT),
+    })
 }
 
 /// What `call_search_spaces`, `prelim_cutoffs` and `subject_parameters` read of `run_call`: each
@@ -1529,9 +1531,9 @@ pub(super) fn prelim_sinks(
 }
 
 /// The shape of the call's scan (`scan_shape`): the X-drop of each context's ungapped extensions,
-/// the window, the word size, the query of the inlined two-hit extension (LOSAT_X_BPUNGAPSENT),
-/// the offset array's and the diagonal table's sizes, the interval tree's query span, and the
-/// subjects' scan ranges of `-lcase_masking`.
+/// the window, the word size, the query of the inlined two-hit extension (LOSAT_X_BPUNGAPSENT,
+/// for every lookup table), the offset array's and the diagonal table's sizes, the interval
+/// tree's query span, and the subjects' scan ranges of `-lcase_masking`.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:110-112
 pub(super) struct BlastpScanShape<'a> {
@@ -1620,25 +1622,22 @@ pub(super) fn scan_shape<'a>(
     let window = args.window_size;
     let word_size = lookup.word_length();
     // EXPERIMENT (LOSAT_X_BPUNGAPSENT): this block made ready for the inlined two-hit extension of
-    // the fused loop (`x_ungapped_sent.rs`); None when the switch is off or a check fails. Another
-    // matrix than BLOSUM62 scores with its own byte table (`XSentQuery::new_of`, item SC2c).
+    // the fused loops of every lookup table and word size (`x_ungapped_sent.rs`); None when the
+    // switch is off or a correctness check fails (a code >= 32, an X-drop outside 1..=127, a block
+    // over `i32::MAX / 16` letters). Another matrix than BLOSUM62 scores with its own byte table
+    // (`XSentQuery::new_of`, item SC2c), with a block bound of `i32::MAX / 32` letters and a
+    // word no longer than the table takes.
     // EXPERIMENT (LOSAT_X_BPQBLOCK): none where the preliminary stage runs in blocks (`x_blocks`):
     // each block's call makes its own.
     let x_ungap_sent = if x_blocks.is_some() {
         None
     } else if args.scoring.matrix == ScoringMatrix::Blosum62 {
-        x_ungapped_sent::XSentQuery::new(
-            concatenated_query,
-            &x_dropoff_per_context,
-            word_size,
-            args.word_size,
-        )
+        x_ungapped_sent::XSentQuery::new(concatenated_query, &x_dropoff_per_context, args.word_size)
     } else {
         x_ungapped_sent::XSentQuery::new_of(
             args.scoring.matrix,
             concatenated_query,
             &x_dropoff_per_context,
-            word_size,
             args.word_size,
         )
     };

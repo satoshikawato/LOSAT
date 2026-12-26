@@ -1277,6 +1277,48 @@ fn accession_to_oids_v4(lookup: &IdLookup, id: &[u8]) -> Result<Vec<u32>, Stop> 
         .ok_or_else(|| Stop::Ncbi(ID_OVERFLOWS.to_string()))
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:279-296
+/// A word of a batch line's format (`id [range] [minus] [algo]`) as `x_ModifyConfigForBatchEntry`
+/// reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FormatWord<'a> {
+    /// A word with a `-`: the range, where it reads as one.
+    Range(&'a [u8]),
+    /// `minus` (in any case) of a nucleotide database: the minus strand.
+    Minus,
+    /// Any other word: the mask algorithm id that `NStr::StringToNonNegativeInt` reads, -1 for a
+    /// word that is not a non-negative number (which the run does not check).
+    MaskAlgo(i32),
+}
+
+/// The words of a batch line's `format` (`NStr::Split` on spaces and tabs), on a database of
+/// proteins (`protein`) or nucleotides: the one reader of the format, for the run
+/// (`modify_config_for_batch_entry`) and for the `-logfile` check (`format_checks_mask_algo`).
+fn format_words(format: &[u8], protein: bool) -> impl Iterator<Item = FormatWord<'_>> {
+    format
+        .split(|&byte| byte == b' ' || byte == b'\t')
+        .filter(|word| !word.is_empty())
+        .map(move |word| {
+            if word.contains(&b'-') {
+                FormatWord::Range(word)
+            } else if !protein && word.eq_ignore_ascii_case(b"minus") {
+                FormatWord::Minus
+            } else {
+                FormatWord::MaskAlgo(string_to_non_negative_int(word))
+            }
+        })
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:258-269
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:456-460
+/// Whether the run checks a mask algorithm of the batch line's `format` against the database
+/// (`s_IsMaskAlgoIdValid` with an id of 0 or more), which skips the line where the database lacks
+/// it; with `-get_dups` it does so before it looks the line's id up. The same on either molecule
+/// type: `minus` is the strand of a nucleotide database and the id -1 of a protein one.
+fn format_checks_mask_algo(format: &[u8]) -> bool {
+    format_words(format, true).any(|word| matches!(word, FormatWord::MaskAlgo(id) if id >= 0))
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:382-386
 /// Splits the raw bytes of an `-entry_batch` or `-ipg_batch` file into `(id, format)` pairs
 /// (`NStr::SplitInTwo` on spaces and tabs, skipping blank lines and keeping any platform `\r`).
@@ -1350,6 +1392,18 @@ pub(crate) struct EntryKinds {
 }
 
 impl EntryKinds {
+    /// No kind (the `Default`, as a constant).
+    pub(crate) const NONE: Self = Self {
+        string: false,
+        gi: false,
+        ti: false,
+        pig: false,
+        oid: false,
+        numeric: false,
+        numeric_label: false,
+        ti_string_fallback: false,
+    };
+
     /// Conservative set for a batch input that cannot be pre-read (stdin or non-regular file).
     pub(crate) const ALL: Self = Self {
         string: true,
@@ -1376,29 +1430,123 @@ impl EntryKinds {
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:183-210
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:870-893
-/// Records the ISAM kinds that looking up `id` in `blastdbcmd` may consult. An id whose
-/// simplification throws records none of its own (`gnl|BL_ORD_ID|0`, whose tag `0` stays text:
-/// a version 4 lookup stops at it, a version 5 one skips it; NCBI 2.17.0, line WQA D35).
-fn note_entry_id(kinds: &mut EntryKinds, id: &[u8]) {
+/// Records the ISAM kinds that looking up `id` in `blastdbcmd` may consult; whether its
+/// simplification throws (`seqdb_simplify_accession`, the one that `accession_to_oids_v4` makes):
+/// such an id records none of its own kinds (`gnl|BL_ORD_ID|0`, whose tag `0` stays text: a
+/// version 4 lookup stops the run at it, a version 5 one skips it; NCBI 2.17.0, line WQA D35).
+fn note_entry_id(kinds: &mut EntryKinds, id: &[u8]) -> bool {
     if numeric_target(id).is_some() {
         kinds.gi = true;
         kinds.numeric = true;
-        return;
+        return false;
     }
     if numeric_target(&preprocess_accession_for_v5(id)).is_some() {
         kinds.gi = true;
         kinds.numeric_label = true;
     }
-    if let Ok(simplified) = seqdb_simplify_accession(id) {
-        match simplified.id_type {
-            SeqDbIdType::String => kinds.string = true,
-            SeqDbIdType::Gi => kinds.gi = true,
-            SeqDbIdType::Ti => {
-                kinds.ti = true;
-                kinds.ti_string_fallback = true;
+    let Ok(simplified) = seqdb_simplify_accession(id) else {
+        return true;
+    };
+    match simplified.id_type {
+        SeqDbIdType::String => kinds.string = true,
+        SeqDbIdType::Gi => kinds.gi = true,
+        SeqDbIdType::Ti => {
+            kinds.ti = true;
+            kinds.ti_string_fallback = true;
+        }
+        SeqDbIdType::Pig => kinds.pig = true,
+        SeqDbIdType::Oid => kinds.oid = true,
+    }
+    false
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:233-247
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:399-407
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:441-485
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1362-1376
+/// The id kinds that a `blastdbcmd` `-entry` or `-entry_batch` request looks up, in the order of
+/// its ids (line WQA D35, row D35-ORD0). A version 5 volume looks every id up (one whose
+/// simplification throws is skipped there); a version 4 lookup stops the run at the first such id
+/// (`accession_to_oids_v4`), so a version 4 volume looks up the ids before it alone, and reaches
+/// what they find where the run writes each id's sequences before it looks the next one up
+/// (`-entry`, `-entry_batch` with `-get_dups`); `-entry_batch` without `-get_dups` looks every id
+/// up before it writes any, so there it reaches none (`DbUse::volume_can_yield_entries`). Line by
+/// line (`-get_dups`) the run checks a line's mask algorithm before it looks its id up, and skips
+/// the line where the database lacks it (`modify_config_for_batch_entry`): there a throwing id
+/// stops nothing (review r1 M-1 of PR #2317).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct EntryLookups {
+    /// The kinds of every id: what a version 5 volume looks up.
+    pub(crate) all: EntryKinds,
+    /// The kinds of the ids before the first whose simplification throws: what a version 4
+    /// volume looks up where the run looks every id up before it writes any (`-entry_batch`
+    /// without `-get_dups`).
+    pub(crate) v4: EntryKinds,
+    /// Whether one of the ids throws in a version 4 lookup.
+    pub(crate) v4_throws: bool,
+    /// The kinds of the ids before the first whose simplification throws on a line that the run
+    /// surely looks up: what a version 4 volume looks up, and reaches, where the run takes the ids
+    /// one by one (`-entry`, `-entry_batch -get_dups`). A line whose format names a mask algorithm
+    /// (`format_checks_mask_algo`) is skipped before its lookup where the database lacks the
+    /// algorithm, which the check does not read: its id does not end these (each id after it is
+    /// counted, never fewer than the run looks up).
+    pub(crate) v4_by_line: EntryKinds,
+    /// Whether one of the ids throws on a line that the run surely looks up: the end of
+    /// `v4_by_line`.
+    v4_by_line_throws: bool,
+}
+
+impl EntryLookups {
+    /// No id (the `Default`, as a constant).
+    pub(crate) const NONE: Self = Self {
+        all: EntryKinds::NONE,
+        v4: EntryKinds::NONE,
+        v4_throws: false,
+        v4_by_line: EntryKinds::NONE,
+        v4_by_line_throws: false,
+    };
+
+    /// An input that the check cannot read before the run (the standard input, a file that is not
+    /// a regular one): every kind on either version.
+    pub(crate) const ALL: Self = Self {
+        all: EntryKinds::ALL,
+        v4: EntryKinds::ALL,
+        v4_throws: false,
+        v4_by_line: EntryKinds::ALL,
+        v4_by_line_throws: false,
+    };
+
+    /// The lookups of `lines`, each an id and the format of its batch line (empty for `-entry`),
+    /// in their order.
+    fn of<'a>(lines: impl IntoIterator<Item = (&'a [u8], &'a [u8])>) -> Self {
+        let mut lookups = Self::default();
+        for (id, format) in lines {
+            let mut kinds = EntryKinds::default();
+            let throws = note_entry_id(&mut kinds, id);
+            lookups.all.merge(kinds);
+            if !lookups.v4_throws {
+                lookups.v4.merge(kinds);
+                lookups.v4_throws = throws;
             }
-            SeqDbIdType::Pig => kinds.pig = true,
-            SeqDbIdType::Oid => kinds.oid = true,
+            if !lookups.v4_by_line_throws {
+                lookups.v4_by_line.merge(kinds);
+                lookups.v4_by_line_throws = throws && !format_checks_mask_algo(format);
+            }
+        }
+        lookups
+    }
+
+    /// Takes in the lookups of another input of the request (`DbUse::with_entry_batch`, the
+    /// standard input's [`EntryLookups::ALL`]).
+    pub(crate) fn merge(&mut self, other: Self) {
+        self.all.merge(other.all);
+        if !self.v4_throws {
+            self.v4.merge(other.v4);
+            self.v4_throws = other.v4_throws;
+        }
+        if !self.v4_by_line_throws {
+            self.v4_by_line.merge(other.v4_by_line);
+            self.v4_by_line_throws = other.v4_by_line_throws;
         }
     }
 }
@@ -1409,13 +1557,9 @@ fn entry_ids(entry: &[u8]) -> impl Iterator<Item = &[u8]> {
     entry.split(|&byte| byte == b',')
 }
 
-/// The id kinds of a comma-separated `-entry` argument (excluding `-entry all`).
-pub(crate) fn entry_kinds(entry: &[u8]) -> EntryKinds {
-    let mut kinds = EntryKinds::default();
-    for query in entry_ids(entry) {
-        note_entry_id(&mut kinds, query);
-    }
-    kinds
+/// The id lookups of a comma-separated `-entry` argument (excluding `-entry all`), in its order.
+pub(crate) fn entry_lookups(entry: &[u8]) -> EntryLookups {
+    EntryLookups::of(entry_ids(entry).map(|id| (id, &b""[..])))
 }
 
 /// What the `-logfile` check can read of an `-entry_batch` file (`batch_file_ids`).
@@ -1424,12 +1568,12 @@ enum BatchIds {
     Missing,
     /// The standard input or a file that is not a regular one, which the run alone reads.
     Unread,
-    /// The ids of its lines (`split_batch_lines`).
-    Ids(Vec<Vec<u8>>),
+    /// The id and the format of each of its lines (`split_batch_lines`).
+    Lines(Vec<(Vec<u8>, Vec<u8>)>),
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:375-386
-/// The ids of the `-entry_batch` file `file` where it is a regular file on disk.
+/// The lines of the `-entry_batch` file `file` where it is a regular file on disk.
 fn batch_file_ids(file: &OsStr) -> BatchIds {
     if file.is_empty() || file == "-" {
         return BatchIds::Unread;
@@ -1444,28 +1588,21 @@ fn batch_file_ids(file: &OsStr) -> BatchIds {
     let Ok(bytes) = std::fs::read(path) else {
         return BatchIds::Unread;
     };
-    BatchIds::Ids(
-        split_batch_lines(&bytes)
-            .into_iter()
-            .map(|(id, _)| id)
-            .collect(),
-    )
+    BatchIds::Lines(split_batch_lines(&bytes))
 }
 
-/// The id kinds of an `-entry_batch` file when it is a regular file on disk; returns
-/// [`EntryKinds::ALL`] for stdin or non-regular files (read once), and empty when the path does
+/// The id lookups of an `-entry_batch` file when it is a regular file on disk, in its order;
+/// [`EntryLookups::ALL`] for stdin or non-regular files (read once), and none when the path does
 /// not exist (the run stops before any lookup).
-pub(crate) fn entry_batch_kinds(file: &OsStr) -> EntryKinds {
+pub(crate) fn entry_batch_lookups(file: &OsStr) -> EntryLookups {
     match batch_file_ids(file) {
-        BatchIds::Missing => EntryKinds::default(),
-        BatchIds::Unread => EntryKinds::ALL,
-        BatchIds::Ids(ids) => {
-            let mut kinds = EntryKinds::default();
-            for id in &ids {
-                note_entry_id(&mut kinds, id);
-            }
-            kinds
-        }
+        BatchIds::Missing => EntryLookups::default(),
+        BatchIds::Unread => EntryLookups::ALL,
+        BatchIds::Lines(lines) => EntryLookups::of(
+            lines
+                .iter()
+                .map(|(id, format)| (id.as_slice(), format.as_slice())),
+        ),
     }
 }
 
@@ -1497,7 +1634,9 @@ pub(crate) fn bare_number_misses_gis(
     match batch.map(batch_file_ids) {
         None | Some(BatchIds::Missing) => {}
         Some(BatchIds::Unread) => return true,
-        Some(BatchIds::Ids(ids)) => numbers.extend(ids.iter().filter_map(|id| numeric_target(id))),
+        Some(BatchIds::Lines(lines)) => {
+            numbers.extend(lines.iter().filter_map(|(id, _)| numeric_target(id)))
+        }
     }
     if numbers.is_empty() {
         return false;
@@ -1871,23 +2010,22 @@ impl Run<'_, '_, '_> {
         }
         config.range = NO_RANGE;
         config.filt_algo = -1;
-        for token in format
-            .split(|&byte| byte == b' ' || byte == b'\t')
-            .filter(|token| !token.is_empty())
-        {
-            if token.contains(&b'-') {
-                if let Ok(range) = parse_sequence_range_open_end(token) {
-                    config.range = range;
+        for word in format_words(format, self.source.dbtype_protein) {
+            match word {
+                FormatWord::Range(word) => {
+                    if let Ok(range) = parse_sequence_range_open_end(word) {
+                        config.range = range;
+                    }
                 }
-            } else if !self.source.dbtype_protein && token.eq_ignore_ascii_case(b"minus") {
-                config.strand_minus = true;
-            } else {
-                config.filt_algo = string_to_non_negative_int(token);
-                // A batch line comes after the output of the lines before it: the line goes
-                // through `post` (`cerr`'s tie).
-                if let Some(line) = invalid_mask_algo_id(self.source, config.filt_algo)? {
-                    self.post(&line)?;
-                    status = 1;
+                FormatWord::Minus => config.strand_minus = true,
+                FormatWord::MaskAlgo(id) => {
+                    config.filt_algo = id;
+                    // A batch line comes after the output of the lines before it: the line goes
+                    // through `post` (`cerr`'s tie).
+                    if let Some(line) = invalid_mask_algo_id(self.source, id)? {
+                        self.post(&line)?;
+                        status = 1;
+                    }
                 }
             }
         }

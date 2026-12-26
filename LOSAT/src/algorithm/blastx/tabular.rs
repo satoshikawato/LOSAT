@@ -38,8 +38,8 @@ use crate::report::serial::seqalign::{
     row_range_exception, std_seg_lengths_not_accurate, AlignRow,
 };
 use crate::report::tabular::{
-    coverage_percent, union_length, DeflineIds, QueryCoveragePerHsp, SubjectLookup, TabularField,
-    TabularHsp, TabularKind, TabularQuery, TabularRows, TabularSpec, TabularSubject,
+    coverage_percent, subject_covered_length, DeflineIds, QueryCoveragePerHsp, SubjectLookup,
+    TabularField, TabularHsp, TabularKind, TabularQuery, TabularRows, TabularSpec, TabularSubject,
     TabularTaxonomy, TabularWriter,
 };
 
@@ -702,8 +702,10 @@ pub(super) fn write_blastx_tabular(
                                     (start.min(end) as u64 - 1, start.max(end) as u64 - 1)
                                 }));
                             }
-                            group_qcovs =
-                                coverage_percent(union_length(&mut query_ranges), query_length);
+                            group_qcovs = coverage_percent(
+                                subject_covered_length(&mut query_ranges),
+                                query_length,
+                            );
                             group_qcovs
                         }
                         Some(crate::report::tabular::SubjectCoverage::Kept) => group_qcovs,
@@ -879,6 +881,7 @@ pub(super) fn write_blastx_tabular(
                                 accession_version: &catch_ids.ids[2],
                                 gi: catch_ids.gi,
                                 length: query_length,
+                                caught: true,
                             };
                             catch_subject = TabularSubject {
                                 length: if spec.reads_subject_bioseq() {

@@ -70,8 +70,8 @@
 //! HSPs, or where one query holds more than a quarter of the stage's HSPs and the loop can have
 //! look-ahead helpers (a long genome query: the helpers then do better than the queries). A
 //! traceback counts as one that can; a preliminary loop can when it is the owner's serial call over
-//! two look-ahead windows of hits or more in a batch with the look-ahead (`x_ahead_window_for`;
-//! with `LOSAT_X_BNQGANY=0` the quarter alone decides). It also stays on the diagnostic paths
+//! two look-ahead windows of hits, 32, or more (`x_ahead_window_for`; with `LOSAT_X_BNQGANY=0` the
+//! quarter alone decides). It also stays on the diagnostic paths
 //! (`-verbose`, LOSAT_DEBUG_BLASTN, BLEMIR_DEBUG, BLEMIR_DEBUG_WINDOW, LOSAT_DEBUG_COORDS, the
 //! trace of `utils/blastn_trace`), which print in the loop's order. Each task's tree has the ranges
 //! of the tree it stands in for and that tree's grid once the task's HSPs need that many cells,

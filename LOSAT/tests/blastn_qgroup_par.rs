@@ -14,15 +14,15 @@
 //! one query holds most of the HSPs. That the bytes equal NCBI's is the business of the blastn
 //! fixtures.
 //!
-//! `LOSAT_X_BNQGANY` (strict set) runs the same per-query stages for every subject: also the
-//! subjects that the pool searches in parallel and the chunks of a subject above 5 Mb searched as
-//! tasks. Its tests search `-subject` with four records of LC738868, a database of many sequences
+//! `LOSAT_X_BNQGANY` (strict set) extends them to every subject, also the subjects that the pool
+//! searches in parallel and the chunks of a subject above 5 Mb searched as tasks: the traceback per
+//! query, the preliminary loop per query from the hit at which another thread is idle. Its tests search `-subject` with four records of LC738868, a database of many sequences
 //! (LC738868, LC738874 in 20 records, random records with targets, copies of some targets), and
 //! databases with a random subject of 5,100,000 letters (two chunks), alone and with a short one:
 //! the report and standard error at 2, 4 and 16 threads, by default and with
 //! `LOSAT_X_BNQGANY=0` (at 4 threads also with `LOSAT_X_QGROUPPAR=0`), are those at one thread.
-//! `LOSAT_X_STATS` and `LOSAT_X_REACH` show that the new form ran by default and not with either
-//! switch `=0`.
+//! `LOSAT_X_STATS` and `LOSAT_X_REACH` show that the new form's stages ran by default (their
+//! preliminary loops cut or not, as threads were idle) and not with either switch `=0`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -689,8 +689,8 @@ fn a_long_subject_in_chunks_with_a_short_one() {
 // EXPERIMENT (LOSAT_X_BNQGANY): a database of the random subject of 5,100,000 letters alone, the
 // subject's targets as queries: megablast and dc-megablast give one thread's report. In one batch
 // at 4 threads the chunk tasks' preliminary stages could be cut for an idle thread by default
-// (`uncut=` and `cut=`; the switch's new side from the chunk tasks, its reference side from the one subject searched on the
-// owner) and not with `LOSAT_X_BNQGANY=0`, which marks no side.
+// (`uncut=` and `cut=`; the switch's new side from the chunk tasks, its reference side from the one
+// subject searched on the owner) and not with `LOSAT_X_BNQGANY=0`, which marks no side.
 #[test]
 fn a_long_subject_alone_in_chunks() {
     let (long, targets) = long_subject();

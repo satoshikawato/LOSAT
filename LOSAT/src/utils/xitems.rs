@@ -5,8 +5,8 @@
 //! of a linking call, `tblastx/x_work_board.rs`; the contexts of a BLASTX query batch that SEG filters
 //! and whose statistical blocks are computed, and the chunks of a split query that are set up,
 //! `blastx/query_setup.rs`, `blastx/parameters.rs`, `blastx/split.rs`; the queries of a BLASTN
-//! gapped stage and the tracebacks made ahead of its loop, `blastn/blast_engine/x_qgroup_par.rs`,
-//! `traceback_hsp.rs`, `traceback_list.rs`), whose results do not depend on the thread that runs
+//! gapped stage and the alignments made ahead of its loop, `blastn/blast_engine/x_qgroup_par.rs`,
+//! `prelim_hsp_list.rs`, `traceback_hsp.rs`, `traceback_list.rs`), whose results do not depend on the thread that runs
 //! them or on when it runs them. This file only chooses which thread runs which item, and when.
 //!
 //! # Why
@@ -39,8 +39,8 @@
 //!
 //! Lifetimes: an item set's closure borrows its owner's frame; the set holds it as a raw pointer
 //! that is read only for an index below the set's length, after a successful take, and the owner
-//! returns only when every taken index has run (`XSet::wait`, `XSet::close`). A helper job that starts after its
-//! owner returned finds no index left to take and reads nothing of the frame.
+//! returns only when every taken index has run (`XSet::wait`, `XSet::close`). A helper job that
+//! starts after its owner returned finds no index left to take and reads nothing of the frame.
 
 use std::any::Any;
 use std::cell::Cell;
@@ -211,7 +211,8 @@ struct XHelped {
 /// The set's helper job, one in the threads' queues at a time: a thread that runs it spawns the
 /// next while items are left, so idle threads join one after the other, and a set whose items its
 /// owner ran alone leaves one job behind, which ends at once. One item per job: a job that a thread
-/// runs inside a pool wait holds that thread for one item at most.
+/// runs inside a pool wait holds that thread for one item (of `x_beside`, up to its owner's whole
+/// loop).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")

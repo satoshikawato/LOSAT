@@ -5402,14 +5402,15 @@ Scheduling (each value computed by one thread with the original function; order 
   same lists. The owner loop stays (counted as `owner=`) where a stage has fewer than two queries with HSPs or one
   query holds more than a quarter of its HSPs and the loop can have look-ahead helpers (a long genome query: E. coli
   genomes against LC738868; a traceback always counts as such, a preliminary loop when it is its owner's serial call
-  over 32 hits or more in a batch with the look-ahead; with `LOSAT_X_BNQGANY=0` the quarter alone decides), on one
+  over 32 hits or more; with `LOSAT_X_BNQGANY=0` the quarter alone decides), on one
   thread, on the
   diagnostic paths (`-verbose`, `LOSAT_DEBUG_BLASTN`, `BLEMIR_DEBUG`, `BLEMIR_DEBUG_WINDOW`, `LOSAT_DEBUG_COORDS`, the
   blastn trace), which print in the loop's order, and, with `LOSAT_X_BNQGANY=0`, for chunks searched in parallel
   (subjects above 5 Mb; their traceback still runs per query) and with several subjects (the pool searches subjects).
-  In that loop's traceback the owner does not run other jobs of the pool either, at every setting of both switches: it
-  blocks for the slots of a speculative batch (`traceback_hsp::speculative_batch`) and, at the loop's end, for the
-  look-ahead helpers (`xahead::with_blocking_helpers`).
+  In that loop the owner does not run other jobs of the pool either, at every setting of both switches: it blocks for
+  the slots of a traceback's speculative batch (`traceback_hsp::speculative_batch`) and, at the end of the loop of
+  either stage, for the look-ahead helpers (`xahead::with_blocking_helpers`), each of which makes its scratch when it
+  joins and drops it when it leaves.
   With the switch on,
   the look-ahead and the speculative traceback (also for megablast) act only where the owner loop stays (in a
   preliminary stage of `LOSAT_X_BNQGANY` also until its cut). The chunk's ungapped hits are grouped by query in place
@@ -5463,9 +5464,11 @@ Scheduling (each value computed by one thread with the original function; order 
   stage is the owner loop over the whole list until another thread of the pool has nothing to do; the hits left then
   run per query (`prelim_hsp_list::cut_rest`), each query's tree filled first with the HSPs the loop has kept for it,
   or, where `LOSAT_X_QGROUPPAR`'s rule keeps the owner loop, in that loop to its end. The loop asks before each hit
-  (`blastn/blast_engine/x_ask.rs`; not when the list holds one query's hits): with look-ahead helpers, whether a
+  (`blastn/blast_engine/x_ask.rs`; not when the list holds one query's hits, or fewer than four queries' where the
+  loop has look-ahead helpers, since the rule of a quarter would keep the loop): with look-ahead helpers, whether a
   helper has claimed an index; without, whether another thread has taken the empty job that the owner posts to the
-  pool, at most one every 1 ms per thread and none while one waits (rayon's idle workers, the `-db` stream's waiters
+  pool, at most one every 1 ms per thread (a stage that ends sooner may not be cut; no result depends on it) and none
+  while one waits (rayon's idle workers, the `-db` stream's waiters
   and a thread that waits in a join take it). The threads that then take queries are of the same kind. A `-db`
   search's traceback
   (`database::traceback_listed`) runs them inside its parallel iterator over the listed sequences, in listed order.
@@ -5473,31 +5476,31 @@ Scheduling (each value computed by one thread with the original function; order 
   that runs it. The hit at which the loop is cut depends on timing and no result does: the HSPs kept for a query
   before the cut are all that its tree holds in the owner loop, in the same order, so each hit left meets the same
   answer, and the purge that follows sorts stably by context first. No deadlock: the owner of a per-query stage, a
-  speculative batch or a traceback's look-ahead blocks only for items that other threads have taken; those make no
+  speculative batch or a loop's look-ahead blocks only for items that other threads have taken; those make no
   pool call and wait for nothing, except the look-ahead helpers (`utils/xahead.rs`), which end with their owner's
-  loop, and that loop never waits on the pool. A preliminary loop waits for its look-ahead helpers in the pool, where
-  its thread may run another of these jobs. The switch acts only within
+  loop, and that loop never waits on the pool. The switch acts only within
   `LOSAT_X_QGROUPPAR`'s gate (2+ threads, a search pool, not the diagnostic paths: the batch's `x_qgroup_batch`): with
   `LOSAT_X_BNQGANY=0` or `LOSAT_X_QGROUPPAR=0` the subjects searched in parallel and the chunk tasks keep the owner
   loop to its end (with `LOSAT_X_BNQGANY=0` a subject above 5 Mb searched alone still runs its traceback per query).
   Two things do not follow the switch: each thread in `x_qgroup_par::run` makes its state (tree, alignment scratch)
-  when it takes its first query, and the waits of a traceback (`x_qgroup_par::run`, the speculative batch, the
-  look-ahead helpers) run no other job of the pool, so with `=0` too a worker traces one listed sequence of a `-db`
-  search at a time. For a subject its owner searches alone the switch only narrows the rule of a quarter (above,
+  when it takes its first query, and the waits of `x_qgroup_par::run` in both stages, of the speculative batch and of
+  both loops' look-ahead helpers run no other job of the pool, so with `=0` too a worker traces one listed sequence of
+  a `-db` search at a time. For a subject its owner searches alone the switch only narrows the rule of a quarter (above,
   `LOSAT_X_QGROUPPAR`); with `=0` the quarter alone decides. `LOSAT_X_REACH`: the new side where a batch searches
   subjects in parallel within the
   gate (`subject_env`) or a chunk task's gapped loop may be cut (`prelim_hsp_list::gapped_hsp_list`; also when no
   thread was idle), the ref side where a batch within
   the gate searches one subject at a time. `LOSAT_X_STATS`: its tracebacks count in `QGROUPPAR`'s `traceback=`; of its
-  preliminary stages, `uncut=` those that ran to their end on the owner (one-query lists included), `cut=` those cut
+  preliminary stages, `uncut=` those that ran to their end on the owner (lists of too few queries to ask included), `cut=` those cut
   whose rest ran per query (also in `prelim=`), `cut_queries=` their tasks (also in `prelim_queries=`),
   `helper_items=` the tasks that another thread than the owner ran, and `posts=` the jobs posted; a cut whose rest
   kept the owner loop counts in `owner=` only. Except `traceback=`, these depend on timing. `LOSAT_TIMING`: inside
   subjects searched in parallel `gapped_extend` and `traceback_prune` are sums over the threads
   (each call adds its own wall time), as noted under `LOSAT_X_QGROUPPAR`. Tests:
   `x_qgroup_par_tests.rs` (lazy states, nested runs, no hang inside the `-db` stream and the look-ahead helpers),
-  `database_tests.rs` (per-query jobs inside the parallel traceback against the serial loop, the first error in listed
-  order), `LOSAT/tests/blastn_qgroup_par.rs` and `LOSAT/tests/blastn_db_stream.rs` (the
+  `database_tests.rs` (per-query jobs inside the parallel traceback against the serial loop with at most one scratch
+  per thread, the first error in listed order), `prelim_hsp_list_tests.rs` (a loop cut at every hit against the owner
+  loop, the rule of a quarter at 31 and 32 hits), `x_ask_tests.rs`, `LOSAT/tests/blastn_qgroup_par.rs` and `LOSAT/tests/blastn_db_stream.rs` (the
   default, `=0` and `LOSAT_X_QGROUPPAR=0` equal to one thread at 2, 4 and 16 threads, with the reach and the counters).
   Evidence for the form that added the switch, which ran every preliminary stage per query from its first hit
   (workstation ws, node 1, 16 physical cores on a timed booking, 2026-12-22; dev 5ef9078c45 against the

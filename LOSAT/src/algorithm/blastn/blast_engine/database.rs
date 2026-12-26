@@ -1634,7 +1634,8 @@ where
 /// sequences are searched in parallel, and each takes a scratch that no worker holds (or makes
 /// one when none is idle) and gives it back when its traceback ends: the stage makes at most one
 /// scratch per worker (a worker that waits for other threads inside a sequence's traceback runs no
-/// other job of the pool, `utils/xitems.rs`, so it holds one sequence at a time). Before, `map_init` made one per rayon task, and rayon cuts a list
+/// other job of the pool, `utils/xitems.rs`, so it holds one sequence at a time). Before,
+/// `map_init` made one per rayon task, and rayon cuts a list
 /// into about twice as many tasks as threads and cuts a task again each time a thread steals
 /// from it (megablast, 100 queries against 16S rRNA `-db`, 16 threads: 22,032 scratches for
 /// 49,137 listed sequences, each with its offset pairs, about 100 KiB filled with zeros, and

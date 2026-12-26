@@ -13,7 +13,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
-          filter: blob:none
           persist-credentials: false
       - name: Inspect integration
         run: |
@@ -25,5 +24,5 @@ jobs:
           ls -a LOSAT | head -40
           rustc --version
           nproc
-          echo "cgroup" && cat /sys/fs/cgroup/cpu.max
+          echo "cgroup" && cat /sys/fs/cgroup/cpu.max || true
           curl -IfsS https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/2.17.0/ncbi-blast-2.17.0+-x64-linux.tar.gz | head

@@ -76,8 +76,8 @@ pub(crate) fn link_a_directory_of_0_bytes(link: &std::path::Path) -> bool {
 }
 
 /// Makes the named pipe `path`, which its owner may read and write. By the `mkfifo` command, as the
-/// tests of `LOSAT/tests` make theirs: rustix has no `mkfifoat` on macOS, where a test that calls it
-/// stops the whole test binary from compiling.
+/// tests of `LOSAT/tests` make theirs: rustix 1.1.6 has no `mkfifoat` on macOS, where a test that
+/// calls it stops the whole test binary from compiling.
 ///
 /// The tests call this instead of `rustix::fs::mkfifoat`; `clippy.toml` refuses the latter.
 #[cfg(unix)]

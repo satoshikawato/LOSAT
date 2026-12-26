@@ -1,7 +1,7 @@
 disallowed-methods = [
     { path = "std::env::temp_dir", reason = "panics on WASI; tests use crate::utils::test_dir::temp_dir, product code handles WASI itself (blastinput/input_files.rs)" },
     { path = "std::process::id", reason = "panics on WASI; tests use crate::utils::test_dir::process_id, product code uses crate::utils::process_id" },
-    { path = "rustix::fs::mkfifoat", allow-invalid = true, reason = "rustix has none on macOS, where the library tests then do not compile; tests use crate::utils::test_dir::make_fifo" },
+    { path = "rustix::fs::mkfifoat", allow-invalid = true, reason = "rustix 1.1.6 has none on macOS, where the library tests then do not compile; tests use crate::utils::test_dir::make_fifo" },
     { path = "f64::exp", reason = "a libm's last bit differs between platforms; use crate::utils::glibc_fma_libm (glibc_exp)" },
     { path = "f64::exp2", reason = "a libm's last bit differs between platforms; add it to crate::utils::glibc_fma_libm with glibc's bits, from a permissively licensed source of the same code (never glibc's LGPL source)" },
     { path = "f64::exp_m1", reason = "a libm's last bit differs between platforms; add it to crate::utils::glibc_fma_libm with glibc's bits, from a permissively licensed source of the same code (never glibc's LGPL source)" },

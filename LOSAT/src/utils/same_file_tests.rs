@@ -455,7 +455,6 @@ fn a_log_target_answers_every_pair_as_the_old_formula() {
         assert!(same("dirlink/t.fa", "a/t.fa"));
         assert!(!same("a/l_case", "b/t.fa"));
         assert!(same("a/k1", "a/k41"));
-        #[cfg(target_os = "linux")]
         assert!(same("a/fifo", "a/l_fifo"));
         assert!(!same("a/e.fa/t.fa", "a/t.fa"));
         assert!(!same("a/k0", "a/k41"));

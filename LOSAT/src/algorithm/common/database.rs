@@ -7089,7 +7089,8 @@ pub(crate) enum TitleReads {
     /// `ReportFormat::writes_seqaligns`), the first one does not prefetch the subjects
     /// ([`prefetches_subjects`]: a `PRE_FETCH_SEQS_LIMIT` of `INT_MAX` makes 8, 9 and 12 prefetch),
     /// or the one format is a table whose rows load no subject ([`rows_load_subject`]) with a
-    /// `PRE_FETCH_SEQS_LIMIT` of 0, which turns every batch's prefetch off;
+    /// `PRE_FETCH_SEQS_LIMIT` of 0 or below, which turns every batch's prefetch off
+    /// ([`prefetch_always_off_at`]);
     /// and the application is one of the five search programs (`blastn`, `blastp`, `blastx`,
     /// `tblastn`, `tblastx`; not `psiblast`, `rpsblast` or `rpstblastn`).
     SeqAligns,
@@ -7155,9 +7156,6 @@ impl TitleReads {
         };
         let mut outfmts = outfmts.map(|(number, _)| number);
         let second = outfmts.next();
-        if second.is_none() && !rows_load && limit == Some(0) {
-            return TitleReads::SeqAligns;
-        }
         // `s_IsPrefetchFormat` takes the tables 10 and 20 and the organism report 18 as 6 (cited at
         // `PrefetchFormat`), as each program's prefetch does.
         let prefetch = PrefetchFormat::of(
@@ -7173,6 +7171,9 @@ impl TitleReads {
             // `TitleReads::Reports` above), so none of them prefetch before writing an archive.
             false,
         );
+        if second.is_none() && !rows_load && prefetch_always_off_at(prefetch, limit) {
+            return TitleReads::SeqAligns;
+        }
         // The Seq-annots and the archive are formats that the prefetch takes as they are.
         let seq_aligns = |number: i32| {
             ReportFormat::from_number(number).is_some_and(ReportFormat::writes_seqaligns)

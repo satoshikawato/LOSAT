@@ -327,11 +327,13 @@ fn a_title_posts_again_after_a_load_took_its_slot_blastn() {
 // No prefetch and rows that read nothing of the subject: nothing loads x257.
 #[test]
 fn a_title_posts_once_where_no_batch_loads_a_subject_blastn() {
-    two_batches("6 evalue bitscore", &[("PRE_FETCH_SEQS_LIMIT", "0")]).check(
-        "pfl_0",
-        &["2.08e-08 37.4"],
-        x1_posts(1),
-    );
+    let limits: [(_, &[_]); 2] = [
+        ("pfl_0", &[("PRE_FETCH_SEQS_LIMIT", "0")]),
+        ("pfl_below_0", &[("PRE_FETCH_SEQS_LIMIT", "-1")]),
+    ];
+    for (name, environment) in limits {
+        two_batches("6 evalue bitscore", environment).check(name, &["2.08e-08 37.4"], x1_posts(1));
+    }
 }
 
 // The same with a reported subject whose own title posts: the Seq-align of the first batch reads

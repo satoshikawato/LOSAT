@@ -1064,8 +1064,8 @@ fn a_parsed_title_made_from_a_null_mapped_source_fails_its_batch() {
 fn only_the_seq_align_formats_read_titles_at_the_seq_aligns_alone() {
     use crate::report::archive::options::RequestKind;
     // The run's limit, which the caller reads once (review 3 of line RG-KB item 9b-2, R3-L2):
-    // unset, 0, a positive count and `INT_MAX`.
-    let limits = [None, Some(0), Some(3), Some(i32::MAX)];
+    // unset, 0, a negative count (as 0), a positive count and `INT_MAX`.
+    let limits = [None, Some(0), Some(-1), Some(3), Some(i32::MAX)];
     for (app, limit) in [
         RequestKind::Blastn,
         RequestKind::Blastp,
@@ -1084,9 +1084,9 @@ fn only_the_seq_align_formats_read_titles_at_the_seq_aligns_alone() {
         for outfmts in [&[][..], &[11, 6], &[11, 0], &[6, 6], &[6, 11], &[0, 0]] {
             assert_eq!(of(outfmts), TitleReads::Reports, "{app:?} {outfmts:?}");
         }
-        // Every batch prefetches where the limit is unset or `INT_MAX`; a positive count or 0 may
-        // turn a batch's prefetch off. The tables 10 and 20 and the organism report 18 prefetch as
-        // 6 does; the pairwise reports read at their lines, the structured ones at their `Hit`s
+        // Every batch prefetches where the limit is unset or `INT_MAX`; a positive count, 0 or a
+        // negative one may turn a batch's prefetch off. The tables 10 and 20 and the organism
+        // report 18 prefetch as 6 does; the pairwise reports read at their lines, the structured ones at their `Hit`s
         // (the expected values are written out, not made by the helpers under test: review 5 of
         // line RG-KB item 9b-2, R5b-N2).
         let every_batch = match limit {
@@ -1096,13 +1096,14 @@ fn only_the_seq_align_formats_read_titles_at_the_seq_aligns_alone() {
         for outfmt in [6, 7, 10, 20, 18, 17, 0, 1, 2, 3, 4, 5, 13, 14, 15, 16] {
             assert_eq!(of(&[outfmt]), every_batch, "{app:?} {outfmt} {limit:?}");
         }
-        // A table whose rows load no subject: no batch reads a title again at the limit 0.
+        // A table whose rows load no subject: no batch reads a title again at the limit 0 or
+        // below.
         for outfmt in [6, 7, 10, 20] {
             let of = |outfmts: &[(i32, bool)]| {
                 TitleReads::of_outfmts(app, outfmts.iter().copied(), limit)
             };
             let alone = match limit {
-                Some(0) => TitleReads::SeqAligns,
+                Some(0 | -1) => TitleReads::SeqAligns,
                 _ => every_batch,
             };
             assert_eq!(of(&[(outfmt, false)]), alone, "{app:?} {outfmt} {limit:?}");

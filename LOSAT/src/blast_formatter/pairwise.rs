@@ -471,10 +471,11 @@ impl PlannedQuery<'_> {
     /// The Seq-align ids that the writer compares (`PairwiseConfig::seq_align_ids`) where a
     /// run's id can `Match` one of an earlier run or differs in its run (`IdMatches::regroup`: the
     /// writer's headings, its reread after a sort and NCBI's lines in place of the alignments
-    /// read them), or those lines name one that is another text than its subject's (`runs_differ` of the runs' subjects as the report shows them, `parsed`), else none: each
-    /// stretch of equal ids once, by the index of its first Seq-align, which is its HSP's index
-    /// in the query's hits (`build_query_hits` makes one hit of each Seq-align, in order).
-    /// (Most queries share no ids: their call leaves `out` empty, inlined.)
+    /// read them), or those lines name one that is another text than its subject's (`runs_differ`
+    /// of the runs' subjects as the report shows them, `parsed`), else none: each stretch of equal
+    /// ids once, by the index of its first Seq-align, which is its HSP's index in the query's hits
+    /// (`build_query_hits` makes one hit of each Seq-align, in order). (Most queries share no ids:
+    /// their call leaves `out` empty, inlined.)
     #[inline(always)]
     fn seq_align_ids(
         &self,
@@ -2111,7 +2112,8 @@ fn note_shown_subjects_read(
         }
         let order = HitOrder::of(pq, (sort, tblastx));
         // The ids that the display compares (`previousId`): only a sort's hits or runs whose ids
-        // can `Match` an earlier run's (`IdMatches::shared`) put a hit after one whose ids it `Match`es.
+        // can `Match` an earlier run's (`IdMatches::shared`) put a hit after one whose ids it
+        // `Match`es.
         let unsorted_ids = std::cell::OnceCell::new();
         let same_ids = |a: usize, b: usize| {
             let ids = match &order {
@@ -4845,9 +4847,10 @@ impl SortFailures {
 
 /// One query's inputs to its sort under `-sorthits` or `-sorthsps` (`sorted_order`,
 /// `front_global`, `sorted_conversions`): its Seq-aligns `aligns` with
-/// their runs `s_idxs`, how the runs' ids `Match` (`id_matches`), the reads of the sort that fail (`failed`), the sort and whether the
-/// program is TBLASTX (`tblastx`). Made once per query after its plan's loop, and of a planned
-/// query by its deferred check (`check_deferred`) and of a query's hits by `sorted_read_hits`.
+/// their runs `s_idxs`, how the runs' ids `Match` (`id_matches`), the reads of the sort that fail
+/// (`failed`), the sort and whether the program is TBLASTX (`tblastx`). Made once per query after
+/// its plan's loop, and of a planned query by its deferred check (`check_deferred`) and of a
+/// query's hits by `sorted_read_hits`.
 #[derive(Clone, Copy)]
 struct SortInputs<'a, 'r> {
     aligns: &'a [ReadAlign<'r>],
@@ -7286,7 +7289,8 @@ impl ReadHits {
 /// the sorted set), in the order of the report's sort (`sorted_order`, of the reads that fail as
 /// the plan notes them, `sorted_std_reads`). A hit that the report never reads is not looked up,
 /// whatever its Seq-aligns hold (scores or a conversion that do not read: line WQA item D63,
-/// review r9m H1 and H2). `None` (every hit read) only where the report ends in the query, whose
+/// review r9m H1 and H2). `None` (every hit read) where the query has no more than `shown` hits,
+/// which needs no sort, and where the report ends in the query, whose
 /// stops the planning decides: a Seq-id that does not read, a Disc-seg (line RG-F3 item WKF,
 /// review R-WKF-1 H1), a range that LOSAT does not read, or a sort that does not reach its end.
 fn sorted_read_hits<'a>(
@@ -7319,6 +7323,11 @@ fn sorted_read_hits<'a>(
         }
         s_idxs.push(hits - 1);
         aligns.push(align);
+    }
+    // As many hits are read as there are runs, and none of them is two after the sort (joined runs
+    // only make fewer): every run is read, whatever the order.
+    if hits as usize <= shown && !matching.differ {
+        return None;
     }
     let groups = sorted_order(SortInputs {
         aligns: &aligns,

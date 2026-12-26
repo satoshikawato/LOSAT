@@ -1056,11 +1056,14 @@ fn matching_runs_tell_a_query_whose_ids_can_match_an_earlier_one() {
     for id in [&name, &x1_name, &name, &g5, &x1] {
         matching.note(id);
     }
-    assert!(matching.take());
+    assert!(matching.take().shared);
     for id in [&name, &g5, &x1] {
         matching.note(id);
     }
-    assert!(!matching.take(), "without the inner id no key is shared");
+    assert!(
+        !matching.take().shared,
+        "without the inner id no key is shared"
+    );
 }
 
 /// The runs of the Seq-align ids `ids` of one query as the plan forms them: each Seq-align's run
@@ -1922,6 +1925,15 @@ fn translated_archive_hits_keep_subject_positions_past_int4() {
 fn identity_align(
     subject: &str,
     num_ident: u32,
+    values: (Option<u32>, bool),
+) -> crate::report::serial::asn_types::Value {
+    identity_align_of(&format!("local str \"{subject}\""), num_ident, values)
+}
+
+/// `identity_align` against the subject of the Seq-id `subject_id` (in ASN.1 text).
+fn identity_align_of(
+    subject_id: &str,
+    num_ident: u32,
     (seq, int_bits): (Option<u32>, bool),
 ) -> crate::report::serial::asn_types::Value {
     use crate::report::serial::asn_input::Names;
@@ -1939,7 +1951,7 @@ fn identity_align(
          {{ id str \"e_value\", value real {{ 15, 10, -20 }} }}, \
          {{ id str \"bit_score\", value {bits} }}, \
          {{ id str \"num_ident\", value int {num_ident} }}{seq} }}, segs denseg {{ dim 2, \
-         numseg 1, ids {{ local str \"q1\", local str \"{subject}\" }}, starts {{ 0, 0 }}, \
+         numseg 1, ids {{ local str \"q1\", {subject_id} }}, starts {{ 0, 0 }}, \
          lens {{ 10 }}, strands {{ plus, plus }} }} }}"
     );
     let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
@@ -1975,6 +1987,50 @@ fn sorted_read_hits_compare_the_seq_scores_that_the_sort_compares() {
             sorted_read_hits(aligns.into_iter(), sort, false, 1),
             Some(read),
             "seq_percent_identity {seq:?}"
+        );
+    }
+}
+
+// Where the query has no more hits than the report reads, each is read whatever the sort's order
+// (`None`, no sort made), unless the sort can part one: the run `X.1`, `X`, `X.2`, which
+// `-sorthsps 3` (percent identity) orders `X.1`, `X.2`, `X`, is two hits (`X.2` does not `Match`
+// `X.1`), and the report of two hits then never reads the second run's.
+#[test]
+fn sorted_read_hits_reads_every_hit_where_no_more_than_shown_stand() {
+    use crate::report::serial::asn_types::{table::named, view::V};
+    let sort = crate::report::hit_sort::ReportSort {
+        hits: None,
+        hsps: Some(3),
+    };
+    let genbank = |accession: &str, version: &str| {
+        format!("genbank {{ accession \"{accession}\"{version} }}")
+    };
+    let (x1, x, x2) = (
+        genbank("X", ", version 1"),
+        genbank("X", ""),
+        genbank("X", ", version 2"),
+    );
+    let y = genbank("Y", ", version 1");
+    for (ids, shown, read) in [
+        ([&x1, &x1, &x1, &y], 2, None),
+        ([&x1, &x1, &x1, &y], 1, Some(vec![true, false])),
+        ([&x1, &x, &x2, &y], 2, Some(vec![true, false])),
+        ([&x1, &x, &x2, &y], 3, Some(vec![true, true])),
+    ] {
+        let values: Vec<_> = ids
+            .iter()
+            .zip([10, 2, 5, 9])
+            .map(|(id, num_ident)| identity_align_of(id, num_ident, (None, false)))
+            .collect();
+        let set: Vec<_> = values
+            .iter()
+            .map(|value| V::new(named::SEQ_ALIGN, value))
+            .collect();
+        let aligns = crate::report::serial::seqalign_read::read_set(&set, false);
+        assert_eq!(
+            sorted_read_hits(aligns.into_iter(), sort, false, shown),
+            read,
+            "{ids:?} {shown}"
         );
     }
 }

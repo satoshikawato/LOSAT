@@ -50,8 +50,9 @@ pub struct Volume {
 }
 
 // Every read of a sequence or header indexes the volumes, one multiplication by this size:
-// a field that takes the size past it costs each of them another instruction.
-#[cfg(target_pointer_width = "64")]
+// a field that takes the size past it costs each of them another instruction. The unit tests' build
+// has fields of its own.
+#[cfg(all(target_pointer_width = "64", not(test)))]
 const _: () = assert!(std::mem::size_of::<Volume>() == 568);
 
 /// A list's rule for the definition lines of a volume's sequences, with the volume's `OIDStart` in

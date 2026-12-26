@@ -4206,8 +4206,8 @@ reported sequence found as a query by its own or weak id shows that query's whol
   the run (rows `db.qlo.{bp,bn}.sub.sevd.repl0.f0.reject`,
   `db.qlo.bn.sub.sam.repl0.f17.reject`).
   Two files hold a query that repeats the record: `qpp_sevd_l1own.faa` (`l1`, then the record of `sp_sevd.fa`
-  itself: in one batch the repeat is found; in psiblast's batches of one query the record is found as `l1` first, and
-  LOSAT refuses the run, row `db.qlo.ps.sub.sevd.l1own.f0.reject`) and `qpp_sevd_repown.faa` (`rep`, `l1`, the record; psiblast's batches of one
+  itself: in one batch the repeat is found; in psiblast's batches of one query the display ID finds `l1` first, whose
+  title every report writes, row `db.qlo.ps.sub.sevd.l1own.f0`) and `qpp_sevd_repown.faa` (`rep`, `l1`, the record; psiblast's batches of one
   query: the first report looks the ID up before both, so the record's own title stays).
 - `qnn_dust_m1p2.fna`, `qnn_dust_m2p1.fna`, `qnn_dust_same.fna`: `gb|AAQ00004.<v>| masked` (300 random bases, bases
   201-240 `AT` repeated, which DUST masks), `gb|AAQ00004.<v>| plain` (100 random bases, 300 in `same`), in versions 1

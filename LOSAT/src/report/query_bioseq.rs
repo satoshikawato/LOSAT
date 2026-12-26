@@ -1310,8 +1310,11 @@ impl FoundShown {
             lookups.map(|of| self.read_pick((display, keys), of, (scopes, query), run));
         let (pick, sure) = (pick?, sure?);
         let took_another = pick.is_none_or(|pick| pick.weak);
+        // NCBI looks a later repeat of the record up by the record's own id, so this lookup takes
+        // no other query's place there; a query of the display id alone is looked up by that.
+        let repeat = twin && repeats_alone(scopes, query, keys);
         if pick != sure
-            || !weak && took_another && scopes.later_searched_holds(query, &keys.display)
+            || !weak && took_another && !repeat && scopes.later_searched_holds(query, &keys.display)
         {
             return Err(NotNoted::NoHolder);
         }
@@ -4681,8 +4684,9 @@ fn sam_find_refusal(
 /// ([`Named::Twin`]). NCBI's scope resolves each of the record's two ids at its first lookup in the
 /// run ([`FirstReports`]): where it held the repeat then, or no query that the id matches, every
 /// report shows the record's own contents, the repeat's alike, and nothing is noted. Where it held
-/// the other query alone, NCBI shows that query for the record, and searches it in the place of
-/// the repeat, read later: refused. So it is where BLASTN's DUST bound the id to the other query
+/// the other query alone, NCBI shows that query for the record. By the Seq-align id, it also
+/// searches that query in the place of the repeat, read later: refused. By the display id it does
+/// not, since it looks the repeat up by its Seq-align id: written ([`check_display_find`]). So it is where BLASTN's DUST bound the id to the other query
 /// before the repeat was read ([`FoundShown::dust_bound`]).
 fn check_twin(
     seen: &mut FoundShown,
@@ -4712,6 +4716,20 @@ fn check_twin(
     )
 }
 
+/// Whether the one query of the scope of the searched query `query` that holds the display id of
+/// a `-subject` record (of the reported keys `keys`), which a query repeats ([`Named::Twin`]), is
+/// that repeat: its Seq-loc's id is the record's Seq-align id, by which NCBI looks it up.
+fn repeats_alone(
+    scopes: &crate::blastinput::query_batch::QueryScopes,
+    query: usize,
+    keys: &crate::seqid::relation::ReportedKeys,
+) -> bool {
+    matches!(
+        scopes.of_query(query).display_found(keys),
+        Some(crate::seqid::relation::Found::Query { weak: false, .. })
+    )
+}
+
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057, 1769-1785
 /// LOSAT's refusal of a batch (from the run's searched query `start`) that holds a query whose id
 /// a report of a batch before looked up for one of the found `-subject` records `records`
@@ -4721,7 +4739,8 @@ fn check_twin(
 /// them, [`RecordLookups`]), where the scope resolved the id then to another Bioseq than that
 /// query's (the record itself, or a query that the id matches weakly): NCBI's scope keeps that
 /// Bioseq for the run, sets the later query up with its letters and shows it as that query. Not
-/// where the lookup took the record and the query repeats it ([`Named::Twin`]). In a
+/// where the lookup took the record and the query repeats it ([`Named::Twin`]), nor by the display
+/// id where that repeat alone holds it ([`repeats_alone`]). In a
 /// program that reads its queries batch by batch; one that reads them before its search refuses
 /// the record at that first report ([`check`]).
 pub(crate) fn check_replaced_queries<'s>(
@@ -4742,6 +4761,7 @@ pub(crate) fn check_replaced_queries<'s>(
             .then(|| ((&keys.own, &keys.weak), seen.first_reports.reported(keys)));
         let twin = matches!(named, Named::Twin(_));
         let display = subject.display_other_id().filter(|_| !own || twin);
+        let display = display.filter(|_| !(twin && repeats_alone(scopes, start, keys)));
         let displays = display.into_iter().flat_map(|_| {
             let looks_up = |lookup: &DisplayLookup| match lookup {
                 DisplayLookup::Lines => true,
@@ -4784,7 +4804,9 @@ pub(crate) fn check_dusted_queries<'s>(
     }
     for (named, subject) in records {
         let keys = subject.reported_keys();
-        for (own, weak) in [(&keys.own, &keys.weak), (&keys.display, &keys.display_weak)] {
+        let repeat = matches!(named, Named::Twin(_)) && repeats_alone(scopes, start, keys);
+        let ids = [(&keys.own, &keys.weak), (&keys.display, &keys.display_weak)];
+        for (own, weak) in ids.into_iter().take(if repeat { 1 } else { 2 }) {
             if scopes.taken_at(start - 1, own, weak) == Some(true)
                 && scopes.later_searched_holds(start, own)
                 && (seen.dusted.first_bound(weak, start, &run.record)).is_some()

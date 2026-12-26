@@ -7335,13 +7335,15 @@ fn the_first_lookup_of_a_subject_records_display_id_names_the_query_of_the_run()
         (".1m | .1s qr", "00"),
         (".1m | .2r", "0!"),
         ("qm | .1r", "=!"),
-        // A query that repeats the record: the first lookup took another query, which NCBI then
-        // searches in the repeat's place; the repeat, read by then; or the record itself.
-        (".1r | tr", "0!"),
+        // A query that repeats the record: the first lookup took another query, whose title stays
+        // while the repeat, looked up by its own id, is searched itself; the repeat, read by then;
+        // or the record itself. Not where a query of the display id alone is there too.
+        (".1r | tr", "00"),
+        (".1r | tr .r", "0!"),
         (".1r tr", "=="),
         ("qr | tr", "=="),
         ("qr | .1r | tr", "==="),
-        ("qu | .1r | tr | qr", "1!"),
+        ("qu | .1r | tr | qr", "111"),
         ("tr | .1r", "=="),
         (".1u | tr | qr", "=="),
         // One that the range skips is not searched: the other query's Bioseq stays.
@@ -7409,7 +7411,8 @@ fn a_repeat_of_a_subject_record_is_written_without_the_records_of_the_batches_be
         ("qr | .1u | tr", "=="),
         ("tr | .1r", "=="),
         ("tu | .1s qr", "="),
-        // The other query, taken before the repeat was read, stays refused.
+        // The other query, taken before the repeat was read, is refused where its record is not
+        // held: its title is.
         (".1r | tr", "0!"),
     ] {
         for lookup in [DisplayLookup::Lines, DisplayLookup::Rows] {

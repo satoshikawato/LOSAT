@@ -12845,7 +12845,8 @@ fn check_subject_finds(
                 let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
                 let mut aligns = 0;
                 for (rank, hsp_list) in hit_list.hsplist_array[..count].iter().enumerate() {
-                    let place = std::mem::replace(&mut aligns, aligns + hsp_list.hsps.len());
+                    let place = aligns;
+                    aligns += hsp_list.hsps.len();
                     let index = hsp_list.oid;
                     let (Some(named), Some(Some(subject))) =
                         (finds.check_name(index), records_parsed.get(index as usize))

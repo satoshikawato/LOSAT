@@ -6129,9 +6129,10 @@ impl XBxChunkStore {
             return Ok(g);
         }
         *run = x_bx_run(kept, X_BX_HOLE, &mut self.holes, block);
-        if run.is_empty() {
-            *run = self.arena.grow(self.layout)?;
+        if let Some(unit) = run.next() {
+            return Ok(unit);
         }
+        *run = self.arena.grow(self.layout)?;
         Ok(run.next().expect("a run of a unit or more"))
     }
 

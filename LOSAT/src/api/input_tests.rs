@@ -753,10 +753,10 @@ fn records_read_with_other_options_are_refused_by_name() {
     // Without `-parse_deflines` the reader keeps no strand: a query read under another is taken.
     let minus = search(Program::Blastn, &["-strand", "minus"]);
     assert_eq!(refusal(&minus, unparsed_records.inputs()), None);
-    // `Error::Argv`, with no input.
+    // `Error::Argv`, which no run of the command line meets.
     assert!(matches!(
         crate::api::run::check_inputs(&tblastx, records.inputs(), &[TABULAR]),
-        Err((Error::Argv(_), None))
+        Err((Error::Argv(_), false))
     ));
     // Records without the options: as before (taken; the search's precondition).
     assert_eq!(

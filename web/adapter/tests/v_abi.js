@@ -13,8 +13,9 @@
 // and the IDs that the response shows for the records are the first two columns of outfmt 6.
 //
 // The searches come from web/adapter/tools/v_abi_cases.py; where a frozen SHA-256
-// exists (Gate A, the Stage G matrix, NCBI's fixtures) the match is recorded as well, for a
-// search with `"frozen_prefix"` after the frozen path prefix is put back (`toFrozen`). A
+// exists (Gate A, the Stage G matrix, NCBI's fixtures) the output must match it as well, for a
+// search with `"frozen_prefix"` after the frozen path prefix is put back (`toFrozen`): every search
+// runs, the results are written (`--out`), and one that differs then ends the process with status 1. A
 // search marked `"expect": "failure"` must fail in the CLI's run of the argv's own -outfmt (its
 // `"outfmt"`, else outfmt 0) and in the ABI with the same error, and stream 3 then the error must
 // be that run's standard error, byte for byte (abi_v2.md §5, §7; line WQA's sweep, D3 review,
@@ -88,15 +89,17 @@
 //
 // Usage: node v_abi.js --native losat --serial losat-web-serial.wasm
 //          --threads losat-web-threads.wasm --cases CASES.json [--engines serial,threads]
-//          [--out DIR]
+//          [--out DIR] [--native-outputs DIR]
 // Several processes may run parts of the case list (for example one engine or one
-// program each); each writes its own results.
+// program each); each writes its own results. Processes that run the same searches (one engine each) can share the
+// CLI's outputs of them: `--native-outputs` names one folder for them all, new for each suite (`suiteNativeOutputs`).
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const v8 = require("node:v8");
 const { WASI } = require("node:wasi");
 
 const ROOT = path.resolve(__dirname, "../../..");
@@ -275,6 +278,7 @@ function parseArgs(argv) {
   // Searches run from their own working directory (the repository or LOSAT/), so a relative
   // CLI path is resolved against the directory v_abi.js was started from.
   options.native = path.resolve(options.native);
+  if (options["native-outputs"]) fs.mkdirSync(options["native-outputs"], { recursive: true });
   return options;
 }
 
@@ -622,6 +626,25 @@ function nativeOutputs(native, search, scratch) {
     failedStreams = others.filter((format) => failed.get(format)).map((format) => (format === ARCHIVE_FORMAT ? ARCHIVE_STREAM : format)).sort((a, b) => a - b);
   }
   return { outputs, stderr, status, own, failedStreams };
+}
+
+// `nativeOutputs` for the processes of one suite (`--native-outputs DIR`, one process per reactor): a process writes what
+// the CLI gave for a search into the folder, and one that comes to the search later reads it there instead of running
+// the CLI again. Processes that come to it at the same time each run the CLI, as each does for the runs of a tool. In
+// one order, that is so at each long run of the CLI, during which the other process catches up; so the threaded engine
+// takes the searches from the last to the first (`main`), and the two processes meet once.
+// The folder is the suite's own: a name in it stands for the CLI's file and the search, not for the files that it reads.
+function suiteNativeOutputs(native, search, scratch, directory) {
+  if (directory === undefined) return nativeOutputs(native, search, scratch);
+  suiteNativeOutputs.cli ??= sha256(fs.readFileSync(native));
+  const file = path.join(directory, sha256(JSON.stringify([suiteNativeOutputs.cli, search])));
+  if (fs.existsSync(file)) return v8.deserialize(fs.readFileSync(file));
+  const expected = nativeOutputs(native, search, scratch);
+  // Written whole under a name of this process first: another process never reads a part of it.
+  const part = `${file}.${process.pid}`;
+  fs.writeFileSync(part, v8.serialize(expected));
+  fs.renameSync(part, file);
+  return expected;
 }
 
 // The CLI's run of `argv` with -outfmt 11, whose file is the run's archive (stream 13, abi_v2.md §5): its bytes, or
@@ -2814,7 +2837,7 @@ async function main() {
     let countsRegistered = 0, countsKept = 0;
     const databases = new Map(); // a -db search's directory -> the engine's instance whose "/work" it is
     const tools = new Map(); // a tool search's files -> [folder, the engine's instance whose "/work" it is]
-    for (const search of all) {
+    for (const search of options["native-outputs"] && engine.name === "threads" ? all.toReversed() : all) {
       const program = search.program;
       if (search.tool && program === "makeblastdb") {
         // Each run writes its folder: a folder and an instance of its own (`checkMakeblastdb`); the threaded module's
@@ -2843,7 +2866,7 @@ async function main() {
       // it: no query is registered, and the run takes query handle 0 (the PSW1 section's runs; line WUX item WUX-WEB-PHI).
       const query = search.argv.includes("-query") ? inputPath(search, "-query") : undefined;
       const subject = search.database ? undefined : inputPath(search, "-subject");
-      const expected = nativeOutputs(options.native, search, scratch);
+      const expected = suiteNativeOutputs(options.native, search, scratch, options["native-outputs"]);
       const started = reactor.call("losat_web2_start", argvOf(search.argv));
       const start = started.status === 0 ? JSON.parse(started.streams.get(2).toString()) : undefined;
       const together = start?.register_inputs === true;
@@ -3032,6 +3055,7 @@ async function main() {
   const differing = [...new Set(frozen.filter((row) => !row.same).map((row) => `${row.cases.join(",")} outfmt ${row.format}`))];
   if (phiTablesCompared > 0) console.log(`ok PHI-BLAST: ${phiTablesCompared} occurrence tables of stream 15 matched the CLI's outfmt 0 (Max Score, E value); ${phiOccurrencesUntabled} occurrences with subjects in queries whose first occurrence has none (No hits found, no table)`);
   console.log(`${results.length} runs matched the native CLI; frozen hashes: ${frozen.length - frozen.filter((row) => !row.same).length}/${frozen.length} equal${differing.length ? `, differing: ${differing.join("; ")}` : ""}`);
+  if (differing.length) process.exitCode = 1;
   fs.rmSync(scratch, { recursive: true, force: true });
 }
 

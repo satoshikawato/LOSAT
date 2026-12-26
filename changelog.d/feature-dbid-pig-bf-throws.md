@@ -23,5 +23,6 @@
   `staxid`, where NCBI BLAST+ prints an uninitialised number; `-show_gis` with `-outfmt` 0 to 4 where the description
   table has such a subject's line, whose GI NCBI BLAST+ never sets; and an archive with other database sequences where
   the order of NCBI BLAST+'s loads around the failed lookup shows: in the texts of the taxonomy database that the loads
-  post, in a later lookup that asks the ids of the sequences loaded so far, or in the messages of a later object of the
-  archive.
+  post, in a later lookup that asks the ids of the sequences loaded so far, or in a later object of the archive,
+  which it also refuses where its subject has another id of a sequence of which an earlier table, made without reading the
+  subjects first (`PRE_FETCH_SEQS_LIMIT`), showed nothing, or its length alone.

@@ -9297,47 +9297,50 @@ fn check_takes_an_earlier_batchs_query_apart_where_a_batch_report_writes_other_b
     let oid = || crate::seqdb::Oid::of_unrestricted(0);
     // The callers give the queries up to the reporting batch's end.
     let held = |query: usize| records.get(query).map(|record| QueryRecordRef::of(record));
-    let checked = |subject: &ParsedSubject, writers: &FoundWriters<'_>, stored: &[u8], other| {
-        let letters = |_: u32| Some(stored.to_vec());
-        let mut seen = FoundShown::default();
-        let checked = check(
-            &mut seen,
-            subject,
-            Named::Database(&oid),
-            (2, 0),
-            &hsps,
-            &BatchQueries::Shown(&scopes),
-            &SeenRun {
-                can_show: true,
-                known: 0..usize::MAX,
-                record: &held,
-                skipped: &no_skipped,
-                protein: true,
-                writers: Some(writers),
-                shown: Default::default(),
-                taxdb: false,
-                loads_found: false,
-                load_texts: false,
-                found: NOT_COMPARED,
-                other_batches: other.then_some(OtherBatches {
+    let checked =
+        |subject: &ParsedSubject, writers: &FoundWriters<'_>, stored: &[u8], other: bool| {
+            let letters = |_: u32| Some(stored.to_vec());
+            let mut seen = FoundShown::default();
+            let checked = check(
+                &mut seen,
+                subject,
+                Named::Database(&oid),
+                (2, 0),
+                &hsps,
+                &BatchQueries::Shown(&scopes),
+                &SeenRun {
+                    can_show: true,
+                    known: 0..usize::MAX,
                     record: &held,
-                    letters: &letters,
-                }),
-            },
-            "BLASTP",
-        );
-        (checked, seen)
-    };
+                    skipped: &no_skipped,
+                    protein: true,
+                    writers: Some(writers),
+                    shown: Default::default(),
+                    taxdb: false,
+                    loads_found: false,
+                    load_texts: false,
+                    found: NOT_COMPARED,
+                    other_batches: other.then_some(OtherBatches {
+                        record: &held,
+                        letters: &letters,
+                    }),
+                },
+                "BLASTP",
+            );
+            (checked, seen)
+        };
     let found = |notes: &ScopeNotes| notes.of(2, 0).is_some();
-    let passes = |subject: &ParsedSubject, writers: &FoundWriters<'_>, stored: &[u8], other| {
-        let (checked, seen) = checked(subject, writers, stored, other);
-        assert!(checked.is_ok(), "{checked:?}");
-        assert!(found(&seen.notes) && seen.run_notes.is_none());
-    };
-    let apart = |subject: &ParsedSubject, writers: &FoundWriters<'_>, stored: &[u8], other| {
-        let (refused, seen) = checked(subject, writers, stored, other);
-        let refusal = refused.unwrap_err();
-        assert!(
+    let passes =
+        |subject: &ParsedSubject, writers: &FoundWriters<'_>, stored: &[u8], other: bool| {
+            let (checked, seen) = checked(subject, writers, stored, other);
+            assert!(checked.is_ok(), "{checked:?}");
+            assert!(found(&seen.notes) && seen.run_notes.is_none());
+        };
+    let apart =
+        |subject: &ParsedSubject, writers: &FoundWriters<'_>, stored: &[u8], other: bool| {
+            let (refused, seen) = checked(subject, writers, stored, other);
+            let refusal = refused.unwrap_err();
+            assert!(
             is_run_scope(&refusal)
                 && refusal.to_string().contains(
                     "has the Seq-align id lcl|v3a, the id of an earlier query batch's query read \
@@ -9345,16 +9348,16 @@ fn check_takes_an_earlier_batchs_query_apart_where_a_batch_report_writes_other_b
                 ),
             "{refusal}"
         );
-        assert!(!found(&seen.notes));
-        let split = FoundWriters {
-            split: true,
-            ..writers.clone()
+            assert!(!found(&seen.notes));
+            let split = FoundWriters {
+                split: true,
+                ..writers.clone()
+            };
+            let (split, seen) = checked(subject, &split, stored, other);
+            assert!(split.is_ok(), "{split:?}");
+            assert!(!found(&seen.notes) && seen.run_notes.as_deref().is_some_and(found));
+            assert!(seen.notes.as_itself.is_empty());
         };
-        let (split, seen) = checked(subject, &split, stored, other);
-        assert!(split.is_ok(), "{split:?}");
-        assert!(!found(&seen.notes) && seen.run_notes.as_deref().is_some_and(found));
-        assert!(seen.notes.as_itself.is_empty());
-    };
     let own = db_record(&[("lcl|v3a", "first query", None)]);
     let others = [
         db_record(&[("lcl|v3a", "first query", Some(9606))]),

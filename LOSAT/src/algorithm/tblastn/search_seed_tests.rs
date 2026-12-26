@@ -20,6 +20,7 @@ fn x_with_units(
 ) -> std::sync::Arc<XSubjectPlan> {
     let mut buffers = XPlanBuffers {
         residues: plan.buffers.residues.clone(),
+        long: plan.buffers.long.clone(),
         ..XPlanBuffers::EMPTY
     };
     for &(frame, chunk, ranges) in calls {
@@ -2114,9 +2115,13 @@ fn c5_ring_plans_equal_the_plans_without_a_store_with_four_batches_side_by_side(
                         );
                         let slot = page.slot(oid, 1, false).unwrap();
                         if page.keeps(slot, letters[oid].len()) {
-                            let XPlanBuffers { residues, units } = &stored.buffers;
+                            let XPlanBuffers {
+                                residues,
+                                long,
+                                units,
+                            } = &stored.buffers;
                             assert_eq!(
-                                residues.capacity(),
+                                residues.capacity() + long.iter().map(Vec::capacity).sum::<usize>(),
                                 XSubjectSide::plan_bytes_of(letters[oid].len())
                             );
                             assert_eq!(units.capacity(), units.len());

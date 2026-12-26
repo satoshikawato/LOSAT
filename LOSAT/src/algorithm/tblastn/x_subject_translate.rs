@@ -19,7 +19,7 @@
 //! With `LOSAT_X_STATS` set, `main` prints `[X_STATS] TBNXLATESIMD codons_vector= codons_scalar=`
 //! at exit, when a packed subject was translated.
 //!
-//! A long packed subject (786,429 bases or more, `x_units_translate`) whose plan is made for its use
+//! A long packed subject (a first frame of 1 MiB or more, `x_units_translate`) whose plan is made for its use
 //! alone (the search keeps no plan of it: fewer than four query batches, or a plan over the limit of
 //! kept plans, `XSubjectSide::keeps`) gets a plan without residues (`x_packed_lean_plan`;
 //! `LOSAT_X_TBNUNITXLATE`, in the strict set: on unless it is `0`): its frames have their lengths
@@ -252,11 +252,15 @@ fn x_codon_index(codon: &[u8]) -> usize {
 // `-(i + 1)` those of the reverse complement of `seq` from index `i`, which are the plus-strand triplets of
 // `seq[..len - i]` counted from its end.
 /// The residues of the frames `generate_frames` gives, made from ncbi2na values and the codon
-/// tables into `residues`, the plan's buffer (`XFrames::of` the subject's length).
-fn x_generate_frames(ncbi2na: &[u8], tables: &XCodonTables, frames: &XFrames, residues: &mut [u8]) {
-    for frame in frames.iter() {
+/// tables into `parts`, the bytes of `frames` (`XPlanBuffers::parts`).
+fn x_generate_frames(
+    ncbi2na: &[u8],
+    tables: &XCodonTables,
+    frames: &XFrames,
+    parts: [&mut [u8]; 6],
+) {
+    for (frame, out) in frames.iter().zip(parts) {
         let i = usize::from(frame.frame.unsigned_abs()) - 1;
-        let out = &mut residues[frame.bytes()];
         out[0] = SENTINEL_BYTE;
         out[frame.aa_len + 1] = SENTINEL_BYTE;
         let out = &mut out[1..=frame.aa_len];
@@ -287,8 +291,8 @@ fn x_table_plan(
     let tables = x_codon_tables(db_gencode)?;
     let ncbi2na = x_subject_ncbi2na(subject)?;
     let frames = XFrames::of(subject.len());
-    let mut buffers = x_plan_buffers(own, frames.residue_bytes());
-    x_generate_frames(&ncbi2na, tables, &frames, &mut buffers.residues);
+    let mut buffers = x_plan_buffers(own, &frames);
+    x_generate_frames(&ncbi2na, tables, &frames, buffers.parts(&frames));
     if mask_lowercase && subject.iter().any(u8::is_ascii_lowercase) {
         let negative_first_length = frames.negative_first_length();
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-500:
@@ -324,7 +328,12 @@ pub(super) fn x_plan_fields_difference(
     // where the buffers go.
     let XSubjectPlan {
         frames,
-        buffers: XPlanBuffers { residues, units },
+        buffers:
+            XPlanBuffers {
+                residues: _,
+                long: _,
+                units,
+            },
         own: _,
     } = tables;
     let theirs = &reference.buffers;
@@ -334,18 +343,19 @@ pub(super) fn x_plan_fields_difference(
             &**frames, &*reference.frames
         ));
     }
-    if *residues != theirs.residues {
-        let at = residues
-            .iter()
-            .zip(&theirs.residues)
-            .position(|(ours, theirs)| ours != theirs)
-            .unwrap_or_else(|| residues.len().min(theirs.residues.len()));
-        return Some(format!(
-            "the translation differs at byte {at} (lengths {} and {}, frames {:?})",
-            residues.len(),
-            theirs.residues.len(),
-            &**frames
-        ));
+    for (index, frame) in frames.iter().enumerate() {
+        let (ours, theirs) = (tables.aa_seq(index), reference.aa_seq(index));
+        if ours != theirs {
+            let at = std::iter::zip(ours, theirs)
+                .position(|(ours, theirs)| ours != theirs)
+                .unwrap_or_else(|| ours.len().min(theirs.len()));
+            return Some(format!(
+                "the translation differs at byte {} (lengths {} and {}, {frame:?})",
+                frame.start + at,
+                ours.len(),
+                theirs.len(),
+            ));
+        }
     }
     (*units != theirs.units).then(|| "the units of the frames differ".to_string())
 }
@@ -364,22 +374,22 @@ pub(super) fn x_subject_plan(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1058,1063-1064
 // NCBI holds the six frames of a subject in one buffer of about two bytes per base, which glibc
-// maps for a chromosome and unmaps when NCBI frees it. A plan's residues are one buffer too.
-// glibc maps an allocation of at least its mmap threshold, but it raises the threshold to the
-// size of each mapped block that is freed (up to 32 MiB), so after the first long subject the
-// buffers of the next ones would come from a thread's arena and stay resident there when freed
-// (zebrafish genome, 61 proteins, 8 threads, with a buffer per frame: 1,612 MiB, 1,366 MiB with
-// a fixed threshold). A buffer of at least `X_MAPPED_RESIDUES` bytes is given a capacity above that
+// maps for a chromosome and unmaps when NCBI frees it. Here a long subject's frames are an
+// allocation each, of a third of a byte per base (`X_JOINED_BYTES`). glibc maps an allocation of
+// at least its mmap threshold, but it raises the threshold to the size of each mapped block
+// that is freed (up to 32 MiB), so after the first chromosome the frames of the next ones
+// (13 to 26 MB each on the zebrafish genome) come from a thread's arena, and the freed frames
+// stay resident there (zebrafish genome, 61 proteins, 8 threads: 1,612 MiB, 1,366 MiB with a
+// fixed threshold). A frame of at least `X_MAPPED_FRAME` bytes is given a capacity above that
 // ceiling, so that it is always mapped and returned when dropped; the pages beyond its length
 // are never touched and are not resident. Other allocators return large blocks on their own.
-/// EXPERIMENT (LOSAT_X_TBNSTORE): the bytes from which a plan's residues are mapped (Linux with
-/// glibc): six frames of 1 MiB, a subject of 3.1 Mb.
-const X_MAPPED_RESIDUES: usize = 6 << 20;
+/// EXPERIMENT (LOSAT_X_TBNSTORE): the bytes from which a frame is mapped (Linux with glibc).
+const X_MAPPED_FRAME: usize = 1 << 20;
 
-/// EXPERIMENT (LOSAT_X_TBNSTORE): the capacity of residues of `length` bytes (see
-/// `X_MAPPED_RESIDUES`).
+/// EXPERIMENT (LOSAT_X_TBNSTORE): the capacity of a frame of `length` bytes (see
+/// `X_MAPPED_FRAME`).
 fn x_frame_capacity(length: usize) -> usize {
-    if cfg!(all(target_os = "linux", target_env = "gnu")) && length >= X_MAPPED_RESIDUES {
+    if cfg!(all(target_os = "linux", target_env = "gnu")) && length >= X_MAPPED_FRAME {
         // glibc's largest dynamic mmap threshold (DEFAULT_MMAP_THRESHOLD_MAX on 64-bit), and
         // one page more
         length.max((32 << 20) + 4096)
@@ -393,11 +403,10 @@ fn x_frame_capacity(length: usize) -> usize {
 // the subject. No NCBI counterpart for the reuse (graduated 2026-10-27; the switch was
 // `LOSAT_X_TBNFRAMEREUSE`): a thread gives the buffers of a dropped plan made for one use to its
 // next such plan. The values written are the same.
-/// The most bytes of residues, and of units, a thread keeps for its next plan (a subject of
-/// 786 kb). A longer packed subject has a plan without residues (`x_units_translate`). Where the
-/// serial loop keeps them (`x_oid_flow::x_loop_free_on`), they stay in the heap through the query
-/// batch's redo or traceback.
-const X_KEPT_BYTES: usize = 1536 << 10;
+/// The most bytes of residues that lie in one buffer (a subject of 786 kb), which a thread keeps
+/// for its next plan. A longer subject's frames have a buffer each, which fit the free space of the
+/// heap where one block of all six does not, and are freed with their plan.
+const X_JOINED_BYTES: usize = 1536 << 10;
 
 thread_local! {
     /// The buffers this thread keeps between the subject plans it makes for one use.
@@ -421,47 +430,66 @@ pub(super) fn x_kept_residues() -> usize {
     capacity
 }
 
-/// The buffers of a plan of `length` residue bytes, which the caller writes, every one of them. A
-/// plan for one use (`own`) takes those this thread kept, their bytes not cleared; a plan a
-/// search keeps has new ones. Residues that need a new buffer have one of their own size, as NCBI's
-/// `malloc` gives, or from `X_MAPPED_RESIDUES` bytes on one of `x_frame_capacity`, or while a `-db`
-/// stream is open an idle buffer of `utils::x_mapped::X_BYTES` that touched at most twice their
-/// bytes (its pages resident).
-fn x_plan_buffers(own: bool, length: usize) -> XPlanBuffers {
+/// The buffers of a plan of `frames`, whose bytes the caller writes, every one of them
+/// (`XPlanBuffers::parts`). A plan for one use (`own`) takes those this thread kept, their bytes not
+/// cleared; a plan a search keeps has new ones. Up to `X_JOINED_BYTES` the frames share one buffer,
+/// a new one of their own size as NCBI's `malloc` gives; beyond, each has its own (`x_frame_buffer`).
+fn x_plan_buffers(own: bool, frames: &XFrames) -> XPlanBuffers {
     let mut buffers = if own {
         X_KEPT_BUFFERS.take()
     } else {
         XPlanBuffers::EMPTY
     };
+    let length = frames.residue_bytes();
     let residues = &mut buffers.residues;
-    if length >= X_MAPPED_RESIDUES && x_frames_pooled() {
-        *residues = crate::utils::x_mapped::X_BYTES
-            .x_take_near(length)
-            .unwrap_or_default();
+    if length > X_JOINED_BYTES {
+        residues.clear();
+        let frames = frames.iter().map(|frame| x_frame_buffer(frame.aa_len + 2));
+        buffers.long.extend(frames);
+        return buffers;
     }
     if residues.capacity() < length {
         // Freed first: none of its bytes is read again.
         *residues = Vec::new();
-        *residues = Vec::with_capacity(x_frame_capacity(length));
+        *residues = Vec::with_capacity(length);
     }
     residues.resize(length, 0);
     buffers
 }
 
+/// The buffer of a frame of `length` bytes of a long subject: a new one of `x_frame_capacity`. While
+/// a `-db` stream is open, a frame of `X_MAPPED_FRAME` bytes or more is an idle buffer of
+/// `utils::x_mapped::X_BYTES` that touched at most twice its bytes, if it holds one (its pages
+/// resident).
+fn x_frame_buffer(length: usize) -> Vec<u8> {
+    let idle = if length >= X_MAPPED_FRAME && x_frames_pooled() {
+        crate::utils::x_mapped::X_BYTES.x_take_near(length)
+    } else {
+        None
+    };
+    let mut frame = idle.unwrap_or_else(|| Vec::with_capacity(x_frame_capacity(length)));
+    frame.resize(length, 0);
+    frame
+}
+
 /// Takes the buffers of a dropped plan: those of a plan for one use (`own`) stay with this thread
-/// for its next `x_plan_buffers` when its residues and its units are within `X_KEPT_BYTES`. While a
-/// `-db` stream is open, residues of `X_MAPPED_RESIDUES` bytes or more go to
+/// for its next `x_plan_buffers`, but for a long subject's frames and a list of units of more than
+/// `X_JOINED_BYTES`. While a `-db` stream is open, frames of `X_MAPPED_FRAME` bytes or more go to
 /// `utils::x_mapped::X_BYTES` (which frees the idle buffers beyond its bound). The rest is freed.
 pub(super) fn x_drop_buffers(mut buffers: XPlanBuffers, own: bool) {
-    // The scan ranges of masked units go now.
-    buffers.units.clear();
-    let residues = buffers.residues.capacity();
-    let units = buffers.units.capacity() * std::mem::size_of::<XUnit>();
-    if own && residues.max(units) <= X_KEPT_BYTES {
+    for mut frame in buffers.long.drain(..) {
+        if frame.capacity() >= X_MAPPED_FRAME && x_frames_pooled() {
+            crate::utils::x_mapped::X_BYTES.give(&mut frame);
+        }
+    }
+    if own {
+        // The scan ranges of masked units go now.
+        buffers.units.clear();
+        if buffers.units.capacity() * std::mem::size_of::<XUnit>() > X_JOINED_BYTES {
+            buffers.units = Vec::new();
+        }
         // A thread that is ending keeps nothing.
         let _ = X_KEPT_BUFFERS.try_with(|kept| kept.set(buffers));
-    } else if residues >= X_MAPPED_RESIDUES && x_frames_pooled() {
-        crate::utils::x_mapped::X_BYTES.give(&mut buffers.residues);
     }
 }
 
@@ -475,26 +503,19 @@ pub(super) fn x_drop_buffers(mut buffers: XPlanBuffers, own: bool) {
 // puts there.
 /// EXPERIMENT (LOSAT_X_TBNSTORE / LOSAT_X_TBNXLATESIMD): `x_generate_frames` of a packed subject's
 /// codes, from its packed bytes (`PackedNucleotide::packed`) and its length `seq_len`, with the
-/// vector loop when `simd` (and the CPU has it).
+/// vector loop when `simd` (and the CPU has it), into `parts`, the bytes of `frames`.
 fn x_packed_frames_with(
     packed: &[u8],
     seq_len: usize,
     tables: &XCodonTables,
     simd: bool,
     frames: &XFrames,
-    residues: &mut [u8],
+    mut parts: [&mut [u8]; 6],
 ) {
-    let mut rest = residues;
-    let mut parts: [&mut [u8]; 6] = std::array::from_fn(|index| match frames.get(index) {
-        Some(frame) => {
-            let (part, after) = std::mem::take(&mut rest).split_at_mut(frame.aa_len + 2);
-            rest = after;
-            part[0] = SENTINEL_BYTE;
-            part[frame.aa_len + 1] = SENTINEL_BYTE;
-            part
-        }
-        None => &mut [],
-    });
+    for (frame, part) in frames.iter().zip(&mut parts) {
+        part[0] = SENTINEL_BYTE;
+        part[frame.aa_len + 1] = SENTINEL_BYTE;
+    }
     // x_phase_residues writes every residue (positions 1 to aa_len) of the frames.
     let (forward, reverse) = parts[..frames.len()].split_at_mut(frames.len() / 2);
     // codons read by the vector loop, and in all (for `[X_STATS] TBNXLATESIMD`)
@@ -832,14 +853,14 @@ fn x_bytes_plan(
 ) -> Result<XSubjectPlan> {
     let tables = x_codon_tables(db_gencode)?;
     let frames = XFrames::of(length);
-    let mut buffers = x_plan_buffers(own, frames.residue_bytes());
+    let mut buffers = x_plan_buffers(own, &frames);
     x_packed_frames_with(
         packed,
         length,
         tables,
         x_xlate_simd(),
         &frames,
-        &mut buffers.residues,
+        buffers.parts(&frames),
     );
     match db_mask {
         // Without lowercase masking the units read no letter of the subject.
@@ -902,20 +923,20 @@ fn x_units_on() -> bool {
 }
 
 // No NCBI counterpart for the rule: NCBI translates the six frames of every subject into one
-// buffer (blast_engine.c:772-775). Made for one use, that buffer is mapped and unmapped for each
-// chromosome (`x_frame_capacity`); on a genome database that is six fresh frames of up to 83 MB per
-// chromosome, made by one thread before the units of the chromosome start, and their pages are
-// faulted in and returned again (human genome, one protein, 16 threads: 5.2 GiB at most, most of it
-// the frames of the chromosomes searched at the same time). A shorter subject's six frames, one
-// block of 1.5 MiB or more, do not fit the free space its reading left in the heap. A unit reads its
-// chunk and nothing else.
+// buffer (blast_engine.c:772-775). A frame of `X_MAPPED_FRAME` bytes or more is mapped when it is
+// made and unmapped when its plan is dropped (`x_frame_capacity`); on a genome database that is
+// six fresh frames of up to 83 MB per chromosome, made by one thread before the units of the
+// chromosome start, and their pages are faulted in and returned again (human genome, one protein,
+// 16 threads: 5.2 GiB at most, most of it the frames of the chromosomes searched at the same
+// time). A unit reads its chunk and nothing else.
 /// EXPERIMENT (LOSAT_X_TBNUNITXLATE): whether the plan of a packed subject of `length` bases
 /// made for its use alone (a search that keeps no plan of it: no `XSubjectSide`, or one whose
-/// limit of kept plans refuses it, `XSubjectSide::keeps`) is made without residues
-/// (`x_packed_lean_plan`): with the switch, when they are more than a thread keeps from one plan to
-/// the next (`X_KEPT_BYTES`; 786,429 bases or more).
+/// limit of kept plans refuses it, `XSubjectSide::keeps`) is made
+/// without residues (`x_packed_lean_plan`): with the switch, when its first frame has
+/// `X_MAPPED_FRAME` bytes or more (the frames that are mapped on Linux with glibc; the rule is the
+/// same everywhere).
 pub(super) fn x_units_translate(length: usize) -> bool {
-    x_units_on() && XFrames::of(length).residue_bytes() > X_KEPT_BYTES
+    x_units_on() && length / 3 + 2 >= X_MAPPED_FRAME
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775,805-812
@@ -931,8 +952,8 @@ pub(super) fn x_packed_lean_plan(
     // An unknown genetic code is refused here, as by x_packed_plan.
     x_codon_tables(db_gencode)?;
     let frames = XFrames::of(store.len());
-    // Made for one use always (`x_units_translate`): the thread's lists, no residues.
-    let mut buffers = x_plan_buffers(true, 0);
+    // Made for one use always (`x_units_translate`): the thread's list, no residues.
+    let mut buffers = x_plan_buffers(true, &XFrames::default());
     buffers.set_unmasked_units(&frames);
     super::x_subject_store::x_count_packed_plan();
     if x_stats() {

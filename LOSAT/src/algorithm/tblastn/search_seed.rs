@@ -295,7 +295,7 @@ fn x_compressed_word_length(table: &XCompressedLookup) -> i32 {
 // NCBI writes the six frames of a subject one after another into one buffer of about two bytes per
 // base, `frame_offsets` telling where each starts.
 /// One translated frame of a subject plan: its residues and a sentinel at both ends are
-/// `aa_len + 2` bytes of the plan's buffer from `start` on (`XSubjectPlan::aa_seq`).
+/// `aa_len + 2` bytes, in the plan's one buffer from `start` on (`XSubjectPlan::aa_seq`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct XFrame {
     pub frame: i8,
@@ -414,9 +414,12 @@ impl XUnit {
 /// The heap buffers of a plan.
 #[derive(Default)]
 pub(super) struct XPlanBuffers {
-    /// The frames' bytes one after another; empty for a plan without residues
-    /// (`x_subject_translate::x_packed_lean_plan`).
+    /// The frames' bytes one after another (`XFrame::start`); empty for a plan without residues
+    /// (`x_subject_translate::x_packed_lean_plan`) and for a long one.
     pub residues: Vec<u8>,
+    /// The frames' bytes of a long subject's plan, a buffer per frame
+    /// (`x_subject_translate::X_JOINED_BYTES`); empty for the others.
+    pub long: Vec<Vec<u8>>,
     /// The units in NCBI call order.
     pub units: Vec<XUnit>,
 }
@@ -426,8 +429,24 @@ pub(super) struct XPlanBuffers {
 impl XPlanBuffers {
     pub(super) const EMPTY: Self = Self {
         residues: Vec::new(),
+        long: Vec::new(),
         units: Vec::new(),
     };
+
+    /// The bytes of each of `frames`, the frames of the plan, to be written.
+    pub(super) fn parts(&mut self, frames: &XFrames) -> [&mut [u8]; 6] {
+        let mut rest = self.residues.as_mut_slice();
+        let mut long = self.long.iter_mut();
+        std::array::from_fn(|index| match (frames.get(index), long.next()) {
+            (None, _) => Default::default(),
+            (Some(_), Some(frame)) => frame.as_mut_slice(),
+            (Some(frame), None) => {
+                let (part, after) = std::mem::take(&mut rest).split_at_mut(frame.aa_len + 2);
+                rest = after;
+                part
+            }
+        })
+    }
 
     /// The units of `frames` without soft masking, after those the plan has (none).
     pub(super) fn set_unmasked_units(&mut self, frames: &XFrames) {
@@ -481,6 +500,9 @@ impl XSubjectPlan {
     /// The bytes of frame `index`, its sentinels included; empty in a plan without residues.
     #[inline]
     pub(super) fn aa_seq(&self, index: usize) -> &[u8] {
+        if let Some(frame) = self.buffers.long.get(index) {
+            return frame;
+        }
         if self.buffers.residues.is_empty() {
             return &[];
         }
@@ -1079,7 +1101,7 @@ impl XSubjectSide {
     /// (`plan_bytes_of`, from the length; this one checks it in tests).
     #[cfg(test)]
     fn plan_bytes(plan: &XSubjectPlan) -> usize {
-        plan.buffers.residues.len()
+        plan.buffers.residues.len() + plan.buffers.long.iter().map(Vec::len).sum::<usize>()
     }
 
     /// `plan_bytes` of the plan of a subject of `length` bases, from the

@@ -1361,7 +1361,7 @@ Rebuilding less:
   (`XSubjectSide::KEEP_FROM_BATCHES`, `KEEP_LIMIT`; whether a plan is kept is decided from the
   subject's length by the first batch that reaches it, `XSubjectSide::keeps`, and a plan that is
   not kept is made per use as the plans of a search without a side are: since 2026-10-28 without
-  residues when the subject is long, `TBNUNITXLATE`). The batches go to
+  residues when its first frame has 1 MiB or more, `TBNUNITXLATE`). The batches go to
   `x_search_batches` at any thread count. A
   search of one to three batches keeps none and translates a subject again for each batch, as
   NCBI does (`blast_engine.c:627-631`): one batch has no later reader, and two or three give
@@ -1456,13 +1456,13 @@ Rebuilding less:
   that comes to such a page while it is still read puts it back in its cell (`XPageCell::read`), so
   no plan is held twice and the ring holds no more plans than the store of the whole search. Sharing
   stays advisory: no reader waits for another.
-  The plan (`XSubjectPlan`) has one form in every tblastn search, with the switch and with `=0`: its
-  six frames lie one after another in one buffer, as in NCBI's `BLAST_GetAllTranslations`, beside one
-  list of units, of which a masked one holds its scan ranges. A plan a search keeps has buffers of exactly its size and dropping it
-  frees them; a plan made for one use takes its thread's kept buffers where they are long enough
-  (`TBNFRAMEREUSE`). Residues of 6 MiB or more (a subject of 3.1 Mb) have, as the frames of 1 MiB had
-  before, a mapping that is longer than they are (glibc), and in a `-db` search an idle buffer of
-  `utils::x_mapped::X_BYTES` that touched at most twice their bytes.
+  The plan (`XSubjectPlan`) has one form in every tblastn search, with the switch and with `=0`: the
+  six frames of a subject of up to 786 kb (1.5 MiB of residues, `X_JOINED_BYTES`) lie one after
+  another in one buffer, as in NCBI's `BLAST_GetAllTranslations`; a longer subject's have a buffer
+  each, as every frame had before, those of 1 MiB or more a mapping (glibc) or, in a `-db` search, an
+  idle buffer of `utils::x_mapped::X_BYTES`. Beside them is one list of units, of which a masked one
+  holds its scan ranges. A plan a search keeps has buffers of its own and dropping it frees them; a
+  plan made for one use takes its thread's kept buffers (`TBNFRAMEREUSE`).
   Byte identity: every plan is built from the subject in the same way with or without the ring, and
   every residue and both sentinels of each frame are written before the plan is read (lib tests
   `x_buffers_of_a_dropped_plan_make_the_next_plan_for_one_use`,
@@ -6403,8 +6403,8 @@ Scheduling (each value computed by one thread with the original function; order 
   variable; always on; `tblastn/x_subject_translate.rs` `x_plan_buffers`, `x_drop_buffers`) tblastn (speed): a subject plan made for one use (one the search does
   not keep) gives its buffers (the residues of its six frames and its units) when it is dropped to the next
   such plan of its thread, which writes every residue without clearing them first. A thread keeps one set, of at most
-  1.5 MiB of residues (a subject of 786 kb; six frames of 256 KiB until the plan became one buffer, #2374) and at most
-  1.5 MiB of units; a longer plan frees its buffers. Before, every plan allocated and
+  1.5 MiB of residues (a subject of 786 kb; six frames of 256 KiB until they became one buffer, #2374) and at most
+  1.5 MiB of units; the frames of a longer subject are not kept. Before, every plan allocated and
   zero-filled six new frames: with `TBNKEEPFEW` a search of many subjects makes a plan per subject
   and query batch, and the allocations and zero fills were the 0.2-0.4 % that `TBNKEEPFEW` alone
   lost at one thread and side by side. The unit test `x_buffers_of_a_dropped_plan_make_the_next_plan_for_one_use` checks that
@@ -7395,9 +7395,7 @@ Scheduling (each value computed by one thread with the original function; order 
 - `LOSAT_X_TBNUNITXLATE=1` tblastn (speed and memory; in the strict set from the pull request that added it,
   2026-10-23; `=0` turns it off; `tblastn/x_subject_translate.rs` `x_packed_lean_plan`, `x_unit_residues`,
   `tblastn/search_gapped.rs` `XUnitResiduesPool`): the plan of a packed subject (every `-db` sequence, `-subject`
-  with `TBNSTORE`) that has 786,429 bases or more (over 1.5 MiB of residues, more than a thread keeps from one
-  plan to the next, `TBNFRAMEREUSE`; before #2374 a first frame of 1 MiB or more, 3,145,722 bases, which is
-  what the measurements below ran) and which is made for its use alone
+  with `TBNSTORE`) whose first frame has 1 MiB or more (3,145,722 bases) and which is made for its use alone
   (a search that keeps no plan of it: fewer than 4 query batches, or, since 2026-10-28, a plan that the 256 MiB
   of kept plans of `TBNSSIDE` refuses and every batch makes per use; `XSubjectSide::keeps`) has no residues: its
   frames have their lengths and its units
@@ -7426,7 +7424,7 @@ Scheduling (each value computed by one thread with the original function; order 
   genome with `hsap_b4.faa` (4 batches) at 32 threads 4,743 -> 4,751 MiB (-40 per round, 5 of 8: no change beyond the
   rounds' spread of -227 to +227); time x0.991 / 0.999 / 0.999 / 0.998 (dev against itself x0.995 / 1.001), minor
   faults +5 % on the 4-batch human search (its buffers made once per batch). The units' codons count in
-  `[X_STATS] TBNXLATESIMD`. Shorter subjects, and masked ones read by their ranges or letters, have plans with
+  `[X_STATS] TBNXLATESIMD`. Shorter subjects, and those read by their ranges or letters (masks), have plans with
   residues (up to 1.5 MiB reused by `TBNFRAMEREUSE`). With `LOSAT_X_STATS=1` `[X_STATS] TBNUNITXLATE plans= units= residues= buffers= freed=`
   counts the plans without residues, the units' residues, and the buffers made and freed (every buffer made is
   freed at the end of its batch's preliminary stage). Measured 2026-10-23/24 on the workstation (physical cores
@@ -7447,8 +7445,8 @@ Scheduling (each value computed by one thread with the original function; order 
   a subject's plan is kept is decided from its length before the plan is made (`XSubjectSide::keeps`, the
   same bytes and limit as before, `plan_bytes_of`), and a plan the limit refuses, which every batch made per
   use with its six frames (a human chromosome of 128 Mb or more never fits; a search of 4 batches at 16 or 32
-  threads keeps its side, `TBNKEEPFEW`), is made as a plan without a side is: without residues when the
-  subject is long. Same reports; no new rule (`=0` makes every plan with its frames, as before
+  threads keeps its side, `TBNKEEPFEW`), is made as a plan without a side is: without residues when its
+  first frame has 1 MiB or more. Same reports; no new rule (`=0` makes every plan with its frames, as before
   the widening for such a search). Measured 2026-10-28 on the workstation (node 1, physical cores with their HT
   siblings idle, `--membind=1`, cores warmed 3 s, pairs with the order alternated, walls by the driver's monotonic
   clock, peak anonymous memory sampled every 50 ms from the process; load 22-138 from node 0), the pull request's
@@ -8794,7 +8792,7 @@ Scheduling (each value computed by one thread with the original function; order 
   thread that asks for it while another thread reads it waits for that read. With more than one thread it is read
   into a buffer that glibc maps (taken from `utils::x_mapped::X_BYTES` when it holds one) and its store is that
   buffer cut to the 2-bit data; at one thread it is read into the heap. While a
-  stream is open, the residues (6 MiB or more) of a dropped subject plan go to `X_BYTES` (idle bound
+  stream is open, the frames of 1 MiB or more of a dropped subject plan go to `X_BYTES` (idle bound
   `LOSAT_X_POOLIDLE`), and the next frames and long reads take them with their pages resident. A read that fails
   after the check fails its query batch with the check's error, after the reports of the batches before. Every
   read packs the stored bytes as the copy did, so every report is the same (the frozen NCBI `-db` fixtures hold the

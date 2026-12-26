@@ -482,11 +482,88 @@ fn bzip2_pieces_inflate_as_the_reader_reads() {
         checked(Compression::Bzip2, &bzip2_streams(&[&big])),
         Ok(big)
     );
-    for tail in [&b"junk"[..], b"B", b"BZh9", b"\n"] {
+    // Bytes after the last stream: another magic number fails the read; a stream's header cut
+    // short at the end of the file ends the data with what the streams before it gave
+    // (`bzip2_files_cut_short_give_what_makeblastdb_reads`).
+    for tail in [&b"junk"[..], b"\n"] {
         assert!(checked(Compression::Bzip2, &[&small[..], tail].concat()).is_err());
+    }
+    for tail in [&b"B"[..], b"BZh9"] {
+        assert_eq!(
+            checked(Compression::Bzip2, &[&small[..], tail].concat()),
+            Ok(b">q1\nACGT\n>q2\nTTTT\n".to_vec())
+        );
     }
     assert!(checked(Compression::Bzip2, b">q1\nACGT\n").is_err());
     assert_eq!(words(checked(Compression::Bzip2, b"")), "the file is empty");
+}
+
+/// The plain bytes of a bzip2 fixture, by bzip2's own reader (the reference of the cut files).
+fn bzip2_plain(compressed: &[u8]) -> Vec<u8> {
+    let mut plain = Vec::new();
+    std::io::Read::read_to_end(&mut bzip2::read::BzDecoder::new(compressed), &mut plain).unwrap();
+    plain
+}
+
+// NCBI reference (598d8ae6): c++/src/util/compress/api/bzip2.cpp:770-841, 858-872
+// NCBI reference (598d8ae6): c++/src/util/compress/api/streambuf.cpp:377-441
+// makeblastdb ends a `.bz2` file's data at the end of the file, wherever it falls: libbzip2 is
+// called on the rest of each 16 KiB read of the file, with room for 16,384 bytes of output and
+// 16,383 after the first output, and gives a block's output only once it has decoded the
+// block's last symbol; so a file cut short gives the output of every block whose last symbol
+// lies before the cut, but where the file ends with the byte of that symbol: that block gives
+// only what the room of the call that took the byte held, after what the call first gave of
+// the block before. makeblastdb 2.17.0, probes of 2026-12-23 (line RL4, item
+// compressed-cut-gz-bz2; each database byte for byte the one makeblastdb builds from the plain
+// bytes given): `cut_blocks.fa.bz2` (level 1: nine blocks of 98,146 to 98,165 bytes and a tenth
+// of 76,807, their last symbols in the bytes 2031, 4023, 5968, 8068, 10033, ..., 18122, 19782,
+// counted from 0) cut in the stream's header or the first block's magic gives nothing; at the
+// end of block 1's byte, 16,384 bytes (one call's room); at the end of block 2's, block 1 and
+// the 153 bytes of block 2 that the call which gave block 1's last bytes held; inside block 5,
+// blocks 1-4; in the stream's trailer, all. `one_block.fa.bz2` (level 9, one block of 8,415
+// bytes) cut at the end of its block's byte gives all of it, which one call's room holds.
+//
+// LOSAT: makeblastdb reads no later stream; LOSAT reads each one from its own start, as makeblastdb
+// reads a file that starts with it (`PD-LOSAT-NCBI-DEFECTS`, exception 7; `NcbiReads`), so the same
+// cuts give the same bytes after a stream of 2,419 bytes and after one of 19,793, more than a read.
+#[test]
+fn bzip2_files_cut_short_give_what_makeblastdb_reads() {
+    let blocks = fixture("compressed/cut_blocks.fa.bz2");
+    let one = fixture("compressed/one_block.fa.bz2");
+    let (blocks_plain, one_plain) = (bzip2_plain(&blocks), bzip2_plain(&one));
+    assert_eq!(
+        (blocks.len(), blocks_plain.len(), one.len(), one_plain.len()),
+        (19_793, 960_182, 2_419, 8_415)
+    );
+    // The length of the cut stream, the plain bytes makeblastdb read from it.
+    let cuts: [(&[u8], &[u8], usize, usize); 14] = [
+        (&blocks, &blocks_plain, 2, 0),
+        (&blocks, &blocks_plain, 4, 0),
+        (&blocks, &blocks_plain, 7, 0),
+        (&blocks, &blocks_plain, 2_032, 16_384),
+        (&blocks, &blocks_plain, 4_024, 98_299),
+        (&blocks, &blocks_plain, 5_969, 196_597),
+        (&blocks, &blocks_plain, 8_069, 294_895),
+        (&blocks, &blocks_plain, 9_050, 392_614),
+        (&blocks, &blocks_plain, 10_034, 393_193),
+        (&blocks, &blocks_plain, 19_783, 883_520),
+        (&blocks, &blocks_plain, 19_784, 960_182),
+        (&blocks, &blocks_plain, 19_793, 960_182),
+        (&one, &one_plain, 2_409, 8_415),
+        (&one, &one_plain, 2_419, 8_415),
+    ];
+    let befores: [(&[u8], &[u8]); 3] = [(b"", b""), (&one, &one_plain), (&blocks, &blocks_plain)];
+    for (before, before_plain) in befores {
+        for (stream, plain, len, given) in cuts {
+            assert_eq!(
+                checked(Compression::Bzip2, &[before, &stream[..len]].concat()),
+                Ok([before_plain, &plain[..given]].concat()),
+                "a stream of {} bytes cut to {len}, after {} bytes",
+                stream.len(),
+                before.len()
+            );
+        }
+    }
 }
 
 // Output past the push buffer for gzip (the other `.gz` cases are those of `tests::gzip`), an
@@ -512,9 +589,9 @@ fn pushed_pieces_end_and_fail_as_the_reader_does() {
             ),
             "{compression:?}"
         );
-        // Text of more than the 4 KiB of a gzip header check, so that every format fails on
-        // the push.
-        let text = fasta(1, 5000);
+        // Text of more than a bzip2 read (16 KiB, `NcbiReads`) and the 4 KiB of a gzip header
+        // check, so that every format fails on the push.
+        let text = fasta(1, 20_000);
         let mut inflater = PushInflater::new(compression);
         let first = inflater.push(&text, &mut |_| {}).unwrap_err();
         let again = inflater.push(b"more", &mut |_| {}).unwrap_err();
@@ -1566,6 +1643,108 @@ fn zstd_blocks_over_their_frames_largest_are_refused_outside_one_pass() {
                 before.len()
             );
         }
+    }
+}
+
+// LOSAT: a frame whose content is larger than its window is read as makeblastdb 2.17.0 reads it
+// where libzstd reads it in one pass, whatever its blocks hold (`reads_in_one_pass`). The probe's
+// inputs (2026-12-25, line RL4; work/v021/zstd-block-limits-probe), window log 10 (1 KiB), a
+// content size of at most 16 KiB, exit status 0 in makeblastdb: a raw block of 1,999 bytes
+// (p_raw2k), an RLE block of 2,000 and of 15,000 (p_rle2k, p_rle15k), a frame padded with empty
+// blocks to 16,384 bytes (q_raw2k_pad16384); and (probes of 2026-12-26, item
+// zstd-block-size-over-window) a compressed block of 2,003 bytes that decodes to 2,000 (o_lit2k)
+// and the zstd CLI's block of 28 bytes that decodes to 3,220, with its checksum (o_cli3220). Where
+// libzstd streams the frame, exit status 6: the padded frame of 16,387 bytes (q_raw2k_pad16387) and
+// content sizes over 16 KiB (p_raw2k_over16k, p_rle20k), and p_rle2k without its last byte
+// (o_rle2k_tailcut); cut before its RLE block's byte, p_rle2k
+// gives the bytes before that block (o_rle2k_cut, exit status 0). Each also after a frame of 114
+// bytes (L_p_raw2k), read from its own start.
+#[test]
+fn zstd_frames_with_a_block_over_their_window_are_read_in_one_pass() {
+    const WINDOW_LOG_10: u8 = 0;
+    let sized = |blocks: &[Block]| {
+        let size = windowed_frame(0, WINDOW_LOG_10, None, blocks).1.len();
+        windowed_frame(0, WINDOW_LOG_10, Some(size as u32), blocks)
+    };
+    let a1 = record("a1", 100);
+    let lead = [&a1[..], b">r3\nACGT"].concat();
+    let run = |count| {
+        sized(&[
+            Block::Raw(&lead),
+            Block::Rle(b'A', count),
+            Block::Raw(b"\n"),
+        ])
+    };
+    let r2 = record("r2", 1995);
+    let padded = |empty: usize| {
+        let mut blocks = vec![Block::Raw(&a1), Block::Raw(&r2)];
+        blocks.extend((0..empty).map(|_| Block::Raw(b"")));
+        let (frame, content) = sized(&blocks);
+        (
+            with_two_byte_size(&frame, (content.len() - 256) as u16),
+            content,
+        )
+    };
+    let (pad16384, pad16387) = (padded(4755), padded(4756));
+    assert_eq!((pad16384.0.len(), pad16387.0.len()), (16_384, 16_387));
+
+    // A block of 2,000 literals, and the zstd CLI's frame with a window of 1 KiB in place of its
+    // own.
+    let l2 = record("l2", 1995);
+    let body = [&[0x04, (2000 >> 4) as u8][..], &l2, &[0]].concat();
+    let mut lit2k = sized(&[Block::Raw(&a1), Block::Raw(&l2)]);
+    lit2k.0.truncate(10 + 3 + 105);
+    lit2k.0.extend_from_slice(&header_of_block(2, 2003, true));
+    lit2k.0.extend_from_slice(&body);
+    let (cli, text) = zstd_cli_frame();
+    assert_eq!((cli[4], text.len()), (0x04, 3220));
+    let cli = [
+        &cli[..4],
+        &[0x44, WINDOW_LOG_10],
+        &(3220u16 - 256).to_le_bytes(),
+        &cli[6..],
+    ]
+    .concat();
+
+    let rle2k_tailcut = run(2000).0.split_last().unwrap().1.to_vec();
+    let raw2k = sized(&[Block::Raw(&a1), Block::Raw(&record("r2", 1994))]);
+    let rle2k = run(2000);
+    let given = [
+        raw2k,
+        (rle2k.0[..10 + 3 + lead.len() + 3].to_vec(), lead.clone()),
+        rle2k,
+        run(15_000),
+        pad16384,
+        lit2k,
+        (cli, text),
+    ];
+    let over16k = sized(&[
+        Block::Raw(&a1),
+        Block::Raw(&record("r2", 1994)),
+        Block::Raw(&record("r5", 14_995)),
+    ]);
+    let refused = [pad16387.0, over16k.0, run(20_000).0, rle2k_tailcut];
+    let frame_a1 = windowed_frame(0, WINDOW_LOG_20, None, &[Block::Raw(&a1)]);
+    for (before, before_content) in [(Vec::new(), Vec::new()), frame_a1] {
+        for (bytes, content) in &given {
+            assert_eq!(
+                checked(Compression::Zstd, &[&before[..], bytes].concat()),
+                Ok([&before_content[..], content].concat()),
+                "{} bytes after {} bytes",
+                bytes.len(),
+                before.len()
+            );
+        }
+        for bytes in &refused {
+            let said = words(checked(Compression::Zstd, &[&before[..], bytes].concat()));
+            assert!(zstd_words(&said), "{} bytes: {said}", bytes.len());
+        }
+        // The next frame starts where the one read in one pass ends.
+        let next = [&before[..], &given[0].0, &given[2].0].concat();
+        assert_eq!(
+            checked(Compression::Zstd, &next),
+            Ok([&before_content[..], &given[0].1, &given[2].1].concat())
+        );
     }
 }
 

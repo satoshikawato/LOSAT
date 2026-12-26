@@ -987,6 +987,95 @@ fn one_bioseq_in_two_hits_is_refused_where_ncbi_joins_its_rows_or_hits() {
     assert!(!held && refusal.is_ok());
 }
 
+// Line RG-KB item 12i-d2 (rows kb12id2_al3_0, 0h, np0): the hits `pir|AB12|` and `lcl|AB12` of one
+// database sequence share the subject of the first id; NCBI BLAST+ 2.17.0 describes the second by
+// its own id (`AB12 other loc`), which that subject does not show: refused, in any hit and any
+// query of the object. A hit of the subject's own id, of another id of the same line, or of a
+// source without definition lines (here a Seq-align id that no sequence holds) is not.
+#[test]
+fn a_hit_described_by_another_line_than_its_subjects_is_refused() {
+    use crate::seqid::{BlastDefline, DeflineSet};
+    let id = |text: &str| {
+        crate::seqid::parse::seq_id_from_text(
+            text.as_bytes(),
+            crate::seqid::accguide::parse_flags::ANY_RAW,
+            &mut |_| {},
+        )
+        .expect("a Seq-id")
+    };
+    let line = |title: &[u8], ids: Vec<ParsedSeqId>| BlastDefline {
+        title: Some(title.to_vec()),
+        ids,
+        ..BlastDefline::default()
+    };
+    let set = DeflineSet {
+        deflines: vec![
+            line(b"other loc", vec![id("lcl|AB12"), id("gb||AB12")]),
+            line(b"other acc", vec![id("pir|AB12|")]),
+        ],
+        utf8: false,
+    };
+    let (pir, local, name) = (id("pir|AB12|"), id("lcl|AB12"), id("gb||AB12"));
+    let subject = ParsedSubject::of_seq_align_id(set, Some(&pir)).unwrap();
+    let sources = [
+        SubjectSource::Database {
+            oid: 0,
+            ordinal: 0,
+            header: ReportedHeader::Parsed(Arc::new(subject)),
+        },
+        SubjectSource::NoBioseq(kcd8_gi_subject()),
+    ];
+    assert!(refuse_hit_of_another_line(&[0, 0], &[&pir, &local], &sources, false).is_err());
+    assert!(refuse_hit_of_another_line(&[0], &[&local], &sources, false).is_err());
+    assert!(refuse_hit_of_another_line(&[0, 1], &[&pir, &local], &sources, false).is_ok());
+    assert!(refuse_hit_of_another_line(&[1, 0], &[&local, &pir], &sources, false).is_ok());
+    let by_local = ParsedSubject::of_seq_align_id(
+        DeflineSet {
+            deflines: vec![
+                line(b"other loc", vec![id("lcl|AB12"), id("gb||AB12")]),
+                line(b"other acc", vec![id("pir|AB12|")]),
+            ],
+            utf8: false,
+        },
+        Some(&local),
+    )
+    .unwrap();
+    let of_local = [SubjectSource::Database {
+        oid: 0,
+        ordinal: 0,
+        header: ReportedHeader::Parsed(Arc::new(by_local)),
+    }];
+    assert!(refuse_hit_of_another_line(&[0, 0], &[&local, &name], &of_local, false).is_ok());
+    assert!(refuse_hit_of_another_line(&[0, 0], &[&local, &pir], &of_local, false).is_err());
+    // Rows kb12id2_al10_np0: one line, which does not hold the second id `pir|ABCDE12|`: NCBI's
+    // `GetDisplayIds` takes that last line for it too, with the GI 0, so both hits show the line
+    // `ABCDE12 other loc`; a GI of the line, which `-show_gis` and `-html` show, is the first
+    // hit's alone.
+    let (local, other) = (id("lcl|ABCDE12"), id("pir|ABCDE12|"));
+    let of_one_line = |ids: Vec<ParsedSeqId>| {
+        let set = DeflineSet {
+            deflines: vec![line(b"other loc", ids)],
+            utf8: false,
+        };
+        [SubjectSource::Database {
+            oid: 0,
+            ordinal: 0,
+            header: ReportedHeader::Parsed(Arc::new(
+                ParsedSubject::of_seq_align_id(set, Some(&local)).unwrap(),
+            )),
+        }]
+    };
+    let without_gi = of_one_line(vec![local.clone(), id("gb||ABCDE12")]);
+    for gi_shown in [false, true] {
+        assert!(
+            refuse_hit_of_another_line(&[0, 0], &[&local, &other], &without_gi, gi_shown).is_ok()
+        );
+    }
+    let with_gi = of_one_line(vec![id("gi|7"), local.clone(), id("gb||ABCDE12")]);
+    assert!(refuse_hit_of_another_line(&[0, 0], &[&local, &other], &with_gi, false).is_ok());
+    assert!(refuse_hit_of_another_line(&[0, 0], &[&local, &other], &with_gi, true).is_err());
+}
+
 fn kcd8_gi_subject() -> Arc<ParsedSubject> {
     use crate::seqid::{model::ObjectId, BlastDefline, DeflineSet};
     let set = DeflineSet {
@@ -1058,6 +1147,7 @@ fn blastn_described_punctuation_query_title_stops_at_end_without_refusal() {
         &[],
         ScopeIndex::default(),
         &LoaderRun::default(),
+        false,
     );
     let mut nucl_subject = kcd8_gi_subject();
     described_by_query(&mut nucl_subject, &nucl_scope, None).unwrap();
@@ -1075,6 +1165,7 @@ fn blastn_described_punctuation_query_title_stops_at_end_without_refusal() {
         &[],
         ScopeIndex::default(),
         &LoaderRun::default(),
+        false,
     );
     let mut prot_subject = kcd8_gi_subject();
     described_by_query(&mut prot_subject, &prot_scope, None).unwrap();
@@ -1100,7 +1191,13 @@ fn described_by_query_takes_the_first_query_bioseq_of_a_display_id() {
         query_seq("KCD8", "second", true),
     ]);
     let queries = query_entries_of(&value, count);
-    let scope = ScopeBioseqs::new(&queries, &[], ScopeIndex::default(), &LoaderRun::default());
+    let scope = ScopeBioseqs::new(
+        &queries,
+        &[],
+        ScopeIndex::default(),
+        &LoaderRun::default(),
+        false,
+    );
     let mut subject = kcd8_gi_subject();
     described_by_query(&mut subject, &scope, None).unwrap();
     assert!(subject.described_by_other());
@@ -1179,7 +1276,13 @@ fn described_by_query_takes_the_title_of_the_whole_query_bioseq() {
         );
         let (value, count) = parse_query_bioseqs(&[seq]);
         let queries = query_entries_of(&value, count);
-        let scope = ScopeBioseqs::new(&queries, &[], ScopeIndex::default(), &LoaderRun::default());
+        let scope = ScopeBioseqs::new(
+            &queries,
+            &[],
+            ScopeIndex::default(),
+            &LoaderRun::default(),
+            false,
+        );
         let mut subject = kcd8_gi_subject();
         described_by_query(&mut subject, &scope, None).unwrap();
         assert_eq!(subject.description_protein(!protein), protein);
@@ -1237,6 +1340,7 @@ fn a_subject_title_is_judged_only_where_the_report_shows_the_subject() {
         &subjects,
         scope_index(&subjects, |_, _, _| {}),
         &LoaderRun::default(),
+        false,
     );
     let mut sources = [SubjectSource::Bioseq(0)];
     let mut shown = |titled: bool| {
@@ -1734,7 +1838,13 @@ fn rows_unread_is_false_where_every_row_reads() {
     let (value, count) =
         parse_query_bioseqs(&[nucleotide("whole", 240, 240), nucleotide("cut", 1500, 400)]);
     let queries = query_entries_of(&value, count);
-    let scope = ScopeBioseqs::new(&queries, &[], ScopeIndex::default(), &LoaderRun::default());
+    let scope = ScopeBioseqs::new(
+        &queries,
+        &[],
+        ScopeIndex::default(),
+        &LoaderRun::default(),
+        false,
+    );
     let letters = LetterCache::new(PAIRWISE_FORMATS);
     let pair = PairDenseg::new(&[100, 100], [120], [Strand::Plus, Strand::Plus], [1, 1]);
     let denseg = Denseg::pair(

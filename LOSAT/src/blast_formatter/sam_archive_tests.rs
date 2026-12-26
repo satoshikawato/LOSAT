@@ -87,7 +87,13 @@ fn a_subject_reference_of_2_32_letters_or_more_writes_its_true_length() {
     let mut subjects = Subjects::default();
     subjects.sources.push(database_subject());
     subjects.facts.push((true, (1 << 32) + 5));
-    let scope = ScopeBioseqs::new(&[], &[], ScopeIndex::default(), &LoaderRun::default());
+    let scope = ScopeBioseqs::new(
+        &[],
+        &[],
+        ScopeIndex::default(),
+        &LoaderRun::default(),
+        false,
+    );
     let id = ParsedSeqId::Local(ObjectId::Str(b"big".to_vec()));
     let query_id = ParsedSeqId::Local(ObjectId::Str(b"Query_1".to_vec()));
     let dense_seg = PairDenseg::new(&[0, 100], [120], [Strand::Plus, Strand::Plus], [1, 1]);

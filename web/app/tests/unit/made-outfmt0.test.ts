@@ -11,7 +11,7 @@ import { ARCHIVE_STREAM, parseToolDescription } from 'losat/domain';
 import type { HspRecord } from 'losat/ports';
 import { findReactors } from '../../build/reactors';
 import { frame, hspTable, type HspSummary } from '../../src/domain/hsp-table';
-import { indexMadeOutfmt0, largestHitList, mapMadeOutfmt0, MadeOutfmt0Indexer } from '../../src/domain/made-outfmt0';
+import { indexMadeOutfmt0, largestHitList, mapMadeOutfmt0, MadeOutfmt0Indexer, withoutTags } from '../../src/domain/made-outfmt0';
 import { buildResultIndex } from '../../src/domain/result-index';
 import { alignmentsFormatterArgv } from '../../src/domain/tool-argv';
 import BLAST_FORMATTER_XMLHELP_DOC from '../../src/infra/fake/blast_formatter-xmlhelp.json';
@@ -53,6 +53,14 @@ function record(q: number, s: number, rank: number, coords: readonly [number, nu
 }
 
 const indexOf = (records: readonly HspSummary[]) => buildResultIndex(hspTable(records.map((r, index) => ({ ...r, index }))));
+
+describe('withoutTags', () => {
+  it('takes out each `<` to the next `>` and keeps a `<` that no `>` follows', () => {
+    expect(withoutTags('a<b>c</b>d<e')).toBe('acd<e');
+    expect(withoutTags('<<a\nb>>x<>')).toBe('>x');
+    expect(withoutTags('no tag > here')).toBe('no tag > here');
+  });
+});
 
 describe('the made outfmt 0 text: index', () => {
   const s1 = heading('s1 first subject') + section([1, 50], [101, 150]) + section([60, 80], [300, 280], 'Plus/Minus');
@@ -191,7 +199,7 @@ describe('the made outfmt 0 text: index', () => {
       const text = new TextDecoder('latin1').decode(ncbi(name));
       const queries = indexMadeOutfmt0(ncbi(name), html);
       const subjects = queries.flatMap((query) => query.blocks.flatMap((block) => block.subjects));
-      expect(subjects.map((subject) => text.slice(subject.start, subject.end).replace(/<[^>]*>/g, '').slice(0, 14)), name).toEqual([
+      expect(subjects.map((subject) => withoutTags(text.slice(subject.start, subject.end)).slice(0, 14)), name).toEqual([
         '> s2 subject 2',
         '> s1 subject 1',
         '> s0 subject 0',

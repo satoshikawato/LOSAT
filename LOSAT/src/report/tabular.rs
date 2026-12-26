@@ -186,6 +186,17 @@ impl TabularField {
         1 << self as u32
     }
 
+    /// The set of `fields` (`bit`), for a group of fields known when compiling.
+    const fn set_of(fields: &[TabularField]) -> u64 {
+        let mut set = 0;
+        let mut index = 0;
+        while index < fields.len() {
+            set |= fields[index].bit();
+            index += 1;
+        }
+        set
+    }
+
     /// The `-outfmt` name (outfmt 20's header line).
     pub fn name(self) -> &'static str {
         self.entry().0
@@ -949,6 +960,10 @@ impl TabularSpec {
         }
     }
 
+    /// What the report's adapter must give the writer (`TabularNeeds`): one pass over the spec's
+    /// fields into a set (`TabularField::bit`), each group then one mask of that set (no NCBI
+    /// counterpart: code placement only; `needs_is_the_groups_of_the_fields` checks it against
+    /// the groups tested one by one).
     pub fn needs(&self) -> TabularNeeds {
         // The organism report shows the names of each definition line's taxid.
         if self.kind == TabularKind::TaxReport {
@@ -958,7 +973,7 @@ impl TabularSpec {
                 ..TabularNeeds::default()
             };
         }
-        const NAMES: [TabularField; 8] = [
+        const NAMES: u64 = TabularField::set_of(&[
             SubjectSciName,
             SubjectCommonName,
             SubjectBlastName,
@@ -967,19 +982,24 @@ impl TabularSpec {
             SubjectCommonNames,
             SubjectBlastNames,
             SubjectSuperKingdoms,
-        ];
+        ]);
+        const ROWS: u64 =
+            TabularField::set_of(&[QuerySeq, SubjectSeq, Btop, Positives, PercentPositives]);
+        const TAXIDS: u64 = TabularField::set_of(&[SubjectTaxId, SubjectTaxIds]);
+        const ALL_DEFLINES: u64 = TabularField::set_of(&[
+            SubjectAllSeqIds,
+            SubjectAllGis,
+            SubjectAllAccessions,
+            SubjectAllTitles,
+        ]);
+        let set = self.fields.iter().fold(0, |set, field| set | field.bit());
         TabularNeeds {
-            rows: self.has_any(&[QuerySeq, SubjectSeq, Btop, Positives, PercentPositives]),
-            qcovs: self.has(QueryCovSubject),
-            qcovus: self.has(QueryCovUniqSubject),
-            taxonomy: self.has_any(&NAMES) || self.has_any(&[SubjectTaxId, SubjectTaxIds]),
-            taxonomy_names: self.has_any(&NAMES),
-            all_deflines: self.has_any(&[
-                SubjectAllSeqIds,
-                SubjectAllGis,
-                SubjectAllAccessions,
-                SubjectAllTitles,
-            ]),
+            rows: set & ROWS != 0,
+            qcovs: set & QueryCovSubject.bit() != 0,
+            qcovus: set & QueryCovUniqSubject.bit() != 0,
+            taxonomy: set & (NAMES | TAXIDS) != 0,
+            taxonomy_names: set & NAMES != 0,
+            all_deflines: set & ALL_DEFLINES != 0,
         }
     }
 
@@ -1680,7 +1700,10 @@ pub struct TabularNames {
     /// The texts of opening the database, when the lookups of the report opened it: NCBI writes
     /// them at the first lookup of the process.
     open: Vec<String>,
-    opened: std::cell::Cell<bool>,
+    /// Whether a lookup wrote the texts of opening. Atomic so that a `&TabularNames` is `Sync`
+    /// (a parallel writer shares it); a relaxed swap is enough: only the flag's own value is
+    /// read, no other memory is published through it (`open` is fixed before the report).
+    opened: std::sync::atomic::AtomicBool,
     /// What `GetTaxInfo` returned for each taxid (`None` when it threw), and the texts of its
     /// lookup, which every lookup of the taxid writes.
     answers: std::collections::HashMap<i32, (Option<crate::seqdb::taxdb::TaxNames>, Vec<String>)>,
@@ -1703,7 +1726,7 @@ impl TabularNames {
         let mut names = TabularNames {
             program: program.map(str::to_ascii_lowercase),
             open: Vec::new(),
-            opened: std::cell::Cell::new(false),
+            opened: std::sync::atomic::AtomicBool::new(false),
             answers: Default::default(),
             report: None,
         };
@@ -1769,9 +1792,31 @@ impl TabularNames {
         TabularNames {
             program: program.map(str::to_ascii_lowercase),
             open: Vec::new(),
-            opened: std::cell::Cell::new(false),
+            opened: std::sync::atomic::AtomicBool::new(false),
             answers: Default::default(),
             report: Some(db),
+        }
+    }
+
+    /// The names of a test: what the lookup of each taxid of `answers` found (`None`: nothing)
+    /// with the texts it writes, and the texts of opening `open`, in the messages of `program`
+    /// (`look_up` asks them of a database). Each report needs its own: its first lookup writes
+    /// the texts of opening (`lookup_messages`).
+    #[cfg(test)]
+    pub(crate) fn of_answers(
+        program: Option<&str>,
+        open: Vec<String>,
+        answers: std::collections::HashMap<
+            i32,
+            (Option<crate::seqdb::taxdb::TaxNames>, Vec<String>),
+        >,
+    ) -> Self {
+        TabularNames {
+            program: program.map(str::to_ascii_lowercase),
+            open,
+            opened: std::sync::atomic::AtomicBool::new(false),
+            answers,
+            report: None,
         }
     }
 
@@ -1798,7 +1843,12 @@ impl TabularNames {
     /// order (the plural names' lookups, then the singular names'), the texts of opening before
     /// the first lookup of the report that has them.
     pub fn row_messages(&self, spec: &TabularSpec, taxonomy: &TabularTaxonomy) -> Vec<u8> {
-        let lookups = Self::row_lookups(spec, taxonomy);
+        self.lookup_messages(&Self::row_lookups(spec, taxonomy))
+    }
+
+    /// The standard-error lines of the lookups `lookups` of one row (`row_lookups`), in their
+    /// order, the texts of opening before the first lookup of the report that has them.
+    pub fn lookup_messages(&self, lookups: &[i32]) -> Vec<u8> {
         let mut text = Vec::new();
         let mut push = |line: &str| {
             text.extend_from_slice(
@@ -1806,11 +1856,11 @@ impl TabularNames {
             );
             text.push(b'\n');
         };
-        if !lookups.is_empty() && !self.opened.replace(true) {
+        if !lookups.is_empty() && !self.opened.swap(true, std::sync::atomic::Ordering::Relaxed) {
             self.open.iter().for_each(|line| push(line));
         }
         for taxid in lookups {
-            if let Some((_, messages)) = self.answers.get(&taxid) {
+            if let Some((_, messages)) = self.answers.get(taxid) {
                 messages.iter().for_each(|line| push(line));
             }
         }
@@ -3006,6 +3056,50 @@ impl<'a> TabularWriter<'a> {
         }
         out.push(b'\n');
         None
+    }
+
+    /// The bytes that the fields of `query`'s ids (`qseqid`, `qacc`, `qaccver`) write in a row
+    /// (`found_row`). No NCBI counterpart: an estimate of a row's size for the cut of a parallel
+    /// writer, never a byte of the report.
+    pub fn query_bytes(&self, query: &TabularQuery<'_>) -> usize {
+        self.spec
+            .fields
+            .iter()
+            .map(|field| match field {
+                QuerySeqId => query.id.len(),
+                QueryAccession => query.accession.len(),
+                QueryAccessionVersion => query.accession_version.len(),
+                _ => 0,
+            })
+            .sum()
+    }
+
+    /// The bytes that the fields of `subject` alone write in a row of a subject whose lookups
+    /// find what they ask (`found_row`): its ids and their lists, its length, its titles and its
+    /// taxonomy, with the names the row's lookups find. No NCBI counterpart: an estimate of a
+    /// row's size for the cut of a parallel writer, never a byte of the report.
+    pub fn subject_bytes(&self, subject: &TabularSubject<'_>) -> usize {
+        let names = RowNames::of(self.spec, subject);
+        let mut out = Vec::new();
+        for field in &self.spec.fields {
+            match field {
+                SubjectSeqId => out.extend_from_slice(subject.id),
+                SubjectAccession => out.extend_from_slice(subject.accession),
+                SubjectAccessionVersion => out.extend_from_slice(subject.accession_version),
+                SubjectGi => push_num(&mut out, subject.gi),
+                SubjectAllSeqIds | SubjectAllGis | SubjectAllAccessions => {
+                    push_all_ids(&mut out, *field, subject)
+                }
+                SubjectLength => push_num(&mut out, subject.length),
+                SubjectTaxId | SubjectTaxIds | SubjectSciName | SubjectCommonName
+                | SubjectBlastName | SubjectSuperKingdom | SubjectSciNames | SubjectCommonNames
+                | SubjectBlastNames | SubjectSuperKingdoms | SubjectTitle | SubjectAllTitles => {
+                    self.subject_field(&mut out, *field, subject, &names)
+                }
+                _ => {}
+            }
+        }
+        out.len()
     }
 
     /// A field of `subject` that a row whose lookup fails keeps from the last row that found its

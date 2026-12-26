@@ -97,6 +97,8 @@ mod library_examples;
 mod library_html_posts;
 #[path = "../library_out_taxdb.rs"]
 mod library_out_taxdb;
+#[path = "../library_search_read.rs"]
+mod library_search_read;
 #[path = "../library_strategy.rs"]
 mod library_strategy;
 #[path = "../llvm_profile.rs"]

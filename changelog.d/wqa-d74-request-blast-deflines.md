@@ -34,6 +34,7 @@
   title of a query that has the listed id, as NCBI BLAST+ does).
   Archives with `use_this_gi` scores are written too, where LOSAT refused them, and `gi:N` scores choose lines, where
   LOSAT ignored them. Refused, in archives edited by hand: such a list on a sequence of a database without parsed
-  Seq-ids, a hit whose description line and heading read different lists, and a list string that is no GI where NCBI BLAST+
-  converts it to one: in the description table, a heading, the sort of `-sorthits` and `-sorthsps`, the organism report
-  and the tabular, XML and JSON formats, where LOSAT wrote the hit.
+  Seq-ids in the pairwise formats, a hit whose description line and heading read different lists, and a list string that is
+  no GI where NCBI BLAST+ converts it to one: in the description table, a heading, the sort of `-sorthits` and
+  `-sorthsps`, and the tabular, XML and JSON formats, where LOSAT wrote the hit. The organism report leaves out the lines
+  from such a string on, as NCBI BLAST+ does.

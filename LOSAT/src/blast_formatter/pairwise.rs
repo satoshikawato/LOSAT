@@ -816,11 +816,11 @@ struct HitLists {
 }
 
 /// LOSAT's reason where NCBI's conversion of a list string throws.
-pub(super) const LIST_THROWS: &str =
+const LIST_THROWS: &str =
     "a use_this_seqid string that NCBI BLAST+ cannot convert to a GI, where it throws";
 
 /// LOSAT's reason for a list of a database sequence without parsed Seq-ids.
-pub(super) const LISTED_ORDINAL: &str =
+const LISTED_ORDINAL: &str =
     "a Seq-align with a use_this_seqid list (or use_this_gi scores) of a \
      database sequence without parsed Seq-ids";
 

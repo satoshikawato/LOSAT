@@ -7606,20 +7606,31 @@ impl ParsedSubject {
         // NCBI does not then mark the subject shown (`previousId`), so its next HSP shows the
         // lines before again; LOSAT shows them once (approved exception 39, the Owner's answer
         // to line RG's question Q-D1c1cb-18 of 2026-11-28): the walk ends there as a whole one.
-        self.set
-            .deflines
-            .iter()
-            .take_while(|defline| !defline.ids.is_empty())
-            .filter(|defline| self.heading_shows(defline))
-            .map(|defline| TaxDefline {
+        let mut lines = Vec::new();
+        for defline in &self.set.deflines {
+            if defline.ids.is_empty() {
+                break;
+            }
+            match crate::report::use_this_seq::shows(&self.use_this_seqid, defline) {
+                Some(true) => {}
+                Some(false) => continue,
+                // The same `catch` for a string of an archive's list that is no GI, asked of each
+                // line in turn.
+                None => {
+                    lines.push(TaxDefline::list_throws());
+                    break;
+                }
+            }
+            lines.push(TaxDefline {
                 label: label_of(defline.display_id()),
                 title: match defline.title.as_deref() {
                     Some(title) if !title.is_empty() => TaxTitle::Text(title.to_vec()),
                     _ => generated(),
                 },
                 taxid: defline.taxid.unwrap_or(0),
-            })
-            .collect()
+            });
+        }
+        lines
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1031-1034

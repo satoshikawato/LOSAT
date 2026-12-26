@@ -12,9 +12,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 
-use super::pairwise::{
-    covered_program, PostOut, SinkCell, StreamOut, LISTED_ORDINAL, LIST_THROWS, UNCOVERED_PROGRAM,
-};
+use super::pairwise::{covered_program, PostOut, SinkCell, StreamOut, UNCOVERED_PROGRAM};
 use super::refusals::{Refusal, ORGANISM_FORMAT};
 use super::tabular::{
     first_read_texts, load_texts_of, object_queries, prefetch_object, prefetches, refused_in,
@@ -38,8 +36,10 @@ use crate::report::tabular::{TabularKind, TabularNames, TabularSpec};
 use crate::report::tax_report::{
     report_batch, write_report, TaxHsp, TaxPlain, TaxQuery, TaxReportStop,
 };
+use crate::report::use_this_seq::shows;
 use crate::seqid::defline_set::{compare, match_keys, Sic};
-use crate::seqid::ParsedSeqId;
+use crate::seqid::model::{Dbtag, ObjectId};
+use crate::seqid::{BlastDefline, ParsedSeqId};
 
 /// The refusal of a form that the organism report does not write yet.
 fn refused(what: &str) -> anyhow::Error {
@@ -162,12 +162,27 @@ fn read_texts_by_query(
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:939-949
 /// `subject` with the definition lines that the "use this seqid" list `list` of a Seq-align
-/// keeps in the organism report; refused where NCBI throws at a string of the list.
-fn listed_subject(subject: &ParsedSubject, list: &[Cow<'_, [u8]>]) -> Result<Arc<ParsedSubject>> {
-    if !subject.list_reads(list) {
-        return Err(refused(LIST_THROWS));
-    }
-    Ok(Arc::new(subject.under_hit_lists(list, &[])))
+/// keeps in the organism report, up to the one where NCBI throws at a string of the list
+/// (`ParsedSubject::tax_deflines`).
+fn listed_subject(subject: &ParsedSubject, list: &[Cow<'_, [u8]>]) -> Arc<ParsedSubject> {
+    Arc::new(subject.under_hit_lists(list, &[]))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:939-949
+/// `use_this_seq::shows` of the one line, `gnl|BL_ORD_ID|<oid>`, of the database sequence `oid`
+/// without parsed Seq-ids.
+fn list_shows_ordinal(oid: crate::seqdb::Oid, list: &[Cow<'_, [u8]>]) -> Option<bool> {
+    let id = ParsedSeqId::General(Dbtag {
+        db: b"BL_ORD_ID".to_vec(),
+        tag: ObjectId::Str(oid.get().to_string().into_bytes()),
+    });
+    shows(
+        list,
+        &BlastDefline {
+            ids: vec![id],
+            ..BlastDefline::default()
+        },
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1455-1467
@@ -310,7 +325,9 @@ pub(super) fn print_object(
             // (`TaxReport::with_seen`): an HSP whose scores do not read goes into the walk when
             // an HSP before it has its id (one that the walk may skip), else it throws where
             // it stands.
-            let scores = match align.scores() {
+            // The scores are read by the `GetAlnScores` that keeps the strings of the `ext`'s list:
+            // each definition line converts them, inside the `try` (`listed_subject`).
+            let scores = match align.display_scores() {
                 Ok(scores) => scores,
                 Err(ReadStop::Stop(stop)) => {
                     let may_skip = distinct
@@ -459,16 +476,12 @@ pub(super) fn print_object(
     for (source, list) in &lists {
         let own = parsed[*source].clone();
         let (subject, lines) = match &subjects.sources[*source] {
-            SubjectSource::Database { .. } => {
-                let own = own.ok_or_else(|| refused(LISTED_ORDINAL))?;
-                (Some(listed_subject(&own, list)?), None)
-            }
+            SubjectSource::Database { .. } => (own.map(|own| listed_subject(&own, list)), None),
             SubjectSource::Bioseq(_) | SubjectSource::Query(_) => (
                 own,
                 records
                     .request_deflines(*source)
-                    .map(|lines| listed_subject(lines, list))
-                    .transpose()?,
+                    .map(|lines| listed_subject(lines, list)),
             ),
             SubjectSource::NoBioseq(_) => (own, None),
         };
@@ -510,7 +523,18 @@ pub(super) fn print_object(
                 ordinal, header, ..
             } => {
                 let oid = db.expect("a database subject").oid(*ordinal);
+                let shown = match subject.checked_sub(sources) {
+                    Some(at) => list_shows_ordinal(oid, &lists[at].1),
+                    None => Some(true),
+                };
                 match header {
+                    ReportedHeader::Stored(stored) if shown != Some(true) => {
+                        TaxPlain::StoredUnlisted {
+                            oid,
+                            taxid: stored.taxid,
+                            throws: shown.is_none(),
+                        }
+                    }
                     ReportedHeader::Stored(stored) => TaxPlain::Stored {
                         oid,
                         title: &stored.title,

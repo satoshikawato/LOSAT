@@ -589,9 +589,11 @@ impl<'a> ReadAlign<'a> {
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:862-905
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1957-1968
-    /// [`Self::scores`] as the alignment display reads them: by the `GetAlnScores` that keeps the
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:992-995
+    /// [`Self::scores`] as the alignment display and the organism report read them: by the `GetAlnScores` that keeps the
     /// strings of the `ext`'s list as they are, so one that does not convert stops nothing here
-    /// (the heading that matches the list converts them: `PlannedQuery::lists_choose_lines`).
+    /// (the lines that are matched with the list convert them: `PlannedQuery::lists_choose_lines`,
+    /// `ParsedSubject::tax_deflines`).
     pub(crate) fn display_scores(&self) -> Result<AlnScores, ReadStop> {
         let mut scores = self.scores_of::<false>(&mut TableValues::default())?;
         scores.listed |= self.align.member(member::seq_align::EXT.index()).is_some();

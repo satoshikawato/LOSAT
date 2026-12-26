@@ -1,0 +1,374 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "megablast",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "Query_1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">Q1 one"
+                  }
+                }
+              },
+              title "Q1 one"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 500,
+              seq-data ncbi2na 'A344B711E7475055A55E2D6288AB9F48B3B3147AB28C69
+A2A46D0C6BD0E571E4E77EEBD379353DF6E27127620D27DC142639205A71FC24F8E0E6DB0B8C76
+18F74E4182F05CCB07C4FF199C9F67A070CD4EDD207269620EAA22AEA4EAEAAE7A56E37A1754D4
+49D3EC58BB222A9FB5F52326FDEFDAECAE70D8739C79AF06'H
+            }
+          },
+          seq {
+            id {
+              local str "Query_2"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">Q2 two"
+                  }
+                }
+              },
+              title "Q2 two"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 150,
+              seq-data ncbi2na 'A22AEA4EAEAAE7A56E37A1754D449D3EC58BB222A9FB5F
+52326FDEFDAECAE70D8739C79AF060'H
+            }
+          },
+          seq {
+            id {
+              local str "Query_3"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">Q3 three"
+                  }
+                }
+              },
+              title "Q3 three"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 200,
+              seq-data ncbi2na 'A8E90B13FFDB23B97E70602CF011B5744320D32FA19986
+96F5200DFE0C7435E6AF6B85C0153E3EEF152F6264CA83D2B5113A'H
+            }
+          }
+        }
+      },
+      subject database "db/d74l",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "UngappedMode",
+          value boolean TRUE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 171500
+        }
+      },
+      program-options {
+        {
+          name "TaxidList",
+          value integer-list {
+          }
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type diags,
+        segs dendiag {
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              ddbj {
+                accession "AB000002",
+                version 1
+              }
+            },
+            starts {
+              0,
+              0
+            },
+            len 151,
+            strands {
+              plus,
+              plus
+            },
+            scores {
+              {
+                id str "score",
+                value int 151
+              },
+              {
+                id str "blast_score",
+                value int 151
+              },
+              {
+                id str "e_value",
+                value real { 427119042577567, 10, -97 }
+              },
+              {
+                id str "bit_score",
+                value real { 291013242706287, 10, -12 }
+              },
+              {
+                id str "num_ident",
+                value int 151
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 307, 10, -1 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              ddbj {
+                accession "AB000002",
+                version 1
+              }
+            },
+            starts {
+              350,
+              210
+            },
+            len 150,
+            strands {
+              plus,
+              plus
+            },
+            scores {
+              {
+                id str "score",
+                value int 150
+              },
+              {
+                id str "blast_score",
+                value int 150
+              },
+              {
+                id str "e_value",
+                value real { 16193312355565, 10, -95 }
+              },
+              {
+                id str "bit_score",
+                value real { 289090554711297, 10, -12 }
+              },
+              {
+                id str "num_ident",
+                value int 150
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 305, 10, -1 }
+              }
+            }
+          }
+        },
+        ext {
+          {
+            type str "use_this_seqid",
+            data {
+              {
+                label str "SEQIDS",
+                num 1,
+                data strs {
+                  "seqid:AB000002.1"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type diags,
+        segs dendiag {
+          {
+            dim 2,
+            ids {
+              local str "Query_2",
+              ddbj {
+                accession "AB000002",
+                version 1
+              }
+            },
+            starts {
+              0,
+              210
+            },
+            len 150,
+            strands {
+              plus,
+              plus
+            },
+            scores {
+              {
+                id str "score",
+                value int 150
+              },
+              {
+                id str "blast_score",
+                value int 150
+              },
+              {
+                id str "e_value",
+                value real { 467302170139501, 10, -97 }
+              },
+              {
+                id str "bit_score",
+                value real { 289090554711297, 10, -12 }
+              },
+              {
+                id str "num_ident",
+                value int 150
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 1, 10, 2 }
+              }
+            }
+          }
+        },
+        ext {
+          {
+            type str "use_this_seqid",
+            data {
+              {
+                label str "SEQIDS",
+                num 1,
+                data strs {
+                  "seqid:AB000001.1",
+                  "gi:abc"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type diags,
+        segs dendiag {
+          {
+            dim 2,
+            ids {
+              local str "Query_2",
+              ddbj {
+                accession "AB000002",
+                version 1
+              }
+            },
+            starts {
+              0,
+              210
+            },
+            len 150,
+            strands {
+              plus,
+              plus
+            },
+            scores {
+              {
+                id str "score",
+                value int 150
+              },
+              {
+                id str "blast_score",
+                value int 150
+              },
+              {
+                id str "e_value",
+                value real { 467302170139501, 10, -97 }
+              },
+              {
+                id str "bit_score",
+                value real { 289090554711297, 10, -12 }
+              },
+              {
+                id str "num_ident",
+                value int 150
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 1, 10, 2 }
+              }
+            }
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 133270576282382, 10, -14 },
+        k { 620991117264206, 10, -15 },
+        h { 112409184650114, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { -1, 10, 0 },
+        k { -1, 10, 0 },
+        h { -1, 10, 0 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 171500",
+      "Effective search space used: 171500",
+      "Length adjustment: 10"
+    }
+  },
+  messages {
+    {
+      code 1,
+      message "Warning: [blastn] To obtain better run time performance, please
+ run blastdb_aliastool -seqid_file_in <INPUT_FILE_NAME> -seqid_file_out
+ <OUT_FILE_NAME> and use <OUT_FILE_NAME> as the argument to -seqidlist"
+    }
+  }
+}

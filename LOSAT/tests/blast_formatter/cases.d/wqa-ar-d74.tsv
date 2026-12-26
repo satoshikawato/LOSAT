@@ -196,3 +196,14 @@ d74_lbad_3d	-archive in/d74_lbad.asn -outfmt 3 -num_descriptions 0
 d74_lbad_1d	-archive in/d74_lbad.asn -outfmt 1 -num_descriptions 0
 d74_lsub_1ds1	-archive in/d74_lsub.asn -outfmt 1 -num_descriptions 0 -sorthits 1
 d74_lbad_3ds1	-archive in/d74_lbad.asn -outfmt 3 -num_descriptions 0 -sorthits 1
+# Rows d74_lbu_18 to d74_lbh_3 (2026-12-26): NCBI BLAST+ 2.17.0 blast_formatter as above (two runs, identical), where a report reads a list. -outfmt 18 reads the list of an HSP that it does not skip and converts its strings at each definition line, inside the try that drops the rest of the HSP: d74_lbu, d74_lbh: gi:abc on the second HSP of a hit, which is skipped, so its list is never read; d74_lsub: the only HSP of query 2 has gi:abc, so the hit is left out; d74_lbw: query 2's first HSP has seqid:AB000001.1 and gi:abc, so its first line is shown before the throw at its second, and the second HSP, without a list, is read again (AB000001 twice); d74_lbad_18: a -subject hit that nobody lists. The database without parsed Seq-ids: d74_lord, a list that does not name gnl|BL_ORD_ID|0 (no column is widened); d74_lok, the same list on the skipped second HSP; d74_low, gi:abc on the first HSP, the second read again. d74_lbn is d74_lbh with seq_hspnum 2 on the first HSP: the description table (-outfmt 3, 0) reads no list of the second. Refused (REFUSED_ROWS): d74_lbh_3, where the table reads it and throws.
+d74_lbu_18	BLASTDB=in/d74_taxdb -archive in/d74_lbu.asn -outfmt 18
+d74_lbh_18	BLASTDB=in/d74_taxdb -archive in/d74_lbh.asn -outfmt 18
+d74_lsub_18	BLASTDB=in/d74_taxdb -archive in/d74_lsub.asn -outfmt 18
+d74_lbw_18	BLASTDB=in/d74_taxdb -archive in/d74_lbw.asn -outfmt 18
+d74_lord_18	BLASTDB=in/d74_taxdb -archive in/d74_lord.asn -outfmt 18
+d74_lok_18	BLASTDB=in/d74_taxdb -archive in/d74_lok.asn -outfmt 18
+d74_low_18	BLASTDB=in/d74_taxdb -archive in/d74_low.asn -outfmt 18
+d74_lbn_3	-archive in/d74_lbn.asn -outfmt 3
+d74_lbn_0	-archive in/d74_lbn.asn -outfmt 0
+d74_lbh_3	-archive in/d74_lbh.asn -outfmt 3

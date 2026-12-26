@@ -12199,4 +12199,13 @@ fn a_hits_lists_take_the_place_of_the_positive_list() {
     );
     assert!(subject.list_reads(&[b"seqid:X"]));
     assert!(!subject.list_reads(&[&b"gi:x"[..]]));
+    // The organism report's walk ends at the line where a string does not convert.
+    let first = subject.under_hit_lists(&[&b"seqid:A00001.1"[..], &b"gi:x"[..]], &[]);
+    let walk = first.tax_deflines(true);
+    assert_eq!(walk.len(), 2);
+    assert_eq!(walk[0].label, b"A00001");
+    assert_eq!(
+        walk[1],
+        crate::report::tax_report::TaxDefline::list_throws()
+    );
 }

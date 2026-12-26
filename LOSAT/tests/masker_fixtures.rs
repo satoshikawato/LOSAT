@@ -2978,18 +2978,19 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "whose definition lines NCBI BLAST+'s reader throws on",
     },
-    // A use_this_seqid string that is no GI (in/d74_lbad.asn): NCBI's organism report catches its
-    // conversion's exception and leaves the hit out.
+    // A use_this_seqid string that is no GI, on the second HSP of a hit (in/d74_lbh.asn): the
+    // description table reads the scores of every HSP, which convert the string, and NCBI's
+    // report ends there.
     RefusedRow {
         program: "blast_formatter",
-        name: "d74_lbad_18",
+        name: "d74_lbh_3",
         kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
+        ncbi_status: 255,
+        ncbi_err: "Cannot convert string 'abc' to Int8",
         losat_err: "a use_this_seqid string that NCBI BLAST+ cannot convert to a GI",
     },
-    // The same string where the sort of -sorthits compares two hits: the scores that it reads
-    // convert the string, and NCBI's report ends there.
+    // The same string where the sort of -sorthits compares two hits (in/d74_lbad.asn): the scores
+    // that it reads convert the string.
     RefusedRow {
         program: "blast_formatter",
         name: "d74_lbad_3ds1",

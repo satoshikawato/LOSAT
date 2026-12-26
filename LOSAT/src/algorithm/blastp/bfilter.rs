@@ -33,11 +33,21 @@ pub(crate) fn config() -> Config {
 // far are bounded by the sum of positive entries, which must be strictly below cutoff.
 #[inline(always)]
 fn probe(
-    mode: u8, query: &XSentQuery, subject: XSentSubject<'_>, left: i32,
-    s: usize, q: usize, x: i32, cutoff: i32,
+    mode: u8,
+    query: &XSentQuery,
+    subject: XSentSubject<'_>,
+    left: i32,
+    s: usize,
+    q: usize,
+    x: i32,
+    cutoff: i32,
 ) -> (bool, usize) {
-    if left < 3 || s < left as usize || s + 3 > subject.aa_seq.len() - 2
-        || q + 3 > query.padded.len() - 2 || x <= 0 {
+    if left < 3
+        || s < left as usize
+        || s + 3 > subject.aa_seq.len() - 2
+        || q + 3 > query.padded.len() - 2
+        || x <= 0
+    {
         return (false, 0);
     }
     let gap = s - left as usize;
@@ -65,7 +75,7 @@ fn probe(
     // Check four new scores at a time. Defer the word scores until the first
     // successful drop test. If the upper bound already fails it cannot recover.
     for k in (4..=n).step_by(4) {
-        for i in n-k..n-k+4 {
+        for i in n - k..n - k + 4 {
             let t = at(i);
             sum += t;
             bound += t.max(0);
@@ -74,7 +84,7 @@ fn probe(
             return (false, k);
         }
         if sum <= -x {
-            bound += at(n).max(0) + at(n+1).max(0) + at(n+2).max(0);
+            bound += at(n).max(0) + at(n + 1).max(0) + at(n + 2).max(0);
             return (bound < cutoff, k + 3);
         }
     }
@@ -84,8 +94,16 @@ fn probe(
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:588-606,1089-1158
 #[inline]
 pub(crate) fn reject(
-    cfg: Config, query: &XSentQuery, subject: XSentSubject<'_>, left: i32,
-    s: usize, q: usize, x: i32, cutoff: i32, diag: &mut DiagStruct, next: i32,
+    cfg: Config,
+    query: &XSentQuery,
+    subject: XSentSubject<'_>,
+    left: i32,
+    s: usize,
+    q: usize,
+    x: i32,
+    cutoff: i32,
+    diag: &mut DiagStruct,
+    next: i32,
 ) -> bool {
     let (skip, reads) = probe(cfg.mode, query, subject, left, s, q, x, cutoff);
     let before = *diag;
@@ -93,15 +111,28 @@ pub(crate) fn reject(
         diag.set_last_hit(next);
     }
     if cfg.audit {
-        audit(query, subject, left, s, q, x, cutoff, before, *diag, next, skip, reads);
+        audit(
+            query, subject, left, s, q, x, cutoff, before, *diag, next, skip, reads,
+        );
     }
     skip
 }
 
 #[derive(Default, Clone, Copy)]
 struct Counts {
-    ext: u64, eligible: u64, skipped: u64, reads: u64, saved_walk: u64, total_walk: u64,
-    checked: u64, reused: u64, replayed: u64, x_min: i32, x_max: i32, c_min: i32, c_max: i32,
+    ext: u64,
+    eligible: u64,
+    skipped: u64,
+    reads: u64,
+    saved_walk: u64,
+    total_walk: u64,
+    checked: u64,
+    reused: u64,
+    replayed: u64,
+    x_min: i32,
+    x_max: i32,
+    c_min: i32,
+    c_max: i32,
 }
 
 struct Counter(Cell<Counts>);
@@ -110,7 +141,9 @@ thread_local! { static COUNTS: Counter = Counter(Cell::new(Counts::default())); 
 impl Drop for Counter {
     fn drop(&mut self) {
         let v = self.0.get();
-        if v.ext == 0 { return; }
+        if v.ext == 0 {
+            return;
+        }
         eprintln!("PAIR_B ext={} eligible={} skipped={} reads={} saved_walk={} total_walk={} checked={} x_min={} x_max={} c_min={} c_max={} reused={} replayed={}",
             v.ext, v.eligible, v.skipped, v.reads, v.saved_walk, v.total_walk, v.checked,
             v.x_min, v.x_max, v.c_min, v.c_max, v.reused, v.replayed);
@@ -119,38 +152,49 @@ impl Drop for Counter {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:804-921,1089-1158
 // A bounded scalar walk counts actual residue steps, excluding the sentinel and word scan.
-fn walk_steps(query: &XSentQuery, subject: XSentSubject<'_>, left: i32,
-              s: usize, q: usize, x: i32) -> (u64, i32, bool) {
-    let qr = &query.padded[1..query.padded.len()-1];
-    let sr = &subject.aa_seq[1..subject.aa_seq.len()-1];
-    let score = |i: usize, j: usize| ((query.keys[qr[i] as usize | sr[j] as usize] + 1) >> 32) as i32;
+fn walk_steps(
+    query: &XSentQuery,
+    subject: XSentSubject<'_>,
+    left: i32,
+    s: usize,
+    q: usize,
+    x: i32,
+) -> (u64, i32, bool) {
+    let qr = &query.padded[1..query.padded.len() - 1];
+    let sr = &subject.aa_seq[1..subject.aa_seq.len() - 1];
+    let score =
+        |i: usize, j: usize| ((query.keys[qr[i] as usize | sr[j] as usize] + 1) >> 32) as i32;
     let (mut sum, mut best, mut prefix) = (0, 0, 0);
     for i in 0..3 {
-        sum += score(q+i, s+i);
+        sum += score(q + i, s + i);
         if sum > best {
             best = sum;
-            prefix = i+1;
+            prefix = i + 1;
         }
     }
-    let (a, b) = (q+prefix, s+prefix);
+    let (a, b) = (q + prefix, s + prefix);
     let (mut sum, mut best, mut len, mut steps) = (0, 0, 0, 0u64);
     for i in 1..=a.min(b) {
-        sum += score(a-i, b-i);
+        sum += score(a - i, b - i);
         steps += 1;
         if sum > best {
             best = sum;
             len = i;
         }
-        if best - sum >= x { break; }
+        if best - sum >= x {
+            break;
+        }
     }
     let right = len as i64 >= b as i64 - left as i64;
     if right {
         sum = best;
-        for i in 0..(qr.len()-a).min(sr.len()-b) {
-            sum += score(a+i, b+i);
+        for i in 0..(qr.len() - a).min(sr.len() - b) {
+            sum += score(a + i, b + i);
             steps += 1;
             best = best.max(sum);
-            if best - sum >= x || sum <= 0 { break; }
+            if best - sum >= x || sum <= 0 {
+                break;
+            }
         }
     }
     (steps, best, right)
@@ -158,9 +202,20 @@ fn walk_steps(query: &XSentQuery, subject: XSentSubject<'_>, left: i32,
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:588-606,1089-1158
 #[cold]
-fn audit(query: &XSentQuery, subject: XSentSubject<'_>, left: i32, s: usize, q: usize,
-         x: i32, cutoff: i32, before: DiagStruct, after: DiagStruct,
-         next: i32, skip: bool, reads: usize) {
+fn audit(
+    query: &XSentQuery,
+    subject: XSentSubject<'_>,
+    left: i32,
+    s: usize,
+    q: usize,
+    x: i32,
+    cutoff: i32,
+    before: DiagStruct,
+    after: DiagStruct,
+    next: i32,
+    skip: bool,
+    reads: usize,
+) {
     let (steps, best, right) = walk_steps(query, subject, left, s, q, x);
     if skip {
         // SAFETY: The sentinel kernel has already validated both buffers and X.
@@ -212,8 +267,16 @@ use super::{BlastpTwoHitUngappedResult, BlastpUngappedData};
 // supplies the same checked buffers and X-drop as the sentinel extension.
 #[inline(never)]
 pub(crate) unsafe fn arm(
-    cfg: Config, query: &XSentQuery, subject: XSentSubject<'_>, left: i32,
-    s: usize, q: usize, x: i32, cutoff: i32, diag: &mut DiagStruct, next: i32,
+    cfg: Config,
+    query: &XSentQuery,
+    subject: XSentSubject<'_>,
+    left: i32,
+    s: usize,
+    q: usize,
+    x: i32,
+    cutoff: i32,
+    diag: &mut DiagStruct,
+    next: i32,
 ) -> Option<BlastpTwoHitUngappedResult> {
     if cfg.mode != 3 {
         if reject(cfg, query, subject, left, s, q, x, cutoff, diag, next) {
@@ -222,18 +285,24 @@ pub(crate) unsafe fn arm(
         // SAFETY: unchanged inputs.
         return unsafe { super::two_hit(query, subject, left, s, q, x) };
     }
-    if left < 3 || s < left as usize + 16 || q < 19 || s + 3 > subject.aa_seq.len() - 2
-        || q + 3 > query.padded.len() - 2 {
+    if left < 3
+        || s < left as usize + 16
+        || q < 19
+        || s + 3 > subject.aa_seq.len() - 2
+        || q + 3 > query.padded.len() - 2
+    {
         // SAFETY: unchanged inputs.
         let res = unsafe { super::two_hit(query, subject, left, s, q, x) };
         if cfg.audit && res.is_some() {
-            audit(query, subject, left, s, q, x, cutoff, *diag, *diag, next, false, 0);
+            audit(
+                query, subject, left, s, q, x, cutoff, *diag, *diag, next, false, 0,
+            );
         }
         return res;
     }
     let before = *diag;
-    let qr = &query.padded[q-15..q+4];
-    let sr = &subject.aa_seq[s-15..s+4];
+    let qr = &query.padded[q - 15..q + 4];
+    let sr = &subject.aa_seq[s - 15..s + 4];
     let mut k = [0i64; 19];
     for i in 0..19 {
         k[i] = query.keys[qr[i] as usize | sr[i] as usize];
@@ -246,28 +315,37 @@ pub(crate) unsafe fn arm(
     if sum <= -drop && k.iter().map(|&t| t.max(0)).sum::<i64>() + 19 < (i64::from(cutoff) << 32) {
         diag.set_last_hit(next);
         if cfg.audit {
-            audit(query, subject, left, s, q, x, cutoff, before, *diag, next, true, 19);
+            audit(
+                query, subject, left, s, q, x, cutoff, before, *diag, next, true, 19,
+            );
         }
         return None;
     }
-    let word = 0i64.max(k[16]).max(k[16]+k[17]).max(k[16]+k[17]+k[18]);
+    let word = 0i64
+        .max(k[16])
+        .max(k[16] + k[17])
+        .max(k[16] + k[17] + k[18]);
     let prefix = super::best_of(word).1 as usize;
     let (a, b) = (q + prefix, s + prefix);
     let (mut current, mut best, mut reused) = (0i64, 0i64, 3u64);
     'left: {
         // The best prefix of the second word is replayed backwards, then the
         // same 16 gap scores. Start fresh matrix reads only beyond those 16.
-        for &t in k[..16+prefix].iter().rev() {
+        for &t in k[..16 + prefix].iter().rev() {
             current += t;
             reused += 1;
             best = best.max(current);
-            if current + drop <= best { break 'left; }
+            if current + drop <= best {
+                break 'left;
+            }
         }
         for i in 17..=s.min(q) {
-            let row = query.padded[q+1-i] as usize;
-            current += query.keys[row | subject.aa_seq[s+1-i] as usize];
+            let row = query.padded[q + 1 - i] as usize;
+            current += query.keys[row | subject.aa_seq[s + 1 - i] as usize];
             best = best.max(current);
-            if current + drop <= best { break 'left; }
+            if current + drop <= best {
+                break 'left;
+            }
         }
     }
     let (left_score, len) = super::best_of(best);
@@ -277,8 +355,13 @@ pub(crate) unsafe fn arm(
         // SAFETY: both starts are within the checked buffers or their final
         // sentinels. The score, word and X have the bounds of two_hit_in.
         unsafe {
-            super::walk::<true, u16>(query.keys.as_ptr(), query.padded.as_ptr().add(a+1),
-                subject.aa_seq.as_ptr().add(b+1), x, left_score)
+            super::walk::<true, u16>(
+                query.keys.as_ptr(),
+                query.padded.as_ptr().add(a + 1),
+                subject.aa_seq.as_ptr().add(b + 1),
+                x,
+                left_score,
+            )
         }
     } else {
         (left_score, 0u32, 0usize)
@@ -295,9 +378,12 @@ pub(crate) unsafe fn arm(
     };
     if cfg.audit {
         // SAFETY: unchanged inputs.
-        let reference = unsafe { super::two_hit(query, subject, left, s, q, x) }.expect("valid seed");
+        let reference =
+            unsafe { super::two_hit(query, subject, left, s, q, x) }.expect("valid seed");
         assert_eq!(signature(&hit), signature(&reference));
-        audit(query, subject, left, s, q, x, cutoff, before, *diag, next, false, 19);
+        audit(
+            query, subject, left, s, q, x, cutoff, before, *diag, next, false, 19,
+        );
         COUNTS.with(|counts| {
             let mut v = counts.0.get();
             v.reused += reused;
@@ -311,5 +397,12 @@ pub(crate) unsafe fn arm(
 // No NCBI counterpart. All fields of the original extension are checked.
 fn signature(r: &BlastpTwoHitUngappedResult) -> (i32, i32, i32, i32, bool, i32) {
     let d = &r.ungapped_data;
-    (d.q_start, d.s_start, d.length, d.score, r.right_extend, r.s_last_off)
+    (
+        d.q_start,
+        d.s_start,
+        d.length,
+        d.score,
+        r.right_extend,
+        r.s_last_off,
+    )
 }

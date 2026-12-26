@@ -1394,8 +1394,8 @@ fn fix_visible_chars_from(
 pub(crate) enum StdSignedError<E> {
     /// `fFormatError`, "zero length of number".
     ZeroLength,
-    /// `fOverflow`, "overflow error", thrown at `line` of objistrasnb.cpp (488: the first byte
-    /// beyond the width is not a sign; 493: a later one differs from it; 499: the value's sign
+    /// `fOverflow`, "overflow error", thrown at `line`: objistrasnb.cpp:488 (the first byte beyond
+    /// the width is not a sign), :493 (a later one differs from it), :499 (the value's sign
     /// differs from it).
     Overflow { line: u32 },
     /// The byte source failed (the data ends inside the value).

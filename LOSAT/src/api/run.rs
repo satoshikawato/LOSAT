@@ -617,21 +617,12 @@ pub(crate) fn report_counts_of(
     report_counts_from(start, number, max_target_seqs, descriptions, alignments)
 }
 
-/// The cuts by which the output formats `numbers` (in the order of the call's searches) are
-/// searched with others (`BlastpApp::search_cuts`: psiblast's and rpsblast's lists; the other
-/// programs' are not cut), the archive's join decided by the options of `command`
-/// (`BlastpArgs::archive_joins`; options that do not convert keep the archive's own search, which
-/// then fails as the formats' searches do). Also the Web adapter's (`web_adapter`): the one
-/// grouping of the library and the Web.
-pub(crate) fn search_cuts(
-    command: &Commands,
-    numbers: &[i32],
-) -> Vec<crate::algorithm::blastp::args::ListCut> {
-    cuts_of(command, numbers, true)
-}
-
-/// `search_cuts`, where the archive may join (`may_join`, decided by the options) or keeps its own
-/// search (the cuts of `LOSAT_X_PSIARCH=0`).
+/// The cuts by which the output formats `numbers` (the formats of one hit list size, in the order
+/// in which their search writes them) are searched with others (`BlastpApp::search_cuts`:
+/// psiblast's and rpsblast's lists; the other programs' are not cut), the archive's join decided
+/// by the options of `command` (`BlastpArgs::archive_joins`; options that do not convert keep the
+/// archive's own search, which then fails as the formats' searches do) where it may join
+/// (`may_join`; else it keeps its own search, the cuts of `LOSAT_X_PSIARCH=0`).
 fn cuts_of(
     command: &Commands,
     numbers: &[i32],
@@ -651,63 +642,106 @@ fn cuts_of(
     }
 }
 
-/// The searches of a run: the requested output formats grouped by hit list size and by the cut
-/// of the hit lists, each group a list of positions in `numbers`. One group is one search
-/// (`run_local` call), and every format of it is written from that search, as the command line
-/// writes it alone: the command line's search depends on the hit list size, which
-/// `-num_descriptions` and `-num_alignments` (without `-max_target_seqs`) can make differ
-/// between the pairwise formats (0 to 4) and the tabular ones, and on how the format's
-/// formatter cuts the hit lists (`search_cuts`): psiblast's XML, XML2 and JSON cut each round's
-/// results before its PSSM (so its rounds can differ from the other formats'), and psiblast's and
-/// rpsblast's archive and organism report keep the uncut lists; an archive after a format that
-/// cuts a copy of the lists after the round's PSSM shares that format's search, which keeps the
-/// uncut lists for it, where the options allow it (LOSAT_X_PSIARCH, `BlastpArgs::archive_joins`).
-/// Each format's hit list size is the one that its run alone takes (`report_counts_of`): an
-/// imported strategy's `HitlistSize` above 500 stays that of the formats up to 4 without the count
-/// options, where `-max_target_seqs` sets the others' (WUX-3 W1 review A Low-3). Without the
-/// count options and such a strategy the sizes are equal, and
-/// formats of one cut are one group in the requested order (the first group's first format is the
-/// first requested one). With the count options the tabular groups go first because the warnings
-/// that the formats share belong to the first search's diagnostics, and the command line writes the
-/// tabular formats' (`ReportCounts::warnings`).
+/// The searches of a run: the output formats `numbers` (in the caller's order) grouped by hit
+/// list size and by the cut of the hit lists, each group the positions in `numbers` of its formats
+/// in the order in which its search writes them. One group is one search (`run_local` call), and
+/// every format of it is written from that search, as the command line writes it alone: the
+/// command line's search depends on the hit list size, which `-num_descriptions` and
+/// `-num_alignments` (without `-max_target_seqs`) can make differ between the pairwise formats (0
+/// to 4) and the tabular ones, and on how the format's formatter cuts the hit lists (`cuts_of`):
+/// psiblast's XML, XML2 and JSON cut each round's results before its PSSM (so its rounds can
+/// differ from the other formats'), and psiblast's and rpsblast's archive and organism report keep
+/// the uncut lists; an archive after a format that cuts a copy of the lists after the round's PSSM
+/// shares that format's search, which keeps the uncut lists for it, where the options allow it
+/// (LOSAT_X_PSIARCH, `BlastpArgs::archive_joins`). Each format's hit list size is the one that its
+/// run alone takes (`report_counts_of`): an imported strategy's `HitlistSize` above 500 stays that
+/// of the formats up to 4 without the count options, where `-max_target_seqs` sets the others'
+/// (WUX-3 W1 review A Low-3). Without the count options and such a strategy the sizes are equal,
+/// and the formats of one cut are one search.
 ///
-/// LOSAT Web ABI v2 groups its searches by hit list size the same way (`web/adapter/src/run.rs`
-/// `search_groups`, which takes psiblast's cuts per hit list size from `psiblast_search_cuts`;
-/// it runs no rpsblast).
-pub(crate) fn search_groups(command: &Commands, numbers: &[i32]) -> Vec<Vec<usize>> {
-    grouped(command, numbers, true)
+/// The searches come in the order of their formats, where the count options put the tabular
+/// formats first: the warnings that the formats share belong to the first search's diagnostics,
+/// and the command line writes the tabular formats' (`ReportCounts::warnings`). Each search writes
+/// its formats in that order, after `lead` where it is one of them: the format whose warnings the
+/// caller writes as the run's own, LOSAT Web's argv format (`web/adapter/src/run.rs`
+/// `search_groups`, which gives its formats tabular first). The library's call has none: the first
+/// group's first format is the first one requested, or with the count options the first tabular
+/// one requested where there is one.
+///
+/// The cuts are taken of the formats of each hit list size in their order of writing, as the
+/// engine checks the cuts of a search's formats (`resolve_for_formats`), so that the archive joins
+/// a search only after a format of that search that cuts after the round's PSSM; the formats of
+/// another size are in other searches. This is the one producer of the library's and LOSAT Web's
+/// searches (line WUX's WUX-GROUP-ONE): the library took the cuts of all its formats in one list,
+/// and the Web its own grouping of these cuts. Where the sizes differ by the count options, which
+/// put the tabular formats (the archive and the organism report among them) before the pairwise
+/// ones, the cuts are the same either way; they would differ only where the archive comes after
+/// a pairwise format of another size without the count options (an imported strategy's
+/// `HitlistSize`), which no call reaches: psiblast refuses `-import_search_strategy`, rpsblast's
+/// archive never joins, and the other programs cut nothing.
+pub(crate) fn search_groups(
+    command: &Commands,
+    numbers: &[i32],
+    lead: Option<usize>,
+) -> Vec<Vec<usize>> {
+    grouped(command, numbers, lead, true)
 }
 
 /// `search_groups`, where the archive may join a search (`may_join`, decided by the options) or
 /// keeps its own (the searches of `LOSAT_X_PSIARCH=0`, in their order).
-pub(super) fn grouped(command: &Commands, numbers: &[i32], may_join: bool) -> Vec<Vec<usize>> {
+pub(super) fn grouped(
+    command: &Commands,
+    numbers: &[i32],
+    lead: Option<usize>,
+    may_join: bool,
+) -> Vec<Vec<usize>> {
     let [_, descriptions, alignments] = count_options(command);
-    let counted = descriptions.is_some() || alignments.is_some();
     let mut ordered: Vec<usize> = (0..numbers.len()).collect();
-    if counted {
+    if descriptions.is_some() || alignments.is_some() {
         ordered.sort_by_key(|&position| numbers[position] <= 4);
     }
-    // The cuts of the formats in that order: a format that the archive follows into a search is
-    // one of the tabular formats as the archive is (the pairwise ones go last where the sizes
-    // differ), so it is in the archive's group, before it, as the engine checks them.
-    let cuts = cuts_of(
-        command,
-        &ordered
+    let mut written = ordered.clone();
+    written.sort_by_key(|&position| Some(position) != lead);
+    let sizes: Vec<usize> = numbers
+        .iter()
+        .map(|&number| report_counts_of(command, number).hitlist_size)
+        .collect();
+    let mut cuts = vec![crate::algorithm::blastp::args::ListCut::Uncut; numbers.len()];
+    let mut classes = sizes.clone();
+    classes.sort_unstable();
+    classes.dedup();
+    for size in classes {
+        let searched: Vec<usize> = written
             .iter()
-            .map(|&position| numbers[position])
-            .collect::<Vec<_>>(),
-        may_join,
-    );
-    let mut groups: Vec<(_, Vec<usize>)> = Vec::new();
-    for (position, cut) in ordered.into_iter().zip(cuts) {
-        let number = numbers[position];
-        let key = (report_counts_of(command, number).hitlist_size, cut);
-        match groups.iter_mut().find(|(group, _)| *group == key) {
-            Some((_, group)) => group.push(position),
-            None => groups.push((key, vec![position])),
+            .copied()
+            .filter(|&position| sizes[position] == size)
+            .collect();
+        let searched_numbers: Vec<i32> =
+            searched.iter().map(|&position| numbers[position]).collect();
+        for (position, cut) in
+            searched
+                .into_iter()
+                .zip(cuts_of(command, &searched_numbers, may_join))
+        {
+            cuts[position] = cut;
         }
     }
-    groups.into_iter().map(|(_, group)| group).collect()
+    let key = |position: usize| (sizes[position], cuts[position]);
+    let mut keys = Vec::new();
+    for &position in &ordered {
+        if !keys.contains(&key(position)) {
+            keys.push(key(position));
+        }
+    }
+    keys.into_iter()
+        .map(|group| {
+            written
+                .iter()
+                .copied()
+                .filter(|&position| key(position) == group)
+                .collect()
+        })
+        .collect()
 }
 
 /// The `-outfmt` values of `formats` that the search of the positions `group` (a group of
@@ -1370,7 +1404,7 @@ fn searches(
         Ok(queries) => queries,
         Err(refused) => refused_inputs(command, refused, log, diagnostics, before_inputs)?,
     };
-    let groups = search_groups(command, &numbers);
+    let groups = search_groups(command, &numbers, None);
     if groups.len() > 1 {
         if let Some(option) = pssm_file_option(command) {
             return Err(Error::Argv(format!(

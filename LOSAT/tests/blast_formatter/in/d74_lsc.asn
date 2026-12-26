@@ -244,7 +244,7 @@ F2DB267A4543E9BEF47570192012375D1156C500D3852F46D86DB56C59A9E127142439B0B9'H
           },
           {
             id str "seq_align_totlen",
-            value real { 120, 10, 0 }
+            value real { 12, 10, 1 }
           },
           {
             id str "score",

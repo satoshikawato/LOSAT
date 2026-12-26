@@ -1,0 +1,40 @@
+name: Split lab integrated control
+on:
+  push:
+    branches: ['codex/blastp-split-stream-88b8b330']
+    paths: ['.github/workflows/split-integrate.yml']
+permissions:
+  contents: read
+  actions: read
+env:
+  CARGO_PROFILE_RELEASE_LTO: 'off'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  MALLOC_ARENA_MAX: '2'
+  RUST_MIN_STACK: '8388608'
+  BLAST_USAGE_REPORT: 'false'
+  NCBI_DONT_USE_NCBIRC: '1'
+  NCBI_DONT_USE_LOCAL_CONFIG: '1'
+jobs:
+  control:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+      - name: Integrate pinned PR and build
+        run: |
+          git fetch --no-tags --depth=1 origin 88b8b3302b20bdcb9ce6d51f45c7a0c9a741dcd7 02d4c9bc549ea0a0d9d487a8af76e7b5dd0b2e6c 795ade4e2ff16556950ee998287d7749c317b2c3
+          python3 scripts/splitlab/merge.py
+          bash scripts/splitlab/build.sh C
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: split-C
+          path: |
+            bin/
+            results/
+          retention-days: 14

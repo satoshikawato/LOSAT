@@ -4113,9 +4113,10 @@ pub enum StrategyTarget {
     System,
     /// The file of an option whose file the search reads, which the command line's strategy file
     /// empties before the search reads it (LOSAT Web's refusal): `-query`, `-subject`, a PSSM input
-    /// (`-in_pssm`, `-in_msa`) or `-window_masker_db`. A file that the run writes (`-logfile`,
-    /// `-out_pssm`, `-out_ascii_pssm`) is a `File`, which the run's table makes one file with the
-    /// strategy file, as on the command line (`FileTable::open`; line WQA D37).
+    /// (`-in_pssm`, `-in_msa`), psiblast's `-phi_pattern` or `-window_masker_db`. A file that the
+    /// run writes (`-logfile`, `-out_pssm`, `-out_ascii_pssm`) is a `File`, which the run's table
+    /// makes one file with the strategy file, as on the command line (`FileTable::open`; line WQA
+    /// D37).
     OtherFile(&'static str),
     /// Any other file of the run's files (`RunView`: `run_entries`, `run_directory_entry`), or a
     /// file that the search reads (`FileReceiver::read_files`), which the command line's strategy

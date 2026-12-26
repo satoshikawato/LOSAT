@@ -1,0 +1,80 @@
+name: Split lab edge
+on:
+  push:
+    branches: ['codex/blastp-split-stream-88b8b330']
+    paths: ['.github/workflows/split-edge.yml']
+permissions:
+  contents: read
+  actions: read
+env:
+  CARGO_PROFILE_RELEASE_LTO: 'off'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  MALLOC_ARENA_MAX: '2'
+  RUST_MIN_STACK: '8388608'
+  BLAST_USAGE_REPORT: 'false'
+  NCBI_DONT_USE_NCBIRC: '1'
+  NCBI_DONT_USE_LOCAL_CONFIG: '1'
+jobs:
+  measure:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 105
+    strategy:
+      fail-fast: false
+      matrix:
+        sample: ["edge"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: split-A
+          path: bin/
+          run-id: 51924614949
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: split-B
+          path: incoming/
+          run-id: 51925204420
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: split-C
+          path: incoming/
+          run-id: 51925010738
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: split-D
+          path: incoming/
+          run-id: 51925204420
+          github-token: ${{ github.token }}
+      - name: Match release executables
+        run: |
+          mkdir -p bin results
+          cp incoming/bin/* bin/
+          chmod +x bin/*
+          sha256sum bin/*
+      - name: Oracle and measurements
+        env:
+          SAMPLE: ${{ matrix.sample }}
+        run: |
+          source scripts/splitlab/ncbi.sh
+          case "$SAMPLE" in
+            edge) python3 scripts/splitlab/edge.py ;;
+            parity) python3 scripts/splitlab/parity.py ;;
+            api) python3 scripts/splitlab/apicheck.py ;;
+            patches) cp incoming/results/*.patch incoming/results/merge.json results/ ;;
+            *) python3 scripts/splitlab/measure.py "$SAMPLE" ;;
+          esac
+      - name: Retain compact records
+        if: always()
+        run: python3 scripts/splitlab/pack.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: split-${{ strategy.job-index }}
+          path: results/
+          retention-days: 14

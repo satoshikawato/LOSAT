@@ -380,6 +380,12 @@ fn chunks_past_the_first_job_read_their_bytes_as_the_whole_block() {
         failed.push(format!("a sequence without seeds:\n{rows}{stats}"));
     }
     // The command line takes no window below 0: the strategy is exported with 40 and edited.
+    // An imported strategy names its query by its id, `lcl|Query_1` (as the frozen rows of
+    // import_search_strategy.rs).
+    let expected: String = expected
+        .lines()
+        .map(|row| row.replacen('q', "lcl|Query_1", 1) + "\n")
+        .collect();
     let strategy = dir.join("window.ss").to_str().unwrap().to_string();
     for task in ["megablast", "blastn"] {
         let mut args = vec!["blastn", "-query", &q, "-db", db, "-task", task];

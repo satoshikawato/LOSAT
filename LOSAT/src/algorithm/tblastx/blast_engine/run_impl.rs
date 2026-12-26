@@ -5482,7 +5482,6 @@ fn run_batch_loop(
                 ordered,
                 prefetch_format,
             ));
-            // The finds by which NCBI reads a later batch's query, which the loop reads after.
             (reports.seen.borrow_mut()).hand_finds_to(reports.query_scopes.borrow_mut().as_mut());
             // The sequences that the batch reports, read once each where NCBI fetches them before
             // the batch's reports (`BlastFormatter_PreFetchSequenceData`, below), when a report

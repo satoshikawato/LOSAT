@@ -359,8 +359,8 @@ the WASI imports.
   in `blastp`, `blastn` or `tblastx` a stream 0, 6 or 7 of the same search (below) fails alone where a
   reported sequence has the generated id (`lcl|Query_1`, queries read without `-parse_deflines`) of a query of an
   earlier query batch and that stream would show the query apart from the sequence (a query read with
-  `-parse_deflines` fails no stream so: each is written as its CLI run alone writes it); and the run fails where a reported sequence has an id that another sequence of the database also holds and NCBI's
-  lookup gives that other sequence first.
+  `-parse_deflines` fails no stream so); and the run fails where a reported sequence has an id that another
+  sequence of the database also holds and NCBI's lookup gives that other sequence first.
 - `-num_descriptions` and `-num_alignments` are accepted (every program; `-max_target_seqs` excludes both, as on
   the command line) and described (§9). NCBI derives the hit list size of a format from them
   (`blast_args.cpp:2894-2973`): format 0 keeps the larger of `-num_descriptions` (500) and `-num_alignments` (250) where

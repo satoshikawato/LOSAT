@@ -911,20 +911,6 @@ fn a_later_formats_receiver_holds_the_texts_of_its_reads_as_its_run_alone() {
     }
 }
 
-// The same where the first format makes no prefetch and the later one does (outfmt 8 never
-// prefetches, `PrefetchFormat::reads_at`): the later format's prefetch texts come from the batch
-// prefetch of its own answer, which the call does not model apart from the first format's (line
-// WQA's walk F2, open point (ii), piece (d), not written).
-#[test]
-#[ignore = "piece d"]
-fn a_later_formats_receiver_holds_its_own_prefetch_texts_beside_a_first_format_without_one() {
-    let database = db_search_volumes(&["t5/ndo_same", "t5/nds"]);
-    let argv = later_reads_argv(&database);
-    for formats in [["8", "6"], ["8", "0"]] {
-        assert_later_receivers_as_alone(&argv, &formats);
-    }
-}
-
 /// tblastn's command line of q0 (`t5/hd_q0.faa`) on `database` with NCBI's rows' `-evalue 1e-5
 /// -max_target_seqs 1` (`a_later_formats_receiver_holds_the_texts_of_its_reads_as_its_run_alone`).
 fn later_reads_argv(database: &str) -> [&str; 10] {

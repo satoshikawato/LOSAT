@@ -5,8 +5,9 @@
 //! the calls of the run (`run::search_groups`), each call's formats in its order, a format failing
 //! the call where it is the argv's own (`Output::requested`, `FormatRefusal::FailsCall`) and alone
 //! otherwise (`FormatRefusal::FailsAlone`), as `run::search` gives them; `handler`, where it is
-//! not empty, the formatting handler's warnings that the run adds to stream 3 for a format after
-//! the first of its call (`run::handler_warnings`, which the search does not write: `search_all`).
+//! not empty, the format's formatting handler's warnings (`run::handler_warnings`): the search
+//! writes those of its call's first format, and the run adds a later format's to stream 3
+//! (`search_all`).
 //! An argv that the adapter does not parse gives `{"key": ..., "error": ...}`.
 //!
 //! A test-only tool (line RG-XT item X7-2h): `LOSAT/tests/multi_format_diff.py` runs each call with
@@ -57,12 +58,8 @@ fn main() {
                             format.stream,
                             if format.requested { "call" } else { "alone" }
                         ));
-                        // What the run adds for a format after the first of its call: the
-                        // handler's warnings, NCBI's fixed ASCII texts with the program's name.
-                        let handler = match at {
-                            0 => Vec::new(),
-                            _ => handler_warnings(program, &command, format.number),
-                        };
+                        // NCBI's fixed ASCII texts with the program's name.
+                        let handler = handler_warnings(program, &command, format.number);
                         if !handler.is_empty() {
                             out.push_str(", \"handler\": ");
                             json::string(&mut out, &String::from_utf8_lossy(&handler));

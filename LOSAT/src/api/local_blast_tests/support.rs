@@ -524,7 +524,8 @@ pub(super) fn assert_later_receivers_as_alone(argv: &[&str], formats: &[&str]) -
 
 /// The call of `argv` with `formats` as LOSAT Web's (the later formats' warnings to their
 /// receivers, a later format's refusal its own) refuses each format as the format's run alone
-/// refuses it (`None`: writes it); the call's refusals.
+/// refuses it (`None`: writes it); the call's refusals. The run alone is the command line's, whose
+/// one format fails the call: a refusal of the reads that its batches share is the call's error.
 pub(super) fn assert_refusals_as_alone(argv: &[&str], formats: &[&str]) -> Vec<Option<String>> {
     let marked: Vec<(&str, bool)> = formats
         .iter()
@@ -536,10 +537,10 @@ pub(super) fn assert_refusals_as_alone(argv: &[&str], formats: &[&str]) -> Vec<O
     let what = format!("outfmt {formats:?}");
     assert_eq!(called.result, Ok(()), "{what}: the call");
     for (at, &outfmt) in formats.iter().enumerate() {
-        let (result, _, refused, _) = search_refusing_posts(argv, &[(outfmt, true)]);
-        assert_eq!(result, Ok(()), "{what}: outfmt {outfmt} alone");
+        let (alone, ..) = search_refusing_posts(argv, &[(outfmt, false)]);
         assert_eq!(
-            called.refused[at], refused[0],
+            called.refused[at],
+            alone.err(),
             "{what}: outfmt {outfmt} refused as its run alone"
         );
     }

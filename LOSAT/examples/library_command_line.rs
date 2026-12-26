@@ -607,9 +607,9 @@ fn web_call(
     drop(outputs);
     // The joined archive's end, as the adapter's `run::search` ends it (`joined_ends`): whole;
     // failed on its own; or stopped after the bytes that the shared search wrote of it, its run
-    // alone (`rerun_archives`) writing the rest of it into its file, whose posts are not the call's
-    // diagnostics but the archive's receiver: they replace what the shared search posted of it
-    // (`Searched::later` of the adapter).
+    // alone (`rerun_archives`) writing the rest of it into its file. What that run's reports write
+    // to its receiver replaces what the shared search's held of the archive (`Searched::later` of
+    // the adapter); the rest of its posts are lines that the shared search wrote.
     if let (Ok(()), Some((position, rerun))) = (&result, joined) {
         let written = files[position].metadata().map_or(0, |file| file.len());
         let ended = refused[position].take().map(|error| (0, error));
@@ -617,7 +617,7 @@ fn web_call(
             Err(error) => refused[position] = Some(error),
             Ok(stopped) if stopped.is_empty() => {}
             Ok(_) => {
-                let mut posts = Vec::new();
+                let mut own = [Vec::new()];
                 let archive = (
                     call.formats[position].as_bytes(),
                     &mut files[position],
@@ -626,7 +626,8 @@ fn web_call(
                 let rerun = losat::web_adapter::rerun_archives(
                     rerun,
                     vec![archive],
-                    &mut posts,
+                    &mut std::io::sink(),
+                    Some(&mut own),
                     None,
                     |command, outputs| {
                         losat::web_adapter::with_run_pool(threads, name, || {
@@ -634,7 +635,8 @@ fn web_call(
                         })
                     },
                 );
-                later[position] = posts;
+                let [own] = own;
+                later[position] = own;
                 refused[position] = rerun.err();
             }
         }

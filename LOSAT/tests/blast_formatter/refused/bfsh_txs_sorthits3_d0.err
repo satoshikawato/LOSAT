@@ -1,1 +1,0 @@
-Error: the pairwise and query-anchored output formats (0 to 4) of a BLAST archive with an alignment row without letters are not supported by LOSAT's BLAST_FORMATTER

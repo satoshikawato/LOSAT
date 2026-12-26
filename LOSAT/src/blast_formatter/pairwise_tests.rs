@@ -1784,3 +1784,62 @@ fn a_tblastx_gap_piece_under_sorthits_3_stops_at_the_description_table() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4577-4640
+/// The same archives without a description table (`-num_descriptions 0`): outfmt 0 writes NCBI's
+/// line in place of the gap piece and the other HSPs around it (the frozen
+/// `bfsh_tx?_sorthits3_d0` rows), also without a sort and, for a query row without letters, with
+/// `-html`; with `-html` a subject row without letters ends the report before its first
+/// alignment; a query-anchored view stays refused.
+#[test]
+fn a_tblastx_gap_piece_past_the_description_table_is_skipped_with_ncbis_line() {
+    use std::ffi::OsString;
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter");
+    let run = |archive: &[u8], options: &[&str]| {
+        let words: Vec<OsString> = ["-archive", "-", "-num_descriptions", "0"]
+            .iter()
+            .chain(options)
+            .map(OsString::from)
+            .collect();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let status = super::super::run_with(&words, &mut &archive[..], &mut out, &mut err);
+        (status, out, String::from_utf8(err).expect("UTF-8 messages"))
+    };
+    let skipped = |out: &[u8]| {
+        String::from_utf8_lossy(out)
+            .matches("Sequence with id Subject_1 no longer exists in database...alignment skipped")
+            .count()
+    };
+    for (name, subject_row) in [("bfsh_txq", true), ("bfsh_txs", false)] {
+        let archive = std::fs::read(format!("{dir}/in/{name}.asn")).expect("the fixture");
+        let ncbi =
+            std::fs::read(format!("{dir}/ncbi/{name}_sorthits3_d0.out")).expect("NCBI's bytes");
+        let ncbi = crate::wording::losat_output_bytes(&ncbi);
+        let (status, out, err) = run(&archive, &["-sorthits", "3"]);
+        assert_eq!(status, 0, "{name}: {err}");
+        assert!(out == *ncbi, "{name}: {}", String::from_utf8_lossy(&out));
+
+        let (status, out, err) = run(&archive, &[]);
+        assert_eq!((status, skipped(&out)), (0, 1), "{name}: {err}");
+
+        let (status, out, err) = run(&archive, &["-html"]);
+        if subject_row {
+            assert_ne!(status, 0, "{name} -html");
+            assert!(
+                err.contains("Row 1 contains gaps only"),
+                "{name} -html: {err}"
+            );
+            assert!(!String::from_utf8_lossy(&out).contains(" Score = "));
+        } else {
+            assert_eq!((status, skipped(&out)), (0, 1), "{name} -html: {err}");
+        }
+
+        let (status, out, err) = run(&archive, &["-outfmt", "1"]);
+        assert_eq!((status, out.len()), (1, 0), "{name} -outfmt 1: {err}");
+        assert!(
+            err.contains("an alignment row without letters"),
+            "{name} -outfmt 1: {err}"
+        );
+    }
+}

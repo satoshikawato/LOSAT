@@ -24,6 +24,6 @@ pw0_bx_w0_sorthits3	-archive in/bx_w0.asn -sorthits 3
 pw0_bx_w0_sorthsps3	-archive in/bx_w0.asn -sorthsps 3
 pw0_bx_w0_nd0_sorthits3	-archive in/bx_w0.asn -num_descriptions 0 -sorthits 3
 pw0_bx_w0_nd0_sorthsps3	-archive in/bx_w0.asn -num_descriptions 0 -sorthsps 3
-# Rows bfsh_txq_sorthits3_d0 and bfsh_txs_sorthits3_d0 (the same item and runs): -sorthits 3 -num_descriptions 0 without -num_alignments 0. NCBI passes the sort, writes no table and shows the alignments (exit 0), the gap piece as the line "Sequence with id Subject_1 no longer exists in database...alignment skipped"; LOSAT's alignment display does not write an HSP whose row has no letters and refuses the archive (refused/; item bfsh-sorthits3-d0).
+# Rows bfsh_txq_sorthits3_d0 and bfsh_txs_sorthits3_d0 (the same item and runs): -sorthits 3 -num_descriptions 0 without -num_alignments 0. NCBI passes the sort, writes no table and shows the alignments (exit 0), the gap piece as the line "Sequence with id Subject_1 no longer exists in database...alignment skipped" (item bfsh-sorthits3-d0).
 bfsh_txq_sorthits3_d0	-archive in/bfsh_txq.asn -sorthits 3 -num_descriptions 0
 bfsh_txs_sorthits3_d0	-archive in/bfsh_txs.asn -sorthits 3 -num_descriptions 0

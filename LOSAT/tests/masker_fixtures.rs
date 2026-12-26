@@ -2725,26 +2725,6 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "a sequence whose letters NCBI BLAST+'s alignment display cannot read",
     },
-    // A TBLASTX gap piece (a Std-seg with an empty location) without the description table
-    // (`-sorthits 3 -num_descriptions 0`, line RG-KB item bfsh-sorthits3-rowempty): NCBI's
-    // alignment display passes over it with a line of its own and shows the other HSPs; LOSAT's
-    // does not write an HSP whose row has no letters and refuses the archive.
-    RefusedRow {
-        program: "blast_formatter",
-        name: "bfsh_txq_sorthits3_d0",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "an alignment row without letters",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "bfsh_txs_sorthits3_d0",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "an alignment row without letters",
-    },
 ];
 
 /// The row of `REFUSED_ROWS` for `name` of `program`.

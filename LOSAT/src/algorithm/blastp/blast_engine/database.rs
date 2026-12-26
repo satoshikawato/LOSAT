@@ -4957,6 +4957,26 @@ impl ListedTitles<'_> {
             .cloned()
     }
 
+    /// Whether the prefetch of the batch of the call's queries `span` (their hit lists `lists`)
+    /// fails at a reported subject whose lookup throws on its id that the batch's scope does not
+    /// find as a query (`shared::BatchPrefetch::prefetch_fails_in`, with the finds noted in these
+    /// titles, `seen`, as `prefetch_warns` asks them): the `fails` of the call's
+    /// `shared::BatchPrefetch` (`report_prep::report_values`) and the call's share of a deltablast
+    /// batch's one prefetch (`blast_engine::call_share`).
+    pub(super) fn prefetch_fails(
+        &self,
+        lists: &[Option<BlastpHitList>],
+        span: std::ops::Range<usize>,
+    ) -> bool {
+        // The ordinal of a rank is read only for a subject whose lookup throws on its id (review 1
+        // of line DBID dlz-thr-f0, N3).
+        shared::BatchPrefetch::prefetch_fails_in(
+            Self::reported_ranks(lists).map(|rank| (rank, self.parsed_subject(rank))),
+            |rank| self.listed.ordinals[rank],
+            (self.seen(), span),
+        )
+    }
+
     /// Whether the prefetch of the call's batches `query_batches` (the call's hit lists
     /// `hit_lists`) of `database` can write NCBI's warning of its failure at all
     /// (`shared::BatchPrefetch::may_warn_among` of the batches' reported subjects, which

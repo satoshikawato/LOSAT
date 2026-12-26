@@ -29,7 +29,7 @@ jobs:
         run: |
           git fetch --no-tags --depth=1 origin 88b8b3302b20bdcb9ce6d51f45c7a0c9a741dcd7 02d4c9bc549ea0a0d9d487a8af76e7b5dd0b2e6c 795ade4e2ff16556950ee998287d7749c317b2c3
           python3 scripts/splitlab/merge.py
-          bash scripts/splitlab/build.sh C
+          bash scripts/splitlab/build.sh C # preserve UTF8 mark
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

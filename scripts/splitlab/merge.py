@@ -110,6 +110,10 @@ def main():
             elif target.exists():
                 assert target.read_bytes() == pr, 'Refusing add/add: '+path
             assert not re.search(rb'^(?:<<<<<<< |>>>>>>> |\|{7} )',pr,re.M),path
+            if path == "LOSAT/src/seqdb/mod.rs":
+                assert pr.count(b"utf8_claimed: bool,") == 1
+                pr = pr.replace(b"utf8_claimed: bool,", b"utf8_claimed: u8,")
+                info["compatibility"] = "retain all eight bits of dev UTF8 claim in PR mark/restore"
             info['sha256'] = hashlib.sha256(pr).hexdigest()
             changes[target] = pr
         for target, content in changes.items():

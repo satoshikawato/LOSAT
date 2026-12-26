@@ -55,6 +55,10 @@ pub(crate) struct RpsTraceback<'a> {
     pub(crate) hitlist_size: usize,
     /// The composition-based redo (modes 1 to 3), else the rescaled PSSM's traceback.
     pub(crate) redo: Option<super::redo::RpsRedoParams<'a>>,
+    /// Whether the volume's Lambda divided by the scale and multiplied back is not Lambda: a
+    /// list that keeps an HSP at its e-values at the scale (`post_update`, without the redo) is
+    /// then LOSAT's refusal (`engine::lambda_scale_refusal`).
+    pub(crate) lambda_drifts: bool,
     /// The program of LOSAT's refusals (`RPSBLAST`, `RPSTBLASTN`).
     pub(crate) program: &'static str,
 }
@@ -69,6 +73,12 @@ pub(crate) struct RpsTraceScratch {
     pub(super) freq_bytes: Vec<u8>,
     /// The Smith-Waterman redo's memory (`-use_sw_tback`).
     pub(super) sw: PssmSwScratch,
+    /// The array that the next query's hit list is built on (`BlastpHitList::on_array`): the
+    /// array of the worker's last hit list, emptied (`keep_exact`), whose reservations (NCBI's
+    /// pointer array, 100 lists and doubling up to the hit list size) the next list then makes
+    /// in memory already allocated. A trace that fails drops its list and the array with it;
+    /// the next list reserves anew.
+    pub(super) lists: Vec<BlastpHspList>,
 }
 
 impl RpsTraceScratch {
@@ -79,7 +89,29 @@ impl RpsTraceScratch {
             ratios: Vec::new(),
             freq_bytes: Vec::new(),
             sw: PssmSwScratch::new(),
+            lists: Vec::new(),
         }
+    }
+
+    /// A traced query's hit list in its final form (`finish_volume_list`,
+    /// `hit_list_to_seqalign_scores`) leaves with an array of exactly its `hsplist_count` lists
+    /// (one allocation of the size), and the array it was built on (`lists`) comes back here
+    /// emptied for the worker's next query. The final lists of all queries live until the
+    /// report; the working array, with the reservations of the list's growth, stays the
+    /// worker's. The lists past `hsplist_count` (none in practice) are dropped, as the cut to the
+    /// count after the volume dropped them before. Lists, order and counts are unchanged; only the
+    /// capacity changes, which no reader reads.
+    // No NCBI counterpart: memory only. NCBI keeps the hit list's `hsplist_array` of pointers as
+    // it grew; LOSAT's lists are held by value, so their array is cut to the count here.
+    pub(super) fn keep_exact(&mut self, hit_list: &mut BlastpHitList) {
+        let mut kept = std::mem::take(&mut hit_list.hsplist_array);
+        kept.truncate(hit_list.hsplist_count);
+        // One allocation of the size, and one move of the lists (`append` copies them as a
+        // block and leaves `kept` empty with its memory).
+        let mut exact = Vec::with_capacity(kept.len());
+        exact.append(&mut kept);
+        hit_list.hsplist_array = exact;
+        self.lists = kept;
     }
 }
 
@@ -407,12 +439,23 @@ impl RpsTraceback<'_> {
                 hsps,
                 best_evalue: f64::MAX,
             };
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:224-236
+            // Without the Gumbel block these are the query's first e-values at the scale (cited
+            // at `RpsRun::search_volume`).
+            if self.lambda_drifts && !hsp_list.hsps.is_empty() {
+                return Err(super::engine::lambda_scale_refusal(
+                    self.scale,
+                    self.program,
+                ));
+            }
             self.post_update(&mut hsp_list, &karlin, query, gumbel, length, stat_length);
             if hsp_list.hsps.is_empty() {
                 continue;
             }
             hit_list
-                .get_or_insert_with(|| BlastpHitList::new(self.hitlist_size))
+                .get_or_insert_with(|| {
+                    BlastpHitList::on_array(self.hitlist_size, std::mem::take(&mut scratch.lists))
+                })
                 .update(hsp_list);
         }
         if let Some(hit_list) = hit_list.as_mut() {

@@ -314,9 +314,7 @@ pub(crate) trait XHead {
     type Ring<'a, T: Copy + Default>: XRing<T>
     where
         Self: 'a;
-    /// The 1-based query offsets of the cell's chain, in its order.
-    fn run(&self, cell: usize) -> &[u32];
-    /// EXPERIMENT (LOSAT_X_BNRANKONCE): the run of the head's element `e` (`offsets[e] ..
+    /// No NCBI counterpart: the run of the head's element `e` (`offsets[e] ..
     /// offsets[e + 1]`): a cell of a head of one element per cell, a rank of a packed head; the
     /// element the head's ring hands `emit` with each word (`XRing::push`).
     fn run_at(&self, e: usize) -> &[u32];
@@ -324,8 +322,9 @@ pub(crate) trait XHead {
 }
 
 /// EXPERIMENT (LOSAT_X_BNCSRPACK): `Ring`'s `push` and `flush`, for a scan generic over `XHead`.
-/// EXPERIMENT (LOSAT_X_BNRANKONCE): `emit` gets each word with its run's element of the head
-/// (`XHead::run_at`), so a packed head's word is ranked once, where it enters.
+/// `emit` gets each word with its run's element of the head (`XHead::run_at`), so a packed head's
+/// word is ranked once, where it enters (LOSAT_X_BNRANKONCE before #2294, now the scans' one
+/// form).
 pub(crate) trait XRing<T> {
     /// `Ring::push`: whether a word left through `emit`.
     fn push(&mut self, w: T, cell: impl Fn(&T) -> usize, emit: &mut impl FnMut(T, usize)) -> bool;
@@ -334,11 +333,6 @@ pub(crate) trait XRing<T> {
 
 impl XHead for Csr {
     type Ring<'a, T: Copy + Default> = Ring<'a, T>;
-
-    #[inline(always)]
-    fn run(&self, cell: usize) -> &[u32] {
-        Csr::run(self, cell)
-    }
 
     #[inline(always)]
     fn run_at(&self, e: usize) -> &[u32] {
@@ -369,6 +363,14 @@ impl<'a> XPacked<'a> {
         std::mem::size_of_val(self.bits)
     }
 
+    /// The words of presence bits (even elements, one for 64 cells: `cell`'s is bit `cell % 64` of
+    /// element `(cell >> 6) << 1`) with their ranks between them, for the tile scan, which reads a
+    /// tile's bits in one loop (`two_stage_scan`'s `XTileReads::bits`).
+    #[inline(always)]
+    pub(crate) fn x_bits(self) -> &'a [u64] {
+        self.bits
+    }
+
     /// Whether `cell` has a run: its presence bit, `x_rank`'s test without the count. For a scan
     /// that drops a word without hits before it calls out (`two_stage_scan`'s `x_scan_csr!`).
     #[inline(always)]
@@ -385,7 +387,7 @@ impl<'a> XPacked<'a> {
         }
     }
 
-    /// EXPERIMENT (LOSAT_X_BNRANKONCE): the run of the non-empty cell of rank `r`.
+    /// No NCBI counterpart: the run of the non-empty cell of rank `r`.
     #[inline(always)]
     pub(crate) fn run_at(self, r: usize) -> &'a [u32] {
         &self.qs[self.offsets[r] as usize..self.offsets[r + 1] as usize]
@@ -397,11 +399,6 @@ impl XHead for XPacked<'_> {
         = XRingPacked<'a, T>
     where
         Self: 'a;
-
-    #[inline(always)]
-    fn run(&self, cell: usize) -> &[u32] {
-        XPacked::run(*self, cell)
-    }
 
     #[inline(always)]
     fn run_at(&self, r: usize) -> &[u32] {
@@ -886,7 +883,10 @@ pub(super) unsafe fn x_assemble_packed(
 
 /// EXPERIMENT (LOSAT_X_MBLUTKEEP): `buffer` emptied, with room for `len` elements (the buffer
 /// of a build's `offsets`: the batch loop's kept table, `x_mb_lut_keep::Keep::take_buffer`, or an
-/// empty vector). A build writes every element it uses before it reads one.
+/// empty vector). A build writes every element it uses before it reads one. A kept table has the
+/// room already (`take_buffer` gives one out only with room for the most its builds ask here), so
+/// it keeps its allocation and its elements past those the build writes, which
+/// `Keep::give_back_buffer` counts on.
 pub(super) fn x_offsets_buffer(mut buffer: Vec<u32>, len: usize) -> Vec<u32> {
     buffer.clear();
     buffer.reserve_exact(len);

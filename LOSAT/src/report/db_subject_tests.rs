@@ -1366,6 +1366,57 @@ fn the_run_reaches_no_report_after_the_one_that_ends_it() {
     assert!(!later.renamed(Some).reaches(0));
 }
 
+// Line RG-XT item X7-2h-U12 (review RVU12A F1, the form of line RG-XT unit U10's batch reach): the
+// batches whose Seq-aligns the run makes (`HitLoads::reaches_batch`), whose title posts and held
+// title refusals BLASTP, psiblast and TBLASTN take: those whose prefetch the run reaches, up to a
+// batch that failed or stopped, whose own Seq-aligns are made.
+#[test]
+fn the_run_reaches_the_batches_before_its_end_and_up_to_a_failed_batch() {
+    let throws = || {
+        Some(FoundInstead::Failed(LookupFailure::ncbi(
+            crate::seqdb::tax_files::NO_ACCESSION_INFO,
+        )))
+    };
+    let plain = |accession: &str| ParsedSubject::new(one_defline(vec![gb(accession, 1)])).unwrap();
+    let parsed: Vec<ParsedSubject> = vec![
+        plain("AAA00001"),
+        plain("AAA00002").found_instead(throws()),
+        plain("AAA00003"),
+    ];
+    let subject = |key: usize| parsed.get(key);
+    let none = |_: usize, _: usize| 0;
+    let reports = || {
+        [
+            (true, vec![Some(0)]),
+            (true, vec![Some(2), Some(1)]),
+            (true, vec![Some(0), Some(2)]),
+            (true, vec![Some(2)]),
+        ]
+    };
+    let loads = |after| {
+        HitLoads::of(
+            crate::report::db_subject::LoadsBefore::none(),
+            Some(RunThrow::every_row(after)),
+            reports(),
+            subject,
+            none,
+        )
+    };
+    let ended = loads(AfterThrow::EndsRun);
+    assert!(ended.run_ended());
+    // Report 1 ends the run: the batches of reports 0 and 1 are reached, none after them (the
+    // batch of a refused read after the reports, numbered after them, neither).
+    assert!(ended.reaches_batch(0, None) && ended.reaches_batch(1, None));
+    assert!(!ended.reaches_batch(2, None) && !ended.reaches_batch(4, None));
+    // A batch that failed or stopped at report 0 ends the run there.
+    assert!(ended.reaches_batch(0, Some(0)) && !ended.reaches_batch(1, Some(0)));
+    // A format that goes on after the throw: every batch, up to a failed one.
+    let written = loads(AfterThrow::WritesRow);
+    assert!(!written.run_ended());
+    assert!(written.reaches_batch(3, None) && written.reaches_batch(4, None));
+    assert!(written.reaches_batch(2, Some(2)) && !written.reaches_batch(3, Some(2)));
+}
+
 // Line PS, PS15b-4 (NCBI BLAST+ 2.17.0, `PS/ps15b4/cases_ho`): psiblast's XML2 and JSON documents
 // hold each query's report until the next query's first result, after that query's prefetch, or
 // the epilog (`CallReads::held`): a `Hit` of the held report that ends the run (outfmt 13 and 14)
@@ -4495,7 +4546,9 @@ fn a_load_whose_bioseq_build_throws_adds_its_handle() {
 // The description line of a sequence whose Bioseq the scope does not get prints, with
 // `-show_gis`, a GI that NCBI never sets; a description id longer than 65 bytes pads the line
 // without end. Both are refused only for a sequence whose line a report prints (the first
-// `-num_descriptions`; review 1 of line RG-KB item 12, R1).
+// `-num_descriptions`; review 1 of line RG-KB item 12, R1), and that a report of the run loads:
+// NCBI's run never makes the reports after the one whose load ended it, which alone describe a
+// sequence that no load reads (line RG-XT item X7-2h-U12, row `db.runend.bp.lng.0`).
 #[test]
 fn a_description_line_is_refused_only_where_a_report_prints_it() {
     use crate::algorithm::common::database::{
@@ -4521,22 +4574,29 @@ fn a_description_line_is_refused_only_where_a_report_prints_it() {
         Some(std::sync::Arc::new(served)),
         Some(std::sync::Arc::new(unserved)),
     ];
-    let refuse = |described: Vec<u32>| {
+    let refuse_after = |described: Vec<u32>, load: HitLoad| {
         refuse_described_lines(
             1,
             |_| vec![0, 1],
             |_| Ok(described.clone()),
             &parsed,
-            |_| HitLoad::Loaded,
+            |_| load,
             crate::seqdb::Oid::of_unrestricted,
             true,
             "BLASTP",
         )
     };
+    let refuse = |described: Vec<u32>| refuse_after(described, HitLoad::Loaded);
     // `-num_descriptions 1`: rank 1 prints no line.
     assert!(refuse(vec![0]).is_ok());
     assert!(refuse(vec![]).is_ok());
     let error = refuse(vec![0, 1]).unwrap_err().to_string();
+    assert!(error.contains("never sets"), "{error}");
+    // No report of the run loads them: no line is printed.
+    assert!(refuse_after(vec![0, 1], HitLoad::Unread).is_ok());
+    let error = refuse_after(vec![0, 1], HitLoad::Throws)
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("never sets"), "{error}");
     // The `-subject` records whose ids `-parse_deflines` read, by subject index: the same rule
     // (review 2 of line RG-KB item 12, N2; `-num_descriptions 0` prints no line).
@@ -6564,12 +6624,12 @@ fn a_later_round_whose_ids_the_scope_resolved_leaves_the_loaders_registrants_alo
     assert_eq!(walk.read(&s), HitLoad::Loaded);
 }
 
-// Line DBID hr-2 (design `R/hr/DESIGN_hr.md` 3.3; NCBI's `CSeqDBVol::GetBioseq`, seqdbvol.cpp
-// 1305-1470): where the loads of a subject's Seq-align id give another database sequence, the
-// record writers write that sequence's Bioseq, loaded by one of its definition lines (the
-// B-line): the loader's `m_Ids` gives the first of its lines that holds the handle. LOSAT writes
-// it only where every load of the subject gives that sequence by that line, and no load throws or
-// gives the subject itself (`HitLoads::writes_shown_records`).
+// Line DBID hr-2 (design `R/hr/DESIGN_hr.md` 3.3; NCBI's `CSeqDBVol::GetBioseq`,
+// seqdbvol.cpp:1305-1470): where the loads of a subject's Seq-align id give another database
+// sequence, the record writers write that sequence's Bioseq, loaded by one of its definition lines
+// (the B-line): the loader's `m_Ids` gives the first of its lines that holds the handle. LOSAT
+// writes it only where every load of the subject gives that sequence by that line, and no load
+// throws or gives the subject itself (`HitLoads::writes_shown_records`).
 #[test]
 fn the_writers_take_the_holder_where_every_load_gives_it_by_one_line() {
     let failure = || {
@@ -7394,6 +7454,104 @@ fn a_load_by_another_lines_id_makes_that_lines_bioseq() {
         Some(&b"s1 again"[..])
     );
     assert!(!second.unfetchable() && !second.scope_finds_none() && !second.bioseq_load_throws());
+}
+
+// Line RG-KB item 12i-d2 (rows kb12id2_al3_0): NCBI BLAST+ 2.17.0 shows `pir|AB12| other loc`
+// and `AB12 other loc` for the hits `pir|AB12|` and `lcl|AB12` of the sequence
+// `lcl|AB12|gb||AB12 other loc` ^A `pir|AB12 other acc`: each hit's description line is the
+// one of its own Seq-align id, which the subject of the other id does not show. Two ids of one
+// line show the same line (`gb||LOCN` and `gb|AB000001.1|LOCN`, review 3 S1 of line DBID
+// s7wk-a11).
+#[test]
+fn a_hit_of_another_id_is_described_by_the_subject_where_the_line_is_the_same() {
+    let id = |text: &str| {
+        crate::seqid::parse::seq_id_from_text(
+            text.as_bytes(),
+            crate::seqid::accguide::parse_flags::ANY_RAW,
+            &mut |_| {},
+        )
+        .expect("a Seq-id")
+    };
+    let set = DeflineSet {
+        deflines: vec![
+            BlastDefline {
+                title: Some(b"other loc".to_vec()),
+                ids: vec![id("lcl|AB12"), id("gb||AB12")],
+                ..BlastDefline::default()
+            },
+            BlastDefline {
+                title: Some(b"other acc".to_vec()),
+                ids: vec![id("pir|AB12|")],
+                ..BlastDefline::default()
+            },
+        ],
+        utf8: false,
+    };
+    let by_pir = ParsedSubject::of_seq_align_id(set.clone(), Some(&id("pir|AB12|"))).unwrap();
+    assert!(by_pir.describes_hit_of(&id("pir|AB12|"), false));
+    assert!(!by_pir.describes_hit_of(&id("lcl|AB12"), false));
+    let by_local = ParsedSubject::of_seq_align_id(set, Some(&id("lcl|AB12"))).unwrap();
+    assert!(!by_local.describes_hit_of(&id("pir|AB12|"), false));
+    assert!(by_local.describes_hit_of(&id("gb||AB12"), false));
+    let one_line =
+        ParsedSubject::new(one_defline(vec![id("gb||LOCN"), id("gb|AB000001.1|LOCN")])).unwrap();
+    assert!(one_line.describes_hit_of(&id("gb|AB000001.1|LOCN"), false));
+}
+
+// Review 9 (R9-1) of line RG-KB item 12i-d2: blast_formatter reads a query's hits for another
+// description line (`pairwise::refuse_hit_of_another_line`) only where an id found a subject made
+// for another id (`Subjects::found_by_other_ids`, by `is_alignment_id`): that skip holds only
+// where the subject describes every hit of its own id, also where its description is the
+// `catch`'s (an unfetchable id, an empty handle or a throwing load), with or without the GI.
+#[test]
+fn a_subject_describes_each_hit_of_its_own_id_whatever_its_lookup_gives() {
+    let found = ParsedSubject::new(one_defline(vec![gb("AB000011", 1)])).unwrap();
+    // The Seq-align id gi|777, whose line a local id alone decides.
+    let unfetchable = lines(vec![
+        vec![ParsedSeqId::Local(ObjectId::Id(777))],
+        vec![ParsedSeqId::Gi(777)],
+    ]);
+    assert!(unfetchable.unfetchable());
+    // A pdb chain that the handle changes (`a_pdb_chain_that_the_handle_changes_finds_no_bioseq`)
+    // and the subject that blast_formatter makes of an id that no Bioseq holds (`run_parsed`).
+    let unserved = lines(vec![vec![pdb_id("1AB1", Some(321), None)]]);
+    assert!(unserved.scope_finds_none());
+    let no_bioseq =
+        ParsedSubject::no_bioseq(ParsedSeqId::Local(ObjectId::Str(b"nowhere".to_vec())));
+    assert!(no_bioseq.scope_finds_none());
+    // One line that holds both chains: the Bioseq's build throws (line DBID pfoff-9).
+    let throwing = lines(vec![vec![
+        pdb_id("1AB1", Some(321), None),
+        pdb_id("1AB1", Some(65), None),
+    ]]);
+    assert!(throwing.bioseq_load_throws());
+    let another = ParsedSeqId::Local(ObjectId::Str(b"another".to_vec()));
+    for (state, subject, thrown) in [
+        ("found", &found, false),
+        ("unfetchable", &unfetchable, true),
+        ("scope_finds_none", &unserved, true),
+        ("no_bioseq", &no_bioseq, true),
+        ("load_throws", &throwing, true),
+    ] {
+        // An equal id, not the subject's own value.
+        let own = subject.alignment_id().clone();
+        assert!(subject.is_alignment_id(&own), "{state}");
+        assert!(!subject.is_alignment_id(&another), "{state}");
+        for gi_shown in [false, true] {
+            assert!(
+                subject.describes_hit_of(&own, gi_shown),
+                "{state} {gi_shown}"
+            );
+            // Where the description is the `catch`'s, no other id is described: the state is
+            // the one the compare of the lines reads.
+            if thrown {
+                assert!(
+                    !subject.describes_hit_of(&another, gi_shown),
+                    "{state} {gi_shown}"
+                );
+            }
+        }
+    }
 }
 
 // Review of line RG series D's D-SO-5, H1 and L6: the run's record notes each query batch alone
@@ -11116,6 +11274,17 @@ fn a_subject_shown_in_one_scope_and_its_own_in_the_next_keeps_each_scopes_answer
     // The call's record: the second scope's own load clears the holder (`note_own`).
     assert_eq!(loads.written_holder(0), None);
     assert_eq!(loads.load(0), HitLoad::Shown(holder));
+    // Line DBID hlb 2c, review rv2c B1: the call's answer for the rows (of every scope's loads)
+    // does not load the subject; each scope's does, the first as the holder whose record it
+    // writes, the second as itself (`HitLoads::loaded_at`; the tables' taxonomy).
+    assert!(!loads.loaded(0));
+    assert!(loads.loaded_at(0, 0));
+    assert!(loads.loaded_at(1, 0));
+    // The tests' constructor of this shape.
+    let built = HitLoads::writing_holder_then_own(0, h, 1, &own_subject());
+    assert_eq!(built.load_in(0, 0), HitLoad::Shown(holder));
+    assert_eq!(built.load_in(1, 0), HitLoad::Loaded);
+    assert!(!built.loaded(0) && built.loaded_at(1, 0));
 }
 
 // (b) O3: the description line of subject 5 is NCBI's `catch` line in the first scope (its

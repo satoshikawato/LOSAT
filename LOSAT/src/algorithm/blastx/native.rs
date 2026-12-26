@@ -167,6 +167,23 @@ fn open_subject_input(
     }
 }
 
+/// The count of the run's query records into its batches (`BatchCount`), of a `-subject` search
+/// (`subject`) or one that writes outfmt 5 (`xml`) in the run's scope; its refusals name the name
+/// that the run's scopes (`QueryScopes`) name.
+fn run_batch_count(
+    args: &BlastxArgs,
+    program: super::args::ProgramName,
+    (subject, xml): (bool, bool),
+) -> Option<crate::blastinput::query_batch::BatchCount> {
+    crate::blastinput::query_batch::BatchCount::of_search(
+        args.parse_deflines,
+        subject,
+        xml,
+        program.upper,
+    )
+    .map(|count| count.named(program.refusal))
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:213-217
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:254-254
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:260-297
@@ -422,14 +439,7 @@ fn run_inner(
         id_scope: id_scope.clone(),
         strand: crate::report::archive::bioseq::SeqLocStrand::of_option(&args.strand),
         data_loaders: settings.data_loaders,
-        // The count's refusals name the scopes' name (`query_scopes_of` below).
-        batch_count: crate::blastinput::query_batch::BatchCount::of_search(
-            args.parse_deflines,
-            database.is_none(),
-            choice.number == 5,
-            program.upper,
-        )
-        .map(|count| count.named(program.refusal)),
+        batch_count: run_batch_count(args, program, (database.is_none(), choice.number == 5)),
     };
     // The letters of a reader batch (below, where NCBI reads `BATCH_SIZE`, after the check of
     // an empty query), which the reads before the search take too.
@@ -685,11 +695,6 @@ fn run_inner(
             handle.set_search_sets(Vec::new(), search.handle_sets(), Vec::new())?;
         }
         options.rpstblastn = Some(search);
-    }
-    // LOSAT_X_DBIDXREAD acts on a database's index files only; the new side is marked where a
-    // volume is opened (`seqdb::Volume::open`).
-    if database.is_none() && crate::seqdb::x_dbidxread() != crate::seqdb::XDbIdxRead::Off {
-        crate::utils::xreach::x_reach!("LOSAT_X_DBIDXREAD", false);
     }
     let pairwise_database = database
         .as_ref()
@@ -1498,6 +1503,7 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
         let record = queries.get(query.checked_sub(first)?)?;
         Some(QueryRecordRef {
             believed: Some(record.believed()?),
+            own: record.seq_loc_believed(),
             local_id: &record.internal_id,
             title: &record.title,
             length: record.sequence.len(),
@@ -1514,12 +1520,13 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
     // The walk of the formats `writers` (all of the run's, or one alone, `per_format`).
     let walk = |writers: &FoundWriters<'_>, _: FormatWalk| -> Result<()> {
         let run = SeenRun {
-            shows: super::report::shows_query_bioseqs_in(writers, ranged),
+            can_show: !ranged,
             known: known.clone(),
             record: &record,
             skipped: &crate::report::query_bioseq::no_skipped,
             protein: false,
             writers: Some(writers),
+            shown: Default::default(),
             taxdb: false,
             // No record is loaded.
             loads_found: false,
@@ -1907,6 +1914,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
             let record = queries.get(query.checked_sub(first)?)?;
             Some(crate::report::query_bioseq::QueryRecordRef {
                 believed: Some(record.believed()?),
+                own: record.seq_loc_believed(),
                 local_id: &record.internal_id,
                 title: &record.title,
                 length: record.sequence.len(),
@@ -1937,13 +1945,13 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
                     _: crate::report::query_bioseq::FormatWalk|
          -> Result<()> {
             let run = crate::report::query_bioseq::SeenRun {
-                shows: super::report::shows_query_bioseqs_in(writers, ranged)
-                    && !database.loads_write_texts(),
+                can_show: !ranged && !database.loads_write_texts(),
                 known: known.clone(),
                 record: &record,
                 skipped: &crate::report::query_bioseq::no_skipped,
                 protein: false,
                 writers: Some(writers),
+                shown: Default::default(),
                 taxdb: database.taxdb_found(),
                 // Its walk loads a found sequence (X7-4).
                 loads_found: true,
@@ -2496,6 +2504,7 @@ impl<'a> SubjectRecords<'a> {
                 super::input::ScopePlace::Skipped(skipped) => {
                     crate::report::query_bioseq::QueryRecordRef {
                         believed: Some(believed?),
+                        own: None,
                         local_id: &skipped.internal_id,
                         title: &[],
                         length,
@@ -2510,8 +2519,7 @@ impl<'a> SubjectRecords<'a> {
                     _: crate::report::query_bioseq::FormatWalk| {
             crate::blastinput::query_batch::SubjectFinds::resolve(
                 ids,
-                scopes.of_query(queries_before),
-                scopes.read_items(),
+                scopes.read_finds(queries_before),
                 parsed.iter().enumerate().filter_map(|(index, subject)| {
                     Some((u32::try_from(index).ok()?, subject.as_deref()?))
                 }),
@@ -2617,6 +2625,7 @@ fn query_record_ref(
 ) -> Option<crate::report::query_bioseq::QueryRecordRef<'_>> {
     Some(crate::report::query_bioseq::QueryRecordRef {
         believed: Some(record.believed()?),
+        own: record.seq_loc_believed(),
         local_id: &record.internal_id,
         title: &record.title,
         length: record.sequence.len(),

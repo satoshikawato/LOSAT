@@ -6,6 +6,7 @@
 // NCBI's form shows its values. A field whose value is written to the argv differs from the
 // default, and is marked as NCBI marks it (yellow and "♦"), with words for screen readers.
 import { computed, nextTick, ref, watchEffect } from 'vue';
+import { WINDOW_MASKER_FLAG } from 'losat/domain';
 import { parseTaxid } from '../domain/counts';
 import { geneticCodeLabel } from '../domain/genetic-codes';
 import { effectiveValue, fieldChoices, normalizeBooleanDefault, writtenValue } from '../domain/parameters';
@@ -17,6 +18,7 @@ import DatabasePicker from './DatabasePicker.vue';
 import HelpTip from './HelpTip.vue';
 import OptionName from './OptionName.vue';
 import { REFUSAL_ID, refusedMark } from './refusal';
+import { useKeepFocus } from './useKeepFocus';
 
 const props = defineProps<{ model: FormModel; field: ParameterField; inline?: boolean }>();
 
@@ -210,6 +212,14 @@ function chooseCountsBy(next: string): void {
   props.model.setRepeats?.(next === 'file' ? 'file' : 'taxid');
 }
 
+const taxidInput = ref<HTMLInputElement | null>(null);
+const clearNoexpButton = ref<HTMLButtonElement | null>(null);
+/**
+ * "Clear -no_taxid_expansion" goes as it is pressed (the conflict's line with it): the focus on it moves to the row's
+ * Taxonomy ID box, which stays, and not to the page's body (WA2-AX-04). "Use Counts file" moves it itself (useCountsFile).
+ */
+useKeepFocus(clearNoexpButton, () => taxidInput.value?.focus());
+
 /** "Use Counts file" goes away when it is pressed: the focus moves to the button that chooses the counts file. */
 function useCountsFile(): void {
   chooseCountsBy('file');
@@ -353,6 +363,7 @@ function onList(next: string): void {
           <template v-else-if="field.kind === 'file'">
             <input
               v-if="fileOn && countsBy === 'taxid'"
+              ref="taxidInput"
               :id="`${id}-taxid`"
               type="text"
               inputmode="numeric"
@@ -383,8 +394,9 @@ function onList(next: string): void {
                 {{ field.file?.label }}: {{ chosenFile.name }} ({{ formatBytes(chosenFile.size) }})
               </span>
               <span v-else class="file-missing" role="status" :data-testid="`${id}-missing`">{{ field.file?.missing }}</span>
+              <!-- The Tools make WindowMasker counts, and no other file of an option. -->
               <button
-                v-if="model.onMakeCounts"
+                v-if="model.onMakeCounts && field.flag === WINDOW_MASKER_FLAG"
                 type="button"
                 class="link"
                 :data-testid="`${id}-make-counts`"
@@ -522,6 +534,7 @@ function onList(next: string): void {
           <button type="button" class="link" :data-testid="`${id}-use-file`" @click="useCountsFile()">Use Counts file</button>
           <button
             v-if="model.clearNoTaxidExpansion"
+            ref="clearNoexpButton"
             type="button"
             class="link"
             :data-testid="`${id}-clear-noexp`"

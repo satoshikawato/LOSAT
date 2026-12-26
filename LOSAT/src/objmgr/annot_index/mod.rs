@@ -26,6 +26,7 @@ mod entry;
 mod range;
 mod table;
 
+pub(crate) use entry::{bioseq_set_id, SetIds};
 use range::{Handle, HandleRangeMap, LiveHandles, Mode, Range};
 pub(crate) use table::{is_good_feat_table, table_may_set_feat_field};
 use view::V;

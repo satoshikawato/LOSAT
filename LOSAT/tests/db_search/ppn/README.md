@@ -30,10 +30,48 @@ presence, or are the same handle; the rows run them with `-parse_deflines` again
   profile `gnl|CDD|101` (`YP_009220601.1` residues 1-190 of `../../fasta/WSSV.faa`), record 2 that of
   `gnl|CDD|102` (`YP_009220529.1` residues 301-480; 180 aa, so read in record 1's letters it hits 101), the
   nucleotide files each residue as one codon (`../q1c/make_q1c_inputs.py`'s `CODON`).
+- Added 2026-12-26 (review RVPPN F2): `dbnameoff` (`qp_dbnameoff.faa`, `qn_dbnameoff.fna`) and `dbreft`
+  (`qp_dbreft.faa`) are `nameoff` and `reft` with the accession `KCW91010.1`, which the database sequence
+  `gb|KCW91010.1|` of `../kb12c/kcp` and `kcn` also has: NCBI searches record 2 with its own letters and shows
+  that sequence as the query that holds its handle (record 2 of `dbnameoff`, record 1 of `dbreft`).
+- Added 2026-12-26 (ws run 21 of the item; `KCW91010.1`, the letters of `dbnameoff`): `dbnames`
+  (`qp_dbnames.faa`) `gb|X.1|KCNA`, `gb|X.1|KCNB`; `dbrefname` (`qp_dbrefname.faa`, `qn_dbrefname.fna`)
+  `ref|X.1|`, `gb|X.1|KCNA`; `dbnameref` (`qp_dbnameref.faa`) the reverse. With one query a batch (psiblast,
+  or `BATCH_SIZE=1`) and outfmt 5, NCBI's scope of the run keeps what the first report found for the sequence:
+  record 1, also where record 2 joins the scope later. Where record 2 holds the sequence's own handle
+  (`dbnameoff`), NCBI then searches record 1's letters in its place and shows it as record 1 (rows
+  `db.ppn.*.dbnameoff.db.*f5`). `dbgi` (`qp_dbgi.faa`) `gb|X.1|KCNA`, `gi|77|gb|X.1|`, `gb|X.1|`: record 2, whose
+  Seq-loc id is its gi, is read in its own letters there, record 3 as record 1.
+- Added 2026-12-26 (the wider probe of ws run 22's red cell; `KCW99999.1`): `girep` (`qp_girep.faa`)
+  `gi|77|gb|X.1|`, `gb|X.1|`, `gb|X.1|` with the letters of `dbgi`'s records 2, 1 and 2, and `girepin`
+  (`qp_girepin.faa`) its records 1 and 3: records 2 and 3 repeat record 1 by its second id (record 2 is read
+  past record 1's end), and NCBI's warnings name them by their own id (`KCW99999`) with record 1's title.
+- Added 2026-12-27 (review RVPPNW G1, BLASTN's DUST, on by default): files whose record 1 holds letters that DUST
+  masks (a run of `AT`). `dust` (`qn_dust.fna`) `gb|X.1|KCNA`, `gb|X.1|`, `gb|X.1|KCNB` (X = `KCW91010`);
+  `dustkept` its records 1, 3 and 3 (the last shorter); `dustlate` `gb|X.1|KCNA`, then `gb|X.1|` with the masked
+  letters, whose synonym `gb|X.1|KCNA` is another Bioseq's (NCBI's warning 1202.17). `dustpairs` (`qn_dustpairs.fna`) twelve pairs of an accession a pair, in no database: record a the first
+  letters of `kcb9` with the masked run, record b the shorter first letters of `KCW91010.1`, in one of BLASTN's first
+  batches (5,000 letters). NCBI's DUST maps record a's masks with the synonyms of its Bioseq, which binds every
+  Seq-id of the scope with the same tree, accession and version (or none) that nothing has looked up yet to it:
+  record b is then read as record a, but for `gb|` and `ref|` and for two versions; with `-dust no` each is itself.
+- Added 2026-12-27 (review RVPPNW G3): `dbsame` (`qp_dbsame.faa`) `gb|KCW91010.1|` twice, the second record shorter.
+- Added 2026-12-27 (review RVPPNW G6 and P1): `beside` (`qp_beside.faa`) `sp|Q9ZZZ1|QZ2_HUMAN`, `sp||QZ1_HUMAN`, and
+  `besidelate` these and `sp|Q9ZZZ1|QZ3_HUMAN`, the first 100, 110 and 90 letters of `sp|Q9ZZZ1|QZ1_HUMAN` of the
+  database `sp` (`sp.faa`: random letters, Python `random.Random(20261227)`; NCBI BLAST+ 2.17.0 `makeblastdb -in
+  sp.faa -dbtype prot -parse_seqids -blastdb_version 4 -title "ppn sp" -out sp`).
+- Added 2026-12-27 (review RVPPNY H4): `dustloc` (`qn_dustloc.fna`) `gb|KCW91010.1|`, the masked letters of `dust`'s
+  record 1, and `gb|KCW91010.1|KCNA`, the letters of its record 2, against the database `loc` (`loc.fna`:
+  `gb|KCW91010.1|LOCX` with those masked letters; NCBI BLAST+ 2.17.0 `makeblastdb -in loc.fna -dbtype nucl
+  -parse_seqids -blastdb_version 4 -title "ppn loc" -out loc`): record 2 is read as record 1, and is still a Bioseq
+  with a handle of its own.
+- Added 2026-12-27 (review RVPPOC N1 and the fuzz of ws run 23), the letters of `dbgi`'s records: `ginameoff`
+  (`qp_ginameoff.faa`) `gi|77|gb|KCW91010.1|KCNA`, `gi|77|gb|KCW91010.1|`; `gisplit` (`qp_gisplit.faa`)
+  `gi|77|gb|KCW99999.1|KCNA`, `gi|78|gb|KCW99999.1|KCNB`, `gi|77|gb|KCW99999.1|KCNB`. The last record of each
+  repeats record 1: the reader looks up its Seq-loc id alone, the gi, whatever record holds its other id.
 - `s.faa`, `s.fna`: `lcl|s_kcb9` and `lcl|s_kcw`, the letters of `kcb9` and `KCW91010.1`.
 
-NCBI BLAST+ 2.17.0 reads record 2 as a Bioseq of its own (its own letters) in every shape but `ncase` and
-`emb`, whose two ids are one Seq-id handle (the name without case; `gb|` and `emb|` of an accession that packs
+NCBI BLAST+ 2.17.0 reads record 2 as a Bioseq of its own (its own letters) in every shape (without letters that
+BLASTN's DUST masks in record 1) but `ncase` and `emb`, whose two ids are one Seq-id handle (the name without case; `gb|` and `emb|` of an accession that packs
 share the GenBank tree); a record 3 repeats the first earlier record with its handle. Each record is in one
 query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope holds one batch).
 

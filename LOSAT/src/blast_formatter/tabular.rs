@@ -6038,9 +6038,11 @@ pub(super) fn print_object(
             if let Some(length) = row.subject_length {
                 subject.length = length as usize;
             }
-            // The catch pushes the row's Seq-align id (`MapLengthLookup`).
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:863-870
+            // The catch pushes the row's own Seq-align id: of rows that name one subject by
+            // several texts of its id, each its own (rows `d75_uqn_6`).
             let pushed: [Vec<u8>; 2];
-            if row.length_throws {
+            if row.length_throws || !matches!(subject.lookup, SubjectLookup::Found) {
                 let id = align
                     .seq_id(1)
                     .map_err(|stop| read_stop(ReadStop::Stop(stop)))?;
@@ -6049,8 +6051,12 @@ pub(super) fn print_object(
                     tabular_id(std::slice::from_ref(id), kind, &mut out);
                     out
                 });
-                subject.lookup =
-                    caught_lookup(subject.lookup, &pushed[0], id.gi().unwrap_or(0), &pushed[1]);
+                let gi = id.gi().unwrap_or(0);
+                subject.lookup = if row.length_throws {
+                    caught_lookup(subject.lookup, &pushed[0], gi, &pushed[1])
+                } else {
+                    subject.lookup.of_row(&pushed[0], gi, &pushed[1])
+                };
             }
             let mut query_row = query.query(printed_queries.get(q_idx).and_then(Option::as_ref));
             if let Some(length) = row.query_length {

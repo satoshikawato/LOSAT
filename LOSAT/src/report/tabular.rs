@@ -1936,6 +1936,34 @@ pub enum SubjectLookup<'a> {
     MapLength(MapLengthLookup<'a>),
 }
 
+impl<'a> SubjectLookup<'a> {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:863-870
+    /// This lookup in a row whose own Seq-align id prints as `full` (`sallseqid`), `gi` and
+    /// `accession` (`sallacc`): the id that the catch pushes, where the lookup throws.
+    pub fn of_row(self, full: &'a [u8], gi: i64, accession: &'a [u8]) -> Self {
+        match self {
+            SubjectLookup::Found => self,
+            SubjectLookup::Failed(failed) => SubjectLookup::Failed(FailedLookup {
+                full,
+                accession,
+                ..failed
+            }),
+            SubjectLookup::Throws(thrown) => SubjectLookup::Throws(ThrownLookup {
+                full,
+                gi,
+                accession,
+                ..thrown
+            }),
+            SubjectLookup::MapLength(map) => SubjectLookup::MapLength(MapLengthLookup {
+                full,
+                gi,
+                accession,
+                ..map
+            }),
+        }
+    }
+}
+
 /// A subject whose ids `GetSeqIdList` cannot make (`SubjectLookup::Failed`): the subject's
 /// Seq-align id, which the catch pushes onto `m_SubjectIds` (`sallseqid`, `sallgi`, `sallacc`),
 /// and where the lookup throws.

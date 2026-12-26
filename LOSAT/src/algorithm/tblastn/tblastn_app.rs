@@ -85,21 +85,6 @@ fn request_search_oids(searched: bool, database: Option<&TblastnDatabase>) {
     }
 }
 
-/// Whether NCBI's run makes the Seq-aligns of the batch of the first query `first`: none after the
-/// failed batch (`failed`), nor after the report whose load ended the run (`HitLoads::prefetches`
-/// of `reported`, the general form, which TBLASTN's walk answers as `HitLoads::reaches`: it holds
-/// no report, so no run ends at a report's arrival). Only theirs post the titles their Seq-aligns
-/// read, or raise LOSAT's refusal of them (`CallReads::take_title_posts`). A part of `search`,
-/// whose length the function size limit caps.
-fn batch_reached(
-    failed: Option<&(std::ops::Range<usize>, anyhow::Error)>,
-    reported: Option<&super::database::ReportedSubjects>,
-    first: usize,
-) -> bool {
-    failed.is_none_or(|(range, _)| first <= range.start)
-        && reported.is_none_or(|reported| reported.loads.prefetches(first))
-}
-
 /// The first read of the database `database` (`-db`), where NCBI reads it, in the preliminary
 /// search of the first batch with a valid context (`search`): its stream, or the read's error (a
 /// database without sequences, a Gumbel block's shortest length that leaves no residue, a sequence
@@ -2573,6 +2558,13 @@ fn own_query_warnings(
     // line of `later_lines`.
     if result_warnings || later {
         let call_queries = query_warning_lines.len();
+        let identity = crate::report::query_warnings::IdentityReset::of_call(
+            identity_warned,
+            query_validity,
+            query_batch_skipped.first() == Some(&true),
+            crate::blastinput::query_batch::run_scopes(batches.query_scopes.as_ref()),
+            |query| queries[query].seq().is_empty(),
+        );
         crate::blastinput::query_batch::fix_run_repeats(
             batches.query_scopes.as_ref(),
             call_queries,
@@ -2583,7 +2575,7 @@ fn own_query_warnings(
                     crate::report::query_warnings::QueryRead::Protein,
                     Some(repeat),
                     query_validity[index],
-                    index < identity_warned,
+                    identity.filter(|_| index < identity_warned),
                     filtered_empty && !query_batch_skipped[index],
                 );
                 let text = query_warning_text(
@@ -3946,7 +3938,18 @@ fn search(
                 spans: &batch_spans,
                 found: SubjectFound::archive_found(subject_found.as_ref(), input_records),
             });
-        let batch_reached = |first: usize| batch_reached(failed.as_ref(), reported.as_ref(), first);
+        // The batches whose Seq-aligns NCBI's run makes, by their first query: none after the
+        // failed batch, nor after the report whose load ended the run (`HitLoads::reaches_batch`,
+        // the one answer of every program's batch reach, whose `HitLoads::prefetches` TBLASTN's
+        // walk answers as `HitLoads::reaches`: it holds no report, so no run ends at a report's
+        // arrival; without reports, a walk of none). Only theirs post the titles their Seq-aligns
+        // read, or raise LOSAT's refusal of them (`take_title_posts`).
+        let no_walk = crate::report::db_subject::HitLoads::default();
+        let walk = reported
+            .as_ref()
+            .map_or(&no_walk, |reported| &reported.loads);
+        let ended = failed.as_ref().map(|(range, _)| range.start);
+        let batch_reached = |first: usize| walk.reaches_batch(first, ended);
         // The posts before each query's report: NCBI's posts of the bytes replaced in the search
         // strategy request of each reported batch follow the reader's messages of the batch, in
         // its first query (`query_warnings::query_posts`).

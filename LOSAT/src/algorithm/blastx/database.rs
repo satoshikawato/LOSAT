@@ -1069,12 +1069,22 @@ impl ReportedSubjects {
             walk: walk.filter(|_| reads || prefetched),
             ..ReportedSubjects::default()
         };
+        // Whether the pairwise reports that the run makes show a subject (`shared::rank_read` of
+        // the batch, the one answer of what the programs' reports show, `shared::RankReads`; line
+        // RG-XT item X7-2h-U12, U10G's KNOWN 1 in BLASTX, row `db.runend.bx.src.0`): not one that
+        // only the batch's Seq-aligns read, whose reports come after the one whose load ended the
+        // run.
+        let pairwise_shows = |oid: usize| {
+            reports
+                && pairwise
+                && shared::rank_read(loads.prefetches(0), prefetched, loads.load(oid)).shows()
+        };
         for (&oid, title) in &listed {
             let ordinal = u32::try_from(oid)?;
             let shown = title.is_some();
             let title = title.clone().unwrap_or_else(|| Arc::from(&b""[..]));
             let source = sources.remove(&oid).unwrap_or_default();
-            if reports && pairwise && shown && !parsed.contains_key(&oid) {
+            if shown && !parsed.contains_key(&oid) && pairwise_shows(oid) {
                 shared::check_shown_protein_title(
                     &title,
                     || database.db.oid(ordinal),
@@ -1123,7 +1133,7 @@ impl ReportedSubjects {
                         database.program,
                     )?;
                 }
-                if reports && pairwise {
+                if pairwise_shows(oid) {
                     shared::check_pairwise_parsed(
                         subject,
                         loads.load(oid),

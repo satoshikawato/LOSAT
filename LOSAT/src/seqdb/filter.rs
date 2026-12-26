@@ -2749,15 +2749,10 @@ impl SeqDb {
     // less the NUL between them); a nucleotide's is approximate, from its bytes and the
     // volume-relative OID, not from the count in its last byte.
     /// Keeps `length` as the length of the included sequences (`included_length`), or makes it
-    /// at the first call (`None`). Only the parallel searches' schedules read it.
+    /// at the first call (`None`). The searches' schedules read it.
     pub(super) fn set_included_length(&mut self, length: Option<u64>) {
-        #[cfg(any(test, feature = "parallel"))]
-        {
-            self.included_length =
-                length.map_or_else(std::sync::OnceLock::new, std::sync::OnceLock::from);
-        }
-        #[cfg(not(any(test, feature = "parallel")))]
-        let _ = length;
+        self.included_length =
+            length.map_or_else(std::sync::OnceLock::new, std::sync::OnceLock::from);
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:846-862
@@ -2860,7 +2855,6 @@ impl SeqDb {
     /// first call). NCBI's `GetTotalLength` ([`SeqDb::total_length`]) is the walk of the alias
     /// files' `LENGTH` without a list, and the scan of `x_CheckOrFindOID`'s OIDs with one, which
     /// can differ from it (an OID range, a `LENGTH` key, the iteration range).
-    #[cfg(any(test, feature = "parallel"))]
     pub fn included_length(&self) -> Result<u64, SeqDbError> {
         let Some(filter) = &self.filter else {
             return Ok(self.volume_set_length);

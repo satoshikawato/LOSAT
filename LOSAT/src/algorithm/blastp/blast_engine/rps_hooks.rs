@@ -648,10 +648,9 @@ pub(super) fn rps_search(
         for traced in traced {
             let mut list = traced.hit_list;
             if let Some(list) = list.as_mut() {
+                // (Each list holds exactly its `hsplist_count` lists already: the volume's search
+                // cut it to its count, `RpsTraceScratch::keep_exact`.)
                 shift_ordinal_ids(list, start);
-                // (The 100-slot reservation of NCBI's pointer array is 4 KB of `BlastpHspList`s.)
-                list.hsplist_array.truncate(list.hsplist_count);
-                list.hsplist_array.shrink_to_fit();
             }
             lists.push(list);
             k_marks.push(traced.k_mark);

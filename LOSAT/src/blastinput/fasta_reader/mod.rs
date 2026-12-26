@@ -799,6 +799,31 @@ impl ReadError {
         }
     }
 
+    /// This error once more, for a program that reads its batches again
+    /// (`query_batch::QueryReading::again`): the same text and exit status.
+    pub(crate) fn again(&self) -> Self {
+        match self {
+            ReadError::Parse {
+                code,
+                message,
+                line,
+            } => ReadError::Parse {
+                code: *code,
+                message: message.clone(),
+                line: *line,
+            },
+            ReadError::Unsupported(error) => {
+                ReadError::Unsupported(match error.downcast_ref::<crate::cli::NativeError>() {
+                    Some(native) => native.clone().into(),
+                    None => anyhow::anyhow!("{error:#}"),
+                })
+            }
+            ReadError::Write(error) => {
+                ReadError::Write(std::io::Error::new(error.kind(), error.to_string()))
+            }
+        }
+    }
+
     /// The error as the programs end with it when it stops a read of all records
     /// (`CBlastInput::GetAllSeqs`, the subjects): `eNoDefline` is `GetAllSeqs`'s own input
     /// error (`no_defline_error`), every other error is `into_app_error`'s.

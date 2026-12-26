@@ -1,0 +1,26 @@
+{
+  "version": "1.2",
+  "dbname": "xpPc",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "xpPc.fa",
+  "number-of-letters": 300,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-22T23:30:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49801,
+  "bytes-to-cache": 398,
+  "files": [
+    "xpPc.pdb",
+    "xpPc.phr",
+    "xpPc.pin",
+    "xpPc.pnd",
+    "xpPc.pni",
+    "xpPc.pog",
+    "xpPc.pos",
+    "xpPc.pot",
+    "xpPc.psq",
+    "xpPc.ptf",
+    "xpPc.pto"
+  ]
+}

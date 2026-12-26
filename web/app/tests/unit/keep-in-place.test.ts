@@ -1,11 +1,12 @@
 // What is read keeps its place in the window (ui/keep-in-place.ts): the page scrolls by as much as the change moved it,
 // once per update, to where it is drawn where it was (press-hold.ts's scrollToDraw), and not while a press keeps the
 // pressed control in its place. The reader's place (the Dot Plot under the pointer or with the focus, its canvas on the
-// screen) is kept before the caller's.
+// screen; else the control that the last key was pressed on, while it has the focus and is on the screen) is kept before
+// the caller's.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRenderer, defineComponent, h, nextTick } from 'vue';
 import { Store } from '../../src/application/store';
-import { keepInPlace, NOWHERE, preferPlace, readerAnchor, topOf } from '../../src/ui/keep-in-place';
+import { keepInPlace, listenToReader, NOWHERE, placeKept, preferPlace, readerAnchor, topOf } from '../../src/ui/keep-in-place';
 import { useStore } from '../../src/ui/useStore';
 
 // vi.mock and vi.hoisted run before the imports.
@@ -43,6 +44,15 @@ const drawn = (top: number) => Math.round(top * win.devicePixelRatio) / win.devi
 /** The page's listeners (the reader's acts), by event type. */
 const listeners = new Map<string, (event: unknown) => void>();
 const page = { activeElement: null as unknown };
+/**
+ * The page's body: where the focus is when no control has it. As a browser's, it is in the page and on the screen: it
+ * holds the whole page, from its top to its end (20,000 px).
+ */
+const body = {
+  name: 'body',
+  isConnected: true,
+  getBoundingClientRect: () => ({ top: -win.scrollY, bottom: 20000 - win.scrollY, left: 0, right: 1000 }),
+};
 /** What ends the places preferred in a test. */
 const stops: (() => void)[] = [];
 
@@ -60,6 +70,7 @@ beforeEach(() => {
     get activeElement() {
       return page.activeElement;
     },
+    body,
     // The page's scrolling element: the window's scroll, and its length as far as its end.
     scrollingElement: {
       get scrollTop() {
@@ -611,14 +622,17 @@ describe('the reader’s place', () => {
 
   it('goes with the focus after a key, wherever the pointer is', () => {
     const top = { at: 200 };
-    const { focusable } = plot(top);
+    const { canvas, focusable } = plot(top);
     act('pointermove', { clientX: 300, clientY: 50 });
     page.activeElement = focusable;
     act('keydown');
-    expect(readerAnchor()).toBeDefined();
-    page.activeElement = { name: 'a field elsewhere' };
+    expect(readerAnchor()).toBe(canvas);
+    // A key in a field elsewhere, in the page and on the screen: the reader is at that field, not at the plot, and the
+    // field is what keeps its place.
+    const field = element(() => ({ top: 20, bottom: 50 }));
+    page.activeElement = field;
     act('keydown');
-    expect(readerAnchor()).toBeUndefined();
+    expect(readerAnchor()).toBe(field);
   });
 
   it('is not a canvas off the screen, nor one out of the page', () => {
@@ -643,6 +657,231 @@ describe('the reader’s place', () => {
     for (const stop of stops.splice(0)) stop();
     expect(listeners.size).toBe(0);
     expect(readerAnchor()).toBeUndefined();
+  });
+});
+
+describe('the control that the last key was pressed on', () => {
+  /** A button 30 px high at `top.at` in the window ("Show earlier matches", "Show later matches"). */
+  const button = (top: { at: number }) => element(() => ({ top: top.at, bottom: top.at + 30 }));
+  /** The Dot Plot in the page, far below the window: the page listens, and the reader is not at the plot. */
+  const plotBelow = () => plot({ at: 5000 });
+
+  it('keeps its place while it has the focus and is on the screen, before the caller’s place, which is not measured', async () => {
+    plotBelow();
+    const top = { at: 342 };
+    const pressed = button(top);
+    page.activeElement = pressed;
+    act('keydown');
+    expect(readerAnchor()).toBe(pressed);
+    const place = vi.fn(() => 386);
+    // "Show later matches" from the keyboard: the 25 Ranges it brings come above it, 900 px.
+    await keepInPlace(place, () => (top.at += 900));
+    expect(place).not.toHaveBeenCalled();
+    expect(scrolls()).toEqual([1900]);
+  });
+
+  it('is heard with no place preferred: the page listens while a view that keeps places asks it', async () => {
+    stops.push(listenToReader());
+    expect([...listeners.keys()].sort()).toEqual(['keydown', 'pointerdown', 'pointermove', 'pointerup', 'wheel']);
+    const top = { at: 342 };
+    const pressed = button(top);
+    page.activeElement = pressed;
+    act('keydown');
+    expect(readerAnchor()).toBe(pressed);
+    // "Show earlier matches" from the keyboard: the Ranges it brings come under it, and push the Range read down; the
+    // button stays, and so does the page.
+    const range = placeAt(386);
+    await keepInPlace(range.place, range.move(386 + 5400));
+    expect(scrolls()).toEqual([]);
+  });
+
+  it('is not the control once the focus moved since the key (Tab), nor the page’s body', () => {
+    plotBelow();
+    const pressed = button({ at: 342 });
+    page.activeElement = pressed;
+    act('keydown');
+    page.activeElement = button({ at: 380 });
+    expect(readerAnchor()).toBeUndefined();
+    // A key with the focus on no control (a click on text took it to the body): the body is in the page and on the
+    // screen, but it is no control that a key was pressed on.
+    page.activeElement = body;
+    act('keydown');
+    expect(readerAnchor()).toBeUndefined();
+    page.activeElement = null;
+    act('keydown');
+    expect(readerAnchor()).toBeUndefined();
+  });
+
+  it('is not a control off the screen, nor one out of the page', () => {
+    plotBelow();
+    const top = { at: 342 };
+    const pressed = button(top);
+    page.activeElement = pressed;
+    act('keydown');
+    top.at = 800; // it starts at the window's end
+    expect(readerAnchor()).toBeUndefined();
+    top.at = -30; // it ends at 0
+    expect(readerAnchor()).toBeUndefined();
+    top.at = 799;
+    expect(readerAnchor()).toBe(pressed);
+    Object.assign(pressed, { isConnected: false });
+    expect(readerAnchor()).toBeUndefined();
+  });
+
+  it('is not the control after a pointer act or a wheel, but is after a still pointer’s move', () => {
+    plotBelow();
+    const pressed = button({ at: 342 });
+    page.activeElement = pressed;
+    for (const [type, event] of [
+      ['pointerdown', { clientX: 300, clientY: 350, target: pressed }],
+      ['pointerup', { clientX: 300, clientY: 350, target: pressed }],
+      ['pointermove', { clientX: 310, clientY: 352, movementX: 10, movementY: 2, target: pressed }],
+      ['wheel', { clientX: 310, clientY: 352, target: pressed }],
+    ] as const) {
+      act('keydown');
+      expect(readerAnchor(), `the key before the ${type}`).toBe(pressed);
+      act(type, event);
+      expect(readerAnchor(), `after the ${type}`).toBeUndefined();
+    }
+    act('keydown');
+    // The page moved under the still pointer (a scroll): no act of the reader's.
+    act('pointermove', { clientX: 310, clientY: 352, movementX: 0, movementY: 0, target: pressed });
+    expect(readerAnchor()).toBe(pressed);
+  });
+
+  it('stays the control after the page’s own keeping scrolled the page, change after change', async () => {
+    plotBelow();
+    // A button laid in the page, which a scroll moves.
+    let laid = 342 + win.scrollY;
+    const pressed = element(() => ({ top: laid - win.scrollY, bottom: laid - win.scrollY + 30 }));
+    page.activeElement = pressed;
+    act('keydown');
+    // "Show later matches": the Ranges come above it; then their sections are read, above it too.
+    await keepInPlace(NOWHERE, () => (laid += 900));
+    expect(readerAnchor()).toBe(pressed);
+    await keepInPlace(NOWHERE, () => (laid += 450));
+    expect(scrolls()).toEqual([1900, 2350]);
+    expect(laid - win.scrollY).toBe(342);
+  });
+
+  it('is not the control once a key scrolled the page (an arrow, Page Down), nor after the page’s keeping since: the caller’s place is kept', async () => {
+    plotBelow();
+    // The button, laid in the page below the Range read, which a scroll moves.
+    const at = placeAt(600);
+    const pressed = element(() => ({ top: at.at(), bottom: at.at() + 30 }));
+    page.activeElement = pressed;
+    act('keydown');
+    // The arrow's own scroll, 40 px.
+    win.scrollY += 40;
+    expect(readerAnchor()).toBeUndefined();
+    // A section above the Range read comes, 300 px: the Range read keeps its place, and the button below it with it.
+    const read = placeAt(10);
+    await keepInPlace(read.place, () => {
+      read.move(310)();
+      at.move(at.at() + 300)();
+    });
+    expect(scrolls()).toEqual([1340]);
+    expect(at.at()).toBe(560);
+    // The page's own scroll is no act of the reader's: the key still scrolled the page since it was pressed. A section of
+    // the Range read comes under its top and takes the button 100 px down: the Range read is kept, and the page stays.
+    expect(readerAnchor()).toBeUndefined();
+    await keepInPlace(read.place, at.move(660));
+    expect(scrolls()).toEqual([1340]);
+    expect(read.at()).toBe(10);
+  });
+
+  it('comes after the Dot Plot’s place: a key with the focus in the plot keeps its canvas', () => {
+    const { canvas, focusable } = plot({ at: 200 });
+    Object.assign(focusable, { isConnected: true, getBoundingClientRect: () => ({ top: 650, bottom: 680, left: 0, right: 100 }) });
+    page.activeElement = focusable;
+    act('keydown');
+    expect(readerAnchor()).toBe(canvas);
+  });
+
+  it('ends with the last listening: the page stops listening and forgets the key; a stop ends only its own', () => {
+    const first = listenToReader();
+    const second = listenToReader();
+    const pressed = button({ at: 342 });
+    page.activeElement = pressed;
+    act('keydown');
+    first();
+    first();
+    expect(listeners.size).toBe(5);
+    expect(readerAnchor()).toBe(pressed);
+    second();
+    expect(listeners.size).toBe(0);
+    expect(readerAnchor()).toBeUndefined();
+  });
+});
+
+describe('the place that the last keeping kept (placeKept)', () => {
+  it('is the caller’s place that the last keeping kept, while the page and the place are where it left them', async () => {
+    // "Show earlier matches" clicked: the Ranges that it brings come above the Range being read, which keeps its place.
+    const read = placeAt(386.1875);
+    await keepInPlace(read.place, read.move(386.1875 + 3750));
+    expect(read.at()).toBe(386.1875);
+    expect(placeKept()?.()).toBe(386.1875);
+    // Their sections are read, above it too: kept as the place read, it keeps its place again.
+    await keepInPlace(placeKept()!, read.move(386.1875 + 942));
+    expect(read.at()).toBe(386.1875);
+    // A change that keeps no place (nothing of the caller's, no reader's place) leaves it the place kept.
+    await keepInPlace(NOWHERE, () => undefined);
+    expect(placeKept()?.()).toBe(386.1875);
+    expect(scrolls()).toEqual([4750, 5692]);
+  });
+
+  it('is nothing once a scroll moved the page since, a change that no keeping kept moved the place, or it left the page', async () => {
+    const read = placeAt(386);
+    await keepInPlace(read.place, read.move(800));
+    win.scrollY += 40;
+    expect(placeKept()).toBeUndefined();
+    await keepInPlace(read.place, read.move(read.at() + 100));
+    expect(placeKept()?.()).toBe(346);
+    read.move(read.at() + 62)();
+    expect(placeKept()).toBeUndefined();
+    await keepInPlace(read.place, read.move(read.at() + 100));
+    expect(placeKept()?.()).toBe(408);
+    read.move(undefined)();
+    expect(placeKept()).toBeUndefined();
+  });
+
+  it('is nothing after a scroll, though what came above the place as the page scrolled left it where it was', async () => {
+    const read = placeAt(386);
+    await keepInPlace(read.place, read.move(800));
+    expect(placeKept()?.()).toBe(386);
+    // The reader scrolls the page 40 px down as a section of 40 px comes above the place: it is where it was, the page
+    // is not.
+    win.scrollY += 40;
+    read.move(read.at() + 40)();
+    expect(read.at()).toBe(386);
+    expect(placeKept()).toBeUndefined();
+  });
+
+  it('is nothing after a keeping that the page’s top stopped, or that kept the reader’s place', async () => {
+    win.scrollY = 100;
+    const read = placeAt(500);
+    // What is above shrinks by 300 px: the page goes to its top, the place to 300.
+    await keepInPlace(read.place, read.move(200));
+    expect(read.at()).toBe(300);
+    expect(placeKept()).toBeUndefined();
+    await keepInPlace(read.place, read.move(400));
+    expect(placeKept()?.()).toBe(300);
+    // A key pressed on a control on the screen: the control is kept, not a place of the caller's.
+    stops.push(listenToReader());
+    const top = { at: 342 };
+    page.activeElement = element(() => ({ top: top.at, bottom: top.at + 30 }));
+    act('keydown');
+    await keepInPlace(read.place, () => (top.at += 900));
+    expect(placeKept()).toBeUndefined();
+  });
+
+  it('is nothing once the last listening ended: the views that keep places left the page, and what they kept is let go', async () => {
+    const stop = listenToReader();
+    const read = placeAt(386);
+    await keepInPlace(read.place, read.move(800));
+    expect(placeKept()?.()).toBe(386);
+    stop();
+    expect(placeKept()).toBeUndefined();
   });
 });
 

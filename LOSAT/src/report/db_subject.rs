@@ -7405,7 +7405,8 @@ impl ParsedSubject {
     /// shows it). A title made from the source names the organism of the Bioseq's first source
     /// (`with_source`). NCBI BLAST+ 2.17.0 keeps the positive list in an ungapped search too
     /// (probe `T/t2/fix1` `f1.d3.*.sl*`: tblastx and `blastn -ungapped` with `-seqidlist` show the
-    /// listed line alone for a subject of 2 to 5 HSPs).
+    /// listed line alone for a subject of 2 to 5 HSPs); of an archive, the list is the Seq-align's
+    /// (`under_hit_lists`), which the pieces of a split one do not have (row `d74_lsu_18`).
     ///
     /// The lines end before the first definition line without a Seq-id (none where it is the
     /// first line): NCBI's walk takes the label of the line's best id before anything else of

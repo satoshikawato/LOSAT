@@ -2741,15 +2741,25 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "whose definition lines NCBI BLAST+'s reader throws on",
     },
-    // A subject Bioseq's own one-line set that a Seq-align's use_this_seqid list leaves out:
-    // NCBI's outfmt 0 heading drops the line (in/bl2_ext_bdl_def_line.asn), LOSAT refuses.
+    // A use_this_seqid string that is no GI (in/d74_lbad.asn): NCBI's organism report catches its
+    // conversion's exception and leaves the hit out.
     RefusedRow {
         program: "blast_formatter",
-        name: "bl2_0_ext_bdl_def_line",
+        name: "d74_lbad_18",
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",
-        losat_err: "that a Seq-align's use_this_seqid list leaves out",
+        losat_err: "a use_this_seqid string that NCBI BLAST+ cannot convert to a GI",
+    },
+    // A use_this_seqid list, written by hand, on a database sequence without parsed Seq-ids
+    // (in/d74_lord.asn): NCBI drops its heading, whose id gnl|BL_ORD_ID|0 the list does not name.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_lord_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "database sequence without parsed Seq-ids",
     },
     // Item aln-mix (line RG-KB): hand-made BLASTN sections whose query id names a protein query
     // and whose rows mix the widths 1 and 3 (in/alnmix_n458.asn, in/alnmix_n209.asn): NCBI's merge

@@ -1,1 +1,0 @@
-Error: the pairwise and query-anchored output formats (0 to 4) of a BLAST archive with a subject Bioseq with definition lines of its own (an ASN1_BlastDefLine user object) that a Seq-align's use_this_seqid list leaves out are not supported by LOSAT's BLAST_FORMATTER

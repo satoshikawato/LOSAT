@@ -66,12 +66,19 @@ pub struct BelievedIds {
     /// of the scope with these ids may repeat this record (`query_batch::QueryScope::add`). Fits
     /// in the existing trailing padding of `BelievedIds`.
     pub written_ids: bool,
-    /// Whether the defline's first word had a range (`x:10-40`), whose ids the reader replaced
-    /// with generated ones (`CFastaReader::PostProcessIDs`): the BLAST archive refuses the record
-    /// (`refuse_range_in_archive`), as the reader of a run that writes it refuses it as it reads;
-    /// a reader that did not refuse it leaves the refusal to the archive's search
-    /// (`api::input::archive_records_refusal`). Fits in the trailing padding, as `written_ids`.
-    pub ranged: bool,
+    // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:619-645
+    /// Whether the Bioseq of the record holds the Seq-hist alignment that NCBI's reader records
+    /// where it read the defline's first word as Seq-ids with a range, whose ids it replaced with
+    /// a generated one (`CFastaReader::PostProcessIDs`): set by the reader that keeps the defline
+    /// (`ReaderConfig::keep_defline`) as it reads such a line, from which the Bioseq writer of the
+    /// archive and the strategy gives the alignment (`range_hist`,
+    /// `report::archive::bioseq::write_bioseq`). A line read without the ids gives none, whatever
+    /// its first word, as NCBI's reader gives none (`fNoParseID`). The mark goes where these ids
+    /// go: a query whose ids repeat an earlier record's takes that record's ids
+    /// (`query_batch::RepeatQuery::set_up_source_of`), as the archive writes the earlier record's
+    /// Bioseq for it, which NCBI's scope finds for the id. Fits in the trailing padding, as
+    /// `written_ids`.
+    pub hist: bool,
 }
 
 impl BelievedIds {
@@ -127,7 +134,7 @@ impl BelievedIds {
             shown: true,
             named_molecule: None,
             written_ids: false,
-            ranged: false,
+            hist: false,
         }
     }
 
@@ -176,7 +183,9 @@ pub(crate) struct BelievedDefline {
     pub title_search: usize,
     /// The ids of the first word; empty for a blank defline (`GenerateID`).
     pub ids: Vec<ParsedSeqId>,
-    pub range: bool,
+    /// `ParseRange` of the first word: its 0-based start and end (`TSeqPos`, start above end for
+    /// a range of the minus strand `x:c40-10`), `None` without a range.
+    pub range: Option<(u32, u32)>,
 }
 
 /// `CFastaDeflineReader::ParseDefline` with `fParseRawID` and `fQuickIDCheck`. `Err` is the
@@ -191,24 +200,15 @@ pub(crate) fn parse_believed_defline(
     line_number: u64,
     warn: &mut dyn FnMut(&[u8]),
 ) -> Result<BelievedDefline, String> {
-    use crate::ncbi_str::{is_blank, is_space};
-    let len = defline.len();
-    if len <= 1 || is_blank(&defline[1..]) {
+    use crate::ncbi_str::is_blank;
+    let Some((start, pos)) = first_word(defline) else {
         return Ok(BelievedDefline {
-            title_search: len,
+            title_search: defline.len(),
             ids: Vec::new(),
-            range: false,
+            range: None,
         });
-    }
-    let start = 1 + defline[1..]
-        .iter()
-        .position(|&byte| !is_space(byte))
-        .unwrap_or(len - 1);
-    let mut pos = start;
-    while pos < len && (defline[pos] as i8) > (b' ' as i8) {
-        pos += 1;
-    }
-    let (range_len, _, _) = parse_range(&defline[start..pos]);
+    };
+    let (range_len, range_start, range_end) = parse_range(&defline[start..pos]);
     let id_string = &defline[start..pos - range_len];
     if is_blank(id_string) {
         return Err("Unable to locate sequence id in definition line".to_string());
@@ -225,8 +225,31 @@ pub(crate) fn parse_believed_defline(
     Ok(BelievedDefline {
         title_search: pos,
         ids,
-        range: range_len > 0,
+        range: (range_len > 0).then_some((range_start, range_end)),
     })
+}
+
+/// The first word of the defline line `defline` (with its `>`) as `ParseDefline` finds it with
+/// the ids parsed: its start (the first byte after the `>` that is not a space) and its end (the
+/// first byte from there that is not above `' '` as a signed `char`); `None` for a line without
+/// one (`>` alone or spaces after it).
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta_reader_utils.cpp:157-186
+pub(crate) fn first_word(defline: &[u8]) -> Option<(usize, usize)> {
+    use crate::ncbi_str::{is_blank, is_space};
+    let len = defline.len();
+    if len <= 1 || is_blank(&defline[1..]) {
+        return None;
+    }
+    let start = 1 + defline[1..]
+        .iter()
+        .position(|&byte| !is_space(byte))
+        .unwrap_or(len - 1);
+    let mut pos = start;
+    while pos < len && (defline[pos] as i8) > (b' ' as i8) {
+        pos += 1;
+    }
+    Some((start, pos))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:220-246
@@ -486,14 +509,37 @@ pub(crate) fn nuc_or_prot(named: Option<bool>) -> &'static str {
     }
 }
 
-/// LOSAT's refusal of a first word with a range (`x:10-40`) in a run that writes the BLAST archive:
-/// NCBI's Bioseq holds a Seq-hist alignment to the old id (`CFastaReader::xCreateAlignment`), which
-/// LOSAT's archive does not write.
-pub(crate) fn refuse_range_in_archive(role: &str, program: &str) -> anyhow::Error {
-    anyhow::anyhow!(
-        "a {role} Seq-id with a range under -parse_deflines in the BLAST archive is not supported \
-         by LOSAT's {program}"
-    )
+/// The Seq-hist alignment that NCBI's reader records in the Bioseq of a record whose first word
+/// had a range (`x:10-40`), when it replaces the defline's ids with a generated one: the best of
+/// the defline's ids and the range (`CFastaReader::PostProcessIDs`, `xCreateAlignment`).
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:619-645
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RangeHist {
+    /// The best of the defline's ids (`FindBestChoice` with `BestRank`): the alignment's second
+    /// row.
+    pub old_id: ParsedSeqId,
+    /// `ParseRange`'s 0-based start and end of the range (`TSeqPos`; the start is above the end
+    /// for a range of the minus strand).
+    pub start: u32,
+    pub end: u32,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta_reader_utils.cpp:175-216
+/// The Seq-hist alignment that NCBI's reader of molecule `protein` records when it reads the
+/// defline line `defline` (as read, with its `>`) with the ids (`-parse_deflines`,
+/// `parse_believed_defline`): `Some` where the line's first word is Seq-ids with a range, `None`
+/// where it is not. Whether a Bioseq holds one is not read from its line: a reader without the ids
+/// (`fNoParseID`) makes none from the same line, and the title does not tell the two readings
+/// apart (`>x:10-40<TAB>x:10-40` gives the title `x:10-40` to both). The reader marks the records
+/// whose Bioseqs hold one as it reads them (`BelievedIds::hist`), and the Bioseq writer of the
+/// archive and the strategy calls this for those with the kept defline
+/// (`report::archive::bioseq::write_bioseq`).
+pub(crate) fn range_hist(defline: &[u8], protein: bool) -> Option<RangeHist> {
+    let parsed = parse_believed_defline(defline, protein, "", 0, &mut |_| {}).ok()?;
+    let (start, end) = parsed.range?;
+    let old_id = find_best(&parsed.ids, best_rank_score)?.clone();
+    Some(RangeHist { old_id, start, end })
 }
 
 /// The local id `id_prefix` + `n` that `GenerateID` makes for a record without ids.

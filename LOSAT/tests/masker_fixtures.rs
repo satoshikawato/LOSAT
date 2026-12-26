@@ -3220,19 +3220,6 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "a one-hit ungapped alignment of length 0 among the alignments shown",
     },
-    // A query-anchored group (`-outfmt 1`) whose subject row's Bioseq holds fewer letters than it
-    // declares and whose reads of the display's first step do not throw (line WQA item D64-x5,
-    // review r4 N1): NCBI writes the group, reading each inserted stretch's letters for the lines
-    // that show it; LOSAT's writer reads the letters whole and refuses before the object's first
-    // byte (`pairwise::rows_unread`, `letters_refusal`).
-    RefusedRow {
-        program: "blast_formatter",
-        name: "bp_ins1900_c3050_1",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a sequence whose letters NCBI BLAST+'s alignment display cannot read",
-    },
 ];
 
 /// The row of `REFUSED_ROWS` for `name` of `program`.

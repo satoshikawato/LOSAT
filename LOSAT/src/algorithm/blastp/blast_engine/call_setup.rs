@@ -54,7 +54,6 @@ use crate::algorithm::blastp::encoding::EncodedProtein;
 use crate::algorithm::blastp::hsp::{BlastCompoHeap, BlastpHitList};
 use crate::algorithm::blastp::x_prelim_compact::{x_expanded_lists, XPrelimHsp};
 use crate::algorithm::blastp::{tabular, x_query_blocks, x_seed_fused, x_ungapped_sent};
-use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::x_bpclut_on;
 use crate::algorithm::tblastx::lookup::QueryContext;
 use crate::algorithm::tblastx::translation::QueryFrame;
 use crate::api::local_blast::ReportOutputs;
@@ -536,11 +535,6 @@ pub(super) fn call_lookup(
     } else {
         None
     };
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2746-2748
-    // Exact blastp (`AaLookupTable`) builds no compressed table: LOSAT_X_BPCLUT does not act.
-    if matches!(args.lookup_table_type, BlastpLookupTableType::AaLookupTable) && x_bpclut_on() {
-        crate::utils::xreach::x_reach!("LOSAT_X_BPCLUT", false);
-    }
     let (lookup, mut contexts) = match args.lookup_table_type {
         // rpsblast: the queries' contexts; the search scans with the database's prebuilt table
         // (`rps_hooks::rps_contexts`).
@@ -1537,9 +1531,9 @@ pub(super) fn prelim_sinks(
 }
 
 /// The shape of the call's scan (`scan_shape`): the X-drop of each context's ungapped extensions,
-/// the window, the word size, the query of the inlined two-hit extension (LOSAT_X_BPUNGAPSENT),
-/// the offset array's and the diagonal table's sizes, the interval tree's query span, and the
-/// subjects' scan ranges of `-lcase_masking`.
+/// the window, the word size, the query of the inlined two-hit extension (LOSAT_X_BPUNGAPSENT,
+/// for every lookup table), the offset array's and the diagonal table's sizes, the interval
+/// tree's query span, and the subjects' scan ranges of `-lcase_masking`.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:110-112
 pub(super) struct BlastpScanShape<'a> {
@@ -1628,25 +1622,22 @@ pub(super) fn scan_shape<'a>(
     let window = args.window_size;
     let word_size = lookup.word_length();
     // EXPERIMENT (LOSAT_X_BPUNGAPSENT): this block made ready for the inlined two-hit extension of
-    // the fused loop (`x_ungapped_sent.rs`); None when the switch is off or a check fails. Another
-    // matrix than BLOSUM62 scores with its own byte table (`XSentQuery::new_of`, item SC2c).
+    // the fused loops of every lookup table and word size (`x_ungapped_sent.rs`); None when the
+    // switch is off or a correctness check fails (a code >= 32, an X-drop outside 1..=127, a block
+    // over `i32::MAX / 16` letters). Another matrix than BLOSUM62 scores with its own byte table
+    // (`XSentQuery::new_of`, item SC2c), with a block bound of `i32::MAX / 32` letters and a
+    // word no longer than the table takes.
     // EXPERIMENT (LOSAT_X_BPQBLOCK): none where the preliminary stage runs in blocks (`x_blocks`):
     // each block's call makes its own.
     let x_ungap_sent = if x_blocks.is_some() {
         None
     } else if args.scoring.matrix == ScoringMatrix::Blosum62 {
-        x_ungapped_sent::XSentQuery::new(
-            concatenated_query,
-            &x_dropoff_per_context,
-            word_size,
-            args.word_size,
-        )
+        x_ungapped_sent::XSentQuery::new(concatenated_query, &x_dropoff_per_context, args.word_size)
     } else {
         x_ungapped_sent::XSentQuery::new_of(
             args.scoring.matrix,
             concatenated_query,
             &x_dropoff_per_context,
-            word_size,
             args.word_size,
         )
     };

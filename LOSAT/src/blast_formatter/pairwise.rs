@@ -1550,7 +1550,10 @@ pub(super) fn print_object(
             refusal?;
         }
         let joined_aligns = joined.append_to(&mut runs, &mut run_ids);
-        let hits_by_runs = held_in_hits || !joined_aligns.is_empty();
+        // A sort can put the Seq-aligns of two runs whose ids match in one hit: each Bioseq there
+        // keeps its own row, as its load made it (`db_subject::rank_own_bioseq_in_hit`).
+        let hits_by_runs =
+            held_in_hits || !joined_aligns.is_empty() || (sort.sorts() && id_matches.shared);
         planned.push(PlannedQuery {
             aligns,
             align_s_idx,

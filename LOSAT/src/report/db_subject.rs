@@ -3718,11 +3718,31 @@ impl ScopeWalk {
     /// load of a hit that the report reads asks this; the prefetch, which loads every hit, read
     /// or not, asks `tabular::kept_or_refused`, and without the prefetch a hit that NCBI's report
     /// never reads makes no load (`tabular::Subjects::index_unread`).
-    pub fn report_load(&mut self, subject: &ParsedSubject, kept: bool) -> Option<HitLoad> {
-        match self.load_place(subject, kept) {
-            (HitLoad::Loaded | HitLoad::Placed, None) if !kept => None,
-            (answer, _) => Some(answer),
-        }
+    ///
+    /// The second answer is the Bioseq that the scope held for the id, by the sequence and the line
+    /// of its load ([`NO_LINE`] where LOSAT does not know it): the cache or the scope's index gave
+    /// it, so this load made none (no blob entered the scope). `None` where the loader answered: a
+    /// Bioseq of its own, whose blob id is the sequence and the handle asked
+    /// (bdbloader.cpp:440-449), also where a Bioseq of the same line is loaded. A held Bioseq of
+    /// another sequence comes only where NCBI's places reach it (`ShownBy::Holder`,
+    /// `ShownBy::Weak`). Of a walk of one scope lifetime (blast_formatter's).
+    pub fn report_load(
+        &mut self,
+        subject: &ParsedSubject,
+        kept: bool,
+    ) -> (Option<HitLoad>, Option<(DbSequence, u32)>) {
+        debug_assert!(self.other.is_none());
+        let loads = self.scope.loads.len();
+        let resolved = self.resolve(subject, true, kept);
+        let answer = Self::answer(subject, resolved);
+        let Some(Resolved::Blob(sequence, by, line)) = resolved else {
+            let none = !kept && matches!(answer, HitLoad::Loaded | HitLoad::Placed);
+            return ((!none).then_some(answer), None);
+        };
+        let reached = matches!(by, ShownBy::Holder | ShownBy::Weak)
+            || matches!(answer, HitLoad::Loaded | HitLoad::Placed);
+        let held = reached && self.scope.loads.len() == loads;
+        (Some(answer), held.then_some((sequence, line)))
     }
 
     /// [`ScopeWalk::load`] and the Bioseq that it gives: its sequence (the subject's own, a copy's

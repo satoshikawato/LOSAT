@@ -47,7 +47,9 @@ use crate::report::archive::read::queries::seq_vector::{RowVector, SeqMap};
 use crate::report::archive::read::queries::RenderError;
 use crate::report::archive::read::request::{Bioseq, Queries, Request};
 use crate::report::archive::read::{seq_align_id, Stop};
-use crate::report::db_subject::{pass_pieces, HitLoad, LoadsBefore, ParsedSubject, ScopeWalk};
+use crate::report::db_subject::{
+    handle_key, pass_pieces, HandleKey, HitLoad, LoadsBefore, ParsedSubject, ScopeWalk, NO_LINE,
+};
 use crate::report::defline::BioseqTitles;
 use crate::report::query_anchored::aln_vec::AlnMap;
 use crate::report::serial::asn_types::read::SeqIdsRead;
@@ -67,7 +69,9 @@ use crate::report::tabular_seqalign::{
 };
 use crate::seqdb::lookup::SeqidLookup;
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType};
-use crate::seqid::defline_set::{compare, compare_ordered, tabular_id, MatchIndex, Sic, TabularId};
+use crate::seqid::defline_set::{
+    compare, compare_ordered, ordered_key, tabular_id, MatchIndex, Sic, TabularId,
+};
 use crate::seqid::id_scope::{weak_match_choice, Finds, ScopeIndex};
 use crate::seqid::mask_handle::{
     mask_handle_key, mask_handle_key_into, packed_genbank_family, unpacked_accession,
@@ -2722,10 +2726,21 @@ impl SubjectSource {
             .then(|| SubjectSource::NoBioseq(Arc::new(ParsedSubject::no_bioseq(id.clone()))))
     }
 
-    /// The sequence of the source in the scope `scope` (`ScopeSequence`): one subject index
-    /// serves every id of it, as the scope gives one Bioseq for each of its ids. A database
-    /// sequence's Bioseq is the one of the definition line that its load's id finds
-    /// (`ParsedSubject::bioseq_line`).
+    /// Whether each load of the source is a Bioseq of its own (`Subjects::subject_index`): a
+    /// database sequence with parsed Seq-ids, whose loads can come by several ids.
+    fn is_own_load(&self) -> bool {
+        matches!(
+            self,
+            SubjectSource::Database {
+                header: ReportedHeader::Parsed(_),
+                ..
+            }
+        )
+    }
+
+    /// The sequence of the source in the scope `scope` (`ScopeSequence`). A database sequence's
+    /// Bioseq has the definition line that its load's id finds (`ParsedSubject::bioseq_line`);
+    /// two loads by one line are two Bioseqs of one `ScopeSequence` (`is_own_load`).
     fn sequence(&self, scope: &ScopeBioseqs<'_, '_>) -> ScopeSequence {
         match self {
             SubjectSource::Database {
@@ -2888,6 +2903,14 @@ enum Note {
     Unread,
 }
 
+/// What a read of a hit's Seq-align id finds (`Subjects::loaded_source`).
+enum Loaded {
+    /// The subject whose Bioseq the scope held for the id.
+    Held(usize),
+    /// A sequence to admit; with a Bioseq that the scope held and no subject is, its sequence.
+    Admit(SubjectSource, Option<ScopeSequence>),
+}
+
 /// The object's subjects in the order of their loads (the prefetch's pass, `Subjects::prefetch`,
 /// then the rows' first Seq-align of each), with the Seq-align subject ids
 /// found for each, and the database's lookup and header reader kept open for the object.
@@ -2899,8 +2922,13 @@ pub(super) struct Subjects<'db> {
     /// The position in `keys` of each id. Ids are one key where they are equal: two ids that
     /// NCBI's scope may find as two sequences (`gb|X|` and `gb|X.1|`) are never one.
     key_at: FxHashMap<ParsedSeqId, usize>,
-    /// The subject index of each sequence (`SubjectSource::sequence`).
+    /// The subject index of each sequence (`SubjectSource::sequence`); of a database sequence's
+    /// line, the subject loaded first, which the scope's index gives for an id that is not asked
+    /// of the loader (`loaded_source`): each load is a Bioseq of its own (`subject_index`).
     by_sequence: FxHashMap<ScopeSequence, usize>,
+    /// The subject index of each handle that a database sequence was found by (the scope's
+    /// `m_Seq_idMap`): what the scope's cache gives for an id of that handle.
+    by_handle: FxHashMap<HandleKey, usize>,
     /// Index in `keys` of the most recently matched subject id (consecutive HSPs of one subject).
     last: Option<usize>,
     /// One `SeqidLookup`, `HeaderReader` and `ScopeWalk` opened lazily for the whole object.
@@ -2966,8 +2994,19 @@ impl<'db> Subjects<'db> {
             Some(index) => index,
             None => {
                 scope.note_handles([id]);
-                let source = self.loaded_source(inputs, scope, id)?;
-                self.admit(inputs, scope, id, source, false)?
+                match self.loaded_source(inputs, scope, id)? {
+                    Loaded::Held(index) => {
+                        let index = self.note_found_id(index, id);
+                        self.found(id, index)
+                    }
+                    Loaded::Admit(source, held) => {
+                        let index = self.admit(inputs, scope, id, source, false)?;
+                        if let Some(held) = held {
+                            self.by_sequence.entry(held).or_insert(index);
+                        }
+                        index
+                    }
+                }
             }
         };
         if let Ok(at) = self
@@ -3019,14 +3058,21 @@ impl<'db> Subjects<'db> {
 
     /// `source_of` of `id` and its load where it is a database sequence (`ScopeWalk::report_load`,
     /// with whether `x_GetOid` keeps it) by a read of the hit (`index_of`): refused where the
-    /// scope's places give another sequence, or none where the loader would be asked.
+    /// scope's places give another sequence that is no subject, or none where the loader would be
+    /// asked. Where the scope held the Bioseq, the subject of its load, whichever sequence the
+    /// id's own lookup gives: the one its handle found before (the scope's cache), else the first
+    /// loaded by that line (its index). A Bioseq that only a query location loaded
+    /// (`load_query`) is no subject: LOSAT then makes one of the id's own line, which can be
+    /// another line than that load's (its present form, without the prefetch or for an id that the
+    /// prefetch does not ask).
     fn loaded_source(
         &mut self,
         inputs: &ObjectInputs<'db>,
         scope: &ScopeBioseqs<'_, '_>,
         id: &ParsedSeqId,
-    ) -> Result<SubjectSource> {
+    ) -> Result<Loaded> {
         let (source, kept) = self.source_of(inputs, scope, id)?;
+        let mut place = None;
         if let (
             SubjectSource::Database {
                 header: ReportedHeader::Parsed(subject),
@@ -3036,14 +3082,29 @@ impl<'db> Subjects<'db> {
         ) = (&source, inputs.database)
         {
             let (_, _, walk) = self.readers(db)?;
-            if !matches!(
-                walk.report_load(subject, kept),
-                Some(HitLoad::Loaded | HitLoad::Placed)
-            ) {
+            let (load, held) = walk.report_load(subject, kept);
+            place = held.map(|(sequence, line)| match line {
+                NO_LINE => source.sequence(scope),
+                line => ScopeSequence::Database {
+                    ordinal: sequence.ordinal(),
+                    line: line as usize,
+                },
+            });
+            if let Some(place) = &place {
+                let cached = handle_key(id).and_then(|handle| self.by_handle.get(&handle));
+                if let Some(&index) = cached.or_else(|| self.by_sequence.get(place)) {
+                    // (A subject that `index_unread` admitted is loaded by its first read,
+                    // `subject_index`.)
+                    if !self.unnoted.contains(&index) {
+                        return Ok(Loaded::Held(index));
+                    }
+                }
+            }
+            if !matches!(load, Some(HitLoad::Loaded | HitLoad::Placed)) {
                 return Err(refused_in(inputs.formats(), SCOPE_ELSEWHERE));
             }
         }
-        Ok(source)
+        Ok(Loaded::Admit(source, place))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:497-498, 853, 1588
@@ -3280,18 +3341,33 @@ impl<'db> Subjects<'db> {
     ) -> Result<usize> {
         let note = if load_noted { Note::Noted } else { Note::Load };
         let index = self.subject_index(inputs, scope, id, source, note)?;
+        Ok(self.found(id, index))
+    }
+
+    /// Keeps the subject index `index` that the Seq-align subject id `id` found, which it returns.
+    fn found(&mut self, id: &ParsedSeqId, index: usize) -> usize {
         let key_at = self.keys.len();
         self.key_at.insert(id.clone(), key_at);
         self.keys.push((id.clone(), index));
         self.last = Some(key_at);
-        Ok(index)
+        if self.sources[index].is_own_load() {
+            if let Some(handle) = handle_key(id) {
+                self.by_handle.entry(handle).or_insert(index);
+            }
+        }
+        index
     }
 
-    /// The subject index of the sequence `source`: a database sequence that no subject is yet is
-    /// a load of the object, in the order of NCBI's loads (`LoaderRun::note_source`), whose
-    /// handles the scope notes as `note` says; a subject that `index_unread` admitted is loaded
-    /// at its first read. The Seq-align subject id `id` that found `source` is noted where it is
-    /// not the subject's own (`other_ids`).
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:440-449
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3280-3335
+    /// The subject index of the sequence `source`: a database sequence is a load of the object, in
+    /// the order of NCBI's loads (`LoaderRun::note_source`), whose handles the scope notes as
+    /// `note` says; a subject that `index_unread` admitted is loaded at its first read. Each load
+    /// of a database sequence with parsed Seq-ids is a subject of its own, also by the line of a
+    /// subject before (`gb|A.1|` and `gb|A|`, both asked by the prefetch): the loader's blob id
+    /// holds the handle asked, and the scope makes a Bioseq of each blob. An id of a handle asked
+    /// before is that load's. The Seq-align subject id `id` that found `source` is noted where it
+    /// is not the subject's own (`other_ids`).
     fn subject_index(
         &mut self,
         inputs: &ObjectInputs<'db>,
@@ -3302,10 +3378,18 @@ impl<'db> Subjects<'db> {
     ) -> Result<usize> {
         let sequence = source.sequence(scope);
         if let Some(&index) = self.by_sequence.get(&sequence) {
-            if note != Note::Unread && !self.unnoted.is_empty() && self.unnoted.remove(&index) {
+            let first_read =
+                note != Note::Unread && !self.unnoted.is_empty() && self.unnoted.remove(&index);
+            if first_read {
                 Self::note(inputs, scope, &self.sources[index], note);
             }
-            return Ok(self.note_found_id(index, id));
+            if first_read || note == Note::Unread || !source.is_own_load() {
+                return Ok(self.note_found_id(index, id));
+            }
+            let asked = handle_key(id).and_then(|handle| self.by_handle.get(&handle).copied());
+            if let Some(index) = asked {
+                return Ok(self.note_found_id(index, id));
+            }
         }
         let facts = source_facts(inputs, scope, &source)?;
         match note {
@@ -3317,7 +3401,9 @@ impl<'db> Subjects<'db> {
         if scope.keeps_handles() && display_asks(&source) {
             self.looked.push((self.sources.len(), None));
         }
-        self.by_sequence.insert(sequence, self.sources.len());
+        self.by_sequence
+            .entry(sequence)
+            .or_insert(self.sources.len());
         self.sources.push(source);
         self.facts.push(facts);
         Ok(self.note_found_id(self.sources.len() - 1, id))
@@ -5965,7 +6051,10 @@ pub(super) fn prefetch_object<'db, 'r>(
     let Some(mut ids) = prefetch_reads(sets, alignments, formats)? else {
         return Ok(PrefetchRun::THREW);
     };
-    // `s_ExtractSeqidsAndRanges` makes the handles of every Seq-align's subject id before the
+    if inputs.database.is_some() {
+        take_asked_ids(&mut ids);
+    }
+    // `s_ExtractSeqidsAndRanges` makes the handles of the ids that it asks before the
     // lookups (line RG-F3 item WKF, probe B7L: a later row's id blocks an earlier row's lookup).
     scope.note_handles(ids.iter().copied());
     let aligns = || {
@@ -6012,6 +6101,28 @@ pub(super) fn prefetch_object<'db, 'r>(
         loaded: true,
         threw: false,
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:666-697
+/// Replaces each of `ids` (the subject id of every Seq-align, in their order) by the id that the
+/// prefetch asks for it: `s_ExtractSeqidsAndRanges` keeps the ids in a map ordered by
+/// `CSeq_id::CompareOrdered`, whose key is the first id met of those that compare equal
+/// (`ordered_key`: `gb|A.1|` and `gb|A.1|NAME`). Another id of that key is looked up where the
+/// report reads it, in a scope that holds the key's Bioseq (`Subjects::index_of`).
+fn take_asked_ids(ids: &mut [&ParsedSeqId]) {
+    let mut asked: FxHashMap<&ParsedSeqId, &ParsedSeqId> = FxHashMap::default();
+    let mut first: FxHashMap<Vec<u8>, &ParsedSeqId> = FxHashMap::default();
+    let mut last: Option<(&ParsedSeqId, &ParsedSeqId)> = None;
+    for id in ids {
+        let key = match last {
+            Some((before, key)) if before == *id => key,
+            _ => *asked
+                .entry(*id)
+                .or_insert_with(|| *first.entry(ordered_key(id)).or_insert(*id)),
+        };
+        last = Some((*id, key));
+        *id = key;
+    }
 }
 
 /// What the prefetch of an object did (`prefetch_object`; the default: it does not run).

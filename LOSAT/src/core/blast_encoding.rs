@@ -191,11 +191,12 @@ pub(crate) const fn subject_ncbi2na_packed_len(length: usize) -> usize {
     }
 }
 
-/// The letters that one call of `pack_groups` packs: a multiple of `COMPRESSION_RATIO`.
+/// The letters that one call of `pack_groups` packs, a multiple of `COMPRESSION_RATIO`: few enough
+/// that a chromosome is hundreds of calls, and enough that a call costs nothing beside its loop.
 const PACK_BLOCK: usize = 1 << 16;
 
-/// Appends `encode_subject_ncbi2na_packed` of `seq` to `packed`: `subject_ncbi2na_packed_len` of
-/// the letters' number bytes, for which `packed` is not reallocated when it has the room.
+/// Appends `encode_subject_ncbi2na_packed` of `seq` to `packed`: as many bytes as
+/// `subject_ncbi2na_packed_len` gives. `packed` is not reallocated if it has the room.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:1167-1194
 pub(crate) fn append_subject_ncbi2na_packed(seq: &[u8], packed: &mut Vec<u8>) {
@@ -214,16 +215,17 @@ pub(crate) fn append_subject_ncbi2na_packed(seq: &[u8], packed: &mut Vec<u8>) {
     packed.push(last);
 }
 
-// No NCBI counterpart for the function boundary: on wasm32 (LOSAT Web) a block of letters is a
-// call of its own. V8 switches a function from its baseline code (Liftoff) to its optimized code
+// No NCBI counterpart for the attribute: on wasm32 (LOSAT Web) a block of letters stays a call of
+// its own. V8 switches a function from its baseline code (Liftoff) to its optimized code
 // (TurboFan) only at a later call, never inside a running one, and in the baseline code every
 // round of a loop writes the function's tier-up budget, one counter for all threads
 // (`NativeModule::tiering_budgets_`). Threads that each packed a chromosome in one call wrote that
-// counter to the end of it, and were slower together than one thread alone. Elsewhere it is
-// inlined.
+// counter to the end of it, and could be slower together than one thread alone. Other targets keep
+// the compiler's choice.
 /// Appends the packed bytes of `letters`, whole groups of four of a subject of `length` letters.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:1167-1194
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
 fn pack_groups(
     letters: &[u8],
     length: usize,

@@ -130,6 +130,7 @@ fn pack_on_pool<P: Fn(&FastaRecord) + Sync>(
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     )))]
     {
+        let _ = pool;
         pieces.into_iter().map(|piece| piece.pack(probe)).collect()
     }
 }
@@ -159,7 +160,7 @@ impl Piece<'_> {
 /// piece ends with the record that brings its packed bytes to an eighth of a thread's share of the
 /// set's, so there are at most `8 * threads + 1`. A record that long ends its piece, so different
 /// threads can take the long records at the head of a genome's file, and short records travel
-/// together. Each piece has a buffer of its own: one for the set would be longer than the parts of
+/// together. Each piece has a buffer of its own: one for the set can be longer than any part of
 /// the heap that reading the records left free.
 fn pieces(records: &[FastaRecord], threads: usize) -> (Vec<Piece<'_>>, Vec<(usize, usize)>) {
     let packed_len = |record: &FastaRecord| subject_ncbi2na_packed_len(record.seq().len());

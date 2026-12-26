@@ -1,0 +1,81 @@
+name: BLASTP left walk lab
+on:
+  push:
+    branches: ['codex/blastp-left-avx2-bc779711']
+permissions:
+  contents: read
+env:
+  RUSTFLAGS: "-C target-cpu=x86-64-v3 -C target-feature=-avx512f"
+  LOSAT_X_NEWTONEXACT_LEVEL: "1"
+  GLIBC_TUNABLES: "glibc.cpu.hwcaps=-AVX512F,-AVX512VL,-AVX512BW,-AVX512DQ,-AVX512CD,-AVX512VBMI,-AVX512_VBMI2"
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "32"
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_TEST_OPT_LEVEL: "0"
+  RUST_MIN_STACK: "8388608"
+  NCBI_DONT_USE_NCBIRC: "1"
+  NCBI_DONT_USE_LOCAL_CONFIG: "1"
+  BLAST_USAGE_REPORT: "false"
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        binary: [base, ncbi]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.binary == 'base' && 'bc779711c311b1d1b5e439bf2683e20cf88654fe' || github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            LOSAT
+            docs/evidence/tlosan_stage_d
+            docs/evidence/tlosan_stage_b
+            docs/evidence/tlosan_stage_a
+            docs/evidence/losatx_stage_d
+            docs/evidence/spouge_x87_20261027
+            docs/agents
+            docs/manual/src
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        if: matrix.binary != 'ncbi'
+        with:
+          toolchain: 1.92.0
+      - name: Build
+        run: |
+          set -eu
+          git rev-parse HEAD
+          git status --porcelain
+          lscpu
+          case '${{ matrix.binary }}' in
+            ncbi)
+              f=ncbi-blast-2.17.0+-x64-linux.tar.gz
+              curl --retry 3 -fsSL "https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/2.17.0/$f" -o "$f"
+              echo "3888112d8207831aa47371d93583c601f058f88b5db22dc782438b039a3a411b  $f" | sha256sum -c -
+              tar xzf "$f" --strip-components=2 ncbi-blast-2.17.0+/bin/blastp ncbi-blast-2.17.0+/bin/makeblastdb
+              ./blastp -version ;;
+            tests)
+              ls docs/evidence/spouge_x87_20261027
+              cargo test --manifest-path LOSAT/Cargo.toml --locked --lib left_walk -- --nocapture
+              cargo test --manifest-path LOSAT/Cargo.toml --locked --lib x_ungapped_sent -- --nocapture ;;
+            *)
+              rustc -Vv
+              grep -rnE 'is_x86_feature_detected!\("avx512|target_feature\(enable = "avx512' LOSAT/src | head -100 || :
+              cargo build --manifest-path LOSAT/Cargo.toml --release --locked --bin losat
+              f=${{ matrix.binary }}
+              cp LOSAT/target/release/losat $f
+              sha256sum $f
+              objdump -dCw "$f" | awk '/^[[:xdigit:]]+ </{f=$0} /:[[:space:]]+62 / {ev++; a[f]++} /%ymm/{y++} END{print "evex",ev+0, "ymm",y+0; for (i in a)print i,a[i]}' ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        if: matrix.binary != 'tests'
+        with:
+          name: cli-${{ matrix.binary }}
+          path: |
+            base
+            trial
+            blastp
+            makeblastdb
+          retention-days: 7

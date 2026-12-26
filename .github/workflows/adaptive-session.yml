@@ -2,6 +2,7 @@ name: BLASTP adaptive microbatching
 on:
   push:
     branches: ['codex/adaptive-session-ad6f4e3b']
+    paths-ignore: ['.github/workflows/adaptive-*.yml', 'scripts/adaptive/*.md']
 permissions:
   contents: read
 concurrency:

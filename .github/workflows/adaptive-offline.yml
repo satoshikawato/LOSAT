@@ -1,0 +1,75 @@
+name: Reproduce isolated BLASTP measurements
+on:
+  push:
+    branches: ['codex/adaptive-session-ad6f4e3b']
+    paths: ['.github/workflows/adaptive-offline.yml']
+permissions:
+  contents: read
+jobs:
+  inputs:
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            LOSAT/src
+            LOSAT/examples
+            LOSAT/tests/fasta
+            LOSAT/tests/db_search/delta
+            scripts/queue_probe
+            scripts/adaptive
+      - name: Pin offline compiler and standard library for this build
+        shell: bash
+        run: |
+          set -euo pipefail
+          for c in rustc cargo rust-std rustfmt; do
+            f="$c-1.92.0-x86_64-unknown-linux-gnu.tar.xz"
+            url=https://static.rust-lang.org/dist/$f
+            curl --retry 2 -fsSL "$url" -o "$f"
+            curl --retry 2 -fsSL "$url.sha256" | awk '{print $1 "  " file}' file="$f" | sha256sum -c -
+            sha256sum "$f"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rustc
+          path: rustc-*.tar.xz
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: tools
+          path: |
+            cargo-*.tar.xz
+            rust-std-*.tar.xz
+            rustfmt-*.tar.xz
+          retention-days: 1
+      - name: Vendor locked dependencies and source for offline tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .cargo
+          tar xf cargo-*.tar.xz
+          (cd LOSAT && ../cargo-*/cargo/bin/cargo vendor --locked ../vendor > ../.cargo/config.toml)
+          tar czf locked.tgz .cargo/config.toml vendor LOSAT scripts
+          sha256sum locked.tgz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: locked
+          path: locked.tgz
+          retention-days: 1
+      - name: Prepare local BLASTP 2.17.0 comparison oracle
+        shell: bash
+        run: |
+          set -euo pipefail
+          f=ncbi-blast-2.17.0+-x64-linux.tar.gz
+          curl -fsSL "https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/2.17.0/$f" -o "$f"
+          echo "3888112d8207831aa47371d93583c601f058f88b5db22dc782438b039a3a411b  $f" | sha256sum -c -
+          tar xzf "$f" ncbi-blast-2.17.0+/bin/blastp ncbi-blast-2.17.0+/bin/makeblastdb
+          ncbi-blast-2.17.0+/bin/blastp -version
+          sha256sum ncbi-blast-2.17.0+/bin/*
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: oracle
+          path: ncbi-blast-2.17.0+/bin/
+          retention-days: 1

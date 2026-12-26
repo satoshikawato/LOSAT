@@ -7375,8 +7375,11 @@ fn the_first_lookup_of_a_subject_records_display_id_names_the_query_of_the_run()
         for lookup in [DisplayLookup::Lines, DisplayLookup::Rows] {
             // SAM looks the repeat itself up by the display id, for its own length and letters
             // (review RVQLK Q2): NCBI writes the other query's there, LOSAT refuses the run.
-            let sam_repeat = lookup == DisplayLookup::Rows && batches == ".1r | tr";
-            let wanted = if sam_repeat { "0!" } else { wanted };
+            let wanted = match (lookup, batches) {
+                (DisplayLookup::Rows, ".1r | tr") => "0!",
+                (DisplayLookup::Rows, "qu | .1r | tr | qr") => "1!",
+                _ => wanted,
+            };
             assert_first_lookup(batches, wanted, lookup);
         }
     }

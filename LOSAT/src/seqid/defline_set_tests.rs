@@ -657,8 +657,7 @@ fn match_index_finds_the_first_entry_that_a_scan_finds() {
             assert_eq!(found, scan, "{probe:?} (a condition)");
         }
     }
-    // An entry that looks its own id up as it is added (`add_first`), and a lookup that adds
-    // the id where it finds none (`first_or_add`, over the ids twice): a scan's answers.
+    // An entry that looks its own id up as it is added (`add_first`): a scan's answers.
     let mut index = MatchIndex::default();
     for (added, id) in ids.iter().enumerate() {
         let scan = ids[..=added].iter().position(|each| same(each, id));
@@ -671,21 +670,6 @@ fn match_index_finds_the_first_entry_that_a_scan_finds() {
                 scan,
                 "{probe:?}"
             );
-        }
-    }
-    let mut index = MatchIndex::default();
-    let mut kept: Vec<usize> = Vec::new();
-    for (at, id) in ids.iter().enumerate().chain(ids.iter().enumerate()) {
-        let scan = kept.iter().position(|&each| same(&ids[each], id));
-        let found = index.first_or_add(id, kept.len(), |entry| same(&ids[kept[entry]], id));
-        assert_eq!(found, scan, "{id:?} (first_or_add)");
-        if found.is_none() {
-            kept.push(at);
-        }
-        for probe in &ids {
-            let scan = kept.iter().position(|&each| same(&ids[each], probe));
-            let found = index.first(probe, |entry| same(&ids[kept[entry]], probe));
-            assert_eq!(found, scan, "{probe:?} (after first_or_add)");
         }
     }
     // Entries of several ids (each the ids from its index on, up to three), as of a Bioseq.
@@ -857,5 +841,221 @@ fn seq_id_list_replaces_each_ordinal_or_subject_id_and_replaces_an_id_agrees() {
             .map(|(id, &flag)| if flag { word("w") } else { id.clone() })
             .collect();
         assert_eq!(listed.as_ref(), expected.as_slice(), "{ids:?}");
+    }
+}
+
+// The key writer of `handle_superset_key` before it wrote each part straight into `out` (each
+// upper-cased or formatted part was a heap value of its own): kept here alone, to show that the
+// key bytes are the same.
+fn old_handle_superset_key(id: &ParsedSeqId, out: &mut Vec<u8>) {
+    let mut part = |bytes: &[u8]| {
+        out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+        out.extend_from_slice(bytes);
+    };
+    let tag_key = |tag: &ObjectId| -> Vec<u8> {
+        match object_id_number(tag) {
+            Some(number) => format!("n{number}").into_bytes(),
+            None => match tag {
+                ObjectId::Str(text) => [b"s".as_slice(), &text.to_ascii_uppercase()].concat(),
+                ObjectId::Id(_) => unreachable!("an integer tag is a number"),
+            },
+        }
+    };
+    let option = |value: Option<&[u8]>| -> Vec<u8> {
+        value.map_or(b"-".to_vec(), |value| [b"+".as_slice(), value].concat())
+    };
+    match id {
+        ParsedSeqId::Local(tag) => {
+            part(b"local");
+            part(&tag_key(tag));
+        }
+        ParsedSeqId::Gibbsq(number) => {
+            part(b"gibbsq");
+            part(&number.to_le_bytes());
+        }
+        ParsedSeqId::Gibbmt(number) => {
+            part(b"gibbmt");
+            part(&number.to_le_bytes());
+        }
+        ParsedSeqId::Giim(giim) => {
+            part(b"giim");
+            part(&giim.id.to_le_bytes());
+        }
+        ParsedSeqId::Patent(patent) => {
+            let number = match &patent.cit.id {
+                PatentNumber::Number(number) | PatentNumber::AppNumber(number) => number,
+            };
+            part(b"patent");
+            part(&patent.cit.country.to_ascii_uppercase());
+            part(&number.to_ascii_uppercase());
+            part(&patent.seqid.to_le_bytes());
+        }
+        ParsedSeqId::General(dbtag) => {
+            part(b"general");
+            part(&dbtag.db.to_ascii_uppercase());
+            part(&tag_key(&dbtag.tag));
+        }
+        ParsedSeqId::Gi(gi) => {
+            part(b"gi");
+            part(&gi.to_le_bytes());
+        }
+        ParsedSeqId::Pdb(pdb) => {
+            let chain = match &pdb.chain_id {
+                Some(chain_id) => chain_id.clone(),
+                None => vec![pdb.chain_or_default() as u8],
+            };
+            part(b"pdb");
+            part(&pdb.mol.to_ascii_uppercase());
+            part(&chain);
+        }
+        _ => {
+            let text = id
+                .textseq()
+                .expect("the other alternatives are text Seq-ids");
+            let alternative = match id {
+                ParsedSeqId::Genbank(_) | ParsedSeqId::Embl(_) | ParsedSeqId::Ddbj(_) => "gb",
+                _ => id.alternative_name(),
+            };
+            part(alternative.as_bytes());
+            part(&option(
+                text.accession
+                    .as_ref()
+                    .map(|accession| accession.to_ascii_uppercase())
+                    .as_deref(),
+            ));
+            part(&option(
+                text.name
+                    .as_ref()
+                    .map(|name| name.to_ascii_uppercase())
+                    .as_deref(),
+            ));
+            part(&option(
+                text.version
+                    .map(|version| version.to_le_bytes())
+                    .as_ref()
+                    .map(|bytes| bytes.as_slice()),
+            ));
+            part(&option(text.release.as_deref()));
+        }
+    }
+}
+
+/// `handle_superset_key` writes the bytes of the writer it replaced, after what `out` held, for
+/// every Seq-id kind that the parser makes, and for the forms built by hand that it does not (a
+/// giim id, PDB chains, the extreme integer tags, a tag and an accession past a stack key part).
+#[test]
+fn handle_superset_key_writes_the_bytes_of_the_old_writer() {
+    let texts = [
+        "lcl|abc",
+        "lcl|ABC",
+        "lcl|123",
+        "lcl|007",
+        "lcl|-5",
+        "lcl|+5",
+        "lcl|0",
+        "lcl|99999999999999999999",
+        "lcl|-9223372036854775808",
+        "lcl|9223372036854775807",
+        "gi|123",
+        "gi|0",
+        "gb|AB000011.1|NAME",
+        "gb|ab000011|",
+        "gb||NAMEA",
+        "emb|X1.2|",
+        "dbj|AB1|",
+        "pir||PIRNAME",
+        "prf||prfname",
+        "sp|P12345.2|NAME_HUMAN",
+        "tr|Q1|N",
+        "ref|NM_000001.3|",
+        "tpg|BK000001.1|",
+        "tpe|BN000001|",
+        "tpd|FAA00001.1|",
+        "gpp|GPC_000001.1|",
+        "nat|NAT_1.1|",
+        "gnl|DB|tag",
+        "gnl|db|123",
+        "gnl|Db|-7",
+        "pat|US|123|5",
+        "pgp|EP|AB12|3",
+        "pdb|1ABC|A",
+        "pdb|1abc|AA",
+        "pdb|1ABC|",
+        "bbs|123",
+        "bbm|456",
+        "AB000011.1",
+        "NP_000001",
+        "P12345",
+    ];
+    let mut ids: Vec<ParsedSeqId> = Vec::new();
+    for text in texts {
+        let raw = crate::seqid::accguide::parse_flags::RAW_TEXT;
+        let parsed = crate::seqid::parse::parse_ids(text.as_bytes(), raw, &mut |_| {})
+            .unwrap_or_else(|_| panic!("{text} parses"));
+        ids.extend(parsed.into_iter().flatten());
+    }
+    let textseq =
+        |accession: Option<&str>, name: Option<&str>, version, release: Option<&str>| TextseqId {
+            accession: accession.map(|a| a.as_bytes().to_vec()),
+            name: name.map(|n| n.as_bytes().to_vec()),
+            version,
+            release: release.map(|r| r.as_bytes().to_vec()),
+        };
+    ids.extend([
+        ParsedSeqId::Local(ObjectId::Id(i32::MIN)),
+        ParsedSeqId::Local(ObjectId::Id(i32::MAX)),
+        ParsedSeqId::Local(ObjectId::Id(-3)),
+        ParsedSeqId::Local(ObjectId::Str(vec![b'q'; 200])),
+        ParsedSeqId::Local(ObjectId::Str(Vec::new())),
+        ParsedSeqId::General(Dbtag {
+            db: b"Trace".to_vec(),
+            tag: ObjectId::Id(i32::MIN),
+        }),
+        ParsedSeqId::Patent(PatentSeqId {
+            seqid: 9,
+            cit: crate::seqid::model::IdPat {
+                country: b"jp".to_vec(),
+                id: PatentNumber::AppNumber(b"h10-abc".to_vec()),
+                doc_type: Some(b"x".to_vec()),
+            },
+        }),
+        ParsedSeqId::Giim(crate::seqid::model::GiimportId {
+            id: 77,
+            db: Some(b"d".to_vec()),
+            release: None,
+        }),
+        ParsedSeqId::Gibbsq(-1),
+        ParsedSeqId::Gibbmt(i32::MAX),
+        ParsedSeqId::Gi(i64::MIN),
+        ParsedSeqId::Pdb(PdbSeqId {
+            mol: b"1abc".to_vec(),
+            chain: Some(321),
+            rel: None,
+            chain_id: None,
+        }),
+        ParsedSeqId::Pdb(PdbSeqId {
+            mol: b"2XYZ".to_vec(),
+            chain: None,
+            rel: None,
+            chain_id: None,
+        }),
+        ParsedSeqId::Swissprot(textseq(Some("p1"), Some("n"), Some(-2), Some("reviewed"))),
+        ParsedSeqId::Other(textseq(None, None, None, None)),
+        ParsedSeqId::Embl(textseq(None, Some("only"), Some(7), Some("r"))),
+        ParsedSeqId::NamedAnnotTrack(textseq(Some(&"A".repeat(150)), None, None, None)),
+    ]);
+    let alternatives: BTreeSet<&str> = ids.iter().map(|id| id.alternative_name()).collect();
+    assert_eq!(
+        alternatives.len(),
+        20,
+        "every Seq-id kind: {alternatives:?}"
+    );
+    for id in &ids {
+        let mut old = Vec::new();
+        old_handle_superset_key(id, &mut old);
+        let mut new = b"prefix".to_vec();
+        handle_superset_key(id, &mut new);
+        assert_eq!(&new[..6], b"prefix", "{id:?}");
+        assert_eq!(&new[6..], old.as_slice(), "{id:?}");
     }
 }

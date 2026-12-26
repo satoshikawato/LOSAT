@@ -10,9 +10,9 @@ use anyhow::Result;
 
 use super::refusals::{Refusal, SAM_FORMAT};
 use super::tabular::{
-    load_texts_of, object_queries, prefetch_object, prefetches, read_bioseq, refused_in, BioseqKey,
-    LetterEnd, LoadsAt, ObjectInputs, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs,
-    SubjectRead, SubjectSource, Subjects, LOCAL_ELSEWHERE,
+    load_texts_of, object_queries, prefetch_object, read_bioseq, refused_in, BioseqKey, LetterEnd,
+    LoadsAt, ObjectInputs, PrefetchAligns, PrefetchRead, QueryLookups, ReportSink, RowIds,
+    ScopeBioseqs, ScopeInputs, SubjectRead, SubjectSource, Subjects, LOCAL_ELSEWHERE,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{database_error, prefetch_warning_of, ReportedHeader};
@@ -22,11 +22,13 @@ use crate::report::archive::read::Stop;
 use crate::report::db_subject::{forced_accession, is_acc_ver};
 use crate::report::record::{QueryRecord, SubjectRecord, NO_USE_THIS_SEQID};
 use crate::report::sam::{
-    SamAlign, SamDocument, SamId, SamKey, SamLetters, SamRow, SamScores, SamSequence, SamSpec,
+    MasterStart, SamAlign, SamDocument, SamId, SamKey, SamLetters, SamRow, SamScores, SamSequence,
+    SamSpec,
 };
 use crate::report::seqid::SeqId;
 use crate::report::serial::asn_types::view::V;
-use crate::report::serial::seqalign_read::{read_set, PairDenseg, ReadStop};
+use crate::report::serial::seqalign::Segments;
+use crate::report::serial::seqalign_read::{read_set, PairDenseg, ReadAlign, ReadStop};
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb};
 use crate::seqid::ParsedSeqId;
 
@@ -74,6 +76,46 @@ struct Slots<'a> {
     first_of_source: Vec<Option<usize>>,
 }
 
+/// The e-value that the default mode's sort reads of the Seq-align `align` (`GetAlnScores` of
+/// `SortHspByMasterStartAscending`, which reads the scores of two records of the same start only;
+/// `MasterStart`), `None` where it does not read.
+fn sort_evalue(align: &ReadAlign<'_>) -> Option<f64> {
+    align.sam_aln_scores().ok().map(|scores| scores.evalue)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:54-65
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:179-187, 208-210
+/// One query's Seq-aligns `set` in the order of the records of NCBI's SAM report, which its
+/// formatter makes one by one (`AddRow` looks the reference's Seq-id up, then the target's;
+/// `RowIds::RefTarget`, whose lookups the object's scope replays in this order): in the default
+/// mode the order of its sort before the first record (`MasterStart::order`, the order in which
+/// `SamDocument::query_aligns` writes them), with `SR` (`subject_reference`) the archive's.
+/// `None` where that sort throws, or a Seq-align's Dense-seg does not read: the report ends in the
+/// query before its first lookup (`print_object` refuses or ends there). Line RG-F3 item WKF-L3,
+/// review 7 L-1: cell `Ss_17p0` (NCBI BLAST+ 2.17.0 rc 0, twice).
+pub(super) fn record_order<'a>(
+    set: &[V<'a>],
+    subject_reference: bool,
+) -> Option<Vec<ReadAlign<'a>>> {
+    let aligns = read_set(set, false);
+    if subject_reference {
+        return Some(aligns);
+    }
+    let mut segments = Segments::default();
+    let records = (aligns.iter())
+        .map(|align| {
+            let dense_seg = align.pair_dense_seg().ok()?;
+            Some(MasterStart::of_archive(
+                &dense_seg,
+                sort_evalue(align),
+                &mut segments,
+            ))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let order = MasterStart::order(&records)?;
+    Some(order.into_iter().map(|at| aligns[at]).collect())
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:750-755, 2460-2466
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:54-104
 // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:178-279, 440-452
@@ -102,17 +144,42 @@ pub(super) fn print_object(
     // The queries' sequences: the request's Bioseqs, or what NCBI's scope gives for the locations
     // of a `seq-loc-list` (`object_queries`, the one lookup of every format).
     let subject_bioseqs = request.subject.bioseqs();
-    let queries = object_queries(inputs, &request.queries, &subject_bioseqs, SAM_FORMAT)?;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:750-755
+    // NCBI's SAM report looks no result set's query up: its formatter looks each Seq-align's
+    // reference and target ids up (review 6 M-s of line RG-F3 item WKF-L3, cell `Sx2`).
+    let read = PrefetchRead::of(prefetch_limit, sets, alignments, inputs.formats());
+    let aligns = PrefetchAligns {
+        sets,
+        alignments,
+        held: &[],
+        prefetch: read.as_ref(),
+        locations: false,
+        rows: RowIds::RefTarget {
+            subject_reference: SamSpec::parse(&inputs.choice.spec).subject_as_reference,
+        },
+        cut: u32::MAX,
+        headers: None,
+        kept: None,
+        query_bioseqs: None,
+    };
+    let queries = object_queries(
+        inputs,
+        &request.queries,
+        &subject_bioseqs,
+        SAM_FORMAT,
+        Some(aligns),
+    )?;
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
     }
-    let scope = ScopeBioseqs::of_object(inputs, &queries, &subject_bioseqs, sets, alignments);
+    let mut scope = ScopeBioseqs::of_object(inputs, &queries, &subject_bioseqs, sets, alignments);
+    // The rows' lookups of the `-subject` Bioseqs read the object's scope.
+    scope.replay_subjects(&aligns, SAM_FORMAT)?;
     let mut subjects = Subjects::default();
 
     // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`).
-    let prefetches = prefetches(prefetch_limit, sets);
-    let prefetch = prefetches
-        .then(|| prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None))
+    let prefetch = read
+        .map(|read| prefetch_object(read, sets, alignments, &mut subjects, inputs, &scope, None))
         .transpose()?
         .unwrap_or_default();
     let prefetched_subjects = subjects.sources.len();
@@ -209,9 +276,7 @@ pub(super) fn print_object(
                 slot,
                 dense_seg: align.pair_dense_seg().map_err(read_stop)?,
                 scores: align.sam_tags().map_err(read_stop)?,
-                // `GetAlnScores` of the sort (`SortHspByMasterStartAscending`), which reads
-                // the scores of two records of the same start only.
-                sort_evalue: align.sam_aln_scores().ok().map(|scores| scores.evalue),
+                sort_evalue: sort_evalue(align),
             });
         }
         let (query_id, row) = query_id.expect("a result set with alignments");

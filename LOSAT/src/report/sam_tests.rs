@@ -362,6 +362,34 @@ fn the_default_mode_sorts_a_querys_records_stably_by_start_then_evalue() {
 // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:445-452
 // (`AddSequence` drops a reference it has): one `@SQ` per reference of the whole run, in order of
 // first appearance, whichever call adds it.
+// The default mode's one order of a query's records (`MasterStart::order`, read by the writer and
+// by blast_formatter's replay of the formatter's lookups; line RG-F3 item WKF-L3, review 7 L-1):
+// by start, then by e-value for the same start, stable; fewer than two records are never
+// compared; the sort throws (`None`) where it compares a record whose e-value does not read with
+// one of its own start, or where a record's query row is empty.
+#[test]
+fn the_default_mode_s_record_order_is_by_start_then_evalue() {
+    let at = |start: Option<i32>, evalue: Option<f64>| MasterStart { start, evalue };
+    let records = [
+        at(Some(10), Some(1e-5)),
+        at(Some(0), Some(1e-3)),
+        at(Some(10), Some(1e-9)),
+        at(Some(0), Some(1e-3)),
+    ];
+    assert_eq!(MasterStart::order(&records), Some(vec![1, 3, 2, 0]));
+    // An e-value that does not read, of a start that no other record has: never compared.
+    let alone = [at(Some(10), None), at(Some(0), Some(1e-3))];
+    assert_eq!(MasterStart::order(&alone), Some(vec![1, 0]));
+    // ... of a start that another record has: the sort reads it and throws.
+    let shared = [at(Some(10), None), at(Some(10), Some(1e-3))];
+    assert_eq!(MasterStart::order(&shared), None);
+    // An empty query row among two records throws; one record alone is never compared.
+    let empty = [at(None, Some(1e-3)), at(Some(0), Some(1e-3))];
+    assert_eq!(MasterStart::order(&empty), None);
+    assert_eq!(MasterStart::order(&[at(None, None)]), Some(vec![0]));
+    assert_eq!(MasterStart::order(&[]), Some(vec![]));
+}
+
 #[test]
 fn the_sq_lines_list_each_reference_once_across_calls() {
     let ops = [GapEditOp::Sub(10)];

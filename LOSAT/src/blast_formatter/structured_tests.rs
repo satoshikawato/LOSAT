@@ -174,82 +174,202 @@ fn dense_seg_start_and_stop_match_ncbi_on_mixed_strands() {
     assert_eq!(positions(&normal_minus), [(1, 120), (101, 220)]);
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:486
-// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:206-216
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:486-488
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1115-1126
+/// Once the `-subject` Bioseqs were added again (`ScopeBindings::kept`), the report's lookup of a
+/// `-subject` location conflicts unless an earlier lookup kept its handle (one handle for
+/// `gb|X.1|` and `emb|X.1|`); before the re-add, or without a location, the query rule alone
+/// decides (cells `Eb`, `Ea` of WKFL3-14h).
 #[test]
-fn xml2_cumulative_scope_conflicts_only_for_repeated_added_queries() {
-    let q2 =
-        crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(b"Query_2".to_vec()));
-    let q3 =
-        crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(b"Query_3".to_vec()));
-    let mut ids = ScopeIds::default();
-    for added in [&q2, &q3, &q2] {
-        record_added_query(&mut ids.added_counts, added);
-    }
-    let scope = QueryScope::new(None, &ids);
-    assert!(scope.conflicted(Some(&q2)));
-    assert!(!scope.conflicted(Some(&q3)));
-    assert!(!scope.conflicted(None));
-    // A Seq-id whose sequence object 1's query locations found keeps that handle
-    // (`ScopeIds::obj1_located`, scope_impl.cpp:1115-1126): no conflict.
-    ids.obj1_located.push(q2.clone(), ());
-    let kept = QueryScope::new(None, &ids);
-    assert!(!kept.conflicted(Some(&q2)));
+fn xml2_readded_subject_scope_conflicts_for_a_location_no_lookup_kept() {
+    use crate::seqid::model::TextseqId;
+    let text = |version| TextseqId {
+        accession: Some(b"AB000003".to_vec()),
+        version,
+        ..TextseqId::default()
+    };
+    let gb3 = ParsedSeqId::Genbank(text(Some(1)));
+    let emb3 = ParsedSeqId::Embl(text(Some(1)));
+    let gb1 = ParsedSeqId::Genbank(TextseqId {
+        accession: Some(b"AB000001".to_vec()),
+        version: Some(1),
+        ..TextseqId::default()
+    });
+    let ids = ScopeIds::default();
+    let unbound = FxHashMap::default();
+    let keys = KeptAnswers::of_keys(ScopeHandle::of(&gb1));
+    let readded = QueryScope::new(None, &ids, &unbound, Some(&keys));
+    assert!(readded.conflicted(None, Some(&gb3)));
+    assert!(!readded.conflicted(None, Some(&gb1)));
+    assert!(!readded.conflicted(None, None));
+    let keys = KeptAnswers::of_keys(ScopeHandle::of(&gb3));
+    let readded = QueryScope::new(None, &ids, &unbound, Some(&keys));
+    assert!(!readded.conflicted(None, Some(&emb3)));
+    let before = QueryScope::new(None, &ids, &unbound, None);
+    assert!(!before.conflicted(None, Some(&gb3)));
 }
 
-// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:206-216
-// A query Bioseq is counted under the first Seq-id counted before that matches its own
-// (`CSeq_id::Match`), as a scan of the counts in order finds it: `X` after `X.1` and `X.2` is
-// `X.1`'s; `X.2` and `X.1` match `X` but not each other; a local id's number and its string match.
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2076-2087
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2391
+/// Line RG-F3 item WKF-L3, WKFL3-17k4 (rows `wkfl3_L1RsP_*` and `wkfl3_L2Rsgs_*`, NCBI BLAST+
+/// 2.17.0 rc 0, twice): an XML2/JSON object's query Bioseq \[`lcl|"5"`, `gb|AB000021.1|`\] that an
+/// earlier lookup bound to an earlier object's Bioseq \[`gb|AB000021.1|`, `lcl|"5"`\] asks its own
+/// request Bioseq's ids (the query vector's first id, the results' best id), not the bound
+/// Bioseq's; its best id matches no query's first id, and its result, which joins the held
+/// `-subject` report of the same query id, is not refused: each result that does not join starts
+/// the held report, and one of those that shows no query is.
 #[test]
-fn xml2_added_queries_count_under_the_first_matching_id() {
-    use crate::seqid::model::{ObjectId, TextseqId};
-    let gb = |version: Option<i32>| {
-        crate::seqid::ParsedSeqId::Genbank(TextseqId {
-            name: None,
-            accession: Some(b"AB000015".to_vec()),
-            release: None,
-            version,
+fn a_bound_own_query_asks_its_own_ids_and_a_joining_result_is_not_refused() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named, view::V};
+    let gb = "genbank { accession \"AB000021\", version 1 }";
+    let local = "local str \"5\"";
+    let values: Vec<_> = [[gb, local], [local, gb]]
+        .iter()
+        .map(|[first, second]| {
+            let text = format!(
+                "Bioseq ::= {{ id {{ {first}, {second} }}, inst {{ repr raw, mol na, length 4, \
+                 seq-data iupacna \"ACGT\" }} }}"
+            );
+            let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+            assert!(posts.is_empty(), "{posts:?}");
+            value.expect("a Bioseq")
         })
-    };
-    let emb = crate::seqid::ParsedSeqId::Embl(TextseqId {
-        name: None,
-        accession: Some(b"ab000015".to_vec()),
-        release: None,
-        version: Some(2),
-    });
-    let local = |tag: ObjectId| crate::seqid::ParsedSeqId::Local(tag);
-    let added = [
-        gb(Some(1)),
-        gb(Some(2)),
-        gb(None),
-        emb.clone(),
-        local(ObjectId::Str(b"7".to_vec())),
-        local(ObjectId::Id(7)),
-        local(ObjectId::Str(b"07".to_vec())),
-    ];
-    let mut ids = ScopeIds::default();
-    // The counts that a scan of the list in order makes (the form before the index).
-    let mut scanned: Vec<(crate::seqid::ParsedSeqId, usize)> = Vec::new();
-    for id in &added {
-        record_added_query(&mut ids.added_counts, id);
-        match scanned
-            .iter_mut()
-            .find(|(existing, _)| compare(existing, id) == Sic::Yes)
-        {
-            Some((_, count)) => *count += 1,
-            None => scanned.push((id.clone(), 1)),
-        }
+        .collect();
+    let [earlier, own] = [0, 1].map(|at| Bioseq::of(V::new(named::BIOSEQ, &values[at])));
+    let own_queries = OwnQueries::new(vec![own], 1);
+    let bound = QueryEntry::new(earlier, true);
+    let ids = own_queries.seq_ids(0, &bound);
+    let [own_first, own_best] = QueryEntry::request_bioseq_ids(own);
+    assert!(std::ptr::eq(ids[0].unwrap(), own_first.unwrap()));
+    assert!(std::ptr::eq(ids[1].unwrap(), own_best.unwrap()));
+    assert_eq!(own_queries.result_id(0, &bound), own_best);
+    assert_ne!(ids[0], bound.seq_ids()[0]);
+    // An entry of the own Bioseq asks the same ids; one past the object's own queries, its own.
+    assert_eq!(own_queries.seq_ids(0, &QueryEntry::new(own, true)), ids);
+    assert_eq!(own_queries.seq_ids(1, &bound), bound.seq_ids());
+    let shown = shown_of(&[ids]);
+    assert_eq!(shown, [None]);
+    let held = own_best;
+    let refuse = |held, holds| shown_or_refused(shown.clone(), [ids[1]], holds, held).is_err();
+    assert_eq!(
+        shown_or_refused(shown.clone(), [ids[1]], true, held).unwrap(),
+        [0]
+    );
+    assert!(refuse(held, false) && refuse(None, true) && refuse(ids[0], true));
+    // The results' ids `gb|AB000021.1|`, `lcl|"5"`, `gb|AB000021.1|`: the first joins the held
+    // report, the second starts one (its query shown), the third does not join it.
+    let three = [None, Some(1), None];
+    let result_ids = [ids[1], ids[0], ids[1]];
+    assert!(shown_or_refused(three.to_vec(), result_ids, true, held).is_err());
+    assert_eq!(
+        shown_or_refused(three[..2].to_vec(), result_ids, true, held).unwrap(),
+        [0, 1]
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-939
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2117-2157, 3280-3343
+/// Line RG-F3 item WKF-L3, WKFL3-17k6 (NCBI BLAST+ 2.17.0 rc 0, twice): a query data source of
+/// XML2/JSON's one scope answers a single lookup from the Bioseqs that an earlier lookup touched
+/// there, and only where none of those has the id from all of its Bioseqs, which the prefetch
+/// reads whatever was touched. Object 2 is \[`lcl|"5"`\]; `whole_finds` is each answer without the
+/// rule.
+#[test]
+fn a_data_source_answers_from_the_bioseqs_that_the_scope_touched_first() {
+    use super::super::tabular::LoaderRun;
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named, view::V};
+    fn sources_of<'v>(
+        (store, earlier): (&EarlierStore, &EarlierQueries<'v>),
+        own: &[Bioseq<'v>],
+        touched: TouchedBioseqs,
+    ) -> ScopeSources<'v> {
+        let loaders = LoaderRun::default();
+        ScopeSources::new(store, earlier, (own, 1), &loaders, [], touched)
     }
-    assert_eq!(ids.added_counts.ids, scanned);
-    let counts: Vec<usize> = scanned.iter().map(|&(_, count)| count).collect();
-    assert_eq!(counts, [2, 2, 2, 1]);
-    let scope = QueryScope::new(None, &ids);
-    assert!(scope.conflicted(Some(&gb(None))));
-    assert!(scope.conflicted(Some(&emb)));
-    assert!(!scope.conflicted(Some(&gb(Some(3)))));
-    assert!(scope.conflicted(Some(&local(ObjectId::Id(7)))));
-    assert!(!scope.conflicted(Some(&local(ObjectId::Str(b"07".to_vec())))));
+    const G: &str = "genbank { accession \"AB000021\", version 1 }";
+    const UNVERSIONED: &str = "genbank { accession \"AB000021\" }";
+    const S: &str = "local str \"5\"";
+    const X: &str = "local str \"6\"";
+    let bioseq_ids: [&[&str]; 7] = [&[S], &[G], &[S, G], &[X, G], &[UNVERSIONED], &[X], &[X, S]];
+    let values: Vec<_> = bioseq_ids
+        .iter()
+        .map(|ids| {
+            let text = format!(
+                "Bioseq ::= {{ id {{ {} }}, inst {{ repr raw, mol na, length 4, seq-data iupacna \
+                 \"ACGT\" }} }}",
+                ids.join(", ")
+            );
+            let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+            assert!(posts.is_empty(), "{posts:?}");
+            value.expect("a Bioseq")
+        })
+        .collect();
+    let bioseq = |ids: &[&str]| {
+        let at = bioseq_ids.iter().position(|&held| held == ids);
+        Bioseq::of(V::new(
+            named::BIOSEQ,
+            &values[at.expect("a Bioseq of the test")],
+        ))
+    };
+    let first_id = |id: &str| bioseq(&[id]).ids().next().expect("its Seq-id");
+    let [g, unversioned, s, x] = [G, UNVERSIONED, S, X].map(first_id);
+    let mut store = EarlierStore::default();
+    assert_eq!(store.add(&[bioseq(&[S])]), 0);
+    let found = store.found([s], []);
+    let earlier = found.queries(&[]);
+    let finds = |sources: &ScopeSources<'_>, id| sources.single_finds(&OwnKeys::of(id), id);
+    let look_up = |sources: &ScopeSources<'_>, id| {
+        let found = sources.look_up(&OwnKeys::of(id), id);
+        found.map(|found| matches!(found, SourceFinds::Conflict(_)))
+    };
+    let whole = |sources: &ScopeSources<'_>, id| {
+        sources.whole_finds(&sources.sources[2], &OwnKeys::of(id), id)
+    };
+
+    // Rows `wkfl3_p02_*`: the first added answers, until the conflict of `lcl|"5"` touched the
+    // second; a question of LOSAT's own touches nothing.
+    let own = [bioseq(&[G]), bioseq(&[S, G])];
+    let sources = sources_of((&store, &earlier), &own, TouchedBioseqs::default());
+    assert_eq!(finds(&sources, g), (Some(1), None));
+    assert_eq!(finds(&sources, s), (Some(0), Some(2)));
+    assert!(sources.touched.borrow().is_empty());
+    assert_eq!(look_up(&sources, s), Some(true));
+    assert_eq!(finds(&sources, g), (Some(2), None));
+    assert_eq!(whole(&sources, g), Some(1));
+    // The next object's lookups read what this one's touched.
+    let touched = sources.touched.take();
+    assert_eq!(touched, [(0, false), (2, false)].into_iter().collect());
+    let sources = sources_of((&store, &earlier), &own, touched);
+    assert_eq!(finds(&sources, g), (Some(2), None));
+    // The prefetch reads the whole data source, and touches and binds what it takes.
+    assert_eq!(sources.prefetch_finds(&OwnKeys::of(g), g), Some(1));
+    assert_eq!(finds(&sources, g), (Some(1), None));
+
+    // Rows `wkfl3_p05_*`: a touched Bioseq without the id changes nothing.
+    let own = [bioseq(&[G]), bioseq(&[X, S]), bioseq(&[G])];
+    let sources = sources_of((&store, &earlier), &own, TouchedBioseqs::default());
+    assert_eq!(look_up(&sources, s), Some(true));
+    assert_eq!(finds(&sources, g), (Some(1), None));
+
+    // Rows `wkfl3_p12_*`: a touched Bioseq that the id matches weakly, before an untouched one
+    // that holds the id itself.
+    let own = [bioseq(&[UNVERSIONED]), bioseq(&[S, G])];
+    let sources = sources_of((&store, &earlier), &own, TouchedBioseqs::default());
+    assert_eq!(finds(&sources, unversioned), (Some(1), None));
+    assert_eq!(look_up(&sources, s), Some(true));
+    assert_eq!(finds(&sources, unversioned), (Some(2), None));
+    assert_eq!(whole(&sources, unversioned), Some(1));
+
+    // Rows `wkfl3_q05_*`: of two touched ones, the one that a lookup bound.
+    let own = [bioseq(&[G]), bioseq(&[S, G]), bioseq(&[X, G])];
+    let sources = sources_of((&store, &earlier), &own, TouchedBioseqs::default());
+    assert_eq!(look_up(&sources, s), Some(true));
+    assert_eq!(finds(&sources, g), (Some(2), None));
+    assert_eq!(look_up(&sources, x), Some(false));
+    assert_eq!(finds(&sources, g), (Some(3), None));
 }
 
 /// A query's summary keeps the results' query id only where it is another id than its best id:
@@ -270,16 +390,16 @@ fn stale_query_keeps_the_results_id_only_where_it_differs_from_the_best_id() {
     let equal = gb(Some(1));
     let other = gb(None);
     for result in [&best, &equal] {
-        let query = StaleQuery::new(identity(Some(&best)), 1, Some(result));
+        let query = StaleQuery::new(identity(Some(&best)), 1, Some(result), None, false);
         assert!(query.result_id.is_none());
         assert_eq!(query.result_id(), Some(&equal));
     }
-    let query = StaleQuery::new(identity(Some(&best)), 1, Some(&other));
+    let query = StaleQuery::new(identity(Some(&best)), 1, Some(&other), None, false);
     assert_eq!(query.result_id.as_deref(), Some(&other));
     assert_eq!(query.result_id(), Some(&other));
-    let query = StaleQuery::new(identity(None), 1, Some(&other));
+    let query = StaleQuery::new(identity(None), 1, Some(&other), None, false);
     assert_eq!(query.result_id(), Some(&other));
-    let query = StaleQuery::new(identity(Some(&best)), 1, None);
+    let query = StaleQuery::new(identity(Some(&best)), 1, None, None, false);
     assert_eq!(query.result_id(), Some(&best));
 }
 

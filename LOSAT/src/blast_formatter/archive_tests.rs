@@ -755,7 +755,7 @@ fn next_request_matches_each_object_for_archive_databases() {
     let summarize_full = |bytes: &[u8]| {
         let mut cursor = bytes;
         let mut out = Vec::new();
-        let _ = each_object(&mut cursor, &mut |read, _| {
+        let _ = each_object(&mut cursor, &mut |read, _, _| {
             let Some(search) = read.map_err(read_error)?.search.map_err(stop_error)? else {
                 out.push(None);
                 return Ok(ClassSet::EMPTY);

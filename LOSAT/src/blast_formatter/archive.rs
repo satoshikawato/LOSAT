@@ -58,7 +58,7 @@ use crate::report::run_files::OpenFiles;
 use crate::report::serial::asn_ber::AsnBinaryEncoder;
 use crate::report::serial::asn_input::Names;
 use crate::report::serial::asn_text::AsnTextEncoder;
-use crate::report::serial::asn_types::read::{Built, ClassSet};
+use crate::report::serial::asn_types::read::{Built, ClassSet, SeqIdsRead};
 use crate::report::serial::asn_types::read_xml::XmlStyle;
 use crate::report::serial::asn_types::stream::{guess_encoding, Encoding, GuessStop};
 use crate::report::serial::asn_types::table::member;
@@ -153,20 +153,23 @@ fn open_archive_reader(archive: &mut dyn Read) -> anyhow::Result<ArchiveReader<&
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:796-818
 /// The objects of the archive `archive` as `Run::objects` reads them, each given to `visit` with
-/// the messages that the reader posted while it read it, until the end of the data or the first
-/// error (`visit`'s, or that of an archive whose encoding is none that NCBI reads). The classes
-/// that `visit` gives back, those that the process built while it formatted the object
+/// the messages that the reader posted while it read it and whether the data ends after it (the
+/// archive's last object: `ArchiveReader::at_end`), until the end of the data or the first error
+/// (`visit`'s, or that of an archive whose encoding is none that NCBI reads). The classes that
+/// `visit` gives back, those that the process built while it formatted the object
 /// ([`Formatted::classes`]), are in NCBI's registry when the next object is read.
 fn each_object(
     archive: &mut dyn Read,
     visit: &mut dyn FnMut(
         Result<Archive, ReadError>,
         Vec<crate::report::serial::asn_types::Post>,
+        bool,
     ) -> anyhow::Result<ClassSet>,
 ) -> anyhow::Result<()> {
     let mut reader = open_archive_reader(archive)?;
     while let Some((read, posts)) = reader.next_archive() {
-        let built = visit(read, posts)?;
+        let last = read.is_ok() && reader.at_end();
+        let built = visit(read, posts, last)?;
         reader.classes_mut().note_set(&built);
     }
     Ok(())
@@ -900,12 +903,12 @@ impl<'r, 'o> Run<'r, 'o> {
     /// read, its messages posted and, unless it is the error archive, formatted (and the classes
     /// built by the formatting noted for the next object: `each_object`).
     fn objects(&mut self, archive: &mut dyn Read, diag: &mut Diag) -> anyhow::Result<()> {
-        each_object(archive, &mut |read, posts| {
+        each_object(archive, &mut |read, posts, last| {
             for post in &posts {
                 post_line(&mut self.output, diag, &post.line(None));
             }
             let archive = read.map_err(read_error)?;
-            self.object(archive, diag)
+            self.object(archive, last, diag)
         })
     }
 
@@ -916,10 +919,15 @@ impl<'r, 'o> Run<'r, 'o> {
     /// has built once the object is formatted (`Formatted::classes`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1727-1739
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:453-490
-    fn object(&mut self, archive: Archive, diag: &mut Diag) -> anyhow::Result<ClassSet> {
+    fn object(
+        &mut self,
+        archive: Archive,
+        last: bool,
+        diag: &mut Diag,
+    ) -> anyhow::Result<ClassSet> {
         self.post_messages(&archive.messages, diag)?;
         if self.structured.is_some() {
-            return self.structured_next(archive.search, diag);
+            return self.structured_next(archive.search, last, diag);
         }
         let search = match archive.search.map_err(stop_error)? {
             Some(search) => search,
@@ -943,7 +951,7 @@ impl<'r, 'o> Run<'r, 'o> {
             .as_ref()
             .is_some_and(|options| options.program == EProgram::PsiBlast);
         let results_pssm = archive_out::results_pssm(&search, is_psiblast).is_some();
-        let printed = self.print(search, diag);
+        let printed = self.print(search, last, diag);
         let built = Formatted {
             queries,
             outfmt: parse_formatting_string(&self.options.outfmt).map_or(-1, |c| c.number),
@@ -968,10 +976,11 @@ impl<'r, 'o> Run<'r, 'o> {
     fn structured_next(
         &mut self,
         search: Result<Option<Search>, Stop>,
+        last: bool,
         diag: &mut Diag,
     ) -> anyhow::Result<ClassSet> {
         let mut document = self.structured.take().expect("an open structured document");
-        let outcome = self.structured_object(&mut document, search, diag);
+        let outcome = self.structured_object(&mut document, search, last, diag);
         self.structured = Some(document);
         outcome
     }
@@ -981,20 +990,21 @@ impl<'r, 'o> Run<'r, 'o> {
     /// loads come after the earlier objects' (`LoaderRun::next_object`, as `print` begins an
     /// object): NCBI's loop gives the object a scope of its own (`-outfmt 5`) or adds it to the
     /// open one, with the first object's database, whose loader keeps the ids of the earlier
-    /// objects' loads (line RG-F3 item WKF, review R-WKF-1 H2, archive MG0 at `-outfmt 5`).
+    /// objects' loads (line RG-F3 item WKF, review R-WKF-1 H2, archive MG0 at `-outfmt 5`). An
+    /// Error object gets the same run inputs (`RunInputs`), which its flush of a held XML2/JSON
+    /// report reads (`structured::Document::error_object`).
     fn structured_object(
         &mut self,
         document: &mut super::structured::Document,
         search: Result<Option<Search>, Stop>,
+        last: bool,
         diag: &mut Diag,
     ) -> anyhow::Result<ClassSet> {
         self.loaders.next_object();
-        let Some(search) = search.map_err(stop_error)? else {
-            return document
-                .error_object(&mut self.output, diag)
-                .map(|()| ClassSet::EMPTY);
-        };
-        self.read_psi_step(&search.request);
+        let search = search.map_err(stop_error)?;
+        if let Some(search) = &search {
+            self.read_psi_step(&search.request);
+        }
         let search_options = self
             .search_options
             .as_ref()
@@ -1012,6 +1022,29 @@ impl<'r, 'o> Run<'r, 'o> {
             }
             None => None,
         };
+        let run = super::structured::RunInputs {
+            settings: self.settings,
+            options: search_options,
+            database,
+            taxdb: &self.taxdb,
+            loaders: &self.loaders,
+            iteration: Self::iteration(self.psi_step, search_options.program),
+            subject_index: &self.subject_index,
+            // An Error object has no Seq-aligns of its own that a lookup walks.
+            seq_ids: (search.as_ref()).map_or(SeqIdsRead::ANY, |search| search.seq_ids),
+        };
+        // An Error object: its flush of a held XML2/JSON report reads the run's inputs too, and
+        // builds the classes of the definition lines where a read of a held hit's subject does
+        // (`LoaderRun::subjects_read`, as the hits' reads of a search object); the Error object
+        // itself builds none.
+        let Some(search) = search else {
+            document.error_object(run, last, &mut self.output, diag)?;
+            return Ok(if self.loaders.subjects_read() {
+                ClassSet::DEFLINES
+            } else {
+                ClassSet::EMPTY
+            });
+        };
         let has_alignments = search.results.has_alignments();
         let request = &search.request;
         let sets = search
@@ -1025,7 +1058,6 @@ impl<'r, 'o> Run<'r, 'o> {
             })
             .map_err(stop_error)?;
         let alignments = search.results.alignments();
-        let iteration = Self::iteration(self.psi_step, search_options.program);
         let args = super::structured::ObjectArgs {
             queries: &request.queries,
             service: &request.service,
@@ -1033,16 +1065,9 @@ impl<'r, 'o> Run<'r, 'o> {
             sets: &sets,
             alignments: &alignments,
             masks: &masks,
-            settings: self.settings,
-            options: search_options,
-            database,
-            taxdb: &self.taxdb,
-            loaders: &self.loaders,
-            iteration,
-            subject_index: &self.subject_index,
-            seq_ids: search.seq_ids,
+            run,
         };
-        document.object(&args, None, &mut self.output, diag)?;
+        document.object(&args, None, last, &mut self.output, diag)?;
         Ok(Formatted {
             queries: QueryKind::of(&request.queries),
             outfmt: parse_formatting_string(&self.options.outfmt).map_or(-1, |c| c.number),
@@ -1131,8 +1156,9 @@ impl<'r, 'o> Run<'r, 'o> {
     /// results (`GetResultSet`: the alignments of each query, the masks), the prefetch's
     /// variable, and write the Seq-annot of each query that has alignments
     /// (`x_PrintStructuredReport`, `Output::write_annot`) or the tabular report of the object
-    /// (`tabular::print_object`).
-    fn print(&mut self, search: Search, diag: &mut Diag) -> anyhow::Result<()> {
+    /// (`tabular::print_object`). The archive's last object (`last`) ends an XML2/JSON document's
+    /// held report at its end (`structured::Document::object`).
+    fn print(&mut self, search: Search, last: bool, diag: &mut Diag) -> anyhow::Result<()> {
         self.loaders.next_object();
         self.output.open(&self.options.out, diag.is_cerr())?;
         // A negative hit list size (an archive that NCBI's searches do not write, probes
@@ -1299,16 +1325,18 @@ impl<'r, 'o> Run<'r, 'o> {
                 sets: &sets,
                 alignments: &alignments,
                 masks: &masks,
-                settings: self.settings,
-                options: search_options,
-                database: database.map(|d| &d.db),
-                taxdb: &self.taxdb,
-                loaders: &self.loaders,
-                iteration,
-                subject_index: &self.subject_index,
-                seq_ids: search.seq_ids,
+                run: super::structured::RunInputs {
+                    settings: self.settings,
+                    options: search_options,
+                    database: database.map(|d| &d.db),
+                    taxdb: &self.taxdb,
+                    loaders: &self.loaders,
+                    iteration,
+                    subject_index: &self.subject_index,
+                    seq_ids: search.seq_ids,
+                },
             };
-            let outcome = doc.object(&obj_args, obj1, &mut self.output, diag);
+            let outcome = doc.object(&obj_args, obj1, last, &mut self.output, diag);
             doc.remember_obj1_queries(queries);
             self.structured = Some(doc);
             return outcome;

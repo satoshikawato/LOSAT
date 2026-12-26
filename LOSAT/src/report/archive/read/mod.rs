@@ -178,6 +178,17 @@ impl<R: Read> ArchiveReader<R> {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1657-1665
+    /// Whether the data ends here (`EndOfData`, of which the next `LoadFromArchive()` reads no
+    /// object): the object read last is the archive's last.
+    pub(crate) fn at_end(&mut self) -> bool {
+        match &mut self.objects {
+            ArchiveStream::Text(objects) => objects.end_of_data(),
+            ArchiveStream::Binary(objects) => objects.end_of_data(),
+            ArchiveStream::Xml(objects) => objects.end_of_data(),
+        }
+    }
+
     /// Reads the next `Blast4-archive` through the same typed reader, keeping only its `request`
     /// while validating `results` and `messages` without building their `Value` trees (used by
     /// `blast_formatter`'s `-logfile` database check so the pre-scan does not allocate the

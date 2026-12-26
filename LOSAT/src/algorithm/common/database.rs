@@ -11231,6 +11231,19 @@ pub(crate) fn subject_taxonomy<'s>(
 pub struct SubjectTaxdb(std::sync::Arc<crate::seqdb::taxdb::LazyTaxDb>);
 
 impl SubjectTaxdb {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1026-1030, 1050-1056
+    /// Whether the database names taxid 0, the taxid of every `-subject` and query Bioseq (they
+    /// have no Blast-def-line): where it does not, `GetTaxInfo` throws for taxid 0 at each HSP of
+    /// the organism report whose lookup found a Bioseq, and no such HSP is the report's previous id
+    /// (`RowIds::TaxSubjects` of blast_formatter). Asked before the report's first lookup: the
+    /// texts of opening go out again at that lookup (`LazyTaxDb::restart`). A database that does
+    /// not open or read names nothing here; the report's first lookup gives its error.
+    pub(crate) fn names_taxid_zero(&self) -> bool {
+        let named = matches!(self.0.names(0, &mut Vec::new()), Ok(Some(_)));
+        self.0.restart();
+        named
+    }
+
     /// The names that the organism report of a query batch asks for in it
     /// (`TabularNames::for_report`); a database that LOSAT cannot read as NCBI does is refused as
     /// in [`tabular_names`]. `prefix`: of the messages ([`TaxdbRun::prefix`]).

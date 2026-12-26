@@ -1638,6 +1638,47 @@ fn sorted_read_hits_skip_a_hit_whose_values_only_unread_parts_hold() {
     }
 }
 
+// The order in which NCBI's pairwise report reads one query's Seq-aligns (`ReportOrder::of_set`,
+// the one order of the report's reads and of the scope's replay of its lookups; line RG-F3 item
+// WKF-L3, review 7 L-1): `-sorthits 3` puts s2 (`seq_percent_identity` 95) before s1 (50), no
+// sort keeps the set's order, and `-sorthits 1` where s2's bit score does not read ends the
+// report at the sort (`None`, before any lookup).
+#[test]
+fn the_report_order_of_a_query_s_seq_aligns_follows_its_sort() {
+    use crate::report::hit_sort::ReportSort;
+    use crate::report::serial::asn_types::{table::named, view::V};
+    use crate::seqid::model::{ObjectId, ParsedSeqId};
+    let local = |name: &str| ParsedSeqId::Local(ObjectId::Str(name.as_bytes().to_vec()));
+    let subjects = |hits: Option<u8>, int_bits: bool| {
+        let values = [
+            identity_align("s1", 9, (Some(50), false)),
+            identity_align("s2", 5, (Some(95), int_bits)),
+        ];
+        let set: Vec<_> = values
+            .iter()
+            .map(|value| V::new(named::SEQ_ALIGN, value))
+            .collect();
+        let order = ReportOrder {
+            ungapped: false,
+            sort: ReportSort { hits, hsps: None },
+            tblastx: false,
+        };
+        let ids: Option<Vec<ParsedSeqId>> = order.of_set(&set).map(|aligns| {
+            (aligns.iter())
+                .map(|align| align.seq_id(1).expect("a subject id").clone())
+                .collect()
+        });
+        ids
+    };
+    assert_eq!(
+        subjects(Some(3), false),
+        Some(vec![local("s2"), local("s1")])
+    );
+    assert_eq!(subjects(None, false), Some(vec![local("s1"), local("s2")]));
+    assert_eq!(subjects(None, true), Some(vec![local("s1"), local("s2")]));
+    assert_eq!(subjects(Some(1), true), None);
+}
+
 /// A read error of a TBLASTN `-db` HSP whose database sequence's Seq-id names a query's record
 /// (`SubjectSource::Query`: the database sequence p1 in query p3's block of
 /// `tests/blast_formatter/in/kb12g_tn_d7_db.asn`) is refused with the alignment reader's own

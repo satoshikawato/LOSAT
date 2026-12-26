@@ -600,7 +600,7 @@ fn a_seq_align_id_of_several_queries_beside_outfmt_5() {
 // `gb|AAQ00001.2| two` of 200 nucleotides and `lcl|pad` (unknown bases that end the first query
 // batch, which finds nothing), then `lcl|qh` (the database sequence's letters, a later batch),
 // against the one sequence `gb|AAQ00001|` of 360 nucleotides. Outfmt 5 alone keeps the run's scope,
-// whose weak find of `gb|AAQ00001|` is the better version, `.2` (`seqid::relation::better_handle`),
+// whose weak find of `gb|AAQ00001|` is the better version, `.2` (`seqid::relation::weak_pick`),
 // shorter than the HSP's subject row: its rows throw, NCBI BLAST+ 2.17.0 writes
 // `CAlnVec::TranslateNAToAA`'s error and leaves the query's iteration open without hits, and LOSAT
 // refuses the sequence (`refuse_rows_past_found_query_len`). Outfmt 6 alone keeps the reporting

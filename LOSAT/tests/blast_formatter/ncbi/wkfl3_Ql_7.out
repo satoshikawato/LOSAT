@@ -1,0 +1,13 @@
+# BLASTP 2.17.0+
+# Query: XP_000009.1 s2 ref nine
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 1 hits found
+XP_000009.1	XP_000009.1	100.000	105	0	0	1	105	1	105	6.70e-75	204
+# BLASTP 2.17.0+
+# Query: AB12 query gb name AB12
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 1 hits found
+AB12	XP_000009.1	100.000	105	0	0	1	105	1	105	6.70e-75	204
+# BLAST processed 2 queries

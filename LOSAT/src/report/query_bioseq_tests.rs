@@ -696,7 +696,7 @@ fn keeps_the_refusal_where_the_holder_is_not_determined() {
     // Two queries that the id matches weakly, neither better (neither holds its own handle, both
     // of its version): NCBI's set walks the packed `gb|AB000011.1|` before the named one, which it
     // takes last, in either order of the records (decision KB-60-FOLD of line RG-KB item b5-2:
-    // `QueryIndex::first_added` asks the one owner of that walk, `weak_match_choice_of`; before
+    // `QueryIndex::first_added` asks the one owner of that walk, `weak_pick`; before
     // the fold no handle better than every other left the holder open, `NoHolder`).
     let other = id("gb|AB000011.1|OTHER");
     let other_keys = crate::seqid::relation::ReportedKeys::of(&other, None);

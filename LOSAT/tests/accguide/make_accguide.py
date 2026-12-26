@@ -3,7 +3,7 @@
 
 Input: NCBI BLAST+ 2.17.0 source (598d8ae6), c++/src/objects/seqloc/accguide2.inc (the C array
 `kBuiltInGuide` that `SAccGuide::SAccGuide` feeds line by line to `AddRule`, Seq_id.cpp:1462-1471).
-Output, under LOSAT/src/seqid/accguide/ (read by seqid::accguide at first use):
+Output, under LOSAT/src/seqid/accguide/ (read by its test-only builder, builder.rs):
 
   rules.txt   every line of the guide that AddRule does not ignore, its comment (from '#') removed
               and its tokens joined by one space, except the ':' continuation lines of `special2`
@@ -28,6 +28,11 @@ and prints the fingerprint of the loaded guide that seqid::accguide's test compa
 with its options and ranges, each list after its length.
 
 Usage: python3 -I make_accguide.py <ncbi c++ dir> <LOSAT/src/seqid/accguide>
+
+LOSAT reads the guide from the tables that the builder makes from the two files (tables.rs and
+specials.bin, beside them). After this script, write them again: run the lib test
+`seqid::accguide::tests::the_tables_are_the_loaded_guide_s` with LOSAT_WRITE_ACCGUIDE_TABLES=1,
+then the accguide tests without it.
 """
 import bisect
 import os

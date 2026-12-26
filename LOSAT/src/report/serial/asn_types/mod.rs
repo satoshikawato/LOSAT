@@ -21,6 +21,7 @@
 //! (empty for an anonymous type, as `CTypeInfo::GetName` reports an internal type,
 //! serial/typeinfo.cpp:249-252), which the reader's stack names in NCBI's exception reports.
 
+pub(crate) mod compact;
 mod hooks;
 pub(crate) mod read;
 pub(crate) mod read_xml;
@@ -35,6 +36,8 @@ pub(crate) mod table;
 
 #[cfg(test)]
 mod built_sets_tests;
+#[cfg(test)]
+mod compact_tests;
 #[cfg(test)]
 mod read_ber_tests;
 #[cfg(test)]

@@ -580,13 +580,7 @@ impl TabularSpec {
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:778-800
     pub fn reads_query(&self) -> bool {
-        self.has_any(&[
-            QuerySeqId,
-            QueryGi,
-            QueryAccession,
-            QueryAccessionVersion,
-            QueryCovHsp,
-        ])
+        self.has_any(&super::tabular_seqalign::QUERY_FIELDS)
     }
 
     /// Whether NCBI's formatter reads the subject's Bioseq for a row before its alignment block,

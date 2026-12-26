@@ -1,0 +1,198 @@
+<?xml version="1.0" encoding="US-ASCII"?>
+<BlastXML2
+    xmlns="http://www.ncbi.nlm.nih.gov"
+    xmlns:xs="http://www.w3.org/2001/XMLSchema-instance"
+    xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_specs/schema_alt/NCBI_BlastOutput2.xsd"
+>
+<BlastOutput2>
+  <report>
+    <Report>
+      <program>blastp</program>
+      <version>BLASTP 2.17.0+</version>
+      <reference>Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&amp;auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), &quot;Gapped BLAST and PSI-BLAST: a new generation of protein database search programs&quot;, Nucleic Acids Res. 25:3389-3402.</reference>
+      <search-target>
+        <Target>
+          <subjects>AB12</subjects>
+          <subjects>AB000002.1</subjects>
+        </Target>
+      </search-target>
+      <params>
+        <Parameters>
+          <matrix>BLOSUM62</matrix>
+          <expect>10</expect>
+          <gap-open>11</gap-open>
+          <gap-extend>1</gap-extend>
+          <filter>F</filter>
+          <cbs>2</cbs>
+        </Parameters>
+      </params>
+      <results>
+        <Results>
+          <bl2seq>
+            <Search>
+              <query-id>AB000002.1</query-id>
+              <query-title>s1 title</query-title>
+              <query-len>105</query-len>
+              <hits>
+                <Hit>
+                  <num>1</num>
+                  <description>
+                    <HitDescr>
+                      <id>gb||AB12</id>
+                      <accession>AB12</accession>
+                      <title>query gb name AB12</title>
+                    </HitDescr>
+                  </description>
+                  <len>105</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>204.527</bit-score>
+                      <score>519</score>
+                      <evalue>6.69898e-75</evalue>
+                      <identity>99</identity>
+                      <positive>100</positive>
+                      <query-from>1</query-from>
+                      <query-to>105</query-to>
+                      <hit-from>1</hit-from>
+                      <hit-to>105</hit-to>
+                      <align-len>105</align-len>
+                      <gaps>0</gaps>
+                      <qseq>MKTAYIAKQRQISFVWSHFSRQLEERLGLIEVQAPILSRVGDGTQWNLSGAEKAVQVKVKALPDAQFEVVHSLAKYKRQTLGQHDFSAGEGLYTHMKALRPDEDR</qseq>
+                      <hseq>MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR</hseq>
+                      <midline>MKTAYIAKQR ISFV SHFSRQLEERLGLIEVQAPILSRV DGTQ NLSGAEKAVQVKVKALPDAQFEVV SLAK+KRQTLGQHDFSAGEGLYTHMKALRPDEDR</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+              </hits>
+              <stat>
+                <Statistics>
+                  <hsp-len>16</hsp-len>
+                  <eff-space>15842</eff-space>
+                  <kappa>0.041</kappa>
+                  <lambda>0.267</lambda>
+                  <entropy>0.14</entropy>
+                </Statistics>
+              </stat>
+            </Search>
+          </bl2seq>
+        </Results>
+      </results>
+    </Report>
+  </report>
+</BlastOutput2>
+
+<BlastOutput2>
+  <report>
+    <Report>
+      <program>blastp</program>
+      <version>BLASTP 2.17.0+</version>
+      <reference>Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&amp;auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), &quot;Gapped BLAST and PSI-BLAST: a new generation of protein database search programs&quot;, Nucleic Acids Res. 25:3389-3402.</reference>
+      <search-target>
+        <Target>
+          <subjects>AB12</subjects>
+          <subjects>AB000002.1</subjects>
+        </Target>
+      </search-target>
+      <params>
+        <Parameters>
+          <matrix>BLOSUM62</matrix>
+          <expect>10</expect>
+          <gap-open>11</gap-open>
+          <gap-extend>1</gap-extend>
+          <filter>F</filter>
+          <cbs>2</cbs>
+        </Parameters>
+      </params>
+      <results>
+        <Results>
+          <bl2seq>
+            <Search>
+              <query-id>pir|AB12|</query-id>
+              <query-len>105</query-len>
+              <hits>
+                <Hit>
+                  <num>1</num>
+                  <description>
+                    <HitDescr>
+                      <id>gb|AB000002.1|</id>
+                      <accession>AB000002</accession>
+                      <title>s1 title</title>
+                    </HitDescr>
+                  </description>
+                  <len>105</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>204.527</bit-score>
+                      <score>519</score>
+                      <evalue>6.69898e-75</evalue>
+                      <identity>99</identity>
+                      <query-from>0</query-from>
+                      <query-to>0</query-to>
+                      <hit-from>0</hit-from>
+                      <hit-to>0</hit-to>
+                      <qseq></qseq>
+                      <hseq></hseq>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+              </hits>
+              <stat>
+                <Statistics>
+                  <hsp-len>16</hsp-len>
+                  <eff-space>15842</eff-space>
+                  <kappa>0.041</kappa>
+                  <lambda>0.267</lambda>
+                  <entropy>0.14</entropy>
+                </Statistics>
+              </stat>
+            </Search>
+            <Search>
+              <query-id>pir|AB12|</query-id>
+              <query-len>105</query-len>
+              <hits>
+                <Hit>
+                  <num>1</num>
+                  <description>
+                    <HitDescr>
+                      <id>gb|AB000002.1|</id>
+                      <accession>AB000002</accession>
+                      <title>s1 title</title>
+                    </HitDescr>
+                  </description>
+                  <len>105</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>204.527</bit-score>
+                      <score>519</score>
+                      <evalue>6.69898e-75</evalue>
+                      <identity>99</identity>
+                      <query-from>0</query-from>
+                      <query-to>0</query-to>
+                      <hit-from>0</hit-from>
+                      <hit-to>0</hit-to>
+                      <qseq></qseq>
+                      <hseq></hseq>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+              </hits>
+              <stat>
+                <Statistics>
+                  <hsp-len>16</hsp-len>
+                  <eff-space>15842</eff-space>
+                  <kappa>0.041</kappa>
+                  <lambda>0.267</lambda>
+                  <entropy>0.14</entropy>
+                </Statistics>
+              </stat>
+            </Search>
+          </bl2seq>
+        </Results>
+      </results>
+    </Report>
+  </report>
+</BlastOutput2>
+</BlastXML2>

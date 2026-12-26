@@ -27,9 +27,9 @@ use rustc_hash::FxHashSet;
 
 use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
-    database_load, formatter_matrix, load_texts_of, prefetch_object, prefetches, read_bioseq,
-    read_bioseq_map, row_keys, BioseqKey, BioseqRecords, LetterCache, LetterEnd, LoadsAt,
-    ObjectInputs, QueryEntry, QueryLetters, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs,
+    database_load, formatter_matrix, load_texts_of, prefetch_object, read_bioseq, read_bioseq_map,
+    row_keys, BioseqKey, BioseqRecords, LetterCache, LetterEnd, LoadsAt, ObjectInputs,
+    PrefetchRead, QueryEntry, QueryLetters, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs,
     SubjectRead, SubjectSource, Subjects, TitlesRead,
 };
 use super::PROGRAM;
@@ -969,6 +969,35 @@ fn report_parts(shape: &ReportShape<'_, '_>, ancillary: Ancillary) -> ReportPart
     }
 }
 
+/// Refuses an archive object that the pairwise report does not write, before any byte of it: a
+/// program that it does not cover, `-subject` sequences with `BL2SEQ_LEGACY` set, a blastn search
+/// with a word threshold and a psiblast round number of 4294967295.
+fn refuse_unwritten(inputs: &ObjectInputs<'_>) -> Result<()> {
+    let program = inputs.options.program;
+    if !covered_program(program) {
+        return Err(refused(UNCOVERED_PROGRAM));
+    }
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:276-282
+    if inputs.database.is_none() && std::env::var_os("BL2SEQ_LEGACY").is_some() {
+        return Err(refused(
+            "-subject sequences and BL2SEQ_LEGACY set (NCBI BLAST+'s legacy bl2seq report, \
+             which LOSAT's search programs refuse too)",
+        ));
+    }
+    if super::search_program::program_type(program).blastn && inputs.formatter.word_threshold != 0 {
+        return Err(refused(
+            "a blastn search with a word threshold, whose epilog line LOSAT's blastn report \
+             does not write",
+        ));
+    }
+    if program == EProgram::PsiBlast && matches!(inputs.iteration, Ok(None)) {
+        return Err(refused(
+            "a psiblast round number of 4294967295, which NCBI BLAST+ reads as no round",
+        ));
+    }
+    Ok(())
+}
+
 /// The object's report (`PrintFormattedOutput` of format 0 after the results are read): the
 /// prolog, the prefetch, each query's report, the epilog. Every refusal comes before the object's
 /// first byte.
@@ -982,17 +1011,8 @@ pub(super) fn print_object(
     sink: &mut dyn ReportSink,
 ) -> Result<()> {
     let options = inputs.options;
-    if !covered_program(options.program) {
-        return Err(refused(UNCOVERED_PROGRAM));
-    }
+    refuse_unwritten(inputs)?;
     let translated = Translated::of(options.program);
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:276-282
-    if inputs.database.is_none() && std::env::var_os("BL2SEQ_LEGACY").is_some() {
-        return Err(refused(
-            "-subject sequences and BL2SEQ_LEGACY set (NCBI BLAST+'s legacy bl2seq report, \
-             which LOSAT's search programs refuse too)",
-        ));
-    }
     let program_type = super::search_program::program_type(options.program);
     let nucleotide = program_type.blastn;
     let protein_subjects = !program_type.subject_nucleotide;
@@ -1001,17 +1021,6 @@ pub(super) fn print_object(
     let psi_task = options.program == EProgram::PsiBlast;
     // The epilog's matrix name is the options' when it is printed (`ObjectInputs::formatter`).
     let values = inputs.formatter;
-    if nucleotide && values.word_threshold != 0 {
-        return Err(refused(
-            "a blastn search with a word threshold, whose epilog line LOSAT's blastn report \
-             does not write",
-        ));
-    }
-    if psi_task && matches!(inputs.iteration, Ok(None)) {
-        return Err(refused(
-            "a psiblast round number of 4294967295, which NCBI BLAST+ reads as no round",
-        ));
-    }
     let formatting = pairwise.formatting;
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:186
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:186-199
@@ -1028,17 +1037,58 @@ pub(super) fn print_object(
         return Err(Refusal::Prefetch(inputs.choice.number).into());
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:168-181
+    // blastn's matrix-only scoring (`m_DisableKAStats`): no description table, RMBlast's report.
+    let matrix_only = nucleotide && values.reward == 0 && values.penalty == 0;
+
     let subject_bioseqs = request.subject.bioseqs();
+    let read = (prefetch_limit.as_ref().ok())
+        .and_then(|limit| PrefetchRead::of(*limit, sets, alignments, inputs.formats()));
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:617-656
+    let view = ReportFormat::from_number(inputs.choice.number)
+        .and_then(PairwiseView::of)
+        .unwrap_or_default();
+    let sort = view.report_sort(formatting.formatting.report_sort());
+    let tblastx = translated == Some(Translated::Tblastx);
+    // The order in which the report reads each query's Seq-aligns: of its lookups (the scope's
+    // replay) and of the hits it reads (`ReadHits`).
+    let order = ReportOrder {
+        ungapped,
+        sort,
+        tblastx,
+    };
+    let aligns = super::tabular::PrefetchAligns {
+        sets,
+        alignments,
+        held: &[],
+        prefetch: read.as_ref(),
+        locations: true,
+        rows: super::tabular::RowIds::Pairwise {
+            descriptions: match matrix_only {
+                true => 0,
+                false => formatting.counts.num_descriptions,
+            },
+            alignments: formatting.counts.num_alignments,
+            order,
+        },
+        cut: inputs.hitlist,
+        headers: None,
+        kept: None,
+        query_bioseqs: None,
+    };
     let queries = super::tabular::object_queries(
         inputs,
         &request.queries,
         &subject_bioseqs,
         PAIRWISE_FORMATS,
+        Some(aligns),
     )?;
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
     }
-    let scope = ScopeBioseqs::of_object(inputs, &queries, &subject_bioseqs, sets, alignments);
+    let mut scope = ScopeBioseqs::of_object(inputs, &queries, &subject_bioseqs, sets, alignments);
+    // The rows' lookups of the `-subject` Bioseqs read the object's scope.
+    scope.replay_subjects(&aligns, PAIRWISE_FORMATS)?;
     let mut subjects = Subjects::default();
     let mut matching = MatchingRuns::default();
 
@@ -1046,25 +1096,12 @@ pub(super) fn print_object(
     // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`).
     // (No maps: the pairwise report refuses a Bioseq declaring 4294967295 letters,
     // `read_bioseq_map`.)
-    let prefetches = prefetch_limit
-        .as_ref()
-        .is_ok_and(|limit| prefetches(*limit, sets));
-    let prefetch = prefetches
-        .then(|| prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None))
+    let prefetch = read
+        .map(|read| prefetch_object(read, sets, alignments, &mut subjects, inputs, &scope, None))
         .transpose()?
         .unwrap_or_default();
     let prefetched = prefetch.loaded;
     let prefetched_subjects = subjects.sources.len();
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:617-656
-    let view = ReportFormat::from_number(inputs.choice.number)
-        .and_then(PairwiseView::of)
-        .unwrap_or_default();
-    let sort = view.report_sort(formatting.formatting.report_sort());
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:168-181
-    // blastn's matrix-only scoring (`m_DisableKAStats`): no description table, RMBlast's report.
-    let matrix_only = nucleotide && values.reward == 0 && values.penalty == 0;
 
     // Each query's Seq-aligns as the report reads them (`PrepareBlastUngappedSeqalign` where the
     // search is ungapped), their subjects and the per-query runs of their subject ids, up to a
@@ -1088,7 +1125,6 @@ pub(super) fn print_object(
     // before the error.
     let mut stopped: Option<(usize, anyhow::Error, bool)> = None;
     let num_descriptions = formatting.counts.num_descriptions;
-    let tblastx = translated == Some(Translated::Tblastx);
     let deferred = (&formatting.counts, sort, tblastx);
     // The hits that NCBI's report reads (its description table, then its alignments): without a
     // sort the first `shown` of each query, the later ones from `unread_from` on.
@@ -1201,9 +1237,7 @@ pub(super) fn print_object(
         // The hits that the report reads (and so loads), known before the lookups.
         let read_hits = ReadHits::of_query(
             &alignments[set.clone()],
-            ungapped && !set.is_empty(),
-            (sort, prefetched),
-            tblastx,
+            (order, prefetched),
             (shown_hits, unread_from),
         );
         for align in iter_set(&alignments[set.clone()], ungapped && !set.is_empty()) {
@@ -5913,9 +5947,10 @@ fn described_by_query(
             Arc::make_mut(subject).set_described_as(Arc::new(record), !query.nucleotide);
             Ok(())
         }
-        Some(Finds::Several) => Err(refused(
-            "a display id that names several query Bioseqs of the request",
-        )),
+        Some(Finds::Several) => Err(refused(&format!(
+            "a display id that names several query Bioseqs of the request, {}",
+            crate::seqid::relation::PICKED_BY_ADDRESS
+        ))),
     }
 }
 
@@ -6898,19 +6933,27 @@ struct ReadHits {
 }
 
 impl ReadHits {
-    /// The hits that the report reads of the Seq-aligns `set` of one query (`iter_set` of
-    /// `set`, `ungapped`), under the sort `sort` (`prefetched`: after the prefetch) and TBLASTX
-    /// (`tblastx`): the first `shown` (`max(-num_descriptions, -num_alignments)`) in the sorted
-    /// order, or without a sort those before `unread_from`.
+    /// The hits that the report reads of the Seq-aligns `set` of one query, in the report's
+    /// order `order` (`prefetched`: after the prefetch): the first `shown`
+    /// (`max(-num_descriptions, -num_alignments)`) in the sorted order, or without a sort those
+    /// before `unread_from`.
     fn of_query(
         set: &[crate::report::serial::asn_types::view::V<'_>],
-        ungapped: bool,
-        (sort, prefetched): (crate::report::hit_sort::ReportSort, bool),
-        tblastx: bool,
+        (order, prefetched): (ReportOrder, bool),
         (shown, unread_from): (usize, usize),
     ) -> Self {
+        let ReportOrder {
+            ungapped,
+            sort,
+            tblastx,
+        } = order;
         let sorted = if sort.sorts() && !prefetched {
-            sorted_read_hits(iter_set(set, ungapped), sort, tblastx, shown)
+            sorted_read_hits(
+                iter_set(set, ungapped && !set.is_empty()),
+                sort,
+                tblastx,
+                shown,
+            )
         } else {
             None
         };
@@ -6946,23 +6989,67 @@ impl ReadHits {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1517-1530
+/// The order in which NCBI's pairwise and query-anchored reports read one query's Seq-aligns
+/// (`PrintOneResultSet`): those of `PrepareBlastUngappedSeqalign` where the search is ungapped
+/// (`ungapped`), sorted where `-sorthits` or `-sorthsps` is above 0 (`sort`, of TBLASTX's
+/// `tblastx`: `SortSeqalignForSortableFormat`, [`sorted_set_hits`]) before the description table
+/// and the alignment display read them. The one order of the hits that the report reads and looks
+/// up ([`ReadHits`]) and of the lookups of the object's scope (`SubjectScope::pairwise_rows`; line
+/// RG-F3 item WKF-L3, review 7 L-1: cell `Sh2_0s`, NCBI BLAST+ 2.17.0 rc 0, twice).
+#[derive(Clone, Copy)]
+pub(super) struct ReportOrder {
+    pub(super) ungapped: bool,
+    pub(super) sort: ReportSort,
+    pub(super) tblastx: bool,
+}
+
+impl ReportOrder {
+    /// The Seq-aligns of the result set `set` in that order; `None` where the report ends in this
+    /// query at its sort or before it ([`sorted_set_hits`]' `None`), before any lookup of its hits.
+    pub(super) fn of_set<'a>(
+        self,
+        set: &[crate::report::serial::asn_types::view::V<'a>],
+    ) -> Option<Vec<ReadAlign<'a>>> {
+        let ungapped = self.ungapped && !set.is_empty();
+        if !self.sort.sorts() {
+            return Some(crate::report::serial::seqalign_read::read_set(
+                set, ungapped,
+            ));
+        }
+        let sorted = sorted_set_hits(iter_set(set, ungapped), self.sort, self.tblastx)?;
+        Some(
+            (sorted.groups.iter().flatten())
+                .map(|&at| sorted.aligns[at])
+                .collect(),
+        )
+    }
+}
+
+/// One query's Seq-aligns under `-sorthits` or `-sorthsps` and the report's sort of their hits
+/// ([`sorted_set_hits`]).
+struct SortedHits<'a> {
+    /// The Seq-aligns in the set's order.
+    aligns: Vec<ReadAlign<'a>>,
+    /// By Seq-align, its run of matching subject ids (its hit) in the set's order.
+    s_idxs: Vec<u32>,
+    /// The hits in the sorted order, each the indices in `aligns` of its Seq-aligns in their
+    /// sorted order (`sorted_order`).
+    groups: Vec<Vec<usize>>,
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1530
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1004-1007
-/// Under `-sorthits` or `-sorthsps`, the hits of one query's Seq-aligns `set` (the runs of their
-/// subject ids, by index) that NCBI's report looks up: its first `shown` in the sorted order
-/// (`max(-num_descriptions, -num_alignments)`; the description table, then the alignments of
-/// the sorted set), in the order of the report's sort (`sorted_order`, of the reads that fail as
-/// the plan notes them, `sorted_std_reads`). A hit that the report never reads is not looked up,
-/// whatever its Seq-aligns hold (scores or a conversion that do not read: line WQA item D63,
-/// review r9m H1 and H2). `None` (every hit read) only where the report ends in the query, whose
-/// stops the planning decides: a Seq-id that does not read, a Disc-seg (line RG-F3 item WKF,
-/// review R-WKF-1 H1), a range that LOSAT does not read, or a sort that does not reach its end.
-fn sorted_read_hits<'a>(
+/// Under `-sorthits` or `-sorthsps`, one query's Seq-aligns `set` and their hits in the order of
+/// the report's sort (`sorted_order`, of the reads that fail as the plan notes them,
+/// `sorted_std_reads`), before any lookup of the planning. `None` only where the report ends in
+/// the query, whose stops the planning decides: a Seq-id that does not read, a Disc-seg (line
+/// RG-F3 item WKF, review R-WKF-1 H1), a range that LOSAT does not read, or a sort that does not
+/// reach its end.
+fn sorted_set_hits<'a>(
     set: impl Iterator<Item = ReadAlign<'a>>,
-    sort: crate::report::hit_sort::ReportSort,
+    sort: ReportSort,
     tblastx: bool,
-    shown: usize,
-) -> Option<Vec<bool>> {
+) -> Option<SortedHits<'a>> {
     let mut aligns = Vec::new();
     let mut s_idxs: Vec<u32> = Vec::new();
     let mut failed = SortFailures::default();
@@ -6990,9 +7077,32 @@ fn sorted_read_hits<'a>(
         sort,
         tblastx,
     })?;
-    let mut read = vec![false; hits as usize];
-    for group in groups.iter().take(shown) {
-        read[s_idxs[group[0]] as usize] = true;
+    Some(SortedHits {
+        aligns,
+        s_idxs,
+        groups,
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1004-1007
+/// Under `-sorthits` or `-sorthsps`, the hits of one query's Seq-aligns `set` (the runs of their
+/// subject ids, by index) that NCBI's report looks up: its first `shown` in the sorted order
+/// (`max(-num_descriptions, -num_alignments)`; the description table, then the alignments of
+/// the sorted set, [`sorted_set_hits`]). A hit that the report never reads is not looked up,
+/// whatever its Seq-aligns hold (scores or a conversion that do not read: line WQA item D63,
+/// review r9m H1 and H2). `None` (every hit read) where the report ends in the query
+/// ([`sorted_set_hits`]' `None`).
+fn sorted_read_hits<'a>(
+    set: impl Iterator<Item = ReadAlign<'a>>,
+    sort: ReportSort,
+    tblastx: bool,
+    shown: usize,
+) -> Option<Vec<bool>> {
+    let sorted = sorted_set_hits(set, sort, tblastx)?;
+    let hits = sorted.s_idxs.last().map_or(0, |&last| last as usize + 1);
+    let mut read = vec![false; hits];
+    for group in sorted.groups.iter().take(shown) {
+        read[sorted.s_idxs[group[0]] as usize] = true;
     }
     Some(read)
 }

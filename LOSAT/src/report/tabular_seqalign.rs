@@ -222,6 +222,39 @@ pub(crate) fn row_scores(align: &ReadAlign<'_>, spec: &TabularSpec) -> Result<Ro
     Ok(out)
 }
 
+impl RowScores {
+    /// The Seq-align's count of identities (`num_ident`), -1 where it has none or no field reads
+    /// the scores.
+    pub(crate) fn num_ident(&self) -> i64 {
+        self.num_ident
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:782-799
+/// Whether the query block's `catch` takes `stop`, an exception of the read of a Std-seg's or
+/// discontinuous segments' own query range (`ReadAlign::row_range`) by the block's coverage
+/// (`x_SetQueryCovSeqalign`, inside the block's `try`).
+fn coverage_caught(stop: &ReadStop) -> bool {
+    matches!(
+        stop,
+        ReadStop::Stop(
+            Stop::Exception(_) | Stop::InvalidSelection { .. } | Stop::Unassigned { .. }
+        )
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:782-799
+/// Whether a row of `align` whose query the scope gives ends at the query block's `catch`
+/// (`RowPlan::leaves`, `bioseqs_found` false), its coverage throwing: a Std-seg or
+/// discontinuous segments without `hsp_percent_coverage` whose query range throws
+/// ([`coverage_caught`]). The object's replay of the rows' lookups reads it
+/// (`blast_formatter::tabular::RowLookups::walk`), [`row_plan`] the same rule.
+pub(crate) fn query_coverage_catches(align: &ReadAlign<'_>) -> bool {
+    matches!(align.variant(), "std" | "disc")
+        && align.named_real("hsp_percent_coverage").is_none()
+        && align.row_range(0).is_err_and(|stop| coverage_caught(&stop))
+}
+
 /// What a row reads of its Seq-align after its scores and ids and before its letters
 /// (`row_plan`): the query's coverage and, where the counts' block opens, the Dense-seg.
 #[derive(Debug)]
@@ -287,9 +320,7 @@ pub(crate) fn row_plan(
         if query_block {
             match query_coverage_per_hsp(align, None, ctx.query_length) {
                 Ok(qcovhsp) => qcovhsp,
-                Err(ReadStop::Stop(
-                    Stop::Exception(_) | Stop::InvalidSelection { .. } | Stop::Unassigned { .. },
-                )) => return Ok(plan(-1, None, true)),
+                Err(stop) if coverage_caught(&stop) => return Ok(plan(-1, None, true)),
                 Err(other) => return Err(other),
             }
         } else {

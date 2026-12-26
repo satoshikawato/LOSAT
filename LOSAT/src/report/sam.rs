@@ -460,6 +460,86 @@ impl Rendered {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:54-65
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1430
+/// A record of one query as the default mode's sort reads it (`x_Print` with `m_refRow` 1:
+/// `list::sort` by `SortHspByMasterStartAscending`, before the formatter makes any record): the
+/// lesser of `GetSeqStart` and `GetSeqStop` of its query row (`None`: the row is empty, and
+/// `GetSeqStop` throws), and its e-value (`GetAlnScores`, which the comparator reads for two
+/// records of the same start only; `None` where it does not read). [`MasterStart::order`] is the
+/// one order of those records: of the records that `SamDocument::query_aligns` writes (its check
+/// of the scores, [`sort_reads_unread_scores`], and `add_rows`' sort, [`master_start_cmp`]), and
+/// of the lookups that NCBI's formatter makes record by record, which blast_formatter's scope
+/// replays (`sam_archive::record_order`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct MasterStart {
+    pub(crate) start: Option<i32>,
+    pub(crate) evalue: Option<f64>,
+}
+
+impl MasterStart {
+    /// The record of an archive's Seq-align whose Dense-seg reads as `dense_seg` (a Dense-diag
+    /// Seq-align's Dense-diags joined, `CreateDensegFromDendiag`) and whose e-value is `evalue`:
+    /// its start as `SamDocument::query_aligns` renders the record (`query_row_start` of its
+    /// segments, without range offsets); `segments` is a reused buffer.
+    pub(crate) fn of_archive(
+        dense_seg: &PairDenseg,
+        evalue: Option<f64>,
+        segments: &mut Segments,
+    ) -> Self {
+        segments.set_dense_seg(dense_seg);
+        MasterStart {
+            start: query_row_start(segments, 0, true),
+            evalue,
+        }
+    }
+
+    /// The order of the default mode's sort of one query's records `records` (by index, `list::sort`
+    /// is stable; fewer than two are never compared), `None` where the sort throws: it compares a
+    /// record whose scores do not read with one of its own start, or a record's query row is
+    /// empty. The report then ends in that query, before its first record.
+    pub(crate) fn order(records: &[MasterStart]) -> Option<Vec<usize>> {
+        let mut order: Vec<usize> = (0..records.len()).collect();
+        if records.len() < 2 {
+            return Some(order);
+        }
+        let keys = || {
+            records
+                .iter()
+                .map(|record| (record.start, record.evalue.is_some()))
+        };
+        if sort_reads_unread_scores(keys) || records.iter().any(|record| record.start.is_none()) {
+            return None;
+        }
+        order.sort_by(|&a, &b| {
+            let key = |at: usize| (records[at].start, records[at].evalue.unwrap_or(-1.0));
+            master_start_cmp(key(a), key(b))
+        });
+        Some(order)
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1430
+/// Whether the default mode's sort of one query's records (two or more), each `(start, whether
+/// its scores read)` of `records` ([`MasterStart`]), reads scores that do not read: the
+/// comparator reads the scores (`GetAlnScores`) of two records of the same start only, and a
+/// sorted list compares each record with a neighbour of its own start where it has one.
+fn sort_reads_unread_scores<I>(records: impl Fn() -> I) -> bool
+where
+    I: Iterator<Item = (Option<i32>, bool)>,
+{
+    records()
+        .any(|(start, read)| !read && records().filter(|&(other, _)| other == start).count() >= 2)
+}
+
+/// `SortHspByMasterStartAscending` of two records, each `(start, e-value)` ([`MasterStart`]; an
+/// e-value that does not read is never compared, [`sort_reads_unread_scores`]): by start, then by
+/// e-value for the same start.
+fn master_start_cmp(a: (Option<i32>, f64), b: (Option<i32>, f64)) -> std::cmp::Ordering {
+    a.0.cmp(&b.0)
+        .then(a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+}
+
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:235-237
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1408-1409
 /// `CDense_seg::GetSeqStop(): Row is empty` thrown when `SortHspByMasterStartAscending` sorts
@@ -629,25 +709,15 @@ impl SamDocument {
                 scratch.rows.last_mut().expect("a row was rendered").subject = align.subject;
             }
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1430
-            // The comparator reads the scores (`GetAlnScores`) of two records of the same start
-            // only; a sorted list of two or more compares each record with a neighbour of its own
-            // start where it has one.
+            // Where the sort compares a record whose scores do not read (`MasterStart::order`),
+            // nothing is added.
             if !self.spec.subject_as_reference && scratch.rows.len() >= 2 {
-                let unread = |row: &Rendered, align: &SamAlign<'_>| {
-                    align.sort_evalue.is_none()
-                        && scratch
-                            .rows
-                            .iter()
-                            .filter(|other| other.start == row.start)
-                            .count()
-                            >= 2
+                let records = || {
+                    (scratch.rows.iter())
+                        .zip(aligns)
+                        .map(|(row, align)| (row.start, align.sort_evalue.is_some()))
                 };
-                if scratch
-                    .rows
-                    .iter()
-                    .zip(aligns)
-                    .any(|(row, align)| unread(row, align))
-                {
+                if sort_reads_unread_scores(records) {
                     return Ok(false);
                 }
             }
@@ -709,14 +779,10 @@ impl SamDocument {
             if scratch.rows.iter().any(|row| row.start.is_none()) {
                 return Err(crate::cli::NativeError::exception(&dense_seg_empty_row_stop()).into());
             }
-            // `list::sort` is stable.
-            scratch.rows.sort_by(|a, b| {
-                a.start.cmp(&b.start).then(
-                    a.evalue
-                        .partial_cmp(&b.evalue)
-                        .unwrap_or(std::cmp::Ordering::Equal),
-                )
-            });
+            // `list::sort` is stable (`MasterStart`).
+            scratch
+                .rows
+                .sort_by(|a, b| master_start_cmp((a.start, a.evalue), (b.start, b.evalue)));
         }
         if !self.spec.subject_as_reference && !scratch.rows.is_empty() {
             self.list_reference(query, &mut scratch.name);

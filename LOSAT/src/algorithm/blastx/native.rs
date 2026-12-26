@@ -687,11 +687,6 @@ fn run_inner(
         }
         options.rpstblastn = Some(search);
     }
-    // LOSAT_X_DBIDXREAD acts on a database's index files only; the new side is marked where a
-    // volume is opened (`seqdb::Volume::open`).
-    if database.is_none() && crate::seqdb::x_dbidxread() != crate::seqdb::XDbIdxRead::Off {
-        crate::utils::xreach::x_reach!("LOSAT_X_DBIDXREAD", false);
-    }
     let pairwise_database = database
         .as_ref()
         .map(|database| database.pairwise_database_masked(options.db_mask.as_ref()));

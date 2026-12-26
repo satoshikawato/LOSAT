@@ -187,7 +187,7 @@ fn the_calls_of_a_held_pool_search_on_its_one_pool_thread() {
     let mut held = HeldPool::new(2, "test");
     assert!(held.thread.is_none(), "no thread before the first call");
     let calls: Vec<_> = (0..3)
-        .map(|_| held.handle().run(|| search_pool_here(2)).unwrap())
+        .map(|_| held.handle(None).run(|| search_pool_here(2)).unwrap())
         .collect();
     assert_ne!(calls[0].0, 0, "the call searches on a pool");
     assert_ne!(
@@ -198,7 +198,7 @@ fn the_calls_of_a_held_pool_search_on_its_one_pool_thread() {
     assert!(calls.iter().all(|call| *call == calls[0]), "{calls:?}");
     // The pool thread keeps a sender until it ends.
     let (keep, kept) = std::sync::mpsc::channel();
-    held.handle()
+    held.handle(None)
         .run(|| KEEP.with(|slot| *slot.borrow_mut() = Some(keep)))
         .unwrap();
     assert_eq!(kept.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
@@ -218,7 +218,7 @@ fn a_held_pool_of_one_thread_runs_its_calls_in_place() {
     let mut held = HeldPool::new(1, "test");
     let caller = std::thread::current().id();
     let ran = held
-        .handle()
+        .handle(None)
         .run(|| {
             with_search_pool(1, "test", |search| {
                 assert!(!search.enabled());
@@ -234,7 +234,7 @@ fn a_held_pool_of_one_thread_runs_its_calls_in_place() {
 
 // No NCBI counterpart (scheduling only; `HeldPool`, `MainDiag`): each run has its own diagnostic
 // stream (cited at `ncbi_exception::COMMAND_LINE`).
-/// Two calls of one held pool, each entered in a run of its own: what a worker of the pool posts
+/// Two calls of one held pool, each with the stream of a run of its own: what a worker of the pool posts
 /// goes to its call's stream, not the other's.
 #[test]
 #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
@@ -244,8 +244,7 @@ fn the_workers_of_a_held_pool_post_to_each_calls_stream() {
     let first: std::sync::Arc<MainDiag> = Default::default();
     let second: std::sync::Arc<MainDiag> = Default::default();
     {
-        let _run = MainDiag::enter(Some(first.clone()));
-        held.handle()
+        held.handle(Some(first.clone()))
             .run(|| {
                 rayon::broadcast(|context| {
                     if context.index() != 0 {
@@ -260,9 +259,8 @@ fn the_workers_of_a_held_pool_post_to_each_calls_stream() {
         "the worker posted to the first call's stream"
     );
     {
-        let _run = MainDiag::enter(Some(second.clone()));
         let failed = held
-            .handle()
+            .handle(Some(second.clone()))
             .run(|| rayon::broadcast(|_| main_diag_failbit()))
             .unwrap();
         assert_eq!(
@@ -282,15 +280,18 @@ fn the_workers_of_a_held_pool_post_to_each_calls_stream() {
 #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
 fn a_panic_of_a_held_pools_call_resumes_in_the_caller_and_the_next_call_works() {
     let mut held = HeldPool::new(2, "test");
-    let before = held.handle().run(|| search_pool_here(2)).unwrap();
+    let before = held.handle(None).run(|| search_pool_here(2)).unwrap();
     let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        held.handle()
+        held.handle(None)
             .run::<_, ()>(|| panic!("batch panic"))
             .unwrap()
     }))
     .unwrap_err();
     assert_eq!(failed.downcast_ref::<&str>(), Some(&"batch panic"));
-    assert_eq!(held.handle().run(|| search_pool_here(2)).unwrap(), before);
+    assert_eq!(
+        held.handle(None).run(|| search_pool_here(2)).unwrap(),
+        before
+    );
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-188
@@ -305,7 +306,7 @@ fn a_held_pools_call_from_a_rayon_worker_fails_as_a_search() {
         .unwrap();
     let (call, search) = outer.install(|| {
         (
-            held.handle().run(|| ()).unwrap_err().to_string(),
+            held.handle(None).run(|| ()).unwrap_err().to_string(),
             with_search_pool(2, "test", |_| Ok(()))
                 .unwrap_err()
                 .to_string(),

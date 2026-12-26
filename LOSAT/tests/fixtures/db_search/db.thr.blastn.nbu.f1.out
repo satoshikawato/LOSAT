@@ -1,0 +1,96 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: ndo5_same; nds5; npig1
+           3 sequences; 1,080 total letters
+
+
+
+Query= qa query A
+
+Length=60
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+PIG:x001 other query                                                  111     1e-29
+
+
+
+qa    1   CGTTGTCGTAAACATTGGGATTGGTATCGTCAGTGGTGTGCTGCTGATAAAAAAGATCTG  60
+x001  1   ............................................................  60
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 53703
+
+
+Query= PIG:x001 other query
+
+Length=360
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+PIG:x001 other query                                                  665     0.0  
+
+
+
+x001  1    CGTTGTCGTAAACATTGGGATTGGTATCGTCAGTGGTGTGCTGCTGATAAAAAAGATCTG  60
+x001  1    ............................................................  60
+
+x001  61   AATACCCGTCCGATGAGCGGTAGCAATAGCGAACAGAGCCCGAAATATCGTCATGATAGC  120
+x001  61   ............................................................  120
+
+x001  121  ACCATTGGTGATATTCCGTGGTGGGGTCTGAAATGGTATGAATGGGATGAAGTGAGCTGG  180
+x001  121  ............................................................  180
+
+x001  181  TGTCTGGCTTGGTATTTTAGCTATGGTCAGACCGGTTTTGATTTTATTAGCGTGTTTGAA  240
+x001  181  ............................................................  240
+
+x001  241  GAAGTGGCTCAGTATACCATTCGTATGATTCATTGGAAAACCCCGACCGCTAATCAGCAG  300
+x001  241  ............................................................  300
+
+x001  301  GAAAATCATGTGCATATTTTTGGTAAATTTGCTAAAGGTGCTCTGGCTGATTTTTGTGTG  360
+x001  301  ............................................................  360
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 363312
+
+
+  Database: ndo5_same
+    Posted date:  Nov 17, 2026  10:55 PM
+  Number of letters in database: 360
+  Number of sequences in database:  1
+
+  Database: nds5
+    Posted date:  Nov 17, 2026  10:55 PM
+  Number of letters in database: 360
+  Number of sequences in database:  1
+
+  Database: npig1
+    Posted date:  Nov 17, 2026  10:55 PM
+  Number of letters in database: 360
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

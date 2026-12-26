@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "aQ",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "aQ.faa",
+  "number-of-letters": 20,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-23T13:29:00",
+  "number-of-volumes": 1,
+  "bytes-total": 291,
+  "bytes-to-cache": 102,
+  "files": [
+    "aQ.phr",
+    "aQ.pin",
+    "aQ.pog",
+    "aQ.psd",
+    "aQ.psi",
+    "aQ.psq"
+  ]
+}

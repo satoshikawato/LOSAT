@@ -2669,6 +2669,38 @@ fn scopes_of(program: &'static str, batches: &[&[u8]]) -> super::QueryScopes {
     scopes
 }
 
+/// `query_warnings::IdentityReset::of_call`: the state of the batch that IDENTITY's reset warns,
+/// from its valid queries and whether NCBI searches it (`skipped`). A read past its earlier
+/// record's end and a record without letters have messages of their own, so they are not queries
+/// whose parameters could not be computed; a query after the batch (`warned`) does not count, and
+/// without a repeat nothing is read.
+#[test]
+fn the_state_of_identitys_reset_follows_the_batchs_valid_queries() {
+    use crate::report::query_warnings::IdentityReset::{self, *};
+    let scopes = scopes_of("BLASTP", &[b">q1\nMK\n>q1\nMKV\n>q3\nXX\n>q4\n"]);
+    let of = |warned: usize, valid: [bool; 4]| {
+        let skipped = warned > 0 && valid[..warned].iter().all(|valid| !valid);
+        let scopes = super::run_scopes(Some(&scopes));
+        IdentityReset::of_call(warned, &valid, skipped, scopes, |query| query == 3)
+    };
+    assert_eq!(of(0, [true, false, true, false]), None);
+    assert_eq!(of(4, [true, false, true, false]), Some(Searched));
+    assert_eq!(
+        of(4, [true, false, false, false]),
+        Some(SearchedWithInvalid)
+    );
+    assert_eq!(of(2, [true, false, false, false]), Some(Searched));
+    assert_eq!(of(4, [false; 4]), Some(Skipped));
+    assert_eq!(of(2, [false, false, true, false]), Some(Skipped));
+    let unread = |_: usize| -> bool { panic!("no query is read") };
+    let single = scopes_of("BLASTP", &[b">q1\nXX\n>q2\nMK\n"]);
+    for scopes in [None, Some(&single)] {
+        let of =
+            IdentityReset::of_call(2, &[false, true], false, super::run_scopes(scopes), unread);
+        assert_eq!(of, Some(Searched));
+    }
+}
+
 /// The batch that fails NCBI's set-up (a repeat read past its earlier record's end, alone or
 /// beside empty records) puts its repeats in the request that the program writes before its stop,
 /// and the number of its searched queries: `view_failing_batch`. Another refusal comes before the
@@ -2882,6 +2914,60 @@ fn a_repeats_view_keeps_its_own_lower_case_runs_beside_the_earlier_records_lette
     assert_eq!(view.seq(), b"mkVLamk");
     let source = view.source.as_deref().unwrap();
     assert!(source.uncut_letters().is_none() && source.own_runs().is_none());
+}
+
+// NCBI BLAST+ 2.17.0 `blastn -db <db> -query <file> -parse_deflines -outfmt 11` of `>rq:10-40 t`
+// and a later `>lcl|Query_1 x` (probe U11J of line RG-XT unit U11, 2026-12-24; row
+// `db.pd.blastn.range.rep.11`): the archive's Bioseq of the second query is the first's, with the
+// Seq-hist alignment that the first's range gave it. A repeat's view takes the earlier record's
+// mark of that alignment with its ids (`BelievedIds::hist`), and keeps it once cut (`-query_loc`)
+// or split (`RecordSource::without_uncut`); a reader that keeps no deflines marks neither record.
+#[test]
+fn a_repeats_view_takes_the_seq_hist_mark_of_its_earlier_record() {
+    use super::RepeatQuery;
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    use crate::report::archive::requests::RequestRecord;
+    use crate::report::serial::encoder::Encoder;
+    let repeat = RepeatQuery {
+        past_end: None,
+        first_input: 0,
+        first_length: 8,
+    };
+    for keep_defline in [true, false] {
+        let config = ReaderConfig::query("BLASTN", false, false)
+            .with_parse_deflines(true)
+            .with_defline(keep_defline);
+        let fasta: &[u8] = b">rq:10-40 t\nACGTACGT\n>lcl|Query_1 x\nACGTACGT\n";
+        let mut records = read_all(
+            &mut FastaInputSource::from_bytes(fasta, config),
+            &mut |_| Ok(()),
+        )
+        .unwrap();
+        let mut view = records.pop().unwrap();
+        let first = records.pop().unwrap();
+        assert_eq!(first.archive_hist(), keep_defline);
+        assert!(!view.archive_hist());
+        repeat.set_up_view(&mut view, &first, true);
+        assert_eq!(view.title, b"t");
+        assert_eq!(view.archive_hist(), keep_defline, "{keep_defline}");
+        if !keep_defline {
+            continue;
+        }
+        assert_eq!(view.archive_defline(), Some(&b">rq:10-40 t"[..]));
+        let mut buf = Vec::new();
+        let mut enc = crate::report::serial::asn_text::AsnTextEncoder::new(&mut buf);
+        crate::report::archive::bioseq::write_bioseq(&mut enc, &view.bioseq(false));
+        assert_eq!(enc.error(), None);
+        let written: String = String::from_utf8(buf).unwrap().split_whitespace().collect();
+        assert!(
+            written.contains(
+                r#"hist{assembly{{typepartial,dim2,segsdenseg{dim2,numseg1,ids{localstr"Query_1",localstr"rq"},starts{0,9},lens{31}}}}}"#
+            ),
+            "{written}"
+        );
+        assert!(view.cut(1, 4).archive_hist());
+        assert!(view.source.as_deref().unwrap().without_uncut().hist());
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:462-463

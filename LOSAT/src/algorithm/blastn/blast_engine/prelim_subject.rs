@@ -1262,7 +1262,8 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
             // `MAX_DBSEQ_LEN` letters), so its instance takes `max_in_flight` chunks as they
             // come; a hard-masked subject's (`HARD`) are partitioned by `next_chunk_batch`.
             let max_in_flight = num_threads.max(1) * 2;
-            let mut chunk_batch: Vec<SubjectChunk> = Vec::with_capacity(max_in_flight);
+            let mut chunk_batch = std::mem::take(&mut subject_scratch.chunk_batch);
+            chunk_batch.reserve(max_in_flight);
             let mut job_ends: Vec<usize> = Vec::new();
             let mut kept: Option<SubjectChunk> = None;
             let mut done = false;
@@ -1513,6 +1514,12 @@ pub(super) fn collect_subject_prelim<const UNGAPPED: bool, const HARD: bool>(
                 if done {
                     break;
                 }
+            }
+            // The buffer goes back to the scratch for the next subject, so that a database's
+            // sequences take no heap for it; a hard-masked subject's can hold a chunk per range.
+            if !HARD {
+                chunk_batch.clear();
+                subject_scratch.chunk_batch = chunk_batch;
             }
         }
         #[cfg(any(

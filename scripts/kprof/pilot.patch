@@ -1,0 +1,985 @@
+diff --git a/LOSAT/src/algorithm/blastp/blast_engine.rs b/LOSAT/src/algorithm/blastp/blast_engine.rs
+index b9767ef78fde3fcad2bdcf115d7806cb0f9eaa3d..e54cf169f8878f486a683debb9e294357827dd8b 100644
+--- a/LOSAT/src/algorithm/blastp/blast_engine.rs
++++ b/LOSAT/src/algorithm/blastp/blast_engine.rs
+@@ -13385,6 +13385,8 @@ fn search_call<'a>(
+     // of it, during the block before it (`blast_engine/x_lookup_ahead.rs`); else encoded by
+     // `query_frames_of` and built by `call_lookup` (`blast_engine/call_setup.rs`).
+     let mut x_prebuilt = x_ahead.take_prebuilt(query_records);
++    // No NCBI counterpart. The builder consumes this option.
++    let deadline_prebuilt = x_prebuilt.is_some();
+     let query_frames_held = call_setup::query_frames_of(&call_in, &mut x_prebuilt);
+     let query_frames: &[Vec<QueryFrame>] = &query_frames_held;
+     if let Some(timing) = timing.as_ref() {
+@@ -13689,6 +13691,48 @@ fn search_call<'a>(
+         ))]
+         blastp_num_threads,
+     };
++    // No NCBI counterpart. LOSAT_TIMING counts occupied array bytes, not allocator capacity.
++    if timing_enabled
++        && database.is_some()
++        && x_blocks.is_none()
++        && reads
++        && contexts.iter().any(|ctx| ctx.is_valid)
++    {
++        use std::mem::size_of_val;
++        let (kind, bits, span, bytes) = match &lookup {
++            BlastpRuntimeLookup::Aa16(t) => (
++                "aa",
++                16,
++                t.query_length as usize,
++                size_of_val(&t.backbone[..])
++                    + size_of_val(&t.overflow[..])
++                    + size_of_val(&t.pv[..]),
++            ),
++            BlastpRuntimeLookup::Aa(t) => (
++                "aa",
++                32,
++                t.query_length as usize,
++                size_of_val(&t.backbone[..])
++                    + size_of_val(&t.overflow[..])
++                    + size_of_val(&t.pv[..]),
++            ),
++            BlastpRuntimeLookup::Compressed(t) => (
++                "compressed",
++                32,
++                total_query_span as usize,
++                size_of_val(&t.backbone[..])
++                    + size_of_val(&t.overflow_cells[..])
++                    + size_of_val(&t.pv[..]),
++            ),
++            BlastpRuntimeLookup::CompressedFlat(t) => (
++                "flat",
++                32,
++                total_query_span as usize,
++                size_of_val(&t.starts[..]) + size_of_val(&t.hits[..]) + size_of_val(&t.pv[..]),
++            ),
++        };
++        eprintln!("[TABLE] q={} span={span} bits={bits} lut_bytes={bytes} diag={} prebuilt={deadline_prebuilt} next={} threshold={} window={} word={} kind={kind}",query_ids.len(),diag_mask+1,x_ahead.x_starts_next(),args.threshold,window,word_size);
++    }
+     let prelim_run::PrelimOutcome {
+         rps_gapped_k,
+         rps_multi_volume,
+diff --git a/LOSAT/src/algorithm/blastp/blast_engine/prelim_kernel.rs b/LOSAT/src/algorithm/blastp/blast_engine/prelim_kernel.rs
+index 40526a9a2d3fbf8122dc89a870813a401ee0e5ae..de6db066e1dc239eae8c22b162830acad69557bd 100644
+--- a/LOSAT/src/algorithm/blastp/blast_engine/prelim_kernel.rs
++++ b/LOSAT/src/algorithm/blastp/blast_engine/prelim_kernel.rs
+@@ -604,7 +604,9 @@ impl BlastpPrelimKernel<'_> {
+                     match &lookup {
+                         BlastpRuntimeLookup::Aa(aa_lookup) if x_sent.is_some() => {
+                             let (sent_query, sent_subject) = x_sent.expect("checked");
+-                            blastp::x_seed_fused::x_scan_two_hit(
++                            blastp::x_seed_fused::x_deadline::scan(
++                                false,
++                                false,
+                                 aa_lookup,
+                                 subject_sequence,
+                                 subject.aa_len,
+@@ -618,7 +620,9 @@ impl BlastpPrelimKernel<'_> {
+                         }
+                         BlastpRuntimeLookup::Aa16(aa_lookup) if x_sent.is_some() => {
+                             let (sent_query, sent_subject) = x_sent.expect("checked");
+-                            blastp::x_seed_fused::x_scan_two_hit(
++                            blastp::x_seed_fused::x_deadline::scan(
++                                false,
++                                false,
+                                 aa_lookup,
+                                 subject_sequence,
+                                 subject.aa_len,
+@@ -630,19 +634,25 @@ impl BlastpPrelimKernel<'_> {
+                                 x_candidate_sent!(sent_query, sent_subject),
+                             )
+                         }
+-                        BlastpRuntimeLookup::Aa(aa_lookup) => blastp::x_seed_fused::x_scan_two_hit(
+-                            aa_lookup,
+-                            subject_sequence,
+-                            subject.aa_len,
+-                            &mut scratch.diag_array,
+-                            diag_mask,
+-                            subject_diag_offset,
+-                            window,
+-                            word_size,
+-                            x_candidate,
+-                        ),
++                        BlastpRuntimeLookup::Aa(aa_lookup) => {
++                            blastp::x_seed_fused::x_deadline::scan(
++                                false,
++                                false,
++                                aa_lookup,
++                                subject_sequence,
++                                subject.aa_len,
++                                &mut scratch.diag_array,
++                                diag_mask,
++                                subject_diag_offset,
++                                window,
++                                word_size,
++                                x_candidate,
++                            )
++                        }
+                         BlastpRuntimeLookup::Aa16(aa_lookup) => {
+-                            blastp::x_seed_fused::x_scan_two_hit(
++                            blastp::x_seed_fused::x_deadline::scan(
++                                false,
++                                false,
+                                 aa_lookup,
+                                 subject_sequence,
+                                 subject.aa_len,
+@@ -690,6 +700,9 @@ impl BlastpPrelimKernel<'_> {
+             });
+         } else if args.window_size != 0 {
+             let x_candidate = x_candidate_of!(extend_two_hit_blosum62);
++            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:502-606
++            // D is confined to the original gapped, unmasked database scan.
++            let d_task = args.db.is_some() && !args.ungapped && args.threshold == 11.0;
+             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:555-568
+             let x_sent = match (&x_ungap_sent, &lookup) {
+                 (Some(sent_query), BlastpRuntimeLookup::Aa(aa_lookup)) => {
+@@ -743,7 +756,9 @@ impl BlastpPrelimKernel<'_> {
+                     x_candidate,
+                 );
+             } else if let Some((sent_query, sent_subject, aa_lookup)) = x_sent16 {
+-                blastp::x_seed_fused::x_scan_two_hit(
++                blastp::x_seed_fused::x_deadline::scan(
++                    !chunk && args.db_mask_resolved.is_none(),
++                    d_task,
+                     aa_lookup,
+                     subject_sequence,
+                     subject.aa_len,
+@@ -755,7 +770,9 @@ impl BlastpPrelimKernel<'_> {
+                     x_candidate_sent!(sent_query, sent_subject),
+                 );
+             } else if let Some((sent_query, sent_subject, aa_lookup)) = x_sent {
+-                blastp::x_seed_fused::x_scan_two_hit(
++                blastp::x_seed_fused::x_deadline::scan(
++                    !chunk && args.db_mask_resolved.is_none(),
++                    d_task,
+                     aa_lookup,
+                     subject_sequence,
+                     subject.aa_len,
+@@ -768,7 +785,9 @@ impl BlastpPrelimKernel<'_> {
+                 );
+             } else {
+                 match &lookup {
+-                    BlastpRuntimeLookup::Aa(aa_lookup) => blastp::x_seed_fused::x_scan_two_hit(
++                    BlastpRuntimeLookup::Aa(aa_lookup) => blastp::x_seed_fused::x_deadline::scan(
++                        !chunk && args.db_mask_resolved.is_none(),
++                        d_task,
+                         aa_lookup,
+                         subject_sequence,
+                         subject.aa_len,
+@@ -780,7 +799,9 @@ impl BlastpPrelimKernel<'_> {
+                         x_candidate,
+                     ),
+                     // EXPERIMENT (LOSAT_X_BPLK16): the same loop on the table of 16-bit hits.
+-                    BlastpRuntimeLookup::Aa16(aa_lookup) => blastp::x_seed_fused::x_scan_two_hit(
++                    BlastpRuntimeLookup::Aa16(aa_lookup) => blastp::x_seed_fused::x_deadline::scan(
++                        !chunk && args.db_mask_resolved.is_none(),
++                        d_task,
+                         aa_lookup,
+                         subject_sequence,
+                         subject.aa_len,
+diff --git a/LOSAT/src/algorithm/blastp/kappa.rs b/LOSAT/src/algorithm/blastp/kappa.rs
+index 701b976a76117042829ad7d895dd4834ba3039e0..fd662628538e93b4ed160f17060cd7867845746d 100644
+--- a/LOSAT/src/algorithm/blastp/kappa.rs
++++ b/LOSAT/src/algorithm/blastp/kappa.rs
+@@ -1905,19 +1905,48 @@ pub(crate) fn x_newton_lanes_prefetch_matches(
+             head,
+             redo_align_params.near_identical_cutoff,
+         );
+-        let range = build_subject_range_data(
+-            &matching_seq,
+-            &window.subject_range,
+-            &query_info.seq,
+-            &window.query_range,
+-            query_info.words.as_deref(),
+-            head,
+-            near_identical,
+-            true,
+-            redo_align_params,
+-            Some(&mut *subject_range_cache),
+-        );
+-        let subject_composition = x_whole_subject_composition(&range);
++        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1626-1637,1677-1709
++        // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:800-812,934-936
++        // This look-ahead reads just the full lengths and masked composition. When the first
++        // alignment needs no identity test, the SEG cache already holds exactly that input.
++        // The actual callback still applies U correction, sentinels and masks to private data.
++        static PREF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++        let cached = if *PREF.get_or_init(|| std::env::var("LOSAT_X_KPREF").as_deref() == Ok("1"))
++            && !near_identical
++            && window.subject_range.begin == 0
++            && window.subject_range.end == matching_seq.length
++            && window.query_range.begin == 0
++            && window.query_range.end == query_info.seq.length
++        {
++            subject_range_cache
++                .get(&matching_seq, &window.subject_range)
++                .and_then(|v| v.x_composition)
++        } else {
++            None
++        };
++        let (subject_composition, query_len, subject_len) = if let Some(comp) = cached {
++            record_blastp_kappa_range_event(&BLASTP_KAPPA_SUBJECT_SEG_CACHE_HITS);
++            (comp.0.clone(), query_info.seq.length, matching_seq.length)
++        } else {
++            let range = build_subject_range_data(
++                &matching_seq,
++                &window.subject_range,
++                &query_info.seq,
++                &window.query_range,
++                query_info.words.as_deref(),
++                head,
++                near_identical,
++                true,
++                redo_align_params,
++                Some(&mut *subject_range_cache),
++            );
++            let subject_composition = x_whole_subject_composition(&range);
++            (
++                subject_composition,
++                range.query.length,
++                range.subject.length,
++            )
++        };
+         if query_info.composition.num_true_amino_acids == 0
+             || subject_composition.num_true_amino_acids == 0
+         {
+@@ -1926,9 +1955,9 @@ pub(crate) fn x_newton_lanes_prefetch_matches(
+         if let Some(input) = x_newton_input(
+             &redo_align_params.matrix_info,
+             &query_info.composition,
+-            range.query.length,
++            query_len,
+             &subject_composition,
+-            range.subject.length,
++            subject_len,
+             redo_align_params.compo_adjust_mode,
+             composition_workspace,
+             &mut shared_q,
+diff --git a/LOSAT/src/algorithm/blastp/x_deadline.rs b/LOSAT/src/algorithm/blastp/x_deadline.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..c16b009437b11c90c8b6cc63c1dba5dc2d7c824f
+--- /dev/null
++++ b/LOSAT/src/algorithm/blastp/x_deadline.rs
+@@ -0,0 +1,460 @@
++//! Opt-in BLASTP experiment. The stored coordinate is T-W, in a signed
++//! 31-bit field. Thus ordinary entries (including 0 and -W) and the input of
++//! every callback already have the native representation. Only a callback
++//! which sets the flag needs a conversion. No lookup offsets are narrowed.
++//!
++//! A different mode can see this ring only at a whole-subject boundary.
++//! The next base is at least previous base + length + W, or a cleared ring.
++//! Even a stale suppression in either encoding is expired then. Masked walks
++//! with nonmonotone offsets are excluded, including their unmasked subjects.
++// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:87-173
++// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:57-61
++use super::*;
++
++// BLASTP-only subset of LOSAT e1e1e4e8014e98844135e0ecf9e9420329d10ba5.
++// No NCBI counterpart. The cached choice is exclusive, including the compressed scans.
++#[derive(Clone, Copy, PartialEq, Eq)]
++enum Trial {
++    Off,
++    Ga,
++    D,
++}
++
++#[inline]
++fn selected() -> Trial {
++    static MODE: std::sync::OnceLock<Trial> = std::sync::OnceLock::new();
++    *MODE.get_or_init(|| match std::env::var("LOSAT_X_DEADLINE").as_deref() {
++        Ok("ga") => Trial::Ga,
++        Ok("d") => Trial::D,
++        _ => Trial::Off,
++    })
++}
++
++#[inline]
++pub(crate) fn gd_amino() -> bool {
++    selected() == Trial::Ga
++}
++
++// No NCBI counterpart. Log the first occurrence of each D decision.
++#[inline]
++fn d_route<const I: usize>(mode: XDiagMode) {
++    static SEEN: [std::sync::Once; 5] = [const { std::sync::Once::new() }; 5];
++    SEEN[I].call_once(|| {
++        if std::env::var("LOSAT_TIMING").as_deref() == Ok("1") {
++            let path = [
++                "active",
++                "mask-chunk-or-matrix",
++                "task",
++                "shape-or-range",
++                "cpu-or-dispatch",
++            ][I];
++            eprintln!("[TIMING] blastp_d: {path} mode={}", mode.name());
++        }
++    });
++}
++
++// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552,596-606
++#[inline]
++fn d_fits(offset: i32, n: usize, window: i32, word: i32) -> bool {
++    word == 3
++        && window == 40
++        && offset >= window
++        && (3..=5_000_000).contains(&n)
++        && XHitBf::fits(offset, n, window, word)
++}
++
++// No NCBI counterpart. Report a path just once in a diagnostic invocation.
++#[inline]
++pub(crate) fn route<const I: usize>() {
++    static SEEN: [std::sync::Once; 5] = [const { std::sync::Once::new() }; 5];
++    SEEN[I].call_once(|| {
++        if std::env::var("LOSAT_TIMING").as_deref() == Ok("1") {
++            let path = ["avx2-stored", "avx2-native", "scalar", "flat", "compressed"][I];
++            eprintln!("[TIMING] blastp_ga: {path}");
++        }
++    });
++}
++
++// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:87-173
++// Require a positive two-hit window, a valid word and headroom in the
++// signed 31-bit field even after an extension. Check the entire walk.
++#[inline]
++pub(crate) fn gd_fits(offset: i32, n: usize, word: i32, window: i32) -> bool {
++    (2..=7).contains(&word)
++        && window > word
++        && offset >= window
++        && n >= word as usize
++        && n < (1usize << 30)
++        && i64::from(offset) + n as i64 + 2 * i64::from(window) < (1i64 << 30)
++}
++
++// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-606
++// BIASED: stored coordinate T-W. NATIVE: represent the same predicate by
++// shifting the comparison threshold for a suppressed hit. This version can
++// share a live ring with unmodified walkers. A candidate is always native.
++#[inline(always)]
++fn gd_transition<const BIASED: bool>(raw: u32, h: i32, word: i32, window: i32) -> (u32, bool) {
++    let last = ((raw << 1) as i32) >> 1;
++    let flag_mask = (raw as i32) >> 31;
++    let limit = if BIASED {
++        h - window
++    } else {
++        h - (window & !flag_mask)
++    };
++    let keep = last > limit;
++    let candidate = keep & (last <= h - word) & (flag_mask == 0);
++    (if keep { raw } else { h as u32 }, candidate)
++}
++
++#[cfg(test)]
++#[inline(always)]
++pub(crate) fn gd_step(raw: u32, h: i32, word: i32, window: i32) -> (u32, bool) {
++    gd_transition::<true>(raw, h, word, window)
++}
++
++#[inline(always)]
++pub(crate) fn gd_native(raw: u32, h: i32, word: i32, window: i32) -> (u32, bool) {
++    gd_transition::<false>(raw, h, word, window)
++}
++
++// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:502-606
++// Only BLASTP calls this wrapper. Unmodified scans in other programs still call x_scan_two_hit.
++#[inline]
++pub(crate) fn scan<K: XCell, F>(
++    whole: bool,
++    d_task: bool,
++    lookup: &BlastAaLookupTable<K>,
++    subject: &[u8],
++    n: usize,
++    entries: &mut [DiagStruct],
++    mask: i32,
++    offset: i32,
++    window: i32,
++    word: i32,
++    mut candidate: F,
++) where
++    F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
++{
++    let trial = selected();
++    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:502-606
++    // D shares GA's M=4 kernel only. Its dispatch and fallbacks are narrower.
++    if trial == Trial::D {
++        let mode = x_bp_table_mode(x_diag_mode(), lookup);
++        if !whole {
++            d_route::<1>(mode);
++        } else if !d_task {
++            d_route::<2>(mode);
++        } else if !d_fits(offset, n, window, word) {
++            d_route::<3>(mode);
++        } else {
++            #[cfg(target_arch = "x86_64")]
++            if mode == XDiagMode::Avx2DeferMasked && x_cross_available() {
++                d_route::<0>(mode);
++                let table = &mut XDiagTable::new(entries, mask);
++                let test = XDiagTest {
++                    diag_offset: offset,
++                    window,
++                    word_size: word,
++                    prefetch: X_PREFETCH_DISTANCE,
++                };
++                // SAFETY: AVX2 and POPCNT checked, d_fits enforces signed headroom,
++                // same padded lookup and distinct coordinates as the masked cell scan.
++                unsafe { gd_vectors::<4, _, _>(lookup, subject, n, table, test, &mut candidate) }
++                    .add_to_totals();
++                return;
++            }
++            d_route::<4>(mode);
++        }
++    } else if trial == Trial::Ga && gd_fits(offset, n, word, window) {
++        let table = &mut XDiagTable::new(entries, mask);
++        #[cfg(target_arch = "x86_64")]
++        if x_cross_available() && x_bp_table_ratio(lookup).0 >= x_bp_masked_min() {
++            let test = XDiagTest {
++                diag_offset: offset,
++                window,
++                word_size: word,
++                prefetch: X_PREFETCH_DISTANCE,
++            };
++            // SAFETY: checked features and signed headroom, padded lookup cells,
++            // and the same distinct coordinates as the original per-cell loop.
++            unsafe {
++                if whole {
++                    route::<0>();
++                    gd_vectors::<4, _, _>(lookup, subject, n, table, test, &mut candidate);
++                } else {
++                    route::<1>();
++                    gd_vectors::<6, _, _>(lookup, subject, n, table, test, &mut candidate);
++                }
++            }
++            return;
++        }
++        let _ = whole;
++        route::<2>();
++        x_scan_cells_bf(lookup, subject, n, |s, hits| {
++            for &hit in hits {
++                let q = hit.q();
++                let e = table.entry(q, s);
++                let (raw, pass) = gd_native(e.raw_bits(), s + offset, word, window);
++                e.set_raw_bits(raw);
++                if pass {
++                    let last = e.last_hit() - offset;
++                    candidate(q, s, last, s - last, e);
++                }
++            }
++        });
++        return;
++    }
++    x_scan_two_hit(
++        lookup, subject, n, entries, mask, offset, window, word, candidate,
++    );
++}
++
++// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552
++/// Safety: AVX2, coordinates in the ring, subject passes gd_fits().
++#[cfg(target_arch = "x86_64")]
++#[target_feature(enable = "avx2")]
++#[inline]
++unsafe fn update<const M: u8>(
++    coords: [u32; 8],
++    s: i32,
++    table: &mut XDiagTable<'_>,
++    t: XDiagTest,
++) -> u32 {
++    use std::arch::x86_64::*;
++    let h = s + t.diag_offset;
++    let e = |i: usize| table.entries.get_unchecked(coords[i] as usize).raw_bits() as i32;
++    let old = _mm256_setr_epi32(e(0), e(1), e(2), e(3), e(4), e(5), e(6), e(7));
++    let v = _mm256_set1_epi32(h);
++    // M=4: remove the sign extension's right shift. The doubled
++    // coordinate is still a signed i32. Only the movemask consumes the
++    // candidate predicate, so the suppression bit is already in place.
++    let flag = old;
++    let x = _mm256_slli_epi32::<1>(old);
++    let scale = 2;
++    let keep = if M == 6 {
++        // For native L, compare 2L > 2h - (flag ? 0 : 2W).
++        let span = _mm256_andnot_si256(
++            _mm256_srai_epi32::<31>(old),
++            _mm256_set1_epi32(2 * t.window),
++        );
++        _mm256_cmpgt_epi32(x, _mm256_sub_epi32(_mm256_set1_epi32(2 * h), span))
++    } else {
++        _mm256_cmpgt_epi32(x, _mm256_set1_epi32(scale * (h - t.window)))
++    };
++    let overlap = _mm256_cmpgt_epi32(x, _mm256_set1_epi32(scale * (h - t.word_size)));
++    let cand = _mm256_andnot_si256(_mm256_or_si256(flag, overlap), keep);
++    let new = _mm256_castps_si256(_mm256_blendv_ps(
++        _mm256_castsi256_ps(v),
++        _mm256_castsi256_ps(old),
++        _mm256_castsi256_ps(keep),
++    ));
++    let mut raw = [0u32; 8];
++    _mm256_storeu_si256(raw.as_mut_ptr().cast(), new);
++    for (c, r) in coords.into_iter().zip(raw) {
++        table.entries.get_unchecked_mut(c as usize).set_raw_bits(r);
++    }
++    _mm256_movemask_ps(_mm256_castsi256_ps(cand)) as u32
++}
++
++// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-606
++// Same safety and order as x_cell_avx2_defer_masked: distinct valid
++// coordinates, a padded u16 lookup, and callbacks in ascending lane order.
++#[cfg(target_arch = "x86_64")]
++#[inline(always)]
++unsafe fn cell<const M: u8, H: XHit, F>(
++    hits: &[H],
++    s: i32,
++    table: &mut XDiagTable<'_>,
++    test: XDiagTest,
++    candidate: &mut F,
++    buffer: &mut Vec<i32>,
++) -> u32
++where
++    F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
++{
++    use std::arch::x86_64::*;
++    let mut batches = hits.chunks_exact(X_DIAG_LANES);
++    // Room for a full register past the last candidate (each batch stores eight lanes).
++    buffer.clear();
++    buffer.reserve(hits.len() + X_DIAG_LANES);
++    let out = buffer.as_mut_ptr();
++    let mut packed = 0usize;
++    let mask = table.mask;
++    for batch in &mut batches {
++        let p = batch.as_ptr();
++        // SAFETY: the batch has eight hits.
++        let query = H::x_load8(p);
++        // The coordinates from scalar loads of the hits, not taken out of `query`: the volatile
++        // reads keep the compiler from extracting them from the register, which would start the
++        // chain of the entry loads 3-6 cycles later (line R's probe of blastp's cell test,
++        // 2026-10-18).
++        // i < X_DIAG_LANES = batch.len()
++        let lane_coords: [u32; X_DIAG_LANES] =
++            std::array::from_fn(|i| (H::x_read_volatile(p.add(i)).wrapping_sub(s) & mask) as u32);
++        debug_assert!(x_batch_coords_distinct(&lane_coords.map(|c| c as usize)));
++        let lanes = update::<M>(lane_coords, s, table, test);
++
++        let order = _mm256_cvtepu8_epi32(_mm_loadl_epi64(
++            X_PACK_LANES[lanes as usize].as_ptr().cast(),
++        ));
++        // packed <= the hits of the batches before this one, so the eight stores stay inside
++        // the reserved capacity.
++        _mm256_storeu_si256(
++            out.add(packed).cast(),
++            _mm256_permutevar8x32_epi32(query, order),
++        );
++        packed += lanes.count_ones() as usize;
++    }
++    let rest = batches.remainder();
++    if !rest.is_empty() {
++        let n = rest.len();
++        let in_rest = _mm256_cmpgt_epi32(
++            _mm256_set1_epi32(n as i32),
++            _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7),
++        );
++        // Lanes 0..n hold the hits (the masked load reads nothing past them), the others the
++        // first hit again: they read and store its entry as lane 0 does (x_batch_avx2_at).
++        // SAFETY (`x_load_tail`): the lanes below `n` are set in `in_rest`; for `u16` hits the 16
++        // bytes at `rest` lie inside the table's allocation (the cells and the overflow array
++        // are padded, `XCell::PAD_CELLS` and `XCell::PAD_HITS`).
++        let query = _mm256_blendv_epi8(
++            _mm256_set1_epi32(rest[0].q()),
++            H::x_load_tail(rest.as_ptr(), in_rest),
++            in_rest,
++        );
++        let mut lane_hits = [0i32; X_DIAG_LANES];
++        _mm256_storeu_si256(lane_hits.as_mut_ptr().cast(), query);
++        let lane_coords: [u32; X_DIAG_LANES] =
++            std::array::from_fn(|i| (lane_hits[i].wrapping_sub(s) & mask) as u32);
++        debug_assert!(x_batch_coords_distinct(
++            &lane_coords.map(|c| c as usize)[..n]
++        ));
++        // The repeated lanes' candidate bits are lane 0's; only lanes 0..n are hits.
++        let lanes = update::<M>(lane_coords, s, table, test);
++        {
++            let lanes = lanes & ((1u32 << n) - 1);
++            let order = _mm256_cvtepu8_epi32(_mm_loadl_epi64(
++                X_PACK_LANES[lanes as usize].as_ptr().cast(),
++            ));
++            // packed <= hits.len() - n, so the eight stores end inside the reserved capacity.
++            _mm256_storeu_si256(
++                out.add(packed).cast(),
++                _mm256_permutevar8x32_epi32(query, order),
++            );
++            packed += lanes.count_ones() as usize;
++        }
++    }
++    // The first `packed` values were stored above.
++    buffer.set_len(packed);
++    for &query_offset in buffer.iter() {
++        let entry = table.entry(query_offset, s);
++        // The batch stored a candidate's old value back, and no other batch of the cell touches
++        // its entry, so this is the entry the test read.
++        let last_hit = entry.last_hit().wrapping_sub(test.diag_offset);
++        let diff = s.wrapping_sub(last_hit);
++        candidate(query_offset, s, last_hit, diff, entry);
++        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:596-606
++        if M == 4 && entry.flag() != 0 {
++            entry.set_last_hit(entry.last_hit() - test.window);
++        }
++    }
++    packed as u32
++}
++
++// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-606
++#[cfg(target_arch = "x86_64")]
++#[target_feature(enable = "avx2,popcnt")]
++#[inline(never)]
++unsafe fn gd_vectors<const M: u8, K: XCell, F>(
++    lookup: &BlastAaLookupTable<K>,
++    subject: &[u8],
++    n: usize,
++    table: &mut XDiagTable<'_>,
++    test: XDiagTest,
++    candidate: &mut F,
++) -> XDiagCounts
++where
++    F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
++{
++    let mut buffer = X_DEFER_BUFFER.take();
++    let mut counts = XDiagCounts::default();
++    x_scan_cells_bf(lookup, subject, n, |s, hits| {
++        let passed = unsafe { cell::<M, _, _>(hits, s, table, test, candidate, &mut buffer) };
++        counts.add_cell(hits.len(), passed);
++    });
++    X_DEFER_BUFFER.set(buffer);
++    counts
++}
++
++// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-606
++#[cfg(test)]
++#[test]
++fn x_deadline_general_transitions() {
++    for word in 2..=7 {
++        for window in [word + 1, 16, 24, 40, 64, 255, 65536] {
++            let end = (1 << 30) - 2 * window - 101;
++            assert!(gd_fits(end, 100, word, window));
++            assert!(!gd_fits(end + 1, 100, word, window));
++            assert!(!gd_fits(end, usize::MAX, word, window));
++            for offset in [window, end] {
++                for s in 0..100 {
++                    let h = s + offset;
++                    for last in [
++                        -window,
++                        0,
++                        h + 1,
++                        h,
++                        h - 1,
++                        h - word + 1,
++                        h - word,
++                        h - word - 1,
++                        h - window + 1,
++                        h - window,
++                        h - window - 1,
++                    ] {
++                        for f in 0..=1 {
++                            let mut e = DiagStruct::default();
++                            e.set_last_hit(last);
++                            e.set_flag(f);
++                            let native = gd_native(e.raw_bits(), h, word, window);
++                            let mut biased = e;
++                            if f != 0 {
++                                biased.set_last_hit(last - window);
++                            }
++                            let (raw, pass) = gd_step(biased.raw_bits(), h, word, window);
++                            biased.set_raw_bits(raw);
++                            if biased.flag() != 0 {
++                                biased.set_last_hit(biased.last_hit() + window);
++                            }
++                            let candidate = x_test_hit(&mut e, s, offset, window, word).is_some();
++                            assert_eq!(native, (e.raw_bits(), candidate));
++                            assert_eq!((biased, pass), (e, candidate));
++                        }
++                    }
++                }
++            }
++        }
++    }
++    for (offset, word, window) in [(39, 3, 40), (40, 3, 0), (40, 4, 4), (40, 8, 40)] {
++        assert!(!gd_fits(offset, 100, word, window));
++    }
++}
++
++// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552,596-606
++#[test]
++fn x_deadline_d_bounds() {
++    for n in [3, 5_000_000] {
++        let end = (1 << 30) - n as i32 - 81;
++        assert!(d_fits(end, n, 40, 3));
++        assert!(!d_fits(end + 1, n, 40, 3));
++    }
++    for (offset, n, window, word) in [
++        (39, 3, 40, 3),
++        (40, 2, 40, 3),
++        (40, 5_000_001, 40, 3),
++        (40, 100, 40, 4),
++        (40, 100, 39, 3),
++    ] {
++        assert!(!d_fits(offset, n, window, word));
++    }
++}
+diff --git a/LOSAT/src/algorithm/blastp/x_redo_par.rs b/LOSAT/src/algorithm/blastp/x_redo_par.rs
+index ce144563b99688c59f0d9d940037f7ddf39919b4..1f275c5af3d112df666dba4a2fefc407dd78cd34 100644
+--- a/LOSAT/src/algorithm/blastp/x_redo_par.rs
++++ b/LOSAT/src/algorithm/blastp/x_redo_par.rs
+@@ -261,7 +261,15 @@ pub(super) fn x_window_jobs_per_thread() -> usize {
+             .ok()
+             .and_then(|value| value.trim().parse::<usize>().ok())
+             .filter(|&jobs| jobs > 0)
+-            .unwrap_or(X_WINDOW_JOBS_PER_THREAD)
++            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3119-3128,3525-3529
++            // Only the count of speculative jobs changes. Replay still tests in stream order.
++            .unwrap_or_else(|| {
++                if std::env::var("LOSAT_X_KMEM").as_deref() == Ok("1") {
++                    16
++                } else {
++                    X_WINDOW_JOBS_PER_THREAD
++                }
++            })
+     })
+ }
+ 
+diff --git a/LOSAT/src/algorithm/blastp/x_seed_fused.rs b/LOSAT/src/algorithm/blastp/x_seed_fused.rs
+index 1b2bab87a833692d264e4d5f4baa54b23f16aec0..42a10571132f2665622c61486ffb0b105a4ec00f 100644
+--- a/LOSAT/src/algorithm/blastp/x_seed_fused.rs
++++ b/LOSAT/src/algorithm/blastp/x_seed_fused.rs
+@@ -4424,3 +4424,7 @@ pub(crate) use crate::algorithm::common::x_context_table::XContextTable;
+ #[cfg(test)]
+ #[path = "x_seed_fused_tests.rs"]
+ mod tests;
++
++// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-606
++#[path = "x_deadline.rs"]
++pub(crate) mod x_deadline;
+diff --git a/LOSAT/src/algorithm/blastp/x_seed_fused_clut.rs b/LOSAT/src/algorithm/blastp/x_seed_fused_clut.rs
+index 8ba5c74be9b008b36042a0aa2cd999f47ced6d61..68449e969eb8ed8940edc01ae4bb029a2a625246 100644
+--- a/LOSAT/src/algorithm/blastp/x_seed_fused_clut.rs
++++ b/LOSAT/src/algorithm/blastp/x_seed_fused_clut.rs
+@@ -131,6 +131,28 @@ pub(crate) fn x_scan_two_hit_compressed_flat<const CALLER: u8, F>(
+ ) where
+     F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
+ {
++    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-606
++    use super::x_seed_fused::x_deadline::{gd_amino, gd_fits, gd_native};
++    if gd_amino() && gd_fits(diag_offset, subject_length, word_size, window) {
++        super::x_seed_fused::x_deadline::route::<3>();
++        assert!(diag_mask >= 0 && diag_array.len() > diag_mask as usize);
++        let mut scratch = X_CELLS.with(Cell::take).unwrap_or_default();
++        lookup.for_each_cell::<true, _>(subject, subject_length, &mut scratch, |s, hits| {
++            for &q in hits {
++                let idx = ((q - s) & diag_mask) as usize;
++                // SAFETY: the ring bounds were checked once above.
++                let e = unsafe { diag_array.get_unchecked_mut(idx) };
++                let (next, pass) = gd_native(e.raw_bits(), s + diag_offset, word_size, window);
++                e.set_raw_bits(next);
++                if pass {
++                    let last = e.last_hit() - diag_offset;
++                    candidate(q, s, last, s - last, e);
++                }
++            }
++        });
++        X_CELLS.with(|slot| slot.set(Some(scratch)));
++        return;
++    }
+     // EXPERIMENT (LOSAT_X_BPCLUTSCANBF): the offsets listed without a branch on the presence bit.
+     if x_bp_clut_scan_bf() {
+         // The branch-free two-hit test and no read-ahead of the diagonal entries, where the test
+diff --git a/LOSAT/src/algorithm/blastp/x_seed_fused_compressed.rs b/LOSAT/src/algorithm/blastp/x_seed_fused_compressed.rs
+index 137a8f0ddeb21afe8d32c4d18c4cb6164e0bb873..4bb1843f38c8377797f0b16100c094800d1f7953 100644
+--- a/LOSAT/src/algorithm/blastp/x_seed_fused_compressed.rs
++++ b/LOSAT/src/algorithm/blastp/x_seed_fused_compressed.rs
+@@ -294,6 +294,28 @@ pub(crate) fn x_scan_two_hit_compressed<F>(
+ ) where
+     F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
+ {
++    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-606
++    use super::x_seed_fused::x_deadline::{gd_amino, gd_fits, gd_native};
++    if gd_amino() && gd_fits(diag_offset, subject_length, word_size, window) {
++        super::x_seed_fused::x_deadline::route::<4>();
++        assert!(diag_mask >= 0 && diag_array.len() > diag_mask as usize);
++        let mut scratch = X_SCRATCH.with(Cell::take).unwrap_or_default();
++        x_scan_cells(lookup, subject, subject_length, &mut scratch, |s, hits| {
++            for &q in hits {
++                let idx = ((q - s) & diag_mask) as usize;
++                // SAFETY: the ring bounds were checked once above.
++                let e = unsafe { diag_array.get_unchecked_mut(idx) };
++                let (next, pass) = gd_native(e.raw_bits(), s + diag_offset, word_size, window);
++                e.set_raw_bits(next);
++                if pass {
++                    let last = e.last_hit() - diag_offset;
++                    candidate(q, s, last, s - last, e);
++                }
++            }
++        });
++        X_SCRATCH.with(|slot| slot.set(Some(scratch)));
++        return;
++    }
+     assert!(diag_mask >= 0 && diag_array.len() > diag_mask as usize);
+     let prefetch_distance = X_PREFETCH_DISTANCE;
+     let mut scratch = X_SCRATCH.with(Cell::take).unwrap_or_default();
+diff --git a/LOSAT/src/utils/glibc_fma_libm.rs b/LOSAT/src/utils/glibc_fma_libm.rs
+index 3845ff4b3cb805555962ae20fdb7af80617cf6f7..ba2327dd4a4a8d80e3c5aecbc6758bdead4298ab 100644
+--- a/LOSAT/src/utils/glibc_fma_libm.rs
++++ b/LOSAT/src/utils/glibc_fma_libm.rs
+@@ -61,6 +61,8 @@
+ )]
+ 
+ mod tables;
++#[cfg(target_arch="x86_64")]
++pub(crate) mod klog;
+ 
+ use tables::{EXP_HEAD, EXP_TAB, LOG_HEAD, LOG_TAB, POW_LOG_HEAD, POW_LOG_TAB};
+ 
+diff --git a/LOSAT/src/utils/glibc_fma_libm/klog.rs b/LOSAT/src/utils/glibc_fma_libm/klog.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..f84754f5ab6e060df86cc3da6cb04e061057ad1e
+--- /dev/null
++++ b/LOSAT/src/utils/glibc_fma_libm/klog.rs
+@@ -0,0 +1,124 @@
++// Copyright (c) 2018, Arm Limited. SPDX-License-Identifier: MIT
++// See glibc_fma_libm.rs and THIRD_PARTY_NOTICES, section 4.
++// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/optimize_target_freq.c:636,679
++//! Four independent calls to ln_impl::<Fused>. No change to reductions or the caller's order.
++use super::{d, ln, LOG_HEAD, LOG_TAB};
++use std::arch::x86_64::*;
++
++pub(crate) fn apply(src: &[f64], out: &mut [f64]) -> bool {
++    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    if !*ENABLED.get_or_init(|| {
++        std::env::var("LOSAT_X_KLOG").as_deref() == Ok("1")
++            && is_x86_feature_detected!("avx2")
++            && is_x86_feature_detected!("fma")
++    }) {
++        return false;
++    }
++    assert_eq!(src.len(), out.len());
++    // SAFETY: both CPU features checked above. Buffers have the same length.
++    unsafe { run(src, out) };
++    true
++}
++
++#[target_feature(enable = "avx2,fma")]
++unsafe fn run(src: &[f64], out: &mut [f64]) {
++    let mut i = 0;
++    let f = |k: usize| _mm256_set1_pd(d(LOG_HEAD[k]));
++    let u = |v: u64| _mm256_set1_epi64x(v as i64);
++    while i + 4 <= src.len() {
++        // SAFETY: i..i+4 in both slices. The two indices per lane are 2*j and
++        // 2*j+1 where j is masked to 0..=127. Gather reads u64 table entries.
++        unsafe {
++            let x = _mm256_loadu_pd(src.as_ptr().add(i));
++            let ix = _mm256_castpd_si256(x);
++            let near = _mm256_and_si256(
++                _mm256_cmpgt_epi64(ix, u(0x3fed_ffff_ffff_ffff)),
++                _mm256_cmpgt_epi64(u(0x3ff1_0900_0000_0000), ix),
++            );
++            let normal = _mm256_and_si256(
++                _mm256_cmpgt_epi64(ix, u(0x000f_ffff_ffff_ffff)),
++                _mm256_cmpgt_epi64(u(0x7ff0_0000_0000_0000), ix),
++            );
++            if _mm256_movemask_pd(_mm256_castsi256_pd(_mm256_andnot_si256(near, normal))) != 15 {
++                for lane in i..i + 4 {
++                    out[lane] = ln(src[lane]);
++                }
++                i += 4;
++                continue;
++            }
++            let tmp = _mm256_sub_epi64(ix, u(0x3fe6_0000_0000_0000));
++            let j = _mm256_and_si256(_mm256_srli_epi64::<44>(tmp), u(254));
++            let base = LOG_TAB.as_ptr().cast::<i64>();
++            let inv = _mm256_castsi256_pd(_mm256_i64gather_epi64::<8>(base, j));
++            let logc = _mm256_castsi256_pd(_mm256_i64gather_epi64::<8>(base.add(1), j));
++            let z = _mm256_castsi256_pd(_mm256_sub_epi64(
++                ix,
++                _mm256_and_si256(tmp, u(0xfff0_0000_0000_0000)),
++            ));
++            // The signed exponent fits 12 bits. Shift its range by 2048 into
++            // the low mantissa bits of 2^52, where adjacent values differ by 1.
++            let k = _mm256_xor_si256(_mm256_srli_epi64::<52>(tmp), u(0x4330_0000_0000_0800));
++            let kd = _mm256_sub_pd(
++                _mm256_castsi256_pd(k),
++                _mm256_set1_pd(d(0x4330_0000_0000_0800)),
++            );
++            let r = _mm256_fmsub_pd(z, inv, _mm256_set1_pd(1.0));
++            let w = _mm256_fmadd_pd(kd, f(0), logc);
++            let hi = _mm256_add_pd(r, w);
++            let lo = _mm256_fmadd_pd(kd, f(1), _mm256_add_pd(_mm256_sub_pd(w, hi), r));
++            let r2 = _mm256_mul_pd(r, r);
++            let p = _mm256_fmadd_pd(
++                _mm256_fmadd_pd(r, f(6), f(5)),
++                r2,
++                _mm256_fmadd_pd(r, f(4), f(3)),
++            );
++            let y = _mm256_fmadd_pd(_mm256_mul_pd(r, r2), p, _mm256_fmadd_pd(r2, f(2), lo));
++            _mm256_storeu_pd(out.as_mut_ptr().add(i), _mm256_add_pd(y, hi));
++        }
++        i += 4;
++    }
++    for lane in i..src.len() {
++        out[lane] = ln(src[lane]);
++    }
++}
++
++#[cfg(test)]
++#[test]
++fn logarithms_preserve_bits() {
++    if !is_x86_feature_detected!("avx2") || !is_x86_feature_detected!("fma") {
++        return;
++    }
++    let mut v = vec![
++        f64::NEG_INFINITY,
++        -1.0,
++        0.0,
++        -0.0,
++        f64::from_bits(1),
++        f64::INFINITY,
++        f64::NAN,
++        1.0,
++    ];
++    for k in [
++        0x3fee000000000000u64,
++        0x3ff1090000000000,
++        0x3ff0000000000000,
++        0x0010000000000000,
++        0x7ff0000000000000,
++    ] {
++        for j in k - 8..=k + 8 {
++            v.push(d(j));
++        }
++    }
++    let mut a = 1234055u64;
++    for _ in 0..1_000_000 {
++        a = a.wrapping_mul(6364136223846793005).wrapping_add(1);
++        v.push(d(a >> 1));
++        v.push(d((a & ((1u64 << 52) - 1)) | 0x3ff0000000000000));
++    }
++    let mut o = vec![0.; v.len()];
++    // SAFETY: CPU features checked above and identical lengths.
++    unsafe { run(&v, &mut o) };
++    for (x, y) in v.into_iter().zip(o) {
++        assert_eq!(ln(x).to_bits(), y.to_bits(), "{x}");
++    }
++}
+diff --git a/LOSAT/src/utils/x_logclone.rs b/LOSAT/src/utils/x_logclone.rs
+index 0313b1599e34e81de7619f51b5614a7a682d1b26..3a43abfef4f4c8a1b9717e0b80a2cfadadc9e3da 100644
+--- a/LOSAT/src/utils/x_logclone.rs
++++ b/LOSAT/src/utils/x_logclone.rs
+@@ -21,6 +21,14 @@ pub fn print_shadow_stats() {}
+ #[inline]
+ pub(crate) fn log_slice(src: &[f64], out: &mut [f64]) {
+     debug_assert_eq!(src.len(), out.len());
++    // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/optimize_target_freq.c:636,679
++    #[cfg(target_arch = "x86_64")]
++    if src.len() >= 4
++        && src.len() == out.len()
++        && crate::utils::glibc_fma_libm::klog::apply(src, out)
++    {
++        return;
++    }
+     for (o, &x) in out.iter_mut().zip(src) {
+         *o = x.glibc_ln();
+     }

@@ -1,4 +1,4 @@
-name: Kappa reference build
+name: Kappa pilot release
 on:
   push:
     branches: ['codex/kappa-proteomes-bc779711']
@@ -26,42 +26,39 @@ jobs:
             scripts/kprof
       - run: |
           mkdir -p out
+          git apply scripts/kprof/pilot.patch
           rustup toolchain install 1.92.0 --profile minimal --no-self-update
           rustc +1.92.0 -Vv | tee out/rust
           cargo +1.92.0 build --locked --manifest-path LOSAT/Cargo.toml --release --bin losat
-          cp LOSAT/target/release/losat out/dev
+          cp LOSAT/target/release/losat out/trial
           find LOSAT/src -type f -exec sha256sum {} + | sort -k2 >out/source.sha256
-          sha256sum out/dev
+          sha256sum out/trial
       - uses: actions/upload-artifact@v4
         with:
-          name: baseline
+          name: pilot
           path: out
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 51935485448
-          github-token: ${{ github.token }}
-          name: ncbi-linux
       - run: |
-          set -euo pipefail
-          f=ncbi-blast-2.17.0+-x64-linux.tar.gz
-          echo "3888112d8207831aa47371d93583c601f058f88b5db22dc782438b039a3a411b  $f" | sha256sum -c -
-          tar xzf "$f" ncbi-blast-2.17.0+/bin
-          export PATH="$PWD/ncbi-blast-2.17.0+/bin:$PATH"
+          echo 'mod glibc_fma_libm;' > LOSAT/src/utils/k_test.rs
+          rustc +1.92.0 --edition=2021 -Awarnings -O --test LOSAT/src/utils/k_test.rs -o unit
+          ./unit logarithms_preserve_bits
+          python3 scripts/kprof/proteomes.py --out inputs --download --fasta LOSAT/tests/fasta
           mkdir -p tune
-          makeblastdb -dbtype prot -in LOSAT/tests/fasta/AP027131.faa -out db
+          out/trial makeblastdb -dbtype prot -in LOSAT/tests/fasta/AP027131.faa -out db
           gcc -shared -fPIC -O2 scripts/kprof/pc.c -o pc.so -ldl
-          for t in blastp blastp-fast; do
-            args=(-task "$t" -query LOSAT/tests/fasta/AP027078.faa -db db -outfmt 6 -num_threads 4)
-            blastp "${args[@]}" -out ref
-            LOSAT_TIMING=1 out/dev blastp "${args[@]}" -out test 2> tune/$t.log
-            LD_PRELOAD=$PWD/pc.so out/dev blastp "${args[@]}" -out diag
-            python3 scripts/kprof/sym.py out/dev >tune/$t.pc
-            sha256sum ref test diag
-            head -20 tune/$t.pc
-            cmp test diag
-            cmp ref test || true
+          for mode in off A B C AB ABC; do
+            unset LOSAT_X_KPREF LOSAT_X_KLOG LOSAT_X_KMEM
+            if [[ $mode == *A* ]]; then export LOSAT_X_KPREF=1; fi
+            if [[ $mode == *B* ]]; then export LOSAT_X_KLOG=1; fi
+            if [[ $mode == *C* ]]; then export LOSAT_X_KMEM=1; fi
+            args=(-query LOSAT/tests/fasta/AP027078.faa -db db -num_threads 4 -outfmt 6)
+            LOSAT_TIMING=1 out/trial blastp "${args[@]}" -out tune/$mode.tsv 2>tune/$mode.log
+            LD_PRELOAD=$PWD/pc.so out/trial blastp "${args[@]}" -out test
+            python3 scripts/kprof/sym.py out/trial >tune/$mode.pc
+            head -10 tune/$mode.pc
+            cmp test tune/off.tsv
+            cmp test tune/$mode.tsv
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: reference-profile
+          name: pilot-profile
           path: tune

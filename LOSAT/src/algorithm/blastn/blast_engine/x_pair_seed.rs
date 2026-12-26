@@ -762,6 +762,7 @@ fn scan_strip_from<O: SeedOut, const PIECE: bool>(
     let s_range = job.s_range;
     let end = job.end;
     let cut = Cut::new(&from);
+    let ext_first = ext_first(two_stage);
     let mut on_kmer = |kmer_start: usize, current_lut_kmer: u64| {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418
         let mut pair = |q_off_1: u32| {
@@ -769,7 +770,7 @@ fn scan_strip_from<O: SeedOut, const PIECE: bool>(
                 if PIECE && !cut.take(kmer_start, q_off_1, false, out) {
                     return;
                 }
-                seed_of_pair(x, q_off_1 as usize - 1, kmer_start, s_range, out);
+                seed_of_pair_in(x, q_off_1 as usize - 1, kmer_start, s_range, ext_first, out);
             }
         };
         if PIECE {
@@ -794,21 +795,83 @@ fn scan_strip_from<O: SeedOut, const PIECE: bool>(
     cut.stop.get()
 }
 
+/// EXPERIMENT (LOSAT_X_BNEXTFIRST): whether the strips' scan of this contiguous table extends a
+/// pair to its word before it looks up the pair's context, as `pair_extend::extend_offset_pairs`
+/// does by the same rule (this stage's scope has no small-query extension and no diagnostics).
+fn ext_first(two_stage: &TwoStageLookup) -> bool {
+    super::x_bn_ext_first() && {
+        let form = two_stage.word_length() > two_stage.lut_word_length();
+        crate::utils::xreach::x_reach!("LOSAT_X_BNEXTFIRST", form);
+        form
+    }
+}
+
+/// No NCBI counterpart (scheduling only): EXPERIMENT (LOSAT_X_MBHITPF) the line of the query where
+/// the word extension of the pair `q_off_1` starts (its offset plus 1, as the table stores it):
+/// the letter before the pair's in the buffer with sentinels, as `extend_offset_pairs` brings it
+/// in.
+#[inline(always)]
+fn prefetch_hit(query: &[u8], q_off_1: u32) {
+    crate::algorithm::blastn::lookup::x_dc_csr::prefetch(
+        query
+            .as_ptr()
+            .wrapping_add((q_off_1 as usize).wrapping_sub(1)),
+    );
+}
+
+/// No NCBI counterpart (scheduling only): EXPERIMENT (LOSAT_X_MBHITPF) the last `X_HIT_AHEAD`
+/// words that left the ring of `scan_strip_csr`, each with its run, whose first pairs' lines of
+/// the query were asked for when it entered. A place no word has reached holds an empty run.
+struct HitAhead<'r> {
+    words: [(usize, &'r [u32]); super::X_HIT_AHEAD],
+    n: usize,
+    query: &'r [u8],
+}
+
+impl<'r> HitAhead<'r> {
+    fn new(query: &'r [u8]) -> Self {
+        HitAhead {
+            words: [(0, &[]); super::X_HIT_AHEAD],
+            n: 0,
+            query,
+        }
+    }
+
+    /// The word `(kmer_start, run)` enters; the one `X_HIT_AHEAD` words before it leaves.
+    #[inline(always)]
+    fn push(&mut self, kmer_start: usize, run: &'r [u32]) -> (usize, &'r [u32]) {
+        for &q_off_1 in run.iter().take(super::X_HIT_AHEAD) {
+            prefetch_hit(self.query, q_off_1);
+        }
+        let place = self.n % super::X_HIT_AHEAD;
+        self.n = self.n.wrapping_add(1);
+        std::mem::replace(&mut self.words[place], (kmer_start, run))
+    }
+}
+
 /// EXPERIMENT (LOSAT_X_BNCSR): `scan_strip` over a contiguous table laid out as CSR
 /// (`lookup::x_bn_csr`): the words with hits (the presence test of `for_each_hit` first), in
 /// order, each `RING` words late through `x_dc_csr::Ring` (whose prefetches bring in the cell's
 /// offsets and the ends of its run), then the cell's run, which holds the chain's offsets in the
 /// chain's order; so the same pairs reach `seed_of_pair` in the same order. EXPERIMENT
 /// (LOSAT_X_BNCSRPACK): over a head of either form (`x_dc_csr::XHead`).
+///
+/// The two forms of the reference's pair loop (`pair_extend::extend_offset_pairs`) that this scan
+/// shares: EXPERIMENT (LOSAT_X_MBHITPF, x86_64) a word that leaves the ring waits `X_HIT_AHEAD`
+/// words more (`HitAhead`) while the query's letters its pairs read come in, and a long run's
+/// later pairs are brought in from the loop; EXPERIMENT (LOSAT_X_BNEXTFIRST) `ext_first`. Without
+/// the first a word's pairs run where it leaves the ring. The words, their order and every value
+/// are the same.
 #[inline(never)]
 fn scan_strip_csr<
+    'h,
     O: SeedOut,
     H: crate::algorithm::blastn::lookup::x_dc_csr::XHead,
     const PV: bool,
     const PIECE: bool,
 >(
     x: &Inputs<'_>,
-    csr: &H,
+    csr: &'h H,
     job: &StripJob,
     from: Resume,
     out: &mut O,
@@ -817,26 +880,52 @@ fn scan_strip_csr<
     let two_stage = x.two_stage;
     let s_range = job.s_range;
     let cut = Cut::new(&from);
-    // A word's run is the one of the head's element the ring hands over with it (a packed head's
-    // word is ranked once, where it enters the ring; LOSAT_X_BNRANKONCE before #2294).
-    let mut emit = |(kmer_start, _index): (usize, u64), e: usize| {
+    let ext_first = ext_first(two_stage);
+    let hit_ahead = cfg!(target_arch = "x86_64") && super::x_mb_hit_prefetch();
+    let query = x.encoded_query_concat_blastna_with_sentinels;
+    let mut ahead = HitAhead::new(query);
+    // One word and its run, in the scan's order.
+    let mut word = |kmer_start: usize, run: &'h [u32]| {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418
-        let mut run = csr.run_at(e);
+        let (kmer_start, mut run) = if hit_ahead {
+            ahead.push(kmer_start, run)
+        } else {
+            (kmer_start, run)
+        };
+        // (a place of `ahead` that no word has reached: not the word a piece's skip is for)
+        if run.is_empty() {
+            return;
+        }
         if PIECE {
             match cut.fit(run, out) {
                 Ok(fit) => run = fit,
                 Err((skip, rest)) => {
                     cut.run_cold(kmer_start, skip, rest, out, |q_off_1, out| {
-                        seed_of_pair(x, q_off_1 as usize - 1, kmer_start, s_range, out)
+                        seed_of_pair_in(
+                            x,
+                            q_off_1 as usize - 1,
+                            kmer_start,
+                            s_range,
+                            ext_first,
+                            out,
+                        )
                     });
                     return;
                 }
             }
         }
-        for &q_off_1 in run {
-            seed_of_pair(x, q_off_1 as usize - 1, kmer_start, s_range, out);
+        for (j, &q_off_1) in run.iter().enumerate() {
+            if hit_ahead {
+                if let Some(&later) = run.get(j + super::X_HIT_AHEAD) {
+                    prefetch_hit(query, later);
+                }
+            }
+            seed_of_pair_in(x, q_off_1 as usize - 1, kmer_start, s_range, ext_first, out);
         }
     };
+    // A word's run is the one of the head's element the ring hands over with it (a packed head's
+    // word is ranked once, where it enters the ring; LOSAT_X_BNRANKONCE before #2294).
+    let mut emit = |(kmer_start, _index): (usize, u64), e: usize| word(kmer_start, csr.run_at(e));
     let mut ring: H::Ring<'_, (usize, u64)> = csr.ring();
     // (a cut stops only in `emit`, so only a word that let one out can have stopped it)
     let mut on_kmer = |kmer_start: usize, current_lut_kmer: u64| {
@@ -857,9 +946,16 @@ fn scan_strip_csr<
         job.end,
         &mut on_kmer,
     );
-    // (a stopped scan drops the words still in the ring: the next piece scans them again)
+    // (a stopped scan drops the words still in the ring and in `ahead`: the next piece scans them
+    // again)
     if !PIECE || cut.go() {
         ring.flush(|w| w.1 as usize, &mut emit);
+        if hit_ahead {
+            // `X_HIT_AHEAD` empty runs push the last words out
+            for _ in 0..super::X_HIT_AHEAD {
+                word(0, &[]);
+            }
+        }
     }
     cut.stop.get()
 }
@@ -955,6 +1051,25 @@ fn seed_of_pair<O: SeedOut>(
     s_range: usize,
     out: &mut O,
 ) {
+    seed_of_pair_in(x, q_off0, kmer_start, s_range, false, out);
+}
+
+/// `seed_of_pair`; EXPERIMENT (LOSAT_X_BNEXTFIRST): with `ext_first` (the function of
+/// that name, asked once per scan) a pair is extended to its word before its context is looked up, as NCBI's
+/// `s_BlastNaExtend` does, so a pair whose word is not found costs only its extension. The
+/// extension reads neither the context nor its bounds (the query's sentinels stop it) and nothing
+/// here has a side effect before the push, so the seeds are the same in both orders.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1093-1139
+#[inline(always)]
+fn seed_of_pair_in<O: SeedOut>(
+    x: &Inputs<'_>,
+    q_off0: usize,
+    kmer_start: usize,
+    s_range: usize,
+    ext_first: bool,
+    out: &mut O,
+) {
     let two_stage = x.two_stage;
     let lut_word_length = two_stage.lut_word_length();
     let word_length = two_stage.word_length();
@@ -962,13 +1077,22 @@ fn seed_of_pair<O: SeedOut>(
     let search_seq_packed = x.search_seq_packed;
     let encoded_query_concat_blastna_with_sentinels = x.encoded_query_concat_blastna_with_sentinels;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:730-733
-    let context_idx = x.query_context_index.context_for_offset(q_off0);
-    let ctx = &x.query_contexts[context_idx];
-    let q_context_start = ctx.query_offset as usize;
-    let q_context_end = q_context_start + ctx.len;
-
-    if q_off0 + lut_word_length > q_context_end || kmer_start + lut_word_length > s_len {
+    // (the pair's context, or none where the pair passes the context's end)
+    let context = || {
+        let context_idx = x.query_context_index.context_for_offset(q_off0);
+        let ctx = &x.query_contexts[context_idx];
+        let q_context_end = ctx.query_offset as usize + ctx.len;
+        (q_off0 + lut_word_length <= q_context_end).then_some(context_idx)
+    };
+    if kmer_start + lut_word_length > s_len {
         return;
+    }
+    let mut context_idx = 0usize;
+    if !ext_first {
+        let Some(c) = context() else {
+            return;
+        };
+        context_idx = c;
     }
 
     let (q_ext_start, s_ext_start) = if word_length > lut_word_length {
@@ -1033,6 +1157,12 @@ fn seed_of_pair<O: SeedOut>(
     } else {
         (q_off0, kmer_start)
     };
+    if ext_first {
+        let Some(c) = context() else {
+            return;
+        };
+        context_idx = c;
+    }
     out.push(Seed {
         context: context_idx as u32,
         q: q_ext_start as u32,

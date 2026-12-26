@@ -3186,7 +3186,8 @@ fn x_bn_mapped() -> bool {
 /// first extension of a hit reads the query at a place the hit's cell chose, a cache miss for a
 /// query of megabases; the loop over the offset pairs prefetches the line of the hit `X_HIT_AHEAD`
 /// places on. It changes no value. It has no rule of its own: it acts wherever that loop runs
-/// (`two_stage_scan`'s pair loop of `search_query_batch`), so it is not recorded (`LOSAT_X_REACH`).
+/// (`two_stage_scan`'s pair loop of `search_query_batch`), and in the strips' scan of a contiguous
+/// CSR table (`x_pair_seed::HitAhead`), so it is not recorded (`LOSAT_X_REACH`).
 fn x_mb_hit_prefetch() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_MBHITPF"))
@@ -3210,8 +3211,9 @@ const X_PV_ONCE_MAX_BITS: usize = 1 << 20;
 /// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNEXTFIRST, in the strict set: on unless it is `0`)
 /// `pair_extend::extend_offset_pairs` extends a megablast table's lookup hit to its word before it
 /// looks up the hit's context, so a hit whose word is not found costs only its extension, as in
-/// NCBI's `s_BlastNaExtend`, where the table's lookup width is below the word size. The words and
-/// every value are the same.
+/// NCBI's `s_BlastNaExtend`, where the table's lookup width is below the word size; the strips'
+/// scan of such a table (`x_pair_seed::seed_of_pair_in`) does the same. The words and every value
+/// are the same.
 pub(super) fn x_bn_ext_first() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNEXTFIRST"))

@@ -1840,7 +1840,8 @@ Rebuilding less:
 - `LOSAT_X_POOLIDLE=<MiB>` (tuning variable of `LOSAT_X_BNMAPPED`; not in the strict set, read once when the pool
   first takes a buffer back) the bound of the bytes that the idle buffers of `X_BYTES` (BLASTN's database blocks of
   1 MiB or more, sequences and BLASTNA letters, BLASTP's database blocks of 1 MiB or more, TBLASTN's reads and frames)
-  may have touched, 0 to 65,536. The oldest idle buffers beyond it are freed, and a
+  may have touched, 0 to 65,536; and, apart, of those of BLASTX's bucket fill (`X_BX_ARENAS`), where it also decides
+  which arenas return their pages during the fill (`x_bx_pay`). The oldest idle buffers beyond it are freed, and a
   buffer that alone touched more is freed at once. Unset or any other value gives 64, without a message, as the value
   switches of `utils/xswitch.rs` give their built-in value. The output does not depend on it. D. melanogaster blastn
   at 16 threads (above): max RSS 273 MiB with 0, 317-331 with 64, 346-367 with 256; with 0 every reuse faults again
@@ -8451,7 +8452,10 @@ Scheduling (each value computed by one thread with the original function; order 
   keeps `i32` ones and their own pool, `Wide`), and its bucket fill keeps no record: each append goes as it is made to
   64-entry chunks of its bucket, cut from one arena that is mapped as the record was, so a build's page faults are
   the record's (`x_bx_buckets_on`, `XBucketChunks`). A build holds the arena and the `u16` hits (6 bytes an append;
-  the record and the `i32` hits held 8) and a table half its hits. Peak `RssAnon` at 16 threads, dev d955d8dfe ->
+  the record and the `i32` hits held 8) and a table half its hits. On 64-bit Linux with glibc a part's chunks are cut
+  separately for 16 groups of consecutive buckets (`X_BX_GROUPS`), from slabs of 32 MiB, kept between builds within
+  `LOSAT_X_POOLIDLE`; where the hits are made anew, an arena past that bound goes back to the system group by group
+  while the hits fill (`x_bx_pay`), and the build then holds less than both. Peak `RssAnon` at 16 threads, dev d955d8dfe ->
   5e0915ae9 (NCBI): Trinity x four_human_proteins 61.3 -> 51.3 (37.0), dmel200 cDNAs x Swiss-Prot 91.9 -> 74.7
   (56.6), Trinity x Swiss-Prot 71.9 -> 63.3 (57.2), ABRicate's call x AMRProt 40.9 -> 30.6 (33.9), EDL933 x AMRProt
   101.7 -> 97.6 MiB (124.4); time x0.96-0.99, at 1 thread x0.96-0.98 with 2.6-3.9 MiB less (ws, 3 rounds; the

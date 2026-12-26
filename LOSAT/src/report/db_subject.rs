@@ -7848,13 +7848,15 @@ pub fn rank_search_joins(
 /// Whether subject `own`, whose HSPs the hit of subject `shown` shows (ranks or subject indices
 /// of `parsed`, the subjects with parsed Seq-ids), is a Bioseq of its own for NCBI's scope, which
 /// a query-anchored section gives its own row (`CAlnMix` tells its sequences apart by Bioseq
-/// handle; `pairwise::section_hsps`): a `-subject` record (`ParsedSubject::of_record`), or a
-/// database sequence (no `hit`: a search's, or blast_formatter's of an archive whose Seq-aligns
-/// name a database) that is no copy of `shown`'s record (`joins_as_copy`), which only the reread
-/// after a sort shows in that hit (`rejoins_in_hit` of a search; blast_formatter's reread by the
-/// Seq-align ids: its Seq-id is another, whose Bioseq the scope gives). Copies of one record are
-/// one Bioseq; blast_formatter's subjects that a hit holds ([`ParsedSubject::in_hit`]) keep
-/// their hit's row, as do subjects without parsed Seq-ids.
+/// handle; `pairwise::section_hsps`): a `-subject` record (`ParsedSubject::of_record`), a
+/// database sequence (no `hit`) that is no copy of `shown`'s record (`joins_as_copy`), which only
+/// the reread after a sort shows in that hit (`rejoins_in_hit` of a search; blast_formatter's
+/// reread by the Seq-align ids: its Seq-id is another, whose Bioseq the scope gives), or another
+/// subject of blast_formatter's hits ([`ParsedSubject::in_hit`]), which makes one subject of each
+/// Bioseq that the Seq-align ids find: also each definition line's of one database sequence
+/// (`bioseq_line`; NCBI BLAST+ 2.17.0 labels the rows of `gb|AAA00001.1|` and `gb|AAA00001|` of
+/// one sequence `AAA00001.1` and `AAA00001.2`, blast_formatter row `sh1_ids_one_hs2_3`). Copies of
+/// one record are one Bioseq; subjects without parsed Seq-ids keep their hit's row.
 pub fn rank_own_bioseq_in_hit(
     parsed: &[Option<std::sync::Arc<ParsedSubject>>],
     shown: usize,
@@ -7865,9 +7867,11 @@ pub fn rank_own_bioseq_in_hit(
     }
     let subject = |at: usize| parsed.get(at).and_then(Option::as_deref);
     match (subject(shown), subject(own)) {
-        (Some(shown), Some(own)) => {
-            shown.hit.is_none() && own.hit.is_none() && !joins_as_copy(shown, own)
-        }
+        (Some(shown), Some(own)) => match (shown.hit, own.hit) {
+            (None, None) => !joins_as_copy(shown, own),
+            (Some(_), Some(_)) => true,
+            _ => false,
+        },
         _ => false,
     }
 }

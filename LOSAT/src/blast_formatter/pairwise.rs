@@ -1057,6 +1057,34 @@ fn report_parts(shape: &ReportShape<'_, '_>, ancillary: Ancillary) -> ReportPart
     }
 }
 
+/// The refusals of an object that LOSAT's pairwise report does not cover, by its program, options
+/// and round (`print_object`, before it reads a query).
+fn refuse_uncovered_object(inputs: &ObjectInputs<'_>) -> Result<()> {
+    let program = inputs.options.program;
+    if !covered_program(program) {
+        return Err(refused(UNCOVERED_PROGRAM));
+    }
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:276-282
+    if inputs.database.is_none() && std::env::var_os("BL2SEQ_LEGACY").is_some() {
+        return Err(refused(
+            "-subject sequences and BL2SEQ_LEGACY set (NCBI BLAST+'s legacy bl2seq report, \
+             which LOSAT's search programs refuse too)",
+        ));
+    }
+    if super::search_program::program_type(program).blastn && inputs.formatter.word_threshold != 0 {
+        return Err(refused(
+            "a blastn search with a word threshold, whose epilog line LOSAT's blastn report \
+             does not write",
+        ));
+    }
+    if program == EProgram::PsiBlast && matches!(inputs.iteration, Ok(None)) {
+        return Err(refused(
+            "a psiblast round number of 4294967295, which NCBI BLAST+ reads as no round",
+        ));
+    }
+    Ok(())
+}
+
 /// The object's report (`PrintFormattedOutput` of format 0 after the results are read): the
 /// prolog, the prefetch, each query's report, the epilog. Every refusal comes before the object's
 /// first byte.
@@ -1070,17 +1098,8 @@ pub(super) fn print_object(
     sink: &mut dyn ReportSink,
 ) -> Result<()> {
     let options = inputs.options;
-    if !covered_program(options.program) {
-        return Err(refused(UNCOVERED_PROGRAM));
-    }
+    refuse_uncovered_object(inputs)?;
     let translated = Translated::of(options.program);
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:276-282
-    if inputs.database.is_none() && std::env::var_os("BL2SEQ_LEGACY").is_some() {
-        return Err(refused(
-            "-subject sequences and BL2SEQ_LEGACY set (NCBI BLAST+'s legacy bl2seq report, \
-             which LOSAT's search programs refuse too)",
-        ));
-    }
     let program_type = super::search_program::program_type(options.program);
     let nucleotide = program_type.blastn;
     let protein_subjects = !program_type.subject_nucleotide;
@@ -1089,17 +1108,6 @@ pub(super) fn print_object(
     let psi_task = options.program == EProgram::PsiBlast;
     // The epilog's matrix name is the options' when it is printed (`ObjectInputs::formatter`).
     let values = inputs.formatter;
-    if nucleotide && values.word_threshold != 0 {
-        return Err(refused(
-            "a blastn search with a word threshold, whose epilog line LOSAT's blastn report \
-             does not write",
-        ));
-    }
-    if psi_task && matches!(inputs.iteration, Ok(None)) {
-        return Err(refused(
-            "a psiblast round number of 4294967295, which NCBI BLAST+ reads as no round",
-        ));
-    }
     let formatting = pairwise.formatting;
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:186
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:186-199

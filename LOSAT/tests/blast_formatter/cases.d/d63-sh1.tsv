@@ -108,7 +108,7 @@ bx_0dh_bdl_def_line	-archive in/bx_bdl_def_line.asn -html -outfmt 0 -num_descrip
 bl2_0dh_o1b_def_line	-archive in/bl2_o1b_def_line.asn -html -outfmt 0 -num_descriptions 0
 bl2_0d_bdl_def_line	-archive in/bl2_bdl_def_line.asn -outfmt 0 -num_descriptions 0
 bl2_0dh_bdl_def_line	-archive in/bl2_bdl_def_line.asn -outfmt 0 -num_descriptions 0 -html
-# Rows sh1_ids_* (line WQA item D63-sh1, #2271, I-2271m8b of ad-WQA-110, 2026-12-26): NCBI BLAST+ 2.17.0 on ws (two runs identical); inputs by web-qa-20261119/wqa110/m8b/mk_ids.py from blastp archives of ../db_search/sh1_ids/{a,b}: one database sequence hit by the ids gb|AAA00001.1|, gb|AAA00001| and gb|AAA00001.2| in one hit (one, chain), with gb|BBB00002.1| between them (apart), or two sequences of AAA00001.1 and AAA00001.2 (two). The description line is the definition line of the Seq-align that starts the hit as the sort leaves it; the rows whose line is then another than that of the first id found are refused by name (refuse_another_line_in_hits; REFUSED_ROWS).
+# Rows sh1_ids_* (line WQA item D63-sh1, #2271, I-2271m8b of ad-WQA-110, 2026-12-26): NCBI BLAST+ 2.17.0 on ws (two runs identical); inputs by web-qa-20261119/wqa110/m8b/mk_ids.py from blastp archives of ../db_search/sh1_ids/{a,b}: one database sequence hit by the ids gb|AAA00001.1|, gb|AAA00001| and gb|AAA00001.2| in one hit (one, chain), with gb|BBB00002.1| between them (apart), or two sequences of AAA00001.1 and AAA00001.2 (two). Each Seq-align shows the Bioseq that its own id finds: the description line is that of the Seq-align that starts the hit as the sort leaves it, and a query-anchored row has the label of its own Seq-align's Bioseq.
 sh1_ids_one	-archive in/sh1_ids_one.asn -outfmt 0
 sh1_ids_one_hs2	-archive in/sh1_ids_one.asn -outfmt 0 -sorthsps 2
 sh1_ids_one_hs1	-archive in/sh1_ids_one.asn -outfmt 0 -sorthsps 1
@@ -122,3 +122,21 @@ sh1_ids_chain	-archive in/sh1_ids_chain.asn -outfmt 0
 sh1_ids_chain_hs2	-archive in/sh1_ids_chain.asn -outfmt 0 -sorthsps 2
 sh1_ids_two	-archive in/sh1_ids_two.asn -outfmt 0
 sh1_ids_two_hs2	-archive in/sh1_ids_two.asn -outfmt 0 -sorthsps 2
+# More rows sh1_ids_* (#2271, I-2271ids of ad-WQA-113, 2026-12-27): NCBI BLAST+ 2.17.0 on ws (two runs identical); inputs by web-qa-20261119/wqa113/ids/mk_ids2.py: the id without a version first (rev), twice with another subject between (mid), three definition lines of one sequence (three, database c), and AAA00001.1 and AAA00001 finding two sequences of other letters (far, database d).
+sh1_ids_rev_hs2	-archive in/sh1_ids_rev.asn -outfmt 0 -sorthsps 2
+sh1_ids_rev_3	-archive in/sh1_ids_rev.asn -outfmt 3
+sh1_ids_mid	-archive in/sh1_ids_mid.asn -outfmt 0
+sh1_ids_mid_hs2	-archive in/sh1_ids_mid.asn -outfmt 0 -sorthsps 2
+sh1_ids_three	-archive in/sh1_ids_three.asn -outfmt 0
+sh1_ids_three_hs2	-archive in/sh1_ids_three.asn -outfmt 0 -sorthsps 2
+sh1_ids_three_hs2h	-archive in/sh1_ids_three.asn -outfmt 0 -sorthsps 2 -html
+sh1_ids_three_hs2gi	-archive in/sh1_ids_three.asn -outfmt 0 -sorthsps 2 -show_gis
+sh1_ids_three_hs2na1	-archive in/sh1_ids_three.asn -outfmt 0 -sorthsps 2 -num_alignments 1
+sh1_ids_three_3	-archive in/sh1_ids_three.asn -outfmt 3
+sh1_ids_three_1sh1	-archive in/sh1_ids_three.asn -outfmt 1 -sorthits 1
+sh1_ids_far	-archive in/sh1_ids_far.asn -outfmt 0
+sh1_ids_far_hs2	-archive in/sh1_ids_far.asn -outfmt 0 -sorthsps 2
+sh1_ids_far_3	-archive in/sh1_ids_far.asn -outfmt 3
+sh1_ids_far_4h	-archive in/sh1_ids_far.asn -outfmt 4 -html
+sh1_ids_far_5	-archive in/sh1_ids_far.asn -outfmt 5
+sh1_ids_far_15	-archive in/sh1_ids_far.asn -outfmt 15

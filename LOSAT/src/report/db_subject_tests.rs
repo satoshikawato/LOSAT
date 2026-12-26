@@ -10974,6 +10974,20 @@ fn subjects_of_formatter_hits_join_by_their_hits() {
     assert!(!joins_in_hit(&v2.in_hit(0), &unversioned.in_hit(1)));
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
+#[test]
+fn another_subject_in_a_formatter_hit_has_its_own_row() {
+    // One database sequence found by the ids of two of its definition lines: two Bioseqs of
+    // NCBI's scope, though the definition lines are the same (blast_formatter row
+    // `sh1_ids_one_hs2_3`). Searches' copies of one record (no hit) stay one Bioseq.
+    let copy = || ParsedSubject::new(one_defline(vec![gb("AAA00001", 1)])).unwrap();
+    let own = |a: ParsedSubject, b: ParsedSubject| {
+        rank_own_bioseq_in_hit(&[a, b].map(|s| Some(std::sync::Arc::new(s))), 0, 1)
+    };
+    assert!(own(copy().in_hit(0), copy().in_hit(0)));
+    assert!(!own(copy(), copy()));
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:490-497
 // Line DBID s7dl review 5, B1 (probes x.dl.i2.B.pm and x.dl.i2.C.pm,
 // `blastdb-ids-20261021/R/ad80/s7dlrv5/work/p/`, NCBI BLAST+ 2.17.0 at

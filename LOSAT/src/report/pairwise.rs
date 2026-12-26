@@ -4276,7 +4276,8 @@ fn section_hsps_of(
             // own record's (`parsed`): a found query's record in a database subject's place
             // (`ParsedSubject::of_record`) stands for the one Bioseq that its copies' Seq-align
             // id gives, and a holder's is a database sequence's. So is a database sequence that
-            // is no copy of the hit's subject, shown in its hit by the reread after a sort
+            // is no copy of the hit's subject, shown in its hit by the reread after a sort, or a
+            // Bioseq that blast_formatter finds by a Seq-align's own id
             // (`db_subject::rank_own_bioseq_in_hit`).
             let own = hit.hit.s_idx;
             let row = if own != s_idx

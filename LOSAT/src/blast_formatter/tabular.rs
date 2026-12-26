@@ -753,8 +753,8 @@ impl<'r> QueryEntry<'r> {
 
     /// The query Bioseq `bioseq` of [`new`](Self::new) as a scope that only finds the request's
     /// Bioseqs holds it (`archived_request_subjects`), which reads neither its length nor its
-    /// residue type: those are not read from the Bioseq (`length` 0, `nucleotide` false), so that
-    /// the scope's queries cost only their walk. Its ids and title are [`new`](Self::new)'s.
+    /// residue type: those are not read from the Bioseq (`length` 0, `nucleotide` false). Its ids
+    /// and title are [`new`](Self::new)'s.
     fn in_scope(bioseq: Bioseq<'r>, believe: bool) -> Self {
         QueryEntry {
             sequence: QuerySequence::Bioseq(bioseq),

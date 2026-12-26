@@ -558,13 +558,13 @@ const KEY_STREAM: usize = 256;
 /// The key of the values `parts` ([`match_keys`], [`scope_keys`]): the `std::hash::DefaultHasher`
 /// hash of the stream that `parts.hash` writes (the number of parts, then each part's length and
 /// bytes), gathered on the stack and written with one call, without the work of a call for each
-/// piece. A piece that does not fit is written after the
-/// bytes gathered before it. On the pinned toolchain (1.92.0) `DefaultHasher` (SipHasher13,
-/// whose `write` streams and which has no integer writes of its own) gives the hash that a call
-/// for each piece gives; std does not promise it (adjacent `write` calls need not merge, and the
-/// algorithm may change between releases), so these keys are compared only with keys of
-/// `parts_key` itself, and `parts_key_is_the_hash_of_its_parts` fails on a toolchain where the
-/// two differ.
+/// piece. A piece that does not fit is written after the bytes gathered before it. On the pinned
+/// toolchain (1.92.0) `DefaultHasher` (SipHasher13, whose `write` streams and which has no
+/// integer writes of its own) gives the hash that a call for each piece gives; std does not
+/// promise it (adjacent `write` calls need not merge, and the algorithm may change between
+/// releases), so a key is taken for equal only to one that `parts_key` made (`ScopeIndex`'s weak
+/// keys, kept in the same store, hash other streams), and `parts_key_is_the_hash_of_its_parts`
+/// fails on a toolchain where the two differ.
 fn parts_key(parts: &[&[u8]]) -> u64 {
     use std::hash::Hasher;
     struct Stream {

@@ -1330,9 +1330,9 @@ fn an_archive_place_whose_best_id_a_query_holds_is_that_query() {
 }
 
 /// A query Bioseq of the archive's scope (`QueryEntry::in_scope`, `archived_request_subjects`) is
-/// the query of `QueryEntry::new` for each read of the scope (its Bioseq, ids, title, location),
-/// without the length and residue type that only the rows and reports read, which are not read
-/// from the Bioseq (line WQA-AR item D75, review r6 M1).
+/// the query of `QueryEntry::new` for everything else (its Bioseq, ids, title, location), without
+/// the length and residue type, which the archive's scope of query Bioseqs does not read (line
+/// WQA-AR item D75, review r6 M1).
 #[test]
 fn a_query_of_the_archive_scope_reads_no_length_or_residue_type() {
     use crate::report::serial::asn_input::Names;

@@ -183,7 +183,8 @@ pub(crate) enum NameBlockers<'a> {
     /// lookups (`algorithm::common::database`, `report::db_subject`, `report::query_bioseq`,
     /// `blastinput::query_batch`) ask so, and [`loaded_find`], which tests the skip on the
     /// loaded sequence's own ids alone (`LoadedFind::Unsure` where the run's other handles
-    /// decide).
+    /// decide); so does `query_bioseq::hidden_find_of_the_batch` on the batch's own records
+    /// ([`weak_match_may_hold`]).
     Unknown,
     /// The handles' unpacked accessions as they were at the moment of the lookup
     /// (`UnpackedAccessions::now` then): a tree that held one of the packed prefix finds no name.

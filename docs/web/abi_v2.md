@@ -357,13 +357,9 @@ the WASI imports.
   not in the run's first query batch.
   With `-db`, two more cases refuse a stream that its CLI run alone writes: where the argv's `-outfmt` is 5,
   in `blastp`, `blastn` or `tblastx` a stream 0, 6 or 7 of the same search (below) fails alone where a
-  reported sequence has the id of a query of an earlier query batch and that stream would show the query apart
-  from the sequence (and, in `blastp`, `blastn`, `blastx`, `tblastn` and `tblastx`, stream 0 of the same search
-  fails alone for a sequence whose description line's id is the id of a query read with `-parse_deflines` in an
-  earlier batch (or, where no query of the run has it, an id that NCBI's scope can match weakly to one), or an
-  id that NCBI's scope can match to several queries of the run (all by that id or all weakly), where the query
-  batch that reports the sequence holds no query that NCBI's scope finds by that id); and the
-  run fails where a reported sequence has an id that another sequence of the database also holds and NCBI's
+  reported sequence has the generated id (`lcl|Query_1`, queries read without `-parse_deflines`) of a query of an
+  earlier query batch and that stream would show the query apart from the sequence (a query read with
+  `-parse_deflines` fails no stream so: each is written as its CLI run alone writes it); and the run fails where a reported sequence has an id that another sequence of the database also holds and NCBI's
   lookup gives that other sequence first.
 - `-num_descriptions` and `-num_alignments` are accepted (every program; `-max_target_seqs` excludes both, as on
   the command line) and described (§9). NCBI derives the hit list size of a format from them

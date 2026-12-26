@@ -493,10 +493,11 @@ impl FoundShown {
     /// (one batch's) take other letters for the run's searched query `query` and the database
     /// sequence `ordinal`, whose own letters are `sequence()` ([`found_letters`]): Bioseqs of other
     /// letters, or a found query's Bioseq in one whose letters are not the whole sequence's, which
-    /// the other takes (an earlier batch's query that is the sequence's own record has them). NCBI makes psiblast's next PSSM inside the round loop with the one scope of
-    /// the command line, which it resets only after the query's last round and not at all for
-    /// outfmt 5: each format's command line alone reads its own scope's find. `false` where the
-    /// call keeps one scope's notes.
+    /// the other takes (an earlier batch's query that is the sequence's own record has them). NCBI
+    /// makes psiblast's next PSSM inside the round loop with the one scope of the command line,
+    /// which it resets only after the query's last round and not at all for outfmt 5: each format's
+    /// command line alone reads its own scope's find. `false` where the call keeps one scope's
+    /// notes.
     fn scopes_take_other_letters(
         &self,
         query: usize,
@@ -2627,9 +2628,9 @@ pub(crate) enum FormatWalk {
 ///    format's command line alone in a later report of the batch or in a later batch is not
 ///    reached, as the call ends here. Where the union refuses a find that the run's scope
 ///    (outfmt 5) and one batch's take apart (`common::database::run_scope_refusal`: of several
-///    queries, item b5-2 of line RG-KB; of an earlier batch's query; any refusal of a sequence by an
-///    id that `-parse_deflines` read, [`check`]) and the live formats keep both scopes, the walks from
-///    here note each scope's finds apart (`FoundWriters::split`, [`FoundShown::run_notes`];
+///    queries, item b5-2 of line RG-KB; of an earlier batch's query; any refusal of a sequence by
+///    an id that `-parse_deflines` read, [`check`]) and the live formats keep both scopes, the
+///    walks from here note each scope's finds apart (`FoundWriters::split`, [`FoundShown::run_notes`];
 ///    decision KB-65-PERFMT): each format writes or fails as its command line alone, outfmt 5
 ///    with the run's scope's find and the other formats with their batch's.
 /// 3. `walk` of the formats that stay is returned, its notes being the ones their reports read;

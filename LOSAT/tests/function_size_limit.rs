@@ -50,9 +50,10 @@ const LIMIT: usize = 1000;
 /// they merge: from 2026-12-24 to 12-26, three times two of them that each kept the bounds made a
 /// function one line too long on dev, and the pull requests that ran the test failed until a repair
 /// was merged (#2311, #2351, #2378; Owner, 2026-12-26). A function that is already in the margin may
-/// stay as long as it is, also under another name or in another file. Two pull requests that add
-/// up to 20 lines each to one function no longer clash; larger ones or more of them still can, and so
-/// can one that lowers a cap to less than `MARGIN` above the function's length.
+/// stay as long as it is, also under another name or in another file (`without_margin`). Two pull
+/// requests that add up to 20 lines each to one function no longer clash; larger ones or more of
+/// them still can, and so can one that lowers a cap to less than `MARGIN` above the function's
+/// length.
 const MARGIN: usize = 20;
 
 #[test]
@@ -121,76 +122,47 @@ fn bound(f: &Function, functions: &[Function], caps: &[(&str, &str, usize)]) -> 
 }
 
 /// Each function of `head` outside test code that is less than `MARGIN` lines below its bound and
-/// longer than at `base`. A function of `base` answers for one of `head`:
-/// - for one in the margin, the shortest one of its name in its file that is at least as long;
-/// - for each other one, the shortest one left of its name in its file (it was lengthened or
-///   shortened);
-/// - for one in the margin that has none so far, one that is at least as long and gone (nothing
-///   above took it) or shortened to less than the margin: it was moved or renamed, and a short
-///   function may have kept the old name. For one that was lengthened, only one of its name that is
-///   gone.
+/// longer than at `base`. The functions of one name in one file are compared by their order in
+/// length. Where a file has more of a name than at `base`, one of them is new there (added, moved
+/// or renamed); such a function passes when the source has no more functions of its length or
+/// longer than at `base`.
 fn without_margin(
     head: &[Function],
     base: &[Function],
     caps: &[(&str, &str, usize)],
 ) -> Vec<String> {
-    let mut left = by_name(base);
-    // The functions of `head` in the margin without one of `base` that is long enough, and those of
-    // `base` that may answer for them, with whether they are gone.
-    let (mut open, mut free) = (Vec::new(), Vec::new());
-    for (key, functions) in by_name(head) {
-        let there = left.entry(key).or_default();
-        let mut rest = Vec::new();
-        for f in functions {
-            let (most, bound) = bound(f, head, caps);
-            let near = (f.lines + MARGIN > most).then_some((most, bound));
-            match there.iter().rposition(|g| g.lines >= f.lines) {
-                Some(at) if near.is_some() => drop(there.remove(at)),
-                _ => rest.push((f, near)),
-            }
-        }
-        for (f, near) in rest.into_iter().rev() {
-            match (near, there.pop()) {
-                (Some((most, bound)), was) => open.push((f, was, most, bound)),
-                (None, Some(g)) => free.push((g, false)),
-                (None, None) => {}
-            }
-        }
-    }
-    free.extend(left.into_values().flatten().map(|g| (g, true)));
-    free.sort_by_key(|(g, _)| g.lines);
-    // The lengthened ones first: fewer functions can answer for them.
-    open.sort_by_key(|(f, was, ..)| (was.is_none(), &f.file, f.line));
     let mut found = Vec::new();
-    for (f, was, most, bound) in open {
-        let fits = |&(g, gone): &(&Function, bool)| {
-            g.lines >= f.lines && (was.is_none() || (gone && g.name == f.name))
+    for f in head.iter().filter(|f| !f.test) {
+        let (most, bound) = bound(f, head, caps);
+        if f.lines + MARGIN <= most {
+            continue;
+        }
+        let of_name = |functions: &[Function]| {
+            let same = |g: &&Function| !g.test && g.file == f.file && g.name == f.name;
+            let same = functions.iter().filter(same);
+            let mut places: Vec<_> = same.map(|g| (g.lines, g.line)).collect();
+            places.sort_unstable_by(|a, b| b.cmp(a));
+            places
         };
-        if let Some(at) = free.iter().position(fits) {
-            free.remove(at);
+        let (now, before) = (of_name(head), of_name(base));
+        let rank = now.iter().position(|&g| g == (f.lines, f.line));
+        let was = rank.and_then(|rank| before.get(rank)).map(|g| g.0);
+        let as_long = |functions: &[Function]| {
+            let long = |g: &&Function| !g.test && g.lines >= f.lines;
+            functions.iter().filter(long).count()
+        };
+        let moved = now.len() > before.len() && as_long(head) <= as_long(base);
+        if moved || was.is_some_and(|was| was >= f.lines) {
             continue;
         }
         let (file, line, name, lines) = (&f.file, f.line, &f.name, f.lines);
-        let was = was.map_or("new".to_string(), |g| format!("{} at the base", g.lines));
+        let was = was.map_or("new".to_string(), |was| format!("{was} at the base"));
         let room = most.saturating_sub(MARGIN);
         found.push(format!(
             "LOSAT/src/{file}:{line} {name} {lines} lines, {was} ({bound}; in a pull request {room})"
         ));
     }
     found
-}
-
-/// The functions outside test code by file and name, the longest first.
-fn by_name(functions: &[Function]) -> BTreeMap<(&str, &str), Vec<&Function>> {
-    let mut by_name: BTreeMap<_, Vec<&Function>> = BTreeMap::new();
-    for f in functions.iter().filter(|f| !f.test) {
-        let key = (f.file.as_str(), f.name.as_str());
-        by_name.entry(key).or_default().push(f);
-    }
-    for of_name in by_name.values_mut() {
-        of_name.sort_by_key(|f| std::cmp::Reverse((f.lines, f.line)));
-    }
-    by_name
 }
 
 /// A function with a body: its file below `src` (with `/`), its name, the line of its `fn`
@@ -904,62 +876,82 @@ fn a_lengthened_function_keeps_the_margin() {
     assert_eq!(margin(&base, &head), expected);
 }
 
+/// The rows of `without_margin` for files of functions, with a cap of 1,500 for `a.rs` `big`.
+fn margin(base: &[(&str, &[(&str, usize)])], head: &[(&str, &[(&str, usize)])]) -> Vec<String> {
+    let scan = |files: &[(&str, &[(&str, usize)])]| {
+        let files: Vec<_> = files.iter().map(|(path, of)| file(path, of)).collect();
+        scan_sources(&files)
+    };
+    without_margin(&scan(head), &scan(base), &[("a.rs", "big", 1500)])
+}
+
 #[test]
-fn a_moved_or_renamed_function_is_compared_with_one_that_is_gone() {
-    type Files<'a> = &'a [(&'a str, &'a [(&'a str, usize)])];
-    let margin = |base: Files, head: Files| {
-        let scan = |files: Files| {
-            let files: Vec<_> = files.iter().map(|(path, of)| file(path, of)).collect();
-            scan_sources(&files)
-        };
-        without_margin(&scan(head), &scan(base), &[])
+fn a_moved_or_renamed_function_may_stay_as_long_as_it_is() {
+    let row = |place: &str, lines: usize, was: &str| {
+        format!("LOSAT/src/{place} {lines} lines, {was} (limit 1000; in a pull request 980)")
     };
-    let new = |place: &str, lines: usize| {
-        format!("LOSAT/src/{place} {lines} lines, new (limit 1000; in a pull request 980)")
-    };
-    let base: Files = &[("a.rs", &[("run", 990)])];
+    let new = |place: &str, lines: usize| row(place, lines, "new");
     // Moved, renamed, and both; then with one line more.
     for (file, name) in [("b.rs", "run"), ("a.rs", "go"), ("b.rs", "go")] {
-        assert_eq!(margin(base, &[(file, &[(name, 990)])]), [""; 0]);
+        let base = [("a.rs", &[("run", 990)][..])];
+        assert_eq!(margin(&base, &[(file, &[(name, 990)])]), [""; 0]);
         let expected = new(&format!("{file}:1 {name}"), 991);
-        assert_eq!(margin(base, &[(file, &[(name, 991)])]), [expected]);
+        assert_eq!(margin(&base, &[(file, &[(name, 991)])]), [expected]);
     }
-    // `a.rs` still has its `run`: the one in `b.rs` is new.
-    let head: Files = &[("a.rs", &[("run", 990)]), ("b.rs", &[("run", 985)])];
-    assert_eq!(margin(base, head), [new("b.rs:1 run", 985)]);
-    // One that is gone answers for one function.
-    let head: Files = &[("b.rs", &[("run", 990)]), ("c.rs", &[("run", 990)])];
-    assert_eq!(margin(base, head), [new("c.rs:1 run", 990)]);
-    // The file keeps another function of the name, which may change, or already had one.
-    let two: Files = &[("a.rs", &[("run", 990), ("run", 300)])];
-    let head: Files = &[("a.rs", &[("run", 310)]), ("b.rs", &[("run", 990)])];
-    assert_eq!(margin(two, head), [""; 0]);
-    let short: Files = &[("a.rs", &[("run", 990)]), ("b.rs", &[("run", 10)])];
+    // A short function keeps the old name and calls the long one.
+    let base = [("a.rs", &[("run", 990)][..])];
+    for file in ["a.rs", "b.rs"] {
+        let head = [("a.rs", &[("run", 3)][..]), (file, &[("go", 990)])];
+        assert_eq!(margin(&base, &head), [""; 0], "{file}");
+    }
+    // The old one stays, or there are two in its place.
+    let head = [("a.rs", &[("run", 990)][..]), ("b.rs", &[("run", 985)])];
+    assert_eq!(margin(&base, &head), [new("b.rs:1 run", 985)]);
+    let head = [("b.rs", &[("run", 990)][..]), ("c.rs", &[("run", 990)])];
+    let both = [new("b.rs:1 run", 990), new("c.rs:1 run", 990)];
+    assert_eq!(margin(&base, &head), both);
+    // The file keeps another function of the name, or already had one.
+    let base = [("a.rs", &[("run", 990), ("run", 985), ("run", 300)][..])];
+    let head = [
+        ("a.rs", &[("run", 985), ("run", 310)][..]),
+        ("b.rs", &[("run", 990)]),
+    ];
+    assert_eq!(margin(&base, &head), [""; 0]);
+    let base = [("a.rs", &[("run", 990)][..]), ("b.rs", &[("run", 10)])];
     assert_eq!(
-        margin(short, &[("b.rs", &[("run", 10), ("run", 990)])]),
+        margin(&base, &[("b.rs", &[("run", 10), ("run", 990)])]),
         [""; 0]
     );
-    assert_eq!(margin(short, &[("b.rs", &[("run", 990)])]), [""; 0]);
-    // Each takes the one that fits, so that the longer one is left for the function that moved.
-    let near: Files = &[("a.rs", &[("run", 990), ("run", 985)])];
-    let head: Files = &[("a.rs", &[("run", 985)]), ("b.rs", &[("run", 990)])];
-    assert_eq!(margin(near, head), [""; 0]);
-    // A short function keeps the old name and calls the long one, here or in another file; once.
-    for place in ["a.rs", "b.rs"] {
-        let head: Files = &[("a.rs", &[("run", 3)]), (place, &[("go", 990)])];
-        assert_eq!(margin(base, head), [""; 0]);
+}
+
+#[test]
+fn a_longer_or_an_added_function_gets_no_room_from_another_one() {
+    let row = |place: &str, was: &str| {
+        format!("LOSAT/src/{place} 990 lines, {was} (limit 1000; in a pull request 980)")
+    };
+    // One that is gone, and one of the name in another file that is shorter now.
+    let base = [
+        ("a.rs", &[("run", 985), ("old", 999)][..]),
+        ("b.rs", &[("run", 999)]),
+    ];
+    let head = [("a.rs", &[("run", 990)][..]), ("b.rs", &[("run", 3)])];
+    assert_eq!(margin(&base, &head), [row("a.rs:1 run", "985 at the base")]);
+    // A capped function outside its margin, unchanged, longer or shorter, and another of its name.
+    for big in [1400, 1450, 1390] {
+        let base = [("a.rs", &[("big", 1400), ("big", 975)][..])];
+        let head = [
+            ("a.rs", &[("big", big), ("big", 975)][..]),
+            ("b.rs", &[("go", 990)]),
+        ];
+        assert_eq!(margin(&base, &head), [row("b.rs:1 go", "new")]);
+        let head = [("a.rs", &[("big", big)][..]), ("b.rs", &[("go", 990)])];
+        assert_eq!(margin(&base, &head), [row("b.rs:1 go", "new")]);
+        let expected = row(&format!("a.rs:{} big", big + 1), "975 at the base");
+        assert_eq!(
+            margin(&base, &[("a.rs", &[("big", big), ("big", 990)])]),
+            [expected]
+        );
     }
-    let head: Files = &[("a.rs", &[("run", 3), ("go", 990), ("on", 990)])];
-    assert_eq!(margin(base, head), [new("a.rs:994 on", 990)]);
-    // Another function that is gone gives no room to one that was lengthened, nor does one of its
-    // name in another file that was shortened.
-    let base: Files = &[("a.rs", &[("run", 985)]), ("b.rs", &[("run", 999)])];
-    let longer =
-        "LOSAT/src/a.rs:1 run 990 lines, 985 at the base (limit 1000; in a pull request 980)";
-    let head: Files = &[("a.rs", &[("run", 990)]), ("b.rs", &[("run", 3)])];
-    assert_eq!(margin(base, head), [longer]);
-    let base: Files = &[("a.rs", &[("run", 985), ("old", 999)])];
-    assert_eq!(margin(base, &[("a.rs", &[("run", 990)])]), [longer]);
 }
 
 #[test]

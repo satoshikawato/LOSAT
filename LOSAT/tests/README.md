@@ -604,7 +604,7 @@ a double quote, a `${{` or (in `if:`) a single quote left open. CI installs PyYA
 
 `check_function_size.py --base <commit>` (tested by `test_check_function_size.py`) fails `rust lint`
 on a pull request into dev that lengthens a function of `LOSAT/src` to less than 20 lines below its
-bound (1,000 lines, or its cap), or adds one there. A function that is moved or renamed is compared
-with one that is gone. It compiles `function_size_limit.rs`, which measures the functions
+bound (1,000 lines, or its cap), or adds one there; a function that is moved or
+renamed may stay as long as it is. It compiles `function_size_limit.rs`, which measures the functions
 and holds the bounds and the margin, as a program of its own and runs its tests on the working tree
 and on `LOSAT/src` of the base commit. `cargo test` holds the bounds without the margin.

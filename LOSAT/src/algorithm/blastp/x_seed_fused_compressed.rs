@@ -295,8 +295,8 @@ pub(crate) fn x_scan_two_hit_compressed<F>(
     F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
 {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-606
-    use crate::algorithm::common::diag_entry::{gd_enabled,gd_fits,gd_native};
-    if gd_enabled() && gd_fits(diag_offset,subject_length,word_size,window) {
+    use crate::algorithm::common::diag_entry::{gd_amino,gd_fits,gd_native};
+    if gd_amino() && gd_fits(diag_offset,subject_length,word_size,window) {
         assert!(diag_mask >= 0 && diag_array.len() > diag_mask as usize);
         let mut scratch = X_SCRATCH.with(Cell::take).unwrap_or_default();
         #[cfg(feature="deadmetrics")]

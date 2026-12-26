@@ -3286,6 +3286,40 @@ fn x_unit_batch<
     if BF && gd_enabled() && gd_fits(h.diag_offset, h.subject.len(), h.wordsize, h.window) {
         #[cfg(feature = "deadmetrics")]
         let mut candidates = 0u64;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-607
+        if crate::algorithm::common::diag_entry::gd_refined() {
+            debug_assert_eq!(h.diag_offset, h.window);
+            let diag_ptr = scratch.diag.as_mut_ptr();
+            // SAFETY: the same unit and pairs as the BF branch below, including
+            // the initialized PF padding. No pending slots on this path. Each
+            // candidate is handled before reading any subsequent cell.
+            unsafe {
+                x_tbx_hitbf::x_hits_ordered::<C, PF, true>(
+                    diag_ptr,
+                    scratch.offset_pairs.as_ptr(),
+                    hits as usize,
+                    cells,
+                    width,
+                    h.window,
+                    h.wordsize,
+                    |cell, q, s| {
+                        #[cfg(feature = "deadmetrics")]
+                        {
+                            candidates += 1;
+                        }
+                        let entry = &mut *diag_ptr.add(cell);
+                        x_hit::<S, P, _, SENT>(entry, q, s, h, init_hsps, probe);
+                        if entry.flag() != 0 {
+                            entry.set_last_hit(entry.last_hit() - h.window);
+                        }
+                    },
+                );
+            }
+            #[cfg(feature = "deadmetrics")]
+            crate::algorithm::common::diag_entry::gd_record(8, hits as u64, candidates);
+            probe.batch_end();
+            return true;
+        }
         let batch = &scratch.offset_pairs[..hits as usize];
         for (i, pair) in batch.iter().enumerate() {
             #[cfg(target_arch = "x86_64")]

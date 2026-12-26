@@ -1052,6 +1052,13 @@ impl<'a> XTwoHit<'a> {
         hits: &mut Vec<InitHsp>,
     ) {
         use crate::algorithm::common::diag_entry::gd_step;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-607
+        // Choose once per array, including in the direct packed-loop test.
+        if crate::algorithm::common::diag_entry::gd_refined() {
+            return self.x_pairs_bf_with::<C, W, true, true>(
+                walks, cells, frame, chunk_offset, subject_sequence, pairs, hits,
+            );
+        }
         let word = self.word_size as i32;
         let offset = self.diagonals.offset;
         let mask = self.diagonals.mask as u32;
@@ -1119,7 +1126,7 @@ impl<'a> XTwoHit<'a> {
         #[cfg(feature = "deadmetrics")]
         crate::algorithm::common::diag_entry::gd_record(7, pairs.len() as u64, 0);
         if super::x_tbn_hitbf::x_hit_steps() {
-            self.x_pairs_bf_with::<C, W, true>(
+            self.x_pairs_bf_with::<C, W, true, false>(
                 walks,
                 cells,
                 frame,
@@ -1129,7 +1136,7 @@ impl<'a> XTwoHit<'a> {
                 hits,
             )
         } else {
-            self.x_pairs_bf_with::<C, W, false>(
+            self.x_pairs_bf_with::<C, W, false, false>(
                 walks,
                 cells,
                 frame,
@@ -1144,7 +1151,12 @@ impl<'a> XTwoHit<'a> {
     /// `x_pairs_bf_on` with the loop `x_tbn_hitbf::x_hits::<C, STEPS>`.
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
-    fn x_pairs_bf_with<C: super::x_tbn_hitbf::XDiagCell, W: XUngapWalks, const STEPS: bool>(
+    fn x_pairs_bf_with<
+        C: super::x_tbn_hitbf::XDiagCell,
+        W: XUngapWalks,
+        const STEPS: bool,
+        const DEADLINE: bool,
+    >(
         &self,
         walks: W,
         cells: &mut [C],
@@ -1155,15 +1167,28 @@ impl<'a> XTwoHit<'a> {
         hits: &mut Vec<InitHsp>,
     ) {
         let word_size = self.word_size as i32;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-607
+        #[cfg(feature = "deadmetrics")]
+        let mut candidates = 0u64;
         let mut done = 0;
         while done < pairs.len() {
-            done += super::x_tbn_hitbf::x_hits::<C, STEPS>(
-                cells,
-                self.diagonals.offset,
-                self.window,
-                word_size,
-                &pairs[done..],
-            );
+            done += if DEADLINE {
+                super::x_tbn_hitbf::x_hits_ordered::<C, true>(
+                    cells,
+                    self.diagonals.offset,
+                    self.window,
+                    word_size,
+                    &pairs[done..],
+                )
+            } else {
+                super::x_tbn_hitbf::x_hits::<C, STEPS>(
+                    cells,
+                    self.diagonals.offset,
+                    self.window,
+                    word_size,
+                    &pairs[done..],
+                )
+            };
             if let Some(pair) = pairs.get(done) {
                 self.pairs_on(
                     walks,
@@ -1174,8 +1199,24 @@ impl<'a> XTwoHit<'a> {
                     std::slice::from_ref(pair),
                     hits,
                 );
+                if DEADLINE {
+                    #[cfg(feature = "deadmetrics")]
+                    {
+                        candidates += 1;
+                    }
+                    let index = (pair.q_off.wrapping_sub(pair.s_off)
+                        & self.diagonals.mask as u32) as usize;
+                    let (last, flag) = cells[index].get();
+                    if flag {
+                        cells[index].set(last - self.window, true);
+                    }
+                }
                 done += 1;
             }
+        }
+        #[cfg(feature = "deadmetrics")]
+        if DEADLINE {
+            crate::algorithm::common::diag_entry::gd_record(6, pairs.len() as u64, candidates);
         }
     }
 

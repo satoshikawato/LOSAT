@@ -1,4 +1,4 @@
-name: BLASTP deadline experiment
+name: Protein deadline experiment
 on:
   push:
     branches: ['codex/blastp-deadline-88b8b330']
@@ -14,13 +14,59 @@ env:
   NCBI_DONT_USE_LOCAL_CONFIG: "1"
   BLAST_USAGE_REPORT: "false"
 jobs:
-  compare:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
+  compile:
     strategy:
       fail-fast: false
       matrix:
-        case: [main, real, p, fast, x, xf, tn, tnf, tx]
+        binary: [trial, diag]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            LOSAT
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+      - run: |
+          git rev-parse HEAD
+          rustc -Vv
+          opts=()
+          if [[ '${{ matrix.binary }}' == diag ]]; then opts=(--features deadmetrics); fi
+          cargo build "${opts[@]}" --manifest-path LOSAT/Cargo.toml --release --locked --bin losat
+          cp LOSAT/target/release/losat ${{ matrix.binary }}
+          sha256sum ${{ matrix.binary }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.binary }}
+          path: ${{ matrix.binary }}
+          retention-days: 7
+  oracle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - run: |
+          set -euo pipefail
+          f=ncbi-blast-2.17.0+-x64-linux.tar.gz
+          curl --retry 4 -fsSL "https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/2.17.0/$f" -o "$f"
+          echo "3888112d8207831aa47371d93583c601f058f88b5db22dc782438b039a3a411b  $f" | sha256sum -c -
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ncbi-linux
+          path: ncbi-blast-2.17.0+-x64-linux.tar.gz
+          compression-level: 0
+          retention-days: 1
+  compare:
+    needs: [compile, oracle]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [p, fast, x, xf, tn, tnf, tx, compat, compat-gr, compat-ga, single-x, single-fast, single-tn, single-tx]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -32,8 +78,6 @@ jobs:
             scripts
       - uses: actions/download-artifact@v4
         with:
-          run-id: 51934321680
-          github-token: ${{ github.token }}
           name: cli-trial
           path: bin
       - uses: actions/download-artifact@v4
@@ -44,15 +88,11 @@ jobs:
           path: bin
       - uses: actions/download-artifact@v4
         with:
-          run-id: 51934321680
-          github-token: ${{ github.token }}
           name: cli-diag
           path: bin
 
       - uses: actions/download-artifact@v4
         with:
-          run-id: 51934321680
-          github-token: ${{ github.token }}
           name: ncbi-linux
       - name: Run ${{ matrix.case }}
         run: |
@@ -74,7 +114,15 @@ jobs:
             lscpu
             cat /sys/fs/cgroup/cpu.max || true
           } 2>&1 | tee results/environment.log
-          python3 -u scripts/general_split.py '${{ matrix.case }}' --out results 2>&1 | tee results/${{ matrix.case }}.log
+          target='${{ matrix.case }}'
+          if [[ "$target" == compat* ]]; then
+            if [[ "$target" != compat ]]; then export GENERAL_VARIANT="${target#compat-}"; fi
+            python3 -u scripts/general_compat.py "$PWD/results" 2>&1 | tee results/compat.log
+          else
+            extra=()
+            if [[ "$target" == single-* ]]; then extra=(--threads 1); target="${target#single-}"; fi
+            python3 -u scripts/general_split.py "$target" --refine --reps 7 "${extra[@]}" --out results 2>&1 | tee results/${{ matrix.case }}.log
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -116,7 +164,7 @@ jobs:
           grep -E 'test result: ok. [1-9][0-9]* passed' results/unit.log
       - run: |
           set -o pipefail
-          LOSAT_X_DEADLINE=gd CARGO_PROFILE_TEST_OPT_LEVEL=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test --manifest-path LOSAT/Cargo.toml --locked --lib -- masked_unit_tables_give_the_unmasked_units units_of_2_letter_words_equal_the_masked_reference units_of_4_letter_words_equal_the_masked_reference x_pairs_bf_gives_the_hits_and_table_of_pairs 2>&1 | tee results/translated.log
+          LOSAT_X_DEADLINE=gr CARGO_PROFILE_TEST_OPT_LEVEL=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test --manifest-path LOSAT/Cargo.toml --locked --lib -- masked_unit_tables_give_the_unmasked_units units_of_2_letter_words_equal_the_masked_reference units_of_4_letter_words_equal_the_masked_reference x_pairs_bf_gives_the_hits_and_table_of_pairs 2>&1 | tee results/translated.log
           grep -E 'test result: ok. [1-9][0-9]* passed' results/translated.log
       - if: always()
         run: |

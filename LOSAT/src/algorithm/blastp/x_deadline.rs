@@ -45,7 +45,7 @@ pub(crate) fn scan<K:XCell,F>(
     n:usize,entries:&mut [DiagStruct],mask:i32,offset:i32,window:i32,word:i32,
     mut candidate:F,
 ) where F: FnMut(i32,i32,i32,i32,&mut DiagStruct) {
-    if crate::algorithm::common::diag_entry::gd_enabled() && reason!="mask-or-chunk" {
+    if crate::algorithm::common::diag_entry::gd_amino() && reason!="mask-or-chunk" {
         if general::<4,_,_>(lookup,subject,n,entries,mask,offset,window,word,&mut candidate,0).is_some() {
             #[cfg(feature="deadmetrics")]
             stats::finish();

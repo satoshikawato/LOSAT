@@ -584,7 +584,8 @@ where
     // EXPERIMENT (LOSAT_X_BXHITBF): the constants of the branch-free test (the caller checked
     // XHitBf::fits).
     let bf = XHitBf::in_range(diagonals.offset, window, word);
-    use crate::algorithm::common::diag_entry::{gd_enabled,gd_fits,gd_native};
+    use crate::algorithm::common::diag_entry::{gd_enabled,gd_fits,gd_native,gd_fast_native,gd_refined};
+    let refined=gd_refined();
     let gd=gd_enabled() && gd_fits(diagonals.offset,length,word,window);
     #[cfg(feature="deadmetrics")]
     let (mut total,mut passed)=(0u64,0u64);
@@ -612,11 +613,29 @@ where
             };
             #[cfg(feature="deadmetrics")]
             {total+=n as u64;}
-            for pair in &pairs[..n as usize] {
+            let mut stream=pairs[..n as usize].iter();
+            while let Some(pair) = if refined && gd {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-606
+                // Stop at each real candidate. The extension can change
+                // the next hit, even in the same block of offset pairs.
+                stream.find(|p| {
+                    let q=p.q_off as i32;
+                    let s=p.s_off as i32;
+                    let index=((q-s)&mask) as usize;
+                    // SAFETY: the ring's mask is entries.len()-1.
+                    let cell=unsafe{diagonals.entries.get_unchecked_mut(index)};
+                    let (next,pass)=gd_fast_native(cell.raw_bits(),s+diagonals.offset,word,window);
+                    cell.set_raw_bits(next);
+                    pass
+                })
+            } else { stream.next() } {
                 let (q, s) = (pair.q_off as i32, pair.s_off as i32);
                 // EXPERIMENT (LOSAT_X_BXHITBF): a flag-0 cell's too-far and overlap outcomes
                 // without a branch; a flag-1 cell or a candidate goes on to the statements below.
-                if gd || HIT_BF {
+                if gd && refined {
+                    #[cfg(feature="deadmetrics")]
+                    {passed+=1;}
+                } else if gd || HIT_BF {
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516
                     let index = ((q - s) & mask) as usize;
                     debug_assert!(index < diagonals.entries.len());

@@ -261,7 +261,44 @@ pub(crate) fn batch_context_distance(q: i32, diff: i32, batch_start: i32) -> i32
 #[inline]
 pub(crate) fn gd_enabled() -> bool {
     static MODE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *MODE.get_or_init(|| std::env::var("LOSAT_X_DEADLINE").as_deref() == Ok("gd"))
+    *MODE.get_or_init(|| matches!(std::env::var("LOSAT_X_DEADLINE").as_deref(), Ok("gd" | "gr")))
+}
+
+// No NCBI counterpart. Selective experiment: only BLASTP and the
+// BLASTX fused scan. No implicit query splitting or threshold changes.
+#[inline]
+pub(crate) fn gd_amino() -> bool {
+    static MODE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| gd_enabled() || std::env::var("LOSAT_X_DEADLINE").as_deref()==Ok("ga"))
+}
+
+// No NCBI counterpart. Refined scheduling on the translated scans.
+#[inline]
+pub(crate) fn gd_refined() -> bool {
+    static MODE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| std::env::var("LOSAT_X_DEADLINE").as_deref() == Ok("gr"))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-606
+// Under gd_fits, 0 <= h - W < h - w < 2^30. The unsigned interval
+// [h-W+1, h-w] cannot contain a flagged or negative stored word.
+// Its width is W-w. Thus candidate detection needs no flag extraction.
+// Doubling discards bit 31 and restores signed order for the keep test.
+#[inline(always)]
+pub(crate) fn gd_fast(raw:u32, h:i32, w:i32, window:i32) -> (u32,bool) {
+    let candidate = ((h-w) as u32).wrapping_sub(raw) < (window-w) as u32;
+    let keep = ((raw<<1) as i32) > 2*(h-window);
+    (if keep {raw} else {h as u32}, candidate)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-606
+// A mixed ring keeps the original encoding for flagged entries.
+#[inline(always)]
+pub(crate) fn gd_fast_native(raw:u32, h:i32, w:i32, window:i32) -> (u32,bool) {
+    let candidate = ((h-w) as u32).wrapping_sub(raw) < (window-w) as u32;
+    let limit=if raw>>31==0 { h-window } else { h };
+    let keep=((raw<<1) as i32) > 2*limit;
+    (if keep {raw} else {h as u32}, candidate)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:87-173
@@ -313,7 +350,7 @@ pub(crate) fn gd_record(route: usize, hits: u64, candidates: u64) {
 
 #[cfg(feature = "deadmetrics")]
 pub(crate) fn gd_print() {
-    if !gd_enabled() { return; }
+    if !gd_amino() { return; }
     for (i, row) in GD.iter().enumerate() {
         let [calls, hits, candidates] =
             std::array::from_fn(|k| row[k].load(std::sync::atomic::Ordering::Relaxed));
@@ -342,9 +379,11 @@ fn x_deadline_general_transitions() {
                             e.set_last_hit(last);
                             e.set_flag(f);
                             let native = gd_native(e.raw_bits(), h, word, window);
+                            assert_eq!(native,gd_fast_native(e.raw_bits(),h,word,window));
                             let mut biased = e;
                             if f != 0 { biased.set_last_hit(last-window); }
                             let (raw, pass) = gd_step(biased.raw_bits(), h, word, window);
+                            assert_eq!((raw, pass),gd_fast(biased.raw_bits(),h,word,window));
                             biased.set_raw_bits(raw);
                             if biased.flag() != 0 { biased.set_last_hit(biased.last_hit()+window); }
                             let candidate = x_test_hit(&mut e, s, offset, window, word).is_some();

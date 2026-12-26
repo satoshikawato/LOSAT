@@ -164,7 +164,7 @@ pub(super) fn x_hits<C: XDiagCell, const STEPS: bool>(
 /// # Safety
 /// `entry` is a cell of the table.
 #[inline(always)]
-unsafe fn x_hit_step<C: XDiagCell>(
+unsafe fn x_hit_step<C: XDiagCell, const DEADLINE: bool>(
     entry: *mut C,
     s_off: u32,
     offset: i32,
@@ -173,6 +173,21 @@ unsafe fn x_hit_step<C: XDiagCell>(
 ) -> bool {
     // SAFETY: (caller) a cell of the table.
     let (last_hit, flag) = unsafe { entry.read() }.bf_read();
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552
+    // Only a candidate stops the deadline walk. Its unchanged native cell
+    // is also safe to store, keeping the update independent of that branch.
+    if DEADLINE {
+        debug_assert!(C::PACKED);
+        let (next, candidate) = crate::algorithm::common::diag_entry::gd_fast(
+            last_hit as u32,
+            offset + s_off as i32,
+            word_size,
+            word_size + k as i32,
+        );
+        // SAFETY: same masked entry as the read above.
+        unsafe { (*entry).set((next & 0x7fff_ffff) as i32, next >> 31 != 0) };
+        return !candidate;
+    }
     // Unbias the stored `last_hit` by `diag_offset` and compute distance from `subject_offset`.
     let s_diag = (s_off as i32).wrapping_add(offset);
     let diff = s_diag.wrapping_sub(last_hit);
@@ -208,6 +223,20 @@ pub(super) fn x_hits_steps<C: XDiagCell>(
     word_size: i32,
     pairs: &[BlastOffsetPair],
 ) -> usize {
+    x_hits_ordered::<C, false>(entries, offset, window, word_size, pairs)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552
+// Both layouts use the existing two-at-a-time order and the same tail.
+// DEADLINE requires the packed, bounded unit selected in XTwoHit::gd_pairs.
+#[inline(always)]
+pub(super) fn x_hits_ordered<C: XDiagCell, const DEADLINE: bool>(
+    entries: &mut [C],
+    offset: i32,
+    window: i32,
+    word_size: i32,
+    pairs: &[BlastOffsetPair],
+) -> usize {
     debug_assert!(entries.is_empty() || entries.len().is_power_of_two());
     debug_assert!(0 <= word_size && word_size < window);
     let Some(last) = entries.len().checked_sub(1) else {
@@ -230,7 +259,7 @@ pub(super) fn x_hits_steps<C: XDiagCell>(
             for j in 0..2 {
                 let pair = p.add(j).read();
                 let entry = base.add((pair.q_off.wrapping_sub(pair.s_off) & mask) as usize);
-                if !x_hit_step(entry, pair.s_off, offset, word_size, k) {
+                if !x_hit_step::<C, DEADLINE>(entry, pair.s_off, offset, word_size, k) {
                     return p.add(j).offset_from(start) as usize;
                 }
             }
@@ -240,7 +269,7 @@ pub(super) fn x_hits_steps<C: XDiagCell>(
         while p < end {
             let pair = p.read();
             let entry = base.add((pair.q_off.wrapping_sub(pair.s_off) & mask) as usize);
-            if !x_hit_step(entry, pair.s_off, offset, word_size, k) {
+            if !x_hit_step::<C, DEADLINE>(entry, pair.s_off, offset, word_size, k) {
                 break;
             }
             p = p.add(1);

@@ -33,7 +33,9 @@ RNG = random.Random(SEED)
 EXTRA = "6 qseqid sseqid pident length mismatch gapopen qstart qend sstart send evalue bitscore score qseq sseq btop"
 CHANNELS = ("file", "stdout", "stderr")
 PROGRAMS = ("blastp", "blastx", "tblastn", "tblastx")
-MATRIX = ["dev", "off", "gd"]
+VARIANT = os.environ.get("GENERAL_VARIANT", "gd")
+assert VARIANT in ("gd","gr","ga")
+MATRIX = ["dev", "off", VARIANT]
 BASE = {k: v for k, v in os.environ.items() if not k.startswith("LOSAT_")
         and k not in ("BATCH_SIZE", "CHUNK_SIZE", "OVERLAP_CHUNK_SIZE")}
 BASE.update(LC_ALL="C", BLAST_USAGE_REPORT="false", NCBI_DONT_USE_NCBIRC="1",
@@ -131,8 +133,8 @@ def run(name, prog, mode, args, env, diagnostic=False):
     output = tmp / "report"
     output.unlink(missing_ok=True)
     params = dict(env)
-    if mode == "gd":
-        params["LOSAT_X_DEADLINE"] = "gd"
+    if mode == VARIANT:
+        params["LOSAT_X_DEADLINE"] = VARIANT
     if diagnostic:
         params["LOSAT_DEAD_STATS"] = "1"
     try:
@@ -194,9 +196,9 @@ def check(prog, label, data, fmt="6", nt=1, flags=(), env=None, stdout=False, di
     official = mapped(oracle)
     target = 2 if stdout else 1
     if diag:
-        d = run(name, prog, "gd", args, env, diagnostic=True)
+        d = run(name, prog, VARIANT, args, env, diagnostic=True)
         if gd[:3] != d[:3]:
-            issues.append([name, "gd", "diagnostic-changed-output"])
+            issues.append([name, VARIANT, "diagnostic-changed-output"])
     if dev[0] != 0 or oracle[0] != 0:
         rejected.append([name, oracle[0], dev[0]])
     elif dev != official:

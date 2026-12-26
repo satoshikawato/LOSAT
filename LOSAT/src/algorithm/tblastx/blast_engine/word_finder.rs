@@ -997,13 +997,16 @@ fn scan_chunk_plain<S: TbxScore>(
     // The reference ring is also read by hard-chunk code. Keep its external
     // representation native at every hit, including the final flag of a chunk.
     // Preserve the scanner's diagnostics and the order of out-of-chunk hits.
-    use crate::algorithm::common::diag_entry::{gd_enabled, gd_fits, gd_native};
+    use crate::algorithm::common::diag_entry::{
+        gd_enabled, gd_fast_native, gd_fits, gd_native, gd_refined,
+    };
     let gd = gd_enabled()
         && x_soft_calls.is_none()
         && !cx.diag_enabled
         && !cx.extension_debug_enabled
         && scan_debug_range.is_none()
         && gd_fits(*diag_offset, chunk.length, wordsize, cx.window);
+    let refined = gd && gd_refined();
     for (interior_start, interior_end) in scan_interiors.into_iter() {
         // The ranges on the scan's letters (`x_scan_ranges`, moved by `x_lead`).
         let seq_ranges = match x_soft {
@@ -1068,12 +1071,12 @@ fn scan_chunk_plain<S: TbxScore>(
                     debug_assert!(scan_order.takes(order_ranges, wordsize, pair.s_off as i32));
                     let index = (pair.q_off.wrapping_sub(pair.s_off) & cx.diag_mask as u32) as usize;
                     let entry = &mut diag_array[index];
-                    let (next, candidate) = gd_native(
-                        entry.raw_bits(),
-                        chunk_cx.diag_offset + pair.s_off as i32,
-                        wordsize,
-                        cx.window,
-                    );
+                    let h = chunk_cx.diag_offset + pair.s_off as i32;
+                    let (next, candidate) = if refined {
+                        gd_fast_native(entry.raw_bits(), h, wordsize, cx.window)
+                    } else {
+                        gd_native(entry.raw_bits(), h, wordsize, cx.window)
+                    };
                     if !candidate {
                         entry.set_raw_bits(next);
                         continue;

@@ -326,6 +326,28 @@ unsafe fn x_hits_steps<C: XCells, const PF: bool>(
     width: usize,
     window: i32,
     wordsize: i32,
+    rare: impl FnMut(usize, u32, u32),
+) {
+    // SAFETY: forward the original bounds and native encoding.
+    unsafe {
+        x_hits_ordered::<C, PF, false>(diag_ptr, pairs, n, cells, width, window, wordsize, rare)
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552
+// SAFETY: as x_hits_steps. DEADLINE is only used for independent, bounded
+// units whose offset equals window. In that case rare receives candidates
+// only, and re-encodes a suppression endpoint as L - window.
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+pub(super) unsafe fn x_hits_ordered<C: XCells, const PF: bool, const DEADLINE: bool>(
+    diag_ptr: *mut DiagStruct,
+    pairs: *const OffsetPair,
+    n: usize,
+    cells: C,
+    width: usize,
+    window: i32,
+    wordsize: i32,
     mut rare: impl FnMut(usize, u32, u32),
 ) {
     let window_u = window as u32;
@@ -338,7 +360,7 @@ unsafe fn x_hits_steps<C: XCells, const PF: bool>(
     let mut p = pairs;
     loop {
         // SAFETY: pairs <= p <= end (the bounds `x_hits_run` keeps).
-        p = unsafe { x_hits_run::<C, PF>(diag_ptr, base, p, end, cells, width, window_u, k) };
+        p = unsafe { x_hits_run::<C, PF, DEADLINE>(diag_ptr, base, p, end, cells, width, window_u, k) };
         if p == end {
             break;
         }
@@ -369,7 +391,7 @@ unsafe fn x_hits_steps<C: XCells, const PF: bool>(
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-unsafe fn x_hits_run<C: XCells, const PF: bool>(
+unsafe fn x_hits_run<C: XCells, const PF: bool, const DEADLINE: bool>(
     diag_ptr: *mut DiagStruct,
     base: *mut DiagStruct,
     mut p: *const OffsetPair,
@@ -386,7 +408,7 @@ unsafe fn x_hits_run<C: XCells, const PF: bool>(
             // SAFETY: steps >= 1, so the X_HIT_STEP entries from p are below end.
             let at = unsafe { p.add(j) };
             // SAFETY: at < end.
-            if !unsafe { x_hit_step::<C, PF>(diag_ptr, base, at, cells, width, window_u, k) } {
+            if !unsafe { x_hit_step::<C, PF, DEADLINE>(diag_ptr, base, at, cells, width, window_u, k) } {
                 return at;
             }
         }
@@ -396,7 +418,7 @@ unsafe fn x_hits_run<C: XCells, const PF: bool>(
     }
     while p < end {
         // SAFETY: p < end.
-        if !unsafe { x_hit_step::<C, PF>(diag_ptr, base, p, cells, width, window_u, k) } {
+        if !unsafe { x_hit_step::<C, PF, DEADLINE>(diag_ptr, base, p, cells, width, window_u, k) } {
             return p;
         }
         // SAFETY: p < end, so p + 1 <= end.
@@ -417,7 +439,7 @@ unsafe fn x_hits_run<C: XCells, const PF: bool>(
 /// wordsize.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-unsafe fn x_hit_step<C: XCells, const PF: bool>(
+unsafe fn x_hit_step<C: XCells, const PF: bool, const DEADLINE: bool>(
     diag_ptr: *mut DiagStruct,
     base: *mut DiagStruct,
     p: *const OffsetPair,
@@ -452,6 +474,20 @@ unsafe fn x_hit_step<C: XCells, const PF: bool>(
     );
     // SAFETY: the cell is below width (the caller's bound; `x_entry`).
     let raw = unsafe { (*entry).raw_bits() };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552
+    // Route the rare candidate to the same single callback site. The update
+    // writes the old cell unchanged on candidates and suppressed hits.
+    if DEADLINE {
+        let (next, candidate) = crate::algorithm::common::diag_entry::gd_fast(
+            raw,
+            (subject_offset + window_u) as i32,
+            (window_u - k) as i32,
+            window_u as i32,
+        );
+        // SAFETY: same cell as the read above.
+        unsafe { (*entry).set_raw_bits(next) };
+        return !candidate;
+    }
     // A flagged cell goes to `rare` unwritten.
     if (raw as i32) < 0 {
         return false;

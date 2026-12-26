@@ -57,6 +57,8 @@ def workload(case,args,folder,log,out):
     prog,flags,info=prepare(folder,case,args.seed,args.small)
     log('input',**info)
     opts=settings(case,prog)
+    if args.refine:
+        opts={**g.OPT,'gr':{'LOSAT_X_DEADLINE':'gr'},'ga':{'LOSAT_X_DEADLINE':'ga'}}
     bins={m:args.base if m in ('dev','ctl12') else args.trial for m in opts}
     make=[shutil.which('makeblastdb') or 'makeblastdb','-in','db.fa',
           '-dbtype',info['dbtype'],'-blastdb_version','4','-title','general','-out','db']
@@ -138,21 +140,21 @@ def workload(case,args,folder,log,out):
         log('summary',mode=mode,n=len(rows),metrics=metrics,paired_speedup=speed('dev'),
             paired_vs_ctl12=speed('ctl12') if mode=='gd12' else None,
             measured_ok=all(r['valid'] and r['meter'] and r['ok'] and r['pair_ok'] for r in rows.values()))
-    for mode in ('gd','gd12'):
+    for mode in (('gd','gr','ga') if args.refine else ('gd','gd12')):
         report.unlink(missing_ok=True)
         diag_env={**opts[mode],'LOSAT_DEAD_STATS':'1'}
         try:
             r=sp.run([args.diag,prog,*search],cwd=folder,env={**g.ENV,**diag_env},
                      capture_output=True,timeout=300)
             diag=g.output(r,report)
-            key=case if mode=='gd' else case+'.gd12'
+            key=case if mode=='gd' else case+'.'+mode
             (args.out/(key+'.diag.stderr')).write_bytes(r.stderr)
-            log('diag' if mode=='gd' else 'diag12',mode=mode,options=diag_env,
+            log('diag' if mode=='gd' else 'diag12' if mode=='gd12' else 'diag_'+mode,mode=mode,options=diag_env,
                 file_matches=diag[0]==ref[0] and ref[0] is not None,**g.describe(diag))
             for line in r.stderr.decode(errors='replace').splitlines()[:80]:
                 print('GENDIAG',key,line,flush=True)
         except (OSError,sp.TimeoutExpired) as e:
-            log('diag' if mode=='gd' else 'diag12',mode=mode,error=str(e))
+            log('diag' if mode=='gd' else 'diag12' if mode=='gd12' else 'diag_'+mode,mode=mode,error=str(e))
     log('end',differences=errors,baseline_rc=ref[3])
     return errors
 
@@ -168,6 +170,7 @@ def main():
     p.add_argument('--reps',type=int,default=5)
     p.add_argument('--seed',type=int,default=26122941)
     p.add_argument('--small',action='store_true',help='smoke sizes except fixed main and real')
+    p.add_argument('--refine',action='store_true',help='G3. Repeat unsplit G2 cases with refined and selective dispatch')
     args=p.parse_args()
     if min(args.threads,args.reps)<1:
         p.error('invalid threads or reps')

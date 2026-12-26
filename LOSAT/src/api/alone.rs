@@ -114,6 +114,10 @@ struct CallDiverging {
     /// its own writer's) is noted there (`CallDiverging::note`), by which that call orders the
     /// errors of its searches, and the format gets that refusal back after the call (`fails_call`).
     outer: Vec<Option<CallPlace>>,
+    /// Whether the shared search took the formats of its two scope spans in two searches
+    /// (`ReportOutputs::search_apart`), the first format's span first
+    /// (`ReportOutputs::search_order`).
+    apart: AtomicBool,
 }
 
 impl Default for CallDiverging {
@@ -122,6 +126,7 @@ impl Default for CallDiverging {
             failed_at: AtomicUsize::new(usize::MAX),
             strategy: Arc::default(),
             outer: Vec::new(),
+            apart: AtomicBool::new(false),
         }
     }
 }
@@ -136,7 +141,8 @@ impl CallDiverging {
     /// The place in the call's order of the format at `place` of this search: its place in the
     /// call around the search (`outer`: under the count options a search takes the formats above 4
     /// before 0 to 4, `api::run::search_groups`), else `place`. Of the formats that fail alone, the
-    /// call fails with the error of the first in this order.
+    /// call fails with the error of the first in this order, but for the limit that a format's own
+    /// error sets (`ReportOutputs::end_alone`).
     fn order(&self, place: usize) -> usize {
         match self.outer.get(place) {
             Some(Some(outer)) => outer.0.place,
@@ -224,6 +230,11 @@ impl Diverging {
         let (call, place) = (&self.0.call, self.0.place);
         let before = |at| (call.order(place) < call.order(at)).then_some(place);
         let _ = (call.failed_at).fetch_update(Ordering::SeqCst, Ordering::SeqCst, before);
+    }
+
+    /// Notes that the call's shared search takes its scope spans apart (`CallDiverging::apart`).
+    fn note_apart(&self) {
+        self.0.call.apart.store(true, Ordering::SeqCst);
     }
 
     /// Whether the run's error `error` diverges the format: an error of the shared search itself,
@@ -1173,6 +1184,14 @@ impl<'a> ReportOutputs<'a> {
     /// the call, and that error; `call` the call's state (`run_alone`), whose order of the formats
     /// (`CallDiverging::order`) the runs alone take, and where the call's error is noted at its
     /// format's place in the call around this search (`CallDiverging::note`).
+    ///
+    /// A format's own error (`AloneExact`, or a failed write of its writer) ended the shared
+    /// search at once. A format that fails the call, that the call has before that one and that
+    /// the search had not come to (`search_order`) takes its run alone, whose error comes first. One
+    /// that the search had come to does not: where it would have failed alone only in a later
+    /// query batch, the call's error is the own error (L2 of
+    /// `docs/decisions/OWNER_DECISIONS.d/2285.md`). A format that fails alone, and one that the
+    /// call has after the own error, is left as the search left it.
     fn end_alone(
         &mut self,
         mut shared: Vec<Shared>,
@@ -1194,14 +1213,18 @@ impl<'a> ReportOutputs<'a> {
             places
         };
         // 2. The formats that fail the call, in the call's order, before the format whose own
-        // error failed it. That error ended the shared search before it came to the formats after
-        // that one in the search's order: those that the call has before it are their runs alone.
+        // error failed it, those that the shared search had not come to among them.
         let mut before = usize::MAX;
         if let Some((at, _)) = failed {
             before = call.order(at);
-            for (place, state) in shared.iter_mut().enumerate().skip(at + 1) {
+            let order = self.search_order(call);
+            for (place, state) in shared.iter_mut().enumerate() {
                 match *state {
-                    Shared::Written(spliced) if call.order(place) < before => {
+                    Shared::Written(spliced)
+                        if spliced.fails_call
+                            && order[place] > order[at]
+                            && call.order(place) < before =>
+                    {
                         *state = Shared::Diverged(spliced);
                     }
                     _ => {}
@@ -1247,10 +1270,22 @@ impl<'a> ReportOutputs<'a> {
         self.alone_posts(posts, held)
     }
 
+    /// By the place of each format, its place in the order in which the call's shared search took
+    /// the formats: whether the later search of the two scope spans took it (`search_apart`, where
+    /// the shared search took them apart, `CallDiverging::apart`), then its place in that search.
+    fn search_order(&self, call: &CallDiverging) -> Vec<(bool, usize)> {
+        let apart = call.apart.load(Ordering::SeqCst);
+        let run_span = run_spans(&self.formats);
+        (run_span.iter().enumerate())
+            .map(|(place, &run)| (apart && run != run_span[0], place))
+            .collect()
+    }
+
     /// The runs alone that a failed call still takes, made after its error, which stays the call's,
     /// of the diverged formats that had none (`posts`, by place, the runs alone made):
-    /// - the search's first format where it fails the call: its posts are the call's, whatever the
-    ///   call's end (`call_posts`), and the call's order can put the format that failed the call
+    /// - the first format of the call's first search where it fails the call: its posts are the
+    ///   call's, whatever the call's end (`call_posts`; no one's in a later search, `later_search`,
+    ///   where it takes none), and the call's order can put the format that failed the call
     ///   before it (`CallDiverging::order`: under the count options a search's first format is one
     ///   above 4, whose posts are the call's, and the call's first can be one of 0 to 4);
     /// - each archive (outfmt 11), those that fail the call and those that fail alone (step 3 of
@@ -1276,11 +1311,13 @@ impl<'a> ReportOutputs<'a> {
         run: &mut dyn FnMut(Option<usize>, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
     ) -> Vec<Option<anyhow::Error>> {
         let mut refused: Vec<Option<anyhow::Error>> = (0..shared.len()).map(|_| None).collect();
+        let gives_posts = !self.later_search();
         for (place, state) in shared.iter().enumerate() {
             let Shared::Diverged(spliced) = *state else {
                 continue;
             };
-            let taken = self.formats[place].is_archive() || (place == 0 && spliced.fails_call);
+            let taken = self.formats[place].is_archive()
+                || (place == 0 && gives_posts && spliced.fails_call);
             if !taken || posts[place].is_some() {
                 continue;
             }
@@ -1615,6 +1652,14 @@ impl Write for Posted {
     }
 }
 
+/// By the place of each of `formats`, whether its scope span is the run's (outfmt 5), not one query
+/// batch's (`ReportOutputs::search_spans_apart`).
+fn run_spans(formats: &[FormatOutput<'_>]) -> Vec<bool> {
+    (formats.iter())
+        .map(|format| crate::blastinput::query_batch::outfmts_have_xml([format.outfmt]))
+        .collect()
+}
+
 /// The formats that fail the call (`FormatRefusal::FailsCall`) in the steps of a call whose steps
 /// take them in another order than the call's: the two searches of `ReportOutputs::search_apart`,
 /// or `api::run`'s searches of its groups (one search too, where the count options put its formats
@@ -1624,7 +1669,7 @@ impl Write for Posted {
 /// place (`failed`). Each step fails with its own error, the alone error of the first of its
 /// formats, in the call's order, that fails alone, and the call fails with that of the lowest place
 /// of those (`key`, `after_step`): the alone error of the first format, in the call's order, that
-/// fails alone.
+/// fails alone, but for the limit that a format's own error sets (`ReportOutputs::end_alone`).
 /// `steps`: of each place whose format fails the call, its step and its place in that step's
 /// order, else `None`. A call whose steps take the formats that fail it in the call's order (one of
 /// LOSAT Web, whose own format alone fails the call, among them) has no `SpanCalls`: its searches
@@ -1905,16 +1950,19 @@ impl ReportOutputs<'_> {
     /// later one that fails the call comes before it (the later search does not run then), else
     /// the later search runs too and its error is the call's where it comes before; an error that
     /// no format's check gave (the run's) is that of its search's first format that fails the call
-    /// (`SpanCalls::after_step`).
+    /// (`SpanCalls::after_step`). In a call's shared search (`FormatRefusal::Diverges`) an error of
+    /// the first search ends both, and the formats' runs alone after it decide the call's error
+    /// (`end_alone`).
     pub(super) fn search_apart(
         &mut self,
         search: &mut dyn FnMut(usize, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
-        let run_span: Vec<bool> = self
-            .formats
-            .iter()
-            .map(|format| crate::blastinput::query_batch::outfmts_have_xml([format.outfmt]))
-            .collect();
+        let run_span = run_spans(&self.formats);
+        for format in &self.formats {
+            if let FormatRefusal::Diverges(mark) = &format.refusal {
+                mark.note_apart();
+            }
+        }
         let calls = SpanCalls::of(&self.formats, &run_span);
         let ReportOutputs {
             other_outfmts,

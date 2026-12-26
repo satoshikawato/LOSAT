@@ -308,6 +308,18 @@ fn scripted_by(
     alone_fails: &[usize],
     events: bool,
 ) -> (Scripted, anyhow::Result<()>) {
+    scripted_search(formats, refusal, meets, alone_fails, (events, false))
+}
+
+/// [`scripted_by`], as a later search of its call where `later` (`ReportOutputs::later_search`).
+fn scripted_search(
+    formats: &[(&str, bool)],
+    refusal: &dyn Fn(usize, bool) -> FormatRefusal,
+    meets: &[(usize, Meets)],
+    alone_fails: &[usize],
+    (events, later): (bool, bool),
+) -> (Scripted, anyhow::Result<()>) {
+    let mut html_posts: Vec<u8> = Vec::new();
     let mut sinks = vec![Vec::new(); formats.len()];
     let mut posts = Vec::new();
     let mut observed = Events::default();
@@ -321,7 +333,7 @@ fn scripted_by(
     let (result, refused, placed) = {
         let mut outputs = ReportOutputs {
             other_outfmts: &[],
-            html_posts: None,
+            html_posts: later.then_some(&mut html_posts as &mut (dyn Write + Send)),
             formats: formats
                 .iter()
                 .zip(sinks.iter_mut())
@@ -756,6 +768,194 @@ fn a_search_in_another_order_than_the_calls_fails_with_the_calls_first_failing_f
         assert_eq!(call.runs, runs, "{case}");
         assert_eq!(call.posts, posts, "{case}");
         assert_eq!(call.placed, [true, true], "{case}: the refusals given back");
+    }
+}
+
+// An archive that fails alone (the library's joined archive of rounds) and that the shared search
+// was writing at another format's own error is not searched again, also where its place in the
+// search is below that format's place in the call: here outfmt 6 at place 2 of the call, psiblast's
+// `[0, 1, 6, 11]` with `-num_descriptions 3`.
+#[test]
+fn an_own_error_leaves_an_archive_that_fails_alone_as_written() {
+    let calls = SpanCalls::of_steps(vec![Some((0, 1)), Some((0, 2)), Some((0, 0))])
+        .expect("one search in another order");
+    let joined = |_: usize, fails_alone: bool| match fails_alone {
+        true => FormatRefusal::FailsAlone,
+        false => SpanCalls::refusal(Some(&calls), 2, FormatRefusal::FailsCall),
+    };
+    let formats = [("6", false), ("11", true)];
+    let (call, result) = scripted_by(&formats, &joined, &[(0, Meets::Own)], &[], false);
+    assert!(result
+        .unwrap_err()
+        .to_string()
+        .contains("Error: format 0's own"));
+    assert_eq!(call.runs, [None], "the archive is not searched again");
+}
+
+// Where a format that the call has before the search's first one fails the call, the first format
+// takes its run alone for the call's diagnostics in the call's first search only: a later search's
+// posts are no one's. An archive takes its run alone for its end in both.
+#[test]
+fn a_later_search_of_a_failed_call_runs_no_format_for_its_posts() {
+    let calls =
+        SpanCalls::of_steps(vec![Some((0, 1)), Some((0, 0))]).expect("one search in another order");
+    let ordered =
+        |at: usize, _: bool| SpanCalls::refusal(Some(&calls), 1 - at, FormatRefusal::FailsCall);
+    let both = &[(0, Meets::Diverge), (1, Meets::Diverge)][..];
+    for (first, later, runs) in [
+        ("6", false, &[None, Some(1), Some(0)][..]),
+        ("6", true, &[None, Some(1)][..]),
+        ("11", true, &[None, Some(1), Some(0)][..]),
+    ] {
+        let formats = [(first, false), ("0", false)];
+        let (call, result) = scripted_search(&formats, &ordered, both, &[1], (false, later));
+        let case = format!("outfmt {first} first, a later search: {later}");
+        assert_eq!(result.unwrap_err().to_string(), "format 1 alone", "{case}");
+        assert_eq!(call.runs, runs, "{case}");
+    }
+}
+
+// A call whose shared search takes the formats of its two scope spans apart
+// (`ReportOutputs::search_apart`: outfmt 5, and the others) and ends at a format's own error: the
+// formats that the search had not come to, and that the call has before that one, take their runs
+// alone, those of the later search among them, which the error kept from running (outfmt 5 in
+// `[6, 5, 7]`, whose alone error is the call's, as dev gave it). No other format is searched
+// again: not one that the call has after the error, and not one of the first search where the error
+// is the later one's, as the first search wrote it whole.
+#[test]
+fn an_own_error_in_a_call_searched_apart_runs_the_formats_before_it_not_come_to() {
+    // The formats in the search's order, their places in the call, the format whose own error ends
+    // the search, that whose run alone fails, the call's error, the searches, the formats whole.
+    type Case<'c> = (
+        &'c [&'c str],
+        &'c [usize],
+        &'c str,
+        &'c str,
+        &'c str,
+        &'c [Option<usize>],
+        &'c [&'c str],
+    );
+    let cases: [Case<'_>; 5] = [
+        (
+            &["6", "5", "7"],
+            &[0, 1, 2],
+            "7",
+            "5",
+            "5 alone",
+            &[None, Some(1)],
+            &["6"],
+        ),
+        (
+            &["6", "5", "7"],
+            &[0, 1, 2],
+            "7",
+            "",
+            "7's own",
+            &[None, Some(1)],
+            &["6", "5"],
+        ),
+        (
+            &["5", "6", "11"],
+            &[0, 1, 2],
+            "5",
+            "6",
+            "5's own",
+            &[None],
+            &[],
+        ),
+        // Under the count options, the call `[0, 6, 5]`: the own error of outfmt 5, then of 6.
+        (
+            &["6", "5", "0"],
+            &[1, 2, 0],
+            "5",
+            "",
+            "5's own",
+            &[None],
+            &["6", "0"],
+        ),
+        (
+            &["6", "5", "0"],
+            &[1, 2, 0],
+            "6",
+            "",
+            "6's own",
+            &[None, Some(2)],
+            &["0"],
+        ),
+    ];
+    for (formats, places, own, alone_fails, expected, runs, whole) in cases {
+        let mut steps = vec![None; places.len()];
+        for (slot, &place) in places.iter().enumerate() {
+            steps[place] = Some((0, slot));
+        }
+        let calls = SpanCalls::of_steps(steps);
+        let mut sinks = vec![Vec::new(); formats.len()];
+        let mut posts = Vec::new();
+        let mut searched = Vec::new();
+        let result = {
+            let mut outputs = ReportOutputs {
+                other_outfmts: &[],
+                html_posts: None,
+                formats: (formats.iter().zip(places).zip(sinks.iter_mut()))
+                    .map(|((outfmt, &place), sink)| FormatOutput {
+                        outfmt: outfmt.as_bytes(),
+                        sink: OutputSink::Writer(sink),
+                        refusal: SpanCalls::refusal(
+                            calls.as_ref(),
+                            place,
+                            FormatRefusal::FailsCall,
+                        ),
+                    })
+                    .collect(),
+                diagnostics: &mut posts,
+                later_warnings: None,
+                hits: None,
+                observer: None,
+            };
+            outputs.search_formats_alone(&mut |place, outputs| {
+                searched.push(place);
+                let search = |outputs: &mut ReportOutputs<'_>| -> anyhow::Result<()> {
+                    for format in outputs.formats.iter_mut() {
+                        let outfmt = std::str::from_utf8(format.outfmt)?;
+                        let OutputSink::Writer(writer) = &mut format.sink else {
+                            panic!("the call's writers")
+                        };
+                        let written = match place {
+                            None if outfmt == own => {
+                                Err(crate::api::local_blast::AloneExact::error(
+                                    crate::cli::NativeError {
+                                        exit: 255,
+                                        message: format!("Error: {outfmt}'s own\n").into_bytes(),
+                                    },
+                                ))
+                            }
+                            Some(_) if outfmt == alone_fails => {
+                                Err(anyhow::anyhow!("{outfmt} alone"))
+                            }
+                            _ => (writer.write_all(&alone_bytes(format.outfmt)))
+                                .map_err(anyhow::Error::from),
+                        };
+                        format.refusal.check(written)?;
+                    }
+                    Ok(())
+                };
+                match place {
+                    None => outputs.search_apart(&mut |_, view| search(view)),
+                    Some(_) => search(outputs),
+                }
+            })
+        };
+        let case = format!("{formats:?} at {places:?}, {own}'s own, {alone_fails:?} fails alone");
+        let error = result.expect_err("the call fails").to_string();
+        assert!(error.contains(expected), "{case}: {error}");
+        assert_eq!(searched, runs, "{case}");
+        for (outfmt, sink) in formats.iter().zip(&sinks) {
+            let bytes = match whole.contains(outfmt) {
+                true => alone_bytes(outfmt.as_bytes()),
+                false => Vec::new(),
+            };
+            assert_eq!(*sink, bytes, "{case}: outfmt {outfmt}");
+        }
     }
 }
 
@@ -1213,6 +1413,18 @@ fn an_error_of_a_formats_own_writer_is_not_searched_again() {
     );
     assert!(own(&passes.result, 1), "{:?}", passes.result);
     assert_eq!(passes.runs, [None, Some(0)]);
+    // The own error of outfmt 5 in the first query batch ends the search at once: outfmt 6, written
+    // until then, whose run alone would fail (in a later batch only, as the search met no error of
+    // it), is not searched for that, and the call's error is outfmt 5's (L2 of
+    // docs/decisions/OWNER_DECISIONS.d/2285.md).
+    let later_batch = scripted(
+        &[("6", false), ("5", false)],
+        &[(1, Meets::Own)],
+        &[0],
+        false,
+    );
+    assert!(own(&later_batch.result, 1), "{:?}", later_batch.result);
+    assert_eq!(later_batch.runs, [None]);
     // The mark is the error's root cause under its `NativeError`, whose text and downcasts it
     // leaves; a format's check takes it off.
     let marked = crate::api::local_blast::AloneExact::error(crate::cli::NativeError {

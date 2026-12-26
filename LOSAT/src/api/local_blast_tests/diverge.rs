@@ -898,7 +898,7 @@ const NO_ACCESSIONS: &str = "LOSAT database error: DB contains no accession info
 /// `lda ldp`), each with its stopping formats failing alone and its later format failing the call,
 /// in LOSAT Web's form and in the library's: what each does unlike its formats alone. In the
 /// library's form the archive of the failed call holds its alone bytes: it takes its run alone
-/// after the call's error (`ReportOutputs::end_archives_alone`).
+/// after the call's error (`ReportOutputs::end_rest_alone`).
 fn first_stop_unlike() -> Vec<String> {
     let mut unlike = Vec::new();
     for program in ["blastp", "psiblast"] {

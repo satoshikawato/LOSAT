@@ -733,7 +733,8 @@ fn other_formats<'f>(formats: &[&'f str], group: &[usize]) -> Vec<&'f str> {
 /// The steps of a call (`SpanCalls`) whose formats `formats` (their `-outfmt` numbers `numbers`)
 /// fall into the searches `groups` (`search_groups`), by which the call fails with the alone error
 /// of its first format, in the call's order, that fails alone (the rule of 2026-12-14,
-/// docs/decisions/OWNER_DECISIONS.d/2098.md): each search's error is that of the first of its
+/// docs/decisions/OWNER_DECISIONS.d/2098.md; its limit at a format's own error:
+/// `ReportOutputs::end_alone`): each search's error is that of the first of its
 /// formats, in the call's order, that fails alone (`ReportOutputs::search_formats_alone`), and of
 /// those the call gives the one of the lowest place (`SpanCalls::key`). The steps are the search of
 /// each group, step `2 * g`, whose order is its group's (under `-num_descriptions` or
@@ -1943,7 +1944,10 @@ pub(super) fn records(
 /// command line's run of its format alone posts.
 ///
 /// Any failure fails the call with the command line's message of one format alone: that of the
-/// first format, in the call's order, that fails alone (`call_steps`). A `-outfmt` value that the
+/// first format, in the call's order, that fails alone (`call_steps`). One limit: a format's own
+/// error (its document at a query's title, its writer's failed write) ends the search at once, so a
+/// format that would have failed alone only in a later query batch does not come before it
+/// (`PD-LOSAT-DATABASE-SEARCH #2285`). A `-outfmt` value that the
 /// command line rejects, and a call without formats, fail before any search (`Error::Argv`).
 pub fn run_collect(
     search: &Search,

@@ -280,9 +280,13 @@ const loaded = computed(() => state.value.loaded);
 const keepReadersPlace = (): void => void keepInPlace(NOWHERE, () => undefined);
 onUnmounted(props.results.state.subscribe(keepReadersPlace));
 // The notice and the Alignments also say what the job of the made text (`madeJob`) waits for, and have its Cancel; the lines
-// under "Download All" come and go with their jobs, and say why a download failed. Only the coordinator and the saver tell
+// under "Download All" come and go with their jobs, and say why a download failed; so do the lines of a FASTA file, in the
+// bands of the Descriptions and of the Alignments (FastaFileStatus). Only the coordinator, the saver and `files` tell
 // these changes; the watch runs before Vue updates the panel and what it holds.
-watch([madeWaiting, () => madeJob.value !== undefined, () => downloadJobs.value.length, downloadProblem], keepReadersPlace);
+watch(
+  [madeWaiting, () => madeJob.value !== undefined, () => downloadJobs.value.length, downloadProblem, () => props.files.phase.value, () => props.files.asked.value],
+  keepReadersPlace,
+);
 /** The selected run waits or searches: its status is shown in place of its results. */
 const active = computed(() => selected.value !== undefined && !isTerminal(selected.value.status));
 

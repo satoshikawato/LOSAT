@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // A FASTA file of the Descriptions or of the Alignments (fasta-files.ts): while one is written, what it does, how far it
-// is, and its Cancel, in both places, as the next file waits for it; then its result where it was asked: its name, size
+// is, and its Cancel, in every place (each table of a PHI-BLAST round has one), as the next file waits for it; then its result where it was asked: its name, size
 // and count, and the HSPs that it does not have and why.
 import { computed, ref } from 'vue';
 import type { NotWritten } from '../application/sequence-files';

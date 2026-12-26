@@ -421,6 +421,9 @@ describe("PHI-BLAST's round: a description table per pattern occurrence", () => 
     expect(second).toContain('aria-label="Subjects, pattern occurrence 2"');
     const third = await renderHtml(SubjectTable, { results, state, files: pageFiles(), marks: NO_MARKS, occurrence: state.occurrences[2]! });
     expect(third).toContain('No hits found for this pattern occurrence.');
+    // Nothing to select there: pressed, the box would stay checked over no marks.
+    const markAll = (html: string) => /<input[^>]*data-testid="subject-mark-all"[^>]*>/.exec(html)![0];
+    expect([second, third].map((html) => / disabled/.test(markAll(html)))).toEqual([false, true]);
     const round = await renderHtml(SubjectTable, { results, state, files: pageFiles(), marks: NO_MARKS });
     expect(round).not.toContain('subject-occurrence');
     expect(round).toContain('aria-label="Subjects"');

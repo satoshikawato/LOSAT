@@ -162,6 +162,7 @@ function description(subject: SubjectEntry): string {
             type="checkbox"
             :checked="allMarked"
             :indeterminate="marked.length > 0 && !allMarked"
+            :disabled="subjects.length === 0"
             data-testid="subject-mark-all"
             @change="markAll(($event.target as HTMLInputElement).checked)"
           />

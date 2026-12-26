@@ -2271,6 +2271,17 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
       expect(argv.slice(-2)).toEqual(['-conffile', 'settings.ini']);
       expect(directory.slice(0, 3)).toEqual(['mydb/db.pin', 'mydb/db.psq', 'settings.ini']);
     }
+
+    // So does a PHI-BLAST search of a database, whose archive blast_formatter cannot read (`archiveOf`); one of FASTA subjects lets both go.
+    engine.archive = 'Blast4-archive ::= { }';
+    const phi = { program: 'psiblast' as const, query: { text: '>q\nMKV\n' }, parameters: [], requestedThreads: 'auto' as const, extra: ['-phi_pattern', 'p.pat', '-conffile', 'settings.ini'], conffile };
+    const pattern = { name: 'p.pat', file: new Blob(['PA  M-K\n']) };
+    const ofDatabase = await completedSearch(engine, coordinator, { ...phi, database, files: [...files, pattern] });
+    expect(archiveOf(viewOf(coordinator, ofDatabase)!)).toHaveProperty('unreadable');
+    for (const { directory } of (await download(ofDatabase)).blastdbcmds) expect(directory.slice(0, 4)).toEqual(['mydb/db.pin', 'mydb/db.psq', 'p.pat', 'settings.ini']);
+    const ofFasta = await completedSearch(engine, coordinator, { ...phi, subject: { text: '>s\nMKV\n' }, files: [pattern] });
+    expect(archiveOf(viewOf(coordinator, ofFasta)!)).toHaveProperty('unreadable');
+    expect(coordinator.archiveReadsOf(ofFasta)!.files).toEqual([]);
   });
 
   // PR-2 review round 1, A-L5: blast_formatter reads the archive from the store's file, not from a copy on the page.

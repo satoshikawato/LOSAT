@@ -488,6 +488,8 @@ impl ArchiveBatch<'_> {
                         reported.refuse_ids_of_queries(
                             results,
                             options.gapped,
+                            // NCBI cuts no list of the archive.
+                            (usize::MAX, true),
                             (
                                 queries_before,
                                 &crate::blastinput::query_batch::BatchQueries::Shown(scopes),

@@ -539,8 +539,11 @@ pub(crate) struct ReportedSubjects {
     /// names, the taxonomy reads and the run's record of the loads take.
     loads: HitLoads,
     /// The ranks that no report of the batch reads: past the formatter's cut in every query's
-    /// lists (`past_cut`).
+    /// lists (`cut_to_shown`).
     past_cut: std::collections::BTreeSet<usize>,
+    /// The ranks past the lists that a query's report reads for which the batch's scope finds a
+    /// query (`refuse_ids_of_queries`): NCBI's data loader loads none of them (`note_loaded`).
+    found_unread: std::collections::BTreeSet<usize>,
     /// The loader's `m_Ids` after the walk of the batch's loads (`HitLoads::of_noted`), for the
     /// order of those loads in the run's record of the batch (`note_loaded`, which takes it and
     /// drops it: kept only until that note, before the batch's reports are written); `None`
@@ -710,27 +713,76 @@ pub(super) fn pairwise_read_order<'p>(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:804-813
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:673-679
-/// The subjects of the hit lists of `batches` that lie past the formatter's cut `cut` in every
-/// query's lists (`BatchResults::cut_lists`; none where nothing is cut): the reports read nothing of
-/// them, while NCBI's prefetch, which runs before the cut, looks up the Seq-align ids of all.
-fn past_cut(batches: &[BatchResults], cut: usize) -> std::collections::BTreeSet<usize> {
+/// The formatter's cut `cut` of each query's hit lists of `batches` (`BatchResults::shown`;
+/// `usize::MAX`: none), in one walk, query by query. Returns the subjects past it in every query's
+/// lists (none where nothing is cut): the reports read nothing of them, while NCBI's prefetch,
+/// which runs before the cut, looks up the Seq-align ids of all.
+///
+/// RPSTBLASTN's merged lists of several volumes may be longer than the hit list size: NCBI's
+/// formatter keeps the Seq-aligns of its first `cut` subjects, counting following ones whose
+/// Seq-ids match as one (`PruneSeqalign`, cited at `shared::joined_cut`): a copy of one record that
+/// follows another is kept with it, as RPSBLAST's lists are
+/// (`blastp::blast_engine::database::ListedTitles::joined_cut`); two other profiles that the count
+/// reaches with matching Seq-align ids are LOSAT's refusal. With `joined`, the lists that the cut
+/// keeps have the refusal of `shared::refuse_joined_hits`. `reports`: whether the batch has reports
+/// (`for_batch`); one that its prefetch stops has neither refusal.
+fn cut_to_shown(
+    database: &BlastxDatabase,
+    batches: &mut [BatchResults],
+    parsed: &BTreeMap<usize, Arc<ParsedSubject>>,
+    gapped: bool,
+    cut: usize,
+    (reports, joined): (bool, bool),
+) -> Result<std::collections::BTreeSet<usize>> {
+    let mut kept = std::collections::BTreeSet::new();
     let mut past = std::collections::BTreeSet::new();
+    let checked = reports && !parsed.is_empty();
+    if cut == usize::MAX && !(checked && joined) {
+        return Ok(past);
+    }
+    let named = |list: &super::results::HspList| {
+        let ordinal = u32::try_from(list.oid).ok()?;
+        Some((ordinal, parsed.get(&list.oid)?.as_ref()))
+    };
     for batch in batches {
+        let mut shown = Vec::with_capacity(batch.queries.len());
         for (qidx, lists) in batch.queries.iter().enumerate() {
-            let kept = batch.cut_lists(qidx, cut).len();
-            past.extend(lists[kept..].iter().map(|list| list.oid));
-        }
-    }
-    if !past.is_empty() {
-        for batch in batches {
-            for qidx in 0..batch.queries.len() {
-                for list in batch.cut_lists(qidx, cut) {
-                    past.remove(&list.oid);
-                }
+            let query = batch.query_ordinal + qidx;
+            let keep = if checked && lists.len() > cut {
+                shared::joined_cut(
+                    query,
+                    cut,
+                    lists.iter().map(named),
+                    database.db.oid_map(),
+                    database.program,
+                )?
+            } else {
+                cut
+            };
+            let (reported, cut_off) = lists.split_at(lists.len().min(keep));
+            if checked && joined {
+                shared::refuse_joined_hits(
+                    query,
+                    reported
+                        .iter()
+                        .filter(|list| super::report::reported(list, gapped))
+                        .map(named),
+                    database.db.oid_map(),
+                    database.program,
+                )?;
             }
+            if cut != usize::MAX {
+                kept.extend(reported.iter().map(|list| list.oid));
+                past.extend(cut_off.iter().map(|list| list.oid));
+            }
+            shown.push(keep);
+        }
+        if cut != usize::MAX {
+            batch.shown = shown;
         }
     }
-    past
+    past.retain(|oid| !kept.contains(oid));
+    Ok(past)
 }
 
 impl ReportedSubjects {
@@ -893,7 +945,7 @@ impl ReportedSubjects {
     /// every report that NCBI cuts reads, `ResolvedOptions::shown_lists`: BLAST XML, XML2 and
     /// JSON too, whose `Hit`s `HitLoads` reads from the same lists, `BatchResults::cut_lists`). A
     /// subject past it in every query's lists has the refusals of the prefetch's load alone
-    /// (`past_cut`), but with `every_list`: a report that NCBI does not cut (the organism report)
+    /// (`cut_to_shown`), but with `every_list`: a report that NCBI does not cut (the organism report)
     /// reads it.
     /// `after`: what the reports do after a subject whose lookup throws (the run's answer,
     /// `FormatThrow::of_formats`, or a refusal with its reason), for `HitLoads::of_noted` (where
@@ -957,68 +1009,21 @@ impl ReportedSubjects {
                     }),
                 &shared::PrefetchQueries::new(0, read.batch, prefetch_scope),
             ));
-        // RPSTBLASTN's merged lists of several volumes, longer than the hit list size: NCBI's
-        // formatter keeps the Seq-aligns of its first `cut` subjects, counting following ones
-        // whose Seq-ids match as one (`PruneSeqalign`, cited at `shared::joined_cut`): a copy of
-        // one record that follows another is kept with it, as RPSBLAST's lists are
-        // (`blastp::blast_engine::database::ListedTitles::joined_cut`); two other profiles that
-        // the count reaches with matching Seq-align ids are LOSAT's refusal.
-        if reports && cut != usize::MAX {
-            for batch in batches.iter_mut() {
-                let shown = batch
-                    .queries
-                    .iter()
-                    .enumerate()
-                    .map(|(qidx, lists)| {
-                        if parsed.is_empty() || lists.len() <= cut {
-                            return Ok(cut);
-                        }
-                        shared::joined_cut(
-                            batch.query_ordinal + qidx,
-                            cut,
-                            lists.iter().map(|list| {
-                                let ordinal = u32::try_from(list.oid).ok()?;
-                                Some((ordinal, parsed.get(&list.oid)?.as_ref()))
-                            }),
-                            database.db.oid_map(),
-                            database.program,
-                        )
-                    })
-                    .collect::<Result<Vec<usize>>>()?;
-                batch.shown = shown;
-            }
+        // The subjects that no report reads (`cut_to_shown`), but where a report takes every list.
+        let mut past_cut =
+            cut_to_shown(database, batches, &parsed, gapped, cut, (reports, joined))?;
+        if every_list {
+            past_cut.clear();
         }
-        if reports && joined && !parsed.is_empty() {
-            for batch in batches.iter() {
-                for qidx in 0..batch.queries.len() {
-                    shared::refuse_joined_hits(
-                        batch.query_ordinal + qidx,
-                        batch
-                            .cut_lists(qidx, cut)
-                            .iter()
-                            .filter(|list| super::report::reported(list, gapped))
-                            .map(|list| {
-                                let ordinal = u32::try_from(list.oid).ok()?;
-                                Some((ordinal, parsed.get(&list.oid)?.as_ref()))
-                            }),
-                        database.db.oid_map(),
-                        database.program,
-                    )?;
-                }
-            }
-        }
-        // The subjects that no report reads (`past_cut`), but where a report takes every list.
-        let past_cut = if every_list {
-            Default::default()
-        } else {
-            past_cut(batches, cut)
-        };
         // What the reports do at each subject's `Hit`, by ordinal id (renamed to ranks below),
         // with the `Hit`s that the writer makes (`blast_xml::write_blastx_xml`: the reported lists
-        // of each query that the cut above keeps, `report::reported`).
+        // of each query that the cut above keeps, or all of them, `BatchResults::read_lists`,
+        // `report::reported`).
         let report_lists: Vec<&[super::results::HspList]> = batches
             .iter()
-            .flat_map(|batch| (0..batch.queries.len()).map(move |qidx| batch.cut_lists(qidx, cut)))
+            .flat_map(|batch| {
+                (0..batch.queries.len()).map(move |qidx| batch.read_lists(qidx, cut, every_list))
+            })
             .collect();
         let one_by_one = read.one_by_one;
         // A pairwise report's reads (`pairwise_read_order`), of the lists that the formatter's cut
@@ -1392,8 +1397,11 @@ impl ReportedSubjects {
                 || {
                     loaded_lists(batches, gapped, loads, cuts)
                         // Not a subject that no report loads (`HitLoads::loaded`: one whose `Hit`
-                        // throws, or that is shown only after it).
-                        .filter(move |list| this.loads.loaded(list.oid))
+                        // throws, or that is shown only after it), nor one in whose place the
+                        // batch's scope finds a query (`found_unread`).
+                        .filter(move |list| {
+                            this.loads.loaded(list.oid) && !this.found_unread.contains(&list.oid)
+                        })
                         .map(|list| {
                             shared::PrefetchSubject::unflipped(
                                 this.ordinals[list.oid],
@@ -1442,7 +1450,8 @@ impl ReportedSubjects {
     /// (`query_reads`; outfmt 0, 5, 13 to 16 and the tabular rows); `row_lookups`: the rows that
     /// look a taxid up (`shared::subject_read_texts`). The subjects are read in the order of the hit
     /// lists, or, for the pairwise report (`pairwise`: how it reads them), those that it shows in
-    /// the order that it reads them (`pairwise_read_order`, `PairwiseReads::subjects`).
+    /// the order that it reads them (`pairwise_read_order`, `PairwiseReads::subjects`). `cut`,
+    /// `every_list`: the lists that the format reads (`BatchResults::read_lists`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn fetch_by_query(
         &mut self,
@@ -1453,14 +1462,14 @@ impl ReportedSubjects {
         places: bool,
         row_lookups: shared::RowLookups,
         pairwise: Option<crate::report::pairwise::PairwiseReading>,
-        (cut, joins_copies, ends_on_throw): (usize, bool, bool),
+        (cut, every_list, joins_copies, ends_on_throw): (usize, bool, bool, bool),
     ) -> Result<()> {
         if rows == SubjectFetch::Never && shared::prefetch_always_off(format) {
             return Ok(());
         }
         for batch in batches {
             for index in 0..batch.queries.len() {
-                let lists = batch.cut_lists(index, cut);
+                let lists = batch.read_lists(index, cut, every_list);
                 let ranks: Vec<usize> = match pairwise {
                     Some(reading) => pairwise_read_order(
                         lists,
@@ -1792,10 +1801,16 @@ impl ReportedSubjects {
     /// query of a report is `BatchResults::query_ordinal`, which counts from the reader batch, and
     /// the query's index), where the reports resolve the subjects' Seq-align ids
     /// (`resolves_subjects`); any refusal names the running application `app` (`Program::name`).
+    /// A sequence past the lists that a query's report reads (`cut`, `every_list`:
+    /// `BatchResults::read_lists`), which no report writes, is read by the batch's prefetch alone:
+    /// where the scope finds a query for it, NCBI's prefetch loads nothing of it (`found_unread`),
+    /// and only a load of LOSAT's that writes a text is refused
+    /// (`report::query_bioseq::found_load_effect`).
     pub(crate) fn refuse_ids_of_queries(
         &mut self,
         batches: &[BatchResults],
         gapped: bool,
+        (cut, every_list): (usize, bool),
         (first, queries): (usize, &crate::blastinput::query_batch::BatchQueries<'_>),
         run: &crate::report::query_bioseq::SeenRun<'_, '_>,
         app: &str,
@@ -1806,7 +1821,8 @@ impl ReportedSubjects {
         self.seen_first = first;
         for batch in batches {
             for (qidx, lists) in batch.queries.iter().enumerate() {
-                for list in lists {
+                let read = batch.read_lists(qidx, cut, every_list).len();
+                for (at, list) in lists.iter().enumerate() {
                     if !super::report::reported(list, gapped) {
                         continue;
                     }
@@ -1814,11 +1830,17 @@ impl ReportedSubjects {
                         continue;
                     };
                     let oid = self.oids[list.oid];
-                    crate::report::query_bioseq::check(
-                        &mut self.seen,
+                    let named = (first + batch.query_ordinal + qidx, self.ordinals[list.oid]);
+                    let mut unread = crate::report::query_bioseq::FoundShown::default();
+                    let checked = crate::report::query_bioseq::check(
+                        if at < read {
+                            &mut self.seen
+                        } else {
+                            &mut unread
+                        },
                         subject,
                         crate::report::query_bioseq::Named::Database(&|| oid),
-                        (first + batch.query_ordinal + qidx, self.ordinals[list.oid]),
+                        named,
                         // A nucleotide query is never compared with the protein sequence.
                         &crate::report::query_bioseq::ReportedHsps {
                             num_ident: 1,
@@ -1828,7 +1850,14 @@ impl ReportedSubjects {
                         queries,
                         run,
                         app,
-                    )?;
+                    );
+                    if at < read
+                        || crate::report::query_bioseq::found_load_effect(run, subject).is_some()
+                    {
+                        checked?;
+                    } else if checked.is_err() || unread.of(named.0, named.1).is_some() {
+                        self.found_unread.insert(list.oid);
+                    }
                 }
             }
         }

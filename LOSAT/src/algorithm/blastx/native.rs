@@ -1958,6 +1958,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
             reported.refuse_ids_of_queries(
                 results,
                 options.gapped,
+                (options.shown_lists(), asks.every_list),
                 (first, &queries),
                 &run,
                 options.app.name(),
@@ -2059,7 +2060,12 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
                 places,
                 row_lookups,
                 pairwise,
-                (options.shown_lists(), joins_copies, ends_on_throw),
+                (
+                    options.shown_lists(),
+                    options.outfmt == 18,
+                    joins_copies,
+                    ends_on_throw,
+                ),
             )?;
             if options.outfmt == 5 {
                 diagnostics.write_all(&reported.take_query_fetches())?;

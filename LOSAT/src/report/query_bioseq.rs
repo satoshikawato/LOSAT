@@ -4145,7 +4145,10 @@ fn earlier_batch(
 /// database's texts of a load of a sequence with a taxid (`SeenRun::load_texts`), or the warning
 /// of a UTF8String header. The one rule of both kinds of finds in `check`: `None` where the run
 /// does not load it or its load writes nothing.
-fn found_load_effect(run: &SeenRun<'_, '_>, subject: &ParsedSubject) -> Option<&'static str> {
+pub(crate) fn found_load_effect(
+    run: &SeenRun<'_, '_>,
+    subject: &ParsedSubject,
+) -> Option<&'static str> {
     if !run.loads_found {
         return None;
     }

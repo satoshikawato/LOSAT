@@ -4209,6 +4209,11 @@ reported sequence found as a query by its own or weak id shows that query's whol
   itself: in one batch the repeat is found; in psiblast's batches of one query the record is found as `l1` first, and
   LOSAT refuses the run, row `db.qlo.ps.sub.sevd.l1own.f0.reject`) and `qpp_sevd_repown.faa` (`rep`, `l1`, the record; psiblast's batches of one
   query: the first report looks the ID up before both, so the record's own title stays).
+- `qnn_dust_m1p2.fna`, `qnn_dust_m2p1.fna`, `qnn_dust_same.fna`: `gb|AAQ00004.<v>| masked` (300 random bases, bases
+  201-240 `AT` repeated, which DUST masks), `gb|AAQ00004.<v>| plain` (100 random bases, 300 in `same`), in versions 1
+  then 2 (`m1p2`, `same`) or 2 then 1 (`m2p1`), then `>lcl|rep reports` (bases 61-150 of `sn_sevd.fa`). NCBI's `blastn`
+  binds the display ID `gb|AAQ00004|` to the masked query at the batch's set-up, whatever its version (rows
+  `db.qlo.bn.sub.dust.*`; LOSAT refuses `m1p2`).
 - `sn_sevd.{nhr,nin,nnd,nni,nog,nsd,nsi,nsq}`: the database of `sn_sevd.fa` (rows `db.qlo.bn.sam.*`), made with NCBI BLAST+
   2.17.0:
 

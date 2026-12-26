@@ -1,0 +1,97 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/qlo/sn_sevd.fa).
+           1 sequences; 480 total letters
+
+
+
+Query= AAQ00004.2 masked
+
+Length=300
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 136300
+
+
+Query= AAQ00004.1 plain
+
+Length=100
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 42861
+
+
+Query= rep reports
+
+Length=90
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAQ00004 masked                                                       167     2e-46
+
+
+>AAQ00004 subject own title
+Length=480
+
+ Score = 167 bits (90),  Expect = 2e-46
+ Identities = 90/90 (100%), Gaps = 0/90 (0%)
+ Strand=Plus/Plus
+
+Query  1    AACTATACGACCGGGGCACACTGCACTCAGTTCCCATTTAGAGGATCCTAGCCTAGCTAC  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   AACTATACGACCGGGGCACACTGCACTCAGTTCCCATTTAGAGGATCCTAGCCTAGCTAC  120
+
+Query  61   GCGTTTGCGCATCAGGCTGTCCCATACATC  90
+            ||||||||||||||||||||||||||||||
+Sbjct  121  GCGTTTGCGCATCAGGCTGTCCCATACATC  150
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 38151
+
+
+  Database: User specified sequence set (Input: tests/db_search/qlo/sn_sevd.fa).
+    Posted date:  Unknown
+  Number of letters in database: 480
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

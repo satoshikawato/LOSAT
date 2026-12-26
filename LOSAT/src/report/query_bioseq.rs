@@ -321,6 +321,73 @@ pub struct FoundShown {
     /// id's first own key and the number of records read by then
     /// (`QueryScopes::read_records_of`): what a scope of whole batches finds does not change.
     read_picks: rustc_hash::FxHashMap<(u64, usize), Option<ReadPick>>,
+    /// BLASTN's queries that DUST masks ([`FoundShown::note_dusted`]); empty in every other run.
+    dusted: DustedQueries,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/dust_filter.cpp:92-130
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3160-3205
+/// The searched queries that BLASTN's DUST masks, among those of the scope. NCBI maps such a
+/// query's masks to its Seq-loc at the batch's set-up, which asks the scope for the query's
+/// synonyms: an id that the query's ids match weakly and that nothing looked up yet (`gb|X|` of a
+/// query `gb|X.1|`) is bound to that query then, before any report, whatever better version or
+/// query of the id itself the scope holds. LOSAT does not follow that bind in the reports: it
+/// refuses the sequence where the bind decides ([`FoundShown::dust_takes_other`]).
+#[derive(Clone, Debug, Default)]
+struct DustedQueries {
+    /// The searched queries masked, ascending; with `unsure` every one.
+    queries: Vec<usize>,
+    /// Whether the caller's masks are not DUST's alone, so that they do not tell which queries DUST
+    /// masks.
+    unsure: bool,
+    /// The ids of the first `read` of `queries` ([`DustedQueries::first_bound`]).
+    index: crate::seqid::relation::QueryIndex,
+    read: usize,
+}
+
+/// The query to which DUST binds an id ([`DustedQueries`]).
+#[derive(Clone, Copy, Debug)]
+struct DustBound {
+    query: usize,
+    /// Whether it is that query: not where the masks do not tell which of several it is.
+    told: bool,
+}
+
+impl DustedQueries {
+    /// The first query masked, of those before `end`, that has one of the weak keys `weak` of an
+    /// id. A query whose record the caller does not give (`record`) counts as one.
+    fn first_bound<'r>(
+        &mut self,
+        weak: &[u64],
+        end: usize,
+        record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+    ) -> Option<DustBound> {
+        let to = self.queries.partition_point(|&query| query < end);
+        for &query in self.queries.get(self.read..to).unwrap_or_default() {
+            let Some(found) = record(query) else {
+                return Some(DustBound { query, told: false });
+            };
+            for id in found.believed.iter().flat_map(|believed| &believed.ids) {
+                self.index.add(query, id);
+            }
+            self.read += 1;
+        }
+        let holders = weak.iter().filter_map(|&key| self.index.first_holder(key));
+        let query = holders.min().filter(|&query| query < end)?;
+        let several = || {
+            let keys = crate::seqid::relation::ReportedKeys {
+                weak: weak.to_vec(),
+                ..Default::default()
+            };
+            let finds = crate::seqid::relation::QueryFinds::Index(&self.index);
+            !matches!(
+                finds.found_weakly(&keys),
+                Some(crate::seqid::relation::Found::Query { .. })
+            )
+        };
+        let told = !self.unsure || !several();
+        Some(DustBound { query, told })
+    }
 }
 
 /// The query that a lookup of a `-subject` record's display id takes among the queries read by then
@@ -1202,8 +1269,9 @@ impl FoundShown {
     /// ([`FirstReports`]) among the queries that the scope held then
     /// (`QueryScopes::read_span_of`): the first added of the records that hold the id, skipped or
     /// searched, or where none did, the record itself, which every later lookup then gives too
-    /// (nothing is noted). Where the caller does not know which report looked the id up
-    /// first ([`Described::Maybe`]), only what the first that may have and the first that surely
+    /// (nothing is noted). Where BLASTN's DUST bound the id to another query before, LOSAT refuses
+    /// the find ([`FoundShown::dust_takes_other`]). Where the caller does not know which report
+    /// looked the id up first ([`Described::Maybe`]), only what the first that may have and the first that surely
     /// did find alike. `Err` where LOSAT does not write the find ([`NotNoted`]), and where that
     /// first lookup took another Bioseq for the id of a searched query of a later batch
     /// ([`check_replaced_queries`]). Where a query repeats the record (`twin`, [`Named::Twin`]) and
@@ -1224,6 +1292,15 @@ impl FoundShown {
         }
         let display = subject.display_other_id().ok_or(NotNoted::NoHolder)?;
         let lookups = [first.possible, first.sure.min(query)];
+        let dusted = !self.dusted.queries.is_empty();
+        for of in lookups.into_iter().filter(|_| dusted) {
+            let pick = self.read_pick((display, keys), of, (scopes, query), run)?;
+            let taken = pick.map_or(Err(NotNoted::NoHolder), |pick| pick.holder);
+            let span = scopes.read_span_of(of);
+            if self.dust_takes_other(keys, taken, span, run, lookup) {
+                return Err(NotNoted::NoHolder);
+            }
+        }
         let took_other =
             |&of: &usize| scopes.taken_at(of, &keys.display, &keys.display_weak) == Some(true);
         if twin && !lookups.iter().any(took_other) {
@@ -1250,6 +1327,92 @@ impl FoundShown {
             run.protein,
             (lookup, to),
         )
+    }
+
+    /// Notes, before the checks of a batch of BLASTN's from the searched query `first`, which of its
+    /// queries DUST masks (`masked`, by query; [`DustedQueries`]): `unsure` where the masks are not
+    /// DUST's alone; `one_batch` where NCBI's scope is one batch's.
+    pub(crate) fn note_dusted(
+        &mut self,
+        first: usize,
+        masked: impl IntoIterator<Item = bool>,
+        (unsure, one_batch): (bool, bool),
+    ) {
+        if one_batch {
+            self.dusted = DustedQueries::default();
+        }
+        self.dusted.unsure = unsure;
+        let noted = masked.into_iter().enumerate();
+        let noted = noted.filter(|&(_, masked)| masked || unsure);
+        self.dusted.queries.extend(noted.map(|(at, _)| first + at));
+    }
+
+    /// The query to which DUST bound the id of the own keys `own` and the weak keys `weak` among the
+    /// queries of `span` ([`DustedQueries`]): the first masked that the id matches weakly, unless a
+    /// searched query before it holds the id itself, which its own set-up looked up.
+    fn dust_bound(
+        &mut self,
+        (own, weak): (&[u64], &[u64]),
+        span: std::ops::Range<usize>,
+        run: &SeenRun<'_, '_>,
+    ) -> Option<DustBound> {
+        if self.dusted.queries.is_empty() {
+            return None;
+        }
+        let bound = (self.dusted).first_bound(weak, span.end, &run.record)?;
+        let held = (&run.record, run.skipped);
+        let own = self
+            .span_holders(span, run.known.clone(), held)
+            .ok()
+            .and_then(|holders| {
+                let places = own
+                    .iter()
+                    .filter_map(|&key| holders.index.first_holder(key));
+                places.min().map(|place| holders.holder(place))
+            });
+        own.is_none_or(|own| own > bound.query).then_some(bound)
+    }
+
+    /// Whether NCBI shows for the display id (of the reported keys `keys`) another query than
+    /// `taken`, the holder that the rule of the first added gives among the queries of `span`, since
+    /// DUST bound the id before ([`Self::dust_bound`]). In SAM (`lookup`) not where the two give the
+    /// row the same length and, where it writes the target's letters, the same letters.
+    fn dust_takes_other(
+        &mut self,
+        keys: &crate::seqid::relation::ReportedKeys,
+        taken: Result<usize, NotNoted>,
+        span: std::ops::Range<usize>,
+        run: &SeenRun<'_, '_>,
+        lookup: DisplayLookup,
+    ) -> bool {
+        let start = span.start;
+        let Some(bound) = self.dust_bound((&keys.display, &keys.display_weak), span, run) else {
+            return false;
+        };
+        let Ok(taken) = taken else {
+            return true;
+        };
+        if !bound.told {
+            return true;
+        }
+        if taken == bound.query {
+            return false;
+        }
+        let record = |holder| holder_record(holder, start, &run.record, run.skipped);
+        let (DisplayLookup::Rows, Some(taken), Some(bound)) =
+            (lookup, record(taken), record(bound.query))
+        else {
+            return true;
+        };
+        let letters = run.writers.is_none_or(|writers| {
+            let reads = |writer: &FoundWriter<'_>| {
+                matches!(writer, FoundWriter::Sam { target_letters } if *target_letters)
+            };
+            writers.writers.iter().any(reads)
+        });
+        let same = !letters
+            || !taken.letters.is_empty() && taken.letters.eq_ignore_ascii_case(bound.letters);
+        taken.length != bound.length || !same
     }
 
     /// The query that the lookup of the display id `id` of a `-subject` record (of the reported keys
@@ -4453,6 +4616,22 @@ fn check_display_find(
                 if of_batch == Ok(None) {
                     continue;
                 }
+                // In a batch after the first the id may be known from an earlier report, so that
+                // DUST binds it (`FoundShown::dust_takes_other`); in the first it is not.
+                if let Some(id) = subject.display_other_id().filter(|_| span.start > 0) {
+                    let several = OfSeveral::FirstAdded;
+                    let taken = seen.span_holder(
+                        span.clone(),
+                        run.known.clone(),
+                        held,
+                        several,
+                        |holders| (holders.display_found(keys), id),
+                    );
+                    let taken = taken.map(|(holder, _)| holder);
+                    if seen.dust_takes_other(keys, taken, span.clone(), run, lookup) {
+                        return Err(sam_find_refusal(subject, named, id, program));
+                    }
+                }
             }
         }
         let noted = seen.note_described(
@@ -4503,7 +4682,8 @@ fn sam_find_refusal(
 /// run ([`FirstReports`]): where it held the repeat then, or no query that the id matches, every
 /// report shows the record's own contents, the repeat's alike, and nothing is noted. Where it held
 /// the other query alone, NCBI shows that query for the record, and searches it in the place of
-/// the repeat, read later: refused.
+/// the repeat, read later: refused. So it is where BLASTN's DUST bound the id to the other query
+/// before the repeat was read ([`FoundShown::dust_bound`]).
 fn check_twin(
     seen: &mut FoundShown,
     (subject, named): (&ParsedSubject, Named<'_>),
@@ -4515,8 +4695,10 @@ fn check_twin(
     let keys = subject.reported_keys();
     let first = seen.first_report(keys, query);
     let looks_up = |writer: &FoundWriter<'_>| writer.looks_seq_align_id_up();
+    let (own, read) = ((&keys.own[..], &keys.weak[..]), scopes.read_span_of(first));
     if (run.writers).is_some_and(|writers| writers.writers.iter().any(looks_up))
-        && scopes.taken_at(first, &keys.own, &keys.weak) == Some(true)
+        && (scopes.taken_at(first, &keys.own, &keys.weak) == Some(true)
+            || seen.dust_bound(own, read, run).is_some())
     {
         return Err(named.generated_refusal(subject, program, ""));
     }
@@ -4579,6 +4761,34 @@ pub(crate) fn check_replaced_queries<'s>(
             }
             let taken = scopes.taken_at(first, own_keys, weak_keys);
             if taken.unwrap_or(!twin) {
+                return Err(named.generated_refusal(subject, program, ""));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// LOSAT's refusal of a batch of BLASTN's (from the run's searched query `start`) that holds a query
+/// whose id, one of the two ids of a found `-subject` record (`records`), DUST bound to a query of a
+/// batch before ([`DustedQueries`]): NCBI's scope of a `-subject` search is the run's, so it
+/// searches and shows that query in the later one's place, in every format.
+pub(crate) fn check_dusted_queries<'s>(
+    seen: &mut FoundShown,
+    records: impl IntoIterator<Item = (Named<'s>, &'s ParsedSubject)>,
+    (scopes, start): (&crate::blastinput::query_batch::QueryScopes, usize),
+    run: &SeenRun<'_, '_>,
+    program: &str,
+) -> anyhow::Result<()> {
+    if start == 0 || seen.dusted.queries.is_empty() {
+        return Ok(());
+    }
+    for (named, subject) in records {
+        let keys = subject.reported_keys();
+        for (own, weak) in [(&keys.own, &keys.weak), (&keys.display, &keys.display_weak)] {
+            if scopes.taken_at(start - 1, own, weak) == Some(true)
+                && scopes.later_searched_holds(start, own)
+                && (seen.dusted.first_bound(weak, start, &run.record)).is_some()
+            {
                 return Err(named.generated_refusal(subject, program, ""));
             }
         }

@@ -7083,7 +7083,8 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
 /// The checks of the `-subject` record `gi|91011|gb|KCW91004|` (its display id `gb|KCW91004|`) in
 /// a run of the query batches `batches` (separated by `|` apart, records by a space: `.1` to `.9`
 /// the version of the display id's accession, `.` the id itself, `t` the record's two ids, a
-/// repeat of the record, `q` another id; then `s` a record
+/// repeat of the record, `q` another id, after a `*` where DUST masks the query (`ahead` false
+/// alone); then `s` a record
 /// that the `-query_loc` range skips, `r` a searched one that reports the record, `u` one that does
 /// not, `m` one whose caller does not know whether its description lines write the record, `n` one
 /// that reports it past `-num_descriptions`), whose writer looks the id up as `lookup`. `ahead`: the program reads its queries before its
@@ -7113,7 +7114,7 @@ fn described_over_batches(
     // Each record has as many letters as its number tells: the title written is known by its length.
     let fasta: String = (input.iter().enumerate())
         .map(|(n, (id, _))| {
-            let id = match *id {
+            let id = match id.trim_start_matches('*') {
                 "." => "gb|KCW91004|".to_string(),
                 "q" => format!("lcl|q{n}"),
                 "t" => "gi|91011|gb|KCW91004|".to_string(),
@@ -7167,6 +7168,9 @@ fn described_over_batches(
     for (batch, (input_span, searched)) in spans.iter().enumerate() {
         if !ahead {
             add(&mut scopes, batch);
+            let masked = searched.clone();
+            let masked = masked.map(|query| input[searched_at[query]].0.starts_with('*'));
+            seen.note_dusted(searched.start, masked, (false, false));
         }
         let known = if held { 0 } else { searched.start }..usize::MAX;
         let record = |h: usize| {
@@ -7239,7 +7243,9 @@ fn described_over_batches(
             }
             let records = [(name, &sequence)];
             let start = (&scopes, searched.start);
-            if check_replaced_queries(&seen, records, start, &run, "BLASTP").is_err() {
+            if check_replaced_queries(&seen, records, start, &run, "BLASTP").is_err()
+                || check_dusted_queries(&mut seen, records, start, &run, "BLASTP").is_err()
+            {
                 return shown + "!";
             }
         }
@@ -7359,6 +7365,36 @@ fn assert_first_lookup(batches: &str, wanted: &str, lookup: DisplayLookup) {
         "{batches}: {ahead}"
     );
     assert_eq!(by_batch, wanted, "{batches}");
+}
+
+// Line RG-XT item qloc-ownid, review RVQLK M2: a query that BLASTN's DUST masks takes the display id
+// that it matches weakly at its batch's set-up, before any report looks the id up (NCBI BLAST+
+// 2.17.0, probe `d1.py` of h/lead137/QLM): LOSAT refuses where that is not the query of the first
+// lookup's own rule, and only there.
+#[test]
+fn a_query_that_dust_masks_takes_a_subject_records_display_id_first() {
+    for (batches, wanted) in [
+        ("*.1r", "0"),
+        ("*.2r .1u", "0"),
+        // Not the better version, and not the first of the versions.
+        ("*.1r .2u", "!"),
+        (".3r *.1u", "!"),
+        (".2s *.1r", "!"),
+        // Of a batch before the first report too, but not of one after it.
+        ("*.1u | .2u | qr", "!"),
+        ("qr | *.1u | qr", "=="),
+        (".2r | *.1r", "00"),
+        // The id itself: its query's own set-up looks it up; a later one is searched as the other.
+        (".u | *.1u | qr", "0"),
+        ("*.1u | .u | qr", "!"),
+        ("*.1u | tu | qr", "!"),
+        ("tr | *.1r", "=="),
+    ] {
+        for lookup in [DisplayLookup::Lines, DisplayLookup::Rows] {
+            let shown = described_over_batches(batches, (false, true), lookup);
+            assert_eq!(shown, wanted, "{batches}");
+        }
+    }
 }
 
 // Line RG-XT item qloc-ownid, review RVQLJ N4: a query that repeats the `-subject` record, beside

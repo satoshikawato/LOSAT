@@ -10070,6 +10070,13 @@ fn check_batch_subject_finds(
             &run,
             program,
         )?;
+        crate::report::query_bioseq::check_dusted_queries(
+            query_bioseqs,
+            finds.records(parsed),
+            (scopes, start),
+            &run,
+            program,
+        )?;
         check_subject_find_pairs(
             (finds, parsed),
             batch_hit_lists,
@@ -10528,7 +10535,7 @@ fn check_batch_finds(
         &database::DatabaseTitles,
         crate::algorithm::common::database::ParsedShown,
     ),
-    batch_hit_lists: &[Option<BlastnHitList>],
+    (batch_hit_lists, query_masks): (&[Option<BlastnHitList>], &[Vec<MaskedInterval>]),
     (output_formats, outputs): (&[BlastnOutputFormat], &mut ReportOutputs<'_>),
     (queries, run_skipped, kept, subject_finds): (
         &x_query_stream::Queries<'_>,
@@ -10547,6 +10554,14 @@ fn check_batch_finds(
     ),
     query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
 ) -> Result<Option<anyhow::Error>> {
+    if query_scopes.is_some() && args.dust.is_enabled() {
+        // `query_masks` of `coordination` puts the other masks into one list with DUST's.
+        let unsure =
+            args.lcase_masking || args.repeat_filter.is_some() || args.window_masker.is_some();
+        let masked = query_masks.iter().map(|masks| !masks.is_empty());
+        let one_batch = matches!(source, SubjectSource::Database(_));
+        query_bioseqs.note_dusted(start, masked, (unsure, one_batch));
+    }
     let mut found_refusal = None;
     if let Some(database) = found_check_database(
         source,
@@ -11471,7 +11486,7 @@ fn run_in_pool(
         // held (`found_refusal`) until after the batch's prefetch (`BatchQueries::held`).
         let found_refusal = match check_batch_finds(
             (source, &args, &titles, parsed_shown),
-            &batch_hit_lists,
+            (&batch_hit_lists, &batch.query_masks),
             (&output_formats, &mut *outputs),
             (
                 &queries,

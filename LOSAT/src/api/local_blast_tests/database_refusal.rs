@@ -1571,7 +1571,11 @@ fn a_query_of_the_batch_that_may_match_beside_an_earlier_own_record_and_outfmt_5
         let blocked = [
             queries[0].clone(),
             queries[1].clone(),
-            ("pir|AB34|NAMEX other", drawn(search.nucleotide.0, 43)),
+            // Short: BLASTN, whose batch sizes adapt, ends the second batch at a longer query.
+            (
+                "pir|AB34|NAMEX other",
+                drawn(search.nucleotide.0, 43)[..40].to_vec(),
+            ),
             ("pir||AB12 weak", whole[..whole.len() * 5 / 6].to_vec()),
         ];
         let heading = format!(">pir|AB12| database sequence\nLength={}\n", whole.len());

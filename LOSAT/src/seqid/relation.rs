@@ -988,6 +988,21 @@ impl ScopeIndex {
         self.found(&weak)
     }
 
+    /// The Bioseq that alone has any key of `id`, own (`own`) or weak (of a lookup whose handles'
+    /// unpacked accessions are `blockers`), or several: `One` is what every find of `id` here
+    /// gives, if it gives one.
+    pub(crate) fn held_by_any_key(
+        &self,
+        own: &OwnKeys,
+        id: &ParsedSeqId,
+        blockers: NameBlockers<'_>,
+    ) -> Option<Finds> {
+        let mut weak = Vec::new();
+        weak_keys_in(id, blockers, self.only_name_trees, &mut weak);
+        let own = self.own_held(own);
+        found_in((own.held().iter().copied()).chain(weak.iter().filter_map(|&key| self.get(key))))
+    }
+
     /// [`ScopeIndex::finds_first_added_own`] with the own keys of `id` made here.
     #[cfg(test)]
     pub(crate) fn finds_first_added(

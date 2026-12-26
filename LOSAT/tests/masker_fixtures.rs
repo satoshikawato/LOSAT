@@ -2435,6 +2435,72 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "Attempt to access NULL pointer",
         losat_err: "a query Bioseq whose best Seq-id is no query's first Seq-id",
     },
+    // Line RG-F3 item WKF-L3, WKFL3-17k4: of an XML2/JSON object 3 of two query Bioseqs, a result
+    // that starts a report and whose query id is no query's first Seq-id (cases.d/wkfl3_l.tsv).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_L2Ggip_15",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "a query Bioseq whose best Seq-id is no query's first Seq-id",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_L2Ggip_16",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "a query Bioseq whose best Seq-id is no query's first Seq-id",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_L2Ggxp_15",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "a query Bioseq whose best Seq-id is no query's first Seq-id",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_L2Ggxp_16",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "a query Bioseq whose best Seq-id is no query's first Seq-id",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_L2Rgip_15",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "a query Bioseq whose best Seq-id is no query's first Seq-id",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_L2Rgip_16",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "a query Bioseq whose best Seq-id is no query's first Seq-id",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_L2Rgxp_15",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "a query Bioseq whose best Seq-id is no query's first Seq-id",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_L2Rgxp_16",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "a query Bioseq whose best Seq-id is no query's first Seq-id",
+    },
     // Line RG-F3 item L2Q, fix round 3 (review R-L2Q-3b H-1): a general tag below 0 that one query
     // holds in its other form (in/l2q_gn5.asn, in/l2q_gn6.asn): NCBI does not link the two forms, so
     // no query holds the Seq-align's query id and NCBI asks GenBank's loader; LOSAT refuses.

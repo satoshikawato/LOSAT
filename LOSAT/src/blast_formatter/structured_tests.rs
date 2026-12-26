@@ -209,6 +209,66 @@ fn xml2_readded_subject_scope_conflicts_for_a_location_no_lookup_kept() {
     assert!(!before.conflicted(None, Some(&gb3)));
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2076-2087
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2391
+/// Line RG-F3 item WKF-L3, WKFL3-17k4 (rows `wkfl3_L1RsP_*` and `wkfl3_L2Rsgs_*`, NCBI BLAST+
+/// 2.17.0 rc 0, twice): an XML2/JSON object's query Bioseq [`lcl|"5"`, `gb|AB000021.1|`] that an
+/// earlier lookup bound to an earlier object's Bioseq [`gb|AB000021.1|`, `lcl|"5"`] asks its own
+/// request Bioseq's ids (the query vector's first id, the results' best id), not the bound
+/// Bioseq's; its best id matches no query's first id, and its result, which joins the held
+/// `-subject` report of the same query id, is not refused: each result that does not join starts
+/// the held report, and one of those that shows no query is.
+#[test]
+fn a_bound_own_query_asks_its_own_ids_and_a_joining_result_is_not_refused() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named, view::V};
+    let gb = "genbank { accession \"AB000021\", version 1 }";
+    let local = "local str \"5\"";
+    let values: Vec<_> = [[gb, local], [local, gb]]
+        .iter()
+        .map(|[first, second]| {
+            let text = format!(
+                "Bioseq ::= {{ id {{ {first}, {second} }}, inst {{ repr raw, mol na, length 4, \
+                 seq-data iupacna \"ACGT\" }} }}"
+            );
+            let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+            assert!(posts.is_empty(), "{posts:?}");
+            value.expect("a Bioseq")
+        })
+        .collect();
+    let [earlier, own] = [0, 1].map(|at| Bioseq::of(V::new(named::BIOSEQ, &values[at])));
+    let own_queries = OwnQueries::new(vec![own], 1);
+    let bound = QueryEntry::new(earlier, true);
+    let ids = own_queries.seq_ids(0, &bound);
+    let [own_first, own_best] = QueryEntry::request_bioseq_ids(own);
+    assert!(std::ptr::eq(ids[0].unwrap(), own_first.unwrap()));
+    assert!(std::ptr::eq(ids[1].unwrap(), own_best.unwrap()));
+    assert_eq!(own_queries.result_id(0, &bound), own_best);
+    assert_ne!(ids[0], bound.seq_ids()[0]);
+    // An entry of the own Bioseq asks the same ids; one past the object's own queries, its own.
+    assert_eq!(own_queries.seq_ids(0, &QueryEntry::new(own, true)), ids);
+    assert_eq!(own_queries.seq_ids(1, &bound), bound.seq_ids());
+    let shown = shown_of(&[ids]);
+    assert_eq!(shown, [None]);
+    let held = own_best;
+    let refuse = |held, holds| shown_or_refused(shown.clone(), [ids[1]], holds, held).is_err();
+    assert_eq!(
+        shown_or_refused(shown.clone(), [ids[1]], true, held).unwrap(),
+        [0]
+    );
+    assert!(refuse(held, false) && refuse(None, true) && refuse(ids[0], true));
+    // The results' ids `gb|AB000021.1|`, `lcl|"5"`, `gb|AB000021.1|`: the first joins the held
+    // report, the second starts one (its query shown), the third does not join it.
+    let three = [None, Some(1), None];
+    let result_ids = [ids[1], ids[0], ids[1]];
+    assert!(shown_or_refused(three.to_vec(), result_ids, true, held).is_err());
+    assert_eq!(
+        shown_or_refused(three[..2].to_vec(), result_ids, true, held).unwrap(),
+        [0, 1]
+    );
+}
+
 /// A query's summary keeps the results' query id only where it is another id than its best id:
 /// an id equal to the best id in every field (a location's id, a separate object) keeps no copy
 /// and reads as that id; an id that differs in any field (here only the version) is kept.

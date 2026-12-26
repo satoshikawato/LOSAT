@@ -1410,8 +1410,8 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     /// For each query Bioseq of the request, the query Bioseq that the scope finds for its
     /// Seq-id in NCBI's query vector and for its result's (`QueryEntry::seq_ids`:
     /// `query_bioseq_of`), [`NO_BIOSEQ`] where none or several do and for a query location:
-    /// asked once with the keys that the adds made (`with_query_ids`), for
-    /// `shown_bioseq` and `QueryLookups::block_query_found`.
+    /// asked once with the keys that the adds made (`with_query_ids`), and what XML2/JSON's one
+    /// scope binds them to (`bind_queries`), for `shown_bioseq` and `QueryLookups::block_query_found`.
     bioseqs_found: Vec<[u32; 2]>,
     /// The object's scope of the `-subject` Bioseqs of a run of query locations without a
     /// database (`QueryEntry::subject_scope`) or of query Bioseqs ([`Self::replay_subjects`]),
@@ -2435,8 +2435,25 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// Gives the scope what XML2/JSON's one scope binds its query data sources' Seq-ids to
     /// ([`QueryBinds`]), before its replay ([`Self::replay_subjects`]) and its readers: a bound
     /// handle finds the bound Bioseq's query (`bioseqs_holding`); a conflict finds none
-    /// ([`Self::query_conflict`]).
-    pub(super) fn bind_queries(&mut self, binds: QueryBinds) {
+    /// ([`Self::query_conflict`]). The finds of the query Bioseqs' own ids (`bioseqs_found`,
+    /// made before), of which `asked` gives the first queries', are the same lookups: an id that
+    /// the one scope answers takes that answer (after object 1's data source, which holds none
+    /// of the ids bound or in conflict). Line RG-F3 item WKF-L3, rows `wkfl3_L2Rspi_*` and
+    /// `wkfl3_L2Qspi_*` (NCBI BLAST+ 2.17.0 rc 0, twice): object 3's query vector id
+    /// `lcl|"5"`, which object 2's prefetch bound to object 2's query, shows that query.
+    pub(super) fn bind_queries(&mut self, binds: QueryBinds, asked: &[QueryIds<'_>]) {
+        for (at, ids) in asked.iter().enumerate() {
+            if self.queries[at].location.is_some() {
+                continue;
+            }
+            for (found, id) in self.bioseqs_found[at].iter_mut().zip(ids) {
+                if let Some(BindAnswer::Bound(query) | BindAnswer::Conflict(query)) =
+                    id.and_then(|id| binds.answer(id))
+                {
+                    *found = u32::try_from(query).expect("a query index fits in u32");
+                }
+            }
+        }
         self.query_binds = binds;
     }
 

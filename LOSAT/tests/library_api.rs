@@ -6687,7 +6687,7 @@ fn a_phi_blast_rounds_subjects_have_the_rows_of_their_occurrence() {
         let search = validate(Program::Psiblast, options).unwrap();
         let bytes = std::fs::read(engine_tests(query)).unwrap();
         let (queries, _) = read_inputs(&search, &bytes, b"").unwrap();
-        let pattern = std::fs::read(engine_tests("fixtures/phi").join(pattern)).unwrap();
+        let pattern = std::fs::read(engine_tests(&format!("fixtures/phi/{pattern}"))).unwrap();
         let db = engine_tests(db);
         let inputs = Inputs::database(&queries, &db)
             .phi_pattern(&pattern)

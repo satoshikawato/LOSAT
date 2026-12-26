@@ -2760,9 +2760,11 @@ enum CaughtLoad {
     /// throws for a `-db` subject NCBI does not ask `-db`; LOSAT's own walk of `-db`'s loads
     /// would show its sequence.)
     Reported,
-    /// The domain loader's build of a domain section's subject throws: a sequence of the domain
-    /// database alone, as the scope then does not ask `-db`'s loader.
-    DomainThrows,
+    /// A sequence of the domain database alone: the domain loader's build of a domain section's
+    /// subject throws, so that the scope does not ask `-db`'s loader, or the lookup of a `-db`
+    /// subject's id in `-db` throws (`FoundInstead::Failed`, `FoundInstead::ThrowsOnId`), which
+    /// would answer this check for `-db`'s other sequences too.
+    DomainAlone,
     /// Neither loader serves a domain section's subject, of this ordinal id in the domain
     /// database: a sequence of either database but the subject itself, which the domain loader
     /// does not serve for the id.
@@ -3789,12 +3791,18 @@ impl ListedTitles<'_> {
                     // `-db`'s loader is asked, whose load of the id throws: the same catch.
                     None => {
                         let subject = self.parsed.get(answer.rank).and_then(Option::as_ref);
-                        if subject.is_some_and(|subject| subject.bioseq_load_throws()) {
+                        let caught = subject.filter(|subject| subject.load_throws_by_id());
+                        if let Some(subject) = caught {
+                            let load = if subject.bioseq_load_throws() {
+                                CaughtLoad::Reported
+                            } else {
+                                CaughtLoad::DomainAlone
+                            };
                             self.refuse_held_catch(
                                 (&answers, prefetch_runs),
                                 (answer.rank, answer.id),
                                 (domain, main),
-                                CaughtLoad::Reported,
+                                load,
                             )?;
                         }
                         self.listed.ordinals[answer.rank]
@@ -4270,7 +4278,7 @@ impl ListedTitles<'_> {
                     (&answers, batch_load),
                     (rank, subject.alignment_id()),
                     (domain, main),
-                    CaughtLoad::DomainThrows,
+                    CaughtLoad::DomainAlone,
                 )?;
             }
             if read.bioseq || read.throws {
@@ -4390,7 +4398,7 @@ impl ListedTitles<'_> {
         }
         let (own, asks_main) = match load {
             CaughtLoad::Reported => (None, true),
-            CaughtLoad::DomainThrows => (None, false),
+            CaughtLoad::DomainAlone => (None, false),
             CaughtLoad::Unserved(ordinal) => (Some(domain.seqdb().oid(ordinal).get()), true),
         };
         let of_domain = (

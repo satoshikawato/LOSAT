@@ -835,6 +835,8 @@ pub(crate) trait Classes {
     fn missing(&mut self, member: &Member);
     /// [`Built::class_named`].
     fn class_named(&self, name: &[u8]) -> Option<u16>;
+    /// [`Built::ask_unsure`].
+    fn ask_unsure(&mut self, _name: &[u8]) {}
 }
 
 /// The registry of a reader that keeps none ([`Classes`]).
@@ -917,6 +919,9 @@ impl<C: Classes + ?Sized> Classes for &mut C {
     fn class_named(&self, name: &[u8]) -> Option<u16> {
         (**self).class_named(name)
     }
+    fn ask_unsure(&mut self, name: &[u8]) {
+        (**self).ask_unsure(name);
+    }
 }
 
 impl Classes for Built {
@@ -935,6 +940,9 @@ impl Classes for Built {
     }
     fn class_named(&self, name: &[u8]) -> Option<u16> {
         Built::class_named(self, name)
+    }
+    fn ask_unsure(&mut self, name: &[u8]) {
+        Built::ask_unsure(self, name);
     }
 }
 
@@ -986,6 +994,11 @@ pub(crate) struct Built {
     /// its end, each OPTIONAL and its type asked for ([`missing`](Self::missing)): an end after
     /// it passes nothing new (`asn_text_reader::Reader::next_member`).
     passed: [u8; TYPE_COUNT],
+    /// The classes that the process may have built, or not ([`note_unsure`](Self::note_unsure)).
+    unsure: ClassSet,
+    /// Whether a `:name` asked for one of them while no read had built it
+    /// ([`asked_unsure`](Self::asked_unsure)).
+    asked_unsure: bool,
     /// The classes noted where NCBI's reader asks for them (debug builds).
     #[cfg(debug_assertions)]
     shadow: [u64; BUILT_WORDS],
@@ -1013,6 +1026,8 @@ impl Default for Built {
         Built {
             classes: [0; BUILT_WORDS],
             passed: MEMBER_COUNTS,
+            unsure: ClassSet::EMPTY,
+            asked_unsure: false,
             #[cfg(debug_assertions)]
             shadow: [0; BUILT_WORDS],
         }
@@ -1096,6 +1111,28 @@ impl Built {
             let info = super::type_info(ty);
             self.has(ty) && !info.name().is_empty() && info.name().as_bytes() == name
         })
+    }
+
+    /// The classes of `set` that the program may have built, or not, between two objects
+    /// (blast_formatter after a prefetch that a lookup's throw ended: the definition lines' where
+    /// it loaded a database sequence first).
+    pub(crate) fn note_unsure(&mut self, set: &ClassSet) {
+        self.unsure = self.unsure.union(*set);
+    }
+
+    /// The registry holds no class named `name`: noted where it may hold one
+    /// ([`note_unsure`](Self::note_unsure)), so that the read's result is not NCBI's for sure.
+    fn ask_unsure(&mut self, name: &[u8]) {
+        self.asked_unsure |= (0..TYPE_COUNT as u16).any(|ty| {
+            self.unsure.0[usize::from(ty) / 64] & (1 << (ty % 64)) != 0
+                && super::type_info(ty).name().as_bytes() == name
+        });
+    }
+
+    /// Whether a read asked for a class that the process may have built, or not
+    /// ([`note_unsure`](Self::note_unsure)).
+    pub(crate) fn asked_unsure(&self) -> bool {
+        self.asked_unsure
     }
 
     /// The start of a value of the type `TY` that a hand grammar reads: [`resolve`](Self::resolve)
@@ -2231,6 +2268,7 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
     #[inline(never)]
     fn registered_other(&mut self, name: &[u8], skip: bool) -> R<Pointee> {
         let Some(class) = self.built.class_named(name) else {
+            self.built.ask_unsure(name);
             return Err(Fail::serial(NcbiException::new(
                 CLASS_NOT_FOUND,
                 format!("class not found: {}", String::from_utf8_lossy(name)),

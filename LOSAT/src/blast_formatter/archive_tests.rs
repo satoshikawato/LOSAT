@@ -755,10 +755,10 @@ fn next_request_matches_each_object_for_archive_databases() {
     let summarize_full = |bytes: &[u8]| {
         let mut cursor = bytes;
         let mut out = Vec::new();
-        let _ = each_object(&mut cursor, &mut |read, _| {
+        let _ = each_object(&mut cursor, refusals::TABULAR_FORMATS, &mut |read, _| {
             let Some(search) = read.map_err(read_error)?.search.map_err(stop_error)? else {
                 out.push(None);
-                return Ok(ClassSet::EMPTY);
+                return Ok((ClassSet::EMPTY, ClassSet::EMPTY));
             };
             let db_is_protein = search.request.db_is_protein();
             let db = match search.request.subject {
@@ -771,7 +771,7 @@ fn next_request_matches_each_object_for_archive_databases() {
                 db,
                 db_is_protein,
             )));
-            Ok(ClassSet::EMPTY)
+            Ok((ClassSet::EMPTY, ClassSet::EMPTY))
         });
         out
     };

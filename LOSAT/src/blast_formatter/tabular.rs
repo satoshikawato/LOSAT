@@ -1826,6 +1826,13 @@ const LOADED_BEFORE: &str = "an id of a later object of the archive whose sequen
      keeps the loads for the whole run and its map of ids drops the least recently used past \
      1000 of them";
 
+/// The refusal of an id that the database's lookup gives another answer for than a load that NCBI's
+/// prefetch made before a lookup's throw in an earlier object, or did not make
+/// (`LoaderRun::note_loads_unsure`).
+const LOADED_BEFORE_THROW: &str = "an id of a database sequence that NCBI BLAST+'s prefetch of an \
+     earlier object loads before or after an id whose lookup in the database throws, where its \
+     data loader gives that sequence for the id only if it was loaded";
+
 /// The size of the BLAST database data loader's map of ids (`m_Ids`, which its constructor makes
 /// for 1000 handles).
 const MAP_HANDLES: usize = 1000;
@@ -1839,6 +1846,9 @@ struct LoaderState {
     databases: Vec<LoaderDatabase>,
     /// Handles registered by earlier objects' loads, indexed by database slot.
     earlier: Vec<FxHashMap<FoundKey, u32>>,
+    /// The (slot, OID) of `earlier` that NCBI may have loaded, or not: a prefetch that a lookup's
+    /// throw ended took them and no report read them (`LoaderRun::note_loads_unsure`).
+    unsure: FxHashSet<(usize, u32)>,
     /// Distinct keyed handles and count of unkeyed handles held by each database slot's map.
     handles: Vec<(FxHashSet<FoundKey>, usize)>,
     /// One id per alternative of each packed GenBank/EMBL/DDBJ family met by earlier objects' loads.
@@ -1926,7 +1936,9 @@ impl LoaderState {
         false
     }
 
-    fn flush_pending(&mut self) {
+    /// The loads and lookups of the object that ends, into the maps of the earlier objects;
+    /// `unsure`: the OIDs of its loads that NCBI may not have made.
+    fn flush_pending(&mut self, unsure: &FxHashSet<u32>) {
         if self.pending_loads.is_empty()
             && self.pending_handles.is_empty()
             && self.pending_met.is_empty()
@@ -1947,11 +1959,13 @@ impl LoaderState {
             if !loaded_oids.insert((slot, oid)) {
                 continue;
             }
+            // Whether an earlier object's load registered the sequence already.
+            let mut known = false;
             load.visit_ids(|id| {
                 let key = FoundKey::of(id);
                 self.note_handle_slot(slot, key.clone());
                 if let Some(key) = key {
-                    self.earlier[slot].insert(key, oid);
+                    known |= self.earlier[slot].insert(key, oid) == Some(oid);
                 }
                 if track_met {
                     if let Some(family) = packed_genbank_family(id) {
@@ -1959,6 +1973,11 @@ impl LoaderState {
                     }
                 }
             });
+            if !unsure.contains(&oid) {
+                self.unsure.remove(&(slot, oid));
+            } else if !known {
+                self.unsure.insert((slot, oid));
+            }
         }
         if track_met && !loaded_gb.is_empty() {
             for (family, id) in pending_met {
@@ -1995,6 +2014,12 @@ pub(super) struct LoaderRun {
     /// Whether the current object's report read a subject's Bioseq in a way that builds the
     /// classes of the definition lines ([`Self::subjects_read`]).
     subjects_read: std::cell::Cell<bool>,
+    /// The OIDs of the current object's loads that NCBI may not have made
+    /// ([`Self::note_loads_unsure`]), those that its report read left out.
+    unsure: std::cell::RefCell<FxHashSet<u32>>,
+    /// Whether a further read of a subject changes neither: one was read and `unsure` is empty
+    /// (what a table asks at each row).
+    reads_noted: std::cell::Cell<bool>,
 }
 
 impl LoaderRun {
@@ -2002,8 +2027,32 @@ impl LoaderRun {
     /// later load of a handle replacing an earlier (`RegisterIds` writes the load's OID over the
     /// handle's).
     pub(super) fn next_object(&self) {
-        self.state.borrow_mut().flush_pending();
+        let unsure = self.unsure.take();
+        self.state.borrow_mut().flush_pending(&unsure);
         self.subjects_read.set(false);
+        self.reads_noted.set(false);
+    }
+
+    /// The prefetch of the current object ended at a lookup's throw: which of the database
+    /// sequences among its subjects `sources` NCBI had loaded before is not known
+    /// (`Subjects::prefetch`), so neither are the ids that the loader holds of them nor the classes
+    /// of the definition lines, but for the subjects that the report then reads
+    /// (`note_subject_read`). A later object that asks for one is refused (`resolve`,
+    /// `subjects_read_unsure`).
+    fn note_loads_unsure(&self, sources: &[SubjectSource]) {
+        self.unsure
+            .borrow_mut()
+            .extend(sources.iter().filter_map(|source| match source {
+                SubjectSource::Database { oid, .. } => Some(*oid),
+                _ => None,
+            }));
+        self.reads_noted.set(false);
+    }
+
+    /// Whether only loads that NCBI may not have made (`note_loads_unsure`) can have built the
+    /// classes of the definition lines in the current object.
+    pub(super) fn subjects_read_unsure(&self) -> bool {
+        !self.subjects_read.get() && !self.unsure.borrow().is_empty()
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-752
@@ -2029,9 +2078,21 @@ impl LoaderRun {
     /// definition line cost 15 to 18 instructions a row).
     #[inline(always)]
     pub(super) fn note_subject_read(&self, source: &SubjectSource, how: SubjectRead<'_, '_, '_>) {
-        if !self.subjects_read.get() && source.builds_deflines(how) {
-            self.subjects_read.set(true);
+        if !self.reads_noted.get() && source.builds_deflines(how) {
+            self.note_read(source);
         }
+    }
+
+    /// The read of `source`, which builds the classes of the definition lines.
+    #[cold]
+    #[inline(never)]
+    fn note_read(&self, source: &SubjectSource) {
+        self.subjects_read.set(true);
+        let mut unsure = self.unsure.borrow_mut();
+        if let SubjectSource::Database { oid, .. } = source {
+            unsure.remove(oid);
+        }
+        self.reads_noted.set(unsure.is_empty());
     }
 
     /// [`Self::note_subject_read`] for the subjects `read`, which a report reads at once (the
@@ -2041,8 +2102,16 @@ impl LoaderRun {
         read: impl IntoIterator<Item = &'s SubjectSource>,
         how: SubjectRead<'_, '_, '_>,
     ) {
-        if !self.subjects_read.get() && read.into_iter().any(|source| source.builds_deflines(how)) {
-            self.subjects_read.set(true);
+        if self.reads_noted.get() {
+            return;
+        }
+        for source in read {
+            if source.builds_deflines(how) {
+                self.note_read(source);
+                if self.reads_noted.get() {
+                    return;
+                }
+            }
         }
     }
 
@@ -2120,7 +2189,11 @@ impl LoaderRun {
             }
             return Ok(None);
         };
-        if Some(registered) == found || !state.slot_at_handle_limit(slot) {
+        if Some(registered) == found {
+            Ok(Some(registered))
+        } else if state.unsure.contains(&(slot, registered)) {
+            Err(refused_in(format, LOADED_BEFORE_THROW))
+        } else if !state.slot_at_handle_limit(slot) {
             Ok(Some(registered))
         } else {
             Err(refused_in(format, LOADED_BEFORE))
@@ -6187,6 +6260,7 @@ pub(super) fn prefetch_object<'db, 'r>(
     // is made. Which database sequences it loaded before the throw is not known
     // (`Subjects::prefetch`): the report's own reads note those that it shows.
     if throws {
+        inputs.loaders.note_loads_unsure(&subjects.sources);
         return Ok(PrefetchRun {
             loaded: true,
             threw: true,

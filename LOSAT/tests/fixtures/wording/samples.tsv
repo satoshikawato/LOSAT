@@ -101,6 +101,7 @@ Error: CSparse_seg::GetSeq_id(): can not get seq-id for the row requested.\n	Err
 Error: CWinMaskConfig::CIdSet_TextMatch::insert(): bad id: gi|x\n	Error: Id list: bad id: gi|x\n
 Error: CWinMaskConfig::FillIdList(): can't understand id: x y\n	Error: Id list: can't understand id: x y\n
 Error: CreateDensegFromStdseg(): Inconsistent strands!\n	Error: Std-seg to Dense-seg: Inconsistent strands!\n
+Error: sequence::GetId(): exception: no id\n	Error: Sequence id: exception: no id\n
 Error: ~COStreamBuffer: exception while closing (eIoError) cannot close output stream\n	Error: Output buffer: exception while closing (eIoError) cannot close output stream\n
 Error: [blastp] CObject_id::GetId(): Invalid choice selection: NCBI-General::Object-id.str\n	Error: [blastp] Invalid choice selection: NCBI-General::Object-id.str (expected id)\n
 CSeq_entry::GetSeq(): Invalid choice selection: NCBI-Seqset::Seq-entry.not set	Invalid choice selection: NCBI-Seqset::Seq-entry.not set (expected seq)

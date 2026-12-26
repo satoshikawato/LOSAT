@@ -1921,6 +1921,27 @@ fn run_parsed_gives_another_text_of_a_no_bioseq_id_its_own_subject() {
         ..shown
     };
     assert!(run_parsed(&unparsed, &local(b"NOWHERE")).is_none());
+    // Another text of an id whose lookup throws (`gnl|PIG|ABC` of `gnl|PIG|abc`) throws too.
+    let pig = |text: &[u8]| {
+        ParsedSeqId::General(crate::seqid::model::Dbtag {
+            db: b"PIG".to_vec(),
+            tag: ObjectId::Str(text.to_vec()),
+        })
+    };
+    let exception = crate::ncbi_exception::NcbiException::new(
+        crate::ncbi_exception::ThrowSite::generated("CInvalidChoiceSelection::eFail"),
+        "thrown",
+    );
+    let throwing = SourceShown {
+        parsed: Some(Arc::new(crate::blast_formatter::tabular::thrown_subject(
+            &pig(b"abc"),
+            exception,
+        ))),
+        ..unparsed
+    };
+    let own = run_parsed(&throwing, &pig(b"ABC")).unwrap();
+    assert_eq!(own.alignment_id(), &pig(b"ABC"));
+    assert!(own.throws_on_id().is_some());
 }
 
 #[test]

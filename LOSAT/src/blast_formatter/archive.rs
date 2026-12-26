@@ -24,7 +24,7 @@ use std::path::Path;
 use super::archive_out;
 use super::formatter_options::FormatterOptions;
 use super::formatting::{extract_formatting, sam_check};
-use super::refusals::{self, Refusal};
+use super::refusals::{self, formats_of, FormatsName, Refusal};
 use super::search_program::{blast_type, program_type, ProgramType};
 use super::{Options, PROGRAM};
 use crate::algorithm::common::database::{
@@ -156,21 +156,36 @@ fn open_archive_reader(archive: &mut dyn Read) -> anyhow::Result<ArchiveReader<&
 /// the messages that the reader posted while it read it, until the end of the data or the first
 /// error (`visit`'s, or that of an archive whose encoding is none that NCBI reads). The classes
 /// that `visit` gives back, those that the process built while it formatted the object
-/// ([`Formatted::classes`]), are in NCBI's registry when the next object is read.
+/// ([`Formatted::classes`]), are in NCBI's registry when the next object is read; those that it
+/// may have built, or not (the second set: `Run::unsure_classes`), refuse an object that names one
+/// of them, in the formats `formats` (`PREFETCH_THROW_CLASSES`).
 fn each_object(
     archive: &mut dyn Read,
+    formats: FormatsName,
     visit: &mut dyn FnMut(
         Result<Archive, ReadError>,
         Vec<crate::report::serial::asn_types::Post>,
-    ) -> anyhow::Result<ClassSet>,
+    ) -> anyhow::Result<(ClassSet, ClassSet)>,
 ) -> anyhow::Result<()> {
     let mut reader = open_archive_reader(archive)?;
     while let Some((read, posts)) = reader.next_archive() {
-        let built = visit(read, posts)?;
-        reader.classes_mut().note_set(&built);
+        if reader.classes_mut().asked_unsure() {
+            return Err(super::tabular::refused_in(formats, PREFETCH_THROW_CLASSES));
+        }
+        let (built, unsure) = visit(read, posts)?;
+        let classes = reader.classes_mut();
+        classes.note_set(&built);
+        classes.note_unsure(&unsure);
     }
     Ok(())
 }
+
+/// The refusal of an object that names a class of the definition lines (`:Blast-def-line`) where
+/// another type belongs, after an object whose prefetch a lookup's throw ended: NCBI knows the
+/// class if the prefetch loaded a database sequence before the throw (`Subjects::prefetch`).
+const PREFETCH_THROW_CLASSES: &str = "an object that names a definition line's type where another \
+     type belongs, after an object with an id whose lookup in the database throws, where the \
+     database sequences that NCBI BLAST+'s prefetch loads before the throw decide what it reads";
 
 /// What of a search object and of its formatting decides the classes that blast_formatter's
 /// process has built once it has formatted the object ([`Formatted::classes`]).
@@ -900,13 +915,26 @@ impl<'r, 'o> Run<'r, 'o> {
     /// read, its messages posted and, unless it is the error archive, formatted (and the classes
     /// built by the formatting noted for the next object: `each_object`).
     fn objects(&mut self, archive: &mut dyn Read, diag: &mut Diag) -> anyhow::Result<()> {
-        each_object(archive, &mut |read, posts| {
+        let outfmt = parse_formatting_string(&self.options.outfmt).map_or(-1, |c| c.number);
+        each_object(archive, formats_of(outfmt), &mut |read, posts| {
             for post in &posts {
                 post_line(&mut self.output, diag, &post.line(None));
             }
             let archive = read.map_err(read_error)?;
-            self.object(archive, diag)
+            let built = self.object(archive, diag)?;
+            Ok((built, self.unsure_classes()))
         })
+    }
+
+    /// The classes that the process may have built, or not, while it formatted the object: the
+    /// definition lines' where only the loads of a prefetch that a lookup's throw ended may have
+    /// read a database sequence (`LoaderRun::subjects_read_unsure`).
+    fn unsure_classes(&self) -> ClassSet {
+        if self.loaders.subjects_read_unsure() {
+            ClassSet::DEFLINES
+        } else {
+            ClassSet::EMPTY
+        }
     }
 
     /// One object as `LoadFromArchive` reads it (its messages, then the request: `CImportStrategy`

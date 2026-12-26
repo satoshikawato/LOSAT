@@ -1071,6 +1071,9 @@ impl Document {
             })
             .map_err(stop_error)?;
             let mut groups: Vec<HitGroup<'_, HitSubject>> = Vec::new();
+            // Whether a hit before ended the query's report: XML2 and JSON leave it at the load of
+            // a subject whose lookup throws, and read none of the hits after it.
+            let mut left = false;
             let mut prev_id: Option<&ParsedSeqId> = None;
             for (&align, &(sid, new_subject)) in all[..kept].iter().zip(&subject_ids) {
                 let Some(sid) = sid else {
@@ -1105,6 +1108,8 @@ impl Document {
                 } else {
                     let source = if unheld(sid)? {
                         None
+                    } else if left {
+                        Some(subjects.index_unread(&inputs, &scope, sid)?)
                     } else {
                         // The hit's report reads its subject's Bioseq.
                         let source = subjects.index_of(&inputs, &scope, sid)?;
@@ -1112,6 +1117,7 @@ impl Document {
                             &subjects.sources[source],
                             SubjectRead::Extracts(&scope),
                         );
+                        left = is_xml2 && subjects.sources[source].load_throws().is_some();
                         Some(source)
                     };
                     let subject = if let Some(source) =

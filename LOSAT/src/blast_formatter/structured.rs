@@ -1995,7 +1995,7 @@ impl Document {
         for (at, report) in held.iter_mut().enumerate() {
             let bound = (report.query.seq_id.as_ref())
                 .filter(|_| report.query.location.is_none())
-                .and_then(|id| bindings.answers.query(&ScopeHandle::of(id)?)?.one());
+                .and_then(|id| bindings.answers.query(&ScopeHandle::of(id)?)?.reported());
             if let (Some(bound), HeldSet::Kept { query, .. }) = (bound, &mut report.set) {
                 if !matches!(query, HeldQuery::Earlier(p) if *p == bound) {
                     *query = HeldQuery::Earlier(bound);
@@ -2372,7 +2372,7 @@ impl<T> IndexedIds<T> {
 /// and no lookup bound throws `CObjMgrException::eFindConflict` at each lookup and stays unbound
 /// (`QueryScope::conflicted`, `QueryBinds`). Where several Bioseqs of
 /// one data source hold the id alike and no lookup before decides, NCBI picks by memory addresses
-/// ([`QueryPick::ByAddress`]), and a reader that shows the pick refuses. Its readers: the report of a query
+/// ([`QueryPick::ByAddress`]), and a reader that shows what differs among them refuses. Its readers: the report of a query
 /// (`QueryScope::conflicted`), a held report's flush (`Document::rebind_held`), the replay and the rows
 /// (`ScopeBioseqs::bind_queries`) and an object's own query Bioseqs (`Document::object`). Line
 /// RG-F3 item WKF-L3, decision D97-1; cells `H8`, `H10` of WKFL3-17c13 and 17c14 (NCBI BLAST+
@@ -2462,13 +2462,14 @@ impl ScopeBindings {
     }
 
     /// The position in the [`EarlierStore`] of the query Bioseq that the handle of `id` is bound
-    /// to (`table`: of the object, [`Handles::key_of`]), if bound to one that the archive decides
-    /// (the report of a query bound to another is refused, [`HeldPlace::of`]).
+    /// to (`table`: of the object, [`Handles::key_of`]), if bound to one whose report the archive
+    /// decides ([`QueryPick::reported`]; the report of a query bound to another is refused,
+    /// [`HeldPlace::of`]).
     fn bound(&self, id: &ParsedSeqId, table: &Handles) -> Option<usize> {
         if self.answers.is_empty() {
             return None;
         }
-        self.answers.query(&table.key_of(id)?)?.one()
+        self.answers.query(&table.key_of(id)?)?.reported()
     }
 
     /// The `-subject` Bioseq (its position) that the handle of `id` is bound to, if to one.
@@ -2578,7 +2579,8 @@ impl<'a, 'k> QueryScope<'a, 'k> {
     }
 
     /// Refuses the report of a query `query_id` (`location`: its `-subject` location, whose
-    /// lookup reads no query Bioseq) whose sequence NCBI picks by memory addresses: the one bound
+    /// lookup reads no query Bioseq) whose sequence NCBI picks by memory addresses among several
+    /// that the report shows differently: the one bound
     /// to its handle ([`QueryPick::ByAddress`]), or the first of a conflict among several of
     /// differing lengths ([`SourceFinds::Conflict`]: the `catch` shows the length alone).
     fn refuse_by_address(
@@ -2591,13 +2593,13 @@ impl<'a, 'k> QueryScope<'a, 'k> {
         };
         let bound = ScopeHandle::of(id).filter(|key| self.bound.contains(key));
         let by_address = match bound {
-            Some(key) => self.bound.query(&key) == Some(QueryPick::ByAddress),
+            Some(key) => self.bound.query(&key) == Some(QueryPick::ByAddress { alike: None }),
             None => {
                 let own = OwnKeys::of(id);
                 matches!(
                     self.later_finds(&own, id),
                     Some(
-                        SourceFinds::One(QueryPick::ByAddress)
+                        SourceFinds::One(QueryPick::ByAddress { alike: None })
                             | SourceFinds::Conflict {
                                 by_address: true,
                                 ..
@@ -2644,7 +2646,8 @@ impl<'a, 'k> QueryScope<'a, 'k> {
     /// no lookup bound,
     /// where object 1 does not answer them ([`Self::conflicted`]), each with the first query of
     /// the first data source's Bioseq, the handles of `ids` whose Bioseq NCBI picks by memory
-    /// addresses (`QueryBinds::by_address`), and the handles of `ids` that object 1's query locations
+    /// addresses, each with the first query of the one that stands for them in a query's report
+    /// (`QueryBinds::by_address`), and the handles of `ids` that object 1's query locations
     /// resolved to the database's sequence ([`Self::located`]): what the object's
     /// [`ScopeBioseqs`] reads (`ScopeBioseqs::bind_queries`). Each id's keys are made once. A
     /// bound handle that one Bioseq alone can answer ([`Self::contested`]) is left out: the
@@ -2682,6 +2685,7 @@ impl<'a, 'k> QueryScope<'a, 'k> {
         if self.sources.is_none() {
             return binds;
         }
+        let alike_at = |alike: Option<usize>| query_at.get(&alike?).copied();
         // Each handle once: the ids of one handle find the same.
         let mut seen: FxHashSet<ScopeHandle> = FxHashSet::default();
         for id in ids {
@@ -2695,9 +2699,12 @@ impl<'a, 'k> QueryScope<'a, 'k> {
             // no query Bioseq has, `gb|X|` of `gb|X.1|`, or a local `str "5"` of `id 5`): the
             // bound Bioseq's query.
             if let Some(pick) = self.bound.query(&key) {
-                let QueryPick::One(position) = pick else {
-                    binds.by_address.push(key);
-                    continue;
+                let position = match pick {
+                    QueryPick::One(position) => position,
+                    QueryPick::ByAddress { alike } => {
+                        binds.by_address.push((key, alike_at(alike)));
+                        continue;
+                    }
                 };
                 if let Some(&at) = query_at.get(&position).filter(|_| self.contested(id)) {
                     if !binds.bound.iter().any(|(seen, _)| *seen == key) {
@@ -2721,15 +2728,18 @@ impl<'a, 'k> QueryScope<'a, 'k> {
             if self.in_obj1(&own, id) {
                 continue;
             }
-            let SourceFinds::Conflict { first, by_address } = found else {
-                binds.by_address.push(key);
-                continue;
-            };
-            if let Some(&at) = query_at.get(&first) {
-                if by_address {
-                    binds.by_address.push(key.clone());
+            match found {
+                SourceFinds::One(pick) => {
+                    binds.by_address.push((key, alike_at(pick.reported())));
                 }
-                binds.conflicts.push((key, at));
+                SourceFinds::Conflict { first, by_address } => {
+                    if let Some(&at) = query_at.get(&first) {
+                        if by_address {
+                            binds.by_address.push((key.clone(), None));
+                        }
+                        binds.conflicts.push((key, at));
+                    }
+                }
             }
         }
         binds
@@ -3412,13 +3422,16 @@ struct SourceBioseqs<'v> {
 /// [`EarlierStore`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SourcePick {
-    /// The one that the archive decides (of equal ones the first added: the same bytes).
+    /// The one that the archive decides (of several whose `Hit`s and reports show the same,
+    /// [`same_hit`], the first added: the same bytes).
     One(usize),
     /// One of these, in the order added, by the addresses of NCBI's records; `lengths_differ`:
-    /// whether not all have one length.
+    /// whether not all have one length; `alike`: whether a query's report shows the same of
+    /// each ([`same_report`]).
     ByAddress {
         of: Vec<usize>,
         lengths_differ: bool,
+        alike: bool,
     },
 }
 
@@ -3443,7 +3456,9 @@ impl SourceFinds {
                     first: *at,
                     by_address: false,
                 },
-                SourcePick::ByAddress { of, lengths_differ } => SourceFinds::Conflict {
+                SourcePick::ByAddress {
+                    of, lengths_differ, ..
+                } => SourceFinds::Conflict {
                     first: of[0],
                     by_address: *lengths_differ,
                 },
@@ -3457,7 +3472,9 @@ impl SourcePick {
     fn pick(&self) -> QueryPick {
         match self {
             SourcePick::One(at) => QueryPick::One(*at),
-            SourcePick::ByAddress { .. } => QueryPick::ByAddress,
+            SourcePick::ByAddress { of, alike, .. } => QueryPick::ByAddress {
+                alike: alike.then_some(of[0]),
+            },
         }
     }
 }
@@ -3818,7 +3835,9 @@ impl<'v> SourceBioseqs<'v> {
     }
 
     /// The pick among the Bioseqs at the positions `of`, of which NCBI takes one by address: the
-    /// first added where they are equal, whose bytes are the same whichever it takes.
+    /// first added where every reader shows the same of them, whose bytes are the same whichever
+    /// it takes. Those with other Seq-ids stay a tie though a report shows the same of them: the
+    /// one that NCBI takes decides later lookups of those Seq-ids ([`TouchedBioseqs::one_of`]).
     fn pick_of(&self, mut of: Vec<usize>) -> Option<SourcePick> {
         of.sort_unstable();
         of.dedup();
@@ -3827,14 +3846,40 @@ impl<'v> SourceBioseqs<'v> {
             return Some(SourcePick::One(first));
         }
         let held: Vec<Bioseq<'v>> = of.iter().filter_map(|&at| self.get(at)).collect();
-        if (held.iter()).all(|bioseq| bioseq.value().value == held[0].value().value) {
+        let all = |same: fn(Bioseq<'v>, Bioseq<'v>) -> bool| {
+            held[1..].iter().all(|&bioseq| same(held[0], bioseq))
+        };
+        if all(same_hit) {
             return Some(SourcePick::One(first));
         }
         let lengths_differ = held
             .iter()
             .any(|bioseq| bioseq.length() != held[0].length());
-        Some(SourcePick::ByAddress { of, lengths_differ })
+        Some(SourcePick::ByAddress {
+            of,
+            lengths_differ,
+            alike: all(same_report),
+        })
     }
+}
+
+/// Whether the XML2 and JSON reports of a query show the same whichever of two query Bioseqs
+/// NCBI's scope gives for it: its id and title ([`xml_query_identity`]; of two that LOSAT does
+/// not title, the report refuses either), its length and its letters (`inst`).
+fn same_report(one: Bioseq<'_>, other: Bioseq<'_>) -> bool {
+    let [one_inst, other_inst] =
+        [one, other].map(|bioseq| bioseq.value().field(member::bioseq::INST).value);
+    one_inst == other_inst
+        && match [one, other].map(|bioseq| xml_query_identity(bioseq, None)) {
+            [Ok(one), Ok(other)] => one == other,
+            [one, other] => one.is_err() && other.is_err(),
+        }
+}
+
+/// Whether also the `Hit` of a subject shows the same of both (`bioseq_subject_names`: all the
+/// Seq-ids, in order, and the title).
+fn same_hit(one: Bioseq<'_>, other: Bioseq<'_>) -> bool {
+    one.ids().eq(other.ids()) && one.title() == other.title() && same_report(one, other)
 }
 
 /// The Bioseqs of the [`EarlierStore`] that one object's lookups find (`EarlierStore::found`):

@@ -1499,9 +1499,10 @@ pub(super) struct QueryBinds {
     pub(super) bound: Vec<(ScopeHandle, usize)>,
     pub(super) conflicts: Vec<(ScopeHandle, usize)>,
     pub(super) elsewhere: Vec<ScopeHandle>,
-    /// The handles whose Bioseq NCBI picks by memory addresses ([`QueryPick::ByAddress`]); of
-    /// one in `conflicts`, the first data source's Bioseq, of candidates that differ in length.
-    pub(super) by_address: Vec<ScopeHandle>,
+    /// The handles whose Bioseq NCBI picks by memory addresses ([`QueryPick::ByAddress`]), each
+    /// with the scope's query of its `alike`; of one in `conflicts`, the first data source's
+    /// Bioseq, of candidates that differ in length.
+    pub(super) by_address: Vec<(ScopeHandle, Option<usize>)>,
 }
 
 /// The query Bioseq of objects 2..N that the document's one scope binds a handle to.
@@ -1509,17 +1510,20 @@ pub(super) struct QueryBinds {
 pub(super) enum QueryPick {
     /// The one at this position in `structured::EarlierStore`.
     One(usize),
-    /// One of several that hold the Seq-id alike and are not equal: NCBI's choice follows the
-    /// addresses of their records, so a reader that shows it refuses ([`PICKED_BY_ADDRESS`]).
-    ByAddress,
+    /// One of several that hold the Seq-id alike and whose `Hit`s differ: NCBI's choice follows
+    /// the addresses of their records, so a reader that shows what differs refuses
+    /// ([`PICKED_BY_ADDRESS`]). `alike`: the first added where the report of a query shows the
+    /// same of each (they differ in Seq-ids that it does not show).
+    ByAddress { alike: Option<usize> },
 }
 
 impl QueryPick {
-    /// The position in `structured::EarlierStore` of the one that the archive decides.
-    pub(super) fn one(self) -> Option<usize> {
+    /// The position in `structured::EarlierStore` of the one that the report of a query shows,
+    /// where the archive decides what it shows.
+    pub(super) fn reported(self) -> Option<usize> {
         match self {
             QueryPick::One(at) => Some(at),
-            QueryPick::ByAddress => None,
+            QueryPick::ByAddress { alike } => alike,
         }
     }
 }
@@ -1531,8 +1535,9 @@ enum BindAnswer {
     Bound(usize),
     /// The query of the first data source's Bioseq: the lookup conflicts.
     Conflict(usize),
-    /// A query Bioseq that NCBI picks by memory addresses ([`QueryPick::ByAddress`]).
-    ByAddress,
+    /// A query Bioseq that NCBI picks by memory addresses ([`QueryPick::ByAddress`]), with the
+    /// query that a query's readers take for each of the candidates.
+    ByAddress(Option<usize>),
     /// The database's sequence or a `-subject` Bioseq: none of the query Bioseqs.
     Elsewhere,
 }
@@ -1557,7 +1562,7 @@ impl QueryBinds {
         };
         (of(&self.bound).map(BindAnswer::Bound))
             .or_else(|| of(&self.conflicts).map(BindAnswer::Conflict))
-            .or_else(|| (self.by_address.contains(&key)).then_some(BindAnswer::ByAddress))
+            .or_else(|| self.tie_of(&key).map(BindAnswer::ByAddress))
             .or_else(|| {
                 self.elsewhere
                     .contains(&key)
@@ -1565,16 +1570,20 @@ impl QueryBinds {
             })
     }
 
+    /// The `by_address` of the handle `key`, if it is one of these.
+    fn tie_of(&self, key: &ScopeHandle) -> Option<Option<usize>> {
+        (self.by_address.iter()).find_map(|(held, alike)| (held == key).then_some(*alike))
+    }
+
     /// The query whose length the `catch` of a conflicting lookup of `id` gives, if its lookup
     /// conflicts, with whether NCBI picks it by memory addresses.
     fn conflict(&self, id: &ParsedSeqId) -> Option<(usize, bool)> {
         match self.answer(id)? {
             BindAnswer::Conflict(at) => {
-                let by_address =
-                    ScopeHandle::of(id).is_some_and(|key| self.by_address.contains(&key));
+                let by_address = ScopeHandle::of(id).is_some_and(|key| self.tie_of(&key).is_some());
                 Some((at, by_address))
             }
-            BindAnswer::Bound(_) | BindAnswer::ByAddress | BindAnswer::Elsewhere => None,
+            BindAnswer::Bound(_) | BindAnswer::ByAddress(_) | BindAnswer::Elsewhere => None,
         }
     }
 }
@@ -2109,10 +2118,25 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         }
         match self.query_binds.answer(id) {
             Some(BindAnswer::Bound(at) | BindAnswer::Conflict(at)) => Some(Finds::One(at)),
-            Some(BindAnswer::ByAddress) => Some(Finds::Several),
+            Some(BindAnswer::ByAddress(_)) => Some(Finds::Several),
             Some(BindAnswer::Elsewhere) => None,
             None => self.source_holding(QueryDataSource::Queries, own, id, blockers),
         }
+    }
+
+    /// The query that a row's query id `id` takes for each of the query Bioseqs of which NCBI
+    /// picks one by memory addresses, where a query's readers show the same of each
+    /// ([`QueryPick::ByAddress`]); `None` for several of object 1's, which answer first.
+    fn alike_query(&self, id: &ParsedSeqId) -> Option<usize> {
+        let Some(BindAnswer::ByAddress(Some(at))) = self.query_binds.answer(id) else {
+            return None;
+        };
+        let own = self.own_keys(id);
+        self.with_blockers(|blockers| {
+            self.source_holding(QueryDataSource::Obj1, &own, id, blockers)
+        })
+        .is_none()
+        .then_some(at)
     }
 
     /// The query locations whose `-subject` Bioseqs (`location_ids`) `id`, whose own keys are
@@ -2277,6 +2301,9 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             // and HSPs are the `catch`'s (`QueryScope::conflicted`), as of query Bioseqs (cells
             // `Eb`, `Ew`, `Na` of WKFL3-14h, `LFm` of WKFL3-16f).
             Err(SubjectMiss::Conflict { source, .. }) => self.located_query(source),
+            Ok(Some(Finds::Several)) => {
+                Some((self.alike_query(id)).map_or(Finds::Several, Finds::One))
+            }
             found => found.map_err(refuse)?,
         };
         let at = match found {
@@ -2609,8 +2636,9 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// ([`Self::query_conflict`]). The finds of the query Bioseqs' own ids (`bioseqs_found`,
     /// made before), of which `asked` gives the first queries', are the same lookups: an id that
     /// the one scope answers takes that answer (after object 1's data source, which holds none
-    /// of the ids bound or in conflict); of one that NCBI picks by memory addresses the query's
-    /// own Bioseq stays, whose report is refused (`structured::HeldPlace::of`). Line RG-F3 item WKF-L3, rows `wkfl3_L2Rspi_*` and
+    /// of the ids bound or in conflict); of one that NCBI picks by memory addresses among Bioseqs
+    /// that a query's report shows differently the query's own Bioseq stays, whose report is
+    /// refused (`structured::HeldPlace::of`). Line RG-F3 item WKF-L3, rows `wkfl3_L2Rspi_*` and
     /// `wkfl3_L2Qspi_*` (NCBI BLAST+ 2.17.0 rc 0, twice): object 3's query vector id
     /// `lcl|"5"`, which object 2's prefetch bound to object 2's query, shows that query.
     pub(super) fn bind_queries(&mut self, binds: QueryBinds, asked: &[QueryIds<'_>]) {
@@ -2619,8 +2647,11 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                 continue;
             }
             for (found, id) in self.bioseqs_found[at].iter_mut().zip(ids) {
-                if let Some(BindAnswer::Bound(query) | BindAnswer::Conflict(query)) =
-                    id.and_then(|id| binds.answer(id))
+                if let Some(
+                    BindAnswer::Bound(query)
+                    | BindAnswer::Conflict(query)
+                    | BindAnswer::ByAddress(Some(query)),
+                ) = id.and_then(|id| binds.answer(id))
                 {
                     *found = u32::try_from(query).expect("a query index fits in u32");
                 }

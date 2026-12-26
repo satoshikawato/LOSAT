@@ -339,12 +339,15 @@ fn a_data_source_answers_from_the_bioseqs_that_the_scope_touched_first() {
         sources.whole_finds(&sources.sources[2], &OwnKeys::of(id), id)
     };
     let one = |at| Some(SourcePick::One(at));
-    let tie = |of: &[usize]| {
+    let tied = |of: &[usize], alike| {
         Some(SourcePick::ByAddress {
             of: of.to_vec(),
             lengths_differ: false,
+            alike,
         })
     };
+    // Of `gb|AB000021.1|`, whose holders a query's report shows alike (their best id).
+    let tie = |of: &[usize]| tied(of, true);
 
     // Rows `wkfl3_p02_*`: NCBI's pick of two untouched ones is by address (D108-2), until the conflict of `lcl|"5"` touched the
     // second; a question of LOSAT's own touches nothing.
@@ -366,7 +369,7 @@ fn a_data_source_answers_from_the_bioseqs_that_the_scope_touched_first() {
     // The prefetch reads the whole data source, and touches and binds what it takes: here one of
     // the two, which decides no later lookup that both could answer.
     let prefetched = sources.prefetch_finds(&OwnKeys::of(g), g);
-    assert_eq!(prefetched, Some(QueryPick::ByAddress));
+    assert_eq!(prefetched, Some(QueryPick::ByAddress { alike: Some(1) }));
     assert_eq!(finds(&sources, g), (tie(&[1, 2]), None));
     assert_eq!(finds(&sources, s), (one(0), one(2)));
 
@@ -386,7 +389,7 @@ fn a_data_source_answers_from_the_bioseqs_that_the_scope_touched_first() {
     let own = [bioseq(&[G]), bioseq(&[Y, G]), bioseq(&[Y])];
     let sources = sources_of((&store, &earlier), &own, TouchedBioseqs::default());
     assert_eq!(look_up(&sources, g), Some(false));
-    assert_eq!(finds(&sources, y), (tie(&[2, 3]), None));
+    assert_eq!(finds(&sources, y), (tied(&[2, 3], false), None));
 
     // Rows `wkfl3_p12_*`: a touched Bioseq that the id matches weakly, before an untouched one
     // that holds the id itself.
@@ -408,19 +411,33 @@ fn a_data_source_answers_from_the_bioseqs_that_the_scope_touched_first() {
 
 /// The values of one Bioseq for each list of Seq-ids (in the archive's text).
 fn bioseq_values(ids: &[&[&str]]) -> Vec<crate::report::serial::asn_types::Value> {
+    let bioseqs: Vec<_> = ids.iter().map(|&ids| (ids, "", "ACGT")).collect();
+    titled_bioseq_values(&bioseqs)
+}
+
+/// The values of one Bioseq for each list of Seq-ids, its descriptors and its four letters (in
+/// the archive's text).
+fn titled_bioseq_values(
+    bioseqs: &[(&[&str], &str, &str)],
+) -> Vec<crate::report::serial::asn_types::Value> {
     use crate::report::serial::asn_input::Names;
     use crate::report::serial::asn_types::{read_document, table::named};
-    let value = |ids: &&[&str]| {
+    let value = |&(ids, descr, letters): &(&[&str], &str, &str)| {
+        let descr = if descr.is_empty() {
+            String::new()
+        } else {
+            format!("descr {{ {descr} }}, ")
+        };
         let text = format!(
-            "Bioseq ::= {{ id {{ {} }}, inst {{ repr raw, mol na, length 4, seq-data iupacna \
-             \"ACGT\" }} }}",
+            "Bioseq ::= {{ id {{ {} }}, {descr}inst {{ repr raw, mol na, length 4, seq-data \
+             iupacna \"{letters}\" }} }}",
             ids.join(", ")
         );
         let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
         assert!(posts.is_empty(), "{posts:?}");
         value.expect("a Bioseq")
     };
-    ids.iter().map(value).collect()
+    bioseqs.iter().map(value).collect()
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1769-1784, 2117-2157
@@ -450,14 +467,78 @@ fn a_weak_tie_of_a_later_object_is_bound_by_address_and_refused() {
     let refused = |kept: &KeptAnswers| {
         let scope = QueryScope::new(Some(&sources), &ids, kept, true);
         let binds = scope.binds(&[], &[], [id]);
-        assert!(binds.by_address.contains(&key) && binds.conflicts.is_empty());
+        assert!(binds.by_address == [(key.clone(), None)] && binds.conflicts.is_empty());
         scope.refuse_by_address(Some(id), None).is_err()
     };
     assert!(refused(&kept));
     let pick = sources.look_up(&OwnKeys::of(id), id);
-    assert_eq!(pick, Some(SourceFinds::One(QueryPick::ByAddress)));
-    kept.bind_query(key.clone(), QueryPick::ByAddress);
+    let by_address = QueryPick::ByAddress { alike: None };
+    assert_eq!(pick, Some(SourceFinds::One(by_address)));
+    kept.bind_query(key.clone(), by_address);
     assert!(refused(&kept));
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/priority.cpp:155-168
+/// Rows `wkfl3_eqD_*` and `wkfl3_eqE_*` (NCBI BLAST+ 2.17.0 rc 0, the same bytes under every
+/// setting of the allocator): of several Bioseqs of which NCBI picks one by address, a query's
+/// report is refused only where it shows them differently (its best id, title, length and
+/// letters). The other Seq-ids of the one picked still decide later lookups, so the pick stays
+/// open; Bioseqs that a `Hit` shows alike too are one.
+#[test]
+fn a_tie_is_refused_only_where_the_report_shows_the_bioseqs_differently() {
+    use super::super::tabular::LoaderRun;
+    use crate::report::serial::asn_types::{table::named, view::V};
+    const G: &str = "genbank { accession \"AB000021\", version 1 }";
+    const S: &str = "local str \"5\"";
+    let title = |text: &str| format!("title \"{text}\"");
+    let values = titled_bioseq_values(&[
+        (&[G], &title("one"), "ACGT"),
+        (&[S, G], &title("one"), "ACGT"),
+        (&[S, G], &title("two"), "ACGT"),
+        (&[S, G], &title("one"), "ACGA"),
+        (&[G], &format!("{}, comment \"c\"", title("one")), "ACGT"),
+        (&[G, S], &title("one"), "ACGT"),
+    ]);
+    let bioseqs: Vec<_> = (values.iter())
+        .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
+        .collect();
+    let id = bioseqs[0].ids().next().unwrap();
+    let key = ScopeHandle::of(id).unwrap();
+    let (store, earlier) = (EarlierStore::default(), EarlierQueries::default());
+    let loaders = LoaderRun::default();
+    // What a lookup of the id picks of the two Bioseqs, whether the report of a query is refused,
+    // before the lookup and after it, and what the object's scope takes.
+    let pick_of = |own: [usize; 2]| {
+        let own = own.map(|at| bioseqs[at]);
+        let entries = own.map(|bioseq| QueryEntry::new(bioseq, true));
+        let touched = TouchedBioseqs::default();
+        let sources = ScopeSources::new(&store, &earlier, (&own, 0), &loaders, [], touched);
+        let (ids, mut kept) = (ScopeIds::default(), KeptAnswers::default());
+        let reads = |kept: &KeptAnswers| {
+            let scope = QueryScope::new(Some(&sources), &ids, kept, true);
+            let binds = scope.binds(&entries, &[Some(0), Some(1)], [id]);
+            let refused = scope.refuse_by_address(Some(id), None).is_err();
+            (refused, binds.by_address)
+        };
+        let before = reads(&kept);
+        let Some(SourceFinds::One(pick)) = sources.look_up(&OwnKeys::of(id), id) else {
+            panic!("one data source finds the id");
+        };
+        kept.bind_query(key.clone(), pick);
+        assert_eq!(before, reads(&kept));
+        (pick, before)
+    };
+    let tie = |alike: Option<usize>| (alike.is_none(), vec![(key.clone(), alike)]);
+    let by_address = |alike| (QueryPick::ByAddress { alike }, tie(alike));
+    // Other Seq-ids alone, in either order: the report shows the same.
+    assert_eq!(pick_of([0, 1]), by_address(Some(0)));
+    assert_eq!(pick_of([1, 0]), by_address(Some(0)));
+    assert_eq!(pick_of([1, 5]), by_address(Some(0)));
+    // The title; the letters.
+    assert_eq!(pick_of([0, 2]), by_address(None));
+    assert_eq!(pick_of([1, 3]), by_address(None));
+    // A descriptor that no report shows.
+    assert_eq!(pick_of([0, 4]), (QueryPick::One(0), (false, Vec::new())));
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3280-3330

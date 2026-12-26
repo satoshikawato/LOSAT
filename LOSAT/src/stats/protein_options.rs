@@ -159,6 +159,59 @@ pub fn print_allowed_values(
     buffer
 }
 
+/// The size of NCBI's buffer of one message, its final NUL included.
+const MESSAGE_BUFFER: i32 = 256;
+
+/// One message of the score block (`snprintf` into `MESSAGE_BUFFER`).
+fn message(parts: &[&[u8]]) -> Vec<u8> {
+    let mut buffer = Vec::new();
+    snprintf(&mut buffer, MESSAGE_BUFFER, &parts.concat());
+    buffer
+}
+
+/// The messages that a query keeps: sorted and without repeats
+/// (`TSearchMessages::RemoveDuplicates`).
+fn kept(mut messages: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+    messages.sort();
+    messages.dedup();
+    messages
+}
+
+/// The errors of a score block whose matrix `name` has no statistics table.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:3534-3552
+pub(crate) fn unsupported_matrix_messages(name: &[u8]) -> Vec<Vec<u8>> {
+    let mut messages = vec![message(&[name, b" is not a supported matrix"])];
+    messages.extend(
+        PROTEIN_MATRIX_TABLES
+            .iter()
+            .map(|table| message(&[table.name.as_bytes(), b" is a supported matrix"])),
+    );
+    kept(messages)
+}
+
+/// The errors of a score block whose gap costs are not in the table of the matrix `name`.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:3553-3558
+pub(crate) fn unsupported_gap_costs_messages(
+    name: &[u8],
+    gap_open: i32,
+    gap_extend: i32,
+) -> Vec<Vec<u8>> {
+    let values = |open: i64, extend: i64| {
+        format!("Gap existence and extension values of {open} and {extend} ").into_bytes()
+    };
+    let asked = values(i64::from(gap_open), i64::from(gap_extend));
+    let mut messages = vec![message(&[&asked, b"not supported for ", name])];
+    if let Some(table) = matrix_table(name, false) {
+        messages.extend(table.values.iter().map(|row| {
+            let row = values(blast_nint(row.0[0]), blast_nint(row.0[1]));
+            message(&[&row, b"are supported"])
+        }));
+    }
+    kept(messages)
+}
+
 /// The best gap costs of the matrix `name`, the row whose preference is
 /// `BLAST_MATRIX_BEST` after the first (ungapped) row; `None` for a matrix that is not in
 /// the tables (NCBI then leaves its caller's values, 0 and 0).

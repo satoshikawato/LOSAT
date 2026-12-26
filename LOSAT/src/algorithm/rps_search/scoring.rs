@@ -1,0 +1,123 @@
+//! The scoring of a profile database: the matrix and the gap costs that its `.aux` names, which
+//! NCBI writes into the options at each volume's set-up (`CreateRpsStructures`), so that every
+//! statistic, cutoff, X-drop, redo and rescale value of the search is that matrix's.
+//!
+//! NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-84
+
+use anyhow::{bail, Result};
+
+use crate::blastinput::ncbi_environment::MatrixSearch;
+use crate::config::{ProteinScoringSpec, ScoringMatrix};
+use crate::seqdb::rps::RpsAux;
+use crate::stats::protein_options::{
+    karlin_blk_gapped_load_from_tables, unsupported_gap_costs_messages,
+    unsupported_matrix_messages, TableStatus,
+};
+
+/// A volume's matrix and gap costs (`RpsScoring::of`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct RpsScoring {
+    /// The matrix name as the `.aux` stores it (the reports print it so).
+    pub(crate) name: String,
+    pub(crate) spec: ProteinScoringSpec,
+}
+
+/// The errors that NCBI's score block posts for each query of a batch, sorted and without
+/// repeats (`TSearchMessages::RemoveDuplicates`).
+pub(crate) type ScoreBlockErrors = Vec<Vec<u8>>;
+
+/// The error of a matrix that NCBI's loader does not know.
+pub(crate) const UNKNOWN_MATRIX: &[u8] = b"Unknown error code -1";
+
+impl RpsScoring {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:1599-1680
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:3527-3570
+    // NCBI reference (598d8ae6): c++/src/util/tables/raw_scoremat.c:157-161
+    /// The scoring that `aux` names, or NCBI's errors of its score block: the matrix first (an
+    /// unknown name, whatever the costs), then the costs. A name that begins as IDENTITY loads
+    /// that matrix and has no statistics table. `Err`: LOSAT's refusals (a matrix file that
+    /// `search` finds for an unknown name; IDENTITY).
+    pub(crate) fn of(
+        aux: &RpsAux,
+        search: &MatrixSearch,
+        program: &'static str,
+    ) -> Result<std::result::Result<Self, ScoreBlockErrors>> {
+        Self::named(&aux.matrix, (aux.gap_open, aux.gap_extend), search, program)
+    }
+
+    fn named(
+        name: &[u8],
+        (gap_open, gap_extend): (i32, i32),
+        search: &MatrixSearch,
+        program: &'static str,
+    ) -> Result<std::result::Result<Self, ScoreBlockErrors>> {
+        match karlin_blk_gapped_load_from_tables(gap_open, gap_extend, name, false) {
+            Ok(_) => {}
+            Err(TableStatus::UnknownGapCosts) => {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:381-387
+                // (The score block's name is upper-cased.)
+                return Ok(Err(unsupported_gap_costs_messages(
+                    &name.to_ascii_uppercase(),
+                    gap_open,
+                    gap_extend,
+                )));
+            }
+            Err(TableStatus::UnknownMatrix) => {
+                if name
+                    .get(..8)
+                    .is_some_and(|start| start.eq_ignore_ascii_case(b"IDENTITY"))
+                {
+                    return Ok(Err(unsupported_matrix_messages(&name.to_ascii_uppercase())));
+                }
+                if let Some(file) = search.file(name).map_err(anyhow::Error::msg)? {
+                    bail!(crate::blastinput::ncbi_environment::matrix_file_refusal(
+                        &String::from_utf8_lossy(name),
+                        &file,
+                        program,
+                    ));
+                }
+                return Ok(Err(vec![UNKNOWN_MATRIX.to_vec()]));
+            }
+        }
+        let name = String::from_utf8_lossy(name).into_owned();
+        let matrix = name.parse::<ScoringMatrix>().map_err(anyhow::Error::msg)?;
+        if matrix == ScoringMatrix::Identity {
+            bail!("a profile database of the matrix {name} is not supported by LOSAT's {program}");
+        }
+        Ok(Ok(Self {
+            name,
+            spec: ProteinScoringSpec {
+                matrix,
+                gap_open,
+                gap_extend,
+            },
+        }))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:518-526
+    /// The run's scoring over the profile database `db`: that of the first volume searched, before
+    /// its set-up (`of_head`).
+    pub(crate) fn of_database(db: &crate::seqdb::SeqDb, program: &'static str) -> Option<Self> {
+        let first = super::volumes::RpsVolumeSet::of(db).first();
+        Self::of_head(&crate::seqdb::rps::read_aux_head(first.base())?, program)
+    }
+
+    /// The scoring that the first bytes `head` of an `.aux` name, for the run's options before
+    /// its volumes are set up; `None` where they name none that LOSAT searches (the set-up of the
+    /// volume meets that error).
+    pub(crate) fn of_head(head: &[u8], program: &'static str) -> Option<Self> {
+        let (name, gap_open, gap_extend) = crate::seqdb::rps::parse_aux_head(head)?;
+        Self::named(
+            &name,
+            (gap_open, gap_extend),
+            &MatrixSearch::default(),
+            program,
+        )
+        .ok()?
+        .ok()
+    }
+}
+
+#[cfg(test)]
+#[path = "scoring_tests.rs"]
+mod tests;

@@ -233,11 +233,19 @@ pub(crate) fn matrix_error_message(records: &[FastaRecord], options: &ResolvedOp
 /// batch's view of it, `FastaRecord::repeat_query`) keeps the failure of its read
 /// (`query_batch::RepeatQuery::message`) in place of the message of its letters, which NCBI never
 /// reads: in BLASTX's batch views and in RPSTBLASTN's failure of a database without a matrix name
-/// (`rpstblastn::search`, `RpsVolumeError::NoMatrix`) alike.
+/// (`rpstblastn::search`, `RpsVolumeError::ScoreBlock`) alike.
 pub(crate) fn unknown_matrix_message(records: &[FastaRecord]) -> String {
+    let errors = [crate::algorithm::rps_search::scoring::UNKNOWN_MATRIX.to_vec()];
+    String::from_utf8(score_block_message(&errors, records)).expect("messages of text are text")
+}
+
+/// `unknown_matrix_message` for a score block that posts `errors` for each query (RPSTBLASTN's of
+/// a database's `.aux`, `RpsVolumeError::ScoreBlock`).
+pub(crate) fn score_block_message(errors: &[Vec<u8>], records: &[FastaRecord]) -> Vec<u8> {
     use crate::report::query_warnings::{messages_of, QueryRead};
-    crate::algorithm::common::unknown_matrix::unknown_matrix_message_of(records.iter().map(
-        |record| {
+    crate::algorithm::common::unknown_matrix::score_block_message_of(
+        errors,
+        records.iter().map(|record| {
             messages_of(
                 &record.sequence,
                 QueryRead::Translated,
@@ -246,8 +254,8 @@ pub(crate) fn unknown_matrix_message(records: &[FastaRecord]) -> String {
                 false,
                 false,
             )
-        },
-    ))
+        }),
+    )
 }
 
 pub fn prepare_queries(

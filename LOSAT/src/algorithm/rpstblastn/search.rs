@@ -22,7 +22,7 @@ use crate::algorithm::blastx::parameters::{
 };
 use crate::algorithm::blastx::preliminary::PreliminaryHsp;
 use crate::algorithm::blastx::query_setup::{
-    prepare_unit_queries, unknown_matrix_message, PreparedQueryBatch,
+    prepare_unit_queries, score_block_message, PreparedQueryBatch,
 };
 use crate::algorithm::blastx::results::{Hsp, HspList};
 use crate::algorithm::blastx::runtime::BatchResults;
@@ -94,11 +94,9 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
         // NCBI's own errors of the files stay where NCBI's search of a batch raises them, as
         // LOSAT's refusal of `-ungapped` does (`search_window`, `check_options`).
         let volumes = RpsVolumeSet::with_order(database.x_seqdb(), units.order().to_vec());
-        let mut setup = RpsVolumeSetup::new(PROGRAM).with_database(
-            database.name(),
-            volumes.volumes.len(),
-            false,
-        );
+        let mut setup = RpsVolumeSetup::new(PROGRAM)
+            .with_matrix_search(&self.search.matrix_search)
+            .with_database(database.name(), volumes.volumes.len(), false);
         // The files open as each batch's set-up opens them (`search_window`'s `reopen`): with
         // composition-based statistics the `.freq` file too, in NCBI's order.
         for &index in &volumes.order {
@@ -322,7 +320,7 @@ impl TranslatedRpsSearch {
             return outcome;
         }
         // The composition-based statistics mode (`-comp_based_stats`; 1 by default), and with
-        // it BLOSUM62's score block for the redo's matrix information (rpsblast's,
+        // it the matrix's score block for the redo's matrix information (rpsblast's,
         // `rps_hooks::rps_search`), before any batch.
         let cbs = self.search.requested_cbs;
         let gapped = gapped_karlin(options);
@@ -375,7 +373,7 @@ impl TranslatedRpsSearch {
                 }
             }
         }
-        // BLOSUM62 (the `.aux`'s matrix, `RpsVolumeSetup::check`): BLASTX's ideal block, which
+        // The ideal block of the `.aux`'s matrix (`take_profile_scoring`), BLASTX's, which
         // `check_ideal` takes for RPSTBLASTN as for BLASTX.
         //
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2746-2748
@@ -415,11 +413,10 @@ impl TranslatedRpsSearch {
                     );
                     break;
                 }
-                // The empty matrix name fails every query's score block (blastx's unknown
-                // matrix: one "Unknown error code -1" per query; a query read past its earlier
-                // record's end keeps the failure of its read, `unknown_matrix_message`).
-                Ok(Err(RpsVolumeError::NoMatrix)) => {
-                    let text = unknown_matrix_message(batches[0]).into_bytes();
+                // The `.aux`'s matrix or gap costs fail every query's score block (a query read past its earlier
+                // record's end keeps the failure of its read, `score_block_message`).
+                Ok(Err(RpsVolumeError::ScoreBlock(errors))) => {
+                    let text = score_block_message(&errors, batches[0]);
                     fail(
                         &mut states,
                         &mut outcome,
@@ -562,6 +559,7 @@ impl TranslatedRpsSearch {
             let run = RpsRun {
                 queries,
                 batches: &spans,
+                matrix: options.scoring,
                 gapped,
                 gumbel: gumbel.as_ref(),
                 cutoff_subject_length,

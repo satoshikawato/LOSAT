@@ -47,7 +47,7 @@ const AUX: &str =
 #[test]
 fn the_aux_text_is_read_as_the_streams_do() {
     let aux = parse_aux(AUX.as_bytes()).unwrap();
-    assert_eq!(aux.matrix, "BLOSUM62");
+    assert_eq!(aux.matrix, b"BLOSUM62");
     assert_eq!((aux.gap_open, aux.gap_extend, aux.scale), (11, 1, 100.0));
     assert_eq!(aux.karlin_k, vec![0.041, 0.039]);
     // Any white space separates the tokens: that of the C locale's `isspace`, `\v` too.

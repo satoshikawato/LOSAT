@@ -50,6 +50,7 @@ fn x_drop_run<'a>(
     RpsRun {
         queries: Vec::new(),
         batches: &[],
+        matrix: crate::config::ScoringMatrix::Blosum62,
         gapped: KarlinParams {
             lambda: 0.267,
             k: 0.041,
@@ -954,6 +955,7 @@ fn units_of_contexts_give_the_results_of_the_search_in_order() {
     let run = RpsRun {
         queries,
         batches: &[6],
+        matrix: crate::config::ScoringMatrix::Blosum62,
         gapped: KarlinParams {
             lambda: 0.267,
             k: 0.041,
@@ -1067,6 +1069,7 @@ fn a_batchs_cutoff_refusal_comes_before_its_search_errors() {
     };
     let run = || RpsRun {
         queries: queries(),
+        matrix: crate::config::ScoringMatrix::Blosum62,
         gapped: KarlinParams {
             lambda: 0.267,
             ..x_drop_run(&gumbel, &options, 15.0, 25.0).gapped
@@ -1218,6 +1221,7 @@ fn a_volumes_refusal_goes_to_the_first_batch_with_a_valid_query() {
         let run = RpsRun {
             queries,
             batches: case.spans,
+            matrix: crate::config::ScoringMatrix::Blosum62,
             gapped: KarlinParams {
                 lambda: case.lambda,
                 ..base.gapped
@@ -1403,6 +1407,7 @@ fn the_bit_scores_read_lambda_as_the_first_e_value_at_the_scale_leaves_it() {
         let run = RpsRun {
             queries: vec![cutoff_query(&letters, 20_000_000)],
             batches: &[1],
+            matrix: crate::config::ScoringMatrix::Blosum62,
             gapped: KarlinParams {
                 lambda,
                 ..base.gapped
@@ -1576,6 +1581,7 @@ fn only_a_batch_with_preliminary_e_values_has_moved_lengths() {
                 .map(|letters| cutoff_query(letters, 20_000_000))
                 .into(),
             batches: &[1, 1, 2],
+            matrix: crate::config::ScoringMatrix::Blosum62,
             gapped: KarlinParams {
                 lambda,
                 ..base.gapped

@@ -27,7 +27,7 @@ fn rescaling_keeps_x_and_marks_the_columns_past_the_alphabet() {
         *p = if j % 2 == 0 { 0.06 } else { 0.04 };
     }
     let mut out = Vec::new();
-    assert!(rps_rescale_pssm(100.0, &probabilities, &rows, 26, &mut out).unwrap());
+    assert!(rps_rescale_pssm((0.3176, 100.0), &probabilities, &rows, 26, &mut out).unwrap());
     assert_eq!(out.len(), 4);
     assert_eq!(out[0][0], BLAST_SCORE_MIN);
     assert_eq!(out[0][21], 99);
@@ -36,5 +36,5 @@ fn rescaling_keeps_x_and_marks_the_columns_past_the_alphabet() {
     assert!(out[0][3] > 0 && out[0][1] < 0);
     // No negative expected score: no Lambda, NULL.
     let positive = vec![[5i32; BLASTAA_SIZE]; 2];
-    assert!(!rps_rescale_pssm(1.0, &probabilities, &positive, 28, &mut out).unwrap());
+    assert!(!rps_rescale_pssm((0.3176, 1.0), &probabilities, &positive, 28, &mut out).unwrap());
 }

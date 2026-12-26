@@ -54,12 +54,14 @@ pub(crate) fn redo_score_block(
 }
 
 /// What the redo of every profile reads besides the traceback's values: the volume's frequency
-/// ratios, BLOSUM62's score block (the matrix information of the position-based adjustment),
+/// ratios, the matrix's score block (the matrix information of the position-based adjustment),
 /// the `.aux` gap costs before the scale and the final X-drop in bits
 /// (`options->gap_x_dropoff_final`: `-xdrop_gap_final`, or 25).
 pub(crate) struct RpsRedoParams<'a> {
     pub(crate) files: &'a RpsVolumeFiles,
     pub(crate) sbp: &'a PsiScoreBlk,
+    /// The `.aux` matrix (`RpsRun::matrix`).
+    pub(crate) matrix: crate::config::ScoringMatrix,
     pub(crate) gap_open: i32,
     pub(crate) gap_extend: i32,
     pub(crate) x_drop_final_bits: f64,
@@ -219,8 +221,7 @@ impl RpsTraceback<'_> {
                 expect_value: self.expect_value,
                 query_length: length as i32,
                 rps_roles: true,
-                // rpsblast's and rpstblastn's databases are BLOSUM62's (the others are refused).
-                matrix: crate::config::ScoringMatrix::Blosum62,
+                matrix: redo.matrix,
                 // rpsblast and rpstblastn refuse `-sum_stats true`.
                 link: None,
             };

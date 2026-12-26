@@ -1221,7 +1221,7 @@ fn write_pairwise(
     }
     let config = PairwiseConfig {
         program: "blastx".into(),
-        protein_matrix: options.scoring,
+        protein_matrix: options.shown_scoring,
         line_length: options.formatting.line_length(),
         // `-sorthits` for every view, `-sorthsps` for outfmt 0 only (NCBI's warning for the others,
         // `PairwiseView::report_sort`).
@@ -1370,7 +1370,7 @@ pub(super) fn pairwise_hits(
                         query,
                         query_place,
                         &code,
-                        options.scoring,
+                        options.shown_scoring,
                     )?;
                     let raw = &hsp.hsp;
                     // The report's hit is the HSP's Seq-align, so its offsets end where the

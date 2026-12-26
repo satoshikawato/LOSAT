@@ -1016,11 +1016,16 @@ impl ResolvedBlastpArgs {
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
     /// The matrix that the reports count the positives with and show the middle line of: the
     /// formatter's, which is deltablast's `-matrix` for a domain section of `-show_domain_hits`
-    /// (`domain_formatter`; the domain search's own matrix is BLOSUM62), the search's otherwise.
+    /// (`domain_formatter`), the default BLOSUM62 for rpsblast (its formatter is made before the
+    /// database's `.aux` gives the search its matrix, `rps_hooks::take_scoring`), the search's
+    /// otherwise. Outfmt 5 and 13 to 16 count with the matrix of `shown_matrix_name`.
+    // NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:162-186
     pub(crate) fn shown_matrix(&self) -> ScoringMatrix {
-        self.domain_formatter
-            .as_deref()
-            .map_or(self.scoring.matrix, |formatter| formatter.matrix)
+        match self.domain_formatter.as_deref() {
+            Some(formatter) => formatter.matrix,
+            None if self.rps_search.is_some() => ScoringMatrix::Blosum62,
+            None => self.scoring.matrix,
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283

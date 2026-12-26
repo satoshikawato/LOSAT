@@ -381,6 +381,9 @@ fn run_inner(
         &outfmt_bytes,
     )?;
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135
+    if let Some(database) = database.as_ref() {
+        options.take_profile_scoring(database.x_seqdb());
+    }
     options.filtered_empty = database
         .as_ref()
         .is_some_and(|database| database.filtered_empty());

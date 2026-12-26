@@ -20,10 +20,13 @@ use crate::seqdb::rps::{
 pub(crate) enum RpsVolumeError {
     /// NCBI's bytes of a missing, short or unreadable file (its path as the system's bytes).
     Files(Vec<u8>),
-    /// An `.aux` without a matrix name (`RpsVolumeFault::NoMatrix`): NCBI's score block fails for
-    /// each query of the batch ("Unknown error code -1").
-    NoMatrix,
+    /// The errors that NCBI's score block posts for each query of the batch: a matrix or gap costs
+    /// of the `.aux` that it does not know (`RpsScoring::of`), or no matrix name
+    /// (`RpsVolumeFault::NoMatrix`).
+    ScoreBlock(ScoreBlockErrors),
 }
+use super::scoring::{RpsScoring, ScoreBlockErrors, UNKNOWN_MATRIX};
+use crate::blastinput::ncbi_environment::MatrixSearch;
 use crate::seqdb::{DbStatistics, SeqDb, Volume};
 
 /// The volumes of a profile database in the order of their search.
@@ -970,6 +973,8 @@ pub(crate) struct RpsVolumeSetup {
     /// the volume for each query batch, with this set-up kept from search to search,
     /// `engine::RpsRunState`).
     checked: std::collections::BTreeSet<Vec<u8>>,
+    /// Where NCBI looks for the file of a matrix name that its tables do not have.
+    matrix_search: MatrixSearch,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:341-346, 380-399
@@ -999,7 +1004,14 @@ impl RpsVolumeSetup {
             regrouped: std::collections::BTreeSet::new(),
             opens: SearchOpens::EachVolume,
             checked: std::collections::BTreeSet::new(),
+            matrix_search: MatrixSearch::default(),
         }
+    }
+
+    /// With the settings by which NCBI looks for the file of an unknown matrix name.
+    pub(crate) fn with_matrix_search(mut self, search: &MatrixSearch) -> Self {
+        self.matrix_search = search.clone();
+        self
     }
 
     /// The set-up of the volumes of the database `name` (the `-db` value as NCBI keeps it) of
@@ -1064,11 +1076,7 @@ impl RpsVolumeSetup {
             return Some(costs.clone());
         }
         match self.files(volume, false, true) {
-            Ok(Ok(files)) => Some((
-                files.aux.matrix.clone(),
-                files.aux.gap_open,
-                files.aux.gap_extend,
-            )),
+            Ok(Ok(files)) => Some(aux_costs(&files.aux)),
             _ => None,
         }
     }
@@ -1091,7 +1099,7 @@ impl RpsVolumeSetup {
 
     /// The files of `volume` as NCBI's set-up of a batch's search opens them (its RPS files, the
     /// score block of the `.aux`'s matrix and gap costs), with LOSAT's checks of what that set-up
-    /// reads (`check_costs`, `check_scale`: NCBI's set-up may fail there, in ways LOSAT does not
+    /// reads (`check_scale`: NCBI's set-up may fail there, in ways LOSAT does not
     /// follow) and not those of what its search runs (`check_files`' profile score bounds, whose
     /// overflow is in the search, and the costs of other volumes): a batch whose search does not
     /// come (deltablast's batch whose PSSM engine fails, `rps_hooks::rps_set_up`). `Ok(Err)` is
@@ -1106,7 +1114,6 @@ impl RpsVolumeSetup {
             Ok(files) => files,
             Err(error) => return Ok(Err(error)),
         };
-        self.check_costs(&files.aux)?;
         self.check_scale(&files.aux)?;
         Ok(Ok(()))
     }
@@ -1185,12 +1192,18 @@ impl RpsVolumeSetup {
             Err(RpsVolumeFault::Files(RpsOpenError::Ncbi(text))) => {
                 return Ok(Err(RpsVolumeError::Files(text)))
             }
-            Err(RpsVolumeFault::NoMatrix) => return Ok(Err(RpsVolumeError::NoMatrix)),
+            Err(RpsVolumeFault::NoMatrix) => {
+                return Ok(Err(RpsVolumeError::ScoreBlock(vec![
+                    UNKNOWN_MATRIX.to_vec()
+                ])))
+            }
         };
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-84
-        // The search's Karlin, Gumbel and cutoff values are those of BLOSUM62 11/1 (blastp's
-        // task); a database of other costs is refused, and so are volumes whose costs differ
-        // (each volume sets its own in NCBI; the statistics are one set).
+        // The score block of the `.aux`'s matrix and gap costs, whose values the run's scoring
+        // holds (`rps_hooks::take_scoring`).
+        if let Err(errors) = RpsScoring::of(&files.aux, &self.matrix_search, self.program)? {
+            return Ok(Err(RpsVolumeError::ScoreBlock(errors)));
+        }
         Ok(Ok(files))
     }
 
@@ -1200,8 +1213,7 @@ impl RpsVolumeSetup {
             self.regrouped.insert(recorded_volume_path(volume.base()));
         }
         let aux = &files.aux;
-        self.check_costs(aux)?;
-        let costs = (aux.matrix.clone(), aux.gap_open, aux.gap_extend);
+        let costs = aux_costs(aux);
         if self.first_costs.get_or_insert_with(|| costs.clone()) != &costs {
             bail!(
                 "a profile database whose volumes differ in the matrix or the gap costs is not supported by LOSAT's {}",
@@ -1234,21 +1246,6 @@ impl RpsVolumeSetup {
         Ok(())
     }
 
-    /// LOSAT's refusal of a volume's matrix and gap costs other than BLOSUM62 11/1, whose Karlin,
-    /// Gumbel and cutoff values the search takes (`check_files`).
-    fn check_costs(&self, aux: &RpsAux) -> Result<()> {
-        if aux.matrix != "BLOSUM62" || aux.gap_open != 11 || aux.gap_extend != 1 {
-            bail!(
-                "a profile database of the matrix {} with gap costs {}/{} is not supported by LOSAT's {}",
-                aux.matrix,
-                aux.gap_open,
-                aux.gap_extend,
-                self.program
-            );
-        }
-        Ok(())
-    }
-
     /// LOSAT's refusal of a scale that is not a whole number of 1 or more (`check_files`).
     fn check_scale(&self, aux: &RpsAux) -> Result<()> {
         let scale = aux.scale;
@@ -1260,6 +1257,12 @@ impl RpsVolumeSetup {
         }
         Ok(())
     }
+}
+
+/// The matrix name (one of NCBI's tables, `RpsScoring::of`) and the gap costs of `aux`.
+fn aux_costs(aux: &RpsAux) -> (String, i32, i32) {
+    let matrix = String::from_utf8_lossy(&aux.matrix).into_owned();
+    (matrix, aux.gap_open, aux.gap_extend)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:177-190

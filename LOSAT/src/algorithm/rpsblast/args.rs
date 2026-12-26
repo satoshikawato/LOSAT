@@ -178,8 +178,8 @@ impl RpsblastArgs {
             id_scope: None,
             searchsp: self.searchsp,
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_rps_options.cpp:60-66
-            // blastp's task gives BLOSUM62 11/1 (the profile database's `.aux` must name these,
-            // `rps_search`), window 40, word size 3 and no SEG; the threshold is 0 for the
+            // blastp's task gives BLOSUM62 11/1 (until the profile database's `.aux` gives its own,
+            // `rps_hooks::take_scoring`), window 40, word size 3 and no SEG; the threshold is 0 for the
             // reports (`ResolvedBlastpArgs::threshold`).
             task: "blastp".to_string(),
             evalue: self.evalue,

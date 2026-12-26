@@ -564,6 +564,12 @@ pub struct ResolvedOptions {
     /// The matrix of `matrix` (BLOSUM62 for a name that NCBI's matrices do not know, which only an
     /// ungapped search takes: `unknown_matrix`).
     pub scoring: crate::config::ScoringMatrix,
+    /// The matrix that outfmt 0 to 4 and the tabular rows count the positives with: `scoring`,
+    /// or BLOSUM62 for RPSTBLASTN, whose formatter is made before the database's `.aux` gives the
+    /// search its matrix (`take_profile_scoring`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:160-190
+    pub shown_scoring: crate::config::ScoringMatrix,
     /// An ungapped search's `-matrix` that NCBI's matrix loader does not know: NCBI's set-up of the
     /// first query batch fails with "Unknown error code -1" (`query_setup.rs`).
     pub unknown_matrix: bool,
@@ -665,6 +671,24 @@ pub(crate) const AA_LOOKUP_TABLE: i32 = 3;
 pub(crate) const COMPRESSED_AA_LOOKUP_TABLE: i32 = 4;
 
 impl ResolvedOptions {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-84
+    /// RPSTBLASTN: the scoring of the profile database's `.aux` in place of the defaults, as
+    /// rpsblast's `rps_hooks::take_scoring`.
+    pub(crate) fn take_profile_scoring(&mut self, db: &crate::seqdb::SeqDb) {
+        if self.rpstblastn.is_none() {
+            return;
+        }
+        if let Some(scoring) =
+            crate::algorithm::rps_search::scoring::RpsScoring::of_database(db, "RPSTBLASTN")
+        {
+            self.matrix_bytes = scoring.name.as_bytes().to_vec();
+            self.matrix = scoring.name;
+            self.scoring = scoring.spec.matrix;
+            self.gap_open = scoring.spec.gap_open;
+            self.gap_extend = scoring.spec.gap_extend;
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:1301-1306 (cited at
     // `ncbi_environment::ApplicationSettings::matrix_file`: `BlastFindMatrixPath`)
     /// Looks up the file that NCBI reads for `unknown_matrix`'s name with `search`
@@ -999,6 +1023,7 @@ impl BlastxArgs {
             matrix: String::from_utf8_lossy(&matrix_bytes).into_owned(),
             matrix_bytes,
             scoring: scoring.unwrap_or(crate::config::ScoringMatrix::Blosum62),
+            shown_scoring: scoring.unwrap_or(crate::config::ScoringMatrix::Blosum62),
             unknown_matrix: scoring.is_none(),
             matrix_file: None,
             gap_open,

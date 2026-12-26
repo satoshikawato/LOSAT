@@ -144,7 +144,7 @@ impl From<RpsOpenError> for RpsVolumeFault {
 /// kept.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RpsAux {
-    pub(crate) matrix: String,
+    pub(crate) matrix: Vec<u8>,
     pub(crate) gap_open: i32,
     pub(crate) gap_extend: i32,
     pub(crate) scale: f64,
@@ -243,20 +243,42 @@ pub(crate) fn parse_aux(text: &[u8]) -> Result<RpsAux, AuxFault> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:205-209
     // NCBI's name is the C string of the word (`strdup`), cut at its first NUL byte; an `.aux` of
     // no token leaves the word empty (the stream fails without throwing). An empty name is the
-    // one case of `AuxFault::NoMatrix`, decided before the rest is read. Any other name is
-    // compared with `BLOSUM62` and shown in LOSAT's refusal of another matrix.
+    // one case of `AuxFault::NoMatrix`, decided before the rest is read.
     let word = stream.word().unwrap_or_default();
     let name = word.split(|&byte| byte == 0).next().unwrap_or_default();
     if name.is_empty() {
         return Err(AuxFault::NoMatrix);
     }
-    let matrix = String::from_utf8_lossy(name).into_owned();
+    let matrix = name.to_vec();
     aux_after_name(&mut stream, matrix).ok_or(AuxFault::NotText)
+}
+
+/// The matrix name and the gap costs that the first bytes `head` of an `.aux` text hold as
+/// `parse_aux` reads them; `None` where `head` may end inside one of them.
+pub(crate) fn parse_aux_head(head: &[u8]) -> Option<(Vec<u8>, i32, i32)> {
+    // Up to the last white space: the values before it are whole.
+    let end = head.iter().rposition(u8::is_ascii_whitespace)?;
+    let mut stream = AuxStream::new(&head[..end]);
+    let word = stream.word()?;
+    let name = word.split(|&byte| byte == 0).next()?.to_vec();
+    Some((name, stream.int()?, stream.int()?))
+}
+
+/// The first bytes of the `.aux` of the volume `base`, enough for a name and costs that NCBI's
+/// tables hold (`parse_aux_head`); `None` when it does not open (the set-up's error).
+pub(crate) fn read_aux_head(base: &Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut path = base.as_os_str().to_os_string();
+    path.push(".aux");
+    let mut head = Vec::new();
+    let file = std::fs::File::open(PathBuf::from(path)).ok()?;
+    file.take(4096).read_to_end(&mut head).ok()?;
+    Some(head)
 }
 
 /// The rest of `parse_aux`: the header after the matrix name `matrix`, then the pairs. `None` when
 /// a read of the header fails (`AuxFault::NotText`).
-fn aux_after_name(stream: &mut AuxStream<'_>, matrix: String) -> Option<RpsAux> {
+fn aux_after_name(stream: &mut AuxStream<'_>, matrix: Vec<u8>) -> Option<RpsAux> {
     let gap_open = stream.int()?;
     let gap_extend = stream.int()?;
     for _ in 0..2 {

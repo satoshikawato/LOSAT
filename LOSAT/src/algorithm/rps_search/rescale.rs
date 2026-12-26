@@ -1,6 +1,6 @@
 //! `RPSRescalePssm`: the traceback's PSSM of a profile for one user query without
 //! composition-based statistics, the profile's scores scaled by the ratio of the ungapped Lambda
-//! of the query's composition on the profile to BLOSUM62's (both at the database's scale).
+//! of the query's composition on the profile to the `.aux` matrix's (both at the database's scale).
 
 use anyhow::{bail, Result};
 
@@ -17,11 +17,6 @@ const BLAST_SCORE_MIN: i32 = i16::MIN as i32;
 const BLAST_SCORE_RANGE_MAX: i64 = i16::MAX as i64 - i16::MIN as i64;
 /// `AMINOACID_TO_NCBISTDAA['X']`.
 const X_LETTER: usize = 21;
-/// BLOSUM62's ungapped Lambda (`RPSfindUngappedLambda`: the first row of NCBI's table).
-///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:258-259
-pub(crate) const BLOSUM62_UNGAPPED_LAMBDA: f64 = 0.3176;
-
 /// `Blast_FillResidueProbability`: each letter's share of the query, X left out of both.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:4577-4600
@@ -53,8 +48,9 @@ pub(crate) fn residue_probabilities(sequence: &[u8]) -> [f64; BLASTAA_SIZE] {
 /// A profile whose scores span more than NCBI's array (`BLAST_SCORE_RANGE_MAX`, which NCBI's
 /// `memset` overruns) is LOSAT's refusal. `calc_lambda_of_score_probs` is NCBI's
 /// `Blast_KarlinLambdaNR` on the observed range as given, with this function's average.
+/// `ungapped_lambda` is the `.aux` matrix's (`RPSfindUngappedLambda`: the first row of its table).
 pub(crate) fn rps_rescale_pssm(
-    scale: f64,
+    (ungapped_lambda, scale): (f64, f64),
     query_probabilities: &[f64; BLASTAA_SIZE],
     rows: &[[i32; BLASTAA_SIZE]],
     alphabet: usize,
@@ -91,7 +87,7 @@ pub(crate) fn rps_rescale_pssm(
             }
         }
     }
-    let scaled_initial_lambda = BLOSUM62_UNGAPPED_LAMBDA / scale;
+    let scaled_initial_lambda = ungapped_lambda / scale;
     let correct_lambda =
         calc_lambda_of_score_probs(probs, min_score, max_score, scaled_initial_lambda);
     if correct_lambda == -1.0 {

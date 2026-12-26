@@ -17,16 +17,19 @@ use crate::algorithm::blastp::hsp::BlastpHitList;
 use crate::algorithm::rps_search::engine::{
     batch_gapped_k, RpsFrame, RpsQuery, RpsRun, RpsSearch, RpsWorkers,
 };
+use crate::algorithm::rps_search::scoring::RpsScoring;
 use crate::algorithm::rps_search::volumes::{
     mask_unsupported_letters, merge_volume, report_ordinal_ids, shift_ordinal_ids, ProfileLetters,
     RpsUnits, RpsVolumeError, RpsVolumeSet, RpsVolumeSetup,
 };
 use crate::algorithm::tblastx::lookup::{
-    prepare_blosum62_lookup_query_for_word_size, QueryContext,
+    prepare_blosum62_lookup_query_for_word_size, prepare_matrix_lookup_query_for_word_size,
+    QueryContext,
 };
 use crate::algorithm::tblastx::translation::QueryFrame;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::query_batch::QueryScopesFrom;
+use crate::config::ScoringMatrix;
 use crate::stats::setup::ContextEffLengths;
 use crate::stats::KarlinParams;
 
@@ -167,7 +170,32 @@ pub(super) fn with_units(
     Ok(database.with_rps_units(units))
 }
 
-/// The queries' contexts (their letters and `kbp_std`, the composition with BLOSUM62, and
+/// The scoring of the database's `.aux` (`RpsScoring`) in place of the run's defaults, as NCBI's
+/// set-up of each batch writes it into the options: read once where the database opens, before
+/// the queries are set up. A database whose `.aux` names no scoring that LOSAT searches keeps the
+/// defaults: the volume's set-up meets its error. The formatter, made before the first batch,
+/// keeps BLOSUM62 (`ResolvedBlastpArgs::shown_matrix`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-84
+/// NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:162-186
+#[cold]
+#[inline(never)]
+pub(super) fn take_scoring(
+    args: &mut ResolvedBlastpArgs,
+    database: &database::BlastpDatabase,
+    settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
+) {
+    let Some(rps) = args.rps_search.as_mut() else {
+        return;
+    };
+    std::sync::Arc::make_mut(rps).matrix_search = settings.matrix_search.clone();
+    if let Some(scoring) = RpsScoring::of_database(database.seqdb(), rps.program()) {
+        args.matrix_name = scoring.name;
+        args.scoring = scoring.spec;
+    }
+}
+
+/// The queries' contexts (their letters and `kbp_std`, the composition with the matrix, and
 /// validity) and an empty lookup table: the RPS search scans with the database's prebuilt table.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2746-2748
@@ -177,8 +205,18 @@ pub(super) fn rps_contexts(
     args: &ResolvedBlastpArgs,
     query_frames: &[Vec<QueryFrame>],
 ) -> (BlastpRuntimeLookup, Vec<QueryContext>) {
-    let (_, _, contexts) =
-        prepare_blosum62_lookup_query_for_word_size(query_frames, args.word_size, false);
+    let (_, _, contexts) = match args.scoring.matrix {
+        ScoringMatrix::Blosum62 => {
+            prepare_blosum62_lookup_query_for_word_size(query_frames, args.word_size, false)
+        }
+        matrix => prepare_matrix_lookup_query_for_word_size(
+            query_frames,
+            args.word_size,
+            false,
+            matrix,
+            None,
+        ),
+    };
     (super::empty_aa_lookup(args.word_size), contexts)
 }
 
@@ -190,7 +228,7 @@ pub(super) struct RpsSearchRun<'a> {
     /// in the error of an `.aux` without a matrix name.
     pub(super) query_records: &'a [FastaRecord],
     pub(super) query_scopes: Option<QueryScopesFrom<'a>>,
-    /// `kbp_gap_std`: BLOSUM62 11/1's table values.
+    /// `kbp_gap_std`: the table's values of the `.aux` matrix and gap costs.
     pub(super) gapped_params: &'a KarlinParams,
     /// Whether the search has the Gumbel block (none with `-searchsp`, at any value, or
     /// `OLD_FSC`): each unit's is made from its length (`RpsUnits::gumbel_length`).
@@ -290,8 +328,8 @@ fn cbs_mode(args: &ResolvedBlastpArgs) -> u8 {
 
 /// NCBI's error of a query batch (`records`, the first of them the call's query `start`; their
 /// scopes `scopes`) whose RPS set-up fails at a volume's files (`RpsVolumeError`): NCBI's bytes
-/// of a missing, short or unreadable file, or, for an `.aux` without a matrix name (N2 of review
-/// A, PS12a), blastp's error of a matrix that it cannot load: each query's error, then its
+/// of a missing, short or unreadable file, or the errors of the score block of the `.aux`'s matrix
+/// and gap costs (`RpsScoring::of`; blastp's of a matrix that it cannot load): each query's, then its
 /// reader's messages (the O warning, `Sequence contains no data`, or the failure of a read past
 /// an earlier record: `unknown_matrix_message`), valid or not.
 fn rps_volume_error(
@@ -302,8 +340,8 @@ fn rps_volume_error(
 ) -> RpsEngineError {
     match error {
         RpsVolumeError::Files(text) => RpsEngineError(text),
-        RpsVolumeError::NoMatrix => {
-            RpsEngineError(super::unknown_matrix_message(records, scopes, start).into_bytes())
+        RpsVolumeError::ScoreBlock(errors) => {
+            RpsEngineError(super::score_block_message(&errors, records, scopes, start))
         }
     }
 }
@@ -332,11 +370,9 @@ pub(super) fn rps_set_up(
         return Ok(());
     };
     let volumes = RpsVolumeSet::with_order(database.seqdb(), units.order().to_vec());
-    let setup = RpsVolumeSetup::new(rps.program()).with_database(
-        database.name(),
-        volumes.volumes.len(),
-        rps.domain_search,
-    );
+    let setup = RpsVolumeSetup::new(rps.program())
+        .with_matrix_search(&rps.matrix_search)
+        .with_database(database.name(), volumes.volumes.len(), rps.domain_search);
     match setup.set_up(volumes.first(), cbs_mode(args) > 0, rps.domain_search)? {
         Ok(()) => Ok(()),
         Err(error) => {
@@ -401,7 +437,7 @@ pub(super) fn rps_search(
             .collect(),
     );
     let lambda = run.gapped_params.lambda;
-    // BLOSUM62's score block for the matrix information of the redo.
+    // The score block for the matrix information of the redo.
     let sbp = if cbs > 0 {
         Some(crate::algorithm::rps_search::redo::redo_score_block(
             args.scoring.matrix,
@@ -447,11 +483,9 @@ pub(super) fn rps_search(
     let mut state = database.rps_state();
     let state = &mut *state;
     let setup = state.setup.get_or_insert_with(|| {
-        RpsVolumeSetup::new(program).with_database(
-            database.name(),
-            db_volumes.len(),
-            rps.domain_search,
-        )
+        RpsVolumeSetup::new(program)
+            .with_matrix_search(&rps.matrix_search)
+            .with_database(database.name(), db_volumes.len(), rps.domain_search)
     });
     let workers = RpsWorkers::new(pool.threads());
     // The first failing batch (its number and error) of the volumes searched so far: the run
@@ -598,6 +632,7 @@ pub(super) fn rps_search(
                     },
                 )
                 .collect(),
+            matrix: args.scoring.matrix,
             gapped: *run.gapped_params,
             gumbel: gumbel.as_ref(),
             batches: &spans,

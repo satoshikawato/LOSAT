@@ -605,18 +605,20 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
         // through `pair_extend::extend_offset_pairs`, for a two-stage table,
         // `na_scan::scan_na_lookup` for the other tables) skip the walk of
         // a bucket whose cells all lie below the level bound, unless diagnostics print what
-        // they read.
+        // they read (the walk is what they print). It has no rule of its own, so it is not
+        // recorded (`LOSAT_X_REACH`): the diagonal array (`use_array_indexing`, NCBI's other
+        // structure) has no chain to walk. With LOSAT_X_STATS the chunks that read the diagonal
+        // hash are counted, with the bounds or without (`x_diag_lv::print_summary`).
         let x_lv_ref = diag_hash.x_lv_on() && !scan.diagnostics;
-        // The sides are recorded only when LOSAT_X_REACH is set (`xreach::recording`, one test for
-        // the two marks of every chunk).
-        if crate::utils::xreach::recording() && diag_hash.x_lv_on() {
-            crate::utils::xreach::x_reach!("LOSAT_X_DIAGLV", !use_array_indexing && x_lv_ref);
-            // EXPERIMENT (LOSAT_X_DIAGLV2): the reference folds called below
-            // (`pair_extend::extend_offset_pairs`, `na_scan::scan_na_lookup`) never read
-            // the memo (the strips stage of dc-megablast records its own side).
-            if x_diag_lv::lv2_on() {
-                crate::utils::xreach::x_reach!("LOSAT_X_DIAGLV2", false);
-            }
+        if crate::utils::xstats::on() && !use_array_indexing {
+            x_diag_lv::x_count_chunk(x_lv_ref);
+        }
+        // EXPERIMENT (LOSAT_X_DIAGLV2): the reference folds called below
+        // (`pair_extend::extend_offset_pairs`, `na_scan::scan_na_lookup`) never read the memo (the
+        // strips stage of dc-megablast records its own side). Recorded only when LOSAT_X_REACH is
+        // set (`xreach::recording`, one test for every chunk).
+        if crate::utils::xreach::recording() && diag_hash.x_lv_on() && x_diag_lv::lv2_on() {
+            crate::utils::xreach::x_reach!("LOSAT_X_DIAGLV2", false);
         }
         if use_array_indexing {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:145-149

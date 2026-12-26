@@ -2,5 +2,6 @@
 //! cites NCBI's application entries (`blastn_app.cpp`'s `NcbiSys_main` -> `AppMain`).
 
 fn main() -> anyhow::Result<()> {
+    if losat::api::combined::try_cli()? { return Ok(()); }
     losat::main_entry()
 }

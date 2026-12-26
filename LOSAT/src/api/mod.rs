@@ -235,3 +235,6 @@ pub use view::{QueryHits, SubjectHits};
 // NCBI reference (598d8ae6): c++/include/algo/blast/api/version.hpp:49-57
 /// The version of the engine: what `losat --version` prints after the name.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+pub mod session;
+pub mod combined;

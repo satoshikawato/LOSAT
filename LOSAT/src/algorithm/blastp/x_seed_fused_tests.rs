@@ -2289,3 +2289,143 @@ fn the_query_offset_is_recovered_from_the_coordinate() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:508-605
+// Recoverable coordinates, including the end of the signed mask range.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn bp_cross_bounds() {
+    for (length, mask, fits) in [
+        (-1, 7, false),
+        (0, -1, false),
+        (0, 0, true),
+        (1, 0, true),
+        (3, 5, false),
+        (8, 7, true),
+        (9, 7, false),
+        (i32::MAX, i32::MAX, true),
+    ] {
+        assert_eq!(bp_cross::fits(length, mask), fits);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:508-605
+// Inspect candidate order, input values, all final diagonal entries and hit counts for
+// both lookup widths. Keep the entries across subjects, including a one-residue tail.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn bp_cross_matches_per_hit_and_normal_scans() {
+    if !x_cross_available() {
+        return;
+    }
+    let (wide, narrow, mut subjects, layout) = tables_of_both_widths();
+    let mut seed = 27183;
+    for n in [7, 8, 9, 23, 24, 25, 1023, 1024, 1025, 4097] {
+        subjects.push((0..n).map(|_| (next(&mut seed) % 22 + 1) as u8).collect());
+    }
+    subjects.push(vec![11; 2049]);
+    subjects.push(vec![11]);
+    fn check<K: XCell>(
+        lookup: &BlastAaLookupTable<K>,
+        subjects: &[Vec<u8>],
+        layout: (usize, i32, i32),
+    ) {
+        let (size, mask, window) = layout;
+        let run = |cross: bool, per_hit: bool| {
+            let mut entries = vec![DiagStruct::clear(window); size];
+            let mut trace = Vec::new();
+            let mut diag_offset = window;
+            let mut totals = [0u64; 4];
+            for (k, seq) in subjects.iter().enumerate() {
+                let mut buf = seq.clone();
+                buf.push(0);
+                let mut candidate = |q, s, last, diff, entry: &mut DiagStruct| {
+                    trace.push((k, (q, s, last, diff, entry.raw_bits())));
+                    extend(q, s, entry, diag_offset);
+                };
+                if cross {
+                    let c = bp_cross::run(
+                        lookup,
+                        &buf,
+                        seq.len(),
+                        &mut XDiagTable::new(&mut entries, mask),
+                        XDiagTest {
+                            diag_offset,
+                            window,
+                            word_size: 3,
+                            prefetch: X_PREFETCH_DISTANCE,
+                        },
+                        &mut candidate,
+                    );
+                    for (t, v) in totals.iter_mut().zip([
+                        c.diag.cells,
+                        c.diag.hits,
+                        c.diag.candidates,
+                        c.splits,
+                    ]) {
+                        *t += v;
+                    }
+                } else if per_hit {
+                    x_scan_two_hit_with(
+                        PER_HIT,
+                        false,
+                        lookup,
+                        &buf,
+                        seq.len(),
+                        &mut entries,
+                        mask,
+                        diag_offset,
+                        window,
+                        3,
+                        candidate,
+                    );
+                } else {
+                    x_scan_two_hit(
+                        lookup,
+                        &buf,
+                        seq.len(),
+                        &mut entries,
+                        mask,
+                        diag_offset,
+                        window,
+                        3,
+                        candidate,
+                    );
+                }
+                diag_offset += seq.len() as i32 + window;
+            }
+            (
+                trace,
+                entries.iter().map(|e| e.raw_bits()).collect::<Vec<_>>(),
+                totals,
+            )
+        };
+        let expected = run(false, true);
+        let original = run(false, false);
+        assert!(expected.0.len() > 100);
+        assert!(expected.0 == original.0 && expected.1 == original.1);
+        let got = run(true, false);
+        assert!(expected.0 == got.0, "candidate order or values");
+        assert!(expected.1 == got.1, "diagonal table");
+        assert_eq!(got.2[2], expected.0.len() as u64);
+        assert!(got.2[1] > X_CROSS_CHUNK as u64);
+        assert!(got.2[3] > 0);
+    }
+    check(&wide, &subjects, layout);
+    check(&narrow, &subjects, layout);
+}
+
+// No NCBI counterpart: the density selector must preserve both fallback
+// boundaries and respect explicit choices.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn bp_cross_density_gate() {
+    use bp_cross::{choose, Mode};
+    assert!(!choose(Mode::Auto, 0, 2000));
+    assert!(choose(Mode::Auto, 1, 2000));
+    assert!(choose(Mode::Auto, 2000, 2000));
+    assert!(!choose(Mode::Auto, 2001, 2000));
+    assert!(!choose(Mode::Auto, 500, 0));
+    assert!(!choose(Mode::Off, 500, 2000));
+    assert!(choose(Mode::Deferred, 4000, 2000));
+}

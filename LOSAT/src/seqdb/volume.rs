@@ -17,6 +17,9 @@ use super::{SeqBlockResult, SeqDbError, SeqType, XDbIdxRead};
 #[derive(Debug)]
 pub struct Volume {
     base: PathBuf,
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:104-134
+    #[cfg(unix)]
+    cache: super::file::session::VolumeCache,
     index: IndexFile,
     seq: OnceLock<DbFile>,
     hdr: OnceLock<DbFile>,
@@ -198,15 +201,21 @@ impl Volume {
         mode: XDbIdxRead,
     ) -> Result<Self, SeqDbError> {
         let index_path = with_extension(base, seqtype, "in");
-        let index_file = DbFile::open(&index_path)?
-            .read_in_order()
-            .zero_pad_last_page();
+        #[cfg(unix)]
+        let cache = super::file::session::VolumeCache::current();
+        #[cfg(unix)]
+        let index_file = cache.open(&index_path)?;
+        #[cfg(not(unix))]
+        let index_file = DbFile::open(&index_path)?;
+        let index_file = index_file.read_in_order().zero_pad_last_page();
         let index = match mode {
             XDbIdxRead::Off => IndexFile::parse(&index_file.read_all()?, seqtype, &index_path)?,
             XDbIdxRead::On => IndexFile::open(index_file, seqtype)?,
         };
         Ok(Self {
             base: base.to_path_buf(),
+            #[cfg(unix)]
+            cache,
             index,
             seq: OnceLock::new(),
             hdr: OnceLock::new(),
@@ -273,9 +282,12 @@ impl Volume {
         if let Some(file) = slot.get() {
             return Ok(file);
         }
-        let file = DbFile::open(&with_extension(&self.base, self.index.seqtype, ext))?
-            .read_in_order()
-            .zero_pad_last_page();
+        let path = with_extension(&self.base, self.index.seqtype, ext);
+        #[cfg(unix)]
+        let file = self.cache.open(&path)?;
+        #[cfg(not(unix))]
+        let file = DbFile::open(&path)?;
+        let file = file.read_in_order().zero_pad_last_page();
         // Two threads may both open the file; the first one stored is used.
         Ok(slot.get_or_init(|| file))
     }

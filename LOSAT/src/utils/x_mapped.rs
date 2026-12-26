@@ -104,8 +104,9 @@ fn x_whole_pages(base: *const u8, bytes: usize) -> Option<(*mut std::ffi::c_void
 /// WSL2's kernel, the RHEL family's default), the first write in a 2 MiB page of a mapped block
 /// faults all of it, so a block written only in part holds up to 2 MiB that nothing uses
 /// (TBLASTX's record blocks, `x_clut_direct.rs` `x_no_huge_pages`; the unused tails of its lookup
-/// tables' regions, `x_return_unused`). The advice changes how the pages are faulted, never what
-/// they hold, and it is a system call that takes the process's `mmap_lock` for writing.
+/// tables' regions and of a linking call's list, `x_return_unused`). The advice changes how the
+/// pages are faulted, never what they hold, and it is a system call that takes the process's
+/// `mmap_lock` for writing.
 pub(crate) fn x_advise_no_huge_pages(base: *const u8, bytes: usize) {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     if let Some((start, len)) = x_whole_pages(base, bytes) {

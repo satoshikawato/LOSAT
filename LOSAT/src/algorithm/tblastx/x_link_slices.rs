@@ -96,7 +96,9 @@
 //! mmap threshold: shrunk to its exact length (28-31 MiB of TBLASTX `-subject`'s lists at 8
 //! threads, the laptop on 2026-12-25), its free later raised glibc's threshold to its size, and
 //! from then on every array below that size, the linking kernels' included, came from the arenas
-//! of the threads, which keep freed space for their own thread (`utils/x_mapped.rs`).
+//! of the threads, which keep freed space for their own thread (`utils/x_mapped.rs`). The unused
+//! end of such a list is given back (`x_return_unused`), so that a transparent huge page at the
+//! list's end holds nothing past it.
 //!
 //! Measured once on 2026-10-13 (one binary; a loaded machine). massif, AP027131 x AP027133
 //! (genetic code 4, one thread), heap requested: with the cut the peak is 107.3 MiB in the
@@ -116,7 +118,7 @@ use super::{
     link_hsp_group_ncbi, link_shadow_enabled, BufferPools, KarlinParams, LinkHspCutoffs,
     LinkingParams, QueryContext, UngappedHit,
 };
-use crate::utils::x_mapped::x_mapped_capacity;
+use crate::utils::x_mapped::{x_is_mapped, x_mapped_capacity, x_return_unused};
 // Diagnostic (LOSAT_TIMING): the clock of the linking call (tblastx/x_link_timing.rs); the
 // linking reads nothing from it.
 use crate::algorithm::tblastx::x_link_timing::{KernelTimes, LinkLap, LinkStage};
@@ -432,13 +434,18 @@ where
 /// `X_MAPPED_FROM` bytes (as `shrink_to_fit`), from there on one above glibc's largest mmap
 /// threshold, so that the block is mapped and its free leaves the threshold as it is. A larger
 /// capacity is shrunk (glibc moves a mapped block with `mremap` and unmaps a shrunk block's tail),
-/// a smaller one grown (the pages past the length are not touched).
+/// a smaller one grown. The pages of a mapped block past the length go back to the system.
 fn x_fit_list(hits: &mut Vec<UngappedHit>) {
-    let cap = x_mapped_capacity(hits.len(), std::mem::size_of::<UngappedHit>());
+    let size = std::mem::size_of::<UngappedHit>();
+    let cap = x_mapped_capacity(hits.len(), size);
     if hits.capacity() > cap {
         hits.shrink_to(cap);
     } else {
         hits.reserve_exact(cap - hits.len());
+    }
+    if x_is_mapped(hits.len() * size) {
+        let unused = hits.spare_capacity_mut();
+        x_return_unused(unused.as_ptr().cast(), std::mem::size_of_val(unused));
     }
 }
 

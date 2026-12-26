@@ -464,7 +464,9 @@ fn empty_single_and_one_group_lists() {
 // No NCBI counterpart: the capacity of the list (`x_fit_list`, "Memory" of the module).
 /// A list below `X_MAPPED_FROM` bytes gets its exact length, as `shrink_to_fit`; from there on
 /// (on 64-bit glibc) a capacity above glibc's largest mmap threshold, whether it arrives with
-/// more spare capacity or with less, and the same records in the same order.
+/// more spare capacity or with less, and the same records in the same order. No page past the
+/// records is resident, also where the list arrives with such pages written, and the kernel is
+/// asked for no huge page there (`nh`).
 #[test]
 fn the_list_keeps_a_mapped_capacity_from_x_mapped_from_on() {
     use crate::utils::x_mapped::{X_MAPPED_ALLOCATOR, X_MAPPED_BYTES, X_MAPPED_FROM};
@@ -484,7 +486,24 @@ fn the_list_keeps_a_mapped_capacity_from_x_mapped_from_on() {
     for spare in [0, 10, 2 * mapped] {
         let mut list = Vec::with_capacity(n + spare);
         list.extend(large.iter().cloned());
+        for slot in list.spare_capacity_mut() {
+            slot.write(large[0].clone());
+        }
         x_fit_list(&mut list);
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        if X_MAPPED_ALLOCATOR {
+            use crate::utils::x_mapped::{x_page_resident, x_vm_flags_at};
+            let page = rustix::param::page_size();
+            let start = list.as_ptr().addr();
+            let unused = (start + n * size).next_multiple_of(page);
+            let end = (start + mapped * size) / page * page;
+            for at in (unused..end).step_by(page) {
+                assert!(!x_page_resident(at), "spare {spare}: {at:#x}");
+            }
+            if std::path::Path::new("/sys/kernel/mm/transparent_hugepage").exists() {
+                assert!(x_vm_flags_at(unused).iter().any(|flag| flag == "nh"));
+            }
+        }
         if X_MAPPED_ALLOCATOR {
             assert_eq!(list.capacity(), mapped, "spare {spare}");
         } else {

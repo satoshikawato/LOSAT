@@ -555,23 +555,14 @@ impl<'a> Bioseq<'a> {
     }
 
     /// The `DefLine` field of the first `CFastaReader` user object, as stored (the raw defline
-    /// line of the FASTA reader, `NStr::PrintableString` of it).
+    /// line of the FASTA reader, `NStr::PrintableString` of it; [`fasta_reader_defline`]).
     #[cfg(test)] // read by the formats of later pull requests (decision C3-3)
     pub(crate) fn fasta_defline(self) -> Option<&'a [u8]> {
         self.descriptors()
             .filter(|(variant, _)| *variant == "user")
             .map(|(_, user)| user)
             .find(|user| matches!(user.field(member::user_object::TYPE).choice(), ("str", kind) if kind.str() == b"CFastaReader"))
-            .and_then(|user| {
-                user.field(member::user_object::DATA).items().find_map(|field| {
-                    match (field.field(member::user_field::LABEL).choice(), field.field(member::user_field::DATA).choice()) {
-                        (("str", label), ("str", text)) if label.str() == b"DefLine" => {
-                            Some(text.str())
-                        }
-                        _ => None,
-                    }
-                })
-            })
+            .and_then(fasta_reader_defline)
     }
 
     /// `inst.mol` (`Seq-inst.mol`, ENUMERATED: 0 not-set, 1 dna, 2 rna, 3 aa, 4 na, 255 other).
@@ -597,4 +588,20 @@ impl<'a> Bioseq<'a> {
             .field(member::bioseq::INST)
             .get(member::seq_inst::SEQ_DATA)
     }
+}
+
+/// The `DefLine` field of a `CFastaReader` user object (`user`, of type `User-object`), as stored:
+/// the text of its first field labelled `DefLine` whose data is a string.
+pub(crate) fn fasta_reader_defline(user: V<'_>) -> Option<&[u8]> {
+    user.field(member::user_object::DATA)
+        .items()
+        .find_map(|field| {
+            match (
+                field.field(member::user_field::LABEL).choice(),
+                field.field(member::user_field::DATA).choice(),
+            ) {
+                (("str", label), ("str", text)) if label.str() == b"DefLine" => Some(text.str()),
+                _ => None,
+            }
+        })
 }

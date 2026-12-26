@@ -3405,11 +3405,12 @@ impl NameLookups {
     ///   (`PrefetchFormat::reads_at`, true of every other format);
     /// - a PHI-BLAST round's outfmt 11, which `PrintPhiResult` writes as the pairwise report;
     /// - the PSSM that `psiblast` and `deltablast` make of the subjects for another round than one
-    ///   or for `-save_pssm_after_last_round`, which a PHI-BLAST round alone does not reach.
+    ///   or for `-save_pssm_after_last_round`. A PHI-BLAST run at 8, 9 or 12 ends at its first
+    ///   round's report (`Program type 'phiblastp' not supported`), before a PSSM.
     pub(crate) fn of_format(self, outfmt: i32, limit: Option<i32>) -> bool {
         let phi_report =
             self.phi && outfmt == crate::blastinput::app::output_format::ARCHIVE_FORMAT;
-        let pssm = !self.one_round || (self.save_last && !self.phi);
+        let pssm = !self.phi && (!self.one_round || self.save_last);
         phi_report
             || pssm
             || PrefetchFormat::of(outfmt, self.archive_after_prefetch).reads_at(limit)

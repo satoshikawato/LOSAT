@@ -1139,6 +1139,109 @@ fn a_batchs_cutoff_refusal_comes_before_its_search_errors() {
     assert!(error.to_string().starts_with(scale_refusal), "{error}");
 }
 
+// Line ANONMEM, item ANON-RPSQ: rpsblast's search of a volume leaves every query's hit list with
+// an array of exactly its lists (`RpsTraceScratch::keep_exact`; the lists of all queries live
+// until the report), and the array the lists grew in stays with the worker, whose next query
+// (of this search and of the next) builds its list on it; the results are the same.
+#[test]
+fn a_volumes_hit_lists_leave_exact_and_the_worker_keeps_the_array() {
+    use crate::algorithm::rps_search::volumes::{ProfileLetters, RpsVolumeSet, RpsVolumeSetup};
+    let proteins = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/rps/q40.faa"),
+    )
+    .unwrap();
+    let sequences: Vec<String> = proteins
+        .split('>')
+        .filter(|record| !record.is_empty())
+        .map(|record| record.lines().skip(1).collect())
+        .collect();
+    // The windows of `units_of_contexts_give_the_results_of_the_search_in_order` as protein
+    // queries: the profiles' fragments, and two of other letters.
+    let letters: Vec<Vec<u8>> = [
+        (32, 0, 80),
+        (0, 0, 120),
+        (32, 60, 190),
+        (18, 300, 400),
+        (18, 380, 480),
+        (1, 10, 90),
+        (4, 1100, 1200),
+        (4, 1180, 1290),
+    ]
+    .iter()
+    .map(|&(record, start, end)| {
+        let sequence = &sequences[record];
+        encoded(&sequence[start.min(sequence.len())..end.min(sequence.len())])
+    })
+    .collect();
+    let options = RpsSearch::default();
+    let gumbel = crate::stats::spouge::lookup_protein_gumbel_params(
+        &crate::config::ProteinScoringSpec::default(),
+        1_000_000,
+    )
+    .unwrap();
+    let run = RpsRun {
+        queries: letters
+            .iter()
+            .map(|letters| cutoff_query(letters, 20_000_000))
+            .collect(),
+        cutoff_subject_length: 180,
+        ..x_drop_run(&gumbel, &options, 15.0, 25.0)
+    };
+    let (dir, db) = rps_mini("exact");
+    let volumes = RpsVolumeSet::of(&db);
+    let volume = &volumes.volumes[0];
+    let mut setup = RpsVolumeSetup::new("RPSBLAST");
+    assert!(setup.check(volume, false).unwrap().is_ok());
+    let Ok(files) = setup.reopen(volume, false).unwrap() else {
+        panic!("rps_mini opens");
+    };
+    let consensus = ProfileLetters::new(&setup, volume, 0);
+    let workers = RpsWorkers::new(1);
+    let search = || {
+        run.search_volume(
+            &files,
+            &consensus,
+            &crate::utils::threading::SearchPool::x_serial(),
+            &workers,
+        )
+    };
+    let kept = || {
+        let free = workers.free.lock().unwrap();
+        assert_eq!(free.len(), 1);
+        let lists = &free[0].trace.lists;
+        assert!(lists.is_empty());
+        // NCBI's first reservation of the pointer array: 100 lists.
+        assert!(lists.capacity() >= 100, "{}", lists.capacity());
+        lists.as_ptr()
+    };
+    let shown = |results: RpsVolumeResults| -> Vec<String> {
+        let mut with_hits = 0;
+        let lines: Vec<String> = results
+            .searched
+            .into_iter()
+            .map(|result| {
+                let traced = result
+                    .expect("every query is searched")
+                    .expect("every search ends");
+                if let Some(hit_list) = traced.hit_list.as_ref() {
+                    assert_eq!(hit_list.hsplist_array.len(), hit_list.hsplist_count);
+                    assert_eq!(hit_list.hsplist_array.capacity(), hit_list.hsplist_count);
+                    with_hits += 1;
+                }
+                format!("{:?} {:?}", traced.hit_list, traced.k_mark)
+            })
+            .collect();
+        assert!(with_hits >= 1, "{lines:?}");
+        lines
+    };
+    let first = shown(search());
+    assert!(first[0].starts_with("Some(BlastpHitList"), "{}", first[0]);
+    let array = kept();
+    assert_eq!(shown(search()), first);
+    assert_eq!(kept(), array);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 // Line RL4 item rps-later-batch-search-refusal-reports: the volume's refusal before the queries'
 // cutoffs (`RpsRun::refused_volume`; here the gapped X-drop at the scale) goes to the batch of the
 // first valid query, the first batch that NCBI searches (it searches no batch of invalid queries

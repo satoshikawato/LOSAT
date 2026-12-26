@@ -1915,6 +1915,42 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "a -subject Bioseq whose best id names several -subject Bioseqs of the request",
     },
+    // A Seq-align whose subject id (a patent's `app-number`, a general tag `str "-5"`) shares
+    // LOSAT's own key with the one -subject Bioseq's other form (`number`, `id -5`), which NCBI
+    // does not match to it: NCBI's scope finds no Bioseq and asks its servers (offline here,
+    // rc 0 with a length of 0).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_app1_6s",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "a subject id that names no -subject Bioseq of the request, or several",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_app1_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "a subject id that names no -subject Bioseq of the request, or several",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_neg1_6s",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "a subject id that names no -subject Bioseq of the request, or several",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_neg1_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "a subject id that names no -subject Bioseq of the request, or several",
+    },
     // A discontinuous Seq-align (Disc-seg) past the subjects of the description table
     // (`-num_descriptions 0`): only NCBI's alignment display reads it, and shows it.
     RefusedRow {

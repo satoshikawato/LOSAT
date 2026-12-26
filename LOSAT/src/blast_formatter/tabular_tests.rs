@@ -1067,6 +1067,7 @@ fn the_scope_finds_the_first_added_of_two_unequal_subject_bioseqs_of_one_id() {
     let name = "genbank { name \"LOCUSY\" }";
     let v3 = "genbank { accession \"AB000011\", version 3 }";
     let e3 = "embl { accession \"AB000011\", version 3 }";
+    let number = "patent { seqid 1, cit { country \"US\", id number \"5654413\" } }";
     let seqs = [
         seq(name, "MKVL"),
         seq(name, "MKVA"),
@@ -1088,6 +1089,15 @@ fn the_scope_finds_the_first_added_of_two_unequal_subject_bioseqs_of_one_id() {
              accession \"AB000011\", version 3 }",
             "MKVC",
         ),
+        seq(number, "MKVL"),
+        seq(
+            "patent { seqid 1, cit { country \"US\", id app-number \"5654413\" } }",
+            "MKVA",
+        ),
+        seq("general { db \"XDB\", tag id -5 }", "MKVL"),
+        seq("general { db \"XDB\", tag str \"-5\" }", "MKVA"),
+        seq(number, "MKVC"),
+        seq("local str \"99999999999\"", "MKVL"),
     ];
     let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
     let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
@@ -1157,6 +1167,31 @@ fn the_scope_finds_the_first_added_of_two_unequal_subject_bioseqs_of_one_id() {
             );
         }
     }
+    // Two handles of one own key that NCBI does not match to each other
+    // (`own_key_joins_unlinked`): each finds its own Bioseq, the first added of several, and none
+    // where only the other's are.
+    for (a, b) in [(13, 14), (15, 16)] {
+        for (at, of, found) in [
+            (&[a, b][..], a, Some(0)),
+            (&[a, b], b, Some(1)),
+            (&[b, a], a, Some(1)),
+            (&[a], a, Some(0)),
+            (&[a], b, None),
+            (&[b], a, None),
+        ] {
+            assert_eq!(
+                finds_first_id_of(at, of),
+                Ok(found.map(Finds::One)),
+                "{at:?} {of}"
+            );
+        }
+    }
+    assert_eq!(
+        finds_first_id_of(&[14, 13, 17], 13),
+        Ok(Some(Finds::One(1)))
+    );
+    assert_eq!(finds_first_id_of(&[13, 17], 14), Ok(None));
+    assert_eq!(finds_first_id_of(&[18], 18), Ok(Some(Finds::One(0))));
     // One memo for the lookups of one index (`OwnHandleFinds`, review 4 of PR #2182, M-A) gives
     // each id what a lookup of its own gives, in either order and when asked again: two handles of
     // one own key are kept apart (Bioseq 12 holds `gb|AB000011.3|` and `gb|AB000011.3|LOCUSY`,

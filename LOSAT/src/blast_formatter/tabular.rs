@@ -74,8 +74,8 @@ use crate::seqid::mask_handle::{
 };
 use crate::seqid::model::ObjectId;
 use crate::seqid::relation::{
-    asks_name_blockers, has_handle, loaded_find, AddedHandles, LoadedFind, NameBlockers, OwnKeys,
-    UNSURE_FIND,
+    asks_name_blockers, has_handle, loaded_find, own_key_joins_unlinked, AddedHandles, LoadedFind,
+    NameBlockers, OwnKeys, UNSURE_FIND,
 };
 use crate::seqid::ParsedSeqId;
 
@@ -1029,7 +1029,9 @@ fn acknowledged_text<'i>(
 /// of `index`, their `scope_index`, each key looked up once), in a lookup whose handles' unpacked
 /// accessions are `blockers` (`ScopeBioseqs::with_blockers`: they hold those of every `-subject`
 /// Bioseq's ids, which the scope holds from the start, `start_handles`): a Bioseq that holds `id`
-/// itself (of several, `subject_holding_own_handle`); else those that `id` matches weakly by an id
+/// itself (of several, `subject_holding_own_handle`; none where the one that its own key finds
+/// holds only a handle that NCBI does not match to `id`'s, `own_key_joins_unlinked`: a patent's
+/// `number` for its `app-number`); else those that `id` matches weakly by an id
 /// that the exact rule of the pair takes (`relation::loaded_find`), and of several the one that
 /// the scope takes among the handles found (`relation::weak_match_choice`: an accession without a
 /// version finds its highest version, as the archive lists it, line DBID item s7wk-a11), a
@@ -1062,11 +1064,13 @@ fn subject_finds(
         None => {}
         // Several Bioseqs hold the id's own key (`subject_holding_own_handle`).
         Some(Finds::Several) => {
-            return Ok(Some(subject_holding_own_handle(
-                index, subjects, made, own, id,
-            )));
+            return Ok(subject_holding_own_handle(index, subjects, made, own, id));
         }
-        found => return Ok(found),
+        Some(Finds::One(at)) => {
+            let found = !own_key_joins_unlinked(id)
+                || with_handle_key(id, |handle| holds_handle(subjects[at], handle)) == Some(true);
+            return Ok(found.then_some(Finds::One(at)));
+        }
     }
     let found = index.found_weakly(id, blockers);
     if found.is_none() {
@@ -1135,13 +1139,15 @@ fn subject_finds(
 /// departure (Owner card Q-2182-HEAP).
 /// `Several` where a Bioseq of the own key holds only another handle that the id
 /// matches (`lcl id 5` and `lcl str "5"`, `gb|X.3|` and `gb|X.3|NAME`, a general tag in its two
-/// forms) or none holds the id's own handle: the `-subject` Bioseqs are a scope of their own that
-/// the formatter's scope takes by `AddScope`, where every lookup of either form finds the Bioseq
+/// forms): the `-subject` Bioseqs are a scope of their own that the formatter's scope takes by
+/// `AddScope`, where every lookup of either form finds the Bioseq
 /// that the run's first lookup of the two found (the same probe), and LOSAT does not model the
-/// order of the run's lookups. The answer depends on `index`, `subjects`, `own` and the id's
-/// handle alone, so it is made once for each id and handle and kept in `made` for the other
-/// lookups of the id (review 4 of PR #2182, M-A: the places of one id that many `-subject` copies
-/// hold); the walk stops at the first holder without the handle and takes the least holder, in
+/// order of the run's lookups. A Bioseq of the own key that holds only a handle that NCBI does not
+/// match to the id's (`own_key_joins_unlinked`: `patent number "7"` and `app-number "7"`, general
+/// `tag id -5` and `str "-5"`) is passed over, and `None` where no other is left. The answer
+/// depends on `index`, `subjects` and the id's handle alone, so it is made once for each handle
+/// and kept in `made` for the other lookups of the id (review 4 of PR #2182, M-A: the places of
+/// one id that many `-subject` copies hold); the walk stops at the first holder that gives `Several` and takes the least holder, in
 /// any order of `own_holders`.
 fn subject_holding_own_handle(
     index: &ScopeIndex,
@@ -1149,47 +1155,43 @@ fn subject_holding_own_handle(
     made: &OwnHandleFinds,
     own: &OwnKeys,
     id: &ParsedSeqId,
-) -> Finds {
-    with_handle_key(id, |handle| {
-        made.get_or_make(own, handle, || {
-            let mut first: Option<usize> = None;
-            for at in index.own_holders(own) {
-                if !subjects[at].ids().any(|held| has_handle(held, handle)) {
-                    return Finds::Several;
-                }
+) -> Option<Finds> {
+    let make = |handle: &[u8]| {
+        let pass = own_key_joins_unlinked(id);
+        let mut first: Option<usize> = None;
+        for at in index.own_holders(own) {
+            if holds_handle(subjects[at], handle) {
                 first = Some(first.map_or(at, |first| first.min(at)));
+            } else if !pass {
+                return Some(Finds::Several);
             }
-            first.map_or(Finds::Several, Finds::One)
-        })
-    })
-    .unwrap_or(Finds::Several)
+        }
+        first.map(Finds::One)
+    };
+    with_handle_key(id, |handle| made.get_or_make(handle, || make(handle)))
+        .unwrap_or(Some(Finds::Several))
+}
+
+/// Whether an id of `bioseq` has the handle `handle` (`mask_handle_key`'s bytes).
+fn holds_handle(bioseq: Bioseq<'_>, handle: &[u8]) -> bool {
+    bioseq.ids().any(|held| has_handle(held, handle))
 }
 
 /// What [`subject_holding_own_handle`] gave for each id that several `-subject` Bioseqs of one
-/// scope index hold, by the id's own keys ([`OwnKeys`]) and handle bytes (two handles of one own
+/// scope index hold, by its handle's bytes, which decide its own keys too (two handles of one own
 /// key, such as `lcl id 5` and `lcl str "5"`, are kept apart): made for the lookups of one index
 /// and its Bioseqs, which no lookup changes (`ScopeBioseqs::own_finds`, `located_queries`), so
-/// that each id's holders are walked once however many places ask it. It keeps answers by the
-/// handle's bytes themselves, `Several` among them, which names no Bioseq to confirm a hashed key
-/// by, as `AddedHandles` does.
+/// that each id's holders are walked once however many places ask it.
 #[derive(Default)]
-pub(super) struct OwnHandleFinds(RefCell<FxHashMap<OwnKeys, FxHashMap<Box<[u8]>, Finds>>>);
+pub(super) struct OwnHandleFinds(RefCell<FxHashMap<Box<[u8]>, Option<Finds>>>);
 
 impl OwnHandleFinds {
-    /// The answer kept for `own` and `handle`, else `make`'s, kept.
-    fn get_or_make(&self, own: &OwnKeys, handle: &[u8], make: impl FnOnce() -> Finds) -> Finds {
-        let kept = self
-            .0
-            .borrow()
-            .get(own)
-            .and_then(|handles| handles.get(handle).copied());
+    /// The answer kept for `handle`, else `make`'s, kept.
+    fn get_or_make(&self, handle: &[u8], make: impl FnOnce() -> Option<Finds>) -> Option<Finds> {
+        let kept = self.0.borrow().get(handle).copied();
         kept.unwrap_or_else(|| {
             let made = make();
-            self.0
-                .borrow_mut()
-                .entry(*own)
-                .or_default()
-                .insert(handle.into(), made);
+            self.0.borrow_mut().insert(handle.into(), made);
             made
         })
     }

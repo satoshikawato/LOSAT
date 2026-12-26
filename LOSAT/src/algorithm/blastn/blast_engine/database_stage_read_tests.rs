@@ -153,10 +153,10 @@ fn loops() -> Vec<Loop> {
     ]
 }
 
-/// The stored bytes of `subject` as the preliminary stage reads them (`prelim_chunk_hits`): each
+/// The stored bytes of `subject` as the preliminary stage reads them (`StageWindow`): each
 /// chunk of its split (`SubjectSplitState`, NCBI's overlap of 100 letters) reads the bytes of
 /// `SubjectChunk::packed_range` through `SubjectPacked::bytes`, into one buffer reused across
-/// the chunks, the search of the subject stopping at a failed read (`SubjectPacked::x_failed`).
+/// the chunks, the search of the subject stopping at a failed read.
 /// The chunks' bytes put together, each overlap checked equal to the bytes put there before, or
 /// `None` after a failed read. Also the number of chunks.
 fn chunk_read(subject: &BlastnSubjectRef<'_>) -> Option<(Vec<u8>, usize)> {
@@ -173,9 +173,6 @@ fn chunk_read(subject: &BlastnSubjectRef<'_>) -> Option<(Vec<u8>, usize)> {
         chunks += 1;
         let (from, to) = chunk.packed_range(stored, &[]);
         let bytes = subject.packed.bytes(from, to, &mut buf);
-        if subject.packed.x_failed() {
-            return None;
-        }
         for (place, &byte) in out[from..to].iter_mut().zip(bytes?) {
             assert!(
                 place.is_none_or(|kept| kept == byte),

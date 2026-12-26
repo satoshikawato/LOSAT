@@ -664,10 +664,9 @@ impl SubjectChunk {
     /// chunk's letters to that end, as NCBI's pointer does.
     ///
     /// Returned as the stored bytes `[start, end)` of the subject (`stored`: its number of stored
-    /// bytes), which `SubjectPacked::bytes` gives (the one owner of where a subject's bytes are):
-    /// a slice of the subject, or for a long database sequence's chunk past its block's first job a
-    /// slice of its job scratch's buffer (`prelim_subject::prelim_chunk_hits`), which is read one
-    /// job's bytes at a time.
+    /// bytes, or the end of those held). A debug build cuts every chunk's letters to it
+    /// (`PrelimSubject::chunk_packed`), which proves the bound for the reads of a deferred database
+    /// sequence, which end there (`letters_end`, `database::StageWindow::refill`).
     #[inline(always)]
     fn packed_range(&self, stored: usize, ranges: &[(i32, i32)]) -> (usize, usize) {
         let reach = ranges.iter().fold(self.length, |reach, &(_, right)| {
@@ -676,6 +675,25 @@ impl SubjectChunk {
         let start = self.offset / COMPRESSION_RATIO;
         let end = ((self.offset + reach) / COMPRESSION_RATIO + 1).min(stored);
         (start, end)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:298-308
+    /// The letter `offset + reach` of `packed_range` for this chunk's own ranges, in the subject's
+    /// offsets, from the subject's soft ranges without a cut of them: the ends of the chunk's soft
+    /// ranges but the last, which `cut_soft_ranges` clips to the chunk.
+    fn letters_end(&self, soft_ranges: &[(i32, i32)]) -> usize {
+        let inner = match self.seq_ranges {
+            SeqRanges::Inline { .. } => &[],
+            SeqRanges::SoftRangesFull => soft_ranges,
+            SeqRanges::SoftRangesSlice { start_idx, count } => {
+                &soft_ranges[start_idx..start_idx + count.saturating_sub(1)]
+            }
+        };
+        inner
+            .iter()
+            .fold(self.offset + self.length, |end, &(_, right)| {
+                end.max(right.max(0) as usize)
+            })
     }
 }
 
@@ -3178,7 +3196,7 @@ fn x_bn_mapped() -> bool {
 /// EXPERIMENT (LOSAT_X_BNREAD, in the strict set: on unless it is `0`) the preliminary stage of a
 /// `-db` search reads a long sequence's bytes where its jobs need them: its block holds those of
 /// its first job (`database::x_read_block`) until the sequence is done, and a later chunk takes its
-/// own (`SubjectChunk::packed_range`) from its job scratch's buffer
+/// own (`SubjectChunk::letters_end`) from its job scratch's buffer
 /// (`SubjectScratch::chunk_bytes`), read there one job's bytes at a time. So the worker that owns
 /// the sequence holds two buffers of one job's bytes (1,250,001 each: the first job's and the
 /// current one's), and a worker that searches its later chunks one, instead of the whole sequence.
@@ -4111,10 +4129,10 @@ struct SubjectScratch {
     // No NCBI counterpart (NCBI lends a sequence's bytes in its mapping of the volume): the stored
     // bytes of the chunk being searched of a database sequence that its block of the preliminary
     // stage does not hold whole (`SubjectPacked::Deferred`, more than 5,000,003 letters) where they
-    // pass those the block holds (`SubjectChunk::packed_range`, LOSAT_X_BNREAD), with the bytes
+    // pass those the block holds (`SubjectChunk::letters_end`, LOSAT_X_BNREAD), with the bytes
     // after them up to one job's (1,250,001 bytes), kept from one chunk to the next (the chunks of
-    // the scratch's owner, or of a pool task's split). Out of the scratch while such a chunk is
-    // searched (`prelim_subject::prelim_chunk_hits`). Empty, and never touched, for shorter
+    // the scratch's owner, or of a pool task's split). Out of the scratch while such a sequence's
+    // chunks are searched (`database::StageWindow`). Empty, and never touched, for shorter
     // sequences and subject sets.
     chunk_bytes: database::ChunkBytes,
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:77-95
@@ -9155,8 +9173,8 @@ struct BlastnSubjectRef<'a> {
 // long sequence's bytes past its first job where they are needed.
 /// No NCBI counterpart (where LOSAT keeps its bytes): where the stored bytes of a subject
 /// (`BlastnSubjectRef::packed`) are. Small (it is copied with each subject): a slice, or the
-/// block that holds a deferred sequence. The one owner of the rule "where the bytes `[a, b)` of a
-/// subject come from" is `bytes`.
+/// block that holds a deferred sequence, which owns where its bytes come from
+/// (`database::StageBlock::x_held_bytes`).
 #[derive(Clone, Copy)]
 enum SubjectPacked<'a> {
     /// All stored bytes are in memory: a subject set's record, a stored subject, or a database
@@ -9168,6 +9186,15 @@ enum SubjectPacked<'a> {
     Deferred(&'a database::StageBlock<'a>),
 }
 
+// The whole reads of `x_db_cut::x_one_thread_error`, built where it is, and of the tests; the
+// search takes a deferred sequence's bytes chunk by chunk (`database::StageWindow`).
+#[cfg(any(
+    test,
+    all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    )
+))]
 impl<'a> SubjectPacked<'a> {
     /// The number of stored bytes (`length / 4 + 1`).
     fn stored_len(&self) -> usize {
@@ -9179,9 +9206,8 @@ impl<'a> SubjectPacked<'a> {
 
     /// The stored bytes `[from, to)` (`to <= stored_len()`): in memory, or, for a deferred
     /// sequence's bytes past those its block holds, in `buf`, read there where it does not hold
-    /// them (`database::StageBlock::x_deferred_bytes`). `None` when that read fails: its error is
+    /// them (`database::StageBlock::x_held_bytes`). `None` when that read fails: its error is
     /// the block's, which the loop that searched the block returns.
-    #[inline]
     fn bytes<'s>(
         &self,
         from: usize,
@@ -9194,39 +9220,15 @@ impl<'a> SubjectPacked<'a> {
         match *self {
             SubjectPacked::InBlock(packed) => Some(&packed[from..to]),
             SubjectPacked::Deferred(block) => {
-                if self.x_reads(to) {
-                    block.x_deferred_bytes(from, to, buf)
-                } else {
-                    Some(&block.deferred().first[from..to])
-                }
+                let held = block.x_held_bytes(from, to, buf)?;
+                Some(&held.packed[from - held.from..to - held.from])
             }
         }
     }
 
-    /// Whether `bytes(_, to, buf)` takes the bytes from `buf`: a deferred sequence's bytes that
-    /// pass those its block holds (its first job's).
-    #[inline]
-    fn x_reads(&self, to: usize) -> bool {
-        matches!(self, SubjectPacked::Deferred(block) if to > block.deferred().first.len())
-    }
-
-    /// Whether a read of a deferred sequence's bytes failed (its block's error,
-    /// `database::StageBlock::record`): the search of the subject stops there.
-    #[inline]
-    fn x_failed(&self) -> bool {
-        matches!(self, SubjectPacked::Deferred(block) if block.x_failed())
-    }
-
     /// All stored bytes (`bytes(0, stored_len())`): a deferred sequence's whole stored bytes are
     /// read into `buf` (cold: a sequence of more than 5,000,003 letters). `None` when that read
-    /// fails. Built where its caller is (`x_db_cut::x_one_thread_error`), and for the tests.
-    #[cfg(any(
-        test,
-        all(
-            feature = "parallel",
-            any(not(target_arch = "wasm32"), feature = "wasm-threads")
-        )
-    ))]
+    /// fails.
     fn whole<'s>(&self, buf: &'s mut database::ChunkBytes) -> Option<&'s [u8]>
     where
         'a: 's,

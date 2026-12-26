@@ -1891,7 +1891,7 @@ Rebuilding less:
   keeping the whole sequence and its ambiguity data. Its block holds the first job's bytes, at most 1,250,001
   (`blastn/blast_engine/database.rs` `x_read_block`), until the sequence is done, and a later chunk takes its own from
   its job scratch's buffer (`run.rs` `SubjectScratch::chunk_bytes`), read there one job's bytes at a time
-  (`database.rs` `StageBlock::x_deferred_bytes`; if that longer read fails, the chunk's own bytes are read alone). NCBI
+  (`database.rs` `StageBlock::x_held_bytes`; if that longer read fails, the chunk's own bytes are read alone). NCBI
   lends the mapped volume and each job sees its chunk (`seqsrc_seqdb.cpp:323-328, 375`; `blast_engine.c:243-250`). Every
   block check stays at the block, and a failed read of a later chunk is its block's error; what fails differently is in
   `docs/decisions/OWNER_DECISIONS.d/2411.md`. `=0` reads every block whole, as before, and no chunk reads; blocks of

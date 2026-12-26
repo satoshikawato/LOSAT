@@ -2983,3 +2983,57 @@ fn a_chunk_s_packed_letters_end_at_the_byte_after_its_last_letter() {
     }
     assert!(checked > 3_000, "{checked}");
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:298-308
+// No NCBI counterpart (where a deferred sequence's reads end): `SubjectChunk::letters_end` is the
+// letter that `SubjectChunk::packed_range` takes from the chunk's cut ranges, for every chunk of
+// subjects with sorted soft ranges and with the ranges of an inverted stored mask, which end past
+// the first chunk.
+#[test]
+fn a_chunk_s_letters_end_where_its_cut_ranges_do() {
+    let length = 12_000_003usize;
+    let end = length as i32;
+    let sorted: Vec<(i32, i32)> = (0..end / 1000)
+        .map(|i| (i * 1000, i * 1000 + 900))
+        .collect();
+    let mut past = 0usize;
+    for ranges in [
+        Vec::new(),
+        vec![(0, end)],
+        sorted,
+        vec![(0, 6_000_001), (4_900_000, end)],
+        vec![
+            (10, 20),
+            (30, 11_000_000),
+            (4_999_999, 5_000_100),
+            (5_000_050, end),
+        ],
+    ] {
+        let masked = !ranges.is_empty();
+        let mut split = SubjectSplitState::new(length, ranges);
+        let mut chunks = 0usize;
+        loop {
+            let chunk = match split.next_chunk(masked, DBSEQ_CHUNK_OVERLAP) {
+                SubjectChunkStatus::Ok(chunk) => chunk,
+                SubjectChunkStatus::NoRange => continue,
+                SubjectChunkStatus::Done => break,
+            };
+            chunks += 1;
+            let mut scratch = Vec::new();
+            let cut = chunk.seq_ranges.as_slice(
+                &split.soft_ranges,
+                &mut scratch,
+                chunk.offset as i32,
+                chunk.length as i32,
+            );
+            let letters_end = chunk.letters_end(&split.soft_ranges);
+            assert_eq!(
+                chunk.packed_range(usize::MAX, cut).1,
+                letters_end / COMPRESSION_RATIO + 1
+            );
+            past += usize::from(letters_end > chunk.offset + chunk.length);
+        }
+        assert!(chunks >= 3);
+    }
+    assert!(past >= 2, "{past} chunks with a range past their end");
+}

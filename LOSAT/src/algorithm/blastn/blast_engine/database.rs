@@ -251,24 +251,32 @@ impl StageBlock<'_> {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:323-328,375 (cited at
     // `seqdb::XStageBlock`)
-    /// The deferred sequence's stored bytes `[from, to)` (`to` <= its stored bytes), out of
-    /// `kept`: where it does not hold them, they are read first with the bytes after them, up to
-    /// one job's (`FIRST_JOB_BYTES`) from `from` or the stored end, so that the short chunks of a
-    /// hard-masked sequence that follow are slices of one read; a full chunk is one job's bytes
-    /// already. Where that longer read fails, the bytes `[from, to)` are read alone: a page that
-    /// no chunk needs fails nothing. `None` when their own read fails, its error kept as the
-    /// block's (`record`). The one reader of a deferred sequence's bytes past its first job, out
-    /// of line and cold: a sequence of more than 5,000,003 letters.
+    /// The deferred sequence's stored bytes at hand that hold `[from, to)` (`to` <= its stored
+    /// bytes): those its block holds, or `kept`'s; where neither holds them, they are read into
+    /// `kept` first with the bytes after them, up to one job's (`FIRST_JOB_BYTES`) from `from` or
+    /// the stored end, so that the short chunks of a hard-masked sequence that follow are slices of
+    /// one read; a full chunk is one job's bytes already. Where that longer read fails, the bytes
+    /// `[from, to)` are read alone: a page that no chunk needs fails nothing. `None` when their own
+    /// read fails, its error kept as the block's (`record`). The one reader of a deferred
+    /// sequence's bytes past its first job, out of line and cold: a sequence of more than
+    /// 5,000,003 letters.
     #[cold]
     #[inline(never)]
-    pub(super) fn x_deferred_bytes<'s>(
-        &self,
+    pub(super) fn x_held_bytes<'s>(
+        &'s self,
         from: usize,
         to: usize,
         kept: &'s mut ChunkBytes,
-    ) -> Option<&'s [u8]> {
-        let stored = self.deferred().stored;
+    ) -> Option<StageLetters<'s>> {
+        let crate::seqdb::XDeferred { first, stored, .. } = self.deferred();
         debug_assert!(from <= to && to <= stored);
+        if to <= first.len() {
+            return Some(StageLetters {
+                packed: first,
+                from: 0,
+                stored,
+            });
+        }
         if !kept.covers(self.id, from, to) {
             let job_end = to.max(stored.min(from + FIRST_JOB_BYTES as usize));
             let mut read = self.x_read_into(from, job_end, kept);
@@ -280,7 +288,11 @@ impl StageBlock<'_> {
                 return None;
             }
         }
-        Some(&kept.bytes[from - kept.from..to - kept.from])
+        Some(StageLetters {
+            packed: &kept.bytes,
+            from: kept.from,
+            stored,
+        })
     }
 
     /// Fills `kept` with the deferred sequence's stored bytes `[from, to)`: the ones the block
@@ -321,7 +333,7 @@ impl StageBlock<'_> {
 
 /// No NCBI counterpart (NCBI lends a sequence's bytes in its mapping of the volume): the bytes of
 /// a deferred sequence that a job scratch keeps from one chunk to the next
-/// (`StageBlock::x_deferred_bytes`), and whose they are: the block's `StageBlock::id`, which no
+/// (`StageBlock::x_held_bytes`), and whose they are: the block's `StageBlock::id`, which no
 /// other block of the process has (another sequence, volume, database, or a later read of the same
 /// block), so that no chunk is given another sequence's bytes.
 #[derive(Default)]
@@ -337,6 +349,67 @@ impl ChunkBytes {
     /// Whether these are the bytes of the sequence of the block `id`, `[from, to)` among them.
     fn covers(&self, id: u64, from: usize, to: usize) -> bool {
         self.block == id && self.from <= from && to <= self.from + self.bytes.len()
+    }
+}
+
+/// No NCBI counterpart: bytes at hand of a deferred sequence (`StageBlock::x_held_bytes`).
+pub(super) struct StageLetters<'s> {
+    /// The stored bytes from `from` on.
+    pub(super) packed: &'s [u8],
+    pub(super) from: usize,
+    /// The number of the sequence's stored bytes.
+    pub(super) stored: usize,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-483
+/// No NCBI counterpart (NCBI lends a sequence's bytes in its mapping of the volume): the buffer of a
+/// chunk loop over a deferred sequence (`prelim_subject::collect_subject_prelim`), out of its
+/// scratch (`SubjectScratch::chunk_bytes`) while the loop runs, since the chunks' search uses the
+/// scratch and reads the buffer.
+pub(super) struct StageWindow {
+    kept: ChunkBytes,
+    /// Counts the buffer once it is used (LOSAT_X_STATS).
+    counted: Option<ChunkBufInUse>,
+}
+
+impl StageWindow {
+    /// The buffer of a scratch, for a `deferred` subject; else an empty one.
+    #[inline(always)]
+    pub(super) fn take(scratch: &mut ChunkBytes, deferred: bool) -> Self {
+        StageWindow {
+            kept: if deferred {
+                std::mem::take(scratch)
+            } else {
+                ChunkBytes::default()
+            },
+            counted: None,
+        }
+    }
+
+    /// Gives the buffer back to its scratch.
+    pub(super) fn give_back(self, scratch: &mut ChunkBytes) {
+        *scratch = self.kept;
+    }
+
+    /// The bytes at hand of the deferred sequence of `block` with those that the search of `chunk`
+    /// reads (`SubjectChunk::letters_end`), read where they are not. `None` when their read fails
+    /// (the block's error, `StageBlock::record`).
+    #[cold]
+    #[inline(never)]
+    pub(super) fn refill<'s>(
+        &'s mut self,
+        block: Option<&'s StageBlock<'_>>,
+        chunk: &super::SubjectChunk,
+        soft_ranges: &[(i32, i32)],
+    ) -> Option<StageLetters<'s>> {
+        let block = block.expect("a deferred sequence's block");
+        let crate::seqdb::XDeferred { first, stored, .. } = block.deferred();
+        let from = chunk.offset / super::COMPRESSION_RATIO;
+        let to = (chunk.letters_end(soft_ranges) / super::COMPRESSION_RATIO + 1).min(stored);
+        if to > first.len() && self.counted.is_none() && crate::utils::xstats::on() {
+            self.counted = Some(ChunkBufInUse::start());
+        }
+        block.x_held_bytes(from, to, &mut self.kept)
     }
 }
 
@@ -356,19 +429,23 @@ fn x_count_read() {
     }
 }
 
-/// No NCBI counterpart (LOSAT_X_STATS): a chunk takes its bytes from its scratch's buffer
-/// (`prelim_subject::prelim_chunk_hits`); `x_chunk_buf_end` when the chunk ends.
-#[cold]
-pub(super) fn x_chunk_buf_start() {
-    use std::sync::atomic::Ordering::Relaxed;
-    let live = X_CHUNK_BUFS_LIVE.fetch_add(1, Relaxed) + 1;
-    X_CHUNK_BUFS_HIGH.fetch_max(live, Relaxed);
+/// No NCBI counterpart (LOSAT_X_STATS): a chunk loop's buffer (`StageWindow`) in use, from its first
+/// use to the loop's end.
+struct ChunkBufInUse;
+
+impl ChunkBufInUse {
+    fn start() -> Self {
+        use std::sync::atomic::Ordering::Relaxed;
+        let live = X_CHUNK_BUFS_LIVE.fetch_add(1, Relaxed) + 1;
+        X_CHUNK_BUFS_HIGH.fetch_max(live, Relaxed);
+        ChunkBufInUse
+    }
 }
 
-/// No NCBI counterpart (LOSAT_X_STATS): the chunk of `x_chunk_buf_start` ended.
-#[cold]
-pub(super) fn x_chunk_buf_end() {
-    X_CHUNK_BUFS_LIVE.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+impl Drop for ChunkBufInUse {
+    fn drop(&mut self) {
+        X_CHUNK_BUFS_LIVE.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 /// No NCBI counterpart: the summary line `main` prints at exit with LOSAT_X_STATS when a deferred

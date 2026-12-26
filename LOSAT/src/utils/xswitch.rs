@@ -311,6 +311,12 @@ use std::ops::RangeInclusive;
 /// `blastp/x_query_slots.rs`) was removed on 2026-10-28 (Owner): at 16 threads it saved 7.0 % of
 /// the time and raised the max RSS by 9.1 %. It left `STRICT_SET` and its code was deleted; a run
 /// ignores the variable and searches the blocks one at a time, as it did with `=0`.
+/// `LOSAT_X_BNRANKONCE` (the scans of a contiguous table laid out as CSR take each word's run from
+/// the head's element their ring hands over, `blastn/x_dc_csr.rs` `XHead::run_at`) merged into
+/// `LOSAT_X_BNCSR` with #2294: it had no rule of its own (a table with chains has no run to
+/// rank), so it left `STRICT_SET`, its form is the CSR scans' only form and the run read again
+/// from the cell at the ring's exit was deleted; a run ignores the variable, and
+/// `LOSAT_X_BNCSR=0` (the chains) is the other side.
 pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_ARCHDUST",
     "LOSAT_X_ARCHPACK",
@@ -332,7 +338,6 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BNQGANY",
     "LOSAT_X_BNQPACK",
     "LOSAT_X_BNQPARTS",
-    "LOSAT_X_BNRANKONCE",
     "LOSAT_X_BNSEEDLISTS",
     "LOSAT_X_BNSORTINPLACE",
     "LOSAT_X_BNSTORE",

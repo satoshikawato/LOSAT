@@ -249,8 +249,12 @@ fn only_the_apps_that_set_the_delimiter_take_it() {
 
 #[test]
 fn coverage_merges_touching_ranges() {
-    assert_eq!(union_length(&mut [(10, 19), (0, 9), (30, 39)]), 30);
-    assert_eq!(union_length(&mut [(0, 9), (5, 14)]), 15);
+    assert_eq!(
+        subject_covered_length(&mut [(10, 19), (0, 9), (30, 39)]),
+        30
+    );
+    assert_eq!(subject_covered_length(&mut [(0, 9), (5, 14)]), 15);
+    assert_eq!(subject_covered_length(&mut [(0, 9), (9, 14), (20, 20)]), 16);
     assert_eq!(coverage_percent(0, 100), -1);
     assert_eq!(coverage_percent(50, 100), 50);
     assert_eq!(coverage_percent(995, 1000), 99);

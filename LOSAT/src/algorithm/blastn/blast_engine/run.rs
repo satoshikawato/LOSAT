@@ -3225,7 +3225,7 @@ fn x_sort_idle_bytes() -> usize {
 
 /// No NCBI counterpart: LOSAT's bound of a list of initial hits (a chunk's, and a partition's of
 /// LOSAT_X_PAIRPARFOLD): a list holds fewer than `X_HITS_MAX` hits, so that their places
-/// (`x_number_hits`) and their counts and places by query (`x_qgroup_par::counts`,
+/// (`x_number_hits`) and their counts and places by query (`x_qgroup_par::Census::of`,
 /// `x_qgroup_par::group_in_place`) are `u32`s. A list that reaches it is full (`x_hits_full`):
 /// it takes no more hits (`x_push_ungapped`; the merge of a partitioned stage,
 /// `x_pair_seed::part`), and its chunk ends the search with LOSAT's out-of-memory report, exit
@@ -14027,7 +14027,6 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         query_concat_length,
         search_karlin_ref,
         round_down_evalue_score,
-        queries: queries_ref,
         query_contexts: query_contexts_ref,
         query_eff_searchsp: trace_eff_searchsp,
         cutoff_scores: &trace_cutoffs.0,

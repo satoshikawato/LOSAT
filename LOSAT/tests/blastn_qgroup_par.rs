@@ -16,11 +16,10 @@
 //!
 //! `LOSAT_X_BNQGANY` (strict set) runs the same per-query stages for every subject: also the
 //! subjects that the pool searches in parallel and the chunks of a subject above 5 Mb searched as
-//! tasks, and a database's traceback claims its listed sequences most kept HSPs first. Its tests
-//! search `-subject` with four records of LC738868, a database of many sequences (LC738868,
-//! LC738874 in 20 records, random records with targets, copies of some targets so that weights
-//! tie), and databases with a random subject of 5,100,000 letters (two chunks), alone and with a
-//! short one: the report and standard error at 2, 4 and 16 threads, by default and with
+//! tasks. Its tests search `-subject` with four records of LC738868, a database of many sequences
+//! (LC738868, LC738874 in 20 records, random records with targets, copies of some targets), and
+//! databases with a random subject of 5,100,000 letters (two chunks), alone and with a short one:
+//! the report and standard error at 2, 4 and 16 threads, by default and with
 //! `LOSAT_X_BNQGANY=0` (at 4 threads also with `LOSAT_X_QGROUPPAR=0`), are those at one thread.
 //! `LOSAT_X_STATS` and `LOSAT_X_REACH` show that the new form ran by default and not with either
 //! switch `=0`.
@@ -485,8 +484,7 @@ fn random_records() -> (Vec<(String, Vec<u8>)>, Vec<(String, Vec<u8>)>) {
 }
 
 /// A database of many sequences: LC738868 whole, LC738874 in 20 records, the `random` records and
-/// copies of 2,400 letters around the first 6 targets of `r0` (sequences of one kept HSP each, so
-/// that the traceback's weights tie).
+/// copies of 2,400 letters around the first 6 targets of `r0` (sequences of one kept HSP each).
 fn many_sequences(random: &[(String, Vec<u8>)]) -> Db {
     let mut records = vec![("LC738868".to_string(), letters("LC738868.fasta"))];
     let other = letters("LC738874.fasta");

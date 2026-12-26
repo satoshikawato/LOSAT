@@ -1992,9 +1992,11 @@ WHOLE_TOOL_LIMIT_FIELDS = [
 def build_whole_tool_memory_limit(d: Path, label: str, whole_tool: list[dict[str, object]]) -> list[dict[str, object]]:
     """One row per case of whole_tool.tsv. smallest_ok: the smallest limit of the ladder at which the run finished;
     largest_failed: the step below it, empty where the lowest step finished; failed_how: how that run failed; cg_anon:
-    peak anonymous memory of the cgroup in the finished run with the largest limit (the kernel counts a page that forked
-    processes share once, *_tree_anon_mib of whole_tool.tsv once per process); tried: every limit tried, ascending. Stops on a case without a finished ladder in both arms, a run that failed for another
-    reason than its limit, a limit the cgroup did not have, and a finished run without the published output."""
+    peak anonymous memory of the cgroup in the finished run with the largest limit; tried: every limit tried, ascending.
+    cg_anon counts a page that forked processes share once (*_tree_anon_mib of whole_tool.tsv: once per process). It
+    includes the runner itself, about 9 MiB, and is sampled every 20 ms (the tree sum: up to 0.2 s apart), so it is the
+    higher of the two where little is shared. Stops on a case without a finished ladder in both arms, a run that failed
+    for another reason than its limit, a limit the cgroup did not have, and a finished run without the published output."""
     if extra := sorted({p.stem for p in d.glob("*.jsonl")} - {str(w["case"]) for w in whole_tool}):
         sys.exit(f"--tool-memory-limit: {d} has cases that whole_tool.tsv does not: {', '.join(extra)}")
     out: list[dict[str, object]] = []

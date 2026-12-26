@@ -811,7 +811,8 @@ def render_fig7(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
              "losat": dict(color=lo_c, ls="-", lw=1.8, mec=theme["surface"], mew=0.5, ms=5.8, zorder=4)}
     # a label beside a point: BLAST+ above it first, LOSAT below (BLAST+ is the slower one in most limits)
     # a long one goes farther off, then to a corner, when no side is free
-    off = [(0, 10, "center", "bottom"), (0, -10, "center", "top"), (5, 5, "left", "bottom"), (-5, 5, "right", "bottom"),
+    # (up first: under a BLAST+ point it can come nearer to LOSAT's line than to its own point)
+    off = [(0, 10, "center", "bottom"), (5, 5, "left", "bottom"), (-5, 5, "right", "bottom"), (0, -10, "center", "top"),
            (5, -5, "left", "top"), (-5, -5, "right", "top")]
     beside = {"ncbi": [(0, 6, "center", "bottom"), (0, -6, "center", "top"), (7, 0, "left", "center"), (-7, 0, "right", "center"), *off],
               "losat": [(0, -6, "center", "top"), (0, 6, "center", "bottom"), (7, 0, "left", "center"), (-7, 0, "right", "center"), *off]}

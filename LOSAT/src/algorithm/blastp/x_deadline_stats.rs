@@ -26,6 +26,9 @@ fn mix(h:u64,x:u64)->u64 {h.rotate_left(9).wrapping_add(x).wrapping_mul(0x9e3779
 pub(crate) fn route(mode:&'static str,r:&'static str,sent:bool,other:u64){
     LOCAL.with(|p|{let mut a=p.borrow_mut(); a.key=Some((mode,r,sent));a.other=other;});
 }
+pub(crate) fn range_hit(){
+    LOCAL.with(|p|p.borrow_mut().other+=1);
+}
 pub(crate) fn finish(){
     LOCAL.with(|p|{
         let mut a=p.borrow_mut();
@@ -58,7 +61,7 @@ pub(crate) fn event(i:usize,last:i32){
 // Valid lanes only. Count a repeated coordinate using a cell generation and
 // an exact batch-local check on repeats. The ring-wrap revisit count includes
 // any return in a later cell of this subject.
-pub(super) fn inspect<H:XHit>(hits:&[H],s:i32,table:&XDiagTable<'_>,t:XDiagTest,bias:bool){
+pub(in super::super) fn inspect<H:XHit>(hits:&[H],s:i32,table:&XDiagTable<'_>,t:XDiagTest,bias:bool){
     LOCAL.with(|p|{
         let a=&mut *p.borrow_mut();
         if a.seen.len()<table.entries.len(){a.seen.resize(table.entries.len(),0);}

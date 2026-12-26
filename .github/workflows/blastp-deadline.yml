@@ -4,6 +4,7 @@ on:
     branches: ['codex/blastp-deadline-88b8b330']
 permissions:
   contents: read
+  actions: read
 env:
   CARGO_PROFILE_RELEASE_LTO: "off"
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "32"
@@ -13,30 +14,93 @@ env:
   NCBI_DONT_USE_LOCAL_CONFIG: "1"
   BLAST_USAGE_REPORT: "false"
 jobs:
-  sampled-costs:
+  compile:
+    strategy:
+      fail-fast: false
+      matrix:
+        binary: [diag]
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ matrix.binary == 'base' && '88b8b3302b20bdcb9ce6d51f45c7a0c9a741dcd7' || github.sha }}
           persist-credentials: false
           sparse-checkout: |
             LOSAT
-            scripts
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
           toolchain: 1.92.0
       - run: |
           git rev-parse HEAD
+          rustc -Vv
+          opts=()
+          if [[ '${{ matrix.binary }}' == diag ]]; then opts=(--features deadmetrics); fi
+          cargo build "${opts[@]}" --manifest-path LOSAT/Cargo.toml --release --locked --bin losat
+          cp LOSAT/target/release/losat ${{ matrix.binary }}
+          sha256sum ${{ matrix.binary }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.binary }}
+          path: ${{ matrix.binary }}
+          retention-days: 7
+  run:
+    needs: compile
+    runs-on: ubuntu-24.04
+    timeout-minutes: 210
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [tune, census, profile]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            LOSAT/tests/fasta
+            LOSAT/tests/fixtures/wording
+            LOSAT/src
+            scripts
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cli-*
+          merge-multiple: true
+          path: bin
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51926391904
+          github-token: ${{ github.token }}
+          pattern: cli-*
+          merge-multiple: true
+          path: bin
+      - run: |
+          chmod +x bin/base bin/trial bin/diag
+          export DEAD_DIAG="$PWD/bin/diag"
+          python3 --version
+          git rev-parse HEAD
+          sha256sum bin/*
           lscpu
-          cargo build --manifest-path LOSAT/Cargo.toml --release --locked --bin losat --features deadparts
-          mkdir -p bin
-          cp LOSAT/target/release/losat bin/base
-          sha256sum bin/base
-          TRACE_BIN=base python3 -u scripts/dead_trace.py main off ctl20
+          cat /sys/fs/cgroup/cpu.max || true
+          if [[ '${{ matrix.case }}' == compat ]]; then
+            f=ncbi-blast-2.17.0+-x64-linux.tar.gz
+            curl --retry 3 -fsSL "https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/2.17.0/$f" -o "$f"
+            echo "3888112d8207831aa47371d93583c601f058f88b5db22dc782438b039a3a411b  $f" | sha256sum -c -
+            tar xzf "$f" ncbi-blast-2.17.0+/bin/blastp ncbi-blast-2.17.0+/bin/{makeblastdb,segmasker,blastdbcmd}
+            export NCBI_BIN="$PWD/ncbi-blast-2.17.0+/bin"
+            export PATH="$NCBI_BIN:$PATH"
+            python3 -u scripts/dead_compat.py "$PWD/bin/base" "$PWD/bin/trial" "$PWD/results"
+          elif [[ '${{ matrix.case }}' == census ]]; then
+            python3 -u scripts/dead_trace.py tune2000 off b c cf ctl20
+            TRACE_THREADS=4 python3 -u scripts/dead_trace.py main off
+          elif [[ '${{ matrix.case }}' == profile ]]; then
+            perf stat -e cycles,instructions,branch-misses,cache-misses true || true
+            TRACE_THREADS=4 TRACE_BIN=base python3 -u scripts/dead_trace.py main off ctl20
+          else
+            python3 -u scripts/dead_bench.py "$PWD/bin/base" "$PWD/bin/trial" "$PWD/results" '${{ matrix.case }}' --modes dev off b c cf
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: results-parts
+          name: results-${{ matrix.case }}
           path: results/
           retention-days: 14

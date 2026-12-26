@@ -335,6 +335,9 @@ pub(super) fn x_scan_two_hit_ranges<T, F>(
         &mut |pair, fresh| {
             let query_offset = pair.q_off as i32;
             let subject_offset = pair.s_off as i32;
+            // No NCBI counterpart: census of hits dispatched by the range walker.
+            #[cfg(feature="deadmetrics")]
+            super::super::x_seed_fused::x_deadline::stats::range_hit();
             let (entry, batch_start) = table.two_hit_entry(query_offset, subject_offset);
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:172
             // A chunk's diagonals start past every hit of the chunk before, so the raised word of

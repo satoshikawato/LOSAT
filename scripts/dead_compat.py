@@ -34,6 +34,9 @@ MODES = os.getenv("DEAD_COMPAT_MODES", "b c cf d").split()
 MATRIX = ["dev", "off", *MODES, "ctl20", *(x + "20" for x in MODES)]
 if os.getenv("DEAD_TEN"):
     MATRIX = ["dev", "off", "d", "ctl10", "d10"]
+if os.getenv("DEAD_SPLITS"):
+    from dead_bench import EXTRA_MODES, extra_settings
+    MATRIX = ["dev","d",*EXTRA_MODES]
 BASE = {k: v for k, v in os.environ.items() if not k.startswith("LOSAT_")
         and k not in ("BATCH_SIZE", "CHUNK_SIZE", "OVERLAP_CHUNK_SIZE")}
 BASE.update(LC_ALL="C", BLAST_USAGE_REPORT="false", NCBI_DONT_USE_NCBIRC="1",
@@ -104,6 +107,8 @@ def prepare(name, queries, subjects, mask=False):
 def settings(mode):
     if mode in ("ncbi", "dev"):
         return {}
+    if os.getenv("DEAD_SPLITS") and mode in EXTRA_MODES:
+        return extra_settings(mode)
     split = mode.endswith(("10","20"))
     opts = dict(LOSAT_X_BPQBLOCK=mode[-2:]+"000", LOSAT_X_BPLKPAHEAD="0", LOSAT_X_BPLK16="1") if split else {}
     opts["LOSAT_X_DEADLINE"] = "off" if mode.startswith("ctl") else mode[:-2] if split else mode
@@ -115,7 +120,10 @@ def run(name, mode, args, env, diagnostic=False):
                [str(DEV if mode == "dev" else (os.getenv("DEAD_DIAG",TRIAL) if diagnostic else TRIAL)), "blastp"])
     output = tmp / "report"
     output.unlink(missing_ok=True)
-    env = {**env, **settings(mode)}
+    opts = settings(mode)
+    if "BATCH_SIZE" in env:
+        opts.pop("BATCH_SIZE",None)
+    env = {**env, **opts}
     if diagnostic:
         env["LOSAT_DEAD_STATS"] = "1"
     r = sp.run(command + args, capture_output=True, env={**BASE, **env}, timeout=180)

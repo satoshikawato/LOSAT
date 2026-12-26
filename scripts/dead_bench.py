@@ -143,7 +143,23 @@ def prepare(folder, style, target, nq, seed):
     return info
 
 
+# Supplement only. Never vary the scoring or seed thresholds. These two
+# lengths use the existing BATCH_SIZE override, one batch per block. Each
+# variant has a control running the untouched dev executable with the same env.
+EXTRA_BLOCKS = {"12": "12600", "14": "14500", "pa": "10000"}
+EXTRA_MODES = [m + k for k in EXTRA_BLOCKS for m in ("ctl","d")]
+
+
+def extra_settings(mode):
+    code=mode[-2:]
+    return dict(LOSAT_X_BPQBLOCK="10000", LOSAT_X_BPLKPAHEAD="1" if code=="pa" else "0",
+                LOSAT_X_BPLK16="1", **({"BATCH_SIZE": EXTRA_BLOCKS[code]} if code!="pa" else {}),
+                **({"LOSAT_X_DEADLINE":"d"} if mode.startswith("d") else {}))
+
+
 def settings(mode):
+    if mode in EXTRA_MODES:
+        return extra_settings(mode)
     opts = {}
     if mode.endswith(("10","20")):
         opts.update(LOSAT_X_BPQBLOCK=mode[-2:]+"000", LOSAT_X_BPLKPAHEAD="0", LOSAT_X_BPLK16="1")
@@ -228,7 +244,7 @@ def workload(args, case, folder, log, out):
               "-num_threads", str(args.threads), "-outfmt", "6", "-out", str(folder / "out")]
     # The split-only control uses the immutable dev executable. Both off
     # and dev leave LOSAT_X_DEADLINE unset to exercise actual defaults.
-    bins = {m: args.dev if m in ("dev", "ctl20", "ctl10") else args.trial for m in modes}
+    bins = {m: args.dev if m=="dev" or m.startswith("ctl") else args.trial for m in modes}
     cfg = {m: settings(m) for m in modes}
     log("plan", options=cfg, argv=search, executables=bins, rounds=reps, warmup=1, best=best)
     reference = writer = None
@@ -276,6 +292,7 @@ def workload(args, case, folder, log, out):
         return median(row["wall"] for row in retained[m].values())
     pairs = [("dev","d10"), ("ctl10","d10"), ("d10","d20"), ("dev", best), ("ctl20", best+"20"), ("dev", best+"20"),
              ("off", "b"), ("b", "cf"), ("c", "cf"), ("cf", "d"), ("c", "d")]
+    pairs += [("dev", "d"+k) for k in EXTRA_BLOCKS]
     near = [(a,b) for a,b in pairs if a in modes and b in modes and abs(mid(b)/mid(a)-1) <= .02]
     if not errors and near and args.extra:
         tied = {"dev", *(m for pair in near for m in pair)}
@@ -305,7 +322,7 @@ def main():
     p.add_argument("--best", default="d", choices=PATHS)
     p.add_argument("--threads", type=int, default=4)
     p.add_argument("--reps", type=int)
-    p.add_argument("--modes", nargs="+", choices=["dev","off","ctl20","ctl10","d10",*PATHS,*(m+"20" for m in PATHS)])
+    p.add_argument("--modes", nargs="+", choices=["dev","off","ctl20","ctl10","d10",*EXTRA_MODES,*PATHS,*(m+"20" for m in PATHS)])
     p.add_argument("--extra", action=argparse.BooleanOptionalAction, default=True)
     args = p.parse_args()
     if args.threads < 1 or (args.reps is not None and args.reps < 1):

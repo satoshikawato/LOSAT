@@ -12662,9 +12662,21 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
             crate::report::query_bioseq::found_letters(database.seqdb(), ordinal)
         })
     };
+    // A domain section's `Hit`, whose scope asks `-db`'s loader after the domain database's.
+    let scope_next = (reports.domain_results).and_then(|results| results.scope_next);
+    let section_throws = |subject: &crate::report::db_subject::ParsedSubject, ordinal: u32| {
+        database.zip(scope_next).is_some_and(|(domain, (main, _))| {
+            database::ListedTitles::section_load_throws(
+                (domain, main),
+                (subject, ordinal),
+                "DELTABLAST",
+            )
+        })
+    };
     let other_batches = crate::report::query_bioseq::OtherBatches {
         record: &other_record,
         letters: &other_letters,
+        load_throws: &section_throws,
     };
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`). A walk
     // after the first reads the batches again from the call's first: the scopes' queries too

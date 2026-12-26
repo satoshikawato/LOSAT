@@ -9691,6 +9691,17 @@ impl FormatThrow {
         }
     }
 
+    /// Whether the format's run loads the Bioseq of a reported subject (`RunThrow::bioseq_rows`):
+    /// not one that reads nothing of it (`Unread`), nor a table of `slen` alone, whose length NCBI
+    /// reads without it.
+    pub fn loads_bioseq(self) -> bool {
+        match self {
+            FormatThrow::Unread => false,
+            FormatThrow::Writes(run) => run.bioseq_rows != super::tabular::SubjectFetch::Never,
+            FormatThrow::Refused(_) => true,
+        }
+    }
+
     /// [`FormatThrow::run`] of the answer of the formats `formats` ([`FormatThrow::of_formats`]).
     pub fn of_run(formats: impl IntoIterator<Item = Self>) -> Option<RunThrow> {
         Self::of_formats(formats).run()

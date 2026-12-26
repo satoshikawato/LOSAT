@@ -3304,6 +3304,10 @@ pub(crate) struct SeenRun<'s, 'r> {
 pub(crate) struct OtherBatches<'s, 'r> {
     pub record: &'s dyn Fn(usize) -> Option<QueryRecordRef<'r>>,
     pub letters: &'s dyn Fn(u32) -> Option<Vec<u8>>,
+    /// Whether the scope's load of a reported sequence (its record and ordinal id) by its
+    /// Seq-align id throws in another database than its own: a deltablast domain section's `Hit`
+    /// that `-db`'s loader is asked for (`ListedTitles::section_load_throws`); `false` elsewhere.
+    pub load_throws: &'s dyn Fn(&ParsedSubject, u32) -> bool,
 }
 
 /// `SeenRun::found`: how the query record found by the generated id of a reported sequence
@@ -3802,9 +3806,14 @@ pub(crate) fn check(
     // the later query's report as its own). Before the note of the sequence's first lookup
     // (`first_report`, below): the lookup that throws resolves no Bioseq that the kept scope could
     // hold for the id, so the later batch's lookup, among the queries read by then, is the first.
+    // The same holds for a deltablast domain section's `Hit` that the domain database's loader does
+    // not serve and whose load by `-db`'s throws (`OtherBatches::load_throws`; NCBI BLAST+ 2.17.0
+    // with `pdbdualdomn`, `BATCH_SIZE=1` or two rounds: outfmt 5 writes the first query's `Hit`
+    // `pdb|1AB1|A` `Unknown`, `Hit_len` 0, though the later query has that id).
     if batch == BatchOfFind::Later
         && matches!(named, Named::Database(_))
-        && subject.lookup_throws().is_some()
+        && (subject.lookup_throws().is_some()
+            || (run.other_batches).is_some_and(|other| (other.load_throws)(subject, ordinal)))
     {
         return Ok(());
     }

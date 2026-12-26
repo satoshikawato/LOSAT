@@ -3507,13 +3507,11 @@ fn a_domain_load_that_throws_is_the_catch_of_a_subject_whose_own_load_throws_ali
 /// qseqid slen"`, the row `qdn 200`; `-outfmt` 8, 9 and 12 and `"6 qseqid evalue"`, and 18, also
 /// with the prefetch on for 8, 9 and 12, which NCBI does not prefetch for) or the batch's scope at
 /// its prefetch holds a query of the id, which the prefetch skips (`-parse_deflines` of
-/// `pdb|1AB1|A` then `qdn`, `-outfmt 15`, rc 0). A call of the library whose formats each go on
-/// so (`["15", "5"]`, `["15", "8"]`) writes each as its run alone. LOSAT still refuses where a
-/// format of the call ends there (NCBI's default outfmt 6 exits 255, outfmt 0 exits 2; so
-/// `["15", "6"]` too), and where the prefetch of the batches of a format of the call runs and no
-/// query of its scope finds the id (`qdn` alone with outfmt 15: NCBI's prefetch stops the run, rc
-/// 2; so `["8", "15"]`, whose outfmt 15 prefetches by the other answer than outfmt 8's, and `["15",
-/// "8"]`).
+/// `pdb|1AB1|A` then `qdn`, `-outfmt 15`, rc 0). LOSAT still refuses where the
+/// format ends there (NCBI's default outfmt 6 exits 255, outfmt 0 exits 2), and where the batch's
+/// prefetch runs and no query of its scope finds the id (`qdn` alone with outfmt 15: NCBI's
+/// prefetch stops the run, rc 2). deltablast has one format a run; `catch_sections` asks each of
+/// those that it is given, as the sets of several here.
 #[test]
 fn a_domain_section_hit_whose_db_load_throws_is_the_catch_where_every_format_catches_it() {
     use crate::blastinput::app::Program;
@@ -3553,9 +3551,7 @@ fn a_domain_section_hit_whose_db_load_throws_is_the_catch_where_every_format_cat
     );
     // The section's answer, by the call's `-outfmt` values (`outfmts`, as `search_delta_batch`
     // gives each to `LoaderAnswers`), `PRE_FETCH_SEQS_LIMIT` (`limit`: `Some(0)`, no prefetch;
-    // `None`, the prefetch of the batches of each format that NCBI prefetches for runs: the
-    // call's, its first format's, and those of its later formats that prefetch by the other
-    // answer, `FormatBatches`), the batch's scope at its prefetch and whether the report is the
+    // `None`, the prefetch of the first format's batches where NCBI prefetches for it), the batch's scope at its prefetch and whether the report is the
     // batch's last: the number of subjects shown and the caught ranks.
     let shown = |outfmts: &[&str], limit: Option<i32>, scope: &QueryIndex, last_report: bool| {
         let answers = std::sync::Mutex::new(LoaderAnswers::default());
@@ -3579,14 +3575,13 @@ fn a_domain_section_hit_whose_db_load_throws_is_the_catch_where_every_format_cat
         let batches_of =
             |format| shared::BatchPrefetch::at(limit, format, 1, 0, &[], (|_| 0, |_| false));
         let prefetch = batches_of(formats[0]);
-        let other = shared::FormatBatches::of(&formats, limit, batches_of);
         let mut loads = Vec::new();
         titles
             .section_shown(
                 &hit_lists,
                 (&domain, &main),
                 &mut loads,
-                (&answers, (&prefetch, other.other())),
+                (&answers, &prefetch),
                 (last_report, &|| scope.clone()),
             )
             .map(|(records, caught)| (records.len(), caught))
@@ -3646,7 +3641,6 @@ fn a_domain_section_hit_whose_db_load_throws_is_the_catch_where_every_format_cat
         (&["15"][..], None, &none),
         (&["6 qseqid evalue"][..], None, &none),
         (&["15", "8"][..], None, &none),
-        (&["8", "15"][..], None, &none),
     ] {
         let words = shown(outfmts, limit, scope, true).unwrap_err().to_string();
         assert!(
@@ -3725,7 +3719,7 @@ fn a_domain_section_hit_that_the_scope_finds_as_a_query_is_no_domain_load() {
                 &hit_lists,
                 (&domain, &main),
                 &mut loads,
-                (&answers, (&prefetch, None)),
+                (&answers, &prefetch),
                 (true, &QueryIndex::default),
             )
             .unwrap();

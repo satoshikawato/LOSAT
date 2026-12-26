@@ -4767,6 +4767,7 @@ fn check_refuses_a_later_own_record_where_the_first_lookup_finds_several_queries
                     other_batches: Some(OtherBatches {
                         record: &other,
                         letters: &letters,
+                        load_throws: &|_, _| false,
                     }),
                 },
                 "BLASTP",
@@ -9693,6 +9694,7 @@ fn check_lets_a_later_batchs_query_through_where_it_is_the_sequences_own_record(
                 other_batches: later.then_some(OtherBatches {
                     record,
                     letters: &letters,
+                    load_throws: &|_, _| false,
                 }),
             },
             "BLASTP",
@@ -9826,6 +9828,7 @@ fn check_keeps_the_refusal_of_a_later_batchs_query_found_weakly() {
                 other_batches: Some(OtherBatches {
                     record: &other,
                     letters: &letters,
+                    load_throws: &|_, _| false,
                 }),
             },
             "BLASTP",
@@ -9855,6 +9858,7 @@ fn check_keeps_the_refusal_of_a_later_batchs_query_found_weakly() {
     let other = Some(OtherBatches {
         record: &whole,
         letters: &stored,
+        load_throws: &|_, _| false,
     });
     let lets = |found, batch| {
         own_record_of_another_batch(Named::Database(&oid), (&own, 1), (found, batch), other)
@@ -9941,6 +9945,7 @@ fn check_lets_an_earlier_batchs_query_through_where_it_is_the_sequences_own_reco
                 other_batches: other.then_some(OtherBatches {
                     record: &held,
                     letters: &letters,
+                    load_throws: &|_, _| false,
                 }),
             },
             "BLASTP",

@@ -39,7 +39,8 @@ impl ProfileList {
     // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1328-1364
     /// The profiles that the run of `args` names in the bytes `list` of its `-in` list; `None`
     /// where the run stops before it opens the first: a list without names, `-dbtype cobalt`, and
-    /// with `-dbtype rps` a `-max_smp_vol` that gives no volume or a `-scale` out of range.
+    /// with `-dbtype rps` a `-max_smp_vol` that gives no volume or a first volume without profiles
+    /// (1), or a `-scale` out of range.
     pub(crate) fn of(args: &Args, list: &[u8]) -> Option<Self> {
         if refusal(args).is_some() {
             return None;
@@ -52,7 +53,13 @@ impl ProfileList {
             )),
             OpMode::Rps => {
                 let count = i32::try_from(names.len()).ok()?;
-                volume_count(count, args.integer("max_smp_vol")?).filter(|&count| count > 0)?;
+                // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1336-1349,1200-1203
+                // The first volume takes `count / volumes` profiles: with more volumes than profiles
+                // (`-max_smp_vol 1`) none, which ends the run ("Empty database").
+                let volumes = volume_count(count, args.integer("max_smp_vol")?)?;
+                if volumes <= 0 || volumes > count {
+                    return None;
+                }
                 scale_factor(args.double("scale")?).ok()?;
                 None
             }
@@ -67,7 +74,7 @@ impl ProfileList {
 
     /// Whether the run opens a profile that `is_log` finds to be the file of its `-logfile`. A
     /// name that is not there counts where the run reaches it: the log is then made there, and
-    /// read. The files before it are read only once a name is found.
+    /// read. The files before it and `-taxid_map` are read only once a name is found.
     pub(crate) fn opens(&self, is_log: impl Fn(&Path) -> bool) -> bool {
         let Some(index) = self
             .names
@@ -82,7 +89,7 @@ impl ProfileList {
             && self.names[..index].iter().all(|name| self.goes_on(name))
     }
 
-    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1376-1404,1516-1545
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1376-1403,1516-1565,1752-1818
     /// Whether the run goes on after it has read the profile `name`: the file is there, reads as a
     /// profile and passes `x_CheckInputScoremat`, and with `-dbtype delta` `x_CheckDelta`.
     fn goes_on(&self, name: &[u8]) -> bool {
@@ -101,7 +108,7 @@ impl ProfileList {
 }
 
 /// Whether `Init` reads the file `name` of `-taxid_map` to its end. The standard input, a pipe or
-/// a device, which the run reads once, is not read here: it counts as read.
+/// a device, which the run reads once, is not read here: it counts as read, and so does a folder.
 fn taxid_map_reads(name: &OsStr) -> bool {
     if name == "-" {
         return true;

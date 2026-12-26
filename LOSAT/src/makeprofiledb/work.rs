@@ -916,7 +916,7 @@ fn read_error_to_run_error(
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1374-1379,1519-1524
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1376-1382,1518-1524
 /// The path of the profile `filename`, which must be a file (`CFile::Exists`).
 pub(super) fn profile_path(filename: &[u8]) -> Result<PathBuf, RunError> {
     let path = path_from_bytes(filename);

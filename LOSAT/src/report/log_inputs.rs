@@ -1640,8 +1640,8 @@ enum ListFile {
 // checked; `getline` ends at the stream's first failure (on Linux a folder opens and reads
 // nothing; elsewhere it does not open).
 /// The bytes of the list file `value` of `-dblist_file`, or of makeprofiledb's `-in`, as the run
-/// reads them (`ncbi_app::files::open_input_file`, the bytes before a read fails): those of a regular file
-/// or of a folder, which a second reading finds as the run does.
+/// reads them (`ncbi_app::files::open_input_file`, the bytes before a read fails): those of a
+/// regular file or of a folder, which a second reading finds as the run does.
 fn list_file_bytes(value: Option<&[u8]>) -> Result<Vec<u8>, ListFile> {
     let value = value.unwrap_or_default();
     if value == b"-" {
@@ -1680,9 +1680,10 @@ fn opens_to_read(_path: &Path, _metadata: &std::fs::Metadata) -> bool {
 }
 
 /// Whether any path in `candidates` refers to the same file (or missing target) as any input in
-/// `inputs`: its files, the profiles of its list, the files of its databases, the taxonomy files that the run looks for
-/// along the search path (`seqdb::taxdb::read_paths`, line WQA D35) and its MegaBLAST index. The
-/// walk of the run's directory that this makes (`RunInputs::walk`) goes to `walked`.
+/// `inputs`: its files, the profiles of its list, the files of its databases, the taxonomy files
+/// that the run looks for along the search path (`seqdb::taxdb::read_paths`, line WQA D35) and its
+/// MegaBLAST index. The walk of the run's directory that this makes (`RunInputs::walk`) goes to
+/// `walked`.
 fn matches_any_input(
     program: &str,
     candidates: &[LogTarget],

@@ -2032,6 +2032,8 @@ fn makeprofiledb_reads_the_profiles_of_its_list_up_to_its_first_stop() {
     for name in ["a.smp", "b.smp", "c.smp"] {
         std::fs::copy(fixtures.join("pc.smp"), dir.join(name)).unwrap();
     }
+    std::fs::copy(fixtures.join("z_l2p31.smp"), dir.join("columns.smp")).unwrap();
+    std::fs::copy(fixtures.join("c1.smp"), dir.join("delta.smp")).unwrap();
     std::fs::write(dir.join("text.smp"), b"no profile\n").unwrap();
     let list = dir.join("l.lst");
     let line = |list: &std::path::Path, extra: &[&str]| -> Vec<OsString> {
@@ -2044,13 +2046,20 @@ fn makeprofiledb_reads_the_profiles_of_its_list_up_to_its_first_stop() {
     let rps: &[&str] = &["-dbtype", "rps"];
     // The names of the list, the options, and the files that the run opens and does not open.
     #[rustfmt::skip]
-    let rows: [(&[&str], &[&str], &[&str], &[&str]); 8] = [
+    let rows: [(&[&str], &[&str], &[&str], &[&str]); 12] = [
         (&["a.smp", "b.smp"], rps, &["a.smp", "b.smp"], &["c.smp"]),
         (&["a.smp", "text.smp", "c.smp"], rps, &["a.smp", "text.smp"], &["c.smp"]),
         // A name that is not there: the log is made there, and read.
         (&["a.smp", "new.smp", "c.smp"], rps, &["a.smp", "new.smp"], &["c.smp"]),
-        // The first pass of `-dbtype delta` comes before the count of the volumes.
-        (&["a.smp"], &["-dbtype", "delta", "-max_smp_vol", "0"], &["a.smp"], &[]),
+        // A profile that fails `x_CheckInputScoremat`, and one that is not binary.
+        (&["columns.smp", "c.smp"], rps, &["columns.smp"], &["c.smp"]),
+        (&["a.smp", "c.smp"], &["-binary"], &["a.smp"], &["c.smp"]),
+        // The first pass of `-dbtype delta` comes before the count of the volumes, and ends at a
+        // profile without the fields of `x_CheckDelta`.
+        (&["a.smp", "c.smp"], &["-dbtype", "delta", "-max_smp_vol", "0"], &["a.smp"], &["c.smp"]),
+        (&["delta.smp", "c.smp"], &["-dbtype", "delta"], &["delta.smp", "c.smp"], &[]),
+        // As many volumes as profiles and one more: the first takes none.
+        (&["a.smp"], &["-dbtype", "rps", "-max_smp_vol", "1"], &[], &["a.smp"]),
         (&["a.smp"], &["-dbtype", "rps", "-max_smp_vol", "0"], &[], &["a.smp"]),
         (&["a.smp"], &["-dbtype", "cobalt"], &[], &["a.smp"]),
         (&["a.smp"], &["-dbtype", "rps", "-dryrun"], &[], &["a.smp"]),

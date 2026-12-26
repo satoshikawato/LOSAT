@@ -18,8 +18,8 @@ FS_NOTE points or more, so that it stays readable at the width of a README. LOSA
 BLAST+ grey; in Figures 3 and 7, where the marker's shape is the mode, BLAST+ is open and dashed.
 
 Writes benchmarks/v0.2.0/figures/ and mirrors the exact PNG bytes to docs/manual/src/images/.
-Deterministic bytes require Matplotlib 3.10.3, NumPy 2.2.5, Pillow 13.0.0 and the Lato 2.015 font (falls back to
-Liberation Sans / DejaVu Sans when Lato is unavailable).
+The same pixels need Matplotlib 3.10.3, NumPy 2.2.5, Pillow 13.0.0 and the Lato 2.015 font (falls back to Liberation
+Sans / DejaVu Sans when Lato is unavailable).
 """
 
 from __future__ import annotations
@@ -821,6 +821,7 @@ def render_fig7(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
         ok = [r for r in crow if r["status"] == "ok"]
         caps = [r for r in crow if r["status"] == "timeout"]
         killed = [r for r in crow if r["status"] == "killed"]
+        killed_at = [r["limit_gib"] for r in killed]
         ys = [num(r, "wall_s") for r in ok] + [num(r, "time_cap_s") for r in caps]
         lo_l, hi_l = math.log10(min(ys)), math.log10(max(ys))
         span = max(hi_l - lo_l, 0.6)
@@ -866,7 +867,7 @@ def render_fig7(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
                 if r["status"] == "ok" and (text := fig7_setting(r)):
                     labels.append((x, num(r, "wall_s"), text, beside[arm]))
                 elif r["status"] == "killed":
-                    dx = -0.13 if arm == "losat" else 0.13  # both programs killed at one limit stay apart
+                    dx = 0.0 if killed_at.count(r["limit_gib"]) == 1 else -0.13 if arm == "losat" else 0.13  # two crosses stay apart
                     ax.plot([x + dx], [FIG7_BAND / 2.0], transform=ax.get_xaxis_transform(), ls="none", marker="x", ms=6.5, mew=1.7,
                             color=lo_c if arm == "losat" else nc_c, zorder=style[arm]["zorder"])
                     marks.append(ax.get_xaxis_transform().transform((x + dx, FIG7_BAND / 2.0)))
@@ -878,7 +879,7 @@ def render_fig7(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
                     base = ax.transData.transform((x, cap))
                     lines.append((base + (0, 4.5 * fig.dpi / 72.0), base + (0, 15 * fig.dpi / 72.0)))
                     marks.append(base)
-                    labels.append((x, cap, fmt_cap(cap), [(7, 0, "left", "center"), (-7, 0, "right", "center"), (0, 17, "center", "bottom")]))
+                    labels.append((x, cap, ", ".join(filter(None, (fig7_setting(r), fmt_cap(cap)))), [(7, 0, "left", "center"), (-7, 0, "right", "center"), (0, 17, "center", "bottom")]))
         fig7_place(ax, labels, marks, lines, theme)
         panel_title(ax, "abcdefghi"[ci], mode, theme, pad=8 + FS_NOTE * 1.45)
         ax.annotate(sub, (0, 1), xycoords="axes fraction", xytext=(0, 5), textcoords="offset points", ha="left", va="bottom",
@@ -917,8 +918,9 @@ def render_fig7(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
         ax.remove()
     handles = [Line2D([], [], color=lo_c, lw=1.8, label="LOSAT (filled)"), Line2D([], [], color=nc_c, lw=1.4, ls=(0, (4, 2)), label="BLAST+ (open)"),
                *(key(mk, theme["muted"], ", ".join(dict.fromkeys(ms)), ms=6.0) for mk, ms in sorted(drawn.items(), key=lambda kv: list(MODE_MARKER.values()).index(kv[0]))),
-               key("x", theme["ink2"], "killed at every setting tried", ms=6.5, mew=1.7),
-               Line2D([], [], ls="none", marker="$\u2191$", ms=9.0, color=theme["ink2"], label="stopped at the time cap")]
+               key("x", theme["ink2"], "killed at every setting tried", ms=6.5, mew=1.7)]
+    if any(r["status"] == "timeout" for r in rows):
+        handles.append(Line2D([], [], ls="none", marker="$\u2191$", ms=9.0, color=theme["ink2"], label="stopped at the time cap"))
     fig.legend(handles=handles, loc="upper left", bbox_to_anchor=(slot.x0, slot.y1 + 0.02), frameon=False, fontsize=FS_NOTE,
                labelcolor=theme["ink"], handlelength=1.8, handletextpad=0.5, borderaxespad=0.0, labelspacing=0.35)
     forms = sorted({r["form"] for r in rows if r["form"] not in ("", "whole")}, key=lambda f: int(f.split()[0]))

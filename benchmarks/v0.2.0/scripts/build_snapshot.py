@@ -1914,8 +1914,8 @@ def build_memory_limit(rounds: list[list[MlRun]], label: str) -> list[dict[str, 
     """One row per case x program x limit tried in round 1 (limit_gib "none": no limit). Setting = (threads, form). The
     chosen setting: the shortest median wall time over the finished runs of every round, among the settings that
     finished in round 1; wall_s, n_runs and the memory columns are its medians. status ok: a setting finished; killed:
-    none did, the OOM killer ended every try; timeout: none did and a try reached the time cap (time_cap_s, the longest
-    such try). tried: round 1's tries in order. failed_repeats / failed_repeat_runs: later-round runs (of any setting)
+    none did, the OOM killer ended every try; timeout: none did and a try reached the time cap (time_cap_s, threads and
+    form: the longest such try). tried: round 1's tries in order. failed_repeats / failed_repeat_runs: later-round runs (of any setting)
     that did not finish. same_output: every finished run of the row has the reference's output (_ml_reference)."""
     finished = {_ml_key(r) for r in rounds[0] if r["result"] == "ok"}
     if stray := sorted(str(_ml_key(r)) for rnd in rounds[1:] for r in rnd if _ml_key(r) not in finished):
@@ -1956,8 +1956,10 @@ def build_memory_limit(rounds: list[list[MlRun]], label: str) -> list[dict[str, 
                             if any(key not in r for r in done[best]):
                                 sys.exit(f"{ctx}: a finished run has no {key}")
                             rec[col] = _fmt(statistics.median(float(r[key]) for r in done[best]), ML_MIB_DP)
-                elif caps := [int(float(r["wall_s"])) for r in tries if str(r["result"]).startswith("timeout_")]:
-                    rec.update(status="timeout", time_cap_s=max(caps))
+                elif caps := [r for r in tries if str(r["result"]).startswith("timeout_")]:
+                    last = max(caps, key=lambda r: float(r["wall_s"]))
+                    rec.update(status="timeout", time_cap_s=int(float(last["wall_s"])), threads=last["threads"],
+                               form=f"{last['parts']} parts" if last["parts"] else "whole")
                 elif all(r["result"] == "killed" for r in tries):
                     rec["status"] = "killed"
                 else:
@@ -2065,6 +2067,11 @@ def write_only(ap: argparse.ArgumentParser, args: argparse.Namespace, base: Path
             checksums.pop(s["input"], None)
     checksums.update(collect_input_checksums(files, base))
     sources[name] = [{"input": sanitize_input_key(p, base), "build": label} for p in files]
+    for t in ("memory_limit.tsv", "whole_tool_memory_limit.tsv"):  # a full build has these two last, in this order
+        if t in sources:
+            sources[t] = sources.pop(t)
+            for s in sources[t]:
+                checksums[s["input"]] = checksums.pop(s["input"])
     write_tsv(args.out / name, fields, rows)
     meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     print(f"Wrote {args.out / name} ({len(rows)} rows) and its metadata.json entries")

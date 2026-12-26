@@ -103,12 +103,14 @@ impl Inputs {
         }
     }
 
-    /// One tblastx search on standard output (`-outfmt 6`); returns the report.
-    fn tblastx(&self, threads: u32, switches: &[(&str, &str)]) -> Vec<u8> {
+    /// One tblastx search on standard output (`-outfmt 6`); returns the report and the records
+    /// resolved with the table and letter by letter (`[X_STATS] TBXRESOLVE table= letters=`).
+    fn tblastx(&self, threads: u32, switches: &[(&str, &str)]) -> (Vec<u8>, [u64; 2]) {
         let mut variables = switches.to_vec();
         // The command line searches its records packed (`LOSAT_X_TBXSTORE`); `=0` keeps them, as
         // `run_local` does, and their frames are the ones this switch makes.
         variables.push(("LOSAT_X_TBXSTORE", "0"));
+        variables.push(("LOSAT_X_STATS", "1"));
         let output = losat(&variables)
             .arg("tblastx")
             .arg("-query")
@@ -124,7 +126,19 @@ impl Inputs {
             "{switches:?} threads {threads}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
-        output.stdout
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let line = stderr
+            .lines()
+            .find_map(|line| line.strip_prefix("[X_STATS] TBXRESOLVE "))
+            .unwrap_or_else(|| panic!("no record was resolved from its letters: {stderr}"));
+        let resolved = ["table=", "letters="].map(|key| {
+            line.split_whitespace()
+                .find_map(|field| field.strip_prefix(key))
+                .unwrap_or_else(|| panic!("no {key} in {line}"))
+                .parse()
+                .expect("a count")
+        });
+        (output.stdout, resolved)
     }
 }
 
@@ -140,7 +154,7 @@ impl Drop for Inputs {
 fn the_table_walk_gives_the_same_report() {
     let inputs = Inputs::new("same");
     for threads in [1, 2] {
-        let off = inputs.tblastx(threads, &[OFF]);
+        let (off, off_resolved) = inputs.tblastx(threads, &[OFF]);
         let text = String::from_utf8_lossy(&off);
         for subject in ["mela", "pemo"] {
             assert!(
@@ -149,7 +163,15 @@ fn the_table_walk_gives_the_same_report() {
                 "threads {threads}: no hit in {subject}"
             );
         }
-        let report = inputs.tblastx(threads, &[]);
+        assert!(
+            off_resolved[0] == 0 && off_resolved[1] > 0,
+            "threads {threads}: =0's walk: {off_resolved:?}"
+        );
+        let (report, resolved) = inputs.tblastx(threads, &[]);
+        assert!(
+            resolved[0] > 0 && resolved[1] == 0,
+            "threads {threads}: the default's walk: {resolved:?}"
+        );
         assert_eq!(report, off, "threads {threads}: against =0");
     }
 }

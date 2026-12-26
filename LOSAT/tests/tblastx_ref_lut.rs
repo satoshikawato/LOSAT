@@ -6,10 +6,10 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:356-360
 //! The table must be the same, so the report must be: the tests run the reference frame loop
 //! (`LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS=1`, whose gate sends every batch to the frame loop at any
-//! threshold and thread count) and compare the report with the switch (the default; the in-place
-//! builder declines no matrix or word size, a unit test of `x_lut_direct.rs`) against the report
-//! with `LOSAT_X_TBXLUT=0`, at the default threshold (13) and at 11 at one, four, eight and sixteen
-//! threads, and at `+inf` (NCBI's INT_MIN: every word enters every cell it can) at one thread; and
+//! threshold and thread count) and compare the report with the switch (the default; a unit
+//! test of `x_lut_direct.rs` shows that the in-place builder declines none of three matrices at
+//! word sizes 2 to 4) against the report with `LOSAT_X_TBXLUT=0`, at the default threshold (13) and
+//! at 11 at one, four, eight and sixteen threads, and at `+inf` (NCBI's INT_MIN: every word enters every cell it can) at one thread; and
 //! on the default path, where the unit path builds its own tables and the switch acts only on a
 //! batch the guard or `LOSAT_X_PAIRPARGATE` sends back.
 
@@ -222,10 +222,20 @@ fn the_one_hit_loop_reports_the_same_at_other_word_sizes_and_matrices() {
         &["-window_size", "0", "-matrix", "BLOSUM45"][..],
     ] {
         for threads in [1, 4] {
-            let (base, _) = tblastx_with(&query, &subject, options, threads, &[SWITCH_OFF]);
+            let (base, base_stats) =
+                tblastx_with(&query, &subject, options, threads, &[SWITCH_OFF]);
             assert!(!base.is_empty(), "{options:?}: no hits to compare");
-            let (with, _) = tblastx_with(&query, &subject, options, threads, &[]);
+            let (with, with_stats) = tblastx_with(&query, &subject, options, threads, &[]);
             assert_eq!(base, with, "LOSAT_X_TBXLUT, {options:?}, threads {threads}");
+            // Both runs took the reference frame loop, whose table the switch builds.
+            for stats in [&base_stats, &with_stats] {
+                let [units, fallback_gate] = pair_par(stats);
+                assert_eq!(
+                    (units, fallback_gate >= 1),
+                    (0, true),
+                    "{options:?} threads {threads}: the frame loop:\n{stats}"
+                );
+            }
         }
     }
     std::fs::remove_dir_all(&dir).ok();

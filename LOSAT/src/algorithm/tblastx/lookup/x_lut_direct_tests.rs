@@ -257,7 +257,7 @@ fn tblastx_and_tblastn_tables_of_other_matrices_and_word_lengths_equal_the_chain
                 // No rule of its own (LOSAT_X_TBXLUT): the direct builder declines none of them.
                 assert!(
                     x_tbx_build_direct(
-                        prepared_w(&queries, matrix, word_length),
+                        x_bp_prepared_query(&queries, TableWords::All, true, matrix, word_length),
                         threshold,
                         matrix,
                         word_length

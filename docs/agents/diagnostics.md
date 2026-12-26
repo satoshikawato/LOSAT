@@ -4052,7 +4052,8 @@ Rebuilding less:
   blast_objmgr_tools.cpp:441-450), so the draws and the bases are those of the letter-by-letter walk (a lib test
   compares every cell of the table with the resolve and every frame of both walks). Class always, with no rule of
   its own (since #2430; `LOSAT_X_REACH` no longer records it): a record of A, C, G and T only copies its letters on
-  either side, and a `-db` sequence is read from its stored codes.
+  either side, and a `-db` sequence is read from its stored codes. With `LOSAT_X_STATS` the run prints the records
+  resolved each way: `[X_STATS] TBXRESOLVE table= letters=`.
   Found by the gate-gap audit's `-subject` packing item (line G, 2026-10-24): with the fruit fly genome FASTA as
   `-subject`, `translate` took 2.31 s against 0.91 s for the same genome as `-db` (`LOSAT_TIMING`, 3 transcripts,
   one thread), and `resolve_ncbi4na_base` plus its caller were 15 % of the cycles. Measured on the workstation
@@ -7820,7 +7821,8 @@ Scheduling (each value computed by one thread with the original function; order 
   grow in step and the dead blocks are never reused. Diagnostics mode keeps the chain builder; every other full
   table is built in place (class always since #2430, not recorded by `LOSAT_X_REACH`).
   `LOSAT/tests/tblastx_ref_lut.rs` compares reports with and without the switch; a unit test of `x_lut_direct.rs`
-  compares the table with the chain builder's field by field and checks that the direct builder declines no matrix or word size.
+  compares the table with the chain builder's field by field and checks that the
+  direct builder declines none of three matrices at word sizes 2 to 4.
   Another matrix than BLOSUM62 or another word size than 3 (item X2e of line RG, 2026-11-14; before, those tables
   always took the chain builder): TBLASTN's builders without chains (`backbone.rs` `x_table_without_chains`: the lean
   build, no neighbour memo kept after it, and for `-word_size 4` the joint builder of 32-bit indices, one task).

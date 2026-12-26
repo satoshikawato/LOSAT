@@ -7411,7 +7411,15 @@ fn search_query_batch<S: TbxScore>(
     // or on this one (`subject_loop::run_subject_loop`).
     subject_loop::run_subject_loop(
         &subject_loop::SubjectLoop {
+            #[cfg(all(
+                feature = "parallel",
+                any(not(target_arch = "wasm32"), feature = "wasm-threads")
+            ))]
             use_parallel,
+            #[cfg(all(
+                feature = "parallel",
+                any(not(target_arch = "wasm32"), feature = "wasm-threads")
+            ))]
             use_serial_scan_chunks,
             subjects,
             #[cfg(all(

@@ -209,7 +209,15 @@ fn x_fetch_keeps(
 
 /// What `run_subject_loop` reads.
 pub(super) struct SubjectLoop<'a, S> {
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
     pub(super) use_parallel: bool,
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
     pub(super) use_serial_scan_chunks: bool,
     pub(super) subjects: Subjects<'a>,
     #[cfg(all(
@@ -254,7 +262,15 @@ where
     F: Fn(&mut WorkerState<S>, usize) + Sync + Send,
 {
     let &SubjectLoop {
+        #[cfg(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        ))]
         use_parallel,
+        #[cfg(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        ))]
         use_serial_scan_chunks,
         subjects,
         #[cfg(all(

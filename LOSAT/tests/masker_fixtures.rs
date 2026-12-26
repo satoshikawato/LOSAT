@@ -3009,6 +3009,84 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "database sequence without parsed Seq-ids",
     },
+    // A -subject Bioseq's own definition lines of which a part of the report writes other bytes
+    // than of the Bioseq: outfmt 0's heading several lines (d74_otw, d74_ol2) or another title
+    // (d74_xe1); the description line another id (d74_d1; d74_ol2o, by a use_this_seqid list),
+    // whose title NCBI asks its servers for, another GI with -show_gis (d74_ogi), a link with the
+    // line's taxid (d74_olt), or a set with a line without a Seq-id (d74_one).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_otw_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "with definition lines of its own",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_ol2_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "with definition lines of its own",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_xe1_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "with definition lines of its own",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_d1_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "with definition lines of its own",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_ol2o_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "with definition lines of its own",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_ogi_1g",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "with definition lines of its own",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_olt_1hu",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "with definition lines of its own",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_one_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "with definition lines of its own",
+    },
+    // The same of a Bioseq whose title LOSAT does not make (d74_u1).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_u1_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "with definition lines of its own",
+    },
     // -outfmt 18 titles an untitled line by its Bioseq, whose Seq-table NCBI's generator reads: it
     // may throw there (in/d74_ot1.asn: the columns stay narrow) or not (in/d74_u1.asn,
     // in/d74_u5.asn).

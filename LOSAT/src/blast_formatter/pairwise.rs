@@ -30,8 +30,9 @@ use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
     database_load, formatter_matrix, load_texts_of, prefetch_object, prefetches, read_bioseq,
     read_bioseq_map, row_keys, BioseqKey, BioseqRecords, LetterCache, LetterEnd, LinesRead,
-    LoadsAt, ObjectInputs, QueryEntry, QueryLetters, QueryLookups, ReportSink, ScopeBioseqs,
-    ScopeInputs, ShownIds, SubjectRead, SubjectSource, Subjects, TitlesRead, UNREAD_DEFLINES,
+    LoadsAt, ObjectInputs, OwnLines, QueryEntry, QueryLetters, QueryLookups, ReportSink,
+    ScopeBioseqs, ScopeInputs, ShownIds, SubjectRead, SubjectSource, Subjects, TitlesRead,
+    UNREAD_DEFLINES,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -753,7 +754,7 @@ fn shown_sources(
         bool,
         Option<&Arc<crate::report::html_ids::HtmlLinks>>,
     ),
-) -> Result<(Vec<SourceShown>, OwnLines)> {
+) -> Result<(Vec<SourceShown>, Vec<OwnLines>)> {
     let (db, protein_subjects, taxdb_found, show_gis) = shows;
     let count = subjects.sources.len();
     // What the report reads of each shown subject's definition lines, found at the first ask
@@ -798,9 +799,6 @@ fn shown_sources(
     refuse_writer_groups(planned, &shown)?;
     Ok((shown, records.own_lines))
 }
-
-/// `BioseqRecords::own_lines`, by source index in order.
-type OwnLines = Vec<(usize, Option<crate::seqid::BlastDefline>)>;
 
 /// The Seq-aligns of a query's hit whose "use this seqid" lists NCBI's report reads, for the run
 /// (an index of `runs`) whose subject the hit shows.
@@ -855,7 +853,7 @@ const LISTS_DIFFER: &str = "a hit whose Seq-aligns carry different use_this_seqi
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4215-4315
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4735-4793
 /// Sets each query's `hit_lists`: the "use this seqid" lists that choose the definition lines
-/// of a hit's subject, a database sequence or a Bioseq with a line of its own (`own_lines`):
+/// of a hit's subject, a database sequence or a Bioseq with lines of its own (`own_lines`):
 /// - outfmt 0's heading takes the list of the Seq-align that it heads: the first of the hit, in
 ///   the display's order, whose display does not end before the heading (its scores do not read,
 ///   or the read of its letters throws: `unread`, `unread_queries`);
@@ -871,7 +869,7 @@ const LISTS_DIFFER: &str = "a hit whose Seq-aligns carry different use_this_seqi
 /// that LOSAT does not write, as those without a list are.
 fn plan_hit_lists(
     planned: &[PlannedQuery<'_>],
-    (sources, shown, own_lines): (&[SubjectSource], &[SourceShown], &OwnLines),
+    (sources, shown, own_lines): (&[SubjectSource], &[SourceShown], &[OwnLines]),
     (table, display): ((ReportSort, bool, usize), (usize, PairwiseView, bool)),
     every_hit: bool,
     (unread, unread_queries): (&UnreadRows, &[bool]),
@@ -1001,6 +999,24 @@ impl PlannedQuery<'_> {
         Err(refused(LISTS_DIFFER))
     }
 
+    /// Whether the description line of the hit `run` reads a "use this seqid" list, which
+    /// `lists_choose_lines` then asks: that of the hit's first Seq-align, under a sort (`sorts`)
+    /// any of its Seq-aligns'.
+    fn lists_description(&self, run: usize, sorts: bool) -> bool {
+        let start = self.align_s_idx.partition_point(|&at| (at as usize) < run);
+        let mut hit = (self.aligns.iter().zip(&self.align_s_idx).skip(start))
+            .take_while(|&(_, &at)| at as usize == run)
+            .take(if sorts { usize::MAX } else { 1 })
+            .map(|(align, _)| {
+                align.table_hsp_num().is_ok_and(|number| number != 0)
+                    && [ListReads::Table, ListReads::Scores]
+                        .iter()
+                        .all(|&reads| align.use_this_seq(reads).is_ok_and(|list| !list.is_empty()))
+            })
+            .peekable();
+        hit.peek().is_some() && hit.all(|listed| listed)
+    }
+
     /// Whether the lists `found` of a hit of the source `source` can change what the report
     /// writes, with the title of its description line (`describe`, of `plan_hit_lists`): refused
     /// where LOSAT does not write it.
@@ -1008,7 +1024,7 @@ impl PlannedQuery<'_> {
         &self,
         found: &mut HitLists,
         source: usize,
-        (sources, shown, own_lines): (&[SubjectSource], &[SourceShown], &OwnLines),
+        (sources, shown, own_lines): (&[SubjectSource], &[SourceShown], &[OwnLines]),
         describe: &dyn Fn(usize, &mut ParsedSubject) -> Result<()>,
     ) -> Result<bool> {
         let heading = self
@@ -1041,21 +1057,14 @@ impl PlannedQuery<'_> {
             }
         } else {
             // A Bioseq without lines of its own is written from its ids, whatever the list.
-            let Ok(own) = own_lines.binary_search_by_key(&source, |&(at, _)| at) else {
+            let Ok(own) = own_lines.binary_search_by_key(&source, |own| own.at) else {
                 return Ok(false);
             };
-            let Some(own) = &own_lines[own].1 else {
-                return Err(refused(UNREAD_DEFLINES));
-            };
-            let mut leaves_out = false;
-            for list in [&heading, &description] {
-                match crate::report::use_this_seq::shows(list, own) {
-                    Some(shows) => leaves_out |= !shows,
-                    None => return Err(refused(LIST_THROWS)),
-                }
-            }
-            if !leaves_out {
-                return Ok(false);
+            match own_lines[own].under_lists(&heading, &description) {
+                ListedLines::Unchanged => return Ok(false),
+                ListedLines::AsTheBioseq => {}
+                ListedLines::Throws => return Err(refused(LIST_THROWS)),
+                ListedLines::Others => return Err(refused(UNREAD_DEFLINES)),
             }
         }
         if differ {
@@ -2498,7 +2507,8 @@ impl<'a> HitReads<'a> {
 /// of the hits whose lines it extracts (`HitReads`, with `table` and `display` as there): the
 /// pairwise view's heading of a shown hit, the merged view of one whose row has a local id under
 /// `-html`, and the description line, by the Seq-align id of its hit: the first Seq-align's,
-/// under a sort any of the hit's. The heading and the description line count as written of a
+/// under a sort any of the hit's, or the list that this Seq-align carries
+/// (`PlannedQuery::lists_description`). The heading and the description line count as written of a
 /// `-subject` Bioseq shown in a hit that is not its first Seq-align's (`PlannedQuery::runs` past
 /// `hits`) and of every hit where each counts as shown (`every_hit`, a PSI-BLAST report:
 /// `refuse_shown_titles`).
@@ -2521,9 +2531,15 @@ fn shown_lines<'a>(
             described[run] = true;
         }
         let counted = if every_hit { 0 } else { pq.hits };
-        for run in counted..pq.runs.len() {
+        for (run, described) in described.iter_mut().enumerate().skip(counted) {
             lines[pq.runs[run] as usize].heading |= reads.pairwise;
-            described[run] = true;
+            *described = true;
+        }
+        for (run, described) in described.iter_mut().enumerate().take(pq.hits) {
+            if *described && pq.lists_description(run, table.0.sorts()) {
+                lines[pq.runs[run] as usize].listed = true;
+                *described = false;
+            }
         }
         let mut describe = |run: usize, id: &'a ParsedSeqId| {
             let ids = &mut lines[pq.runs[run] as usize].described;

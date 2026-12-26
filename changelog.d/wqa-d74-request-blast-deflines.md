@@ -14,14 +14,14 @@
   describes it by that id alone. The tabular formats read them only where a field asks for them (the `sall` ids, the
   taxonomy fields, the titles), as NCBI does. A set of no definition line is written as NCBI does: the Bioseq's own
   ids and title, in `-outfmt 5` an empty `Hit_id` and `No definition line`, and nothing in the organism report.
-  Refused, where LOSAT wrote the Bioseq's own ids and titles: `-outfmt 0` to `-outfmt 4` (they still write, as before,
-  the lines that give the Bioseq's own bytes in what the report reads of them: where a description line shows the
-  subject, one line of its Seq-ids and its title without a taxid, as NCBI's database reader makes a sequence's, and in
-  the `-outfmt 0` alignment heading only for ids other than `lcl|Subject_N` (and `gnl|BL_ORD_ID|N` without `-html`
-  unless `-show_gis` shows a GI, a versioned accession without a GI under `-html`); where only the `-html` alignment view of
-  `-outfmt 1` to `-outfmt 4` reads the lines' taxids, lines without a taxid and lines NCBI's reader throws on (taxid
-  0, by NCBI's catch); where LOSAT knows that no part reads them, which is not so in a PSI-BLAST archive nor for a
-  `-subject` Bioseq shown at a later Seq-align of its hit, any lines, which are not decoded), the organism report of
+  Refused, where LOSAT wrote the Bioseq's own ids and titles: `-outfmt 0` to `-outfmt 4` where a part of the report
+  writes other bytes of the lines than of the Bioseq: a description line whose line (that of the alignment's subject id
+  or of its `use_this_seqid` list, else the last) has another id, with `-show_gis` or `-html` another GI, or under
+  `-html` a link of `[LOCAL_ID] TOOL_URL` with a taxid, or a set with a line without a Seq-id; the `-outfmt 0`
+  alignment heading of several lines, another title, an id `lcl|Subject_N` (also `gnl|BL_ORD_ID|N` without `-html`
+  unless `-show_gis` shows a GI, and a versioned accession without a GI under `-html`); and either of a Bioseq whose
+  title LOSAT does not make (a PSI-BLAST archive's hits and a `-subject` Bioseq shown at a later Seq-align of its hit
+  count as shown in both). Also refused: the organism report of
   definition lines NCBI's reader cannot read, or of a line without a title whose Bioseq has a title that LOSAT does
   not make (a descriptor stated as NULL, the features of a Seq-table, or a Bioseq that LOSAT's makeblastdb refuses or
   ends at), the tabular fields that read
@@ -35,8 +35,8 @@
   all, as NCBI's does. A description line that such a list chooses has the id and the title of the listed line (the
   title of a query that has the listed id, as NCBI BLAST+ does).
   Archives with `use_this_gi` scores are written too, where LOSAT refused them, and `gi:N` scores choose lines, where
-  LOSAT ignored them. Refused, in archives edited by hand: such a list on a sequence of a database without parsed
-  Seq-ids in the pairwise formats, a hit whose description line and heading read different lists, and a list string that is
+  LOSAT ignored them. Refused, in archives edited by hand: such a list that does not name
+  the sequence of a database without parsed Seq-ids in the `-outfmt 0` heading, a hit whose description line and heading read different lists, and a list string that is
   no GI where NCBI BLAST+ converts it to one: in the description table, a heading, the sort of `-sorthits` and
   `-sorthsps`, and the tabular, XML and JSON formats, where LOSAT wrote the hit. The organism report leaves out the lines
   from such a string on, as NCBI BLAST+ does.

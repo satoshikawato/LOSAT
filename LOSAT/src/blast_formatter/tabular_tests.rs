@@ -2520,10 +2520,68 @@ fn definition_lines_are_refused_only_where_the_report_writes_other_bytes_of_them
         |titles| deflines_give_the_bioseqs_bytes(&own, &headed, &bioseq, titles, text);
     assert!(!gives_untitled(Some(&refused)) && !gives_untitled(None));
 
-    // `own_line`: the one line that a "use this seqid" list names as the Bioseq's Seq-ids.
-    let owned = |lines: &[BlastDefline], of: &[&str]| {
-        own_line(DeflineSet::from(lines.to_vec()), &line(of)).is_some()
+    // A description line that a "use this seqid" list chooses: the line is asked later, the
+    // Seq-ids of every line and the link's taxid here.
+    let listed = LinesRead {
+        listed: true,
+        ..LinesRead::default()
     };
-    assert!(owned(&[full], &s1) && owned(&gi_line, &with_gi));
-    assert!(!owned(&ref_line, &with_gi) && !owned(&lines, &s1));
+    assert!(gives(&lines, &listed, &s1, gis) && !gives(&lines, &listed, &s1, taxid_url));
+    assert!(!gives(&[line(&s1), line(&[])], &listed, &s1, text));
+}
+
+/// `OwnLines::under_lists`: which lines of a Bioseq's own the "use this seqid" lists of a hit's
+/// heading and description line leave, against the Bioseq's without and with the lists.
+#[test]
+fn own_lines_under_lists_are_the_bioseqs_or_refused() {
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    use crate::seqid::{BlastDefline, DeflineSet};
+    use ListedLines::{AsTheBioseq, Others, Throws, Unchanged};
+    let line = |texts: &[&str]| BlastDefline {
+        ids: texts
+            .iter()
+            .map(|text| {
+                seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {})
+                    .expect("a Seq-id")
+            })
+            .collect(),
+        ..BlastDefline::default()
+    };
+    let (gi, other) = (["gi|42", "ref|NP_000101.1|"], ["gb|AB000009.1|"]);
+    let under = |lines: &[&[&str]], of: &[&str], shows_gi, heading: &[&str], described: &[&str]| {
+        let own = OwnLines {
+            at: 0,
+            set: DeflineSet::from(lines.iter().map(|ids| line(ids)).collect::<Vec<_>>()),
+            bioseq: line(of),
+            shows_gi,
+        };
+        own.under_lists(heading, described)
+    };
+    let (named, unnamed, throws) = (["seqid:NP_000101.1"], ["seqid:XP_000999.1"], ["gi:abc"]);
+    for shows_gi in [false, true] {
+        // The first line that the description line's list names, of several.
+        for lines in [[&gi[..], &other[..]], [&other[..], &gi[..]]] {
+            assert_eq!(under(&lines, &gi, shows_gi, &[], &named), Unchanged);
+            let names_other = under(&lines, &gi, shows_gi, &[], &["seqid:AB000009.1"]);
+            assert_eq!(names_other, Others);
+        }
+        // Several lines under the heading's list.
+        let headed = under(&[&gi, &other], &gi, shows_gi, &named, &[]);
+        assert_eq!(headed, Others);
+        // One line: the heading's list keeps it or not.
+        assert_eq!(under(&[&gi], &gi, shows_gi, &named, &named), Unchanged);
+        assert_eq!(under(&[&gi], &gi, shows_gi, &unnamed, &[]), AsTheBioseq);
+        for (heading, described) in [(&throws[..], &[][..]), (&[][..], &throws[..])] {
+            assert_eq!(under(&[&gi], &gi, shows_gi, heading, described), Throws);
+        }
+    }
+    // A list that names no line: the last one's id without a GI.
+    let last = |lines: &[&[&str]], shows_gi| under(lines, &gi, shows_gi, &[], &unnamed);
+    assert_eq!(last(&[&other, &gi], false), Unchanged);
+    assert_eq!(last(&[&other, &gi], true), AsTheBioseq);
+    assert_eq!(last(&[&gi, &other], false), Others);
+    // The line's GI is not the Bioseq's.
+    assert_eq!(under(&[&gi], &gi[1..], false, &[], &named), Unchanged);
+    assert_eq!(under(&[&gi], &gi[1..], true, &[], &named), Others);
 }

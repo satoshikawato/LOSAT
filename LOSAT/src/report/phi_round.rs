@@ -225,7 +225,7 @@ pub(crate) fn write_phi_round_report(
                 None,
                 |s_idx| sections.label(group, s_idx),
                 &mut place,
-                sections.html_rows(&sections.parsed_of(group), group),
+                sections.html_rows(&sections.parsed_of(group)),
                 None,
             )?,
             None => write_empty_table(writer, report.num_descriptions)?,

@@ -3889,17 +3889,21 @@ fn a_domain_section_hit_whose_db_load_throws_is_the_catch_where_every_format_cat
 ///   `PRE_FETCH_SEQS_LIMIT=0 deltablast -db pdbdual -rpsdb pdbdualdomh -show_domain_hits -query
 ///   q_domh_dn.faa -outfmt "6 qseqid sseqid slen evalue"`: the second query's row `qdn pdb|1AB1|A
 ///   220 2.14e-150`, rc 0): OID 2 before the `Hit`, after it, in no section, and with the prefetch.
-/// - The same with the holder in `-db`: `pdbdualx`, whose OID 2 has the id alone.
+/// - The same with the holder in `-db`: `pdbdualmh`, whose OID 2 holds the id in its second
+///   definition line.
 /// - The main report's `Hit` (`domain_shown`) of `-db`'s dual record whose load by the domain
-///   database throws alike: the holder in the domain database (`pdbdualx` as such) and in `-db`;
+///   database throws alike: the holder in the domain database (`pdbdualmh` as such) and in `-db`;
 ///   and of the same record where the domain loader serves none (`pdbdualdomh`, `pdbdualdomn`) and
 ///   `-db`'s own load throws.
 /// - The domain section's `Hit` of the dual record that `-db` (`dlz/pg`) does not hold: the row
 ///   above again; and that of `pdbdomkh`, whose own load throws, so that a holder in `-db`, which
-///   NCBI's scope then does not ask, does not count (`pdbdualdom` with `pdbdualx`).
+///   NCBI's scope then does not ask, does not count (`pdbdualdom` with `pdbdualmh`).
 ///
 /// The catch stays where no other sequence holds the id (`pdbdualdomn`, `pdbdualdom`: the record
-/// that the lookup gives is no other holder; `dlz/dg`: nor is the `Hit`'s own record `lcl|777 ^A
+/// that the lookup gives is no other holder; `pdbdualx`, whose OID 2 has the id alone: the loader's
+/// lookup of its one id gives the dual record, whose load throws, so that no run loads it (NCBI
+/// BLAST+ 2.17.0, `-db pdbdualx -rpsdb pdbdualdomn`, OID 2's letters before the domain `Hit`'s
+/// query: `qdn Unknown 0 2.14e-150`, rc 0); `dlz/dg`: nor is the `Hit`'s own record `lcl|777 ^A
 /// gi|777`, which the loader does not serve for `gi|777`), and where the run loads no Bioseq
 /// (outfmt 8, `slen` alone, with no PSSM).
 #[test]
@@ -3920,7 +3924,8 @@ fn a_catch_is_refused_where_another_sequence_of_either_database_holds_its_id() {
         open_db("pdbdualdomn"),
         open_db("pdbdualdom"),
     );
-    let (main, main_held) = (open_db("pdbdual"), open_db("pdbdualx"));
+    let (main, main_held) = (open_db("pdbdual"), open_db("pdbdualmh"));
+    let main_unloaded = open_db("pdbdualx");
     let (throws_held, main_without) = (open_db("pdbdomkh"), open_db("../dlz/pg"));
     let (two_handles, main_gi) = (open_db("../dlz/dg"), open_db("../dlz/pg2"));
     // One query's hit list of the sequences `oids`, in their order.
@@ -4046,6 +4051,9 @@ fn a_catch_is_refused_where_another_sequence_of_either_database_holds_its_id() {
         let caught = section(&answers, (&alone, &main), &[2, 1], off).unwrap();
         assert_eq!(caught, [1], "{outfmt}");
         assert_eq!(main_report(&answers, (&alone, &main), outfmt).unwrap(), 0);
+        let answers = run(outfmt, false);
+        let caught = section(&answers, (&alone, &main_unloaded), &[1], off).unwrap();
+        assert_eq!(caught, [1], "{outfmt}");
         let answers = run(outfmt, false);
         assert_eq!(main_report(&answers, (&throws, &main), outfmt).unwrap(), 0);
     }
@@ -4208,7 +4216,7 @@ fn a_sequence_that_the_domain_database_serves_does_not_throw() {
         hits.update(BlastpHspList {
             oid,
             query_index: 0,
-            hsps: vec![test_hsp(0, 60)],
+            hsps: vec![test_hsp(oid, 60)],
             best_evalue: 1e-5,
         });
     }
@@ -4243,7 +4251,7 @@ fn a_sequence_that_the_domain_database_serves_does_not_throw() {
         hits.update(BlastpHspList {
             oid,
             query_index: 0,
-            hsps: vec![test_hsp(0, 60)],
+            hsps: vec![test_hsp(oid, 60)],
             best_evalue: 1e-5,
         });
         let mut hit_lists = vec![Some(hits)];

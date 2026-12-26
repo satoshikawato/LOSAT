@@ -966,10 +966,11 @@ fn tools_refuse_the_database_files_that_they_read() {
     #[cfg(unix)]
     {
         let fifo = dir.join("list.fifo");
-        crate::utils::test_dir::make_fifo(&fifo);
-        let from_fifo = piped(&fifo);
-        assert_refused("blastdb_aliastool", &from_fifo, &["made.nal"]);
-        assert_allowed("blastdb_aliastool", &from_fifo, &["v.nin"]);
+        if crate::utils::test_dir::make_fifo(&fifo) {
+            let from_fifo = piped(&fifo);
+            assert_refused("blastdb_aliastool", &from_fifo, &["made.nal"]);
+            assert_allowed("blastdb_aliastool", &from_fifo, &["v.nin"]);
+        }
     }
     // Review r5 L1: `-seqidlist` and `-taxidlist` restrict `-db` alone; with `-dblist` or
     // `-dblist_file` the run reads neither the list nor the lookups of its ids.

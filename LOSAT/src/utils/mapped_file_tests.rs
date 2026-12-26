@@ -43,8 +43,9 @@ fn a_path_that_is_not_a_regular_file_is_refused_before_it_is_opened() {
         assert!(MappedFile::open(&empty_dir).is_err());
     }
     let fifo = dir.join("fifo.loo");
-    crate::utils::test_dir::make_fifo(&fifo);
-    assert!(MappedFile::open(&fifo).is_err());
+    if crate::utils::test_dir::make_fifo(&fifo) {
+        assert!(MappedFile::open(&fifo).is_err());
+    }
     let sub = dir.join("dir.loo");
     std::fs::create_dir(&sub).unwrap();
     assert!(MappedFile::open(&sub).is_err());

@@ -1872,8 +1872,9 @@ fn run_creates_opens_an_existing_file_to_write_as_the_run_does() {
     #[cfg(unix)]
     {
         let fifo = dir.join("fifo.nal");
-        crate::utils::test_dir::make_fifo(&fifo);
-        assert!(super::run_creates(&fifo));
+        if crate::utils::test_dir::make_fifo(&fifo) {
+            assert!(super::run_creates(&fifo));
+        }
     }
     // RL4 item access-one-form (review 1, finding 5): the question is the `-logfile` check's one
     // form of whether `File::create` opens (`report::run_files::disk_can_create`), whose opening

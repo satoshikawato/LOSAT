@@ -372,9 +372,10 @@ fn a_log_target_answers_every_pair_as_the_old_formula() {
         symlink("sub", root.join("a/l_sub")).unwrap();
         symlink("e.fa", root.join("a/l_e")).unwrap();
         // A FIFO (an entry that is not a regular file, the same file as itself) and a link to it.
-        crate::utils::test_dir::make_fifo(&root.join("a/fifo"));
-        symlink("fifo", root.join("a/l_fifo")).unwrap();
-        paths.extend(["a/fifo", "a/l_fifo"].iter().map(|name| root.join(name)));
+        if crate::utils::test_dir::make_fifo(&root.join("a/fifo")) {
+            symlink("fifo", root.join("a/l_fifo")).unwrap();
+            paths.extend(["a/fifo", "a/l_fifo"].iter().map(|name| root.join(name)));
+        }
         symlink("loop2", root.join("a/loop1")).unwrap();
         symlink("loop1", root.join("a/loop2")).unwrap();
         // k0 -> k1 -> ... -> k40 -> k41 (missing): 40 links from k1, 41 from k0.
@@ -455,7 +456,9 @@ fn a_log_target_answers_every_pair_as_the_old_formula() {
         assert!(same("dirlink/t.fa", "a/t.fa"));
         assert!(!same("a/l_case", "b/t.fa"));
         assert!(same("a/k1", "a/k41"));
-        assert!(same("a/fifo", "a/l_fifo"));
+        if root.join("a/fifo").exists() {
+            assert!(same("a/fifo", "a/l_fifo"));
+        }
         assert!(!same("a/e.fa/t.fa", "a/t.fa"));
         assert!(!same("a/k0", "a/k41"));
         assert!(!same("a/loop1", "a/loop1"));

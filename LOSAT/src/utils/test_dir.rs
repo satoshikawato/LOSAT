@@ -75,19 +75,30 @@ pub(crate) fn link_a_directory_of_0_bytes(link: &std::path::Path) -> bool {
     }
 }
 
-/// Makes the named pipe `path`, which its owner may read and write. By the `mkfifo` command, as the
-/// tests of `LOSAT/tests` make theirs: rustix 1.1.6 has no `mkfifoat` on macOS, where a test that
-/// calls it stops the whole test binary from compiling.
+/// Makes the named pipe `path`, which its owner may read and write. `false`, with the reason
+/// printed, on macOS, where rustix 1.1.6 has no `mkfifoat` (a test then skips that case): a test
+/// that calls it there stops the whole test binary from compiling. Not by the `mkfifo` command, as
+/// the tests of `LOSAT/tests` make theirs: nothing under `LOSAT/src` starts another program
+/// (`LOSAT/tests/check_pure_rust_runtime_boundary.py`).
 ///
 /// The tests call this instead of `rustix::fs::mkfifoat`; `clippy.toml` refuses the latter.
 #[cfg(unix)]
-pub(crate) fn make_fifo(path: &std::path::Path) {
-    let made = std::process::Command::new("mkfifo")
-        .args(["-m", "600"])
-        .arg(path)
-        .status()
-        .expect("mkfifo");
-    assert!(made.success(), "mkfifo {}: {made}", path.display());
+pub(crate) fn make_fifo(path: &std::path::Path) -> bool {
+    #[cfg(not(target_vendor = "apple"))]
+    {
+        let mode = rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR;
+        #[allow(clippy::disallowed_methods)] // the one call, off macOS
+        rustix::fs::mkfifoat(rustix::fs::CWD, path, mode).unwrap();
+        true
+    }
+    #[cfg(target_vendor = "apple")]
+    {
+        eprintln!(
+            "skipped: no call that makes the named pipe {}",
+            path.display()
+        );
+        false
+    }
 }
 
 /// A directory of a test's files, `<temp_dir>/<name>`: made empty when it is made, and removed

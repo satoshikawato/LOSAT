@@ -210,9 +210,10 @@ fn a_file_that_is_not_a_regular_file_is_ncbis_error_of_its_map() {
             assert_eq!(error(), expected, "{name} of 0 bytes");
             std::fs::remove_file(&path).unwrap();
         }
-        crate::utils::test_dir::make_fifo(&path);
-        assert_eq!(error(), expected, "FIFO {name}");
-        std::fs::remove_file(&path).unwrap();
+        if crate::utils::test_dir::make_fifo(&path) {
+            assert_eq!(error(), expected, "FIFO {name}");
+            std::fs::remove_file(&path).unwrap();
+        }
         std::fs::rename(&kept, &path).unwrap();
     }
     assert!(CdProfileFiles::open(&base, "DELTABLAST").is_ok());

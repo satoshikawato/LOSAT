@@ -1630,7 +1630,18 @@ details > summary {
   flex-wrap: wrap;
 }
 
-.parameter-form .param-inline[data-kind='file'] .param-control > span:has(> .param-hint) {
+/* A file option's row outside Algorithm parameters (PSIBLAST's PHI pattern in Task Selection) wraps as it
+   does there: the box with its "?", or, when checked, the box and the file chosen beside it. In the one
+   column of `.param-control` the box and its "?" each took a line. */
+.param-row[data-kind='file'] .param-control {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+/* In either place the file's hint sentence and its "?" take a line of their own below the file. */
+.parameter-form .param-inline[data-kind='file'] .param-control > span:has(> .param-hint),
+.param-row[data-kind='file'] .param-control > span:has(> .param-hint) {
   flex: 1 0 100%;
 }
 
@@ -2236,7 +2247,15 @@ label.inline {
   margin: 0;
 }
 
+/* PHI-BLAST's round: a description table per pattern occurrence, one under the other (ResultsPanel). Each occurrence's
+   heading band stands apart from the table above it, which it touched. */
+.subject-table + .subject-table {
+  margin-top: 16px;
+}
+
 .result-notices .notice {
+  /* Its height is held as its box's (keep-in-place.ts). */
+  box-sizing: border-box;
   margin: 6px 0;
 }
 
@@ -2381,7 +2400,8 @@ label.inline {
 
 /* NCBI's order: #, Description, Max Score, Total Score, Query Cover, E value, Per. Ident, Length,
    Subject ID. Each column of numbers keeps its width in ch and grows to the widest of the values
-   listed (the chosen query and round, after the filters) and of its header's words (--w-<column>,
+   listed (the chosen query and round, after the filters; in a PHI-BLAST round, each table's own
+   pattern occurrence's subjects) and of its header's words (--w-<column>,
    measured by useColumnWidths), so that no number is cut (a fixed 4ch cut "1100", 8.25ch "4,641,652"). The Subject ID column is as wide as its longest value
    (--w-sseqid), within 10ch and 24ch, and starts 12 px further from the right-aligned lengths; the
    Description has the rest (W4b screen review L8). */

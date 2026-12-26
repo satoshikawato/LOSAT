@@ -1,0 +1,89 @@
+# Rows bp_ins1400_c2300_0 to bp_ins1900_c3050_2h (line WQA item D64-insreads, agent I-D64ins4 of ad-WQA-92, 2026-12-24, from the sweep of item D64-x5 by agent I-D64x5x of ad-WQA-84, 2026-12-23): NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine, every run under unshare -cn with BLAST_USAGE_REPORT=false, twice identical. The archives are those of rows bp_ins1400_c2300_1 to bp_ins1900_c3050_3 (cases.d/d64-x5.tsv). NCBI's display reads no letter past the cut in these views: the flat views (outfmt 0, 3 and 4) of bp_ins1400_c2300 read the letters of q1 in blocks that end before its 2300 letters and write the whole alignment, and with -num_alignments 0 read none of them; the anchored views (outfmt 1 and 2) of bp_ins1900_c3050 read the inserted stretch q1 100..1999 only for the lines that show it and write the whole group. LOSAT refused them before (exit 1).
+bp_ins1400_c2300_0	-archive in/bp_ins1400_c2300.asn -outfmt 0
+bp_ins1400_c2300_0h	-archive in/bp_ins1400_c2300.asn -outfmt 0 -html
+bp_ins1400_c2300_3	-archive in/bp_ins1400_c2300.asn -outfmt 3
+bp_ins1400_c2300_4	-archive in/bp_ins1400_c2300.asn -outfmt 4
+bp_ins1400_c2300_3h	-archive in/bp_ins1400_c2300.asn -outfmt 3 -html
+bp_ins1400_c2300_4h	-archive in/bp_ins1400_c2300.asn -outfmt 4 -html
+bp_ins1400_c2300_0a0	-archive in/bp_ins1400_c2300.asn -outfmt 0 -num_alignments 0
+bp_ins1400_c2300_0nd0a0	-archive in/bp_ins1400_c2300.asn -outfmt 0 -num_descriptions 0 -num_alignments 0
+bp_ins1900_c3050_2	-archive in/bp_ins1900_c3050.asn -outfmt 2
+bp_ins1900_c3050_1h	-archive in/bp_ins1900_c3050.asn -outfmt 1 -html
+bp_ins1900_c3050_2h	-archive in/bp_ins1900_c3050.asn -outfmt 2 -html
+# Rows bp_ins1900_d10_0 to bp_ins1900_d10_0a0 (line WQA item D64-insreads, probe P-D64insreads2a of ad-WQA-87, 2026-12-23; frozen by agent I-D64ins4 of ad-WQA-92, 2026-12-24): NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine, every run under unshare -cn with BLAST_USAGE_REPORT=false, twice identical. in/bp_ins1900_d10.asn is in/bp_ins1900_c3050.asn with the query Bioseq q1 a delta of three literals of its 3200 letters (../fasta/outfmt0/bf_ins.faa): 1000 letters, 100 letters of which its data holds the first 10, and 2100 letters. The anchored views read q1 0..99 and 2000..2099 before the group's lines (no read reaches the second literal) and the inserted q1 100..1999 for the line that shows it, whose read fails: NCBI writes the group's lines before that line (-line_length 50: two lines; 101: none) and goes on; the flat views read the inserted stretch first and write the heading alone (outfmt 0: the skip line); with -num_alignments 0 NCBI reads none of it. LOSAT refused the anchored views before (exit 1).
+bp_ins1900_d10_0	-archive in/bp_ins1900_d10.asn -outfmt 0
+bp_ins1900_d10_1	-archive in/bp_ins1900_d10.asn -outfmt 1
+bp_ins1900_d10_2	-archive in/bp_ins1900_d10.asn -outfmt 2
+bp_ins1900_d10_3	-archive in/bp_ins1900_d10.asn -outfmt 3
+bp_ins1900_d10_1h	-archive in/bp_ins1900_d10.asn -outfmt 1 -html
+bp_ins1900_d10_1L50	-archive in/bp_ins1900_d10.asn -outfmt 1 -line_length 50
+bp_ins1900_d10_1L101	-archive in/bp_ins1900_d10.asn -outfmt 1 -line_length 101
+bp_ins1900_d10_0a0	-archive in/bp_ins1900_d10.asn -outfmt 0 -num_alignments 0
+# Rows bn_cutq_c400_0a1 and bn_cutq_c400r_0a1s1 (line WQA item D64-insreads, agent I-D64ins5 of ad-WQA-92, 2026-12-24): NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine, every run under unshare -cn with BLAST_USAGE_REPORT=false, twice identical. in/bn_cutq_c400.asn is NCBI 2.17.0's search blastn -query ../fasta/outfmt0/bn_cutq_q.fna -db ../db_search/bn_cutq -parse_deflines -outfmt 11 (tests/db_search/README.md), edited: the first query q1's alignments dropped and q1's ncbi2na data cut from 101 bytes to 100 (400 letters; its length stays 402). The second query q2's hits are s1 (score 200) and lcl|q1 (score 194, q1 202..401), whose subject row NCBI reads from the query Bioseq q1 (a probe with q1's letters 300..303 changed shows them changed in that row); a display of that alignment reads q1's letters 400..401 from the byte past the data, which NCBI reads past the data and LOSAT refuses. -num_alignments 1 shows s1's alignment alone, whose display reads no letter of q1; in/bn_cutq_c400r.asn has q2's two Seq-aligns swapped, and -sorthits 1 sorts q1's hit second by the Seq-aligns' scores alone. LOSAT refused both before (exit 1).
+bn_cutq_c400_0a1	-archive in/bn_cutq_c400.asn -outfmt 0 -num_alignments 1
+bn_cutq_c400r_0a1s1	-archive in/bn_cutq_c400r.asn -outfmt 0 -num_alignments 1 -sorthits 1
+# Rows bn_cutq_c400_1a1 to bn_cutq_c400_3a0 (line WQA item D64-insreads, review r1 M1 by agent R-D64ins1 of ad-WQA-93; frozen by agent I-D64ins9 of ad-WQA-95, 2026-12-24): NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine, every run under unshare -cn with BLAST_USAGE_REPORT=false, twice identical. in/bn_cutq_c400.asn as for rows bn_cutq_c400_0a1 above: q2's second hit lcl|q1 (q1 202..401) is the only alignment whose display reads q1's letters 400..401, from the byte past q1's data. The query-anchored reports (-outfmt 1, 2, 3) with -num_alignments 1 show s1's alignment alone and with -num_alignments 0 none, so NCBI reads no letter of q1; LOSAT refused them before (exit 1), reading q1 whole.
+bn_cutq_c400_1a1	-archive in/bn_cutq_c400.asn -outfmt 1 -num_alignments 1
+bn_cutq_c400_1a0	-archive in/bn_cutq_c400.asn -outfmt 1 -num_alignments 0
+bn_cutq_c400_2a1	-archive in/bn_cutq_c400.asn -outfmt 2 -num_alignments 1
+bn_cutq_c400_2a0	-archive in/bn_cutq_c400.asn -outfmt 2 -num_alignments 0
+bn_cutq_c400_3a1	-archive in/bn_cutq_c400.asn -outfmt 3 -num_alignments 1
+bn_cutq_c400_3a0	-archive in/bn_cutq_c400.asn -outfmt 3 -num_alignments 0
+# Rows bn_cutq_r4002_0 to bn_cutq_d198_1 (line WQA item D64-insreads, agent I-D64ins9 of ad-WQA-95, 2026-12-24): NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine, every run under unshare -cn with BLAST_USAGE_REPORT=false, twice identical. Both archives are in/bn_cutq_c400.asn's source (rows bn_cutq_c400_0a1 above) with q1's alignments dropped and q1's Seq-inst edited, so that q2's shown alignment on lcl|q1 (q1 202..401, read from the query Bioseq q1) reads only letters before the byte past q1's data, while a read of all of q1 reaches that byte. in/bn_cutq_r4002.asn: q1 raw, 4002 letters (q1's 402, then 3600 more), ncbi2na data of 1000 bytes (4000 letters); NCBI's one fill of the alignment's row reads q1 202..1225 (with q1's data cut to 307 bytes it writes the same bytes, with 300 bytes it skips the alignment). in/bn_cutq_d198.asn: q1 a delta of two ncbi2na literals, letters 0..197 with data of 49 bytes (196 letters) and letters 198..401 whole (51 bytes); NCBI reads the second literal alone (with the first literal's data cut to 10 bytes it writes the same bytes). LOSAT refused both before (exit 1), reading q1 whole.
+bn_cutq_r4002_0	-archive in/bn_cutq_r4002.asn -outfmt 0
+bn_cutq_r4002_1	-archive in/bn_cutq_r4002.asn -outfmt 1
+bn_cutq_d198_0	-archive in/bn_cutq_d198.asn -outfmt 0
+bn_cutq_d198_1	-archive in/bn_cutq_d198.asn -outfmt 1
+# Rows ps_other_0a0 to ps_other_d10_1a0 (line WQA item D64-insreads, agents I-2331m7 and I-2331m9 of ad-WQA-107, 2026-12-26): NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine, every run under unshare -rn with BLAST_USAGE_REPORT=false, twice identical. The archives are those of rows psother_* and psotherd10_1 (cases.tsv): psiblast's PSSM query of the molecule other, whose letters the display cannot read. With -num_alignments 0 no section is written, not even its line feed, also where the section's merge crashes NCBI (ps_other_d10_1a0); outfmt 0 merges nothing (ps_other_d10_0).
+ps_other_0a0	-archive in/ps_other.asn -outfmt 0 -num_alignments 0
+ps_other_0a1	-archive in/ps_other.asn -outfmt 0 -num_alignments 1
+ps_other_0nd0a0	-archive in/ps_other.asn -outfmt 0 -num_descriptions 0 -num_alignments 0
+ps_other_0s1	-archive in/ps_other.asn -outfmt 0 -sorthits 1
+ps_other_1a0	-archive in/ps_other.asn -outfmt 1 -num_alignments 0
+ps_other_1a1	-archive in/ps_other.asn -outfmt 1 -num_alignments 1
+ps_other_1nd0a0	-archive in/ps_other.asn -outfmt 1 -num_descriptions 0 -num_alignments 0
+ps_other_1s1	-archive in/ps_other.asn -outfmt 1 -sorthits 1
+ps_other_1a1s1	-archive in/ps_other.asn -outfmt 1 -num_alignments 1 -sorthits 1
+ps_other_1a0h	-archive in/ps_other.asn -outfmt 1 -num_alignments 0 -html
+ps_other_d10_0	-archive in/ps_other_d10.asn -outfmt 0
+ps_other_d10_1a0	-archive in/ps_other_d10.asn -outfmt 1 -num_alignments 0
+# Rows mix_oa_0 to mix_ao1_1a2 (same agents and runs): in/ps_other.asn with its PSSM request replaced by two query Bioseqs AAA00001 (no version) and AAA00001.1 of the same protein letters, one of the molecule other and one aa, by fix-d64xn/insreads/m7/mk_mixed.py: in/mix_oa.asn (other, aa; the query ids of the three HSPs AAA00001, AAA00001.1, AAA00001), in/mix_ao.asn (aa, other; the same ids) and in/mix_ao1.asn (aa, other; AAA00001.1, AAA00001, AAA00001). NCBI's merge reads a query row's Bioseq as a protein only where its molecule is aa: of the rows of both Bioseqs it throws (outfmt 1 to 4, exit status 255), of the first HSP alone (-num_alignments 1) the section is a line feed where its row is of the molecule other (mix_oa, mix_ao1) and the alignment where it is aa (mix_ao). LOSAT refused the sections of both (exit 1).
+mix_oa_0	-archive in/mix_oa.asn -outfmt 0
+mix_oa_1	-archive in/mix_oa.asn -outfmt 1
+mix_oa_2	-archive in/mix_oa.asn -outfmt 2
+mix_oa_3	-archive in/mix_oa.asn -outfmt 3
+mix_oa_4	-archive in/mix_oa.asn -outfmt 4
+mix_oa_0a1	-archive in/mix_oa.asn -outfmt 0 -num_alignments 1
+mix_oa_1a1	-archive in/mix_oa.asn -outfmt 1 -num_alignments 1
+mix_oa_1a2	-archive in/mix_oa.asn -outfmt 1 -num_alignments 2
+mix_ao_1	-archive in/mix_ao.asn -outfmt 1
+mix_ao_1a1	-archive in/mix_ao.asn -outfmt 1 -num_alignments 1
+mix_ao1_0	-archive in/mix_ao1.asn -outfmt 0
+mix_ao1_1	-archive in/mix_ao1.asn -outfmt 1
+mix_ao1_3	-archive in/mix_ao1.asn -outfmt 3
+mix_ao1_1a1	-archive in/mix_ao1.asn -outfmt 1 -num_alignments 1
+mix_ao1_2a1	-archive in/mix_ao1.asn -outfmt 2 -num_alignments 1
+mix_ao1_3a1	-archive in/mix_ao1.asn -outfmt 3 -num_alignments 1
+mix_ao1_1a2	-archive in/mix_ao1.asn -outfmt 1 -num_alignments 2
+# Rows mix_na_0 to bn_other_3 (same runs, agent I-2331m9): query Bioseqs of the molecule other whose letters are nucleotides, by fix-d64xn/insreads/m7/mk_bn.py: in/mix_na.asn is in/mix_oa.asn with IUPACna letters in the first Bioseq (its row is shown translated, a row of the width 3 beside the protein subject), in/bn_other.asn is in/bn.asn with the query's molecule na made other (the bytes of rows qa1_subject and qa3_subject: no protein row, no widths).
+mix_na_0	-archive in/mix_na.asn -outfmt 0
+mix_na_1	-archive in/mix_na.asn -outfmt 1
+mix_na_1a1	-archive in/mix_na.asn -outfmt 1 -num_alignments 1
+mix_na_2a1	-archive in/mix_na.asn -outfmt 2 -num_alignments 1
+mix_na_3a1	-archive in/mix_na.asn -outfmt 3 -num_alignments 1
+mix_na_4a1	-archive in/mix_na.asn -outfmt 4 -num_alignments 1
+bn_other_0	-archive in/bn_other.asn -outfmt 0
+bn_other_1	-archive in/bn_other.asn -outfmt 1
+bn_other_3	-archive in/bn_other.asn -outfmt 3
+# Rows psothercut_i20_0 to psothercut_i20_6 (line WQA item D64-insreads, agent I-2331m9b of ad-WQA-110, 2026-12-26): NCBI BLAST+ 2.17.0 blast_formatter, the official release build run on ws, every run under unshare -cn with BLAST_USAGE_REPORT=false, twice identical. in/db/psothercut_i20: in/db/psother_i20 (row psotheri20_1) with its .psq file cut to its first byte (truncate -s 1), so that the subject's letters do not read; in/psothercut_i20.asn: in/ps_other_i20.asn with that database's name. The display's read of the PSSM query of the molecule other throws before any read of the subject's letters: NCBI writes the reports it writes of the whole database.
+psothercut_i20_0	-archive in/psothercut_i20.asn -outfmt 0
+psothercut_i20_1	-archive in/psothercut_i20.asn -outfmt 1
+psothercut_i20_2	-archive in/psothercut_i20.asn -outfmt 2
+psothercut_i20_3	-archive in/psothercut_i20.asn -outfmt 3
+psothercut_i20_4	-archive in/psothercut_i20.asn -outfmt 4
+psothercut_i20_5	-archive in/psothercut_i20.asn -outfmt 5
+psothercut_i20_6	-archive in/psothercut_i20.asn -outfmt 6
+# Rows bn_cutq_r4002o_ambcut_0 to bn_cutq_r4002o_ambcut_3 (line WQA item D64-insreads, review r6 by agents R-2331r6 of ad-WQA-111 and R-2331r7 of ad-WQA-112, 2026-12-26): NCBI BLAST+ 2.17.0 blast_formatter, the official release build run on ws, every run under unshare -cn, twice identical. in/db/ambcut: a nucleotide database whose .nsq file is cut to 16384 bytes, before its ambiguity data; in/bn_cutq_r4002o_ambcut.asn: in/bn_cutq_r4002.asn with that database's name and its query q2 of the molecule other with protein letters. NCBI writes the reports it writes of the whole database.
+bn_cutq_r4002o_ambcut_0	-archive in/bn_cutq_r4002o_ambcut.asn -outfmt 0
+bn_cutq_r4002o_ambcut_1	-archive in/bn_cutq_r4002o_ambcut.asn -outfmt 1
+bn_cutq_r4002o_ambcut_3	-archive in/bn_cutq_r4002o_ambcut.asn -outfmt 3

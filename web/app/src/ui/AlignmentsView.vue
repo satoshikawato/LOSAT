@@ -15,7 +15,7 @@ import { sameHsp, sentence, type HspId, type RangeEntry, type ResultsBrowser, ty
 import { windowAround } from '../domain/result-index';
 import { formatCount } from './format';
 import HspTable from './HspTable.vue';
-import { keepInPlace, listenToReader, NOWHERE, placeKept, topOf, type Place } from './keep-in-place';
+import { jumpTo, keepInPlace, listenToReader, NOWHERE, placeKept, topOf, type Place } from './keep-in-place';
 import LosatLoader from './LosatLoader.vue';
 import OutputText from './OutputText.vue';
 import { vScrollFocus } from './scroll-focus';
@@ -86,8 +86,8 @@ const shown = computed(() => ranges.value.slice(win.value.start, win.value.end))
 
 /**
  * Applies a change of the blocks (Ranges added above, a section read) and keeps in its place what is
- * read (keep-in-place.ts): the reader's place first (the Dot Plot under the pointer or with the
- * focus, or the control that the last key was pressed on, "Show earlier matches"); else the Range
+ * read (keep-in-place.ts): the reader's place first (the list of queries, a plot or a table under the
+ * pointer or with the focus, or the control that the last key was pressed on, "Show earlier matches"); else the Range
  * being read: the place that the last keeping kept, while nothing moved it since (placeKept: the
  * reader did not scroll, and a click of "Show earlier matches" brought Ranges onto the screen above
  * it), else rangeAnchor, measured only then. Out of view, the Alignments
@@ -149,7 +149,7 @@ async function reveal(id: HspId, focus = false): Promise<void> {
   await nextTick();
   const label = labelOf(id);
   if (label === undefined) return;
-  label.scrollIntoView({ block: 'start' });
+  jumpTo(label);
   if (focus) holdFocus(label);
 }
 /** The label of a Range shown ("Range 2: 1 to 120"), which takes the focus moved to its Range (holdFocus). */

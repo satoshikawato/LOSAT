@@ -16,10 +16,7 @@
   sequence:`, written when its alignments fall in more than one frame), and a query-anchored
   report that shows no alignment (`-num_alignments 0`) reads none of those letters, where LOSAT
   refused the whole archive before (`... cannot read are not supported by LOSAT's BLAST_FORMATTER`,
-  exit 1). Where NCBI's display reads the letters that it writes (in `-outfmt` 1 and 2 it reads the
-  letters of an inserted stretch only for the lines that show it), LOSAT still refuses the archive,
-  in `-outfmt 0` also for alignments that `-num_alignments` does not show (also with
-  `-num_alignments 0`).
+  exit 1).
 - `blast_formatter`: a hand-made BLASTX archive with an alignment of length 0 is read as NCBI
   BLAST+'s `blast_formatter` reads it where the archive names no database (its alignments as
   written, without the `-subject` search's mapping of them) or its description table takes the

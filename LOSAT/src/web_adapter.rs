@@ -915,12 +915,11 @@ pub fn blastn_report_counts(
     crate::algorithm::blastn::scoring::report_counts_of(args, outfmts).map(|(counts, _)| counts)
 }
 
-/// The databases of a run, which its searches (one per format group, and an archive's alone)
-/// share: the first search opens the database of `-db` and that of `-filtering_db`, and each later
-/// one reads them, as the searches of a library call do (`api::held`). A run makes one
-/// (`Default`), of the one argv whose databases it holds.
-#[derive(Default)]
-pub struct RunDatabases(crate::api::held::HeldDatabases);
+// The databases of a run, which its searches (one per format group, and an archive's alone) share:
+// the first search opens the database of `-db` and that of `-filtering_db`, and each later one
+// reads them, as the searches of a library call do. A run makes one (`Default`), of the one argv
+// whose databases it holds.
+pub use crate::api::held::HeldDatabases as RunDatabases;
 
 /// Gives the BLASTN search of records `args` its `-filtering_db`'s repeat search with the run's
 /// `settings` (the lookup of the database as of `-db`: the run's working directory and registry),
@@ -932,7 +931,7 @@ pub fn resolve_blastn_repeat_filter(
     settings: &ApplicationSettings,
     databases: &mut RunDatabases,
 ) {
-    args.resolve_held_repeat_filter(settings, &mut databases.0.repeats);
+    args.resolve_held_repeat_filter(settings, &mut databases.repeats);
 }
 
 /// One search of the records `query` against the database of `-db` of `command`, opened by name
@@ -948,14 +947,7 @@ pub fn run_database(
     databases: &mut RunDatabases,
     outputs: &mut ReportOutputs<'_>,
 ) -> anyhow::Result<()> {
-    crate::api::search_database(
-        command,
-        query,
-        query_end,
-        settings,
-        &mut databases.0,
-        outputs,
-    )
+    crate::api::search_database(command, query, query_end, settings, databases, outputs)
 }
 
 // A search of records takes the start's settings for the file of an unknown `-matrix`

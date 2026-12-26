@@ -20,9 +20,10 @@
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:173-220
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_db_adapter.cpp:125-170
 /// The databases of a run, one slot per program's database type (module doc), which each
-/// program's search takes (`run::search_database`).
+/// program's search takes (`run::search_database`). LOSAT Web's adapter makes a run's
+/// (`web_adapter::RunDatabases`) and names no slot.
 #[derive(Default)]
-pub(crate) struct HeldDatabases {
+pub struct HeldDatabases {
     /// BLASTP's and psiblast's (`blastp::blast_engine::HeldBlastp`).
     pub(crate) blastp: crate::algorithm::blastp::blast_engine::HeldBlastp,
     /// BLASTN's, megablast's too, and the total that BLASTN's mixer reads for its first batch

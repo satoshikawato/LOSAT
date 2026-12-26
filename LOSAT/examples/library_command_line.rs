@@ -389,7 +389,8 @@ fn error_bytes(error: &anyhow::Error) -> Vec<u8> {
 /// (`set_id_scope`) of the records `inputs`, read as the adapter reads them (`read_search_inputs`,
 /// the reader of the argv's own format `own`: the archive where it is 11, the search strategy of
 /// `-export_search_strategy`); then one call, in the run's pool, of the program's entry that the
-/// adapter calls (`run_database` for `-db`, else `run_local_<program>` with the records), whose formats fail alone or fail the call as `call` gives them. The BLAST archive
+/// adapter calls (`run_database` for `-db`, else `run_local_<program>` with the records), whose
+/// formats fail alone or fail the call as `call` gives them. The BLAST archive
 /// that the argv does not ask for (a `-outfmt_alone 11`, LOSAT Web's stream 13) is the adapter's
 /// (`run::record_files`, `run::search` of web/adapter): the records are read for it
 /// (`RecordFiles::unasked_archive`, wherever the argv's own format is not 11), and where it shares

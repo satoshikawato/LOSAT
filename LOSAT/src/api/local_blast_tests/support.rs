@@ -653,7 +653,7 @@ pub(super) fn search_called_on(
         command = Commands::Blastp(args.into_blastp_args().expect("psiblast args"));
     }
     let result = match command {
-        command if database => crate::api::search_database(
+        command if database => crate::web_adapter::run_database(
             command,
             &query,
             &query_end,

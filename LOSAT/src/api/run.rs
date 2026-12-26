@@ -897,9 +897,10 @@ pub(super) fn run_end(result: anyhow::Result<()>) -> anyhow::Result<RunEnd> {
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:173-220
 /// One search of the records `query` against the database of `command`'s `-db`: the one dispatch
 /// of the library's calls (`run_local_entry`) and of LOSAT Web's runs
-/// (`web_adapter::run_database`) to the program's `run_local_database`. `settings` are the application settings
-/// of the run's start, which find the database, and `databases` the databases that the run's
-/// searches share (`api::held`): the first search opens them, each later one reads them.
+/// (`web_adapter::run_database`) to the program's `run_local_database`. `settings` are the
+/// application settings of the run's start, which find the database, and `databases` the databases
+/// that the run's searches share (`api::held`): the first search opens them, each later one reads
+/// them.
 pub(crate) fn search_database(
     command: Commands,
     query: &[FastaRecord],

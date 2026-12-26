@@ -2229,8 +2229,8 @@ fn search(
         // A search of `-db` (line WQA D12a): the library's database search (`run_database`, the
         // dispatch that `api::run` runs too), with the run's application settings, which find the
         // database (the run's working directory, then `BLASTDB` of a registered `.ncbirc` or
-        // `-conffile`, as on the command line). The engine opens its files by name, from the files that the host
-        // gives it (docs/web/abi_v2.md §3); the subject records are none.
+        // `-conffile`, as on the command line). The engine opens its files by name, from the files
+        // that the host gives it (docs/web/abi_v2.md §3); the subject records are none.
         let (result, searched) = run_search(command, &mut outputs);
         ordinals = searched;
         // The refusals of the formats that failed alone, by format.
@@ -4540,7 +4540,8 @@ pub(crate) mod tests {
     }
 
     // A search of `-db` (line WQA D12a, 2026-11-20): `validate` takes it, `run` searches the
-    // database with the library's database search (`run_database`), as the command line does, and each format is NCBI BLAST+ 2.17.0's frozen bytes of the same argv in LOSAT's
+    // database with the library's database search (`run_database`), as the command line does, and
+    // each format is NCBI BLAST+ 2.17.0's frozen bytes of the same argv in LOSAT's
     // words (LOSAT/tests/fixtures/db_search, the rows of LOSAT/tests/db_search_manifest), the
     // filters too. The run takes no subject handle: `with_inputs` refuses one, and
     // `register_inputs` reads the query alone.
@@ -4950,7 +4951,7 @@ pub(crate) mod tests {
             .concat();
             let streams = |outfmt: &str| {
                 let words = [&base[..], &["-outfmt", outfmt]].concat();
-                let (kind, command, requested) = parse(&words).unwrap();
+                let (kind, command, requested) = parse_run(&words).unwrap();
                 let groups = search_groups(&outputs(kind, &requested), &command);
                 assert_eq!(groups.len(), 2, "{words:?}: two searches");
                 database_streams(&words, &format!("tests/db_search/q1c/{query}"))

@@ -5,7 +5,18 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:804-883 (the walks) and
 //! 1089-1155 (`s_BlastAaExtendTwoHit`), as in `x_ungapped_fast.rs`, whose byte
-//! table this path scores with and whose statements it keeps in the same order. What changes:
+//! table this path scores with and whose statements it keeps in the same order.
+//!
+//! In a replay of the closure on 4.3 million captured candidates of an OrthoFinder job (line F,
+//! `v4-F/results/s1/p2`, arm V6) every result equalled the reference's, at 204.7 instead of 264.7
+//! cycles per candidate. The key walks (item SC2e, arm K16) replayed on that capture and on the
+//! candidates of BLOSUM45, BLOSUM50, BLOSUM90 and PAM250 (39 million in all) gave every result of
+//! the reference at 0.89 to 0.93 of the time of the walks before them (178 instead of 199 cycles
+//! per BLOSUM50 candidate, 472 instead of 648 instructions).
+//!
+//! # Safety
+//!
+//! What changes:
 //! * The checks the fast path makes on every call are made once: residue codes below 32 and the
 //!   X-drops of every context in `1..=127` for a query block ([`XSentQuery::new`]), codes below 32
 //!   and a sentinel at each end for a subject ([`XSentSubject::new`]), word size 3. A block or a
@@ -49,13 +60,6 @@
 //! `M` for 11 and the table's -128 for the sentinel: the path takes a matrix whose table gives the
 //! sentinel -128 against every code and whose `M` is at most 31, and a block of at most
 //! `i32::MAX / 32` letters, so a score stays below `31 * (len + 4)`.
-//!
-//! In a replay of the closure on 4.3 million captured candidates of an OrthoFinder job (line F,
-//! `v4-F/results/s1/p2`, arm V6) every result equalled the reference's, at 204.7 instead of 264.7
-//! cycles per candidate. The key walks (item SC2e, arm K16) replayed on that capture and on the
-//! candidates of BLOSUM45, BLOSUM50, BLOSUM90 and PAM250 (39 million in all) gave every result of
-//! the reference at 0.89 to 0.93 of the time of the walks before them (178 instead of 199 cycles
-//! per BLOSUM50 candidate, 472 instead of 648 instructions).
 
 use super::extension::{BlastpTwoHitUngappedResult, BlastpUngappedData};
 use super::x_ungapped_fast::Table;

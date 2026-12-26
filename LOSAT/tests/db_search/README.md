@@ -4272,6 +4272,16 @@ reported sequence found as a query by its own or weak id shows that query's whol
   `gb|AAQ00004.1|NMX second` with bases 101-300 of the record, in query batches of one: no report after the first batch
   shows the record, and the second query's own hit is lost in the first's letters (rows
   `db.qlo.bn.sub.names.late.{f0,f6}.reject`).
+- `sn_name.fa`, `sp_name.fa`: the letters of `sn_sevd.fa` and `sp_sevd.fa` as `>gi|5|gb||NMX subj named`, a record whose
+  display ID is a name. `qnn_twonames_rev.fna`, `qpp_twonames_rev.faa`: `rep`, `gb|AAQ00004.1|NMX first` (`KCW91004`;
+  random letters), then `gb|AAQ00004.1| second` with bases 101-300 (residues 21-80) of the record, in query batches of one:
+  the display ID finds the first of the two alone, and the second's own hit is lost in the first's letters (rows
+  `db.qlo.{bn,bp}.sub.names.byname.f6.reject`).
+- `qnn_threenames.fna`: `rep`, then `gb|AAQ00004.1| first` and `gb|AAQ00004.2| other` in one query batch (`BATCH_SIZE=240`),
+  then `gb|AAQ00004.1|NMX second` (random letters): no batch finds the record as one query, so the table is written (row
+  `db.qlo.bn.sub.names.three.f6`). `qpn_threereps.fna`: `rep` (bases that translate to residues 1-80 of `sp_sevd.fa`), then
+  one record `gb|KCW91004.1| again` three times, two in the second query batch and one in the third: one sequence to NCBI
+  (rows `db.qlo.bx.sub.threereps.{f5,f6}`).
 - `qnn_pirown_late.fna`: the records of `qnn_pirown.fna` with `pir||KCPIR7 other` first (199 bases, 180 of them the
   record's): in query batches of one, SAM's second record is the repeat's, with the first query's length in NCBI's
   (row `db.qlo.bn.sub.sam.pirlate.f17.reject`).

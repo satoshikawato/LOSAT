@@ -1453,11 +1453,13 @@ impl SubjectFinds {
                 continue;
             }
             let ids = subject.bioseq_ids();
-            let met = match scope.collision(ids, "subject") {
-                Collision::Differs { id } => id,
+            // The place in `ids` of the id that finds a query, and whether no query of the file is
+            // the record itself.
+            let (met, differs) = match scope.collision(ids, "subject") {
+                Collision::Differs { id } => (id, true),
                 // The repeat is of a batch that the scope does not hold yet (the read before the
                 // search met it): a query that the id matches weakly is found as any other.
-                Collision::Shared(_) if found.is_some_and(|find| find.found.weak()) => 0,
+                Collision::Shared(_) if found.is_some_and(|find| find.found.weak()) => (0, false),
                 // The record repeats a query: another query that its id matches weakly may be what
                 // the first lookup took, before the repeat was read.
                 Collision::Shared(_) => {
@@ -1560,7 +1562,7 @@ impl SubjectFinds {
                 keep_earliest(&mut refusal, (item, named));
                 continue;
             }
-            if by_display && item.is_some_and(|item| item >= read.start) {
+            if by_display && differs && item.is_some_and(|item| item >= read.start) {
                 keep_earliest(&mut late, (item, named.clone()));
             }
             if pair {
@@ -1702,7 +1704,8 @@ pub(crate) struct RefusedFind {
     pub(crate) query: Option<usize>,
     /// LOSAT's refusal (`id_scope::subject_find_refusal`).
     pub(crate) error: anyhow::Error,
-    /// The records found besides the refused ones.
+    /// The records found besides the refused ones, but for those that a table's run is refused for by
+    /// what its other records and batches hold (`ApartMet`).
     pub(crate) found: Box<SubjectFinds>,
 }
 
@@ -1810,7 +1813,8 @@ pub(crate) struct RepeatRead {
 /// refused, at the batch that brings the second.
 #[derive(Debug, Default)]
 struct ApartMet {
-    /// A record found by its display id as one query of a later batch than the run's first: LOSAT
+    /// A record found by its display id as one query of a later batch than the run's first, while
+    /// no query that the scope of ids holds is the record itself (`Collision::Differs`): LOSAT
     /// refused such a run in every format, whatever its other queries, before the display lookups
     /// were followed.
     late: std::sync::atomic::AtomicBool,

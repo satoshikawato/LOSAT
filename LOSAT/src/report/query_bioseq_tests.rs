@@ -7561,7 +7561,9 @@ fn sam_references_are_the_queries_that_dust_bound_the_ids_to() {
 /// What the resolution of the finds of the `-subject` records `subjects` (ids, separated by a space)
 /// gives for the report `writer` alone after each batch of `batches` (separated by `|` between
 /// spaces, the ids of its queries by spaces) is read: `=` no find, `f` a find, `!` LOSAT's refusal,
-/// which ends the run. `ahead`: every batch is read before the one resolution.
+/// which ends the run. `ahead`: every batch is read before the one resolution. A query `=` and the
+/// first record's ids is that record itself; the scope of ids of such a run holds every query from
+/// the first batch on, as TBLASTX's read before the search leaves it.
 fn finds_by_batch(
     (subjects, batches): (&str, &str),
     writer: FoundWriter<'static>,
@@ -7578,17 +7580,34 @@ fn finds_by_batch(
     let batches: Vec<Vec<&str>> = (batches.split(" | "))
         .map(|batch| batch.split(' ').collect())
         .collect();
-    let fasta: String = (batches.iter().flatten())
-        .map(|id| format!(">{id} q\nACGTACGT\n"))
+    let ids: Vec<&str> = batches.iter().flatten().copied().collect();
+    let fasta: String = (ids.iter())
+        .map(|id| format!(">{} q\nACGTACGT\n", id.trim_start_matches('=')))
         .collect();
     let read = parsed_queries(fasta.as_bytes());
-    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
+    let join = |queries: std::ops::Range<usize>| {
+        for query in queries {
+            let letters: &[u8] = if ids[query].starts_with('=') {
+                b"TTTT"
+            } else {
+                b"ACGTACGT"
+            };
+            let believed = read[query].believed().unwrap();
+            scope.add_record(&believed.ids, mark(letters), "query");
+        }
+    };
+    let (program, joined) = match ids.iter().any(|id| id.starts_with('=')) {
+        true => ("TBLASTX", ids.len()),
+        false => ("BLASTN", 0),
+    };
+    join(0..joined);
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, program);
     let writers = blastn_writers(writer);
     let (mut start, mut shown) = (0, String::new());
     for (batch, ids) in batches.iter().enumerate() {
         let records = &read[start..start + ids.len()];
-        for record in records {
-            scope.add_record(&record.believed().unwrap().ids, mark(b"ACGTACGT"), "query");
+        if joined == 0 {
+            join(start..start + ids.len());
         }
         scopes
             .add_batch(records, &vec![false; records.len()], start)
@@ -7606,7 +7625,7 @@ fn finds_by_batch(
             (0..).zip(&sequences),
             &record,
             &writers,
-            "BLASTN",
+            program,
         );
         match finds {
             Ok(finds) if finds.finds().is_empty() => shown.push('='),
@@ -7717,6 +7736,13 @@ fn a_display_id_that_a_repeat_kept_apart_matches_is_refused() {
         let pairs = finds_by_batch(run, FoundWriter::Pairwise, false);
         assert_eq!(pairs, pairwise, "{run:?}");
     }
+    // A later query is the record itself, which the read before the search met: no batch's find
+    // stopped such a run (review RVQLU V1, probe `k8.py`).
+    let run = (
+        own,
+        "lcl|r | gb|KCW91004.1| | gb|KCW91004.1|NMX | =gi|91011|gb|KCW91004|",
+    );
+    assert_eq!(finds_by_batch(run, table(), false), "=fff");
     // Read before the search, the batches are resolved at once.
     for (subjects, batches, tables, pairwise) in [
         (own, "lcl|r | gb|KCW91004.1| | gb|KCW91004.1|NMX", "f", "!"),

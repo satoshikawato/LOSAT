@@ -4279,7 +4279,9 @@ reported sequence found as a query by its own or weak id shows that query's whol
   `db.qlo.{bn,bp}.sub.names.byname.f6.reject`).
 - `qnn_threenames.fna`: `rep`, then `gb|AAQ00004.1| first` and `gb|AAQ00004.2| other` in one query batch (`BATCH_SIZE=240`),
   then `gb|AAQ00004.1|NMX second` (random letters): no batch finds the record as one query, so the table is written (row
-  `db.qlo.bn.sub.names.three.f6`). `qpn_threereps.fna`: `rep` (bases that translate to residues 1-80 of `sp_sevd.fa`), then
+  `db.qlo.bn.sub.names.three.f6`). `qnn_twonames_itself.fna`: `rep`, `gb|AAQ00004.1| first`, `gb|AAQ00004.1|NMX second`
+  (random letters), then the record of `sn_sevd.fa` itself, in query batches of one: `tblastx` reads the last before the
+  search, so no find of a later batch stops the run (row `db.qlo.tx.sub.names.itself.f6`). `qpn_threereps.fna`: `rep` (bases that translate to residues 1-80 of `sp_sevd.fa`), then
   one record `gb|KCW91004.1| again` three times, two in the second query batch and one in the third: one sequence to NCBI
   (rows `db.qlo.bx.sub.threereps.{f5,f6}`).
 - `qnn_pirown_late.fna`: the records of `qnn_pirown.fna` with `pir||KCPIR7 other` first (199 bases, 180 of them the

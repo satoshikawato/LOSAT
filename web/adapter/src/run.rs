@@ -2064,7 +2064,6 @@ impl Searched {
 /// failed (`emit::discard`), and the host drops what it received of it where a chunk reached it
 /// already (a report that failed after 1 MiB, BLASTX's later query batch).
 fn search(
-    program: Program,
     mut command: Commands,
     formats: &[Output],
     inputs: RunInputs,
@@ -2081,28 +2080,6 @@ fn search(
     set_id_scope(&mut command, id_scope);
     // A search of `-db` (line WQA D12a): its subject records are none.
     let database = database_of(&command).is_some();
-    // The archive that the argv does not ask for was read with the argv's reader, which refuses
-    // nothing for it: LOSAT's refusal of its records (`archive_records_refusal`: under
-    // `-parse_deflines`, a first word with a range, which the CLI's reader of the argv's own
-    // `-outfmt 11` refuses as it reads) fails it alone, before the search (D-W1a-6).
-    let mut archive_refusal = formats
-        .iter()
-        .any(|format| !format.requested && format.number == ARCHIVE)
-        .then(|| {
-            losat::web_adapter::archive_records_refusal(
-                program.api(),
-                query,
-                if database { &[] } else { subject },
-            )
-        })
-        .and_then(Result::err);
-    // A call whose every format failed alone before it (that archive in a search of its own,
-    // `psiblast`'s, §7) searches nothing: the CLI's run of the argv's own `-outfmt 11` ends at the
-    // refusal, and the run's other searches write the argv's outputs (D-W1a-6b).
-    let refused_before = archive_refusal.is_some()
-        && formats
-            .iter()
-            .all(|format| !format.requested && format.number == ARCHIVE);
     // The archive that the argv does not ask for, where it shares a psiblast search of rounds with
     // the formats before it (`joined_archives_of`, the engine's one owner of that fact, which
     // `api::run` reads for its joined archives): the engine stops it where its own run may differ
@@ -2245,12 +2222,9 @@ fn search(
                 .zip(archives.iter_mut())
                 .map(|((format, writer), archive)| FormatOutput {
                     outfmt: format.outfmt.as_bytes(),
-                    refusal: match (format.requested, format.number) {
-                        (true, _) => FormatRefusal::FailsCall,
-                        (false, ARCHIVE) => archive_refusal
-                            .take()
-                            .map_or(FormatRefusal::FailsAlone, FormatRefusal::Refused),
-                        (false, _) => FormatRefusal::FailsAlone,
+                    refusal: match format.requested {
+                        true => FormatRefusal::FailsCall,
+                        false => FormatRefusal::FailsAlone,
                     },
                     sink: match archive {
                         Some((master, files)) => OutputSink::Files(
@@ -2271,17 +2245,8 @@ fn search(
         // run's working directory, then `BLASTDB` of a registered `.ncbirc` or `-conffile`, as on
         // the command line). The engine opens its files by name, from the files that the host
         // gives it (docs/web/abi_v2.md §3); the subject records are none.
-        let result = match command {
-            _ if refused_before => {
-                ordinals = None;
-                Ok(())
-            }
-            command => {
-                let (result, searched) = run_search(command, &mut outputs);
-                ordinals = searched;
-                result
-            }
-        };
+        let (result, searched) = run_search(command, &mut outputs);
+        ordinals = searched;
         // The refusals of the formats that failed alone, by format.
         let refusals: Vec<_> = outputs
             .formats
@@ -3047,7 +3012,6 @@ fn search_all(
             let mut warnings = Vec::new();
             let result = match streamed && position == 0 {
                 true => search(
-                    program,
                     command,
                     group,
                     inputs,
@@ -3057,7 +3021,7 @@ fn search_all(
                         copy: &mut warnings,
                     },
                 ),
-                false => search(program, command, group, inputs, settings, &mut warnings),
+                false => search(command, group, inputs, settings, &mut warnings),
             };
             let ends = matches!(&result, Err(failed) if position == own || failed.fault);
             outcomes.push((result, warnings));
@@ -4083,23 +4047,28 @@ pub(crate) mod tests {
                     .iter()
                     .position(|word| *word == "-num_iterations")
                     .is_some_and(|at| words[at + 1] != "1");
-            // A first word with a range, whose record LOSAT's archive does not write
-            // (`archive_records_refusal`, before the search).
-            let range = own_11.as_ref().err().filter(|error| {
-                error.contains("Seq-id with a range under -parse_deflines in the BLAST archive")
-            });
-            ranged += usize::from(range.is_some());
-            if let Some(error) = range {
-                stderr.extend_from_slice(format!("Error: {error}\n").as_bytes());
-            } else if rounds {
+            if rounds {
                 stderr.extend_from_slice(ncbi_in_losat_words(ARCHIVE_ROUND_2_ERR).as_bytes());
             }
             assert_eq!(
                 own_11.is_err(),
-                rounds || range.is_some(),
+                rounds,
                 "{id}: -outfmt 11: {:?}",
                 own_11.as_ref().err()
             );
+            // A first word with a range: the archive holds the record's Seq-hist alignment, as
+            // NCBI's does (line RG-XT unit U11), and the run's stream 13 is that archive.
+            let hist = streams
+                .get(&STREAM_ARCHIVE)
+                .is_some_and(|archive| text(archive).contains("hist {"));
+            ranged += usize::from(hist);
+            if hist {
+                assert_eq!(
+                    own_11.as_ref().ok().and_then(|own| own.get(&STREAM_CUSTOM)),
+                    streams.get(&STREAM_ARCHIVE),
+                    "{id}: stream 13 is the argv's own -outfmt 11"
+                );
+            }
             assert_eq!(
                 discarded(&streams).contains(&STREAM_ARCHIVE),
                 own_11.is_err(),
@@ -4192,7 +4161,10 @@ pub(crate) mod tests {
         }
         assert!(shown > 0);
         assert!(gaps > 0, "the rows of a gap line run");
-        assert!(ranged > 0, "the rows of a ranged first word run");
+        assert!(
+            ranged > 0,
+            "the rows of a ranged first word write the archive"
+        );
         // The 33 rows of line DI-7 whose outfmt 0 line RG-KB item 12d froze, and the 6 rows
         // pd.self.gap.tblastx.{1,6} and pd.self.gap.tblastx.s.{1,2,3,4} (line RG-XT item X7-6e),
         // whose outfmt 0 are the rows pd.self.gap.tblastx.0 and pd.self.gap.tblastx.s.0.
@@ -4368,8 +4340,8 @@ pub(crate) mod tests {
     // 2026-11-19; the texts are those of the native CLI of this branch for the same inputs, less its
     // `Error: ` and line end): the subjects are read before the query, so a subject's error comes
     // first; a query with a gap line runs (line WQA's D13 (a), 2026-11-20); a subject input without
-    // records ends the run before the query is read; a ranged id fails a run that writes the BLAST
-    // archive alone. A dry run reads no input.
+    // records ends the run before the query is read; a ranged id runs, and a run that writes the
+    // BLAST archive writes its Seq-hist alignment. A dry run reads no input.
     #[test]
     fn parse_deflines_errors_are_the_clis() {
         let words = |outfmt: &'static str| {
@@ -4441,16 +4413,16 @@ pub(crate) mod tests {
             error("6", no_defline, b"\n"),
             ncbi_in_losat_words("BLAST engine error: Empty CBlastQueryVector")
         );
-        assert_eq!(
-            error("11", good, ranged),
-            "a subject Seq-id with a range under -parse_deflines in the BLAST archive is not \
-             supported by LOSAT's BLASTN"
-        );
-        assert_eq!(
-            error("11", ranged, good),
-            "a query Seq-id with a range under -parse_deflines in the BLAST archive is not \
-             supported by LOSAT's BLASTN"
-        );
+        // The archive of a ranged record holds its Seq-hist alignment, as NCBI's does (line RG-XT
+        // unit U11).
+        for (query, subject) in [(good, ranged), (ranged, good)] {
+            let streams = registered_streams(&words("11"), query, subject);
+            assert!(
+                text(&streams[&STREAM_CUSTOM]).contains("local str \"rs\""),
+                "{}",
+                text(&streams[&STREAM_CUSTOM])
+            );
+        }
         // Without the archive the ranged record runs, and shows the id that NCBI generates for it.
         let streams = registered_streams(&words("6"), good, ranged);
         assert!(text(&streams[&6]).starts_with("s1\tranged\t100.000\t48\t"));

@@ -5,7 +5,7 @@ use super::{
 };
 use crate::algorithm::tblastx::report::display_codon;
 use crate::common::GapEditOp;
-use crate::report::query_warnings::{messages_of, QueryRead, INVALID_QUERY_MESSAGE};
+use crate::report::query_warnings::{messages_of, QueryRead};
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3563-3581
 use super::empty_rows::SubjectLoc;
 use super::PROTEIN_SUBJECTS;
@@ -1872,10 +1872,10 @@ pub(super) fn query_warning_cold(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:615-640
 /// The messages of a query's result in the order of its warning (`query_warning_cold`; BLAST
-/// XML's `Iteration_message`): the Karlin-Altschul message of a batch NCBI did not search, then
-/// the query's own (`report::query_warnings::messages_of`: the message of its set-up, a read
-/// past its earlier record's end (`past_first`) or a record without letters; a database that a
-/// list left empty, in a searched batch).
+/// XML's `Iteration_message`), `report::query_warnings::messages_of`'s: the Karlin-Altschul
+/// message of a batch NCBI did not search, the message of the query's set-up (a read past its
+/// earlier record's end (`past_first`) or a record without letters), and a database that a list
+/// left empty, in a searched batch.
 #[cold]
 #[inline(never)]
 pub(super) fn query_messages(
@@ -1884,19 +1884,14 @@ pub(super) fn query_messages(
     search_skipped: bool,
     filtered_empty: bool,
 ) -> Vec<String> {
-    let mut messages = Vec::new();
-    if search_skipped {
-        messages.push(INVALID_QUERY_MESSAGE.to_string());
-    }
-    messages.extend(messages_of(
+    messages_of(
         &query.sequence,
         QueryRead::Translated,
         past_first,
-        true,
-        false,
+        !search_skipped,
+        None,
         filtered_empty && !search_skipped,
-    ));
-    messages
+    )
 }
 
 /// Whether a query can have a warning (`query_warning_cold`): a batch NCBI did not search, a list

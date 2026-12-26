@@ -3868,7 +3868,7 @@ pub(crate) fn check(
         // the scope, whose record the caller may hold in the earlier one's view: refused where the
         // walk of another handle of its own key ends at it.
         .and_then(|holder| {
-            match crate::blastinput::query_batch::QueryScopes::repeat(Some(scopes), holder) {
+            match crate::blastinput::query_batch::QueryScopes::repeat(Some(*scopes), holder) {
                 Some(_) => Err(NotNoted::NoHolder),
                 None => Ok(holder),
             }

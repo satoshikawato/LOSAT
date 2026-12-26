@@ -2951,8 +2951,8 @@ fn a_later_batch_may_be_first_with_the_handle_of_an_own_key_that_an_earlier_one_
 // `KeptFind`), kept by the run's scope before that query is read (`keep_finds`), in the scope that
 // reads its batches as the search goes and in one read again from the first batch: the query whose
 // Seq-loc id it is, and every later one of the handle, is counted by the letters of the query found
-// and is its repeat; a query that has the id beside a better one is read as itself, and so is every
-// one without the find, or in a scope that does not follow finds.
+// and is its repeat; a query that has the id beside a better one is read as itself, and without the
+// find the later ones are repeats of that one.
 #[test]
 fn the_run_s_scope_reads_a_later_query_as_the_query_that_it_keeps_for_its_id() {
     use super::{BatchCount, KeptFind, QueryScopeSpan, QueryScopes, RepeatQuery};

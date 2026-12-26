@@ -5799,7 +5799,7 @@ fn run_batch_loop(
                 // The query's index among the searched queries of the run, as `query_stats`'.
                 if let Some(observer) = outputs.observer.as_deref_mut() {
                     if !messages.is_empty() {
-                        observer.query_messages(
+                        observer.search_messages(
                             index,
                             crate::report::query_warnings::search_messages(&messages),
                         );

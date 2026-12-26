@@ -17,6 +17,7 @@ mod later_warnings;
 mod lib_child_support;
 mod outfmt13_14;
 mod phi;
+mod query_messages;
 mod scope_spans;
 mod support;
 mod tblastn;

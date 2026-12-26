@@ -53,7 +53,8 @@ use super::args::ResolvedOptions;
 use super::empty_rows::{reported_rows_range, rows_empty, SubjectLoc};
 use super::input::FastaRecord;
 use super::report::{
-    display_query_residue, has_seqalign, query_endpoints, query_messages, reported, ShownSubjects,
+    display_query_residue, has_seqalign, query_endpoints, query_may_warn, query_messages, reported,
+    ShownSubjects,
 };
 use super::results::Hsp;
 use super::runtime::BatchResults;
@@ -256,7 +257,7 @@ pub(super) fn observe_query_stats(
                 options.filtered_empty,
             );
             if !messages.is_empty() {
-                observer.query_messages(
+                observer.search_messages(
                     queries_before + absolute,
                     crate::report::query_warnings::search_messages(&messages),
                 );

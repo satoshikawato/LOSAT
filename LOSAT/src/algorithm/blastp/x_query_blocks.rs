@@ -475,13 +475,13 @@ impl FormatObserver for XOffsetObserver<'_> {
         self.inner.query_stats(self.first_query + q_idx, stats);
     }
 
-    fn query_messages(
+    fn search_messages(
         &mut self,
         q_idx: usize,
         messages: Vec<crate::report::query_warnings::SearchMessage>,
     ) {
         self.inner
-            .query_messages(self.first_query + q_idx, messages);
+            .search_messages(self.first_query + q_idx, messages);
     }
 
     fn queries_begin(&mut self) {

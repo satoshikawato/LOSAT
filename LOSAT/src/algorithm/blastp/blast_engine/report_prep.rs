@@ -574,7 +574,7 @@ pub(super) fn note_generated_ids(
 /// Also returned: by query, the queries' own messages that a structured first format does not
 /// write, kept for the later formats that do (`Posts::later`, `ReportOutputs::later_warnings`);
 /// `None` where they are not kept (`ReportOutputs::keeps_later_query_warnings`); and the queries'
-/// own messages for the caller's observer (`FormatObserver::query_messages`), whichever formats
+/// own messages for the caller's observer (`FormatObserver::search_messages`), whichever formats
 /// the call writes: none without an observer, nor in a PHI-BLAST call, whose queries' messages are
 /// `phi_query_messages`'.
 pub(super) fn query_warning_lines(

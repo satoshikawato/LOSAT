@@ -178,9 +178,9 @@ fn refused_batch_setup_error(
             queries.push(query);
         }
     }
-    let letters: Vec<Vec<u8>> = queries
+    let letters: Vec<&[u8]> = queries
         .iter()
-        .map(|&query| searched_queries[query].seq().to_vec())
+        .map(|&query| searched_queries[query].seq())
         .collect();
     let whole: Vec<(&[u8], usize)> = queries
         .iter()

@@ -418,12 +418,12 @@ impl FormatObserver for PlacedObserver<'_> {
         self.observer.query_stats(q_idx, stats);
     }
 
-    fn query_messages(
+    fn search_messages(
         &mut self,
         q_idx: usize,
         messages: Vec<crate::report::query_warnings::SearchMessage>,
     ) {
-        self.observer.query_messages(q_idx, messages);
+        self.observer.search_messages(q_idx, messages);
     }
 
     fn queries_begin(&mut self) {

@@ -1052,7 +1052,7 @@ pub trait FormatObserver {
     /// messages, before its reports are written, and only with an observer. Where a call searches
     /// the formats of outfmt 5's scope apart (`ReportOutputs::search_spans_apart`), they are
     /// those of the search whose events the observer gets, as `query_stats`.
-    fn query_messages(
+    fn search_messages(
         &mut self,
         _q_idx: usize,
         _messages: Vec<crate::report::query_warnings::SearchMessage>,

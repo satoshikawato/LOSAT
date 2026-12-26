@@ -15610,7 +15610,7 @@ fn report_call(
         observed_messages.hand_over(observer);
         for (q_idx, messages) in phi_messages.iter().flatten().enumerate() {
             if !messages.is_empty() {
-                observer.query_messages(
+                observer.search_messages(
                     q_idx,
                     crate::report::query_warnings::search_messages(messages),
                 );

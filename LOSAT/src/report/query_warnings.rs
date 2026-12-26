@@ -2202,7 +2202,7 @@ pub(crate) fn search_messages(messages: &[String]) -> Vec<SearchMessage> {
 }
 
 /// The messages of a call's queries (`messages_of`), kept for the caller's observer
-/// (`api::local_blast::FormatObserver::query_messages`): those of the queries that have some, by
+/// (`api::local_blast::FormatObserver::search_messages`): those of the queries that have some, by
 /// query, ascending.
 #[derive(Debug, Default)]
 pub(crate) struct KeptMessages(Vec<(usize, Vec<String>)>);
@@ -2241,7 +2241,7 @@ impl KeptMessages {
     /// Hands each query's messages to `observer`, numbered as the call numbers its queries.
     pub(crate) fn hand_over(&self, observer: &mut dyn crate::api::local_blast::FormatObserver) {
         for (query, messages) in &self.0 {
-            observer.query_messages(*query, search_messages(messages));
+            observer.search_messages(*query, search_messages(messages));
         }
     }
 }

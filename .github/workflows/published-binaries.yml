@@ -84,7 +84,9 @@ jobs:
               github:aarch64-apple-darwin bioconda:osx-arm64
               github:x86_64-apple-darwin bioconda:osx-64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 300
+    # Twice the longest run of 2026-12-26 (51828938005): macOS 101 min for its four files, crates.io
+    # 28 min with the build, Windows 14 min, the Linux archives and packages 10 to 16 min.
+    timeout-minutes: 200
     defaults:
       run:
         shell: bash

@@ -38,7 +38,8 @@ jobs:
     name: release build and frozen outputs
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # Twice the first run (51828941536, 2026-12-26): 28 min here, 22 and 25 min for the two test jobs.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,7 +73,7 @@ jobs:
       matrix:
         part: [lib, rest]
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 60
     env:
       # Line tables only, which cut the build by a fifth and change no code; the optimization level
       # stays the profile's.

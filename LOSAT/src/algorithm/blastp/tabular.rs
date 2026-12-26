@@ -635,7 +635,7 @@ impl<'a> TabularSubjects<'a> {
                         (true, true) => length(s_idx),
                         (true, false) => caught.thrown(subject, length(s_idx), program)?,
                     };
-                    let bioseq_only = section || subject.bioseq_load_throws();
+                    let bioseq_only = section || subject.throw_keeps_length();
                     return Ok(SubjectValues::thrown(
                         subject,
                         exception,
@@ -871,7 +871,7 @@ impl<'a> ParsedLength<'_, 'a> {
     /// database's first (`CaughtLengthRead::light`, where the scope has one:
     /// `LightLength::domain`; else the length that the report reads). 0 where no field shows it.
     fn of(self, subject: &'a ParsedSubject, spec: &TabularSpec, program: &str) -> Result<usize> {
-        if self.light.alone && subject.bioseq_load_throws() {
+        if self.light.alone && subject.throw_keeps_length() {
             self.caught.thrown(subject, self.own, program)
         } else if self.light.domain {
             self.caught.light(

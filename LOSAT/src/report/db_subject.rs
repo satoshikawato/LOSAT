@@ -83,6 +83,9 @@ pub struct ParsedSubject {
     /// Seq-id of the Seq-align id's handle, but no definition line does as the load reads the
     /// ids (`HandleLookup::Throws`, `bioseq_load_throws`).
     load_throws: bool,
+    /// Whether deltablast's domain database (`-show_domain_hits`) gives a length for the
+    /// Seq-align id, whose load throws ([`ParsedSubject::length_by_domain`]).
+    domain_length: bool,
     /// The sequence of the database that this subject is (`in_database`; `None` for a `-subject`
     /// record), by which the run's loads name it ([`ScopeWalk`]).
     sequence: Option<DbSequence>,
@@ -5035,6 +5038,7 @@ impl ParsedSubject {
             resolution: ScopeResolution::default(),
             scope_finds_none: lookup == Some(HandleLookup::NoBioseq),
             load_throws: lookup == Some(HandleLookup::Throws),
+            domain_length: false,
             sequence: None,
             show_gis: false,
             source: SourceTaxname::Unnamed,
@@ -5083,6 +5087,7 @@ impl ParsedSubject {
             resolution: ScopeResolution::default(),
             scope_finds_none: false,
             load_throws: false,
+            domain_length: false,
             sequence: holder.sequence,
             show_gis: holder.show_gis,
             source: holder.source.clone(),
@@ -5211,6 +5216,7 @@ impl ParsedSubject {
             resolution: ScopeResolution::default(),
             scope_finds_none: false,
             load_throws: false,
+            domain_length: false,
             sequence: None,
             show_gis: false,
             source: SourceTaxname::Unnamed,
@@ -5264,6 +5270,7 @@ impl ParsedSubject {
             resolution: ScopeResolution::default(),
             scope_finds_none: true,
             load_throws: false,
+            domain_length: false,
             sequence: None,
             show_gis: false,
             source: SourceTaxname::Unnamed,
@@ -5733,12 +5740,12 @@ impl ParsedSubject {
     /// The length that NCBI writes after its `catch` of the load of this subject (`lookup_throws`)
     /// where a format reads it (`sequence::GetLength`: the tabular `slen`, the `len` of outfmt 13
     /// to 16), `own` being the subject's own length and `domain` the length that the domain
-    /// database's loader reads for the Seq-align id ([`ParsedSubject::caught_length`]): where only
-    /// the Bioseq's build throws (`bioseq_load_throws`), the length that NCBI's scope reads without
+    /// database's loader reads for the Seq-align id ([`ParsedSubject::caught_length`]): where the
+    /// throw keeps the length (`throw_keeps_length`), the one that NCBI's scope reads without
     /// the Bioseq (`caught_length`, else `own`); 0 where the lookup itself throws (the length is
     /// not set).
     pub fn thrown_length(&self, own: usize, domain: Option<usize>) -> usize {
-        if self.bioseq_load_throws() {
+        if self.throw_keeps_length() {
             self.caught_length(domain).unwrap_or(own)
         } else {
             0
@@ -5825,6 +5832,18 @@ impl ParsedSubject {
         ) || self.bioseq_load_throws()
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2945-2961
+    /// Whether NCBI's scope still reads a length by this subject's Seq-align id
+    /// (`GetSequenceLength`, of its data loaders in their order) where the load by the id throws:
+    /// only the Bioseq's build throws ([`ParsedSubject::bioseq_load_throws`]), or `-db`'s lookup
+    /// throws and deltablast's domain database, asked first, gives a length for the id
+    /// ([`ParsedSubject::length_by_domain`]). What a report writes and whether it goes on after
+    /// the throw follow it (`RunThrow::end`); a lookup's throw else throws again at the length.
+    pub fn throw_keeps_length(&self) -> bool {
+        self.domain_length || self.bioseq_load_throws()
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
     /// This subject where NCBI's scope takes the Bioseq of its Seq-align id from deltablast's
     /// domain database (`-show_domain_hits`), whose loader it asks before `-db`'s: `-db`'s load,
@@ -5835,7 +5854,30 @@ impl ParsedSubject {
         let mut subject = self.clone();
         subject.load_throws = false;
         subject.resolution.found = None;
+        subject.resolution.gives = None;
+        subject.resolution.gives_keys = None;
         subject.resolution.gives_build = GivenBuild::default();
+        subject
+    }
+
+    /// This subject where the domain database's loader, asked before `-db`'s
+    /// ([`ParsedSubject::loaded_by_domain`]), throws for its Seq-align id, so that the scope asks
+    /// no other: its lookup, as `found` says, or, for `None`, the build of the Bioseq that it
+    /// gives.
+    pub fn thrown_by_domain(&self, found: Option<FoundInstead>) -> Self {
+        let mut subject = self.loaded_by_domain();
+        subject.load_throws = found.is_none();
+        subject.resolution.found = found;
+        subject
+    }
+
+    /// This subject, whose load from `-db` throws, where the domain database's lookup of its
+    /// Seq-align id gives a sequence that its loader does not serve for the id: the scope asks
+    /// `-db`'s loader for the Bioseq, and that throw stays, but takes the length from the domain
+    /// database's ([`ParsedSubject::throw_keeps_length`]).
+    pub fn length_by_domain(&self) -> Self {
+        let mut subject = self.clone();
+        subject.domain_length = true;
         subject
     }
 
@@ -11695,7 +11737,7 @@ impl HitLoads {
                     found_keys.extend(keys);
                     continue;
                 }
-                let bioseq_only = subject.bioseq_load_throws();
+                let bioseq_only = subject.throw_keeps_length();
                 let (after, row_fetch) = run.end(bioseq_only);
                 // The `Hit`'s first row that loads its subject (`row_fetch`).
                 let loads_it = row_fetch == super::tabular::SubjectFetch::Every
@@ -12296,7 +12338,7 @@ impl HitLoads {
             // Where the `Hit`'s `catch` writes it (the Bioseq's build alone throws,
             // `bioseq_after: WritesHit`), each later `Hit` loads its own Seq-align id, as in the
             // report's walk (`HitLoads::of_call`).
-            let (after, _) = run.end(subject.bioseq_load_throws());
+            let (after, _) = run.end(subject.throw_keeps_length());
             if !after.ends_report() {
                 continue;
             }
@@ -12404,7 +12446,7 @@ impl HitLoads {
             };
             // A `Hit` that the `catch` writes (the Bioseq's build alone throws) leaves the later
             // `Hit`s to load their own ids, as `make_held` does.
-            thrown = exception.is_some() && run.end(subject.bioseq_load_throws()).0.ends_report();
+            thrown = exception.is_some() && run.end(subject.throw_keeps_length()).0.ends_report();
             if let HeldKey::Key(key) = *hit {
                 if vetoes {
                     for &copy in keys {

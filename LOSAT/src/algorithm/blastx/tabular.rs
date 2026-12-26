@@ -328,7 +328,7 @@ fn subject_values<'a>(
                     failed: Some(FailedValues::thrown(
                         parsed,
                         exception,
-                        parsed.bioseq_load_throws(),
+                        parsed.throw_keeps_length(),
                     )),
                 };
             }

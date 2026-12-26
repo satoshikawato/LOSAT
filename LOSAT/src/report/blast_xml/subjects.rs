@@ -225,7 +225,7 @@ impl SubjectNames {
     /// loads it (`exception`, `db_subject::HitLoad::Throws`): those of NCBI's `catch` of outfmt 5
     /// (`of_unknown`'s, of the Seq-align id's FASTA form, `ParsedSubject::alignment_fasta`). Where
     /// only `GetBioseqNoData` throws while `GetSequenceLength` succeeds
-    /// (`ParsedSubject::bioseq_load_throws`, line DBID pfoff-9), XML2 and JSON catch the load
+    /// (`ParsedSubject::throw_keeps_length`, line DBID pfoff-9), XML2 and JSON catch the load
     /// throw, succeed in `sequence::GetLength`, and write the `HitDescr` of the id alone with the
     /// length that it reads (`of_caught_load`: the domain database's of `caught`, asked first,
     /// else the record's own or that of the sequence the lookup gives, `given_length`) and caught
@@ -239,7 +239,7 @@ impl SubjectNames {
         caught: Option<&dyn CaughtLengthRead>,
         program: &str,
     ) -> Result<Self> {
-        if subject.bioseq_load_throws() {
+        if subject.throw_keeps_length() {
             return Self::of_caught_load(subject, caught, program);
         }
         Ok(Self::of_lookup_throw(subject.alignment_fasta(), exception))

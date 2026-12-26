@@ -3965,7 +3965,7 @@ fn a_sequence_that_the_domain_database_serves_does_not_throw() {
     let throws = |domain: Option<&str>| {
         let mut titles = listed.read_titles(&main, &hit_lists, &[0]).unwrap();
         if let Some(domain) = domain {
-            titles.note_domain_loads((&open(domain), &main));
+            titles.note_domain_loads(&open(domain));
         }
         let parsed = || titles.parsed.iter().flatten();
         let held = (0..titles.parsed.len())

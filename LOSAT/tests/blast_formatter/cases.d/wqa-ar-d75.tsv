@@ -181,3 +181,16 @@ d75_uqn_1sh1d0a2_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_uqn.asn -outfmt 1 -so
 d75_uqhu_1sh1d0a2_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_uqhu.asn -outfmt 1 -sorthits 1 -num_descriptions 0 -num_alignments 2
 d75_uqh_1sh1d0a2_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_uqh.asn -outfmt 1 -sorthits 1 -num_descriptions 0 -num_alignments 2
 d75_uqj_1sh1d0a2_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_uqj.asn -outfmt 1 -sorthits 1 -num_descriptions 0 -num_alignments 2
+# Rows d75_v12a_5_np to d75_qlf_5_np (line WQA-AR item D75, review round 14 of PR #2182, H2 H3 M1 H4 M3 L2), frozen by I-D75Z7F of ad-WQA-AR-66, 2026-12-27; the conditions of the rows d75_sra1_*. Without the prefetch a further Seq-id of a hit finds the sequences read so far, the highest version first. d75_v12a.asn (in/db/d75_w): hits `gb|AB000013.1|`, then `gb|AB000013.2|` with `gb|AB000013|`; d75_v12b.asn: the two versions exchanged. d75_name.asn (in/db/d75_nm, makeblastdb 2.17.0 -parse_seqids, holds `gb|AB000013.1|LOCN`): that id and then `gb||LOCN`. Without a database: d75_abc.asn, three -subject Bioseqs of `gb|AB000013.1|`, `.2` and `.2`, the last also `lcl|two`, which the first hit names; d75_two2.asn: both copies of `.2` found, the first added one answers; d75_bare.asn: a Bioseq of `gb|AB000013|` that no Seq-align found does not answer; d75_qla.asn: the query is a location on `.2`, the hit names `.1` and then the accession; d75_qle.asn: the location on `.2` is the second query's, not read yet; d75_qlf.asn: the location is on `.1`, the hit names `.2`. d75_y.asn: two Bioseqs of `gb||LOCUSY` that differ past the alignments.
+d75_v12a_5_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_v12a.asn -outfmt 5
+d75_v12b_5_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_v12b.asn -outfmt 5
+d75_abc_5_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_abc.asn -outfmt 5
+d75_name_5_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_name.asn -outfmt 5
+d75_two2_5_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_two2.asn -outfmt 5
+d75_bare_5_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_bare.asn -outfmt 5
+d75_lc_6sl_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_lc.asn -outfmt "6 qseqid slen evalue"
+d75_y_17sq	-archive in/d75_y.asn -outfmt "17 SQ"
+d75_xlr_6q_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_xlr.asn -outfmt "6 qseqid evalue bitscore"
+d75_qla_5_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_qla.asn -outfmt 5
+d75_qle_5_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_qle.asn -outfmt 5
+d75_qlf_5_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_qlf.asn -outfmt 5

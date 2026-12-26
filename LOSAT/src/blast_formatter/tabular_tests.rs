@@ -2896,14 +2896,13 @@ fn display_asks_only_where_a_definition_line_id_asks_the_handles() {
     assert!(!display_asks(&SubjectSource::Bioseq(0)));
 }
 
-// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1706-1714
-/// Without the prefetch the text of a handle that the report reads first answers for its other
-/// texts, held or not, in the queries after it too (`Subjects::unheld_at_reads`), whatever the
-/// archive's order and the ids of the hits that the report does not read (review 14 of PR #2182,
-/// H1 and M2, archives in/d75_u1.asn and in/d75_uqn.asn to in/d75_uqj.asn; the database
-/// in/db/d75_lc holds `lcl|AbC1`, not `lcl|abc1`).
-#[test]
-fn the_first_text_that_the_report_reads_answers_for_its_handle() {
+/// `test` with an object of the `-subject` Bioseqs `bioseqs`, or of the database in/db/d75_lc
+/// (`database`), read without the prefetch.
+fn without_prefetch(
+    bioseqs: &[Bioseq<'_>],
+    database: bool,
+    test: impl FnOnce(&ObjectInputs<'_>, &ScopeBioseqs<'_, '_>),
+) {
     use crate::report::archive::read::options::{BuiltOptions, EProgram, SeqRange};
     use crate::seqdb::{SearchPath, SeqDb, SeqType};
 
@@ -2939,7 +2938,7 @@ fn the_first_text_that_the_report_reads_answers_for_its_handle() {
         formatter: &FormatterOptions::of(&options),
         matrix_name: None,
         hitlist: 500,
-        database: Some((&name, &db)),
+        database: if database { Some((&name, &db)) } else { None },
         taxdb: &TaxdbRun::default(),
         loaders: &LoaderRun::default(),
         iteration: Ok(None),
@@ -2947,47 +2946,225 @@ fn the_first_text_that_the_report_reads_answers_for_its_handle() {
         seq_ids: SeqIdsRead::ANY,
         seq_loc_list: false,
     };
-    let mut scope = ScopeBioseqs::new(&[], &[], ScopeIndex::default(), inputs.loaders, false);
+    let mut scope = ScopeBioseqs::new(
+        &[],
+        bioseqs,
+        scope_index(bioseqs, |_, _, _| {}),
+        inputs.loaders,
+        false,
+    );
     assert!(!prefetches(&mut scope, Some(0), &[]));
-    let local = |text: &str| ParsedSeqId::Local(ObjectId::Str(text.as_bytes().to_vec()));
-    let (absent, held) = (local("abc1"), local("AbC1"));
+    test(&inputs, &scope);
+}
 
-    // Neither text is in a hit that the report looks up at the plan (`by_handle` stays empty).
-    for (reads, unheld) in [
-        ([&absent, &held], &[&absent, &held][..]),
-        ([&held, &absent], &[]),
-    ] {
+/// `test` with the Bioseqs of the texts `seqs` (ASN.1 `Seq-entry`).
+fn with_bioseqs(seqs: &[String], test: impl FnOnce(&[Bioseq<'_>])) {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let set = V::new(named::BIOSEQ_SET, &value);
+    let bioseqs: Vec<Bioseq<'_>> = (0..seqs.len())
+        .map(|n| {
+            let item = set.field(member::bioseq_set::SEQ_SET).item(n).unwrap();
+            Bioseq::of(item.choice().1)
+        })
+        .collect();
+    test(&bioseqs);
+}
+
+/// A Bioseq of the ids `ids` (ASN.1) and four letters, for `with_bioseqs`.
+fn seq_text(ids: &str, letters: &str) -> String {
+    format!(
+        "seq {{ id {{ {ids} }}, inst {{ repr raw, mol aa, length {}, seq-data ncbieaa \
+         \"{letters}\" }} }}",
+        letters.len()
+    )
+}
+
+/// The Seq-id of the text `text`.
+fn seq_id(text: &str) -> ParsedSeqId {
+    use crate::seqid::{accguide::parse_flags, parse::seq_id_from_text};
+    seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1706-1714
+/// Without the prefetch the text of a handle that the report reads first answers for its other
+/// texts, held or not, in the queries after it too (`Subjects::unheld_at_reads`), whatever the
+/// archive's order and the ids of the hits that the report does not read (review 14 of PR #2182,
+/// H1 and M2, archives in/d75_u1.asn and in/d75_uqn.asn to in/d75_uqj.asn; the database
+/// in/db/d75_lc holds `lcl|AbC1`, not `lcl|abc1`).
+#[test]
+fn the_first_text_that_the_report_reads_answers_for_its_handle() {
+    without_prefetch(&[], true, |inputs, scope| {
+        let local = |text: &str| ParsedSeqId::Local(ObjectId::Str(text.as_bytes().to_vec()));
+        let (absent, held) = (local("abc1"), local("AbC1"));
+
+        // Neither text is in a hit that the report looks up at the plan (`by_handle` stays empty).
+        for (reads, unheld) in [
+            ([&absent, &held], &[&absent, &held][..]),
+            ([&held, &absent], &[]),
+        ] {
+            let mut subjects = Subjects::default();
+            for id in [&held, &absent] {
+                subjects.index_unread(inputs, scope, id).unwrap();
+            }
+            assert!(subjects.by_handle.is_empty() && subjects.other_texts.is_empty());
+            let found = subjects.unheld_at_reads((inputs, scope), reads.to_vec());
+            let unheld: FxHashSet<&ParsedSeqId> = unheld.iter().copied().collect();
+            assert_eq!(found, unheld, "{reads:?}");
+            // The queries after it keep the answer.
+            for id in reads {
+                let later = subjects.unheld_at_reads((inputs, scope), vec![id]);
+                assert_eq!(later.contains(id), !unheld.is_empty(), "{reads:?} {id:?}");
+            }
+        }
+
+        // An id of an earlier query that the report did not read answers for none.
+        let mut subjects = Subjects::default();
+        subjects.index_unread(inputs, scope, &held).unwrap();
+        assert!(subjects
+            .unheld_at_reads((inputs, scope), Vec::new())
+            .is_empty());
+        subjects.index_unread(inputs, scope, &absent).unwrap();
+        let found = subjects.unheld_at_reads((inputs, scope), vec![&absent]);
+        assert!(found.contains(&absent));
+
+        // A text that the other one answered at the plan, and that the sort puts first: its own.
         let mut subjects = Subjects::default();
         for id in [&held, &absent] {
-            subjects.index_unread(&inputs, &scope, id).unwrap();
+            subjects.index_of(inputs, scope, id).unwrap();
         }
-        assert!(subjects.by_handle.is_empty() && subjects.other_texts.is_empty());
-        let found = subjects.unheld_at_reads((&inputs, &scope), reads.to_vec());
-        let unheld: FxHashSet<&ParsedSeqId> = unheld.iter().copied().collect();
-        assert_eq!(found, unheld, "{reads:?}");
-        // The queries after it keep the answer.
-        for id in reads {
-            let later = subjects.unheld_at_reads((&inputs, &scope), vec![id]);
-            assert_eq!(later.contains(id), !unheld.is_empty(), "{reads:?} {id:?}");
+        assert!(!subjects.finds_no_bioseq(&absent) && subjects.other_texts.contains(&absent));
+        let found = subjects.unheld_at_reads((inputs, scope), vec![&absent, &held]);
+        assert_eq!(found.len(), 2);
+    });
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
+/// Review 14 of PR #2182, H4: the `slen` of another text of a held handle is that text's own
+/// (row `d75_lc_6sl_np`).
+#[test]
+fn another_text_of_a_held_handle_has_its_own_length() {
+    without_prefetch(&[], true, |inputs, scope| {
+        let (held, absent) = (seq_id("lcl|AbC1"), seq_id("lcl|abc1"));
+        let mut subjects = Subjects::default();
+        let at = subjects.index_of(inputs, scope, &held).unwrap();
+        assert_eq!(subjects.index_of(inputs, scope, &absent).unwrap(), at);
+        let mut length = |id| subjects.text_length(inputs, scope, at, id).unwrap();
+        assert_eq!(length(&absent), Some(4294967295));
+        assert_eq!(length(&held), None);
+    });
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
+/// Review 14 of PR #2182, H2, H3 and M1: a further id of a hit finds, of the database sequences
+/// loaded so far, the highest version in either order of the loads, and one by its name alone
+/// (rows `d75_v12a_5_np`, `d75_v12b_5_np`, `d75_name_5_np`).
+#[test]
+fn a_further_id_of_a_hit_is_asked_of_the_loaded_sequences() {
+    let scope = ScopeBioseqs::new(
+        &[],
+        &[],
+        ScopeIndex::default(),
+        &LoaderRun::default(),
+        false,
+    );
+    let found = |loads: &[&str], asked: &str| {
+        let mut lookups = QueryLookups::new();
+        for (at, &text) in loads.iter().enumerate() {
+            let entry = QueryEntry::unresolved(&seq_id(text), false, None);
+            lookups.load(
+                &[seq_id(text)],
+                ScopeSequence::Bioseq(at),
+                LoadedFrom::Row(at),
+            );
+            lookups.rows.push(entry);
         }
-    }
+        match lookups
+            .loaded_subject(&scope, &Subjects::default(), &seq_id(asked), true)
+            .unwrap()
+        {
+            Some(LoadedSubject::From(LoadedFrom::Row(at))) => Some(at),
+            None => None,
+            Some(_) => unreachable!("only rows are loaded"),
+        }
+    };
+    let (v1, v2) = ("gb|AB000013.1|", "gb|AB000013.2|");
+    assert_eq!(found(&[v1, v2], "gb|AB000013|"), Some(1));
+    assert_eq!(found(&[v2, v1], "gb|AB000013|"), Some(0));
+    assert_eq!(found(&[v1], "gb|AB000013|"), Some(0));
+    assert_eq!(found(&[v2, v1], v1), Some(1));
+    assert_eq!(found(&["gb|AB000013.1|LOCN"], "gb||LOCN"), Some(0));
+    assert_eq!(found(&[v1, v2], "gb|AB000014|"), None);
+}
 
-    // An id of an earlier query that the report did not read answers for none.
-    let mut subjects = Subjects::default();
-    subjects.index_unread(&inputs, &scope, &held).unwrap();
-    assert!(subjects
-        .unheld_at_reads((&inputs, &scope), Vec::new())
-        .is_empty());
-    subjects.index_unread(&inputs, &scope, &absent).unwrap();
-    let found = subjects.unheld_at_reads((&inputs, &scope), vec![&absent]);
-    assert!(found.contains(&absent));
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882, 919-938
+/// Review 14 of PR #2182, H3 without a database: of the `-subject` Bioseqs found so far the
+/// highest version, of two copies of it the first added, and none that nothing found (rows
+/// `d75_abc_5_np`, `d75_two2_5_np`, `d75_bare_5_np`, `d75_qla_5_np`, `d75_qle_5_np`).
+#[test]
+fn a_further_id_of_a_hit_is_asked_of_the_found_subject_bioseqs() {
+    let accession = |version: &str| format!("genbank {{ accession \"AB000013\"{version} }}");
+    let (v1, v2) = (accession(", version 1"), accession(", version 2"));
+    let seqs = [
+        seq_text(&v1, "MKVL"),
+        seq_text(&format!("local str \"one\", {v2}"), "MKVA"),
+        seq_text(&format!("local str \"two\", {v2}"), "MKVC"),
+        seq_text(&accession(""), "MKVD"),
+    ];
+    with_bioseqs(&seqs, |bioseqs| {
+        let scope = ScopeBioseqs::new(
+            &[],
+            bioseqs,
+            scope_index(bioseqs, |_, _, _| {}),
+            &LoaderRun::default(),
+            false,
+        );
+        let found = |at: &[usize], id: &str| {
+            let loaded = at
+                .iter()
+                .map(|&at| ScopeSequence::Bioseq(bioseqs[at].place()))
+                .collect();
+            found_bioseq(&scope, &loaded, &seq_id(id)).unwrap()
+        };
+        let bare = "gb|AB000013|";
+        assert_eq!(found(&[0], bare), Some(0));
+        assert_eq!(found(&[0, 2], bare), Some(2));
+        assert_eq!(found(&[2, 1, 0], bare), Some(1));
+        assert_eq!(found(&[0, 1, 3], bare), Some(3));
+        assert_eq!(found(&[2, 1], "gb|AB000013.2|"), Some(1));
+        assert_eq!(found(&[], bare), None);
+    });
+}
 
-    // A text that the other one answered at the plan, and that the sort puts first: its own.
-    let mut subjects = Subjects::default();
-    for id in [&held, &absent] {
-        subjects.index_of(&inputs, &scope, id).unwrap();
-    }
-    assert!(!subjects.finds_no_bioseq(&absent) && subjects.other_texts.contains(&absent));
-    let found = subjects.unheld_at_reads((&inputs, &scope), vec![&absent, &held]);
-    assert_eq!(found.len(), 2);
+/// Review 14 of PR #2182, L1 and L2: a table that shows nothing of the subject takes an id that
+/// several `-subject` Bioseqs hold, or none, as one without a Bioseq (row `d75_xlr_6q_np`); a read
+/// of it is refused.
+#[test]
+fn an_id_of_which_nothing_is_shown_is_no_refusal() {
+    let name = "genbank { name \"LOCUSY\" }";
+    let seqs = [
+        seq_text(name, "MKVL"),
+        seq_text(&format!("{name}, local str \"b\""), "MKVA"),
+    ];
+    with_bioseqs(&seqs, |bioseqs| {
+        without_prefetch(bioseqs, false, |inputs, scope| {
+            for text in ["gb||LOCUSY", "gb|AB000099.1|"] {
+                let id = seq_id(text);
+                let mut subjects = Subjects::default();
+                assert!(subjects.index_of(inputs, scope, &id).is_err(), "{text}");
+                let at = subjects.index_unshown(inputs, scope, &id).unwrap();
+                assert!(matches!(subjects.sources[at], SubjectSource::NoBioseq(_)));
+                assert_eq!(subjects.index_unshown(inputs, scope, &id).unwrap(), at);
+            }
+            let mut subjects = Subjects::default();
+            let at = subjects
+                .index_unshown(inputs, scope, &seq_id("lcl|b"))
+                .unwrap();
+            assert!(matches!(subjects.sources[at], SubjectSource::Bioseq(1)));
+        });
+    });
 }

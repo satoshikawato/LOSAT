@@ -2090,6 +2090,14 @@ enum Lookup {
     AccVer,
 }
 
+/// The sequence loaded so far that a further id of a hit finds (`QueryLookups::loaded_subject`).
+enum LoadedSubject {
+    /// A subject, or a database sequence.
+    From(LoadedFrom),
+    /// The `-subject` Bioseq of this index in the request, which can be no subject yet.
+    Bioseq(usize),
+}
+
 /// Where a database sequence came into NCBI's scope.
 #[derive(Clone, Copy)]
 enum LoadedFrom {
@@ -2996,7 +3004,7 @@ impl<'r> QueryLookups<'r> {
         subjects: &Subjects<'_>,
         id: &ParsedSeqId,
         database: bool,
-    ) -> std::result::Result<Option<LoadedFrom>, Cow<'static, str>> {
+    ) -> std::result::Result<Option<LoadedSubject>, Cow<'static, str>> {
         if own_key_joins_unlinked(id) {
             return Ok(None);
         }
@@ -3006,49 +3014,53 @@ impl<'r> QueryLookups<'r> {
         if let Some(key) = &key {
             if let Some(&at) = self.subject_found.get(key) {
                 let held = !matches!(subjects.sources[at], SubjectSource::NoBioseq(_));
-                return Ok(held.then_some(LoadedFrom::Subject(at)));
+                return Ok(held.then_some(LoadedSubject::From(LoadedFrom::Subject(at))));
             }
         }
         if !database {
-            return Ok(found_bioseq(scope, &subjects.sources, id)?.map(LoadedFrom::Subject));
+            // The queries of the blocks and rows so far, each a `-subject` Bioseq that a query
+            // location found, and the subjects.
+            let queries = self.blocks.iter().chain(self.found.values());
+            let loaded: FxHashSet<ScopeSequence> = queries
+                .map(|&at| self.entry(scope.queries, at).scope_sequence())
+                .chain(subjects.sources.iter().map(|source| source.sequence(scope)))
+                .collect();
+            let found = found_bioseq(scope, &loaded, id)?;
+            return Ok(found.map(LoadedSubject::Bioseq));
         }
         if let Some(&at) = key.as_ref().and_then(|key| self.found.get(key)) {
             let held = self.entry(scope.queries, at).found();
-            return Ok(held.then(|| match at.checked_sub(scope.queries.len()) {
+            let from = match at.checked_sub(scope.queries.len()) {
                 Some(row) => LoadedFrom::Row(row),
                 None => LoadedFrom::Query(at),
-            }));
+            };
+            return Ok(held.then_some(LoadedSubject::From(from)));
         }
-        self.loaded_sequence(scope, &subjects.sources, id)
+        let loaded = self.loaded_sequence(scope, &subjects.sources, id)?;
+        Ok(loaded.map(LoadedSubject::From))
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882, 919-938
-/// The `-subject` Bioseq, as a subject index, that NCBI's scope finds for `id` among those that
-/// the Seq-aligns found so far (`sources`): the one that holds it, else by a weak match
-/// (`loaded_choice`); of the holders of one handle the first added (NCBI BLAST+ 2.17.0, rows
-/// `d75_two2_5_np`, `d75_bare_5_np`).
+/// The `-subject` Bioseq that NCBI's scope finds for `id` among the sequences `loaded`, those that
+/// the Seq-aligns and the query locations found so far (rows `d75_qla_5_np`, `d75_qle_5_np`): the
+/// one that holds it, else by a weak match (`loaded_choice`); of the holders of one handle the
+/// first added (NCBI BLAST+ 2.17.0, rows `d75_two2_5_np`, `d75_bare_5_np`).
 fn found_bioseq(
     scope: &ScopeBioseqs<'_, '_>,
-    sources: &[SubjectSource],
+    loaded: &FxHashSet<ScopeSequence>,
     id: &ParsedSeqId,
 ) -> std::result::Result<Option<usize>, Cow<'static, str>> {
-    let mut found: Vec<(usize, usize)> = sources
-        .iter()
-        .enumerate()
-        .filter_map(|(index, source)| match source {
-            SubjectSource::Bioseq(at) => Some((*at, index)),
-            _ => None,
-        })
-        .collect();
-    found.sort_unstable();
     let subjects = scope.subjects;
+    let found: Vec<usize> = (0..subjects.len())
+        .filter(|&at| loaded.contains(&ScopeSequence::Bioseq(subjects[at].place())))
+        .collect();
     let ids = || {
         let found = found.iter();
-        found.flat_map(move |&(at, index)| subjects[at].ids().map(move |id| (index, id)))
+        found.flat_map(move |&at| subjects[at].ids().map(move |id| (at, id)))
     };
-    if let Some((index, _)) = ids().find(|(_, held)| one_handle(held, id)) {
-        return Ok(Some(index));
+    if let Some((at, _)) = ids().find(|(_, held)| one_handle(held, id)) {
+        return Ok(Some(at));
     }
     let registered = || subjects.iter().flat_map(|bioseq| bioseq.ids());
     loaded_choice(ids(), |held| {
@@ -3572,7 +3584,7 @@ impl<'db> Subjects<'db> {
     /// The subject index that the sequences loaded so far give for `id`, a further id of a hit
     /// (`Asked::InHit`; `None` for the others): that of the hit where none matches another text
     /// of its first id's handle, whose answer the scope keeps. A query Bioseq's id is none of
-    /// theirs: its data source comes first (`query_source`).
+    /// theirs: its data source comes first (`query_source`; a query location has none).
     fn index_loaded<'r>(
         &mut self,
         inputs: &ObjectInputs<'db>,
@@ -3583,7 +3595,9 @@ impl<'db> Subjects<'db> {
         let Asked::InHit(first, hit, lookups) = asked else {
             return Ok(None);
         };
-        let loaded = if query_source(inputs, scope, &OwnKeys::of(id), id)?.is_some() {
+        let loaded = if scope.adds_query_bioseqs()
+            && query_source(inputs, scope, &OwnKeys::of(id), id)?.is_some()
+        {
             None
         } else {
             lookups
@@ -3594,11 +3608,16 @@ impl<'db> Subjects<'db> {
                 })?
         };
         match loaded {
-            Some(LoadedFrom::Subject(index)) => Ok(Some(self.note_found_id(index, id))),
-            Some(LoadedFrom::Query(at)) => self
+            Some(LoadedSubject::Bioseq(at)) => self
+                .subject_index(inputs, scope, id, SubjectSource::Bioseq(at), Note::Load)
+                .map(Some),
+            Some(LoadedSubject::From(LoadedFrom::Subject(index))) => {
+                Ok(Some(self.note_found_id(index, id)))
+            }
+            Some(LoadedSubject::From(LoadedFrom::Query(at))) => self
                 .located_subject(inputs, scope, id, &scope.queries[at])
                 .map(Some),
-            Some(LoadedFrom::Row(at)) => self
+            Some(LoadedSubject::From(LoadedFrom::Row(at))) => self
                 .located_subject(inputs, scope, id, &lookups.rows[at])
                 .map(Some),
             None => Ok(hit.filter(|_| one_handle(id, first))),

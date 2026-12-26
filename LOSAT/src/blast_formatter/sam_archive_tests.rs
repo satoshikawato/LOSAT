@@ -145,3 +145,41 @@ fn a_subject_reference_of_2_32_letters_or_more_writes_its_true_length() {
         "{text_default}"
     );
 }
+
+/// Review 14 of PR #2182, M3: two Bioseqs of one name are compared in the records' own ranges
+/// alone (row `d75_y_17sq`).
+#[test]
+fn the_letters_of_the_records_own_ranges_are_compared() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::member, table::named};
+    let seq = |letters: &str| {
+        format!(
+            "seq {{ id {{ genbank {{ name \"LOCUSY\" }} }}, inst {{ repr raw, mol aa, length {}, \
+             seq-data ncbieaa \"{letters}\" }} }}",
+            letters.len()
+        )
+    };
+    let text = format!(
+        "Bioseq-set ::= {{ seq-set {{ {}, {} }} }}",
+        seq("MKVLMKVL"),
+        seq("MKVLMKVA")
+    );
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let set = V::new(named::BIOSEQ_SET, &value).field(member::bioseq_set::SEQ_SET);
+    let bioseq = |n| Bioseq::of(set.item(n).unwrap().choice().1);
+    let (a, b) = (bioseq(0), bioseq(1));
+    let same = |other, ranges: &[Range<usize>]| same_letters(a, other, ranges);
+    assert!(same(b, &[]) && same(b, &[0..3, 2..7]));
+    assert!(!same(b, &[0..3, 6..8]) && !same(b, &[0..9]));
+    assert!(same(a, &[0..8]));
+
+    let gapped = PairDenseg::new(
+        &[0, 100, 4, -1, 6, 104],
+        [4, 2, 5],
+        [Strand::Plus, Strand::Plus],
+        [1, 1],
+    );
+    assert_eq!(subject_range(&gapped), Some(100..109));
+}

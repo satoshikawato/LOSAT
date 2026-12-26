@@ -26,6 +26,10 @@
 //! with one thread's. On the database's inputs NCBI BLAST+ 2.17.0 `blastn -num_threads 1` wrote the archive LOSAT writes at one
 //! thread, its version identifier masked (checked 2026-12-25; the 9 MB archive is not kept here).
 //!
+//! With the code before the check (dev 86f6883b56) every test here fails but one:
+//! `megablast_partly_indexed_db_...` passes there. It guards the check's own counts and fails when an
+//! indexed chunk leaves its counts for the next one (`drop_counts`).
+//!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:361-449, 832-948
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:159-182
 

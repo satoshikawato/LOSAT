@@ -3350,7 +3350,8 @@ fn push_alignment_row(out: &mut Vec<u8>, row: &[u8], ops: &[GapEditOp], which: A
     );
 }
 
-/// `seq_percent_coverage` of one subject (`qcovs`) whose HSPs cover `covered` query letters
+/// `seq_percent_coverage` (`qcovs`) of one hit, a subject or the subjects that the report shows as
+/// one (`SubjectCoverage::Group`), whose HSPs cover `covered` query letters
 /// (`subject_covered_length`): those letters in percent of `query_length`, 0.5 added below 99,
 /// cut to an integer; -1 (`N/A`) when nothing is covered.
 ///
@@ -3368,8 +3369,9 @@ pub fn coverage_percent(covered: usize, query_length: usize) -> i32 {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:629-643
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2969-2992
-/// `GetMasterCoverage` of one subject of a search (`qcovs`) whose HSPs' query rows run over the
-/// 0-based positions `ranges` (first and last, in the Seq-aligns' order): each row's
+/// `GetMasterCoverage` (`qcovs`) of one hit of a search, a subject or the subjects that the report
+/// shows as one (`SubjectCoverage::Group`), whose HSPs' query rows run over the 0-based positions
+/// `ranges` (first and last, in the Seq-aligns' order): each row's
 /// `CRange<TSeqPos>` (`hit_sort::master_range`) merged as `blast_formatter`'s `qcovs` and the
 /// pairwise query cover merge them (`hit_sort::master_covered_length`, the one merge). `ranges`
 /// holds those ranges after.

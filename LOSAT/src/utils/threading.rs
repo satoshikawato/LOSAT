@@ -179,8 +179,9 @@ pub fn validate_threads(requested: usize) -> Result<()> {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-188
 // The caller occupies slot zero, so N includes the caller and N-1 children.
-// Rayon-core 1.13.0 registry.rs:910-938 runs start_handler inside the worker
-// loop; WorkerThread::drop at 687-693 clears its TLS registration on return.
+// rayon-core 1.13.0: src/registry.rs:910-938,687-693
+// `main_loop` runs start_handler inside the worker loop; WorkerThread::drop clears its TLS
+// registration on return.
 // Unlike use_current_thread(), running that loop does not leak caller state.
 pub fn with_search_pool<F, R>(requested: usize, program: &str, work: F) -> Result<R>
 where
@@ -469,27 +470,41 @@ fn report_stage_line(program: &str, stage: &str, work_items: usize, parallel: bo
 // Diagnostic-only host clock/worker identity; never read by search or reporting.
 #[cfg(feature = "blastx-worker-probe")]
 fn probe_lifecycle(event: &str, index: usize) {
-    probe_write(format!(
-        "[blastx-pool-probe] event={event} index={index} thread={:?}\n",
-        std::thread::current().id()
-    ));
+    probe_write(|| {
+        format!(
+            "[blastx-pool-probe] event={event} index={index} thread={:?}\n",
+            std::thread::current().id()
+        )
+    });
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1660-1664
-// Diagnostic-only host recording uses a separate append file. Native reporting
-// owns stderr's lock throughout search; workers must never acquire that lock.
+// Diagnostic-only host recording uses a separate append file.
+/// Appends `message` to the file that `LOSAT_BLASTX_WORKER_LOG` names. Without the variable the
+/// probe is silent and makes no message. A log that cannot be written never ends a run: the log
+/// ends there, one line on standard error says so, once per process, and the run goes on.
 #[cfg(feature = "blastx-worker-probe")]
-pub(crate) fn probe_write(message: String) {
+pub(crate) fn probe_write(message: impl FnOnce() -> String) {
     use std::io::Write;
-    let path = std::env::var_os("LOSAT_BLASTX_WORKER_LOG")
-        .expect("diagnostic probe requires LOSAT_BLASTX_WORKER_LOG");
-    let mut file = std::fs::OpenOptions::new()
+    static FAILED: std::sync::Once = std::sync::Once::new();
+    let Some(path) = std::env::var_os("LOSAT_BLASTX_WORKER_LOG") else {
+        return;
+    };
+    if FAILED.is_completed() {
+        return;
+    }
+    let written = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
-        .expect("diagnostic worker log must be writable");
-    file.write_all(message.as_bytes())
-        .expect("diagnostic worker log write");
+        .and_then(|mut log| log.write_all(message().as_bytes()));
+    if let Err(error) = written {
+        FAILED.call_once(|| {
+            crate::report::ostream::diag_line!(
+                "LOSAT_BLASTX_WORKER_LOG: the worker log cannot be written ({error}); the run goes on without it"
+            );
+        });
+    }
 }
 
 // No NCBI counterpart: scheduling wakeup for a pool worker waiting in `blastx::native::x_flow`.

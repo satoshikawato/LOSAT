@@ -656,6 +656,17 @@ impl TabularSpec {
         self.has(SubjectLength) && !self.reads_subject_bioseq()
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-908,973-980
+    /// Whether no byte of a row depends on the subject's Bioseq: no field of the subject block, no
+    /// `slen`, no letters (`tabular_seqalign::reads_letters`), and for a `translated` row (a
+    /// Std-seg, whose conversion and frames ask for the subject) no counts' block.
+    pub fn shows_no_subject(&self, no_fetch: bool, translated: bool) -> bool {
+        !self.reads_subject_bioseq()
+            && !self.has(SubjectLength)
+            && !crate::report::tabular_seqalign::reads_letters(self, no_fetch)
+            && !(translated && self.opens_counts(&1))
+    }
+
     /// Whether NCBI's formatter opens its alignment block for a row whose Seq-align counts
     /// `num_ident` identities (the engine's count): one of its fields, or `nident` with
     /// identities. Only the block counts the identities on the aligned sequences and sets the

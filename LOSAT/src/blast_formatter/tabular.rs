@@ -3059,7 +3059,14 @@ impl SubjectSource {
     /// sequence holds (the caller's lookups): [`SubjectSource::NoBioseq`] where NCBI asks no
     /// server for it (`asks_no_server`), `None` where it asks NCBI's servers.
     fn no_bioseq(id: &ParsedSeqId) -> Option<SubjectSource> {
-        (asks_no_server(id) && FoundKey::of(id).is_some())
+        asks_no_server(id).then(|| Self::unheld(id)).flatten()
+    }
+
+    /// The subject of the id `id` that no sequence holds, whoever NCBI asks for it; `None` for an
+    /// id without a key (`FoundKey::of`).
+    fn unheld(id: &ParsedSeqId) -> Option<SubjectSource> {
+        FoundKey::of(id)
+            .is_some()
             .then(|| SubjectSource::NoBioseq(Arc::new(ParsedSubject::no_bioseq(id.clone()))))
     }
 
@@ -3081,7 +3088,7 @@ impl SubjectSource {
             SubjectSource::Bioseq(at) => ScopeSequence::Bioseq(scope.subjects[*at].place()),
             SubjectSource::Query(at) => scope.queries[*at].scope_sequence(),
             SubjectSource::NoBioseq(subject) => ScopeSequence::Unresolved(
-                FoundKey::of(subject.alignment_id()).expect("an id of `asks_no_server`"),
+                FoundKey::of(subject.alignment_id()).expect("an id of `SubjectSource::unheld`"),
             ),
         }
     }
@@ -3355,6 +3362,28 @@ impl<'db> Subjects<'db> {
         Ok(index)
     }
 
+    /// `index_of` for a row that shows nothing of its subject (`TabularSpec::shows_no_subject`):
+    /// where no Bioseq of a request without a database holds `id`, a subject without one
+    /// (`SubjectSource::NoBioseq`) also where NCBI asks its servers for `id`, whose answer the row
+    /// would not show (row `d75_neg1_6q`).
+    fn index_unshown(
+        &mut self,
+        inputs: &ObjectInputs<'db>,
+        scope: &ScopeBioseqs<'_, '_>,
+        id: &ParsedSeqId,
+    ) -> Result<usize> {
+        if self.known(id).is_none()
+            && inputs.database.is_none()
+            && scope.holds_none(id, inputs.formats())?
+        {
+            if let Some(source) = SubjectSource::unheld(id) {
+                scope.note_handles([id]);
+                return self.admit(inputs, scope, id, source, false);
+            }
+        }
+        self.index_of(inputs, scope, id)
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1082-1084
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1550-1551
     /// `index_of` of the Seq-align subject id `id` of a hit that NCBI's report never looks up
@@ -3616,7 +3645,8 @@ impl<'db> Subjects<'db> {
     /// The length that NCBI's `sequence::GetLength` gives for the Seq-align subject id `id` of the
     /// subject `s_idx` that no Bioseq holds, though the database has a sequence of this text: the
     /// scope keeps the first text's answer for the handle (`text_key`), and asks the loader for a
-    /// length by the id's own text (rows `d75_lcrs_13`, `d75_lcrs_15`).
+    /// length by the id's own text (rows `d75_lcrs_13`, `d75_lcrs_15`,
+    /// `d75_lcrs_6sl`).
     pub(super) fn text_length(
         &mut self,
         inputs: &ObjectInputs<'db>,
@@ -5976,9 +6006,13 @@ impl<'p> PrePass<'p, '_, '_> {
         let id = align
             .seq_id(1)
             .map_err(|stop| end_of(ReadStop::Stop(stop)))?;
-        let s_idx = subjects
-            .index_of(self.inputs, self.scope, id)
-            .map_err(RowEnd::Refusal)?;
+        let translated = align.variant() == "std";
+        let s_idx = if self.spec.shows_no_subject(self.blastn, translated) {
+            subjects.index_unshown(self.inputs, self.scope, id)
+        } else {
+            subjects.index_of(self.inputs, self.scope, id)
+        }
+        .map_err(RowEnd::Refusal)?;
         // `GetBioseqLength` of the query and of the subject where a sequence map gives it: the
         // query block's (a catch there is LOSAT's refusal), the subject block's (its catch ends
         // the row's fields), then `qlen`'s and `slen`'s own reads where those blocks did not set
@@ -6038,7 +6072,6 @@ impl<'p> PrePass<'p, '_, '_> {
                 subject: Some(s_idx),
             })
         };
-        let translated = align.variant() == "std";
         let mut plan = row_plan(align, scores, &ctx).map_err(|stop| match end_of(stop) {
             End::Ncbi(error) if translated => at_row(error),
             other => other.into(),
@@ -6060,6 +6093,16 @@ impl<'p> PrePass<'p, '_, '_> {
                 && (!query_block || row.query_length.map_or(declared_zero(key), |l| l == 0))
             {
                 row.query_length = read_length(key)?;
+            }
+        }
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-898
+        // `slen` without the subject block asks for the length by the row's id (`text_length`).
+        if no_bioseq && spec.light_length() {
+            if let Some(length) = subjects
+                .text_length(self.inputs, self.scope, s_idx, id)
+                .map_err(RowEnd::Refusal)?
+            {
+                row.subject_length = u32::try_from(length).ok();
             }
         }
         if let Some(key) = subject_key {

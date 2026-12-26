@@ -159,3 +159,10 @@ d75_lcr_17sr	-archive in/d75_lcr.asn -outfmt "17 SR"
 d75_noznoz_1sh1d0a2_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_noznoz.asn -outfmt 1 -sorthits 1 -num_descriptions 0 -num_alignments 2
 d75_held3r_0sh1d1	-archive in/d75_held3r.asn -outfmt 0 -sorthits 1 -num_descriptions 1
 d75_cjw_0sp1d1	-archive in/d75_cjw.asn -outfmt 0 -sorthsps 1 -num_descriptions 1
+# Rows d75_xid2_17sq, d75_xl_17, d75_lcrs_* and d75_neg1_6q (line WQA-AR item D75, review round 13 of PR #2182, H1 M2 M4), frozen by I-D75Z7A2 of ad-WQA-AR-66, 2026-12-27; the conditions of the rows d75_sra1_*. d75_xl.asn: d75_xid2.asn whose second copy has 320 of its 400 letters: NCBI looks the Bioseq of a SAM record up again by the id that it writes, `gb||LOCUSY`, and reads the first copy's length and letters also for `lcl|two`. d75_lcrs.asn: d75_lcr.asn's Seq-aligns in two hits, `lcl|other` between them: NCBI has no Bioseq for `AbC1` after `abc1`, but its length. d75_neg1_6q shows nothing of the subject. ncbi/d75_app1_6q.out is of no row (NCBI's stderr is its servers' failure): the unit test `an_id_that_no_bioseq_holds_gives_its_hsp_no_letters` compares it. Refused (REFUSED_ROWS in masker_fixtures.rs): d75_xid2_17sq, d75_xl_17.
+d75_xid2_17sq	-archive in/d75_xid2.asn -outfmt "17 SQ"
+d75_xl_17	-archive in/d75_xl.asn -outfmt 17
+d75_lcrs_13	-archive in/d75_lcrs.asn -outfmt 13 -out @OUT@/l
+d75_lcrs_15	-archive in/d75_lcrs.asn -outfmt 15
+d75_lcrs_6sl	-archive in/d75_lcrs.asn -outfmt "6 qseqid slen evalue"
+d75_neg1_6q	-archive in/d75_neg1.asn -outfmt "6 qseqid evalue bitscore"

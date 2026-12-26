@@ -1918,9 +1918,16 @@ fn an_id_that_no_bioseq_holds_gives_its_hsp_no_letters() {
         ("d75_acc1", "5"),
         ("d75_acc1", "15"),
         ("d75_acc1", "16"),
+        ("d75_app1", "6 qseqid evalue bitscore"),
     ] {
+        // The table shows nothing of the subject.
+        let file = if format.starts_with('6') {
+            "6q"
+        } else {
+            format
+        };
         let archive = std::fs::read(format!("{dir}in/{name}.asn")).unwrap();
-        let ncbi = std::fs::read(format!("{dir}ncbi/{name}_{format}.out")).unwrap();
+        let ncbi = std::fs::read(format!("{dir}ncbi/{name}_{file}.out")).unwrap();
         let (status, out, err) = run_on(&archive, &["-outfmt", format]);
         assert_eq!((status, err.as_str()), (0, ""), "{name} {format}");
         assert_eq!(

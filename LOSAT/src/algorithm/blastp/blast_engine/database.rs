@@ -6228,7 +6228,7 @@ impl ListedTitles<'_> {
     }
 
     /// The ordinal id and the parsed subject (`written_subject`) of each HSP list of `hit_list`,
-    /// the hits of query `query`, in its order.
+    /// the hits of query `query`, in its order (a list without HSPs is no hit).
     fn written_subjects<'s>(
         &'s self,
         shown: (&'s ShownRecords, &'s HitLoads),
@@ -6239,6 +6239,7 @@ impl ListedTitles<'_> {
             .hsplist_array
             .iter()
             .take(hit_list.hsplist_count)
+            .filter(|hsp_list| !hsp_list.hsps.is_empty())
             .map(move |hsp_list| {
                 let rank = hsp_list.oid as usize;
                 self.written_subject(shown, query, rank)
@@ -6252,7 +6253,7 @@ impl ListedTitles<'_> {
     /// `hsps` makes the HSPs that the report shows (each with the rank of its subject, in the order
     /// of the rows, with its values `scores`). Each subject is asked with the record that the writer
     /// joins by (`written_subject` of `shown`, the records that `check_parsed_reports` returns, and
-    /// the loads of its reports).
+    /// the loads of its reports, which count them by query and tell what the run writes of them).
     pub(super) fn check_joined_hits<I, T>(
         &self,
         (query, hit_list): (usize, &BlastpHitList),
@@ -6269,6 +6270,7 @@ impl ListedTitles<'_> {
         }
         shared::check_joined_hits(
             query,
+            (shown.1, query),
             || self.written_subjects(shown, query, hit_list),
             (sorts, false),
             || Ok(hsps()),

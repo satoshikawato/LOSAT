@@ -411,7 +411,8 @@ impl PairwiseView {
 
 /// The sort of a pairwise report and how many of the hits it puts in order show what is joined
 /// in them: all in outfmt 0 (a heading at each hit's alignments), those of the description table
-/// (`-num_descriptions`) in outfmt 1 to 4 (`PairwiseView::reading`).
+/// (`-num_descriptions`) in outfmt 1 to 4 (`PairwiseView::reading`); fewer in a report whose load
+/// ended the run (`db_subject::HitLoads::joining_hits`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct JoiningSort {
     pub sort: super::hit_sort::ReportSort,

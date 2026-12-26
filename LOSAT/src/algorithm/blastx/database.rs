@@ -1069,10 +1069,14 @@ impl ReportedSubjects {
         // The hits that the reports join: in the search's order of all reported lists, in the
         // sort's of those that the formatter's cut keeps (`BatchResults::cut_lists`).
         if reports && joined && !parsed.is_empty() {
+            // The number of the query's report in `loads`, which counts the queries of all the
+            // batches (`report_lists`).
+            let mut report = 0..;
             for batch in batches.iter() {
-                for (qidx, lists) in batch.queries.iter().enumerate() {
+                for ((qidx, lists), report) in batch.queries.iter().enumerate().zip(&mut report) {
                     shared::check_joined_hits(
                         batch.query_ordinal + qidx,
+                        (&loads, report),
                         || {
                             lists
                                 .iter()

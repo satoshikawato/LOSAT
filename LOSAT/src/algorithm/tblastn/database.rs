@@ -2016,6 +2016,7 @@ pub(super) fn reported_subjects(
             };
             shared::check_joined_hits(
                 query,
+                (&loads, query),
                 subjects,
                 (
                     reading

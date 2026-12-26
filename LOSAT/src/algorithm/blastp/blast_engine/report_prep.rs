@@ -1478,6 +1478,7 @@ pub(super) fn prefetch_reported_subjects(
         }),
         found: Default::default(),
         domain: Default::default(),
+        several_results: phi.is_some(),
         held,
         joins: held_joins(held, reports, reported_lists.len()),
         // The epilog makes the held report of the call's last query; a call whose run's calls
@@ -3936,7 +3937,8 @@ fn check_answer_reports(
     // The hits that the reports join, in the search's order and in the pairwise report's (the
     // sort of each pairwise format, `PairwiseReading::with_later`), each subject with the record
     // that the writer joins by (`ListedTitles::written_subject`): its holder's where the answer's
-    // reports write one. psiblast hands no sort to its formatter (`ResolvedBlastpArgs::sort`).
+    // reports write one, and only the hits that NCBI's run writes (`HitLoads::joining_hits`).
+    // psiblast hands no sort to its formatter (`ResolvedBlastpArgs::sort`).
     if format_plans.iter().any(|outfmt| match outfmt {
         BlastpReport::Pairwise(_) | BlastpReport::Xml | BlastpReport::Xml2(_) => true,
         BlastpReport::CustomTabular(spec) => spec.needs().joins_subjects(),

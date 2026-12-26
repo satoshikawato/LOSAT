@@ -3941,6 +3941,79 @@ fn the_model_and_the_writer_end_the_run_at_the_same_alignment() {
     }
 }
 
+// NCBI BLAST+ 2.17.0: the pairwise report whose load ends the run has written its description lines
+// (with `-html`, those before the one that threw) and no alignment.
+#[test]
+fn the_report_that_ends_the_run_shows_the_joins_of_its_written_lines() {
+    let throws = Some(FoundInstead::Failed(LookupFailure::ncbi(
+        crate::seqdb::tax_files::NO_ACCESSION_INFO,
+    )));
+    let plain = |accession: &str| ParsedSubject::new(one_defline(vec![gb(accession, 1)])).unwrap();
+    // 2 throws.
+    let parsed = [
+        plain("AAA00001"),
+        plain("AAA00002"),
+        plain("AAA00003").found_instead(throws),
+        plain("AAA00004"),
+    ];
+    let report = |hits: &[usize], described: &[usize]| {
+        ReportKeys::Pairwise(PairwiseReads {
+            hits: hits.iter().map(|&key| vec![key]).collect(),
+            described: described.to_vec(),
+            aligned: hits.len(),
+        })
+    };
+    let loads = |after, ending, several_results| {
+        HitLoads::of_call(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(after)),
+            [report(&[0], &[0]), ending, report(&[3], &[0])].map(|keys| (true, keys)),
+            |key| parsed.get(key),
+            |_, _| 0,
+            (
+                &CallReads {
+                    several_results,
+                    ..Default::default()
+                },
+                NO_HOLDER_LINES,
+            ),
+        )
+    };
+    let every = usize::MAX;
+    let joining = |loads: &HitLoads| [0, 1, 2].map(|report| loads.joining_hits(report));
+    let pairwise = |html| AfterThrow::SkipsAlignment { html };
+    let anchored = |html| AfterThrow::EndsAtAlignment { html };
+    for (after, hits, described, lines) in [
+        (pairwise(false), &[2, 0, 1][..], &[0, 1, 2][..], 3),
+        (pairwise(false), &[2, 0, 1], &[0], 1),
+        (pairwise(false), &[2, 0, 1], &[], 0),
+        (anchored(false), &[0, 1, 2], &[0, 1], 2),
+        // The line of the second hit throws, then that of the first.
+        (pairwise(true), &[0, 2, 1], &[0, 1, 2], 1),
+        (anchored(true), &[2, 0, 1], &[0, 1, 2], 0),
+        // Without a line that throws, the end is the alignment's.
+        (pairwise(true), &[2, 0, 1], &[], 0),
+        // psiblast's two-part table: the lines are up to the third hit.
+        (anchored(false), &[0, 2, 1, 3], &[2, 0], 3),
+    ] {
+        let ended = loads(after, report(hits, described), false);
+        let what = format!("{after:?} {hits:?} {described:?}");
+        assert_eq!(joining(&ended), [every, lines, 0], "{what}");
+        assert_eq!(joining(&ended.renamed(Some)), [every, lines, 0], "{what}");
+        // Several results of the query: the lines do not tell the hits, but none is none.
+        let several = loads(after, report(hits, described), true);
+        let lines = if lines == 0 { 0 } else { every };
+        assert_eq!(joining(&several), [every, lines, 0], "{what}");
+    }
+    // A run that goes on, and the end in another writer's report.
+    let goes_on = loads(pairwise(false), report(&[0, 2], &[0, 1]), false);
+    assert_eq!(joining(&goes_on), [every; 3]);
+    let entries = ReportKeys::Entries(vec![Some(2), Some(0)]);
+    let ended = loads(AfterThrow::EndsRun, entries, false);
+    assert_eq!(ended.joining_hits(1), every);
+    assert_eq!(ended.joining_hits(2), 0);
+}
+
 // DBID pfoff-3: the description lines load each shown subject in order (one that throws
 // loads nothing), then the alignments load theirs up to the one that ends the run; after the
 // run's end nothing loads, in a later report either; a batch that prefetches loads all; a

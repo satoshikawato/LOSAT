@@ -734,7 +734,15 @@ fn copies_count_as_one_subject_in_the_cut_and_other_matching_ids_are_refused() {
         .unwrap(),
         0
     );
-    refuse_joined_hits(0, hits(), crate::seqdb::OidMap::unrestricted(), "BLASTP").unwrap();
+    let every = usize::MAX;
+    refuse_joined_hits(
+        0,
+        hits(),
+        every,
+        crate::seqdb::OidMap::unrestricted(),
+        "BLASTP",
+    )
+    .unwrap();
     // A subject without parsed Seq-ids between copies parts them.
     let parted = [Some((3, &s[3])), None, Some((0, &s[0]))];
     assert_eq!(
@@ -759,6 +767,7 @@ fn copies_count_as_one_subject_in_the_cut_and_other_matching_ids_are_refused() {
     let error = refuse_joined_hits(
         1,
         pair.clone(),
+        every,
         crate::seqdb::OidMap::unrestricted(),
         "BLASTP",
     )
@@ -811,8 +820,19 @@ fn sorted_refusal(
 fn formats_refusal(
     subjects: &[(u32, &crate::report::db_subject::ParsedSubject)],
     outfmts: &[i32],
+    sort: (Option<u8>, Option<u8>),
+    descriptions: usize,
+) -> (Result<()>, bool) {
+    loads_refusal(subjects, outfmts, sort, descriptions, &Default::default())
+}
+
+/// `formats_refusal` of the call's second query, whose reports load as `loads`.
+fn loads_refusal(
+    subjects: &[(u32, &crate::report::db_subject::ParsedSubject)],
+    outfmts: &[i32],
     (hits, hsps): (Option<u8>, Option<u8>),
     descriptions: usize,
+    loads: &crate::report::db_subject::HitLoads,
 ) -> (Result<()>, bool) {
     use crate::report::hit_sort::{HspScores, ReportSort};
     use crate::report::pairwise::{PairwiseReading, PairwiseView};
@@ -832,6 +852,7 @@ fn formats_refusal(
     let asked = std::cell::Cell::new(false);
     let result = check_joined_hits(
         1,
+        (loads, 1),
         || subjects.iter().copied().map(Some),
         (sorts, false),
         || {
@@ -1025,6 +1046,93 @@ fn copies_before_the_pair_count_as_one_line_of_the_description_table() {
         error.contains("database sequences 2 and 3 follow each other"),
         "{error}"
     );
+}
+
+/// The loads of a call of an outfmt 0 whose run ended in the report `report`, at its first
+/// alignment, after `lines` description lines.
+fn run_ended_in(report: usize, lines: usize) -> crate::report::db_subject::HitLoads {
+    use crate::report::db_subject::{
+        AfterThrow, FoundInstead, HitLoads, LoadsBefore, LookupFailure, PairwiseReads, ReportKeys,
+        RunThrow,
+    };
+    let throws = genbank_subject("CCC33333", Some(1)).found_instead(Some(FoundInstead::Failed(
+        LookupFailure::ncbi(crate::seqdb::tax_files::NO_ACCESSION_INFO),
+    )));
+    let loads = HitLoads::of(
+        LoadsBefore::none(),
+        Some(RunThrow::every_row(AfterThrow::SkipsAlignment {
+            html: false,
+        })),
+        (0..=report).map(|number| {
+            let reads = if number == report {
+                PairwiseReads {
+                    hits: (0..lines.max(1)).map(|hit| vec![hit]).collect(),
+                    described: (0..lines).collect(),
+                    aligned: 1,
+                }
+            } else {
+                PairwiseReads::default()
+            };
+            (true, ReportKeys::Pairwise(reads))
+        }),
+        |key| (key == 0).then_some(&throws),
+        |_, _| 0,
+    );
+    assert!(loads.reaches(report) && !loads.reaches(report + 1));
+    loads
+}
+
+// NCBI BLAST+ 2.17.0 (t5/ppig1 with ids/psort_m2, `-sorthits 2`): the application ends at the
+// report whose load throws, so a pair of a later query's hits is in no output.
+#[test]
+fn a_pair_of_a_query_after_the_end_of_the_run_is_not_refused() {
+    let f = parsed_subjects("pfound_v5");
+    let next = [6u32, 7].map(|ordinal| (ordinal, &f[ordinal as usize]));
+    let parted = [6u32, 8, 7].map(|ordinal| (ordinal, &f[ordinal as usize]));
+    for (hits, sort) in [
+        (&next[..], (None, None)),
+        (&next, (None, Some(2))),
+        (&next, (Some(1), None)),
+        (&parted, (Some(1), None)),
+    ] {
+        for outfmt in [0, 1] {
+            let refused = |loads| loads_refusal(hits, &[outfmt], sort, 500, &loads);
+            let (result, asked) = refused(run_ended_in(0, 9));
+            result.unwrap();
+            assert!(!asked, "{outfmt} {sort:?}");
+            // The run reaches a query before its end.
+            refused(run_ended_in(2, 0)).0.unwrap_err();
+            refused(Default::default()).0.unwrap_err();
+        }
+    }
+}
+
+// NCBI BLAST+ 2.17.0 (one query that finds ids/pdupe_at and the pair of ids/pfound_v5,
+// PRE_FETCH_SEQS_LIMIT=0): the report that ends at its first alignment shows the pair as one
+// description line, which `-num_descriptions` 0 and 1 leave out.
+#[test]
+fn a_pair_of_the_query_that_ends_the_run_is_refused_on_its_description_lines_alone() {
+    let f = parsed_subjects("pfound_v5");
+    let of = |ordinals: [u32; 3]| ordinals.map(|ordinal| (ordinal, &f[ordinal as usize]));
+    // The pair (6 and 7) is the second hit in the search's order.
+    let next = of([0, 6, 7]);
+    for sort in [(None, None), (Some(0), None), (None, Some(2))] {
+        for lines in 0..4 {
+            let (result, _) = loads_refusal(&next, &[0], sort, lines, &run_ended_in(1, lines));
+            assert_eq!(result.is_err(), lines > 1, "{sort:?} {lines}");
+        }
+    }
+    // Only `-sorthits 1` makes it the first (6, 7, 8).
+    let parted = of([6, 8, 7]);
+    for lines in 0..3 {
+        let sort = (Some(1), None);
+        let (result, _) = loads_refusal(&parted, &[0], sort, lines, &run_ended_in(1, lines));
+        assert_eq!(result.is_err(), lines > 0, "{lines}");
+    }
+    // NCBI sorts the pair of the search's order as one hit, by its total score, so the lines and
+    // the first alignment may be others than LOSAT's: refused whatever the lines.
+    let (result, _) = loads_refusal(&next, &[0], (Some(2), None), 0, &run_ended_in(1, 0));
+    result.unwrap_err();
 }
 
 // One subject of each pair: no order joins two of them.

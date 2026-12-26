@@ -5592,10 +5592,14 @@ fn run_batch_loop(
                     // fails at a subject whose lookup throws on the id (the one answer,
                     // `shared::BatchPrefetch::loads_one_by_one`): after such a prefetch, its posts,
                     // then the texts of the reads of the loads that it did not make (review 1 of line
-                    // DBID pf7, H1).
+                    // DBID pf7, H1). Its queries are the run's from `start` (finds: `finding`).
                     let batch_read = super::super::database::batches_prefetch(
                         prefetch_format,
-                        (ordered, &reports.titles.borrow()),
+                        (
+                            ordered,
+                            &reports.titles.borrow(),
+                            reports.seen.borrow().numbered_from(start),
+                        ),
                         end - start,
                         &[],
                     )

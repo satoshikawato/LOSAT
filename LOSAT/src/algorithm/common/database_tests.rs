@@ -439,6 +439,71 @@ fn each_batch_prefetches_by_its_own_seq_aligns() {
     assert!(table.runs_at(None, usize::MAX) && seq_annot.runs_at(Some(i32::MAX), usize::MAX));
 }
 
+// Line DBID dlz-thr-f0: a batch's prefetch fails at a reported subject whose lookup throws on its
+// id only where the batch's scope does not find it as a query (NCBI's scope gives the query's
+// Bioseq before its data loader is asked, so nothing throws).
+#[test]
+fn a_prefetch_fails_only_at_a_throwing_subject_that_the_scope_does_not_find() {
+    use crate::report::db_subject::{FoundInstead, ParsedSubject};
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    let subject = |accession: &str, throws: bool| {
+        let id = crate::seqid::model::ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+            accession: Some(accession.as_bytes().to_vec()),
+            version: Some(1),
+            ..Default::default()
+        });
+        ParsedSubject::new(DeflineSet {
+            deflines: vec![BlastDefline {
+                title: Some(b"t".to_vec()),
+                ids: vec![id],
+                ..BlastDefline::default()
+            }],
+            utf8: false,
+        })
+        .unwrap()
+        .found_instead(throws.then(|| {
+            FoundInstead::ThrowsOnId(crate::ncbi_exception::NcbiException::new(
+                crate::seqdb::isam::OBJECT_ID_GET_ID,
+                "Invalid choice selection",
+            ))
+        }))
+    };
+    let (throwing, plain, other) = (
+        subject("AAA00001", true),
+        subject("AAA00002", false),
+        subject("AAA00003", true),
+    );
+    assert!(throwing.prefetch_fails() && !plain.prefetch_fails());
+    // The run's query 1 is the database's sequence of ordinal 4: the scope of a batch of query 1
+    // finds it, that of query 0 does not.
+    let mut seen = crate::report::query_bioseq::FoundShown::default();
+    seen.note_generated((1, 4), None, true);
+    let fails = |subjects: &[(u32, Option<&ParsedSubject>)], batch: std::ops::Range<usize>| {
+        BatchPrefetch::prefetch_fails_in(
+            subjects.iter().copied(),
+            std::convert::identity,
+            (seen.numbered_from(0), batch),
+        )
+    };
+    // 4 throws on its id, 5 does not, 6 has no parsed Seq-ids.
+    let reported = [(4, Some(&throwing)), (5, Some(&plain)), (6, None)];
+    assert!(!fails(&reported, 1..3));
+    assert!(fails(&reported, 0..1));
+    // Another subject that throws on its id, unfound, fails it.
+    assert!(fails(&[(4, Some(&throwing)), (7, Some(&other))], 1..3));
+    // Without finds, as before them (`prefetch_fails_among`).
+    assert!(BatchPrefetch::prefetch_fails_in(
+        reported,
+        std::convert::identity,
+        (Default::default(), 0..3)
+    ));
+    assert!(BatchPrefetch::prefetch_fails_among(
+        reported.map(|(_, parsed)| parsed)
+    ));
+    // No subject throws on its id.
+    assert!(!fails(&[(5, Some(&plain)), (6, None)], 0..3));
+}
+
 // Review 3 of line DBID loadord, H2 (kit cases `P.off.*`): NCBI's data loader holds what a
 // batch loaded, not what it reported. A batch whose prefetch is on loads every subject of its
 // Seq-aligns; one whose prefetch `PRE_FETCH_SEQS_LIMIT` turns off loads what its reports' rows

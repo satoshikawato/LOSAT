@@ -919,6 +919,22 @@ id stops NCBI's prefetch), the nucleotide `ndo5_same`, `nds5`, `npig1`, and the 
 `hd_q02.*` (q0, q2). A prefetch whose loads end at the throwing lookup writes `Error pre-fetching sequence data` and
 no warning, which the next batch's prefetch writes; the reject rows are orders that NCBI takes from the addresses of
 its Seq-id infos and a report that reads the throwing subject. Probe: `remaining-gaps-20261112/T/fix5_t5d.md`.
+Rows `db.thr.*` (line DBID item dlz-thr-f0): `make_t5.py --thr-only` (no NCBI program) writes the queries `thr_q.faa`
+(`lcl|qa` hd0, `gnl|PIG|x001` hd1), `thr_qx.faa` (x001 hd1), `thr_qy.faa` (`lcl|qb` hd1, x001 hd1), `thr_qv.faa`
+(`lcl|qb` hd1, x001 hd0), `thr_qz.faa` (`lcl|qb` hd1), `thr_qd.faa` (`gb|DUP00005.1|` hd0, `lcl|qb` hd0), `thr_nq.fna`
+(`lcl|qa` the first 60 bases of hd1's codons, x001 hd1's codons) and `thr_nqy.fna` (`lcl|qb` and x001, hd1's codons),
+searched against `ppig1` or `npig1` alone or after `pdo5_same pds5` or `ndo5_same nds5` (DELTABLAST with `-rpsdb
+dlz/dm2`): NCBI's scope finds a reported subject whose Seq-id a query of the same batch holds as that query's Bioseq, so
+the lookup that throws on x001 never runs (exit 0, the query's record in outfmt 0-4); `thr_qz` (no query holds the id)
+and PSIBLAST's one-query batches are the controls whose lookup throws. Probe: `blastdb-ids-20261021/R/ad124/inv/thr/REPORT.md`.
+The queries of its reviews put x001 in one query batch and a query that does not hold its id in another
+(`BATCH_SIZE=1`, PSIBLAST's one-query batches, or a second batch at BLASTP's 10000 letters): `thr_qyr.faa` (x001 hd1,
+`lcl|qb` hd1), `thr_qr.faa` (x001 hd1, `lcl|qa` hd0), `thr_qm.faa` (`lcl|qc` hd0 and the first 70 letters of hd1, x001
+hd1) and `thr_qbig.faa` (x001 hd1, 100 fillers of 120 letters, `lcl|qb` hd1): only x001's own batch finds the subject
+as its query, and the other batch's lookup throws where that batch reports x001 (`thr_qyr`, `thr_qm`, `thr_qbig`;
+`lcl|qa` of `thr_qr` does not report it). TBLASTN refuses a subject that a batch of its call finds as its query
+(`db.thr.tblastn.*.reject`). The rows `db.thr.psiblast.it2.*`, `it3.*` and `db.thr.deltablast.it2.*`
+run the later rounds (`-num_iterations` 2 and 3): each round's report shows the query's record, as the first round's.
 
 Rewritten ends that NCBI cannot decode (merge 4 of line RG item T5c with item T7; rows `db.t5.sfu.*`, `db.t5.sfux.*`):
 `t5/make_t5.py NCBI_BIN --sfu-only` writes `t5/psfu_100009` (version 4 without `-parse_seqids`, `-taxid 100009`; the

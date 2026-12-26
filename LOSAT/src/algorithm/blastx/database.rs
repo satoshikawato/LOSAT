@@ -1437,7 +1437,7 @@ impl ReportedSubjects {
                             .filter(|list| super::report::reads_list(list, gapped, rows))
                             .map(|list| list.oid),
                         |rank| self.parsed_subject(rank),
-                        &self.loads,
+                        self.loads.merged(),
                         joins_copies,
                         ends_on_throw,
                     ),

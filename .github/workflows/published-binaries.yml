@@ -1,0 +1,121 @@
+name: Published binaries
+
+# The files that users install, compared with the frozen NCBI outputs of their own release (SWEBOK
+# audit of 2026-12-22, areas 5 and 8; line SW, stage SW14). ci.yml and the release build use one
+# compiler, rust-toolchain.toml's; Bioconda builds the same source with conda-forge's rustc and tests
+# only `--version` and `-help`, and `cargo install losat` uses the user's. A compiler can break one
+# comparison and nothing else (rustc 1.97.0, rust-lang/rust#159035), which only the outputs show.
+# LOSAT/tests/check_published_binary.py says what is fetched and how it is checked. The version
+# comes from each channel's newest release, never from an input of this workflow.
+#
+# When it runs:
+#  - weekly, from main (GitHub starts schedules only there): crates.io and Bioconda get a version
+#    after the GitHub release (Bioconda about a day later), Bioconda may rebuild one, and the newest
+#    stable rustc of the crates.io job changes every six weeks;
+#  - when a release is published (not a prerelease such as `web-engine`): the archives of that release.
+#    crates.io and Bioconda still have the version before it then (a warning says so); the next weekly
+#    run checks their new files;
+#  - workflow_dispatch;
+#  - a pull request that changes the script or this file: the script's unit tests only.
+# macOS runners are scarce (platform-checks.yml): one job checks the four macOS files, the x86_64 ones
+# through Rosetta 2.
+on:
+  schedule:
+    - cron: '37 2 * * 3'
+  release:
+    types: [published]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'LOSAT/tests/check_published_binary.py'
+      - 'LOSAT/tests/test_check_published_binary.py'
+      - '.github/workflows/published-binaries.yml'
+      # The tests compare this workflow with the archives that the newest contract lists.
+      - 'docs/release/v*_rc_contract.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  tool-tests:
+    name: checker tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_published_binary.py'
+
+  binaries:
+    name: ${{ matrix.name }}
+    if: >-
+      github.event_name != 'pull_request' &&
+      !(github.event_name == 'release' && github.event.release.prerelease)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: GitHub release, Linux x64
+            runner: ubuntu-24.04
+            python: python3
+            binaries: github:x86_64-unknown-linux-gnu
+          - name: GitHub release, Linux arm64
+            runner: ubuntu-24.04-arm
+            python: python3
+            binaries: github:aarch64-unknown-linux-gnu
+          - name: GitHub release, Windows x64
+            runner: windows-2025
+            python: python
+            binaries: github:x86_64-pc-windows-msvc
+          - name: Bioconda, Linux x64
+            runner: ubuntu-24.04
+            python: python3
+            binaries: bioconda:linux-64
+          - name: Bioconda, Linux arm64
+            runner: ubuntu-24.04-arm
+            python: python3
+            binaries: bioconda:linux-aarch64
+          - name: crates.io, latest stable rustc
+            runner: ubuntu-24.04
+            python: python3
+            binaries: crates:stable
+          - name: GitHub release and Bioconda, macOS
+            runner: macos-15
+            python: python3
+            binaries: >-
+              github:aarch64-apple-darwin bioconda:osx-arm64
+              github:x86_64-apple-darwin bioconda:osx-64
+    runs-on: ${{ matrix.runner }}
+    # Twice the longest job of run 51828938005 (2026-12-26): macOS 101 min for its four files, crates.io
+    # 28 min with the build, Windows 14 min, the Linux archives and packages 10 to 16 min.
+    timeout-minutes: ${{ startsWith(matrix.runner, 'macos') && 200 || 60 }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Latest stable Rust
+        if: startsWith(matrix.binaries, 'crates:')
+        run: rustup toolchain install stable --profile minimal --no-self-update
+      - name: Fetch and check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BINARIES: ${{ matrix.binaries }}
+          PYTHONUTF8: '1' # Windows: the checkers' lines hold characters that its code page does not have.
+        # $BINARIES is split into words on purpose.
+        run: ${{ matrix.python }} LOSAT/tests/check_published_binary.py --work "$RUNNER_TEMP/published" $BINARIES
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: published-binaries-${{ strategy.job-index }}
+          path: |
+            ${{ runner.temp }}/published/*/out/*.log
+            ${{ runner.temp }}/published/*/out/*.tsv
+            ${{ runner.temp }}/published/*/out/summary.json
+          if-no-files-found: warn
+          retention-days: 30

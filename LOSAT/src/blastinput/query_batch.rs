@@ -1346,8 +1346,8 @@ impl SubjectFinds {
     ///    `serial::seqalign::subject_remap_stop`): NCBI stops with `eBadAlignment` in every format;
     /// 2. a find by the Seq-align id where the run writes the `-subject` archive
     ///    (`FoundWriter::SubjectArchive`), in which NCBI writes the found query's Bioseq: unless
-    ///    the program's archive writes it (`FoundWriters::finds_of`, no PSSM made of the found
-    ///    query's letters) and the find is of one numbered query that NCBI's exact rule surely
+    ///    the program's archive writes it (`FoundWriters::finds_of`) and the find is of one
+    ///    numbered query that NCBI's exact rule surely
     ///    takes (`query_bioseq::holder_taken`), which `archived` keeps;
     /// 3. where a pairwise or query-anchored report of the run does not write such a find: a find
     ///    by the Seq-align id that it refuses (`FoundWriters::finds_of`), a find by the display id
@@ -1403,8 +1403,7 @@ impl SubjectFinds {
             matches!(writer, FoundWriter::Pairwise | FoundWriter::Anchored)
         };
         let archive = reports(&|writer| matches!(writer, FoundWriter::SubjectArchive));
-        let writes_archive = writers.finds_of(&FoundWriter::SubjectArchive) == WrittenFinds::All
-            && !writers.search_reads.reads();
+        let writes_archive = writers.finds_of(&FoundWriter::SubjectArchive) == WrittenFinds::All;
         let refuses_own = reports(&|writer| {
             pairwise(writer) && writers.finds_of(writer) == WrittenFinds::Refused
         });
@@ -1858,11 +1857,17 @@ impl RepeatQuery {
         );
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:619-645
     /// `set_up_source` of an earlier record held as its source's `defline` and `believed` ids
     /// (`first`; `None`: it has none), whose whole letters `first_letters` makes, only where they
     /// are read (a record with a defline). The query keeps the Seq-ids of its own record
-    /// (`RecordSource::set_own_ids`), whose best is the id of its Seq-loc
-    /// whatever the scope holds (`FastaRecord::seq_loc_believed`).
+    /// (`RecordSource::set_own_ids`), whose best is the id of its Seq-loc whatever the scope holds
+    /// (`FastaRecord::seq_loc_believed`). The earlier record's ids bring their mark of the Seq-hist
+    /// alignment (`BelievedIds::hist`): the archive writes the earlier record's Bioseq for the
+    /// query, with the alignment of a first word with a range that `-parse_deflines` read as its
+    /// ids (NCBI BLAST+ 2.17.0 `blastn -parse_deflines -outfmt 11` of `>rq:10-40 t` and a later
+    /// `>lcl|Query_1 x`: both Bioseqs of the archive are the first, Seq-hist included; row
+    /// `db.pd.blastn.range.rep.11`, line RG-XT unit U11).
     #[cold]
     #[inline(never)]
     pub(crate) fn set_up_source_of<'l>(

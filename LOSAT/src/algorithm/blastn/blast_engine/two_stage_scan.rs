@@ -920,21 +920,74 @@ fn x_scan_tiled<E: FnMut((usize, usize, u64), usize)>(
         // (the range's end is the same for all of its words)
         let s_range = last as usize + lut_word_length;
         debug_assert!(s_range <= s_len);
-        let mut words = ((last - first) as u32 / scan_step as u32) as usize + 1;
+        let words = ((last - first) as u32 / scan_step as u32) as usize + 1;
         *total += words;
-        let mut pos = first as usize;
-        let reads = XTileReads::new(pos, scan_step, lut_word_length);
-        while words > 0 {
-            let n = words.min(X_TILE);
-            let mask = reads.bits(head.x_bits(), packed, pos, n);
-            if mask != 0 {
-                hits.hand_on(mask, pos, s_range);
-            }
-            pos += n * scan_step;
-            words -= n;
-        }
+        x_tiles(head, &mut hits, first as usize, words, s_range, || true);
     }
     x_dc_csr::XRing::flush(&mut ring, |w| w.2 as usize, emit);
+}
+
+/// No NCBI counterpart (scheduling only): EXPERIMENT (LOSAT_X_BNSCANTILE) `x_scan_tiled` over the
+/// words from `start` to `end` of one scan range (`part`: `start`, `end` and the range's
+/// `s_range`; `start` a word of the range), for a strip of PAIRPAR's seed stage
+/// (`x_pair_seed::scan_strip_tiled`). While `go` holds, asked after each tile that handed words on;
+/// a scan it stops leaves the words still in the ring there.
+#[inline(always)]
+pub(super) fn x_scan_tiled_part<E: FnMut((usize, usize, u64), usize)>(
+    head: x_dc_csr::XPacked<'_>,
+    packed: &[u8],
+    lut_word_length: usize,
+    scan_step: usize,
+    part: (usize, usize, usize),
+    go: impl Fn() -> bool,
+    emit: &mut E,
+) {
+    use x_dc_csr::XHead;
+    let (start, end, s_range) = part;
+    // (a range without words still has its strip)
+    if start > end {
+        return;
+    }
+    let mut ring = head.ring::<(usize, usize, u64)>();
+    let mut hits = XTileHits {
+        packed,
+        lut_word_length,
+        scan_step,
+        ring: &mut ring,
+        emit: &mut *emit,
+    };
+    let words = (end - start) / scan_step + 1;
+    x_tiles(head, &mut hits, start, words, s_range, &go);
+    if go() {
+        x_dc_csr::XRing::flush(&mut ring, |w| w.2 as usize, emit);
+    }
+}
+
+/// The tiles of `words` words of one scan range from `pos` (`x_scan_tiled`), while `go` holds after
+/// a tile that handed words on.
+#[inline(always)]
+fn x_tiles<E: FnMut((usize, usize, u64), usize)>(
+    head: x_dc_csr::XPacked<'_>,
+    hits: &mut XTileHits<'_, '_, E>,
+    mut pos: usize,
+    mut words: usize,
+    s_range: usize,
+    go: impl Fn() -> bool,
+) {
+    let (packed, scan_step) = (hits.packed, hits.scan_step);
+    let reads = XTileReads::new(pos, scan_step, hits.lut_word_length);
+    while words > 0 {
+        let n = words.min(X_TILE);
+        let mask = reads.bits(head.x_bits(), packed, pos, n);
+        if mask != 0 {
+            hits.hand_on(mask, pos, s_range);
+            if !go() {
+                return;
+            }
+        }
+        pos += n * scan_step;
+        words -= n;
+    }
 }
 
 /// No NCBI counterpart (scheduling only): EXPERIMENT (LOSAT_X_BNSCANTILE) the words of a tile

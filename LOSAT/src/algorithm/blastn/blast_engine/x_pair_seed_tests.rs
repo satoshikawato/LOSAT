@@ -299,6 +299,17 @@ fn strips_scan_gives_the_seeds_of_the_pairs(x: &Inputs<'_>, seeds: &[Seed]) -> u
             scan_strip(x, job, &mut whole);
         }
         assert_eq!(whole, seeds, "{target} strips");
+        // the scans of a packed head that LOSAT_X_BNSCANTILE=0 takes
+        if let Some(head) = two_stage.x_mb_csr().and_then(|csr| csr.x_packed()) {
+            let (mut once, mut pv_first) = (Vec::new(), Vec::new());
+            for job in &jobs {
+                let from = Resume::at(job.start);
+                scan_strip_csr::<_, _, false, false>(x, &head, job, from, &mut once);
+                scan_strip_csr::<_, _, true, false>(x, &head, job, from, &mut pv_first);
+            }
+            assert_eq!(once, seeds, "{target} strips, no tiles");
+            assert_eq!(pv_first, seeds, "{target} strips, no tiles, presence first");
+        }
         for room in [1usize, 2, 7, 19, 300] {
             let mut pieces = Vec::new();
             for job in &jobs {

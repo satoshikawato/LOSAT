@@ -1239,10 +1239,9 @@ Same values, faster computation:
   (megablast's 4^12 cells, 4 MiB of bits) keeps the presence vector in front. Evidence (ws, one core of node 0, eight rounds, against the
   previous `dev` in the same run): ABRicate's ncbi DB x its assembly x0.950, Sakai draft 200 contigs x the same DB x0.973,
   ECTyper x0.979, Easyfig ex2a x0.996; megablast instructions x1.00000; the same reports, the same memory.
-  While `LOSAT_X_BNSCANTILE` is on, the serial scan takes neither of its forms (that switch's scan tests the head's bits
-  of any size), so it acts in the strip scan of `LOSAT_X_PAIRPAR` (`x_pair_seed`) only, and in the serial scan with
-  `LOSAT_X_BNSCANTILE=0`.
-- `LOSAT_X_BNSCANTILE=1` (BLASTN, the serial scan of a contiguous table laid out as packed CSR (`LOSAT_X_BNCSRPACK`),
+  While `LOSAT_X_BNSCANTILE` is on, neither scan takes its forms (that switch's scan tests the head's bits of any
+  size), so it acts with `LOSAT_X_BNSCANTILE=0` only.
+- `LOSAT_X_BNSCANTILE=1` (BLASTN, the serial scan and the strip scan of a contiguous table laid out as packed CSR (`LOSAT_X_BNCSRPACK`),
   any size of its head: lut 9-11 and megablast's 4^12 cells, speed; in the strict set from the pull request that added
   it, 2026-12-25 (ldb-scantile); `=0` runs the scans of `LOSAT_X_BNPVONCE`) tests each word in the head's presence bits
   with one branch per tile of 64 words (`two_stage_scan::x_scan_tiled`). The words of a scan range are known before its
@@ -1257,7 +1256,8 @@ Same values, faster computation:
   megablast search of a large database). The loop computes no position and tests no range end per word, so a table
   with few filled cells, whose branch predicts well, does not pay for the form either. The presence vector is not read in this
   form: its bit is set for every non-empty cell, so it keeps no other word. The words, their order, runs and every value
-  are the same. The strip scan of `LOSAT_X_PAIRPAR` keeps its loop. Evidence: the tables of the pull request that added it.
+  are the same. The strip scan of `LOSAT_X_PAIRPAR` runs the same loop (`x_pair_seed::scan_strip_tiled`, `x_scan_tiled_part`;
+  a seed piece that is full stops it after the tile). Evidence: the tables of the pull request that added it.
 - BNRANKONCE (merged into `LOSAT_X_BNCSR` with #2294; no variable: a run ignores `LOSAT_X_BNRANKONCE`, and
   `LOSAT_X_BNCSR=0`, the chains, is the other side) (BLASTN, the serial scan and the strip scan of a contiguous table
   laid out as CSR, either head (`LOSAT_X_BNCSR`, `LOSAT_X_MBCSR`, `LOSAT_X_BNCSRPACK`), speed; in the strict set from

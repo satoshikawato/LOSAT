@@ -3221,12 +3221,14 @@ pub(super) fn x_bn_ext_first() -> bool {
 }
 
 /// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNSCANTILE, in the strict set: on unless it is `0`)
-/// the serial scan of a contiguous table laid out as packed CSR (`two_stage_scan`) tests each word
+/// the scan of a contiguous table laid out as packed CSR (the serial one, `two_stage_scan`, and the
+/// strips' of PAIRPAR, `x_pair_seed::scan_strip_tiled`) tests each word
 /// in the head's bits with one branch per tile of words (`two_stage_scan::x_scan_tiled`): the word's
 /// bit is shifted into the tile's mask, so the reads of the bits of the words that follow (a random
 /// read of a 4 MiB head for 4^12 cells) go on while it is out. The words, their order, runs and
 /// every value are the same. `packed`: the table's head is packed (`x_reach!` marks the packed
-/// heads' scans, own side, and the scans of other heads and of tables with chains, reference side).
+/// heads' scans, own side, and the serial scans of other heads and of tables with chains, reference
+/// side).
 pub(super) fn x_bn_scan_tile(packed: bool) -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let on = *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNSCANTILE"));
@@ -3235,6 +3237,7 @@ pub(super) fn x_bn_scan_tile(packed: bool) -> bool {
     }
     on && packed
 }
+
 /// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNTBRANGE) the traceback of a database search decodes
 /// a sequence of at least `x_tb_range_min` bases that is not damaged (its ambiguity runs' offsets
 /// do not decrease and its ambiguity data are not shorter than their count) in the ranges of its

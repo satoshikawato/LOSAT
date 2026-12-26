@@ -745,8 +745,13 @@ fn scan_strip_from<O: SeedOut, const PIECE: bool>(
     // EXPERIMENT (LOSAT_X_BNCSR): a contiguous table laid out as CSR has no chains.
     // EXPERIMENT (LOSAT_X_BNCSRPACK): the form of its head chosen once, each form's scan its own.
     if let Some(csr) = x.two_stage.x_mb_csr() {
+        // EXPERIMENT (LOSAT_X_BNSCANTILE): a packed head's words tested a tile at a time, as in the
+        // reference scan; with it `0`,
         // EXPERIMENT (LOSAT_X_BNPVONCE): one presence test per word on a head that fits the cache.
         return match csr.x_packed() {
+            Some(packed) if super::x_bn_scan_tile(true) => {
+                scan_strip_tiled::<O, PIECE>(x, packed, job, from, out)
+            }
             Some(packed) if super::x_bn_pv_once(&packed) => {
                 scan_strip_csr::<O, _, false, PIECE>(x, &packed, job, from, out)
             }
@@ -820,28 +825,26 @@ fn prefetch_hit(query: &[u8], q_off_1: u32) {
 }
 
 /// No NCBI counterpart (scheduling only): EXPERIMENT (LOSAT_X_MBHITPF) the last `X_HIT_AHEAD`
-/// words that left the ring of `scan_strip_csr`, each with its run, whose first pairs' lines of
+/// words that left the ring of a strip's scan (`StripWords`), each with its run, whose first pairs' lines of
 /// the query were asked for when it entered. A place no word has reached holds an empty run.
 struct HitAhead<'r> {
     words: [(usize, &'r [u32]); super::X_HIT_AHEAD],
     n: usize,
-    query: &'r [u8],
 }
 
 impl<'r> HitAhead<'r> {
-    fn new(query: &'r [u8]) -> Self {
+    fn new() -> Self {
         HitAhead {
             words: [(0, &[]); super::X_HIT_AHEAD],
             n: 0,
-            query,
         }
     }
 
     /// The word `(kmer_start, run)` enters; the one `X_HIT_AHEAD` words before it leaves.
     #[inline(always)]
-    fn push(&mut self, kmer_start: usize, run: &'r [u32]) -> (usize, &'r [u32]) {
+    fn push(&mut self, query: &[u8], kmer_start: usize, run: &'r [u32]) -> (usize, &'r [u32]) {
         for &q_off_1 in run.iter().take(super::X_HIT_AHEAD) {
-            prefetch_hit(self.query, q_off_1);
+            prefetch_hit(query, q_off_1);
         }
         let place = self.n % super::X_HIT_AHEAD;
         self.n = self.n.wrapping_add(1);
@@ -849,46 +852,48 @@ impl<'r> HitAhead<'r> {
     }
 }
 
-/// EXPERIMENT (LOSAT_X_BNCSR): `scan_strip` over a contiguous table laid out as CSR
-/// (`lookup::x_bn_csr`): the words with hits (the presence test of `for_each_hit` first), in
-/// order, each `RING` words late through `x_dc_csr::Ring` (whose prefetches bring in the cell's
-/// offsets and the ends of its run), then the cell's run, which holds the chain's offsets in the
-/// chain's order; so the same pairs reach `seed_of_pair` in the same order. EXPERIMENT
-/// (LOSAT_X_BNCSRPACK): over a head of either form (`x_dc_csr::XHead`).
+/// The words of a strip's scan of a contiguous table laid out as CSR, as they leave the ring, each
+/// with its cell's run, which holds the chain's offsets in the chain's order: every pair to
+/// `seed_of_pair_in`, in the scan's order, cut where a piece has no more room (`PIECE`, `Cut`).
 ///
-/// The two forms of the reference's pair loop (`pair_extend::extend_offset_pairs`) that this scan
-/// shares: EXPERIMENT (LOSAT_X_MBHITPF, x86_64) a word that leaves the ring waits `X_HIT_AHEAD`
+/// The two forms of the reference's pair loop (`pair_extend::extend_offset_pairs`) that the strips
+/// share: EXPERIMENT (LOSAT_X_MBHITPF, x86_64) a word that leaves the ring waits `X_HIT_AHEAD`
 /// words more (`HitAhead`) while the query's letters its pairs read come in, and a long run's
 /// later pairs are brought in from the loop; EXPERIMENT (LOSAT_X_BNEXTFIRST) `ext_first`. Without
 /// the first a word's pairs run where it leaves the ring. The words, their order and every value
 /// are the same.
-#[inline(never)]
-fn scan_strip_csr<
-    'h,
-    O: SeedOut,
-    H: crate::algorithm::blastn::lookup::x_dc_csr::XHead,
-    const PV: bool,
-    const PIECE: bool,
->(
-    x: &Inputs<'_>,
-    csr: &'h H,
-    job: &StripJob,
-    from: Resume,
-    out: &mut O,
-) -> Option<Resume> {
-    use crate::algorithm::blastn::lookup::x_dc_csr::XRing;
-    let two_stage = x.two_stage;
-    let s_range = job.s_range;
-    let cut = Cut::new(&from);
-    let ext_first = ext_first(two_stage);
-    let hit_ahead = cfg!(target_arch = "x86_64") && super::x_mb_hit_prefetch();
-    let query = x.encoded_query_concat_blastna_with_sentinels;
-    let mut ahead = HitAhead::new(query);
-    // One word and its run, in the scan's order.
-    let mut word = |kmer_start: usize, run: &'h [u32]| {
+struct StripWords<'a, 'i, 'r, O: SeedOut, const PIECE: bool> {
+    x: &'a Inputs<'i>,
+    cut: &'a Cut,
+    out: &'a mut O,
+    s_range: usize,
+    ext_first: bool,
+    hit_ahead: bool,
+    ahead: HitAhead<'r>,
+}
+
+impl<'a, 'i, 'r, O: SeedOut, const PIECE: bool> StripWords<'a, 'i, 'r, O, PIECE> {
+    fn new(x: &'a Inputs<'i>, cut: &'a Cut, s_range: usize, out: &'a mut O) -> Self {
+        StripWords {
+            x,
+            cut,
+            out,
+            s_range,
+            ext_first: ext_first(x.two_stage),
+            hit_ahead: cfg!(target_arch = "x86_64") && super::x_mb_hit_prefetch(),
+            ahead: HitAhead::new(),
+        }
+    }
+
+    /// The word at `kmer_start` and its run.
+    #[inline(always)]
+    fn word(&mut self, kmer_start: usize, run: &'r [u32]) {
+        let (x, s_range, ext_first, hit_ahead) =
+            (self.x, self.s_range, self.ext_first, self.hit_ahead);
+        let query = x.encoded_query_concat_blastna_with_sentinels;
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418
         let (kmer_start, mut run) = if hit_ahead {
-            ahead.push(kmer_start, run)
+            self.ahead.push(query, kmer_start, run)
         } else {
             (kmer_start, run)
         };
@@ -896,20 +901,22 @@ fn scan_strip_csr<
         if run.is_empty() {
             return;
         }
+        let out = &mut *self.out;
         if PIECE {
-            match cut.fit(run, out) {
+            match self.cut.fit(run, out) {
                 Ok(fit) => run = fit,
                 Err((skip, rest)) => {
-                    cut.run_cold(kmer_start, skip, rest, out, |q_off_1, out| {
-                        seed_of_pair_in(
-                            x,
-                            q_off_1 as usize - 1,
-                            kmer_start,
-                            s_range,
-                            ext_first,
-                            out,
-                        )
-                    });
+                    self.cut
+                        .run_cold(kmer_start, skip, rest, out, |q_off_1, out| {
+                            seed_of_pair_in(
+                                x,
+                                q_off_1 as usize - 1,
+                                kmer_start,
+                                s_range,
+                                ext_first,
+                                out,
+                            )
+                        });
                     return;
                 }
             }
@@ -922,10 +929,48 @@ fn scan_strip_csr<
             }
             seed_of_pair_in(x, q_off_1 as usize - 1, kmer_start, s_range, ext_first, out);
         }
-    };
+    }
+
+    /// The end of the scan: the words `ahead` still holds (a stopped scan drops them, as it drops
+    /// those still in the ring: the next piece scans them again).
+    fn finish(mut self) -> Option<Resume> {
+        if self.hit_ahead && (!PIECE || self.cut.go()) {
+            // `X_HIT_AHEAD` empty runs push the last words out
+            for _ in 0..super::X_HIT_AHEAD {
+                self.word(0, &[]);
+            }
+        }
+        self.cut.stop.get()
+    }
+}
+
+/// EXPERIMENT (LOSAT_X_BNCSR): `scan_strip` over a contiguous table laid out as CSR
+/// (`lookup::x_bn_csr`): the words with hits (the presence test of `for_each_hit` first), in
+/// order, each `RING` words late through `x_dc_csr::Ring` (whose prefetches bring in the cell's
+/// offsets and the ends of its run), then the cell's run (`StripWords`); so the same pairs reach
+/// `seed_of_pair` in the same order. EXPERIMENT (LOSAT_X_BNCSRPACK): over a head of either form
+/// (`x_dc_csr::XHead`).
+#[inline(never)]
+fn scan_strip_csr<
+    O: SeedOut,
+    H: crate::algorithm::blastn::lookup::x_dc_csr::XHead,
+    const PV: bool,
+    const PIECE: bool,
+>(
+    x: &Inputs<'_>,
+    csr: &H,
+    job: &StripJob,
+    from: Resume,
+    out: &mut O,
+) -> Option<Resume> {
+    use crate::algorithm::blastn::lookup::x_dc_csr::XRing;
+    let two_stage = x.two_stage;
+    let cut = Cut::new(&from);
+    let mut words = StripWords::<O, PIECE>::new(x, &cut, job.s_range, out);
     // A word's run is the one of the head's element the ring hands over with it (a packed head's
     // word is ranked once, where it enters the ring; LOSAT_X_BNRANKONCE before #2294).
-    let mut emit = |(kmer_start, _index): (usize, u64), e: usize| word(kmer_start, csr.run_at(e));
+    let mut emit =
+        |(kmer_start, _index): (usize, u64), e: usize| words.word(kmer_start, csr.run_at(e));
     let mut ring: H::Ring<'_, (usize, u64)> = csr.ring();
     // (a cut stops only in `emit`, so only a word that let one out can have stopped it)
     let mut on_kmer = |kmer_start: usize, current_lut_kmer: u64| {
@@ -946,18 +991,36 @@ fn scan_strip_csr<
         job.end,
         &mut on_kmer,
     );
-    // (a stopped scan drops the words still in the ring and in `ahead`: the next piece scans them
-    // again)
+    // (a stopped scan drops the words still in the ring: the next piece scans them again)
     if !PIECE || cut.go() {
         ring.flush(|w| w.1 as usize, &mut emit);
-        if hit_ahead {
-            // `X_HIT_AHEAD` empty runs push the last words out
-            for _ in 0..super::X_HIT_AHEAD {
-                word(0, &[]);
-            }
-        }
     }
-    cut.stop.get()
+    words.finish()
+}
+
+/// EXPERIMENT (LOSAT_X_BNSCANTILE): `scan_strip_csr` over a packed head with one branch per tile of
+/// words, by the loop of the reference scan (`two_stage_scan::x_scan_tiled_part`): the same words
+/// leave the ring in the same order.
+#[inline(never)]
+fn scan_strip_tiled<O: SeedOut, const PIECE: bool>(
+    x: &Inputs<'_>,
+    head: crate::algorithm::blastn::lookup::x_dc_csr::XPacked<'_>,
+    job: &StripJob,
+    from: Resume,
+    out: &mut O,
+) -> Option<Resume> {
+    let cut = Cut::new(&from);
+    let mut words = StripWords::<O, PIECE>::new(x, &cut, job.s_range, out);
+    super::two_stage_scan::x_scan_tiled_part(
+        head,
+        x.search_seq_packed,
+        x.two_stage.lut_word_length(),
+        x.scan_step,
+        (from.s, job.end, job.s_range),
+        || !PIECE || cut.go(),
+        &mut |(kmer_start, _s_range, _index), e| words.word(kmer_start, head.run_at(e)),
+    );
+    words.finish()
 }
 
 /// The scan kernel `scan_subject_kmers_with_ranges` picks for this lookup width and step,

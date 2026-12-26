@@ -866,7 +866,7 @@ pub fn run(
         .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
     // NCBI's score block looks for the file of a `-matrix` that its tables do not have when it
     // sets up a batch (`TblastxArgs::find_matrix_file`); the run refuses it there, as the name
-    // that NCBI aborts on (`run_in_pool`).
+    // that NCBI aborts on (`batch_matrix_error`).
     args.find_matrix_file(&settings.matrix_search)?;
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:106-111
     // NCBI's option handlers read the subjects first, then open the query and the output,
@@ -2168,7 +2168,7 @@ fn search_after_formatter(
     // never starts at 0 here: its maximum is 0 only at a `CHUNK_SIZE` of 1000, which is not a
     // multiple of 3) reads no record: NCBI's loop asks the reader whether it is at its end
     // (`End()`, a peek), and the first batch, read up to a size of 0, has no query, whose query
-    // factory fails before the batch's set-up (the matrix refusals, `run_in_pool`). A reader with
+    // factory fails before the batch's set-up (the matrix errors, `batch_matrix_error`). A reader with
     // input fails that batch after the prologs without a query read; a reader at its end reads no
     // batch (`run_in_pool`: the report of no query).
     if sizes.current() == 0 {
@@ -3837,37 +3837,7 @@ fn run_in_pool(
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:176-178
     // A reader at the end of its input reads no batch (its `End()` is true): the report of no
     // query, the prolog and the epilog (an empty pipe, or `-query -` after `-subject -`).
-    let no_batch = query_runs.input_records.is_empty() && matches!(reading, QueryReading::End);
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:3103-3105, 3136 (the length
-    // adjustment's tables of a name that the matrix loader read as IDENTITY,
-    // raw_scoremat.c:157-161)
-    // NCBI 2.17.0 frees arrays that it never set and aborts (`free(): invalid size`, rc 134)
-    // when it sets up a batch, after its prolog and the batch sizes; a run without a batch, or with
-    // a batch size of 0 (`search_after_formatter`), reads no matrix. LOSAT refuses a run with a
-    // batch there, after the prologs and the batch sizes (`search_after_formatter`) and before the
-    // first batch's reports.
-    if !no_batch && args.scoring_matrix() == TblastxMatrix::Aborts {
-        return Err(
-            crate::algorithm::tblastx::args::identity_named_matrix_refusal(
-                args.matrix_name().as_bytes(),
-                args.app().name(),
-            ),
-        );
-    }
-    // The refusal of a file that NCBI reads for a name that its tables do not have
-    // (`ApplicationSettings::matrix_file`; NCBI BLAST+ 2.17.0 with `BLASTMAT` aborts, rc 134, after
-    // a matrix as above, and fails with "Unknown error code 2", rc 3, on another file).
-    if let (false, Some(file)) = (no_batch, args.matrix_file.as_deref()) {
-        anyhow::bail!(
-            "{}",
-            crate::blastinput::ncbi_environment::matrix_file_refusal(
-                &args.matrix_name(),
-                file,
-                args.app().name()
-            )
-        );
-    }
-    if no_batch {
+    if query_runs.input_records.is_empty() && matches!(reading, QueryReading::End) {
         return reports.write(outputs, SearchedBatches::default(), &[], true);
     }
     // EXPERIMENT (LOSAT_X_TBXPIPE), dispatch: the batches the loop below will search, planned
@@ -3892,8 +3862,8 @@ fn run_in_pool(
     let search_subjects = subjects.subjects;
     let numbers = &subjects.numbers;
     // The search's matrix, chosen once (`scoring.rs`): BLOSUM62's instance of the search, or
-    // the other matrices' with the table of `-matrix` (a name without a table stops at the first
-    // batch with letters, `run_batch_loop`; one that NCBI aborts on runs no batch).
+    // the other matrices' with the table of `-matrix` (a name without a table stops the first
+    // batch with letters before its search, `batch_matrix_error`).
     // A word length other than 3 (`-word_size` 2 or 4) takes the other instance, BLOSUM62 too
     // (`TbxScore::word`).
     let word = args.word_size() as usize;
@@ -4687,6 +4657,69 @@ fn batch_error_before_setup(
         .and_then(crate::blastinput::query_batch::ScopeRefusal::setup_queries_error)
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:158-182 (the score block of
+// the batch: a name that the matrix loader does not know fails with -1,
+// blast_stat.c:1679-1680, posted for all queries, blast_setup.c:498-501)
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_message.c:246 (the text of -1)
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:3103-3105, 3136 (the length
+// adjustment's tables of a name that the matrix loader read as IDENTITY,
+// raw_scoremat.c:157-161)
+/// The error of the query batch `batch` of `query_records` for its `-matrix`, `None` for a matrix
+/// that LOSAT searches with. NCBI loads the matrix when it makes the batch's score block: after its
+/// checks that the batch has a query (`Empty CBlastQueryVector`) and that a batch without a valid
+/// context has no query without letters (`Sequence contains no data`, blast_setup_cxx.cpp:650-652),
+/// and after the batch's search strategy request, so the first batch that passes them stops the run,
+/// and a run without such a batch reads no matrix. LOSAT's refusals are a name that the loader reads
+/// as IDENTITY without IDENTITY's statistics table (NCBI 2.17.0 crashes at the length adjustment of
+/// the batch's first valid context; a batch without one, such as queries of `N` only, it searches
+/// and reports with a warning, which LOSAT refuses too: row D35-E1-IDMX) and a file that NCBI reads
+/// for a name that its tables do not have (`ApplicationSettings::matrix_file`); any other name
+/// without a table is NCBI's error.
+///
+/// That error has one message per query of the batch (`TSearchMessages::ToString`, after
+/// `RemoveDuplicates` in each query's list), `Error: ` first (`GetMessage`). A query keeps the
+/// messages of its set-up (`Sequence contains no data`, or the failure of a read past its earlier
+/// record, `scopes`; blast_setup_cxx.cpp:615-640, id is the query's index) after the error (context
+/// id `kBlastMessageNoContext`, -1), which `RemoveDuplicates` sorts first
+/// (`CSearchMessage::operator<`, blast_types.hpp:295-304).
+fn batch_matrix_error(
+    args: &TblastxArgs,
+    query_records: &[FastaRecord],
+    batch: std::ops::Range<usize>,
+    scopes: Option<&QueryScopes>,
+) -> Option<anyhow::Error> {
+    let matrix = args.scoring_matrix();
+    if matrix == TblastxMatrix::Aborts {
+        return Some(
+            crate::algorithm::tblastx::args::identity_named_matrix_refusal(
+                args.matrix_name().as_bytes(),
+                args.app().name(),
+            ),
+        );
+    }
+    if let Some(file) = args.matrix_file.as_deref() {
+        return Some(anyhow::anyhow!(
+            "{}",
+            crate::blastinput::ncbi_environment::matrix_file_refusal(
+                &args.matrix_name(),
+                file,
+                args.app().name()
+            )
+        ));
+    }
+    if matrix != TblastxMatrix::Unknown {
+        return None;
+    }
+    let text =
+        crate::algorithm::common::unknown_matrix::unknown_matrix_message_of(batch.map(|query| {
+            super::super::blast_xml::setup_messages(
+                &query_records[query],
+                QueryScopes::repeat(scopes, query),
+            )
+        }));
+    Some(crate::blastinput::app::engine_error(&text))
+}
+
 /// `-db`: the definition lines of the batch's reported sequences (`batch`, of the queries from
 /// `start`), read where NCBI makes the batch's Seq-aligns (`database::read_titles`, in report
 /// order), and NCBI's posts of those reads, added to the posts before the batch's first report
@@ -5188,29 +5221,17 @@ fn run_batch_loop(
             )
             .into());
         }
-        // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:158-182 (the score block of
-        // the batch: a name that the matrix loader does not know fails with -1,
-        // blast_stat.c:1679-1680, posted for all queries, blast_setup.c:498-501)
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_message.c:246 (the text of -1)
-        // One message per query of the batch (`TSearchMessages::ToString` above, after
-        // `RemoveDuplicates` in each query's list), `Error: ` first (`GetMessage`).
-        // A query keeps the messages of its set-up (`Sequence contains no data`, or the failure of
-        // a read past its earlier record; blast_setup_cxx.cpp:615-640, id is the query's index)
-        // after the error (context id `kBlastMessageNoContext`, -1), which `RemoveDuplicates`
-        // sorts first (`CSearchMessage::operator<`, blast_types.hpp:295-304).
-        if args.scoring_matrix() == TblastxMatrix::Unknown {
+        // The error of the batch's `-matrix` (`batch_matrix_error`), where NCBI makes the score block.
+        let matrix_error = batch_matrix_error(
+            args,
+            query_records,
+            start..end,
+            query_scopes.borrow().as_ref(),
+        );
+        if let Some(error) = matrix_error {
             reports.write_before_failed_batch(outputs, done, &warnings)?;
             batch_warnings.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
-            let scopes = query_scopes.borrow();
-            let text = crate::algorithm::common::unknown_matrix::unknown_matrix_message_of(
-                (start..end).map(|query| {
-                    super::super::blast_xml::setup_messages(
-                        &query_records[query],
-                        QueryScopes::repeat(scopes.as_ref(), query),
-                    )
-                }),
-            );
-            return Err(crate::blastinput::app::engine_error(&text));
+            return Err(error);
         }
         // The batch of LOSAT's refusal (`scope_refusal` above): NCBI's error of the set-up of its
         // records that are first in the scope (`search_records`, which ends before the search; the

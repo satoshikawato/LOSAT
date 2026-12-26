@@ -12,3 +12,7 @@
   status 255 where a domain's id lookup fails on the id itself, 3 where the domain database lacks its `.wcounts` file).
   It built the PSSM of another domain (other E-values and hits), refused the domain, or stopped with a database error
   and exit status 2.
+- `rpstblastn` over several database volumes with `-max_target_seqs`: a profile past that limit no longer stops the search
+  because its id is one whose database lookup fails (such as `gnl|PIG|abc`) or, with `-parse_deflines`, is the id of a
+  query. LOSAT now writes NCBI BLAST+ 2.17.0's report of the profiles within the limit, its warning `Error pre-fetching
+  sequence data` where NCBI BLAST+ writes it, and `-outfmt 18`; it refused these searches with exit status 1.

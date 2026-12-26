@@ -1,0 +1,62 @@
+RPSTBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: one.faa; dtie.faa
+           4 sequences; 144 total letters
+
+
+
+Query= lcl|qtn nuc tie
+
+Length=108
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+one dbone A                                                           49.3    1e-15
+
+
+>one dbone A
+Length=36
+
+ Score = 49.3 bits (117),  Expect = 1e-15, Method: Composition-based stats.
+ Identities = 36/36 (100%), Positives = 36/36 (100%), Gaps = 0/36 (0%)
+ Frame = +1
+
+Query  1    KDWEKLTQDEKDFILQILAFFASSDGIVIENLTTRL  108
+            KDWEKLTQDEKDFILQILAFFASSDGIVIENLTTRL
+Sbjct  1    KDWEKLTQDEKDFILQILAFFASSDGIVIENLTTRL  36
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0527    0.140     1.90     42.6     43.6 
+
+Effective search space used: 3844
+
+
+  Database: one.faa
+    Posted date:  Dec 24, 2026  3:19 PM
+  Number of letters in database: 36
+  Number of sequences in database:  1
+
+  Database: dtie.faa
+    Posted date:  Dec 24, 2026  7:11 AM
+  Number of letters in database: 108
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Window for multiple hits: 40

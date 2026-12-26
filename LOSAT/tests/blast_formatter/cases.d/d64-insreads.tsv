@@ -83,3 +83,7 @@ psothercut_i20_3	-archive in/psothercut_i20.asn -outfmt 3
 psothercut_i20_4	-archive in/psothercut_i20.asn -outfmt 4
 psothercut_i20_5	-archive in/psothercut_i20.asn -outfmt 5
 psothercut_i20_6	-archive in/psothercut_i20.asn -outfmt 6
+# Rows bn_cutq_r4002o_ambcut_0 to bn_cutq_r4002o_ambcut_3 (line WQA item D64-insreads, review r6 by agents R-2331r6 of ad-WQA-111 and R-2331r7 of ad-WQA-112, 2026-12-26): NCBI BLAST+ 2.17.0 blast_formatter, the official release build run on ws, every run under unshare -cn, twice identical. in/db/ambcut: a nucleotide database whose .nsq file is cut to 16384 bytes, before its ambiguity data; in/bn_cutq_r4002o_ambcut.asn: in/bn_cutq_r4002.asn with that database's name and its query q2 of the molecule other with protein letters. NCBI writes the reports it writes of the whole database.
+bn_cutq_r4002o_ambcut_0	-archive in/bn_cutq_r4002o_ambcut.asn -outfmt 0
+bn_cutq_r4002o_ambcut_1	-archive in/bn_cutq_r4002o_ambcut.asn -outfmt 1
+bn_cutq_r4002o_ambcut_3	-archive in/bn_cutq_r4002o_ambcut.asn -outfmt 3

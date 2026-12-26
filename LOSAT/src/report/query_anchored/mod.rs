@@ -188,8 +188,8 @@ pub(crate) struct Hsps {
     /// else 1 (the program's, whatever Bioseqs NCBI's scope finds).
     query_width: u32,
     subject_width: u32,
-    /// TBLASTX (`eTranslateNucToNucAlignment`, blast_format.cpp:651): the HSPs go into the groups of
-    /// their query frames and are added with `fForceTranslation`.
+    /// TBLASTX (`eTranslateNucToNucAlignment`, blast_format.cpp:651): the HSPs go into the groups
+    /// of their query frames and are added with `fForceTranslation`.
     translate_nuc_to_nuc: bool,
     /// Whether the query's Bioseq is a protein (`IsProtein`, `CAlnMixSeq::m_IsAA`): the
     /// program's query's. A query row of `other_queries` has its own (`Hsps::hsp`).
@@ -211,8 +211,9 @@ pub(crate) struct Hsps {
     /// query rows, each with whether it is a protein: a search's PSSM query of the molecule
     /// `other` (`pairwise::UnreadableQuery`, `set_query_unreadable`), a protein query Bioseq that
     /// a BLASTN archive's Seq-align id finds, one that is not a protein (a nucleotide sequence or
-    /// the molecule `other`) that a BLASTP archive's finds (`set_other_query_row`). Each gives its rows' `Hsp::query_protein` (`Hsps::hsp`), by which
-    /// the merge sets the rows' widths (`aln_mix::merge`).
+    /// the molecule `other`) that a BLASTP archive's finds (`set_other_query_row`). Each gives its
+    /// rows' `Hsp::query_protein` (`Hsps::hsp`), by which the merge sets the rows' widths
+    /// (`aln_mix::merge`).
     other_queries: Vec<(SeqKey, bool)>,
     /// The program run, in LOSAT's words, of the report of a section with a query row of the
     /// molecule `other` (`set_unreadable_program`), whose merge failures are refused in its name
@@ -925,8 +926,8 @@ pub(crate) trait Sequences {
     fn masks(&self, seq: SeqKey, out: &mut Vec<Mask>);
 
     /// Whether the Seq-ids of `a`'s and `b`'s rows match (`CSeq_id::Match`,
-    /// `seqid::relation::row_matches`), as `x_FillLocList` compares a mask's id (its sequence's) with
-    /// a row's (`fill_loc_list`); true for one sequence.
+    /// `seqid::relation::row_matches`), as `x_FillLocList` compares a mask's id (its sequence's)
+    /// with a row's (`fill_loc_list`); true for one sequence.
     fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool;
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2093-2110
@@ -997,8 +998,9 @@ pub(crate) trait ReportSequences: Sync {
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
     /// Whether the Bioseq of query `q_idx`'s HSPs' query row `query` (`hsp_query`) is of the
     /// other molecule than the subjects' or the section's rows' (`Hsps::set_other_query_row`),
-    /// and then whether it is a protein: blast_formatter's BLASTN Seq-aligns whose query id finds a protein query Bioseq,
-    /// and BLASTP's that find a nucleotide one. `None` in the search programs.
+    /// and then whether it is a protein: blast_formatter's BLASTN Seq-aligns whose query id finds a
+    /// protein query Bioseq, and BLASTP's that find a nucleotide one. `None` in the search
+    /// programs.
     fn other_query_row(&self, _q_idx: usize, _query: SeqKey) -> Option<bool> {
         None
     }
@@ -1151,8 +1153,8 @@ pub(crate) fn database_seq_id(
 /// The label of the rows of a Bioseq whose Seq-ids are `ids` (`x_FillSeqid` without
 /// `eShowBlastStyleId`): with `-show_gis` (`eShowGi`) its GI when it has one, else the content of
 /// its `WorstRank` best id with its version. A Bioseq of a local id `Query_N` or `Subject_N` (no
-/// `-parse_deflines`) shows that string, one of a database without parsed Seq-ids (`gnl|BL_ORD_ID|n`)
-/// its ordinal id `n` (the tag of a `general` id): the callers write those.
+/// `-parse_deflines`) shows that string, one of a database without parsed Seq-ids
+/// (`gnl|BL_ORD_ID|n`) its ordinal id `n` (the tag of a `general` id): the callers write those.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4545-4572
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:914-930
@@ -1338,8 +1340,8 @@ fn merge_groups(hsps: &Hsps) -> Result<(Vec<(usize, Denseg)>, usize), aln_mix::M
 /// LOSAT's refusal (`UnreadableMergeRefusal`) where a query row of the molecule `other`
 /// (`Hsps::set_query_unreadable`, `Hsps::set_unreadable_program`) or a query row of the other
 /// molecule than the subjects' or the section's rows' (`Hsps::set_other_query_row`) makes NCBI's
-/// merge fail without a checkable result (`MergeFailure`), else `unasked_merge_stop` (NCBI's exception, `MixError::NcbiThrows`,
-/// among them).
+/// merge fail without a checkable result (`MergeFailure`), else `unasked_merge_stop` (NCBI's
+/// exception, `MixError::NcbiThrows`, among them).
 fn merge_error(hsps: &Hsps, error: aln_mix::MixError) -> io::Error {
     let of = match (&hsps.unreadable_program, hsps.other_queries.first()) {
         (Some(program), _) => Some(MergeOf::PssmOther(program.to_string())),
@@ -1515,12 +1517,12 @@ pub(crate) fn group_ends<E>(
 }
 
 /// The refusal of a section with a query row of the other molecule than the subjects' or the
-/// section's rows' (`Hsps::set_other_query_row`), whose merge NCBI cannot finish (`merge_error`), asked before
-/// the object's first byte as the aborts of `merge_stop` are (blast_formatter's
+/// section's rows' (`Hsps::set_other_query_row`), whose merge NCBI cannot finish (`merge_error`),
+/// asked before the object's first byte as the aborts of `merge_stop` are (blast_formatter's
 /// `validate_object_hits`): NCBI's output before its crash is what its stream had flushed, which
-/// depends on its buffer, so no prefix of it is NCBI's. `Ok` for a section without such a row
-/// and for a merge that ends otherwise (the writer meets the same merge: NCBI's exception is
-/// written after the report's bytes before the section, as NCBI writes it).
+/// depends on its buffer, so no prefix of it is NCBI's. `Ok` for a section without such a row and
+/// for a merge that ends otherwise (the writer meets the same merge: NCBI's exception is written
+/// after the report's bytes before the section, as NCBI writes it).
 pub(crate) fn refuse_other_row_merge(hsps: &Hsps) -> io::Result<()> {
     if hsps.other_queries.is_empty() {
         return Ok(());
@@ -1671,11 +1673,11 @@ pub(crate) fn write_decorated_section<W: Write + ?Sized, D: super::pairwise::Row
 /// Writes a search's section of one query whose letters NCBI's display cannot read (`pairwise::
 /// UnreadableQuery`, a PSSM query of the molecule `other`), whose HSPs are `hsps` with the query
 /// marked so in the report's program (`Hsps::set_query_unreadable`: its Bioseq not a protein, the
-/// program's name in LOSAT's words, as `PSIBLAST`; blast_formatter's sections of such a query are `write_section`'s, whose
-/// groups end at the same read, `GroupEnd::Prepare`). The caller writes none for an empty Seq-align set
-/// (`-num_alignments 0`); an empty `hsps` here means every aligned subject had no Bioseq
-/// (`pairwise::blastp_section_hsps` / `section_hsps` left them out), for which NCBI writes the
-/// line feed alone (`showalign.cpp:2000-2095`), as `write_section` does.
+/// program's name in LOSAT's words, as `PSIBLAST`; blast_formatter's sections of such a query are
+/// `write_section`'s, whose groups end at the same read, `GroupEnd::Prepare`). The caller writes
+/// none for an empty Seq-align set (`-num_alignments 0`); an empty `hsps` here means every aligned
+/// subject had no Bioseq (`pairwise::blastp_section_hsps` / `section_hsps` left them out), for
+/// which NCBI writes the line feed alone (`showalign.cpp:2000-2095`), as `write_section` does.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2054-2112 (cited at
 /// `merge_groups` and `write_section`)
@@ -1928,13 +1930,13 @@ pub(crate) fn merge_stop(hsps: &Hsps) -> io::Result<Option<MergeStop>> {
 
 /// Whether NCBI BLAST+'s merge of the section of `hsps` frees a segment that it still reads
 /// (`aln_mix::MixError::NcbiFreesSegment`): with a BLASTX HSP of length 0
-/// (`HspStrands::no_widths`, in the first group) or a BLASTP one (a segment of length 0), the merge's split of a segment of letters of
-/// its query row at a length of 0 (`aln_mix::Mix::place`), or `FillUnalignedRegions` replacing
-/// the last reference to a segment of length 0 that `m_Segments` lists
-/// (`aln_mix::Mix::fill_unaligned_regions`). The groups are merged in order, all before the
-/// section's first byte (`write_section`), so the first group's merge comes first; only a group
-/// with such an HSP is merged here (only such HSPs make segments of length 0). The program asks
-/// it before any byte of the call's reports, as `merge_stop`, and refuses the report there
+/// (`HspStrands::no_widths`, in the first group) or a BLASTP one (a segment of length 0), the
+/// merge's split of a segment of letters of its query row at a length of 0 (`aln_mix::Mix::place`),
+/// or `FillUnalignedRegions` replacing the last reference to a segment of length 0 that
+/// `m_Segments` lists (`aln_mix::Mix::fill_unaligned_regions`). The groups are merged in order, all
+/// before the section's first byte (`write_section`), so the first group's merge comes first; only
+/// a group with such an HSP is merged here (only such HSPs make segments of length 0). The program
+/// asks it before any byte of the call's reports, as `merge_stop`, and refuses the report there
 /// (PD-LOSAT-NCBI-DEFECTS rule 3): what NCBI writes before its crash is what its stream had
 /// flushed.
 pub(crate) fn section_frees(hsps: &Hsps) -> io::Result<bool> {
@@ -2424,7 +2426,8 @@ pub(crate) fn holds_residue(letter: u8) -> bool {
     !matches!(letter, b'-' | b' ')
 }
 
-/// The `other` row of `HspMasks::set_row` of a pair whose rows' Seq-ids do not match, in the tests: none.
+/// The `other` row of `HspMasks::set_row` of a pair whose rows' Seq-ids do not match, in the tests:
+/// none.
 #[cfg(test)]
 pub(crate) const NO_ROW: Option<LocRow<'static, fn(usize) -> bool>> = None;
 

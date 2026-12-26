@@ -11,6 +11,8 @@
   reaches a letter past the end of a sequence's packed data in such a run (where NCBI BLAST+ reads
   memory past the data) is still refused, also where the alignment's own letters end before the
   cut.
-- `blast_formatter`: `-outfmt` 1 to 4 of an archive with a query sequence of the molecule `other`
-  beside a protein query now give NCBI BLAST+'s report, or NCBI's own error where it cannot merge
-  the alignments. LOSAT refused such an archive before (exit 1).
+- `blast_formatter`: `-outfmt` 1 to 4 of a BLASTP, PSI-BLAST or BLASTN archive with a query sequence
+  of the molecule `other` now give NCBI BLAST+'s report, or NCBI's own error (exit status 255) where
+  it cannot merge the alignments. Before, LOSAT refused such an archive beside a protein query (exit
+  1) and wrote a different report where the sequence's letters are nucleotides. An archive on which
+  NCBI BLAST+ crashes there is still refused.

@@ -3433,8 +3433,8 @@ fn object_query_reads<'r>(
 }
 
 /// The letters of each subject source's database sequence that `validate_object_hits` has
-/// checked (from the least `from` to the greatest `to` of the rows' `row_extent` so far), by
-/// subject source; `None` before its first. Each
+/// checked (from the least `from` to the greatest `to` of the ranges read so far,
+/// `DatabaseReads::read`), by subject source; `None` before its first. Each
 /// position is held in 4 bytes as dev's `(u32, u32)` was, by the one owner
 /// [`subject_pos::narrow`](crate::core::subject_pos::narrow) (cells `2 * source` and
 /// `2 * source + 1`; a position of 2^32 - 2 or more in `wide`, empty for every ordinary input).

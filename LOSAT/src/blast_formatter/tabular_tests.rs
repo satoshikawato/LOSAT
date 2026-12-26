@@ -1587,7 +1587,7 @@ fn a_load_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
             lookups.load(&ids, ScopeSequence::Bioseq(at), LoadedFrom::Row(at));
         }
         lookups
-            .loaded_sequence(&scope, &[], &id(asked))
+            .loaded_sequence(&scope, &[], &id(asked), None)
             .map(|from| {
                 from.map(|from| match from {
                     LoadedFrom::Row(at) => at,
@@ -3141,38 +3141,46 @@ fn a_further_id_of_a_hit_is_asked_of_the_found_subject_bioseqs() {
 }
 
 /// Review 15 of PR #2182, M2: of several loaded sequences that a name alone matches the last
-/// loaded (rows `d75_nna2_5_np`, `d75_nnb2_5_np`, `d75_nnd_5_np`); an id that one holds itself
-/// and an accession without a version are not asked so.
+/// loaded (rows `d75_nna2_5_np`, `d75_nnb2_5_np`, `d75_nnd_5_np`), refused where it is not the
+/// hit's own; an id that one holds itself and an accession without a version are not asked so.
 #[test]
 fn a_name_that_several_loaded_sequences_match_takes_the_last_loaded() {
     let loaders = LoaderRun::default();
     let scope = ScopeBioseqs::new(&[], &[], ScopeIndex::default(), &loaders, false);
-    let last = |loads: &[&str], asked: &str| {
+    // The last match and the find for another hit (`None`: refused).
+    let finds = |loads: &[&str], asked: &str| {
         let mut lookups = QueryLookups::new();
         for (at, &text) in loads.iter().enumerate() {
-            let entry = QueryEntry::unresolved(&seq_id(text), false, None);
-            let sequence = ScopeSequence::Bioseq(at);
-            lookups.load(&[seq_id(text)], sequence, LoadedFrom::Row(at));
+            let ids = vec![seq_id(text)];
+            let mut entry = QueryEntry::unresolved(&ids[0], false, None);
+            entry.located_ids.clone_from(&ids);
             lookups.rows.push(entry);
+            lookups.load(&ids, ScopeSequence::Bioseq(at), LoadedFrom::Row(at));
         }
-        match lookups
-            .last_of_several(&scope, &[], &seq_id(asked))
-            .unwrap()
-        {
+        let row = |from: Option<LoadedFrom>| match from {
             Some(LoadedFrom::Row(at)) => Some(at),
             None => None,
             Some(_) => unreachable!("only rows are loaded"),
-        }
+        };
+        let asked = seq_id(asked);
+        (
+            row(lookups.last_matching(&scope, &[], &asked).unwrap()),
+            lookups
+                .loaded_sequence(&scope, &[], &asked, Some(9))
+                .ok()
+                .map(row),
+        )
     };
     let (a, b) = ("gb|AB000013.1|LOCN", "gb|AB000014.1|LOCN");
-    assert_eq!(last(&[a, b], "gb||LOCN"), Some(1));
-    assert_eq!(last(&[a, b, "gb|AB000099.1|"], "gb||LOCN"), Some(1));
-    assert_eq!(last(&[a], "gb||LOCN"), None);
-    assert_eq!(last(&["gb||LOCN", b], "gb||LOCN"), None);
+    assert_eq!(finds(&[a, b], "gb||LOCN"), (Some(1), None));
     assert_eq!(
-        last(&["gb|AB000013.1|", "gb|AB000013.2|"], "gb|AB000013|"),
-        None
+        finds(&[a, b, "gb|AB000099.1|"], "gb||LOCN"),
+        (Some(1), None)
     );
+    assert_eq!(finds(&[a], "gb||LOCN").1, Some(Some(0)));
+    assert_eq!(finds(&["gb||LOCN", b], "gb||LOCN").1, Some(Some(0)));
+    let versions = ["gb|AB000013.1|", "gb|AB000013.2|"];
+    assert_eq!(finds(&versions, "gb|AB000013|").1, Some(Some(1)));
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498

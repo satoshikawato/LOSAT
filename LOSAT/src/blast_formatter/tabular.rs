@@ -1848,48 +1848,34 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882, 919-938
-    /// The Bioseq of the request that NCBI's scope finds for `name`, an id of one of them: with
-    /// `queries` a query Bioseq, whose data source it asks first (`Err`: [`SEVERAL_QUERIES`]),
-    /// else the first added of the `-subject` Bioseqs of the name's handle that `loaded` takes.
-    fn request_bioseq(
+    /// The Bioseqs of the request that NCBI's scope chooses from for `name`, an id of one of them,
+    /// the one that it finds first: with `queries` the query Bioseq, whose data source it asks
+    /// first (`Err`: [`SEVERAL_QUERIES`]), else the `-subject` Bioseqs of the name's handle that
+    /// `loaded` takes, as they were added.
+    fn request_bioseqs(
         &self,
         name: &ParsedSeqId,
         queries: bool,
         loaded: impl Fn(&ScopeSequence) -> bool,
-    ) -> std::result::Result<Option<BioseqKey>, &'static str> {
+    ) -> std::result::Result<Vec<BioseqKey>, &'static str> {
         let own = OwnKeys::of(name);
         if queries {
             match self.queries_holding_own(&own, name) {
-                Some(Finds::One(query)) => return Ok(Some(BioseqKey::Query(query))),
+                Some(Finds::One(query)) => return Ok(vec![BioseqKey::Query(query)]),
                 Some(Finds::Several) => return Err(SEVERAL_QUERIES),
                 None => {}
             }
         }
-        let first = self
-            .subjects_of_handle(&own, name, loaded)
-            .into_iter()
-            .min();
-        Ok(first.map(BioseqKey::Subject))
-    }
-
-    /// The `-subject` Bioseqs that hold the handle of `name` (own keys `own`) and that `loaded`
-    /// takes.
-    fn subjects_of_handle(
-        &self,
-        own: &OwnKeys,
-        name: &ParsedSeqId,
-        loaded: impl Fn(&ScopeSequence) -> bool,
-    ) -> Vec<usize> {
-        with_handle_key(name, |handle| {
-            let holders = self.subject_ids.own_holders(own);
-            holders
-                .filter(|&at| {
-                    let bioseq = self.subjects[at];
-                    holds_handle(bioseq, handle) && loaded(&ScopeSequence::Bioseq(bioseq.place()))
-                })
-                .collect()
+        let mut holders = with_handle_key(name, |handle| {
+            let holders = self.subject_ids.own_holders(&own).filter(|&at| {
+                let bioseq = self.subjects[at];
+                holds_handle(bioseq, handle) && loaded(&ScopeSequence::Bioseq(bioseq.place()))
+            });
+            holders.collect::<Vec<_>>()
         })
-        .unwrap_or_default()
+        .unwrap_or_default();
+        holders.sort_unstable();
+        Ok(holders.into_iter().map(BioseqKey::Subject).collect())
     }
 
     /// The one query Bioseq of the request that NCBI's scope finds for `id` (`queries_holding`):
@@ -2922,7 +2908,7 @@ impl<'r> QueryLookups<'r> {
             Some(&at) => Some(LoadedFrom::Subject(at)),
             None if how == Lookup::AccVer => None,
             None => self
-                .loaded_sequence(scope, &subjects.sources, id)
+                .loaded_sequence(scope, &subjects.sources, id, None)
                 .map_err(|what| refused_in(inputs.format, &what))?,
         };
         match loaded {
@@ -2999,12 +2985,15 @@ impl<'r> QueryLookups<'r> {
     /// where the other handles of the run decide), NCBI's choice (`relation::weak_match_choice`:
     /// the highest version of one tree), the first loaded of its holders; refused where that
     /// choice depends on the order of handles of one packed value, which memory addresses decide
-    /// in NCBI BLAST+. `None` where no loaded sequence has it.
+    /// in NCBI BLAST+. Of several that `id` matches by its name alone, the subject `hit` (whose
+    /// further id `id` is) where it is the last loaded (`last_matching`), else refused. `None`
+    /// where no loaded sequence has it.
     fn loaded_sequence(
         &self,
         scope: &ScopeBioseqs<'_, '_>,
         subjects: &[SubjectSource],
         id: &ParsedSeqId,
+        hit: Option<usize>,
     ) -> std::result::Result<Option<LoadedFrom>, Cow<'static, str>> {
         if let Some(at) = self.loaded_ids.first_holding(id) {
             return Ok(Some(self.loaded[at]));
@@ -3022,6 +3011,12 @@ impl<'r> QueryLookups<'r> {
             Some(Finds::Several) => {}
         }
         if !bare_accession(id) {
+            if let Some(hit) = hit {
+                let last = self.last_matching(scope, subjects, id)?;
+                if matches!(last, Some(LoadedFrom::Subject(at)) if at == hit) {
+                    return Ok(last);
+                }
+            }
             return Err(Cow::Borrowed(
                 "a query id that two loaded database sequences match, by an id that is \
                         not an accession without a version",
@@ -3042,23 +3037,16 @@ impl<'r> QueryLookups<'r> {
         Ok(loaded_choice(loaded, finds)?.map(|at| self.loaded[at]))
     }
 
-    /// Of several loaded sequences that `id`, which none holds itself and which is no accession
-    /// without a version, matches (by its name alone), the last loaded; `None` for another id.
-    /// NCBI's choice goes by the handles' addresses: NCBI BLAST+ 2.17.0 took this one in the ten
+    /// The last loaded of the sequences that `id` matches. NCBI's choice among several that a name
+    /// alone matches goes by the handles' addresses: NCBI BLAST+ 2.17.0 took this one in the ten
     /// cells probed (rows `d75_nna2_5_np`, `d75_nnb2_5_np`, `d75_nnd_5_np`), so an answer that
-    /// differs from another rule's is refused (`loaded_subject`).
-    fn last_of_several(
+    /// differs from another rule's is refused (`loaded_sequence`).
+    fn last_matching(
         &self,
         scope: &ScopeBioseqs<'_, '_>,
         subjects: &[SubjectSource],
         id: &ParsedSeqId,
     ) -> std::result::Result<Option<LoadedFrom>, Cow<'static, str>> {
-        if bare_accession(id)
-            || self.loaded_ids.first_holding(id).is_some()
-            || !matches!(self.loaded_ids.finds(id), Some(Finds::Several))
-        {
-            return Ok(None);
-        }
         for &from in self.loaded.iter().rev() {
             if self.loaded_finds(scope, subjects, self.ids(scope, subjects, from), id)? {
                 return Ok(Some(from));
@@ -3070,8 +3058,7 @@ impl<'r> QueryLookups<'r> {
     /// The loaded sequence that NCBI's scope of a report without the prefetch gives for `id`, a
     /// further Seq-align subject id of the hit of the subject `hit`: the answer that it keeps for
     /// the id's handle, else of the sequences loaded so far (`loaded_sequence`; without a database
-    /// `found_bioseq`); of several that match a name alone the hit's own where it is the last
-    /// loaded (`last_of_several`), else refused.
+    /// `found_bioseq`).
     /// `None` where none matches it, and for an id whose own keys join handles that NCBI does not
     /// match (`own_key_joins_unlinked`).
     fn loaded_subject(
@@ -3113,13 +3100,7 @@ impl<'r> QueryLookups<'r> {
             };
             return Ok(held.then_some(LoadedSubject::From(from)));
         }
-        let last = self.last_of_several(scope, &subjects.sources, id)?;
-        if let Some(from @ LoadedFrom::Subject(at)) = last {
-            if hit == Some(at) {
-                return Ok(Some(LoadedSubject::From(from)));
-            }
-        }
-        let loaded = self.loaded_sequence(scope, &subjects.sources, id)?;
+        let loaded = self.loaded_sequence(scope, &subjects.sources, id, hit)?;
         Ok(loaded.map(LoadedSubject::From))
     }
 }
@@ -3189,7 +3170,7 @@ pub(super) enum Described {
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882, 919-938
 /// What NCBI's scope has found of an object without a database when a description table looks a
 /// hit's title up again, by the display id of the hit's Bioseq: the Bioseqs loaded so far, of
-/// which it finds the first added (`ScopeBioseqs::request_bioseq`), and the answer that it keeps
+/// which it finds the first added (`ScopeBioseqs::request_bioseqs`), and the answer that it keeps
 /// for each id (NCBI BLAST+ 2.17.0 on 900 generated archives; rows `d75_two2_0`, `d75_abc_0`,
 /// `d75_ttb_0`, `d75_tte_0`).
 #[derive(Default)]
@@ -3244,12 +3225,22 @@ impl DisplayFinds {
         let Some(display) = Self::display_id(own) else {
             return false;
         };
-        let other = |sequence: &ScopeSequence| *sequence != ScopeSequence::Bioseq(own.place());
-        match scope.request_bioseq(display, self.queries, other) {
-            Ok(Some(found)) => found.bioseq(scope).place() != own.place(),
-            Ok(None) => false,
-            Err(_) => true,
-        }
+        self.holders(scope, display, |_| true)
+            .map_or(true, |holders| {
+                let mut places = holders.iter().map(|found| found.bioseq(scope).place());
+                places.any(|place| place != own.place())
+            })
+    }
+
+    /// The Bioseqs of the request that the scope chooses from for `display`, of the sequences that
+    /// `loaded` takes, the one that it finds first (`ScopeBioseqs::request_bioseqs`).
+    fn holders(
+        &self,
+        scope: &ScopeBioseqs<'_, '_>,
+        display: &ParsedSeqId,
+        loaded: impl Fn(&ScopeSequence) -> bool,
+    ) -> std::result::Result<Vec<BioseqKey>, &'static str> {
+        scope.request_bioseqs(display, self.queries, loaded)
     }
 
     /// The reads of the object come in an order that is not modelled (a sort, a count that cuts a
@@ -3315,8 +3306,8 @@ impl DisplayFinds {
         let loaded = |sequence: &ScopeSequence| self.loaded.contains(sequence);
         let found = match kept {
             Some(found) => found,
-            None => match scope.request_bioseq(display, self.queries, loaded)? {
-                Some(found) => found,
+            None => match self.holders(scope, display, loaded)?.first() {
+                Some(&found) => found,
                 None => return Ok(Described::Own),
             },
         };
@@ -3325,17 +3316,14 @@ impl DisplayFinds {
         }
         let is_query = |key: BioseqKey| self.queries && matches!(key, BioseqKey::Query(_));
         if let Some([start, object]) = self.unordered.as_ref().filter(|_| !is_query(found)) {
-            let holders = scope.subjects_of_handle(&OwnKeys::of(display), display, |sequence| {
-                object.contains(sequence)
-            });
+            let holders = self.holders(scope, display, |sequence| object.contains(sequence))?;
             // Settled: the first added of all is loaded before every table.
-            let first = holders.iter().min().map(|&at| scope.subjects[at].place());
+            let first = holders.first().map(|first| first.bioseq(scope).place());
             let settled = first.is_none_or(|first| {
                 first == found.bioseq(scope).place()
                     && (holders.len() == 1 || start.contains(&ScopeSequence::Bioseq(first)))
             });
             if !settled {
-                let holders = holders.into_iter().map(BioseqKey::Subject).collect();
                 return Ok(Described::Unsure(holders));
             }
         }
@@ -4300,10 +4288,12 @@ impl<'db> Subjects<'db> {
         let Some(key) = BioseqKey::of_subject(&self.sources[s_idx]) else {
             return false;
         };
-        match scope.request_bioseq(name, true, |found| self.by_sequence.contains_key(found)) {
-            Ok(found) => found.is_some_and(|found| differs(key.bioseq(scope), found.bioseq(scope))),
-            Err(_) => true,
-        }
+        let loaded = |found: &ScopeSequence| self.by_sequence.contains_key(found);
+        let found = scope.request_bioseqs(name, true, loaded);
+        found.map_or(true, |found| {
+            let first = found.first();
+            first.is_some_and(|first| differs(key.bioseq(scope), first.bioseq(scope)))
+        })
     }
 
     /// The sequence of the Seq-align subject id `id`: a query Bioseq of the request, a

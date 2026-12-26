@@ -98,13 +98,6 @@ jobs:
       run:
         shell: bash
     steps:
-      # The smoke's inputs are compared byte for byte; keep Git for Windows from turning them into
-      # CRLF (as in platform-checks.yml).
-      - name: Check out without line-ending conversion
-        if: runner.os == 'Windows'
-        run: |
-          git config --global core.autocrlf false
-          git config --global core.eol lf
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable

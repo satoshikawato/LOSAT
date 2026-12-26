@@ -2452,9 +2452,9 @@ fn a_formats_receiver_holds_the_read_warnings_of_its_own_pssm() {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:384-396,507-516,569-577
-// deltablast's next PSSM and the last one that it saves (after the batch with one round), and
-// psiblast's saved last one: the lines of their reads are each format's own too.
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:319-321
+// The PSSM of the last round that psiblast saves: the lines of its reads are each format's own too.
+// (deltablast's run has one format and no receiver: `api::Program::parse` does not admit it.)
 #[test]
 fn a_formats_receiver_holds_the_lines_of_the_saved_last_pssm() {
     let test = "a_formats_receiver_holds_the_lines_of_the_saved_last_pssm";
@@ -2469,23 +2469,12 @@ fn a_formats_receiver_holds_the_lines_of_the_saved_last_pssm() {
         ("tests/db_search/multidb/mix2_q.faa", multi.as_str()),
         ("tests/db_search/tm_psi_q1.faa", "tests/db_search/tm_psi"),
     ] {
-        for (program, rounds, saves) in [
-            ("deltablast", "1", true),
-            ("deltablast", "2", false),
-            ("deltablast", "2", true),
-            ("psiblast", "1", true),
-            ("psiblast", "2", true),
-        ] {
-            let mut argv = vec!["losat", program, "-query", query, "-db", database];
+        for rounds in ["1", "2"] {
+            let mut argv = vec!["losat", "psiblast", "-query", query, "-db", database];
             argv.extend_from_slice(&["-evalue", "1e-10", "-num_iterations", rounds]);
-            if program == "deltablast" {
-                argv.extend_from_slice(&["-rpsdb", "tests/db_search/delta/deltatest"]);
-            }
-            if saves {
-                argv.extend_from_slice(&["-out_pssm", &path, "-save_pssm_after_last_round"]);
-            }
+            argv.extend_from_slice(&["-out_pssm", &path, "-save_pssm_after_last_round"]);
             for formats in [["8", "6"], ["8", "9"]] {
-                eprintln!("{program} {database} {rounds} {saves} {formats:?}");
+                eprintln!("{database} {rounds} {formats:?}");
                 let (_, later) = assert_receivers_as_alone(&argv, &formats);
                 written += usize::from(!later[1].is_empty());
             }

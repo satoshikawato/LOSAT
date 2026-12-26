@@ -7938,8 +7938,9 @@ pub(crate) fn unsure_title_loads(db: &SeqDb, subjects: &[u32]) {
 /// search whose reads after its reports are none (not psiblast's, deltablast's, rpsblast's and
 /// rpstblastn's). Kept: a subject with parsed Seq-ids (`parsed`, by ordinal id), which the lookup of
 /// another subject's id may read, a sequence that such a subject's lookup gives ([`BatchLoads`]),
-/// and every one where such a subject has an id of the ordinal form.
-/// Nothing is done where no title of the run posts.
+/// and every one where such a subject has an id of the ordinal form (`gnl|BL_ORD_ID|n`,
+/// `lcl|Subject_n`: `defline_set::replaces_an_id`). Nothing is done where no title of the run
+/// posts.
 pub(crate) fn narrow_title_loads<'p>(
     db: &SeqDb,
     parsed: impl Fn(u32) -> Option<&'p crate::report::db_subject::ParsedSubject>,

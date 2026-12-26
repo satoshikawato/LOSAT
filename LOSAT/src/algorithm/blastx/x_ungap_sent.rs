@@ -9,6 +9,8 @@
 //! `extend_two_hit_blosum62` (and `x_ungapped_fast::two_hit`), another matrix's through
 //! `extend_two_hit_table` (`seed.rs` `bx_two_hit`).
 //!
+//! # Safety
+//!
 //! Why the result is the reference's. The extension is `x_ungapped_sent::two_hit_in::<1, u8, W>`,
 //! whose statements are blastp's; what differs is where the sentinels are, and `W`, the word size
 //! (2, 3 or 4; below).

@@ -8,7 +8,7 @@
 pip install pylosat
 ```
 
-[PyPI](https://pypi.org/project/pylosat/) provides wheels for CPython 3.10 and later on Linux (`x86_64`, `aarch64`; glibc 2.17 or later), macOS (`arm64`, `x86_64`), and Windows (`x64`); other platforms build from sdist with Rust 1.92 or later ([rustup](https://rustup.rs/)). Build from Git with [maturin](https://www.maturin.rs/) (`maturin develop` installs into the active virtual environment):
+[PyPI](https://pypi.org/project/pylosat/) provides wheels for CPython 3.10 and later on Linux (`x86_64`, `aarch64`; glibc 2.17 or later), macOS (`arm64`, `x86_64`), and Windows (`x64`); other platforms build from sdist with Rust 1.92 or later and a linker ([Build from source](../installation.md#build-from-source)). If `pip install pylosat` fails (older Python, Debian 12's own `pip`, Alpine Linux) or builds from source (free-threaded Python), see [Troubleshooting](../troubleshooting.md#pip-install-pylosat-fails) and [System requirements](../installation.md#system-requirements). Build from Git with [maturin](https://www.maturin.rs/) (`maturin develop` installs into the active virtual environment):
 
 ```bash
 git clone https://github.com/satoshikawato/LOSAT.git
@@ -89,7 +89,7 @@ Decoded CLI and ID strings (`outcome.diagnostics`, `FileOutcome.diagnostics`, `T
 | `score`, `nident`, `positive`, `gaps`, `qlen`, `slen`, `qframe`, `sframe`, `sstrand`, `qseq`, `sseq` | Additional `-outfmt` columns |
 | `query_strand`, `sum_n`, `comp_adjust_method`, `index`, `q_idx`, `s_idx`, `rank`, `round`, `occurrence` | Query strand, sum-statistics linked HSP count, composition-based statistics method, 0-based hit-list/query/subject/per-query indices, `psiblast` round, 1-based PHI-BLAST pattern occurrence (null in other searches and rounds) |
 
-`outcome.hsps[i]` returns an `Hsp` with Rust field names (`bit_score`, `e_value`, `q_start`, ...), 1-based coordinates, and 0-based plus-strand slices (`hsp.query_range`, `hsp.subject_range`). `outcome.queries()` and `QueryHits.subjects()` group rows by query and subject. In `psiblast`, each query's rounds follow one another in the table, round `1` first, and `hsp.round` is the round that found the HSP (`1` in other programs); `outcome.rounds[q]` gives per-round stats and convergence (`Search has CONVERGED!`), and `outcome.queries()[q].rounds()` pairs each round's HSPs and stats.
+`outcome.hsps[i]` returns an `Hsp` with Rust field names (`bit_score`, `e_value`, `q_start`, ...), 1-based coordinates, and 0-based plus-strand slices (`hsp.query_range`, `hsp.subject_range`). `outcome.queries()` groups rows by query, and `QueryHits.subjects()` groups consecutive rows by subject and round. In `psiblast`, each query's rounds follow one another in the table, round `1` first, and `hsp.round` is the round that found the HSP (`1` in other programs); `outcome.rounds[q]` gives per-round stats and convergence (`Search has CONVERGED!`), and `outcome.queries()[q].rounds()` pairs each round's HSPs and stats.
 
 ## Files and batched searches
 
@@ -129,13 +129,21 @@ The errors that LOSAT reports derive from `LosatError`: `error.message_bytes` ho
 - `InputError`: a FASTA input that does not open, or a subject record that the reader refuses. Format-specific `-parse_deflines` subject refusals (ranged Seq-ids in `-outfmt 11`; mixed versioned/unversioned accessions or names with/without accessions elsewhere) raise `SearchError` during that format's search.
 - `SearchError`: search, database, or tool failure, including a refused query record (failing in its batch after `batches` yields or `run_to_file` writes earlier batches, as `-out` does). Multi-format calls fail entirely if any format is refused; rerun without it.
 
+Every exception also carries what the call wrote before it failed, as bytes, apart from the message (empty bytes when it wrote nothing, as for a search's refused option or an input that does not open):
+
+- `error.diagnostics_bytes`: what the CLI writes to stderr before its error. An `InputError` comes before the search starts; the CLI, which reads its subjects before it opens its query, writes nothing before that error, unless its start or what it reads before that input writes something or fails first (a malformed `.ncbirc` line, a `-conffile` that does not load, a refused `-outfmt` value, a `-db` taxid or seqid list, the reader's warnings of the subject records, a subject record refused for the format under `-parse_deflines`; a `-logfile` file, which the CLI opens first and where tblastx writes the error): there the exception is not the CLI's. The CLI then writes a search's error: the message as it is when it is NCBI's (`diagnostics_bytes + message_bytes` is then its stderr; tblastx with `-logfile` writes the error to that file), `Error: `, the message and a newline for LOSAT's own refusals (one with causes in its `Caused by:` form), the message and its last newlines for the others. A tool writes its error there itself, a refused option too, so this is its whole stderr. `run` without reports gives the whole call's diagnostics, earlier batches included; a failing step of `batches` gives what its own batch wrote, the earlier batches having given theirs (the call's are `b"".join(b.diagnostics_bytes for b in seen) + error.diagnostics_bytes`). For both, the texts that the CLI writes once per run about a taxonomy database come with every batch that reads one, and an error of the query batch size from the environment (`BATCH_SIZE`; blastn's `CHUNK_SIZE`) comes without the run's warnings that the CLI writes before it.
+- `error.output_bytes`: a tool's stdout, such as the records that `blastdbcmd -entry_batch` found before it ends with status 1 on an ID it does not find; `b""` for searches.
+- `error.reports`: for `run` with reports, one `(outfmt, bytes)` per requested format in the requested order, holding for a format whose search ran the reports of the query batches before the failure, as the CLI's stdout holds them, and `b""` for one whose search did not start; `[]` otherwise (`run_to_file` leaves its report in the file).
+
+A Ctrl-C between batches raises a plain `KeyboardInterrupt`, which carries none of these.
+
 ## Recipes
 
 These examples reuse `pylosat`, `search`, `query`, `subject`, and `outcome` from [Quick start](#quick-start) (pass a `Database` instead of `subject` for database searches).
 
 ### Top subjects of each query
 
-One subject can have multiple HSPs, so taking the first `n` rows of `outcome.hsps` is not the same as taking the first `n` distinct subjects. `outcome.queries()` iterates over every query record, and `QueryHits.subjects()` groups each query's HSPs by subject in hit-list order (the order of `-outfmt 6`; `sorthits` reorders only the [`0`–`4` reports](../output-formats.md#pairwise-and-query-anchored-text-0-to-4)). In `psiblast`, iterate `q.rounds()` to keep rounds separate:
+One subject can have multiple HSPs, so taking the first `n` rows of `outcome.hsps` is not the same as taking the first `n` distinct subjects. `outcome.queries()` iterates over every query record, and `QueryHits.subjects()` groups consecutive HSPs by subject and round in hit-list order (the order of `-outfmt 6`; `sorthits` reorders only the [`0`–`4` reports](../output-formats.md#pairwise-and-query-anchored-text-0-to-4)). In `psiblast`, iterate `q.rounds()` to keep rounds separate. With `phi_pattern`, round 1 lists hits per pattern occurrence (`hsp.occurrence`), so a subject found for several occurrences can come back as several entries, and even one round's `subjects()[:5]` can list one subject more than once.
 
 ```python
 for q in outcome.queries():
@@ -202,7 +210,7 @@ for q in outcome.queries():
         print(q.q_idx, s.s_idx, s.round, s.hsps[0].subject_id, f"{covered}/{slen}", f"{cov:.1%}")
 ```
 
-Merging overlapping or touching intervals counts each covered subject position once, in the subject's nucleotide or residue unit for that program, over the whole record also with `subject_loc` ([Coordinates and lengths](#coordinates-and-lengths)). `QueryHits.subjects()` groups consecutive HSPs per subject and round: in multi-round `psiblast`, a subject found again in a later round yields another entry (`s.round`; `1` in other searches). With `phi_pattern`, round 1 lists the hits of each pattern occurrence in turn (`hsp.occurrence`), so a subject found for several occurrences can yield several entries; to count it once, group `q.hsps` by `s_idx` and `round` yourself.
+Merging overlapping or touching intervals counts each covered subject position once, in the subject's nucleotide or residue unit for that program, over the whole record also with `subject_loc` ([Coordinates and lengths](#coordinates-and-lengths)). `QueryHits.subjects()` can list one subject in several entries ([Top subjects of each query](#top-subjects-of-each-query)); to count it once per round, group `q.hsps` by `s_idx` and `round` yourself.
 
 ### Re-formatting a saved archive
 

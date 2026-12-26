@@ -361,7 +361,9 @@ impl OptionsHandle {
     /// `rps_search::volumes::search_sets`), and `after_batch` after each batch (psiblast's reset of
     /// the composition-based statistics after PHI-BLAST's batch, `phi_hooks::note_handle_sets`, and
     /// deltablast's reset of modes 2 and 3 to 1, `delta_hooks::note_handle_sets`).
-    /// Set once per run, where the database is opened; a second setting is LOSAT's internal error.
+    /// Set once per run, where the database is opened (rpsblast and rpstblastn: after their
+    /// formatter has read the database, whose search units give the length: `make_formatter`,
+    /// `blastx::native`); a second setting is LOSAT's internal error.
     pub fn set_search_sets(
         &self,
         before_batches: Vec<options::Param>,

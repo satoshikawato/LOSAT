@@ -6488,9 +6488,17 @@ fn check_pairwise_shown_titles(
     );
     match view.listed_titles {
         Some(titles) => {
+            // The subjects that a report of the run shows (`RankReads::shows` of the format's
+            // throw answer, `ReportView::rank_reads`; line RG-XT item X7-2h-U12, U10G's KNOWN 1 in
+            // BLASTP and psiblast, rows `db.runend.bp.src.0`, `db.runend.ps.src.0`): not one that
+            // only its batch's Seq-aligns read, nor one of a batch that the run does not reach.
+            let reads = view.rank_reads;
+            let shows = |rank: &usize| {
+                reads.is_none_or(|reads| reads.get(*rank).is_none_or(|read| read.shows()))
+            };
             titles.check_shown_titles(
                 view.database.expect("listed titles are a database's"),
-                shown,
+                shown.iter().copied().filter(shows),
                 view.hit_loads,
             )?;
             titles.refuse_described_lines(view.hit_lists, view.hit_loads, described)
@@ -15726,6 +15734,9 @@ fn report_call(
         subject_stitles: &subject_stitles,
         hit_lists: &hit_lists,
         hit_loads: &prefetched.walks[crate::report::db_subject::FormatAnswers::FIRST],
+        rank_reads: prefetched
+            .answer_records
+            .reads_of(crate::report::db_subject::FormatAnswers::FIRST),
         made_records: &prefetched.made_records,
         held_reads: prefetched.held_reads,
         engine_counts: &engine_counts,
@@ -15786,6 +15797,7 @@ fn report_call(
         // walks`, line RG item X7-2h, lead answer L14).
         let answer = prefetched.answers.answer_of(format_index);
         report_view.hit_loads = &prefetched.walks[answer];
+        report_view.rank_reads = prefetched.answer_records.reads_of(answer);
         // With the records of its reports of some query batches (its answer's, which those of its
         // set equal: `ReportedPrefetch::record_sets`, whose reader a set of outfmt 5 apart keeps,
         // `report_prep::format_record_sets`; line DBID hlb 2c), which the tables' taxonomy reads

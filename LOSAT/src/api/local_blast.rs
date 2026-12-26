@@ -59,6 +59,7 @@ pub use crate::algorithm::tblastn::run_local_database as run_local_database_tbla
 pub use crate::algorithm::blastx::run_local as run_local_blastx;
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:195-200
 pub use crate::algorithm::blastx::run_local_database as run_local_database_blastx;
+pub(crate) use crate::algorithm::blastx::run_local_database_held as run_local_database_held_blastx;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:68-93
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3441-3443

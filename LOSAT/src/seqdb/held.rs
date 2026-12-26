@@ -23,15 +23,16 @@
 //!   `alias_scanned`, `alias_range`, `oid_list_error`, `oid_list_fails_scan`, `listed_tree`,
 //!   `unlisted_oid_list_error`, `search_reads_meet_oid_list`, `alias_cerr`, `filter`,
 //!   `search_path`, `positive_list`, `list_taxids`, `list_gis`, `lookup_files`, `lookup_isams`,
-//!   `mask_algorithms`.
+//!   `mask_algorithms`. The records of the `-db` names (`name_records`, `names_read`) too: each
+//!   name opened alone without the list, once for the call's one `-db` value and masks; a later
+//!   search's read of them gives the first read's lines and errors again without opening the
+//!   names (`SeqDb::read_name_records`), and a read that failed kept nothing.
 //! - Search state ([`SearchState`]): written while a search runs, read by the same search
-//!   later (message-once flags of NCBI's run, the models of its caches, the formatter's name
-//!   records and their lines), or set by each search for itself (`reports_show_gis`,
+//!   later (message-once flags of NCBI's run, the models of its caches, the lines of the
+//!   formatter's opening of the names), or set by each search for itself (`reports_show_gis`,
 //!   `mt_stop_at_negative`, `formatter_keeps_scope`). Their values right after the opening are
 //!   taken once ([`SeqDb::search_state`]) and given back before each later search
 //!   ([`SeqDb::begin_search`]), so each search starts from the opening's values.
-//!   `name_records` and `names_read` are read again by a later search when the opening had not
-//!   read them (their lines and warnings come again, `name_cerr`).
 //!
 //! The opening's own writes (the list's and the alias files' warnings and `cerr` lines) are
 //! kept with their kinds and written again where a later search would open the database
@@ -63,7 +64,6 @@ pub(crate) struct SearchState {
     oid_list_set_up: bool,
     alias_cerr_taken: bool,
     name_cerr: Vec<Vec<u8>>,
-    names_read: bool,
     reports_show_gis: bool,
     utf8_posted: bool,
     scope_utf8: bool,
@@ -119,7 +119,7 @@ impl SeqDb {
             list_taxids: _,
             list_gis: _,
             name_records: _,
-            names_read,
+            names_read: _,
             lookup_files: _,
             lookup_isams: _,
             mask_algorithms: _,
@@ -148,7 +148,6 @@ impl SeqDb {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone(),
-            names_read: names_read.get().is_some(),
             reports_show_gis: *reports_show_gis,
             utf8_posted: utf8_posted.load(Relaxed),
             scope_utf8: scope_utf8.load(Relaxed),
@@ -174,10 +173,6 @@ impl SeqDb {
             .name_cerr
             .get_mut()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = state.name_cerr.clone();
-        if !state.names_read {
-            self.name_records = std::sync::OnceLock::new();
-            self.names_read = std::sync::OnceLock::new();
-        }
         self.reports_show_gis = state.reports_show_gis;
         self.utf8_posted.store(state.utf8_posted, Relaxed);
         self.scope_utf8.store(state.scope_utf8, Relaxed);

@@ -1167,22 +1167,6 @@ impl SetupEngineError {
         crate::report::query_warnings::INVALID_QUERY_MESSAGE,
     ));
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_message.c:215-217
-    /// `BLASTERR_SUBJECT_LENGTH_INVALID` (`run_local_search_with_pool`, blast_setup.c:969-980):
-    /// `-subject` of three empty records, or of `A`, `` and ``, with `-searchsp` or `OLD_FSC`
-    /// (env parity probe f_probe of 2026-11-12).
-    pub(crate) const SUBJECT_LENGTH_INVALID: Self = Self(std::borrow::Cow::Borrowed(
-        crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT,
-    ));
-
-    /// `BlastHitSavingParametersNew`'s status 1 (`stats::setup::hit_saving_parameters_fail`):
-    /// sum statistics with a setup subject length that is not positive, the average of a negative
-    /// `NSEQ` without the Gumbel block (NCBI 2.17.0 `-searchsp` over `NSEQ 4294967295`, probe
-    /// run1 of line RG D1a-3).
-    pub(crate) const HIT_SAVING_PARAMETERS: Self = Self(std::borrow::Cow::Borrowed(
-        crate::stats::setup::HIT_SAVING_PARAMETERS_ERROR,
-    ));
-
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:158-182
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:498-501
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:1679-1680
@@ -1232,8 +1216,8 @@ impl std::error::Error for SetupEngineError {}
 /// two queries without letters to search then a valid one, the 152 bytes of their outfmt 7 reports
 /// without the last line; the crash cuts the buffered output of the other formats short): the
 /// refusal comes after them (`blastinput::app::ErrorAfterBatchReports`). Then NCBI's engine error of
-/// a subject length of `min_subject_length` (`None`: not positive, `SUBJECT_LENGTH_INVALID`) and of
-/// the hit-saving parameters it gives (`HIT_SAVING_PARAMETERS`) for a gapped search or not
+/// a subject length of `min_subject_length` (`None`: 0) or of the hit-saving
+/// parameters it gives (`stats::setup::subject_length_error`), for a gapped search or not
 /// (`gapped`).
 fn preliminary_setup_checks(
     setup_total: i64,
@@ -1252,14 +1236,9 @@ fn preliminary_setup_checks(
     .map_err(|refusal| {
         anyhow::Error::new(crate::blastinput::app::ErrorAfterBatchReports::new(refusal))
     })?;
-    match min_subject_length {
-        None => Err(SetupEngineError::SUBJECT_LENGTH_INVALID.into()),
-        Some(length)
-            if crate::stats::setup::hit_saving_parameters_fail(do_sum_stats, gapped, length) =>
-        {
-            Err(SetupEngineError::HIT_SAVING_PARAMETERS.into())
-        }
-        Some(_) => Ok(()),
+    match crate::stats::setup::subject_length_error(min_subject_length, do_sum_stats, gapped) {
+        Some(text) => Err(SetupEngineError(std::borrow::Cow::Borrowed(text)).into()),
+        None => Ok(()),
     }
 }
 
@@ -3252,7 +3231,7 @@ struct QuerySetInputs<'a> {
     total_nt: i64,
     num_subjects: i32,
     /// The setup's subject length of the hit-saving parameters (`setup_subject_length`), 0
-    /// where the setup fails (`SetupEngineError::SUBJECT_LENGTH_INVALID`).
+    /// where the setup fails (`stats::setup::SUBJECT_LENGTH_TOO_SHORT`).
     min_subject_length: i32,
     compo_adjust_mode: BlastCompoAdjustMode,
     do_sum_stats: bool,
@@ -3610,8 +3589,8 @@ fn query_set_setup<'a>(
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:960-961
             // `BlastExtensionParametersNew` looks for a valid `sbp->kbp`, which is `kbp_psi`
             // (blast_stat.c:2826; cited at `SetupEngineError::NO_VALID_KARLIN_BLOCK`), before the
-            // average subject length (`SUBJECT_LENGTH_INVALID`, below). A PSSM query whose letters give its
-            // context a valid `kbp_std` but whose file's ungapped values make `kbp_psi` invalid
+            // average subject length (`SUBJECT_LENGTH_TOO_SHORT`, below). A PSSM query whose letters
+            // give its context a valid `kbp_std` but whose file's ungapped values make `kbp_psi` invalid
             // (`lambdaUngapped`, `kappaUngapped` or `hUngapped` negative) stops the search's
             // setup, before any subject is read, with NCBI's engine error of an invalid query
             // (probes `x.ungneg.*`, `r3.*ungneg.*` of the PS7 review).

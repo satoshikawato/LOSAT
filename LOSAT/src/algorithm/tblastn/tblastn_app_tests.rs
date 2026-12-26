@@ -46,10 +46,12 @@ fn a_refusal_after_the_batches_reports_fails_the_batch() {
 // (env parity probe f_probe of 2026-11-12): the batch fails with NCBI's engine error.
 #[test]
 fn a_short_average_subject_length_fails_the_batch_with_the_engine_error() {
-    let native = batch_failure(SetupEngineError::SUBJECT_LENGTH_INVALID.into())
-        .expect("the engine error")
-        .downcast::<crate::cli::NativeError>()
-        .expect("a NativeError");
+    let native = batch_failure(
+        SetupEngineError(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT.into()).into(),
+    )
+    .expect("the engine error")
+    .downcast::<crate::cli::NativeError>()
+    .expect("a NativeError");
     assert_eq!(native.exit, 3);
     assert_eq!(
         native.message,

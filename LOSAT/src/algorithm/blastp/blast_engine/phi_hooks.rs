@@ -36,7 +36,7 @@ use crate::algorithm::blastp::x_redo_subjects::XRedoSubjects;
 use crate::algorithm::phi_search::engine::{
     self, PhiHsp, PhiLink, PhiSearch, PhiSetup, PhiSetupError,
 };
-use crate::algorithm::phi_search::pattern::PhiError;
+use crate::algorithm::phi_search::pattern::{PhiError, PhiPattern};
 use crate::algorithm::phi_search::stats;
 use crate::algorithm::pssm_search::gapalign::PssmGapScratch;
 use crate::algorithm::pssm_search::lookup::build_pssm_lookup_in;
@@ -584,6 +584,80 @@ pub(super) fn note_handle_sets(handle: &crate::report::archive::OptionsHandle) -
     )
 }
 
+/// The compiled pattern, or NCBI's error of its compilation; LOSAT's refusal of a pattern is the
+/// plain error (`validate_requested_blastp_support` has made it).
+fn compiled_pattern(
+    args: &ResolvedBlastpArgs,
+) -> Result<std::result::Result<&std::sync::Arc<PhiPattern>, String>> {
+    let phi = args.phi.as_deref();
+    match phi.expect("the setup of a PHI-BLAST search") {
+        Ok(pattern) => Ok(Ok(pattern)),
+        Err(PhiError::Ncbi(message)) => {
+            Ok(Err(crate::report::query_warnings::setup_error(message)))
+        }
+        Err(PhiError::Refusal(message)) => anyhow::bail!("{message}"),
+    }
+}
+
+/// What the pattern's scan of a query reads: its letters and its lookup segments.
+fn pattern_letters(frame: &QueryFrame) -> (&[u8], Vec<(usize, usize)>) {
+    let segments = build_lookup_segments_for_context(0, frame.aa_len, &frame.seg_masks)
+        .into_iter()
+        .map(|(left, right)| (left as usize, right as usize))
+        .collect();
+    (&frame.aa_seq[1..=frame.aa_len], segments)
+}
+
+/// NCBI's text of the error of a query's occurrences; LOSAT's refusal is the plain error.
+fn occurrences_error(error: PhiSetupError) -> Result<String> {
+    match error {
+        PhiSetupError::Refusal(message) => anyhow::bail!("{message}"),
+        error => Ok(crate::report::query_warnings::setup_error(
+            &String::from_utf8_lossy(&error.message()),
+        )),
+    }
+}
+
+/// What NCBI does with a PHI-BLAST batch before the setup of its search (`first_batch`).
+pub(super) enum PhiBatchStart {
+    /// It stops with this error of the pattern or of the query's occurrences.
+    Error(String),
+    /// It searches nothing: the pattern table has no Karlin block (`phi_karlin`).
+    NotSearched,
+    /// It goes on to the search's setup and the reads of the database.
+    Searched,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:170-185
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:244
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180
+/// How the call's first batch, of the queries `frames`, starts: NCBI finds the pattern in the
+/// query, then leaves a batch without a Karlin block unsearched (`CheckInternalData`), and only
+/// then sets up the search (`BLAST_GapAlignSetUp`) and reads the database. A later batch's errors
+/// come after the first one's setup (`phi_start`).
+#[cold]
+#[inline(never)]
+pub(super) fn first_batch(
+    args: &ResolvedBlastpArgs,
+    frames: &[Vec<QueryFrame>],
+) -> Result<PhiBatchStart> {
+    let pattern = match compiled_pattern(args)? {
+        Ok(pattern) => pattern,
+        Err(text) => return Ok(PhiBatchStart::Error(text)),
+    };
+    // The batch's query with letters (`PhiBatch::searched`).
+    if let Some(frame) = frames.iter().rev().map(|f| &f[0]).find(|f| f.aa_len > 0) {
+        let (letters, segments) = pattern_letters(frame);
+        if let Err(error) = engine::occurrences(pattern, letters, &segments) {
+            return Ok(PhiBatchStart::Error(occurrences_error(error)?));
+        }
+    }
+    Ok(match phi_karlin(args) {
+        Ok(_) => PhiBatchStart::Searched,
+        Err(_) => PhiBatchStart::NotSearched,
+    })
+}
+
 /// The setup of each query of the call: NCBI's errors of the pattern (`PhiError::Ncbi`) and of
 /// the occurrences of each batch's query with letters (`PhiSetupError`), LOSAT's refusals of the
 /// query's scan, or the searches. A query without letters is not set up (its batch's query with
@@ -603,20 +677,9 @@ pub(super) fn phi_start(
     db_length: i64,
     db_num_seqs: i64,
 ) -> Result<PhiStart> {
-    let phi = args
-        .phi
-        .as_deref()
-        .expect("the setup of a PHI-BLAST search");
-    let pattern = match phi {
+    let pattern = match compiled_pattern(args)? {
         Ok(pattern) => pattern,
-        Err(PhiError::Ncbi(message)) => {
-            return Ok(PhiStart::EngineError {
-                query: 0,
-                text: crate::report::query_warnings::setup_error(message),
-            });
-        }
-        // `validate_requested_blastp_support` has refused it.
-        Err(PhiError::Refusal(message)) => anyhow::bail!("{message}"),
+        Err(text) => return Ok(PhiStart::EngineError { query: 0, text }),
     };
     let rows = crate::utils::matrix::protein_score_rows(args.scoring.matrix);
     let score = |q: u8, s: u8| rows.score(q, s);
@@ -628,12 +691,7 @@ pub(super) fn phi_start(
             searches.push(None);
             continue;
         }
-        let letters = &frame.aa_seq[1..=frame.aa_len];
-        let segments: Vec<(usize, usize)> =
-            build_lookup_segments_for_context(0, frame.aa_len, &frame.seg_masks)
-                .into_iter()
-                .map(|(left, right)| (left as usize, right as usize))
-                .collect();
+        let (letters, segments) = pattern_letters(frame);
         // Without NCBI's Karlin block the query is set up for its errors alone.
         let set_up = match &karlin {
             Ok(karlin) => engine::setup(&PhiSetup {
@@ -655,14 +713,9 @@ pub(super) fn phi_start(
         };
         match set_up {
             Ok(search) => searches.push(search),
-            Err(PhiSetupError::Refusal(message)) => anyhow::bail!("{message}"),
             Err(error) => {
-                return Ok(PhiStart::EngineError {
-                    query,
-                    text: crate::report::query_warnings::setup_error(&String::from_utf8_lossy(
-                        &error.message(),
-                    )),
-                });
+                let text = occurrences_error(error)?;
+                return Ok(PhiStart::EngineError { query, text });
             }
         }
     }

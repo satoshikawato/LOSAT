@@ -2421,7 +2421,7 @@ fn only_a_bioseq_s_own_definition_line_is_written_from_the_bioseq() {
     assert!(!deflines_are_the_bioseqs_own(
         &set(vec![own.clone()]),
         &ids,
-        Some(&Err("whose title LOSAT does not make")),
+        Some(&Err(LoneTitleEnd::Makeblastdb)),
     ));
     assert!(!deflines_are_the_bioseqs_own(
         &set(vec![own.clone()]),

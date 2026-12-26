@@ -126,7 +126,9 @@ fn bound(f: &Function, functions: &[Function], caps: &[(&str, &str, usize)]) -> 
 /// longer than at `base`. The functions of one name in one file are compared by their order in
 /// length. Where a file has more of a name than at `base`, one of them is new there (added, moved
 /// or renamed); such a function passes when the source has no more functions of its length or
-/// longer in the margin than at `base`. A longer one that its cap leaves the margin does not count.
+/// longer in the margin than at `base`. One that its cap leaves the margin does not count, on
+/// either side: both sides are counted with `caps`, those of the pull request. So a capped function
+/// that gets shorter while its cap is lowered or removed can make room for one new function.
 fn without_margin(
     head: &[Function],
     base: &[Function],

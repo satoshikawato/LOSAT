@@ -2346,7 +2346,7 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
     let posts = titles
         .title_posts(
             &database,
-            &hit_lists,
+            (&hit_lists, &[]),
             [(&(0..1), Some(0))],
             shared::TitleReads::SeqAligns,
         )
@@ -2359,7 +2359,7 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
     assert!(titles
         .title_posts(
             &database,
-            &hit_lists,
+            (&hit_lists, &[]),
             [(&(0..1), Some(0))],
             shared::TitleReads::SeqAligns
         )
@@ -2376,7 +2376,7 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
     let posts = titles
         .title_posts(
             &database,
-            &hit_lists,
+            (&hit_lists, &[]),
             [(&(0..1), Some(0))],
             shared::TitleReads::Prefetched,
         )
@@ -2386,7 +2386,7 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
     assert!(titles
         .title_posts(
             &database,
-            &hit_lists,
+            (&hit_lists, &[]),
             [(&(0..1), Some(0))],
             shared::TitleReads::Prefetched
         )
@@ -3495,7 +3495,12 @@ fn the_title_readers_list_each_batchs_distinct_subjects() {
         assert_eq!(titles.seq_aligns.subjects, expected);
         let batches = batches.iter().map(|batch| (batch, None));
         let posts = titles
-            .title_posts(&db, &hit_lists, batches, shared::TitleReads::Prefetched)
+            .title_posts(
+                &db,
+                (&hit_lists, &[]),
+                batches,
+                shared::TitleReads::Prefetched,
+            )
             .unwrap();
         assert!(posts.is_empty());
     }
@@ -3545,7 +3550,12 @@ fn check_seq_aligns(
         assert_eq!(titles.seq_aligns.subjects, subjects);
         let spans = batches.iter().map(|batch| (batch, None));
         let posts = titles
-            .title_posts(&db, &hit_lists, spans, shared::TitleReads::Prefetched)
+            .title_posts(
+                &db,
+                (&hit_lists, &[]),
+                spans,
+                shared::TitleReads::Prefetched,
+            )
             .unwrap();
         assert!(posts.is_empty());
         for (batch, reads) in batches.iter().zip(reads) {

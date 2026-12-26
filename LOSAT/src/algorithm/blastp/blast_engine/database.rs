@@ -2683,6 +2683,18 @@ pub(super) struct ListedTitles<'a> {
     seq_aligns: BatchSeqAligns,
 }
 
+/// What NCBI's Seq-aligns of one query's traceback hit list read of the subjects' titles, for an
+/// app that cuts the list to `-max_target_seqs` after them (psiblast, deltablast, rpsblast;
+/// `ListedTitles::traceback_titles`).
+pub(super) struct TracebackTitles {
+    /// The rank of the first subject whose stored title holds a byte outside ' ' ..= '~'.
+    pub(super) replaced: Option<usize>,
+    /// The ordinals of the header reads (`ListedTitles::seq_align_reads`).
+    reads: Vec<u32>,
+    /// Those of the subjects with a Seq-align.
+    aligned: Vec<u32>,
+}
+
 /// `ListedTitles` without its borrows of the listed subjects and of the database's OIDs
 /// (`ListedTitles::held`), which a call holds between its search and its reports
 /// (`SearchedCall`): `listed` borrows them again.
@@ -4727,6 +4739,25 @@ impl ListedTitles<'_> {
         reads
     }
 
+    /// The [`TracebackTitles`] of each query of the traceback hit lists `hit_lists`.
+    #[cold]
+    pub(super) fn traceback_titles(
+        &self,
+        hit_lists: &[Option<BlastpHitList>],
+    ) -> Vec<TracebackTitles> {
+        (0..hit_lists.len())
+            .map(|query| {
+                let lists = &hit_lists[query..=query];
+                TracebackTitles {
+                    replaced: Self::reported_ranks(lists)
+                        .find(|&rank| self.has_replaced_title_bytes(rank)),
+                    reads: self.seq_align_reads(hit_lists, query..query + 1),
+                    aligned: self.listed.header_reads(lists).collect(),
+                }
+            })
+            .collect()
+    }
+
     /// The failure `error` of a batch's prefetch (`batch_prefetch`), which NCBI runs after the
     /// Seq-aligns of the batch of the queries `batch` (final hit lists `hit_lists`): where it is its
     /// stop (`ErrorAfterBatchReports`), with the reads of those Seq-aligns, whose title posts NCBI
@@ -4767,11 +4798,12 @@ impl ListedTitles<'_> {
     /// `shared::batch_title_posts`), and where each batch's prefetch loads its subjects
     /// (`title_reads`: `shared::TitleReads::Prefetched`) the posts of those loads, each with the
     /// batch's first query; none where no reader met a title with a byte outside ' ' ..= '~'
-    /// (`SeqDb::replaced_titles`).
+    /// (`SeqDb::replaced_titles`). `traceback`: the reads of the lists before an app's cut of them
+    /// after the traceback, by query, which NCBI's Seq-aligns and prefetch take; empty without one.
     pub(super) fn title_posts<'b>(
         &self,
         database: &BlastpDatabase,
-        hit_lists: &[Option<BlastpHitList>],
+        (hit_lists, traceback): (&[Option<BlastpHitList>], &[TracebackTitles]),
         batches: impl IntoIterator<Item = (&'b std::ops::Range<usize>, Option<usize>)>,
         title_reads: shared::TitleReads,
     ) -> Result<Vec<(usize, crate::report::diag_log::Posts)>> {
@@ -4792,7 +4824,24 @@ impl ListedTitles<'_> {
             return Ok(posts);
         }
         for (batch, number) in batches {
-            let reads = self.seq_align_reads(hit_lists, batch.clone());
+            let (reads, subjects) = if traceback.is_empty() {
+                let aligned = hit_lists.get(batch.clone()).unwrap_or_default();
+                (
+                    self.seq_align_reads(hit_lists, batch.clone()),
+                    shared::BatchSubjects::of(self.listed.header_reads(aligned)),
+                )
+            } else {
+                let queries = traceback.get(batch.clone()).unwrap_or_default().iter();
+                let aligned = queries
+                    .clone()
+                    .flat_map(|query| query.aligned.iter().copied());
+                (
+                    queries
+                        .flat_map(|query| query.reads.iter().copied())
+                        .collect(),
+                    shared::BatchSubjects::of(aligned),
+                )
+            };
             // Whether the batch posts the call's warning of a UTF8String header on the
             // diagnostics: its read, where no load of the model posted it before
             // (`SeqDb::utf8_read_posts`).
@@ -4803,8 +4852,6 @@ impl ListedTitles<'_> {
                 && db.utf8_read_posts();
             // Asked after the batches' prefetches: the run's record as the prefetch of the batch
             // (by its number in that record) began; none where the walk does not number it.
-            let aligned = hit_lists.get(batch.clone()).unwrap_or_default();
-            let subjects = shared::BatchSubjects::of(self.listed.header_reads(aligned));
             let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
             let batch_posts = shared::batch_title_posts(
                 db,

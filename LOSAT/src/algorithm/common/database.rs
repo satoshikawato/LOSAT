@@ -7128,7 +7128,9 @@ impl TitleReads {
     ///   making Seq-aligns in volume order before `s_CombineSearchSets` merges them and before
     ///   `PruneSeqalign` cuts them to `-max_target_seqs`.
     ///
-    /// None of those extra reads or per-batch/per-volume caches is modelled.
+    /// None of those extra reads or per-batch/per-volume caches is modelled, but the reads of the
+    /// longer hit list are, for a title that only a subject without a Seq-align has
+    /// (`ListedTitles::title_posts`).
     ///
     /// `limit` is the run's `PRE_FETCH_SEQS_LIMIT` ([`prefetch_seqs_limit`]), which the caller
     /// reads once for the run (review 3 of line RG-KB item 9b-2, R3-L2).

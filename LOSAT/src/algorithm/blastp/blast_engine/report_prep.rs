@@ -94,7 +94,7 @@ pub(super) struct ReportPrep<'a, 'o> {
     pub(super) prefetch_taxids: bool,
     pub(super) prefetch_only: bool,
     pub(super) psiblast_prefetched: &'a Option<Vec<Vec<usize>>>,
-    pub(super) pre_prune_replaced_titles: &'a [Option<usize>],
+    pub(super) traceback_titles: &'a [database::TracebackTitles],
     pub(super) batch_ranges: &'a [Range<usize>],
     pub(super) batch_prefetch: &'a BatchPrefetch,
     pub(super) other_batches: Option<&'a OtherBatches>,
@@ -2231,7 +2231,7 @@ pub(super) fn prefetch_reported_subjects(
         (Some(titles), Some(database)) => (
             titles.title_posts(
                 database,
-                hit_lists,
+                (hit_lists, prep.traceback_titles),
                 query_batches.iter().map(|batch| {
                     (
                         &batch.searched,
@@ -3735,7 +3735,7 @@ fn check_answer_reports(
         args,
         database,
         listed_titles,
-        pre_prune_replaced_titles,
+        traceback_titles,
         ..
     } = *prep;
     let titles = listed_titles.as_ref().expect("the checks of listed titles");
@@ -3745,10 +3745,10 @@ fn check_answer_reports(
     // `-max_target_seqs` before `PruneSeqalign`: refuse any replaced title read before the cut
     // in the batches before the prefetch's stop too, so no round silently reads a bad title into
     // NCBI's header cache.
-    for &rank in pre_prune_replaced_titles
+    for rank in traceback_titles
         .iter()
         .take(reported_lists.len())
-        .flatten()
+        .filter_map(|titles| titles.replaced)
     {
         titles.check_rank_title(db, rank, title_reads)?;
     }
@@ -5700,7 +5700,7 @@ pub(super) struct ReportValues<'a> {
     pub(super) prefetch_taxids: bool,
     pub(super) prefetch_only: bool,
     pub(super) psiblast_prefetched: Option<Vec<Vec<usize>>>,
-    pub(super) pre_prune_replaced_titles: Vec<Option<usize>>,
+    pub(super) traceback_titles: Vec<database::TracebackTitles>,
     pub(super) batch_ranges: Vec<Range<usize>>,
     pub(super) batch_prefetch: BatchPrefetch,
     pub(super) other_batches: Option<Box<OtherBatches>>,
@@ -6275,17 +6275,12 @@ pub(super) fn report_values<'a>(
         batches_prefetch && first_read.is_some_and(|outfmt| !outfmt.reads_subjects());
     // For psiblast and rpsblast (`prunes_after_traceback`), Seq-aligns read every subject of the
     // traceback hit lists before `PruneSeqalign` cuts them to `-max_target_seqs`: note the first
-    // subject rank with a replaced title byte per query before the cut (empty when no reader met
-    // such a title, zero work on clean databases).
-    let pre_prune_replaced_titles: Vec<Option<usize>> = match (listed_titles.as_ref(), database) {
+    // subject rank with a replaced title byte per query before the cut, and the reads
+    // (`ListedTitles::title_posts`; empty when no reader met such a title, zero work on clean
+    // databases).
+    let traceback_titles = match (listed_titles.as_ref(), database) {
         (Some(titles), Some(database)) if prunes_lists && database.seqdb().replaced_titles() => {
-            hit_lists
-                .iter()
-                .map(|hit_list| {
-                    database::ListedTitles::reported_ranks(std::slice::from_ref(hit_list))
-                        .find(|&rank| titles.has_replaced_title_bytes(rank))
-                })
-                .collect()
+            titles.traceback_titles(hit_lists)
         }
         _ => Vec::new(),
     };
@@ -6607,7 +6602,7 @@ pub(super) fn report_values<'a>(
         prefetch_taxids,
         prefetch_only,
         psiblast_prefetched,
-        pre_prune_replaced_titles,
+        traceback_titles,
         batch_ranges,
         batch_prefetch,
         other_batches,

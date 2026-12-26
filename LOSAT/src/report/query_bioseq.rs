@@ -1206,13 +1206,14 @@ impl FoundShown {
         self.first_reports.noted(keys, query)
     }
 
-    /// [`FirstReports::note_described`] of the run's first reports.
+    /// [`FirstReports::note_described`] of the run's first reports, for the record `subject`.
     pub(crate) fn note_described_report(
         &mut self,
-        keys: &crate::seqid::relation::ReportedKeys,
+        subject: &ParsedSubject,
         query: usize,
         described: Described,
     ) {
+        let keys = subject.reported_keys();
         self.first_reports.note_described(keys, query, described);
     }
 

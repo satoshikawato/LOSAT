@@ -7324,9 +7324,8 @@ fn described_over_batches(batches: &str, ahead: bool) -> String {
             }
         }
         for (query, ordinal, described) in reported {
-            let keys = sequence.reported_keys();
             if ahead {
-                seen.note_described_report(keys, query, described);
+                seen.note_described_report(&sequence, query, described);
             }
             let hsps = ReportedHsps {
                 num_ident: 1,

@@ -12876,11 +12876,7 @@ fn check_subject_finds(
                         args.num_descriptions,
                         args.sort.sorts(),
                     );
-                    seen.note_described_report(
-                        subject.reported_keys(),
-                        scopes.first() + query,
-                        described,
-                    );
+                    seen.note_described_report(subject, scopes.first() + query, described);
                     crate::report::query_bioseq::check(
                         &mut seen,
                         subject,

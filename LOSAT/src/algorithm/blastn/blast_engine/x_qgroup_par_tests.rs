@@ -1,31 +1,65 @@
 use super::*;
 
+/// No NCBI counterpart (test input): the query indices of a list that holds `counts[q]` HSPs of
+/// query `q`, the queries taken in turn from the last, so the list is in no query order.
+fn interleaved(counts: &[u32]) -> Vec<u32> {
+    let mut left = counts.to_vec();
+    let mut list = Vec::new();
+    while left.iter().any(|&count| count > 0) {
+        for query in (0..left.len()).rev() {
+            if left[query] > 0 {
+                left[query] -= 1;
+                list.push(query as u32);
+            }
+        }
+    }
+    list
+}
+
+/// No NCBI counterpart (test input): the census of a list with these counts per query.
+fn census_of(counts: &[u32]) -> Census {
+    Census::of(interleaved(counts).into_iter(), counts.len())
+}
+
 #[test]
 fn the_plan_hands_out_the_largest_queries_first() {
-    let order = plan(&[3, 0, 3, 3, 1, 2], Stage::Prelim).expect("no query above a quarter");
-    assert_eq!(order, vec![0, 2, 3, 5, 4]);
+    let mut census = census_of(&[3, 0, 3, 3, 1, 2]);
+    let order = plan(&mut census, Stage::Prelim).expect("no query above a quarter");
+    let queries: Vec<u32> = order.iter().map(|&group| census.query(group)).collect();
+    assert_eq!(queries, vec![0, 2, 3, 5, 4]);
+    // Laid out in query order: group `g` is the g-th query with HSPs.
+    assert_eq!(order, vec![0, 1, 2, 4, 3]);
+    assert_eq!(census.starts, vec![0, 3, 6, 9, 10, 12]);
 }
 
 #[test]
 fn the_owner_loop_stays_for_one_query_or_a_dominant_one() {
-    assert!(plan(&[0, 7, 0], Stage::Traceback).is_none());
-    assert!(plan(&[], Stage::Traceback).is_none());
+    assert!(plan(&mut census_of(&[0, 7, 0]), Stage::Traceback).is_none());
+    assert!(plan(&mut census_of(&[]), Stage::Traceback).is_none());
     // 5 of 16 is above a quarter, 4 of 16 is not.
-    assert!(plan(&[5, 4, 4, 3], Stage::Traceback).is_none());
-    assert!(plan(&[4, 4, 4, 4], Stage::Traceback).is_some());
+    assert!(plan(&mut census_of(&[5, 4, 4, 3]), Stage::Traceback).is_none());
+    assert!(plan(&mut census_of(&[4, 4, 4, 4]), Stage::Traceback).is_some());
 }
 
 #[test]
 fn group_in_place_keeps_each_querys_order() {
     let mut items = [(2u32, 'a'), (0, 'b'), (2, 'c'), (1, 'd'), (0, 'e')];
-    let counts = counts(items.iter().map(|item| item.0), 4);
-    assert_eq!(counts, vec![2, 1, 2, 0]);
-    group_in_place(&mut items, |item| item.0, &counts);
+    let mut census = Census::of(items.iter().map(|item| item.0), 4);
+    // The queries in the order of their first HSP until laid out.
+    assert_eq!(census.groups, vec![(2, 2), (0, 2), (1, 1)]);
+    census.lay_out();
+    assert_eq!(census.groups, vec![(0, 2), (1, 1), (2, 2)]);
+    assert_eq!(census.starts, vec![0, 2, 3, 5]);
+    group_in_place(&mut items, |item| item.0, &census);
     assert_eq!(items, [(0, 'b'), (0, 'e'), (1, 'd'), (2, 'a'), (2, 'c')]);
-    assert_eq!(starts(&counts), vec![0, 2, 3, 5, 5]);
+    assert_eq!(
+        (0..3).map(|group| census.range(group)).collect::<Vec<_>>(),
+        vec![0..2, 2..3, 3..5]
+    );
     // Longer cycles: a reversed list of 3 queries x 50 items, each query's items numbered.
     let mut items: Vec<(u32, u32)> = (0..150u32).rev().map(|i| (i % 3, i)).collect();
-    let three = super::counts(items.iter().map(|item| item.0), 3);
+    let mut three = Census::of(items.iter().map(|item| item.0), 3);
+    three.lay_out();
     group_in_place(&mut items, |item| item.0, &three);
     let mut want: Vec<(u32, u32)> = (0..150u32).rev().map(|i| (i % 3, i)).collect();
     want.sort_by_key(|item| item.0);
@@ -33,19 +67,259 @@ fn group_in_place_keeps_each_querys_order() {
 }
 
 #[test]
-fn in_query_order_reads_slices() {
-    assert!(in_query_order([0u32, 0, 1, 3, 3].into_iter()));
-    assert!(in_query_order(std::iter::empty()));
-    assert!(!in_query_order([0u32, 2, 1].into_iter()));
+fn a_census_of_runs_reads_slices() {
+    let census = Census::of_runs([0u32, 0, 1, 3, 3].into_iter()).expect("in query order");
+    assert_eq!(census.groups, vec![(0, 2), (1, 1), (3, 2)]);
+    assert_eq!(census.starts, vec![0, 2, 3, 5]);
+    assert!(census.laid_out());
+    // The same census as counting the list and laying it out.
+    let mut counted = Census::of([0u32, 0, 1, 3, 3].into_iter(), 5);
+    counted.lay_out();
+    assert_eq!(counted, census);
+    let empty = Census::of_runs(std::iter::empty()).expect("an empty list is in query order");
+    assert_eq!(
+        (empty.len(), empty.total(), &empty.starts[..]),
+        (0, 0, &[0][..])
+    );
+    assert!(Census::of_runs([0u32, 2, 1].into_iter()).is_none());
+    assert_eq!(
+        Census::of_runs([4u32].into_iter()).map(|census| (census.groups, census.starts)),
+        Some((vec![(4, 1)], vec![0, 1]))
+    );
 }
 
 #[test]
 fn the_rule_names_empty_stages_and_dominant_queries() {
-    assert_eq!(choose(&[0, 0, 0]), Choice::Empty);
-    assert_eq!(choose(&[]), Choice::Empty);
-    assert_eq!(choose(&[0, 7, 0]), Choice::Owner);
-    assert_eq!(choose(&[5, 4, 4, 3]), Choice::Owner);
-    assert_eq!(choose(&[4, 4, 4, 4]), Choice::Queries);
+    assert_eq!(choose(&census_of(&[0, 0, 0])), Choice::Empty);
+    assert_eq!(choose(&census_of(&[])), Choice::Empty);
+    assert_eq!(choose(&census_of(&[0, 7, 0])), Choice::Owner);
+    assert_eq!(choose(&census_of(&[5, 4, 4, 3])), Choice::Owner);
+    assert_eq!(choose(&census_of(&[4, 4, 4, 4])), Choice::Queries);
+}
+
+/// No NCBI counterpart (test oracle): the form before `Census`, one entry per query of the batch
+/// (the dense counts, the rule over them, the plan over all queries, the starts and the
+/// grouping), as `x_qgroup_par.rs` had it.
+mod dense {
+    use super::Choice;
+
+    pub(super) fn counts(query_of: impl Iterator<Item = u32>, num_queries: usize) -> Vec<u32> {
+        let mut counts = vec![0u32; num_queries];
+        for query in query_of {
+            counts[query as usize] += 1;
+        }
+        counts
+    }
+
+    pub(super) fn choose(counts: &[u32]) -> Choice {
+        let total: u64 = counts.iter().map(|&count| u64::from(count)).sum();
+        let largest = counts.iter().copied().max().unwrap_or(0);
+        let with_hsps = counts.iter().filter(|&&count| count > 0).count();
+        if total == 0 {
+            Choice::Empty
+        } else if with_hsps < 2 || u64::from(largest) * 4 > total {
+            Choice::Owner
+        } else {
+            Choice::Queries
+        }
+    }
+
+    pub(super) fn plan(counts: &[u32]) -> Option<Vec<u32>> {
+        if choose(counts) != Choice::Queries {
+            return None;
+        }
+        let mut order: Vec<u32> = (0..counts.len() as u32)
+            .filter(|&query| counts[query as usize] > 0)
+            .collect();
+        order.sort_by(|&a, &b| counts[b as usize].cmp(&counts[a as usize]).then(a.cmp(&b)));
+        Some(order)
+    }
+
+    pub(super) fn starts(counts: &[u32]) -> Vec<usize> {
+        let mut starts = Vec::with_capacity(counts.len() + 1);
+        let mut at = 0usize;
+        starts.push(at);
+        for &count in counts {
+            at += count as usize;
+            starts.push(at);
+        }
+        starts
+    }
+
+    pub(super) fn group_in_place<T>(items: &mut [T], query_of: impl Fn(&T) -> u32, counts: &[u32]) {
+        let mut next = starts(counts);
+        next.pop();
+        let mut destination: Vec<u32> = items
+            .iter()
+            .map(|item| {
+                let query = query_of(item) as usize;
+                let at = next[query];
+                next[query] += 1;
+                at as u32
+            })
+            .collect();
+        for at in 0..items.len() {
+            while destination[at] as usize != at {
+                let to = destination[at] as usize;
+                items.swap(at, to);
+                destination.swap(at, to);
+            }
+        }
+    }
+}
+
+/// No NCBI counterpart (test input): a list of `(query, number)` items, the queries drawn from
+/// `queries` (distinct indices of a batch of `num_queries`), each with a random count, in a random
+/// order, numbered in that order.
+fn random_items(seed: &mut u64, queries: &[u32], most: u64) -> Vec<(u32, u32)> {
+    let mut list: Vec<u32> = queries
+        .iter()
+        .flat_map(|&query| std::iter::repeat_n(query, 1 + draw(seed, most) as usize))
+        .collect();
+    for at in (1..list.len()).rev() {
+        list.swap(at, draw(seed, at as u64 + 1) as usize);
+    }
+    (0u32..)
+        .zip(list)
+        .map(|(number, query)| (query, number))
+        .collect()
+}
+
+/// The census form against the dense form it replaced, on the same lists: a batch of 100,000
+/// queries of which a few (1 to 9, at random places) have HSPs, in random order with repeated
+/// queries, and the edge cases (no HSPs; one query; every query of a batch of 600 with HSPs, also
+/// in query order; every query of 100,000 with HSPs). Per list: the same rule, the same order of
+/// queries handed out, the same slices at the same places after the grouping, and the same results
+/// in the same order out of `run` (serially, and on a pool of four threads). Counting a list of a
+/// large batch then one of a small one (the thread's scratch reused) and the same list twice gives
+/// the same census each time.
+#[test]
+fn the_census_gives_the_dense_forms_groups_results_and_order() {
+    let mut seed = 0xC0FF_EE00_D1B4_0A2Bu64;
+    let mut cases: Vec<(usize, Vec<(u32, u32)>)> = Vec::new();
+    for round in 0..60 {
+        let num_queries = 100_000usize;
+        let with_hsps = 1 + round % 9;
+        let mut queries: Vec<u32> = Vec::new();
+        while queries.len() < with_hsps {
+            let query = draw(&mut seed, num_queries as u64) as u32;
+            if !queries.contains(&query) {
+                queries.push(query);
+            }
+        }
+        cases.push((num_queries, random_items(&mut seed, &queries, 6)));
+    }
+    cases.push((100_000, Vec::new()));
+    cases.push((1, Vec::new()));
+    cases.push((1, random_items(&mut seed, &[0], 30)));
+    cases.push((100_000, random_items(&mut seed, &[99_999], 30)));
+    let every: Vec<u32> = (0..600).collect();
+    cases.push((600, random_items(&mut seed, &every, 4)));
+    let mut ordered = random_items(&mut seed, &every, 4);
+    ordered.sort_by_key(|item| item.0);
+    cases.push((600, ordered));
+    let all: Vec<u32> = (0..100_000).collect();
+    cases.push((100_000, random_items(&mut seed, &all, 2)));
+
+    let check = |pool: &SearchPool<'_>| {
+        for (case, (num_queries, items)) in cases.iter().enumerate() {
+            let query_of = |item: &(u32, u32)| item.0;
+            let counts = dense::counts(items.iter().map(query_of), *num_queries);
+            let mut census = Census::of(items.iter().map(query_of), *num_queries);
+            assert_eq!(
+                census,
+                Census::of(items.iter().map(query_of), *num_queries),
+                "case {case}: the scratch is zero again after a census"
+            );
+            assert_eq!(choose(&census), dense::choose(&counts), "case {case}");
+            assert_eq!(census.total(), items.len() as u64, "case {case}");
+            let want = dense::plan(&counts);
+            let order = plan(&mut census, Stage::Prelim);
+            assert_eq!(
+                order.as_ref().map(|order| order
+                    .iter()
+                    .map(|&group| census.query(group))
+                    .collect::<Vec<u32>>()),
+                want,
+                "case {case}"
+            );
+            // The layout the per-query stages use, laid out here also where the rule keeps the
+            // owner loop (`plan` lays it out only for the tasks).
+            census.lay_out();
+            let with_hsps: Vec<u32> = (0..*num_queries as u32)
+                .filter(|&query| counts[query as usize] > 0)
+                .collect();
+            assert_eq!(
+                (0..census.len() as u32)
+                    .map(|group| census.query(group))
+                    .collect::<Vec<_>>(),
+                with_hsps,
+                "case {case}"
+            );
+            let starts = dense::starts(&counts);
+            for (group, &query) in (0u32..).zip(&with_hsps) {
+                assert_eq!(
+                    census.range(group),
+                    starts[query as usize]..starts[query as usize + 1],
+                    "case {case}, query {query}"
+                );
+            }
+            let mut grouped = items.clone();
+            group_in_place(&mut grouped, query_of, &census);
+            let mut dense_grouped = items.clone();
+            dense::group_in_place(&mut dense_grouped, query_of, &counts);
+            assert_eq!(grouped, dense_grouped, "case {case}");
+            // Each task's result: its slice's numbers folded in their order, and its query.
+            let fold = |slice: &[(u32, u32)]| {
+                slice.iter().fold(17u64, |acc, item| {
+                    acc.wrapping_mul(1_000_003).wrapping_add(u64::from(item.1))
+                })
+            };
+            let groups: Vec<u32> = (0..census.len() as u32).rev().collect();
+            let order = order.unwrap_or(groups);
+            let results: Vec<(u32, u64)> = run(
+                pool,
+                Stage::Prelim,
+                &order,
+                census.len(),
+                || (),
+                |_, group| (census.query(group), fold(&grouped[census.range(group)])),
+            )
+            .into_iter()
+            .map(|result| result.expect("every group is in the order"))
+            .collect();
+            let dense_order: Vec<u32> = with_hsps.iter().rev().copied().collect();
+            let dense_results: Vec<(u32, u64)> = run(
+                pool,
+                Stage::Prelim,
+                &dense::plan(&counts).unwrap_or(dense_order),
+                *num_queries,
+                || (),
+                |_, query| {
+                    let range = starts[query as usize]..starts[query as usize + 1];
+                    (query, fold(&dense_grouped[range]))
+                },
+            )
+            .into_iter()
+            .flatten()
+            .collect();
+            assert_eq!(results, dense_results, "case {case}");
+        }
+        // The thread's scratch, grown by the batches above, counts a small batch from zero.
+        let mut small = Census::of([1u32, 0, 1].into_iter(), 2);
+        small.lay_out();
+        assert_eq!(
+            (small.groups, small.starts),
+            (vec![(0, 1), (1, 2)], vec![0, 1, 3])
+        );
+    };
+    check(&SearchPool::x_serial());
+    #[cfg(feature = "parallel")]
+    crate::utils::threading::with_search_pool(4, "blastn", |pool| {
+        check(pool);
+        Ok(())
+    })
+    .unwrap();
 }
 
 #[test]
@@ -154,9 +428,7 @@ fn run_makes_a_state_only_in_a_job_that_takes_a_query() {
     }
 }
 
-/// No NCBI counterpart (test input): xorshift64, so the tests below draw the same values on
-/// every run.
-#[cfg(feature = "parallel")]
+/// No NCBI counterpart (test input): xorshift64, so the tests draw the same values on every run.
 fn draw(seed: &mut u64, bound: u64) -> u64 {
     *seed ^= *seed << 13;
     *seed ^= *seed >> 7;

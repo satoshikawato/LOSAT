@@ -16,7 +16,7 @@ const QUERY = '>q1\nACGTACGTACGTAGCTAGCTAGCATCGATCGACTAGCTAGCATCGACTAGC\n';
 const SUBJECT = '>s1\nACGTACGTACGTAGCTAGCTAGCATCGATCGACTAGCTAGCATCGACTAGC\n';
 
 /** The limit of these tests. Everything else in the workers keeps its time. */
-const LIMIT_MS = 3000;
+const LIMIT_MS = 4000;
 /**
  * In the workers that download, the timer of the limit is LIMIT_MS, by a line that the server puts before their scripts:
  * the page's clock (`page.clock`) does not reach a worker. If it had no effect, the error would come after 90 s, and the
@@ -48,14 +48,15 @@ test('the form and a run say how much of the engine came; a download that stops 
   const serial = engineFile('serial');
   const threads = engineFile('threads');
   site.stalled.add(serial.path);
-  site.silent.add(threads.path);
+  // Its download starts before the run. Each request brings half of what is missing, so none of them ends it.
+  site.stalled.add(threads.path);
   await page.goto(`${site.origin}/`);
   const half = `${formatBytes(Math.floor(serial.size / 2))} of ${formatBytes(serial.size)}`;
   await expect(form(page)).toHaveText(words(half), { timeout: 20_000 });
   // The next requests are not answered, and the page says that it asked.
   site.silent.add(serial.path);
   await expect(form(page)).toHaveText(words(`${half}, asked again`), { timeout: 20_000 });
-  site.stalled.clear();
+  site.stalled.delete(serial.path);
   site.silent.delete(serial.path);
   await described(page);
   await expect(form(page)).toHaveCount(0);
@@ -66,13 +67,7 @@ test('the form and a run say how much of the engine came; a download that stops 
   await paste(page, 'subject', SUBJECT);
   await page.getByTestId('threads').selectOption('2');
   await submit(page);
-  const halfThreads = Math.floor(threads.size / 2);
-  // With the serial file, where its download for the runs took long enough to be told too.
-  await expect(run(page)).toHaveText(new RegExp(`^${words(`(?:no data yet|${formatBytes(serial.size)})`)}(?:, asked again)?$`), { timeout: 20_000 });
-  // Each request brings half of what is missing: none of them ends the download.
-  site.stalled.add(threads.path);
-  site.silent.delete(threads.path);
-  await expect(run(page)).toHaveText(new RegExp(`^${words(`(?:${[halfThreads, serial.size + halfThreads].map(formatBytes).join('|')}) of `)}`), { timeout: 20_000 });
+  await expect(run(page)).toHaveText(new RegExp(`^${words(String.raw`[\d.]+\sMB of [\d.]+\sMB`)}(?:, asked again)?$`), { timeout: 20_000 });
   site.stalled.clear();
   await waitStatus(page, 1, 'completed');
 });

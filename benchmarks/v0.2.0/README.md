@@ -139,7 +139,7 @@ Bold: full-size data. Time in BLAST: share of the BLAST+ run during which at lea
 </details>
 
 - **Runs.** 5 of 21 runs used full-size data, the rest each tool's test data. Medians of 3 runs (BUSCO on *S. cerevisiae*: 1). Below 1 s per BLAST+ call, start-up time dominates, so the table gives no BLAST-step speedup.
-- **Memory.** Whole-tool peak memory is the resident memory summed over the tool's processes, sampled at most 0.2 s apart (`*_tree_rss_mib` in `whole_tool.tsv`). It was lower with LOSAT in every run except Prokka (E. coli MG1655), at 100.4% of BLAST+'s. By private memory (`*_tree_anon_mib`), the median share across the 21 runs was 94% (1/1.1) against 64% (1/1.6) by peak memory, because BLAST+'s peak includes the database pages it maps (LOSAT was slightly above BLAST+ in Prokka at 102% and OrthoFinder ExampleData at 100.1%).
+- **Memory.** Whole-tool peak memory is the resident memory summed over the tool's processes, sampled at most 0.2 s apart (`*_tree_rss_mib` in `whole_tool.tsv`), so pages shared by forked processes are counted once per process (§7 gives the kernel's count). It was lower with LOSAT in every run except Prokka (E. coli MG1655), at 100.4% of BLAST+'s. By private memory (`*_tree_anon_mib`), the median share across the 21 runs was 94% (1/1.1) against 64% (1/1.6) by peak memory, because BLAST+'s peak includes the database pages it maps (LOSAT was slightly above BLAST+ in Prokka at 102% and OrthoFinder ExampleData at 100.1%).
 - **Output.** The tools' result files were the same in all 21 runs after masking: in OrthoFinder the dated results folder, the date line and the numbering and order of orthogroups; in BUSCO the version line, work-folder paths and time stamps; in ABRicate and mlst the input path in column 1; in Prokka dates and work-folder paths; in Biopython the BLAST version tag of the XML; and in Easyfig, ECTyper, Kaptive, MOB-suite, pyani ANIb, SISTR and ViPTreeGen work-folder paths. Nothing was masked in AMRFinderPlus.
 - The BLAST steps of 28 tools, compared with development builds, are in [this table](https://github.com/satoshikawato/LOSAT/blob/ba5e3891d8/benchmarks/v0.2.0/snapshot/downstream_tools.tsv).
 
@@ -405,7 +405,7 @@ Tables: [`snapshot/memory_limit.tsv`](snapshot/memory_limit.tsv), [`snapshot/que
 
 ### Published tools
 
-Of the 21 runs of Figure 2, LOSAT finished at a smaller memory limit than BLAST+ in two: AMRFinderPlus on a full *E. coli* genome (0.375 against 0.75 GiB, 50% (1/2.0)) and SISTR (0.375 against 0.5 GiB, 75% (1/1.3)); in @@N_SAME@@ both programs finished at the same smallest limit (11 of them at 0.25 GiB, the lowest tried); in none did LOSAT need a larger one.
+Of the 21 runs of Figure 2, LOSAT finished at a smaller memory limit than BLAST+ in three: AMRFinderPlus on a full *E. coli* genome (0.375 against 0.75 GiB, 50% (1/2.0)), SISTR (0.375 against 0.5 GiB, 75% (1/1.3)), and pyani ANIb on 4 genomes (1.5 against 2 GiB, 75% (1/1.3)). In 18 runs both programs finished at the same smallest limit (11 of them at 0.25 GiB, the lowest tried), and in none did LOSAT need a larger one.
 
 Tables: [`snapshot/whole_tool_memory_limit.tsv`](snapshot/whole_tool_memory_limit.tsv), [`snapshot/whole_tool.tsv`](snapshot/whole_tool.tsv). Summary: [Memory](../../docs/manual/src/performance.md#memory).
 
@@ -413,6 +413,7 @@ Tables: [`snapshot/whole_tool_memory_limit.tsv`](snapshot/whole_tool_memory_limi
 | --- | --- | ---: | ---: |
 | **AMRFinderPlus (full E. coli)** | yes | 1.38 / 28.7 s | 0.375 / 0.75 |
 | SISTR (Salmonella 00_0163) | yes | 7.76 / 10.5 s | 0.375 / 0.5 |
+| pyani ANIb (4 genomes) | yes | 54.7 / 94.7 s | 1.5 / 2 |
 | MOB-suite (mob_recon) | yes | 14.3 / 24.3 s | 0.75 / 0.75 |
 | OrthoFinder (ExampleData) | yes | 13.4 / 19.9 s | 0.75 / 0.75 |
 | **OrthoFinder (3 eukaryotes)** | yes | 68.4 / 205 s | 1 / 1 |
@@ -420,13 +421,13 @@ Tables: [`snapshot/whole_tool_memory_limit.tsv`](snapshot/whole_tool_memory_limi
 | **Prokka (E. coli MG1655)** | yes | 49.1 / 74.7 s | 2 / 2 |
 | ECTyper (E. coli Sakai) | yes | 6.81 / 8.95 s | 3 / 3 |
 | **BUSCO (S. cerevisiae R64)** | yes | 339 / 348 s | 4 / 4 |
-| pyani ANIb (4 genomes) | yes | 54.7 / 94.7 s | @@PYANI_LOSAT@@ / @@PYANI_NCBI@@ |
 
 Bold: full-size data. Whole-run times and result checks are from the unlimited runs of §2 (`whole_tool.tsv`). In the other 11 runs, all with the same results as BLAST+ (times in §2), both programs finished at 0.25 GiB, the lowest limit tried: ABRicate (9 DBs), ABRicate (ncbi DB), AMRFinderPlus (test DNA), AMRFinderPlus (test prot), Biopython (blastx + XML), Easyfig (E. coli phage ex2), Kaptive (2 Klebsiella), **mlst (4 E. coli genomes)**, mlst (3 test genomes), ViPTreeGen (Begomovirus 40), and ViPTreeGen (ssDNA 8).
 
 - **How limits were tested.** Each run placed the whole tool and all of its processes under one Linux cgroup v2 limit (`memory.max`, no swap) at §2's thread count, after dropping the tool's files, inputs and databases from the page cache. Limits tried came from 0.25, 0.375, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24 and 32 GiB, starting at the largest limit at or below the run's private memory without a limit, stepping up until it finished and down while it still finished, with one run per limit. Equal limits mean the same step of this list, not equal memory use.
+- **Per-process sums and the kernel's count.** In §2, pyani is listed at 15 and 17 GiB, while here it finishes at 1.5 and 2 GiB. The sum in §2 adds up the memory of every process of the tool, so pages shared by forked worker processes are counted once per process (pyani runs up to 165 processes). The kernel counts a shared page once, and the memory limit applies to that count. In `whole_tool_memory_limit.tsv`, `losat_cg_anon_mib` and `ncbi_cg_anon_mib` hold the kernel's count of private memory in the finished run with the largest limit. For pyani, that count is 912 MiB with LOSAT and 1,527 MiB with BLAST+ (60% (1/1.7)), against per-process sums of 15,239 and 15,859 MiB (`*_tree_anon_mib`). The same holds, less strongly, for SISTR (329 / 378 MiB against 1,036 / 1,097 MiB) and both OrthoFinder runs (595 / 594 against 1,219 / 1,218 MiB on `ExampleData`; 807 / 708 against 1,404 / 1,406 MiB on three eukaryotes). In §2, both programs are counted the same way.
 - **What counts as finished.** A run counted as finished only with exit status 0, the same final output as without a limit, and no process killed. Some tools exit 0 with another result after a search or other child process is killed, and those runs count as not finished; examples are MOB-suite at 0.5 GiB with both BLAST+ and LOSAT, ECTyper at 2 GiB, OrthoFinder (3 eukaryotes) at 0.75 GiB, and SISTR with BLAST+ at 0.375 GiB. A run that no longer advanced because it only waited for memory was stopped by the system or at the time cap and likewise counts as not finished.
-- **When another step sets the limit.** In BUSCO, ECTyper, Prokka and OrthoFinder on three eukaryotes, neither program's peak fell inside a BLAST call (`peak_in_blast_*` in `whole_tool.tsv`), and OrthoFinder on `ExampleData` used the same private memory with both (1.2 GiB): there the smallest limit is the tool's own, not BLAST's. In MOB-suite, private memory was lower with LOSAT (478 against 592 MiB), but both finished from the same step of the list.
+- **When another step sets the limit.** In BUSCO, ECTyper, Prokka and OrthoFinder on three eukaryotes, neither program's peak fell inside a BLAST call (`peak_in_blast_*` in `whole_tool.tsv`), and OrthoFinder on `ExampleData` used the same private memory with both (595 and 594 MiB by the kernel's count): there the smallest limit is the tool's own, not BLAST's. In MOB-suite, private memory was lower with LOSAT (513 against 601 MiB), but both finished from the same step of the list.
 
 ## Reproducing the tables and figures
 

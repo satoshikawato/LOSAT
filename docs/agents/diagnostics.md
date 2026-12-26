@@ -4057,11 +4057,11 @@ Scheduling (each value computed by one thread with the original function; order 
   loop's by the `=0` runs of `LOSAT/tests/blastn_mb_lookup_once.rs` and by its unit tests. With `LOSAT_TIMING` `[TIMING] x_mb_lookup_build` counts `once=<n>` (the builds the
   read-once fill made), and `[TIMING] x_mb_lookup_once:
   fills= chunks= read_wall= read_max= read_sum= read_late= update_... last_... prefault_... arena= prefault_rounds=
-  prefault_touches=` gives, per phase summed over the chunks of the search's fills, the calling
+  prefault_touches= prefault_advised=` gives, per phase summed over the chunks of the search's fills, the calling
   worker's wall time, the longest job, the jobs' summed time and the latest start (`read`: the read and the links of
   the chunk before; `update`: the owners' updates; `last`: the last links and the copies' flush; `prefault`: the
-  prefault round of `LOSAT_X_MBLUTPREFAULT`), the largest arena (MiB), and the fills that ran that round and the
-  zeros it wrote.
+  prefault round of `LOSAT_X_MBLUTPREFAULT`), the largest arena (MiB), and the fills that ran that round, the
+  zeros it wrote and the 2 MiB regions it advised.
   Measured 2026-10-18 on the workstation (da08ced7, the same release code; 16 physical cores of node 1 with their
   siblings idle for 2-16 threads, 32 with their siblings for 64; a warm-up, then 3-5 rounds of wall runs and 1-2 of
   `LOSAT_TIMING` runs per cell, arms rotated: base without the switch, the switch, a since-removed switch alone
@@ -4102,7 +4102,9 @@ Scheduling (each value computed by one thread with the original function; order 
   fill's writes); then the fill's threads write 0 to the middle element of each marked page, one thread per page (the
   owner of that element's block), before any cell is updated, so a region (by address, the regions at the table's ends
   too, each judged on the table's own pages in it) whose pages in the table are all marked is touched whole. On 64-bit
-  Linux with glibc, which maps the table's block, a region of whose pages in the table fewer than half are marked and at
+  Linux with glibc, in a table of 32 MiB and a page or more (every table of 4^12 cells), which glibc maps whatever its
+  mmap threshold (a smaller one, of 4^11 cells, a CSR by default, can come from an arena's free space, where the advice
+  would outlive it: it is not advised), a region of whose pages in the table fewer than half are marked and at
   least one (written below half) is first advised `MADV_NOHUGEPAGE` on its pages that lie whole inside the table (one
   call per run of adjacent regions, made while no thread of the fill runs), so under transparent huge pages the round's
   first write in it maps a 4 KiB page, as the update's would, and not its whole 2 MiB; a region written at half or more
@@ -4110,8 +4112,9 @@ Scheduling (each value computed by one thread with the original function; order 
   does not write than pages it writes; a region with no marked page is neither advised nor touched. No region is
   advised in a fresh table that `LOSAT_X_MBLUTKEEP` may give a later build of the batch loop (every build of the loop
   but its last, known before the build; below). Elsewhere (wasm32, macOS, Windows, 32-bit Linux, and 64-bit Linux with
-  a libc other than glibc, such as a user's own musl build: LOSAT ships none) nothing is advised, so on such a Linux
-  under transparent huge pages a region written in part can map its whole 2 MiB, as before these rules. The update reads
+  a libc other than glibc, such as a user's own musl build: LOSAT ships none) nothing is advised, so on such a Linux,
+  and in a smaller table on glibc, under transparent huge pages a region written in part can map its whole 2 MiB, as
+  before these rules. The update reads
   a cell before it writes it, so without the round a fresh page is first mapped to the kernel's zero page and then
   copied on write, which flushes its entry from the TLBs of every other CPU running the search; written first, it takes
   one fault and no flush. Each element written holds the 0 it was allocated with (the table is zeroed, NCBI's `calloc`),
@@ -4124,7 +4127,8 @@ Scheduling (each value computed by one thread with the original function; order 
   reader on whole cache lines (2,112 bytes per reader for a 4^12 table, 33 KiB at 16 threads), and their OR (one row),
   freed with the fill. With `LOSAT_TIMING` `[TIMING] x_mb_lookup_once` adds `prefault_wall= prefault_max= prefault_sum=
   prefault_late=` (the marking of the later chunks and the round, as the other phases) and `prefault_rounds=
-  prefault_touches=` (fills that ran it, zeros written). (Until 2026-10-22 the shadow of `LOSAT_X_PAIRPARSHADOW` built
+  prefault_touches= prefault_advised=` (fills that ran it, zeros written, 2 MiB regions advised). (Until 2026-10-22 the
+  shadow of `LOSAT_X_PAIRPARSHADOW` built
   its read-once table with the round and compared every element.) The first form (2026-10-19 to 2026-12-23) ran only
   when the first chunk had at least 8 positions per 1,024 cells (131,072 for 4^12 cells) and touched every page of that
   chunk's words: on 300 kb of a 60 bp unit at 4 threads under THP `always` (the fill writes 4,690 of the 12,289 pages of

@@ -703,16 +703,18 @@ impl PageBits {
     }
 }
 
-/// No NCBI counterpart (scheduling only): `PageBits` shared by the jobs: in phase A each reader
-/// writes only its own bits; in the prefault round the jobs only read them.
+/// No NCBI counterpart (scheduling only): `PageBits` shared by the jobs: in phase A, and where a
+/// fill marks its later chunks after it (`x_mb_lookup_once.rs`, `Fill::mark`), each reader writes
+/// only its own bits; between those phases and in the prefault round the jobs only read them.
 #[derive(Clone, Copy)]
 pub(super) struct SharedBits {
     ptr: *mut u64,
     stride: usize,
 }
 
-// SAFETY: in phase A each job writes only its own reader's bits, in the prefault round they are
-// only read, the phases are separated by joins, and the bits outlive the phases.
+// SAFETY: in phase A and in a marking of later chunks each job writes only its own reader's bits,
+// in the ORs of the marks and the prefault round they are only read, the phases are separated by
+// joins or barriers, and the bits outlive the phases.
 unsafe impl Send for SharedBits {}
 // SAFETY: as above.
 unsafe impl Sync for SharedBits {}
@@ -728,7 +730,7 @@ impl SharedBits {
 
     /// Sets reader `r`'s bit of page `page`.
     ///
-    /// SAFETY: phase A, job `r`; `page < 64 * stride`.
+    /// SAFETY: phase A or a marking of a later chunk, job `r`; `page < 64 * stride`.
     #[inline(always)]
     pub(super) unsafe fn mark(self, r: usize, page: usize) {
         debug_assert!(page < 64 * self.stride);

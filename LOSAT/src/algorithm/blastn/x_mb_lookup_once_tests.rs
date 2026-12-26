@@ -392,7 +392,7 @@ impl Case {
 /// once exactly when the switch is on, the fill has a position and `v` holds a whole region (2 MiB
 /// by address), never otherwise; it touched whole every region within `v` whose 512 pages the fill
 /// all wrote, and every region at an end whose pages in `v` the fill all wrote when the marks took
-/// every chunk. A region touched whole is not advised. Where the round advises (`x_is_mapped`),
+/// every chunk. A region touched whole is not advised. Where the round advises (`advice_reaches`),
 /// the advised ranges are whole pages inside `v`, page-aligned, rising, with no two adjacent
 /// (coalesced), and their pages are exactly the pages whole inside `v` of the regions touched
 /// below half (fewer than half of their pages in `v` touched, and at least one), each of which has
@@ -450,7 +450,7 @@ fn check_prefault_advice(
         assert!(touched.insert(page), "page {page} touched twice");
         assert!(written.contains(&page), "page {page} touched, not written");
     }
-    let advise = round && advice && crate::utils::x_mapped::x_is_mapped(4 * v.len());
+    let advise = round && advice && advice_reaches(v.len());
     let mut advised = BTreeSet::new();
     let mut last = None;
     for &(start, bytes) in &stats.advised {
@@ -532,6 +532,8 @@ fn check_prefault_advice(
         advised, expected,
         "advised / the regions touched below half"
     );
+    let regions: BTreeSet<usize> = advised.iter().map(|page| page >> 9).collect();
+    assert_eq!(stats.advised_regions, regions.len(), "the advised count");
     (full, ends, part)
 }
 
@@ -1167,7 +1169,8 @@ fn once_fill_of_3_byte_cells_builds_the_loops_tables() {
 // random letters and a 60 bp tandem repeat (`unit_repeat`), on pools of 2, 5 and 16 threads in
 // chunks of 70,000 positions: the tables are the loop's, every fill runs the round (each table
 // holds a whole region of 512 pages), it touches whole the regions the fill writes in full and,
-// under the advice, the written pages of the others (`check_prefault`, by address: every touched
+// under the advice (at `lut_word_length` 12 only: the 16 MiB table of 11 is below
+// `advice_reaches`), the written pages of the others (`check_prefault`, by address: every touched
 // page written, the advised ranges whole pages of the table, coalesced, exactly the regions
 // touched in part, none touched whole), whatever the offset: all but the regions that hold an
 // unwritten page for random letters, among them the region at the table's start where it reaches
@@ -1275,8 +1278,8 @@ fn prefault_pages_do_not_depend_on_the_tables_offset() {
 // first, 150,000 positions in chunks of 70,000: three chunks, the first in stream order) write
 // every page of the 4^11 table in the first chunk, so the marks take that chunk only and the
 // round touches all 512 pages of each region within the table (and, in a region at an end of the
-// table, all its pages in the table where that chunk marks them all, else under the advice the
-// pages it marks); a 60 bp tandem repeat in chunks of 4,096 writes no region in full, so the
+// table, all its pages in the table where that chunk marks them all, else the pages it marks); a 60
+// bp tandem repeat in chunks of 4,096 writes no region in full, so the
 // marks take every chunk and the round touches no region within the table whole, and pages of
 // regions written in part. On a pool of 5 threads (the broadcast) and with 5 parts off the pool
 // (the scopes).
@@ -1336,7 +1339,8 @@ fn prefault_marks_stop_once_every_region_is_marked() {
 // 39 % of each region's pages written) and 24,000 (1.46 a page, about 77 %), on a pool of 5
 // threads (the broadcast) and with 5 parts off the pool (the scopes): the tables are the loop's,
 // `check_prefault` holds (no region within the table written in full), and where the round
-// advises (`x_is_mapped`) every region within the table is advised at 39 % and none at 77 %, whose
+// advises (`advice_reaches`) every region within the table is advised at 39 % and none at 77 %,
+// whose
 // regions the round touches in part at half or more. A table the keep may give a later build
 // (`kept_later`, `Kept::Later`) is not advised at either: its tables are the loop's, nothing is
 // advised, and the round touches exactly the pages the fill writes (`check_prefault_advice`
@@ -1392,7 +1396,7 @@ fn prefault_advises_the_regions_written_below_half() {
                 .iter()
                 .flat_map(|&(start, bytes)| start / PAGE_BYTES..(start + bytes) / PAGE_BYTES)
                 .collect();
-            let advise = crate::utils::x_mapped::x_is_mapped(4 * b.hashtable.len());
+            let advise = advice_reaches(b.hashtable.len());
             let regions = b0.div_ceil(512)..e / 512;
             assert!(regions.len() >= 31, "{what}: {regions:?}");
             for r in regions {

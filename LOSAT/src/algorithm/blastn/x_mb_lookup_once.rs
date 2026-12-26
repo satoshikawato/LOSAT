@@ -134,14 +134,16 @@
 //!
 //! Timing: with LOSAT_TIMING `[TIMING] x_mb_lookup_build` counts `once=<n>` (the builds this fill
 //! made) and `[TIMING] x_mb_lookup_once: fills= chunks= read_wall= read_max= read_sum= read_late=
-//! update_... last_... prefault_... arena= prefault_rounds= prefault_touches=` gives, per phase
-//! summed over the chunks of the search's fills: the calling worker's wall time from before
+//! update_... last_... prefault_... arena= prefault_rounds= prefault_touches= prefault_advised=`
+//! gives, per phase summed over the chunks of the search's fills: the calling worker's wall time
+//! from before
 //! the phase's first job to the return of its last, the longest job, the jobs' summed time and the
 //! latest start of a job; `read` is the scope of A (with C of the chunk before), `update` that of B,
 //! `last` the scope that links the last chunk and flushes the copies and `prefault` the marking of
 //! the later chunks and the prefault round (below); `arena` the largest arena of one fill (MiB);
-//! `prefault_rounds` the fills that ran the round and `prefault_touches` the zeros those rounds
-//! wrote. With the broadcast a phase starts when the phase before it ended (the barrier opens at
+//! `prefault_rounds` the fills that ran the round, `prefault_touches` the zeros those rounds wrote
+//! and `prefault_advised` the 2 MiB regions they advised first (0 where nothing is advised). With
+//! the broadcast a phase starts when the phase before it ended (the barrier opens at
 //! its last arrival), the first at the broadcast's start, and each thread's part of a phase is a
 //! job (`StepClock`); there the marking, the ORs of the marks, the advice and the round are one
 //! step, whose jobs' times count from the end of phase A and include the waits at its barriers
@@ -164,11 +166,15 @@
 //! (`x_advise_no_huge_pages`, MADV_NOHUGEPAGE, on its pages that lie whole inside the table; one
 //! call per run of adjacent advised regions, made between two phases while no job runs, since the
 //! advice takes the process's `mmap_lock` for writing and splits the table's mapping), where glibc
-//! maps the table's block (`x_is_mapped`, as for `x_clut_direct.rs`'s record blocks) and no later
-//! build of the batch loop may take the table (`Kept`, below); elsewhere (wasm32, macOS, Windows,
+//! maps the table's block whatever its mmap threshold (`advice_reaches`: 32 MiB and a page or more,
+//! so every table of 4^12 cells; a smaller block can come from an arena's free space, where the
+//! advice would outlive the table, so a table of 4^11 cells, which is a CSR without chains to fill
+//! by default, `x_bn_csr.rs`, is not advised) and no later build of the batch loop may take the
+//! table (`Kept`, below); elsewhere (wasm32, macOS, Windows,
 //! 32-bit Linux, and 64-bit Linux with a libc other than glibc, such as a user's own musl build:
-//! LOSAT ships none) nothing is advised, so on such a Linux under transparent huge pages a region
-//! written in part can map its whole 2 MiB, as before this rule. A region with half of its pages in
+//! LOSAT ships none) nothing is advised, so on such a Linux, and in a smaller table on glibc, under
+//! transparent huge pages a region written in part can map its whole 2 MiB, as before this rule. A
+//! region with half of its pages in
 //! the table marked or more is not advised (one whose pages there are all marked included), nor is
 //! one with no marked page (the round does not touch it). Then a set of P jobs writes 0 to the
 //! middle element of each marked page: toucher `j` to the pages whose middle element lies in a
@@ -182,7 +188,8 @@
 //! the page's entry from the TLBs of every other CPU that runs the search. Written first, the page
 //! takes one fault and no flush. The saving rests on Linux's zero page and copy-on-write, and the
 //! timing evidence is Linux only; where memory comes zeroed and mapped (wasm32's linear memory) the
-//! round only costs its writes. On the workstation (Linux 6.8, THP `madvise`; line R's R5,
+//! round only costs: its writes, and the second reading of the later chunks it marks. On the
+//! workstation (Linux 6.8, THP `madvise`; line R's R5,
 //! `v4-R/REPORT_R5.md` §2-5) the 7 tables of megablast of 65 records of three E. coli genomes
 //! against LC738868 at 64 threads made 102,000 such copies, which sent 6.4 million TLB shootdowns
 //! (to 63 CPUs each); a probe round that wrote every page of the table before the fill removed them
@@ -190,8 +197,9 @@
 //! took whole runs to 0.61-0.93 of the time without it at 4-32 threads on an i9 (WSL2, 2026-10-19;
 //! `docs/agents/diagnostics.md`). `next_pos` is not touched: phase C writes it without reading it
 //! (no zero page, no flush), and touching it did not pay there (0.97-1.04). Pages and max RSS: the
-//! round touches only pages the fill writes, and on Linux with glibc it touches a 2 MiB region it
-//! does not advise only when the fill writes at least half of the table's pages in it, so a huge
+//! round touches only pages the fill writes, and on Linux with glibc, in a table it may advise
+//! (`advice_reaches`), it touches a 2 MiB region it does not advise only when the fill writes at
+//! least half of the table's pages in it, so a huge
 //! page it maps holds no more pages the fill does not write than pages it writes (at most twice
 //! the region's pages that `=0` maps) and, in a region at an end of the table, pages beyond it
 //! (another allocation's, where the table's mapping and its neighbour's are one: at most two
@@ -285,7 +293,7 @@ use super::x_mb_lookup_par::{
 };
 use super::{build_unmasked_ranges, x_range_words, PvArrayType, PV_ARRAY_MASK};
 use std::cell::UnsafeCell;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
 /// No NCBI counterpart (scheduling only): the most stream positions per chunk (each chunk is
@@ -333,7 +341,8 @@ impl PhaseTimes {
 
 // No NCBI counterpart (LOSAT_TIMING only): the phases' split (the prefault round last,
 // `PREFAULT_PHASE`), the fills and chunks of the search's read-once fills, the largest arena of one
-// fill (bytes), and the prefault rounds and their page touches (the zeros written).
+// fill (bytes), and the prefault rounds, their page touches (the zeros written) and the 2 MiB
+// regions they advised (`advise_partial`).
 static PHASE_TIMES: [PhaseTimes; 4] = [const { PhaseTimes::new() }; 4];
 const PHASE_NAMES: [&str; 4] = ["read", "update", "last", "prefault"];
 /// The index of the prefault round in `PHASE_TIMES`.
@@ -343,6 +352,7 @@ static CHUNKS: AtomicU64 = AtomicU64::new(0);
 static ARENA_PEAK_BYTES: AtomicU64 = AtomicU64::new(0);
 static PREFAULT_ROUNDS: AtomicU64 = AtomicU64::new(0);
 static PREFAULT_TOUCHES: AtomicU64 = AtomicU64::new(0);
+static PREFAULT_ADVISED: AtomicU64 = AtomicU64::new(0);
 
 /// No NCBI counterpart (scheduling only): LOSAT_X_MBLUTPREFAULT, the prefault round (module
 /// documentation), read once.
@@ -382,10 +392,11 @@ pub(super) fn print_timing() {
         ));
     }
     line.push_str(&format!(
-        " arena={:.1}MiB prefault_rounds={} prefault_touches={}",
+        " arena={:.1}MiB prefault_rounds={} prefault_touches={} prefault_advised={}",
         load(&ARENA_PEAK_BYTES) as f64 / 1048576.0,
         load(&PREFAULT_ROUNDS),
-        load(&PREFAULT_TOUCHES)
+        load(&PREFAULT_TOUCHES),
+        load(&PREFAULT_ADVISED)
     ));
     crate::report::ostream::diag_line!("{line}");
 }
@@ -1240,8 +1251,9 @@ impl StepClock {
     /// After the broadcast: each phase's times into `PHASE_TIMES` (`add_phase`). A phase starts
     /// when the one before it ended (the barrier between them opens when its last job arrives,
     /// right after that job's end), the first when the broadcast began; so a phase's latest start
-    /// is the latest job's start after that barrier (for the prefault round, after the OR of the
-    /// marks and its barrier too).
+    /// is the latest job's start after that barrier (the prefault round's step begins with the OR
+    /// of the marks, so the ORs, the marking, the advice and the barriers between them count in its
+    /// jobs' times).
     fn add(&self) {
         let mut begun = 0u64;
         for (step, &phase) in self.phases.iter().enumerate() {
@@ -1317,21 +1329,39 @@ fn select_advice(marked: &[u64], offset: usize, len: usize, base: usize) -> Vec<
     ranges
 }
 
+/// No NCBI counterpart (memory only): whether the prefault round may advise a `hashtable` of
+/// `words` 4-byte words: on 64-bit Linux with glibc, a block of at least `X_MAPPED_BYTES`, which
+/// glibc maps whatever its dynamic mmap threshold, unless an arena has a free chunk that large
+/// (every table of 4^12 cells, of 3 or 4 bytes). A smaller block (`x_is_mapped` asks for 1 MiB
+/// only) can come from an arena's free space once a larger mapped block has been freed, and the
+/// advice would stay on those pages after the table is freed.
+fn advice_reaches(words: usize) -> bool {
+    use crate::utils::x_mapped::{X_MAPPED_ALLOCATOR, X_MAPPED_BYTES};
+    X_MAPPED_ALLOCATOR && words.saturating_mul(4) >= X_MAPPED_BYTES
+}
+
 /// No NCBI counterpart (scheduling only; memory only): the prefault round's advice (module
 /// documentation): asks the system not to back the pages of each of `ranges` (`select_advice`:
 /// a start address and bytes, whole pages of `hashtable`) with transparent huge pages
 /// (`x_advise_no_huge_pages`; nothing is asked off Linux with glibc). Called between two phases,
 /// while no job of the fill runs and before the round touches a page: the advice takes the
-/// process's `mmap_lock` for writing.
-fn advise_partial(hashtable: Shared<u32>, ranges: &[(usize, usize)]) {
+/// process's `mmap_lock` for writing. Returns the regions of `PREFAULT_RULE` the ranges lie in
+/// (each region lies in one range at most): the regions advised, `prefault_advised=` of `[TIMING]
+/// x_mb_lookup_once`.
+fn advise_partial(hashtable: Shared<u32>, ranges: &[(usize, usize)]) -> usize {
     let ptr = hashtable.ptr.cast::<u8>().cast_const();
+    let region = |address: usize| (address / PAGE_BYTES) >> PREFAULT_RULE.region_shift;
+    let mut regions = 0;
     for &(start, bytes) in ranges {
         crate::utils::x_mapped::x_advise_no_huge_pages(ptr.with_addr(start), bytes);
+        regions += region(start + bytes - 1) - region(start) + 1;
     }
+    regions
 }
 
 /// No NCBI counterpart (scheduling only): what one fill did: its chunks, the lines of its arena,
-/// its prefault rounds (0 or 1) and the zeros they wrote; in tests also the owners whose copies
+/// its prefault rounds (0 or 1), the zeros they wrote and the 2 MiB regions they advised; in tests
+/// also the owners whose copies
 /// held a value before the flush, the non-empty sub-ranges phase B took and how many of them were
 /// in increasing query offset (reading) order, the prefault round's writes (`Touch`), the ranges
 /// it advised (`advised`: `select_advice`'s start addresses and bytes) and the chunks whose words
@@ -1343,6 +1373,7 @@ pub(super) struct OnceStats {
     pub(super) arena_lines: usize,
     pub(super) prefault_rounds: usize,
     pub(super) touches: usize,
+    advised_regions: usize,
     #[cfg(test)]
     pub(super) owners_with_values: usize,
     #[cfg(test)]
@@ -1501,11 +1532,11 @@ fn fill_chunked(
     let regions = ((base + pages) >> region_shift).saturating_sub(base.div_ceil(1 << region_shift));
     let round_on = prefault && regions > 0;
     // Whether the regions marked below half are advised (`select_advice`): the table's block is one
-    // glibc maps (64-bit Linux with glibc; `x_is_mapped`, as `x_clut_direct.rs`'s
-    // `x_no_huge_pages`) and no later build of the loop may take the table (`Kept::Later`, which a
+    // glibc maps whatever its mmap threshold (`advice_reaches`) and no later build of the loop may
+    // take the table (`Kept::Later`, which a
     // later build of no fewer cells makes resident whole); elsewhere there is no advice and their
     // marked pages are touched as such.
-    let advise = !kept_later && crate::utils::x_mapped::x_is_mapped(4 * shared.hashtable.len);
+    let advise = !kept_later && advice_reaches(shared.hashtable.len);
     // Whether every region within `hashtable` has all its pages set in `marked` (the OR of the
     // readers' marks): no chunk after this one can change which of those regions the round touches
     // in full. A later chunk could still mark the rest of a region at the table's ends, which the
@@ -1521,6 +1552,8 @@ fn fill_chunked(
     );
     #[cfg(test)]
     let checks = Checks::default();
+    // The regions advised (`advise_partial`), written by one thread, read after the phases.
+    let advised_regions = AtomicUsize::new(0);
     #[cfg(test)]
     let advised = std::sync::Mutex::new(Vec::new());
     let fill = Fill {
@@ -1676,7 +1709,8 @@ fn fill_chunked(
                                 if i == 0 {
                                     let len = fill.tables.hashtable.len;
                                     let ranges = select_advice(all, offset, len, base);
-                                    advise_partial(fill.tables.hashtable, &ranges);
+                                    let regions = advise_partial(fill.tables.hashtable, &ranges);
+                                    advised_regions.store(regions, Ordering::Relaxed);
                                     #[cfg(test)]
                                     advised.lock().unwrap().extend(ranges);
                                 }
@@ -1758,7 +1792,8 @@ fn fill_chunked(
                 if advise {
                     let len = fill.tables.hashtable.len;
                     let ranges = select_advice(&marked, offset, len, base);
-                    advise_partial(fill.tables.hashtable, &ranges);
+                    let regions = advise_partial(fill.tables.hashtable, &ranges);
+                    advised_regions.store(regions, Ordering::Relaxed);
                     #[cfg(test)]
                     advised.lock().unwrap().extend(ranges);
                 }
@@ -1787,6 +1822,7 @@ fn fill_chunked(
     stats.arena_lines = shape.lines();
     let mut touched = touched.0;
     stats.touches = touched.iter_mut().map(|slot| slot.get_mut().0).sum();
+    stats.advised_regions = advised_regions.into_inner();
     if prefault {
         // One side where the round wrote a page (of a region of `hashtable` the fill writes in
         // full, or a page it writes of a region it writes in part), the other where it wrote none
@@ -1810,6 +1846,7 @@ fn fill_chunked(
         ARENA_PEAK_BYTES.fetch_max((shape.lines() * LINE_BYTES) as u64, Ordering::Relaxed);
         PREFAULT_ROUNDS.fetch_add(stats.prefault_rounds as u64, Ordering::Relaxed);
         PREFAULT_TOUCHES.fetch_add(stats.touches as u64, Ordering::Relaxed);
+        PREFAULT_ADVISED.fetch_add(stats.advised_regions as u64, Ordering::Relaxed);
     }
     stats
 }

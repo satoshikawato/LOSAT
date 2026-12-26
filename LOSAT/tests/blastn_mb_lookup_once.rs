@@ -25,6 +25,13 @@
 //! `LOSAT_X_MB24` (the strict set, since 2026-10-26) the table's cells have 3 bytes: 12,289 pages
 //! (12,290 where it starts inside a page); `LOSAT_X_MB24=0` gives the 4-byte table.
 //!
+//! The round's advice (`prefault_advised=`, the 2 MiB regions advised against huge pages) goes to
+//! the fresh table of the batch loop's last build only: a query of 300 kb of one 60 bp unit writes
+//! far fewer than half of the pages of every region, so its table is advised when it is the only
+//! batch, and is not when a second batch may take the table (`LOSAT_X_MBLUTKEEP`). The count is of
+//! the regions LOSAT asks for, whatever the host's huge page mode, and 0 where the allocator is not
+//! 64-bit glibc's.
+//!
 //! The fill as one broadcast (`LOSAT_X_MBONCEBAR`, in the strict set: on unless it is `0`) runs the
 //! read-once fill's phases as one `rayon::broadcast` whose threads pass a barrier between phases,
 //! instead of one `rayon::scope` per phase and chunk: the same jobs in the same order. The report
@@ -209,6 +216,71 @@ fn megablast_prefaults_the_pages_the_fill_writes() {
         touches > 12_000 && touches <= 12_290,
         "nearly every page of the 4^12 table of 3-byte cells at 2 threads: {stderr}"
     );
+}
+
+// The advice of the prefault round and the batch loop (`BatchStage::x_last_tables` in `run.rs`,
+// `Kept` in `lookup.rs`): 5,000 copies of one 60 bp unit and then 300 letters of LC738868 (one
+// alignment, so the reports are not empty). The unit has at most 120 distinct words on both strands
+// and the 300 letters 578, so they mark some 700 of the 12,289 pages of the 4^12 table (1,396 at
+// most), scattered over its 24 regions or more, about 30 a region where half is 256. One record:
+// the table is the loop's last, and its regions are advised. Two records in two batches
+// (`BATCH_SIZE=4000`; a batch holds whole records): the first build's table may be taken by the
+// second, so it is not advised, and the second build takes it and runs no round. With
+// `LOSAT_X_MBLUTKEEP=0` no build takes another's table: both are advised.
+#[test]
+fn megablast_advises_the_last_builds_table_only() {
+    const UNIT: &str = "GATTCAGCCATGCTAACGTGGACTTACGCATAGGTCCTGAATCGCTGTACCAAGTGCTCG";
+    const BATCH: (&str, &str) = ("BATCH_SIZE", "4000");
+    const KEEP_OFF: (&str, &str) = ("LOSAT_X_MBLUTKEEP", "0");
+    // `utils::x_mapped::X_MAPPED_ALLOCATOR`.
+    let mapped = cfg!(all(
+        target_os = "linux",
+        target_env = "gnu",
+        target_pointer_width = "64"
+    ));
+    let subject = "LC738868.fasta";
+    let genome: String = std::fs::read_to_string(fasta(subject))
+        .expect("read LC738868")
+        .lines()
+        .filter(|line| !line.starts_with('>'))
+        .collect();
+    let letters = UNIT.repeat(5_000) + &genome[150_000..150_300];
+    let write = |records: usize| {
+        let file = TempFile::new("blastn_mb_lookup_once_repeat", "query.fasta");
+        let text: String = (0..records)
+            .map(|i| format!(">repeat{i}\n{letters}\n"))
+            .collect();
+        std::fs::write(&*file, text).expect("write the query");
+        file
+    };
+    let (one, two) = (write(1), write(2));
+    // The query file, the variables, the fills, the rounds and whether tables are advised.
+    for (query, switches, fills, rounds, advised) in [
+        (&one, &[][..], 1u64, 1u64, true),
+        (&one, &[BATCH][..], 1, 1, true),
+        (&two, &[BATCH][..], 2, 1, false),
+        (&two, &[BATCH, KEEP_OFF][..], 2, 2, true),
+    ] {
+        let query = query.to_str().expect("a UTF-8 path");
+        let off = [switches, &[PREFAULT_OFF]].concat();
+        let (reference, _, _log) = blastn("megablast", query, subject, 4, &off);
+        assert!(!reference.is_empty(), "{switches:?}: no hits");
+        let timed = [switches, &[TIMING]].concat();
+        let (report, stderr, _log) = blastn("megablast", query, subject, 4, &timed);
+        assert!(report == reference, "{switches:?}: the report differs");
+        assert_eq!(field(&stderr, ONCE, "fills="), fills, "{stderr}");
+        assert_eq!(field(&stderr, ONCE, "prefault_rounds="), rounds, "{stderr}");
+        let regions = field(&stderr, ONCE, "prefault_advised=");
+        if advised && mapped {
+            // At most the regions a table of 12,290 pages reaches into.
+            assert!(
+                regions > 0 && regions <= 26 * rounds,
+                "{switches:?}: {stderr}"
+            );
+        } else {
+            assert_eq!(regions, 0, "{switches:?}: {stderr}");
+        }
+    }
 }
 
 /// LOSAT_X_MBONCEBAR for one search: the report of `=0` at 4 threads, the same by default and with

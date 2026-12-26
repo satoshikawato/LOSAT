@@ -101,7 +101,7 @@ pub(super) fn bound_before(scope: &QueryScope, handle: &[u8], own_keys: &[u64]) 
     let form = AccessionForm::of(handle)?;
     let accession = form.accession_key();
     // A `-subject` record's handle exists before the queries: the first batch's DUST binds it.
-    let of_record = scope.is_records(&accession, handle);
+    let of_record = is_records(scope, &accession, handle);
     let holder = || {
         let before = crate::seqid::relation::HandlesBefore {
             store: None,
@@ -124,12 +124,11 @@ pub(super) fn bound_before(scope: &QueryScope, handle: &[u8], own_keys: &[u64]) 
         .map(|(record, _)| record)
 }
 
-impl QueryScope {
-    /// Whether a `-subject` record has the handle `handle`, of the accession `accession`.
-    fn is_records(&self, accession: &(u8, Vec<u8>), handle: &[u8]) -> bool {
-        (self.record_handles.get(accession))
-            .is_some_and(|handles| handles.iter().any(|held| held == handle))
-    }
+/// Whether a `-subject` record of the scope `scope` has the handle `handle`, of the accession
+/// `accession`.
+fn is_records(scope: &QueryScope, accession: &(u8, Vec<u8>), handle: &[u8]) -> bool {
+    (scope.record_handles.get(accession))
+        .is_some_and(|handles| handles.iter().any(|held| held == handle))
 }
 
 /// A record of the batch that shares an accession with another of its scope.

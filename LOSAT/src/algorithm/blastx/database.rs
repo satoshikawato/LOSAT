@@ -446,6 +446,15 @@ impl BlastxDatabase {
     pub(crate) fn x_seqdb(&self) -> &SeqDb {
         &self.db
     }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+    /// rpstblastn's lines of a batch whose RPS search failed, before its error: those of the
+    /// search's build of its OID list at the read of a hit's Seq-ids, where that read failed
+    /// (`common::database::failed_rps_read_posts`); none for a failure before, its set-up
+    /// (probes of line DBID dlz-alias-sl). Its `start` followed the batch's request.
+    pub(crate) fn rps_failed_read_posts(&self) -> crate::report::diag_log::Posts {
+        crate::algorithm::common::database::failed_rps_read_posts(&self.db)
+    }
 }
 
 /// Reads every sequence of the database once, in blocks (`x_check_protein_stores`), and keeps

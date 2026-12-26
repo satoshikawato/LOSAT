@@ -168,3 +168,58 @@ fn fill_oids_throws_ncbis_exception_of_the_id_in_the_hits_order() {
         fill(Vec::new()).unwrap();
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:172-176 (`CATCH_ALL`)
+/// `domain_search_error` of a domain search on `tests/db_search/dlz/dpigsl` (an alias file whose
+/// `NSEQ` and `LENGTH` cover its id list, which throws `CObject_id::GetId`'s exception at a read of
+/// a profile's header): the batch's error (`ErrorAfterBatchReports`) gives NCBI's exception itself
+/// (exit status 255, not LOSAT's error that names it twice), after the lines of the list's build
+/// where the failed read built it, none for a failure before (rows of line DBID dlz-alias-sl);
+/// another error is given as it is.
+#[test]
+fn a_failed_domain_search_ends_with_its_own_exception_after_the_lists_lines() {
+    use crate::blastinput::app::ErrorAfterBatchReports;
+    use crate::cli::NativeError;
+    let get_id = || {
+        NativeError::exception(&crate::ncbi_exception::NcbiException::new(
+            crate::seqdb::isam::OBJECT_ID_GET_ID,
+            "CObject_id::GetId(): Invalid choice selection: NCBI-General::Object-id.str",
+        ))
+    };
+    let batch_error = || anyhow::Error::from(ErrorAfterBatchReports::of_batch(0, get_id().into()));
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/dlz");
+    let seqdb = crate::seqdb::SeqDb::open(
+        dir.join("dpigsl").to_str().unwrap(),
+        crate::seqdb::SeqType::Protein,
+    )
+    .unwrap();
+    let lines = seqdb.oid_list_cerr().concat();
+    assert!(!lines.is_empty());
+    // A failure before the list's first use: the exception alone.
+    let mut diagnostics = Vec::new();
+    let error = super::domain_search_error(batch_error(), &seqdb, &mut diagnostics, None).unwrap();
+    assert!(!error.is::<ErrorAfterBatchReports>());
+    let native = NativeError::caught(&error)
+        .expect("NCBI's exception")
+        .into_owned();
+    assert_eq!((native.exit, native.message), (255, get_id().message));
+    assert!(diagnostics.is_empty());
+    // The failed read of a header built the list: its lines, then the exception.
+    assert!(matches!(
+        seqdb.read_header(0),
+        Err(crate::seqdb::SeqDbError::Ncbi(_))
+    ));
+    let error = super::domain_search_error(batch_error(), &seqdb, &mut diagnostics, None).unwrap();
+    assert_eq!(
+        NativeError::caught(&error).map(|native| native.exit),
+        Some(255)
+    );
+    assert_eq!(diagnostics, lines);
+    // Another error, as it is, and nothing written.
+    let mut diagnostics = Vec::new();
+    let error =
+        super::domain_search_error(anyhow::anyhow!("other"), &seqdb, &mut diagnostics, None)
+            .unwrap();
+    assert_eq!(error.to_string(), "other");
+    assert!(diagnostics.is_empty());
+}

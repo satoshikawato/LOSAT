@@ -1,0 +1,5 @@
+TITLE psh
+DBLIST dpig
+SEQIDLIST dpigsl.txt
+NSEQ 100
+LENGTH 22

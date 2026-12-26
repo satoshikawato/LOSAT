@@ -411,6 +411,7 @@ fn a_window_replays_the_readers_events_up_to_the_first_failed_batch() {
                     .push(format!("{}={results}", ids.join("+")));
                 Ok(())
             },
+            &mut || Ok(()),
         );
         (
             log.into_inner(),

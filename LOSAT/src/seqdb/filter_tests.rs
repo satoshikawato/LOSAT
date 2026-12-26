@@ -1347,3 +1347,105 @@ fn approx_nucleotide_length_is_ncbis_narrowing_in_64_bits_and_totals_add_it() {
         (u64::MAX - 3, -4, 0)
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+/// A read of a header that the alias files' id list filters builds NCBI's OID list first
+/// (`GetHdr`, `GetSeqIDs`): where the list's test of a Seq-id throws (`gnl|PIG|abc` of
+/// `tests/db_search/dlz/dpig` under `dpigsl.txt`, `CObject_id::GetId`'s exception), the lines of
+/// the list's build come before the error (`SeqDb::take_cerr`, once); none before the read, the
+/// alias file's `NSEQ` and `LENGTH` covering its list (`Volume::failed_header_read`; rows of line
+/// DBID dlz-alias-sl).
+#[test]
+fn a_failed_header_read_marks_the_oid_list_of_the_search() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/dlz");
+    let db = crate::seqdb::SeqDb::open(
+        dir.join("dpigsl").to_str().unwrap(),
+        crate::seqdb::SeqType::Protein,
+    )
+    .unwrap();
+    let lines = db.oid_list_cerr().to_vec();
+    assert!(!lines.is_empty());
+    assert!(
+        db.take_cerr().is_empty(),
+        "no line before the list's first use"
+    );
+    let error = db.read_header(0).unwrap_err();
+    assert!(
+        matches!(error, crate::seqdb::SeqDbError::Ncbi(_)),
+        "{error:?}"
+    );
+    assert!(db.search_built_oid_list());
+    assert!(db.take_failed_header_read());
+    assert!(!db.take_failed_header_read(), "once per failed read");
+    assert!(db.search_built_oid_list(), "the list stays built");
+    assert!(db.build_oid_list().unwrap());
+    assert_eq!(db.take_failed_search_cerr(), lines);
+    assert!(db.take_cerr().is_empty());
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+/// A build of the OID list by a lookup of LOSAT's own (`SeqDb::build_oid_list`) is not one of
+/// NCBI's search: a search that fails after it owes no line (`SeqDb::take_failed_search_cerr`),
+/// nor does an RPS batch (`SeqDb::take_failed_header_read`); the search's first request of OIDs
+/// owes them (`BATCH_SIZE=1` rpstblastn with a hit, then an empty query: line DBID dlz-alias-sl).
+#[test]
+fn a_lookups_build_of_the_oid_list_owes_a_failed_search_no_line() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/dlz");
+    let db = crate::seqdb::SeqDb::open(
+        dir.join("dpigsl").to_str().unwrap(),
+        crate::seqdb::SeqType::Protein,
+    )
+    .unwrap();
+    let lines = db.oid_list_cerr().to_vec();
+    assert!(!lines.is_empty());
+    assert!(!db.build_oid_list().unwrap());
+    assert!(!db.search_built_oid_list());
+    assert!(db.take_failed_search_cerr().is_empty());
+    assert!(!db.take_failed_header_read());
+    db.set_up_search_oid_list();
+    assert!(!db.take_failed_header_read());
+    assert_eq!(db.take_failed_search_cerr(), lines);
+    assert!(db.take_failed_search_cerr().is_empty(), "once per build");
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+/// LOSAT's own reads of the titles and the taxids, which look through a database before its
+/// search (`taxdb_may_refuse`, the block search's title checks), stand for no read of NCBI: over
+/// `tests/db_search/dlz/dpigsl` each fails (`deflines`, `defline_taxids` and their two visits at a
+/// record with parsed Seq-ids, `visit_defline_set_taxids` at the list) and leaves no mark, so an
+/// error of the search's set-up after them owes no line (line DBID dlz-alias-sl, case B1 of review
+/// 2). The next read of the header as NCBI makes it marks.
+#[test]
+fn the_reads_of_titles_and_taxids_before_a_search_mark_nothing() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/dlz");
+    let db = crate::seqdb::SeqDb::open(
+        dir.join("dpigsl").to_str().unwrap(),
+        crate::seqdb::SeqType::Protein,
+    )
+    .unwrap();
+    assert!(!db.oid_list_cerr().is_empty());
+    let mut failed = [0_u32; 3];
+    for range in db.header_ranges(crate::seqdb::HEADER_RANGE_SEQS) {
+        db.visit_deflines(range, |_, read| {
+            failed[0] += u32::from(read.is_err());
+            true
+        });
+        db.visit_defline_taxids(range, |_, read| {
+            failed[1] += u32::from(read.is_err());
+            true
+        });
+        db.visit_defline_set_taxids(range, |_, read| {
+            failed[2] += u32::from(read.is_err());
+            true
+        });
+    }
+    assert!(failed.iter().all(|&reads| reads > 0), "{failed:?}");
+    assert!(db.deflines(0).unwrap_err().is_parsed_seqids());
+    assert!(db.defline_taxids(0).is_err());
+    assert!(!db.header_read_failed());
+    assert!(!db.search_built_oid_list());
+    assert!(db.take_cerr().is_empty());
+    assert!(db.take_failed_search_cerr().is_empty());
+    assert!(db.line_read(0).is_err());
+    assert!(db.header_read_failed(), "NCBI's own read marks");
+}

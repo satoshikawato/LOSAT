@@ -119,7 +119,10 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
         options: &ResolvedOptions,
         database: Option<&BlastxDatabase>,
         read: &mut QueryBatchReader<'_>,
-        diagnostics: &mut dyn Write,
+        (diagnostics, archive): (
+            &mut dyn Write,
+            Option<&crate::report::archive::ArchiveHandle>,
+        ),
         search_error: &dyn Fn(anyhow::Error) -> anyhow::Error,
         render: &mut BatchRender<'_>,
         take: &mut dyn FnMut(&mut dyn Write, &[FastaRecord], usize) -> Result<()>,
@@ -194,6 +197,13 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
                             Some(pool),
                         )?;
                         processed.set(processed.get() + queries.len());
+                        Ok(())
+                    },
+                    &mut || {
+                        // What the batch's RPS search wrote before its error.
+                        database
+                            .rps_failed_read_posts()
+                            .write(&mut **diagnostics.borrow_mut(), archive)?;
                         Ok(())
                     },
                 )
@@ -737,8 +747,9 @@ struct RpsWindow {
 /// The events of a window in the reader's order (D1 of PS12s): each warning written (`warn`),
 /// each batch's search strategy request taken (`take`), then its results reported (`report`)
 /// with its records, from `searched` (one entry per batch, `search_window`); a batch that failed
-/// ends the replay with its error, after its request and the events before it, as it ended
-/// NCBI's loop of one batch at a time.
+/// ends the replay with its error, after its request, the events before it and what NCBI's
+/// search of it wrote before the error (`failed`), as it ended NCBI's loop of one batch at a
+/// time.
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:193-208
 fn replay<T>(
@@ -747,6 +758,7 @@ fn replay<T>(
     warn: &mut dyn FnMut(&[u8]) -> Result<()>,
     take: &mut dyn FnMut(&[FastaRecord]) -> Result<()>,
     report: &mut dyn FnMut(&[FastaRecord], T) -> Result<()>,
+    failed: &mut dyn FnMut() -> Result<()>,
 ) -> Result<()> {
     let mut searched = searched.into_iter();
     for event in events {
@@ -755,10 +767,17 @@ fn replay<T>(
             RpsEvent::Batch(queries) => {
                 // The batch's request, before its search's result or error is looked at.
                 take(queries)?;
-                let results = searched
+                let results = match searched
                     .next()
                     .flatten()
-                    .expect("each batch up to the first that failed is searched")?;
+                    .expect("each batch up to the first that failed is searched")
+                {
+                    Ok(results) => results,
+                    Err(error) => {
+                        failed()?;
+                        return Err(error);
+                    }
+                };
                 report(queries, results)?;
             }
         }

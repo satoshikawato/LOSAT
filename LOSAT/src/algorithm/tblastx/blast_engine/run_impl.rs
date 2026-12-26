@@ -4831,17 +4831,81 @@ fn read_failure_loads(
     })
 }
 
-/// The posts of the search start of a batch taken by `run_batch_loop` (`taken`): the search's
-/// first request of the database's OIDs, NCBI's lines of the alias files' id lists where it builds
-/// the OID list there (the run's first batch NCBI searches, `TblastxBatch::searched`, a failed one
-/// too; none after; `common::database::batch_search_start`). None without a database.
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:300-313
+/// The posts of the search start of a batch taken by `run_batch_loop` (`taken`): the search's first
+/// request of the database's OIDs, NCBI's lines of the alias files' id lists where it builds the
+/// OID list there (the run's first batch NCBI searches, `TblastxBatch::searched`; a failed one
+/// where its search made the request, `common::database::failed_search_posts`: `search_query_batch`
+/// marks it after the set-up, whose failures come without them, NCBI 2.17.0 probe `tx.nsh` of line
+/// DBID dlz-alias-sl; none after; `common::database::batch_search_start`). A database whose
+/// sequences could not be read (`Subjects::Unreadable`) has them where its batch fails at the
+/// search's read (`SubjectsUnreadable`: a sequence file that cannot be opened, after the request),
+/// not where the setup's read of OID 0's length fails it (`first_oid_read_fails`, before the
+/// request), nor at a setup check before (NCBI 2.17.0, probes of line DBID dlz-alias-sl). None
+/// without a database.
 fn batch_search_start(subjects: &RunSubjects<'_>, taken: &Result<TblastxBatch>) -> Posts {
-    let searched = taken.as_ref().map_or(true, |batch| batch.searched);
-    subjects
-        .subjects
-        .seqdb()
-        .map(|db| crate::algorithm::common::database::batch_search_start(db, searched))
-        .unwrap_or_default()
+    use crate::algorithm::common::database::{batch_search_start, failed_search_posts};
+    let db = match (subjects.subjects, &subjects.shown) {
+        (Subjects::Unreadable, ShownSubjects::Database { database, .. }) => {
+            let reached = (taken.as_ref().err()).is_some_and(|error| {
+                error.is::<SubjectsUnreadable>() && !database.first_oid_read_fails()
+            });
+            if !reached {
+                return Posts::new();
+            }
+            database.db.set_up_search_oid_list();
+            Some(&database.db)
+        }
+        (other, _) => other.seqdb(),
+    };
+    match (db, taken) {
+        (None, _) => Posts::new(),
+        (Some(db), Ok(batch)) => batch_search_start(db, batch.searched),
+        (Some(db), Err(_)) => failed_search_posts(db),
+    }
+}
+
+/// Whether what NCBI wrote before the messages of the batch that starts at the input record
+/// `input_start` is written when `run_batch_loop` comes to the batch's search: for the first batch
+/// the prologs, unless an XML2 or JSON document's comes with the first report; for a later batch
+/// the reports of the batches before.
+fn written_before_batch(
+    input_start: usize,
+    reports: &BatchReports<'_>,
+    outputs: &ReportOutputs<'_>,
+) -> bool {
+    match input_start {
+        0 => !outputs.formats.iter().any(|format| {
+            matches!(
+                report::output_format(format.outfmt),
+                report::TblastxOutputFormat::Xml2(_)
+            )
+        }),
+        _ => reports.writes.get() == report_stream::Writes::Each,
+    }
+}
+
+/// Writes the search start's posts of a batch (`batch_search_start`) after the wait for its search
+/// (`taken`), before the search's errors: at once where what came before the batch's messages is
+/// written (`written_before`); else with the messages in `warnings`, the posts written before the
+/// batch's first report, and with the batch's own (`batch_warnings`), which a failure of the batch
+/// writes before its error (the Seq-aligns' posts' rule, `read_batch_titles`).
+fn place_search_start(
+    subjects: &RunSubjects<'_>,
+    taken: &Result<TblastxBatch>,
+    written_before: bool,
+    (warnings, batch_warnings): (&mut Posts, &mut Posts),
+    args: &TblastxArgs,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    let search_start = batch_search_start(subjects, taken);
+    if written_before {
+        search_start.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+    } else {
+        warnings.append(&search_start);
+        batch_warnings.append(&search_start);
+    }
+    Ok(())
 }
 
 /// Reads the reported sequences (or their lengths alone when no report reads letters) of one
@@ -5274,15 +5338,7 @@ fn run_batch_loop(
         // `report_stream::Writes::Each`), what NCBI wrote before the search is made now, the
         // batch's messages and its search strategy request with them (`ostream::before_wait`).
         // Else they come before the batch's first report, after what comes before them.
-        let written_before = match input_start {
-            0 => !outputs.formats.iter().any(|format| {
-                matches!(
-                    report::output_format(format.outfmt),
-                    report::TblastxOutputFormat::Xml2(_)
-                )
-            }),
-            _ => reports.writes.get() == report_stream::Writes::Each,
-        };
+        let written_before = written_before_batch(input_start, reports, outputs);
         if written_before {
             crate::report::ostream::before_wait(
                 &std::mem::take(&mut batch_warnings),
@@ -5296,13 +5352,14 @@ fn run_batch_loop(
             Some(_) => search_records(batch_queries, false),
             None => take(start..end),
         };
-        // After the wait, before the search's errors: the search start's posts.
-        let search_start = batch_search_start(subjects, &taken);
-        if written_before {
-            search_start.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
-        } else {
-            warnings[start].append(&search_start);
-        }
+        place_search_start(
+            subjects,
+            &taken,
+            written_before,
+            (&mut warnings[start], &mut batch_warnings),
+            args,
+            outputs,
+        )?;
         let mut batch = match taken {
             Ok(batch) => {
                 // LOSAT_TIMING: the batch's block, kept in its result by a search of the pipe
@@ -6520,10 +6577,11 @@ fn no_subjects(subjects: Subjects<'_>, numbers: &SubjectSetNumbers) -> bool {
 /// (`common::database::check_setup_count`, D1a-5 of line RG), after the reports of the batches
 /// before, also where the sequences could not be read (NCBI 2.17.0: `NSEQ 0` over a volume without
 /// its `.nsq`, SIGFPE; review A of D1a-5, F1). A run whose batches have no valid context does not
-/// reach them and is reported as NCBI's. Then a `-db` whose sequences could not be read (this
-/// first batch with a valid context fails: `run_in_pool` raises the kept read error,
-/// `SubjectsUnreadable`) and the average subject length
-/// (`context_cutoffs::subject_length_check`). A refused batch without a valid context asks them
+/// reach them and is reported as NCBI's. Then the average subject length
+/// (`context_cutoffs::subject_length_check`; where the totals are 0, after the read of OID 0's
+/// length) and a `-db` whose sequences could not be read (this first batch with a valid context
+/// fails: `run_in_pool` raises the kept read error, `SubjectsUnreadable`; where the totals are 0,
+/// at that read, before the length check). A refused batch without a valid context asks them
 /// for a context that NCBI's letters of its repeats may have (`BatchSetUp::NoValidContext`).
 fn subject_setup_checks(
     subjects: Subjects<'_>,
@@ -6540,10 +6598,22 @@ fn subject_setup_checks(
         program,
     )
     .map_err(ErrorAfterBatchReports::new)?;
-    if matches!(subjects, Subjects::Unreadable) {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:925-937
+    // Without totals NCBI's setup reads the length of OID 0, which fails where the sequences
+    // cannot be read (`Database memory map file error`), before the average length check.
+    let unreadable = matches!(subjects, Subjects::Unreadable);
+    if unreadable && numbers.total <= 0 {
         return Err(SubjectsUnreadable.into());
     }
-    context_cutoffs::subject_length_check(numbers.total, numbers.count, subjects)
+    // The average length check of NCBI's setup comes before its search reads a sequence: an
+    // unreadable `-db` whose average length is 0 fails with the length error (NCBI 2.17.0,
+    // probe `tx.nqh` of line DBID dlz-alias-sl: `NSEQ 100`, `LENGTH 72` over a volume without
+    // its `.nsq`).
+    context_cutoffs::subject_length_check(numbers.total, numbers.count, subjects)?;
+    if unreadable {
+        return Err(SubjectsUnreadable.into());
+    }
+    Ok(())
 }
 
 /// Searches one query batch against the subjects and returns its hits and query statistics: the
@@ -6886,6 +6956,13 @@ fn search_query_batch<S: TbxScore>(
             good_init_extends: 0,
             fetched_utf8: None,
         });
+    }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1426
+    // The search's first request of OIDs, after the set-up (`GetNextOIDChunk`): it builds NCBI's
+    // OID list, so a batch that fails from here on has the lines of the alias files' id lists
+    // before its error (`batch_search_start`); one whose set-up failed above has none.
+    if let Some(db) = subjects.seqdb() {
+        db.set_up_search_oid_list();
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:82-88

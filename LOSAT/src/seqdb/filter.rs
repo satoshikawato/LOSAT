@@ -12,7 +12,6 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use super::file::DbFile;
@@ -1706,11 +1705,36 @@ impl SeqDb {
         if let Some(failure) = &self.oid_list_error {
             return Err(failure.to_error());
         }
-        let set_up = self.oid_list_set_up.load(Ordering::Relaxed);
-        if !set_up {
-            self.oid_list_set_up.store(true, Ordering::Relaxed);
+        if self.oid_list_set_up.is_built() {
+            return Ok(true);
         }
-        Ok(set_up)
+        self.oid_list_set_up.build();
+        Ok(self.header_read_failed())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:300-313
+    // A search's first request of OIDs (`GetNextOIDChunk`) builds the OID list (`x_GetOidList`)
+    // before the search's first read of a sequence: where that read fails (a sequence file that
+    // cannot be opened), the lines of the alias files' id lists come before the error (NCBI
+    // 2.17.0, probes of line DBID dlz-alias-sl: blastp, psiblast, deltablast and tblastn on a
+    // first-use alias file over a volume without its sequence file).
+    /// NCBI's build of the OID list at a search's first request of OIDs: marks the list built
+    /// (`oid_list_set_up`, which [`SeqDb::take_failed_search_cerr`] reads), unless an alias
+    /// file's OID list file fails (`oid_list_error`: NCBI's build throws there, and the search's
+    /// reads meet that failure, [`SeqDb::fail_search_reads_with_oid_list`]). The one mark of a search that starts
+    /// ([`SeqDb::start_search_scan`]) and of the stop of one that NCBI meets after its request.
+    pub fn set_up_search_oid_list(&self) {
+        if self.oid_list_error.is_none() {
+            self.oid_list_set_up.search();
+        }
+    }
+
+    /// The start of a search's scan of the database: NCBI's first request of OIDs
+    /// ([`SeqDb::set_up_search_oid_list`]), then the errors of its multithreaded scan of a list
+    /// that includes no OID ([`SeqDb::mt_check_scan_without_blocks`]).
+    pub fn start_search_scan(&self) -> Result<(), SeqDbError> {
+        self.set_up_search_oid_list();
+        self.mt_check_scan_without_blocks()
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:300-313
@@ -2694,7 +2718,7 @@ impl SeqDb {
                 .shortest
                 .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
         };
-        self.oid_list_set_up.store(true, Ordering::Relaxed);
+        self.oid_list_set_up.search();
         // The scan is that of `included_length` when it visited every included OID.
         self.set_included_length((scan.count == filter.count()).then_some(scan.searchable_total));
         self.filter = Some(Box::new(filter));

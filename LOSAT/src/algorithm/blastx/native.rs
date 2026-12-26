@@ -1112,7 +1112,7 @@ fn run_inner(
             &options,
             database.as_ref(),
             &mut read,
-            &mut *stderr,
+            (&mut *stderr, archive.as_ref()),
             &search_error,
             &mut render,
             &mut take,
@@ -2819,6 +2819,39 @@ impl<'a> BatchTake<'a> {
         Ok(())
     }
 
+    /// The database that BLASTX's search asks for OIDs; none for `-subject`, nor for rpstblastn,
+    /// whose lines come with its batch's RPS search (`write_request`).
+    fn searched_db(&self) -> Option<&'a crate::seqdb::SeqDb> {
+        self.subjects
+            .seqdb()
+            .filter(|_| self.options.rpstblastn.is_none())
+    }
+
+    /// The posts of a batch's search start: on `diagnostics`, or among the held reports.
+    fn write_search_start(
+        &self,
+        diagnostics: &mut dyn Write,
+        posts: crate::report::diag_log::Posts,
+    ) -> Result<()> {
+        if posts.is_empty() || self.held.is_some_and(|held| held.push_posts(posts.clone())) {
+            return Ok(());
+        }
+        Ok(posts.write(diagnostics, self.archive)?)
+    }
+
+    /// Before the error of a batch that its search fails: the lines of the alias files' id lists
+    /// where the search made its first request of OIDs before the error (`search::search_core`;
+    /// `common::database::failed_search_posts`). A batch that its take fails has made none.
+    fn write_failed_search_start(&self, diagnostics: &mut dyn Write) -> Result<()> {
+        match self.searched_db() {
+            Some(db) => self.write_search_start(
+                diagnostics,
+                crate::algorithm::common::database::failed_search_posts(db),
+            ),
+            None => Ok(()),
+        }
+    }
+
     /// With `-export_search_strategy`, the request of the batch `queries` (after `queries_before`
     /// queries) and NCBI's posts of the bytes that its stream replaced in it (`take`); then what
     /// NCBI writes before the batch's search (`ostream::before_wait`), with or without the file,
@@ -2857,46 +2890,29 @@ impl<'a> BatchTake<'a> {
         // The batch's search follows: what NCBI wrote before it is made, with or without the
         // strategy file (`ostream::before_wait`).
         crate::report::ostream::before_wait(&posts, diagnostics, self.archive)?;
-        if search_start.is_empty()
-            || self
-                .held
-                .is_some_and(|held| held.push_posts(search_start.clone()))
-        {
-            return Ok(());
-        }
-        Ok(search_start.write(diagnostics, self.archive)?)
+        self.write_search_start(diagnostics, search_start)
     }
 
-    /// The search of a batch (or of one of its units) taken (`take`) has ended with `results`:
-    /// the search's first request of the database's OIDs, where NCBI searches the batch (a unit
-    /// with a valid context; a failed search too): NCBI's lines of the alias files' id lists
-    /// where it builds the OID list there (the run's first searched batch; none after,
-    /// `common::database::batch_search_start`), after the batch's request and the wait, before
-    /// the batch's reports or its error. rpstblastn's come with the take (`take`).
+    /// The search of a batch (or of one of its units) taken (`take`) has ended with `results`: the
+    /// search's first request of the database's OIDs, where NCBI searches the batch (a unit with a
+    /// valid context; a failed one where it made the request, `search::search_core`, which marks it
+    /// after the set-up's checks: `common::database::failed_search_posts`): NCBI's lines of the
+    /// alias files' id lists where it builds the OID list there (the run's first searched batch;
+    /// none after, `common::database::batch_search_start`), after the batch's request and the wait,
+    /// before the batch's reports or its error. rpstblastn's come with the take (`take`).
     pub(super) fn search_started(
         &self,
         diagnostics: &mut dyn Write,
         results: &Result<Vec<BatchResults>>,
     ) -> Result<()> {
-        let Some(db) = self
-            .subjects
-            .seqdb()
-            .filter(|_| self.options.rpstblastn.is_none())
-        else {
-            return Ok(());
+        let (Some(db), Ok(results)) = (self.searched_db(), results) else {
+            return self.write_failed_search_start(diagnostics);
         };
-        let searched = results.as_ref().map_or(true, |results| {
-            results.iter().any(|results| !results.search_skipped)
-        });
-        let search_start = crate::algorithm::common::database::batch_search_start(db, searched);
-        if search_start.is_empty()
-            || self
-                .held
-                .is_some_and(|held| held.push_posts(search_start.clone()))
-        {
-            return Ok(());
-        }
-        Ok(search_start.write(diagnostics, self.archive)?)
+        let searched = results.iter().any(|results| !results.search_skipped);
+        self.write_search_start(
+            diagnostics,
+            crate::algorithm::common::database::batch_search_start(db, searched),
+        )
     }
 
     /// The batch `queries` (after `queries_before` queries) is reported with the results

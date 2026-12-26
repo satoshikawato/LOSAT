@@ -71,6 +71,38 @@ fn batch_failure(error: anyhow::Error) -> std::result::Result<anyhow::Error, any
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:300-313
+/// The first request of OIDs of a batch's search where it reached it (`searched`): it builds the
+/// OID list, so the alias files' lines come before the error of a batch that fails after it
+/// (`CallReads::write_failed`). Said where the loop takes a batch, in the batches' order (they are
+/// searched ahead): a batch with a valid context that was searched, one that failed after its
+/// set-up, a sequence file that cannot be opened (`first_database_read`); not the set-up's
+/// errors, OID 0's length among them, which come before the request (NCBI 2.17.0, probes of line
+/// DBID dlz-alias-sl). Nothing without `-db`.
+fn request_search_oids(searched: bool, database: Option<&TblastnDatabase>) {
+    if let (true, Some(database)) = (searched, database) {
+        database.db.set_up_search_oid_list();
+    }
+}
+
+/// Whether NCBI's run makes the Seq-aligns of the batch of the first query `first`: none after the
+/// failed batch (`failed`), nor after the report whose load ended the run
+/// (`HitLoads::reaches_batch` of `reported`, the one answer of every program's batch reach, whose
+/// `HitLoads::prefetches` TBLASTN's walk answers as `HitLoads::reaches`: it holds no report, so no
+/// run ends at a report's arrival; without reports, a walk of none). Only theirs post the titles
+/// their Seq-aligns read, or raise LOSAT's refusal of them (`CallReads::take_title_posts`). A part
+/// of `search`, whose length the function size limit caps.
+fn batch_reached(
+    failed: Option<&(std::ops::Range<usize>, anyhow::Error)>,
+    reported: Option<&super::database::ReportedSubjects>,
+    first: usize,
+) -> bool {
+    let ended = failed.map(|(range, _)| range.start);
+    let no_walk = crate::report::db_subject::HitLoads::default();
+    let walk = reported.map_or(&no_walk, |reported| &reported.loads);
+    walk.reaches_batch(first, ended)
+}
+
 /// The first read of the database `database` (`-db`), where NCBI reads it, in the preliminary
 /// search of the first batch with a valid context (`search`): its stream, or the read's error (a
 /// database without sequences, a Gumbel block's shortest length that leaves no residue, a sequence
@@ -80,7 +112,10 @@ fn batch_failure(error: anyhow::Error) -> std::result::Result<anyhow::Error, any
 /// here): the setup's read of the length of OID 0 (`Setup`, before the chunk's Karlin-Altschul
 /// check), else the search's first read of a sequence (`Search`, after it; also the subject-length
 /// error, which the chunk's own setup checks meet first). One owner for the search and the set-up
-/// of a refused batch (`refused_batch_stop`).
+/// of a refused batch (`refused_batch_stop`). Last, whether the error is that of a read of the
+/// search, which follows its first request of OIDs (`SeqDb::set_up_search_oid_list`, where the
+/// search reaches it): not that of OID 0's length nor the subject-length error, which NCBI's
+/// setup meets before it.
 fn first_database_read<'d>(
     database: &'d TblastnDatabase,
     resolved: &ResolvedTblastnArgs,
@@ -90,6 +125,7 @@ fn first_database_read<'d>(
         crate::algorithm::common::x_db_stream::XDbStream<'d>,
         (anyhow::Error, ReadFails),
     >,
+    bool,
     bool,
 ) {
     // `-in_pssm` (PSI-TBLASTN): `CPsiBlast` reads the database without `CLocalBlast`'s
@@ -108,9 +144,9 @@ fn first_database_read<'d>(
             Some(failure) => failure.error("TBLASTN"),
             None => PreliminaryReadError::from_static("Database memory map file error").into(),
         };
-        return (Err((error, ReadFails::Setup)), before_setup);
+        return (Err((error, ReadFails::Setup)), before_setup, false);
     }
-    let read = if !subject_set.old_fsc
+    let (read, search_read) = if !subject_set.old_fsc
         && crate::stats::setup::setup_subject_length(
             0,
             1,
@@ -118,15 +154,25 @@ fn first_database_read<'d>(
         )
         .is_none()
     {
-        Err(PreliminaryReadError::from_static(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT).into())
+        (
+            Err(
+                PreliminaryReadError::from_static(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT)
+                    .into(),
+            ),
+            false,
+        )
     } else if let Some(failure) = pssm_failure {
-        Err(failure.error("TBLASTN"))
+        (Err(failure.error("TBLASTN")), true)
     } else {
-        database.x_stream(resolved.num_threads, resolved.db_mask.as_ref())
+        (
+            database.x_stream(resolved.num_threads, resolved.db_mask.as_ref()),
+            true,
+        )
     };
     (
         read.map_err(|error| (error, ReadFails::Search)),
         before_setup,
+        search_read,
     )
 }
 
@@ -2900,6 +2946,9 @@ fn search(
         // With `-in_pssm`, whether the read's failure comes before the batch's setup checks
         // (`PsiSearchReadFailure::precedes_setup_checks`: the empty database).
         let mut read_before_setup = false;
+        // Whether the read's failure is one of the search's reads, after its first request of
+        // OIDs (`first_database_read`).
+        let mut search_read = false;
         let mut read_fails = None;
         let (database_stores, mut stores_error) = match database {
             Some(database) => {
@@ -2907,8 +2956,10 @@ fn search(
                 // catch, so its first read gives SeqDB's own error (`OID not found`, a sequence file
                 // not found; `shared::PsiSearchReadFailure`, psiblast's rule), where a FASTA query
                 // gets `Database memory map file error`.
-                let (read, before_setup) = first_database_read(database, &resolved, &subject_set);
+                let (read, before_setup, of_search) =
+                    first_database_read(database, &resolved, &subject_set);
                 read_before_setup = before_setup;
+                search_read = of_search;
                 match read {
                     Ok(stream) => {
                         x_stream = Some(stream);
@@ -3135,6 +3186,7 @@ fn search(
                 // of its setup.
                 match x_searched_here {
                     Ok(report) => {
+                        request_search_oids(report.3.iter().any(|&valid| valid), database);
                         // The batch's set-up has written its `EffectiveSearchSpace` option, which
                         // the next batch's search strategy request holds.
                         if let Some(strategy) = args.strategy.as_ref() {
@@ -3181,6 +3233,7 @@ fn search(
                     // RG series D the refusal stopped the run before the batches' reports).
                     // (The search gives the marker only where the read fails: `stores_error`.)
                     Err(error) if error.is::<super::stage_d_pipeline::DatabaseReadReached>() => {
+                        request_search_oids(search_read, database);
                         let error = stores_error.take().expect("the database's read failure");
                         failed = Some((
                             range,
@@ -3188,14 +3241,18 @@ fn search(
                         ));
                         break;
                     }
-                    Err(error) => match batch_failure(error) {
-                        Ok(failure) => {
-                            reads.fetched_before_failure(&range);
-                            failed = Some((range, failure));
-                            break;
+                    Err(error) => {
+                        let set_up = error.is::<super::stage_d_pipeline::SetupEngineError>();
+                        request_search_oids(!set_up, database);
+                        match batch_failure(error) {
+                            Ok(failure) => {
+                                reads.fetched_before_failure(&range);
+                                failed = Some((range, failure));
+                                break;
+                            }
+                            Err(error) => return Err(error),
                         }
-                        Err(error) => return Err(error),
-                    },
+                    }
                 }
             };
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:283-293
@@ -3898,18 +3955,7 @@ fn search(
                 spans: &batch_spans,
                 found: SubjectFound::archive_found(subject_found.as_ref(), input_records),
             });
-        // The batches whose Seq-aligns NCBI's run makes, by their first query: none after the
-        // failed batch, nor after the report whose load ended the run (`HitLoads::reaches_batch`,
-        // the one answer of every program's batch reach, whose `HitLoads::prefetches` TBLASTN's
-        // walk answers as `HitLoads::reaches`: it holds no report, so no run ends at a report's
-        // arrival; without reports, a walk of none). Only theirs post the titles their Seq-aligns
-        // read, or raise LOSAT's refusal of them (`take_title_posts`).
-        let no_walk = crate::report::db_subject::HitLoads::default();
-        let walk = reported
-            .as_ref()
-            .map_or(&no_walk, |reported| &reported.loads);
-        let ended = failed.as_ref().map(|(range, _)| range.start);
-        let batch_reached = |first: usize| walk.reaches_batch(first, ended);
+        let batch_reached = |first: usize| batch_reached(failed.as_ref(), reported.as_ref(), first);
         // The posts before each query's report: NCBI's posts of the bytes replaced in the search
         // strategy request of each reported batch follow the reader's messages of the batch, in
         // its first query (`query_warnings::query_posts`).

@@ -6,6 +6,7 @@
 //! volume it is (`alias::alias_oids`).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use super::file::{mapped_length, DbFile};
 use super::{SeqDbAssert, SeqDbError};
@@ -236,3 +237,52 @@ impl OidListFile {
 #[cfg(test)]
 #[path = "oid_list_tests.rs"]
 mod tests;
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:300-313
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:793-803
+/// NCBI's `m_OidListSetup` of one database, with what built the list: LOSAT also builds it for
+/// lookups that NCBI's search does not make there, so the writer of a failed search asks for
+/// NCBI's own builds (`is_searched`). A read of a header that fails marks its volume instead
+/// (`Volume::failed_header_read`), and `SeqDb` asks both (`SeqDb::take_cerr`).
+#[derive(Debug, Default)]
+pub(super) struct OidListMark(AtomicU8);
+
+impl OidListMark {
+    /// The list was built, by any reader.
+    const BUILT: u8 = 1;
+    /// NCBI's search built it: its constructor's scan, its first request of OIDs, a failed read
+    /// of a header that its RPS batch took (`SeqDb::take_failed_header_read`).
+    const SEARCH: u8 = 2;
+
+    fn has(&self, bit: u8) -> bool {
+        self.0.load(Ordering::Relaxed) & bit != 0
+    }
+
+    /// Sets `bits`; a list that is set up again writes nothing.
+    fn set(&self, bits: u8) {
+        if self.0.load(Ordering::Relaxed) & bits != bits {
+            self.0.fetch_or(bits, Ordering::Relaxed);
+        }
+    }
+
+    /// Whether any reader built the list.
+    pub(super) fn is_built(&self) -> bool {
+        self.has(Self::BUILT)
+    }
+
+    /// Whether NCBI's search built the list.
+    pub(super) fn is_searched(&self) -> bool {
+        self.has(Self::SEARCH)
+    }
+
+    /// A reader builds the list.
+    pub(super) fn build(&self) {
+        self.set(Self::BUILT);
+    }
+
+    /// NCBI's search, or its constructor, builds the list.
+    pub(super) fn search(&self) {
+        self.set(Self::BUILT | Self::SEARCH);
+    }
+}

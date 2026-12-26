@@ -4,32 +4,61 @@ on:
     branches: ['codex/blastp-tiles-3d510a7d']
 permissions:
   contents: read
+env:
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "32"
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+  RUST_MIN_STACK: "8388608"
 jobs:
-  reference:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [base, trial]
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    env:
-      CARGO_PROFILE_RELEASE_LTO: "off"
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "32"
-      CARGO_PROFILE_RELEASE_DEBUG: "0"
-      RUST_MIN_STACK: "8388608"
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ matrix.variant == 'base' && '3d510a7d4d5fcf50c28cc7ad12ef59070751ae2f' || github.sha }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
           toolchain: 1.92.0
-      - name: Build reference
+      - name: Build the CLI
         run: |
+          git rev-parse HEAD
           rustc -Vv
-          nproc
-          cargo build --manifest-path LOSAT/Cargo.toml --release --locked --bin losat
-      - name: Check workload and capture a reference from the original binary
+          cargo build --manifest-path LOSAT/Cargo.toml --locked --release --bin losat
+          cp LOSAT/target/release/losat ${{ matrix.variant }}
+          sha256sum ${{ matrix.variant }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.variant }}
+          path: ${{ matrix.variant }}
+          retention-days: 2
+  measure:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [check, tuning, protein, many, large]
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*'
+          merge-multiple: true
+          path: bin
+      - name: Run interleaved CLI comparisons and verify complete output
         run: |
-          python3 scripts/tile_inputs.py data real 3000000 1200 100
-          exe=LOSAT/target/release/losat
-          "$exe" makeblastdb -in data/db.fa -dbtype prot -out data/prot
-          /usr/bin/time -v "$exe" blastp -query data/q.fa -db data/prot -num_threads 4 -outfmt 6 -out data/result
-          wc -l data/result
-          sha256sum data/result
+          chmod +x bin/base bin/trial
+          sha256sum bin/base bin/trial
+          nproc
+          lscpu
+          cat /sys/fs/cgroup/cpu.max || true
+          python3 -u scripts/bench_tiles.py ${{ matrix.case }}

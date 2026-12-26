@@ -13414,6 +13414,7 @@ fn search_call<'a>(
         x_drop_gapped_final,
     } = call_setup::call_scoring(&args)?;
     let call_setup::BlastpCallLookup {
+        tiles,
         query_batches,
         x_blocks,
         lookup,
@@ -13424,6 +13425,7 @@ fn search_call<'a>(
         query_valid,
         query_batch_skipped,
     } = call_setup::call_lookup(
+        database.is_some(),
         &call_in,
         query_frames,
         &query_lengths,
@@ -13585,7 +13587,7 @@ fn search_call<'a>(
         &lookup,
         &contexts,
         &concatenated_query,
-        x_blocks.as_deref(),
+        x_blocks.as_deref().or(tiles.as_deref()),
         &mut x_owned_soft_subjects,
     )?;
 
@@ -13690,12 +13692,43 @@ fn search_call<'a>(
         ))]
         blastp_num_threads,
     };
+    if std::env::var_os("LOSAT_TILE_STATS").is_some() && database.is_some()
+        && tiles.is_none() && x_blocks.is_none() && reads && contexts.iter().any(|ctx| ctx.is_valid)
+    {
+        eprintln!("[TILES] q={} parts=1", query_ids.len());
+    }
     let prelim_run::PrelimOutcome {
         rps_gapped_k,
         rps_multi_volume,
         rps_unlisted,
-    } = match db_masking.as_ref() {
-        None => prelim_run::run_preliminary_with(
+    } = match (db_masking.as_ref(), tiles.as_deref()) {
+        #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+        (None, Some(parts)) => {
+            let db = database.expect("tiles require a database");
+            if reads && contexts.iter().any(|ctx| ctx.is_valid) {
+                anyhow::ensure!(!per_subject && prelim_filter.is_none(),
+                    "tile experiment requires ordinary database statistics and collector");
+                let searched = database::x_db_keep::tiles::run(
+                    db, blastp_parallel_pool, parts, &kernel, &batch_values, query_frames,
+                    &mut PrelimCollector { x_compact_hit_lists: &mut x_compact_hit_lists, prelim_hitlist_size },
+                );
+                if let Err(error) = searched {
+                    return Err(match error.downcast::<database::PreliminaryReadError>() {
+                        Ok(e) => preliminary_search_error(
+                            &args, query_records, subject_source, subject_label, outputs,
+                            blastp_parallel_pool, ranges, reports, &query_batches,
+                            &query_batch_skipped, query_chunk, db.name(), e.as_bytes(),
+                        ),
+                        Err(e) => e,
+                    });
+                }
+            }
+            prelim_run::PrelimOutcome {
+                rps_gapped_k: None, rps_multi_volume: false, rps_unlisted: Vec::new(),
+            }
+        }
+        (_, Some(_)) => anyhow::bail!("unsupported tile configuration"),
+        (None, None) => prelim_run::run_preliminary_with(
             &prelim_stage,
             &|scratch: &mut BlastpSubjectScratch,
               s_idx: usize,
@@ -13711,7 +13744,7 @@ fn search_call<'a>(
             &mut prelim_filter,
             outputs,
         )?,
-        Some(masking) => prelim_run::run_preliminary_with(
+        (Some(masking), None) => prelim_run::run_preliminary_with(
             &prelim_stage,
             &|scratch: &mut BlastpSubjectScratch,
               s_idx: usize,

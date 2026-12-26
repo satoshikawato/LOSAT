@@ -302,7 +302,7 @@ fn x_window_worker<S, K, P>(
     process_subject: &K,
 ) where
     S: Fn() -> BlastpSubjectScratch,
-    K: Fn(&mut BlastpSubjectScratch, usize, BlastpSubjectRef<'_>, &mut BlastpSubjectResult) + Sync,
+    K: Fn(&SeqDb, &str, BlockRange, i32, &mut XKit) -> Result<(Vec<BlastpSubjectResult>, bool)> + Sync,
     P: PrelimSink,
 {
     let _stop_on_panic = XStopOnPanic(shared);
@@ -333,7 +333,7 @@ fn x_window_worker<S, K, P>(
             scratch: new_scratch(),
             bytes: Vec::new(),
         });
-        let found = x_search_block(db, program, range, first_diag_offset, kit, process_subject);
+        let found = process_subject(db, program, range, first_diag_offset, kit);
         let bytes = x_kept_bytes(&found);
         state = shared.lock();
         if state.stopped {
@@ -390,6 +390,32 @@ pub(super) fn x_search_window<S, K, P>(
 where
     S: Fn() -> BlastpSubjectScratch + Sync,
     K: Fn(&mut BlastpSubjectScratch, usize, BlastpSubjectRef<'_>, &mut BlastpSubjectResult) + Sync,
+    P: PrelimSink + Send,
+{
+    x_search_window_with(
+        database, pool, window, block_bytes, size, new_scratch,
+        &|db, program, range, first, kit| {
+            x_search_block(db, program, range, first, kit, process_subject)
+        },
+        sink,
+    )
+}
+
+// Same bounded OID-order scheduling for a block consumed by one or by several query tiles.
+#[allow(clippy::too_many_arguments)]
+fn x_search_window_with<S, K, P>(
+    database: &BlastpDatabase,
+    pool: &SearchPool<'_>,
+    window: i32,
+    block_bytes: u64,
+    size: XWindowSize,
+    new_scratch: &S,
+    process_subject: &K,
+    sink: &mut P,
+) -> Result<()>
+where
+    S: Fn() -> BlastpSubjectScratch + Sync,
+    K: Fn(&SeqDb, &str, BlockRange, i32, &mut XKit) -> Result<(Vec<BlastpSubjectResult>, bool)> + Sync,
     P: PrelimSink + Send,
 {
     let db = &database.db;
@@ -533,3 +559,6 @@ where
 #[cfg(test)]
 #[path = "x_db_keep_tests.rs"]
 mod tests;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(in crate::algorithm::blastp::blast_engine) mod tiles;

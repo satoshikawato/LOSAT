@@ -1223,11 +1223,8 @@ fn alias_oid_lists_select_ncbis_oids() {
     // A missing file is the constructor's error when it scans. Its path is the directory of the
     // first volume, which NCBI names with its links followed (seqdbalias.cpp:851-862, 2001-2005).
     write("x.pal", b"DBLIST prot_v4\nOIDLIST none.msk\n");
-    let missing = ncbi_dir(&dir)
-        .join("none.msk")
-        .to_str()
-        .unwrap()
-        .to_string();
+    let missing = ncbi_dir(&dir).join("none.msk");
+    let missing = crate::utils::test_dir::ncbi_mapped_path(missing.to_str().unwrap());
     let text = format!("To be memory mapped the file must exist: '{missing}'");
     let error = open("x").unwrap_err();
     assert!(

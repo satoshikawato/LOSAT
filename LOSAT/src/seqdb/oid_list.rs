@@ -10,15 +10,23 @@ use std::path::{Path, PathBuf};
 use super::file::{mapped_length, DbFile};
 use super::{SeqDbAssert, SeqDbError};
 
-// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5748-5756
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5735-5756
 // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp:699-722
 // `CMemoryFileMap` throws this text for a path that is not an existing file (a directory has the
 // length -1, ncbifile.cpp:5886-5890), and `CSeqDBFileMemMap::Init` makes it the message of a
-// `CSeqDBException` of the code `eMemoryMappingFailure` (`SeqDbError::MemoryMap`).
+// `CSeqDBException` of the code `eMemoryMappingFailure` (`SeqDbError::MemoryMap`). On Windows its
+// constructor first writes every `\` of the name as `/` (`NStr::ReplaceInPlace(m_FileName, "\\", "/")`,
+// 5735-5738), so the message has no `\` there (NCBI's win64 BLAST+ 2.17.0, 2026-12-27:
+// `'C:/.../db_search/taxfilter//losat-oidlist-fixture-missing/none.msk'`).
 /// The message of NCBI's error for a file it maps that is not a file: an OID list file, or the
 /// GI-mask data file of a volume that is not found, which NCBI maps by the empty name
 /// (`gi_mask::GiMaskFiles::open`).
 pub(super) fn not_a_file(path: &[u8]) -> Vec<u8> {
+    #[cfg(windows)]
+    let path: &[u8] = &path
+        .iter()
+        .map(|&byte| if byte == b'\\' { b'/' } else { byte })
+        .collect::<Vec<u8>>();
     [NOT_A_FILE_PREFIX.as_bytes(), path, b"'"].concat()
 }
 

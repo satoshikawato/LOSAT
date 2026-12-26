@@ -23,8 +23,9 @@
 //!
 //! The tests compare, at two threads and more, the `-outfmt 11` archive (its version identifier
 //! masked) and the counts of scans, ungapped and gapped extensions of each batch (`LOSAT_TIMING`)
-//! with one thread's. On the database's inputs NCBI BLAST+ 2.17.0 `blastn -num_threads 1` wrote the archive LOSAT writes at one
-//! thread, its version identifier masked (checked 2026-12-25; the 9 MB archive is not kept here).
+//! with one thread's. On the database's inputs NCBI BLAST+ 2.17.0 `blastn -num_threads 1` wrote the
+//! archive LOSAT writes at one thread, its version identifier masked (checked 2026-12-25; the 9 MB
+//! archive is not kept here).
 //!
 //! With the code before the check (dev 86f6883b56) every test here fails but two, which guard the
 //! check itself: `megablast_partly_indexed_db_...` fails when an indexed chunk leaves its counts for
@@ -183,6 +184,10 @@ fn matches_one_thread(
     }
 }
 
+/// The database's blocks handed over while later ones are searched, and in rounds
+/// (`LOSAT_X_BNDBSTREAM=0`).
+const STREAM_AND_ROUNDS: &[&[(&str, &str)]] = &[&[], &[("LOSAT_X_BNDBSTREAM", "0")]];
+
 /// Runs a program of the binary that makes a database or its index.
 fn make(command: &mut Command) {
     let made = command.output().expect("run losat");
@@ -254,7 +259,7 @@ fn megablast_db_every_thread_count_matches_one_thread() {
         MEGABLAST,
         [OsStr::new("-db"), db.as_os_str()],
         &[2, 3, 4],
-        &[&[]],
+        STREAM_AND_ROUNDS,
     );
 }
 
@@ -410,7 +415,7 @@ fn megablast_long_db_every_thread_count_matches_one_thread() {
         MEGABLAST,
         [OsStr::new("-db"), db.as_os_str()],
         &[2, 4],
-        &[&[]],
+        STREAM_AND_ROUNDS,
     );
 }
 

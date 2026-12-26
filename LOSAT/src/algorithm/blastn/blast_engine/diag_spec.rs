@@ -521,8 +521,10 @@ impl Searched {
     #[inline]
     fn end_quiet_sequence(&mut self) {
         debug_assert!(self.buckets.is_empty());
-        self.before
-            .extend(self.chunks.drain(..).map(|chunk| chunk.len));
+        for chunk in &self.chunks {
+            self.before.push(chunk.len);
+        }
+        self.chunks.clear();
         self.counts = ChunkCounts::default();
     }
 

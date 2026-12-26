@@ -97,6 +97,75 @@ fn the_window_merges_in_ordinal_order_once() {
     }
 }
 
+/// The ordinals whose results wait in the scratch of the test below.
+#[derive(Debug, PartialEq, Eq)]
+struct Waited(Vec<u32>);
+
+impl XWaitingBytes for Waited {
+    fn x_waiting_bytes(&self) -> usize {
+        self.0.x_waiting_bytes()
+    }
+}
+
+impl KeptResult<Vec<u32>> for Waited {
+    fn end_of_block(waits: &mut Vec<u32>) -> Option<Self> {
+        (!waits.is_empty()).then(|| Self(std::mem::take(waits)))
+    }
+}
+
+// What a scratch still holds after a block's last sequence is merged as that sequence's result,
+// before the next block: at blocks of one sequence to the whole database, in the window and in the
+// rounds. Every third sequence takes with it what waits, as the hand-over of the diagonal hash's
+// lengths does (`subject_passes.rs`, `DbSequence`).
+#[test]
+fn the_end_of_a_block_is_merged_once_after_its_last_sequence() {
+    let database = open("nucl_mv");
+    let db = &database.db;
+    let kernel = |waits: &mut Vec<u32>, ordinal: u32, _: BlastnSubjectRef<'_>| {
+        waits.push(ordinal);
+        (ordinal % 3 == 2).then(|| Waited(std::mem::take(waits)))
+    };
+    for block_bytes in [1u64, 40, 100, 1 << 20] {
+        let mut want: Vec<(u32, Waited)> = Vec::new();
+        for range in blocks_of(db, 0, block_bytes, usize::MAX) {
+            let mut waits = Vec::new();
+            for ordinal in range.first_ordinal..range.end_ordinal() {
+                waits.push(ordinal);
+                if ordinal % 3 == 2 || ordinal + 1 == range.end_ordinal() {
+                    want.push((ordinal, Waited(std::mem::take(&mut waits))));
+                }
+            }
+        }
+        for threads in 2..=4 {
+            let (mut window, mut rounds) = (Vec::new(), Vec::new());
+            crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
+                stream_blocks(
+                    &database,
+                    pool,
+                    block_bytes,
+                    3,
+                    &|_| Vec::new(),
+                    &kernel,
+                    &mut |ordinal, kept| window.push((ordinal, kept)),
+                )?;
+                search_rounds(
+                    &database,
+                    pool,
+                    block_bytes,
+                    2,
+                    &|_| Vec::new(),
+                    &kernel,
+                    &mut |ordinal, kept| rounds.push((ordinal, kept)),
+                )
+            })
+            .unwrap();
+            let case = format!("threads {threads} block_bytes {block_bytes}");
+            assert_eq!(window, want, "{case}");
+            assert_eq!(rounds, want, "{case}");
+        }
+    }
+}
+
 // The list of blocks is the order `next_block` gives: consecutive, every sequence once.
 #[test]
 fn the_blocks_cover_the_database_in_order() {

@@ -5818,11 +5818,25 @@ impl ParsedSubject {
     /// on the id (`FoundInstead::Failed`, `FoundInstead::ThrowsOnId`), or it gives a sequence
     /// whose Bioseq build throws (this record or another, `bioseq_load_throws`). The one test of
     /// the walk's places ([`ScopeWalk`]: `Resolved::Throws`, no blob).
-    fn load_throws_by_id(&self) -> bool {
+    pub fn load_throws_by_id(&self) -> bool {
         matches!(
             self.resolution.found,
             Some(FoundInstead::Failed(_) | FoundInstead::ThrowsOnId(_))
         ) || self.bioseq_load_throws()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+    /// This subject where NCBI's scope takes the Bioseq of its Seq-align id from deltablast's
+    /// domain database (`-show_domain_hits`), whose loader it asks before `-db`'s: `-db`'s load,
+    /// which throws ([`ParsedSubject::load_throws_by_id`]), is never made, so nothing of the
+    /// subject throws, as for a `-db` sequence whose load gives its own record
+    /// (`ListedTitles::note_domain_loads`).
+    pub fn loaded_by_domain(&self) -> Self {
+        let mut subject = self.clone();
+        subject.load_throws = false;
+        subject.resolution.found = None;
+        subject.resolution.gives_build = GivenBuild::default();
+        subject
     }
 
     /// The reason of LOSAT's refusal where NCBI's build of the Bioseq throws

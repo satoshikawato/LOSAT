@@ -9825,6 +9825,103 @@ fn check_lets_a_later_batchs_query_through_where_it_is_the_sequences_own_record(
     ));
 }
 
+// The same find in a deltablast run with `-show_domain_hits` whose domain database serves the
+// sequence's Seq-align id while its load from `-db` throws (line PS item PS-FQB-O3, review r9
+// R9-2; `pdbdual` with a domain database that holds a plain `pdb|1AB1|A`, outfmt 5 with
+// `-parse_deflines`, the prefetch off, NCBI BLAST+ 2.17.0: the later query is written with the
+// domain sequence's title and `Hit`s). NCBI's scope asks the domain database's loader first, so
+// that Bioseq enters the kept scope and is taken for the later query: `check` refuses the find
+// (`ParsedSubject::loaded_by_domain`, then `own_record_of_another_batch`'s `domain`), also where
+// the query is the sequence's own record. Where the throw stays (the domain database does not
+// serve the id, or its own load throws too), nothing enters the scope and the find passes.
+#[test]
+fn check_refuses_a_later_batchs_query_whose_sequence_the_domain_database_loads() {
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    let input = parsed_queries(
+        b">lcl|qn0 first\nMKVLA\n>pdb|1AB1|A query title\nMKV\n>lcl|v3c later homolog\nMKVLAG\n",
+    );
+    // The first batch: query 0; the second: queries 1 and 2.
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "DELTABLAST").with_batch_starts(true);
+    scopes.add_batch(&input[..1], &[false], 0).unwrap();
+    scopes.add_batch(&input[1..], &[false, false], 1).unwrap();
+    let writers = blastp_writers(vec![FoundWriter::Xml]);
+    let hsps = ReportedHsps {
+        num_ident: 1,
+        ranges: &Vec::new,
+        minus: false,
+    };
+    let whole = |item: usize| input.get(item).map(|record| QueryRecordRef::of(record));
+    let held = |query: usize| whole(query).filter(|_| query < 1);
+    let letters = |_: u32| Some(b"MKVLAG".to_vec());
+    let checked = |subject: &ParsedSubject, served: bool| {
+        let domain = |_: &ParsedSubject| served;
+        let mut seen = FoundShown::default();
+        let result = check(
+            &mut seen,
+            subject,
+            Named::Database(&|| crate::seqdb::Oid::of_unrestricted(1)),
+            (0, 1),
+            &hsps,
+            &BatchQueries::Shown(&scopes),
+            &SeenRun {
+                can_show: true,
+                known: 0..usize::MAX,
+                record: &held,
+                skipped: &no_skipped,
+                protein: true,
+                writers: Some(&writers),
+                shown: Default::default(),
+                taxdb: false,
+                loads_found: false,
+                load_texts: false,
+                found: NOT_COMPARED,
+                other_batches: Some(OtherBatches {
+                    record: &whole,
+                    letters: &letters,
+                    domain: &domain,
+                }),
+            },
+            "DELTABLAST",
+        )
+        .map_err(|refusal| refusal.to_string());
+        assert!(seen.is_empty());
+        result
+    };
+    let refused = |result: Result<(), String>| {
+        let refusal = result.unwrap_err();
+        assert!(
+            refusal.starts_with("database sequence 1 has the Seq-id of a query read with")
+                && refusal.contains("in the query batch that reports it"),
+            "{refusal}"
+        );
+    };
+    // `pdbdual`'s dual record, whose Bioseq's build throws.
+    let dual_db = open_protein_db("pdbchain/pdbdual");
+    let dual = pdbdual_dual(&dual_db);
+    // The later query's own record, whose lookup throws on the id.
+    let own = db_record(&[("lcl|v3c", "later homolog", None)]);
+    let own_throws =
+        own.clone()
+            .found_instead(Some(crate::report::db_subject::FoundInstead::ThrowsOnId(
+                crate::ncbi_exception::NcbiException::new(
+                    crate::seqdb::isam::OBJECT_ID_GET_ID,
+                    "Error: ... is not a valid ordinal id",
+                ),
+            )));
+    for subject in [&dual, &own_throws] {
+        assert!(subject.lookup_throws().is_some());
+        for served in [false, true] {
+            assert_eq!(checked(subject, served), Ok(()), "{served}");
+        }
+        let loaded = subject.loaded_by_domain();
+        assert!(loaded.lookup_throws().is_none() && loaded.prefetch_stops().is_none());
+        refused(checked(&loaded, true));
+    }
+    // The domain database's answer alone decides for the query's own record.
+    assert_eq!(checked(&own_throws.loaded_by_domain(), false), Ok(()));
+    refused(checked(&own, true));
+}
+
 // The same find where the run's scope matches the sequence's id weakly: truly (`gb|AB000002.1|` of
 // the later query for the stored `gb|AB000002|`) and only by LOSAT's superset of NCBI's weak keys
 // (`pir||AB12` for `pir|AB12|`, which packs), or finds several later queries (`gb|AAQ00002.1|` and

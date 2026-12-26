@@ -3935,6 +3935,56 @@ fn a_domain_section_hit_that_the_scope_finds_as_a_query_is_no_domain_load() {
     assert_eq!(section(&titles), (0, vec![], vec![]));
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+/// deltablast's `-show_domain_hits`: the load of `pdbdual`'s `pdb|1AB1|A` from `-db` throws. Where
+/// the domain database's loader serves a record of that id (`pdbdualnorm`), the scope never makes
+/// that load: neither the prefetch's stop nor a held report's `Hit` nor a later query's find sees a
+/// throw (`ListedTitles::note_domain_loads`). Where the domain database's own load of the id throws
+/// (`pdbdualdom`), or it does not serve the id (`pdbdualdomn`), the throw stays.
+#[test]
+fn a_sequence_that_the_domain_database_serves_does_not_throw() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/pdbchain");
+    let open = |name: &str| {
+        let path = dir.join(name).to_str().unwrap().to_owned();
+        BlastpDatabase::open(&path, &ApplicationSettings::default(), "DELTABLAST")
+            .unwrap_or_else(|error| panic!("{name}: {error:#}"))
+    };
+    let main = open("pdbdual");
+    let mut hits = BlastpHitList::new(10);
+    for oid in [0, 1] {
+        hits.update(BlastpHspList {
+            oid,
+            query_index: 0,
+            hsps: vec![test_hsp(0, 60)],
+            best_evalue: 1e-5,
+        });
+    }
+    let mut hit_lists = vec![Some(hits)];
+    let listed = ListedSubjects::read(&main, &mut hit_lists, &mut []).unwrap();
+    // How many of the subjects throw, at the prefetch, by the lookup and as a held report's `Hit`.
+    let throws = |domain: Option<&str>| {
+        let mut titles = listed.read_titles(&main, &hit_lists, &[0]).unwrap();
+        if let Some(domain) = domain {
+            titles.note_domain_loads((&open(domain), &main));
+        }
+        let parsed = || titles.parsed.iter().flatten();
+        let held = (0..titles.parsed.len())
+            .filter_map(|rank| titles.held_hit(rank, &HitLoads::default()).subject)
+            .filter(|subject| subject.lookup_throws().is_some())
+            .count();
+        (
+            parsed().filter(|it| it.prefetch_stops().is_some()).count(),
+            parsed().filter(|it| it.lookup_throws().is_some()).count(),
+            held,
+        )
+    };
+    assert_eq!(throws(None), (1, 1, 1));
+    assert_eq!(throws(Some("pdbdualnorm")), (0, 0, 0));
+    for domain in ["pdbdualdom", "pdbdualdomn"] {
+        assert_eq!(throws(Some(domain)), (1, 1, 1), "{domain}");
+    }
+}
+
 #[test]
 fn a_domain_section_whose_carried_hit_throws_first_is_refused_by_the_program_named() {
     // deltablast's domain section (`others_made`: its report's `-db` `Hit`s were made before

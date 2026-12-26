@@ -1532,9 +1532,10 @@ fn section_db_walk<'p>(
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:756-788
 /// Whether NCBI's run ends with the error `error` of round 1's prefetch of a deltablast batch with
 /// rounds (`search_delta_batch`), after it formatted the batch's domain sections: a failure after
-/// the batch's reports (`ErrorAfterBatchReports`: the stop of the prefetch, or LOSAT's refusal
-/// where NCBI crashes on an empty taxonomy database) or NCBI's own error (`NativeError`). LOSAT's
-/// other refusals are neither.
+/// the batch's reports (`ErrorAfterBatchReports`: the stop of the prefetch, LOSAT's refusal where
+/// NCBI crashes on an empty taxonomy database, or its refusal of a sequence that a query's
+/// generated id finds, `report_prep`'s `refuse_generated_ids`, which NCBI's run passes) or NCBI's
+/// own error (`NativeError`). LOSAT's other refusals are neither.
 fn fails_after_sections(error: &anyhow::Error) -> bool {
     error.is::<ErrorAfterBatchReports>() || error.is::<crate::cli::NativeError>()
 }
@@ -2255,8 +2256,9 @@ fn search_delta_batch(
     // batch's domain sections before `DoPsiBlastIterations` prefetches round 1's results: where
     // NCBI's run ends at that prefetch (`fails_after_sections`), the sections' reports come first,
     // made from what the prefetch made before it stopped (`section_db_walk`: the stopped call is
-    // kept for its walk), and the error after them, with its posts (`round_call_error`). Any other
-    // error, LOSAT's own refusals of the call, comes before them (`sections_first`, below).
+    // kept for its walk), and the error after them, with its posts (`round_call_error`). So does
+    // LOSAT's refusal of a generated id, an error after the batch's reports too. Any other
+    // error, LOSAT's other refusals of the call, comes before them (`sections_first`, below).
     let mut round_stop: Option<(anyhow::Error, Option<DeltaCall<'_>>)> = None;
     'phases: for domain_phase in phases {
         if domain_phase {

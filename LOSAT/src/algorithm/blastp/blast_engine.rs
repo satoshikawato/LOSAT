@@ -10183,6 +10183,7 @@ fn write_reports_without_queries(
                     strandless_query_rows: Vec::new(),
                     unlettered_segments: Vec::new(),
                     seq_align_ids: Vec::new(),
+                    sorted_hits_stand: false,
                     rows_nucleotide: None,
                 };
                 // No query writes warnings, and the search wrote the prolog before

@@ -738,8 +738,7 @@ fn plan_of(
         placeholders: Vec::new(),
         query_id: None,
         run_ids,
-        ids_shared: false,
-        ids_differ: false,
+        id_matches: IdMatches::default(),
         table_unchecked: false,
         sort_unchecked: false,
         table_rows: 0,
@@ -1029,23 +1028,23 @@ fn matching_runs_tell_a_query_whose_ids_can_match_an_earlier_one() {
     for id in [&x1, &g5, &g6] {
         matching.note(id);
     }
-    assert!(!matching.take());
+    assert!(!matching.take().shared);
     // A later run of `X.2` after one of `X.1`: shared (the writer compares them).
     for id in [&x1, &g5, &x2] {
         matching.note(id);
     }
-    assert!(matching.take());
+    assert!(matching.take().shared);
     // The next query starts without the ids of this one's runs.
     matching.note(&x1);
-    assert!(!matching.take());
+    assert!(!matching.take().shared);
     // Two ids: one run (`X`, then `X.1`: no run before it to continue), or two runs of one id
     // each, which do not `Match` (`X.1`, then `X.2`; the plan makes one run of ids that do).
     matching.note(&x);
     matching.note(&x1);
-    assert!(!matching.take());
+    assert!(!matching.take().shared);
     matching.note(&x1);
     matching.note(&x2);
-    assert!(!matching.take());
+    assert!(!matching.take().shared);
     // A run `gb||NAME`, `gb|X.1|NAME`, `gb||NAME` and a later run `gb|X.1`: only the run's inner
     // id `Match`es the later one (by accession; its neighbours by name), which the display
     // compares where the run's last alignment is skipped or `-sorthsps` or `-sorthits 1` shows the
@@ -1062,6 +1061,128 @@ fn matching_runs_tell_a_query_whose_ids_can_match_an_earlier_one() {
         matching.note(id);
     }
     assert!(!matching.take(), "without the inner id no key is shared");
+}
+
+/// The runs of the Seq-align ids `ids` of one query as the plan forms them: each Seq-align's run
+/// and how the runs' ids `Match`.
+fn runs_of(ids: &[ParsedSeqId]) -> (Vec<u32>, IdMatches) {
+    let mut matching = MatchingRuns::default();
+    let mut s_idxs: Vec<u32> = Vec::new();
+    for (at, id) in ids.iter().enumerate() {
+        let s_idx = match at.checked_sub(1) {
+            Some(last) if compare(&ids[last], id) == Sic::Yes => {
+                matching.note_in_run(&ids[last], id);
+                s_idxs[last]
+            }
+            Some(last) => {
+                matching.note(id);
+                s_idxs[last] + 1
+            }
+            None => {
+                matching.note(id);
+                0
+            }
+        };
+        s_idxs.push(s_idx);
+    }
+    (s_idxs, matching.take())
+}
+
+/// Every order of `0..n`.
+fn orders(n: usize) -> Vec<Vec<usize>> {
+    if n == 0 {
+        return vec![Vec::new()];
+    }
+    let shorter = orders(n - 1);
+    (0..n)
+        .flat_map(|at| {
+            shorter.iter().map(move |order| {
+                let mut order = order.clone();
+                order.insert(at, n - 1);
+                order
+            })
+        })
+        .collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1768-1781
+// NCBI reads the sorted Seq-aligns again as hits by each one's id and the one before it. Where the
+// plan says that this can join and part none (`IdMatches::regroup`), the sort's hits stand
+// (`SortReread::Stands`): the same hits as the comparison of the ids gives, for every order that a
+// sort can give the Seq-aligns. A query with an id that a later run shares, or that differs in its
+// run, is read again.
+#[test]
+fn a_sort_s_hits_stand_only_where_reading_them_again_changes_none() {
+    use crate::report::hit_sort::{HspScores, ReportSort};
+    use crate::report::x_pairwise_par::QueryGroup;
+    let id = |accession: &str, version: Option<i32>| {
+        ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+            name: None,
+            accession: Some(accession.as_bytes().to_vec()),
+            release: None,
+            version,
+        })
+    };
+    let (a, b, c) = (id("A", Some(1)), id("B", Some(1)), id("C", None));
+    let (a2, a_any) = (id("A", Some(2)), id("A", None));
+    let sorts = [(Some(1), None), (None, Some(1)), (Some(1), Some(1))]
+        .map(|(hits, hsps)| ReportSort { hits, hsps });
+    // Whether some order of the ids is read again as other hits than the sort's.
+    let regroups = |ids: &[ParsedSeqId]| {
+        let (s_idxs, matches) = runs_of(ids);
+        let read_ids: Vec<(u32, ParsedSeqId)> = (0u32..).zip(ids.iter().cloned()).collect();
+        let mut changed = false;
+        for order in orders(ids.len()) {
+            let scores: Vec<HspScores> = order
+                .iter()
+                .map(|&at| HspScores {
+                    bits: at as f64,
+                    evalue: 1.0,
+                    num_ident: 1,
+                    length: 1,
+                    query_from: 0,
+                    query_to_open: 1,
+                    query_sort_start: 0,
+                    subject_sort_start: 0,
+                    unconverted: false,
+                    untranslated: false,
+                    unread_rows: [false; 2],
+                    unread_table: false,
+                    unread_scores: false,
+                    seq_evalue: -1.0,
+                    seq_percent_identity: -1.0,
+                })
+                .collect();
+            for sort in sorts {
+                let hits = |reread| {
+                    let sorted = QueryGroup::sorted_reads(&s_idxs, &scores, reread, sort, false);
+                    sorted.expect("a sort").0
+                };
+                let read = hits(SortReread::Read(&read_ids));
+                changed |= read != hits(SortReread::Stands);
+                assert_eq!(read, hits(matches.reread(&read_ids)), "{ids:?} {sort:?}");
+            }
+        }
+        assert_eq!(matches.regroup(), changed, "{ids:?}");
+        changed
+    };
+    for stands in [
+        vec![a.clone()],
+        vec![a.clone(), a.clone(), a.clone()],
+        vec![a.clone(), b.clone()],
+        vec![a.clone(), a.clone(), b.clone(), c.clone(), c.clone()],
+        // Two runs of one accession whose versions do not `Match`.
+        vec![a.clone(), a.clone(), a2.clone()],
+    ] {
+        assert!(!regroups(&stands));
+    }
+    for read_again in [
+        vec![a.clone(), b.clone(), a.clone()],
+        vec![a.clone(), b.clone(), a_any.clone()],
+        vec![a.clone(), a_any.clone(), a2.clone()],
+    ] {
+        assert!(regroups(&read_again));
+    }
 }
 
 #[test]

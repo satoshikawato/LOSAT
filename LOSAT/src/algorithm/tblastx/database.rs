@@ -732,7 +732,7 @@ pub(crate) fn pairwise_read_order<'h, 'p>(
         ordered.into_iter().map(|hsp| (hsp.hit.s_idx, hsp)),
         |hsp| crate::report::hit_sort::HspScores::of_hit(&hsp.hit, hsp.hit.num_ident as i64),
         crate::report::db_subject::search_joins(&parsed),
-        &[],
+        crate::report::x_pairwise_par::SortReread::BY_SUBJECTS,
         reading,
         true,
         None,

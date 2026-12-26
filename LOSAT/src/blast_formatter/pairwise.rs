@@ -77,6 +77,7 @@ use crate::report::serial::seqalign_read::{
     iter_set, AlnScores, PairDenseg, ReadAlign, ReadStop, TableValues,
 };
 use crate::report::tabular_seqalign::{row_extent, translation_error, GeneticCodes, RowLetters};
+use crate::report::x_pairwise_par::SortReread;
 use crate::seqdb::{RebuildDna, SeqType};
 use crate::seqid::defline_set::{compare, Sic};
 use crate::seqid::id_scope::Finds;
@@ -406,14 +407,12 @@ struct PlannedQuery<'a> {
     placeholders: Placeholders,
     query_id: Option<&'a ParsedSeqId>,
     run_ids: Vec<&'a ParsedSeqId>,
-    /// Whether a run's subject id can `Match` one of an earlier run (`MatchingRuns`): the writer's
-    /// headings then compare the HSPs' Seq-align ids (`seq_align_ids`).
-    ids_shared: bool,
-    /// Whether a Seq-align's subject id is another text than the Seq-align's before it in its run
-    /// (`lcl|AB` after `lcl|ab`). NCBI's lines in place of the alignments then name the
-    /// Seq-aligns' own ids (`seq_align_ids`, `report::pairwise::AlignIds`), as where a run's first
-    /// id is another text than its subject's parsed id (`runs_differ`).
-    ids_differ: bool,
+    /// How the subject ids of the query's runs `Match` (`MatchingRuns`): where one can `Match` an
+    /// earlier run's, the writer's headings compare the HSPs' Seq-align ids (`seq_align_ids`);
+    /// where one differs in its run, NCBI's lines in place of the alignments name the Seq-aligns'
+    /// own ids (`seq_align_ids`, `report::pairwise::AlignIds`), as where a run's first id is
+    /// another text than its subject's parsed id (`runs_differ`).
+    id_matches: IdMatches,
     /// Whether `table_steps` held and `table_end` was deferred because the query had neither
     /// discontinuous segments nor an `end` (`validate_object_hits` reads every Seq-align's
     /// segments and scores, the first of each run that the table reads with its scores,
@@ -470,21 +469,19 @@ impl PlannedQuery<'_> {
     }
 
     /// The Seq-align ids that the writer compares (`PairwiseConfig::seq_align_ids`) where a
-    /// run's id can `Match` one of an earlier run (`ids_shared`), the report sorts (`sorts`: the
-    /// writer reads its hits again by them, `x_pairwise_par::hit_continues`), or NCBI's lines in
-    /// place of the alignments name one that is another text than its subject's (`ids_differ`,
-    /// `runs_differ` of the runs' subjects as the report shows them, `parsed`), else none: each
+    /// run's id can `Match` one of an earlier run or differs in its run (`IdMatches::regroup`: the
+    /// writer's headings, its reread after a sort and NCBI's lines in place of the alignments
+    /// read them), or those lines name one that is another text than its subject's (`runs_differ` of the runs' subjects as the report shows them, `parsed`), else none: each
     /// stretch of equal ids once, by the index of its first Seq-align, which is its HSP's index
     /// in the query's hits (`build_query_hits` makes one hit of each Seq-align, in order).
     /// (Most queries share no ids: their call leaves `out` empty, inlined.)
     #[inline(always)]
     fn seq_align_ids(
         &self,
-        sorts: bool,
         parsed: &[Option<Arc<ParsedSubject>>],
         out: &mut Vec<(u32, ParsedSeqId)>,
     ) {
-        if !(self.ids_shared || sorts || self.ids_differ || self.runs_differ(parsed)) {
+        if !(self.id_matches.regroup() || self.runs_differ(parsed)) {
             if !out.is_empty() {
                 out.clear();
             }
@@ -502,7 +499,7 @@ impl PlannedQuery<'_> {
     /// of the alignments NCBI names by each Seq-align's own id, not by the subject's. A database
     /// sequence without parsed Seq-ids has no parsed subject here: its only id is
     /// `gnl|BL_ORD_ID|<oid>`, which the line already names. One compare per run; the later
-    /// Seq-aligns of a run are `ids_differ`'s.
+    /// Seq-aligns of a run are `IdMatches::differ`'s.
     fn runs_differ(&self, parsed: &[Option<Arc<ParsedSubject>>]) -> bool {
         self.run_ids.iter().zip(parsed).any(|(&id, subject)| {
             subject
@@ -669,13 +666,46 @@ fn push_seq_align_id(out: &mut Vec<(u32, ParsedSeqId)>, at: u32, id: &ParsedSeqI
     }
 }
 
-/// `seq_align_ids_of` the Seq-aligns `aligns` of one query under a sort, for the models of what
-/// the writer's sorted hits read (`QueryGroup::sorted_reads`, `QueryGroup::read_order`, which
-/// read the hits again by them as the writer does, `x_pairwise_par::hit_continues`).
-fn sorted_seq_align_ids(aligns: &[ReadAlign<'_>]) -> Vec<(u32, ParsedSeqId)> {
-    let mut ids = Vec::new();
-    seq_align_ids_of(aligns, &mut ids);
-    ids
+/// How the Seq-align ids of one query's runs `Match` (`MatchingRuns`), noted once by the plan.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct IdMatches {
+    /// Whether a run's subject id can `Match` one of an earlier run.
+    shared: bool,
+    /// Whether a Seq-align's subject id is another text than the Seq-align's before it in its run
+    /// (`lcl|AB` after `lcl|ab`).
+    differ: bool,
+}
+
+impl IdMatches {
+    /// Whether reading the query's hits again after a sort can join two runs or part one
+    /// (`x_pairwise_par::hit_continues`). Where it is false the sort's hits stand, in whatever
+    /// order: every id of a run is equal to the one before it, and a run of two or more
+    /// Seq-aligns is one whose id `Match`es itself, so any two of its Seq-aligns `Match`; and no
+    /// two runs do (`MatchingRuns`). The one owner of the question, for the writer
+    /// (`PairwiseConfig::sorted_hits_stand`) and for the models of what it reads.
+    fn regroup(self) -> bool {
+        self.shared || self.differ
+    }
+
+    /// The Seq-align ids of the query's Seq-aligns `aligns` that `reread` reads, for the models
+    /// of the writer's sorted hits; none where the hits stand.
+    fn sorted_ids(self, aligns: &[ReadAlign<'_>]) -> Vec<(u32, ParsedSeqId)> {
+        let mut ids = Vec::new();
+        if self.regroup() {
+            seq_align_ids_of(aligns, &mut ids);
+        }
+        ids
+    }
+
+    /// How the query's hits are read again after a sort, by `ids` (the writer's `seq_align_ids`,
+    /// or `sorted_ids`) where they do not stand.
+    fn reread(self, ids: &[(u32, ParsedSeqId)]) -> SortReread<'_> {
+        if self.regroup() {
+            SortReread::Read(ids)
+        } else {
+            SortReread::Stands
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
@@ -703,24 +733,37 @@ fn sorted_seq_align_ids(aligns: &[ReadAlign<'_>]) -> Vec<(u32, ParsedSeqId)> {
 struct MatchingRuns<'a> {
     keys: FxHashSet<u64>,
     ids: Vec<&'a ParsedSeqId>,
+    differ: bool,
 }
 
 impl<'a> MatchingRuns<'a> {
-    /// Notes the subject id `id` of a Seq-align that starts a run, or that continues one under an
-    /// id not equal to that of the Seq-align before it. (Inlined: noted per run and per change of
-    /// id inside one.)
+    /// Notes the subject id `id` of a Seq-align that starts a run. (Inlined: noted per run.)
     #[inline(always)]
     fn note(&mut self, id: &'a ParsedSeqId) {
         self.ids.push(id);
     }
 
-    /// Whether an id of the query shares a key with an earlier one (`PlannedQuery::ids_shared`);
-    /// the next query starts without ids. (Inlined: most queries have one or two ids.)
+    /// Notes the subject id `id` of a Seq-align that continues the run of the Seq-align before
+    /// it, whose id is `last`: an equal one adds nothing.
     #[inline(always)]
-    fn take(&mut self) -> bool {
+    fn note_in_run(&mut self, last: &ParsedSeqId, id: &'a ParsedSeqId) {
+        if last != id {
+            self.ids.push(id);
+            self.differ = true;
+        }
+    }
+
+    /// How the ids of the query `Match`: whether one shares a key with an earlier one, and
+    /// whether one differs in its run; the next query starts without ids. (Inlined: most queries
+    /// have one or two ids.)
+    #[inline(always)]
+    fn take(&mut self) -> IdMatches {
         let shared = self.ids.len() > 2 && self.keys_shared();
         self.ids.clear();
-        shared
+        IdMatches {
+            shared,
+            differ: std::mem::take(&mut self.differ),
+        }
     }
 
     /// Whether two of `ids` share a key.
@@ -1133,9 +1176,6 @@ pub(super) fn print_object(
         let mut row_ids = HashMap::new();
         let mut joined = JoinedBioseqs::default();
         let mut previous: Option<(&ParsedSeqId, usize)> = None;
-        // A Seq-align id of the query that is another text than the one before it in its run
-        // (`PlannedQuery::ids_differ`).
-        let mut ids_differ = false;
         // The runs of subject ids among the query's Seq-aligns before this one.
         let mut runs_before = 0usize;
         // Whether the query has discontinuous segments, and whether a run that the description
@@ -1316,10 +1356,8 @@ pub(super) fn print_object(
             let source_at = u32::try_from(source).unwrap_or(u32::MAX);
             // An id that does not match the one before opens a hit (`PlannedQuery::hits_by_runs`).
             let s_idx = if same_hit {
-                // Another id of the run (`MatchingRuns`): an id equal to the one before adds no keys.
-                if previous.is_some_and(|(last, _)| last != id) {
-                    matching.note(id);
-                    ids_differ = true;
+                if let Some((last, _)) = previous {
+                    matching.note_in_run(last, id);
                 }
                 runs.len() - 1
             } else {
@@ -1380,9 +1418,11 @@ pub(super) fn print_object(
         }
         aligns.shrink_to_fit();
         align_s_idx.shrink_to_fit();
+        let id_matches = matching.take();
         let sort_inputs = SortInputs {
             aligns: &aligns,
             s_idxs: &align_s_idx,
+            id_matches,
             failed: &failed,
             sort,
             tblastx,
@@ -1496,8 +1536,7 @@ pub(super) fn print_object(
             placeholders,
             query_id: first_query_id,
             run_ids,
-            ids_shared: matching.take(),
-            ids_differ,
+            id_matches,
             table_unchecked: table_steps && !check_table_eager && !has_disc && !ended,
             sort_unchecked: sort.sorts() && !sort_checked,
             table_rows: if table_steps { num_descriptions } else { 0 },
@@ -1829,11 +1868,8 @@ pub(super) fn print_object(
             report.subject_oids = subject_oids.clone();
         }
         // Before the swap: `q_run_parsed` holds this query's runs' subjects.
-        pq.seq_align_ids(
-            config.sort.sorts(),
-            &q_run_parsed,
-            &mut config.seq_align_ids,
-        );
+        pq.seq_align_ids(&q_run_parsed, &mut config.seq_align_ids);
+        config.sorted_hits_stand = !pq.id_matches.regroup();
         swap_run_values(
             (
                 blastn_report.as_mut().filter(|_| swap_blastn),
@@ -2022,6 +2058,7 @@ fn object_config(
         strandless_query_rows: Vec::new(),
         unlettered_segments: Vec::new(),
         seq_align_ids: Vec::new(),
+        sorted_hits_stand: false,
     }
 }
 
@@ -2074,12 +2111,14 @@ fn note_shown_subjects_read(
         }
         let order = HitOrder::of(pq, (sort, tblastx));
         // The ids that the display compares (`previousId`): only a sort's hits or runs whose ids
-        // can `Match` an earlier run's (`ids_shared`) put a hit after one whose ids it `Match`es.
+        // can `Match` an earlier run's (`IdMatches::shared`) put a hit after one whose ids it `Match`es.
         let unsorted_ids = std::cell::OnceCell::new();
         let same_ids = |a: usize, b: usize| {
             let ids = match &order {
                 HitOrder::Sorted(_, ids) => ids,
-                _ if pq.ids_shared => unsorted_ids.get_or_init(|| sorted_seq_align_ids(&pq.aligns)),
+                _ if pq.id_matches.shared => {
+                    unsorted_ids.get_or_init(|| pq.id_matches.sorted_ids(&pq.aligns))
+                }
                 _ => return false,
             };
             crate::report::pairwise::seq_align_ids_match(ids, a, b)
@@ -2536,7 +2575,7 @@ enum HitOrder {
     Runs,
     /// Under `-sorthits` or `-sorthsps`: the hits after the sort (`sorted_hits`), one of which can
     /// hold the Seq-aligns of two runs, and a run's Seq-aligns can be two hits; with the Seq-align
-    /// ids by which the sort's hits were read (`sorted_seq_align_ids`), which the display compares.
+    /// ids by which the sort's hits were read (`IdMatches::sorted_ids`), which the display compares.
     Sorted(Vec<Vec<usize>>, Vec<(u32, ParsedSeqId)>),
     /// Under a sort that does not reach its end here: every run, whatever the count, as `Runs`.
     Every,
@@ -2583,7 +2622,7 @@ impl HitOrder {
 /// The hits of `pq` after its sort under `-sorthits` or `-sorthsps` (`sort`; whether the program
 /// is TBLASTX), each the indices of its Seq-aligns (`aligns`) in the sort's order
 /// (`QueryGroup::sorted_reads`), read again by their Seq-align ids as NCBI's table, alignments and
-/// `PruneSeqalign` read the sorted set (`sorted_seq_align_ids`, `x_pairwise_par::hit_continues`:
+/// `PruneSeqalign` read the sorted set (`IdMatches::reread`, `x_pairwise_par::hit_continues`:
 /// the Seq-aligns of two runs whose ids match that the sort puts next to each other are one hit,
 /// and a run whose Seq-aligns the sort parts by another id's is two); `None` where the sort sorts
 /// nothing or reads what does not read (the order of `sorted_unread_refusal`); with the ids by which
@@ -2593,11 +2632,11 @@ fn sorted_hits(
     (sort, tblastx): (ReportSort, bool),
 ) -> Option<(Vec<Vec<usize>>, Vec<(u32, ParsedSeqId)>)> {
     let scores = sorted_table_scores(pq, (sort, tblastx)).ok()?;
-    let ids = sorted_seq_align_ids(&pq.aligns);
+    let ids = pq.id_matches.sorted_ids(&pq.aligns);
     match crate::report::x_pairwise_par::QueryGroup::sorted_reads(
         &pq.align_s_idx,
         &scores,
-        &ids,
+        pq.id_matches.reread(&ids),
         sort,
         tblastx,
     )? {
@@ -4287,7 +4326,8 @@ fn validate_object_hits<'r>(
                     &mut q_unlettered,
                 ),
             )?;
-            pq.seq_align_ids(report_sort.sorts(), &q_run_parsed, &mut q_ids);
+            pq.seq_align_ids(&q_run_parsed, &mut q_ids);
+            let q_reread = pq.id_matches.reread(&q_ids);
             let q_given = crate::report::hit_sort::GivenScores {
                 seq_scores: &q_seq,
                 row_ranges: &q_ranges,
@@ -4305,7 +4345,7 @@ fn validate_object_hits<'r>(
                 num_alignments,
                 q,
                 (&pq.self_runs, &pq.hsp_queries),
-                (&q_hits, q_given, &q_ids),
+                (&q_hits, q_given, q_reread),
                 &q_strandless,
                 &q_subject_titles,
                 &q_run_parsed,
@@ -4322,7 +4362,7 @@ fn validate_object_hits<'r>(
                 report_sort,
                 num_alignments,
                 q,
-                (&q_hits, q_given, &q_ids),
+                (&q_hits, q_given, q_reread),
                 &q_subject_titles,
                 &q_run_parsed,
                 (nucleotide, rows_nucleotide),
@@ -4353,7 +4393,7 @@ fn validate_object_hits<'r>(
                     view,
                     report_sort,
                     q,
-                    (&q_hits, q_given, &q_ids),
+                    (&q_hits, q_given, q_reread),
                     &q_subject_titles,
                     &q_run_parsed,
                     |group| {
@@ -4419,23 +4459,23 @@ fn pairwise_reads(
     reading: crate::report::pairwise::PairwiseReading,
 ) -> crate::report::db_subject::PairwiseReads {
     let parsed: Vec<Option<Arc<ParsedSubject>>> = pq.subjects_parsed(shown).collect();
-    // The Seq-align ids by which the sorted hits are read again (`hit_continues`), made only
+    // The Seq-align ids by which the sorted hits are read again (`IdMatches::reread`), made only
     // where the report sorts: without a sort `read_order` reads none.
     let ids = if reading.sort.sorts() {
-        sorted_seq_align_ids(&pq.aligns)
+        pq.id_matches.sorted_ids(&pq.aligns)
     } else {
         Vec::new()
     };
     crate::report::x_pairwise_par::QueryGroup::read_order(
         (0..pq.aligns.len()).map(|i| (pq.subject_of(i), i)),
         |&i| scores(i),
-        // No reread by the subjects (`QuerySections::rejoins`): under a sort the hits are read
-        // again by the Seq-align ids `ids`.
+        // No reread by the subjects (`QuerySections::rejoins`): under a sort the hits stand or
+        // are read again by the Seq-align ids `ids`.
         (
             |previous, s_idx| rank_joins_in_hit(&parsed, previous as usize, s_idx as usize),
-            |previous, s_idx| rank_joins_in_hit(&parsed, previous as usize, s_idx as usize),
+            |_, _| false,
         ),
-        &ids,
+        pq.id_matches.reread(&ids),
         reading,
         false,
         None,
@@ -4805,13 +4845,14 @@ impl SortFailures {
 
 /// One query's inputs to its sort under `-sorthits` or `-sorthsps` (`sorted_order`,
 /// `front_global`, `sorted_conversions`): its Seq-aligns `aligns` with
-/// their runs `s_idxs`, the reads of the sort that fail (`failed`), the sort and whether the
+/// their runs `s_idxs`, how the runs' ids `Match` (`id_matches`), the reads of the sort that fail (`failed`), the sort and whether the
 /// program is TBLASTX (`tblastx`). Made once per query after its plan's loop, and of a planned
 /// query by its deferred check (`check_deferred`) and of a query's hits by `sorted_read_hits`.
 #[derive(Clone, Copy)]
 struct SortInputs<'a, 'r> {
     aligns: &'a [ReadAlign<'r>],
     s_idxs: &'a [u32],
+    id_matches: IdMatches,
     failed: &'a SortFailures,
     sort: ReportSort,
     tblastx: bool,
@@ -4839,10 +4880,11 @@ fn sorted_unread_refusal(
     for &i in unread {
         scores[i as usize].unread_table = true;
     }
+    let ids = pq.id_matches.sorted_ids(&pq.aligns);
     let Some((groups, None)) = crate::report::x_pairwise_par::QueryGroup::sorted_reads(
         &pq.align_s_idx,
         &scores,
-        &sorted_seq_align_ids(&pq.aligns),
+        pq.id_matches.reread(&ids),
         sort,
         tblastx,
     ) else {
@@ -4911,6 +4953,7 @@ fn check_deferred(
         let inputs = SortInputs {
             aligns: &pq.aligns,
             s_idxs: &pq.align_s_idx,
+            id_matches: pq.id_matches,
             failed: &no_failures,
             sort,
             tblastx,
@@ -7158,15 +7201,17 @@ fn sorted_order(inputs: SortInputs<'_, '_>) -> Option<Vec<Vec<usize>>> {
     let SortInputs {
         aligns,
         s_idxs,
+        id_matches,
         failed,
         sort,
         tblastx,
     } = inputs;
     let values = sort_values(aligns, failed, (sort, tblastx)).ok()?;
+    let ids = id_matches.sorted_ids(aligns);
     let (groups, read) = crate::report::x_pairwise_par::QueryGroup::sorted_reads(
         s_idxs,
         &sort_scores(&values, sort),
-        &sorted_seq_align_ids(aligns),
+        id_matches.reread(&ids),
         sort,
         tblastx,
     )?;
@@ -7254,14 +7299,19 @@ fn sorted_read_hits<'a>(
     let mut s_idxs: Vec<u32> = Vec::new();
     let mut failed = SortFailures::default();
     let mut previous: Option<&ParsedSeqId> = None;
+    let mut matching = MatchingRuns::default();
     let mut hits = 0u32;
     for align in set {
         let id = align.seq_id(1).ok()?;
         if align.variant() == "disc" || align.seq_id(0).is_err() {
             return None;
         }
-        if previous.is_none_or(|previous| compare(previous, id) != Sic::Yes) {
-            hits += 1;
+        match previous {
+            Some(last) if compare(last, id) == Sic::Yes => matching.note_in_run(last, id),
+            _ => {
+                matching.note(id);
+                hits += 1;
+            }
         }
         previous = Some(id);
         if align.variant() == "std" {
@@ -7273,6 +7323,7 @@ fn sorted_read_hits<'a>(
     let groups = sorted_order(SortInputs {
         aligns: &aligns,
         s_idxs: &s_idxs,
+        id_matches: matching.take(),
         failed: &failed,
         sort,
         tblastx,
@@ -7323,6 +7374,7 @@ fn sorted_conversions(
     let SortInputs {
         aligns,
         s_idxs,
+        id_matches,
         failed,
         sort,
         tblastx,
@@ -7339,10 +7391,11 @@ fn sorted_conversions(
     // after it the hits are read again by the Seq-align ids (`hit_continues`): two runs of
     // matching ids next to each other are one, and a run whose HSPs the sort puts after one whose
     // id they do not match is two.
+    let ids = id_matches.sorted_ids(aligns);
     let (groups, read) = crate::report::x_pairwise_par::QueryGroup::sorted_reads(
         s_idxs,
         &sort_scores(&values, sort),
-        &sorted_seq_align_ids(aligns),
+        id_matches.reread(&ids),
         sort,
         tblastx,
     )

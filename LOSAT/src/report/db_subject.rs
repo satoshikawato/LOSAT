@@ -7790,7 +7790,7 @@ pub fn rank_joins_in_hit(
 /// `pairwise::section_hsps`), as two `-subject` records of one hit are. Two subjects of
 /// blast_formatter's hits ([`ParsedSubject::in_hit`]), whose Bioseq's ids are not the
 /// Seq-aligns' own: `joins_in_hit` (blast_formatter reads its sorted hits again by its Seq-aligns'
-/// ids, `QuerySections::seq_align_ids`, and never asks this).
+/// ids, `QuerySections::reread`, and never asks this).
 pub fn rejoins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
     match (earlier.hit, later.hit) {
         (None, None) => joined_in_reports(&earlier.alignment_id, &later.alignment_id),

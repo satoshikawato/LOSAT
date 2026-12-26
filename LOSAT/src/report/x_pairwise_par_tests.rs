@@ -749,7 +749,7 @@ fn the_model_of_the_reads_is_the_writers_group() {
                             rows.iter().map(|row| (row.hit.s_idx, row)),
                             |row| super::super::hit_sort::HspScores::of(row),
                             (joins, joins),
-                            &[],
+                            SortReread::BY_SUBJECTS,
                             reading,
                             tblastx,
                             found_before,
@@ -1297,7 +1297,11 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
             &[],
             (joins, joins),
             sort,
-            (false, crate::report::hit_sort::GivenScores::NONE, ids),
+            (
+                false,
+                crate::report::hit_sort::GivenScores::NONE,
+                SortReread::Read(ids),
+            ),
         )
         .unwrap()
     };
@@ -1318,7 +1322,9 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
         .iter()
         .map(super::super::hit_sort::HspScores::of)
         .collect();
-    let (groups, _) = QueryGroup::sorted_reads(&[0, 1, 2], &scores, &same, sort, false).unwrap();
+    let (groups, _) =
+        QueryGroup::sorted_reads(&[0, 1, 2], &scores, SortReread::Read(&same), sort, false)
+            .unwrap();
     assert_eq!(groups, vec![vec![0, 2], vec![1]]);
     let reads_of = |ids: &[(u32, crate::seqid::ParsedSeqId)], alignments: usize| {
         let reading = crate::report::pairwise::PairwiseReading {
@@ -1331,7 +1337,15 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
         let rows = rows.iter().map(|row| (row.hit.s_idx, row));
         let scores = |row: &&PairwiseHit| super::super::hit_sort::HspScores::of(row);
         let none = |_: u32, _: u32| false;
-        QueryGroup::read_order(rows, scores, (none, none), ids, reading, false, None)
+        QueryGroup::read_order(
+            rows,
+            scores,
+            (none, none),
+            SortReread::Read(ids),
+            reading,
+            false,
+            None,
+        )
     };
     let reads = reads_of(&same, 1);
     assert_eq!(reads.hits, vec![vec![0, 2], vec![1]]);
@@ -1368,7 +1382,11 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
         &[],
         (|_, _| false, joins_0_2),
         sort,
-        (false, crate::report::hit_sort::GivenScores::NONE, &[]),
+        (
+            false,
+            crate::report::hit_sort::GivenScores::NONE,
+            SortReread::BY_SUBJECTS,
+        ),
     );
     assert_eq!(rejoined.unwrap().subject_hit_indices[&0], vec![0, 2]);
     // Without a sort nothing is read again.
@@ -1377,7 +1395,11 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
         &[],
         (joins_0_2, joins_0_2),
         Default::default(),
-        (false, crate::report::hit_sort::GivenScores::NONE, &same),
+        (
+            false,
+            crate::report::hit_sort::GivenScores::NONE,
+            SortReread::Read(&same),
+        ),
     );
     assert_eq!(unsorted.unwrap().subject_order, vec![0, 1, 2]);
 }
@@ -1424,7 +1446,11 @@ fn a_sort_that_puts_an_hsp_after_one_whose_id_it_does_not_match_splits_the_hit()
         &[],
         (none, none),
         sort,
-        (false, crate::report::hit_sort::GivenScores::NONE, &ids),
+        (
+            false,
+            crate::report::hit_sort::GivenScores::NONE,
+            SortReread::Read(&ids),
+        ),
     )
     .unwrap();
     let order = group.subject_order.clone();
@@ -1445,7 +1471,8 @@ fn a_sort_that_puts_an_hsp_after_one_whose_id_it_does_not_match_splits_the_hit()
         .iter()
         .map(super::super::hit_sort::HspScores::of)
         .collect();
-    let (groups, _) = QueryGroup::sorted_reads(&[0, 0, 0], &scores, &ids, sort, false).unwrap();
+    let (groups, _) =
+        QueryGroup::sorted_reads(&[0, 0, 0], &scores, SortReread::Read(&ids), sort, false).unwrap();
     assert_eq!(groups, vec![vec![0], vec![2, 1]]);
     let reading = crate::report::pairwise::PairwiseReading {
         sort,
@@ -1458,7 +1485,15 @@ fn a_sort_that_puts_an_hsp_after_one_whose_id_it_does_not_match_splits_the_hit()
         let rows = rows.iter().map(|row| (row.hit.s_idx, row));
         let scores = |row: &&PairwiseHit| super::super::hit_sort::HspScores::of(row);
         let none = |_: u32, _: u32| false;
-        QueryGroup::read_order(rows, scores, (none, none), ids, reading, false, None)
+        QueryGroup::read_order(
+            rows,
+            scores,
+            (none, none),
+            SortReread::Read(ids),
+            reading,
+            false,
+            None,
+        )
     };
     // Each hit shows the subject: a split hit repeats it.
     let reads = reads_of(&ids);
@@ -1470,7 +1505,11 @@ fn a_sort_that_puts_an_hsp_after_one_whose_id_it_does_not_match_splits_the_hit()
         &[],
         (none, none),
         sort,
-        (false, crate::report::hit_sort::GivenScores::NONE, &[]),
+        (
+            false,
+            crate::report::hit_sort::GivenScores::NONE,
+            SortReread::BY_SUBJECTS,
+        ),
     );
     assert_eq!(search.unwrap().subject_order, vec![0]);
     assert_eq!(reads_of(&[]).hits, vec![vec![0]]);

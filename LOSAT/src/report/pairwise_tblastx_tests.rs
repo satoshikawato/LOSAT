@@ -1869,6 +1869,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
         strandless_query_rows: Vec::new(),
         unlettered_segments: Vec::new(),
         seq_align_ids: Vec::new(),
+        sorted_hits_stand: false,
         rows_nucleotide: None,
     };
     let gapped_k = [0.041, 0.047, 0.041, 0.041];

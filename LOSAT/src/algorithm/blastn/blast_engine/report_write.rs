@@ -140,7 +140,11 @@ pub(super) fn refuse_pairwise_reports(
                 sort,
                 report.num_alignments,
                 q_idx,
-                (&rows, crate::report::hit_sort::GivenScores::NONE, &[]),
+                (
+                    &rows,
+                    crate::report::hit_sort::GivenScores::NONE,
+                    crate::report::x_pairwise_par::SortReread::BY_SUBJECTS,
+                ),
                 subject_titles,
                 report.database_parsed,
                 is_query,

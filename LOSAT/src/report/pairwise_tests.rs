@@ -1,4 +1,5 @@
 use super::*;
+use crate::report::x_pairwise_par::SortReread;
 
 // No NCBI counterpart: the size of LOSAT's record of an outfmt 0 HSP, one per reported HSP
 // until the report is written. It is not larger than on dev ed9178f49 (376 bytes on 64-bit
@@ -3219,7 +3220,11 @@ fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
         blastp_report_group(
             (view.report_sort(sort), false),
             0,
-            (&rows, crate::report::hit_sort::GivenScores::NONE, &[]),
+            (
+                &rows,
+                crate::report::hit_sort::GivenScores::NONE,
+                SortReread::BY_SUBJECTS,
+            ),
             &titles,
             crate::report::db_subject::rank_search_joins(parsed),
         )
@@ -3236,7 +3241,11 @@ fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
             sort,
             num_alignments,
             0,
-            (&rows, crate::report::hit_sort::GivenScores::NONE, &[]),
+            (
+                &rows,
+                crate::report::hit_sort::GivenScores::NONE,
+                SortReread::BY_SUBJECTS,
+            ),
             &titles,
             (parsed, FoundRecords::default()),
         )
@@ -3281,10 +3290,16 @@ fn the_modelled_section_group_sorts_by_the_seq_scores_that_sorthits_3_compares()
             seq_scores: seq,
             row_ranges: &[],
         };
-        blastp_report_group((sort, false), 0, (&rows, given, &[]), &titles, (none, none))
-            .expect("hits")
-            .aligned(3)
-            .to_vec()
+        blastp_report_group(
+            (sort, false),
+            0,
+            (&rows, given, SortReread::BY_SUBJECTS),
+            &titles,
+            (none, none),
+        )
+        .expect("hits")
+        .aligned(3)
+        .to_vec()
     };
     let seq = [(0, [-1.0, 10.0]), (1, [-1.0, 50.0]), (2, [-1.0, 90.0])];
     assert_eq!(order(&seq), [2, 1, 0]);
@@ -3331,7 +3346,11 @@ fn the_modelled_section_group_reads_its_hits_again_by_the_seq_align_ids() {
     let joined = blastp_report_group(
         (sort, false),
         0,
-        (&rows, crate::report::hit_sort::GivenScores::NONE, &ids),
+        (
+            &rows,
+            crate::report::hit_sort::GivenScores::NONE,
+            SortReread::Read(&ids),
+        ),
         &titles,
         (none, none),
     )
@@ -3341,7 +3360,11 @@ fn the_modelled_section_group_reads_its_hits_again_by_the_seq_align_ids() {
     let apart = blastp_report_group(
         (sort, false),
         0,
-        (&rows, crate::report::hit_sort::GivenScores::NONE, &[]),
+        (
+            &rows,
+            crate::report::hit_sort::GivenScores::NONE,
+            SortReread::BY_SUBJECTS,
+        ),
         &titles,
         (none, none),
     )
@@ -3383,10 +3406,16 @@ fn the_modelled_section_group_sorts_by_the_row_ranges_an_archive_stores() {
             seq_scores: &[],
             row_ranges: ranges,
         };
-        blastp_report_group((sort, false), 0, (&rows, given, &[]), &titles, (none, none))
-            .expect("hits")
-            .aligned(3)
-            .to_vec()
+        blastp_report_group(
+            (sort, false),
+            0,
+            (&rows, given, SortReread::BY_SUBJECTS),
+            &titles,
+            (none, none),
+        )
+        .expect("hits")
+        .aligned(3)
+        .to_vec()
     };
     let own = order(&[]);
     assert_ne!(own[0], 1);
@@ -3468,7 +3497,11 @@ fn the_crash_models_read_the_found_record_in_a_subjects_place() {
             sort,
             2,
             0,
-            (&rows, crate::report::hit_sort::GivenScores::NONE, &[]),
+            (
+                &rows,
+                crate::report::hit_sort::GivenScores::NONE,
+                SortReread::BY_SUBJECTS,
+            ),
             &titles,
             (&parsed, found),
         )
@@ -3554,7 +3587,11 @@ fn blastn_sections_read_the_found_record_in_a_subjects_place() {
         let group = blastp_report_group(
             (view.report_sort(sort), false),
             0,
-            (&rows, crate::report::hit_sort::GivenScores::NONE, &[]),
+            (
+                &rows,
+                crate::report::hit_sort::GivenScores::NONE,
+                SortReread::BY_SUBJECTS,
+            ),
             &titles,
             crate::report::db_subject::rank_search_joins(&parsed),
         )
@@ -3569,7 +3606,11 @@ fn blastn_sections_read_the_found_record_in_a_subjects_place() {
             sort,
             1,
             0,
-            (&rows, crate::report::hit_sort::GivenScores::NONE, &[]),
+            (
+                &rows,
+                crate::report::hit_sort::GivenScores::NONE,
+                SortReread::BY_SUBJECTS,
+            ),
             &titles,
             &parsed,
             is_query,

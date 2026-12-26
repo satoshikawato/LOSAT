@@ -118,16 +118,18 @@ pub struct PairwiseConfig {
     /// (`seq_align_ids_match`). NCBI's alignment display asks whether each alignment's id
     /// `Match`es that of the alignment it showed last (`x_pairwise_par::QueryGroup::heading`'s
     /// `continued`), and after a sort whether two runs that it puts next to each other are one
-    /// hit (`x_pairwise_par::hit_continues`): `blast_formatter` gives them for a query where a
-    /// run of its Seq-aligns has an id that can `Match` one of an earlier run (a later,
-    /// non-adjacent run of a subject of an archive, each its own subject), for each query under
-    /// `-sorthits` or `-sorthsps` above 0 (where none is given, the subjects' `joins` decide,
-    /// which would join two runs of one sequence under ids that do not `Match`), and for a query
-    /// where a Seq-align's id is another text than its subject's (`AlignIds`: NCBI's line in
-    /// place of each alignment names its Seq-align's own id). Empty for its other queries and
-    /// for every search, where no subject continues another and each subject's id is its
-    /// Seq-aligns'.
+    /// hit (`reread`): `blast_formatter` gives them for a query where a run of its Seq-aligns has
+    /// an id that can `Match` one of an earlier run (a later, non-adjacent run of a subject of an
+    /// archive, each its own subject), and for a query where a Seq-align's id is another text
+    /// than its subject's (`AlignIds`: NCBI's line in place of each alignment names its
+    /// Seq-align's own id). Empty for its other queries and for every search, where no subject
+    /// continues another and each subject's id is its Seq-aligns'.
     pub(crate) seq_align_ids: Vec<(u32, crate::seqid::ParsedSeqId)>,
+    /// Whether a sort's hits of the query stand as they are (`SortReread::Stands`):
+    /// `blast_formatter`'s queries whose ids join and part none (`IdMatches::regroup`). False for
+    /// every search, whose hits are read again by the subjects (`QuerySections::rejoins`), which
+    /// would join two of `blast_formatter`'s runs of one sequence under ids that do not `Match`.
+    pub(crate) sorted_hits_stand: bool,
     /// Whether the rows of the HSPs are nucleotide rows of an untranslated query (BLASTN's
     /// segments and strands), where NCBI's display of the HSPs (the flags of the program of
     /// `program`: `nucleotide_display`) is not the program of the rows: `blast_formatter` shows
@@ -177,6 +179,7 @@ impl Default for PairwiseConfig {
             strandless_query_rows: Vec::new(),
             unlettered_segments: Vec::new(),
             seq_align_ids: Vec::new(),
+            sorted_hits_stand: false,
             rows_nucleotide: None,
         }
     }
@@ -218,6 +221,16 @@ impl PairwiseConfig {
     /// has none.
     pub(crate) fn seq_align_ids_match(&self, a: HspIndex, b: HspIndex) -> bool {
         seq_align_ids_match(&self.seq_align_ids, a, b)
+    }
+
+    /// How the query's hits are read again after a sort (`QuerySections::reread`).
+    pub(crate) fn reread(&self) -> super::x_pairwise_par::SortReread<'_> {
+        use super::x_pairwise_par::SortReread;
+        if self.sorted_hits_stand {
+            SortReread::Stands
+        } else {
+            SortReread::Read(&self.seq_align_ids)
+        }
     }
 
     /// Whether the `-html` registry's read throws (`html_ids::id_url`): each heading's id links
@@ -4754,7 +4767,11 @@ pub(crate) fn blastp_section_aborts(
         sort,
         num_alignments,
         q_idx,
-        (rows, super::hit_sort::GivenScores::NONE, &[]),
+        (
+            rows,
+            super::hit_sort::GivenScores::NONE,
+            super::x_pairwise_par::SortReread::BY_SUBJECTS,
+        ),
         subject_titles,
         parsed,
         &is_query,
@@ -5081,12 +5098,12 @@ pub(crate) fn archive_section_hsps(
 /// The rows of the call's hits that a model of a report reads (`blastp_report_group`), in the
 /// final order, with what an archive's writer sorts and reads them by (none of either for a
 /// search's): the values that the sorts read of an archive's Seq-aligns
-/// (`PairwiseConfig::given_scores`) and the Seq-align ids by which the hits are read again after a
-/// sort (`PairwiseConfig::seq_align_ids`).
+/// (`PairwiseConfig::given_scores`) and how the hits are read again after a sort
+/// (`PairwiseConfig::reread`).
 pub(crate) type ReportRows<'r> = (
     &'r [PairwiseHit],
     super::hit_sort::GivenScores<'r>,
-    &'r [(u32, crate::seqid::ParsedSeqId)],
+    super::x_pairwise_par::SortReread<'r>,
 );
 
 /// The group of query `q_idx` of a report (`QueryGroup::sorted`, which `for_sections` also
@@ -5094,12 +5111,11 @@ pub(crate) type ReportRows<'r> = (
 /// of the call's hits (`ReportRows`, as the writer's): its subjects grouped by `joins` (copies of a
 /// database record, `QuerySections::joins`), sorted by `sort` (`PairwiseConfig::sort`; with
 /// `tblastx`, TBLASTX's alignment lengths in nucleotides, `QuerySections::sort`) and read again as
-/// hits after the sort by the Seq-align ids where given, else by `rejoins`
-/// (`QuerySections::rejoins`). `None` for a query without hits.
+/// hits after the sort (`reread`, `rejoins`: `QuerySections::rejoins`). `None` for a query without hits.
 fn blastp_report_group<'h>(
     (sort, tblastx): (super::hit_sort::ReportSort, bool),
     q_idx: usize,
-    (rows, given, seq_align_ids): ReportRows<'h>,
+    (rows, given, reread): ReportRows<'h>,
     subject_titles: &[Arc<[u8]>],
     joins: (impl Fn(u32, u32) -> bool, impl Fn(u32, u32) -> bool),
 ) -> Option<super::x_pairwise_par::QueryGroup<'h>> {
@@ -5113,7 +5129,7 @@ fn blastp_report_group<'h>(
         subject_titles,
         joins,
         sort,
-        (tblastx, given, seq_align_ids),
+        (tblastx, given, reread),
     )
 }
 
@@ -5144,7 +5160,11 @@ pub(crate) fn blastp_described_subjects(
     blastp_report_group(
         (sort, tblastx),
         q_idx,
-        (rows, super::hit_sort::GivenScores::NONE, &[]),
+        (
+            rows,
+            super::hit_sort::GivenScores::NONE,
+            super::x_pairwise_par::SortReread::BY_SUBJECTS,
+        ),
         &[],
         joins,
     )
@@ -5198,8 +5218,8 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         self.config.given_scores()
     }
 
-    fn seq_align_ids(&self) -> &[(u32, crate::seqid::ParsedSeqId)] {
-        &self.config.seq_align_ids
+    fn reread(&self) -> super::x_pairwise_par::SortReread<'_> {
+        self.config.reread()
     }
 
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
@@ -6984,8 +7004,8 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         self.config.given_scores()
     }
 
-    fn seq_align_ids(&self) -> &[(u32, crate::seqid::ParsedSeqId)] {
-        &self.config.seq_align_ids
+    fn reread(&self) -> super::x_pairwise_par::SortReread<'_> {
+        self.config.reread()
     }
 
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
@@ -7869,8 +7889,8 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         self.config.given_scores()
     }
 
-    fn seq_align_ids(&self) -> &[(u32, crate::seqid::ParsedSeqId)] {
-        &self.config.seq_align_ids
+    fn reread(&self) -> super::x_pairwise_par::SortReread<'_> {
+        self.config.reread()
     }
 
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
@@ -8242,8 +8262,8 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         self.config.given_scores()
     }
 
-    fn seq_align_ids(&self) -> &[(u32, crate::seqid::ParsedSeqId)] {
-        &self.config.seq_align_ids
+    fn reread(&self) -> super::x_pairwise_par::SortReread<'_> {
+        self.config.reread()
     }
 
     // The subjects' hits; a copy of one record, or a `-subject` record whose Seq-align id
@@ -8939,8 +8959,8 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
         self.config.given_scores()
     }
 
-    fn seq_align_ids(&self) -> &[(u32, crate::seqid::ParsedSeqId)] {
-        &self.config.seq_align_ids
+    fn reread(&self) -> super::x_pairwise_par::SortReread<'_> {
+        self.config.reread()
     }
 
     // A copy of one record of the database, or a `-subject` record whose Seq-align id matches,

@@ -597,49 +597,32 @@ impl<'h> QueryGroup<'h> {
                 |previous, s_idx| sections.rejoins(previous, s_idx),
             ),
             sort,
-            (tblastx, sections.given_scores(), sections.seq_align_ids()),
+            (tblastx, sections.given_scores(), sections.reread()),
         )
     }
 
     /// The group of `query_hits` grouped by `joins` (`new`), sorted by `sort` (`sort`) and its
-    /// hits read again after the sort (`read_sorted_hits`, `regroup`, by the Seq-align ids
-    /// `seq_align_ids` where given, else by `rejoins`, `QuerySections::rejoins`): the one place
+    /// hits read again after the sort (`SortReread::read`, `regroup`, as `reread` says, by the
+    /// subjects by `rejoins`, `QuerySections::rejoins`): the one place
     /// where the writer's grouping and order of one query's subjects are built, for the report
     /// itself (`for_sections`) and for what is decided before it is written (the described subjects
     /// of every program's refusals, `pairwise::blastp_described_subjects`), so that the refusal
     /// model cannot drift from the report. `given`: what an archive gives of the HSPs that the
-    /// sorts read (`QuerySections::given_scores`); `seq_align_ids`: those of
-    /// `QuerySections::seq_align_ids`.
+    /// sorts read (`QuerySections::given_scores`); `reread`: `QuerySections::reread`.
     pub(crate) fn sorted(
         query_hits: &[(HspIndex, &'h PairwiseHit)],
         subject_titles: &[Arc<[u8]>],
         (joins, rejoins): (impl Fn(u32, u32) -> bool, impl Fn(u32, u32) -> bool),
         sort: super::hit_sort::ReportSort,
-        (tblastx, given, seq_align_ids): (
-            bool,
-            super::hit_sort::GivenScores<'_>,
-            &[(u32, crate::seqid::ParsedSeqId)],
-        ),
+        (tblastx, given, reread): (bool, super::hit_sort::GivenScores<'_>, SortReread<'_>),
     ) -> Option<Self> {
         let mut group = Self::new(query_hits, subject_titles, &joins)?;
         if group.sort(sort, tblastx, given) {
             let (hits, indices) = (&group.subject_hits, &group.subject_hit_indices);
             // HSP `k` of hit `key`: its own subject and its index in the query's hits.
             let hsp = |key: HitKey, k: usize| (hits[&key][k].hit.s_idx, indices[&key][k]);
-            if let Some(read) = read_sorted_hits(
-                &group.subject_order,
-                |key| hits[&key].len(),
-                |(before, b), (key, k)| {
-                    let same_group = before == key;
-                    hit_continues(
-                        seq_align_ids,
-                        same_group,
-                        hsp(before, b),
-                        hsp(key, k),
-                        &rejoins,
-                    )
-                },
-            ) {
+            let len = |key: HitKey| hits[&key].len();
+            if let Some(read) = reread.read(&group.subject_order, len, hsp, rejoins) {
                 group.regroup(&read);
             }
             // The sort puts each hit's HSPs in its order, regrouped or not.
@@ -749,8 +732,8 @@ impl<'h> QueryGroup<'h> {
     /// `s_idxs` (each one's subject, in the order of the rows: `blast_formatter`'s runs, which
     /// are the writer's groups, `refuse_writer_groups`) with their values `scores`, grouped by
     /// subject, sorted as [`Self::sort`] sorts them (`sort`, `tblastx`) and read again as hits
-    /// as [`Self::sorted`] does (`read_sorted_hits`, `hit_continues` of the writer's Seq-align ids
-    /// `seq_align_ids`, `PairwiseConfig::seq_align_ids`, by HSP index into `s_idxs`), as
+    /// as [`Self::sorted`] does (`reread`, `SortReread::read` of the writer's Seq-align ids by HSP index into
+    /// `s_idxs`), as
     /// the hits in their order, each the indices of its HSPs (into `s_idxs`) in their order, and
     /// the first HSP of which the sort read what does not read (its alignment
     /// length while it is unconverted, or the range of a row that does not read), with what it
@@ -758,7 +741,7 @@ impl<'h> QueryGroup<'h> {
     pub(crate) fn sorted_reads(
         s_idxs: &[u32],
         scores: &[super::hit_sort::HspScores],
-        seq_align_ids: &[(u32, crate::seqid::ParsedSeqId)],
+        reread: SortReread<'_>,
         sort: super::hit_sort::ReportSort,
         tblastx: bool,
     ) -> Option<(
@@ -787,18 +770,16 @@ impl<'h> QueryGroup<'h> {
                 (order[group], hsps)
             })
             .collect();
-        let read = read_sorted_hits(
+        let read = reread.read(
             &sorted_order,
             |group| sorted_hsps[&group].len(),
-            |(before, b), (group, k)| {
-                let (previous, next) = (sorted_hsps[&before][b], sorted_hsps[&group][k]);
-                let ends = ((s_idxs[previous], previous), (s_idxs[next], next));
-                // No subjects' `joins` (the searches' fallback): only `blast_formatter`'s models
-                // ask, whose planned queries all give their ids under a sort (a Seq-align whose
-                // id does not read ends the query before its plan); `front_global`, which
-                // gives none, reads only the first HSP, which no hit read again moves.
-                hit_continues(seq_align_ids, before == group, ends.0, ends.1, |_, _| false)
+            |group, k| {
+                let at = sorted_hsps[&group][k];
+                (s_idxs[at], at)
             },
+            // No subjects' `rejoins` (the searches'): only `blast_formatter`'s models ask, whose
+            // plan says how each query's hits are read again (`IdMatches`).
+            |_, _| false,
         );
         let groups = match read {
             Some(read) => read
@@ -834,9 +815,9 @@ impl<'h> QueryGroup<'h> {
     /// order of `-sorthits` and `-sorthsps` (`reading.sort`, TBLASTX's `tblastx`) as
     /// [`Self::sort`] puts them, by the same `sort_query_hits` of the HSPs' values (`scores`, read
     /// only where the sort sorts: the row's `HspScores::of`), and read again as hits as
-    /// [`Self::sorted`] does (`read_sorted_hits`, `hit_continues` of the writer's Seq-align ids
-    /// `seq_align_ids`, by the HSPs' places in `hits`, else of `rejoins`, the writer's
-    /// `QuerySections::rejoins`); of those hits, the
+    /// [`Self::sorted`] does (`reread`, `SortReread::read` of the writer's Seq-align ids by the
+    /// HSPs' places in `hits`, or of `rejoins`, the writer's `QuerySections::rejoins`); of those
+    /// hits, the
     /// description
     /// lines show those of `described_subjects` (the counts of `reading.shown`; `found_before`:
     /// psiblast's previous round's set, its two-part table), the alignments the first ones
@@ -850,7 +831,7 @@ impl<'h> QueryGroup<'h> {
         hits: impl IntoIterator<Item = (u32, T)>,
         scores: impl Fn(&T) -> super::hit_sort::HspScores,
         (joins, rejoins): (impl Fn(u32, u32) -> bool, impl Fn(u32, u32) -> bool),
-        seq_align_ids: &[(u32, crate::seqid::ParsedSeqId)],
+        reread: SortReread<'_>,
         reading: super::pairwise::PairwiseReading,
         tblastx: bool,
         found_before: Option<&[bool]>,
@@ -888,14 +869,8 @@ impl<'h> QueryGroup<'h> {
                 }
             }
             order = sorted.hits.iter().map(|&group| order[group]).collect();
-            let read = read_sorted_hits(
-                &order,
-                |shown| grouped[&shown].len(),
-                |(before, b), (shown, k)| {
-                    let (previous, next) = (grouped[&before][b], grouped[&shown][k]);
-                    hit_continues(seq_align_ids, before == shown, previous, next, &rejoins)
-                },
-            );
+            let len = |shown: u32| grouped[&shown].len();
+            let read = reread.read(&order, len, |shown, k| grouped[&shown][k], rejoins);
             if let Some(read) = read {
                 // The hits by their places in the order, each with its HSPs and the subjects of
                 // its parts that it shows (a hit that the sort split shows its subject again).
@@ -966,7 +941,11 @@ pub(crate) fn writer_reads(
         &titles,
         joins,
         reading.sort,
-        (tblastx, super::hit_sort::GivenScores::NONE, &[]),
+        (
+            tblastx,
+            super::hit_sort::GivenScores::NONE,
+            SortReread::BY_SUBJECTS,
+        ),
     ) else {
         return Default::default();
     };
@@ -1181,10 +1160,46 @@ pub(crate) fn read_sorted_hits<K: Copy>(
     regrouped.then_some(hits)
 }
 
+/// How one query's hits are read again after a sort (`QueryGroup::sorted` and the models of its
+/// reads).
+#[derive(Clone, Copy)]
+pub(crate) enum SortReread<'a> {
+    /// Each HSP is compared with the one before it (`hit_continues`): by these Seq-align ids
+    /// (`PairwiseConfig::seq_align_ids`), or where there are none by the subjects' `rejoins`.
+    Read(&'a [(u32, crate::seqid::ParsedSeqId)]),
+    /// The sort's hits stand as they are: whatever order the sort gives them, reading them again
+    /// by the Seq-align ids joins and parts none (`blast_formatter`'s plan,
+    /// `IdMatches::regroup`), so nothing is compared.
+    Stands,
+}
+
+impl SortReread<'_> {
+    /// Every search's: by the subjects' `rejoins`.
+    pub(crate) const BY_SUBJECTS: Self = Self::Read(&[]);
+
+    /// `read_sorted_hits` of the groups `order`, whose HSPs are compared as `self` says: `hsp`
+    /// gives the subject of a group's HSP `k` and its index in the query's hits.
+    fn read<K: Copy + PartialEq>(
+        self,
+        order: &[K],
+        len: impl Fn(K) -> usize,
+        hsp: impl Fn(K, usize) -> (u32, HspIndex),
+        rejoins: impl Fn(u32, u32) -> bool,
+    ) -> Option<Vec<SortedHit<K>>> {
+        let Self::Read(ids) = self else {
+            return None;
+        };
+        read_sorted_hits(order, len, |(before, b), (group, k)| {
+            let same_group = before == group;
+            hit_continues(ids, same_group, hsp(before, b), hsp(group, k), &rejoins)
+        })
+    }
+}
+
 /// Whether HSP `next` of subject `s_idx` continues the hit whose last HSP is `previous` of
 /// subject `before` where a sort puts them next to each other (`read_sorted_hits`): their
 /// Seq-align ids `Match` (`pairwise::seq_align_ids_match`) where the report gives the ids of its
-/// HSPs (`QuerySections::seq_align_ids`: `blast_formatter`'s, whose subjects are its runs, two
+/// HSPs (`PairwiseConfig::seq_align_ids`: `blast_formatter`'s, whose subjects are its runs, two
 /// runs of one sequence under ids that do not `Match` two hits, and one run whose ids `Match`
 /// only in a chain, `X.1`, `X`, `X.2`, two where the sort puts `X.2` after `X.1`), else HSPs of
 /// one group (`same_group`) or the subjects' `rejoins` (a search's `QuerySections::rejoins`: the
@@ -1251,8 +1266,7 @@ pub(crate) trait QuerySections: Sync {
 
     /// Whether the HSPs of subject `s_idx` that a sort puts right after those of subject
     /// `previous` continue `previous`'s hit when the sorted hits are read again
-    /// (`QueryGroup::sorted`, `hit_continues`) and the report gives no Seq-align ids
-    /// (`seq_align_ids`): a search's subjects whose Seq-align ids match
+    /// (`QueryGroup::sorted`, `hit_continues`) by the subjects (`reread`): a search's subjects whose Seq-align ids match
     /// (`report::db_subject::rank_search_joins`); `joins` by default.
     fn rejoins(&self, previous: u32, s_idx: u32) -> bool {
         self.joins(previous, s_idx)
@@ -1271,11 +1285,10 @@ pub(crate) trait QuerySections: Sync {
         super::hit_sort::GivenScores::NONE
     }
 
-    /// The Seq-align ids of the query's HSPs (`PairwiseConfig::seq_align_ids`), by which the
-    /// hits are read again after a sort (`QueryGroup::sorted`, `hit_continues`); none by default
-    /// (the subjects' `joins` then decide).
-    fn seq_align_ids(&self) -> &[(u32, crate::seqid::ParsedSeqId)] {
-        &[]
+    /// How the query's hits are read again after a sort (`QueryGroup::sorted`,
+    /// `PairwiseConfig::reread`); by the subjects' `rejoins` by default.
+    fn reread(&self) -> SortReread<'_> {
+        SortReread::BY_SUBJECTS
     }
 
     /// `\n\n`, the query's header, then "No hits found" and the query's footer (`group` is

@@ -697,7 +697,7 @@ pub(super) fn pairwise_read_order<'p>(
         hits,
         |scores| *scores,
         crate::report::db_subject::search_joins(&parsed),
-        &[],
+        crate::report::x_pairwise_par::SortReread::BY_SUBJECTS,
         reading,
         false,
         None,

@@ -119,7 +119,7 @@ impl SubjectScores {
                 (
                     report.tblastx,
                     crate::report::hit_sort::GivenScores::NONE,
-                    &[],
+                    crate::report::x_pairwise_par::SortReread::BY_SUBJECTS,
                 ),
             ) else {
                 continue;

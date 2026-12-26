@@ -2414,7 +2414,7 @@ pub(super) fn pairwise_read_order<'p>(
             crate::algorithm::blastn::left_of_query::blastn_hsp_scores(hsp, offset, ungapped)
         },
         crate::report::db_subject::search_joins(&parsed),
-        &[],
+        crate::report::x_pairwise_par::SortReread::BY_SUBJECTS,
         reading,
         false,
         None,

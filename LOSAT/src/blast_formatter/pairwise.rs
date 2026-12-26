@@ -27,10 +27,10 @@ use rustc_hash::FxHashSet;
 
 use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
-    database_load, formatter_matrix, load_texts_of, prefetch_object, read_bioseq, read_bioseq_map,
-    row_keys, BioseqKey, BioseqRecords, LetterCache, LetterEnd, LoadsAt, ObjectInputs, QueryEntry,
-    QueryLetters, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs, SubjectRead, SubjectSource,
-    Subjects, TitlesRead,
+    database_load, formatter_matrix, load_texts_of, prefetch_object, prefetches, read_bioseq,
+    read_bioseq_map, row_keys, BioseqKey, BioseqRecords, LetterCache, LetterEnd, LoadsAt,
+    ObjectInputs, QueryEntry, QueryLetters, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs,
+    SubjectRead, SubjectSource, Subjects, TitlesRead,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -1053,7 +1053,7 @@ pub(super) fn print_object(
     // `read_bioseq_map`.)
     let prefetches = prefetch_limit
         .as_ref()
-        .is_ok_and(|limit| scope.prefetches(*limit, sets));
+        .is_ok_and(|limit| prefetches(&mut scope, *limit, sets));
     let prefetch = prefetches
         .then(|| prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None))
         .transpose()?
@@ -1446,9 +1446,13 @@ pub(super) fn print_object(
         let ids_shared = matching.take();
         let query_length = lookups.entry(&queries, block).length;
         let how = ((view, ids_shared, described), query_length, formatting);
-        let subjects_found = (&subjects, scope.at_reads());
         let hits_shown = (&runs[..], &run_ids[..], &joined);
-        let (held_in_hits, refusal) = hits_as_shown(hits_shown, subjects_found, sort_inputs, how);
+        let (held_in_hits, refusal) = hits_as_shown(
+            hits_shown,
+            (&mut subjects, inputs, &scope),
+            (sort_inputs, &planned[..]),
+            how,
+        );
         // As every error of the plan: the deferred tables before it first (NCBI's table of
         // this query and of the earlier ones comes before the rows or the sort's joins).
         if held_in_hits || refusal.is_err() {
@@ -3102,13 +3106,19 @@ fn write_query_range(
 /// `hits_of_one_subject` of one query's plan (its hits' sources and own Seq-align ids, and the
 /// Bioseqs joined to them), then `refuse_another_line_in_hits`: under a sort its hits are in the
 /// order of `sorted_order`, and the join of two is the one that `sorted_join_shows` finds.
-/// Without the prefetch (`at_reads`, `ScopeBioseqs::at_reads`) a subject in two hits is refused
+/// Without the prefetch (`OwnHandleFinds::at_reads`) a subject in two hits is refused
 /// also where the report does not show both (row `d75_jh2_1sh1d1a1_np`): the hit that is not
-/// shown is not looked up, and another id may find another Bioseq for the one that is.
-fn hits_as_shown(
+/// shown is not looked up, and another id may find another Bioseq for the one that is. There the
+/// join test asks what holds an id in the order of the sort, after the queries `planned` before
+/// (`Subjects::unheld_at_reads`; rows `d75_u1_1sh1d0a2_np` to `d75_u2_1sh1d0a2_np`).
+fn hits_as_shown<'db>(
     (runs, run_ids, joined): (&[u32], &[&ParsedSeqId], &JoinedBioseqs<'_>),
-    (subjects, at_reads): (&Subjects<'_>, bool),
-    inputs: SortInputs<'_, '_>,
+    (subjects, object, scope): (
+        &mut Subjects<'db>,
+        &ObjectInputs<'db>,
+        &ScopeBioseqs<'_, '_>,
+    ),
+    (inputs, planned): (SortInputs<'_, '_>, &[PlannedQuery<'_>]),
     ((view, ids_shared, described), query_length, formatting): (
         (PairwiseView, bool, usize),
         i64,
@@ -3119,11 +3129,36 @@ fn hits_as_shown(
     let anchored = view != PairwiseView::Pairwise;
     let views = (view, inputs.sort);
     let hits = (runs, joined);
+    let at_reads = scope.own_finds.at_reads;
+    let unheld = (at_reads && anchored && ids_shared && inputs.sort.sorts())
+        .then(|| {
+            let subject_id = |align: &ReadAlign<'_>| align.seq_id(1).ok().cloned();
+            subjects.unheld_at_reads(
+                (object, scope),
+                planned
+                    .iter()
+                    .flat_map(|query| &query.aligns)
+                    .filter_map(subject_id),
+                || {
+                    let order = sorted_order(inputs).unwrap_or_default();
+                    let reads = order.into_iter().flatten();
+                    reads
+                        .filter_map(|at| subject_id(&inputs.aligns[at]))
+                        .collect()
+                },
+            )
+        })
+        .flatten();
+    let subjects = &*subjects;
     let sorted = || {
         let groups = sorted_order(inputs)?;
         let join = ids_shared
             && sorted_join_shows(&groups, inputs, (shown, query_length), |id| {
-                !anchored || subjects.surely_held(id, at_reads)
+                !anchored
+                    || match &unheld {
+                        Some(unheld) => !unheld.contains(id),
+                        None => !subjects.finds_no_bioseq(id),
+                    }
             });
         let order = groups
             .iter()

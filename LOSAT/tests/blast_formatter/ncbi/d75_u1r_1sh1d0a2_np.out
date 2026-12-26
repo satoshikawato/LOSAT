@@ -1,0 +1,56 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: d75_lc
+           2 sequences; 621 total letters
+
+
+
+Query= q1 q
+
+Length=200
+
+
+
+Query_1  1    GAGGGTGCTTCAGAGTATGTATACCACTGGGTAGGATACGGCGGAGGGCACGTCAATACG  60
+AbC1     72   T.CCACTGGGT..GA..C.GCGGAGGGCAC..CAATACG.TTCA.T.C.CTACTGCATGC  131
+AbC1     72   T.CCACTGGGT..GA..C.GCGGAGGGCAC..CAATACG.TTCA.T.C.CTACTGCATGC  131
+
+Query_1  61   GTTCAATGCCCTACTGCATGCTCTTGTGGTTCATCTGCATGGAGAGGGTGGGCATGGGTG  120
+AbC1     132  TC.TGTG.TT.AT.......GAGAG.GT.GG...GG.TGG..GTGCT.GCCCGTGATC..  191
+AbC1     132  TC.TGTG.TT.AT.......GAGAG.GT.GG...GG.TGG..GTGCT.GCCCGTGATC..  191
+
+Query_1  121  GGGGTGCTGGCCCGTGATCTGGACCTCCCATCCACAGCTCATTGTACCGAGTGTAGAGAG  180
+AbC1     192  .ACC.C.CAT..ACA.C..ATTGTAC.GAG.GT.G..AGGGGCT.GT.CTTCCAGATAGC  251
+AbC1     192  .ACC.C.CAT..ACA.C..ATTGTAC.GAG.GT.G..AGGGGCT.GT.CTTCCAGATAGC  251
+
+Query_1  181  GGGCTTGTCCTTCCAGATAG  200
+AbC1     252  .TTTC...TTCGGTGT.GGT  271
+AbC1     252  .TTTC...TTCGGTGT.GGT  271
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 114190
+
+
+  Database: d75_lc
+    Posted date:  Dec 26, 2026  10:36 PM
+  Number of letters in database: 621
+  Number of sequences in database:  2
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

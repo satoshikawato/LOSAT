@@ -2319,6 +2319,15 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
     },
+    // Without the prefetch the id that the sort puts first is held, and so is the other text.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_u1r_1sh1d0a2_np",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Examining 5 or more matches",
+        losat_err: "two hits of matching subject ids that the sort",
+    },
     // A subject that no sequence holds as the reference of the SAM records.
     RefusedRow {
         program: "blast_formatter",

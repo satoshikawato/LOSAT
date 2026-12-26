@@ -27,8 +27,8 @@ use super::pairwise::{covered_program, UNCOVERED_PROGRAM};
 use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
-    asks_no_server, object_queries, prefetch_object, row_keys, scope_index, shown_of, BioseqKey,
-    LetterCache, LetterEnd, MadeMaps, ObjectInputs, QueryEntry, QueryIds, QueryLookups,
+    asks_no_server, object_queries, prefetch_object, prefetches, row_keys, scope_index, shown_of,
+    BioseqKey, LetterCache, LetterEnd, MadeMaps, ObjectInputs, QueryEntry, QueryIds, QueryLookups,
     ScopeBioseqs, ScopeInputs, SubjectRead, SubjectSource, Subjects,
 };
 use super::PROGRAM;
@@ -1008,7 +1008,7 @@ impl Document {
         // (`hit_subject`): the prefetch's, then those of each HSP's rows
         // (`LetterCache::read_rows`).
         let mut made = MadeMaps::new(scope.queries.len(), scope.subjects.len());
-        let prefetches = scope.prefetches(prefetch_limit, sets);
+        let prefetches = prefetches(&mut scope, prefetch_limit, sets);
         let prefetch = prefetches
             .then(|| {
                 prefetch_object(

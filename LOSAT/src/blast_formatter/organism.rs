@@ -14,9 +14,9 @@ use anyhow::Result;
 use super::pairwise::{covered_program, PostOut, SinkCell, StreamOut, UNCOVERED_PROGRAM};
 use super::refusals::{Refusal, ORGANISM_FORMAT};
 use super::tabular::{
-    first_read_texts, load_texts_of, object_queries, prefetch_object, refused_in, scope_index,
-    BioseqRecords, LoadsAt, ObjectInputs, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs,
-    SubjectRead, SubjectSource, Subjects, TitlesRead, LOCAL_ELSEWHERE,
+    first_read_texts, load_texts_of, object_queries, prefetch_object, prefetches, refused_in,
+    scope_index, BioseqRecords, LoadsAt, ObjectInputs, QueryLookups, ReportSink, ScopeBioseqs,
+    ScopeInputs, SubjectRead, SubjectSource, Subjects, TitlesRead, LOCAL_ELSEWHERE,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -204,7 +204,7 @@ pub(super) fn print_object(
     // `PRE_FETCH_SEQS_LIMIT` that is no integer ends the run here, before any byte (format 18 has
     // no prolog); `INT_MAX` prefetches as no value does (rows of18_prefetch_max*).
     let prefetch_limit = crate::blastinput::app::prefetch_seqs_limit()?;
-    let prefetches = scope.prefetches(prefetch_limit, sets);
+    let prefetches = prefetches(&mut scope, prefetch_limit, sets);
     let prefetch = prefetches
         .then(|| prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None))
         .transpose()?

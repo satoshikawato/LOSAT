@@ -173,3 +173,6 @@ d75_jh2_1sh1d1a1_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/nb_aba_jh2.asn -outfmt 1 
 d75_g_5_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_g.asn -outfmt 5
 d75_wr_15_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_wr.asn -outfmt 15
 d75_u1_1sh1d0a2_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_u1.asn -outfmt 1 -sorthits 1 -num_descriptions 0 -num_alignments 2
+# Rows d75_u1r_1sh1d0a2_np and d75_u2_1sh1d0a2_np (line WQA-AR item D75, review round 13 of PR #2182, M3), frozen by I-D75Z7C of ad-WQA-AR-66, 2026-12-27; the conditions of the row d75_u1_1sh1d0a2_np. d75_u1r.asn: d75_u1.asn with the scores of `lcl|abc1` and `lcl|AbC1` exchanged: the sort puts `lcl|AbC1` first, which the database holds, and NCBI shows both. d75_u2.asn: d75_u1r.asn with the two ids exchanged, so that the archive names `lcl|AbC1` first and the sort `lcl|abc1`: NCBI shows no row. Refused (REFUSED_ROWS in masker_fixtures.rs): d75_u1r_1sh1d0a2_np.
+d75_u1r_1sh1d0a2_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_u1r.asn -outfmt 1 -sorthits 1 -num_descriptions 0 -num_alignments 2
+d75_u2_1sh1d0a2_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_u2.asn -outfmt 1 -sorthits 1 -num_descriptions 0 -num_alignments 2

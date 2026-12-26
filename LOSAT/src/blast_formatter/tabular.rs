@@ -1217,9 +1217,15 @@ fn has_another_handle(bioseq: Bioseq<'_>, id: &ParsedSeqId) -> bool {
 #[derive(Default)]
 pub(super) struct OwnHandleFinds {
     by_handle: RefCell<FxHashMap<Box<[u8]>, Option<Finds>>>,
-    /// Whether the lookups are those of a report without the prefetch
-    /// ([`ScopeBioseqs::at_reads`]).
-    at_reads: bool,
+    /// Whether NCBI's report looks its subjects up one by one at its reads, without the prefetch
+    /// ([`prefetches`]): their order, which LOSAT does not model, decides which Bioseq an id
+    /// finds. So the lookups go no further than an answer that no order changes: of the copies of
+    /// an id, one that another id can find first is refused (`subject_holding_own_handle`), as is
+    /// a Bioseq in two hits also where the report does not show both (`Subjects::in_two_hits`); a
+    /// further id of a hit is the hit's where its own lookup is refused
+    /// (`Subjects::index_in_hit`). Only the join of two hits by a sort goes by the order of the
+    /// reads (`Subjects::unheld_at_reads`).
+    pub(super) at_reads: bool,
 }
 
 impl OwnHandleFinds {
@@ -1433,7 +1439,7 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     handles: Option<RefCell<UnpackedAccessions>>,
     /// The answers of the lookups of `subject_ids` for an id that several `-subject` Bioseqs hold
     /// (`subject_finds`), each made once.
-    own_finds: OwnHandleFinds,
+    pub(super) own_finds: OwnHandleFinds,
     /// For each query Bioseq of the request, the query Bioseq that the scope finds for its
     /// Seq-id in NCBI's query vector and for its result's (`QueryEntry::seq_ids`:
     /// `query_bioseq_of`), [`NO_BIOSEQ`] where none or several do and for a query location:
@@ -1697,29 +1703,6 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             .collect();
         scope.bioseqs_found = bioseqs_found;
         scope
-    }
-
-    /// Whether the prefetch reads the object's Seq-aligns ([`prefetches`]), kept for the lookups
-    /// ([`at_reads`](Self::at_reads)); asked before the first of them.
-    pub(super) fn prefetches(
-        &mut self,
-        limit: Option<i32>,
-        sets: &[std::ops::Range<usize>],
-    ) -> bool {
-        let prefetches = prefetches(limit, sets);
-        self.own_finds.at_reads = !prefetches;
-        prefetches
-    }
-
-    /// Whether NCBI's report looks its subjects up one by one at its reads, without the prefetch:
-    /// their order, which LOSAT does not model, decides which Bioseq an id finds. So the lookups
-    /// go no further than an answer that no order changes: of the copies of an id, one that
-    /// another id can find first is refused (`subject_holding_own_handle`), as is a Bioseq in two
-    /// hits also where the report does not show both (`Subjects::in_two_hits`); the id of a
-    /// handle of two texts refuses no join (`Subjects::surely_held`), and a further id of a hit
-    /// is the hit's where its own lookup is refused (`Subjects::index_in_hit`).
-    pub(super) fn at_reads(&self) -> bool {
-        self.own_finds.at_reads
     }
 
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:186-215
@@ -3418,7 +3401,7 @@ impl<'db> Subjects<'db> {
 
     /// `index_of` for `id`, a further id of the hit of the subject `hit` whose first Seq-align
     /// names `first`, which matches it. Where the lookup is refused in a report without the
-    /// prefetch (`ScopeBioseqs::at_reads`), the hit's Bioseq, which the scope holds by then: of
+    /// prefetch (`OwnHandleFinds::at_reads`), the hit's Bioseq, which the scope holds by then: of
     /// one handle with `first`, or an accession without a version (rows `d75_g_5_np`,
     /// `d75_wr_15_np`; `gb|AB000013.1|` after `gb|AB000013|` is refused, row `d75_dbv_5`).
     pub(super) fn index_in_hit(
@@ -3429,7 +3412,7 @@ impl<'db> Subjects<'db> {
         (first, hit): (&ParsedSeqId, Option<usize>),
     ) -> Result<usize> {
         let found = self.index_of(inputs, scope, id);
-        let Some(hit) = hit.filter(|_| found.is_err() && scope.at_reads()) else {
+        let Some(hit) = hit.filter(|_| found.is_err() && scope.own_finds.at_reads) else {
             return found;
         };
         let accession =
@@ -3711,18 +3694,67 @@ impl<'db> Subjects<'db> {
             .is_some_and(|index| matches!(self.sources[index], SubjectSource::NoBioseq(_)))
     }
 
-    /// Whether the Seq-align subject id `id`, found before, is surely that of a subject that a
-    /// sequence holds: not one that no Bioseq holds (`finds_no_bioseq`), and in a report without
-    /// the prefetch (`at_reads`, `ScopeBioseqs::at_reads`) no id that the database finds by its
-    /// text (`text_key`) where the object names its handle by another text too, whose lookup may
-    /// come first (row `d75_u1_1sh1d0a2_np`).
-    pub(super) fn surely_held(&self, id: &ParsedSeqId, at_reads: bool) -> bool {
-        let mut found = self.key_at.keys().chain(self.unread_at.keys());
-        !self.finds_no_bioseq(id)
-            && !(at_reads
-                && self.db_readers.is_some()
-                && asks_no_server(id)
-                && found.any(|other| other != id && one_handle(other, id)))
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1706-1714
+    /// In a report without the prefetch (`OwnHandleFinds::at_reads`), the ids of a query's reads
+    /// (`reads`, in the order of the report) that no sequence holds: of a handle that the object
+    /// names by several texts (`text_key`), all by the answer of the text read first. A text of
+    /// the queries before (`earlier`) that a sequence holds counts as read first: LOSAT does not
+    /// know which of their hits the report read. `None` where no text answered for another: each
+    /// id then has its own answer (`finds_no_bioseq`).
+    pub(super) fn unheld_at_reads(
+        &mut self,
+        (inputs, scope): (&ObjectInputs<'db>, &ScopeBioseqs<'_, '_>),
+        earlier: impl Iterator<Item = ParsedSeqId>,
+        reads: impl FnOnce() -> Vec<ParsedSeqId>,
+    ) -> Option<FxHashSet<ParsedSeqId>> {
+        if self.other_texts.is_empty() {
+            return None;
+        }
+        // Whether a sequence holds each id by its own text, and each handle by the first text.
+        let mut own: FxHashMap<ParsedSeqId, bool> = FxHashMap::default();
+        let mut handles: FxHashMap<FoundKey, bool> = FxHashMap::default();
+        for id in earlier {
+            if let Some(key) = Self::text_key(inputs, &id) {
+                if self.held_by_own_text((inputs, scope), &mut own, &id) {
+                    handles.insert(key, true);
+                }
+            }
+        }
+        let mut unheld = FxHashSet::default();
+        for id in reads() {
+            let own_held = self.held_by_own_text((inputs, scope), &mut own, &id);
+            let held = match Self::text_key(inputs, &id) {
+                Some(key) => *handles.entry(key).or_insert(own_held),
+                None => own_held,
+            };
+            if !held {
+                unheld.insert(id);
+            }
+        }
+        Some(unheld)
+    }
+
+    /// Whether a sequence holds the Seq-align subject id `id`, found before, by its own text,
+    /// asked once for each id (`own`): of an id that another text of its handle answered
+    /// (`other_texts`) by a lookup of its own, held where that is refused.
+    fn held_by_own_text(
+        &mut self,
+        (inputs, scope): (&ObjectInputs<'db>, &ScopeBioseqs<'_, '_>),
+        own: &mut FxHashMap<ParsedSeqId, bool>,
+        id: &ParsedSeqId,
+    ) -> bool {
+        if !self.other_texts.contains(id) {
+            return !self.finds_no_bioseq(id);
+        }
+        if let Some(&held) = own.get(id) {
+            return held;
+        }
+        let found = inputs
+            .loaders
+            .unregistered(|| self.source_of(inputs, scope, id));
+        let held = !matches!(found, Ok((SubjectSource::NoBioseq(_), _)));
+        own.insert(id.clone(), held);
+        held
     }
 
     /// Whether one subject that a sequence holds is in two of a query's hits (`runs`, their first
@@ -4949,7 +4981,7 @@ pub(super) fn print_object(
     // The sequence maps that the prefetch makes, and the subjects whose length then throws in
     // the rows' subject block (`MadeMaps::length_throws`).
     let mut made = MadeMaps::new(queries.len(), subject_bioseqs.len());
-    let prefetches = scope.prefetches(prefetch_limit, sets);
+    let prefetches = prefetches(&mut scope, prefetch_limit, sets);
     let prefetch = prefetches
         .then(|| {
             prefetch_object(
@@ -6620,14 +6652,21 @@ impl MadeMaps {
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:725-760
 /// Whether `BlastFormatter_PreFetchSequenceData` reads the object's Seq-aligns (`s_PreFetchSeqs`):
 /// unless `PRE_FETCH_SEQS_LIMIT` (`limit`, `None` unset) is 0 or below the count of the
-/// Seq-aligns of `sets` (`INT_MAX` always loads).
-fn prefetches(limit: Option<i32>, sets: &[std::ops::Range<usize>]) -> bool {
+/// Seq-aligns of `sets` (`INT_MAX` always loads). Kept in `scope` for its lookups
+/// (`OwnHandleFinds::at_reads`), so asked before the first of them.
+pub(super) fn prefetches(
+    scope: &mut ScopeBioseqs<'_, '_>,
+    limit: Option<i32>,
+    sets: &[std::ops::Range<usize>],
+) -> bool {
     let seq_aligns: usize = sets.iter().map(|set| set.len()).sum();
-    match limit {
+    let prefetches = match limit {
         None | Some(i32::MAX) => true,
         Some(0) => false,
         Some(limit) => i64::try_from(seq_aligns).unwrap_or(i64::MAX) <= i64::from(limit),
-    }
+    };
+    scope.own_finds.at_reads = !prefetches;
+    prefetches
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690, 760-786

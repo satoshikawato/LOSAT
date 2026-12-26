@@ -10,9 +10,9 @@ use anyhow::Result;
 
 use super::refusals::{Refusal, SAM_FORMAT};
 use super::tabular::{
-    load_texts_of, object_queries, prefetch_object, read_bioseq, refused_in, scope_index,
-    BioseqKey, LetterEnd, LoadsAt, ObjectInputs, QueryLookups, ReportSink, ScopeBioseqs,
-    ScopeInputs, SubjectRead, SubjectSource, Subjects, LOCAL_ELSEWHERE,
+    load_texts_of, object_queries, prefetch_object, prefetches, read_bioseq, refused_in,
+    scope_index, BioseqKey, LetterEnd, LoadsAt, ObjectInputs, QueryLookups, ReportSink,
+    ScopeBioseqs, ScopeInputs, SubjectRead, SubjectSource, Subjects, LOCAL_ELSEWHERE,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{database_error, prefetch_warning_of, ReportedHeader};
@@ -125,7 +125,7 @@ pub(super) fn print_object(
     let mut subjects = Subjects::default();
 
     // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`).
-    let prefetches = scope.prefetches(prefetch_limit, sets);
+    let prefetches = prefetches(&mut scope, prefetch_limit, sets);
     let prefetch = prefetches
         .then(|| prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None))
         .transpose()?

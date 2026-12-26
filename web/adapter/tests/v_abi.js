@@ -630,7 +630,9 @@ function nativeOutputs(native, search, scratch) {
 
 // `nativeOutputs` for the processes of one suite (`--native-outputs DIR`, one process per reactor): a process writes what
 // the CLI gave for a search into the folder, and one that comes to the search later reads it there instead of running
-// the CLI again. Processes that come to it at the same time each run the CLI, as each does for the runs of a tool.
+// the CLI again. Processes that come to it at the same time each run the CLI, as each does for the runs of a tool. In
+// one order, that is so at each long run of the CLI, during which the other process catches up; so the threaded engine
+// takes the searches from the last to the first (`main`), and the two processes meet once.
 // The folder is the suite's own: a name in it stands for the CLI's file and the search, not for the files that it reads.
 function suiteNativeOutputs(native, search, scratch, directory) {
   if (directory === undefined) return nativeOutputs(native, search, scratch);
@@ -2725,7 +2727,7 @@ async function main() {
     let countsRegistered = 0, countsKept = 0;
     const databases = new Map(); // a -db search's directory -> the engine's instance whose "/work" it is
     const tools = new Map(); // a tool search's files -> [folder, the engine's instance whose "/work" it is]
-    for (const search of all) {
+    for (const search of options["native-outputs"] && engine.name === "threads" ? all.toReversed() : all) {
       const program = search.program;
       if (search.tool && program === "makeblastdb") {
         // Each run writes its folder: a folder and an instance of its own (`checkMakeblastdb`); the threaded module's

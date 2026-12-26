@@ -408,7 +408,8 @@ impl SubjectRows {
     /// whose report shows instead the query Bioseq that NCBI's scope finds for the subject
     /// (`TabularSubjects::seen_at`, `values_for`); `None` where a lookup of the rows of one of
     /// them does not find what it asks (`SubjectValues::finds_every_lookup`; a subject whose
-    /// values are refused does not). These are the values that each list's rows show
+    /// values are refused does not), or where some subject's load throws
+    /// (`TabularSubjects::any_throws`). These are the values that each list's rows show
     /// (`values_for` of the list's query and subject, `TabularLines::write_query_lines`), each
     /// the same for every query whose report shows a subject's own values, so the answer is
     /// that of every list's. Where `warns` (the report has warnings, `PieceSink::warns`) and the
@@ -422,6 +423,9 @@ impl SubjectRows {
         hit_lists: &[Option<BlastnHitList>],
         warns: bool,
     ) -> Option<SubjectRows> {
+        if tab.subjects.any_throws() {
+            return None;
+        }
         // The subjects whose rows show their own values, and the (subject, query) pairs whose
         // rows show a query's Bioseq (none where no scope finds one, `seen_at`).
         let (mut own, mut seen) = (Vec::new(), Vec::new());
@@ -454,7 +458,8 @@ impl SubjectRows {
                 Some(q_idx) => tab
                     .subjects
                     .values_for(q_idx, s_idx as usize, spec, program),
-                None => tab.subjects.values(s_idx as usize, spec, program),
+                // No load throws (above), so these are the same for every query.
+                None => tab.subjects.values(0, s_idx as usize, spec, program),
             };
             values
                 .ok()

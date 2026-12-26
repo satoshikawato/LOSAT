@@ -16,8 +16,9 @@ pub(crate) mod encoding;
 pub(crate) mod extension;
 // The ungapped X-drop walks of aa_ungapped.c:804-883 with a byte score table, same results.
 pub(crate) mod x_ungapped_fast;
-// EXPERIMENT (LOSAT_X_BPUNGAPSENT): blastp's two-hit extension for word size 3 inlined into the
-// fused loop's candidate closure, walks stopped by the sentinels, same results.
+// EXPERIMENT (LOSAT_X_BPUNGAPSENT): blastp's two-hit extension inlined into the candidate closure
+// of the fused loops of every lookup table and word size, walks stopped by the sentinels, same
+// results.
 pub(crate) mod x_ungapped_sent;
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3936-3953:
 // `BlastGetStartForGappedAlignment` selects the seed point and `s_BlastProtGappedAlignment`

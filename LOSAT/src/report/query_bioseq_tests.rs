@@ -9669,7 +9669,7 @@ fn check_refuses_a_later_batchs_query_whose_sequence_the_domain_database_loads()
         ranges: &Vec::new,
         minus: false,
     };
-    let whole = |item: usize| input.get(item).map(|record| QueryRecordRef::of(record));
+    let whole = |item: usize| input.get(item).map(QueryRecordRef::of);
     let held = |query: usize| whole(query).filter(|_| query < 1);
     let letters = |_: u32| Some(b"MKVLAG".to_vec());
     let checked = |subject: &ParsedSubject, served: bool| {
@@ -9697,6 +9697,7 @@ fn check_refuses_a_later_batchs_query_whose_sequence_the_domain_database_loads()
                 other_batches: Some(OtherBatches {
                     record: &whole,
                     letters: &letters,
+                    load_throws: &|_, _| false,
                     domain: &domain,
                 }),
             },

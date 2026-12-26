@@ -1366,6 +1366,57 @@ fn the_run_reaches_no_report_after_the_one_that_ends_it() {
     assert!(!later.renamed(Some).reaches(0));
 }
 
+// Line RG-XT item X7-2h-U12 (review RVU12A F1, the form of line RG-XT unit U10's batch reach): the
+// batches whose Seq-aligns the run makes (`HitLoads::reaches_batch`), whose title posts and held
+// title refusals BLASTP, psiblast and TBLASTN take: those whose prefetch the run reaches, up to a
+// batch that failed or stopped, whose own Seq-aligns are made.
+#[test]
+fn the_run_reaches_the_batches_before_its_end_and_up_to_a_failed_batch() {
+    let throws = || {
+        Some(FoundInstead::Failed(LookupFailure::ncbi(
+            crate::seqdb::tax_files::NO_ACCESSION_INFO,
+        )))
+    };
+    let plain = |accession: &str| ParsedSubject::new(one_defline(vec![gb(accession, 1)])).unwrap();
+    let parsed: Vec<ParsedSubject> = vec![
+        plain("AAA00001"),
+        plain("AAA00002").found_instead(throws()),
+        plain("AAA00003"),
+    ];
+    let subject = |key: usize| parsed.get(key);
+    let none = |_: usize, _: usize| 0;
+    let reports = || {
+        [
+            (true, vec![Some(0)]),
+            (true, vec![Some(2), Some(1)]),
+            (true, vec![Some(0), Some(2)]),
+            (true, vec![Some(2)]),
+        ]
+    };
+    let loads = |after| {
+        HitLoads::of(
+            crate::report::db_subject::LoadsBefore::none(),
+            Some(RunThrow::every_row(after)),
+            reports(),
+            subject,
+            none,
+        )
+    };
+    let ended = loads(AfterThrow::EndsRun);
+    assert!(ended.run_ended());
+    // Report 1 ends the run: the batches of reports 0 and 1 are reached, none after them (the
+    // batch of a refused read after the reports, numbered after them, neither).
+    assert!(ended.reaches_batch(0, None) && ended.reaches_batch(1, None));
+    assert!(!ended.reaches_batch(2, None) && !ended.reaches_batch(4, None));
+    // A batch that failed or stopped at report 0 ends the run there.
+    assert!(ended.reaches_batch(0, Some(0)) && !ended.reaches_batch(1, Some(0)));
+    // A format that goes on after the throw: every batch, up to a failed one.
+    let written = loads(AfterThrow::WritesRow);
+    assert!(!written.run_ended());
+    assert!(written.reaches_batch(3, None) && written.reaches_batch(4, None));
+    assert!(written.reaches_batch(2, Some(2)) && !written.reaches_batch(3, Some(2)));
+}
+
 // Line PS, PS15b-4 (NCBI BLAST+ 2.17.0, `PS/ps15b4/cases_ho`): psiblast's XML2 and JSON documents
 // hold each query's report until the next query's first result, after that query's prefetch, or
 // the epilog (`CallReads::held`): a `Hit` of the held report that ends the run (outfmt 13 and 14)
@@ -4577,7 +4628,9 @@ fn a_load_whose_bioseq_build_throws_adds_its_handle() {
 // The description line of a sequence whose Bioseq the scope does not get prints, with
 // `-show_gis`, a GI that NCBI never sets; a description id longer than 65 bytes pads the line
 // without end. Both are refused only for a sequence whose line a report prints (the first
-// `-num_descriptions`; review 1 of line RG-KB item 12, R1).
+// `-num_descriptions`; review 1 of line RG-KB item 12, R1), and that a report of the run loads:
+// NCBI's run never makes the reports after the one whose load ended it, which alone describe a
+// sequence that no load reads (line RG-XT item X7-2h-U12, row `db.runend.bp.lng.0`).
 #[test]
 fn a_description_line_is_refused_only_where_a_report_prints_it() {
     use crate::algorithm::common::database::{
@@ -4603,22 +4656,29 @@ fn a_description_line_is_refused_only_where_a_report_prints_it() {
         Some(std::sync::Arc::new(served)),
         Some(std::sync::Arc::new(unserved)),
     ];
-    let refuse = |described: Vec<u32>| {
+    let refuse_after = |described: Vec<u32>, load: HitLoad| {
         refuse_described_lines(
             1,
             |_| vec![0, 1],
             |_| Ok(described.clone()),
             &parsed,
-            |_| HitLoad::Loaded,
+            |_| load,
             crate::seqdb::Oid::of_unrestricted,
             true,
             "BLASTP",
         )
     };
+    let refuse = |described: Vec<u32>| refuse_after(described, HitLoad::Loaded);
     // `-num_descriptions 1`: rank 1 prints no line.
     assert!(refuse(vec![0]).is_ok());
     assert!(refuse(vec![]).is_ok());
     let error = refuse(vec![0, 1]).unwrap_err().to_string();
+    assert!(error.contains("never sets"), "{error}");
+    // No report of the run loads them: no line is printed.
+    assert!(refuse_after(vec![0, 1], HitLoad::Unread).is_ok());
+    let error = refuse_after(vec![0, 1], HitLoad::Throws)
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("never sets"), "{error}");
     // The `-subject` records whose ids `-parse_deflines` read, by subject index: the same rule
     // (review 2 of line RG-KB item 12, N2; `-num_descriptions 0` prints no line).

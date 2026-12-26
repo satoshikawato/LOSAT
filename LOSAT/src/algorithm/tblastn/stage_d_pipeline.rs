@@ -1204,7 +1204,7 @@ impl SetupEngineError {
         Self(std::borrow::Cow::Owned(
             crate::algorithm::common::unknown_matrix::unknown_matrix_message_of(
                 queries.iter().enumerate().map(|(at, query)| {
-                    messages_of(query, QueryRead::Protein, repeat(at), true, false, false)
+                    messages_of(query, QueryRead::Protein, repeat(at), true, None, false)
                 }),
             ),
         ))

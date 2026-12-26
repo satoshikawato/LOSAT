@@ -3,12 +3,11 @@
 //!
 //! The workers take the blocks one at a time in ordinal order (the block and the one-thread
 //! order's diagonal offset of its first sequence, under one lock) and put each block's results into
-//! a window of slots (`XWindowSize`);
-//! the worker that ends the oldest block not yet merged merges it and every later block already
-//! ended, in ordinal order. A worker takes block j only once the blocks before j - W are merged (W,
-//! the window), and otherwise waits, so the results held for the merge stay within W blocks, without
-//! the end of a round of `search_blocks_of` where every worker waits for the round's last block and
-//! the merge.
+//! a window of slots (`XWindowSize`); the worker that ends the oldest block not yet merged merges
+//! it and every later block already ended, in ordinal order. A worker takes block j only once the
+//! blocks before j - W are merged (W, the window), and otherwise waits, so the results held for the
+//! merge stay within W blocks, without the end of a round of `search_blocks_of` where every worker
+//! waits for the round's last block and the merge.
 //!
 //! Why the reports do not change: each block is searched as a task of `search_blocks_of` searches
 //! it, from `prepare_independent_subject` at the one-thread order's diagonal offset of its first

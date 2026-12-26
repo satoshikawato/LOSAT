@@ -13970,7 +13970,8 @@ fn batch_end(reports: &[(ReportRead, ReportKeys)], first: usize) -> usize {
 /// of it shows (`call`, [`CallReads::prefetched`]); not those that the batch's scope finds as a
 /// query ([`CallReads::found`]), whose Seq-align ids the scope resolves before the data loader's
 /// prefetch, which then neither looks them up nor loads them. The set's order reaches nothing: the
-/// bulk sorts its subjects ([`ScopeWalk::bulk`]).
+/// bulk sorts its subjects ([`ScopeWalk::bulk`]), each description line's second lookup asks by
+/// the subject's own display id, and [`HitLoads::note_rows`] sorts its rows.
 fn batch_prefetch_set(
     reports: &[(ReportRead, ReportKeys)],
     batch: std::ops::Range<usize>,

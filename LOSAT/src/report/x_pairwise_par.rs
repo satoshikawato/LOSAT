@@ -622,11 +622,15 @@ impl<'h> QueryGroup<'h> {
             // HSP `k` of hit `key`: its own subject and its index in the query's hits.
             let hsp = |key: HitKey, k: usize| (hits[&key][k].hit.s_idx, indices[&key][k]);
             let len = |key: HitKey| hits[&key].len();
-            if let Some(read) = reread.read(&group.subject_order, len, hsp, rejoins) {
-                group.regroup(&read);
+            let read = reread.read(&group.subject_order, len, hsp, rejoins);
+            if let Some(read) = &read {
+                group.regroup(read);
             }
-            // The sort puts each hit's HSPs in its order, regrouped or not.
-            group.retitle_sorted(subject_titles);
+            // The sort puts each hit's HSPs in its order, regrouped or not: a hit that shows its
+            // own subject's HSPs only keeps its title in every order.
+            if read.is_some() || !group.other_titles.is_empty() {
+                group.retitle_sorted(subject_titles);
+            }
         }
         Some(group)
     }
@@ -732,12 +736,11 @@ impl<'h> QueryGroup<'h> {
     /// `s_idxs` (each one's subject, in the order of the rows: `blast_formatter`'s runs, which
     /// are the writer's groups, `refuse_writer_groups`) with their values `scores`, grouped by
     /// subject, sorted as [`Self::sort`] sorts them (`sort`, `tblastx`) and read again as hits
-    /// as [`Self::sorted`] does (`reread`, `SortReread::read` of the writer's Seq-align ids by HSP index into
-    /// `s_idxs`), as
-    /// the hits in their order, each the indices of its HSPs (into `s_idxs`) in their order, and
-    /// the first HSP of which the sort read what does not read (its alignment
-    /// length while it is unconverted, or the range of a row that does not read), with what it
-    /// read (`hit_sort::SortedHits::unconverted_read`); `None` where `sort` sorts nothing.
+    /// as [`Self::sorted`] does (`reread`, `SortReread::read` of the writer's Seq-align ids by HSP
+    /// index into `s_idxs`), as the hits in their order, each the indices of its HSPs (into
+    /// `s_idxs`) in their order, and the first HSP of which the sort read what does not read (its
+    /// alignment length while it is unconverted, or the range of a row that does not read), with
+    /// what it read (`hit_sort::SortedHits::unconverted_read`); `None` where `sort` sorts nothing.
     pub(crate) fn sorted_reads(
         s_idxs: &[u32],
         scores: &[super::hit_sort::HspScores],
@@ -1266,8 +1269,8 @@ pub(crate) trait QuerySections: Sync {
 
     /// Whether the HSPs of subject `s_idx` that a sort puts right after those of subject
     /// `previous` continue `previous`'s hit when the sorted hits are read again
-    /// (`QueryGroup::sorted`, `hit_continues`) by the subjects (`reread`): a search's subjects whose Seq-align ids match
-    /// (`report::db_subject::rank_search_joins`); `joins` by default.
+    /// (`QueryGroup::sorted`, `hit_continues`) by the subjects (`reread`): a search's subjects
+    /// whose Seq-align ids match (`report::db_subject::rank_search_joins`); `joins` by default.
     fn rejoins(&self, previous: u32, s_idx: u32) -> bool {
         self.joins(previous, s_idx)
     }

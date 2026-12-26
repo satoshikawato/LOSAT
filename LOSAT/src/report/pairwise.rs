@@ -5111,7 +5111,8 @@ pub(crate) type ReportRows<'r> = (
 /// of the call's hits (`ReportRows`, as the writer's): its subjects grouped by `joins` (copies of a
 /// database record, `QuerySections::joins`), sorted by `sort` (`PairwiseConfig::sort`; with
 /// `tblastx`, TBLASTX's alignment lengths in nucleotides, `QuerySections::sort`) and read again as
-/// hits after the sort (`reread`, `rejoins`: `QuerySections::rejoins`). `None` for a query without hits.
+/// hits after the sort (`reread`, `rejoins`: `QuerySections::rejoins`). `None` for a query without
+/// hits.
 fn blastp_report_group<'h>(
     (sort, tblastx): (super::hit_sort::ReportSort, bool),
     q_idx: usize,

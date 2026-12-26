@@ -195,6 +195,38 @@ describe('ThreadHost', () => {
     threads.terminate();
   });
 
+  it('takes a thread worker that becomes ready between its two looks at the slots', async () => {
+    const { threads, workers } = host('ready-and-start', 5_000);
+    await threads.prepare(1);
+    expect(threads.spawn(1000)).toBe(1);
+    expect(workers[0]!.returns()).toBe(true);
+    const state = workers[0]!.state!;
+    const compareExchange = Atomics.compareExchange.bind(Atomics) as typeof Atomics.compareExchange;
+    let looks = 0;
+    const spy = vi.spyOn(Atomics, 'compareExchange').mockImplementation(((
+      cells: Int32Array,
+      index: number,
+      expected: number,
+      replacement: number,
+    ) => {
+      const found = compareExchange(cells, index, expected, replacement);
+      // The spawn's first look finds the worker being prepared; the worker becomes ready right after it.
+      if (cells.buffer === state.buffer && expected === SLOT_READY && ++looks === 1) {
+        expect(found).toBe(SLOT_PREPARING);
+        Atomics.store(state, 0, SLOT_READY);
+      }
+      return found;
+    }) as typeof Atomics.compareExchange);
+    try {
+      expect(threads.spawn(3000)).toBe(2);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(looks).toBe(2);
+    expect(workers[0]!.starts).toEqual([1, 2]);
+    threads.terminate();
+  });
+
   it('gives the shared memory and signal buffer to a keeper, waits for it, and ends it with the thread workers', async () => {
     const { threads, workers, keepers, memory, use } = host('ready-and-start');
     expect(keepers).toHaveLength(1);

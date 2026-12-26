@@ -26,7 +26,8 @@ Protein sequences (400 residues):
   OID 0 the mask runs past the end; OID 1 [0, 403) and OID 2 [-3, 400): one word of 3 past the sequence, kept (with
   words of 2, `-task blastp-short`, OID 1 is refused); OID 3 [0, 404) and OID 4 [-4, 400): refused
 
-Five smaller databases follow, each in its own folder (sequences of 401 or 403 bases, 200 residues):
+Eight smaller databases follow, each in its own folder (sequences of 401 or 403 bases, 200 residues, where no length is
+given):
   dbmaskp/past_first: OID 0 [-1, 200), the first byte of the .psq file, and OID 1 [0, 2) then [50, 500), of which the
     one-hit scan (`-window_size 0`) reads nothing, as the first range is shorter than a word
   dbmaskp/past_before: OID 0 [-2, 200), one byte before the .psq file; refused
@@ -36,7 +37,13 @@ Five smaller databases follow, each in its own folder (sequences of 401 or 403 b
   dbmask/past_end: OID 0 (403 bases) [101, 404), OID 1 (401 bases) [0, 402) and OID 2 (401 bases) [0, 403): all but
     the last end one base past the sequence, which `-db_hard_mask -ungapped` keeps; it refuses two. Query q0 has 11
     letters of OID 0 with the last at 403, a pad of the last packed byte: the only lookup word that the scan from
-    101 + 3 in steps of 4 finds of them is [396, 404)
+    101 + 3 in steps of 4 finds of them is [396, 404). q_two.fna has these 11 and, 10 other letters before them, 13
+    more of OID 0 on the same diagonal: two words for a two-hit window
+  dbmask/past_greedy: OID 0 (2501 bases) [0, 2504); the query lacks one base in the middle, so that the greedy
+    alignment runs far from its seed
+  dbmask/past_short: OID 1 (27 bases) [0, 28): shorter than a word of 28, with a word in the range that is scanned
+  dbmask/past_next: OID 0 (1000 bases) [0, 1004), OID 1 (1000 bases) a mask inside; the query has a word of 11 that ends
+    4 bases past OID 0, and the first 14 bases of OID 1 on the diagonal that the next sequence takes over from it
 
 Usage: make_dbmask_past.py NCBI_BIN (the bin directory of NCBI BLAST+ 2.17.0), in any directory."""
 import os
@@ -138,7 +145,7 @@ build(past_p, "prot", "seg", protein, PROTEIN, {"k3": "LAST_OID 3", "f5": "FIRST
                                     for oid, seq in enumerate(protein)))
 
 
-# The five smaller databases, each with letters of its own, so that a new one changes no other.
+# The smaller databases, each with letters of its own, so that a new one changes no other.
 def small(folder, kind, seed, lengths, masks, aliases=None):
     """`build` of random sequences of `lengths` letters in the new folder `folder`; the last 25 codons of a nucleotide
     sequence are open in frame +1. Returns the sequences and those 25 residues of each (none for a protein)."""
@@ -182,3 +189,29 @@ other = dict(zip("ACGT", "CATG"))
 (folder / "q.fna").write_text(fasta(
     [("q0 OID 0 394-403 and the pad", other[sequences[0][392]] * 12 + sequences[0][393:] + "T" + "G" * 12)]
     + [(f"q{i} OID {i} 362-401", sequences[i][361:] + "AAGG") for i in (1, 2)]))
+two = sequences[0][370:383] + "".join(other[base] for base in sequences[0][383:393]) + sequences[0][393:] + "T"
+(folder / "q_two.fna").write_text(fasta([("q0 OID 0 371-383 and 394-403 with the pad", other[sequences[0][369]] * 12 + two + "G" * 12)]))
+
+
+# The databases of BLASTN's edges between sequences and past the greedy aligner's window: random letters only.
+def plain(name, seed, lengths, masks):
+    """`build` of random sequences of `lengths` bases in dbmask/`name`: the folder, the sequences and the generator."""
+    draw = random.Random(seed)
+    sequences = ["".join(draw.choice("ACGT") for _ in range(length)) for length in lengths]
+    build(HERE / "dbmask" / name, "nucl", "dust", sequences, masks, {})
+    return HERE / "dbmask" / name, sequences, draw
+
+
+folder, (sequence,), _ = plain("past_greedy", 6, [2501], [[(2504, 5000)]])
+(folder / "q.fna").write_text(fasta([("q0 OID 0 without base 1251", sequence[:1250] + sequence[1251:])]))
+
+folder, sequences, _ = plain("past_short", 7, [400, 27], [[(100, 150)], [(28, 2000)]])
+(folder / "q.fna").write_text(fasta([("q1 OID 1 1-27 and the pad", "CATGAC" + sequences[1] + "T" + "CTGACTGATC")]))
+
+folder, (first, second), draw = plain("past_next", 8, [1000, 1000], [[(1004, 5000)], [(100, 111)]])
+# The query's place of OID 0's word (from base 993, 0-based) and the same diagonal of OID 1's first base, in a table of 128.
+word, start = 20, (20 - 993) % 128
+query = [draw.choice("ACGT") for _ in range(100)]
+query[word - 1:word + 12] = other[first[992]] + first[993:] + "AAAA" + "C"
+query[start:start + 15] = second[:14] + other[second[14]]
+(folder / "q.fna").write_text(fasta([("q OID 0 994-1000 and 4 pads, OID 1 1-14", "".join(query))]))

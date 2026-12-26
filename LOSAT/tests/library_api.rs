@@ -6227,7 +6227,7 @@ fn search_rows(case: &Case, extra: &[&str], formats: &[&str], asked: bool) -> Ou
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1560
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4247-4316
-/// The values of each subject (`SubjectHits::row`) are the cells of its row in the description
+/// The values of each subject (`Outcome::subject_row`) are the cells of its row in the description
 /// table that the command line writes with `-outfmt 0 -sorthits 0` for the same search, in each of
 /// the five programs: every subject has its row, and every row of the table is a subject's.
 #[test]

@@ -756,10 +756,10 @@ fn plan_of(
 }
 
 /// `shown_lines`: the parts of an outfmt 0 to 4 report that read a shown subject's definition
-/// lines (`HitReads`, the model that `note_shown_subjects_read` notes): a description line reads
-/// the lines, outfmt 0's heading too and more (a subject that both show takes the heading's
-/// test); the merged view of outfmt 1 to 4 without `-html` reads none; a joined `-subject` Bioseq
-/// and, in a PSI-BLAST report, every hit count as read by the view's most reading part.
+/// lines (`HitReads`, the model that `note_shown_subjects_read` notes): a description line, by
+/// its hit's Seq-align id, and outfmt 0's heading, each on its own; the merged view of outfmt 1
+/// to 4 without `-html` reads none; a joined `-subject` Bioseq and, in a PSI-BLAST report, every
+/// hit count as read by each part of the view.
 #[test]
 fn a_shown_subject_s_lines_are_read_by_the_parts_that_show_it() {
     let merged = ReportFormat::from_number(3)
@@ -776,8 +776,20 @@ fn a_shown_subject_s_lines_are_read_by_the_parts_that_show_it() {
             every_hit,
         )
     };
-    let (not, described_read, heading_read) =
-        (LinesRead::Not, LinesRead::Described, LinesRead::Heading);
+    let run_id = ParsedSeqId::Gi(1);
+    let not = LinesRead::default();
+    let described_read = LinesRead {
+        described: vec![&run_id],
+        ..LinesRead::default()
+    };
+    let heading_read = LinesRead {
+        heading: true,
+        ..LinesRead::default()
+    };
+    let both_read = LinesRead {
+        heading: true,
+        ..described_read.clone()
+    };
     // Two hits (sources 4 and 5); the alignments show the first.
     let plan = |table_rows: usize| PlannedQuery {
         table_rows,
@@ -785,24 +797,24 @@ fn a_shown_subject_s_lines_are_read_by_the_parts_that_show_it() {
     };
     let pairwise = lines(plan(0), (0, 1), PairwiseView::Pairwise, false);
     assert_eq!(
-        (pairwise[4], pairwise[5], pairwise[0]),
-        (heading_read, not, not)
+        (&pairwise[4], &pairwise[5], &pairwise[0]),
+        (&heading_read, &not, &not)
     );
     let both = lines(plan(2), (2, 1), PairwiseView::Pairwise, false);
-    assert_eq!((both[4], both[5]), (heading_read, described_read));
+    assert_eq!((&both[4], &both[5]), (&both_read, &described_read));
     let described = lines(plan(2), (2, 1), merged, false);
     assert_eq!(
-        (described[4], described[5]),
-        (described_read, described_read)
+        (&described[4], &described[5]),
+        (&described_read, &described_read)
     );
     let display_only = lines(plan(0), (0, 2), merged, false);
-    assert_eq!((display_only[4], display_only[5]), (not, not));
+    assert_eq!((&display_only[4], &display_only[5]), (&not, &not));
     let psi = lines(plan(0), (0, 1), merged, true);
-    assert_eq!((psi[4], psi[5]), (described_read, described_read));
+    assert_eq!((&psi[4], &psi[5]), (&described_read, &described_read));
     let psi_pairwise = lines(plan(0), (0, 1), PairwiseView::Pairwise, true);
     assert_eq!(
-        (psi_pairwise[4], psi_pairwise[5]),
-        (heading_read, heading_read)
+        (&psi_pairwise[4], &psi_pairwise[5]),
+        (&both_read, &both_read)
     );
     // The run 0 shows a second `-subject` Bioseq (source 7) at its Seq-align 1.
     let joined = |view| {
@@ -814,8 +826,11 @@ fn a_shown_subject_s_lines_are_read_by_the_parts_that_show_it() {
         )
     };
     let (joined_merged, joined_pairwise) = (joined(merged), joined(PairwiseView::Pairwise));
-    assert_eq!((joined_merged[4], joined_merged[7]), (not, described_read));
-    assert_eq!(joined_pairwise[7], heading_read);
+    assert_eq!(
+        (&joined_merged[4], &joined_merged[7]),
+        (&not, &described_read)
+    );
+    assert_eq!(joined_pairwise[7], both_read);
 }
 
 #[test]
@@ -1389,6 +1404,10 @@ fn a_subject_title_is_judged_only_where_the_report_shows_the_subject() {
     let subjects = [Bioseq::of(V::new(named::BIOSEQ, &value))];
     let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
     let mut sources = [SubjectSource::Bioseq(0)];
+    let lines = LinesRead {
+        heading: true,
+        ..LinesRead::default()
+    };
     let mut shown = |titled: bool| {
         let mut records = BioseqRecords::of(
             &sources,
@@ -1399,9 +1418,9 @@ fn a_subject_title_is_judged_only_where_the_report_shows_the_subject() {
             PAIRWISE_FORMATS,
             TitlesRead::Shown {
                 shown: &[titled],
-                lines: &|_| LinesRead::Heading,
-                heading: ShownHeading {
-                    html: false,
+                lines: &|_| &lines,
+                ids: ShownIds {
+                    links: None,
                     show_gis: false,
                 },
             },

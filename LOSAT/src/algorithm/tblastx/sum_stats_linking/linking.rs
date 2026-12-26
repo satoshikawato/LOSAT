@@ -1103,7 +1103,8 @@ fn link_hsp_group_incremental(
         stop,
     );
     if let Some(expected) = expected {
-        assert_same_linking(&expected, &linked);
+        // A group that the caller's stop left unlinked is not compared.
+        stop.unit(|| (), || assert_same_linking(&expected, &linked));
     }
     linked
 }
@@ -1169,7 +1170,8 @@ fn link_hsp_group_incremental_slice(
         stop,
     );
     if let Some(expected) = expected {
-        assert_same_linking(&expected, group_hits);
+        // A group that the caller's stop left unlinked is not compared.
+        stop.unit(|| (), || assert_same_linking(&expected, group_hits));
     }
 }
 

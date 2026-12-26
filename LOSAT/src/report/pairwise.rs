@@ -6828,9 +6828,6 @@ fn write_blastn_description_table<W: Write>(
             )
         },
         place,
-        // The call's record (`HitLoads::merged`): BLASTN's and TBLASTX's calls are of one query
-        // batch; TBLASTN refuses a found subject before its reports (open case and owner:
-        // `common::database::BatchPrefetch::prefetch_fails_among`).
         html.map(|(report, after)| HtmlRows {
             report,
             after,

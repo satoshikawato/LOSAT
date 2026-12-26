@@ -12,6 +12,8 @@ name: Publish crate
 #    limit of crates.io, compared byte for byte with the `.crate` file of the GitHub release
 #    `v<version>`, and built by `cargo publish --dry-run`. A rehearsal runs on any commit: one that
 #    is not the source of the tag `v<version>`, or has no GitHub release, is then a notice.
+#    Start it on a release source (RELEASE.md, "Release source"): the crate of a commit with its
+#    development comments may be over the size limit.
 #  - `publish` on: the same, with the tag and the release's crate required, then `cargo publish`
 #    with the token of the environment `crates-io` (its secret CARGO_REGISTRY_TOKEN), once the
 #    environment's required reviewer approves the job.

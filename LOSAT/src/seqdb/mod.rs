@@ -1755,9 +1755,8 @@ pub struct SeqDb {
     printed_total_length: u64,
     /// The sum of the volumes' lengths (`CSeqDBVolSet::GetVolumeSetLength`).
     volume_set_length: u64,
-    /// `SeqDb::included_length` of a `filter`, made at its first use (none before). Only the
-    /// schedules of the parallel searches read it (`SeqDb::set_included_length`).
-    #[cfg(any(test, feature = "parallel"))]
+    /// `SeqDb::included_length` of a `filter`, made at its first use (none before). The
+    /// schedules of the searches read it (`SeqDb::set_included_length`).
     included_length: OnceLock<u64>,
     /// The walks of the alias tree, with the exception of each one whose value does not
     /// convert (`check_alias_values`).
@@ -2186,7 +2185,8 @@ pub(crate) enum EntryReach {
     Sequences,
     /// The run retrieves sequences by their ids alone and no volume found can yield one
     /// ([`DbUse::volume_can_yield_entries`]: `blastdbcmd -entry` of an ordinal id on version 5
-    /// volumes, of an id kind whose index the volumes lack).
+    /// volumes, of an id kind whose index the volumes lack; an `-entry_batch` without `-get_dups`
+    /// on version 4 volumes whose ids stop a version 4 lookup).
     NoSequence,
     /// The run's `-entry_batch`, whose ids are not read, decides: a volume can yield a sequence
     /// where the batch asks every kind and none where it asks none, as for
@@ -2780,7 +2780,7 @@ impl SeqDb {
             // What the run reads where its batch asks every kind and not where it asks none
             // waits for the batch (`PendingRead::EntryBatch`), and so does whether it reaches a
             // sequence where those two answers differ (`EntryReach::Batch`).
-            let floor = db_use.with_entry_batch(crate::blastdbcmd::EntryKinds::default());
+            let floor = db_use.with_entry_batch(crate::blastdbcmd::EntryLookups::NONE);
             let (floor, _, floor_yields_no_entry) =
                 Self::found_files(&tree, &volumes, seqtype, path, floor);
             if floor_yields_no_entry != yields_no_entry {
@@ -2815,9 +2815,13 @@ impl SeqDb {
     /// `volumes`, its id indexes as [`DbUse::reads_id_index`] tells from the files it has (line
     /// WQA D41: the missing file of a half pair that the volume's headers decide goes to the
     /// second set, [`PendingRead::Headers`], unread; a file of a complete pair goes to both, and
-    /// the headers can take it out for a `-logfile` that names it). A run that opens no database
-    /// ([`DbUse::opens_database`]) reads none of them. The id lists of the alias files (`GILIST`,
-    /// `TILIST`, `SEQIDLIST`, `TAXIDLIST`) add the files that look their ids up
+    /// the headers can take it out for a `-logfile` that names it; of a version 4 volume the use of
+    /// the ids before the first that stops its lookup, [`DbUse::of_version4`], made apart only
+    /// where it differs from `db_use`, as a `blastdbcmd` run's alone can: where the two are equal,
+    /// the volume takes `db_use`, the same by construction, since an equal use resolves to the same
+    /// use and takes the same lists). A run that opens no database ([`DbUse::opens_database`])
+    /// reads none of them. The id lists of the alias files (`GILIST`, `TILIST`, `SEQIDLIST`,
+    /// `TAXIDLIST`) add the files that look their ids up
     /// ([`DbUse::note_list`]), for every volume of the tree. The LMDB file of a version 5 volume is
     /// the one that its index file names ([`SeqDb::volume_lmdb_file`]), with the files beside it;
     /// a version 4 volume has none; where the index does not read, the run stops at it and the
@@ -2831,8 +2835,17 @@ impl SeqDb {
         mut db_use: DbUse,
     ) -> (std::collections::BTreeSet<Vec<u8>>, Vec<PendingRead>, bool) {
         use crate::writedb::build_db::{LMDB_EXTENSIONS, VOLUME_EXTENSIONS};
+        // A volume of version 4 looks up the ids before the first that stops its lookup
+        // (`DbUse::of_version4`, row D35-ORD0); where that is `db_use` itself, it takes `db_use`.
+        let v4 = db_use.of_version4();
+        let mut db_use_v4 = (v4 != db_use).then(|| v4.resolved());
         db_use = db_use.resolved();
-        alias::for_each_list_kind(&tree.root, &mut |kind| db_use.note_list(kind));
+        alias::for_each_list_kind(&tree.root, &mut |kind| {
+            db_use.note_list(kind);
+            if let Some(use_v4) = db_use_v4.as_mut() {
+                use_v4.note_list(kind);
+            }
+        });
         let (columns, gi_mask_files, gi_of_oids) = db_use.masks().files(tree.gi_masks.is_some());
         let mut alias_files = std::collections::BTreeSet::new();
         alias::collect_alias_files(&tree.root, &mut alias_files);
@@ -2872,7 +2885,11 @@ impl SeqDb {
                 let file = [volume.as_slice(), b".", mol, ext.as_bytes()].concat();
                 std::fs::metadata(path_of_bytes(&file)).is_ok_and(|meta| meta.is_file())
             };
-            let yields = db_use.volume_can_yield_entries(version5, lmdb_file.is_ok(), &has);
+            let volume_use = match db_use_v4 {
+                Some(use_v4) if matches!(lmdb_file, Ok(None)) => use_v4,
+                _ => db_use,
+            };
+            let yields = volume_use.volume_can_yield_entries(version5, lmdb_file.is_ok(), &has);
             yields_no_entry &= !yields;
             if yields {
                 push_mol_extensions(&mut files, volume, mol, &volume_read);
@@ -2886,7 +2903,7 @@ impl SeqDb {
             }
             for ext in ["si", "sd", "ni", "nd", "ti", "td"] {
                 let file = || [volume.as_slice(), b".", mol, ext.as_bytes()].concat();
-                match db_use.reads_id_index(ext, version5, &has) {
+                match volume_use.reads_id_index(ext, version5, &has) {
                     db_use::IndexRead::No => {}
                     db_use::IndexRead::Yes => push_mol_extensions(&mut files, volume, mol, &[ext]),
                     kind @ (db_use::IndexRead::IfHeld | db_use::IndexRead::UnlessUnheld) => {
@@ -3351,7 +3368,6 @@ impl SeqDb {
             printed_num_seqs: counts.num_seqs,
             printed_total_length: total_length,
             volume_set_length: total_length,
-            #[cfg(any(test, feature = "parallel"))]
             included_length: OnceLock::new(),
             alias_totals: alias::AliasTotals::default(),
             all_bits_shape: alias::BitSetShape::new(

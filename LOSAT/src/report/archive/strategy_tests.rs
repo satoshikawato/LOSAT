@@ -71,6 +71,7 @@ fn protein<'a>(id: &'a str, letters: &'a [u8]) -> BioseqInput<'a> {
         title: b"q a query",
         letters,
         protein: true,
+        hist: false,
     }
 }
 

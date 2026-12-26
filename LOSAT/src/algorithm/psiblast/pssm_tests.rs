@@ -1704,6 +1704,37 @@ fn the_kept_seq_aligns_make_the_msa_of_all_of_them() {
     assert!(PssmSeqAligns::of(std::iter::empty(), 0.002).is_empty());
 }
 
+/// A pipe that a name of an open descriptor reaches is that descriptor's file
+/// (`is_standard_stream`'s question of descriptors 1 and 2, asked here of a pipe of the test's
+/// own): on Linux by the name's device and inode, on macOS, where a name under `/dev/fd` gives
+/// neither (`descriptor_metadata`), by those of the descriptor it opens. The question leaves the
+/// pipe as it was: its reader sees the end only once the descriptor itself is closed.
+#[cfg(unix)]
+#[test]
+fn a_name_of_an_open_pipe_is_found_as_its_descriptor() {
+    use std::io::{Read, Write};
+    use std::os::fd::{AsFd, AsRawFd};
+    use std::os::unix::fs::FileTypeExt;
+    let (mut reader, mut writer) = std::io::pipe().expect("a pipe");
+    let (_other_reader, other) = std::io::pipe().expect("another pipe");
+    let name = format!("/dev/fd/{}", writer.as_raw_fd());
+    let name = std::path::Path::new(&name);
+    let metadata = std::fs::metadata(name).expect("the pipe's name");
+    assert!(metadata.file_type().is_fifo());
+    assert!(is_open_pipe(name, &metadata, [writer.as_fd()]));
+    assert!(is_open_pipe(
+        name,
+        &metadata,
+        [other.as_fd(), writer.as_fd()]
+    ));
+    assert!(!is_open_pipe(name, &metadata, [other.as_fd()]));
+    writer.write_all(b"report").expect("the pipe is open");
+    drop(writer);
+    let mut read = String::new();
+    reader.read_to_string(&mut read).expect("the pipe's bytes");
+    assert_eq!(read, "report");
+}
+
 /// The PSSM file names that `PssmFile::open` does not remove while they are the system's symbolic
 /// links to the run's descriptors 1 and 2 (PD-LOSAT-NCBI-DEFECTS #2262, Owner 2026-12-23
 /// Q-ROOT-STDOUT=A): the entries `stdout` and `stderr` of `/dev` by any spelling of the directory

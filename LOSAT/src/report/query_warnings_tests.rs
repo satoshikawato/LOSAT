@@ -1039,6 +1039,7 @@ fn request_mark_flushes_report_only_when_writing_diagnostics() {
         title: b"q",
         letters: b"MKV",
         protein: true,
+        hist: false,
     }];
     let req = RequestInputs {
         queries: RequestQueries::Bioseqs(&query),

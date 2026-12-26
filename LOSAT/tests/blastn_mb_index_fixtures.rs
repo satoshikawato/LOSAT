@@ -33,7 +33,11 @@
 //! search gives it, the two-hit search (`-window_size`), whose index and scan pair other hits; that
 //! file is NCBI's search without the index with the rows that
 //! `the_two_hit_index_search_adds_the_index_s_pairs` names, and its rows are the same at every
-//! `-num_threads` and on the database whose masked letters are others (hmr).
+//! `-num_threads` and on the database whose masked letters are others (hmr). A row whose fourth
+//! field is `threads NAME` (row NAME's run at another `-num_threads`) is compared with row NAME's
+//! NCBI files: LOSAT's output is NCBI's at one thread (CLI DECISIONS 5).
+//!
+//! The lines of NCBI's stack trace under an error's text are not compared.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -58,11 +62,13 @@ struct Case {
     /// LOSAT's refusal (`@CWD@` for the row's directory), for a row that NCBI searches with
     /// the index.
     refusal: Option<String>,
-    /// The row whose NCBI files this row is compared with (itself, or that of `batch NAME` or
-    /// `plain NAME`), or the name of its `exception24` files (`expect NAME`).
+    /// The row whose NCBI files this row is compared with (itself, or that of `batch NAME`,
+    /// `plain NAME` or `threads NAME`), or the name of its `exception24` files (`expect NAME`).
     ncbi: String,
-    /// A `plain NAME` row (else a `batch NAME` row, when `ncbi` is another row).
+    /// A `plain NAME` row.
     plain: bool,
+    /// A `threads NAME` row (else a `batch NAME` row, when `ncbi` is another row and not `plain`).
+    threads: bool,
     /// The directory of the files that the row is compared with: `ncbi`, or `exception24` for
     /// an `expect NAME` row.
     files: &'static str,
@@ -86,6 +92,8 @@ fn cases() -> Vec<Case> {
         let batch = fields.get(3).and_then(|text| text.strip_prefix("batch "));
         let plain = fields.get(3).and_then(|text| text.strip_prefix("plain "));
         let expect = fields.get(3).and_then(|text| text.strip_prefix("expect "));
+        let threads = fields.get(3).and_then(|text| text.strip_prefix("threads "));
+        let other = batch.or(plain).or(expect).or(threads);
         cases.push(Case {
             name: fields[0].to_string(),
             setup,
@@ -93,10 +101,11 @@ fn cases() -> Vec<Case> {
             variables,
             refusal: fields
                 .get(3)
-                .filter(|_| batch.is_none() && plain.is_none() && expect.is_none())
+                .filter(|_| other.is_none())
                 .map(|text| text.to_string()),
-            ncbi: batch.or(plain).or(expect).unwrap_or(fields[0]).to_string(),
+            ncbi: other.unwrap_or(fields[0]).to_string(),
             plain: plain.is_some(),
+            threads: threads.is_some(),
             files: if expect.is_some() {
                 "exception24"
             } else {
@@ -116,7 +125,7 @@ fn cases() -> Vec<Case> {
     }
     // A `batch` row runs its row's search in more query batches (`BATCH_SIZE`), at any thread
     // count; a `plain` row, with the index (made in its setup, named by `-index_name` for an
-    // old-style one), at any thread count.
+    // old-style one), at any thread count; a `threads` row, at another thread count alone.
     let without_threads = |words: &[String], index: bool| {
         let mut kept = Vec::new();
         let mut words = words.iter();
@@ -161,6 +170,12 @@ fn cases() -> Vec<Case> {
                 && (case.words.iter().any(|word| word == "-db_hard_mask") || chunked_one_hit)
                 && !row.words.iter().any(|word| word == "-use_index")
                 && row.variables == case.variables
+        } else if case.threads {
+            row.ncbi == row.name
+                && row.refusal.is_none()
+                && row.setup == case.setup
+                && row.variables == case.variables
+                && row.words != case.words
         } else {
             let one_batch = |variables: &[(String, String)]| -> Vec<(String, String)> {
                 let mut kept: Vec<(String, String)> = variables
@@ -183,7 +198,7 @@ fn cases() -> Vec<Case> {
         assert!(
             same && without_threads(&row.words, case.plain)
                 == without_threads(&case.words, case.plain),
-            "{}: not row {}'s search in more query batches (or with the index)",
+            "{}: not row {}'s search in more query batches, with the index or at other threads",
             case.name,
             row.name
         );
@@ -323,6 +338,20 @@ fn messages_unwrapped(text: &str) -> String {
     out
 }
 
+/// `text` (standard error, or an archive with its messages unwrapped) without NCBI's stack trace:
+/// from its title to the end of the message string, or to the empty line after it.
+fn without_stack_trace(text: &str) -> String {
+    let Some(at) = text.find("Stack trace:") else {
+        return text.to_string();
+    };
+    let rest = &text[at..];
+    let end = rest
+        .find('"')
+        .or_else(|| rest.find("\n\n").map(|end| end + 1))
+        .unwrap_or(rest.len());
+    format!("{}{}", text[..at].trim_end_matches(' '), &rest[end..])
+}
+
 /// The rows whose run differs from NCBI's (or from LOSAT's refusal).
 fn rows_that_differ() -> Vec<String> {
     let mut differ = Vec::new();
@@ -401,7 +430,7 @@ fn rows_that_differ() -> Vec<String> {
                     losat::wording::losat_output_bytes(text(file("out")).as_bytes()).into_owned(),
                 )
                 .unwrap();
-                let want_err = text(err);
+                let want_err = without_stack_trace(&text(err));
                 // A row with `-out NAME`: the file NAME is NCBI's (`<name>.file`), in LOSAT's words.
                 let file_same = match case.words.iter().position(|word| word == "-out") {
                     Some(at) => {
@@ -419,7 +448,7 @@ fn rows_that_differ() -> Vec<String> {
                 };
                 let same = output.status.code() == Some(rc)
                     && messages_unwrapped(&String::from_utf8_lossy(&output.stdout))
-                        == messages_unwrapped(&want_out)
+                        == without_stack_trace(&messages_unwrapped(&want_out))
                     && stderr == want_err
                     && file_same;
                 if !same {

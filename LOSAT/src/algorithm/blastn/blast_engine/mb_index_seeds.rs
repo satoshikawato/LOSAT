@@ -33,8 +33,8 @@
 //! the engine error: the preliminary stage searches the sequences before the volume
 //! ([`IndexSeeds::end`]), then the search raises the exception ([`IndexSeeds::failure`]). An index
 //! volume with no searched sequence is not read. A later search of an old-style index of fewer
-//! sequences than the database ends in the same way (`null_results`). NCBI's result at one thread is LOSAT's at any
-//! `-num_threads`.
+//! sequences than the database ends in the same way (`null_results`). NCBI's result at one thread
+//! is LOSAT's at any `-num_threads`.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -84,9 +84,9 @@ impl<'a> IndexSeeds<'a> {
     /// `BLAST_ComplementMaskLocations` gives them to the lookup table and to the index), and the
     /// word size (`lut_options->word_size`) and two-hit window (`word_options->window_size`, 0
     /// for the one-hit search) of `options`, and with `-db_hard_mask` the database and the
-    /// algorithm of its masks (`hard_masks`). `search`
-    /// is the number of the index's search (`LoadedIndex::next_search`; 0 for a batch that NCBI
-    /// does not search) and `num_seqs` the database's number of sequences.
+    /// algorithm of its masks (`hard_masks`). `search` is the number of the index's search
+    /// (`LoadedIndex::next_search`; 0 for a batch that NCBI does not search) and `num_seqs` the
+    /// database's number of sequences.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         index: &'a LoadedIndex,

@@ -234,10 +234,10 @@ impl Loaded {
     /// old-style one's `seqmap_`, of the span from `StartSeq()` to `StopSeq()` of each header),
     /// each database volume without an index kept for the scan (a mixed search). A new-style
     /// volume is not read here: NCBI loads it when the search reaches it
-    /// (`IndexSeeds::search_volumes`). Of an old-style index, a volume whose `CDbIndex::Load` throws (a file that
-    /// does not open, a wrong version, a header whose Nmer length word is over 15) ends the
-    /// volumes there, the first volume too: `CIndexedDb_Old::PreSearch` loads the volumes in turn
-    /// at the first search and throws its `could not load index` for that one
+    /// (`IndexSeeds::search_volumes`). Of an old-style index, a volume whose `CDbIndex::Load`
+    /// throws (a file that does not open, a wrong version, a header whose Nmer length word is over
+    /// 15) ends the volumes there, the first volume too: `CIndexedDb_Old::PreSearch` loads the
+    /// volumes in turn at the first search and throws its `could not load index` for that one
     /// (`LoadedIndex::load_failure`, which the search raises after the volumes before it).
     /// `Err`: LOSAT's refusal of an old-style volume that LOSAT does not read as an index.
     fn into_index(self) -> Result<LoadedIndex, String> {

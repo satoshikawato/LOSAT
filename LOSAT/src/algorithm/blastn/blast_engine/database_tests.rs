@@ -1628,3 +1628,33 @@ fn the_total_of_the_first_batch_size_is_the_reports_total_of_each_form() {
     }
     assert!(compared >= 20, "{compared} forms opened");
 }
+
+/// `first_read_error` gives the read error of a sequence before `end` alone, though one block
+/// holds the whole database: here sequence 8 ends past the sequence file.
+#[test]
+fn a_read_error_past_the_end_of_the_search_is_not_its_error() {
+    let dir = temp_dir("first-read-error");
+    for extension in ["nhr", "nin", "nsq"] {
+        let name = format!("nucl_v4.{extension}");
+        std::fs::copy(fixture(&name), dir.join(&name)).unwrap();
+    }
+    let index = dir.join("nucl_v4.nin");
+    let mut bytes = std::fs::read(&index).unwrap();
+    // The 13 offsets of the ambiguity data end the index file.
+    let at = bytes.len() - 13 * 4 + 8 * 4;
+    bytes[at..at + 4].copy_from_slice(&0x00ff_ffffu32.to_be_bytes());
+    std::fs::write(&index, bytes).unwrap();
+    let database = BlastnDatabase::open(
+        dir.join("nucl_v4").to_str().unwrap(),
+        &ApplicationSettings::default(),
+    )
+    .unwrap();
+    let error = |end: u32| first_read_error(&database, end).map(|error| format!("{error:#}"));
+    assert_eq!(error(0), None);
+    assert_eq!(error(8), None);
+    let first = error(u32::MAX);
+    assert!(first.is_some());
+    assert_eq!(error(9), first);
+    let whole = open("nucl_v4");
+    assert!(first_read_error(&whole, u32::MAX).is_none());
+}

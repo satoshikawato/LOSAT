@@ -67,7 +67,8 @@ failread_mv_firstvol	makembindex -input mv -nmer 8 ; rm mv.00.shd	-query q.fa -o
 failread_old_nmer	makembindex -input db.fa -iformat fasta -old_style_index true -output oidx -nmer 8 ; put oidx.00.idx 16 16	-query q.fa -outfmt 6 -use_index true -db v1 -index_name oidx
 failread_new_nmer	makembindex -input v1 -nmer 8 ; put v1.00.idx 16 16	-query q.fa -outfmt 0 -use_index true -db v1
 oldempty_archive	-	-query q.fa -outfmt 11 -use_index true -db v1 -index_name ''
-db_vt	-	-query q.fa -outfmt 6 -use_index true -db "v1"
+db_vt	-	-query q.fa -outfmt 6 -use_index true -db "v1
+"
 used_new	makembindex -input v1 -nmer 8	-query q.fa -outfmt 6 -use_index true -db v1
 used_new_ws8	makembindex -input v1 -nmer 8	-query q.fa -outfmt 6 -use_index true -db v1 -word_size 8
 used_al	makembindex -input v1 -nmer 8	-query q.fa -outfmt 6 -use_index true -db al
@@ -117,7 +118,7 @@ al_sp_vb	makembindex -input v1 -nmer 8 ; makembindex -input b2 -nmer 8	-query qa
 f_old0	makembindex -input db.fa -iformat fasta -old_style_index true -output oidx -nmer 8	-query q.fa -outfmt 0 -use_index true -db v1 -index_name oidx
 f_oldcomma	makembindex -input db.fa -iformat fasta -old_style_index true -output oidx -nmer 8	-query q.fa -outfmt 6 -use_index true -db v1 -index_name oidx,,0,0
 oo_i	makembindex -input first3.fa -iformat fasta -old_style_index true -output o3 -nmer 8	-query q.fa -outfmt 6 -use_index true -db v1 -index_name o3
-oo_i_batch2	makembindex -input first3.fa -iformat fasta -old_style_index true -output o3 -nmer 8	BATCH_SIZE=1 -query q.fa -outfmt 6 -use_index true -db v1 -index_name o3	an old-style MegaBLAST index of fewer sequences than the database (@CWD@/o3.00.idx) and more than one query batch or query chunk
+oo_i_batch2	makembindex -input first3.fa -iformat fasta -old_style_index true -output o3 -nmer 8	BATCH_SIZE=1 -query q.fa -outfmt 6 -use_index true -db v1 -index_name o3
 sm_i_none	makembindex -input sm -nmer 8	-query qsm.fa -outfmt 6 -use_index true -db sm -dust no
 sm_i_soft	makembindex -input sm -nmer 8	-query qsm.fa -outfmt 6 -use_index true -db sm -dust no -db_soft_mask 11
 sm_mi_none	makembindex -input sm -nmer 8 -db_mask 11	-query qsm.fa -outfmt 6 -use_index true -db sm -dust no
@@ -205,3 +206,43 @@ m_part_b1_1b	makembindex -input mv -nmer 8 ; rm mv.02.shd	BATCH_SIZE=1000000000 
 m_part_two_1b	makembindex -input mv -nmer 8 ; rm mv.02.shd	BATCH_SIZE=1000000000 -query qst2.fa -outfmt 6 -use_index true -db mv
 m_part_c1200_n	makembindex -input mv -nmer 8 ; rm mv.02.shd	CHUNK_SIZE=1200 -query q.fa -outfmt 6 -db mv
 m_part_c2000_n	makembindex -input mv -nmer 8 ; rm mv.02.shd	CHUNK_SIZE=2000 -query q.fa -outfmt 6 -db mv
+# mbidx-newstyle-wrong-version rows (2026-12-26, line RL4): a volume of a new-style index that opens but whose load throws in NCBI
+# (another version, a header word) ends the search with NCBI's engine error where the search reaches its first sequence (volume
+# 01 of mv and mp: sbj2 and sbj3); a volume that no searched sequence is in is not read. Frozen from the 1-thread probe on ws
+# (NCBI BLAST+ 2.17.0 official). A fourth field "threads NAME": row NAME at another -num_threads, compared with row NAME's files
+# (LOSAT's output at any thread count is NCBI's at one thread; NCBI's own threads crash or print a part here).
+new_v2_version	makembindex -input mv -nmer 8 ; put mv.01.00.idx 0 7	-query q.fa -use_index true -db mv -num_threads 1 -outfmt 6
+new_v2_version_t2	makembindex -input mv -nmer 8 ; put mv.01.00.idx 0 7	-query q.fa -use_index true -db mv -num_threads 2 -outfmt 6	threads new_v2_version
+new_v1_version	makembindex -input mv -nmer 8 ; put mv.00.00.idx 0 7	-query q.fa -use_index true -db mv -num_threads 1 -outfmt 6
+new_v3_version	makembindex -input mv -nmer 8 ; put mv.02.00.idx 0 7	-query q.fa -use_index true -db mv -num_threads 1 -outfmt 6
+new_v2_header	makembindex -input mv -nmer 8 ; put mv.01.00.idx 16 16	-query q.fa -use_index true -db mv -num_threads 1 -outfmt 6
+new_v2_endianness	makembindex -input mv -nmer 8 ; put mv.01.00.idx 16 201326592	-query q.fa -use_index true -db mv -num_threads 1 -outfmt 6
+new_v2_version_mixed	makembindex -input mv -nmer 8 ; rm mv.02.shd ; put mv.01.00.idx 0 7	-query q.fa -use_index true -db mv -num_threads 1 -outfmt 6
+new_v3_version_mixed	makembindex -input mv -nmer 8 ; rm mv.01.shd ; put mv.02.00.idx 0 7	-query q.fa -use_index true -db mv -num_threads 1 -outfmt 6
+new_v2_version_report	makembindex -input mv -nmer 8 ; put mv.01.00.idx 0 7	-query q.fa -use_index true -db mv -num_threads 1 -outfmt 0
+new_v2_version_comments	makembindex -input mv -nmer 8 ; put mv.01.00.idx 0 7	-query q.fa -use_index true -db mv -num_threads 1 -outfmt 7
+new_v2_version_archive	makembindex -input mv -nmer 8 ; put mv.01.00.idx 0 7	-query q.fa -use_index true -db mv -num_threads 1 -outfmt 11
+new_v2_version_xml	makembindex -input mv -nmer 8 ; put mv.01.00.idx 0 7	-query q.fa -use_index true -db mv -num_threads 1 -outfmt 5
+new_v2_version_out	makembindex -input mv -nmer 8 ; put mv.01.00.idx 0 7	-query q.fa -use_index true -db mv -num_threads 1 -outfmt 0 -out o.txt
+new_v2_version_c1200	makembindex -input mv -nmer 8 ; put mv.01.00.idx 0 7	CHUNK_SIZE=1200 -query q.fa -use_index true -db mv -num_threads 1 -outfmt 0
+new_v2_version_b1	makembindex -input mv -nmer 8 ; put mv.01.00.idx 0 7	BATCH_SIZE=1 -query q.fa -use_index true -db mv -num_threads 1 -outfmt 0
+new_v2_version_list_first	makeblastdb -in db.fa -dbtype nucl -out mp -max_file_sz 2KB -parse_seqids ; makembindex -input mp -nmer 8 ; put mp.01.00.idx 0 7	-query q.fa -use_index true -db mp -num_threads 1 -outfmt 6 -seqidlist ids_sbj2.txt
+new_v2_version_list_last	makeblastdb -in db.fa -dbtype nucl -out mp -max_file_sz 2KB -parse_seqids ; makembindex -input mp -nmer 8 ; put mp.01.00.idx 0 7	-query q.fa -use_index true -db mp -num_threads 1 -outfmt 6 -seqidlist ids_sbj3.txt
+new_v2_version_list_other	makeblastdb -in db.fa -dbtype nucl -out mp -max_file_sz 2KB -parse_seqids ; makembindex -input mp -nmer 8 ; put mp.01.00.idx 0 7	-query q.fa -use_index true -db mp -num_threads 1 -outfmt 6 -seqidlist ids_sbj4.txt
+new_v2_version_list_not	makeblastdb -in db.fa -dbtype nucl -out mp -max_file_sz 2KB -parse_seqids ; makembindex -input mp -nmer 8 ; put mp.01.00.idx 0 7	-query q.fa -use_index true -db mp -num_threads 1 -outfmt 6 -negative_seqidlist ids_vol01.txt
+# mbidx-invalid-chunk-presearch rows (2026-12-26, line RL4): an old-style index of the database's first 3 (o3) or 1 (o1) sequences.
+# NCBI counts a search of the index for every whole batch with a valid context and for every query chunk, one of N alone too; from
+# the second on, a sequence past the index reads a null result: NCBI's engine error (oo_i_batch2 too). Queries: n_v is a chunk of
+# N, then a valid one (at_v: AT repeats, masked by DUST). Frozen from the probe with the local official release (its stack trace
+# is not compared).
+oo_i_nv	makembindex -input first3.fa -iformat fasta -old_style_index true -output o3 -nmer 8	CHUNK_SIZE=1100 -query n_v.fa -use_index true -db v1 -index_name o3 -num_threads 1 -outfmt 6
+oo_i_nv_t2	makembindex -input first3.fa -iformat fasta -old_style_index true -output o3 -nmer 8	CHUNK_SIZE=1100 -query n_v.fa -use_index true -db v1 -index_name o3 -num_threads 2 -outfmt 6	threads oo_i_nv
+oo_i_nv_report	makembindex -input first3.fa -iformat fasta -old_style_index true -output o3 -nmer 8	CHUNK_SIZE=1100 -query n_v.fa -use_index true -db v1 -index_name o3 -num_threads 1 -outfmt 0
+oo_i_nv_archive	makembindex -input first3.fa -iformat fasta -old_style_index true -output o3 -nmer 8	CHUNK_SIZE=1100 -query n_v.fa -use_index true -db v1 -index_name o3 -num_threads 1 -outfmt 11
+oo_i_dust_hard	makembindex -input first3.fa -iformat fasta -old_style_index true -output o3 -nmer 8	CHUNK_SIZE=1100 -query at_v.fa -use_index true -db v1 -index_name o3 -num_threads 1 -outfmt 6 -soft_masking false
+oo_i_two_queries	makembindex -input first3.fa -iformat fasta -old_style_index true -output o3 -nmer 8	BATCH_SIZE=100000 CHUNK_SIZE=1100 -query qn_qv.fa -use_index true -db v1 -index_name o3 -num_threads 1 -outfmt 6
+oo_i_vn	makembindex -input first3.fa -iformat fasta -old_style_index true -output o3 -nmer 8	CHUNK_SIZE=1100 -query v_n.fa -use_index true -db v1 -index_name o3 -num_threads 1 -outfmt 6
+oo_i_n_batch	makembindex -input first3.fa -iformat fasta -old_style_index true -output o3 -nmer 8	BATCH_SIZE=1000 CHUNK_SIZE=600 OVERLAP_CHUNK_SIZE=50 -query qn_qv.fa -use_index true -db v1 -index_name o3 -num_threads 1 -outfmt 6
+oo_i_vn_v_comments	makembindex -input first3.fa -iformat fasta -old_style_index true -output o3 -nmer 8	BATCH_SIZE=1 CHUNK_SIZE=1100 -query vn_v.fa -use_index true -db v1 -index_name o3 -num_threads 1 -outfmt 7
+oo_i1_list_vnv	makembindex -input first1.fa -iformat fasta -old_style_index true -output o1 -nmer 8 ; makeblastdb -in db.fa -dbtype nucl -parse_seqids -out vp	CHUNK_SIZE=1100 -query v_n_v.fa -use_index true -db vp -index_name o1 -num_threads 1 -outfmt 6 -seqidlist ids_sbj3.txt
+oo_i1_list_vv	makembindex -input first1.fa -iformat fasta -old_style_index true -output o1 -nmer 8 ; makeblastdb -in db.fa -dbtype nucl -parse_seqids -out vp	CHUNK_SIZE=1100 -query v_v.fa -use_index true -db vp -index_name o1 -num_threads 1 -outfmt 6 -seqidlist ids_sbj3.txt

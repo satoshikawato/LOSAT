@@ -1341,8 +1341,8 @@ impl SubjectFinds {
     ///    `serial::seqalign::subject_remap_stop`): NCBI stops with `eBadAlignment` in every format;
     /// 2. a find by the Seq-align id where the run writes the `-subject` archive
     ///    (`FoundWriter::SubjectArchive`), in which NCBI writes the found query's Bioseq: unless
-    ///    the program's archive writes it (`FoundWriters::finds_of`, no PSSM made of the found
-    ///    query's letters) and the find is of one numbered query that NCBI's exact rule surely
+    ///    the program's archive writes it (`FoundWriters::finds_of`) and the find is of one
+    ///    numbered query that NCBI's exact rule surely
     ///    takes (`query_bioseq::holder_taken`), which `archived` keeps;
     /// 3. where a pairwise or query-anchored report of the run does not write such a find: a find
     ///    by the Seq-align id that it refuses (`FoundWriters::finds_of`), a find by the display id
@@ -1389,8 +1389,7 @@ impl SubjectFinds {
             matches!(writer, FoundWriter::Pairwise | FoundWriter::Anchored)
         };
         let archive = reports(&|writer| matches!(writer, FoundWriter::SubjectArchive));
-        let writes_archive = writers.finds_of(&FoundWriter::SubjectArchive) == WrittenFinds::All
-            && !writers.search_reads.reads();
+        let writes_archive = writers.finds_of(&FoundWriter::SubjectArchive) == WrittenFinds::All;
         let refuses_own = reports(&|writer| {
             pairwise(writer) && writers.finds_of(writer) == WrittenFinds::Refused
         });

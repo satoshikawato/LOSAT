@@ -399,7 +399,7 @@ FOUND_QUERY_OWN_6 = {
 FOUND_QUERY_FAILS = {
     "blastp.qloc", "blastp.several", "blastp.weak_superset", "blastx.order.p1", "blastx.own_lcl.p1",
     "blastx.own_nonbest.p1", "blastx.qloc", "blastx.skip_lcl.p1", "blastx.weak_pir.p1", "blastx.weak_pir.p2",
-    "blastx.weak_pir.p2.num_descriptions.1", "blastx.weak_unver.p2", "psiblast.own_lcl.p1.it2", "tblastn.own_lcl.p1",
+    "blastx.weak_pir.p2.num_descriptions.1", "blastx.weak_unver.p2", "tblastn.own_lcl.p1",
     "tblastn.own_nonbest.p1", "tblastn.own_ref.p1", "tblastn.qloc", "tblastn.weak_pir.p1", "tblastn.weak_pir.p2",
     "tblastn.weak_pir.p2.num_descriptions.1", "tblastx.short", "tblastx.wk_short",
 }
@@ -437,8 +437,9 @@ def found_queries() -> list[dict]:
     the archive whatever formats the rows froze, and the others (`.f5`, `.f20`, ...) are not compared here (review of
     W1, B L1, 2026-12-16).
 
-    The rows of LOSAT's refusals (`losat-rejection`, the CLI's exit status 1 for the row's `-outfmt`) name searches
-    too, without a frozen hash: v_abi.js compares a run with the native CLI's run of each format of the argv, and a
+    The rows of runs that fail (LOSAT's refusals, `losat-rejection`; NCBI's own failures after some output, `ncbi` with
+    another exit status, `db.x76.psiblast.own_lcl.p1.it2.f11`: exit 3 after round 1) name searches too, without a
+    frozen hash: v_abi.js compares a run with the native CLI's run of each format of the argv, and a
     format whose CLI run fails in a run that completes fails alone (no stream, its refusal on stream 3, a signal of
     stream 9; `nativeOutputs`), the archive among them, while the argv's own format decides the run's outcome. That is
     X7-2h's rule (abi_v2.md §7: each format decides on its own whether it can write a found query, and a refusal of
@@ -457,7 +458,7 @@ def found_queries() -> list[dict]:
         program = row["program"]
         if program not in FOUND_QUERY_PROGRAMS or not row["row_id"].startswith(f"db.x76.{program}.") \
                 or not row["db"].startswith("subject:") \
-                or (row["kind"], row["rc"]) not in {("ncbi", "0"), ("losat-rejection", "1")} or ":" in row["query"]:
+                or row["kind"] not in ("ncbi", "losat-rejection") or ":" in row["query"]:
             continue
         extra = shlex.split(row["extra_args"])
         if "=" in extra[0] or "-html" in extra or "-phi_pattern" in extra:
@@ -468,7 +469,7 @@ def found_queries() -> list[dict]:
         name = re.sub(r"\.f[0-9A-Za-z]+(\.reject)?$", "", row["row_id"])
         if name not in search["cases"]:
             search["cases"].append(name)
-        if row["kind"] == "ncbi" and row["outfmt"] in ("0", "6", "7"):
+        if row["kind"] == "ncbi" and row["rc"] == "0" and row["outfmt"] in ("0", "6", "7"):
             search["frozen"][row["outfmt"]] = row["stdout_sha256"]
         rows.append((name.removeprefix("db.x76."), row))
     named = {case: search for search in searches.values() for case in search["cases"]}
@@ -483,7 +484,7 @@ def found_queries() -> list[dict]:
     for name, row in rows:
         if row["outfmt"] in ("0", "6", "7"):
             writes = name not in refused or (name in FOUND_QUERY_OWN_6 and row["outfmt"] != "0")
-            assert writes == (row["kind"] == "ncbi"), f"{row['row_id']}: the CLI's outfmt {row['outfmt']} is not as the sets say"
+            assert writes == ((row["kind"], row["rc"]) == ("ncbi", "0")), f"{row['row_id']}: the CLI's outfmt {row['outfmt']} is not as the sets say"
     found = [*searches.values(), *variants]
     unknown = refused - {search["cases"][0].removeprefix("db.x76.") for search in found}
     assert not unknown, f"no found-query search of {sorted(unknown)}"

@@ -306,6 +306,9 @@ fn megablast_advises_the_last_builds_table_only() {
     let alone = touches(&[repeat], 4);
     let (two, four) = (touches(&[repeat, repeat], 2), touches(&[repeat, repeat], 4));
     assert!(two < four && four < alone, "{two} {four} {alone}");
+    // At 3 threads the first chunk (98,304 positions) just passes the gate of 4^12 3-byte cells.
+    let three = touches(&[repeat, repeat], 3);
+    assert!(two < three, "{two} {three}");
 }
 
 /// LOSAT_X_MBONCEBAR for one search: the report of `=0` at 4 threads, the same by default and with

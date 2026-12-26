@@ -191,9 +191,9 @@
 //! The choice, by region (`marked_share`):
 //! - Half of the table's pages in the region or more are marked: the round touches the marked
 //!   pages. Pages that only a later, unmarked chunk writes are left to phase B.
-//! - Fewer than half are marked: the round touches the marked pages (here all the pages the fill
-//!   writes) after the region has been advised not to be backed by transparent huge pages
-//!   (`select_advice`, `x_advise_no_huge_pages`: MADV_NOHUGEPAGE, on its pages that lie whole
+//! - Fewer than half are marked: the round touches the marked pages (in a whole region all the
+//!   pages the fill writes) after the region has been advised not to be backed by transparent huge
+//!   pages (`select_advice`, `x_advise_no_huge_pages`: MADV_NOHUGEPAGE, on its pages that lie whole
 //!   inside the table).
 //! - None is marked: neither.
 //!
@@ -1818,9 +1818,9 @@ fn fill_chunked(
                 unsafe { fill.read_any(mark, h24, a, s0, s1) };
             });
             if mark {
-                // Between two phases: the OR of the readers' marks; while a region of `hashtable`
-                // is marked below half and a chunk is left, the readers mark the pages of the next
-                // chunk's words and their marks are ORed again.
+                // Between two phases: the OR of the readers' marks; while a region whole
+                // inside `hashtable` is marked below half and a chunk is left, the readers mark the
+                // pages of the next chunk's words and their marks are ORed again.
                 let mut marked = vec![0u64; pages.div_ceil(64)];
                 let mut next = 1;
                 // The first chunk's marks, for `later_pages`.

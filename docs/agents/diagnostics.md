@@ -4186,10 +4186,10 @@ Scheduling (each value computed by one thread with the original function; order 
   holds the 0 it was allocated with (the table is zeroed, NCBI's `calloc`), so every array and every report is what it
   is without the round. The saving rests on Linux's zero page and copy-on-write; the timing evidence is Linux only.
   The marks: the readers mark the 4 KiB page of each word's cell in the first chunk of the processing order, then in the
-  next chunks (their positions read a second time, without the fill's writes) until every 2 MiB region of the table (512
-  pages by address, the regions at the table's ends judged on the table's own pages in them) has half of its pages
-  marked or no chunk is left. Marks are only added, so a region that has reached the half stays there, and the choice
-  made for each region is the one that the marks of the whole fill give.
+  next chunks (their positions read a second time, without the fill's writes) until every 2 MiB region (512 pages by
+  address) that lies whole inside the table has half of its pages marked or no chunk is left. Marks are only added, so a
+  region that has reached the half stays there, and the choice made for each whole region is the one that the marks of
+  the whole fill give. The regions at the table's ends are judged on the table's own pages in them and the marks so far.
   The choice: in a region marked at half or more the round touches the marked pages. Under transparent huge pages (THP
   `always`, or `madvise` with `GLIBC_TUNABLES=glibc.malloc.hugetlb=1`) its first write there can map the whole 2 MiB,
   which then holds no more pages that the fill does not write than pages it writes (at an end of the table also pages

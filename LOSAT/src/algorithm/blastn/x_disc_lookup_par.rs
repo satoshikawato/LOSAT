@@ -2027,12 +2027,12 @@ pub(super) struct PrefaultRule {
 /// first chunk: below 8 no region was complete in any case measured (the round touched nothing),
 /// and the marks and the round's own allocations are skipped there. LOSAT_X_MBLUTPREFAULT's round
 /// (`x_mb_lookup_once.rs`) takes these regions (`region_shift`, `each_region`), the ones at the
-/// table's ends too, on marks taken until half of the table's pages in each are marked or no chunk
-/// is left, and touches every marked page after advising off huge pages the regions marked below
-/// half (`select_advice`). In a fresh table that LOSAT_X_MBLUTKEEP may give a later build of the
-/// batch loop (`x_mb_lookup_once::Kept::Later`) it advises none and touches in those regions the
-/// first chunk's marks, where that chunk has `PREFAULT_MIN_WORDS_PER_PAGE` positions per page
-/// (`later_pages`).
+/// table's ends too, on marks taken until each region whole inside the table has half of its pages
+/// marked or no chunk is left, and touches every marked page after advising off huge pages the
+/// regions marked below half (`select_advice`). In a fresh table that LOSAT_X_MBLUTKEEP may give a
+/// later build of the batch loop (`x_mb_lookup_once::Kept::Later`) it advises none and touches in
+/// those regions the first chunk's marks, where that chunk has `PREFAULT_MIN_WORDS_PER_PAGE`
+/// positions per page (`later_pages`).
 pub(super) const PREFAULT_RULE: PrefaultRule = PrefaultRule {
     min_words_per_page: PREFAULT_MIN_WORDS_PER_PAGE,
     region_shift: 9,

@@ -355,15 +355,12 @@ the WASI imports.
   in every format, as on the CLI, these cases fail the run whatever the argv's `-outfmt`: in `blastx` and
   `tblastn`, a subject that NCBI BLAST+ maps as one sequence with the query; and a subject found as a query that is
   not in the run's first query batch.
-  With `-db`, three more cases refuse a stream that its CLI run alone writes: where the argv's `-outfmt` is 5,
+  With `-db`, two more cases refuse a stream that its CLI run alone writes: where the argv's `-outfmt` is 5,
   in `blastp`, `blastn` or `tblastx` a stream 0, 6 or 7 of the same search (below) fails alone where a
   reported sequence has the generated id (`lcl|Query_1`, queries read without `-parse_deflines`) of a query of an
   earlier query batch and that stream would show the query apart from the sequence (a query read with
-  `-parse_deflines` fails no stream so); in the same searches of
-  `blastn` and `tblastx`, the run fails where NCBI BLAST+ shows, for a reported sequence whose id another sequence of the
-  databases also has, that sequence in one of `-outfmt 5` and the other stream alone, and the other stream writes
-  something that differs between the two sequences (a title, or outfmt 0); and the run fails where a reported sequence has an id
-  that another sequence of the database also holds and NCBI's lookup gives that other sequence first.
+  `-parse_deflines` fails no stream so); and the run fails where a reported sequence has an id that another
+  sequence of the database also holds and NCBI's lookup gives that other sequence first.
 - `-num_descriptions` and `-num_alignments` are accepted (every program; `-max_target_seqs` excludes both, as on
   the command line) and described (§9). NCBI derives the hit list size of a format from them
   (`blast_args.cpp:2894-2973`): format 0 keeps the larger of `-num_descriptions` (500) and `-num_alignments` (250) where

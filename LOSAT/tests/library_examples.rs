@@ -67,9 +67,10 @@ fn test_run() -> &'static str {
 
 /// Whether cargo compiled the running test binary in the tree it runs in: cargo keeps its records
 /// of what it built beside the directory that holds the test binary, under the target directory or
-/// under `build.build-dir` where that is set. Tried with and without it:
-/// cargo 1.92.0 (2026-12-24): `debug/deps/common-<hash>` and `debug/.fingerprint/`;
-/// cargo 1.101.0 (2026-12-26): `debug/build/losat/<hash>/out/common-<hash>` and
+/// under `build.build-dir` where that is set. Tried:
+/// cargo 1.92.0 (2026-12-24, with and without `build.build-dir`): `debug/deps/common-<hash>` and
+/// `debug/.fingerprint/`;
+/// cargo 1.101.0 (2026-12-26, without it): `debug/build/losat/<hash>/out/common-<hash>` and
 /// `debug/build/losat/<hash>/fingerprint/`, one directory for each unit.
 /// An extracted nextest archive holds the test binaries without those records.
 fn compiled_in_this_tree() -> bool {

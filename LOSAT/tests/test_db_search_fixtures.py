@@ -279,7 +279,8 @@ class ManifestWriteTests(unittest.TestCase):
 
 class WindowsFormTests(unittest.TestCase):
     """`check` on Windows: the frozen Linux bytes in the form that NCBI's code writes there, and the rows that it
-    leaves out. Run on every platform (`WINDOWS` is only read by `check_row`)."""
+    leaves out. Run on Linux and macOS, where `WINDOWS`, which `check_row` and `temp_dir_of_length` read, is false
+    (this module does not import on Windows: `resource`)."""
 
     @staticmethod
     def row(**cells) -> dict[str, str]:

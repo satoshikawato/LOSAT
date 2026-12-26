@@ -988,7 +988,7 @@ _NO_FREQ_DB = re.compile(rb"(?<![\w./}-])[\w./-]+(?=\s+contains no frequency rat
 _SEARCH_PATH = re.compile(rb"search path \[[^\]\n]*\]")
 
 
-# NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:270-281
+# NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:270-303
 # NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:140-181
 # NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:598-602
 def windows_text(text: bytes, list_paths: dict[bytes, bytes], argv: list[str]) -> bytes:
@@ -1045,11 +1045,17 @@ def alias_list_paths(row: dict[str, str], db_dir: Path | None) -> dict[bytes, by
 NCBI_REGISTRY_POST = b"(110.6) CNcbiRegistry: Syntax error in system-wide configuration file: "
 
 
+# NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:1634-1664
+# NCBI reference (598d8ae6): c++/include/corelib/metareg.hpp:64-69
+# NCBI reference (598d8ae6): c++/src/corelib/metareg.cpp:284-304
+# NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:98
 def windows_cannot(row: dict[str, str]) -> bool:
     """Whether NCBI's frozen run of `row` did what Windows cannot do: it opened a directory as a file (a run directory
     whose `.ncbirc` is a directory, a `pssm:` query that is one), or its application's registry read `.ncbirc`
     (`NCBI_REGISTRY_POST` in its standard error; on Windows that registry's file is `ncbi.ini`, and only the
-    formatter reads `.ncbirc`)."""
+    formatter reads `.ncbirc`). NCBI's win64 programs give the frozen bytes for none of these rows (2.17.0,
+    2026-12-27): with a directory `.ncbirc` they report no error, the directory of the `pssm:` query is "File is not
+    accessible", and `NCBI_REGISTRY_POST` is not written."""
     if (row_cwd(row) / ".ncbirc").is_dir():
         return True
     if row["query"].startswith("pssm:") and (ENGINE / row["query"].removeprefix("pssm:")).is_dir():

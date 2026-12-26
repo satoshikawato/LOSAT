@@ -117,22 +117,36 @@ fn the_matrix_information_of_the_tk_pssm_is_ncbis() {
     );
     assert_eq!(bits(&scaled.freq_ratios), bits(&search.freq_ratios));
     let standard_prob = crate::stats::karlin_calc::compute_std_aa_composition();
-    let mut from_the_file = 0;
-    let mut start: Vec<[f64; BLASTAA_SIZE]> = Vec::new();
-    for (&residue, ratios) in query.iter().zip(&search.freq_ratios) {
+    // (The standard probabilities of `*` and X are 0.)
+    let start_row = |residue: u8, ratios: &[f64; BLASTAA_SIZE]| -> [f64; BLASTAA_SIZE] {
         let residue = usize::from(residue);
-        start.push(std::array::from_fn(|j| {
-            // (The standard probabilities of `*` and X are 0.)
+        std::array::from_fn(|j| {
             if standard_prob[residue] > 1e-4 && standard_prob[j] > 1e-4 && ratios[j] > 1e-4 {
-                from_the_file += 1;
                 ratios[j] / standard_prob[j]
             } else {
                 sbp.freq_ratios[residue][j]
             }
-        }));
-    }
-    assert!(from_the_file > 0);
+        })
+    };
+    let start: Vec<[f64; BLASTAA_SIZE]> = query
+        .iter()
+        .zip(&search.freq_ratios)
+        .map(|(&residue, ratios)| start_row(residue, ratios))
+        .collect();
     assert_eq!(bits(&info.start_freq_ratios), bits(&start));
+
+    // Every test of a cell, on ratios around its bound: a standard letter and one that is not (A
+    // and U), with the same ratio in every column.
+    let above = f64::from_bits(1e-4f64.to_bits() + 1);
+    for letter in [b'A', b'U'] {
+        let residue = crate::utils::matrix::aa_char_to_ncbistdaa(letter);
+        for ratio in [0.0, 1e-4, above, 0.5, f64::INFINITY, f64::NAN] {
+            let mut rows = [[ratio; BLASTAA_SIZE]];
+            pos_based_start_freq_ratios(&[residue], &mut rows, &sbp);
+            let expected = start_row(residue, &[ratio; BLASTAA_SIZE]);
+            assert_eq!(bits(&rows), bits(&[expected]), "{} {ratio}", letter as char);
+        }
+    }
 }
 
 /// The ungapped block of a PSSM file (all three values present).

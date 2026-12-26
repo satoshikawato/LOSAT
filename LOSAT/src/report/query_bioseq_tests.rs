@@ -1898,12 +1898,14 @@ fn a_generated_id_is_refused_where_a_report_differs() {
         unstraddled: true,
     };
     let sam = |target_letters, found: &dyn Fn() -> FoundMatch| {
-        writers(Program::Blastn, vec![FoundWriter::Sam { target_letters }]).generated_effect(
-            &subject("lcl|Query_1"),
-            1,
-            (false, true, false),
-            found,
+        writers(
+            Program::Blastn,
+            vec![FoundWriter::Sam {
+                target_letters,
+                subject_reference: false,
+            }],
         )
+        .generated_effect(&subject("lcl|Query_1"), 1, (false, true, false), found)
     };
     // SAM reads the found query's length (the target's hard clip, `@SQ LN:` with `SR`) and with
     // `SQ` without `SR` its letters over the HSP (`bn.tail.f17`, `bn.sub.f17SQ` of `x71/fix2/ev2`).
@@ -2097,7 +2099,8 @@ fn a_generated_id_is_refused_where_a_report_differs() {
     assert!(writers(
         Program::Blastn,
         vec![FoundWriter::Sam {
-            target_letters: false
+            target_letters: false,
+            subject_reference: false,
         }]
     )
     .shows_shown());
@@ -2848,14 +2851,16 @@ fn needs_found_letters_distinguishes_length_only_from_letter_reading_writers() {
     assert!(!writers(
         Program::Blastn,
         vec![FoundWriter::Sam {
-            target_letters: false
+            target_letters: false,
+            subject_reference: false,
         }]
     )
     .needs_found_letters(1));
     assert!(writers(
         Program::Blastn,
         vec![FoundWriter::Sam {
-            target_letters: true
+            target_letters: true,
+            subject_reference: false,
         }]
     )
     .needs_found_letters(1));
@@ -3653,7 +3658,8 @@ fn the_writers_of_a_found_bioseq() {
         vec![
             FoundWriter::Table(None),
             FoundWriter::Sam {
-                target_letters: true
+                target_letters: true,
+                subject_reference: false,
             },
             FoundWriter::Annots
         ]
@@ -3663,7 +3669,8 @@ fn the_writers_of_a_found_bioseq() {
         Program::Blastn,
         vec![
             FoundWriter::Sam {
-                target_letters: false
+                target_letters: false,
+                subject_reference: false,
             },
             FoundWriter::Anchored
         ]
@@ -4082,6 +4089,7 @@ fn outfmt_5_keeps_the_runs_scope_and_every_other_format_one_batchs() {
         FoundWriter::TaxReport,
         FoundWriter::Sam {
             target_letters: true,
+            subject_reference: false,
         },
         FoundWriter::Annots,
         FoundWriter::SubjectArchive,
@@ -5235,7 +5243,12 @@ fn reads_aligned_rows_names_the_reports_that_read_the_aligned_strings() {
         Program::Tblastn,
         vec![FoundWriter::Annots, FoundWriter::TaxReport]
     ));
-    let sam = |target_letters| vec![FoundWriter::Sam { target_letters }];
+    let sam = |target_letters| {
+        vec![FoundWriter::Sam {
+            target_letters,
+            subject_reference: false,
+        }]
+    };
     assert!(reads(Program::Blastn, sam(true)) && !reads(Program::Blastn, sam(false)));
 }
 
@@ -7084,7 +7097,8 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
 /// a run of the query batches `batches` (separated by `|` apart, records by a space: `.1` to `.9`
 /// the version of the display id's accession, `.` the id itself, `t` the record's two ids, a
 /// repeat of the record, `q` another id, after a `*` where DUST masks the query (`ahead` false
-/// alone); then `s` a record
+/// alone); after `own: `, of the record `gb|KCW91004|`, whose display id is its Seq-align id);
+/// then `s` a record
 /// that the `-query_loc` range skips, `r` a searched one that reports the record, `u` one that does
 /// not, `m` one whose caller does not know whether its description lines write the record, `n` one
 /// that reports it past `-num_descriptions`), whose writer looks the id up as `lookup`. `ahead`: the program reads its queries before its
@@ -7100,6 +7114,10 @@ fn described_over_batches(
     use crate::blastinput::app::Program;
     use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
     use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    let (record_id, batches) = match batches.strip_prefix("own: ") {
+        Some(batches) => ("gb|KCW91004|", batches),
+        None => ("gi|91011|gb|KCW91004|", batches),
+    };
     let cells: Vec<Vec<(&str, char)>> = (batches.split('|'))
         .map(|batch| {
             (batch.split_whitespace())
@@ -7117,7 +7135,7 @@ fn described_over_batches(
             let id = match id.trim_start_matches('*') {
                 "." => "gb|KCW91004|".to_string(),
                 "q" => format!("lcl|q{n}"),
-                "t" => "gi|91011|gb|KCW91004|".to_string(),
+                "t" => record_id.to_string(),
                 version => format!("gb|KCW91004{version}|"),
             };
             format!(">{id} q\n{}\n", "M".repeat(n + 1))
@@ -7147,7 +7165,7 @@ fn described_over_batches(
     if ahead {
         (0..spans.len()).for_each(|batch| add(&mut scopes, batch));
     }
-    let sequence = subject("gi|91011|gb|KCW91004|");
+    let sequence = subject(record_id);
     let named = id("gb|KCW91004.1|");
     let parsed = [None, Some(std::sync::Arc::new(sequence.clone()))];
     let writers = FoundWriters {
@@ -7156,6 +7174,7 @@ fn described_over_batches(
             DisplayLookup::Lines => FoundWriter::Pairwise,
             DisplayLookup::Rows => FoundWriter::Sam {
                 target_letters: false,
+                subject_reference: false,
             },
         }],
         search_reads: SearchReads::None,
@@ -7243,9 +7262,7 @@ fn described_over_batches(
             }
             let records = [(name, &sequence)];
             let start = (&scopes, searched.start);
-            if check_replaced_queries(&seen, records, start, &run, "BLASTP").is_err()
-                || check_dusted_queries(&mut seen, records, start, &run, "BLASTP").is_err()
-            {
+            if check_replaced_queries(&seen, records, start, &run, "BLASTP").is_err() {
                 return shown + "!";
             }
         }
@@ -7336,8 +7353,9 @@ fn the_first_lookup_of_a_subject_records_display_id_names_the_query_of_the_run()
         (".1m | .2r", "0!"),
         ("qm | .1r", "=!"),
         // A query that repeats the record: the first lookup took another query, whose title stays
-        // while the repeat, looked up by its own id, is searched itself; the repeat, read by then;
-        // or the record itself. Not where a query of the display id alone is there too.
+        // while the repeat, looked up by its own id, is searched itself (`0!` in SAM, below); the
+        // repeat, read by then; or the record itself. Not where a query of the display id alone is
+        // there too.
         (".1r | tr", "00"),
         (".1r | tr .r", "0!"),
         (".1r tr", "=="),
@@ -7348,8 +7366,17 @@ fn the_first_lookup_of_a_subject_records_display_id_names_the_query_of_the_run()
         (".1u | tr | qr", "=="),
         // One that the range skips is not searched: the other query's Bioseq stays.
         (".1r | ts qr", "00"),
+        // A record whose display id is its Seq-align id (review RVQLK Q1): no line looks it up
+        // again, so a repeat beside another version of it is written as the record.
+        ("own: .1r tr qr", "==="),
+        ("own: tr .1r qr", "==="),
+        ("own: qr | .1u | tr | qr", "==="),
     ] {
         for lookup in [DisplayLookup::Lines, DisplayLookup::Rows] {
+            // SAM looks the repeat itself up by the display id, for its own length and letters
+            // (review RVQLK Q2): NCBI writes the other query's there, LOSAT refuses the run.
+            let sam_repeat = lookup == DisplayLookup::Rows && batches == ".1r | tr";
+            let wanted = if sam_repeat { "0!" } else { wanted };
             assert_first_lookup(batches, wanted, lookup);
         }
     }
@@ -7386,8 +7413,9 @@ fn a_query_that_dust_masks_takes_a_subject_records_display_id_first() {
         ("*.1u | .2u | qr", "!"),
         ("qr | *.1u | qr", "=="),
         (".2r | *.1r", "00"),
-        // The id itself: its query's own set-up looks it up; a later one is searched as the other.
-        (".u | *.1u | qr", "0"),
+        // The id itself beside it: BLASTN refuses such a file before (an accession with and
+        // without a version), and so do these checks where the bind may decide.
+        (".u | *.1u | qr", "!"),
         ("*.1u | .u | qr", "!"),
         ("*.1u | tu | qr", "!"),
         ("tr | *.1r", "=="),
@@ -7811,7 +7839,8 @@ fn two_queries_with_a_subject_records_id_follow_the_first_query() {
         let finds = SubjectFinds::resolve(
             &scope,
             crate::seqid::relation::QueryFinds::Index(&index),
-            0..queries.len(),
+            // The run's first batch holds both.
+            queries.len()..queries.len(),
             [(4, &reported)],
             &record,
             &writers,
@@ -8338,9 +8367,11 @@ mod each_format_alone {
             FoundWriter::TaxReport,
             FoundWriter::Sam {
                 target_letters: false,
+                subject_reference: false,
             },
             FoundWriter::Sam {
                 target_letters: true,
+                subject_reference: false,
             },
             FoundWriter::Annots,
             FoundWriter::SubjectArchive,

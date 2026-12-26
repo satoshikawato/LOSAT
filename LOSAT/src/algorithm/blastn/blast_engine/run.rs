@@ -10070,10 +10070,9 @@ fn check_batch_subject_finds(
             &run,
             program,
         )?;
-        crate::report::query_bioseq::check_dusted_queries(
+        crate::report::query_bioseq::check_dusted_archive(
             query_bioseqs,
-            finds.records(parsed),
-            (scopes, start),
+            parsed.iter().flatten().map(Arc::as_ref),
             &run,
             program,
         )?;
@@ -10440,7 +10439,8 @@ impl SubjectFindRun {
 
     /// Checks the reported pairs of the batch (its hit lists, records and searched lengths) and the
     /// records found (`check_batch_subject_finds`, with the formats and whether the caller
-    /// collects the hit records), where the batch has a find.
+    /// collects the hit records), where the batch has a find or an archive's messages may tell of
+    /// the run's masked queries.
     #[inline]
     fn check(
         &self,
@@ -10464,8 +10464,13 @@ impl SubjectFindRun {
         query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
         program: &str,
     ) -> Result<()> {
+        // The archive is checked in a batch without a find too (`check_dusted_archive`).
+        let archived = query_bioseqs.dusts_several()
+            && output_formats
+                .iter()
+                .any(|format| matches!(format, BlastnOutputFormat::Archive));
         match (query_scopes, self.parsed.get()) {
-            (Some(scopes), Some(parsed)) if !self.finds.finds().is_empty() => {
+            (Some(scopes), Some(parsed)) if archived || !self.finds.finds().is_empty() => {
                 check_batch_subject_finds(
                     (&self.finds, parsed),
                     batch_hit_lists,

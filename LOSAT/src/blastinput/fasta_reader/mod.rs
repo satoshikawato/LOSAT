@@ -310,6 +310,32 @@ impl RecordSource {
         }
     }
 
+    /// Marks a repeated query's own ids where NCBI keeps them apart from the earlier record's that
+    /// `believed` holds (`BelievedIds::apart`).
+    pub(crate) fn mark_apart(&mut self) {
+        let apart = match (self.own_ids(), self.believed.as_deref()) {
+            (Some(Some(own)), Some(first)) => own.is_apart_from(first),
+            _ => false,
+        };
+        let uncut = self.uncut.as_mut().filter(|_| apart);
+        if let Some(Some(own)) = uncut.and_then(|uncut| {
+            let uncut = std::sync::Arc::make_mut(uncut);
+            uncut.own_ids.as_mut()
+        }) {
+            std::sync::Arc::make_mut(own).apart = true;
+        }
+    }
+
+    /// The Seq-ids of the Bioseq that NCBI's scope holds of the record: `believed`, or a repeated
+    /// query's own where NCBI keeps them apart (`BelievedIds::apart`), whose title and letters the
+    /// record does not hold.
+    pub(crate) fn scope_believed(&self) -> Option<&believed::BelievedIds> {
+        match self.own_ids() {
+            Some(Some(own)) if own.apart => Some(own),
+            _ => self.believed.as_deref(),
+        }
+    }
+
     /// The `uncut` of the record cut from the one of this source, whose letters are `letters`:
     /// the kept whole letters, else `letters`, with a repeated query's own ids.
     fn kept_whole(&self, letters: &[u8]) -> std::sync::Arc<UncutSource> {
@@ -370,6 +396,12 @@ impl FastaRecord {
             Some(own) => own.filter(|ids| ids.shown),
             None => self.believed(),
         }
+    }
+
+    /// The Seq-ids of the Bioseq that NCBI's scope holds of the record
+    /// (`RecordSource::scope_believed`), `None` as for `believed`.
+    pub(crate) fn scope_believed(&self) -> Option<&believed::BelievedIds> {
+        (self.source.as_deref()?.scope_believed()).filter(|ids| ids.shown)
     }
 
     /// `believed`, shared (for a reader of the records that does not hold them:

@@ -20,6 +20,36 @@ fn reported(alignment: &str, display: Option<&str>) -> ReportedKeys {
     ReportedKeys::of(&id(alignment), display.map(id).as_ref())
 }
 
+// Line RG-XT item qloc-ownid, review RVQLK Q3: the ids that NCBI's scope binds to a query with an id
+// (`GetReverseMatchingHandles`): by the accession in the query's own handle tree, never by a name
+// (`x_FindRevMatchByName` is empty) or in another tree, though the weak match finds the query there
+// (NCBI BLAST+ 2.17.0 with DUST: probe `r4a.py` E_g, E_p and Kd of h/lead137/RVQLK).
+#[test]
+fn a_reverse_match_is_by_the_accession_in_one_tree() {
+    for (query, held, binds, weak) in [
+        ("gb|AAQ00001.1|", "gb|AAQ00001|", true, true),
+        ("gb|AAQ00001.1|", "emb|AAQ00001|", true, true),
+        ("gb|AAQ00001.1|", "gb|AAQ00001.1|NAMEA", true, true),
+        ("gb|AAQ00001.1|NAMEA", "gb|AAQ00001|", true, true),
+        ("gb|AAQ00001.1|", "gb|AAQ00001.2|", false, false),
+        ("gb|AAQ00001|", "gb|AAQ00001.1|", false, false),
+        ("ref|AAQ00001.1|", "gb|AAQ00001|", false, true),
+        ("gb|AAQ00001.1|NAMEA", "gb||NAMEA", false, true),
+        ("pir||KCPIR7", "pir|KCPIR7|", false, true),
+        ("lcl|a", "lcl|a", false, false),
+    ] {
+        let bound = reverse_match_keys(&id(held)).map(|[own, _]| own);
+        let keys = reverse_match_keys(&id(query)).unwrap_or_default();
+        let found = bound.is_some_and(|bound| keys.contains(&bound));
+        assert_eq!(found, binds, "{query} {held}");
+        assert_eq!(
+            weak_match_holds(&id(held), &id(query)),
+            weak,
+            "{query} {held}"
+        );
+    }
+}
+
 // Line XT item X7-2a-1: the scope finds a query by the reported id itself before it finds one
 // weakly (`x_GetSeqMatch`), several alike are refused, and the description lines ask the
 // display id the same way.

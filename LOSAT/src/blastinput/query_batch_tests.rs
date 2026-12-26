@@ -3025,6 +3025,43 @@ fn a_repeats_view_keeps_its_own_records_best_id_as_its_seq_loc_id() {
     }
 }
 
+// Line RG-XT item qloc-ownid, review RVQLK Q7: a query read as a repeat whose id NCBI keeps apart
+// from the earlier record's (another handle: another tree, or a name beside one accession and
+// version) is a Bioseq of its own in NCBI's scope (`FastaRecord::scope_believed`), also once cut;
+// one of the same handle, or of one of the earlier record's ids, is the earlier record's.
+#[test]
+fn a_repeats_view_keeps_apart_the_ids_of_another_handle() {
+    use super::RepeatQuery;
+    let repeat = RepeatQuery {
+        past_end: None,
+        first_input: 0,
+        first_length: 5,
+    };
+    for (first, second, apart) in [
+        ("gb|AB000001.1|", "ref|AB000001.1|", true),
+        ("gb|AB000001.1|", "gb|AB000001.1|NAMEA", true),
+        ("gb|AB000001.1|", "emb|AB000001.1|", false),
+        ("gb|AB000001.1|ref|NP_1.1|", "ref|NP_1.1|", false),
+        ("lcl|q1", "lcl|q1", false),
+    ] {
+        let fasta = format!(">{first} a\nMKVLA\n>{second} b\nMKVLA\n");
+        let mut records = parsed_records(fasta.as_bytes());
+        let mut view = records.pop().unwrap();
+        let (own, earlier) = (view.believed().unwrap().ids.clone(), records.pop().unwrap());
+        // Set up twice, as a batch's view is again for its report.
+        for _ in 0..2 {
+            repeat.set_up_view(&mut view, &earlier, false);
+        }
+        let shown = &earlier.believed().unwrap().ids;
+        assert_eq!(&view.believed().unwrap().ids, shown, "{second}");
+        for record in [&view, &view.cut(1, 4)] {
+            let scope = record.scope_believed().unwrap();
+            assert_eq!(scope.apart, apart, "{second}");
+            assert_eq!(&scope.ids, if apart { &own } else { shown }, "{second}");
+        }
+    }
+}
+
 /// `RepeatQuery::set_up_view` of `>ref|NP_000001.1| q two` over the earlier
 /// `>gb|AB000001.1|ref|NP_000001.1| q one` of its scope: the reports show the earlier record's id
 /// with its title (`Query= AB000001.1 q one`, the XML family's query id `AB000001.1`; NCBI BLAST+

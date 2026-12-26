@@ -248,6 +248,7 @@ impl BlastnOutputFormat {
             // hard clip and, with `SQ`, SEQ's letters (without `SR`).
             BlastnOutputFormat::Sam(spec) => FoundWriter::Sam {
                 target_letters: spec.sequence && !spec.subject_as_reference,
+                subject_reference: spec.subject_as_reference,
             },
         }
     }

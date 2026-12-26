@@ -1410,7 +1410,7 @@ impl SubjectFinds {
         let refuses_display = reports(&pairwise) && !writers.describes_found();
         let sam = reports(&|writer| matches!(writer, FoundWriter::Sam { .. }));
         let sam_letters = reports(
-            &|writer| matches!(writer, FoundWriter::Sam { target_letters } if *target_letters),
+            &|writer| matches!(writer, FoundWriter::Sam { target_letters, .. } if *target_letters),
         );
         let mapper = matches!(program, "BLASTX" | "TBLASTN");
         // The found query's number of the refused record kept (`RefusedFind::query`), and the id
@@ -1888,6 +1888,7 @@ impl RepeatQuery {
         defline.clone_into(&mut source.defline);
         let own_ids = std::mem::replace(&mut source.believed, believed.cloned());
         source.set_own_ids(own_ids);
+        source.mark_apart();
         if !defline.is_empty() {
             source.set_repeat_uncut(first_letters().into_owned(), own_runs);
         }

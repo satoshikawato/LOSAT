@@ -54,6 +54,12 @@ pub struct BelievedIds {
     /// Whether the record is one that a reader of the other role read before it
     /// (`crate::seqid::id_scope::IdScope::add_record`).
     pub shared: Option<SharedRecord>,
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1064-1185
+    /// Of a repeated query's own ids (`RecordSource::own_ids`): whether NCBI keeps one of them
+    /// apart from the ids of the earlier record that its record shows (one accession and version
+    /// under another handle: `ref|X.1|` after `gb|X.1|`, or `gb|X.1|NAME`), so that its scope holds
+    /// a Bioseq of the query's own (`RecordSource::mark_apart`). False for every other record.
+    pub(crate) apart: bool,
     /// Whether the reports show these ids as `-parse_deflines` shows a record's ids: false for the
     /// ids of a Bioseq that the reports show as a record without them, which only the record's
     /// Seq-id takes (`FastaRecord::keeping_bioseq_ids`, `RecordNames::seq_id`).
@@ -131,11 +137,23 @@ impl BelievedIds {
             local,
             strand,
             shared: None,
+            apart: false,
             shown: true,
             named_molecule: None,
             written_ids: false,
             hist: false,
         }
+    }
+
+    /// Whether NCBI keeps an id of these apart from every id of `first`: it has another handle
+    /// (`CSeq_id_Handle`).
+    pub(crate) fn is_apart_from(&self, first: &BelievedIds) -> bool {
+        self.ids.iter().any(|id| {
+            crate::seqid::mask_handle::with_handle_key(id, |handle| {
+                let same = |held: &ParsedSeqId| crate::seqid::relation::has_handle(held, handle);
+                !first.ids.iter().any(same)
+            }) == Some(true)
+        })
     }
 
     /// `CAlignFormatUtil::GetSeqIdString` of `ids` with `true`: the id of `Query=` and of the XML query.

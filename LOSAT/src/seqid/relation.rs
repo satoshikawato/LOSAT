@@ -700,6 +700,22 @@ pub(crate) fn version_keys(id: &ParsedSeqId) -> Option<(u64, u64)> {
     ))
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1286-1328, 1581-1628
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:147-151
+/// The keys of a text Seq-id with an accession for NCBI's reverse match
+/// (`GetReverseMatchingHandles`, by which `CScope::GetSynonyms` binds ids to a Bioseq): the first
+/// of an id `held` is one of the two of an id `id` exactly where `FindReverseMatch` of `id` gives
+/// `held`: the accession (in any letter case) in the one handle tree of `id`, with the version of
+/// `id` or none, whatever the names. No name finds one (`x_FindRevMatchByName` is empty), nor
+/// another tree: of the weak match ([`weak_keys`]) turned round, these are a part.
+pub(crate) fn reverse_match_keys(id: &ParsedSeqId) -> Option<[u64; 2]> {
+    let text = id.textseq()?;
+    let mut buf = [0; KEY_PART];
+    let accession = part_hasher(b"reverse", &upper_part(text.accession.as_ref()?, &mut buf));
+    let key = |version: Option<i32>| part_key(&accession, (handle_tree(id), version));
+    Some([key(text.version), key(None)])
+}
+
 /// One key of `version_keys` of a text Seq-id with an accession: of its own kind of version
 /// (`own`), or of the other kind.
 pub(crate) fn version_key(id: &ParsedSeqId, own: bool) -> Option<u64> {

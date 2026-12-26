@@ -7,6 +7,8 @@ name: Platform checks
 #    the exit codes 0 (LOSAT/tests/platform_checks.py);
 #    on Linux arm64 the release binary also passes the floating-point contract check
 #    (LOSAT/tests/check_fp_contract.py binary; ci.yml checks the Linux x64 binary);
+#    on Windows x64 losat.exe may need no DLL of the Visual C++ Redistributable or the Universal C
+#    Runtime (LOSAT/tests/check_binary_requirements.py);
 #    on the two arm64 platforms one more mode, LOSAT_X_DPNEON2=0 (the 128-bit NEON kernels instead
 #    of the register pairs), must give the same outputs as well;
 #  - compare: the hashes of the platforms of the run must equal each other (no expected hash is
@@ -207,6 +209,11 @@ jobs:
       - name: Floating-point contract (release binary)
         if: matrix.id == 'linux-arm64'
         run: mkdir -p platform-check && python3 LOSAT/tests/check_fp_contract.py binary --losat LOSAT/target/release/losat --out platform-check/fp-contract.txt
+      # No NCBI counterpart: losat.exe holds the C runtime (LOSAT/.cargo/config.toml), so that it
+      # starts on a Windows where the Visual C++ Redistributable was never installed.
+      - name: System requirements (release binary)
+        if: runner.os == 'Windows'
+        run: ${{ matrix.python }} LOSAT/tests/check_binary_requirements.py LOSAT/target/release/losat.exe
       - name: Outputs, platform_check_cases.json, 1 and 4 threads
         run: ${{ matrix.python }} LOSAT/tests/platform_checks.py run --losat LOSAT/target/release/losat --out platform-check ${{ matrix.extra }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

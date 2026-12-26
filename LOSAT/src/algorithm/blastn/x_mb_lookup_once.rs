@@ -284,8 +284,8 @@
 //! order of the updates are the same, so the tables are the same.
 
 use super::x_disc_lookup_par::{
-    each_region, full_regions, middle, page_offset, pages_of, touch, PageBits, SharedBits,
-    TouchLog, HASHTABLE, PAGE_BYTES, PAGE_ELEMS_SHIFT, PREFAULT_RULE,
+    each_region, middle, page_offset, pages_of, touch, PageBits, SharedBits, TouchLog, HASHTABLE,
+    PAGE_BYTES, PAGE_ELEMS_SHIFT, PREFAULT_MIN_WORDS_PER_PAGE, PREFAULT_RULE,
 };
 use super::x_mb_lookup_par::{
     flush_private, lines_capacity, plan, timing_on, Copies, Line, Private, Shared, SharedTables,
@@ -788,12 +788,11 @@ impl Fill<'_, '_, '_> {
         });
     }
 
-    /// The prefault round (module documentation; before the first phase B, after the marks of the
-    /// whole fill and the advice of the regions it marks below half, `fill_chunked`), toucher `j`:
-    /// writes 0 to the middle element of each page of `hashtable` set in `marked` (the OR of the
-    /// readers' marks: every page of each region whose pages in the table are all marked, and the
-    /// marked pages of the others, which the advice keeps off huge pages in a region marked below
-    /// half where it is given, `select_advice`) that lies in a block of owner `j`, so that phase B
+    /// The prefault round (module documentation; before the first phase B, after the marks and the
+    /// advice of the regions marked below half, `fill_chunked`), toucher `j`: writes 0 to the
+    /// middle element of each page of `hashtable` set in `marked` (the OR of the readers' marks,
+    /// or for a table that a later build may take the marks `later_pages` keeps) that lies in a
+    /// block of owner `j`, so that phase B
     /// finds the page mapped. A marked page holds the cell of a word of the fill, which phase B
     /// writes; no phase B has run, so the element holds the 0 it was allocated with, and each page
     /// has one toucher: the round writes 0 over 0 and changes no value (no NCBI counterpart;
@@ -1280,6 +1279,87 @@ impl StepClock {
     }
 }
 
+/// No NCBI counterpart (scheduling only): the words of a row of marks (one bit per page) that hold
+/// the pages `p0 .. p1`, each with the mask of those pages' bits in it.
+fn page_masks(p0: usize, p1: usize) -> impl Iterator<Item = (usize, u64)> {
+    ((p0 >> 6)..p1.div_ceil(64)).map(move |w| {
+        let from = if w == p0 >> 6 { !0u64 << (p0 & 63) } else { !0 };
+        // (`p1` ends inside word `p1 >> 6` where the range holds that word)
+        let to = if w == p1 >> 6 {
+            !(!0u64 << (p1 & 63))
+        } else {
+            !0
+        };
+        (w, from & to)
+    })
+}
+
+/// No NCBI counterpart (scheduling only): of the pages `p0 .. p1` of `hashtable` (its pages in one
+/// region), how many are set in `marked`, and whether they are half of them or more: the prefault
+/// round's one test of a region (`every_region_at_half`, `select_advice`, `later_pages`).
+fn marked_share(marked: &[u64], p0: usize, p1: usize) -> (usize, bool) {
+    let set: usize = page_masks(p0, p1)
+        .map(|(w, mask)| (marked[w] & mask).count_ones() as usize)
+        .sum();
+    (set, set >= (p1 - p0) - set)
+}
+
+/// No NCBI counterpart (scheduling only): whether every region of `PREFAULT_RULE` that holds a page
+/// of `hashtable` (`pages` pages, the first at the address's page `base`; the regions at its ends
+/// too) has half of the table's pages in it or more set in `marked` (`marked_share`). Then no later
+/// chunk changes what the prefault round does with a region: marks are only added, so a region at
+/// the half stays there.
+fn every_region_at_half(marked: &[u64], pages: usize, base: usize) -> bool {
+    let mut all = true;
+    each_region(pages, base, PREFAULT_RULE.region_shift, |p0, p1, _| {
+        all = all && marked_share(marked, p0, p1).1;
+    });
+    all
+}
+
+/// No NCBI counterpart (scheduling only): whether a first chunk of `first` positions has at least
+/// `PREFAULT_MIN_WORDS_PER_PAGE` positions per 4 KiB of a `hashtable` of `words` 4-byte words
+/// (98,304 for 4^12 cells of 3 bytes, the first chunk of 3 workers, `chunk_positions`), counted on
+/// the table's size, not on the pages it spans. Until #2290 the prefault round ran only then; now
+/// it decides the regions below the half of a table that a later build may take (`later_pages`).
+fn prefault_gate(first: usize, words: usize) -> bool {
+    first > 0
+        && first >= PREFAULT_MIN_WORDS_PER_PAGE.saturating_mul((words >> PAGE_ELEMS_SHIFT).max(1))
+}
+
+/// No NCBI counterpart (scheduling only; memory only): the pages the prefault round touches in a
+/// fresh table that a later build of the loop may take (`Kept::Later`, never advised), one bit per
+/// page as `marked`: of a region at the half (`marked_share`) all its marks; of a region below it
+/// the marks of the first chunk (`first`) where `gate` (`prefault_gate`) holds, else none, so that
+/// under transparent huge pages the round maps no region there that it did not map before #2290.
+/// The table has `len` elements from page offset `offset`, its first page is the address's page
+/// `base`.
+fn later_pages(
+    marked: &[u64],
+    first: &[u64],
+    gate: bool,
+    offset: usize,
+    len: usize,
+    base: usize,
+) -> Vec<u64> {
+    let mut pages = marked.to_vec();
+    each_region(
+        pages_of(offset, len),
+        base,
+        PREFAULT_RULE.region_shift,
+        |p0, p1, _| {
+            if marked_share(marked, p0, p1).1 {
+                return;
+            }
+            for (w, mask) in page_masks(p0, p1) {
+                let kept = if gate { first[w] & mask } else { 0 };
+                pages[w] = (pages[w] & !mask) | kept;
+            }
+        },
+    );
+    pages
+}
+
 /// No NCBI counterpart (scheduling only; memory only): the ranges the prefault round advises
 /// (module documentation), from `marked`, the OR of the readers' marks (one bit per page of
 /// `hashtable`, an array of `len` 4-byte elements from page offset `offset` whose first page is
@@ -1287,7 +1367,7 @@ impl StepClock {
 /// `PREFAULT_RULE` (`each_region`: by address, the regions at the table's ends too, each judged on
 /// the table's own pages in it): the pages lying whole inside the table of each region of which
 /// fewer than half of the table's pages are marked and at least one is (`w` marked of the table's
-/// `n` pages in the region, `0 < w < n - w`), as the start address and the bytes of
+/// `n` pages in the region, `0 < w < n - w`; `marked_share`), as the start address and the bytes of
 /// `x_advise_no_huge_pages`'s calls (`advise_partial`), in rising order, each run of adjacent such
 /// regions one range. A region with half of its pages in the table marked or more is not advised
 /// (the round's first write there may map its whole 2 MiB, which then holds no more pages the fill
@@ -1296,7 +1376,6 @@ impl StepClock {
 /// inside the table: it holds three of the table's pages or more (`n > 2w > 0`), and of the
 /// table's pages only its first and last can lie in part outside it.
 fn select_advice(marked: &[u64], offset: usize, len: usize, base: usize) -> Vec<(usize, usize)> {
-    let set = |p: usize| marked[p >> 6] & (1u64 << (p & 63)) != 0;
     // The pages that lie whole inside the table: from its first page where it starts on a page
     // boundary, else from its second, up to the last page that ends inside it.
     let whole = usize::from(offset != 0)..((offset + len) >> PAGE_ELEMS_SHIFT);
@@ -1306,12 +1385,11 @@ fn select_advice(marked: &[u64], offset: usize, len: usize, base: usize) -> Vec<
         base,
         PREFAULT_RULE.region_shift,
         |p0, p1, _| {
-            // The round's one choice per region: one of whose `n` pages in the table it touches
-            // fewer than half and at least one (`w` marked, `0 < w < n - w`) is advised; one it
-            // touches at half or more is not (under transparent huge pages its first write there
-            // maps the whole 2 MiB, as the round's first form did).
-            let w = (p0..p1).filter(|&p| set(p)).count();
-            if w == 0 || w >= (p1 - p0) - w {
+            // The round's one choice per region: one marked below half, with a mark, is advised;
+            // one at half or more is not (under transparent huge pages the round's first write
+            // there maps the whole 2 MiB, as the round's first form did).
+            let (marks, half) = marked_share(marked, p0, p1);
+            if marks == 0 || half {
                 return;
             }
             let (q0, q1) = (p0.max(whole.start), p1.min(whole.end));
@@ -1366,7 +1444,7 @@ fn advise_partial(hashtable: Shared<u32>, ranges: &[(usize, usize)]) -> usize {
 /// in increasing query offset (reading) order, the prefault round's writes (`Touch`), the ranges
 /// it advised (`advised`: `select_advice`'s start addresses and bytes) and the chunks whose words
 /// its marks took (`marked_chunks`: the first, then the later ones up to the one after which every
-/// region was fully marked, or all of them; 0 without the round).
+/// region was marked at half or more, or all of them; 0 without the round).
 #[derive(Clone, Debug, Default)]
 pub(super) struct OnceStats {
     pub(super) chunks: usize,
@@ -1439,7 +1517,8 @@ pub(super) enum Kept {
     /// A fresh table that the keep may give a later build of the loop (any build of the loop but
     /// its last), which zeroes every cell of its table and so, with no fewer cells, makes it
     /// resident whole: the round without the advice (a region it would advise stays mergeable into
-    /// huge pages, as without the round; the module documentation, EXPERIMENT
+    /// huge pages, as without the round), which touches in a region marked below half only what the
+    /// round touched there before #2290 (`later_pages`; the module documentation, EXPERIMENT
     /// (LOSAT_X_MBLUTPREFAULT)).
     Later,
     /// A table kept by LOSAT_X_MBLUTKEEP and zeroed, whose pages are mapped: no round.
@@ -1447,7 +1526,7 @@ pub(super) enum Kept {
 }
 
 /// `fill` with the chunk size, LOSAT_X_MBLUTPREFAULT (`prefault`) and LOSAT_X_MBONCEBAR (`bar`)
-/// given (the tests take others). `kept_later`: `kept == Kept::Later` (no advice).
+/// given (the tests take others). `kept_later`: `kept == Kept::Later` (no advice, `later_pages`).
 #[allow(clippy::too_many_arguments)]
 fn fill_chunked(
     parts: usize,
@@ -1518,12 +1597,10 @@ fn fill_chunked(
     };
     // The prefault round (module documentation) runs where `hashtable` holds a whole region of
     // `PREFAULT_RULE`'s pages (by address; a table of 4 MiB or more always does), before the first
-    // phase B and after the marks of the whole fill (phase A of the first chunk of the processing
-    // order, then `Fill::mark` on the later chunks until every region within the table is fully
-    // marked, `complete`): after the advice of the regions marked below half (`advise`,
-    // `select_advice`, between two phases) it touches every marked page (`Fill::prefault`): all
-    // the pages of a region whose pages in the table are all marked, the marked pages of the
-    // others. Without it the readers' marks have no rows.
+    // phase B and after the marks (phase A of the first chunk of the processing order, then
+    // `Fill::mark` on the later chunks until every region is marked at half or more,
+    // `every_region_at_half`) and the choice they give (`choose`). Without it the readers' marks
+    // have no rows.
     // (The words of `hashtable`: its cells, or with LOSAT_X_MB24 the words that hold them.)
     let offset = page_offset(shared.hashtable.ptr);
     let pages = pages_of(offset, shared.hashtable.len);
@@ -1533,17 +1610,13 @@ fn fill_chunked(
     let round_on = prefault && regions > 0;
     // Whether the regions marked below half are advised (`select_advice`): the table's block is one
     // glibc maps whatever its mmap threshold (`advice_reaches`) and no later build of the loop may
-    // take the table (`Kept::Later`, which a
-    // later build of no fewer cells makes resident whole); elsewhere there is no advice and their
-    // marked pages are touched as such.
+    // take the table (`Kept::Later`); elsewhere there is no advice.
     let advise = !kept_later && advice_reaches(shared.hashtable.len);
-    // Whether every region within `hashtable` has all its pages set in `marked` (the OR of the
-    // readers' marks): no chunk after this one can change which of those regions the round touches
-    // in full. A later chunk could still mark the rest of a region at the table's ends, which the
-    // round then touches in part, and advises where fewer than half of its pages in the table are
-    // marked (`select_advice`; phase B then maps its other written pages at 4 KiB, as without the
-    // round).
-    let complete = |marked: &[u64]| full_regions(marked, pages, base, region_shift, |_, _| {}) == 0;
+    // With `Kept::Later`: whether the first chunk is dense enough for the round's touches below the
+    // half (`prefault_gate`), and the pages the round touches (`later_pages`).
+    let (first_start, first_end) = bounds(0);
+    let gate = prefault_gate(first_end - first_start, shared.hashtable.len);
+    let later: OnceLock<Vec<u64>> = OnceLock::new();
     let mut marks = PageBits::new(if round_on { pages } else { 0 }, parts);
     let touched = Slots(
         (0..parts)
@@ -1556,6 +1629,22 @@ fn fill_chunked(
     let advised_regions = AtomicUsize::new(0);
     #[cfg(test)]
     let advised = std::sync::Mutex::new(Vec::new());
+    // Between two phases, on one thread, while no job touches the table: from the marks when the
+    // marking stopped and those of the first chunk, the pages to touch in a table that a later
+    // build may take (`later_pages`), or the advice of the regions marked below half
+    // (`select_advice`, `advise_partial`), or nothing where neither applies.
+    let choose = |marked: &[u64], first: &[u64]| {
+        let len = shared.hashtable.len;
+        if kept_later {
+            let _ = later.set(later_pages(marked, first, gate, offset, len, base));
+        } else if advise {
+            let ranges = select_advice(marked, offset, len, base);
+            let regions = advise_partial(shared.hashtable, &ranges);
+            advised_regions.store(regions, Ordering::Relaxed);
+            #[cfg(test)]
+            advised.lock().unwrap().extend(ranges);
+        }
+    };
     let fill = Fill {
         words,
         counts,
@@ -1623,7 +1712,7 @@ fn fill_chunked(
         ))]
         {
             // The OR of the readers' marks: one row, whose words the touchers write in shares and
-            // whose pages the round touches.
+            // whose pages the round touches (or those `later_pages` keeps of them).
             let mut marked = vec![0u64; if round_on { pages.div_ceil(64) } else { 0 }];
             let marked = Shared::new(&mut marked);
             // With LOSAT_TIMING the phases in their order (as the scopes below take them).
@@ -1641,8 +1730,8 @@ fn fill_chunked(
             });
             #[cfg(test)]
             let marked_chunks = std::sync::atomic::AtomicUsize::new(0);
-            let (fill, steps, bounds, span, complete) =
-                (&fill, steps.as_ref(), &bounds, &span, &complete);
+            let (fill, steps, bounds, span, choose, later) =
+                (&fill, steps.as_ref(), &bounds, &span, &choose, &later);
             #[cfg(test)]
             let marked_chunks = &marked_chunks;
             super::x_dc_csr::barrier_broadcast(parts, |i, bar| {
@@ -1658,8 +1747,9 @@ fn fill_chunked(
                 for k in 0..chunks {
                     let current = bounds(k);
                     // In the first chunk (with `round_on`) the readers mark their words' pages,
-                    // then those of the later chunks until every region is fully marked, and the
-                    // prefault round runs before phase B; the later chunks' phases run neither.
+                    // then those of the later chunks until every region is marked at half or more,
+                    // and the prefault round runs before phase B; the later chunks' phases run
+                    // neither.
                     let mark = round_on && k == 0;
                     // SAFETY: phase C of the chunk before and phase A of reader `i < parts` (all
                     // phases; the span fits `shape.half`, `read`).
@@ -1673,7 +1763,8 @@ fn fill_chunked(
                     bar.wait();
                     if mark {
                         // One step: the ORs of the marks, the marking of the later chunks, the
-                        // advice (job 0, while the others wait at the barrier) and the round.
+                        // choice (`choose`: job 0, while the others wait at the barrier) and the
+                        // round.
                         // Every job reads the same `marked` after a barrier, so all take the same
                         // branch; the next OR writes `marked` only after the barrier that follows
                         // every job's check of it.
@@ -1681,19 +1772,25 @@ fn fill_chunked(
                         // share of `marked` only, and reads it whole only after the barrier that
                         // follows every share's write; reader `i < parts` marks its own bits only
                         // (`Fill::mark`), after every job's OR (the barrier) and before the next
-                        // OR (the barrier); after the last OR no job writes `marked`, and every
-                        // toucher writes after the barrier that follows the advice; toucher
-                        // `i < parts` alone uses slot `i` of `touched`, the round runs before the
-                        // first phase B, on the zeroed `hashtable`, and `marked` holds marked
-                        // pages of `hashtable` only.
+                        // OR (the barrier); after the last OR no job writes `marked` (`choose` only
+                        // reads it), and every toucher writes, and reads `later`, after the barrier
+                        // that follows `choose`; toucher `i < parts` alone uses slot `i` of
+                        // `touched`, the round runs before the first phase B, on the zeroed
+                        // `hashtable`, and `marked` and `later` hold marked pages of `hashtable`
+                        // only.
                         phase(&mut || unsafe {
                             let row = marked.len;
                             let mut next = 1;
+                            // Job 0's copy of the first chunk's marks, for `later_pages`.
+                            let mut first = Vec::new();
                             let all = loop {
                                 fill.or_marks(marked, row * i / parts, row * (i + 1) / parts);
                                 bar.wait();
                                 let all = std::slice::from_raw_parts(marked.ptr, row);
-                                if next == chunks || complete(all) {
+                                if kept_later && next == 1 && i == 0 {
+                                    first = all.to_vec();
+                                }
+                                if next == chunks || every_region_at_half(all, pages, base) {
                                     break all;
                                 }
                                 let (s0, s1) = span(bounds(next), i);
@@ -1705,18 +1802,13 @@ fn fill_chunked(
                             if i == 0 {
                                 marked_chunks.store(next, Ordering::Relaxed);
                             }
-                            if advise {
+                            if advise || kept_later {
                                 if i == 0 {
-                                    let len = fill.tables.hashtable.len;
-                                    let ranges = select_advice(all, offset, len, base);
-                                    let regions = advise_partial(fill.tables.hashtable, &ranges);
-                                    advised_regions.store(regions, Ordering::Relaxed);
-                                    #[cfg(test)]
-                                    advised.lock().unwrap().extend(ranges);
+                                    choose(all, &first);
                                 }
                                 bar.wait();
                             }
-                            fill.prefault_any(h24, i, all);
+                            fill.prefault_any(h24, i, later.get().map_or(all, Vec::as_slice));
                         });
                         bar.wait();
                     }
@@ -1745,9 +1837,9 @@ fn fill_chunked(
         for k in 0..chunks {
             let current = bounds(k);
             // In the first chunk (with `round_on`) the readers mark their words' pages, then those
-            // of the later chunks until every region is fully marked (`Fill::mark`), and the
-            // prefault round runs before phase B (`Fill::prefault`); the later chunks' phases run
-            // neither.
+            // of the later chunks until every region is marked at half or more (`Fill::mark`), and
+            // the prefault round runs before phase B (`Fill::prefault`); the later chunks' phases
+            // run neither.
             let mark = round_on && k == 0;
             run_phase(&mut clock, 0, parts, in_pool, |a| {
                 if k > 0 {
@@ -1764,20 +1856,25 @@ fn fill_chunked(
                 unsafe { fill.read_any(mark, h24, a, s0, s1) };
             });
             if mark {
-                // Between two phases: the OR of the readers' marks; while a region within
-                // `hashtable` is not fully marked and a chunk is left, the readers mark the pages
-                // of the next chunk's words and their marks are ORed again.
+                // Between two phases: the OR of the readers' marks; while a region of `hashtable`
+                // is marked below half and a chunk is left, the readers mark the pages of the next
+                // chunk's words and their marks are ORed again.
                 let mut marked = vec![0u64; pages.div_ceil(64)];
                 let mut next = 1;
+                // The first chunk's marks, for `later_pages`.
+                let mut first = Vec::new();
                 loop {
                     // SAFETY: no job is running; `marked` is this thread's.
                     unsafe { fill.or_marks(Shared::new(&mut marked), 0, marked.len()) };
-                    if next == chunks || complete(&marked) {
+                    if kept_later && next == 1 {
+                        first = marked.clone();
+                    }
+                    if next == chunks || every_region_at_half(&marked, pages, base) {
                         break;
                     }
-                    let later = bounds(next);
+                    let next_chunk = bounds(next);
                     run_phase(&mut clock, PREFAULT_PHASE, parts, in_pool, |a| {
-                        let (s0, s1) = span(later, a);
+                        let (s0, s1) = span(next_chunk, a);
                         // SAFETY: reader `a < parts` marks its own bits only (all phases).
                         unsafe { fill.mark_any(h24, a, s0, s1) };
                     });
@@ -1787,21 +1884,13 @@ fn fill_chunked(
                 {
                     stats.marked_chunks = next;
                 }
-                // Between two phases, while no job runs: the advice of the regions marked below
-                // half (`select_advice`, `advise_partial`).
-                if advise {
-                    let len = fill.tables.hashtable.len;
-                    let ranges = select_advice(&marked, offset, len, base);
-                    let regions = advise_partial(fill.tables.hashtable, &ranges);
-                    advised_regions.store(regions, Ordering::Relaxed);
-                    #[cfg(test)]
-                    advised.lock().unwrap().extend(ranges);
-                }
+                choose(&marked, &first);
+                let touch = later.get().unwrap_or(&marked);
                 // SAFETY: toucher `j < parts` alone uses slot `j` of `touched` (all phases); the
                 // round runs between phase A and the first phase B, on the zeroed `hashtable`, and
-                // `marked` holds marked pages of `hashtable` only (`Fill::prefault`).
+                // `touch` holds marked pages of `hashtable` only (`Fill::prefault`).
                 run_phase(&mut clock, PREFAULT_PHASE, parts, in_pool, |j| unsafe {
-                    fill.prefault_any(h24, j, &marked)
+                    fill.prefault_any(h24, j, touch)
                 });
                 stats.prefault_rounds += 1;
             }
@@ -1824,9 +1913,7 @@ fn fill_chunked(
     stats.touches = touched.iter_mut().map(|slot| slot.get_mut().0).sum();
     stats.advised_regions = advised_regions.into_inner();
     if prefault {
-        // One side where the round wrote a page (of a region of `hashtable` the fill writes in
-        // full, or a page it writes of a region it writes in part), the other where it wrote none
-        // or did not run.
+        // One side where the round wrote a page, the other where it wrote none or did not run.
         crate::utils::xreach::x_reach!("LOSAT_X_MBLUTPREFAULT", stats.touches > 0);
     }
     #[cfg(test)]

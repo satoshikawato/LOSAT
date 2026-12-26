@@ -3859,7 +3859,10 @@ fn a_found_sequence_whose_load_throws_keeps_the_refusal_where_a_report_reads_its
                 found: NOT_COMPARED,
                 other_batches: None,
             };
-            assert!(run.shows() && run.loads_found, "{search_reads:?} {writer:?}");
+            assert!(
+                run.shows() && run.loads_found,
+                "{search_reads:?} {writer:?}"
+            );
             let mut seen = FoundShown::default();
             let checked = check(
                 &mut seen,

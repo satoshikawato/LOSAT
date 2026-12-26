@@ -3653,6 +3653,68 @@ fn a_pssm_query_is_the_command_lines() {
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506, 537
+/// A PSSM whose query's annotations fail the diagnostic stream (after the database is opened)
+/// mutes what the run posts later, not what a later search of the call posts for the database: the
+/// `-seqidlist` warning is whole in the archive of the call's second search, as in the command
+/// line's archive, and not its header alone. Until line LIB-SESSION PR A the second search opened
+/// the database again, with the stream failed, and its archive held the header alone. The archive
+/// is where a later search's messages show: the call's diagnostics are the first search's.
+#[test]
+fn a_later_search_of_a_muting_pssm_keeps_the_list_warning_as_the_command_line() {
+    let directory = temp_path("muted_list_warning");
+    std::fs::create_dir_all(&directory).unwrap();
+    let case = PssmCase {
+        program: Program::Psiblast,
+        pssm: "fixtures/pssm/d3om_k01_failed_then_alwarn.asn.gz",
+        subject: "db_search/taxfilter/tfp",
+        database: true,
+        options: &["-comp_based_stats", "0"],
+    };
+    let pssm = case.file(&directory);
+    let list = engine_tests("db_search/seqidlist/sl_tfp.txt");
+    let extra = ["-seqidlist", list.as_str()];
+    let database = engine_tests(case.subject);
+    let search = validate(case.program, &[case.options, &extra].concat()).unwrap();
+    let inputs = Inputs::pssm_database(&pssm, &database);
+    // The first format is the first search's: XML's lists are cut before the PSSM, the archive's
+    // are not cut, alone or in the search of outfmt 6 (`search_groups`).
+    for formats in [&["5", "11"][..], &["11", "5"], &["5", "6", "11"]] {
+        let outcome = run_collect(&search, inputs, formats)
+            .unwrap_or_else(|error| panic!("{formats:?}: {error}"));
+        assert_eq!(outcome.reports.len(), formats.len());
+        for (index, (report, outfmt)) in outcome.reports.iter().zip(formats).enumerate() {
+            let (stdout, stderr) = case.cli(&pssm, &extra, outfmt);
+            if index == 0 {
+                let text = String::from_utf8_lossy(&stderr);
+                assert!(
+                    text.starts_with("Warning: [psiblast] To obtain better run time performance"),
+                    "the list's warning, whole: {text}"
+                );
+                assert!(
+                    text.ends_with("\nWarning: (1207.4) [psiblast] \n"),
+                    "a post after the stream failed, its header alone: {text}"
+                );
+                assert_eq!(outcome.diagnostics, stderr, "{formats:?}: the diagnostics");
+            }
+            if *outfmt == "11" {
+                let archive = String::from_utf8_lossy(&stdout);
+                assert!(
+                    archive.contains("message \"Warning: [psiblast] To obtain better run time"),
+                    "the command line's archive holds the list's warning"
+                );
+            }
+            assert!(
+                report.bytes == stdout,
+                "{formats:?}: -outfmt {outfmt}\n--- call\n{}\n--- cli\n{}",
+                String::from_utf8_lossy(&report.bytes),
+                String::from_utf8_lossy(&stdout)
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
 /// Two `-subject` records of one weak id family under `-parse_deflines` (`gb|LOCUSV.1|`,
 /// `gb|LOCUSV.2|`, `gb|LOCUSV|`: one accession with and without a version): `read_inputs` reads
 /// them, as the command line's reader of a run that writes the archive does, and NCBI's archive of

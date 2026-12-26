@@ -253,7 +253,7 @@ test('blastn: a default run offers every format of the program, its made 5 is th
   const format = page.getByTestId('output-format');
   const values = await format.locator('option').evaluateAll((list) => list.map((option) => (option as HTMLOptionElement).value));
   expect(values).toEqual(OUTFMTS['blastn']);
-  await expect(page.getByTestId('outputs-archive-lost')).toHaveCount(0);
+  await expect(page.getByTestId('outputs-archive-problem')).toHaveCount(0);
 
   const xml = await made(page, 1, 'blastn', NUCLEOTIDE, () => format.selectOption('5'), '5');
   expect(xml.web.equals(xml.cli), 'blastn default run, outfmt 5').toBe(true);

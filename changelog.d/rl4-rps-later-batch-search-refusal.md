@@ -1,7 +1,7 @@
 - `rpsblast` and `rpstblastn`: when LOSAT refuses the search of a query batch (a case where NCBI
   BLAST+ crashes, never ends or gives an undefined result, such as `-sum_stats true`, `rpstblastn
-  -ungapped -comp_based_stats 0`, an extreme `-xdrop_gap`, a Smith-Waterman redo without end or a
-  query above 5,000,000 letters), it now first writes the reports of the query batches before, as
+  -ungapped -comp_based_stats 0`, an extreme `-xdrop_gap` or a Smith-Waterman redo without end), it
+  now first writes the reports of the query batches before, as
   NCBI BLAST+ does and as `deltablast -rpsdb` already did; before, `rpsblast` wrote no report and
   `rpstblastn` refused `-sum_stats true` and `-ungapped` before writing anything. `-sum_stats true`
   is refused only at a query whose search finds an alignment (also one that `-evalue` would not

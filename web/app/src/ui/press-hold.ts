@@ -94,6 +94,19 @@ export function pressHeld(page: Document = document): boolean {
   return keeping.has(page);
 }
 
+/** What is told as a press ends (onPressEnd). */
+const pressEnds = new Set<() => void>();
+
+/**
+ * Calls `listener` as each press ends, however it ends: as its click is dispatched, before what the click does, or without
+ * one (a cancel by the browser, a long touch, the window losing the focus). Nothing of the press holds any more by then.
+ * Returns what stops it.
+ */
+export function onPressEnd(listener: () => void): () => void {
+  pressEnds.add(listener);
+  return () => pressEnds.delete(listener);
+}
+
 /**
  * The least step by which a scroll of `view`'s page moves what it shows: a px, or a device px where that is longer (at a
  * display scale or a zoom below 100 %, a device px is 1/`devicePixelRatio` px). No scroll takes a place closer to where
@@ -460,6 +473,7 @@ export function holdWhilePressed(
     if (!pressing) return;
     pressing = false;
     pressed(false);
+    for (const listener of pressEnds) listener();
   };
   const onDown = (event: PointerEvent): void => {
     if (event.button !== 0) return;

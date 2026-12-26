@@ -11,11 +11,11 @@
 // (more on request), and a block reads its section only when it comes into view. Sections that
 // arrive in the same frame are shown together, so that the page is measured once a frame.
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
-import { sameHsp, type HspId, type RangeEntry, type ResultsBrowser, type ResultsState } from '../application/results';
+import { sameHsp, sentence, type HspId, type RangeEntry, type ResultsBrowser, type ResultsState } from '../application/results';
 import { windowAround } from '../domain/result-index';
 import { formatCount } from './format';
 import HspTable from './HspTable.vue';
-import { keepInPlace, listenToReader, NOWHERE, placeKept, topOf, type Place } from './keep-in-place';
+import { jumpTo, keepInPlace, listenToReader, NOWHERE, placeKept, topOf, type Place } from './keep-in-place';
 import LosatLoader from './LosatLoader.vue';
 import OutputText from './OutputText.vue';
 import { vScrollFocus } from './scroll-focus';
@@ -86,8 +86,8 @@ const shown = computed(() => ranges.value.slice(win.value.start, win.value.end))
 
 /**
  * Applies a change of the blocks (Ranges added above, a section read) and keeps in its place what is
- * read (keep-in-place.ts): the reader's place first (the Dot Plot under the pointer or with the
- * focus, or the control that the last key was pressed on, "Show earlier matches"); else the Range
+ * read (keep-in-place.ts): the reader's place first (the list of queries, a plot or a table under the
+ * pointer or with the focus, or the control that the last key was pressed on, "Show earlier matches"); else the Range
  * being read: the place that the last keeping kept, while nothing moved it since (placeKept: the
  * reader did not scroll, and a click of "Show earlier matches" brought Ranges onto the screen above
  * it), else rangeAnchor, measured only then. Out of view, the Alignments
@@ -149,7 +149,7 @@ async function reveal(id: HspId, focus = false): Promise<void> {
   await nextTick();
   const label = labelOf(id);
   if (label === undefined) return;
-  label.scrollIntoView({ block: 'start' });
+  jumpTo(label);
   if (focus) holdFocus(label);
 }
 /** The label of a Range shown ("Range 2: 1 to 120"), which takes the focus moved to its Range (holdFocus). */
@@ -379,6 +379,15 @@ useKeepFocus(
 /** The name of a Range's section for a screen reader: of the run's outfmt 0, or of the text made from its archive. */
 const sectionLabel = (range: RangeEntry) => (range.text === 'stored' ? `Range ${range.n} in outfmt 0` : `Range ${range.n} from the run's archive`);
 
+/**
+ * Why a Range has no alignment where its subject has text, so that no notice above the Ranges says it: in a PHI-BLAST round
+ * outfmt 0 shows -num_alignments subjects of each pattern occurrence, so a subject can have its alignments in one of them only.
+ */
+const notShownAlone = (range: RangeEntry): string | undefined =>
+  range.text === 'missing' && subject.value?.text === 'stored' && props.state.made?.phase === 'failed'
+    ? sentence(`The alignment of this HSP is not shown: ${props.state.made.reason}`)
+    : undefined;
+
 const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
   const text = sections.get(sectionKey(range.id));
   return text === undefined ? 'pending' : text === null ? 'failed' : 'ready';
@@ -478,6 +487,7 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
             it.<template v-if="range.text !== 'missing'"> The <code>Strand=</code> line of its outfmt 0 section below shows it.</template>
           </p>
           <!-- A subject without text: its notice above says why. -->
+          <p v-if="notShownAlone(range) !== undefined" class="notice" data-testid="range-not-shown">{{ notShownAlone(range) }}</p>
           <template v-if="range.text !== 'missing'">
             <p v-if="detail.state === 'failed'" class="error" data-testid="detail-error">The HSP could not be read: {{ detail.error }}</p>
             <p v-if="detail.state === 'loading'" class="muted"><LosatLoader />Reading the alignment…</p>
@@ -518,6 +528,7 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
             Reading the alignment…
           </p>
         </template>
+        <p v-else-if="notShownAlone(range) !== undefined" class="notice" data-testid="range-not-shown">{{ notShownAlone(range) }}</p>
       </section>
       <p v-if="win.end < ranges.length" class="range-more">
         <button type="button" data-testid="alignments-show-later" @click="showLater">

@@ -127,7 +127,7 @@ The errors that LOSAT reports derive from `LosatError`: `error.message_bytes` ho
 
 - `ArgumentError`: option or value rejected by NCBI's argument reader or LOSAT's option refusals.
 - `InputError`: a FASTA input that does not open, or a subject record that the reader refuses. Format-specific `-parse_deflines` subject refusals (mixed versioned/unversioned accessions or names with/without accessions) raise `SearchError` during that format's search.
-- `SearchError`: search, database, or tool failure, including a refused query record (failing in its batch after `batches` yields or `run_to_file` writes earlier batches, as `-out` does). Multi-format calls fail entirely if any format is refused; rerun without it. In rare cases, a format that fails or is refused on its own command line is still written and the call succeeds; to be sure of a format, run it alone on the command line.
+- `SearchError`: search, database, or tool failure, including a refused query record (failing in its batch after `batches` yields or `run_to_file` writes earlier batches, as `-out` does). Multi-format calls fail entirely if any format is refused; rerun without it. In rare cases, a format that fails or is refused on its own command line is still written and the call succeeds, or a format's report differs from what its command line writes; to be sure of a format, run it alone on the command line.
 
 Every exception also carries what the call wrote before it failed, as bytes, apart from the message (empty bytes when it wrote nothing, as for a search's refused option or an input that does not open):
 

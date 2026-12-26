@@ -3115,6 +3115,10 @@ run (`BLAST Database error`, exit status 2), and with `PRE_FETCH_SEQS_LIMIT=0` e
 lookup that fails on a file, but that `GetLength` succeeds (`slen`, the XML2 and JSON `Hit_len`). `pdbchain/q_dual2.faa`
 (the `alt` record's letters, then the duplicated record's, those of `ids/pdup_q.faa`) with `-evalue 1e-10` and `BATCH_SIZE=1` reports the first batch before the
 second's prefetch stops; `q_dual.fna` and `q_dual2.fna` are the nucleotide queries of the same letters.
+`pdbchain/pdbdualdomok` (line PS, PS-FQB-O3, 2026-12-26; rows `db.fqb.o3.dl.domok.*`; `make_pdbchain.py`) is a DELTABLAST
+domain database of one profile, `pdb|1AB1|A` `dom ok`, 240 letters that hit no query, whose load does not throw. With
+`-db pdbdual -show_domain_hits` NCBI's scope asks the domain database's loader first, so the dual record's `Hit` is `dom ok`
+and nothing throws; without it (or with `pdbdualdom`, whose record of the id throws too) the dual record's load throws.
 `pdbchain/pdbdualx` (line DBID pf9b, review 2 of item pfoff-9, M1; rows `db.pdbchain.pf9b.*`) holds `pdbdual`'s first two
 records and X, the line `pdb|1AB1|C` `other` rewritten to `pdb 1AB1` chain 65 without a chain-id, of 200 other letters;
 `pdbchain/pdbndualx` is its nucleotide database (back-translated), `q_dualx.faa` and `q_dualx.fna` the queries of X's

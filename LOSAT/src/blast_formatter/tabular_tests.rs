@@ -3272,3 +3272,77 @@ fn an_id_of_which_nothing_is_shown_is_no_refusal() {
         });
     });
 }
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882, 919-938
+/// Review 15 of PR #2182: a query location on `-subject` Bioseqs that share an id, and the hits,
+/// go by one find (`LocatedFinds`). `AB000014.1`, the query's id, is held by the second and the
+/// third Bioseq: the prefetch looked the hit `lcl|s2` up and loaded it, so the query is the third
+/// (row `d75_h267_0`); without the prefetch the query is looked up first and is the second, the
+/// first added (row `d75_h267_0_np`), and its handle keeps that answer after `lcl|s2` is loaded.
+#[test]
+fn a_query_location_and_the_hits_go_by_one_find() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    use crate::seqid::{accguide::parse_flags, parse::seq_id_from_text};
+    let [v13, v14] = [("AB000013", 2), ("AB000014", 1)].map(|(accession, version)| {
+        format!(", genbank {{ accession \"{accession}\", version {version} }}")
+    });
+    let ids = [v13.clone(), format!("{v14}{v13}"), format!("{v14}{v13}")];
+    let seqs: Vec<String> = ids
+        .iter()
+        .enumerate()
+        .map(|(at, ids)| {
+            format!(
+                "seq {{ id {{ local str \"s{at}\"{ids} }}, inst {{ repr raw, mol na, length 4, \
+                 seq-data iupacna \"ACGT\" }} }}"
+            )
+        })
+        .collect();
+    let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let set = V::new(named::BIOSEQ_SET, &value);
+    let subjects: Vec<Bioseq<'_>> = (0..seqs.len())
+        .map(|n| {
+            let item = set.field(member::bioseq_set::SEQ_SET).item(n).unwrap();
+            Bioseq::of(item.choice().1)
+        })
+        .collect();
+    let index = scope_index(&subjects, |_, _, _| {});
+    let loaders = LoaderRun::default();
+    let mut scope = ScopeBioseqs::new(&[], &subjects, index, &loaders, false);
+    // As a request with a location has them (`ScopeBioseqs::located`), without the prefetch.
+    scope.located = true;
+    scope.own_finds.at_reads = true;
+    scope.own_finds.ordered.set(true);
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let find = |finds: &LocatedFinds, text: &str| {
+        let id = id(text);
+        match finds.find(&scope, &OwnKeys::of(&id), &id) {
+            Ok(Some(Finds::One(at))) => at,
+            _ => panic!("{text} finds no one Bioseq"),
+        }
+    };
+    let query = "gb|AB000014.1|";
+    // The prefetch: every subject id is looked up before any Bioseq is loaded.
+    let mut finds = LocatedFinds::default();
+    let prefetched =
+        ["lcl|s2", "lcl|s0", "gb|AB000013.2|"].map(|text| (id(text), find(&finds, text)));
+    assert_eq!(prefetched.each_ref().map(|(_, at)| *at), [2, 0, 0]);
+    for (id, at) in &prefetched {
+        finds.note(&scope, id, *at);
+    }
+    assert_eq!(find(&finds, query), 2);
+    // Without it: the query, then the first hit.
+    let mut finds = LocatedFinds::default();
+    assert_eq!(find(&finds, query), 1);
+    finds.note(&scope, &id(query), 1);
+    assert_eq!(find(&finds, "lcl|s2"), 2);
+    finds.note(&scope, &id("lcl|s2"), 2);
+    assert_eq!(find(&finds, query), 1);
+    // An id not asked before finds the first added of the loaded holders, not of all.
+    assert_eq!(find(&finds, "gb|AB000013.2|"), 1);
+}

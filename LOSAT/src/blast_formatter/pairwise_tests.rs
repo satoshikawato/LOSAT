@@ -2386,12 +2386,13 @@ fn a_sort_keeps_the_subjects_shown_one_bit_each() {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
 /// Review 15 of PR #2182, H1: a line of the description table has the title of the Bioseq that the
 /// hit's display id finds (rows `d75_two2_0`, `d75_abc_0`): without the prefetch the first one
-/// read, whose own line keeps its title. Under a sort, or where a count cuts the hits, the order
-/// of the reads is not modelled: refused unless the titles are equal.
+/// read, whose own line keeps its title. The lines of a table that a count cuts are read in their
+/// order (row `d75_tte_0d1_np`); the reads after it, and those under a sort, are not modelled:
+/// refused unless the titles are equal.
 #[test]
 fn a_description_line_has_the_title_of_the_bioseq_that_its_display_id_finds() {
     use crate::seqid::{accguide::parse_flags, parse::seq_id_from_text};
-    let described = |titles: [&str; 2], sorted: bool, num_alignments: usize| {
+    let described = |titles: [&str; 2], queries_shown: usize, sorted: bool, cut: bool| {
         let subject = |at: usize| {
             format!(
                 "seq {{ id {{ local str \"s{at}\", genbank {{ accession \"AB000013\", version 2 }} \
@@ -2413,16 +2414,20 @@ fn a_description_line_has_the_title_of_the_bioseq_that_its_display_id_finds() {
         let ids = ["lcl|s0", "lcl|s1"].map(|id| {
             seq_id_from_text(id.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
         });
-        // The second Bioseq's hit is the first line.
-        let mut plan = plan_of(Vec::new(), vec![1, 0], 2, Vec::new());
-        plan.table_rows = 500;
-        let plan = PlannedQuery {
-            run_ids: vec![&ids[1], &ids[0]],
-            ..plan
-        };
+        // The second Bioseq's hit is the first line of each query's table.
+        let plans: Vec<_> = (0..queries_shown)
+            .map(|_| {
+                let mut plan = plan_of(Vec::new(), vec![1, 0], 2, Vec::new());
+                plan.table_rows = 500;
+                PlannedQuery {
+                    run_ids: vec![&ids[1], &ids[0]],
+                    ..plan
+                }
+            })
+            .collect();
         let finds = DisplayFinds::of(&scope, &subjects, true, false).expect("a shared id");
-        let shape = (sorted, num_alignments);
-        described_by_others(&[plan], &subjects, &scope, finds, shape)
+        let shape = (sorted, if cut { 1 } else { 250 });
+        described_by_others(&plans, &subjects, &scope, finds, shape)
             .map(|others| {
                 let other = title_record(BioseqKey::Subject(1), &scope).unwrap();
                 assert!(others.values().all(|(record, protein)| {
@@ -2434,17 +2439,19 @@ fn a_description_line_has_the_title_of_the_bioseq_that_its_display_id_finds() {
             })
             .map_err(|error| format!("{error:#}"))
     };
-    assert_eq!(described(["one", "two"], false, 250), Ok(vec![0]));
-    assert_eq!(described(["one", "one"], false, 250), Ok(vec![]));
-    for (sorted, num_alignments) in [(true, 250), (false, 1)] {
-        let error = described(["one", "two"], sorted, num_alignments).unwrap_err();
+    for (queries_shown, cut) in [(1, false), (2, false), (1, true)] {
+        let lines = |titles| described(titles, queries_shown, false, cut);
+        assert_eq!(lines(["one", "two"]), Ok(vec![0]));
+        assert_eq!(lines(["one", "one"]), Ok(vec![]));
+    }
+    // A sort; the second query's table after the first one's is cut.
+    for (queries_shown, sorted, cut) in [(1, true, false), (2, false, true)] {
+        let lines = |titles| described(titles, queries_shown, sorted, cut);
+        let error = lines(["one", "two"]).unwrap_err();
         assert!(
             error.contains("whose printed Seq-id finds another"),
             "{error}"
         );
-        assert_eq!(
-            described(["one", "one"], sorted, num_alignments),
-            Ok(vec![])
-        );
+        assert_eq!(lines(["one", "one"]), Ok(vec![]));
     }
 }

@@ -2727,3 +2727,29 @@ fn row_counts_equal_the_loop_they_replaced() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:863-870
+/// The catch pushes the row's own Seq-align id, not the one of the subject's first row (row
+/// `d75_uqn_6`: `abc1` and `AbC1` name one subject that no Bioseq holds).
+#[test]
+fn a_failed_lookup_prints_the_id_of_its_own_row() {
+    let failed = FailedLookup {
+        full: b"abc1",
+        accession: b"abc1",
+        subject_id: true,
+        all_ids: None,
+        empty_handle: true,
+    };
+    assert_eq!(
+        SubjectLookup::Failed(failed).of_row(b"AbC1", 0, b"AbC1"),
+        SubjectLookup::Failed(FailedLookup {
+            full: b"AbC1",
+            accession: b"AbC1",
+            ..failed
+        })
+    );
+    assert_eq!(
+        SubjectLookup::Found.of_row(b"AbC1", 0, b"AbC1"),
+        SubjectLookup::Found
+    );
+}

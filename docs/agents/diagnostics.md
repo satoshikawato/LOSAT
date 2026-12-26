@@ -325,10 +325,8 @@ their variables mean
 - `LOSAT_X_<NAME>=0` turns one switch off, to find which path a problem comes from. Single
   switches off are a diagnostic aid: `TBNKEEPFEW` only with four or more query batches;
   `TBNBATCHRULE` only where query batches are searched side by side (2 or more threads, four or
-  more batches); `TBNOWNPOOLS` only with `TBNBATCHRULE`, natively; `TBNPAGES` for its ring only
-  where a search keeps subject plans (four or more batches, `TBNKEEPFEW` above), and in every
-  tblastn search for the lists of one dropped plan that a thread keeps for its next plan
-  (`XSubjectPlan::drop`, `x_unmasked_units_into`); `TBNREDOLPT` only where the
+  more batches); `TBNOWNPOOLS` only with `TBNBATCHRULE`, natively; `TBNPAGES` only where a
+  search keeps subject plans (four or more batches, `TBNKEEPFEW` above); `TBNREDOLPT` only where the
   composition-based redo runs on the pool (2 or more threads, 2 or more matches, not the Smith-Waterman redo of
   e-value mode); `REDOCONTAINIDX` only where
   one query's list of kept alignments in a composition-based redo reaches 32; `TBNXLATESIMD` only
@@ -1427,101 +1425,59 @@ Rebuilding less:
   genome at 32 threads took 1.60 (`-subject`) and 2.86 (`-db`) times NCBI BLAST+ 2.17.0 `-db` at 32
   threads (1.59 s).
 - `LOSAT_X_TBNPAGES=1` tblastn (memory; in the strict set from the pull request that added it,
-  2026-12-25, line SPD-TBN item C5; `=0` turns it off; class conditional (ii): the ring runs
-  wherever a search keeps subject plans, `XSubjectSide::for_batches`: four or more query batches,
-  searched side by side or with plans that fit, `TBNKEEPFEW`; and in every tblastn search, with or
-  without a store (also `-subject` at one thread), a plan takes its frame and unit lists from those
-  its thread kept, the units of a frame without soft masking come from `x_unmasked_units_into` (the
-  chunk schedule of `translated_chunk_scan_ranges`), and `XSubjectPlan::drop` gives the emptied
-  lists back: no rule chooses that part, it is the form of every plan, so the class stays (ii);
-  `tblastn/search_seed.rs` `x_pages_on`,
-  `TranslationPages::for_batches`, `read`; `tblastn/x_subject_translate.rs` `x_page_pools_on`,
-  `x_leave_page_pools`) keeps the subject plans (six translated frames and their scan lists) of such a
-  search in a ring of pages of 32 consecutive subjects (16 pages, page `oid / 32` in cell
-  `page % 16`; more in one case, below)
-  instead of keeping every subject's plan to the end of the search. The structural cause: the store
-  of the whole search holds one plan per subject until the search ends, about 2 bytes per base and
-  1.4 KiB of allocations per subject (24,000 subjects of 720 nt: about 67 MiB), although query batches
-  searched side by side read a subject within a short window of each other. A reader pins the page of
-  its subject through the subject's length, plan decision, translation and scan; a page that a later
-  one replaced in its cell is freed when its last reader drops it and gives its bytes back to the
+  2026-12-25, line SPD-TBN item C5; `=0` turns it off; class conditional (ii): it runs wherever a
+  search keeps subject plans, `XSubjectSide::for_batches`: four or more query batches, searched side
+  by side or with plans that fit, `TBNKEEPFEW`; `tblastn/search_seed.rs` `x_pages_on`,
+  `TranslationPages::for_batches`, `ring_pages`, `read`) keeps the subject plans (the six translated
+  frames and their scan ranges) of such a search in a ring of pages of 32 consecutive subjects (page
+  `oid / 32` in cell `page % pages`) instead of keeping every subject's plan to the end of the
+  search. The structural cause: the store of the whole search holds one plan per subject, about 2
+  bytes per base and its records, until the search ends, although query batches searched side by side
+  read a subject within a short window of each other.
+  The size of the ring (`ring_pages`): the pages that hold 8 MiB of plans of the search's mean
+  subject length (`RING_BYTES`; 2 bytes per base and the fixed bytes of a plan), at least 16
+  (`PAGE_COUNT`), and never more than one for every 32 subjects. So a search of at most 512
+  subjects, or of short subjects whose plans are within the 8 MiB, never evicts a page and keeps
+  every plan the store of the whole search keeps. So does a search of any number of subjects whose
+  plans are no more than its threads could have in flight (`kept_within_threads`, the existing rule
+  of `TBNKEEPFEW`: a genome of a few chromosomes and many short scaffolds at enough threads): there
+  the ring has a page for every 32 subjects and uses the memory of the store of the whole search (no
+  gain). Where the long sequences are most of the bases evicting would make their plans again in
+  every batch and save no peak memory; where they are not (one 10 Mb sequence with 5,000 of 14 kb) it
+  would hold less. That rule decides between evicting and keeping all; the three constants size the
+  form and choose no path.
+  Reading: a reader pins the page of its subject through the subject's length, plan decision,
+  translation and scan, and keeps it for its next subject, so it takes the cell's lock and a
+  reference only when its subject leaves that page (one subject in 32). It drops the page at the end
+  of its loop over a batch's subjects or a flow's chunks (`x_leave_page`). A page that a later one
+  replaced in its cell is freed when its last reader drops it and gives its bytes back to the
   search's budget (the live pages share `KEEP_LIMIT`, 256 MiB, as the store of the whole search
-  does); a reader whose page was replaced builds the rest of that page's plans into it, and a batch
-  that comes to such a page while it is still read puts it back in its cell (`XPageCell::read`)
-  instead of making it again, so no plan is held twice and the ring holds no more plans than the
-  store of the whole search; sharing stays advisory (no reader waits for another). Part 1: while a thread reads a ring it keeps the
-  frames and lists of up to one page of the plans it drops (`x_page_pools_on`) and its next plans take
-  them, instead of handing them to the allocator: the first form, without the pools, took 5.2 %
-  more time than dev on 2,400 proteins `-task tblastn-fast` at 4 threads, because an evicted page's plans were
-  freed by another batch's thread and glibc then frees each block into the arena of the thread that
-  allocated it, under that arena's lock, and the next plans were allocated cold (malloc-family cycles
-  4.95 % against dev's 1.04 %, futex calls +68 thousand). A frame takes from the pools by capacity
-  (`x_take_frame`): the most recently kept frame whose capacity is its length or at most a quarter
-  above it (`x_fitted`), else the closest one (the smallest above the length, else the largest
-  below); one more than a quarter above is shrunk in place to the length (`shrink_to`), and a smaller
-  one is grown to the length exactly. So a frame kept from a long subject never stays at its capacity
-  in a short subject's plan, and a kept plan of frames of at most 256 KiB (`X_REUSED_FRAME`) holds at
-  most a quarter more than the bytes `KEEP_LIMIT` counts of it (`plan_bytes_of`). Frames between
-  256 KiB and 1 MiB are new, at their length. Frames of 1 MiB or more (subjects of about 3.1 Mb or
-  more) of a `-db` search come, as in dev, from the idle buffers of `utils::x_mapped::X_BYTES`, one
-  that touched at most twice the frame's bytes (`x_take_near`), so such a plan can hold up to twice
-  the bytes counted of it. Why: taking the last kept frame, as dev does, let a page of long
-  subjects carry their frames' capacity into the plans of short ones (in a model of 31 subjects of
-  700 kb among 999 of 2 kb at 4 threads, the ring and the pools held 59-74 MiB at their peak against
-  the 45 MiB of dev's store, and 26 MiB when frames are taken by capacity; lib test
-  `c5_short_plans_from_pooled_long_frames_keep_no_long_capacity`). The quarter sizes the form and
-  chooses no path (an exact fit made about seven times the allocator calls of growing and shrinking
-  in the model on lengths spread from 600 to 900 bases). At the end of its loop over a batch's
-  subjects or a flow's chunks (`x_leave_page`; the owner of a flow on the pool thread where its loop
-  ran, before it frees the loop's buffers) a thread drops the page it kept and trims its pools to one
-  plan's frames and lists again, freeing the rest. Outside a ring a frame takes the last kept frame,
-  as in dev, and a thread keeps the lists of one dropped plan (frames, units, ranges, a few KiB) for
-  its next plan, also in searches that keep no plans; `=0` keeps dev's pools (the frames of one plan
-  taken last first, no lists). Part 2: a reader keeps the page of its previous subject and takes
-  the cell lock and a reference only when its subject leaves that page (one subject in 32). A
-  search of at most 512 subjects never evicts a page, so it keeps every plan the store of the whole
-  search keeps; so does a search of any number of subjects whose plans are no more than its threads
-  could have in flight (`kept_within_threads`, the existing rule of `TBNKEEPFEW`: a genome of a few
-  chromosomes and many short scaffolds at enough threads): there the ring has a page for every 32
-  subjects (`ring_pages`) and evicts none, so the search uses the memory of the store of the whole
-  search (no gain). Where the long sequences are most of the bases (the fly genome) evicting would
-  make their plans again in every batch and save no peak memory; where they are not (one 10 Mb
-  sequence with 5,000 of 14 kb) it would hold less. That rule decides between evicting and keeping
-  all; 16 and 32 size the form. Byte identity: every plan is built from
-  the subject as before; a pooled frame is not cleared: it is set to the new frame's length and the
-  translation writes every byte of that length (the two sentinels and each residue) before the
-  plan is read, so no residue of an earlier plan can reach a new one (lib tests
-  `c5_plans_from_kept_lists_equal_new_plans`, `c5_plans_from_pooled_frames_of_other_lengths_...`,
-  `c5_ring_plans_equal_...`, `c5_a_reader_keeps_its_page_...`, `c5_ring_keeps_what_the_whole_store_keeps_within_512_subjects`,
-  `c5_the_ring_keeps_a_genome_of_many_scaffolds_between_batches`;
-  `tests/tblastn_c5_pages.rs`: the reports of 700 and 300 subjects at 1, 2, 4 and 16 threads, `-db`
-  and `-subject`, with the default and `=0`, and the reach marks; and a 287 kb sequence with 600
-  short ones, 601 plans made in the whole search at 4 and 8 threads). Measured 2026-12-25 on the
-  workstation (2x Xeon Gold 6338, node 1, 4 cores, `-num_threads 4`, a probe build with the forms
-  as build-time arms against a dev build and a second dev build for the spread, a warm-up and 5
-  rounds, arms rotated; every output the same bytes as dev's, 324 rows; medians, change from dev,
-  the second dev build in brackets): 2,400 proteins of 240 aa `-task tblastn-fast` x 24,000
-  sequences of 720 nt (`-db`, 29 batches) wall +0.00 % (+0.37 %), max RSS -10.2 %, RssAnon -16.9 %;
-  1,024 such proteins (13 batches) `-db` outfmt 6 / outfmt 7 / `-subject` wall +0.14 / +0.63 /
-  +0.14 % (+0.42 / +0.49 / -0.35 %), max RSS -53.3 / -52.2 / -50.7 %, RssAnon -56.4 / -56.0 /
-  -52.8 %; fly proteins of 4 and 7 batches x 5,000 fly cDNAs and 7 batches x 16S rRNA sequences
-  wall -1.3 / 0 / 0 % (-1.3 / 0 / +4.2 %), max RSS -44.5 / -39.4 / -17.2 %, RssAnon -56.5 / -49.4 /
-  -28.4 %; searches of at most 512 subjects (fly proteins x the yeast genome, 2,400 BUSCO proteins
-  x the yeast genome) wall -1.1 / +0.3 % (-1.1 / +0.1 %), max RSS and RssAnon within the spread of
-  the two dev builds. At 16 threads (16 cores of node 1, `-num_threads 16`, the same protocol,
-  2026-12-26): the 2,400 proteins `-task tblastn-fast` wall -1.18 % (-0.30 %), max RSS -15.0 %;
-  the same proteins with `-task tblastn` wall +0.26 % (+0.42 %; 10 rounds), max RSS
-  -30.1 %; 2,400 BUSCO proteins x the yeast genome wall -2.25 % (-1.58 %), max RSS +1.6 % (+1.9 %,
-  within the spread). Where the form does not hold: a batch that starts at the first
-  subject again when more than 512 subjects have passed finds the first pages gone and makes their
-  plans again (every plan above 992 subjects, a part of them between 513 and 992), where the store of
-  the whole search kept up to `KEEP_LIMIT` of plans. That is every later round of batches side by
-  side (28 of the 29 batches of the 2,400 proteins at 4 threads run so: the +0.00 % above), batches
-  of one round more than about 480 subjects apart, the batches after the full rounds, searched one
-  after another (13 of the 29 at 16 threads: the +0.26 % above), and `TBNKEEPFEW=0` over subjects
-  whose plans are more than the threads have in flight. On the 2,400 proteins
-  `-task tblastn-fast` the search built 446,016 plans at 4 threads and 365,088 at 16 threads,
-  dev 24,000.
+  does). A reader whose page was replaced builds the rest of that page's plans into it, and a batch
+  that comes to such a page while it is still read puts it back in its cell (`XPageCell::read`), so
+  no plan is held twice and the ring holds no more plans than the store of the whole search. Sharing
+  stays advisory: no reader waits for another.
+  The plan (`XSubjectPlan`) has one form in every tblastn search, with the switch and with `=0`: its
+  six frames lie one after another in one buffer, as in NCBI's `BLAST_GetAllTranslations`, beside one
+  list of units and one of ranges. A plan a search keeps has buffers of exactly its size, and
+  dropping it frees them (residues of 1 MiB or more are mapped, or in a `-db` search an idle buffer of
+  `utils::x_mapped::X_BYTES` that touched at most twice their bytes); a plan made for one use has its
+  thread's kept buffers (`TBNFRAMEREUSE`).
+  Byte identity: every plan is built from the subject in the same way with or without the ring, and
+  every residue and both sentinels of each frame are written before the plan is read (lib tests
+  `x_buffers_of_a_dropped_plan_make_the_next_plan_for_one_use`,
+  `c5_ring_plans_equal_the_plans_without_a_store_with_four_batches_side_by_side`,
+  `c5_a_reader_keeps_its_page_when_another_batch_evicts_it`,
+  `c5_ring_keeps_what_the_whole_store_keeps_within_512_subjects`,
+  `c5_the_ring_keeps_a_genome_of_many_scaffolds_between_batches`,
+  `c5_ring_pages_hold_the_ring_bytes_of_short_subjects`; `tests/tblastn_c5_pages.rs`: the reports of
+  700 and 300 subjects, and of a 287 kb sequence with 600 short ones, against the one-thread report
+  and `=0`, with the number of plans made).
+  Where the form does not hold: a batch that starts at the first subject again when more subjects
+  than the ring's have passed finds the first pages gone and makes their plans again, where the store
+  of the whole search kept up to `KEEP_LIMIT` of plans. That is every later round of batches side by
+  side, batches of one round further apart than the ring, the batches after the full rounds, searched
+  one after another, and `TBNKEEPFEW=0` over subjects whose plans are more than the threads have in
+  flight.
 - LUTSPLIT (graduated 2026-10-22; no variable; always on) tblastn: build only the half (contexts
   or table) a caller uses (`x_lookup_table_for_profile`, `x_lookup_contexts_for_profile`). The
   contexts-only caller still takes the full `build_ncbi_lookup_for_profile` in diagnostics mode.
@@ -6349,13 +6305,14 @@ Scheduling (each value computed by one thread with the original function; order 
   s). Where the flow does not run (one thread, one subject such as an E. coli genome) the code is not reached:
   instructions the same.
 - TBNFRAMEREUSE (graduated 2026-10-27, in the set since 2026-10-22 (#340), added 2026-10-19 with `TBNKEEPFEW`; no
-  variable; always on; `tblastn/x_subject_translate.rs` `x_frame_buffer`, `x_reuse_frame`) tblastn (speed): a subject plan that is dropped gives its six frames to the next plan its thread
-  translates from a packed subject, which writes every residue of them without clearing them first.
-  A thread keeps at most six frames of at most 256 KiB (1.5 MiB). Before, every plan allocated and
+  variable; always on; `tblastn/x_subject_translate.rs` `x_plan_buffers`, `x_drop_buffers`) tblastn (speed): a subject plan made for one use (one the search does
+  not keep) gives its buffers (the residues of its six frames, its units and their ranges) when it is dropped to the next
+  such plan of its thread, which writes every residue without clearing them first. A thread keeps one set, of at most
+  1.5 MiB of residues (residues of 1 MiB or more are mapped with glibc and are not kept). Before, every plan allocated and
   zero-filled six new frames: with `TBNKEEPFEW` a search of many subjects makes a plan per subject
   and query batch, and the allocations and zero fills were the 0.2-0.4 % that `TBNKEEPFEW` alone
-  lost at one thread and side by side. The unit test `x_frames_of_a_dropped_plan_make_the_next_plan` checks that
-  the next plan is made from the dropped plan's frames and is the reference plan. The residues do not change
+  lost at one thread and side by side. The unit test `x_buffers_of_a_dropped_plan_make_the_next_plan_for_one_use` checks that
+  the next plan is made from the dropped plan's buffers and is the reference plan. The residues do not change
   (`TBNXLATESHADOW` compared the
   plans with the reference translation: 266,092 plans of 5,000 fly cDNAs and of the zebrafish
   cDNAs at 8 threads, identical). With `TBNKEEPFEW`, against the default before (both `=0`), one
@@ -6709,7 +6666,7 @@ Scheduling (each value computed by one thread with the original function; order 
   reduction in `stage_d_pipeline.rs`): where the subject flow runs (2+ threads and several subjects: `-db`, or
   `-subject` with several subjects), a thread whose loop over the chunks of subjects ends frees the buffers it kept from
   one subject to the next: the unit path's diagonal table, offset pairs, initial hits and gapped alignment scratch
-  (`search_gapped.rs` `XUnitBuffers`), the frames kept for the next plan (`x_subject_translate.rs`) and the letter
+  (`search_gapped.rs` `XUnitBuffers`), the buffers kept for the next plan (`x_subject_translate.rs`) and the letter
   buffer (`x_subject_store.rs`). The thread's block of a `-db` stream's sequence file goes with each chunk of the
   flow under this switch too (`XOidFlow::search_chunk`, `x_db_stream::x_plan_chunk`; the variable
   `LOSAT_X_TBNPLANCUT`, merged here by #2083). Kept, they stayed in the thread's heap through the
@@ -8739,7 +8696,7 @@ Scheduling (each value computed by one thread with the original function; order 
   thread that asks for it while another thread reads it waits for that read. With more than one thread it is read
   into a buffer that glibc maps (taken from `utils::x_mapped::X_BYTES` when it holds one) and its store is that
   buffer cut to the 2-bit data; at one thread it is read into the heap. While a
-  stream is open, the frames of 1 MiB or more of a dropped subject plan go to `X_BYTES` (idle bound
+  stream is open, the residues (1 MiB or more) of a dropped subject plan go to `X_BYTES` (idle bound
   `LOSAT_X_POOLIDLE`), and the next frames and long reads take them with their pages resident. A read that fails
   after the check fails its query batch with the check's error, after the reports of the batches before. Every
   read packs the stored bytes as the copy did, so every report is the same (the frozen NCBI `-db` fixtures hold the

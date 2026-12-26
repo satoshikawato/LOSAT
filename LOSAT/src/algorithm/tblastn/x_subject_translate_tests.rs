@@ -336,7 +336,7 @@ fn x_subject_plans_agree_with_the_reference_and_the_scan_plan() {
     let lookup = OnceLock::new();
     for (db_gencode, mask_lowercase) in [(1, false), (1, true), (4, true), (11, false)] {
         let expected = reference_plan(&subject, db_gencode, mask_lowercase);
-        let plan = x_subject_plan(&subject, db_gencode, mask_lowercase)
+        let plan = x_subject_plan(&subject, db_gencode, mask_lowercase, false)
             .map(|plan| Arc::try_unwrap(plan).ok().expect("one owner"));
         assert_eq!(x_plan_difference(&plan, &expected), None);
         let query: &[u8] = b"MKVLAAGIVGLLLAQWSTRE";
@@ -423,7 +423,7 @@ fn x_plan_difference_sees_every_part_of_a_plan() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1080-1090
 // The plan of a packed subject against the reference plan of its letters without lowercase
-// masking: every length from 0 to 40 bases, lengths around the blocks of `x_packed_frames`
+// masking: every length from 0 to 40 bases, lengths around the blocks of `x_packed_frames_with`
 // (every remainder of a block and of a frame), of the four bases, with lowercase runs, of
 // every IUPAC letter with gaps, and of `N` only; for every genetic code on the long subjects.
 // And as `x_scan_plan` makes it from the store.
@@ -814,7 +814,8 @@ fn x_buffers_of_a_dropped_plan_make_the_next_plan_for_one_use() {
             before.max(XFrames::of(length).residue_bytes())
         );
     }
-    // A plan longer than the bound leaves nothing.
+    // A plan longer than the bound leaves nothing: the thread's set stays as it was.
+    let before = x_kept_residues();
     x_drop_buffers(
         XPlanBuffers {
             residues: Vec::with_capacity(X_KEPT_RESIDUES + 1),
@@ -822,7 +823,7 @@ fn x_buffers_of_a_dropped_plan_make_the_next_plan_for_one_use() {
         },
         true,
     );
-    assert!(x_kept_residues() <= X_KEPT_RESIDUES);
+    assert_eq!(x_kept_residues(), before);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:584-596 (see
@@ -888,7 +889,7 @@ fn x_one_strand_of_a_phase_is_that_strand_of_both() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:805-812 (a unit reads
 // `subject->sequence` of its frame from its chunk on)
 // Positions `from..to` of every frame made by one strand are those of the frame
-// `x_packed_frames` makes: every range of the short frames, and on the longer ones the ranges
+// `x_packed_frames_with` makes: every range of the short frames, and on the longer ones the ranges
 // that start and end around the frame's ends, around a group of 32 codons and at a codon whose
 // first base is a byte's last, with and without the vector loop, into one buffer whose bytes
 // are those of the range before; every genetic code on one subject.

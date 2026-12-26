@@ -11,8 +11,6 @@ use crate::algorithm::tblastx::blast_aascan::BlastOffsetPair;
 use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{XCompressedLookup, X_TBLASTN};
 #[cfg(test)]
 use crate::algorithm::tblastx::lookup::{build_ncbi_lookup, build_ncbi_lookup_for_profile};
-#[cfg(test)]
-use crate::algorithm::tblastx::translation::generate_frames;
 use crate::algorithm::tblastx::translation::QueryFrame;
 use crate::cli::NativeError;
 use crate::config::ScoringMatrix;
@@ -675,7 +673,7 @@ impl TranslationPages {
         if in_flight || every <= PAGE_COUNT {
             return every;
         }
-        // In u64: 64 bytes per base of a 32-bit address space pass usize there.
+        // In u64: two bytes per base can pass usize where it has 32 bits.
         let mean_plan = 2 * total_bases as u64 / subjects as u64 + FIXED as u64;
         let pages = RING_BYTES / (mean_plan * PAGE_SUBJECTS as u64);
         usize::try_from(pages).map_or(every, |pages| pages.clamp(PAGE_COUNT, every))

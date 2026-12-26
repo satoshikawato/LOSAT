@@ -346,8 +346,8 @@ impl XOneHitBuffers {
     ) -> Result<Self> {
         let frames = &plan.frames;
         const NCBI_FRAMES: [i8; 6] = [1, 2, 3, -1, -2, -3];
-        // Every frame of a subject of 5 bases or more is made, in this order (`x_generate_frames`,
-        // `x_packed_lean_plan`); a shorter subject has no word.
+        // Every frame of a subject of 5 bases or more is made, in this order (`XFrames::of`); a
+        // shorter subject has no word.
         anyhow::ensure!(
             frames.len() == 6 && frames.iter().zip(NCBI_FRAMES).all(|(f, n)| f.frame == n),
             "TBLASTN -window_size 0: the subject's frames are not NCBI's six (internal error)"

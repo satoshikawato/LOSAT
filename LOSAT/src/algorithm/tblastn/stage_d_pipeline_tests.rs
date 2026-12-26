@@ -3762,7 +3762,7 @@ fn the_flow_frees_what_its_loop_kept_and_the_serial_loop_keeps_it() {
                 LocalStageDScoring::default(),
             )
             .unwrap();
-            assert!(x_kept_residues() > 0, "the serial loop keeps its frames");
+            assert!(x_kept_residues() > 0, "the serial loop keeps its buffers");
         });
     });
     // The owner of the flow: two threads.

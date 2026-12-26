@@ -614,13 +614,9 @@ fn long_packed_subject_chunk_wordfinder_hsps_match_ncbi() {
     )
     .unwrap()
     .unwrap();
-    assert_eq!(plan.subject.units.len(), 12);
+    assert_eq!(plan.subject.units().len(), 12);
     let lean = super::super::x_subject_translate::x_units_translate(subject.len());
-    assert!(plan
-        .subject
-        .frames
-        .iter()
-        .all(|frame| frame.aa_seq.is_empty() == lean));
+    assert!((0..6).all(|index| plan.subject.aa_seq(index).is_empty() == lean));
     drop(plan);
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:570-590 (above): cutoff 28.
     let actual = preliminary_stages_of(
@@ -682,13 +678,13 @@ fn masked_chunk_boundary_wordfinder_hsp_matches_ncbi() {
     .unwrap();
     let actual_ranges: Vec<_> = plan
         .subject
-        .units
+        .units()
         .iter()
-        .map(|(frame_index, chunk, ranges)| {
+        .map(|unit| {
             (
-                plan.subject.frames[*frame_index].frame,
-                chunk.length,
-                ranges.clone(),
+                plan.subject.frames[unit.frame].frame,
+                unit.chunk.length,
+                plan.subject.ranges(unit).to_vec(),
             )
         })
         .collect();
@@ -784,13 +780,13 @@ fn masked_no_range_middle_chunk_skips_and_later_hsp_matches_ncbi() {
     .unwrap();
     let actual_ranges: Vec<_> = plan
         .subject
-        .units
+        .units()
         .iter()
-        .map(|(frame_index, chunk, ranges)| {
+        .map(|unit| {
             (
-                plan.subject.frames[*frame_index].frame,
-                chunk.length,
-                ranges.clone(),
+                plan.subject.frames[unit.frame].frame,
+                unit.chunk.length,
+                plan.subject.ranges(unit).to_vec(),
             )
         })
         .collect();

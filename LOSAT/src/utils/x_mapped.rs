@@ -333,7 +333,7 @@ impl<T: Copy> XPool<T> {
     }
 
     /// `take` among the idle buffers that touched at most twice
-    /// the bytes of `need`: a buffer lent for as long as it is used (a TBLASTN frame) holds its
+    /// the bytes of `need`: a buffer lent for as long as it is used (a TBLASTN plan's residues) holds its
     /// touched pages, which the pool's idle bound no longer counts.
     pub(crate) fn x_take_near(&self, need: usize) -> Option<Vec<T>> {
         let bytes = need.saturating_mul(std::mem::size_of::<T>().max(1));

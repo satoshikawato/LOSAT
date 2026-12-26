@@ -1,5 +1,6 @@
 use super::*;
 use crate::algorithm::blastp::gapalign::blast_gapped_alignment_with_traceback_with_scratch;
+use crate::algorithm::tblastn::search_seed::{XFrame, XFrames, XPlanBuffers, XSubjectPlan};
 use crate::algorithm::tblastn::stage_d_linking::{
     link_preliminary_hsps, reap_by_evalue, LinkedHspList,
 };
@@ -23,6 +24,33 @@ fn one_hit_frame(frame: i8, letters: &[u8]) -> QueryFrame {
         aa_len: letters.len(),
         orig_len: 3 * letters.len(),
         seg_masks: Vec::new(),
+    }
+}
+
+/// `frame` as the frame of a subject plan.
+fn plan_frame(frame: &QueryFrame) -> XFrame {
+    XFrame {
+        frame: frame.frame,
+        aa_len: frame.aa_len,
+        orig_len: frame.orig_len,
+        start: 0,
+    }
+}
+
+/// The plan of a subject of `length` bases whose six frames are `frames`, without units.
+fn one_hit_plan(length: usize, frames: &[QueryFrame]) -> XSubjectPlan {
+    let laid_out = XFrames::of(length);
+    let mut buffers = XPlanBuffers::EMPTY;
+    assert_eq!(laid_out.len(), frames.len());
+    for (ours, frame) in laid_out.iter().zip(frames) {
+        assert_eq!((ours.frame, ours.aa_len), (frame.frame, frame.aa_len));
+        assert_eq!(ours.start, buffers.residues.len());
+        buffers.residues.extend_from_slice(&frame.aa_seq);
+    }
+    XSubjectPlan {
+        frames: laid_out,
+        buffers,
+        own: false,
     }
 }
 
@@ -109,7 +137,7 @@ fn a_one_hit_gapped_start_on_its_frames_nullb_reads_it_with_the_pssms_dash_colum
             &query_frames,
             &[0],
             30,
-            frame,
+            &plan_frame(frame),
             chunk,
             &frame.aa_seq[1..=frame.aa_len],
             &frame.aa_seq[1..],
@@ -208,7 +236,7 @@ fn a_one_hit_gapped_start_past_the_translation_buffer_is_refused() {
             &query_frames,
             &[0],
             30,
-            &frame,
+            &plan_frame(&frame),
             chunk,
             &frame.aa_seq[1..=aa_len],
             &frame.aa_seq[1..],
@@ -302,7 +330,7 @@ fn a_one_hit_gapped_start_past_its_chunk_extends_only_to_the_left() {
         &query_frames,
         &[0],
         20,
-        &frame,
+        &plan_frame(&frame),
         chunk,
         &frame.aa_seq[1..31],
         &frame.aa_seq[1..],
@@ -339,7 +367,7 @@ fn a_one_hit_gapped_start_past_its_chunk_extends_only_to_the_left() {
         &[one_hit_frame(0, &query)],
         &[0],
         20,
-        &frame,
+        &plan_frame(&frame),
         chunk,
         &frame.aa_seq[1..31],
         &frame.aa_seq[1..],
@@ -372,10 +400,11 @@ fn one_hit_windows_read_ncbi_buffers_and_the_sentinel_past_them() {
         .enumerate()
         .map(|(index, (frame, length))| one_hit_frame(frame, &vec![10 + index as u8; length]))
         .collect();
+    let plan = one_hit_plan(15, &frames);
     let whole = |frame_index: usize| TranslatedChunk::new(0, frames[frame_index].aa_len);
     let buffers = |frame_index: usize| {
         XOneHitBuffers::new(
-            &frames,
+            &plan,
             frame_index,
             whole(frame_index),
             super::super::x_subject_store::XPrelimSubject::Nt(SubjectNt::Letters(&[])),
@@ -390,8 +419,13 @@ fn one_hit_windows_read_ncbi_buffers_and_the_sentinel_past_them() {
         vec![11, 11, 11, 11, 0, 12, 12, 12, 12, 0]
     );
     let window = |buffers: &XOneHitBuffers, frame_index: usize, s: usize| {
-        let frame = &frames[frame_index];
-        buffers.subject_window(frame, whole(frame_index), &frame.aa_seq[1..], s)
+        let aa_seq = plan.aa_seq(frame_index);
+        buffers.subject_window(
+            &plan.frames[frame_index],
+            whole(frame_index),
+            &aa_seq[1..],
+            s,
+        )
     };
     // A context's window: its letters, then NULLBs (the first one is the context's own).
     assert_eq!(
@@ -441,9 +475,10 @@ fn one_hit_windows_of_a_chunk_near_its_frame_end_read_the_next_frame() {
         .enumerate()
         .map(|(index, (frame, length))| one_hit_frame(frame, &vec![10 + index as u8; length]))
         .collect();
+    let plan = one_hit_plan(94, &frames);
     let chunk = TranslatedChunk::new(0, 30);
     let buffers = XOneHitBuffers::new(
-        &frames,
+        &plan,
         0,
         chunk,
         super::super::x_subject_store::XPrelimSubject::Nt(SubjectNt::Letters(&[])),
@@ -451,16 +486,15 @@ fn one_hit_windows_of_a_chunk_near_its_frame_end_read_the_next_frame() {
     )
     .unwrap();
     assert_eq!(buffers.after_frame, vec![11; 10]);
-    let frame = &frames[0];
     let s = buffers
-        .subject_window(frame, chunk, &frame.aa_seq[1..], 26)
+        .subject_window(&plan.frames[0], chunk, &plan.aa_seq(0)[1..], 26)
         .unwrap();
     assert_eq!(s, [10, 10, 10, 10, 10, 0, 11, 11, 11, 11, 11]);
     // A chunk that ends HSP_MAX_WINDOW letters or more before its frame's end holds nothing
     // after the frame.
     let early = TranslatedChunk::new(0, 21);
     let buffers = XOneHitBuffers::new(
-        &frames,
+        &plan,
         0,
         early,
         super::super::x_subject_store::XPrelimSubject::Nt(SubjectNt::Letters(&[])),
@@ -488,22 +522,21 @@ fn one_hit_bytes_after_a_unit_translated_frame_are_the_translation_buffer() {
         let store = PackedNucleotide::from_subject_letters(&letters).unwrap();
         let full = x_packed_subject_plan(&store, 1, false).unwrap();
         let lean = x_packed_lean_plan(&store, 1).unwrap();
-        assert!(lean.frames.iter().all(|frame| frame.aa_seq.is_empty()));
+        assert!((0..6).all(|index| lean.aa_seq(index).is_empty()));
         let subject = XPrelimSubject::Nt(SubjectNt::Packed(&store));
         for frame_index in 0..6 {
             let aa_len = full.frames[frame_index].aa_len;
-            let buffer: Vec<u8> = full.frames[frame_index + 1..]
-                .iter()
-                .flat_map(|frame| frame.aa_seq[1..].iter().copied())
+            let buffer: Vec<u8> = (frame_index + 1..6)
+                .flat_map(|next| full.aa_seq(next)[1..].iter().copied())
                 .collect();
             for tail in 0..(HSP_MAX_WINDOW - 1).min(aa_len) {
                 let chunk = TranslatedChunk::new(0, aa_len - tail);
-                let after = |frames: &[QueryFrame]| {
-                    XOneHitBuffers::new(frames, frame_index, chunk, subject, 1)
+                let after = |plan: &XSubjectPlan| {
+                    XOneHitBuffers::new(plan, frame_index, chunk, subject, 1)
                         .unwrap()
                         .after_frame
                 };
-                let (from_lean, from_full) = (after(&lean.frames), after(&full.frames));
+                let (from_lean, from_full) = (after(&lean), after(&full));
                 let case = format!("{length} bases, frame index {frame_index}, tail {tail}");
                 assert_eq!(from_lean, from_full, "{case}");
                 assert!(
@@ -544,9 +577,10 @@ fn two_one_hit_hsps_past_their_chunk_stop_where_ncbi_splits_without_end() {
                 .map(|frame| one_hit_frame(frame, &[D; 60])),
         )
         .collect();
+    let plan = one_hit_plan(182, &frames);
     let chunk = TranslatedChunk::new(0, 30);
     let buffers = XOneHitBuffers::new(
-        &frames,
+        &plan,
         0,
         chunk,
         super::super::x_subject_store::XPrelimSubject::Nt(SubjectNt::Letters(&[])),
@@ -569,7 +603,7 @@ fn two_one_hit_hsps_past_their_chunk_stop_where_ncbi_splits_without_end() {
             &query_frames,
             &[0],
             20,
-            &frame,
+            &plan_frame(&frame),
             chunk,
             &frame.aa_seq[1..31],
             &frame.aa_seq[1..],
@@ -5136,7 +5170,7 @@ fn short_alignment_starting_before_chunk_uses_middle_and_refuses_ncbi_crashes() 
             case.query_frames,
             &[0],
             30,
-            case.frame,
+            &plan_frame(case.frame),
             case.chunk,
             case.chunk_letters,
             &case.frame.aa_seq[1..],

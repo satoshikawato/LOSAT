@@ -399,7 +399,8 @@ fn x_frame_capacity(length: usize) -> usize {
 // the subject. No NCBI counterpart for the reuse (graduated 2026-10-27; the switch was
 // `LOSAT_X_TBNFRAMEREUSE`): a thread gives the buffers of a dropped plan made for one use to its
 // next such plan. The values written are the same.
-/// The most residue bytes a thread keeps for its next plan (a subject of 786 kb).
+/// The most residue bytes a thread keeps for its next plan (a subject of 786 kb; with glibc
+/// residues of `X_MAPPED_FRAME` bytes or more have a larger capacity and are not kept).
 const X_KEPT_RESIDUES: usize = 1536 << 10;
 
 thread_local! {

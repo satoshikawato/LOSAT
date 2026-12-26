@@ -174,8 +174,8 @@ fn the_waiting_owner_runs_the_parts_of_a_long_subject() {
 }
 
 // LOSAT_X_TBNLOOPFREE: every thread of the pool, and the owner after its reduction, ends its
-// loop over the chunks without the buffers it kept between subjects (here the kept frames); the
-// serial loop keeps them (stage_d_pipeline_tests.rs).
+// loop over the chunks without the buffers it kept between subjects (here a plan's); the serial
+// loop keeps them (stage_d_pipeline_tests.rs).
 #[test]
 fn a_thread_frees_its_kept_frames_when_its_loop_ends() {
     use crate::algorithm::tblastn::search_seed::XPlanBuffers;

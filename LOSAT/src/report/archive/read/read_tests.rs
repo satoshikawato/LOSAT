@@ -2725,6 +2725,30 @@ fn an_xml_std_seg_interval_is_read_as_its_text_is() {
     assert!(read(&edited).is_ok(), "query to 2^32 - 1");
 }
 
+/// A Bioseq's titles are its `title` descriptors, told by the variant: `title` is the first,
+/// `titles` every one in order; descriptors of other variants (a comment, a user object, `name`
+/// of the same string type) are passed over.
+#[test]
+fn the_titles_are_the_title_descriptors_in_order() {
+    use super::request::Bioseq;
+    use crate::report::serial::asn_types::M;
+    let desc = |m: M, text: &[u8]| Value::Choice(m.at, Box::new(Value::Str(text.to_vec())));
+    let bioseq = Value::Sequence(vec![(
+        member::bioseq::DESCR.at,
+        Value::List(vec![
+            desc(member::seqdesc::NAME, b"n"),
+            desc(member::seqdesc::TITLE, b"t1"),
+            desc(member::seqdesc::COMMENT, b"c"),
+            desc(member::seqdesc::TITLE, b"t2"),
+        ]),
+    )]);
+    let bioseq = Bioseq::of(V::new(named::BIOSEQ, &bioseq));
+    assert_eq!(bioseq.title(), Some(&b"t1"[..]));
+    assert_eq!(bioseq.titles().collect::<Vec<_>>(), [&b"t1"[..], b"t2"]);
+    let bare = Value::Sequence(Vec::new());
+    assert_eq!(Bioseq::of(V::new(named::BIOSEQ, &bare)).title(), None);
+}
+
 /// Line RG-KB item 12i-d2: each search keeps what the reader saw of its object's Seq-ids
 /// (`Search::seq_ids`, `ObjectStream::seq_ids_read`): a `pir` or `prf` Seq-align id is seen in
 /// the object that holds it, and not in the objects after it.

@@ -170,7 +170,8 @@ impl SubjectNames {
     /// guess its title's encoding), as NCBI's catch writes them: outfmt 5's `Hit_id`
     /// `kSeqId.AsFastaString()` (`fasta_id`), `Hit_def` and `Hit_accession` `Unknown` and `Hit_len`
     /// 0 (`defline_thrown`); XML2's and JSON's one `HitDescr` of that id alone, with the record's
-    /// length.
+    /// length. Also a request Bioseq's whose definition lines NCBI's reader throws on
+    /// (`of_bioseq_deflines`), of the `Hit`'s Seq-align id.
     fn of_unknown(fasta_id: Vec<u8>) -> Self {
         SubjectNames {
             descriptions: vec![HitDescription {
@@ -425,6 +426,53 @@ impl SubjectNames {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:374-407
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:360-417
+    /// The names of a subject Bioseq of a request that carries definition lines of its own (an
+    /// `ASN1_BlastDefLine` user object, `writedb::deflines::request_deflines`'s `deflines`) with
+    /// the Seq-ids `ids`, whose `Hit`s have the Seq-align id of FASTA form `catch_fasta`: those of
+    /// a database sequence of the same lines (`of_parsed`: `Hit_id`, `Hit_def` and the `HitDescr`
+    /// of each line, the taxonomy database not asked), but `Hit_accession`, which is the Bioseq's
+    /// own best id's (`xml_hit` reads the Bioseq's ids), and the Seq-align id where a `catch`
+    /// writes it. `taxonomy` is what the taxonomy database said about each line's taxid, as for a
+    /// database sequence's lines (`HitLookups::of_deflines`; empty where nothing was asked: outfmt
+    /// 5, no taxid, or no `taxdb.bti` on the search path). Where NCBI's reader throws on the
+    /// lines, each document's `catch` names the subject (`of_unknown`: outfmt 5's `Unknown` and
+    /// `Hit_len` 0, XML2's and JSON's `HitDescr` of the Seq-align id alone with the Bioseq's
+    /// length). With the names, whether the walk of the lines stopped (`of_parsed_with`): the
+    /// last of XML2's and JSON's `HitDescr` is then the Seq-align id alone. `Err` names what
+    /// LOSAT does not write as NCBI (`RequestDeflinesError::Refused`, `ParsedSubject::new`).
+    pub(crate) fn of_bioseq_deflines(
+        deflines: Result<crate::seqid::DeflineSet, crate::writedb::deflines::RequestDeflinesError>,
+        ids: &[crate::seqid::ParsedSeqId],
+        catch_fasta: Vec<u8>,
+        taxonomy: &[HitTaxonomy],
+    ) -> Result<(Self, bool), String> {
+        use crate::writedb::deflines::RequestDeflinesError;
+        let set = match deflines {
+            Ok(set) => set,
+            Err(RequestDeflinesError::Throws) => return Ok((Self::of_unknown(catch_fasta), false)),
+            Err(RequestDeflinesError::Refused(what)) => {
+                return Err(format!("a subject Bioseq {what}"));
+            }
+        };
+        let subject = ParsedSubject::of_request(set)
+            .map_err(|problem| format!("a subject Bioseq whose definition lines {problem}"))?;
+        let stopped = std::cell::Cell::new(false);
+        let mut names = Self::of_parsed_with(&subject, taxonomy, || {
+            stopped.set(true);
+            catch_fasta.clone()
+        });
+        names.volume_taxids = Vec::new();
+        if !names.defline_thrown && !names.unloaded {
+            names.accession = ParsedSubject::accession_of(ids);
+        }
+        // The `catch` of an unloaded or thrown `Hit` also writes the Seq-align id: those are
+        // `unloaded` and `defline_thrown`, the stop is the rest.
+        let stopped = stopped.get() && !names.defline_thrown && !names.unloaded;
+        Ok((names, stopped))
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:370-371
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:380-415,422-428
     /// The names of a database sequence with parsed Seq-ids (`ParsedSubject::xml_hit` and
@@ -438,10 +486,21 @@ impl SubjectNames {
     /// (`of_unknown`: `Hit_len` 0), with the same XML2 descriptions and the real length there.
     /// A `Hit` whose lookup throws has the names of `of_thrown` (`HitNames::of`).
     pub fn of_parsed(subject: &ParsedSubject, taxonomy: &[HitTaxonomy]) -> Self {
+        Self::of_parsed_with(subject, taxonomy, || subject.alignment_fasta())
+    }
+
+    /// `of_parsed` whose `catch` and stop write the Seq-align id of FASTA form `catch_fasta()`:
+    /// the subject's own (`ParsedSubject::alignment_fasta`) for a database sequence, the `Hit`'s
+    /// for the definition lines of a request Bioseq (`of_bioseq_deflines`).
+    fn of_parsed_with(
+        subject: &ParsedSubject,
+        taxonomy: &[HitTaxonomy],
+        catch_fasta: impl Fn() -> Vec<u8>,
+    ) -> Self {
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:399-407
         // An empty Bioseq handle throws at the first read of the `Hit`: the `catch`'s names.
         if subject.scope_finds_none() {
-            return Self::of_unloaded(subject.alignment_fasta());
+            return Self::of_unloaded(catch_fasta());
         }
         let mut descriptions = subject.hit_descriptions();
         let lineless = subject
@@ -462,7 +521,7 @@ impl SubjectNames {
         if let Some((at, answer)) = stop {
             descriptions.truncate(at);
             descriptions.push(HitDescription {
-                id: subject.alignment_fasta(),
+                id: catch_fasta(),
                 accession: Vec::new(),
                 title: None,
                 taxid: 0,
@@ -474,7 +533,7 @@ impl SubjectNames {
             return SubjectNames {
                 descriptions,
                 volume_taxids,
-                ..Self::of_unknown(subject.alignment_fasta())
+                ..Self::of_unknown(catch_fasta())
             };
         };
         SubjectNames {

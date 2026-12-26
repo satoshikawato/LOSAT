@@ -1,0 +1,1 @@
+Error: the structured XML and JSON output formats (5, 13, 14, 15 and 16) of a BLAST archive with a subject Bioseq found by more than one Seq-align id, whose definition lines NCBI BLAST+ names in each Hit by that Hit's id are not supported by LOSAT's BLAST_FORMATTER

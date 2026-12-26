@@ -1,0 +1,35 @@
+
+                                          Tax BLAST report                                          
+
+Query= Q1 one
+
+Length=500
+
+                                           Organism Report                                           
+Accession                                 Description                                Score E-value 
+
+                                   Homo sapiens (human) [primates]                                   
+ AB000001  first title                                                                 291   4e-83   
+ AB000002  second title                                                                291   4e-83   
+ AB000003  third title                                                                 291   4e-83   
+
+                                          Tax BLAST report                                          
+
+Query= Q2 two
+
+Length=150
+
+                                           Organism Report                                           
+Accession                                 Description                                Score E-value 
+
+                                   Homo sapiens (human) [primates]                                   
+ AB000002  second title                                                                289   5e-83   
+
+                                          Tax BLAST report                                          
+
+Query= Q3 three
+
+Length=200
+
+                                           Organism Report                                           
+Accession...  Description... Score... E-value... 

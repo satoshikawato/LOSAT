@@ -43,6 +43,31 @@ impl HtmlLinks {
             HtmlPost::InitConfig => std::borrow::Cow::Owned(self.registry.call_posts(report)),
         }
     }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:484-494
+    /// Whether the link of a description row of the Bioseq ids `ids` with the display id
+    /// `display` is another one with the taxid `taxid` than with 0: only a local id's, where
+    /// the registry's `[LOCAL_ID] TOOL_URL` takes a taxid.
+    pub(crate) fn description_link_takes_taxid(
+        &self,
+        ids: &[ParsedSeqId],
+        display: &ParsedSeqId,
+        taxid: i32,
+    ) -> bool {
+        let mut accession = Vec::new();
+        description_accession(display, &mut accession);
+        let link = |taxid| {
+            let info = SeqUrlInfo {
+                accession: &accession,
+                rank: 1,
+                nucleotide: self.nucleotide,
+                place: LinkPlace::Description,
+                taxid,
+            };
+            id_url(ids, &info, self, &mut Vec::new()).ok()
+        };
+        taxid != 0 && link(taxid) != link(0)
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:4086 (cited at `QueryWarnings`)

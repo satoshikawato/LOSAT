@@ -1067,3 +1067,92 @@ fn a_read_seq_aligns_ids_are_those_of_get_seq_id() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4445-4470
+/// `ext_seqids` (`GetUseThisSequence`): the strings of each `SEQIDS` field holding strings
+/// of the first `ext` object, where its type is the string `use_this_seqid`; none of a later
+/// object, of another type or of a field otherwise labelled or holding other data.
+#[test]
+fn the_use_this_seqid_strings_are_read_from_the_first_ext_object() {
+    let with_ext = |ext: &str| {
+        value(&DENSEG.replace(
+            "plus, minus } } }",
+            &format!("plus, minus }} }}, ext {{ {ext} }} }}"),
+        ))
+    };
+    let seqids = |align: &Value| -> Vec<Vec<u8>> {
+        let read = read_set(&[V::new(named::SEQ_ALIGN, align)], false);
+        read[0]
+            .ext_seqids()
+            .into_iter()
+            .map(<[u8]>::to_vec)
+            .collect()
+    };
+    let list = "{ type str \"use_this_seqid\", data { { label str \"SEQIDS\", data strs { \
+        \"seqid:NP_000101.1\", \"gi:42\" } }, { label str \"OTHER\", data strs { \"seqid:X\" } }, \
+        { label str \"SEQIDS\", data str \"seqid:Y\" }, { label str \"SEQIDS\", data strs { \
+        \"seqid:Z\" } } } }";
+    let read = seqids(&with_ext(list));
+    assert_eq!(read, [&b"seqid:NP_000101.1"[..], b"gi:42", b"seqid:Z"]);
+    let other =
+        "{ type str \"other\", data { { label str \"SEQIDS\", data strs { \"seqid:A\" } } } }";
+    assert!(seqids(&with_ext(&format!("{other}, {list}"))).is_empty());
+    assert_eq!(seqids(&with_ext(&format!("{list}, {other}"))).len(), 3);
+    assert!(seqids(&value(DENSEG)).is_empty());
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:862-905
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3170-3204
+/// `use_this_seq`: the GIs of the scores named `use_this_gi` or `gi:N` take the place of the
+/// `ext`'s strings (R-D74r8 M1); a piece of an ungapped Seq-align has no `ext` (M2).
+#[test]
+fn a_seq_aligns_list_is_its_gi_scores_else_its_ext() {
+    let score = |name: &str, n: i64| format!("{{ id str \"{name}\", value int {n} }}");
+    let ext = "ext { { type str \"use_this_seqid\", data { { label str \"SEQIDS\", data strs { \
+        \"seqid:NP_000101.1\" } } } } }";
+    let list = |scores: &str| -> Vec<Vec<u8>> {
+        let text = format!(
+            "Seq-align ::= {{ type partial, dim 2, score {{ {scores} }}, segs dendiag {{ {{ dim 2, \
+             ids {{ local str \"q\", local str \"s\" }}, starts {{ 0, 0 }}, len 4 }}, {{ dim 2, \
+             ids {{ local str \"q\", local str \"s\" }}, starts {{ 6, 6 }}, len 4 }} }}, {ext} }}"
+        );
+        let align = value(&text);
+        let set = [V::new(named::SEQ_ALIGN, &align)];
+        for piece in read_set(&set, true) {
+            assert!(piece.use_this_seq(ListReads::Scores).unwrap().is_empty());
+        }
+        let read = read_set(&set, false);
+        let list = read[0].use_this_seq(ListReads::Scores).unwrap();
+        assert_eq!(read[0].use_this_seq(ListReads::Table).unwrap(), list);
+        list.into_iter().map(|string| string.into_owned()).collect()
+    };
+    assert_eq!(list(&score("score", 9)), [b"seqid:NP_000101.1"]);
+    let gis = [score("gi:gi:0042", 0), score("use_this_gi", 7)].join(", ");
+    assert_eq!(list(&gis), [&b"gi:42"[..], b"gi:7"]);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:811-905
+/// `display_scores` keeps an `ext` string that is no GI, `scores` and the table's reads convert it
+/// (R-D74r10 M1; NCBI BLAST+ 2.17.0, rows d74_lbad_3d and d74_lbad_3ds1).
+#[test]
+fn only_the_displays_scores_keep_a_list_string_that_is_no_gi() {
+    let read = |string: &str| {
+        let align = value(&format!(
+            "Seq-align ::= {{ type partial, dim 2, score {{ {{ id str \"score\", value int 9 }} }}, \
+             segs denseg {{ dim 2, numseg 1, ids {{ local str \"q\", local str \"s\" }}, \
+             starts {{ 0, 0 }}, lens {{ 4 }} }}, ext {{ {{ type str \"use_this_seqid\", data {{ {{ \
+             label str \"SEQIDS\", data strs {{ \"{string}\" }} }} }} }} }} }}"
+        ));
+        let set = [V::new(named::SEQ_ALIGN, &align)];
+        let aligns = read_set(&set, false);
+        let display = aligns[0].display_scores().unwrap();
+        assert!(display.listed && display.score == 9);
+        let scores = aligns[0].scores();
+        assert!(scores.as_ref().is_ok_and(|scores| *scores == display) || scores.is_err());
+        let table = aligns[0].table_checked_scores(&mut TableValues::default());
+        (scores.is_ok(), table.is_ok())
+    };
+    assert_eq!(read("gi:abc"), (false, false));
+    assert_eq!(read("gi:42"), (true, true));
+    assert_eq!(read("seqid:A"), (true, true));
+}

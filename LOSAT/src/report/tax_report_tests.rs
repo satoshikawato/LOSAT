@@ -447,6 +447,70 @@ fn a_subject_with_a_line_without_a_seq_id_gives_its_rows_once() {
     assert!(!html_str.contains("NP_000106"), "{html_str}");
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-993
+/// Two Bioseqs of a request that carry the same definition lines are two subjects: the skip of
+/// an HSP compares the Seq-align ids, which name each Bioseq whatever ids its lines hold, so the
+/// report lists the lines once for each (NCBI BLAST+ 2.17.0, row `d74_plpl_tax_f18` of
+/// tests/blast_formatter).
+#[test]
+fn two_request_bioseqs_with_the_same_lines_are_two_subjects() {
+    use crate::report::db_subject::ParsedSubject;
+    use crate::report::defline::{BioseqTitles, Defline};
+    use crate::seqid::{BlastDefline, DeflineSet, ParsedSeqId};
+    let lines = ParsedSubject::of_request(DeflineSet {
+        deflines: vec![BlastDefline {
+            ids: vec![ParsedSeqId::Other(crate::seqid::model::TextseqId {
+                accession: Some(b"NP_000101".to_vec()),
+                version: Some(1),
+                ..Default::default()
+            })],
+            title: Some(b"alpha".to_vec()),
+            taxid: Some(9606),
+            ..BlastDefline::default()
+        }],
+        utf8: false,
+    })
+    .unwrap();
+    let untitled = || {
+        Ok(Defline {
+            text: Vec::new(),
+            reads_past_end: false,
+        })
+    };
+    let titles = BioseqTitles::new(untitled(), untitled());
+    // Lone local ids: no parsed subject of their own.
+    let parsed: [Option<std::sync::Arc<ParsedSubject>>; 2] = [None, None];
+    let queries = [TaxQuery {
+        title: b"x1",
+        length: 150,
+        hsps: Some(vec![hsp(0, 2.2, 15.4), hsp(1, 3.0, 15.0)]),
+    }];
+    let local_ids: [&[u8]; 2] = [b"Subject_1", b"Subject_2"];
+    let plain = |subject: usize| TaxPlain::Bioseq {
+        local_id: local_ids[subject],
+        title: b"",
+        titles: &titles,
+        lines: Some(&lines),
+    };
+    let table = SubjectTable::new(&queries, &parsed, plain, true, None, "BLASTP");
+    assert!(!table.same(0, 1));
+    // Two subjects of one source (a hit with and without a list) are the same.
+    let of_one = SubjectTable::new(&queries, &parsed, plain, true, None, "BLASTP")
+        .with_sources(Some(&|_| 0));
+    assert!(of_one.same(0, 1));
+    let names = names(Some("of18"));
+    let (out, _) = report(&table, queries[0].hsps.as_deref().unwrap(), names.as_ref());
+    let rows: Vec<&[u8]> = out
+        .split(|&b| b == b'\n')
+        .filter(|row| row.starts_with(b" NP_"))
+        .collect();
+    let want: [&[u8]; 2] = [
+        b" NP_000101 alpha                                                                       15.4  2.2     ",
+        b" NP_000101 alpha                                                                       15.0  3.0     ",
+    ];
+    assert_eq!(rows, want, "{}", String::from_utf8_lossy(&out));
+}
+
 #[test]
 fn a_description_width_that_wraps_pads_with_ncbis_runs() {
     // probe `wrap.blastp.s.long_name85.t2.as64` (NCBI 2.17.0, 64 GiB; `.sq` of its stdout): an

@@ -2535,6 +2535,95 @@ fn tblastn_nullb_skip_split_parts_match_serial_for_record_and_database_html() {
     assert_eq!(db_str.matches("<hsp>").count(), 2);
 }
 
+/// The heading of a Bioseq `lcl|Subject_1`, shown by its title, under the list of its hit
+/// (`ParsedSubject::under_hit_lists`): its line where the list keeps it, else `Length=` alone, also
+/// where an HSP before it is skipped, and with `-html`, which then makes no link.
+#[test]
+fn the_heading_of_a_subject_n_record_asks_the_hits_list() {
+    use crate::blastinput::fasta_reader::believed::BelievedIds;
+    use crate::report::db_subject::ParsedSubject;
+    use crate::report::html_ids::HtmlReport;
+    use crate::report::x_pairwise_par::HeadingStarts;
+    use crate::seqid::{model::ObjectId, ParsedSeqId};
+    let id = ParsedSeqId::Local(ObjectId::Str(b"Subject_1".to_vec()));
+    let record = ParsedSubject::of_record(
+        &BelievedIds::new(
+            vec![id],
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        ),
+        b"s1 subject one",
+    );
+    assert!(record.shown_as_record());
+    let links = Arc::new(html_links_with(None));
+    let report = HtmlReport::new(&links, []);
+    let make = |edge| {
+        let mut hit = PairwiseHit::from(make_hit());
+        hit.subject_length = Some(59);
+        hit.edge = edge;
+        hit
+    };
+    let (skipped, shown) = (
+        make(PairwiseEdge::NullbSkipTranslate),
+        make(PairwiseEdge::Normal),
+    );
+    let written = |list: &[&[u8]], hits: &[&PairwiseHit], html: bool| {
+        let parsed = [Some(Arc::new(record.under_hit_lists(list, &[])))];
+        let starts = |throws| {
+            SubjectHeading::Record(RecordTitle::of(b"s1 subject one", &parsed, 0))
+                .starts(false, throws)
+        };
+        let headed = parsed[0].as_ref().unwrap().record_heading_shown();
+        assert!(matches!(starts(false), HeadingStarts::Once));
+        assert_eq!(matches!(starts(true), HeadingStarts::EachAlignment), headed);
+        let posts = std::cell::RefCell::new(Vec::new());
+        let html = html.then_some(HtmlHeading {
+            report: &report,
+            s_idx: 0,
+            rank: 1,
+            posts: &posts,
+        });
+        let mut out = Vec::new();
+        write_subject_alignments_part(
+            &mut out,
+            None,
+            (0, AlignIds::NONE),
+            &parsed,
+            b"s1 subject one",
+            false,
+            hits,
+            &[0, 1][..hits.len()],
+            0..hits.len(),
+            html,
+            &mut crate::report::query_warnings::ReportHooks::new(
+                &mut crate::report::query_warnings::no_places,
+                false,
+            ),
+            |writer, _, _| writer.write_all(b"<hsp>\n"),
+        )
+        .unwrap();
+        String::from_utf8(out).unwrap()
+    };
+    let named: [&[u8]; 1] = [b"seqid:Subject_1"];
+    let unnamed: [&[u8]; 1] = [b"seqid:XP_000999.1"];
+    for html in [false, true] {
+        let line = if html {
+            "><a name=Subject_1></a> s1 subject one\n"
+        } else {
+            "> s1 subject one\n"
+        };
+        for hits in [vec![&shown], vec![&skipped, &shown]] {
+            let without = "Length=59\n\n<hsp>\n";
+            let with = format!("{line}{without}");
+            assert!(written(&[], &hits, html).ends_with(&with));
+            assert!(written(&named, &hits, html).ends_with(&with));
+            let dropped = written(&unnamed, &hits, html);
+            assert!(dropped.ends_with(without), "{dropped}");
+            assert!(!dropped.contains("subject one"), "{dropped}");
+            assert!(!dropped.contains("<a "), "{dropped}");
+        }
+    }
+}
+
 #[test]
 fn tblastn_nullb_empty_subject_row_html_preprocess_and_id_texts() {
     use crate::report::x_pairwise_par::{QueryGroup, QuerySections};

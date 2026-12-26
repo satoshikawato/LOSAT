@@ -1,0 +1,271 @@
+# Rows d74_d1_f6t to d74_xgbo_f15 (2026-12-14): a blastn -subject archive (as in/bn.asn) whose Subject_1 Bioseq carries an `ASN1_BlastDefLine` user object of its own, the binary definition lines that NCBI makeblastdb 2.17.0 wrote for one FASTA line `gb|AB000001.1| deftitle one` of taxid 9606 (d74_d1), two lines (d74_d2), or gnl|BL_ORD_ID|0 (d74_dbo), d74_d1nt and d74_d2nt without the Bioseq's title. NCBI's formatters read those lines in place of the Bioseq's ids and titles (s_ExtractBlastDefline of seqdbvol.cpp: the first user object of type string `ASN1_BlastDefLine` whose first field is an oss, the field's label not checked, its octet strings joined). The d74_x* inputs vary that object: the field's label (xa1, xa2), two objects (xb1 to xb3), two octet strings or two oss fields (xc4, xc5), a whole set and 2 bytes more (xd3), two lines, one of them lcl|Subject_1 (xe1, xe2), no title or taxid (xf1 to xf5), and as d74_d1, d74_d2 and d74_dbo (xctl, xg2, xgbo); octets that NCBI's reader throws on (xb4, xd1, xd2, xd4, xd5) and a line without Seq-ids (xf6) have the names of each report's catch (XML Hit_id the Seq-align id lcl|Subject_1, Hit_def and Hit_accession Unknown, Hit_len 0; JSON a description of that id alone). NCBI BLAST+ 2.17.0 blast_formatter (the conda build on the local machine), each row run twice with identical bytes under env -i, unshare -cn and ulimit -v with BLAST_USAGE_REPORT=false. Not frozen: the tables of xb4 to xf6 (NCBI writes a staxid it never set, which differs run to run; LOSAT refuses them), -outfmt 0 to 4 and 18 (LOSAT refuses them), and objects that NCBI does not read (another type, a first field that is not an oss: the rows of a Bioseq without one; writedb::deflines unit tests).
+d74_d1_f6t	-archive in/d74_d1.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid'
+d74_d1_f6tp	-archive in/d74_d1.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid' -parse_deflines
+d74_d1_f5	-archive in/d74_d1.asn -outfmt 5
+d74_d1nt_f6t	-archive in/d74_d1nt.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid'
+d74_d1nt_f6tp	-archive in/d74_d1nt.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid' -parse_deflines
+d74_d1nt_f5	-archive in/d74_d1nt.asn -outfmt 5
+d74_d2_f6t	-archive in/d74_d2.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid'
+d74_d2_f6tp	-archive in/d74_d2.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid' -parse_deflines
+d74_d2_f5	-archive in/d74_d2.asn -outfmt 5
+d74_d2nt_f6t	-archive in/d74_d2nt.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid'
+d74_d2nt_f6tp	-archive in/d74_d2nt.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid' -parse_deflines
+d74_d2nt_f5	-archive in/d74_d2nt.asn -outfmt 5
+d74_dbo_f6t	-archive in/d74_dbo.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid'
+d74_dbo_f6tp	-archive in/d74_dbo.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid' -parse_deflines
+d74_dbo_f5	-archive in/d74_dbo.asn -outfmt 5
+d74_xctl_f5	-archive in/d74_xctl.asn -outfmt 5
+d74_xctl_f6	-archive in/d74_xctl.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xctl_f6p	-archive in/d74_xctl.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xctl_f7	-archive in/d74_xctl.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xctl_f15	-archive in/d74_xctl.asn -outfmt 15
+d74_xa1_f5	-archive in/d74_xa1.asn -outfmt 5
+d74_xa1_f6	-archive in/d74_xa1.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xa1_f6p	-archive in/d74_xa1.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xa1_f7	-archive in/d74_xa1.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xa1_f15	-archive in/d74_xa1.asn -outfmt 15
+d74_xa2_f5	-archive in/d74_xa2.asn -outfmt 5
+d74_xa2_f6	-archive in/d74_xa2.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xa2_f6p	-archive in/d74_xa2.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xa2_f7	-archive in/d74_xa2.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xa2_f15	-archive in/d74_xa2.asn -outfmt 15
+d74_xb1_f5	-archive in/d74_xb1.asn -outfmt 5
+d74_xb1_f6	-archive in/d74_xb1.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xb1_f6p	-archive in/d74_xb1.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xb1_f7	-archive in/d74_xb1.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xb1_f15	-archive in/d74_xb1.asn -outfmt 15
+d74_xb2_f5	-archive in/d74_xb2.asn -outfmt 5
+d74_xb2_f6	-archive in/d74_xb2.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xb2_f6p	-archive in/d74_xb2.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xb2_f7	-archive in/d74_xb2.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xb2_f15	-archive in/d74_xb2.asn -outfmt 15
+d74_xb3_f5	-archive in/d74_xb3.asn -outfmt 5
+d74_xb3_f6	-archive in/d74_xb3.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xb3_f6p	-archive in/d74_xb3.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xb3_f7	-archive in/d74_xb3.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xb3_f15	-archive in/d74_xb3.asn -outfmt 15
+d74_xb4_f5	-archive in/d74_xb4.asn -outfmt 5
+d74_xb4_f15	-archive in/d74_xb4.asn -outfmt 15
+d74_xc4_f5	-archive in/d74_xc4.asn -outfmt 5
+d74_xc4_f6	-archive in/d74_xc4.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xc4_f6p	-archive in/d74_xc4.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xc4_f7	-archive in/d74_xc4.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xc4_f15	-archive in/d74_xc4.asn -outfmt 15
+d74_xc5_f5	-archive in/d74_xc5.asn -outfmt 5
+d74_xc5_f6	-archive in/d74_xc5.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xc5_f6p	-archive in/d74_xc5.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xc5_f7	-archive in/d74_xc5.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xc5_f15	-archive in/d74_xc5.asn -outfmt 15
+d74_xd1_f5	-archive in/d74_xd1.asn -outfmt 5
+d74_xd1_f15	-archive in/d74_xd1.asn -outfmt 15
+d74_xd2_f5	-archive in/d74_xd2.asn -outfmt 5
+d74_xd2_f15	-archive in/d74_xd2.asn -outfmt 15
+d74_xd3_f5	-archive in/d74_xd3.asn -outfmt 5
+d74_xd3_f6	-archive in/d74_xd3.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xd3_f6p	-archive in/d74_xd3.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xd3_f7	-archive in/d74_xd3.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xd3_f15	-archive in/d74_xd3.asn -outfmt 15
+d74_xd4_f5	-archive in/d74_xd4.asn -outfmt 5
+d74_xd4_f15	-archive in/d74_xd4.asn -outfmt 15
+d74_xd5_f5	-archive in/d74_xd5.asn -outfmt 5
+d74_xd5_f15	-archive in/d74_xd5.asn -outfmt 15
+d74_xe1_f5	-archive in/d74_xe1.asn -outfmt 5
+d74_xe1_f6	-archive in/d74_xe1.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xe1_f6p	-archive in/d74_xe1.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xe1_f7	-archive in/d74_xe1.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xe1_f15	-archive in/d74_xe1.asn -outfmt 15
+d74_xe2_f5	-archive in/d74_xe2.asn -outfmt 5
+d74_xe2_f6	-archive in/d74_xe2.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xe2_f6p	-archive in/d74_xe2.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xe2_f7	-archive in/d74_xe2.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xe2_f15	-archive in/d74_xe2.asn -outfmt 15
+d74_xf1_f5	-archive in/d74_xf1.asn -outfmt 5
+d74_xf1_f6	-archive in/d74_xf1.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xf1_f6p	-archive in/d74_xf1.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xf1_f7	-archive in/d74_xf1.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xf1_f15	-archive in/d74_xf1.asn -outfmt 15
+d74_xf2_f5	-archive in/d74_xf2.asn -outfmt 5
+d74_xf2_f6	-archive in/d74_xf2.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xf2_f6p	-archive in/d74_xf2.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xf2_f7	-archive in/d74_xf2.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xf2_f15	-archive in/d74_xf2.asn -outfmt 15
+d74_xf3_f5	-archive in/d74_xf3.asn -outfmt 5
+d74_xf3_f6	-archive in/d74_xf3.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xf3_f6p	-archive in/d74_xf3.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xf3_f7	-archive in/d74_xf3.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xf3_f15	-archive in/d74_xf3.asn -outfmt 15
+d74_xf4_f5	-archive in/d74_xf4.asn -outfmt 5
+d74_xf4_f6	-archive in/d74_xf4.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xf4_f6p	-archive in/d74_xf4.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xf4_f7	-archive in/d74_xf4.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xf4_f15	-archive in/d74_xf4.asn -outfmt 15
+d74_xf5_f5	-archive in/d74_xf5.asn -outfmt 5
+d74_xf5_f6	-archive in/d74_xf5.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xf5_f6p	-archive in/d74_xf5.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xf5_f7	-archive in/d74_xf5.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xf5_f15	-archive in/d74_xf5.asn -outfmt 15
+d74_xf6_f5	-archive in/d74_xf6.asn -outfmt 5
+d74_xf6_f15	-archive in/d74_xf6.asn -outfmt 15
+d74_xg2_f5	-archive in/d74_xg2.asn -outfmt 5
+d74_xg2_f6	-archive in/d74_xg2.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xg2_f6p	-archive in/d74_xg2.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xg2_f7	-archive in/d74_xg2.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xg2_f15	-archive in/d74_xg2.asn -outfmt 15
+d74_xgbo_f5	-archive in/d74_xgbo.asn -outfmt 5
+d74_xgbo_f6	-archive in/d74_xgbo.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xgbo_f6p	-archive in/d74_xgbo.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xgbo_f7	-archive in/d74_xgbo.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xgbo_f15	-archive in/d74_xgbo.asn -outfmt 15
+# Rows d74_xd1_f6 to d74_d1_f18 (2026-12-23): NCBI BLAST+ 2.17.0 blast_formatter (Linux vendor build, env -i, unshare -cn, BLAST_USAGE_REPORT=false; two runs, identical), review probe of the request definition lines: tabular field lists that read no definition line of lines NCBI's reader throws on (d74_xd1), a set of no line (in/d74_r_empty.asn = in/d74_d1.asn with the octets 30 80 00 00), the organism report of readable lines without a taxonomy database.
+d74_xd1_f6	-archive in/d74_xd1.asn -outfmt 6
+d74_xd1_f6s	-archive in/d74_xd1.asn -outfmt '6 qseqid sseqid evalue'
+d74_xd1_f7s	-archive in/d74_xd1.asn -outfmt '7 qseqid sseqid evalue'
+d74_empty_f5	-archive in/d74_r_empty.asn -outfmt 5
+d74_empty_f15	-archive in/d74_r_empty.asn -outfmt 15
+d74_empty_f6s	-archive in/d74_r_empty.asn -outfmt '6 qseqid sallseqid stitle'
+d74_d1_f18	-archive in/d74_d1.asn -outfmt 18
+# Rows d74_d1_tax_f15 to d74_d2_tax_f16 (2026-12-24): NCBI BLAST+ 2.17.0 blast_formatter (Linux vendor build, env -i, unshare -cn, BLAST_USAGE_REPORT=false; two runs, identical), review probe of the request definition lines with a taxonomy database on BLASTDB (in/d74_taxdb: 9606 Homo sapiens, 10090 Mus musculus): the scientific name of each line in JSON and XML2, the tabular staxid and the singular and plural name fields.
+d74_d1_tax_f15	BLASTDB=in/d74_taxdb -archive in/d74_d1.asn -outfmt 15
+d74_d1_tax_f16	BLASTDB=in/d74_taxdb -archive in/d74_d1.asn -outfmt 16
+d74_d1_tax_f6n	BLASTDB=in/d74_taxdb -archive in/d74_d1.asn -outfmt '6 qseqid staxid ssciname sscinames scomnames'
+d74_d1_tax_f6t	BLASTDB=in/d74_taxdb -archive in/d74_d1.asn -outfmt '6 qseqid staxid'
+d74_d2_tax_f6p	BLASTDB=in/d74_taxdb -archive in/d74_d2.asn -outfmt '6 qseqid staxids sscinames scomnames sblastnames sskingdoms sallacc sallgi'
+d74_d2_tax_f6s	BLASTDB=in/d74_taxdb -archive in/d74_d2.asn -outfmt '6 qseqid staxid ssciname scomname sblastname sskingdom'
+d74_d2_tax_f16	BLASTDB=in/d74_taxdb -archive in/d74_d2.asn -outfmt 16
+# Rows d74_r_bad_f5 to d74_d1_tax_f18 (2026-12-24): NCBI BLAST+ 2.17.0 blast_formatter (Linux vendor build, env -i, unshare -cn, BLAST_USAGE_REPORT=false; two runs, identical), review probe of the request definition lines: d74_r_bad (d74_d1 with a title byte 0xE9) and d74_r_utf (a UTF8String title), about which NCBI's reader posts a message (803.7 at each read of the title, 803.10 once per process) and goes on, and d74_r_hit2 (d74_xd1, whose lines NCBI's reader throws on, with an id gnl|XX|s9 on the Bioseq and a second Seq-align by that id: NCBI names each Hit's catch by its own id); LOSAT refuses them (REFUSED_ROWS). d74_d1_tax_f18: the organism report of d74_d1 with in/d74_taxdb on BLASTDB, which lists the line under the names of its taxid.
+d74_r_bad_f5	-archive in/d74_r_bad.asn -outfmt 5
+d74_r_bad_f6t	-archive in/d74_r_bad.asn -outfmt '6 qseqid stitle'
+d74_r_bad_f15	-archive in/d74_r_bad.asn -outfmt 15
+d74_r_utf_f5	-archive in/d74_r_utf.asn -outfmt 5
+d74_r_utf_f6t	-archive in/d74_r_utf.asn -outfmt '6 qseqid stitle'
+d74_r_hit2_f5	-archive in/d74_r_hit2.asn -outfmt 5
+d74_r_hit2_f15	-archive in/d74_r_hit2.asn -outfmt 15
+d74_d1_tax_f18	BLASTDB=in/d74_taxdb -archive in/d74_d1.asn -outfmt 18
+# Rows d74_d1ux_tax_f15 to d74_d1ux_f15 (2026-12-24): NCBI BLAST+ 2.17.0 blast_formatter (Linux vendor build, env -i, unshare -cn, BLAST_USAGE_REPORT=false; two runs, identical), in/d74_d1ux.asn = d74_d1 whose line has taxid 12345, which in/d74_taxdb lacks: with the taxonomy database NCBI's XML2 and JSON describe the hit by the alignment's subject id alone (the lookup's catch), its tabular name fields are N/A and its organism report lists nothing; without one, the line as written.
+d74_d1ux_tax_f15	BLASTDB=in/d74_taxdb -archive in/d74_d1ux.asn -outfmt 15
+d74_d1ux_tax_f16	BLASTDB=in/d74_taxdb -archive in/d74_d1ux.asn -outfmt 16
+d74_d1ux_tax_f6n	BLASTDB=in/d74_taxdb -archive in/d74_d1ux.asn -outfmt '6 qseqid staxid ssciname sscinames scomnames sblastnames sskingdoms'
+d74_d1ux_tax_f18	BLASTDB=in/d74_taxdb -archive in/d74_d1ux.asn -outfmt 18
+d74_d1ux_f15	-archive in/d74_d1ux.asn -outfmt 15
+# Rows d74_xf1_tax_f18 to d74_h2lx_f15 (2026-12-24): NCBI BLAST+ 2.17.0 blast_formatter (Linux vendor build, env -i, unshare -cn, BLAST_USAGE_REPORT=false; two runs, identical), review probe of round 2. With in/d74_taxdb on BLASTDB, the organism report titles a line without a title (d74_xf2) or with an empty one (d74_xf1) by the request Bioseq's own generated title, and lists nothing of a set of no line (d74_r_empty). d74_h2ux (d74_d1ux) and d74_h2lx (d74_d1 with a second line of neither Seq-id nor title), each with an id gnl|XX|s9 on the Bioseq and a second Seq-align by that id: NCBI's JSON ends each Hit's descriptions with that Hit's own Seq-align id; LOSAT refuses them (REFUSED_ROWS).
+d74_xf1_tax_f18	BLASTDB=in/d74_taxdb -archive in/d74_xf1.asn -outfmt 18
+d74_xf2_tax_f18	BLASTDB=in/d74_taxdb -archive in/d74_xf2.asn -outfmt 18
+d74_r_empty_tax_f18	BLASTDB=in/d74_taxdb -archive in/d74_r_empty.asn -outfmt 18
+d74_h2ux_tax_f15	BLASTDB=in/d74_taxdb -archive in/d74_h2ux.asn -outfmt 15
+d74_h2lx_f15	-archive in/d74_h2lx.asn -outfmt 15
+# Rows d74_plp_f6t to d74_plpl_tax_f15 (2026-12-24): NCBI BLAST+ 2.17.0 blast_formatter (Linux vendor build, env -i, unshare -cn, ulimit -v, BLAST_USAGE_REPORT=false; two runs, identical), review probe of round 4 with two or more subject Bioseqs (mk_pl.py of in/d74_d1.asn: Subject_k titled sk subject k, one Seq-align each): in/d74_plp.asn = a Bioseq without an ASN1_BlastDefLine object, d74_d1's Bioseq with its line, and one without again (each Bioseq's own lines or ids in the tables, XML and JSON; the organism report lists the line under its taxid with in/d74_taxdb, nothing without it); in/d74_plpl.asn = P L P L, the two L Bioseqs carrying the same line: NCBI's organism report lists the line once for each, as its skip of an HSP compares the Seq-align ids (lcl|Subject_2, lcl|Subject_4), not the lines' ids.
+d74_plp_f6t	-archive in/d74_plp.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid'
+d74_plp_f7	-archive in/d74_plp.asn -outfmt 7
+d74_plp_f5	-archive in/d74_plp.asn -outfmt 5
+d74_plp_f18	-archive in/d74_plp.asn -outfmt 18
+d74_plp_tax_f18	BLASTDB=in/d74_taxdb -archive in/d74_plp.asn -outfmt 18
+d74_plp_tax_f6n	BLASTDB=in/d74_taxdb -archive in/d74_plp.asn -outfmt '6 qseqid sallseqid staxid ssciname sscinames'
+d74_plp_tax_f15	BLASTDB=in/d74_taxdb -archive in/d74_plp.asn -outfmt 15
+d74_plpl_f18	-archive in/d74_plpl.asn -outfmt 18
+d74_plpl_tax_f18	BLASTDB=in/d74_taxdb -archive in/d74_plpl.asn -outfmt 18
+d74_plpl_tax_f15	BLASTDB=in/d74_taxdb -archive in/d74_plpl.asn -outfmt 15
+# Rows bl2_0_bdl_def_line to bl2_3dh_bad_bdl_def_line (2026-12-25): NCBI BLAST+ 2.17.0 blast_formatter (Linux vendor build, env -i, unshare -cn, ulimit -v, BLAST_USAGE_REPORT=false; two runs, identical), review probe of what -outfmt 0 to 4 read of a subject Bioseq's own one-line set (showalign.cpp:2334-2463: outfmt 0's alignment heading takes the lines' branch, whose id text shows a local id of the form Subject_N (the Bioseq's branch drops it) and drops an ordinal id gnl|BL_ORD_ID|N, omits its space after an empty id and under -html anchors a versioned accession by its id with the version, the Bioseq's branch by the id without it). in/bl2_bdl_def_line.asn (lcl|Subject_N ids) at -outfmt 0 (+ -html), in/bl2_blo_bdl_def_line.asn (its first object, the three subjects' ids gnl|BL_ORD_ID|N) at -outfmt 0 and in/bl2_acc_bdl_def_line.asn (ids ref|NP_00010N.1| without a GI) under -html: a heading other than the Bioseq's, LOSAT refuses them (REFUSED_ROWS); in/bl2_acc_bdl_def_line.asn at -outfmt 0 and in/bl2_blo_bdl_def_line.asn under -html: the Bioseq's bytes. in/bl2_bad_bdl_def_line.asn (Subject_1's octets cut to 30803080DEAD00000000, which NCBI's reader throws on): at -outfmt 0 NCBI writes its catch (refused), at -outfmt 3 -num_descriptions 0 (+ -html) no part reads them but the -html URL's taxid, under NCBI's catch (align_format_util.cpp:1210-1231): the Bioseq's bytes. The three archives in/bl2_acc_bdl_def_line.asn, in/bl2_blo_bdl_def_line.asn and in/bl2_bad_bdl_def_line.asn are that first object so edited, then written by NCBI's blast_formatter -outfmt 11 (NCBI's own text layout; the rows' records are the same from the edited text and from NCBI's).
+bl2_0_bdl_def_line	-archive in/bl2_bdl_def_line.asn -outfmt 0
+bl2_0h_bdl_def_line	-archive in/bl2_bdl_def_line.asn -outfmt 0 -html
+bl2_0_blo_bdl_def_line	-archive in/bl2_blo_bdl_def_line.asn -outfmt 0
+bl2_0h_acc_bdl_def_line	-archive in/bl2_acc_bdl_def_line.asn -outfmt 0 -html
+bl2_0_acc_bdl_def_line	-archive in/bl2_acc_bdl_def_line.asn -outfmt 0
+bl2_0h_blo_bdl_def_line	-archive in/bl2_blo_bdl_def_line.asn -outfmt 0 -html
+bl2_0_bad_bdl_def_line	-archive in/bl2_bad_bdl_def_line.asn -outfmt 0
+bl2_3d_bad_bdl_def_line	-archive in/bl2_bad_bdl_def_line.asn -outfmt 3 -num_descriptions 0
+bl2_3dh_bad_bdl_def_line	-archive in/bl2_bad_bdl_def_line.asn -outfmt 3 -num_descriptions 0 -html
+# Rows bl2_0_ext_bdl_def_line and bl2_0_extn_bdl_def_line (2026-12-25): NCBI BLAST+ 2.17.0 blast_formatter (as above; two runs, identical), review probe of a Seq-align's use_this_seqid list (align_format_util.cpp:4445-4470, 4601-4664; showalign.cpp:2192-2206): in/bl2_ext_bdl_def_line.asn and in/bl2_extn_bdl_def_line.asn are in/bl2_acc_bdl_def_line.asn with an ext user object of type use_this_seqid on its first Seq-align (Query_1 vs NP_000101.1) whose SEQIDS strings are seqid:XP_000999.1 (ext) and seqid:NP_000101.1 (extn), written back by NCBI's blast_formatter -outfmt 11 (byte for byte the edited text). At -outfmt 0 a list that leaves the subject's own line out drops its heading line; one that names it gives the bytes without the list, the Bioseq's.
+bl2_0_ext_bdl_def_line	-archive in/bl2_ext_bdl_def_line.asn -outfmt 0
+bl2_0_extn_bdl_def_line	-archive in/bl2_extn_bdl_def_line.asn -outfmt 0
+# Rows d74_lsu_0 to d74_lord_0 (2026-12-26): NCBI BLAST+ 2.17.0 blast_formatter (Linux vendor build, env -i, unshare -cn, ulimit -v, BLAST_USAGE_REPORT=false; two runs, identical), the definition lines that a Seq-align's use_this_seqid list keeps, by the hit's own Seq-align. db/d74l: makeblastdb -parse_seqids of two sequences, the first with three lines (AB000001.1 to AB000003.1, taxid 9606); in/d74_lsu.asn: blastn -ungapped -seqidlist (AB000002.1) -outfmt 11 of three queries on it: query 1's Seq-align of two HSPs is split into pieces without the list, so its heading and its organism rows (18) show all three lines, query 2's of one HSP the listed one alone (d74_lsu_0, _0h with the -html anchors, _18). in/d74_lsc.asn and in/d74_ldt.asn: in/bl2_acc_bdl_def_line.asn's kind of -subject archive (own line gi 42, NP_000101.1) whose scores have seq_hspnum 1, so the description line reads the list: a gi:43 score (d74_lsc_3g, -show_gis: no GI in the line) and a seqid list that leaves the line out (d74_ldt_3h: the score link's anchor is the accession, not the GI). d74_ltx_18: a seqid list that leaves the own line out of the organism report. Refused (REFUSED_ROWS): d74_lbad_18, a list string gi:abc, at whose conversion NCBI throws and its report's catch leaves the hit out; d74_lord_0, in/d74_lord.asn: blastn on db/d74o (the same FASTA without -parse_seqids) with the list written by hand on its first Seq-align, whose heading NCBI drops.
+d74_lsu_0	-archive in/d74_lsu.asn -outfmt 0
+d74_lsu_0h	-archive in/d74_lsu.asn -outfmt 0 -html
+d74_lsu_18	BLASTDB=in/d74_taxdb -archive in/d74_lsu.asn -outfmt 18
+d74_lsc_3g	-archive in/d74_lsc.asn -outfmt 3 -show_gis
+d74_ldt_3h	-archive in/d74_ldt.asn -outfmt 3 -html
+d74_ltx_18	BLASTDB=in/d74_taxdb -archive in/d74_ltx.asn -outfmt 18
+d74_lbad_18	BLASTDB=in/d74_taxdb -archive in/d74_lbad.asn -outfmt 18
+d74_lord_0	-archive in/d74_lord.asn -outfmt 0
+# Rows d74_lsu_0s1 to d74_lordh_3d (2026-12-26): NCBI BLAST+ 2.17.0 blast_formatter as above (two runs, identical). d74_lsu_0s1: the lists under -sorthits: query 1's heading keeps the three lines, query 2's the listed one. in/d74_lst.asn: in/d74_lsu.asn whose query 2's Seq-align (id AB000002.1) has the scores seq_hspnum 1 and its companions and the list seqid:AB000003.1: the description line has that line's id and title (AB000003.1 third title), the rows keep the Seq-align's id. in/d74_lsq.asn: in/d74_lst.asn whose query 3 has the id AB000003.1: the description line has that query's title (Q3 three), as the scope holds the queries first. in/d74_lordh.asn: in/d74_lord.asn with seq_hspnum 1, at -outfmt 3 -num_descriptions 0: no line that reads the list is printed, so it is not refused.
+d74_lsu_0s1	-archive in/d74_lsu.asn -outfmt 0 -sorthits 1
+d74_lst_3	-archive in/d74_lst.asn -outfmt 3
+d74_lsq_3	-archive in/d74_lsq.asn -outfmt 3
+d74_lordh_3d	-archive in/d74_lordh.asn -outfmt 3 -num_descriptions 0
+# Rows d74_lbad_3d to d74_lbad_3ds1 (2026-12-26): NCBI BLAST+ 2.17.0 blast_formatter as above (two runs, identical), a list string that is no GI (gi:abc) where the report has neither a description table nor a heading (-outfmt 1 and 3, -num_descriptions 0): the alignment display reads the strings without a conversion, so NCBI writes the report (d74_lbad_3d, _1d). d74_lsub_1ds1: in/d74_lsub.asn is in/d74_lsu.asn with the list string gi:abc, one hit a query, so the sort of -sorthits compares none and converts nothing. Refused (REFUSED_ROWS): d74_lbad_3ds1, two hits, whose comparison converts the string and throws.
+d74_lbad_3d	-archive in/d74_lbad.asn -outfmt 3 -num_descriptions 0
+d74_lbad_1d	-archive in/d74_lbad.asn -outfmt 1 -num_descriptions 0
+d74_lsub_1ds1	-archive in/d74_lsub.asn -outfmt 1 -num_descriptions 0 -sorthits 1
+d74_lbad_3ds1	-archive in/d74_lbad.asn -outfmt 3 -num_descriptions 0 -sorthits 1
+# Rows d74_lbu_18 to d74_lbh_3 (2026-12-26): NCBI BLAST+ 2.17.0 blast_formatter as above (two runs, identical), where a report reads a list. -outfmt 18 reads the list of an HSP that it does not skip and converts its strings at each definition line, inside the try that drops the rest of the HSP: d74_lbu: gi:abc on the second HSP of a hit, which is skipped, so its list is never read; d74_lbh: the same, but the second HSP is read again, as the lookup of its line's taxid 0 throws; d74_lsub: the only HSP of query 2 has gi:abc, so the hit is left out; d74_lbw: query 2's first HSP has seqid:AB000001.1 and gi:abc, so its first line is shown before the throw at its second, and the second HSP, without a list, is read again (AB000001 twice); d74_lbad_18: a -subject hit that nobody lists. The database without parsed Seq-ids: d74_lord, a list that does not name gnl|BL_ORD_ID|0 (no column is widened); d74_lok, the same list on the second HSP, which is read again, as the lookup of taxid 0 throws; d74_low, gi:abc on the first HSP, the second read again. d74_lbn is d74_lbh with seq_hspnum 2 on the first HSP: the description table (-outfmt 3, 0) reads no list of the second. Refused (REFUSED_ROWS): d74_lbh_3, where the table reads it and throws.
+d74_lbu_18	BLASTDB=in/d74_taxdb -archive in/d74_lbu.asn -outfmt 18
+d74_lbh_18	BLASTDB=in/d74_taxdb -archive in/d74_lbh.asn -outfmt 18
+d74_lsub_18	BLASTDB=in/d74_taxdb -archive in/d74_lsub.asn -outfmt 18
+d74_lbw_18	BLASTDB=in/d74_taxdb -archive in/d74_lbw.asn -outfmt 18
+d74_lord_18	BLASTDB=in/d74_taxdb -archive in/d74_lord.asn -outfmt 18
+d74_lok_18	BLASTDB=in/d74_taxdb -archive in/d74_lok.asn -outfmt 18
+d74_low_18	BLASTDB=in/d74_taxdb -archive in/d74_low.asn -outfmt 18
+d74_lbn_3	-archive in/d74_lbn.asn -outfmt 3
+d74_lbn_0	-archive in/d74_lbn.asn -outfmt 0
+d74_lbh_3	-archive in/d74_lbh.asn -outfmt 3
+# Rows d74_s1a_18 to d74_w3_18 (2026-12-26): NCBI BLAST+ 2.17.0 blast_formatter as above (two runs, identical), the HSPs that -outfmt 18 skips and its column widths. in/d74_d1.asn with two HSPs of lcl|Subject_1, the second skipped by its Seq-align id whatever the lists: d74_s1a, a list on the second; d74_s1f, a list on the first that names no line (no row at all); d74_v1, seqid:AB000001.1 and gi:abc on the first (the first string names the one line, so gi:abc is not converted). d74_o6: d74_lord's first Seq-align, then the same without a list (skipped: no column is widened). Without a taxonomy database: d74_w1, a list that names no line, and d74_w2, gi:abc (no line is reached, no column is widened); d74_w3, no list, a line of the 12-letter accession ABCD01000001 (it widens the columns before its lookup throws).
+d74_s1a_18	BLASTDB=in/d74_taxdb -archive in/d74_s1a.asn -outfmt 18
+d74_s1f_18	BLASTDB=in/d74_taxdb -archive in/d74_s1f.asn -outfmt 18
+d74_v1_18	BLASTDB=in/d74_taxdb -archive in/d74_v1.asn -outfmt 18
+d74_o6_18	BLASTDB=in/d74_taxdb -archive in/d74_o6.asn -outfmt 18
+d74_w1_18	-archive in/d74_w1.asn -outfmt 18
+d74_w2_18	-archive in/d74_w2.asn -outfmt 18
+d74_w3_18	-archive in/d74_w3.asn -outfmt 18
+# Rows d74_u1_18 to d74_ot1_18 (2026-12-27): NCBI BLAST+ 2.17.0 blast_formatter as above (two runs, identical), a Bioseq whose title LOSAT does not make (in/d74_lbad.asn with the Bioseq ref|NM_000101.1|, without a list and a title descriptor, a source and a Seq-table of a gene in its annot) and whose own line reads it or not. d74_u1: a line without a title, nothing listed without a taxonomy database: refused; d74_u3: a line titled 'own line' of the ids lcl|Subject_1 and ref|NM_000101.1|; d74_u4: d74_u3 with the taxid 9606, listed; d74_u5: d74_u1 with the taxid 9606, listed: refused; d74_ot1: one hit of query 1, the accession NR_000101 and a column 'comment' of an int in the Seq-table, on which NCBI's title generator throws before the columns are widened: refused.
+d74_u1_18	-archive in/d74_u1.asn -outfmt 18
+d74_u3_18	-archive in/d74_u3.asn -outfmt 18
+d74_u4_18	BLASTDB=in/d74_taxdb -archive in/d74_u4.asn -outfmt 18
+d74_u5_18	BLASTDB=in/d74_taxdb -archive in/d74_u5.asn -outfmt 18
+d74_ot1_18	-archive in/d74_ot1.asn -outfmt 18
+# Rows d74_otx_0 to d74_lordh_3 (2026-12-27): NCBI BLAST+ 2.17.0 blast_formatter as above (two runs, identical; the two rows whose run asks NCBI's servers, d74_ol2o_1 and d74_d1_1, under unshare -rn with a host name of no one), what each part of the reports 0 to 4 reads of a -subject Bioseq's own lines (showdefline.cpp:433-498, align_format_util.cpp:4735-4793, showalign.cpp:2192-2463). in/d74_ldt.asn's kind of archive, whose first subject (ids gi|42 and ref|NP_000101.1| but where named) has: d74_otx, the one line of its id ref|NP_000101.1| and its title with the taxid 9606; d74_otw, that line and a second one (gb|AB000009.1|); d74_one, the line and one without a Seq-id; d74_ogi, a line with gi|42 on a Bioseq without it; d74_olt, the local id sbjct1 and the taxid 9606 (conf/d74_local_tax.rc: a [LOCAL_ID] TOOL_URL with <@taxid@>, which the description line's link takes and the alignment view's rows do not). Under a use_this_seqid list that the description line reads: d74_ol2, d74_ol2x and d74_ol2o, two lines, of which the list names the Bioseq's (the second), none, or the other (the second); d74_oal, one line without the Seq-align id gnl|DB|7 of the Bioseq, which the list names (its GI is shown, as the Bioseq's). d74_oord: in/d74_lord.asn with the list seqid:0, which names the one line of a database sequence without parsed Seq-ids; d74_lordh_1, _3: a list of the description line alone changes nothing there. Refused (REFUSED_ROWS), where a part writes other bytes than from the Bioseq: d74_otw_0, d74_ol2_0, d74_xe1_0 (several lines in the heading), d74_d1_1, d74_ol2o_1 (another id), d74_ogi_1g (another GI), d74_olt_1hu (another link), d74_one_1 (a line without a Seq-id), and d74_u1_1 (a title that LOSAT does not make).
+d74_otx_0	-archive in/d74_otx.asn -outfmt 0
+d74_otx_1	-archive in/d74_otx.asn -outfmt 1
+d74_otx_3	-archive in/d74_otx.asn -outfmt 3
+d74_otx_4h	-archive in/d74_otx.asn -outfmt 4 -html
+d74_otw_1	-archive in/d74_otw.asn -outfmt 1
+d74_otw_0	-archive in/d74_otw.asn -outfmt 0
+d74_xe1_1	-archive in/d74_xe1.asn -outfmt 1
+d74_xe1_0	-archive in/d74_xe1.asn -outfmt 0
+d74_d1_1hd	-archive in/d74_d1.asn -outfmt 1 -html -num_descriptions 0
+d74_d1_1	-archive in/d74_d1.asn -outfmt 1
+d74_r_empty_0	-archive in/d74_r_empty.asn -outfmt 0
+d74_u1_1	-archive in/d74_u1.asn -outfmt 1
+d74_one_1	-archive in/d74_one.asn -outfmt 1
+d74_ogi_1	-archive in/d74_ogi.asn -outfmt 1
+d74_ogi_1g	-archive in/d74_ogi.asn -outfmt 1 -show_gis
+d74_olt_1h	-archive in/d74_olt.asn -outfmt 1 -html
+d74_olt_1hu	FMTCFG=conf/d74_local_tax.rc -archive in/d74_olt.asn -outfmt 1 -html
+d74_olt_1hud	FMTCFG=conf/d74_local_tax.rc -archive in/d74_olt.asn -outfmt 1 -html -num_descriptions 0
+d74_ol2_1h	-archive in/d74_ol2.asn -outfmt 1 -html
+d74_ol2_3g	-archive in/d74_ol2.asn -outfmt 3 -show_gis
+d74_ol2_0	-archive in/d74_ol2.asn -outfmt 0
+d74_ol2x_1	-archive in/d74_ol2x.asn -outfmt 1
+d74_ol2x_1h	-archive in/d74_ol2x.asn -outfmt 1 -html
+d74_ol2o_1	-archive in/d74_ol2o.asn -outfmt 1
+d74_oal_0g	-archive in/d74_oal.asn -outfmt 0 -show_gis
+d74_oal_1h	-archive in/d74_oal.asn -outfmt 1 -html
+d74_oal_1gs1	-archive in/d74_oal.asn -outfmt 1 -show_gis -sorthits 1
+d74_oord_0	-archive in/d74_oord.asn -outfmt 0
+d74_lordh_1	-archive in/d74_lordh.asn -outfmt 1
+d74_lordh_3	-archive in/d74_lordh.asn -outfmt 3
+# Rows d74_e2n_0 to d74_ti_0 (2026-12-27): NCBI BLAST+ 2.17.0 blast_formatter as above (two runs, identical, under unshare -cn). in/d74_s1.asn and in/d74_s2.asn (blastp) and in/d74_ps1.asn (psiblast) are archives as NCBI writes them, not edited: -subject a file of a bare accession that the BLAST database data loader resolves, so the subject Bioseq has the database's own definition lines (three, one with a taxid, three). d74_e2n: two own lines on a Bioseq of the first one's ids, each Seq-align with a use_this_seqid list of that line, which outfmt 0's heading shows alone; d74_ps1_0na0: a PSI-BLAST report without alignments has no heading; d74_nm: the Bioseq's id has a name that its line's has not, which no report shows; d74_ti: one line of the Bioseq's id with another title, which outfmt 0's heading shows (refused).
+d74_e2n_0	-archive in/d74_e2n.asn -outfmt 0
+d74_ps1_0na0	-archive in/d74_ps1.asn -outfmt 0 -num_alignments 0
+d74_s1_1	-archive in/d74_s1.asn -outfmt 1
+d74_s2_0	-archive in/d74_s2.asn -outfmt 0
+d74_ti_0	-archive in/d74_ti.asn -outfmt 0
+d74_nm_1	-archive in/d74_nm.asn -outfmt 1
+# Rows d74_w1_0nd to d74_j2q_0 (2026-12-27): NCBI BLAST+ 2.17.0 blast_formatter as above (two runs, identical, under unshare -cnu with the host name localhost). A use_this_seqid list that names none of the own lines of a Bioseq lcl|Subject_N: outfmt 0's heading is Length= alone (in/d74_w1.asn, d74_ltx.asn, d74_s1f.asn of the rows above; in/d74_sx.asn, in/bl2_bdl_def_line.asn's archive with such a list on each Seq-align). d74_n2_0nd (refused): the Bioseq's line, which the list keeps, beside one without a Seq-id, at which NCBI throws. in/d74_ca.asn and in/d74_cb.asn: the lines AB000001.2 and AB000001.1 of the Bioseq AB000001.1, whose three Seq-aligns name it with the version but for the first (ca) or the last (cb): -sorthsps 3 puts the last first, whose id chooses the description line (refused where it has no version). in/d74_j2q.asn: one hit of two Bioseqs of one accession, the second with own lines, which no part of the report reads.
+d74_w1_0nd	-archive in/d74_w1.asn -outfmt 0 -num_descriptions 0
+d74_w1_0hnd	-archive in/d74_w1.asn -outfmt 0 -html -num_descriptions 0
+d74_ltx_0nd	-archive in/d74_ltx.asn -outfmt 0 -num_descriptions 0
+d74_s1f_0nd	-archive in/d74_s1f.asn -outfmt 0 -num_descriptions 0
+d74_sx_0	-archive in/d74_sx.asn -outfmt 0
+d74_n2_0nd	-archive in/d74_n2.asn -outfmt 0 -num_descriptions 0
+d74_ca_0s3na	-archive in/d74_ca.asn -outfmt 0 -sorthsps 3 -num_alignments 0
+d74_cb_0s3na	-archive in/d74_cb.asn -outfmt 0 -sorthsps 3 -num_alignments 0
+d74_j2q_0	-archive in/d74_j2q.asn -outfmt 0

@@ -1,0 +1,97 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTN 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=10890397&dopt=Citation">Reference</a>:</b>
+Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb Miller (2000),
+"A greedy algorithm for aligning DNA sequences", J Comput Biol 2000;
+7(1-2):203-14.
+
+
+
+Database: User specified sequence set.
+           3 sequences; 1,000 total letters
+
+
+
+<b>Query=</b> q1 query one
+
+Length=120
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for NP_000101.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/NP_000101.1?report=genbank&log$=nucltop&blast_rank=1&RID=" >NP_000101.1 </a>s1 subject one                                            <a href=#NP_000101.1>217</a>     4e-61
+<a title="Show report for NP_000102.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/NP_000102.1?report=genbank&log$=nucltop&blast_rank=2&RID=" >NP_000102.1 </a>s2 subject two                                            <a href=#NP_000102.1>204</a>     3e-57
+
+
+
+Query_1      1    CGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCAC  60
+NP_000101.1  101  CGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCAC  160
+NP_000102.1  102   GCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTCGACACGGTCTCGTGCCCAC  160
+
+Query_1      61   AATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA  120
+NP_000101.1  161  CATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA  220
+NP_000102.1  161  CATATACTGTTATGAGACATAGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA  220
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 106700
+
+
+<b>Query=</b> q2 query two
+
+Length=100
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for NP_000103.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/NP_000103.1?report=genbank&log$=nucltop&blast_rank=1&RID=" >NP_000103.1 </a>s3 subject three                                          <a href=#NP_000103.1>185</a>     1e-51
+<a title="Show report for NP_000101.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/NP_000101.1?report=genbank&log$=nucltop&blast_rank=2&RID=" >NP_000101.1 </a>s1 subject one                                            <a href=#NP_000101.1>185</a>     1e-51
+<a title="Show report for NP_000102.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/NP_000102.1?report=genbank&log$=nucltop&blast_rank=3&RID=" >NP_000102.1 </a>s2 subject two                                            <a href=#NP_000102.1>174</a>     2e-48
+
+
+
+Query_2      1    AGGTGGTGGTCGACGACTGTGGTTAGTCGTGGCGCTGGCACCCAATTGGCGTTGTTCACT  60
+NP_000103.1  31   AGGTGGTGGTCGACGACTGTGGTTAGTCGTGGCGCTGGCACCCAATTGGCGTTGTTCACT  90
+NP_000101.1  231  AGGTGGTGGTCGACGACTGTGGTTAGTCGTGGCGCTGGCACCCAATTGGCGTTGTTCACT  290
+NP_000102.1  231  AGGTGGTGGTCGACGACTGTGGTTAGTCGTAGCGCTGGCACCCAATTGGCGTTGTTCACT  290
+
+Query_2      61   CCCTAAACGCGGAAACAGATCTCCTCACACCCCGTACCAA  100
+NP_000103.1  91   CCCTAAACGCGGAAACAGATCTCCTCACACCCCGTACCAA  130
+NP_000101.1  291  CCCTAAACGCGGAAACAGATCTCCTCACACCCCGTACCAA  330
+NP_000102.1  291  CCCTAAACGCAGAAACAGATCTCCTCACACCCCGTACCAA  330
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 106700
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 1,000
+  Number of sequences in database:  3
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5
+</PRE>
+</BODY>
+</HTML>

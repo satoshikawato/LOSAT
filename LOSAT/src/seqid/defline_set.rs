@@ -236,14 +236,23 @@ impl DeflineSet {
     /// `aln_id` or a `general` id of the same database, else the last one. `None` for a set
     /// without definition lines.
     pub fn display_defline(&self, aln_id: &ParsedSeqId) -> Option<DisplayDefline> {
-        let last = self.deflines.len().checked_sub(1)?;
-        let found = self.deflines.iter().position(|defline| {
+        self.display_defline_by(|defline| {
             defline.ids.iter().any(|id| {
                 compare(id, aln_id) == Sic::Yes
                     || matches!((id, aln_id),
                         (ParsedSeqId::General(a), ParsedSeqId::General(b)) if a.db == b.db)
             })
-        });
+        })
+    }
+
+    /// `display_defline` of the line that `named` finds: of a Seq-align with a "use this seqid"
+    /// list, the first that the list names (`report::use_this_seq::shows`).
+    pub(crate) fn display_defline_by(
+        &self,
+        named: impl Fn(&BlastDefline) -> bool,
+    ) -> Option<DisplayDefline> {
+        let last = self.deflines.len().checked_sub(1)?;
+        let found = self.deflines.iter().position(named);
         let index = found.unwrap_or(last);
         let taxid = self.deflines[..=index]
             .iter()

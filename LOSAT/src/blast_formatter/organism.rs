@@ -4,6 +4,7 @@
 //! writer (`report::tax_report`) of the subjects that the Seq-aligns name, as the tabular and
 //! pairwise formats find them (`tabular::Subjects`, `tabular::BioseqRecords`).
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::io::{self, Write};
 use std::ops::Range;
@@ -30,13 +31,15 @@ use crate::report::defline::SourceTaxname;
 use crate::report::ostream::NcbiOstream;
 use crate::report::query_warnings::{QueryReads, QueryWarnings};
 use crate::report::serial::asn_types::view::V;
-use crate::report::serial::seqalign_read::{read_set, ReadStop};
+use crate::report::serial::seqalign_read::{read_set, ListReads, ReadStop};
 use crate::report::tabular::{TabularKind, TabularNames, TabularSpec};
 use crate::report::tax_report::{
     report_batch, write_report, TaxHsp, TaxPlain, TaxQuery, TaxReportStop,
 };
+use crate::report::use_this_seq::shows;
 use crate::seqid::defline_set::{compare, match_keys, Sic};
-use crate::seqid::ParsedSeqId;
+use crate::seqid::model::{Dbtag, ObjectId};
+use crate::seqid::{BlastDefline, ParsedSeqId};
 
 /// The refusal of a form that the organism report does not write yet.
 fn refused(what: &str) -> anyhow::Error {
@@ -60,8 +63,8 @@ fn report_stop(stop: Stop) -> Result<Stop> {
 /// The check that LOSAT's report skips the HSPs that NCBI's skips. NCBI's skips an HSP whose
 /// Seq-align subject id matches that of the last HSP it took (`CSeq_id::Match`); LOSAT's one of
 /// the subject of the last HSP it took, or of a subject whose Seq-align id matches it
-/// (`tax_report::SubjectTable::same`: `db_subject::joined_in_reports` of the parsed subjects
-/// `parsed`). Of `pairs`, the distinct Seq-align subject ids of one query with their subjects,
+/// (`tax_report::SubjectTable::same`: the subjects of one source, or
+/// `db_subject::joined_in_reports` of the parsed subjects `parsed`). Of `pairs`, the distinct Seq-align subject ids of one query with their subjects,
 /// refused where the two can differ: two ids of one subject (an id with itself too) that do not
 /// match, or ids of two subjects that match where the subjects do not join, or the other way.
 fn check_skips(
@@ -134,22 +137,52 @@ fn read_texts_by_query(
     taxdb: &TaxdbRun,
     planned: &[&[TaxHsp]],
     sources: &[SubjectSource],
+    source_of: impl Fn(usize) -> usize,
 ) -> Result<Vec<QueryReads>> {
     let reads = planned
         .iter()
         .flat_map(|hsps| hsps.iter())
-        .map(|hsp| hsp.subject);
-    let mut query_of: HashMap<usize, usize> = HashMap::new();
+        .map(|hsp| source_of(hsp.subject));
+    // The query whose report reads each source first, and the report's subject that reads it.
+    let mut first_of: HashMap<usize, (usize, usize)> = HashMap::new();
     for (q, hsps) in planned.iter().enumerate() {
         for hsp in hsps.iter() {
-            query_of.entry(hsp.subject).or_insert(q);
+            let source = source_of(hsp.subject);
+            first_of.entry(source).or_insert((q, hsp.subject));
         }
     }
     let mut by_query: Vec<QueryReads> = vec![Vec::new(); planned.len()];
-    for read in first_read_texts(db, taxdb, reads, sources, RowLookups::Every)? {
-        by_query[query_of[&(read.subject as usize)]].push(read);
+    for mut read in first_read_texts(db, taxdb, reads, sources, RowLookups::Every)? {
+        let (q, subject) = first_of[&(read.subject as usize)];
+        read.subject = u32::try_from(subject).unwrap_or(u32::MAX);
+        by_query[q].push(read);
     }
     Ok(by_query)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:939-949
+/// `subject` with the definition lines that the "use this seqid" list `list` of a Seq-align
+/// keeps in the organism report, up to the one where NCBI throws at a string of the list
+/// (`ParsedSubject::tax_deflines`).
+fn listed_subject(subject: &ParsedSubject, list: &[Cow<'_, [u8]>]) -> Arc<ParsedSubject> {
+    Arc::new(subject.under_hit_lists(list, &[]))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:939-949
+/// `use_this_seq::shows` of the one line, `gnl|BL_ORD_ID|<oid>`, of the database sequence `oid`
+/// without parsed Seq-ids.
+pub(super) fn list_shows_ordinal(oid: crate::seqdb::Oid, list: &[Cow<'_, [u8]>]) -> Option<bool> {
+    let id = ParsedSeqId::General(Dbtag {
+        db: b"BL_ORD_ID".to_vec(),
+        tag: ObjectId::Str(oid.get().to_string().into_bytes()),
+    });
+    shows(
+        list,
+        &BlastDefline {
+            ids: vec![id],
+            ..BlastDefline::default()
+        },
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1455-1467
@@ -218,6 +251,11 @@ pub(super) fn print_object(
     // `unread`) and, in the same order, what NCBI's code stops on there.
     let mut unread: Vec<Vec<usize>> = Vec::with_capacity(sets.len());
     let mut stops: Vec<Vec<Stop>> = Vec::with_capacity(sets.len());
+    // The HSPs whose Seq-aligns carry a "use this seqid" list (query and position), each with the
+    // index in `lists` of its source and list: a report subject of its own (below).
+    let mut listed: Vec<(usize, usize, usize)> = Vec::new();
+    let mut lists: Vec<(usize, Vec<Cow<'_, [u8]>>)> = Vec::new();
+    let mut list_of: HashMap<(usize, Vec<Cow<'_, [u8]>>), usize> = HashMap::new();
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1478-1486
     // Each query's sequence is the one that NCBI's scope gives for its result set's Seq-id
     // (`QueryLookups::block_query`, after the loads before it), as in the other formats: the
@@ -287,7 +325,9 @@ pub(super) fn print_object(
             // (`TaxReport::with_seen`): an HSP whose scores do not read goes into the walk when
             // an HSP before it has its id (one that the walk may skip), else it throws where
             // it stands.
-            let scores = match align.scores() {
+            // The scores are read by the `GetAlnScores` that keeps the strings of the `ext`'s list:
+            // each definition line converts them, inside the `try` (`listed_subject`).
+            let scores = match align.display_scores() {
                 Ok(scores) => scores,
                 Err(ReadStop::Stop(stop)) => {
                     let may_skip = distinct
@@ -313,13 +353,24 @@ pub(super) fn print_object(
                 }
                 Err(ReadStop::Unsupported(what)) => return Err(refused(what)),
             };
-            // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:944-947
-            if scores.use_this_gi {
-                return Err(refused(
-                    "use_this_gi scores (the GIs of the definition lines that the report shows)",
-                ));
-            }
             distinct.insert((id, subject));
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:939-949,989-993
+            let list = align
+                .use_this_seq(ListReads::Scores)
+                .map_err(|stop| match stop {
+                    ReadStop::Unsupported(what) => refused(what),
+                    ReadStop::Stop(stop) => super::archive::stop_error(stop),
+                })?;
+            if !list.is_empty() {
+                let next = lists.len();
+                let at = *list_of
+                    .entry((subject, list))
+                    .or_insert_with_key(|(_, list)| {
+                        lists.push((subject, list.clone()));
+                        next
+                    });
+                listed.push((planned.len(), hsps.len(), at));
+            }
             hsps.push(TaxHsp {
                 subject,
                 evalue: scores.evalue,
@@ -335,6 +386,19 @@ pub(super) fn print_object(
     // The subjects as the report shows them, checked as the search programs check the subjects
     // that their organism reports show. The rows read no Bioseq's own taxid (a taxid comes from a
     // Blast-def-line alone, taxFormat.cpp:959-964).
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:90-141
+    // The taxonomy names: the run's database's (`TaxdbRun`), or for `-subject` sequences those of
+    // the `taxdb.bti` on the search path, which the report's lookups open (`SubjectTaxdb`), looked
+    // for once.
+    let spec = TabularSpec {
+        kind: TabularKind::TaxReport,
+        fields: Vec::new(),
+        delimiter: Vec::new(),
+    };
+    let subject_taxdb = match db {
+        Some(_) => None,
+        None => subject_taxonomy(Some(&TaxdbSetting::of(inputs.settings)), [&spec]).taxdb,
+    };
     let records = BioseqRecords::of(
         &subjects.sources,
         &scope,
@@ -368,12 +432,24 @@ pub(super) fn print_object(
                         "a subject Bioseq of another residue type than the program's subjects",
                     ));
                 }
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:979-1035
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-993
+                // A Bioseq's own definition lines (`ExtractBlastDefline`) are listed as a
+                // database sequence's, by their taxids (`TaxPlain::Bioseq`'s lines, `plain`); a
+                // line whose title is unset or empty takes the Bioseq's generated title
+                // (`GenerateDefline`, taxFormat.cpp:967-971), made by `BioseqRecords::of`, which
+                // refuses a title that LOSAT does not make. The skip of an HSP compares the
+                // Seq-align ids, which name the Bioseq whatever ids its lines hold: its parsed
+                // subject is its own record, as that of a Bioseq without lines (two Bioseqs with
+                // the same lines are two subjects).
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:926,1033-1035
                 // The report drops a Bioseq without a Blast-def-line (taxid 0) whatever its
                 // title, which decides only whether NCBI crashes, for a protein
                 // (`TaxDefline::of_record`): a title that LOSAT does not make is refused there.
-                if let Some(what) = records.title_refusal(at).filter(|_| protein) {
-                    return Err(refused(&format!("a subject Bioseq {what}")));
+                if protein && records.request_deflines(at).is_none() {
+                    if let Some(what) = records.title_refusal(at) {
+                        return Err(refused(&format!("a subject Bioseq {what}")));
+                    }
                 }
                 parsed.push(records.parsed[at].clone());
             }
@@ -382,19 +458,39 @@ pub(super) fn print_object(
     for query in &pairs {
         check_skips(query, &parsed)?;
     }
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:90-141
-    // The taxonomy names: the run's database's (`TaxdbRun`), or for `-subject` sequences those of
-    // the `taxdb.bti` on the search path, which the report's lookups open (`SubjectTaxdb`).
-    let spec = TabularSpec {
-        kind: TabularKind::TaxReport,
-        fields: Vec::new(),
-        delimiter: Vec::new(),
+    // The subjects of the HSPs with a list follow the sources' own (`listed_subject`): NCBI reads
+    // the list of each Seq-align that starts a run, so one source may show other lines in
+    // another query. The database's own positive list is not the report's.
+    let sources = subjects.sources.len();
+    for subject in parsed.iter_mut().flatten() {
+        ParsedSubject::drop_positive_list(subject);
+    }
+    let mut listed_lines: Vec<Option<Arc<ParsedSubject>>> = Vec::with_capacity(lists.len());
+    for (source, list) in &lists {
+        let own = parsed[*source].clone();
+        let (subject, lines) = match &subjects.sources[*source] {
+            SubjectSource::Database { .. } => (own.map(|own| listed_subject(&own, list)), None),
+            SubjectSource::Bioseq(_) | SubjectSource::Query(_) => (
+                own,
+                records
+                    .request_deflines(*source)
+                    .map(|lines| listed_subject(lines, list)),
+            ),
+            SubjectSource::NoBioseq(_) => (own, None),
+        };
+        parsed.push(subject);
+        listed_lines.push(lines);
+    }
+    for (query, hsp, at) in listed {
+        planned[query][hsp].subject = sources + at;
+    }
+    let source_of = |subject: usize| match subject.checked_sub(sources) {
+        Some(at) => lists[at].0,
+        None => subject,
     };
     let names: Option<TabularNames> = match db {
         Some(db) => tabular_names(db, inputs.taxdb, &spec, std::iter::empty(), PROGRAM)?,
-        None => subject_taxonomy(Some(&TaxdbSetting::of(inputs.settings)), [&spec])
-            .taxdb
-            .map(|taxdb| taxdb.report_names(None)),
+        None => subject_taxdb.map(|taxdb| taxdb.report_names(None)),
     };
     let empty_source = SourceTaxname::default();
     // The titles of a nucleotide Bioseq whose titles LOSAT does not make (above): the report
@@ -409,36 +505,55 @@ pub(super) fn print_object(
             reads_past_end: false,
         }),
     );
-    let plain = |s: usize| match &subjects.sources[s] {
-        SubjectSource::Database {
-            ordinal, header, ..
-        } => {
-            let oid = db.expect("a database subject").oid(*ordinal);
-            match header {
-                ReportedHeader::Stored(stored) => TaxPlain::Stored {
-                    oid,
-                    title: &stored.title,
-                    source: &stored.source,
-                    taxid: stored.taxid,
-                },
-                ReportedHeader::Parsed(_) => TaxPlain::Stored {
-                    oid,
-                    title: &[],
-                    source: &empty_source,
-                    taxid: 0,
-                },
+    let plain = |subject: usize| {
+        let s = source_of(subject);
+        let lines = match subject.checked_sub(sources) {
+            Some(at) => listed_lines[at].as_ref(),
+            None => records.request_deflines(s),
+        };
+        match &subjects.sources[s] {
+            SubjectSource::Database {
+                ordinal, header, ..
+            } => {
+                let oid = db.expect("a database subject").oid(*ordinal);
+                let shown = match subject.checked_sub(sources) {
+                    Some(at) => list_shows_ordinal(oid, &lists[at].1),
+                    None => Some(true),
+                };
+                match header {
+                    ReportedHeader::Stored(stored) if shown != Some(true) => {
+                        TaxPlain::StoredUnlisted {
+                            oid,
+                            taxid: stored.taxid,
+                            throws: shown.is_none(),
+                        }
+                    }
+                    ReportedHeader::Stored(stored) => TaxPlain::Stored {
+                        oid,
+                        title: &stored.title,
+                        source: &stored.source,
+                        taxid: stored.taxid,
+                    },
+                    ReportedHeader::Parsed(_) => TaxPlain::Stored {
+                        oid,
+                        title: &[],
+                        source: &empty_source,
+                        taxid: 0,
+                    },
+                }
             }
+            SubjectSource::Bioseq(_) | SubjectSource::Query(_) => TaxPlain::Bioseq {
+                local_id: records.records[s].local_id.as_bytes(),
+                title: &records.records[s].title,
+                titles: records.titles_of(s).unwrap_or(&untitled),
+                lines: lines.map(Arc::as_ref),
+            },
+            // No Bioseq to title: its parsed subject (above) gives its lines and its name.
+            SubjectSource::NoBioseq(_) => TaxPlain::Record {
+                local_id: records.records[s].local_id.as_bytes(),
+                title: &records.records[s].title,
+            },
         }
-        SubjectSource::Bioseq(_) | SubjectSource::Query(_) => TaxPlain::Bioseq {
-            local_id: records.records[s].local_id.as_bytes(),
-            title: &records.records[s].title,
-            titles: records.titles_of(s).unwrap_or(&untitled),
-        },
-        // No Bioseq to title: its parsed subject (above) gives its lines and its name.
-        SubjectSource::NoBioseq(_) => TaxPlain::Record {
-            local_id: records.records[s].local_id.as_bytes(),
-            title: &records.records[s].title,
-        },
     };
     let tax_queries: Vec<TaxQuery<'_>> = planned
         .into_iter()
@@ -464,6 +579,7 @@ pub(super) fn print_object(
         html,
         None,
         &unread,
+        Some(&source_of),
     )?;
     let stop = report.stop();
     if let Some(TaxReportStop { query, at }) = stop {
@@ -503,7 +619,7 @@ pub(super) fn print_object(
                     }
                 })
                 .collect();
-            read_texts_by_query(db, inputs.taxdb, &reached, &subjects.sources)?
+            read_texts_by_query(db, inputs.taxdb, &reached, &subjects.sources, source_of)?
         }
         _ => Vec::new(),
     };

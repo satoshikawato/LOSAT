@@ -100,7 +100,7 @@ pub(crate) use volume::{
 };
 pub use volume::{
     AmbiguityReach, AmbiguityRun, CheckedBlock, NucleotideAmbiguity, RebuildDna, SequenceBlock,
-    Volume, VolumeHeader, XDeferred, XStageBlock,
+    Volume, VolumeHeader, XDeferred, XListedLetters, XStageBlock,
 };
 #[cfg(test)]
 pub use volume::{BLASTNA_SENTINEL, FENCE_SENTRY};
@@ -4900,6 +4900,27 @@ impl SeqDb {
             at.vol_oid + 1,
             ordinal,
             self.location_oid(&at),
+        )
+    }
+
+    /// No NCBI counterpart (only where the bytes are kept): the nucleotide `ordinal` for the
+    /// traceback, its packed bytes left in the file where it has `min_bases` bases or more
+    /// (`Volume::x_read_listed_letters`), else read whole as
+    /// [`Self::read_nucleotide_search_sequence`] does, or with `mapped` as
+    /// [`Self::x_read_nucleotide_search_sequence_mapped`] does. Its checks and errors are theirs.
+    pub fn x_read_listed_letters(
+        &self,
+        ordinal: u32,
+        min_bases: Option<u64>,
+        mapped: bool,
+    ) -> Result<XListedLetters<'_>, SeqDbError> {
+        let at = self.find_volume(ordinal)?;
+        self.volumes[at.volume].x_read_listed_letters(
+            at.vol_oid,
+            ordinal,
+            self.location_oid(&at),
+            min_bases,
+            mapped,
         )
     }
 

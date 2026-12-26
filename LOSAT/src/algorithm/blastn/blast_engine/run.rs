@@ -3182,7 +3182,8 @@ fn x_bn_mapped() -> bool {
 /// (`SubjectScratch::chunk_bytes`), read there one job's bytes at a time. So the worker that owns
 /// the sequence holds two buffers of one job's bytes (1,250,001 each: the first job's and the
 /// current one's), and a worker that searches its later chunks one, instead of the whole sequence.
-/// At `0` every block is read whole, as before, and no chunk reads.
+/// The traceback decodes a long sequence from the file in pieces (`database::x_read_listed`).
+/// At `0` every block and sequence is read whole, as before, and no chunk reads.
 fn x_bn_read() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNREAD"))

@@ -1732,9 +1732,9 @@ fn a_short_sequence_places_its_entries_as_a_long_one_would() {
 #[test]
 fn a_block_of_ambiguity_data_only_places_entries_as_its_letters_would() {
     use super::stored_bases;
-    assert_eq!(stored_bases(&[]), 0);
-    assert_eq!(stored_bases(&[0x1B, 0xBD]), 5);
-    assert_eq!(stored_bases(&[0x1B, 0x1B, 0xBC]), 8);
+    assert_eq!(stored_bases(0, None), 0);
+    assert_eq!(stored_bases(2, Some(0xBD)), 5);
+    assert_eq!(stored_bases(3, Some(0xBC)), 8);
     let block = |letters: &[u8], words: &[u32]| {
         let mut data = letters.to_vec();
         data.extend(words.iter().flat_map(|word| word.to_be_bytes()));
@@ -2039,6 +2039,225 @@ fn the_stage_reads_irregular_and_empty_blocks_whole() {
                         (whole, stage) => panic!("{name} {first}..{end}: {whole:?} {stage:?}"),
                     }
                 }
+            }
+        }
+    }
+}
+
+/// The pieces of a decode from the file (`x_packed_pieces`) on random ranges: disjoint, ascending
+/// and of at most `piece` bytes, they hold every byte of the ranges, start and end at a byte that
+/// a range needs, and are at most one more than the pieces of the whole.
+#[test]
+fn packed_pieces_cover_the_ranges_once() {
+    let mut rng = Rng(0x5EED_0F3A_11CE_0B0B);
+    for case in 0..2000 {
+        let piece = 1 + rng.next(40) as usize;
+        let length = 1 + rng.next(2000) as usize;
+        let mut ranges = Vec::new();
+        let mut at = rng.next(300) as usize;
+        while at < length {
+            let to = (at + 1 + rng.next(if case % 2 == 0 { 9 } else { 400 }) as usize).min(length);
+            ranges.push((at, to));
+            at = to + rng.next(if case % 3 == 0 { 3 } else { 500 }) as usize;
+        }
+        let stored = length / 4 + 1;
+        let mut needed = vec![false; stored];
+        for &(from, to) in &ranges {
+            needed[from / 4..to.div_ceil(4)].fill(true);
+        }
+        let mut last = 0;
+        let mut count = 0;
+        for (from, to) in super::x_packed_pieces(&ranges, piece) {
+            let what = format!("case {case}: {from}..{to} of {ranges:?}, piece {piece}");
+            assert!(last <= from && from < to && to <= stored, "{what}");
+            assert!(to - from <= piece, "{what}");
+            assert!(needed[from] && needed[to - 1], "{what}");
+            assert!(!needed[last..from].contains(&true), "{what}");
+            last = to;
+            count += 1;
+        }
+        assert!(!needed[last..].contains(&true), "case {case}: {ranges:?}");
+        assert!(count <= stored / piece + 1, "case {case}: {count} pieces");
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1540-1592
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1619-1707
+/// A nucleotide whose packed bytes stay in the file (`XListedLetters`) decodes to the letters of
+/// the one read whole and of the decode base by base, whole and in ranges: lengths of the four
+/// remainders below, at and above whole pieces, ranges one base around the pieces' edges and
+/// random ones, ambiguity runs across both. The least length that leaves the bytes in the file is
+/// that of the whole stored bytes.
+#[test]
+fn letters_decoded_from_the_file_are_those_of_the_sequence_read_whole() {
+    use crate::seqdb::{SearchPath, SeqDb};
+    use crate::utils::test_dir::TempDir;
+
+    const EDGE: usize = 4 * super::X_PIECE;
+    let mut rng = Rng(0x00F3_2411_0BAD_CAFE);
+    let lengths = [
+        1,
+        4,
+        7,
+        EDGE - 1,
+        EDGE,
+        EDGE + 1,
+        2 * EDGE + 2,
+        2 * EDGE + 70_003,
+    ];
+    let mut nsq = vec![0u8];
+    let (mut starts, mut ambs) = (Vec::new(), Vec::new());
+    for &length in &lengths {
+        starts.push(nsq.len() as u32);
+        nsq.extend((0..length / 4).map(|_| rng.next(256) as u8));
+        nsq.push((rng.next(64) as u8) << 2 | (length % 4) as u8);
+        ambs.push(nsq.len() as u32);
+        let mut offsets: Vec<usize> = (0..40).map(|_| rng.next(length as u64) as usize).collect();
+        offsets.extend([EDGE - 2, 2 * EDGE - 3].iter().filter(|&&at| at < length));
+        offsets.sort_unstable();
+        nsq.extend((0x8000_0000 | 2 * offsets.len() as u32).to_be_bytes());
+        for at in offsets {
+            let run = (1 + rng.next(6) as usize).min(length - at) as u32;
+            let entry = new_entry(1 + rng.next(15) as u32, run, at as i32);
+            nsq.extend(entry.iter().flat_map(|word| word.to_be_bytes()));
+        }
+    }
+    starts.push(nsq.len() as u32);
+    let dir = TempDir::unique("listed-letters-unit");
+    let root: &std::path::Path = &dir;
+    write_v4_index(
+        &root.join("ll.nin"),
+        SeqType::Nucleotide,
+        lengths.iter().sum::<usize>() as u64,
+        *lengths.iter().max().unwrap() as u32,
+        &starts,
+        Some(&ambs),
+    );
+    std::fs::write(root.join("ll.nsq"), &nsq).unwrap();
+    std::fs::write(root.join("ll.nhr"), b"").unwrap();
+    let path = SearchPath::new(root, None, None);
+    let db = SeqDb::open_search_in(b"ll", SeqType::Nucleotide, &path).unwrap();
+    for (ordinal, &length) in (0u32..).zip(&lengths) {
+        let whole_bases = (length / 4 * 4) as u64;
+        let whole = db.x_read_listed_letters(ordinal, Some(whole_bases + 1), true);
+        let whole = whole.unwrap();
+        assert!(!whole.x_in_file(), "{length}");
+        let listed = db.x_read_listed_letters(ordinal, Some(whole_bases), true);
+        let listed = listed.unwrap();
+        assert_eq!(listed.x_in_file(), super::x_bn_decode(), "{length}");
+        let stored = listed.block().nucleotide_stored(0).unwrap();
+        assert_eq!(stored, whole.block().nucleotide_stored(0).unwrap());
+        assert_eq!(stored.0, length);
+        let runs = stored.1;
+        let packed = whole.block().nucleotide_packed(0);
+        let mut by_base = vec![0u8; length];
+        super::x_blastna_by_base(packed, &runs, &mut by_base);
+        for mapped in [false, true] {
+            let letters = listed.x_blastna_whole(mapped, length, &runs).unwrap();
+            assert!(letters[1..=length] == by_base[..], "{length} whole");
+            assert!(letters == whole.x_blastna_whole(mapped, length, &runs).unwrap());
+        }
+        for case in 0..60 {
+            let mut ranges = Vec::new();
+            if case < 9 {
+                // Two ranges that meet, or leave a base out, one base around a piece's edge.
+                let (to, from) = (EDGE - 1 + case % 3, EDGE - 1 + case / 3);
+                ranges = vec![(3, to), (from.max(to), length.max(from.max(to) + 1))];
+            } else {
+                let mut at = rng.next(length as u64) as usize;
+                while at < length {
+                    let longest = if case % 2 == 0 { 50 } else { 300_000 };
+                    let to = (at + 1 + rng.next(longest) as usize).min(length);
+                    ranges.push((at, to));
+                    at = to + rng.next(length as u64) as usize / 4;
+                }
+            }
+            for slices in [true, false] {
+                for runs in [None, Some(&runs[..])] {
+                    let letters = listed.x_blastna_ranges(&ranges, slices, runs).unwrap();
+                    assert!(
+                        letters == whole.x_blastna_ranges(&ranges, slices, runs).unwrap(),
+                        "{length}: {ranges:?}"
+                    );
+                    for (from, to) in ranges.iter().map(|r| (r.0.min(length), r.1.min(length))) {
+                        assert!(letters[from + 1..=to] == by_base[from..to], "{length}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1805-1841,2350-2385
+/// The damaged forms that a nucleotide's read meets give the same letters, runs and errors with
+/// its packed bytes in the file as read whole: runs whose offsets decrease, ambiguity data shorter
+/// than their count, a sequence of no base, an ambiguity offset past the sequence's end, and
+/// offsets past the end of the file.
+#[test]
+fn a_damaged_nucleotide_in_the_file_fails_as_one_read_whole() {
+    use crate::seqdb::{SearchPath, SeqDb, SeqDbError};
+    use crate::utils::test_dir::TempDir;
+
+    let data = |count: u32, offsets: &[i32]| -> Vec<u8> {
+        let entries = offsets.iter().flat_map(|&at| new_entry(15, 3, at));
+        std::iter::once(0x8000_0000 | count)
+            .chain(entries)
+            .flat_map(u32::to_be_bytes)
+            .collect()
+    };
+    let packed = [0x1Bu8, 0xE4, 0x1B, 0xE4, 0x02];
+    let forms: [(&str, &[u8], Vec<u8>, u32); 5] = [
+        ("descend", &packed, data(4, &[12, 2]), 0),
+        ("short", &packed, data(6, &[2, 9]), 0),
+        ("no base", &[0x00], Vec::new(), 0),
+        ("amb > next", &packed, Vec::new(), 1),
+        ("intact", &packed, data(2, &[5]), 0),
+    ];
+    let mut nsq = vec![0u8];
+    let (mut starts, mut ambs) = (Vec::new(), Vec::new());
+    for (_, packed, data, past) in &forms {
+        starts.push(nsq.len() as u32);
+        nsq.extend(*packed);
+        ambs.push(nsq.len() as u32 + past);
+        nsq.extend(data);
+    }
+    starts.push(nsq.len() as u32);
+    let dir = TempDir::unique("listed-damaged-unit");
+    let root: &std::path::Path = &dir;
+    write_v4_index(
+        &root.join("ld.nin"),
+        SeqType::Nucleotide,
+        73,
+        18,
+        &starts,
+        Some(&ambs),
+    );
+    std::fs::write(root.join("ld.nhr"), b"").unwrap();
+    let path = SearchPath::new(root, None, None);
+    for file in [&nsq[..], &nsq[..nsq.len() - 1]] {
+        std::fs::write(root.join("ld.nsq"), file).unwrap();
+        let db = SeqDb::open_search_in(b"ld", SeqType::Nucleotide, &path).unwrap();
+        for (ordinal, (name, ..)) in (0u32..).zip(&forms) {
+            let read = |min_bases| -> Result<_, String> {
+                let text = |error: SeqDbError| error.to_string();
+                let stored = db
+                    .x_read_listed_letters(ordinal, min_bases, false)
+                    .map_err(text)?;
+                let read = stored.block().nucleotide_stored_reach(0).map_err(text)?;
+                let (length, runs, _) = &read;
+                let slices = [(1, 6), (7, *length)]
+                    .map(|range| stored.x_blastna_ranges(&[range], true, None).map_err(text));
+                let whole = stored.x_blastna_whole(false, *length, runs).map_err(text)?;
+                Ok((slices, whole, read))
+            };
+            let listed = read(Some(0));
+            assert_eq!(listed, read(None), "{name}, {} bytes", file.len());
+            let fails = matches!(*name, "no base" | "amb > next")
+                || (*name == "intact" && file.len() < nsq.len());
+            assert_eq!(listed.is_err(), fails, "{name}: {listed:?}");
+            if *name == "short" {
+                let (slices, _, (_, _, reach)) = listed.unwrap();
+                assert!(reach.is_some() && slices[0].is_ok() && slices[1].is_err());
             }
         }
     }

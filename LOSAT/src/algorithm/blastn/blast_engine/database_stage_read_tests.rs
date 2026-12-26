@@ -712,7 +712,7 @@ fn a_failing_page_in_a_hard_masked_gap_fails_no_search() {
     .unwrap();
     let args = ["-in", input.to_str().unwrap(), "-dbtype", "nucl"];
     let mask_args = ["-mask_data", masks.to_str().unwrap()];
-    // A query with no hit: the traceback, which reads a hit's sequence whole, does not run.
+    // A query with no hit: the traceback, which reads a hit's letters, does not run.
     let query = [
         b">q no hit\n".as_slice(),
         letters(78, 1_000).as_slice(),

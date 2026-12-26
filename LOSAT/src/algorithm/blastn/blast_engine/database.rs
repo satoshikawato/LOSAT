@@ -49,7 +49,7 @@ use crate::report::pairwise::PairwiseDatabase;
 use crate::report::tabular::{PrintedIds, SubjectFetch};
 use crate::seqdb::{
     BlockMasks, BlockRange, MaskBlock, NucleotideAmbiguity, SeqDb, SeqDbError, SeqType,
-    SequenceBlock,
+    SequenceBlock, XListedLetters,
 };
 use crate::sequence::packed_subject::PackedNucleotide;
 use crate::utils::threading::SearchPool;
@@ -424,28 +424,33 @@ fn x_read_sequence(db: &SeqDb, ordinal: u32) -> Result<SequenceBlock, SeqDbError
     }
 }
 
-/// With LOSAT_X_BNMAPPED, gives a sequence read by `x_read_sequence` back to
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1540-1592
+// NCBI's traceback fetch lends the stored bytes in its mapping of the file.
+/// The database sequence `ordinal` as the traceback decodes it (`SeqDb::x_read_listed_letters`):
+/// with LOSAT_X_BNREAD the packed bytes of a sequence of at least `x_tb_range_min` bases stay in
+/// the file; else, and in WebAssembly (whose reads cost more), the sequence is read whole as
+/// `x_read_sequence` reads it.
+fn x_read_listed(db: &SeqDb, ordinal: u32) -> Result<XListedLetters<'_>, SeqDbError> {
+    let in_file = super::x_bn_read() && !cfg!(target_arch = "wasm32");
+    let min_bases = in_file.then(|| super::x_tb_range_min() as u64);
+    db.x_read_listed_letters(ordinal, min_bases, super::x_bn_mapped())
+}
+
+/// With LOSAT_X_BNMAPPED, gives a sequence that `x_read_listed` read whole back to
 /// `utils::x_mapped::X_BYTES`.
-fn x_done_block(block: SequenceBlock) {
+fn x_done_listed(stored: XListedLetters<'_>) {
     if super::x_bn_mapped() {
-        block.x_recycle();
+        if let Some(block) = stored.x_into_whole() {
+            block.x_recycle();
+        }
     }
 }
 
-/// With LOSAT_X_BNMAPPED, gives letters of `x_blastna` back to `utils::x_mapped::X_BYTES`.
+/// With LOSAT_X_BNMAPPED, gives letters of `x_blastna_whole` back to `utils::x_mapped::X_BYTES`.
 fn x_done_bytes(mut bytes: Vec<u8>) {
     if super::x_bn_mapped() {
         super::x_bn_mapped_reach(bytes.len());
         crate::utils::x_mapped::X_BYTES.give(&mut bytes);
-    }
-}
-
-/// `SequenceBlock::nucleotide_blastna(0)`, mapped with LOSAT_X_BNMAPPED.
-fn x_blastna(block: &SequenceBlock) -> Result<Vec<u8>, SeqDbError> {
-    if super::x_bn_mapped() {
-        block.x_nucleotide_blastna_mapped(0)
-    } else {
-        block.nucleotide_blastna(0)
     }
 }
 
@@ -575,19 +580,21 @@ impl BlastnDatabase {
         use_letters: impl FnOnce(&[u8]) -> T,
     ) -> Result<T> {
         let read_error = |error| search_read_error(error, self.program);
-        let block = x_read_sequence(&self.db, ordinal).map_err(read_error)?;
-        let length = block.nucleotide_len(0).map_err(read_error)?;
-        let mut blastna = x_blastna(&block).map_err(read_error)?;
+        let stored = x_read_listed(&self.db, ordinal).map_err(read_error)?;
+        let (length, runs) = stored.block().nucleotide_stored(0).map_err(read_error)?;
+        let mut blastna = stored
+            .x_blastna_whole(super::x_bn_mapped(), length, &runs)
+            .map_err(read_error)?;
         if let Some(algo_id) = hard_mask {
             let mut masks = MaskBlock::default();
-            let stored =
+            let masked =
                 self.sequence_masks(ordinal, algo_id, &mut masks, shared::search_read_error_of)?;
-            mask_hard_letters(&mut blastna, stored, &[(0, length)]);
+            mask_hard_letters(&mut blastna, masked, &[(0, length)]);
         }
         // The kernel's BLASTNA has a sentinel byte at each end.
         let result = use_letters(&blastna[1..=length]);
         x_done_bytes(blastna);
-        x_done_block(block);
+        x_done_listed(stored);
         Ok(result)
     }
 
@@ -1894,7 +1901,7 @@ where
 /// EXPERIMENT (LOSAT_X_BNTBRANGE): a sequence of at least `x_tb_range_min` bases that is not
 /// damaged, `partial` or not, is decoded in the ranges of its kept HSPs only (`spans`: `[from,
 /// to)` on the sequence; `x_partial_ranges`), with fences (without `partial` the ranges hold the
-/// whole fetch's letters), its runs decoded once (`x_nucleotide_blastna_ranges_of`); when a
+/// whole fetch's letters), its runs decoded once (`XListedLetters::x_blastna_ranges`); when a
 /// traceback alignment meets a fence, the sequence is decoded whole and traced again from `kept`.
 /// Its slices have the whole sequence's letters, so the alignments that meet no fence are those of
 /// the whole sequence, and the lists traced at once give what they give in turn. A shorter
@@ -1961,8 +1968,8 @@ where
             Some(algo_id) => Some(hard_masks(ordinal, algo_id)?),
             None => None,
         };
-        let stored = x_read_sequence(db, ordinal).map_err(read_error)?;
-        let length = stored.nucleotide_len(0).map_err(read_error)?;
+        let stored = x_read_listed(db, ordinal).map_err(read_error)?;
+        let length = stored.block().nucleotide_len(0).map_err(read_error)?;
         let fetch_error =
             |error| shared::traceback_read_error(&error, db.oid(ordinal), mt_threads, program);
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
@@ -1973,11 +1980,9 @@ where
         let slices = |ranges: &[(usize, usize)],
                       whole_runs: Option<&[crate::seqdb::AmbiguityRun]>|
          -> Result<Vec<u8>> {
-            let mut blastna = match whole_runs {
-                Some(runs) => stored.x_nucleotide_blastna_ranges_of(0, ranges, partial, runs),
-                None => stored.x_nucleotide_blastna_ranges(0, ranges, partial),
-            }
-            .map_err(fetch_error)?;
+            let mut blastna = stored
+                .x_blastna_ranges(ranges, partial, whole_runs)
+                .map_err(fetch_error)?;
             if let Some(masks) = &masks {
                 mask_hard_letters(&mut blastna, masks, ranges);
             }
@@ -1987,13 +1992,16 @@ where
         // alignment met a fence: NCBI then fetches the whole sequence and traces again.
         let on_slices = |scratch: &mut T, blastna: &[u8], list: &P| -> Option<Option<R>> {
             let fenced = std::sync::atomic::AtomicBool::new(false);
-            let subject = x_listed_subject(&stored, length, blastna, Some(&fenced));
+            let subject = x_listed_subject(length, blastna, Some(&fenced));
             let result = traceback(scratch, ordinal, subject, list);
             (!fenced.into_inner()).then_some(result)
         };
-        let (_, runs, reach) = stored.nucleotide_stored_reach(0).map_err(fetch_error)?;
+        let (_, runs, reach) = stored
+            .block()
+            .nucleotide_stored_reach(0)
+            .map_err(fetch_error)?;
         // A fetch of the whole sequence whose ambiguity data NCBI's rebuild reads past.
-        let overrun = || Err(fetch_error(stored.overrun_error(0)));
+        let overrun = || Err(fetch_error(stored.block().overrun_error(0)));
         // A slice of NCBI's partial fetch has the whole sequence's letters unless the runs'
         // offsets decrease (`na8_runs_descend`) or its ambiguity data is read past (`reach`).
         let damaged = crate::seqdb::na8_runs_descend(&runs) || reach.is_some();
@@ -2012,7 +2020,7 @@ where
                 x_tb_range_count(length, &ranges, traced.is_none());
             }
             if let Some(result) = traced {
-                x_done_block(stored);
+                x_done_listed(stored);
                 return Ok(result.map(Traced::One));
             }
         }
@@ -2039,10 +2047,11 @@ where
                     if reach.is_some() {
                         return overrun();
                     }
-                    whole = Some(x_blastna_whole(&stored, length, &runs, masks.as_deref()));
+                    let letters = x_blastna_whole(&stored, length, &runs, masks.as_deref());
+                    whole = Some(letters.map_err(fetch_error)?);
                 }
                 let whole = whole.as_deref().expect("decoded at the first fenced list");
-                let subject = x_listed_subject(&stored, length, whole, None);
+                let subject = x_listed_subject(length, whole, None);
                 traced.extend(traceback(scratch, ordinal, subject, &list));
             }
             drop(blastna);
@@ -2050,7 +2059,7 @@ where
                 x_done_bytes(whole);
             }
             if let Some(reach) = reach {
-                let error = Arc::new(stored.overrun_error(0));
+                let error = Arc::new(stored.block().overrun_error(0));
                 let overrun = Overrun {
                     length,
                     reach,
@@ -2058,17 +2067,18 @@ where
                 };
                 database.overruns.insert(ordinal, overrun);
             }
-            x_done_block(stored);
+            x_done_listed(stored);
             return Ok(Some(Traced::Lists(traced)));
         }
         if reach.is_some() {
             return overrun();
         }
-        let blastna = x_blastna_whole(&stored, length, &runs, masks.as_deref());
-        let subject = x_listed_subject(&stored, length, &blastna, None);
+        let blastna =
+            x_blastna_whole(&stored, length, &runs, masks.as_deref()).map_err(fetch_error)?;
+        let subject = x_listed_subject(length, &blastna, None);
         let result = traceback(scratch, ordinal, subject, kept);
         x_done_bytes(blastna);
-        x_done_block(stored);
+        x_done_listed(stored);
         Ok(result.map(Traced::One))
     };
     #[cfg(all(
@@ -2172,19 +2182,18 @@ fn put_in_order<R>(found: impl IntoIterator<Item = Result<Option<Traced<R>>>>) -
     Ok(results)
 }
 
-/// The traceback's subject of the sequence `stored` of `length` bases, its BLASTNA letters
+/// The traceback's subject of a listed sequence of `length` bases, its BLASTNA letters
 /// `blastna` (with the sentinel bytes) decoded whole or in slices (`fenced`: the flag that an
 /// alignment on slices sets when it meets a fence).
 fn x_listed_subject<'a>(
-    stored: &'a SequenceBlock,
     length: usize,
     blastna: &'a [u8],
     fenced: Option<&'a std::sync::atomic::AtomicBool>,
 ) -> BlastnSubjectRef<'a> {
     BlastnSubjectRef {
         length,
-        // The block of the traceback holds the whole sequence; nothing reads its packed bytes here.
-        packed: SubjectPacked::InBlock(stored.nucleotide_packed(0)),
+        // The traceback reads the BLASTNA letters only (a read of packed bytes would panic).
+        packed: SubjectPacked::InBlock(&[]),
         letters: None,
         // The kernel's BLASTNA has no sentinel bytes.
         blastna: Some(&blastna[1..=length]),
@@ -2198,16 +2207,16 @@ fn x_listed_subject<'a>(
 /// `SequenceBlock::nucleotide_stored`), with the sentinel bytes. `hard_masks`: the masks of a
 /// search with `-db_hard_mask` (`mask_hard_letters`).
 fn x_blastna_whole(
-    stored: &SequenceBlock,
+    stored: &XListedLetters<'_>,
     length: usize,
     runs: &[crate::seqdb::AmbiguityRun],
     hard_masks: Option<&[(u32, u32)]>,
-) -> Vec<u8> {
-    let mut blastna = stored.nucleotide_blastna_of(0, super::x_bn_mapped(), length, runs);
+) -> Result<Vec<u8>, SeqDbError> {
+    let mut blastna = stored.x_blastna_whole(super::x_bn_mapped(), length, runs)?;
     if let Some(masks) = hard_masks {
         mask_hard_letters(&mut blastna, masks, &[(0, length)]);
     }
-    blastna
+    Ok(blastna)
 }
 
 /// EXPERIMENT (LOSAT_X_BNTBRANGE): sequences decoded in ranges, those traced again whole, their

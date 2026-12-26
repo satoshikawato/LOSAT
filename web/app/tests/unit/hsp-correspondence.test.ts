@@ -104,7 +104,7 @@ interface Outputs {
 
 /**
  * The hit list size that the engine derives for the output format `format` from the options of a run
- * (NCBI `blast_args.cpp:2894-2973`, the adapter's `hit_list_size`): written out here, not read from the
+ * (NCBI `blast_args.cpp:2894-2973`, the engine's `report_counts_of`): written out here, not read from the
  * app's `hitLimits`, which the results screen uses, so that a wrong `separate` there cannot select the
  * weaker rule below. outfmt 0 (any format up to 4): -max_target_seqs, or the larger of -num_descriptions
  * (500) and -num_alignments (250) where either is given; the tabular formats: -max_target_seqs, else

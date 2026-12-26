@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { CUSTOM_OUTPUT, recordKeys, type ProgramId } from 'losat/domain';
 import type { RunView } from '../../src/application/coordinator';
 import { downloadFormats, formatChoices } from '../../src/application/format-choices';
-import { archiveOf, keptOutputOf } from '../../src/application/run-kept';
+import { archiveOf, formatProblem, keptOutputOf } from '../../src/application/run-kept';
 import { customOutfmt, type ProgramOutfmts } from '../../src/domain/output-format';
 import DESCRIBE from '../../src/infra/fake/describe.json';
 import type { ArchiveLoss, FailedOutput } from '../../src/ports/data';
@@ -15,11 +15,11 @@ import type { ArchiveLoss, FailedOutput } from '../../src/ports/data';
  * unless it is lost (`archiveLost`) or `archiveBytes` says otherwise (`null`: the run opened none).
  */
 function view(
-  options: { program?: ProgramId; outfmt?: string; status?: RunView['status']; failed?: readonly FailedOutput[]; archiveLost?: ArchiveLoss; archiveBytes?: number | null } = {},
+  options: { program?: ProgramId; outfmt?: string; status?: RunView['status']; failed?: readonly FailedOutput[]; archiveLost?: ArchiveLoss; archiveBytes?: number | null; extra?: readonly string[] } = {},
 ): RunView {
   const input = { name: 'x.fa', bytes: new Uint8Array(), sha256: '0', revisionIds: [], records: recordKeys([{ id: 'q', length: 4 }]) };
   const program = options.program ?? 'blastn';
-  const argv = [program, '-query', 'q.fa', '-subject', 's.fa', ...(options.outfmt === undefined ? [] : ['-outfmt', options.outfmt])];
+  const argv = [program, '-query', 'q.fa', '-subject', 's.fa', ...(options.outfmt === undefined ? [] : ['-outfmt', options.outfmt]), ...(options.extra ?? [])];
   const archiveBytes = options.archiveLost === undefined ? (options.archiveBytes === undefined ? 8 : options.archiveBytes) : null;
   return {
     snapshot: { runId: 'r1', number: 1, program, argv, query: input, subject: input, requestedThreads: 1, queuedAt: 0 },
@@ -90,7 +90,7 @@ describe('formatChoices', () => {
 
   // A default run (no own -outfmt 11) keeps its archive as stream 13 since WUX-3 W1, so its lost archive is told for it: the
   // Outputs and "Download All" list every format, and those not kept (`keptOutputOf`: all but 0, 6 and 7) cannot be had
-  // (ResultsPanel disables them and says why once, `archiveLostParts`; OutputsView says why for the one chosen).
+  // (ResultsPanel disables them and says why once, `archiveProblemParts`; OutputsView says why for the one chosen).
   it('offers the formats of a run whose archive is lost too (they say why they cannot be made)', () => {
     for (const loss of [{ reason: 'storage-full' }, { reason: 'failed', error: 'diagnostics' }] as const) {
       const lost = view({ archiveLost: loss });
@@ -99,6 +99,18 @@ describe('formatChoices', () => {
       expect(keys(downloadsOf(lost))).toEqual(ALL);
       expect(downloadsOf(lost).filter((choice) => keptOutputOf(lost, choice.value) !== undefined).map((choice) => choice.key)).toEqual(['0', '6', '7']);
     }
+  });
+
+  it("offers every format of a PHI-BLAST run: those that it wrote and its 11 can be had, the others say why not", () => {
+    const had = (run: RunView) => keys(downloadsOf(run).filter((choice) => formatProblem(run, choice.value) === undefined));
+    const phi = (outfmt?: string) => view({ program: 'psiblast', extra: ['-phi_pattern', 'p.pat'], ...(outfmt === undefined ? {} : { outfmt }) });
+    const all = outfmtsOf('psiblast').outfmts.map(String);
+    expect(keys(downloadsOf(phi()))).toEqual(all);
+    expect(had(phi())).toEqual(['0', '6', '7', '11']);
+    // The run's own -outfmt value is an output as any other; an own 11 too.
+    expect(had(phi('5'))).toEqual(['0', 'own', '6', '7', '11']);
+    expect(had(phi('11'))).toEqual(['0', '6', '7', 'own']);
+    expect(had(view({ program: 'psiblast' }))).toEqual(all);
   });
 
   it("offers the outputs that a run kept while its program's describe is not read (nothing to make them by)", () => {

@@ -376,10 +376,11 @@ fn tabular_id(record: &FastaRecord, role: u32, protein: bool) -> Cow<'_, str> {
 /// the CLI reads its `-query` and `-subject` files for that argv: the library's reading of the
 /// inputs of a search (`read_search_inputs`, which the library API's `read_inputs` reads with):
 /// with `-parse_deflines` the ids of the deflines, read in one scope of ids, the subjects first,
-/// and the query's `-strand`; and as the argv's reader, which refuses a ranged id as it reads it
-/// when the argv writes the BLAST archive or a search strategy, and reads two subject records of
-/// one weak id family only for the archive; the records keep the deflines for the archive that
-/// every run writes (stream 13) too (`run::record_files`). The records are checked
+/// and the query's `-strand`; and as the argv's reader, which reads two subject records of one weak
+/// id family only for the archive; the records keep the deflines for the archive that every run
+/// writes (stream 13) too (`run::record_files`), and those that `-parse_deflines` reads from a
+/// first word with a range get the archive's and the strategy's Seq-hist alignment from them (line
+/// RG-XT unit U11). The records are checked
 /// against the index scans of the same bytes, as `register` checks them, and kept under a query
 /// handle and a subject handle that only the run of `words` takes (`with_inputs`). Returns the
 /// handles and the *inputs* JSON (docs/web/abi_v2.md §9): the *register* answer of each, the query
@@ -1660,8 +1661,8 @@ mod tests {
             );
         }
 
-        // A ranged Seq-id (`>x:10-40`) under `-parse_deflines` is accepted by `register` (the
-        // archive-only refusal applies only when outfmt 11 is requested).
+        // A ranged Seq-id (`>x:10-40`) under `-parse_deflines` is accepted by `register`, as by
+        // every reader (the archive writes its Seq-hist alignment, line RG-XT unit U11).
         let (h, resp) =
             register("blastn", ROLE_SUBJECT, true, true, b">x:10-40\nACGTACGT\n").unwrap();
         assert!(resp.contains(r#""length":8"#), "{resp}");

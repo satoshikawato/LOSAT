@@ -25,7 +25,9 @@ import {
   type HitLimits,
   type HspSortKey,
   type Orientation,
+  type FilteredQuery,
   type ResultIndex,
+  type RoundGroup,
   type SortSpec,
   type SubjectGroup,
   type SubjectSortKey,
@@ -36,7 +38,7 @@ import { subjectValues, type SubjectTable, type SubjectValues } from '../domain/
 import { toolTakesValue } from '../domain/tools';
 import type { RunStore, ToolRunStore } from '../ports/data';
 import { NotMadeError, type AnyRunView, type AppState, type MadeOutput, type RunView, type ToolRunView } from './coordinator';
-import { failedOutput, isToolRun, keptOutputsWritten } from './run-kept';
+import { archiveOf, failedOutput, isToolRun, keptOutputsWritten } from './run-kept';
 import { Store } from './store';
 
 /** The identity of an HSP: its run, its query record, its round (0 without rounds), and its rank within that (query, round). */
@@ -97,6 +99,18 @@ export interface SubjectEntry {
   readonly noHeading?: string;
   /** The subject has as many HSPs as -max_hsps keeps. */
   readonly atHspLimit: boolean;
+}
+
+/** A pattern occurrence of psiblast's PHI-BLAST round, whose description table is its own (NCBI's outfmt 0). */
+export interface OccurrenceEntry {
+  /** 1-based pattern occurrence in the query. */
+  readonly occurrence: number;
+  /** 1-based position of the occurrence in the query, as outfmt 0 writes it. */
+  readonly position?: number;
+  /** The occurrence's subjects that pass the view filters, in the subject sort order, with their rows of the occurrence's table (stream 15). */
+  readonly subjects: readonly SubjectEntry[];
+  /** The occurrence's subjects before the view filters (0: the occurrence has no HSPs). */
+  readonly total: number;
 }
 
 export interface HspEntry {
@@ -196,6 +210,12 @@ export interface ResultsState {
   readonly round?: number;
   /** Subjects of the query that pass the view filters, in the subject sort order. */
   readonly subjects: readonly SubjectEntry[];
+  /**
+   * psiblast's PHI-BLAST round: a description table per occurrence of the pattern in the query, in the query's order,
+   * as NCBI's outfmt 0 writes them (a subject can be in more than one; an occurrence without HSPs has an empty one);
+   * empty in other rounds and searches.
+   */
+  readonly occurrences: readonly OccurrenceEntry[];
   /** The selected query's subjects and HSPs before the view filters. */
   readonly queryTotals?: { readonly subjects: number; readonly hsps: number };
   readonly hidden: { readonly subjects: number; readonly hsps: number };
@@ -215,7 +235,8 @@ export interface ResultsState {
    * The outfmt 0 text that blast_formatter makes from the run's archive (`ResultsDeps.alignments`;
    * line WPUB's DECISIONS 66, Owner 2026-12-22), from which the headings and sections that the run's stored outfmt 0
    * does not hold are read: undefined until a subject or an HSP without them first needs its text (`requestHeadings`,
-   * `readSection`, the selected HSP's detail).
+   * `readSection`, the selected HSP's detail). A run whose archive blast_formatter cannot
+   * read (`archiveOf`: a PHI-BLAST search's) has none, from its opening on.
    */
   readonly made?: MadeTextState;
   /** Subjects of the selected query (its round) without stored text whose made text does not show their HSPs: they have none. */
@@ -246,6 +267,7 @@ const INITIAL: ResultsState = Object.freeze<ResultsState>({
   queries: [],
   rounds: [],
   subjects: [],
+  occurrences: [],
   hidden: { subjects: 0, hsps: 0 },
   atSubjectLimit: false,
   outfmt0Subjects: 0,
@@ -288,7 +310,7 @@ export class ResultsBrowser {
   private rowsByRank = new Map<string, Int32Array>();
   /** The E values and bit scores that the outfmt 6 rows of the loaded run show, made at the first filter on them. */
   private scores: Pick<HspTable, 'eValue' | 'bitScore'> | undefined;
-  /** The subjects' values of the query rounds shown so far, by `${qIdx}:${round}`; another run drops them. */
+  /** The subjects' values of the query rounds (and PHI-BLAST occurrences) shown so far, by `${qIdx}:${round}:${occurrence}`; another run drops them. */
   private values = new Map<string, ReadonlyMap<number, SubjectValues>>();
   private loadToken = 0;
   /** Subjects of the loaded run whose heading waits to be read. */
@@ -413,7 +435,15 @@ export class ResultsBrowser {
       };
       const queries = this.queryEntries(loaded, this.state.get().filters);
       const first = queries.find((q) => q.hsps > 0) ?? queries[0];
-      this.state.set({ ...this.state.get(), phase: 'ready', loaded, queries, takesValue: this.searchOptionsOf(run.snapshot.program, description) });
+      const archive = archiveOf(run);
+      this.state.set({
+        ...this.state.get(),
+        phase: 'ready',
+        loaded,
+        queries,
+        takesValue: this.searchOptionsOf(run.snapshot.program, description),
+        ...(archive !== undefined && 'unreadable' in archive ? { made: { phase: 'failed', reason: archive.unreadable, final: true } } : {}),
+      });
       if (first !== undefined) this.selectQuery(first.qIdx);
     } catch (error) {
       if (token !== this.loadToken) return;
@@ -644,7 +674,7 @@ export class ResultsBrowser {
         const rows = new Map<number, number>();
         for (const sIdx of batch) {
           const subject = roundGroup.subjects.find((s) => s.sIdx === sIdx);
-          if (subject !== undefined) rows.set(sIdx, subject.rows[0]!);
+          if (subject !== undefined) rows.set(sIdx, headingRow(loaded.index.table, subject));
         }
         // The stored outfmt 0's headings are read here; those that the made text holds wait for it on their own.
         const read = new Map<number, string>();
@@ -739,7 +769,7 @@ export class ResultsBrowser {
 
   /**
    * A subject's outfmt 0 heading (the same in every query), read once per run from the heading
-   * before `row`'s section: the selected HSP's detail and the lists that show headings share it.
+   * before `row`'s section (`headingRow`'s in the lists): the selected HSP's detail and the lists that show headings share it.
    * The stored outfmt 0's, else the made text's (`madeText`); undefined where neither shows the
    * subject for that row's query, or where the made one is not shown (a negative list, `madeRange`). It does not make the
    * text again after a failure: the lists ask for the headings in view at every change of the state.
@@ -775,13 +805,14 @@ export class ResultsBrowser {
    * hit list of one query or round of its records, `largestHitList`), read in pieces into its index (`MadeOutfmt0Indexer`)
    * and matched to the records once (`mapMadeOutfmt0`); no copy of it stays on the page. Asked once per run: a failure
    * that is the run's answer (`NotMadeError`) stays, another is asked again at the next request that may make it again
-   * (`again`: a section's read, not a heading's). Undefined for a run left meanwhile (`loadToken`): it gets nothing of
-   * this one's text.
+   * (`again`: a section's read, not a heading's). A run whose archive blast_formatter cannot
+   * read has its answer when it is opened (`archiveOf`): no job is asked. Undefined for a run left meanwhile (`loadToken`):
+   * it gets nothing of this one's text.
    */
   private madeText(loaded: LoadedRun, again: boolean): Promise<MadeText | undefined> {
     if (this.madeRead !== undefined) return this.madeRead;
     const before = this.state.get().made;
-    if (!again && before?.phase === 'failed') return Promise.reject(new Error(before.reason));
+    if (before?.phase === 'failed' && (!again || before.final)) return Promise.reject(new Error(before.reason));
     const token = this.loadToken;
     // A cancel of its job (`Coordinator.cancelFormat`: the Cancel of the notice or the Alignments) is said in words of its
     // own, not in those of the job's run id (review MAIN N2); it is not the run's answer, so a later request makes it again.
@@ -877,12 +908,15 @@ export class ResultsBrowser {
     return made?.phase === 'failed' ? { text: 'missing', noHeading: notShown(made.reason) } : { text: 'making' };
   }
 
-  /** The subjects' values of a query round of the loaded run, by subject record index, read from its lines once. */
-  private valuesOf(loaded: LoadedRun, qIdx: number, round: number): ReadonlyMap<number, SubjectValues> {
-    const key = `${qIdx}:${round}`;
+  /**
+   * The subjects' values of a query round (or of a PHI-BLAST pattern occurrence of it) of the loaded run, by subject
+   * record index, read from its lines once.
+   */
+  private valuesOf(loaded: LoadedRun, qIdx: number, round: number, occurrence = 0): ReadonlyMap<number, SubjectValues> {
+    const key = `${qIdx}:${round}:${occurrence}`;
     let values = this.values.get(key);
     if (values === undefined) {
-      values = subjectValues(loaded.subjectTable, qIdx, round);
+      values = subjectValues(loaded.subjectTable, qIdx, round, occurrence);
       this.values.set(key, values);
     }
     return values;
@@ -895,6 +929,7 @@ export class ResultsBrowser {
     if (loaded === undefined || state.qIdx === undefined) {
       this.set({
         subjects: [],
+        occurrences: [],
         hsps: [],
         ranges: [],
         hidden: { subjects: 0, hsps: 0 },
@@ -911,6 +946,7 @@ export class ResultsBrowser {
     if (query === undefined) {
       this.set({
         subjects: [],
+        occurrences: [],
         hsps: [],
         ranges: [],
         hidden: { subjects: 0, hsps: 0 },
@@ -922,40 +958,27 @@ export class ResultsBrowser {
       });
       return;
     }
-    const subjectRecords = runInputRecords(loaded.run, 'subject');
-    const byScore = state.filters.maxEValue !== undefined || state.filters.minBitScore !== undefined;
-    if (byScore) this.scores ??= shownScores(table, loaded.out6);
-    const filtered = filterQuery(query, state.filters, this.scores ?? table, (subject) => [
-      recordName(subject.sIdx < subjectRecords.count ? recordId(subjectRecords, subject.sIdx) : '', 'subject', subject.sIdx, loaded.run.record.shownIds),
-      this.row(subject.rows[0]!).sseqid,
-    ]);
-    const order = new Map(query.subjects.map((subject, i) => [subject.sIdx, i + 1]));
-    // The list shows the values of all HSPs of a subject, whatever the filters hide, and sorts by them.
+    const qIdx = state.qIdx;
     const unfiltered = new Map(query.subjects.map((subject) => [subject.sIdx, subject]));
-    const shown = new Map(filtered.subjects.map((subject) => [subject.sIdx, subject]));
-    const values = this.valuesOf(loaded, state.qIdx, query.round);
-    const sorted = sortSubjects(
-      filtered.subjects.map((subject) => unfiltered.get(subject.sIdx)!),
-      state.subjectSort,
-      table,
-      (sIdx) => {
-        const recordLength = sIdx < subjectRecords.count ? subjectRecords.lengths[sIdx] : undefined;
-        if (recordLength !== undefined) return subjectLength(recordLength, sIdx, loaded.run.record.shownIds);
-        const first = unfiltered.get(sIdx)?.rows[0];
-        return first === undefined ? 0 : (table.subjectLength[first] ?? 0);
-      },
-      values,
-    );
-    const subjects = sorted.map((all) => this.subjectEntry(loaded, shown.get(all.sIdx)!, all, order.get(all.sIdx)!, values.get(all.sIdx), state.hspSort));
+    const { subjects, filtered } = this.listSubjects(loaded, query, unfiltered, this.valuesOf(loaded, qIdx, query.round), state);
+    // PHI-BLAST's round: each pattern occurrence's table lists its own subjects, their rows of NCBI's table for the
+    // occurrence (stream 15, the engine's), and their order in it (NCBI's outfmt 0 has a table per occurrence).
+    const occurrences = query.occurrences.map((group) => ({
+      occurrence: group.occurrence,
+      ...(group.position === undefined ? {} : { position: group.position }),
+      subjects: this.listSubjects(loaded, group, unfiltered, this.valuesOf(loaded, qIdx, query.round, group.occurrence), state).subjects,
+      total: group.subjects.length,
+    }));
     const selected = subjects.find((s) => s.sIdx === state.sIdx);
     const hsps = selected === undefined ? [] : selected.rows.map((row) => this.hspEntry(loaded, row));
     const ranges = selected === undefined ? [] : this.rangeEntries(loaded, unfiltered.get(selected.sIdx)!, new Set(selected.rows));
+    const limit = loaded.limits.maxTargetSeqs;
     // What the notice says of the made text: the query's subjects that it could not be matched to, or whose heading it withholds.
     let madeUnmatched = 0;
     let withheldHeadings = 0;
     if (this.madeMap !== undefined) {
       for (const subject of query.subjects) {
-        const { text, noHeading } = this.textOf(loaded, subject.rows[0]!, true);
+        const { text, noHeading } = this.textOf(loaded, headingRow(table, subject), true);
         if (text === 'missing') madeUnmatched++;
         else if (text === 'made' && noHeading !== undefined) withheldHeadings++;
       }
@@ -964,12 +987,15 @@ export class ResultsBrowser {
       madeUnmatched,
       withheldHeadings,
       subjects,
+      occurrences,
       hsps,
       ranges,
       hidden: { subjects: filtered.hiddenSubjects, hsps: filtered.hiddenHsps },
       queryTotals: { subjects: query.subjects.length, hsps: query.hspCount },
-      atSubjectLimit: loaded.limits.maxTargetSeqs !== undefined && query.subjects.length > 0 && query.subjects.length >= loaded.limits.maxTargetSeqs,
-      outfmt0Subjects: query.subjects.filter((s) => out0SubjectRange(table, s.rows[0]!) !== undefined).length,
+      // The hit list limit is the round's, a PHI-BLAST round's too: NCBI cuts the query's one hit list at the limit and only
+      // then splits it by pattern occurrence (NCBI's `PHIBlast_HSPResultsSplit`, blast_hits.c:3571-3632).
+      atSubjectLimit: limit !== undefined && query.subjects.length > 0 && query.subjects.length >= limit,
+      outfmt0Subjects: query.subjects.filter((s) => out0SubjectRange(table, headingRow(table, s)) !== undefined).length,
     });
   }
 
@@ -985,10 +1011,53 @@ export class ResultsBrowser {
     this.selectSubject(subject.sIdx);
   }
 
+  /**
+   * The subjects of `group` (a round, or a PHI-BLAST occurrence of one) that pass the view filters, in the subject
+   * sort order, each with its row of NCBI's table for `group` (`values`) and its place in the group's engine order. Its
+   * heading is the subject's, whichever occurrence of the round (`round`: its subjects) outfmt 0 shows it in.
+   */
+  private listSubjects(
+    loaded: LoadedRun,
+    query: Pick<RoundGroup, 'subjects'>,
+    round: ReadonlyMap<number, SubjectGroup>,
+    values: ReadonlyMap<number, SubjectValues>,
+    state: ResultsState,
+  ): { subjects: SubjectEntry[]; filtered: FilteredQuery } {
+    const { table } = loaded.index;
+    const subjectRecords = runInputRecords(loaded.run, 'subject');
+    const byScore = state.filters.maxEValue !== undefined || state.filters.minBitScore !== undefined;
+    if (byScore) this.scores ??= shownScores(table, loaded.out6);
+    const filtered = filterQuery(query, state.filters, this.scores ?? table, (subject) => [
+      recordName(subject.sIdx < subjectRecords.count ? recordId(subjectRecords, subject.sIdx) : '', 'subject', subject.sIdx, loaded.run.record.shownIds),
+      this.row(subject.rows[0]!).sseqid,
+    ]);
+    const order = new Map(query.subjects.map((subject, i) => [subject.sIdx, i + 1]));
+    // The list shows the values of all HSPs of a subject, whatever the filters hide, and sorts by them.
+    const unfiltered = new Map(query.subjects.map((subject) => [subject.sIdx, subject]));
+    const shown = new Map(filtered.subjects.map((subject) => [subject.sIdx, subject]));
+    const sorted = sortSubjects(
+      filtered.subjects.map((subject) => unfiltered.get(subject.sIdx)!),
+      state.subjectSort,
+      table,
+      (sIdx) => {
+        const recordLength = sIdx < subjectRecords.count ? subjectRecords.lengths[sIdx] : undefined;
+        if (recordLength !== undefined) return subjectLength(recordLength, sIdx, loaded.run.record.shownIds);
+        const first = unfiltered.get(sIdx)?.rows[0];
+        return first === undefined ? 0 : (table.subjectLength[first] ?? 0);
+      },
+      values,
+    );
+    const subjects = sorted.map((all) =>
+      this.subjectEntry(loaded, shown.get(all.sIdx)!, all, round.get(all.sIdx)!, order.get(all.sIdx)!, values.get(all.sIdx), state.hspSort),
+    );
+    return { subjects, filtered };
+  }
+
   private subjectEntry(
     loaded: LoadedRun,
     shown: SubjectGroup,
     all: SubjectGroup,
+    round: SubjectGroup,
     order: number,
     values: SubjectValues | undefined,
     hspSort: SortSpec<HspSortKey>,
@@ -1005,7 +1074,7 @@ export class ResultsBrowser {
       values,
       hspCount: all.rows.length,
       rows: sortHsps(shown.rows, hspSort, loaded.index.table),
-      ...this.textOf(loaded, first, true),
+      ...this.textOf(loaded, headingRow(loaded.index.table, round), true),
       atHspLimit: loaded.limits.maxHsps !== undefined && all.rows.length >= loaded.limits.maxHsps,
     };
   }
@@ -1120,6 +1189,15 @@ export class ResultsBrowser {
 
 /** Why a subject has no made text: it does not show the subject's HSPs as the records hold them (`mapMadeOutfmt0`). */
 const UNMATCHED = "its alignments in blast_formatter's text are not those of the run's HSPs";
+/**
+ * The table row from which a subject of a round has its heading, which is the same before each of its HSPs: one that the
+ * stored outfmt 0 shows, else its first. Outfmt 0 shows all of a subject's HSPs or none, except in a PHI-BLAST round,
+ * where -num_alignments cuts each pattern occurrence's alignments: a subject cut in one can be shown in another.
+ */
+function headingRow(table: HspTable, subject: SubjectGroup): number {
+  return subject.rows.find((row) => out0SubjectRange(table, row) !== undefined) ?? subject.rows[0]!;
+}
+
 /** Why the made text is not shown after a cancel of its job (`madeText`). */
 const MADE_CANCELLED = "making blast_formatter's text from the run's archive was cancelled";
 

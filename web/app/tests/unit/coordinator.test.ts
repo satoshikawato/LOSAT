@@ -2547,6 +2547,28 @@ describe('Coordinator: the outputs being made, and what is known of a value', ()
     expect(engine.toolRuns).toHaveLength(3);
   });
 
+  // blast_formatter refuses a PHI-BLAST search's -outfmt 11 (`archiveOf`): no tool is asked, and the file itself is served.
+  it("refuses a value made from a PHI-BLAST run's archive, offers it nowhere, and saves its -outfmt 11 as written", async () => {
+    const engine = new ToolEngine();
+    const { coordinator, data, saved } = setup(engine);
+    const why = "blast_formatter cannot read a PHI-BLAST search's -outfmt 11";
+    const runId = await completedSearch(engine, coordinator, { ...request, program: 'psiblast', extra: ['-phi_pattern', 'p.pat'] });
+    for (const refused of [coordinator.format(runId, '5'), coordinator.exportFormat(runId, '5'), coordinator.alignments(runId, 3), coordinator.getArchiveFile(runId, 'a.asn')]) {
+      const error: unknown = await refused.then(() => undefined, (reason: unknown) => reason);
+      expect(error).toBeInstanceOf(NotMadeError);
+      expect((error as Error).message).toContain(why);
+    }
+    expect(coordinator.formatted(runId, '5')?.kind).toBe('refused');
+    expect(sessionArchiveOf(viewOf(coordinator, runId)!)).toBeUndefined();
+    expect(coordinator.sessionArchives()).toEqual([]);
+    expect(coordinator.formatted(runId, '11')).toEqual({ kind: 'stored', output: ARCHIVE_STREAM });
+    await coordinator.exportFormat(runId, '11');
+    expect(saved.map((file) => [file.fileName, file.text])).toEqual([
+      [archiveFileName(viewOf(coordinator, runId)!.snapshot), new TextDecoder().decode(await data.readOutput(runId, ARCHIVE_STREAM))],
+    ]);
+    expect(engine.toolRuns).toHaveLength(0);
+  });
+
   it('formatted: a value of a lost archive is refused at once, its stored outputs served, and no tool runs', async () => {
     const engine = new ToolEngine();
     engine.archiveDiscard = 'diagnostics';

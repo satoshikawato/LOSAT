@@ -1,9 +1,9 @@
 // Review FOCUSDEV finding 2 (line WPUB-COLTITLE, 2026-12-24): buttons of the Search form's fields and of the Outputs'
-// Columns go as they are pressed ("Whole record", a database's "Clear", "Clear -no_taxid_expansion", "Exclude record #n",
-// a column's ↑ ↓ ×, and "std", which turns disabled), and the focus on them fell to the page's body (WA2-AX-04): a
-// keyboard user's next Tab started again at the top of the page, and a screen reader said nothing. Each now gives it to
-// the control that takes its place, which shows the keyboard's ring; the next Tab goes on from there. Each is reached by
-// keys and pressed with Enter and with Space.
+// Columns go as they are pressed ("Whole record", a database's "Clear", "Clear -no_taxid_expansion", "Exclude record
+// #n", a column's ↑ ↓ ×, and "std", which turns disabled), and the focus on them fell to the page's body (WA2-AX-04),
+// where no control had it: no ring showed, and Enter did nothing. Each now leaves it, with the keyboard's ring, on what
+// takes its place (a control, or the input's card or a note); the next Tab goes on from there. Each is reached by keys
+// and pressed with Enter and with Space.
 import { expect, type Locator, type Page } from '@playwright/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { reachByKeys, tabBack, tabForward } from './support/keyboard';
@@ -182,6 +182,25 @@ test.describe('ParameterField', () => {
       await expect(page.getByTestId('param-window_masker_db-no-taxid-conflict'), key).toHaveCount(0);
       await tabForward(page);
       expect(await focusedName(page), key).toBe('param-window_masker_db-help-toggle');
+    }
+  });
+
+  // Steps MAINCLEAR1 and CLEARFIX1 (line WPUB-COLTITLE, 2026-12-25): "Use Counts file", which goes with the conflict's
+  // line as it is pressed, gives its focus to the row's Choose file… (ParameterField's useCountsFile: on dev since #2151,
+  // which this test checks by keys; on main since the port of #2362, before which the focus fell to the page's body).
+  test('"Use Counts file" gives its focus to the row\'s Choose file…', async ({ page }) => {
+    await openSearch(page);
+    await program(page, 'blastn');
+    await paste(page, 'query', '>q\nACGTACGTACGTACGTACGTACGTACGT\n');
+    await page.getByTestId('subject-source-database').check();
+    await page.getByTestId('subject-db-files-input').setInputFiles(database('a5'));
+    for (const key of KEYS) {
+      await taxidConflict(page);
+      await press(page, page.getByTestId('param-window_masker_db-use-file'), key, 'param-window_masker_db-choose');
+      await expect(page.getByTestId('param-window_masker_db-no-taxid-conflict'), key).toHaveCount(0);
+      await expect(page.getByTestId('param-window_masker_db-by'), key).toHaveValue('file');
+      await tabForward(page);
+      expect(await focusedName(page), key).toBe('param-window_masker_db-make-counts');
     }
   });
 

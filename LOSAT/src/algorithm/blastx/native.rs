@@ -1454,7 +1454,7 @@ pub(super) fn batch_titles(
 /// `results` (its records `queries`, in the scopes `scopes` numbered from the batch's first
 /// searched query) whose record the scope finds as a query (`finds`, `SubjectRecords::resolve`;
 /// `parsed`: the records' Seq-ids, `report::RecordsParsed`), as a database sequence's is
-/// (`report::query_bioseq::check` with `Named::Record`), for the reports of every format of the
+/// (`report::query_bioseq::check` of its finds), for the reports of every format of the
 /// run (`records`, `SubjectRecords::writers`; `options`: the search's): the finds that the
 /// reports write (`FoundShown`, empty in a batch without one), else LOSAT's refusal. Each format
 /// is judged as its command line alone (`query_bioseq::per_format`, line RG item X7-2h;
@@ -1471,7 +1471,7 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
     (options, refusals): (&super::args::ResolvedOptions, &mut R),
 ) -> Result<crate::report::query_bioseq::FoundShown> {
     use crate::report::query_bioseq::{
-        check, per_format, FormatWalk, FoundWriters, Named, ReportedHsps, SeenRun,
+        check, per_format, FormatWalk, FoundWriters, ReportedHsps, SeenRun,
     };
     let mut seen = crate::report::query_bioseq::FoundShown::default();
     let (Some(scopes), Some(records)) = (scopes, records) else {

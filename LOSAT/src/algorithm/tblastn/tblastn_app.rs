@@ -1875,8 +1875,7 @@ impl SubjectFound {
         query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
     ) -> Result<()> {
         use crate::report::query_bioseq::{
-            check, per_format, FormatWalk, FoundWriters, Named, QueryRecordRef, ReportedHsps,
-            SeenRun,
+            check, per_format, FormatWalk, FoundWriters, QueryRecordRef, ReportedHsps, SeenRun,
         };
         let Some(scopes) = scopes.as_ref() else {
             return Ok(());

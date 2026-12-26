@@ -2905,3 +2905,78 @@ fn a_run_with_subject_finds_keeps_the_related_records_of_the_batches_taken() {
     }
     assert_eq!(read_as(all, first.len()), None);
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:243-250
+// No NCBI counterpart (the cut of the subject's bytes): `SubjectChunk::packed_range` hands a chunk
+// the bytes from that of its first letter through that of the letter after its last, or to the
+// subject's stored end where that comes first, and further only for a range that ends past the
+// chunk: chunks at offsets 0 to 60 of every length 1 to 64 ending anywhere modulo 4, in subjects
+// stored with NCBI's last byte (`length / 4 + 1` bytes) and without it (`length.div_ceil(4)`), and
+// ranges inside the chunk, ending past it or negative.
+#[test]
+fn a_chunk_s_packed_letters_end_at_the_byte_after_its_last_letter() {
+    let chunk = |offset: usize, length: usize| SubjectChunk {
+        offset,
+        length,
+        seq_ranges: SeqRanges::Inline {
+            range: (0, length as i32),
+        },
+        masked: false,
+        overlap: 0,
+    };
+    let mut checked = 0usize;
+    for subject_length in [124usize, 125, 126, 127, 128] {
+        for stored in [
+            subject_length / COMPRESSION_RATIO + 1,
+            subject_length.div_ceil(COMPRESSION_RATIO),
+        ] {
+            let full: Vec<u8> = (0..stored).map(|byte| byte as u8).collect();
+            for offset in (0..=60).step_by(COMPRESSION_RATIO) {
+                for length in 1..=64usize.min(subject_length - offset) {
+                    let end = offset + length;
+                    let chunk = chunk(offset, length);
+                    let (from, to) = chunk.packed_range(full.len(), &[]);
+                    assert_eq!(
+                        from,
+                        offset / COMPRESSION_RATIO,
+                        "{offset}+{length} of {stored}"
+                    );
+                    // The byte of the letter after the chunk's last, where the subject has it.
+                    assert_eq!(
+                        to,
+                        (end / COMPRESSION_RATIO + 1).min(stored),
+                        "{offset}+{length} of {stored}"
+                    );
+                    // Every letter of the chunk is in the cut; when the chunk ends on a byte, so
+                    // is the next byte (the small-NA word's right read), unless the subject's
+                    // stored letters end there.
+                    assert!((end - 1) / COMPRESSION_RATIO < to);
+                    if end.is_multiple_of(COMPRESSION_RATIO) && end / COMPRESSION_RATIO < stored {
+                        assert_eq!(to, end / COMPRESSION_RATIO + 1);
+                    }
+                    // The last chunk of a subject stored with NCBI's last byte gets the whole tail.
+                    if end == subject_length && stored == subject_length / COMPRESSION_RATIO + 1 {
+                        assert_eq!(to, stored);
+                    }
+                    // Ranges inside the chunk (as the chunk loop gives them) cut no further; a
+                    // negative right end counts as 0.
+                    let inside = [(0, (length / 2) as i32), (length as i32 - 1, length as i32)];
+                    assert_eq!(chunk.packed_range(full.len(), &inside), (from, to));
+                    assert_eq!(chunk.packed_range(full.len(), &[(-8, -4)]), (from, to));
+                    // A range that ends past the chunk (an inverted stored soft mask across its
+                    // end) reaches the byte after that end.
+                    let past = offset + length + 9;
+                    if past <= subject_length {
+                        let ranges = [(0, past as i32 - offset as i32), (2, 1)];
+                        assert_eq!(
+                            chunk.packed_range(full.len(), &ranges),
+                            (from, (past / COMPRESSION_RATIO + 1).min(stored))
+                        );
+                    }
+                    checked += 1;
+                }
+            }
+        }
+    }
+    assert!(checked > 3_000, "{checked}");
+}

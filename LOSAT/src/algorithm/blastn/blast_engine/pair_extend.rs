@@ -925,8 +925,9 @@ pub(super) struct LutHit {
 ///
 /// Preconditions, which the caller (`extend_offset_pairs`) checks before the call: the hit is
 /// dropped unless `q_off0 + lut_word_length <= q_context_end` and `kmer_start + lut_word_length <=
-/// s_len`, and `s_range` is at most the subject's length. The unchecked reads of the packed
-/// subject and of the sentinel query buffer below rely on them.
+/// s_len`, and `s_range` is the right end of a range of the chunk, whose letters the chunk's packed
+/// slice holds (`SubjectChunk::packed_range` reaches its ranges' ends). The unchecked reads of the
+/// packed subject and of the sentinel query buffer below rely on them.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1093-1095,1120-1124,1138-1144
 /// (`s_BlastNaExtend`; `s_BlastSmallNaExtend` at :1504-1566 for the small-query table)
@@ -1040,8 +1041,8 @@ pub(super) fn word_extend_pair(
                 // Stop right extension at the first mismatching base.
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1129-1131
                 // SAFETY: s_idx tracks s_off / COMPRESSION_RATIO within bounds: `s_off + (ext_to -
-                // ext_left) <= s_range` (tested above) and `s_range` is at most the subject's length
-                // (the fn's preconditions).
+                // ext_left) <= s_range` (tested above) and the chunk's slice holds the letters
+                // below `s_range` (the fn's preconditions), so byte `(s_range - 1) / 4` is in it.
                 let s_byte = unsafe { *search_seq_packed.get_unchecked(s_idx) };
                 let s_base = (s_byte << (2 * (s_off % COMPRESSION_RATIO))) >> 6;
                 // SAFETY: q_right is bounded by the outer-sentinel query buffer.

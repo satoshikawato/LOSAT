@@ -1256,7 +1256,7 @@ fn mt_scan_reads_the_excluded_oids_after_the_last_included_one() {
     assert!(past_end(&err, "10001..10002", 4), "1: {err:?}");
     let mut kept = Vec::new();
     let err = db
-        .x_read_nucleotide_search_block_into(range, &mut kept)
+        .x_read_nucleotide_stage_block(range, Some(1_250_001), Some(&mut kept))
         .unwrap_err();
     assert!(past_end(&err, "10001..10002", 4), "1 (into): {err:?}");
     // The list includes OID 0, so the block holds the check, not the scan without blocks.
@@ -1980,4 +1980,66 @@ fn protein_between_sentinels_keeps_the_read_buffer() {
         (addr, 5),
         "in place"
     );
+}
+
+/// The preliminary stage's read of a block (`SeqDb::x_read_nucleotide_stage_block`) of a
+/// damaged database (offsets that are not `start < amb <= next`: the irregular path) and of an
+/// empty sequence file is the whole read (`read_nucleotide_search_block`), the same sequences
+/// and errors, none deferred, into a worker's buffer too.
+#[test]
+fn the_stage_reads_irregular_and_empty_blocks_whole() {
+    use crate::seqdb::{BlockRange, SearchPath, SeqDb};
+    use crate::utils::test_dir::TempDir;
+
+    let dir = TempDir::unique("stage-irregular-unit");
+    let root: &std::path::Path = &dir;
+    let path = SearchPath::new(root, None, None);
+    for (name, nsq) in [("nirr", &[0u8; 8][..]), ("nempty", &[][..])] {
+        write_v4_index(
+            &root.join(format!("{name}.nin")),
+            SeqType::Nucleotide,
+            16,
+            4,
+            &[0, 2, 4, 6, 8],
+            Some(&[2, 2, 8, 8, 8]),
+        );
+        std::fs::write(root.join(format!("{name}.nsq")), nsq).unwrap();
+        std::fs::write(root.join(format!("{name}.nhr")), b"").unwrap();
+        for stop in [false, true] {
+            let mut db =
+                SeqDb::open_search_in(name.as_bytes(), SeqType::Nucleotide, &path).unwrap();
+            db.set_mt_stop_at_negative(stop);
+            for (first, end) in [(0, 4), (1, 3), (2, 4)] {
+                let range = BlockRange {
+                    volume: 0,
+                    first,
+                    end,
+                    first_ordinal: first,
+                };
+                let whole = db.read_nucleotide_search_block(range);
+                let mut kept = Vec::new();
+                for kept in [None, Some(&mut kept)] {
+                    let stage = db.x_read_nucleotide_stage_block(range, Some(1_250_001), kept);
+                    match (&whole, stage) {
+                        (Ok(whole), Ok(stage)) => {
+                            assert_eq!(stage.len(), whole.len(), "{name} {first}..{end}");
+                            assert_eq!(stage.stopped_at_negative(), whole.stopped_at_negative());
+                            assert!(stage.deferred().is_none());
+                            for i in 0..whole.len() {
+                                assert_eq!(
+                                    format!("{:?}", stage.nucleotide_packed_len(i)),
+                                    format!("{:?}", whole.nucleotide_packed_len(i)),
+                                    "{name} {first}..{end} {i}"
+                                );
+                            }
+                        }
+                        (Err(whole), Err(stage)) => {
+                            assert_eq!(stage.to_string(), whole.to_string())
+                        }
+                        (whole, stage) => panic!("{name} {first}..{end}: {whole:?} {stage:?}"),
+                    }
+                }
+            }
+        }
+    }
 }

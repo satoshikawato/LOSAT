@@ -695,20 +695,22 @@ fn indexed_word_finder(
 /// The search of one chunk of a database sequence with the index (`prelim_subject::
 /// prelim_chunk_hits` with a used index): the chunk's seeds (none: no initial hit) through the
 /// indexed word finder, then the chunk's HSP list as for every chunk, the saved initial hits not
-/// counted. The diagonal table of the other word finders is not read, nor moved on.
+/// counted. The diagonal table of the other word finders is not read, nor moved on. The chunk's
+/// letters are `s_seq_packed` (`SubjectChunk::packed_range` with no range: the index's seeds and
+/// their extensions read only letters below the chunk's length, `indexed_word_finder`).
 #[inline(never)]
 pub(super) fn index_chunk_hits<const UNGAPPED: bool>(
     scan: &ScanBatch<'_>,
     index: &IndexSeeds<'_>,
     subject: &PrelimSubject<'_>,
     chunk: &SubjectChunk,
+    s_seq_packed: &[u8],
     gap_scratch: &mut GapAlignScratch,
     subject_scratch: &mut SubjectScratch,
     reuse_prelim_hits: bool,
 ) -> Vec<PrelimHit> {
     subject_scratch.prelim_hits.clear();
     subject_scratch.ungapped_hits.clear();
-    let s_seq_packed = &subject.s_seq_packed_full[chunk.offset / COMPRESSION_RATIO..];
     let found = match subject.hard_index {
         // A hard chunk is scanned from its residual (`next_hard_chunk`).
         Some(placed) => {

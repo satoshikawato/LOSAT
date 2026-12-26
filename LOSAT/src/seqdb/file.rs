@@ -544,6 +544,8 @@ impl DbFile {
     #[cfg(unix)]
     fn read_exact_at_impl(&self, buf: &mut [u8], offset: u64) -> std::io::Result<()> {
         use std::os::unix::fs::FileExt;
+        #[cfg(all(test, target_os = "linux"))]
+        failing_ranges::check(&self.path, offset, buf.len())?;
         self.file.read_exact_at(buf, offset)
     }
 
@@ -597,3 +599,11 @@ fn read_at(_: &File, _: &mut [u8], _: u64) -> std::io::Result<usize> {
 #[cfg(all(test, target_os = "linux"))]
 #[path = "file_refused_reads_tests.rs"]
 pub(crate) mod refused_reads;
+
+/// The tests' failing byte ranges: a read of `DbFile` that overlaps a range registered for its
+/// path fails (`SeqDbError::Read` through `DbFile::read_exact_at`, naming the lowest such range),
+/// and the reads of a watched path are counted. Unlike `refused_reads`, which can fail only the
+/// bytes past a shorter file's end, it fails a middle range of a file whose later bytes read.
+#[cfg(all(test, target_os = "linux"))]
+#[path = "file_failing_ranges_tests.rs"]
+pub(crate) mod failing_ranges;

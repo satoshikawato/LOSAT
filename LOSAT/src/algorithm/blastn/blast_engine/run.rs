@@ -26,7 +26,7 @@ use super::super::alignment::{
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_gapalign.h:69-80 (BlastGapAlignStruct)
     extend_gapped_heuristic_with_traceback_with_scratch,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2762-2936 (BLAST_GreedyGappedAlignment)
-    // (the score-only call goes through `x_greedy_prelim`, on the one-byte copy of the subject)
+    // (the score-only call goes through `x_greedy_prelim`, on the one-byte copy of the chunk)
     greedy_gapped_alignment_with_traceback,
     stats_from_edit_ops,
     // NCBI's `query` of a context and `adjusted_subject` of a traceback (c++/src/algo/blast/core/blast_traceback.c:385-389,
@@ -386,6 +386,12 @@ pub fn x_bn_sort_print_summary() {
     }
 }
 
+/// EXPERIMENT (LOSAT_X_BNREAD, LOSAT_X_STATS): the summary line `main` prints at exit. No NCBI
+/// counterpart: it prints counters and changes no value NCBI computes.
+pub fn x_bn_read_print_summary() {
+    database::x_bn_read_print_summary();
+}
+
 /// LOSAT_X_BNLUTDROP (graduated 2026-10-27): the summary line `main` prints at exit (LOSAT_TIMING). No NCBI
 /// counterpart: it prints counters and changes no value NCBI computes.
 pub fn x_lut_drop_print_summary() {
@@ -635,6 +641,42 @@ struct SubjectChunk {
     seq_ranges: SeqRanges,
     masked: bool,
     overlap: usize,
+}
+
+impl SubjectChunk {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:243-250
+    /// The packed letters that the search of this chunk reads, cut from its subject's packed
+    /// letters (4 letters per byte, the count in the last byte): from the byte of the
+    /// chunk's first letter (`offset`, a multiple of 4) through the byte that holds letter
+    /// `offset + reach`, or to the subject's stored end where that comes first. NCBI hands the
+    /// chunk to its readers as the subject's packed sequence from the chunk's first byte, with the
+    /// chunk's length as the subject's length; the cut is what its readers reach from there. Every
+    /// one of them is bounded by the chunk's length or by the right end of a range of `ranges` (the
+    /// chunk's ranges, in its offsets; `&[]` for a word finder that reads no range); `reach` is the
+    /// larger of the length and those ends. The `+ 1` byte is the one that holds letter
+    /// `offset + reach`, the first after them: the right extension of a small-NA word ending there
+    /// reads it and takes 0 of its letters (`SmallNaWord::extend_aligned_one_byte`, extension.rs),
+    /// the scans' whole rounds read it where it is there (bounded by the slice's length, its
+    /// letters shifted out: `x_whole_rounds`). For the subject's last chunk the byte is the stored
+    /// last byte, so the cut is the whole tail as before. A range ends past the chunk only for an
+    /// inverted stored `-db_soft_mask` mask (start after end) across the chunk's end, which
+    /// `cut_soft_ranges` does not clip (only the last range is): the scan then reads the next
+    /// chunk's letters to that end, as NCBI's pointer does.
+    ///
+    /// Returned as the stored bytes `[start, end)` of the subject (`stored`: its number of stored
+    /// bytes), which `SubjectPacked::bytes` gives (the one owner of where a subject's bytes are):
+    /// a slice of the subject, or for a long database sequence's chunk past its block's first job a
+    /// slice of its job scratch's buffer (`prelim_subject::prelim_chunk_hits`), which is read one
+    /// job's bytes at a time.
+    #[inline(always)]
+    fn packed_range(&self, stored: usize, ranges: &[(i32, i32)]) -> (usize, usize) {
+        let reach = ranges.iter().fold(self.length, |reach, &(_, right)| {
+            reach.max(right.max(0) as usize)
+        });
+        let start = self.offset / COMPRESSION_RATIO;
+        let end = ((self.offset + reach) / COMPRESSION_RATIO + 1).min(stored);
+        (start, end)
+    }
 }
 
 enum SubjectChunkStatus {
@@ -3122,14 +3164,28 @@ impl UngappedHit {
 /// thread that needs one takes it with its pages resident. A worker of the preliminary stage
 /// reads its blocks below 1 MiB into one buffer that it keeps from one block to the next, only its
 /// bytes past those of the last block zeroed (`database.rs` `x_read_block`; a block of 1 MiB or
-/// more, one long sequence, takes a buffer of the pool). The hits are not pooled: a thread
-/// keeps its scratch, and with it its hit buffer, from one subject to the next (as NCBI keeps its
-/// `init_hitlist`), so idle hit buffers in a pool only added to what was in use (Sakai x EDL933
-/// `-subject` blastn at 4 threads, max RSS 298-327 MiB with a pool of 64 MiB, 245-264 without,
-/// 238-261 with the switch off).
+/// more, one long sequence or its first job, takes a buffer of the pool). The hits are not pooled:
+/// a thread keeps its scratch, and with it its hit buffer, from one subject to the next (as NCBI
+/// keeps its `init_hitlist`), so idle hit buffers in a pool only added to what was in use (Sakai x
+/// EDL933 `-subject` blastn at 4 threads, max RSS 298-327 MiB with a pool of 64 MiB, 245-264
+/// without, 238-261 with the switch off).
 fn x_bn_mapped() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNMAPPED"))
+}
+
+/// No NCBI counterpart (where LOSAT keeps its bytes; NCBI lends its mapping of the volume):
+/// EXPERIMENT (LOSAT_X_BNREAD, in the strict set: on unless it is `0`) the preliminary stage of a
+/// `-db` search reads a long sequence's bytes where its jobs need them: its block holds those of
+/// its first job (`database::x_read_block`) until the sequence is done, and a later chunk takes its
+/// own (`SubjectChunk::packed_range`) from its job scratch's buffer
+/// (`SubjectScratch::chunk_bytes`), read there one job's bytes at a time. So the worker that owns
+/// the sequence holds two buffers of one job's bytes (1,250,001 each: the first job's and the
+/// current one's), and a worker that searches its later chunks one, instead of the whole sequence.
+/// At `0` every block is read whole, as before, and no chunk reads.
+fn x_bn_read() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNREAD"))
 }
 
 /// No NCBI counterpart: EXPERIMENT (LOSAT_X_MBHITPF, in the strict set: on unless it is `0`) the
@@ -4051,6 +4107,15 @@ struct SubjectScratch {
     db_masks: crate::seqdb::MaskBlock,
     db_soft_ranges: Vec<(i32, i32)>,
     db_hard_split: HardSplitState,
+    // No NCBI counterpart (NCBI lends a sequence's bytes in its mapping of the volume): the stored
+    // bytes of the chunk being searched of a database sequence that its block of the preliminary
+    // stage does not hold whole (`SubjectPacked::Deferred`, more than 5,000,003 letters) where they
+    // pass those the block holds (`SubjectChunk::packed_range`, LOSAT_X_BNREAD), with the bytes
+    // after them up to one job's (1,250,001 bytes), kept from one chunk to the next (the chunks of
+    // the scratch's owner, or of a pool task's split). Out of the scratch while such a chunk is
+    // searched (`prelim_subject::prelim_chunk_hits`). Empty, and never touched, for shorter
+    // sequences and subject sets.
+    chunk_bytes: database::ChunkBytes,
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:77-95
     hit_level_array: Vec<DiagStruct>,
     hit_len_array: Vec<u8>,
@@ -4098,6 +4163,7 @@ impl SubjectScratch {
             db_masks: crate::seqdb::MaskBlock::default(),
             db_soft_ranges: Vec::new(),
             db_hard_split: HardSplitState::default(),
+            chunk_bytes: database::ChunkBytes::default(),
             hit_level_array: Vec::new(),
             hit_len_array: Vec::new(),
             diag_hash: DiagHashTable::new(window_size as i32),
@@ -9054,8 +9120,8 @@ struct BlastnSubjectRef<'a> {
     length: usize,
     /// The packed ncbi2na letters that the preliminary stage scans (four bases per byte,
     /// the count of the last byte's bases in its two low bits): the subject set's
-    /// (`encode_subject_ncbi2na_packed`) or the database's stored data.
-    packed: &'a [u8],
+    /// (`encode_subject_ncbi2na_packed`) or the database's stored data (`SubjectPacked`).
+    packed: SubjectPacked<'a>,
     /// The letters of a subject set's record: its lowercase masks (`-lcase_masking`) and
     /// the traceback's BLASTNA letters come from them. `None` for a database sequence.
     letters: Option<&'a [u8]>,
@@ -9075,12 +9141,98 @@ struct BlastnSubjectRef<'a> {
     block: Option<&'a crate::seqdb::BlockRange>,
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:323-328
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:375
+// NCBI's search lends a database sequence's bytes in its mapping of the volume; LOSAT reads a
+// long sequence's bytes past its first job where they are needed.
+/// No NCBI counterpart (where LOSAT keeps its bytes): where the stored bytes of a subject
+/// (`BlastnSubjectRef::packed`) are. Small (it is copied with each subject): a slice, or the
+/// block that holds a deferred sequence. The one owner of the rule "where the bytes `[a, b)` of a
+/// subject come from" is `bytes`.
+#[derive(Clone, Copy)]
+enum SubjectPacked<'a> {
+    /// All stored bytes are in memory: a subject set's record, a stored subject, or a database
+    /// sequence that its block of the preliminary stage holds whole.
+    InBlock(&'a [u8]),
+    /// The last sequence of a block of the preliminary stage whose stored bytes pass its first
+    /// job (`database::StageBlock::deferred`): the block holds those of its first job, the others
+    /// stay in the file.
+    Deferred(&'a database::StageBlock<'a>),
+}
+
+impl<'a> SubjectPacked<'a> {
+    /// The number of stored bytes (`length / 4 + 1`).
+    fn stored_len(&self) -> usize {
+        match self {
+            SubjectPacked::InBlock(packed) => packed.len(),
+            SubjectPacked::Deferred(block) => block.deferred().stored,
+        }
+    }
+
+    /// The stored bytes `[from, to)` (`to <= stored_len()`): in memory, or, for a deferred
+    /// sequence's bytes past those its block holds, in `buf`, read there where it does not hold
+    /// them (`database::StageBlock::x_deferred_bytes`). `None` when that read fails: its error is
+    /// the block's, which the loop that searched the block returns.
+    #[inline]
+    fn bytes<'s>(
+        &self,
+        from: usize,
+        to: usize,
+        buf: &'s mut database::ChunkBytes,
+    ) -> Option<&'s [u8]>
+    where
+        'a: 's,
+    {
+        match *self {
+            SubjectPacked::InBlock(packed) => Some(&packed[from..to]),
+            SubjectPacked::Deferred(block) => {
+                if self.x_reads(to) {
+                    block.x_deferred_bytes(from, to, buf)
+                } else {
+                    Some(&block.deferred().first[from..to])
+                }
+            }
+        }
+    }
+
+    /// Whether `bytes(_, to, buf)` takes the bytes from `buf`: a deferred sequence's bytes that
+    /// pass those its block holds (its first job's).
+    #[inline]
+    fn x_reads(&self, to: usize) -> bool {
+        matches!(self, SubjectPacked::Deferred(block) if to > block.deferred().first.len())
+    }
+
+    /// Whether a read of a deferred sequence's bytes failed (its block's error,
+    /// `database::StageBlock::record`): the search of the subject stops there.
+    #[inline]
+    fn x_failed(&self) -> bool {
+        matches!(self, SubjectPacked::Deferred(block) if block.x_failed())
+    }
+
+    /// All stored bytes (`bytes(0, stored_len())`): a deferred sequence's whole stored bytes are
+    /// read into `buf` (cold: a sequence of more than 5,000,003 letters). `None` when that read
+    /// fails. Built where its caller is (`x_db_cut::x_one_thread_error`), and for the tests.
+    #[cfg(any(
+        test,
+        all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        )
+    ))]
+    fn whole<'s>(&self, buf: &'s mut database::ChunkBytes) -> Option<&'s [u8]>
+    where
+        'a: 's,
+    {
+        self.bytes(0, self.stored_len(), buf)
+    }
+}
+
 impl<'a> BlastnSubjectRef<'a> {
     /// The record `record` of a subject set, with its packed letters `packed`.
     fn record(record: &'a FastaRecord, packed: &'a [u8]) -> Self {
         BlastnSubjectRef {
             length: record.seq().len(),
-            packed,
+            packed: SubjectPacked::InBlock(packed),
             letters: Some(record.seq()),
             blastna: None,
             store: None,
@@ -9094,7 +9246,7 @@ impl<'a> BlastnSubjectRef<'a> {
     fn packed_record(store: &'a PackedNucleotide) -> Self {
         BlastnSubjectRef {
             length: store.len(),
-            packed: store.packed(),
+            packed: SubjectPacked::InBlock(store.packed()),
             letters: None,
             blastna: None,
             store: Some(store),

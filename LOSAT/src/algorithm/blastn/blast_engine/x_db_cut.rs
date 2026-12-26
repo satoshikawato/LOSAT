@@ -43,7 +43,8 @@
 //!   read error come in the other order), so the blocks of `BLOCK_BYTES` are read again in order,
 //!   with each sequence's length, until the first error.
 //!
-//! Memory: a worker holds one block, at most the cut (or one longer sequence), and a round covers at
+//! Memory: a worker holds one block, at most the cut (or one longer sequence, of which its first
+//! job's bytes and the current job's, `database::x_read_block`), and a round covers at
 //! most `BLOCKS_PER_THREAD` x threads blocks, so the sequence memory does not grow; a database below
 //! 4 x threads MiB is one round with and without the switch, so the round holds the same results.
 //! More threads search at once, each with its scratch, as in the parallel `-subject` path.
@@ -81,8 +82,8 @@ use crate::seqdb::SeqDb;
 use crate::utils::threading::SearchPool;
 
 use super::{
-    block_subject, search_blocks_of, search_read_error, BlastnDatabase, BlastnSubjectRef,
-    BLOCK_BYTES,
+    block_subject, search_blocks_of, search_read_error, x_done_kept_block, x_read_block,
+    BlastnDatabase, BlastnSubjectRef, ChunkBytes, BLOCK_BYTES,
 };
 
 // No NCBI counterpart: reads the LOSAT_X_BNDBCUT switch once; it does not change any value NCBI
@@ -163,24 +164,42 @@ pub(super) fn x_db_cut_block_bytes(db: &SeqDb, pool: &SearchPool<'_>, parallel: 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1426
 // The one-thread loop of `search_blocks_of` reads its blocks of `BLOCK_BYTES` in ordinal order and
 // stops at the first block that cannot be read or the first sequence whose length is rejected
-// (`block_subject`); the kernel itself returns no error. The parallel rounds of the same blocks
-// return the same error (the round's first in ordinal order).
+// (`block_subject`), and after a block whose long sequence's bytes past its first job cannot be
+// read where the kernel reads them (`SubjectPacked::Deferred`, `x_done_kept_block`); the kernel
+// itself returns no other error. The parallel rounds of the same blocks return the same error
+// (the round's first in ordinal order).
 /// The error that the search of `database` with blocks of `BLOCK_BYTES` returns, found by reading
-/// those blocks in order and each sequence's length; `error` (the cut's) when every block and
-/// length reads (an error that does not come back on a second read).
+/// those blocks in order as the stage reads them (`x_read_block`, with the reads of its blocks),
+/// each sequence's length and a deferred sequence's other bytes; `error` (the cut's) when every
+/// block and length reads (an error that does not come back on a second read).
+///
+/// A deferred sequence is a block of its own at every cut, and the kernel reads its bytes only
+/// where it searches it, chunk by chunk (not a sequence that a database index gives no seeds, nor
+/// one whose mask read failed, nor a hard-masked gap): a failed read of them here (all its bytes
+/// past its first job, in one read) is the search's error when it is the cut's (the cut search
+/// read them and failed there first, as the one-thread order does); another one means that the
+/// search did not read them, and the blocks after it are read on.
 pub(super) fn x_one_thread_error(database: &BlastnDatabase, error: anyhow::Error) -> anyhow::Error {
     let (db, program) = (&database.db, database.program);
     let mut next_ordinal = 0u32;
+    let (mut kept, mut deferred) = (Vec::new(), ChunkBytes::default());
     while let Some(range) = db.next_block(next_ordinal, BLOCK_BYTES) {
-        let block = match db.read_nucleotide_search_block(range) {
+        let block = match x_read_block(db, range, &mut kept) {
             Ok(block) => block,
             Err(first) => return search_read_error(first, program),
         };
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
         let stopped = block.stopped_at_negative();
         for i in 0..block.len() {
-            if let Err(first) = block_subject(&block, &range, i) {
-                return search_read_error(first, program);
+            match block_subject(&block, &range, i) {
+                // Reads nothing for a sequence that the block holds whole.
+                Ok(subject) => _ = subject.packed.whole(&mut deferred),
+                Err(first) => return search_read_error(first, program),
+            }
+        }
+        if let Err(first) = x_done_kept_block(block, &mut kept) {
+            if format!("{:#}", search_read_error(first, program)) == format!("{error:#}") {
+                return error;
             }
         }
         if stopped {

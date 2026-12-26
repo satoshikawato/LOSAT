@@ -50,11 +50,11 @@ use std::mem::MaybeUninit;
 /// What the scan of one subject chunk with a two-stage table reads: the batch's word finder
 /// (`ScanBatch`, or its copy per subject: the query block, the cutoffs, the scoring, word lengths,
 /// the scan step and window, the diagonal table's form and sizes, the diagnostics), its two-stage
-/// table, and the chunk's own values: the packed subject from the chunk's start, the chunk's
-/// length, ranges and whether the subject is masked, the chunk (its offset in the subject), the
-/// diagonal table's offset for this chunk, whether the hash's retrieve takes the level bound of
-/// LOSAT_X_DIAGLV, and the subject's index and trace id (the trace lines). Built once per chunk by
-/// `prelim_chunk_hits`, after PAIRPAR declines the chunk.
+/// table, and the chunk's own values: the chunk's packed letters (`SubjectChunk::packed_range`),
+/// the chunk's length, ranges and whether the subject is masked, the chunk (its offset in the
+/// subject), the diagonal table's offset for this chunk, whether the hash's retrieve takes the
+/// level bound of LOSAT_X_DIAGLV, and the subject's index and trace id (the trace lines). Built
+/// once per chunk by `prelim_chunk_hits`, after PAIRPAR declines the chunk.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1597-1602,1625-1634
 /// (`BlastNaWordFinder`, whose parameters are pointers to the search's shared structs and the

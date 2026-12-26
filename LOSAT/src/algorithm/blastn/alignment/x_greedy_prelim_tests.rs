@@ -5,8 +5,8 @@ use crate::core::blast_encoding::{
 
 /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_util.h:52-55
 /// The one-byte copy of a packed subject (IUPAC letters resolved as the engine packs them)
-/// holds the resolved base at every position, and `XPrelimSubject::chunk` returns the tail
-/// that starts at a multiple of 4.
+/// holds the resolved base at every position, and `XPrelimSubject::chunk` returns the bases of
+/// the chunk that starts at a multiple of 4 (to the subject's end, or fewer), made once per chunk.
 #[test]
 fn x_unpack_ncbi2na_gives_the_resolved_bases() {
     const LETTERS: &[u8] = b"ACGTacgtNRYKMSWBDHVnrykmswbdhv-";
@@ -28,20 +28,36 @@ fn x_unpack_ncbi2na_gives_the_resolved_bases() {
                 .collect::<Vec<u8>>(),
         );
         assert_eq!(x_unpack_ncbi2na(&packed, len), codes, "length {len}");
-        let subject = XPrelimSubject::new(true, &packed, len);
+        let subject = XPrelimSubject::new(true);
         if len >= 4 {
-            assert_eq!(subject.chunk(4).expect("enabled"), &codes[4..]);
+            let tail = XPrelimChunkCopy::new(&packed[1..]);
+            assert_eq!(
+                subject.chunk(&tail, 4, len - 4).expect("enabled"),
+                &codes[4..]
+            );
+            let made = subject.chunk(&tail, 4, len - 4).expect("enabled").as_ptr();
+            assert_eq!(
+                made,
+                tail.copy.get().expect("made").as_ptr(),
+                "one copy per chunk"
+            );
         }
-        assert!(XPrelimSubject::new(false, &packed, len).chunk(0).is_none());
+        if len >= 9 {
+            // The bytes of letters 4..9 and the byte after them, as the chunk holds them.
+            let inner = XPrelimChunkCopy::new(&packed[1..(9 / 4 + 1).min(packed.len())]);
+            assert_eq!(subject.chunk(&inner, 4, 5).expect("enabled"), &codes[4..9]);
+        }
+        let off = XPrelimChunkCopy::new(&packed);
+        assert!(XPrelimSubject::new(false).chunk(&off, 0, len).is_none());
     }
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:516-520,1651-1684
-/// A sequence of score-only calls through `XPrelimSubject::score_only` (windows kept across
-/// calls, the whole copy after a fence) gives each call's result on the whole copy and leaves
-/// `max_dist` where the whole-copy calls leave it: hits of a query made of mutated pieces of
-/// the subject (alignments within the margins and past them), chunks at offset 0 and inside
-/// the subject, hits at the ends of chunks, linear and affine scores.
+/// A sequence of score-only calls through `XPrelimSubject::score_only` (windows kept across calls,
+/// the copy of the chunk after a fence) gives each call's result on the copy of the subject from
+/// the chunk's start to its end and leaves `max_dist` where those calls leave it: hits of a query
+/// made of mutated pieces of the subject (alignments within the margins and past them), chunks at
+/// offset 0 and inside the subject, hits at the ends of chunks, linear and affine scores.
 #[test]
 fn score_only_on_windows_gives_the_whole_copy_result() {
     const SUBJECT_LEN: usize = 30_000;
@@ -104,7 +120,12 @@ fn score_only_on_windows_gives_the_whole_copy_result() {
         for (reward, penalty, gap_open, gap_extend, x_drop) in
             [(1, -2, 0, 0, 20), (1, -3, 0, 0, 40), (2, -3, 5, 2, 30)]
         {
-            let subject = XPrelimSubject::new(true, &packed, SUBJECT_LEN);
+            let subject = XPrelimSubject::new(true);
+            // The chunk's bytes as the chunk's search holds them (`SubjectChunk::packed_range`).
+            let held = (chunk_offset + subject_len) / COMPRESSION_RATIO + 1;
+            let chunk_copy = XPrelimChunkCopy::new(
+                &packed[chunk_offset / COMPRESSION_RATIO..held.min(packed.len())],
+            );
             let (mut windows, mut copy) = (GreedyAlignScratch::new(), GreedyAlignScratch::new());
             for &(q_off, s_seed) in &seeds {
                 if s_seed < chunk_offset || s_seed >= chunk_offset + subject_len {
@@ -123,6 +144,7 @@ fn score_only_on_windows_gives_the_whole_copy_result() {
                     len: query.len() as i32,
                 };
                 let got = subject.score_only(
+                    &chunk_copy,
                     chunk_offset,
                     subject_len,
                     hit,
@@ -157,6 +179,10 @@ fn score_only_on_windows_gives_the_whole_copy_result() {
                          {gap_open}/{gap_extend}, seed ({q_off}, {s_off})"
                 );
                 assert_eq!(windows.max_dist, copy.max_dist);
+            }
+            // The copy made on a fence holds the chunk's bases only.
+            if let Some(made) = chunk_copy.copy.get() {
+                assert_eq!(made, &whole[chunk_offset..chunk_offset + subject_len]);
             }
         }
     }

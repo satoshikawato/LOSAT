@@ -25,7 +25,7 @@
 //! look-ahead helpers `x_prelim_extend`, on the threads of the pool, so what they read is `Sync`.
 
 use super::prelim_subject::PrelimBatch;
-use super::x_greedy_prelim::{GreedyPrelim, XPrelimSubject};
+use super::x_greedy_prelim::{GreedyPrelim, XPrelimChunkCopy, XPrelimSubject};
 use super::{
     blastn_trace, context_query, extend_gapped_heuristic_with_scratch,
     purge_prelim_hits_with_common_endpoints, score_compare_prelim_hits, sort_prelim_hits_by_score,
@@ -195,9 +195,12 @@ pub(super) struct GappedPrelim<'a> {
     /// greedy aligner (`XPrelimSubject`).
     pub(super) s_idx: usize,
     pub(super) s_id: &'a str,
-    pub(super) x_prelim_subject: &'a XPrelimSubject<'a>,
-    /// The chunk (its offset in the subject), its packed letters and its length.
+    pub(super) x_prelim_subject: &'a XPrelimSubject,
+    /// The chunk (its offset in the subject), the greedy aligner's one-byte copy of it (made on
+    /// its first fenced call, shared by every call of the chunk), its packed letters and its
+    /// length.
     pub(super) chunk: &'a SubjectChunk,
+    pub(super) x_chunk_copy: &'a XPrelimChunkCopy<'a>,
     pub(super) s_seq_packed: &'a [u8],
     pub(super) s_len: usize,
     /// Whether this is the owner's serial call for the chunk (the look-ahead's condition), and the
@@ -247,6 +250,7 @@ pub(super) fn x_prelim_extend(
         batch,
         x_prelim_subject,
         chunk,
+        x_chunk_copy,
         s_seq_packed,
         s_len,
         ..
@@ -305,6 +309,7 @@ pub(super) fn x_prelim_extend(
         // (`greedy_gapped_alignment_internal`).
         let (seed_qs, seed_ss) = uh.greedy_seed(query_contexts);
         x_prelim_subject.score_only(
+            x_chunk_copy,
             chunk.offset,
             s_len,
             (uh.ss() as usize, uh.se() as usize),
@@ -345,6 +350,7 @@ pub(super) fn gapped_score_list(
         s_id,
         x_prelim_subject,
         chunk,
+        x_chunk_copy,
         s_seq_packed,
         s_len,
         reuse_prelim_hits,
@@ -654,6 +660,7 @@ pub(super) fn gapped_score_list(
                     let (seed_qs, seed_ss) = uh.greedy_seed(query_contexts);
 
                     let prelim = match x_prelim_subject.score_only(
+                        x_chunk_copy,
                         chunk.offset,
                         subject_len,
                         (uh.ss() as usize, uh.se() as usize),

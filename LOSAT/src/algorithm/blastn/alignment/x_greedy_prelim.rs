@@ -25,18 +25,21 @@
 //! where the window does not reach an end of the chunk, as NCBI's partial fetch places it
 //! (seqdbvol.cpp:1565-1595, `x_nucleotide_blastna_ranges`); the next call of the same chunk on
 //! that worker reads the same window when its hit and margins lie inside it (a chunk shorter than
-//! the margins is widened once per worker). The scans test the sentry where a
-//! slide stops (greedy_align.c), so a call that does not meet it read only bases of the window,
-//! the same bytes as the whole copy holds, at the same offsets less the window's start, and its
-//! result is the whole copy's. No state of the scans starts past a sentry without one meeting
-//! it: a slide that starts at the sentry reads it, and an affine deletion run, which passes
-//! subject bases without reading them, reaches the sentry's offset or beyond only in states the
-//! X-drop test drops (each further base lowers the run's score by the extension cost while the
-//! best score does not fall); with no sentry on a side, that side's length is the whole copy's. A call that meets it returns no result (as NCBI's traceback stops and restores
-//! its input HSP list) and runs again on the one-byte copy of the whole subject, made on the first such
-//! call and shared by every chunk and worker of that subject, from the `max_dist` it started
-//! with (the fenced call may have doubled it). `max_dist` is sized by the chunk's length in both
-//! calls (`greedy_gapped_alignment_internal`).
+//! the margins is widened once per worker). The scans test the sentry where a slide stops
+//! (greedy_align.c), so a call that does not meet it read only bases of the window, the same bytes
+//! as the chunk's whole copy holds, at the same offsets less the window's start, and its result is
+//! the whole copy's. No state of the scans starts past a sentry without one meeting it: a slide
+//! that starts at the sentry reads it, and an affine deletion run, which passes subject bases
+//! without reading them, reaches the sentry's offset or beyond only in states the X-drop test drops
+//! (each further base lowers the run's score by the extension cost while the best score does not
+//! fall); with no sentry on a side, that side's length is the whole copy's. A call that meets it
+//! returns no result (as NCBI's traceback stops and restores its input HSP list) and runs again on
+//! the one-byte copy of the whole chunk (`XPrelimChunkCopy`), made on the chunk's first such call
+//! and shared by every call of that chunk, from the `max_dist` it started with (the fenced call may
+//! have doubled it). `max_dist` is sized by the chunk's length in both calls
+//! (`greedy_gapped_alignment_internal`). The aligner reads the subject only below the chunk's
+//! length (`SeqPointer::right_of`, `left_of`), so the copy of the chunk gives the result of a copy
+//! that runs on to the subject's end.
 
 use super::greedy::{greedy_gapped_alignment_internal, GreedyAlignScratch, FENCE_SENTRY};
 use super::x_fence;
@@ -47,7 +50,7 @@ use std::sync::OnceLock;
 
 /// No NCBI counterpart: the bases on each side of its ungapped hit that a preliminary call's
 /// window holds. A size, not a threshold: a call that reads past it meets a fence and runs again
-/// on the whole subject (module doc), so the result does not depend on it.
+/// on the whole chunk (module doc), so the result does not depend on it.
 const X_WINDOW_MARGIN: usize = 1024;
 
 /// No NCBI counterpart: the last number given to an `XPrelimSubject` that made a window, so that
@@ -106,60 +109,83 @@ pub(crate) fn x_unpack_ncbi2na(packed: &[u8], len: usize) -> Vec<u8> {
     unpacked
 }
 
+/// No NCBI counterpart: one chunk's packed bases, from the chunk's first byte (the bytes its search
+/// holds, `SubjectChunk::packed_range`), and their one-byte copy (`XPrelimSubject::chunk`), made on
+/// the chunk's first score-only call that meets a fence and shared by every call of that chunk: the
+/// owner's loop, its look-ahead helpers and its query group tasks on the pool (each with a scratch
+/// of its own). It belongs to the chunk's gapped stage (`prelim_subject::chunk_hsp_list`) and ends
+/// with it.
+pub(crate) struct XPrelimChunkCopy<'c> {
+    packed: &'c [u8],
+    copy: OnceLock<Vec<u8>>,
+}
+
+impl<'c> XPrelimChunkCopy<'c> {
+    /// The chunk whose packed bases from its first byte are `packed`.
+    pub(crate) fn new(packed: &'c [u8]) -> Self {
+        Self {
+            packed,
+            copy: OnceLock::new(),
+        }
+    }
+}
+
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:836-847
-/// One subject's packed sequence for the preliminary greedy calls: windows of it (`score_only`)
-/// and the one-byte copy of all of it, made on the first call that meets a fence and shared by
-/// every chunk and worker of that subject. Off unless this is the preliminary stage of a search
-/// that uses the greedy aligner. No NCBI counterpart for the windows and the copy: NCBI reads the
-/// packed bytes.
-pub(crate) struct XPrelimSubject<'a> {
-    packed_full: &'a [u8],
-    len_full: usize,
+/// One subject's preliminary greedy calls: windows of a chunk of its packed sequence
+/// (`score_only`) and the one-byte copy of a chunk (`XPrelimChunkCopy`), made on the chunk's
+/// first call that meets a fence; the chunk's bytes are the chunk's (`XPrelimChunkCopy`). Off
+/// unless this is the preliminary stage of a search that uses the greedy aligner. No NCBI
+/// counterpart for the windows and the copy: NCBI reads the packed bytes.
+pub(crate) struct XPrelimSubject {
     enabled: bool,
-    unpacked: OnceLock<Vec<u8>>,
     number: OnceLock<u64>,
 }
 
-impl<'a> XPrelimSubject<'a> {
+impl XPrelimSubject {
     /// `greedy_prelim`: the preliminary stage of a search that uses the greedy aligner.
-    pub(crate) fn new(greedy_prelim: bool, packed_full: &'a [u8], len_full: usize) -> Self {
+    pub(crate) fn new(greedy_prelim: bool) -> Self {
         Self {
-            packed_full,
-            len_full,
             enabled: greedy_prelim,
-            unpacked: OnceLock::new(),
             number: OnceLock::new(),
         }
     }
 
-    /// The copy from base `chunk_offset` (a multiple of 4) to the end of the subject: the bases
-    /// of `packed_full[chunk_offset / 4..]`. `None` when the copy is off.
-    fn chunk(&self, chunk_offset: usize) -> Option<&[u8]> {
+    /// The copy of the chunk `chunk` that starts at base `chunk_offset` (a multiple of 4) and has
+    /// `subject_len` bases: the bases of its packed bytes up to `subject_len`, made on the first
+    /// call. `None` when the copy is off.
+    fn chunk<'c>(
+        &self,
+        chunk: &'c XPrelimChunkCopy<'_>,
+        chunk_offset: usize,
+        subject_len: usize,
+    ) -> Option<&'c [u8]> {
         if !self.enabled {
             return None;
         }
         debug_assert_eq!(chunk_offset % COMPRESSION_RATIO, 0);
-        let unpacked = self
-            .unpacked
-            .get_or_init(|| x_unpack_ncbi2na(self.packed_full, self.len_full));
-        unpacked.get(chunk_offset..)
+        let unpacked = chunk
+            .copy
+            .get_or_init(|| x_unpack_ncbi2na(chunk.packed, subject_len));
+        debug_assert_eq!(unpacked.len(), subject_len, "one copy per chunk");
+        Some(unpacked)
     }
 
-    /// Writes bases `from..to` of the chunk that starts at base `chunk_offset` (the base
-    /// `chunk_offset + from` a multiple of 4, `to <= subject_len`, the chunk's length) into
-    /// `window`, one per byte, after `FENCE_SENTRY` when `from > 0` and followed by it when
-    /// `to < subject_len`.
+    /// Writes bases `from..to` of the chunk `chunk` that starts at base `chunk_offset` (a
+    /// multiple of 4, as `from` is; `to <= subject_len`, the chunk's length) into `window`, one per
+    /// byte, after `FENCE_SENTRY` when `from > 0` and followed by it when `to < subject_len`.
     fn x_fill_window(
         &self,
         window: &mut XPrelimWindow,
+        chunk: &XPrelimChunkCopy<'_>,
         chunk_offset: usize,
         from: usize,
         to: usize,
         subject_len: usize,
     ) {
-        debug_assert_eq!((chunk_offset + from) % COMPRESSION_RATIO, 0);
+        debug_assert_eq!(chunk_offset % COMPRESSION_RATIO, 0);
+        debug_assert_eq!(from % COMPRESSION_RATIO, 0);
         let lead = usize::from(from > 0);
-        let first = (chunk_offset + from) / COMPRESSION_RATIO;
+        let first = from / COMPRESSION_RATIO;
         let bytes = (to - from).div_ceil(COMPRESSION_RATIO);
         let needed = lead + bytes * COMPRESSION_RATIO + 1;
         if window.bytes.len() < needed {
@@ -170,7 +196,7 @@ impl<'a> XPrelimSubject<'a> {
         }
         for (bases, &byte) in window.bytes[lead..lead + bytes * COMPRESSION_RATIO]
             .chunks_exact_mut(COMPRESSION_RATIO)
-            .zip(&self.packed_full[first..first + bytes])
+            .zip(&chunk.packed[first..first + bytes])
         {
             bases.copy_from_slice(&X_UNPACKED[byte as usize]);
         }
@@ -192,13 +218,14 @@ impl<'a> XPrelimSubject<'a> {
     /// The preliminary greedy alignment (`x_greedy_gapped_alignment_score_only`) seeded at
     /// `(q_off, s_off)` of the chunk that starts at base `chunk_offset` (a multiple of 4) and has
     /// `subject_len` bases, for the ungapped hit at `hit` (subject offsets of the chunk): first on
-    /// a window that holds the hit and `X_WINDOW_MARGIN` bases on each side, again on the whole
-    /// copy when that call meets a fence (module doc). Subject offsets of the result are offsets
-    /// of the chunk; query offsets are NCBI's `Int4` offsets in the context `query`, as `q_off`
-    /// is (`greedy_gapped_alignment_internal`).
+    /// a window that holds the hit and `X_WINDOW_MARGIN` bases on each side, again on the copy of
+    /// the whole chunk, `chunk_copy` (the chunk's), when that call meets a fence (module doc).
+    /// Subject offsets of the result are offsets of the chunk; query offsets are NCBI's `Int4`
+    /// offsets in the context `query`, as `q_off` is (`greedy_gapped_alignment_internal`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn score_only(
         &self,
+        chunk_copy: &XPrelimChunkCopy<'_>,
         chunk_offset: usize,
         subject_len: usize,
         hit: (usize, usize),
@@ -234,7 +261,7 @@ impl<'a> XPrelimSubject<'a> {
             && window.from <= from
             && to <= window.to;
         if !held {
-            self.x_fill_window(&mut window, chunk_offset, from, to, subject_len);
+            self.x_fill_window(&mut window, chunk_copy, chunk_offset, from, to, subject_len);
         }
         let max_dist = scratch.max_dist;
         let fences = x_fence::x_fence_count();
@@ -263,7 +290,7 @@ impl<'a> XPrelimSubject<'a> {
         }
         scratch.max_dist = max_dist;
         x_greedy_gapped_alignment_score_only(
-            self.chunk(chunk_offset)
+            self.chunk(chunk_copy, chunk_offset, subject_len)
                 .expect("the copy is on wherever a score-only greedy call runs"),
             query,
             subject_len,
@@ -281,7 +308,8 @@ impl<'a> XPrelimSubject<'a> {
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2762-2794
 /// The preliminary greedy alignment (the call at blast_gapalign.c:4019-4025), on the one-byte
-/// copy of the chunk (`XPrelimSubject::chunk`) with `compressed_subject` false (module doc:
+/// copy of the chunk (`XPrelimSubject::chunk`, or any copy of the subject from the chunk's start:
+/// the call reads its first `subject_len` bytes) with `compressed_subject` false (module doc:
 /// same result as the packed call). LOSAT has no packed form of this call. `score_only` runs it
 /// on a window first.
 #[allow(clippy::too_many_arguments)]

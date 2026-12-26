@@ -508,14 +508,21 @@ impl Searched {
         &self.buckets[if i == 0 { 0 } else { end(i - 1) }..end(i)]
     }
 
-    /// The end of a chunk of `len` letters whose buckets were put at the end of `buckets`.
+    /// The end of a chunk of `len` letters whose buckets were put at the end of `buckets`; its
+    /// `counts` are taken.
     #[inline]
-    fn end_chunk(&mut self, len: u32, counts: ChunkCounts) {
+    fn end_chunk(&mut self, len: u32, counts: &mut ChunkCounts) {
         self.chunks.push(ChunkEnd {
             len,
             buckets_end: self.buckets.len() as u32,
         });
-        self.counts += counts;
+        if self.buckets.is_empty() {
+            // No hit so far: nothing but scans.
+            debug_assert_eq!((counts.extended, counts.saved, counts.gapped), (0, 0, 0));
+            self.counts.scans += std::mem::take(&mut counts.scans);
+        } else {
+            self.counts += std::mem::take(counts);
+        }
     }
 
     /// The end of a sequence without a hit: its chunks pass with any lengths and are never searched
@@ -527,7 +534,7 @@ impl Searched {
             self.before.push(chunk.len);
         }
         self.chunks.clear();
-        self.counts = ChunkCounts::default();
+        self.counts.scans = 0;
     }
 
     /// Whether nothing waits for a hand-over.
@@ -560,7 +567,7 @@ impl Searched {
                 let scans = u64::from(scans);
                 self.end_chunk(
                     len,
-                    ChunkCounts {
+                    &mut ChunkCounts {
                         scans,
                         ..ChunkCounts::default()
                     },
@@ -589,7 +596,17 @@ pub(super) enum HandOver {
     Nothing,
     /// One chunk of `len` letters searched without the history that no hit reached, scanned `scans`
     /// times (0 or 1): it passes.
-    Quiet { len: u32, scans: u32 },
+    Quiet {
+        len: u32,
+        #[cfg_attr(
+            not(all(
+                feature = "parallel",
+                any(not(target_arch = "wasm32"), feature = "wasm-threads")
+            )),
+            allow(dead_code)
+        )]
+        scans: u32,
+    },
     /// Searched without the history: its chunks, to check.
     Searched(Box<Searched>),
     /// Searched or merged on the one-thread table (`begin_first`, `OrdinalCheck::begin_again`,
@@ -922,6 +939,7 @@ impl DiagHashTable {
     /// The start of the first sequence of a pass on a table searched without the history: the
     /// one-thread table, which is new (module doc). Returns whether it is one; any other table
     /// stays as it is.
+    #[inline(never)]
     pub(super) fn begin_first(&mut self) -> bool {
         let first = self.spec.is_some();
         if first {
@@ -1029,28 +1047,37 @@ impl DiagHashTable {
 
     /// The end of a chunk of `subject_len` letters on a table searched without the history
     /// (`advance_diag_table_offset`, before the offset moves): what it hands over is kept for the
-    /// next hand-over, or the second scan goes on to its next chunk. Nothing on any other table.
-    #[inline]
+    /// next hand-over, or the second scan goes on to its next chunk. One test on any other table.
+    #[inline(always)]
     pub(super) fn spec_chunk_end(&mut self, subject_len: usize) {
+        if self.spec.is_some() {
+            self.end_spec_chunk(subject_len);
+        }
+    }
+
+    /// `spec_chunk_end` on a table searched without the history.
+    #[inline(never)]
+    fn end_spec_chunk(&mut self, subject_len: usize) {
         if self.spec.as_ref().is_some_and(|s| !s.touched.is_empty()) {
             self.end_spec();
         }
-        if let Some(spec) = self.spec.as_deref_mut() {
-            let counts = std::mem::take(&mut spec.counts);
-            if let Some(verify) = spec.verify.as_deref_mut() {
-                // (The first search's record stands: `Verify::first`.)
-                spec.found.buckets.clear();
-                verify.counts += counts;
-                verify.end_chunk(subject_len);
-            } else {
-                spec.found.end_chunk(subject_len as u32, counts);
-            }
+        let Some(spec) = self.spec.as_deref_mut() else {
+            return;
+        };
+        if let Some(verify) = spec.verify.as_deref_mut() {
+            // (The first search's record stands: `Verify::first`.)
+            spec.found.buckets.clear();
+            verify.counts += std::mem::take(&mut spec.counts);
+            verify.end_chunk(subject_len);
+        } else {
+            spec.found.end_chunk(subject_len as u32, &mut spec.counts);
         }
     }
 
     /// What was searched since the last hand-over: the lengths after it when it was searched on the
     /// one-thread table (`known`, or a worker's table that took it over, `take_over`), and the table
     /// goes on without the history; else its chunks (none on a table with the history).
+    #[inline(never)]
     pub(super) fn hand_over(&mut self, known: bool) -> HandOver {
         if known || (self.handed_over.is_some() && self.spec.is_none()) {
             let after = ChainLengths::of_table(self);
@@ -1082,6 +1109,13 @@ impl DiagHashTable {
 
     /// The end of a worker's block of sequences: the lengths of the chunks after its last hand-over
     /// (`Searched::before`), if any.
+    #[cfg_attr(
+        not(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        )),
+        allow(dead_code)
+    )]
     pub(super) fn end_of_block(&mut self) -> Option<HandOver> {
         let found = &mut self.spec.as_deref_mut()?.found;
         (!found.is_empty()).then(|| found.hand_over())

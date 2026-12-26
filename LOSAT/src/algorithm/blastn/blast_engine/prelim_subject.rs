@@ -1622,6 +1622,8 @@ pub(super) fn shortest_subject(effective_word_size: usize, indexed_or_neg: bool)
 /// `s_BlastSearchEngineCore` (:701-918) searches the subject's chunks
 /// (`s_BlastSearchEngineOneContext`), then sets the e-values of the subject's list and reaps it
 /// (:870-900).
+/// (Always inline: `search_subject` is its one caller and runs once per sequence.)
+#[inline(always)]
 pub(super) fn prelim_subject<const UNGAPPED: bool>(
     scan: &ScanBatch<'_>,
     subject_ctx: &SubjectCtx<'_>,

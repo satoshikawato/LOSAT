@@ -833,7 +833,8 @@ fn adjust_subject_range(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:159-182
-#[inline]
+// (Always inline: it runs once per chunk, so once per sequence of a database of short ones.)
+#[inline(always)]
 fn advance_diag_table_offset(
     diag_table_offset: &mut i32,
     diag_window: i32,

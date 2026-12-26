@@ -789,10 +789,7 @@ impl Bzip2Streams {
             };
             let part = room.min(out.len());
             let data = &self.window[self.window_at..];
-            let (before_in, before_out) = (self.data.total_in(), self.data.total_out());
-            let status = self.data.decompress(data, &mut out[..part]);
-            let consumed = (self.data.total_in() - before_in) as usize;
-            let produced = (self.data.total_out() - before_out) as usize;
+            let (status, consumed, produced) = bzip2_call(&mut self.data, data, &mut out[..part]);
             let status = status.map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
             if status == bzip2::Status::StreamEnd {
                 self.done = true;
@@ -811,6 +808,22 @@ impl Bzip2Streams {
             }
         }
     }
+}
+
+/// One call of `BZ2_bzDecompress`: its status, the bytes it took and the bytes it gave. Out of
+/// line, so that libbzip2's output loop, which is inlined here, has the registers to itself: inside
+/// `Bzip2Streams::step` it ran 3 instructions more for each byte of output.
+#[inline(never)]
+fn bzip2_call(
+    data: &mut bzip2::Decompress,
+    input: &[u8],
+    out: &mut [u8],
+) -> (Result<bzip2::Status, bzip2::Error>, usize, usize) {
+    let (before_in, before_out) = (data.total_in(), data.total_out());
+    let status = data.decompress(input, out);
+    let taken = (data.total_in() - before_in) as usize;
+    let given = (data.total_out() - before_out) as usize;
+    (status, taken, given)
 }
 
 /// Where `ZstdFrames::gather` found the next unit whole.

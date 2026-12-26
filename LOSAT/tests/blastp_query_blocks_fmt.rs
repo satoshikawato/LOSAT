@@ -5,9 +5,12 @@
 //! With it on, a search whose one report is
 //! outfmt 0, 5, 6, 7, 8, 9 or 12 searches its queries block by block and writes each block's report
 //! before it searches the next block: the outfmt 0 prolog and the XML header with the first block,
-//! the epilog, the XML end and outfmt 7's count of the queries with the last. A run that the
-//! block search could not report as the search of all queries does (an XML name NCBI cannot
-//! write, a `-db` definition line that does not read) takes the search of all queries. These tests compare the standard output and the standard
+//! the epilog, the XML end and outfmt 7's count of the queries with the last. A `-subject` run
+//! that the block search could not report as the search of all queries does (an XML name NCBI
+//! cannot write) takes the search of all queries; with `-db` each block's call checks the subjects
+//! it reports before its own first byte (decision X-98-1), and NCBI's failure of a later batch (a
+//! definition line that does not read) is written as the search of all queries writes it. These
+//! tests compare the standard output and the standard
 //! error (without its `[TIMING]` lines) with the search of all queries (`LOSAT_X_BPQBLOCK=0`), and
 //! count the `[TIMING] blastp_total` lines (one per search of a query set) to tell whether the
 //! blocks ran. The tests on the fixture pair (`MeenMJNV.faa` against `MejoMJNV.faa`) search four
@@ -24,8 +27,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+mod manifest_support;
 mod reach_support;
 mod temp_support;
+use manifest_support::{frozen_stderr, frozen_stdout, manifest_row, row_run};
 use temp_support::TempPath;
 use temp_support::{empty_home, InLosatWords};
 
@@ -221,6 +226,11 @@ fn os(args: &[OsString]) -> Vec<&OsStr> {
 /// A protein database of the subject proteome, made with `losat makeblastdb` in a directory of the
 /// test (`tag` names it); returns the database name.
 fn subject_database(tag: &str) -> PathBuf {
+    subject_database_with(tag, &[])
+}
+
+/// [`subject_database`] made with the further `makeblastdb` options `options`.
+fn subject_database_with(tag: &str, options: &[&str]) -> PathBuf {
     let dir =
         std::env::temp_dir().join(format!("losat-bpqblockfmt-db-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -230,6 +240,7 @@ fn subject_database(tag: &str) -> PathBuf {
         .arg("-in")
         .arg(fixture("MejoMJNV.faa"))
         .args(["-dbtype", "prot"])
+        .args(options)
         .arg("-out")
         .arg(&name)
         .output()
@@ -857,12 +868,11 @@ fn xml_titles_that_ncbi_cannot_make_leave_the_search_of_all_queries() {
 // NCBI's 803.7 posts of the prefetch's load and of the Hit's read, line RG-KB 9b-2, which
 // `the_frozen_ncbi_rows_of_titles_outside_the_printable_range_are_written_with_blocks_on` checks
 // against NCBI's bytes; outfmt 8 those of its Seq-aligns, 9(b)) and on one without (all complete):
-// the block search is not used, and the run ends as the search of all queries does.
-// One case per path (CI time): with hits outfmt 5 and 8 (one check, `x_titles_read_allow_blocks`)
-// and 15 (the titles with the taxids, `x_titles_taxids_allow_blocks`), without hits 8 and 16; both
-// checks are unit tests at one and four threads (`database.rs`).
+// the blocks write the bytes of the search of all queries, the posts once, from the block that
+// reports the subject (decision X-98-1: no check of the whole database before the first block).
+// One case per path (CI time): with hits outfmt 5, 8 and 15, without hits 8 and 16.
 #[test]
-fn a_database_title_outside_the_printable_range_leaves_the_search_of_all_queries() {
+fn a_database_title_outside_the_printable_range_is_written_in_blocks_as_in_one_search() {
     let dir = std::env::temp_dir().join(format!("losat-bpqblockfmt-dbt-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let query = queries(&dir);
@@ -955,7 +965,7 @@ fn a_database_title_outside_the_printable_range_leaves_the_search_of_all_queries
                 &[BATCH, ("LOSAT_X_BPQBLOCK", "1")],
                 &os(&fmt),
             );
-            assert_same_outcome(&run, &reference, false, &what);
+            assert_same_outcome(&run, &reference, true, &what);
         }
     }
     std::fs::remove_dir_all(&dir).unwrap();
@@ -1293,12 +1303,11 @@ fn the_frozen_rows_of_a_database_length_of_0_are_written_by_blocks() {
 }
 
 // `-db` with a stored title of punctuation (`, ,`) on a subject with hits: outfmt 6 cannot make the
-// tabular id NCBI writes from it and refuses, so it leaves the blocks (`x_titles_allow_blocks`);
-// outfmt 8, 9, 12 and 5 write no id, so they run in blocks (`x_titles_read_allow_blocks`) and write
-// the bytes of the search of all queries, as do 15 and 16 (`x_titles_taxids_allow_blocks`). One
-// case per path (CI time); the checks' thread counts are unit tests in `database.rs`.
+// tabular id NCBI writes from it and refuses in the block that reports it, after the rows of the
+// blocks before (decision X-98-1); outfmt 8, 9, 12 and 5 write no id and write the bytes of the
+// search of all queries in blocks, as do 15 and 16. One case per path (CI time).
 #[test]
-fn a_punctuation_database_title_stops_outfmt_6_blocks_but_not_the_others() {
+fn a_punctuation_database_title_refuses_outfmt_6_in_its_block_but_not_the_others() {
     let dir = std::env::temp_dir().join(format!("losat-bpqblockfmt-punct-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let query = queries(&dir);
@@ -1311,7 +1320,7 @@ fn a_punctuation_database_title_stops_outfmt_6_blocks_but_not_the_others() {
         &os(&outfmt("6")),
     );
     let rows = String::from_utf8(rows.stdout).unwrap();
-    let (hit, _) = subject_first_hit_late(&query, &rows);
+    let (hit, number) = subject_first_hit_late(&query, &rows);
     let subjects = std::fs::read_to_string(&fasta).unwrap();
     let defline = subjects
         .lines()
@@ -1356,7 +1365,66 @@ fn a_punctuation_database_title_stops_outfmt_6_blocks_but_not_the_others() {
         &[BATCH, ("LOSAT_X_BPQBLOCK", "1")],
         &os(&fmt),
     );
-    assert_same_outcome(&run, &reference, false, &what);
+    // Decision X-98-1: the block that reports the subject refuses it before its own first byte,
+    // after the rows of the blocks before, with the status and the standard error of the search
+    // of all queries (each message once). Those rows are a prefix, in whole lines, of the rows of
+    // the same database with a title that makes an id (`ok`): no query before the refusing block
+    // reports the subject (`subject_first_hit_late`), so every other row is the same.
+    assert_eq!(run.code, reference.code, "{what}: the status differs");
+    assert_eq!(
+        run.stderr, reference.stderr,
+        "{what}: standard error differs"
+    );
+    assert!(run.searches > 1, "{what}: {} searches", run.searches);
+    let plain = write_file(
+        &dir,
+        "plain.faa",
+        &subjects.replacen(&defline, &format!(">{hit} ok"), 1),
+    );
+    let plain_db = dir.join("plain");
+    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
+        .arg("makeblastdb")
+        .arg("-in")
+        .arg(&plain)
+        .args(["-dbtype", "prot"])
+        .arg("-out")
+        .arg(&plain_db)
+        .output()
+        .expect("run LOSAT makeblastdb");
+    assert!(output.status.success());
+    let plain_rows = blastp(
+        &query,
+        &[OsStr::new("-db"), plain_db.as_os_str()],
+        threads,
+        &[BATCH, SWITCH_OFF],
+        &os(&fmt),
+    );
+    assert!(plain_rows.success, "{what}: {}", plain_rows.stderr);
+    // The refusing block is the batch of record `number` (BDT62584.1), which starts it (three
+    // batches of `BATCH`: BDT62581.1 | BDT62582.1, BDT62583.1 | BDT62584.1): the rows before it are
+    // those of the records before, each byte as the search of all queries writes them.
+    let before: Vec<String> = query_records()[..number - 1]
+        .iter()
+        .map(|record| record[1..].split_whitespace().next().unwrap().to_string())
+        .collect();
+    let expected: String = String::from_utf8(plain_rows.stdout.clone())
+        .unwrap()
+        .lines()
+        .filter(|row| {
+            before
+                .iter()
+                .any(|id| row.split('\t').next() == Some(id.as_str()))
+        })
+        .map(|row| format!("{row}\n"))
+        .collect();
+    assert!(
+        !expected.is_empty()
+            && run.stdout == expected.as_bytes()
+            && plain_rows.stdout.starts_with(&run.stdout)
+            && !String::from_utf8_lossy(&run.stdout).contains(&format!("\t{hit}\t")),
+        "{what}: the rows of the blocks before the refusal: {}",
+        String::from_utf8_lossy(&run.stdout)
+    );
     for (spec, threads) in [("5", 4), ("9", 1), ("16", 4)] {
         let fmt = outfmt(spec);
         let what = format!("outfmt {spec}, threads {threads}");
@@ -2228,4 +2296,585 @@ fn a_side_file_named_like_the_query_file_changes_nothing() {
     let blocks = run(&[BLOCK_80], "blocks");
     assert_same_files(&blocks, &reference, Some(true), "side file 1 is the query");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Decision X-98-1, NCBI's failure of a later batch (`ErrorAfterBatchReports`): a `-dbsize` that
+// only the last query's effective search space passes NCBI's `Int8` with (a query of three
+// copies of the others, `call_setup::overflow_failure`) fails that query's batch after the
+// reports of the batches before. The block search takes the run back to the failing block's start
+// (`BlastpDatabase::run_mark`), searches its batches before the failed one again and writes the
+// failure: the status, the report and standard error (each message once) are those of the search
+// of all queries, and the run is searched in more than one block. Outfmt 6 and 7 (whose comment
+// lines count the queries) at one thread, outfmt 7 at four.
+#[test]
+fn a_later_batch_failure_writes_the_bytes_of_the_search_of_all_queries() {
+    let dir = std::env::temp_dir().join(format!("losat-bpqblockfmt-late-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let records = query_records();
+    let letters: String = records
+        .iter()
+        .flat_map(|record| record.lines().skip(1))
+        .collect();
+    let long = format!(">long three copies\n{}\n", letters.repeat(3));
+    let query = write_file(&dir, "late.faa", &(records.concat() + &long));
+    let dbsize = (i64::MAX as f64 / (1.5 * letters.len() as f64)) as i64;
+    let db = dir.join("mejo");
+    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
+        .arg("makeblastdb")
+        .arg("-in")
+        .arg(fixture("MejoMJNV.faa"))
+        .args(["-dbtype", "prot"])
+        .arg("-out")
+        .arg(&db)
+        .output()
+        .expect("run LOSAT makeblastdb");
+    assert!(output.status.success());
+    let dbsize = OsString::from(dbsize.to_string());
+    let subject = [
+        OsStr::new("-db"),
+        db.as_os_str(),
+        OsStr::new("-dbsize"),
+        dbsize.as_os_str(),
+    ];
+    // Blocks of one batch, and of 1,200 letters, where the failing batch comes after another
+    // batch of its block, which is searched again. The batches of `BATCH` are [BDT62581.1],
+    // [BDT62582.1, BDT62583.1], [BDT62584.1] and [long] (698, 897, 944 and 7,617 letters); a block
+    // closes at the first batch end where it reaches 1,200 letters (`x_query_blocks`; its word
+    // count, of about 10,000 letters, stays below the floor of 2^22), so the blocks are the first
+    // two batches (1,595 letters) and the last two. The failed call ends before its search (an
+    // overflow of the call's setup) and writes no `blastp_total` line: the run searches three
+    // query sets in blocks of one batch (the first three batches) and two in blocks of 1,200
+    // letters (the first block, then BDT62584.1's batch again).
+    for (spec, threads, block, searches) in [
+        ("6", 1, "1", 3),
+        ("7", 1, "1", 3),
+        ("7", 4, "1", 3),
+        ("6", 1, "1200", 2),
+    ] {
+        let fmt = outfmt(spec);
+        let what = format!("outfmt {spec}, threads {threads}, blocks of {block}");
+        let reference = blastp(&query, &subject, threads, &[BATCH, SWITCH_OFF], &os(&fmt));
+        assert!(
+            !reference.success && !reference.stdout.is_empty(),
+            "{what}: the last batch fails after the reports before it: {}",
+            reference.stderr
+        );
+        let run = blastp(
+            &query,
+            &subject,
+            threads,
+            &[BATCH, ("LOSAT_X_BPQBLOCK", block)],
+            &os(&fmt),
+        );
+        assert_eq!(run.code, reference.code, "{what}: the status differs");
+        assert_same_outcome(&run, &reference, true, &what);
+        assert_eq!(run.searches, searches, "{what}: the searched query sets");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Line RG-X item BP-MANYQ-MEM: a database with parsed Seq-ids (`makeblastdb -parse_seqids`, whose
+// reports read the subjects' Seq-ids and definition lines) is searched in blocks, each block's
+// call checking the subjects it reports before its own first byte; before, such a `-db` search
+// took the search of all queries (a pass over all headers). The blocks write the bytes of the
+// search of all queries: the queries of `queries` and BDT62581.1 again last, so its subject is
+// reported in the first block and in the last; outfmt 0, 5, 7, 11, 15, 16, a custom tabular
+// report of the definition lines' fields, 13 and 14 (side files and master); one case per path
+// (CI time) in blocks of one batch or in two blocks at one or four threads, and the block search
+// at eight threads writes what it writes at one.
+#[test]
+fn a_database_with_parsed_seqids_is_searched_in_blocks_as_in_one_search() {
+    let db = subject_database_with("parsed", &["-parse_seqids"]);
+    let dir = db.parent().unwrap().to_path_buf();
+    let mut records = query_records();
+    records.push(records[0].clone());
+    let query = write_file(&dir, "again.faa", &records.concat());
+    let with_db = [OsStr::new("-db"), db.as_os_str()];
+    // (outfmt, threads, block letters)
+    let cases = [
+        ("0", 1, "1"),
+        ("0", 4, TWO_BLOCKS),
+        ("5", 4, "1"),
+        ("7", 1, TWO_BLOCKS),
+        (
+            "6 qseqid sseqid sallseqid sacc sallacc stitle salltitles evalue bitscore",
+            4,
+            "1",
+        ),
+        ("11", 1, TWO_BLOCKS),
+        ("15", 1, "1"),
+        ("16", 4, TWO_BLOCKS),
+    ];
+    for (spec, threads, letters) in cases {
+        let fmt = outfmt(spec);
+        let what = format!("parsed -db outfmt {spec} threads {threads} blocks of {letters}");
+        let reference = blastp(&query, &with_db, threads, &[BATCH, SWITCH_OFF], &os(&fmt));
+        assert!(
+            !reference.stdout.is_empty(),
+            "{what}: the fixture pair has a report"
+        );
+        assert!(
+            reference.stdout.windows(3).any(|bytes| bytes == b"BDT"),
+            "{what}: the report names the parsed Seq-ids"
+        );
+        let run = blastp(&query, &with_db, threads, &block_vars(letters), &os(&fmt));
+        assert_same(&run, &reference, true, &what);
+    }
+    let fmt = outfmt("0");
+    let one = blastp(&query, &with_db, 1, &block_vars("1"), &os(&fmt));
+    let eight = blastp(&query, &with_db, 8, &block_vars("1"), &os(&fmt));
+    assert_same(
+        &eight,
+        &one,
+        false,
+        "parsed -db outfmt 0 in blocks: 8 threads",
+    );
+    for spec in ["13", "14"] {
+        let run = |vars: &[(&str, &str)], at: &str| {
+            let at = dir.join(format!("files{spec}{at}"));
+            files_run(&query, &with_db, 1, vars, spec, &at, &[], NO_PREPARE)
+        };
+        let reference = run(&[BATCH, SWITCH_OFF], "ref");
+        assert!(reference.0.success, "{}", reference.0.stderr);
+        let blocks = run(&block_vars("1"), "blocks");
+        let what = format!("parsed -db outfmt {spec}");
+        assert_same_files(&blocks, &reference, Some(true), &what);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// A `-parse_deflines` self-search of a database with parsed Seq-ids: the queries are the first six
+// records of the database's own FASTA, so each query's parsed Seq-id is a reported subject's (the
+// queries' ids that the reports and their checks read, `refuse_display_ids_of_queries`), in blocks
+// of one batch as in one search; outfmt 0, 5, 6 and a custom outfmt 7 of the query's and the
+// subject's ids, at one and four threads.
+#[test]
+fn a_parse_deflines_self_search_of_a_parsed_database_is_searched_in_blocks_as_in_one_search() {
+    let db = subject_database_with("self", &["-parse_seqids"]);
+    let dir = db.parent().unwrap().to_path_buf();
+    let text = std::fs::read_to_string(fixture("MejoMJNV.faa")).unwrap();
+    let records: String = text
+        .split('>')
+        .filter(|record| !record.is_empty())
+        .take(6)
+        .map(|record| format!(">{record}"))
+        .collect();
+    let query = write_file(&dir, "self.faa", &records);
+    let with_db = [OsStr::new("-db"), db.as_os_str()];
+    for (spec, threads) in [
+        ("0", 1),
+        ("5", 4),
+        ("6", 1),
+        ("7 qseqid qacc sseqid sacc evalue bitscore", 4),
+    ] {
+        let mut args = outfmt(spec).to_vec();
+        args.push(OsString::from("-parse_deflines"));
+        let what = format!("-parse_deflines self-search outfmt {spec} threads {threads}");
+        let reference = blastp(&query, &with_db, threads, &[BATCH, SWITCH_OFF], &os(&args));
+        assert!(
+            !reference.stdout.is_empty(),
+            "{what}: every query hits itself"
+        );
+        let run = blastp(&query, &with_db, threads, &block_vars("1"), &os(&args));
+        assert_same(&run, &reference, true, &what);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Line RG-X item BP-MANYQ-MEM (audit of PR #2201, 2026-12-23, "blastp-fast with parsed Seq-ids"):
+// `-task blastp-fast` at word sizes 5, 6 and 7 with a database of parsed Seq-ids, searched in
+// blocks, writes the bytes of the search of all queries: a self-search of the first nine records
+// of the database's FASTA (one batch each, `BATCH_SIZE=1`) in nine blocks at one thread and in two
+// blocks (of 4,000 letters: the first eight records, 6,720 letters, then the last, 926) at two;
+// outfmt 6, and outfmt 0 (its descriptions of the parsed Seq-ids) at word size 6.
+#[test]
+fn blastp_fast_with_parsed_seqids_is_searched_in_blocks_as_in_one_search() {
+    let db = subject_database_with("fast", &["-parse_seqids"]);
+    let dir = db.parent().unwrap().to_path_buf();
+    let text = std::fs::read_to_string(fixture("MejoMJNV.faa")).unwrap();
+    let records: String = text
+        .split('>')
+        .filter(|record| !record.is_empty())
+        .take(9)
+        .map(|record| format!(">{record}"))
+        .collect();
+    let query = write_file(&dir, "fast.faa", &records);
+    let with_db = [OsStr::new("-db"), db.as_os_str()];
+    const ONE_EACH: (&str, &str) = ("BATCH_SIZE", "1");
+    // (word size, outfmt, threads, block letters, blocks)
+    let cases = [
+        ("5", "6", 1, "1", 9),
+        ("5", "6", 2, "4000", 2),
+        ("6", "6", 1, "1", 9),
+        ("6", "0", 2, "4000", 2),
+        ("7", "6", 1, "1", 9),
+        ("7", "6", 2, "4000", 2),
+    ];
+    for (word_size, spec, threads, letters, blocks) in cases {
+        let mut args = outfmt(spec).to_vec();
+        args.extend(["-task", "blastp-fast", "-word_size", word_size].map(OsString::from));
+        let what = format!(
+            "blastp-fast -word_size {word_size} parsed -db outfmt {spec} threads {threads} \
+             blocks of {letters}"
+        );
+        let reference = blastp(
+            &query,
+            &with_db,
+            threads,
+            &[ONE_EACH, SWITCH_OFF],
+            &os(&args),
+        );
+        assert!(
+            reference.stdout.windows(3).any(|bytes| bytes == b"BDT"),
+            "{what}: the report names the parsed Seq-ids: {}",
+            reference.stderr
+        );
+        let run = blastp(
+            &query,
+            &with_db,
+            threads,
+            &[ONE_EACH, ("LOSAT_X_BPQBLOCK", letters)],
+            &os(&args),
+        );
+        assert_same(&run, &reference, true, &what);
+        assert_eq!(run.searches, blocks, "{what}: blocks");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A query of `tests/db_search/tchar/tc_big_p` (the audit of PR #2201, `in/a_small.faa`) whose
+/// only hit is OID 258, whose title is clean.
+const QS4: &str =
+    "IAWVNEHKHMIMYMRLIMYCDHREEMIKREYVPRCVQNECQYFDQDMSLMQQRGIEFGNIPVELPIAMTYICFDVRHNCN";
+
+// Audit A of PR #2201 (2026-12-23; exit 0 -> 1 at the defaults): with `-db tc_big_p` a block
+// reports only OID 258, whose title is clean, and a later block's batch reports OID 2, whose title
+// holds a byte 0xff (the first title that posts), and OID 258, which share slot 2 of NCBI's cache
+// of 256 released header blobs. The prefetch of the earlier block released OID 258 into that cache
+// before the first title that posts, which the model of the cache meets as the prefetch of any
+// batch (`seqdb::SeqDb::prefetch_blobs`): it is known to be held (`seqdb::BlobCache`), as in
+// the search of all queries, which ends well, as NCBI does. The blocks write its bytes: queries qs4
+// (OID 258) and qsu2 (OIDs 2 and 258) in blocks of one batch of 50 letters, outfmt 6, a custom
+// outfmt 6 of the titles and outfmt 0; and at the defaults (no variable: blocks of 50,000 letters,
+// batches of 10,000), 625 copies of qs4 (five batches, the first block) then qsu2, outfmt 6.
+#[test]
+fn a_subject_released_before_the_first_title_that_posts_is_known_to_the_blocks() {
+    let dir = std::env::temp_dir().join(format!("losat-bpqblockfmt-aud-a-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let qsu2 = format!(
+        ">qsu2 cee dee\nKMPYVDCETQYISITQHYDTPYSEPFPTTLVSTKAFCDGNFEQGKQHHWLCLEKRPPTFQLHCLYEPDLMVIGEFEVVVH\
+         {QS4}\n"
+    );
+    let small = write_file(&dir, "a_small.faa", &format!(">qs4\n{QS4}\n{qsu2}"));
+    let copies: String = (0..625).map(|copy| format!(">c{copy}\n{QS4}\n")).collect();
+    let default = write_file(&dir, "a_default.faa", &(copies + &qsu2));
+    let db = [
+        OsStr::new("-db"),
+        OsStr::new("tests/db_search/tchar/tc_big_p"),
+    ];
+    let evalue = ["-evalue", "1e-10"].map(OsString::from);
+    const BATCH_50: (&str, &str) = ("BATCH_SIZE", "50");
+    let cases: [(&Path, &str, &[(&str, &str)], &[(&str, &str)]); 4] = [
+        (
+            &small,
+            "6",
+            &[BATCH_50, ("LOSAT_X_BPQBLOCK", "1")],
+            &[BATCH_50, SWITCH_OFF],
+        ),
+        (
+            &small,
+            "6 qseqid sseqid stitle",
+            &[BATCH_50, ("LOSAT_X_BPQBLOCK", "1")],
+            &[BATCH_50, SWITCH_OFF],
+        ),
+        (
+            &small,
+            "0",
+            &[BATCH_50, ("LOSAT_X_BPQBLOCK", "1")],
+            &[BATCH_50, SWITCH_OFF],
+        ),
+        (&default, "6", &[], &[SWITCH_OFF]),
+    ];
+    for (query, spec, vars, reference_vars) in cases {
+        let mut args = outfmt(spec).to_vec();
+        args.extend(evalue.iter().cloned());
+        let what = format!("{} outfmt {spec}", query.display());
+        let reference = blastp(query, &db, 1, reference_vars, &os(&args));
+        assert!(
+            !reference.stdout.is_empty(),
+            "{what}: the queries have hits: {}",
+            reference.stderr
+        );
+        let run = blastp(query, &db, 1, vars, &os(&args));
+        assert_same(&run, &reference, true, &what);
+        assert_eq!(run.searches, 2, "{what}: blocks");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Audit B of PR #2201 (2026-12-23; a warning from a query never reached): with three databases
+// (`multidb/pa`, `ids/noacc_v5`, `t5/pdo5_same`) the prefetch of a batch fails (exit 2), and a
+// batch after it in the same block reads a UTF8String title. The failure names its batch and the
+// batch of a UTF8String read in the run's numbering (`ErrorAfterBatchReports::in_run_from`), so
+// the blocks write NCBI's messages of the queries before the failure only, as the search of all
+// queries: the status, stdout and stderr of `=0`. Queries `in/b_small.faa` of the audit, a batch
+// each, in blocks of 200 letters (two queries each), outfmt 6 and 5.
+#[test]
+fn a_failed_block_batch_writes_no_message_of_a_later_query() {
+    let dir = std::env::temp_dir().join(format!("losat-bpqblockfmt-aud-b-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    const G: &str =
+        "MWMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPCNLWICWIPKEMATPGWWNTDTLH\
+                     MSEMGLWMHKYPKCMCVMVRPTDQSLRHWKIMHDANFEKLKIFHYMVGHGRTASEG";
+    const F: &str =
+        "MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGKKVADALTNAVAHVDDMPNALSAL\
+                     SDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTPAVHASLDKFLASVSTVLTSKYR";
+    const U: &str =
+        "CFNKPDIMGHQNASQQWTCNQRLIYDMMFPYWDRQCFYQAWTSMSRYIFVGNPAVKTCVRKVRHFYKVALDRGMIWIRNMTAKSW\
+                     PLQKGQCMQENRSRSYGRATHGHCDEIENFTTYIL";
+    let query = write_file(
+        &dir,
+        "b_small.faa",
+        &format!(">g1\n{G}\n>g2\n{G}\n>f3\n{F}\n>u4\n{U}\n"),
+    );
+    let db = [
+        OsStr::new("-db"),
+        OsStr::new(
+            "tests/db_search/multidb/pa tests/db_search/ids/noacc_v5 tests/db_search/t5/pdo5_same",
+        ),
+    ];
+    const ONE_EACH: (&str, &str) = ("BATCH_SIZE", "1");
+    for spec in ["6", "5"] {
+        let mut args = outfmt(spec).to_vec();
+        args.extend(["-evalue", "1e-10"].map(OsString::from));
+        let what = format!("audit B outfmt {spec}");
+        let reference = blastp(&query, &db, 1, &[ONE_EACH, SWITCH_OFF], &os(&args));
+        assert_eq!(
+            reference.code,
+            Some(2),
+            "{what}: the prefetch fails: {}",
+            reference.stderr
+        );
+        let run = blastp(
+            &query,
+            &db,
+            1,
+            &[ONE_EACH, ("LOSAT_X_BPQBLOCK", "200")],
+            &os(&args),
+        );
+        assert_eq!(
+            run.code, reference.code,
+            "{what}: the status differs: {}",
+            run.stderr
+        );
+        assert!(run.stdout == reference.stdout, "{what}: the output differs");
+        assert_eq!(
+            run.stderr, reference.stderr,
+            "{what}: standard error differs"
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The multi-batch blastp rows (`BATCH_SIZE`) where blocks of one batch (`LOSAT_X_BPQBLOCK=1`)
+/// wrote other bytes than the search of all queries before review 1 of PR #2201 (line RG-X item
+/// BP-MANYQ-MEM, F1 and F2) or after its first fix (fix round 1, the probe on ws of f4273493cc:
+/// `db.o4b2_10.bp.pshare.6qe.b1`), and whose blocks write the bytes of the search of all queries,
+/// with their manifest files: the run record of the blocks before (NCBI's data loader `m_Ids`,
+/// outfmt 5's run scope, the loads before a prefetch stop) and the run's numbering of the found
+/// queries (X7). Every blastp row with `BATCH_SIZE` (454 at this writing) is the probe that found
+/// them; it runs on ws through `db_search_fixtures.check_row`, its debug runs being too long for CI.
+/// The last row is not of that probe: its second batch loads, after the title that posts, a subject
+/// that NCBI's data source may still hold from the first batch (`seqdb::BlobCache`).
+const PROBE_ROWS: [(&str, &str); 10] = [
+    ("blastp.hlb.tsv", "db.hlb.bp.o3.b1.0"),
+    ("blastp.hr2.tsv", "db.hr2.bp.f1.0"),
+    ("blastp.ldo.tsv", "db.ldo.bp.query2.5"),
+    ("blastp.o4b2_10.tsv", "db.o4b2_10.bp.pshare.6qe.b1"),
+    ("blastp.x7.tsv", "db.x7.bp.qid2.b1.f5.reject"),
+    ("blastp.x7.tsv", "db.x7.bp.b2.bs1.f6.reject"),
+    ("blastp.x7.tsv", "db.x7.bp.case2.b1.f6.reject"),
+    ("blastp.x7.tsv", "db.x7.bp.tax.b1.f5.reject"),
+    ("blastp.x7.tsv", "db.x7.bp.tax.n2.f5"),
+    ("blastp.tchar.tsv", "db.tchar.blastp.slot.6t"),
+];
+
+/// The rejection rows of the same probe whose blocks of one batch write, by decision X-98-1, the
+/// reports and messages of the blocks before the refusing block, where the search of all queries
+/// refuses before its first byte (review 1 of PR #2201, "X-98-1 visible change", and the rows whose
+/// refusal the first fix of F1 brought back in a later block, or the run's record of how the
+/// scopes of the blocks before find a reported subject, `BlastpDatabase::finds_after_calls`, or
+/// of what their loads gave it, `BlastpDatabase::shown_after_calls`, or of the subjects that the
+/// prefetches of the blocks before released into NCBI's cache of released blobs,
+/// `seqdb::BlobCache`), with the number of the row's query records before the refusing batch: the
+/// search of all queries of those records alone writes the blocks' reports and messages (the
+/// probe of review 2 of PR #2201, `x981.py`).
+const X_98_1_ROWS: [(&str, &str, usize); 22] = [
+    ("blastp.bptg.tsv", "db.bptg.pc.q1A.b1.reject", 1),
+    ("blastp.bptg.tsv", "db.bptg.cp.q1A.b1.reject", 1),
+    ("blastp.bptg.tsv", "db.bptg.pc.q1B.b1.reject", 1),
+    ("blastp.bptg.tsv", "db.bptg.cp.q1B.b1.reject", 1),
+    ("blastp.bptg.tsv", "db.bptg.pc.q1C.b1.reject", 1),
+    ("blastp.bptg.tsv", "db.bptg.cp.q1C.b1.reject", 1),
+    ("blastp.bptg.tsv", "db.bptg.pbc.q1B.b1.reject", 1),
+    ("blastp.hr2.tsv", "db.hr2.bp.gmi3.b1.6.reject", 2),
+    ("blastp.ldo.tsv", "db.ldo.bp.loaded.6", 1),
+    ("blastp.ldo.tsv", "db.ldo.bp.offread.6", 1),
+    ("blastp.pfb.tsv", "db.pfb.bp.h2.6.reject", 2),
+    ("blastp.pfb.tsv", "db.pfb.bp.h2ctl.6.reject", 2),
+    ("blastp.tsv", "db.tm.bp.cachegi.q2b1.6.reject", 1),
+    ("blastp.tsv", "db.tm.bp.cachegi.q2b1.lim0.6.reject", 1),
+    ("blastp.tsv", "db.tm.bp.gi21.q2b1.6.reject", 1),
+    (
+        "blastp.o4b2_10.tsv",
+        "db.o4b2_10.bp.pslotscope.b1.5.reject",
+        1,
+    ),
+    ("blastp.pfo.tsv", "db.pfo.bp.xml.scope.21.5", 1),
+    ("blastp.pfo.tsv", "db.pfo.bp.xml.held.weak.b1.5", 1),
+    ("blastp.pfo.tsv", "db.pfo.bp.xml.held.type.b1.5", 1),
+    ("blastp.tchar.tsv", "db.tchar.blastp.fam.aba.r6t", 2),
+    ("blastp.tchar.tsv", "db.tchar.blastp.h1.vol.r6t", 1),
+    ("blastp.tchar.tsv", "db.tchar.blastp.slot.r6t", 2),
+];
+
+// The rows of `PROBE_ROWS` and `X_98_1_ROWS` in blocks of one batch (`LOSAT_X_BPQBLOCK=1`) and in
+// the search of all queries (`=0`, which `db_search_fixtures.py check` compares with the rows'
+// expectations on ws), at one thread: each run exits with the row's status. A row of `PROBE_ROWS`
+// writes in blocks the stdout and stderr of the search of all queries, and a row of kind `ncbi`
+// also NCBI's frozen stdout and stderr. A row of `X_98_1_ROWS` writes in blocks the stdout of the
+// search of all queries of its query records before the refusing batch (`=0`, which ends well;
+// outfmt 5 without the XML end that the refusal leaves unwritten), and the stderr of that search
+// followed by the refusal of the search of all queries.
+#[test]
+fn blocks_of_one_batch_write_the_multi_batch_rows_as_the_search_of_all_queries() {
+    let probe = PROBE_ROWS
+        .iter()
+        .map(|&(manifest, row_id)| (manifest, row_id, None));
+    let x_98_1 = X_98_1_ROWS
+        .iter()
+        .map(|&(manifest, row_id, before)| (manifest, row_id, Some(before)));
+    let dir = std::env::temp_dir().join(format!("losat-bpqblockfmt-x981-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (manifest, row_id, x_98_1) in probe.chain(x_98_1) {
+        let row = manifest_row(manifest, row_id);
+        let all = row_run(&row, 1, &[SWITCH_OFF]);
+        let blocks = row_run(&row, 1, &[("LOSAT_X_BPQBLOCK", "1")]);
+        let stderr =
+            |run: &(Option<i32>, Vec<u8>, Vec<u8>)| String::from_utf8_lossy(&run.2).into_owned();
+        assert_eq!(all.0, Some(row.rc), "{row_id} =0: {}", stderr(&all));
+        assert_eq!(blocks.0, Some(row.rc), "{row_id} =1: {}", stderr(&blocks));
+        if let Some(before) = x_98_1 {
+            // `=0` of the query records before the refusing batch (the row's other words and
+            // variables unchanged), which ends well.
+            let records =
+                std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(&row.query)).unwrap();
+            let starts: Vec<usize> = (0..records.len())
+                .filter(|&at| records[at] == b'>' && (at == 0 || records[at - 1] == b'\n'))
+                .collect();
+            assert!(
+                starts.len() > before,
+                "{row_id}: records after the {before} before"
+            );
+            let query = dir.join(format!("{row_id}.faa"));
+            std::fs::write(&query, &records[..starts[before]]).unwrap();
+            let prefix_row = manifest_support::ManifestRow {
+                query: query.display().to_string(),
+                ..row.clone()
+            };
+            let prefix = row_run(&prefix_row, 1, &[SWITCH_OFF]);
+            assert_eq!(prefix.0, Some(0), "{row_id} =0 before: {}", stderr(&prefix));
+            assert!(!blocks.1.is_empty(), "{row_id}: the blocks before report");
+            // The refusal leaves the XML end of outfmt 5 unwritten.
+            let end: &[u8] = if row.outfmt == "5" {
+                b"\n</BlastOutput_iterations>\n</BlastOutput>\n\n"
+            } else {
+                b""
+            };
+            assert!(
+                prefix.1 == [blocks.1.as_slice(), end].concat(),
+                "{row_id}: the stdout of the blocks is not that of =0 of the {before} query \
+                 records before the refusing batch"
+            );
+            // The refusal is `=0`'s stderr from its last line that starts with `Error: `; the
+            // lines before it are the run's messages before any batch (such as the warning of a
+            // `-max_target_seqs` below 5), which the search of the records before writes first
+            // too, then the messages of their batches (such as their prefetches' taxonomy texts).
+            let refusal_at = all
+                .2
+                .windows(8)
+                .rposition(|line| line == b"\nError: ")
+                .map_or(0, |at| at + 1);
+            let (messages, refusal) = all.2.split_at(refusal_at);
+            assert!(
+                refusal.starts_with(b"Error: ")
+                    && prefix.2.starts_with(messages)
+                    && blocks.2 == [prefix.2.as_slice(), refusal].concat(),
+                "{row_id}: the stderr of the blocks is not that of =0 of the records before the \
+                 refusing batch followed by the refusal of =0: {}",
+                stderr(&blocks)
+            );
+            continue;
+        }
+        assert!(
+            blocks.1 == all.1,
+            "{row_id}: the stdout of the blocks differs from =0"
+        );
+        assert_eq!(
+            stderr(&blocks),
+            stderr(&all),
+            "{row_id}: the stderr of the blocks"
+        );
+        if row.kind == "ncbi" {
+            assert!(
+                blocks.1 == frozen_stdout(&row),
+                "{row_id}: the frozen NCBI stdout"
+            );
+            assert_eq!(
+                stderr(&blocks),
+                String::from_utf8_lossy(&frozen_stderr(&row)),
+                "{row_id}: the frozen NCBI stderr"
+            );
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// The NCBI-frozen rows `db.hr2.bp.f1.big.{0,5,6}` (`tests/db_search_manifest/blastp.hr2.tsv`, PR
+// #2201 review 1 F1): the pcnc case of `db.hr2.bp.f1.*` (`tests/db_search/pcnc/README.md`) at the
+// default `BATCH_SIZE` and query block size, which search `qbig.faa` (63,160 letters) in two blocks
+// of 50,000 letters: qX's batch in the second block reports X, whose Seq-align id NCBI's places
+// give to H through the data loader's `m_Ids`, where qH's batch in the first block registered it.
+// At one and four threads each run searches two query sets (`[TIMING] blastp_total` lines) and
+// writes NCBI's frozen stdout and stderr (without the `[TIMING]` lines).
+#[test]
+fn the_second_default_block_holds_the_loaders_ids_of_the_first() {
+    for format in ["0", "5", "6"] {
+        let row = manifest_row("blastp.hr2.tsv", &format!("db.hr2.bp.f1.big.{format}"));
+        let row_id = &row.row_id;
+        for threads in THREADS {
+            let run = row_run(&row, threads as usize, &[("LOSAT_TIMING", "1")]);
+            let all = String::from_utf8_lossy(&run.2).into_owned();
+            let searches = all
+                .lines()
+                .filter(|line| line.starts_with("[TIMING] blastp_total:"))
+                .count();
+            let stderr: String = all
+                .split_inclusive('\n')
+                .filter(|line| !line.starts_with("[TIMING]"))
+                .collect();
+            let what = format!("{row_id} threads {threads}");
+            assert_eq!(run.0, Some(row.rc), "{what}: {stderr}");
+            assert_eq!(searches, 2, "{what}: {searches} searches, not two blocks");
+            assert!(
+                run.1 == frozen_stdout(&row),
+                "{what}: the frozen NCBI stdout"
+            );
+            assert_eq!(
+                stderr,
+                String::from_utf8_lossy(&frozen_stderr(&row)),
+                "{what}: the frozen NCBI stderr"
+            );
+        }
+    }
 }

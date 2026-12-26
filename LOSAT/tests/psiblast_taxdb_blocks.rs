@@ -1,10 +1,10 @@
 //! psiblast's search in blocks of query batches (`LOSAT_X_BPQBLOCK`, on by default) of a database
 //! with a taxonomy database on `BLASTDB` (line DBID P1). psiblast's batches of one query each
 //! prefetch their subjects, which looks their taxids up there (`ListedTitles::prefetch_messages`):
-//! the checks before the first block also read every sequence's taxid and ask whether a lookup can
-//! be refused (`x_titles_allow_blocks`), so that a refusal in a later block comes where the search
-//! of all queries puts it (after the reports of the batches before, line DBID item rf-1); where none
-//! can be, the blocks write the messages of the search of all queries. `tests/db_search/tm_psi_u`
+//! each block's call looks up the taxids of the subjects it reports before its own first byte, so
+//! that a refusal in a later block comes after the reports of the blocks before (decision X-98-1;
+//! where NCBI fails a batch, after the reports of the batches before, line DBID item rf-1), and the
+//! blocks write the messages of the search of all queries. `tests/db_search/tm_psi_u`
 //! is a database without parsed Seq-ids (the block search's) of the 8 subjects of `tm_psi`, all
 //! with taxid 9606 (`tests/db_search/README.md`).
 //!

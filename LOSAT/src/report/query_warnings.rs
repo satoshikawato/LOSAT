@@ -384,6 +384,17 @@ impl LoadTexts {
         *self.pending.lock().expect("the texts of the loads") = PendingTexts::default();
     }
 
+    /// The texts left out at a query block's start (`TaxdbRun::mark`), to which
+    /// [`LoadTexts::restore`] returns.
+    pub fn mark(&self) -> LoadTextsMark {
+        LoadTextsMark(self.pending.lock().expect("the texts of the loads").clone())
+    }
+
+    /// Back to the texts left out at `mark` ([`LoadTexts::mark`]).
+    pub fn restore(&self, mark: LoadTextsMark) {
+        *self.pending.lock().expect("the texts of the loads") = mark.0;
+    }
+
     /// Whether no text is left out.
     pub fn is_empty(&self) -> bool {
         self.pending
@@ -443,7 +454,11 @@ impl LoadTexts {
     }
 }
 
-#[derive(Debug, Default)]
+/// The texts that the loads left out at a query block's start ([`LoadTexts::mark`]).
+#[derive(Debug)]
+pub struct LoadTextsMark(PendingTexts);
+
+#[derive(Clone, Debug, Default)]
 struct PendingTexts {
     /// NCBI's warning of a UTF8String header that a left-out load's lookup read (`ReadLoad::lead`).
     utf8: Vec<u8>,

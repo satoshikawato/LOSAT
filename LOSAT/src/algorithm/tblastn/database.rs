@@ -656,9 +656,8 @@ pub(super) struct CallReads<'a> {
     /// their posts (`titles`), held as `titled` holds a batch's: raised where the run reaches
     /// the batch (`take_title_posts`).
     failed_titled: std::sync::Mutex<Option<(usize, Result<crate::report::diag_log::Posts>)>>,
-    /// Whether each batch's prefetch loads its subjects where LOSAT writes the call's reads of
-    /// their titles (`shared::TitleReads::Prefetched`; `titles`).
-    title_prefetch: bool,
+    /// What the call's reports read of the subjects' titles (`titles`).
+    title_reads: shared::TitleReads,
     /// The check of each batch's prefetch loads among the posts of its titles, by the batch's
     /// first query (`shared::TitleLoads`, `titles`), asked as the batch's prefetch begins
     /// (`ask_title_loads`).
@@ -689,7 +688,7 @@ impl<'a> CallReads<'a> {
             utf8: shared::CallUtf8::default(),
             titled: Default::default(),
             failed_titled: Default::default(),
-            title_prefetch: prefetch.shown.titles == shared::TitleReads::Prefetched,
+            title_reads: prefetch.shown.titles,
             title_loads: Default::default(),
         }
     }
@@ -816,7 +815,14 @@ impl<'a> CallReads<'a> {
             .map(|note| note.at);
         let aligned = drop_unaligned(database, hitlists);
         let earlier = shared::EarlierUtf8::of_batch(range.start, fetched, aligned);
-        let read = read_titles(database, hitlists, range.start, earlier, titles);
+        let mut subjects = shared::BatchSubjects::default();
+        let read = read_titles(
+            database,
+            hitlists,
+            range.start,
+            earlier,
+            (titles, &mut subjects),
+        );
         self.utf8.note(
             range.start,
             shared::Utf8Read::of_read(&read, Option::as_ref),
@@ -840,7 +846,7 @@ impl<'a> CallReads<'a> {
                     &database.db,
                     aligned,
                     utf8,
-                    self.title_prefetch,
+                    (self.title_reads, subjects.listed()),
                     PROGRAM,
                 ) {
                     Ok((posts, loads)) => (Ok(posts), loads),
@@ -1009,21 +1015,24 @@ pub(super) fn drop_unaligned(
 /// index of the batch's first query. A reader error of NCBI's own is an `ErrorAfterBatchReports` (it
 /// fails the batch); LOSAT's refusals are errors of their own. The first read of a record with a
 /// UTF8String where a VisibleString is expected (`shared::HeaderReader::first_utf8`) is returned:
-/// NCBI posts its warning there. `one_by_one`: the reports may read the reported sequences one by
-/// one (`shared::HeaderReader::new`).
+/// NCBI posts its warning there. The batch's `subjects` with a Seq-align are listed, each once
+/// (`shared::BatchSubjects`, for its prefetch; a subject whose HSPs all have score 0 is read here
+/// and has none).
 pub(super) fn read_titles(
     database: &TblastnDatabase,
     hitlists: &[KappaResultHitList],
     first_query: usize,
     earlier: shared::EarlierUtf8,
-    titles: &mut DatabaseTitles,
+    (titles, subjects): (&mut DatabaseTitles, &mut shared::BatchSubjects),
 ) -> Result<Option<shared::Utf8Read>> {
     let headers = shared::HeaderReader::new(&database.db, database.taxdb.unrecorded_calls());
     headers.note_earlier(earlier);
     for (index, hitlist) in hitlists.iter().enumerate() {
         for list in hitlist.lists() {
             let ordinal = u32::try_from(list.oid).context("negative TBLASTN subject OID")?;
-            if titles.contains_key(&ordinal) {
+            if !subjects.unlisted_read(ordinal, || list.has_seqalign())
+                || titles.contains_key(&ordinal)
+            {
                 continue;
             }
             let title = shared::read_header(&headers, ordinal, first_query + index, PROGRAM)?;
@@ -1194,7 +1203,7 @@ pub(super) fn prefetch_stop(
         list.hsps
             .hsps
             .iter()
-            .filter(|linked| linked.hsp.score != 0)
+            .filter(|linked| crate::core::blast_hits::has_seqalign(linked.hsp.score))
             .count()
     };
     let prefetch = shared::BatchPrefetch::at(
@@ -1559,9 +1568,16 @@ fn parsed_shown(
             && !shared::prefetch_always_off_at(format, limit),
         titles: shared::TitleReads::of_outfmts(
             crate::report::archive::options::RequestKind::Tblastn,
-            formats
-                .iter()
-                .map(|format| super::stage_e_report::format_number(format.outfmt)),
+            formats.iter().map(|format| {
+                let spec = super::tabular::tabular_spec(format.outfmt);
+                (
+                    super::stage_e_report::format_number(format.outfmt),
+                    shared::rows_load_subject(
+                        spec.as_ref(),
+                        crate::blastinput::app::Program::Tblastn,
+                    ),
+                )
+            }),
             limit,
         ),
     }

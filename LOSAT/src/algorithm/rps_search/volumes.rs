@@ -425,7 +425,7 @@ impl RpsUnit {
     /// query (`CLocalBlast::Run`'s `CheckInternalData` before it): rpstblastn checks it at the
     /// first such batch that searches the unit (`search_window`). rpsblast refuses it once before
     /// any output where a query of the call is valid, by the setup's count, which is the first
-    /// unit's, the one that can count 0 (`blastp::blast_engine::call_setup::setup_count_refused`;
+    /// unit's, the one that can count 0 (`common::database::setup_count_refused`;
     /// review C of D1a-4, MF1 and N2; review D, N2).
     pub(crate) fn check_setup_count(&self, gumbel: bool, program: &str) -> Result<()> {
         crate::algorithm::common::database::check_setup_count(

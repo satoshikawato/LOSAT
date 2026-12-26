@@ -18,15 +18,26 @@
 //! (`XLookupAhead::run_block`); block i + 1's search then takes the values instead of computing them.
 //!
 //! Item SC2d: blastp-fast's flat table is built ahead in two phases via the 4-byte-per-append
-//! record fill in parts (`x_bp_compressed_block_pass1` + `x_bp_compressed_block_finish`):
-//! 1. Phase 1 starts when block i's table is ready (`lookup_ready`), overlapping with block i's
-//!    preliminary scan: it encodes block i + 1's query frames, runs its Karlin tasks and Pass 1
-//!    record fill (closing at an NCBI batch boundary without pre-counting), holding only ~4 B per
-//!    append plus kept `XSegmentPool` buffers without touching `XFlatSpare`.
-//! 2. Phase 2 starts after block i's preliminary stage (`after_prelim`): block i's thread returns
-//!    its flat table's vectors (`starts`, `hits`, `pv`) to `x_bp_lookup_spare` (`XFlatSpare::give`)
-//!    and hands off to Pass 2/3 (`x_bp_compressed_block_finish`), which recycles `XFlatSpare` and
-//!    runs beside block i's redo tail, traceback and report formatting.
+//! record fill in parts (`x_bp_compressed_block_pass1` + `x_bp_compressed_block_finish`), both
+//! after block i's preliminary stage (`after_prelim`), in one task beside block i's redo tail,
+//! traceback and report formatting:
+//! 1. Block i's thread returns its flat table's vectors (`starts`, `hits`, `pv`) to
+//!    `x_bp_lookup_spare` (`XFlatSpare::give`), lending the table's hits to the records
+//!    (`XDeadHits`), and starts Phase 1: it encodes block i + 1's query frames, runs its Karlin
+//!    tasks and Pass 1 record fill (closing at an NCBI batch boundary without pre-counting),
+//!    holding ~4 B per append plus kept `XSegmentPool` buffers.
+//! 2. Phase 2 (Pass 2/3, `x_bp_compressed_block_finish`) follows in the same task and recycles
+//!    `XFlatSpare`; where the next table's hits must grow past the room given back (below
+//!    `X_MAPPED_BYTES`), it runs on block i's thread after block i's search, which grows them on
+//!    the main thread's heap (`x_run_with_two_phase_ahead`).
+//!
+//! Phase 1 does not start at block i's table (`lookup_ready`, as before 2026-12-23): its records
+//! (4 B per append, about 15 MB for each of the three blocks below) were then held through block
+//! i's whole preliminary scan, on top of block i's table and the scan's state. At blastp-fast's
+//! default sizes on swissprot (300 queries, three blocks, 8 threads; local release builds without
+//! LTO, three runs each) the peak RSS was 83-87 MB that way and 68-69 MB with both phases after the
+//! preliminary stage (line RG-X, PR #2201), below the 80-81 MB of `LOSAT_X_BPLKPAHEAD=0`, whose
+//! inline build holds the records and the new table at once without the lent hits.
 //!
 //! Where a searched batch of block i is split, block i's last table is that of the batch's last
 //! query chunk (`XAheadBlock::x_last_table`), which starts Phase 1 and Phase 2 for block i + 1.
@@ -102,10 +113,11 @@
 //! Memory: for exact blastp two tables are alive at once (block i's, which its search scans, and
 //! block i + 1's), so the peak holds one more table's backbone (0.44 MiB), overflow (about 7-8 MiB
 //! at `LOSAT_X_BPQBLOCK=50000`) and PV array (3.5 KiB), plus block i + 1's query frames and
-//! contexts. For blastp-fast (item SC2d) block i + 1's Phase 1 overlaps with block i's preliminary
-//! stage holding only 4 B per append (reusing `x_bp_segments`), and Phase 2 starts only after block
-//! i's thread gives its flat table's vectors (`starts`, `hits`, `pv`) back to `x_bp_lookup_spare`,
-//! so only one flat table is alive at once while recycling both table vectors and record buffers.
+//! contexts. For blastp-fast (item SC2d) block i + 1's build starts only after block i's thread
+//! gives its flat table's vectors (`starts`, `hits`, `pv`) back to `x_bp_lookup_spare`, so neither
+//! its records (4 B per append, reusing `x_bp_segments`, paid for by the lent hits) nor its table is
+//! alive during block i's preliminary scan, and only one flat table is alive at once while
+//! recycling both table vectors and record buffers.
 //! For exact blastp, all of the table's
 //! vectors are allocated by the block search's thread (`XAaSpares::x_make_room` when block i's
 //! table is ready, with the zero hits `XCell::PAD_HITS`; each block's table is given back at the
@@ -120,8 +132,8 @@
 //! `values_built_ahead_are_the_values_the_block_builds_itself` (exact blastp: a block's values
 //! built ahead and inline), `blocks_closed_in_the_build_hold_the_values_each_block_builds_itself`
 //! (blastp-fast: the blocks of `run_compressed_blocks`) and
-//! `values_built_in_two_phases_in_each_order_are_the_values_the_block_builds_itself` (blastp-fast:
-//! the block's table back after Phase 1 ended, while it runs and before it starts) compare the
+//! `values_built_in_two_phases_are_the_values_the_block_builds_itself` (blastp-fast: the block's
+//! table given back starts both phases, Phase 2 after the block's search) compare the
 //! query frames, the table and the contexts (the Karlin blocks bit for bit).
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-276
@@ -137,11 +149,6 @@ use crate::cli::NativeError;
 ))]
 use crate::utils::x_mapped::X_MAPPED_BYTES;
 use std::cell::Cell;
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
-use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 #[cfg(all(
@@ -155,11 +162,6 @@ use crate::algorithm::blastp::args::{BlastpLookupTableType, ResolvedBlastpArgs};
 use crate::algorithm::blastp::x_query_blocks::{
     x_bp_aa_block_spare, x_bp_aa_spares, x_bp_lkreuse, x_bp_lookup_spare, XLookupFlat, XLookupFor,
 };
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
-use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::x_ensure_hits_room;
 use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
     x_bp_build_compressed_block, x_bp_compressed_block_finish, x_bp_compressed_block_pass1,
     x_bpclut_on, XBlockCarry, XCompressedBlockPass1, XCompressedLookup, XFlatCompressedLookup,
@@ -325,8 +327,8 @@ impl<'a> XAheadBlock<'a> {
     /// What the search of the block's last table gets where that table is not the block's own: the
     /// last query chunk of a split batch of the block (`search_split_query_batches`), whose table is
     /// ready after the block's scan and the other chunks' builds. Where the next block's build takes
-    /// the vectors of the block's last table (blastp-fast's flat table in two parts, item SC2d): the
-    /// start of that build (`lookup_ready`) and its second part's vectors (`after_prelim`). Exact
+    /// the vectors of the block's last table (blastp-fast's flat table, item SC2d): those vectors
+    /// after the chunk's preliminary stage (`after_prelim`), which start that build. Exact
     /// blastp's build ahead takes vectors sized on the block's own table (`x_make_room`, of the
     /// block's width of hits, which a chunk's table does not have): the block's own table starts it
     /// (`x_starts_at_own_table`), and the chunk gets nothing. Nothing built ahead.
@@ -334,7 +336,7 @@ impl<'a> XAheadBlock<'a> {
         XAheadBlock {
             prebuilt: None,
             counted_prebuilt: false,
-            start_next: self.after_prelim_flat.and(self.start_next),
+            start_next: None,
             after_prelim_flat: self.after_prelim_flat,
             table_taken_later: self.table_taken_later,
         }
@@ -428,205 +430,104 @@ fn x_built_of<V>(outcome: std::thread::Result<Option<V>>) -> XBuilt<V> {
     }
 }
 
-// No NCBI counterpart: scheduling only (module header: why the scope cannot deadlock); it changes no
-// value NCBI computes.
-/// Lock-only handoff state between Phase 1 (4 B record pass during block i's preliminary scan) and
-/// Phase 2 (Pass 2/3 recycling `XFlatSpare` after block i's preliminary scan). Zero blocking waits
-/// inside spawned tasks: whichever side finishes second launches Phase 2.
+// No NCBI counterpart: hands over the outcome of a build ahead (module header); it changes no value
+// NCBI computes.
+/// The outcome of a build ahead in two phases from Phase 1's outcome (`outcome`, under
+/// `catch_unwind`): Phase 2's on Phase 1's values; none where Phase 1 gave none; Phase 1's panic.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-enum XPhase2Hand<P> {
-    NotStarted,
-    Running,
-    Pass1Done(std::thread::Result<Option<P>>),
-    PrelimDone,
-    Done,
+fn x_built_of_phases<P, V>(
+    outcome: std::thread::Result<Option<P>>,
+    phase2: impl FnOnce(P) -> Option<V>,
+) -> XBuilt<V> {
+    match outcome {
+        Ok(Some(prepared)) => x_built_of(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+            move || phase2(prepared),
+        ))),
+        Ok(None) => XBuilt::Dropped,
+        Err(payload) => XBuilt::Panicked(payload),
+    }
 }
 
 // No NCBI counterpart: scheduling only (module header: why the scope cannot deadlock); it changes no
 // value NCBI computes.
-/// Two-phase build-ahead scheduling for compressed-table blocks inside one `rayon::in_place_scope`:
-/// `start_phase1` spawns `phase1` (4 B record Pass 1 + Karlin, touching neither `XFlatSpare` nor
-/// block i's table); `start_phase2` signals that block i has returned its flat table to
-/// `XFlatSpare`, launching `phase2` as soon as `phase1` is ready (or letting `phase1`'s task run
-/// `phase2` directly when `phase1` finishes after `prelim`). If `run` succeeds without invoking
-/// `start_phase2` (e.g. a reference fallback table) after `phase1` completed, `phase2` runs once
-/// the scope exits so no prepared block is lost.
+/// The scheduling of `XLookupAhead::run_compressed_block` (item SC2d): runs `run` on this thread
+/// inside a `rayon::in_place_scope` of the current pool, giving it `give`, which `run` calls on this
+/// thread after the block's preliminary stage with the block's flat table, the block's last table
+/// (`XAheadBlock::after_prelim`). The first call gives the table's vectors to `x_bp_lookup_spare`,
+/// lending its hits to the records (`XDeadHits`), and spawns one task of the scope that runs `phase1`
+/// (query frames, Karlin tasks, 4 B record Pass 1) and then `phase2` (Pass 2/3 on the spare's
+/// vectors) on Phase 1's values. Where the next table's hits (`next_hits_of`) pass the room of the
+/// table given back while their own room (1.25 times them, 4 bytes each) stays below
+/// `X_MAPPED_BYTES`, Phase 2 runs on this thread once `run` has returned (it grows the hits there:
+/// the main thread's heap, not a pool thread's glibc arena, `x_bp_compressed_block_finish`). A later
+/// call (none in the block loop: a block has one last table) drops its table. Returns `run`'s result
+/// and, once every task of the scope has ended, the build's outcome: its values, none, or the panic
+/// of either phase (caught; `None` where `give` was not called, or where `run` failed while Phase 2
+/// waited for it).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-#[allow(clippy::too_many_arguments)]
-fn x_run_with_two_phase_ahead<P: Send, V: Send, R>(
+fn x_run_with_two_phase_ahead<P: Send, V: Send, R, F2: FnOnce(P) -> Option<V> + Send>(
     pool: &SearchPool<'_>,
-    largest_hits: &Cell<usize>,
     next_hits_of: fn(&P) -> usize,
     phase1: impl FnOnce() -> Option<P> + Send,
-    phase2: impl FnOnce(P) -> Option<V> + Send,
-    run: impl FnOnce(&dyn Fn(), &dyn Fn(XFlatCompressedLookup)) -> anyhow::Result<R>,
+    phase2: F2,
+    run: impl FnOnce(&dyn Fn(XFlatCompressedLookup)) -> anyhow::Result<R>,
 ) -> (anyhow::Result<R>, Option<XBuilt<V>>) {
-    let hand: Mutex<XPhase2Hand<P>> = Mutex::new(XPhase2Hand::NotStarted);
-    let phase2_slot: Mutex<Option<_>> = Mutex::new(Some(phase2));
+    type Waiting<P, F2> = (std::thread::Result<Option<P>>, F2);
     let built: Mutex<Option<XBuilt<V>>> = Mutex::new(None);
-    let run_finish = |outcome: std::thread::Result<Option<P>>| {
-        let final_outcome = match outcome {
-            Ok(Some(prep)) => {
-                if let Some(f2) = phase2_slot
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .take()
-                {
-                    x_built_of(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-                        move || f2(prep),
-                    )))
-                } else {
-                    XBuilt::Dropped
-                }
-            }
-            Ok(None) => XBuilt::Dropped,
-            Err(payload) => XBuilt::Panicked(payload),
-        };
-        *built.lock().unwrap_or_else(PoisonError::into_inner) = Some(final_outcome);
-    };
-    let spare_hits_cap = AtomicUsize::new(0);
-    let needs_main_hits_grow = |outcome: &std::thread::Result<Option<P>>| -> bool {
-        outcome
-            .as_ref()
-            .ok()
-            .and_then(|o| o.as_ref())
-            .is_some_and(|p| {
-                let next_hits = next_hits_of(p);
-                let cap = next_hits.saturating_add(next_hits / 4);
-                next_hits > spare_hits_cap.load(Ordering::Acquire)
-                    && cap.saturating_mul(std::mem::size_of::<i32>()) < X_MAPPED_BYTES
-            })
-    };
-    // The hits are lent to the next block's Pass 1 (`XDeadHits`, the block search's lender), whether
-    // its records are complete or not: its records pay for each fresh page they write with one page
-    // of them, and its partition pays for each hits page it faults with one read record page, so a
-    // page is returned only to pay for one that must be faulted.
-    let give_table = |mut table: XFlatCompressedLookup, next_hits: usize| {
-        let seen = next_hits.max(table.hits.len());
-        largest_hits.set(largest_hits.get().max(seen));
-        x_ensure_hits_room(&mut table, next_hits);
-        spare_hits_cap.store(table.hits.capacity(), Ordering::Release);
-        if let Some(spare) = x_bp_lookup_spare(pool) {
-            let dead = crate::algorithm::blastp::x_query_blocks::x_bp_segments(pool)
-                .map(|segments| &segments.dead);
-            if let Some(dead) = dead {
-                dead.lend(&table.hits);
-            }
-            spare.give(table, dead);
-        }
-    };
+    let waiting: Mutex<Option<Waiting<P, F2>>> = Mutex::new(None);
     let result = rayon::in_place_scope(|scope| {
-        let phase1_cell = Cell::new(Some(phase1));
-        let hand_ref = &hand;
-        let run_finish_ref = &run_finish;
-        let needs_main_ref = &needs_main_hits_grow;
-        let start_phase1 = || {
-            if let Some(f1) = phase1_cell.take() {
-                {
-                    let mut guard = hand_ref.lock().unwrap_or_else(PoisonError::into_inner);
-                    if matches!(*guard, XPhase2Hand::NotStarted) {
-                        *guard = XPhase2Hand::Running;
-                    }
-                }
-                scope.spawn(move |_| {
-                    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f1));
-                    let run_now = {
-                        let mut guard = hand_ref.lock().unwrap_or_else(PoisonError::into_inner);
-                        match std::mem::replace(&mut *guard, XPhase2Hand::Done) {
-                            XPhase2Hand::PrelimDone if !needs_main_ref(&outcome) => true,
-                            _ => {
-                                *guard = XPhase2Hand::Pass1Done(outcome);
-                                return;
-                            }
-                        }
-                    };
-                    if run_now {
-                        run_finish_ref(outcome);
-                    }
-                });
-            }
-        };
-        let start_phase2 = |table: XFlatCompressedLookup| {
-            if let Some(f1) = phase1_cell.take() {
-                give_table(table, 0);
-                *hand_ref.lock().unwrap_or_else(PoisonError::into_inner) = XPhase2Hand::Done;
-                scope.spawn(move |_| {
-                    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f1));
-                    if needs_main_ref(&outcome) {
-                        *hand_ref.lock().unwrap_or_else(PoisonError::into_inner) =
-                            XPhase2Hand::Pass1Done(outcome);
-                    } else {
-                        run_finish_ref(outcome);
-                    }
-                });
+        let phases = Cell::new(Some((phase1, phase2)));
+        let (built, waiting) = (&built, &waiting);
+        let give = |table: XFlatCompressedLookup| {
+            let Some((phase1, phase2)) = phases.take() else {
                 return;
-            }
-            let ready = {
-                let mut guard = hand_ref.lock().unwrap_or_else(PoisonError::into_inner);
-                if matches!(*guard, XPhase2Hand::Pass1Done(_)) {
-                    match std::mem::replace(&mut *guard, XPhase2Hand::Done) {
-                        XPhase2Hand::Pass1Done(outcome) => Some(outcome),
-                        _ => None,
-                    }
-                } else {
-                    None
-                }
             };
-            if let Some(outcome) = ready {
-                let next_hits = outcome
+            let room = table.hits.capacity();
+            if let Some(spare) = x_bp_lookup_spare(pool) {
+                let dead = crate::algorithm::blastp::x_query_blocks::x_bp_segments(pool)
+                    .map(|segments| &segments.dead);
+                if let Some(dead) = dead {
+                    dead.lend(&table.hits);
+                }
+                spare.give(table, dead);
+            }
+            scope.spawn(move |_| {
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(phase1));
+                let grows_here = outcome
                     .as_ref()
                     .ok()
-                    .and_then(|o| o.as_ref())
-                    .map_or(0, next_hits_of);
-                give_table(table, next_hits);
-                scope.spawn(move |_| {
-                    run_finish_ref(outcome);
-                });
-                return;
-            }
-            give_table(table, 0);
-            let raced = {
-                let mut guard = hand_ref.lock().unwrap_or_else(PoisonError::into_inner);
-                match std::mem::replace(&mut *guard, XPhase2Hand::Done) {
-                    XPhase2Hand::Pass1Done(outcome) => {
-                        if needs_main_ref(&outcome) {
-                            *guard = XPhase2Hand::Pass1Done(outcome);
-                            None
-                        } else {
-                            Some(outcome)
-                        }
-                    }
-                    XPhase2Hand::Running | XPhase2Hand::NotStarted => {
-                        *guard = XPhase2Hand::PrelimDone;
-                        None
-                    }
-                    XPhase2Hand::PrelimDone | XPhase2Hand::Done => None,
+                    .and_then(|prepared| prepared.as_ref())
+                    .is_some_and(|prepared| {
+                        let next_hits = next_hits_of(prepared);
+                        let hits_room = next_hits.saturating_add(next_hits / 4);
+                        next_hits > room
+                            && hits_room.saturating_mul(std::mem::size_of::<i32>()) < X_MAPPED_BYTES
+                    });
+                if grows_here {
+                    *waiting.lock().unwrap_or_else(PoisonError::into_inner) =
+                        Some((outcome, phase2));
+                } else {
+                    let outcome = x_built_of_phases(outcome, phase2);
+                    *built.lock().unwrap_or_else(PoisonError::into_inner) = Some(outcome);
                 }
-            };
-            if let Some(outcome) = raced {
-                scope.spawn(move |_| {
-                    run_finish_ref(outcome);
-                });
-            }
+            });
         };
-        run(&start_phase1, &start_phase2)
+        run(&give)
     });
-    if result.is_ok() {
-        let leftover = hand.into_inner().unwrap_or_else(PoisonError::into_inner);
-        if let XPhase2Hand::Pass1Done(outcome) = leftover {
-            run_finish(outcome);
-        }
+    let mut built = built.into_inner().unwrap_or_else(PoisonError::into_inner);
+    if let (Ok(_), Some((outcome, phase2))) = (
+        &result,
+        waiting.into_inner().unwrap_or_else(PoisonError::into_inner),
+    ) {
+        built = Some(x_built_of_phases(outcome, phase2));
     }
-    (
-        result,
-        built.into_inner().unwrap_or_else(PoisonError::into_inner),
-    )
+    (result, built)
 }
 
 // No NCBI counterpart: scheduling only (module header: why the scope cannot deadlock); it changes no
@@ -696,8 +597,8 @@ fn x_room_of(largest_hits: &Cell<usize>, hits: usize, next_words: usize) -> (usi
 /// the room for the next block's table (`x_room_of`, of the next block's `next_words` and the zero
 /// hits that the table's width keeps after its overflow, `XCell::PAD_HITS`, which the lengths of
 /// `lookup`'s vectors count too), allocating here what is short. `false` where
-/// the block's table is not an exact one with its spares (no build ahead then; a flat table's room is
-/// made after the block's preliminary stage, `x_ensure_hits_room`).
+/// the block's table is not an exact one with its spares (no build ahead then; a flat table's
+/// vectors go to the next build after the block's preliminary stage, `x_run_with_two_phase_ahead`).
 #[cfg_attr(
     not(all(
         feature = "parallel",
@@ -1679,11 +1580,10 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
             any(not(target_arch = "wasm32"), feature = "wasm-threads")
         ))]
         if has_next {
-            let (args, pool, largest_hits) = (self.args, self.pool, &self.largest_hits);
+            let (args, pool) = (self.args, self.pool);
             let pending_state: Mutex<Option<XCompressedBlockState>> = Mutex::new(Some(next_state));
             let (result, built) = x_run_with_two_phase_ahead(
                 pool,
-                largest_hits,
                 XPreparedCompressedBlock::next_hits_len,
                 || {
                     let st = pending_state
@@ -1700,15 +1600,14 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
                     )
                 },
                 |prepared| x_finish_compressed_block(prepared, args, searched_queries, pool),
-                |start_phase1, start_phase2| {
-                    let start_next = |_: &BlastpRuntimeLookup| start_phase1();
+                |give| {
                     run(
                         block_range,
                         XAheadBlock {
                             prebuilt: Some(lookup),
                             counted_prebuilt,
-                            start_next: Some(&start_next),
-                            after_prelim_flat: Some(start_phase2),
+                            start_next: None,
+                            after_prelim_flat: Some(give),
                             table_taken_later: true,
                         },
                     )

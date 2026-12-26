@@ -709,6 +709,14 @@ impl LazyTaxDb {
         self.again.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// Back to a handle that has handed over the texts of opening where `handed` (the mark of
+    /// [`LazyTaxDb::opened`] at a query block's start, `algorithm::common::database::
+    /// TaxdbRun::mark`), else to one that owes them, as [`LazyTaxDb::restart`].
+    pub fn restore_handed(&self, handed: bool) {
+        self.again
+            .store(!handed, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Opens the database if no call has (`CTaxDBFileInfo`, at the first `GetTaxNames`) and returns
     /// the `ERR_POST` texts of opening when this call opened it, none when it was open already.
     /// An open that was refused is the same error on every call.

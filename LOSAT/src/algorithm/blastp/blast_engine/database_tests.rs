@@ -2554,7 +2554,14 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
         )
         .unwrap();
     let posts = titles
-        .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], false)
+        .title_posts(
+            &database,
+            (&hit_lists, &[]),
+            [(&(0..1), Some(0))],
+            (shared::TitleReads::SeqAligns, false),
+            None,
+            None,
+        )
         .unwrap();
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0].0, 0);
@@ -2562,7 +2569,14 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
           string at byte 24\np10 l\xe9st protein\n";
     assert_eq!(posts[0].1.text(), post);
     assert!(titles
-        .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], false)
+        .title_posts(
+            &database,
+            (&hit_lists, &[]),
+            [(&(0..1), Some(0))],
+            (shared::TitleReads::SeqAligns, false),
+            None,
+            None,
+        )
         .unwrap()
         .is_empty());
     // RG-KB 9b-2: with the prefetch (a table, `TitleReads::Prefetched`), the batch's prefetch
@@ -2579,12 +2593,26 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
         .unwrap();
     database.seqdb().restart_header_reads();
     let posts = titles
-        .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], true)
+        .title_posts(
+            &database,
+            (&hit_lists, &[]),
+            [(&(0..1), Some(0))],
+            (shared::TitleReads::Prefetched, false),
+            None,
+            None,
+        )
         .unwrap();
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0].1.text(), [post, post].concat());
     assert!(titles
-        .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], true)
+        .title_posts(
+            &database,
+            (&hit_lists, &[]),
+            [(&(0..1), Some(0))],
+            (shared::TitleReads::Prefetched, false),
+            None,
+            None,
+        )
         .unwrap()
         .is_empty());
     let decodes = titles.title_decodes(&database);
@@ -2649,275 +2677,6 @@ fn compact_lists_are_listed_and_renamed_with_the_others() {
         .collect();
     renamed.sort();
     assert_eq!(renamed, [(0, 0), (2, 2)]);
-}
-
-// EXPERIMENT (LOSAT_X_BPQBLOCK): the one pass over the headers (`SeqDb::visit_deflines`)
-// gives the answer of the two checks it replaces (`x_titles_read_allow_blocks`, then
-// `x_taxids_allow_blocks` one sequence at a time), for a database whose headers read, one with
-// taxids, an alias of volumes, and one whose header file is missing, at one thread and in a pool.
-#[test]
-#[cfg_attr(
-    not(feature = "parallel"),
-    ignore = "needs threads: a build without the parallel feature has none"
-)]
-fn titles_and_taxids_in_one_pass_give_the_answers_of_the_two_checks() {
-    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let paja = manifest_dir.join("tests/db_search/paja_taxid");
-    let dir = crate::utils::test_dir::temp_dir().join(format!(
-        "losat-db-qblock-onepass-{}-{:?}",
-        crate::utils::test_dir::process_id(),
-        std::thread::current().id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    for ext in ["pin", "psq"] {
-        std::fs::copy(paja.with_extension(ext), dir.join(format!("nohdr.{ext}"))).unwrap();
-    }
-    let mut databases = vec![
-        (open("prot_v4"), true),
-        (open("prot_mv"), true),
-        (
-            BlastpDatabase::open(
-                paja.to_str().unwrap(),
-                &ApplicationSettings::default(),
-                "BLASTP",
-            )
-            .unwrap(),
-            true,
-        ),
-    ];
-    // A database whose header file is missing: the search of all queries reports NCBI's error.
-    if let Ok(missing) = BlastpDatabase::open(
-        dir.join("nohdr").to_str().unwrap(),
-        &ApplicationSettings::default(),
-        "BLASTP",
-    ) {
-        databases.push((missing, false));
-    }
-    for (database, readable) in &databases {
-        for threads in [1, 4, 8, 16] {
-            crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
-                let two = x_titles_read_allow_blocks(database, pool)
-                    && x_taxids_allow_blocks(database, pool);
-                assert_eq!(two, *readable);
-                assert_eq!(
-                    x_titles_taxids_allow_blocks(database, pool),
-                    two,
-                    "threads {threads}"
-                );
-                Ok(())
-            })
-            .unwrap();
-        }
-    }
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-// EXPERIMENT (LOSAT_X_BPQBLOCK): the block search of `-db` runs only when every definition
-// line of the database reads and none is refused (`x_titles_allow_blocks`), at one thread and
-// in a pool. (A path in the system's temporary directory: Unix spelling.)
-#[cfg(unix)]
-#[test]
-#[cfg_attr(
-    not(feature = "parallel"),
-    ignore = "needs threads: a build without the parallel feature has none"
-)]
-fn blocks_are_allowed_only_when_every_title_reads_and_is_reported() {
-    let allowed = |database: &BlastpDatabase| -> [bool; 2] {
-        [1, 4].map(|threads| {
-            crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
-                Ok(x_titles_allow_blocks(database, false, false, pool))
-            })
-            .unwrap()
-        })
-    };
-    // EXPERIMENT (LOSAT_X_BPQBLOCK): the same databases for the
-    // read-only check of outfmt 8, 9, 12 and 5.
-    let read_allowed = |database: &BlastpDatabase| -> [bool; 2] {
-        [1, 4].map(|threads| {
-            crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
-                Ok(x_titles_read_allow_blocks(database, pool))
-            })
-            .unwrap()
-        })
-    };
-    assert_eq!(allowed(&open("prot_v4")), [true, true]);
-    assert_eq!(read_allowed(&open("prot_v4")), [true, true]);
-    let dir = crate::utils::test_dir::temp_dir().join(format!(
-        "losat-db-qblock-titles-{}-{:?}",
-        crate::utils::test_dir::process_id(),
-        std::thread::current().id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    // A header file that cannot be read: the search of all queries reports NCBI's error.
-    for entry in std::fs::read_dir(fixture("prot_mv.pal").trim_end_matches("prot_mv.pal")).unwrap()
-    {
-        let path = entry.unwrap().path();
-        let name = path.file_name().unwrap().to_str().unwrap().to_string();
-        if name.starts_with("prot_mv.") && name != "prot_mv.05.phr" {
-            std::fs::copy(&path, dir.join(&name)).unwrap();
-        }
-    }
-    let missing = BlastpDatabase::open(
-        dir.join("prot_mv").to_str().unwrap(),
-        &Default::default(),
-        "BLASTP",
-    )
-    .unwrap();
-    assert_eq!(allowed(&missing), [false, false]);
-    assert_eq!(read_allowed(&missing), [false, false]);
-    // A stored title with a byte outside ' ' ..= '~' (LOSAT's refusal when it is reported).
-    for ext in ["pin", "psq"] {
-        std::fs::copy(fixture("prot_v4") + "." + ext, dir.join(format!("b.{ext}"))).unwrap();
-    }
-    let mut header = std::fs::read(fixture("prot_v4") + ".phr").unwrap();
-    let at = header
-        .windows(16)
-        .position(|window| window == b"p10 last protein")
-        .expect("the title of p10");
-    header[at + 5] = 0xE9;
-    std::fs::write(dir.join("b.phr"), header).unwrap();
-    let bad = BlastpDatabase::open(
-        dir.join("b").to_str().unwrap(),
-        &Default::default(),
-        "BLASTP",
-    )
-    .unwrap();
-    assert_eq!(allowed(&bad), [false, false]);
-    assert_eq!(read_allowed(&bad), [false, false]);
-    // A title of punctuation only (`, ,`): the tabular id NCBI writes cannot be made from it
-    // (outfmt 6 and 7 refuse it, `x_titles_allow_blocks`), but outfmt 8, 9, 12 and 5 write no
-    // id, so `x_titles_read_allow_blocks` takes the blocks (the stricter function must not
-    // replace it).
-    for ext in ["pin", "psq"] {
-        std::fs::copy(fixture("prot_v4") + "." + ext, dir.join(format!("c.{ext}"))).unwrap();
-    }
-    let mut header = std::fs::read(fixture("prot_v4") + ".phr").unwrap();
-    let at = header
-        .windows(16)
-        .position(|window| window == b"p10 last protein")
-        .expect("the title of p10");
-    header[at..at + 16].copy_from_slice(b", , , , , , , , ");
-    std::fs::write(dir.join("c.phr"), header).unwrap();
-    let punctuation = BlastpDatabase::open(
-        dir.join("c").to_str().unwrap(),
-        &Default::default(),
-        "BLASTP",
-    )
-    .unwrap();
-    assert_eq!(allowed(&punctuation), [false, false]);
-    assert_eq!(read_allowed(&punctuation), [true, true]);
-    // An empty title (line DBID H3), which outfmt 0 shows as NCBI makes it from the name of
-    // its taxid (`StoredTitle::source`; line RG T5): the blocks take it. Its tabular id is
-    // `unnamed`.
-    let bare = BlastpDatabase::open(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/db_search/ids/pbare_t")
-            .to_str()
-            .unwrap(),
-        &Default::default(),
-        "BLASTP",
-    )
-    .unwrap();
-    let pairwise_allowed = [1, 4].map(|threads| {
-        crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
-            Ok(x_titles_allow_blocks(&bare, true, false, pool))
-        })
-        .unwrap()
-    });
-    assert_eq!(pairwise_allowed, [true, true]);
-    assert_eq!(allowed(&bare), [true, true]);
-    // A database with parsed Seq-ids (line DBID; RefSeq records among them, whose title made
-    // from the source is the name alone and can read past its end): its definition lines are
-    // not `SeqDb::deflines`, so the blocks never take it and the search of all queries checks
-    // each title from its own source (`check_shown_parsed_subject`).
-    let parsed = BlastpDatabase::open(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/db_search/ids/prot_v4")
-            .to_str()
-            .unwrap(),
-        &Default::default(),
-        "BLASTP",
-    )
-    .unwrap();
-    for pairwise in [false, true] {
-        let parsed_allowed = [1, 4].map(|threads| {
-            crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
-                Ok(x_titles_allow_blocks(&parsed, pairwise, false, pool))
-            })
-            .unwrap()
-        });
-        assert_eq!(parsed_allowed, [false, false], "pairwise {pairwise}");
-    }
-    drop((missing, bad, punctuation, bare, parsed));
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-// EXPERIMENT (LOSAT_X_BPQBLOCK): where the batches' prefetch reads the taxonomy database
-// (`taxids`, DBID item T), the block search of `-db` runs only when no lookup can be refused:
-// the one pass over the headers gives the answer of the titles' check followed by
-// `x_taxids_allow_blocks`. `sprot_tax` of `tests/fixtures/outfmt16/db` (two sequences, taxid
-// 9606) with no taxonomy database, ones whose lookups cannot be refused (a wrong magic number
-// is a message; a scientific name of 9606 with bytes >= 0x80 is not asked for by the
-// prefetch) and one whose record of 9606 is (an empty `taxdb.btd`, `shared::taxdb_may_refuse`),
-// at one thread and in a pool.
-#[test]
-#[cfg_attr(
-    not(feature = "parallel"),
-    ignore = "needs threads: a build without the parallel feature has none"
-)]
-fn blocks_with_the_prefetch_need_lookups_that_cannot_be_refused() {
-    use crate::seqdb::alias::SearchPath;
-    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let cwd = crate::utils::test_dir::temp_dir().join(format!(
-        "losat-db-qblock-prefetch-{}-{:?}",
-        crate::utils::test_dir::process_id(),
-        std::thread::current().id()
-    ));
-    std::fs::create_dir_all(&cwd).unwrap();
-    let path = tests.join("fixtures/outfmt16/db/sprot_tax");
-    for (taxdb, refused) in [
-        (None, false),
-        (Some("good"), false),
-        (Some("bad_magic"), false),
-        (Some("high_bytes_utf8"), false),
-        (Some("btd_empty"), true),
-    ] {
-        let taxdb = taxdb.map(|name| tests.join("seqdb/taxdb").join(name));
-        let search = SearchPath::new(&cwd, taxdb.as_deref().map(std::path::Path::as_os_str), None);
-        let db =
-            SeqDb::open_in(path.to_str().unwrap().as_bytes(), SeqType::Protein, &search).unwrap();
-        let database = BlastpDatabase {
-            formatter_reads: shared::FormatterReads::filled(
-                db.has_parsed_seqids().unwrap(),
-                db.statistics().unwrap(),
-            ),
-            db,
-            name: b"sprot_tax".to_vec(),
-            taxdb: shared::TaxdbRun::default(),
-            program: "BLASTP",
-            rps_units: None,
-            rps_state: Default::default(),
-        };
-        assert_eq!(database.taxdb_found(), taxdb.is_some());
-        for threads in [1, 4, 8, 16] {
-            crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
-                for pairwise in [false, true] {
-                    let titles = x_titles_allow_blocks(&database, pairwise, false, pool);
-                    assert!(titles, "{taxdb:?} threads {threads}");
-                    let two = titles && x_taxids_allow_blocks(&database, pool);
-                    assert_eq!(two, !refused, "{taxdb:?} threads {threads}");
-                    assert_eq!(
-                        x_titles_allow_blocks(&database, pairwise, true, pool),
-                        two,
-                        "{taxdb:?} threads {threads}"
-                    );
-                }
-                Ok(())
-            })
-            .unwrap();
-        }
-    }
-    std::fs::remove_dir_all(&cwd).unwrap();
 }
 
 #[test]
@@ -3832,6 +3591,37 @@ fn a_record_of_some_query_batches_only_is_refused_where_its_batch_finds_the_subj
     .unwrap();
 }
 
+// EXPERIMENT (LOSAT_X_BPQBLOCK): the block calls' record (`BlockRecord`) reads what the calls since
+// the last block's start wrote over what those before wrote; a return to that start drops the
+// former and keeps the latter, as a copy taken at the start would hold.
+#[test]
+fn a_block_record_returns_to_its_last_mark() {
+    let mut record = BlockRecord::<u8>::default();
+    record.insert(1, 10);
+    record.insert(2, 20);
+    let first = record.mark();
+    record.insert(2, 21);
+    record.insert(3, 30);
+    assert_eq!(
+        (record.get(1), record.get(2), record.get(3)),
+        (Some(10), Some(21), Some(30))
+    );
+    record.restore(first);
+    assert_eq!(
+        (record.get(1), record.get(2), record.get(3)),
+        (Some(10), Some(20), None)
+    );
+    record.insert(3, 31);
+    let second = record.mark();
+    assert_eq!(second, first + 1);
+    record.insert(1, 11);
+    record.restore(second);
+    assert_eq!(
+        (record.get(1), record.get(2), record.get(3)),
+        (Some(10), Some(20), Some(31))
+    );
+}
+
 // Line DBID hlb 2c, review rv2c B1: a subject for which the reports of one query batch write a
 // holder's record (`ShownRecords::scoped`) and those of the next load its own record has its own
 // record's taxonomy for the tables (`ListedTitles::tabular_taxonomy`), which the rows of the
@@ -3882,6 +3672,173 @@ fn a_split_subjects_own_record_gives_the_tables_its_taxonomy_where_its_batch_loa
     assert_eq!(
         taxonomy(&mut vec![list(0), None], &scoped),
         [TabularTaxonomy::default()]
+    );
+}
+
+// The readers of a call's titles list the distinct subjects of each batch, in the order of their
+// first reads, for the batches' prefetches (`BatchSeqAligns::subjects`), which `title_posts`
+// checks against the final hit lists in a debug build: a subject of a batch before is listed again,
+// one of a query before in the batch is not, and a batch without a hit lists none.
+#[test]
+fn the_title_readers_list_each_batchs_distinct_subjects() {
+    let db = open("prot_v4");
+    let list = |query_index: u32, oids: &[u32]| {
+        let mut list = BlastpHitList::new(10);
+        for &oid in oids {
+            list.update(BlastpHspList {
+                oid,
+                query_index,
+                hsps: vec![test_hsp(0, 60)],
+                best_evalue: 1e-5,
+            });
+        }
+        (!oids.is_empty()).then_some(list)
+    };
+    let mut hit_lists = vec![
+        list(0, &[1, 0]),
+        list(1, &[0]),
+        list(2, &[]),
+        list(3, &[0]),
+        list(4, &[0, 1]),
+    ];
+    let listed = ListedSubjects::read(&db, &mut hit_lists, &mut []).unwrap();
+    let batches = [0..2, 2..3, 3..5];
+    let starts: Vec<usize> = batches.iter().map(|batch| batch.start).collect();
+    let expected: Vec<Vec<u32>> = [0..2, 3..5]
+        .map(|batch| {
+            let reads = listed.header_reads(&hit_lists[batch]);
+            shared::BatchSubjects::of(reads).listed().to_vec()
+        })
+        .to_vec();
+    assert_eq!([expected[0].len(), expected[1].len()], [2, 2]);
+    for titles in [
+        listed.read_titles(&db, &hit_lists, &starts).unwrap(),
+        listed.x_read_titles_lean(&db, &hit_lists, &starts).unwrap(),
+    ] {
+        assert_eq!(titles.seq_aligns.subjects, expected);
+        let batches = batches.iter().map(|batch| (batch, None));
+        let posts = titles
+            .title_posts(
+                &db,
+                (&hit_lists, &[]),
+                batches,
+                (shared::TitleReads::Prefetched, false),
+                None,
+                None,
+            )
+            .unwrap();
+        assert!(posts.is_empty());
+    }
+}
+
+/// The final hit lists of a call by query, each of the subjects `(ordinal id, score)`, one HSP
+/// each.
+fn scored_hit_lists(queries: &[&[(u32, i32)]]) -> Vec<Option<BlastpHitList>> {
+    let mut lists = Vec::new();
+    for (query_index, subjects) in (0u32..).zip(queries) {
+        let mut list = BlastpHitList::new(10);
+        for &(oid, score) in *subjects {
+            list.update(BlastpHspList {
+                oid,
+                query_index,
+                hsps: vec![test_hsp(0, score)],
+                best_evalue: 1e-5,
+            });
+        }
+        lists.push(Some(list));
+    }
+    lists
+}
+
+/// Both readers' titles of the call of `queries` (`scored_hit_lists`), whose batches are `batches`:
+/// checks the subjects they list for each batch's prefetch (`subjects`), then, in the lists that
+/// the subjects without a Seq-align left, those of `title_posts` (its debug assertion) and the
+/// reads of each batch (`reads`).
+fn check_seq_aligns(
+    queries: &[&[(u32, i32)]],
+    batches: &[std::ops::Range<usize>],
+    subjects: &[&[u32]],
+    reads: &[&[u32]],
+) {
+    let db = open("prot_v4");
+    let mut hit_lists = scored_hit_lists(queries);
+    let listed = ListedSubjects::read(&db, &mut hit_lists, &mut []).unwrap();
+    let starts: Vec<usize> = batches.iter().map(|batch| batch.start).collect();
+    let both = [
+        listed.read_titles(&db, &hit_lists, &starts).unwrap(),
+        listed.x_read_titles_lean(&db, &hit_lists, &starts).unwrap(),
+    ];
+    for list in hit_lists.iter_mut().flatten() {
+        crate::algorithm::blastp::hsp::hit_list_to_seqalign_order(list);
+    }
+    for titles in both {
+        assert_eq!(titles.seq_aligns.subjects, subjects);
+        let spans = batches.iter().map(|batch| (batch, None));
+        let posts = titles
+            .title_posts(
+                &db,
+                (&hit_lists, &[]),
+                spans,
+                (shared::TitleReads::Prefetched, false),
+                None,
+                None,
+            )
+            .unwrap();
+        assert!(posts.is_empty());
+        // A run that ends in the call's first batch, whose later batches were walked or not (a held
+        // refusal, `ParsedSubjects::hold`): no later call reads what its loads leave.
+        let reached = batches.iter().take(1).map(|batch| (batch, None));
+        let prefetched = (shared::TitleReads::Prefetched, true);
+        let posts = titles.title_posts(&db, (&hit_lists, &[]), reached, prefetched, None, None);
+        assert!(posts.unwrap().is_empty());
+        for (batch, reads) in batches.iter().zip(reads) {
+            assert_eq!(titles.seq_align_reads(&hit_lists, batch.clone()), *reads);
+        }
+    }
+}
+
+// PR #2201, review r21 F1, F2: a subject whose HSPs all have score 0 (a very large `-evalue`) is
+// read and gets no Seq-align, so its batch's prefetch does not load it, unless a later query of the
+// batch has a Seq-align of it; its read stays in its place among those of the batch's Seq-aligns,
+// although it left the final lists.
+#[test]
+fn a_subject_with_score_0_alone_is_read_and_not_prefetched() {
+    check_seq_aligns(
+        &[
+            &[(1, 0), (0, 60), (2, 0)],
+            &[(1, 60)],
+            &[(1, 0)],
+            &[(2, 0)],
+            &[(1, 0), (2, 60)],
+        ],
+        &[0..3, 3..5],
+        &[&[0, 1], &[2]],
+        &[&[1, 0, 2, 1, 1], &[2, 1, 2]],
+    );
+}
+
+// PR #2201, review r21 F4: a batch of as many subjects as NCBI's cache of released blobs keeps
+// leaves nothing of the batches before it in the model, so they are not listed; the small batch
+// after it is.
+#[test]
+fn a_batch_that_fills_the_blob_cache_drops_the_lists_before_it() {
+    let all: Vec<u32> = (0..10).collect();
+    assert_eq!(all.len(), crate::seqdb::RELEASED_BLOBS);
+    let scored: Vec<(u32, i32)> = all.iter().map(|&oid| (oid, 60)).collect();
+    check_seq_aligns(
+        &[&[(0, 60)], &scored, &[(3, 0), (4, 60)]],
+        &[0..1, 1..2, 2..3],
+        &[&all, &[4]],
+        &[&[0], &all, &[3, 4]],
+    );
+    // One of score 0 among the ten: the batch does not fill the cache.
+    let mut nine = scored.clone();
+    nine[9].1 = 0;
+    check_seq_aligns(
+        &[&[(0, 60)], &nine, &[(4, 60)]],
+        &[0..1, 1..2, 2..3],
+        &[&[0], &all[..9], &[4]],
+        &[&[0], &all, &[4]],
     );
 }
 

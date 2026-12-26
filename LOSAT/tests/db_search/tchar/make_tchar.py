@@ -53,7 +53,7 @@ range"):
   the rows `h3e.eq.*` run `tc_tax_*` (all titles of taxid 9606) and `tc_q1` on it;
 - the queries `tc_q200` and `tc_q201` (BIG's OIDs 0 to 197 or 198 and OID 256: 200 or 201 Seq-align ids
   with OIDs 1 and 257), `tc_q260` (BIG's OIDs 0 to 259 in one query), `tc_qslotu` (BIG's OID 258 with OIDs
-  4 to 13, then OIDs 2 and 258) and `tc_qslotu1` (its first query);
+  4 to 13, then OIDs 2 and 258), `tc_qslotu1` (its first query) and `tc_qslotu3` (`tc_qslotu`, then OID 2 again);
 - the queries `tc_q1.faa` (one protein), `tc_q2.faa` (two), `tc_qslot.faa` (eight: OID 0's and OID
   256's letters, which read their slot in both orders, OID 2's, OID 258's and OID 2's again, OID 3's,
   BIG2's OID 215's and OID 3's again), `tc_qu8.faa` (U8's OID 0, then OID 1), `tc_qkeep.faa`
@@ -190,8 +190,8 @@ TAXID_99990 = b"\x02\x03\x01\x86\x96"
 TAXID_100246 = b"\x02\x03\x01\x87\x96"
 # More queries: one of the letters of BIG's OIDs 0 to 259 (a batch of 260 Seq-align ids, NCBI's prefetch in
 # pieces of 100, 100 and 60); BIG's OID 258 with OIDs 4 to 13 (11 loads, more than NCBI's cache of 10 keeps),
-# then OID 2 and OID 258 (OID 2 posts in the header cache slot of OID 258), and its first query alone (the
-# rows that LOSAT writes before it refuses the second batch); the families in the orders A B C, B A C, A C B and
+# then OID 2 and OID 258 (OID 2 posts in the header cache slot of OID 258), its first query alone, and both with a
+# third, OID 2 again (LOSAT refuses its batch: the slot holds OID 2 or OID 258); the families in the orders A B C, B A C, A C B and
 # A B A; DU's v0 and v1 letters; BIG's OIDs 0 to 197 or 198 with OID 256 (with OIDs 1 and 257, whose letters OIDs 0
 # and 256 share, 200 or 201 Seq-align ids: one map or NCBI's pieces); H1's clean subject then the other, and the
 # reverse; H3's subject of taxid 100246 then `tc`'s a5 (one batch); V5's w1, then FAM's A, B, A, and w1 then U8's
@@ -208,6 +208,8 @@ MORE_QUERIES = {
     "tc_qh3t": [(b"qx other taxid", H3[1][2]), (b"qn a5 title", SUBJECTS[4][2])],
     "tc_qslotu": [(b"qsu1 dee and ten", D + "".join(BIG[i][2] for i in range(4, 14))), (b"qsu2 cee dee", C + D)],
     "tc_qslotu1": [(b"qsu1 dee and ten", D + "".join(BIG[i][2] for i in range(4, 14)))],
+    "tc_qslotu3": [(b"qsu1 dee and ten", D + "".join(BIG[i][2] for i in range(4, 14))), (b"qsu2 cee dee", C + D),
+                   (b"qsu3 cee", C)],
     "tc_qabc": [FAM_QUERIES[c] for c in "ABC"],
     "tc_qbac": [FAM_QUERIES[c] for c in "BAC"],
     "tc_qacb": [FAM_QUERIES[c] for c in "ACB"],

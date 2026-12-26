@@ -1955,8 +1955,8 @@ most 9 in BLOSUM62).
   document of a run with this refusal and dropped it at `qN`'s batch (no byte of `qx`'s; since O4b2-6 it writes NCBI's
   bytes, `db.nz.cq.x.bx.reppo.b1.qx.16`); `tm_cache_qx.fna` (`qx` then the three records of `x16_bx_taxid_q.fna`)
   still does so on `tm_cache150`, whose prefetch of local ids NCBI orders by addresses and whose parsed Seq-ids make
-  BLASTX hold anyway. BLASTP's search in blocks of query batches takes the search of all queries for such a run
-  (`tests/blastp_query_blocks.rs`, `nz_reppo`).
+  BLASTX hold anyway. BLASTP's search in blocks of query batches searches such a run in its blocks one by one, with
+  the bytes of the search of all queries (`tests/blastp_query_blocks.rs`, `nz_reppo`: two blocks).
 - The sequences come from the line's probe script (kept outside the repository). The databases (version 4, every file
   makeblastdb writes; `nz_pc` and `nz_nc` alike with their maps), run from `LOSAT/`:
 
@@ -3292,8 +3292,8 @@ back-translations), the aliases `tc_alias_p.pal` and `tc_alias_n.nal`
 `tc_h12_n.nal` (`tc_h1_*` and `tc_h2_*`), `tc_h31_p.pal` and `tc_h31_n.nal` (`tc_h3_*` and `tc_h1_*`), `tc_h3t_p.pal`
 and `tc_h3t_n.nal` (`tc_h3_*` and `tc_*`) and the queries
 `tc_q1`, `tc_q2`, `tc_qslot`, `tc_qu8`, `tc_qkeep`, `tc_q260`, `tc_q200`, `tc_q201`, `tc_qslotu`, `tc_qslotu1`,
-`tc_qabc`, `tc_qbac`, `tc_qacb`, `tc_qaba`, `tc_qdu`, `tc_qh1`, `tc_qh1r`, `tc_qh2`, `tc_qh3t`, `tc_qv5`, `tc_qv5aba`,
-`tc_qv5u2`, `tc_qv5du` and `tc_qv5z` (`.faa`,
+`tc_qslotu3`, `tc_qabc`, `tc_qbac`, `tc_qacb`, `tc_qaba`, `tc_qdu`, `tc_qh1`, `tc_qh1r`, `tc_qh2`, `tc_qh3t`,
+`tc_qv5`, `tc_qv5aba`, `tc_qv5u2`, `tc_qv5du` and `tc_qv5z` (`.faa`,
 `.fna`;
 `make_tchar.write_queries()` writes them alone). makeblastdb stores each byte outside ' '..'~' of a FASTA
 title as `#`; the script rewrites those stored titles to raw bytes (0x00, 0x01, 0x1B, 0x7F, 0x80, 0xC3 0xA9, 0xE9,
@@ -3341,8 +3341,9 @@ sseqid stitle", and `0`, `5`, `16` and `18` are those outfmts); the rows `h3e.eq
 `taxdb_eq_empty/` (an empty `taxdb.btd` and the `taxdb.bti` of `tests/seqdb/taxdb/offsets_equal`, where taxid 9606's
 record has size 0) in the same formats: the lookup reads no record either; `tc_qslotu`
 reads OID 258
-with OIDs 4 to 13 (11 loads), then OIDs 2 and 258 (rows `slot.r6t`; `tc_qslotu1`, its first query, is the near
-input of BLASTN's, which writes that batch's rows before it refuses).
+with OIDs 4 to 13 (11 loads), then OIDs 2 and 258 (rows `slot.6t`; `tc_qslotu1`, its first query, row
+`slot1.6t`), and `tc_qslotu3` then OID 2 again (rows `slot.r6t`: its record is in the slot or OID 258's, by whether
+NCBI's cache of released blobs still held OID 258; BLASTN writes the rows of `slot.6t` before it refuses).
 NCBI BLAST+ 2.17.0 reads a reported subject's definition line where it makes the Seq-aligns of its query batch, and
 posts `Error: (803.7) [<program>] Blast-def-line-set.E.title` / `Bad char [0x..] in string at byte N` / the title, for
 each such byte in order, at each read that the cache does not answer (N is the position after the whole title in its
@@ -3424,7 +3425,8 @@ including `psiblast` one-round and multi-round runs and `rpsblast`/`rpstblastn` 
   PHI-BLAST a subject with the query's generated id, whose table of `nident` alone NCBI writes without the query's letters.
 - `pcnc/` (rows `db.hr2.bp.f1.*`, line DBID pcnc, 2026-11-30): three one-record volumes with tax id 9606 whose second
   query batch reports a subject whose holder (from the first batch) is in another volume than the lookup's record, with
-  no taxonomy database; `pcnc/README.md` says how they were built.
+  no taxonomy database; `pcnc/README.md` says how they were built. `pcnc/qbig.faa` (rows `db.hr2.bp.f1.big.*`) is the
+  same case at the default batch and query block sizes (two blocks).
 
 ## `runend/`: batches after the run's end (line RG-XT item X7-2h-U12)
 

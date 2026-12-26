@@ -496,6 +496,15 @@ impl ResolvedOptions {
         }
     }
 
+    /// The format as `common::database::TitleReads::of_outfmts` takes it.
+    pub(crate) fn title_format(&self) -> (i32, bool) {
+        let loads = crate::algorithm::common::database::rows_load_subject(
+            self.tabular,
+            crate::blastinput::app::Program::Blastx,
+        );
+        (i32::from(self.outfmt), loads)
+    }
+
     /// The format as NCBI's prefetch of each query batch asks it
     /// (`common::database::PrefetchFormat`, the one owner of whether a batch prefetches): outfmt
     /// 10, 18 and 20 as the tabular 6, which NCBI prefetches for alike (`s_IsPrefetchFormat`).

@@ -1,0 +1,496 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: pa.faa; pb.faa; pc.faa
+           3 sequences; 240 total letters
+
+
+
+Query= qH
+
+Length=80
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+HB_000001.1 H protein                                                 167     7e-61
+
+
+>HB_000001.1 H protein
+ XX_000001.1 X copy in H
+Length=80
+
+ Score = 167 bits (422),  Expect = 7e-61, Method: Compositional matrix adjust.
+ Identities = 80/80 (100%), Positives = 80/80 (100%), Gaps = 0/80 (0%)
+
+Query  1   KLGIFIGFDVHLAQFYAKFDKRQFKNISVWQNQMENYKRVYFRRVGLHGTNKNRKYKPFW  60
+           KLGIFIGFDVHLAQFYAKFDKRQFKNISVWQNQMENYKRVYFRRVGLHGTNKNRKYKPFW
+Sbjct  1   KLGIFIGFDVHLAQFYAKFDKRQFKNISVWQNQMENYKRVYFRRVGLHGTNKNRKYKPFW  60
+
+Query  61  SVIWIHNFDQRPAQCIFSRK  80
+           SVIWIHNFDQRPAQCIFSRK
+Sbjct  61  SVIWIHNFDQRPAQCIFSRK  80
+
+
+
+Lambda      K        H        a         alpha
+   0.330    0.142    0.482    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 13068
+
+
+Query= fill0
+
+Length=9000
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+YA_000001.1 Y protein                                                 21.2    0.35 
+
+
+>YA_000001.1 Y protein
+ XX_000001.1 X copy in Y
+Length=80
+
+ Score = 21.2 bits (43),  Expect = 0.35, Method: Compositional matrix adjust.
+ Identities = 15/51 (29%), Positives = 20/51 (39%), Gaps = 3/51 (6%)
+
+Query  5090  EFCQTHAWQNFAMQLKCVLGYTGRQ--DVINADERGMPRESIVKQTWRCKP  5138
+             + C     + F M + CV G    Q      AD +  P E I+  TW   P
+Sbjct  30    DACTIDQREQFVMYVGCV-GTDPYQYSSYPVADHKNNPLEKIMNNTWTGAP  79
+
+
+ Score = 19.6 bits (39),  Expect = 1.3, Method: Compositional matrix adjust.
+ Identities = 9/28 (32%), Positives = 14/28 (50%), Gaps = 3/28 (11%)
+
+Query  1191  GCLNANCVHAGSYPMVQQWGHEFEPVEK  1218
+             GC+  +     SYP+     H+  P+EK
+Sbjct  45    GCVGTDPYQYSSYPVAD---HKNNPLEK  69
+
+
+ Score = 18.5 bits (36),  Expect = 2.5, Method: Compositional matrix adjust.
+ Identities = 9/28 (32%), Positives = 13/28 (46%), Gaps = 1/28 (4%)
+
+Query  4943  GCVLSKLECRWVYATGCFGLFSSMYDSY  4970
+              C + + E ++V   GC G     Y SY
+Sbjct  31    ACTIDQRE-QFVMYVGCVGTDPYQYSSY  57
+
+
+ Score = 16.9 bits (32),  Expect = 8.9, Method: Compositional matrix adjust.
+ Identities = 6/13 (46%), Positives = 7/13 (54%), Gaps = 0/13 (0%)
+
+Query  8011  AWLMEEKHYWHDT  8023
+             A+     H WHDT
+Sbjct  15    AYFRNGMHCWHDT  27
+
+
+
+Lambda      K        H        a         alpha
+   0.326    0.137    0.495    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 940275
+
+
+Query= fill1
+
+Length=9000
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+HB_000001.1 H protein                                                 19.2    1.5  
+
+
+>HB_000001.1 H protein
+ XX_000001.1 X copy in H
+Length=80
+
+ Score = 19.2 bits (38),  Expect = 1.5, Method: Compositional matrix adjust.
+ Identities = 10/46 (22%), Positives = 20/46 (43%), Gaps = 7/46 (15%)
+
+Query  4124  LWRRQAKNFCMRYFQSEYQYWPCRAIRDKNIHCEKAPIWHPVWKHD  4169
+             +W+ Q +N+   YF+          +   N + +  P W  +W H+
+Sbjct  29    VWQNQMENYKRVYFRRV-------GLHGTNKNRKYKPFWSVIWIHN  67
+
+
+ Score = 17.3 bits (33),  Expect = 6.8, Method: Compositional matrix adjust.
+ Identities = 7/42 (17%), Positives = 19/42 (45%), Gaps = 0/42 (0%)
+
+Query  7172  YQIHCVDKWSSDATWQCRHLIIWASHACVFEFVFAMTNQLHG  7213
+             + +H    ++     Q +++ +W +    ++ V+     LHG
+Sbjct  8     FDVHLAQFYAKFDKRQFKNISVWQNQMENYKRVYFRRVGLHG  49
+
+
+ Score = 16.9 bits (32),  Expect = 9.0, Method: Compositional matrix adjust.
+ Identities = 6/7 (86%), Positives = 7/7 (100%), Gaps = 0/7 (0%)
+
+Query  1357  NFKRVYF  1363
+             N+KRVYF
+Sbjct  36    NYKRVYF  42
+
+
+
+Lambda      K        H        a         alpha
+   0.326    0.138    0.497    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 940275
+
+
+Query= fill2
+
+Length=9000
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+YA_000001.1 Y protein                                                 24.3    0.031
+
+
+>YA_000001.1 Y protein
+ XX_000001.1 X copy in Y
+Length=80
+
+ Score = 24.3 bits (51),  Expect = 0.031, Method: Compositional matrix adjust.
+ Identities = 9/19 (47%), Positives = 11/19 (58%), Gaps = 0/19 (0%)
+
+Query  821  HCVYLWSGGMPCWHDEYPD  839
+            + V  +  GM CWHD  PD
+Sbjct  12   YIVAYFRNGMHCWHDTMPD  30
+
+
+ Score = 18.9 bits (37),  Expect = 2.5, Method: Compositional matrix adjust.
+ Identities = 11/33 (33%), Positives = 16/33 (48%), Gaps = 3/33 (9%)
+
+Query  7027  YIKKG-YCWHKHGTCPLFSTEDVGPEIELTIGC  7058
+             Y + G +CWH   T P   T D   +  + +GC
+Sbjct  16    YFRNGMHCWHD--TMPDACTIDQREQFVMYVGC  46
+
+
+ Score = 17.7 bits (34),  Expect = 6.1, Method: Compositional matrix adjust.
+ Identities = 8/29 (28%), Positives = 14/29 (48%), Gaps = 0/29 (0%)
+
+Query  3175  GCVMRGAEQKSNHLARDYWRQLYERIVQD  3203
+             GCV     Q S++   D+     E+I+ +
+Sbjct  45    GCVGTDPYQYSSYPVADHKNNPLEKIMNN  73
+
+
+ Score = 17.3 bits (33),  Expect = 6.9, Method: Compositional matrix adjust.
+ Identities = 6/21 (29%), Positives = 11/21 (52%), Gaps = 0/21 (0%)
+
+Query  2319  FYSYPTAPHIDTTVIRLCNQV  2339
+             + SYP A H +  + ++ N  
+Sbjct  54    YSSYPVADHKNNPLEKIMNNT  74
+
+
+ Score = 16.9 bits (32),  Expect = 9.7, Method: Compositional matrix adjust.
+ Identities = 15/48 (31%), Positives = 17/48 (35%), Gaps = 14/48 (29%)
+
+Query  6173  VCTQPKSVSSYTRAHFWKDRANGPECQAVYKDWVSWLIMENVWIHRPE  6220
+             V T P   SSY  A    D  N P  +          IM N W   P+
+Sbjct  47    VGTDPYQYSSYPVA----DHKNNPLEK----------IMNNTWTGAPQ  80
+
+
+
+Lambda      K        H        a         alpha
+   0.326    0.138    0.497    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 940275
+
+
+Query= fill3
+
+Length=9000
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+XX_000001.1 X copy in H                                               19.6    1.0  
+
+
+>HB_000001.1 H protein
+ XX_000001.1 X copy in H
+Length=80
+
+ Score = 19.6 bits (39),  Expect = 1.0, Method: Compositional matrix adjust.
+ Identities = 0/12 (0%), Positives = 0/12 (0%), Gaps = 0/12 (0%)
+
+Query  4423  HGMLSTDREQLD  4434
+                         
+Sbjct  39    RVYFRRVGLHGT  50
+
+
+ Score = 18.1 bits (35),  Expect = 4.2, Method: Compositional matrix adjust.
+ Identities = 2/42 (5%), Positives = 8/42 (19%), Gaps = 1/42 (2%)
+
+Query  3984  YGSELIPG-YGYYWYNTHKCDFFWKAKWNCQVRIARNWIGDL  4024
+             + ++         + N        +       R       + 
+Sbjct  11    HLAQFYAKFDKRQFKNISVWQNQMENYKRVYFRRVGLHGTNK  52
+
+
+ Score = 17.7 bits (34),  Expect = 4.8, Method: Compositional matrix adjust.
+ Identities = 0/8 (0%), Positives = 2/8 (25%), Gaps = 0/8 (0%)
+
+Query  1886  GPRLFDAC  1893
+               + +   
+Sbjct  12    LAQFYAKF  19
+
+
+ Score = 17.3 bits (33),  Expect = 8.2, Method: Compositional matrix adjust.
+ Identities = 2/55 (4%), Positives = 8/55 (15%), Gaps = 6/55 (11%)
+
+Query  2619  IWSNWHFTS--QQPTSIGAGQYGCE---CEIYAKDLELHPTLSTGKSNYWKNFSL  2668
+             +     F     Q  +    +        +   +             +       
+Sbjct  2     LGIFIGFDVHLAQFYAKFDKRQFKNISVWQNQME-NYKRVYFRRVGLHGTNKNRK  55
+
+
+
+Lambda      K        H        a         alpha
+   0.326    0.137    0.501    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 940275
+
+
+Query= fill4
+
+Length=9000
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+HB_000001.1 H protein                                                 23.5    0.047
+
+
+>HB_000001.1 H protein
+ XX_000001.1 X copy in H
+Length=80
+
+ Score = 23.5 bits (49),  Expect = 0.047, Method: Compositional matrix adjust.
+ Identities = 12/31 (39%), Positives = 16/31 (52%), Gaps = 1/31 (3%)
+
+Query  6043  DVHLCCFYVPACDHYRCKDWVHWMNEFQNYP  6073
+             DVHL  FY    D  + K+   W N+ +NY 
+Sbjct  9     DVHLAQFYAK-FDKRQFKNISVWQNQMENYK  38
+
+
+ Score = 20.8 bits (42),  Expect = 0.51, Method: Compositional matrix adjust.
+ Identities = 13/58 (22%), Positives = 28/58 (48%), Gaps = 9/58 (16%)
+
+Query  2546  SITVHFEEYIKSMRENHWKPPT--ESEMDD--PTGWRRIDMYSTNPSLGVKNRVYEPM  2599
+                VH  ++     +  +K  +  +++M++     +RR+ ++ TN     KNR Y+P 
+Sbjct  7     GFDVHLAQFYAKFDKRQFKNISVWQNQMENYKRVYFRRVGLHGTN-----KNRKYKPF  59
+
+
+ Score = 17.3 bits (33),  Expect = 6.7, Method: Compositional matrix adjust.
+ Identities = 6/16 (38%), Positives = 9/16 (56%), Gaps = 0/16 (0%)
+
+Query  8959  CHNLDLKEAKCPGANK  8974
+              HN D + A+C  + K
+Sbjct  65    IHNFDQRPAQCIFSRK  80
+
+
+ Score = 17.3 bits (33),  Expect = 8.2, Method: Compositional matrix adjust.
+ Identities = 7/22 (32%), Positives = 11/22 (50%), Gaps = 0/22 (0%)
+
+Query  1740  TNLDVSQYKGIAETWKSLENHK  1761
+                D  Q+K I+     +EN+K
+Sbjct  17    AKFDKRQFKNISVWQNQMENYK  38
+
+
+ Score = 16.9 bits (32),  Expect = 9.4, Method: Compositional matrix adjust.
+ Identities = 6/19 (32%), Positives = 10/19 (53%), Gaps = 0/19 (0%)
+
+Query  8235  IFTGWSYLVCKFLVCIDRR  8253
+             IF G+   + +F    D+R
+Sbjct  4     IFIGFDVHLAQFYAKFDKR  22
+
+
+
+Lambda      K        H        a         alpha
+   0.325    0.137    0.490    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 940275
+
+
+Query= fill5
+
+Length=9000
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+YA_000001.1 Y protein                                                 22.3    0.13 
+
+
+>YA_000001.1 Y protein
+ XX_000001.1 X copy in Y
+Length=80
+
+ Score = 22.3 bits (46),  Expect = 0.13, Method: Compositional matrix adjust.
+ Identities = 15/39 (38%), Positives = 20/39 (51%), Gaps = 4/39 (10%)
+
+Query  4621  TSDLRWKSVMFNNQSSGCMGTLHYQEENYYTWDVEWLPL  4659
+             T D R + VM+     GC+GT  YQ  +Y   D +  PL
+Sbjct  33    TIDQREQFVMY----VGCVGTDPYQYSSYPVADHKNNPL  67
+
+
+ Score = 18.1 bits (35),  Expect = 3.7, Method: Compositional matrix adjust.
+ Identities = 8/22 (36%), Positives = 11/22 (50%), Gaps = 8/22 (36%)
+
+Query  50  SCKIDE--------GCVAEDPH  63
+           +C ID+        GCV  DP+
+Sbjct  31  ACTIDQREQFVMYVGCVGTDPY  52
+
+
+ Score = 17.7 bits (34),  Expect = 5.5, Method: Compositional matrix adjust.
+ Identities = 7/19 (37%), Positives = 10/19 (53%), Gaps = 0/19 (0%)
+
+Query  2594  DSCSIRMIQVGTMYQGTAG  2612
+             D+C+I   +   MY G  G
+Sbjct  30    DACTIDQREQFVMYVGCVG  48
+
+
+
+Lambda      K        H        a         alpha
+   0.325    0.137    0.489    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 940275
+
+
+Query= fill6
+
+Length=9000
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+XX_000001.1 X copy in H                                               21.6    0.28 
+
+
+>HB_000001.1 H protein
+ XX_000001.1 X copy in H
+Length=80
+
+ Score = 21.6 bits (44),  Expect = 0.28, Method: Compositional matrix adjust.
+ Identities = 0/37 (0%), Positives = 0/37 (0%), Gaps = 4/37 (11%)
+
+Query  4566  DCSNCHIYHWTSWHRGALATTQELRKVMFHRIVNWHP  4602
+                                                  
+Sbjct  28    SV--WQNQMENYKRVYFRRVGLHGTNKNR--KYKPFW  60
+
+
+ Score = 18.1 bits (35),  Expect = 4.2, Method: Compositional matrix adjust.
+ Identities = 4/69 (6%), Positives = 13/69 (19%), Gaps = 9/69 (13%)
+
+Query  803  TYGQRLYDRHHLFSWHGFNKKQFFVHFSRHQHPFHDHDRQGNETNHIRPRETL--WTQLW  860
+             +  + Y +         N   +      ++  +           H   +          
+Sbjct  10   VHLAQFYAK--FDKRQFKNISVWQNQMENYKRVYFRRVGL-----HGTNKNRKYKPFWSV  62
+
+Query  861  QEIFHHCSP  869
+              I +    
+Sbjct  63   IWIHNFDQR  71
+
+
+
+Lambda      K        H        a         alpha
+   0.325    0.137    0.497    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 940275
+
+
+Query= qX
+
+Length=80
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+XX_000001.1 X copy in H                                               169     5e-62
+
+
+>HB_000001.1 H protein
+ XX_000001.1 X copy in H
+Length=80
+
+ Score = 169 bits (429),  Expect = 5e-62, Method: Compositional matrix adjust.
+ Identities = 2/80 (3%), Positives = 9/80 (11%), Gaps = 0/80 (0%)
+
+Query  1   RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  60
+           ++        +  + +     R                                      
+Sbjct  1   KLGIFIGFDVHLAQFYAKFDKRQFKNISVWQNQMENYKRVYFRRVGLHGTNKNRKYKPFW  60
+
+Query  61  ELPDAAHHCSPPQDWHKMDL  80
+            +    +    P        
+Sbjct  61  SVIWIHNFDQRPAQCIFSRK  80
+
+
+
+Lambda      K        H        a         alpha
+   0.326    0.138    0.510    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 13068
+
+
+  Database: pa.faa
+    Posted date:  Nov 30, 2026  6:59 AM
+  Number of letters in database: 80
+  Number of sequences in database:  1
+
+  Database: pb.faa
+    Posted date:  Nov 30, 2026  6:59 AM
+  Number of letters in database: 80
+  Number of sequences in database:  1
+
+  Database: pc.faa
+    Posted date:  Nov 30, 2026  6:59 AM
+  Number of letters in database: 80
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

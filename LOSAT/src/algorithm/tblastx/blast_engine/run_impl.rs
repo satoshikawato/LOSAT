@@ -4702,7 +4702,11 @@ fn batch_error_before_setup(
 fn read_batch_titles(
     args: &TblastxArgs,
     database: &super::super::database::TblastxDatabase,
-    (batch, start, title_prefetch): (&mut TblastxBatch, usize, bool),
+    (batch, start, title_reads): (
+        &mut TblastxBatch,
+        usize,
+        crate::algorithm::common::database::TitleReads,
+    ),
     reports: &BatchReports<'_>,
     outputs: &mut ReportOutputs<'_>,
     done: &mut SearchedBatches,
@@ -4724,12 +4728,13 @@ fn read_batch_titles(
         aligned,
     );
     let ordered = batch.hits.as_slice();
+    let mut subjects = crate::algorithm::common::database::BatchSubjects::default();
     let read = super::super::database::read_titles(
         database,
         ordered,
         start,
         earlier,
-        &mut reports.titles.borrow_mut(),
+        (&mut reports.titles.borrow_mut(), &mut subjects),
     );
     // NCBI's reads of the titles where it makes the batch's Seq-aligns: each run of HSPs
     // of one query and subject is one Seq-align set's subject, in `read_titles`' order.
@@ -4761,7 +4766,8 @@ fn read_batch_titles(
             // (`run_batch_loop`).
             // Whether the batch posted it on the diagnostics (not for the archive alone).
             let utf8_posted = utf8.as_ref().is_some_and(Posts::has_text);
-            let titled = match database.batch_title_parts(aligned(), utf8_posted, title_prefetch) {
+            let loads = (title_reads, subjects.listed());
+            let titled = match database.batch_title_parts(aligned(), utf8_posted, loads) {
                 Ok(titled) => titled,
                 Err(error) => return refused(outputs, done, warnings, error),
             };
@@ -4928,9 +4934,8 @@ fn run_batch_loop(
     });
     // The first format, whose prefetch each batch asks (`database::prefetch_format`).
     let prefetch_format = super::super::database::prefetch_format(&outputs.formats);
-    // Whether a batch's prefetch loads the subjects where LOSAT writes the title reads.
-    let title_prefetch =
-        super::super::database::titles_prefetched(&outputs.formats, prefetch_limit);
+    // What the reports read of the subjects' titles (`read_batch_titles`).
+    let title_reads = super::super::database::title_reads(&outputs.formats, prefetch_limit);
     // The query records that NCBI's scope holds at the prefetch of the batch of the input records
     // `input` (`shared::PrefetchQueries`, made only where the batch stops): those that NCBI's
     // reader added for the batch (the records that `-query_loc` drops included, numbered in the
@@ -5383,7 +5388,7 @@ fn run_batch_loop(
             title_loads = read_batch_titles(
                 args,
                 database,
-                (&mut batch, start, title_prefetch),
+                (&mut batch, start, title_reads),
                 reports,
                 outputs,
                 &mut done,

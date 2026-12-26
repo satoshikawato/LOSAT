@@ -221,7 +221,7 @@ fn psiblast_refuses_a_stopping_batch_whose_traceback_reports_a_posting_title() {
         ),
     )
     .unwrap();
-    for outfmt in ["0", "6"] {
+    for outfmt in ["0", "6", "18"] {
         let output = run(&dir, "psiblast", (&query, &[]), (&list(""), None), outfmt);
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),
@@ -231,6 +231,80 @@ fn psiblast_refuses_a_stopping_batch_whose_traceback_reports_a_posting_title() {
             "psiblast -outfmt {outfmt}"
         );
         assert_eq!(output.status.code(), Some(1), "psiblast -outfmt {outfmt}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A database title that only a sequence without a Seq-align has (all its hits score 0 in the
+/// traceback, PR #2201, review 24 N7) is read where NCBI makes the batch's Seq-aligns, before the
+/// stop: one post, then the stop, also in the programs that cut the lists after the traceback
+/// (NCBI 2.17.0, frozen on 2026-12-26). A query of `head`, then of `ldp`'s letters, on
+/// `multidb/lda multidb/ldp` and a database whose x1 has the title and the letters `x1`.
+#[test]
+fn the_title_of_a_subject_with_score_0_alone_posts_before_the_stop() {
+    const G: (&str, &str) = ("GGGSSSAGGSGAAG", "AGAGAGAGGGAGGAAGGGGGGGGGTCNVQVHV");
+    const K: (&str, &str) = ("KERRKKRKKKKRKNNNNN", "VKRREELRREEELRNNERRRVKKRR");
+    let dir = temp_dir("score0");
+    let rpsdb = fixtures().join("dlz/dg");
+    let rounds = ["-num_iterations", "2"];
+    let domains = ["-rpsdb", rpsdb.to_str().unwrap()];
+    for (program, (head, x1), extra) in [
+        ("blastp", G, &[][..]),
+        ("psiblast", G, &[]),
+        ("psiblast", G, &rounds),
+        ("deltablast", K, &domains),
+    ] {
+        let (query, input, db) = (dir.join("z.faa"), dir.join("s.faa"), dir.join("s"));
+        let ldp = "MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG";
+        std::fs::write(&query, format!(">Q1\n{head}{ldp}\n")).unwrap();
+        std::fs::write(
+            &input,
+            format!(">x0 f\nGG\n>x1 zeroQZQZP\n{x1}\n>x2 f\nGG\n"),
+        )
+        .unwrap();
+        let made = losat()
+            .args(["makeblastdb", "-dbtype", "prot", "-in"])
+            .arg(&input)
+            .arg("-out")
+            .arg(&db)
+            .output()
+            .unwrap();
+        assert!(made.status.success());
+        let headers = dir.join("s.phr");
+        let mut bytes = std::fs::read(&headers).unwrap();
+        let at = bytes.windows(4).position(|at| at == b"QZQZ").unwrap();
+        bytes[at + 1] = 0xe9;
+        std::fs::write(&headers, bytes).unwrap();
+        let multidb = fixtures().join("multidb");
+        let list = format!("{0}/lda {0}/ldp {1}", multidb.display(), db.display());
+        // The formats 6 and 0 cut the lists after the traceback, 18 does not.
+        let formats = if program == "blastp" {
+            &["6", "0"][..]
+        } else {
+            &["6", "0", "18"]
+        };
+        for outfmt in formats {
+            let options = [&["-evalue", "1e6", "-seg", "no"], extra].concat();
+            let output = losat()
+                .args([program, "-query"])
+                .arg(&query)
+                .args(["-db", &list, "-num_threads", "1", "-outfmt", outfmt])
+                .args(options)
+                .output()
+                .unwrap();
+            let mut want =
+                format!("Error: (803.7) [{program}] Blast-def-line-set.E.title\n").into_bytes();
+            want.extend_from_slice(b"Bad char [0xE9] in string at byte 20\nx1 zeroQ\xe9QZP\n");
+            want.extend_from_slice(STOP);
+            let cell = format!("{program} {extra:?} -outfmt {outfmt}");
+            assert_eq!(
+                String::from_utf8_lossy(&output.stderr),
+                String::from_utf8_lossy(&want),
+                "{cell}"
+            );
+            assert_eq!(output.stderr, want, "{cell}");
+            assert_eq!(output.status.code(), Some(2), "{cell}");
+        }
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -398,7 +472,8 @@ fn tblastn_drops_the_title_refusals_of_a_batch_after_a_load_that_ends_the_run() 
 /// (`common::database::check_reported_title`, `TitleReads::Reports`), and it refused A's subjects
 /// though the second batch's report ended the run: NCBI BLAST+ 2.17.0 writes the two rows and
 /// the stop error alone, exit status 2 (ws probe `rgxt76dev_u10/p4`, cell `kn_off_slen`). Where
-/// the run reaches A's report (A first, `kn_am_slen`), the refusal stands, before any byte.
+/// the run reaches A's report (A first), `slen` loads no subject, so LOSAT writes A's rows and the
+/// posts of its Seq-aligns' titles as NCBI does (NCBI run of 2026-12-27).
 #[test]
 fn tblastn_drops_the_reported_title_refusals_of_a_batch_after_a_load_that_ends_the_run() {
     let dir = temp_dir("tblastn-reported-after-load-end");
@@ -410,18 +485,25 @@ fn tblastn_drops_the_reported_title_refusals_of_a_batch_after_a_load_that_ends_t
         .collect();
     let env = [("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "0")];
     let db = ["multidb/na", "multidb/nnp", "tchar/tc_fam5_n"];
-    let refusal = b"Error: database sequence 17 has a stored title with a byte outside ' ' to '~' \
-        (NCBI BLAST+ shows it as '#' and writes an error message each time it reads the definition \
-        line); this is not supported by LOSAT's TBLASTN\n";
-    for (name, text, stderr, written, status) in [
+    let posts_then_stop = [family_a_posts(), STOP.to_vec()].concat();
+    let rows = [
+        b"qa\t180\n".repeat(6),
+        b"mix2_u\t1043\nP69905.2\t577\n".to_vec(),
+    ]
+    .concat();
+    for (name, text, stderr, written) in [
         (
             "ma.faa",
             format!("{mix}{a}"),
             STOP,
             &b"mix2_u\t1043\nP69905.2\t577\n"[..],
-            2,
         ),
-        ("am.faa", format!("{a}{mix}"), &refusal[..], &b""[..], 1),
+        (
+            "am.faa",
+            format!("{a}{mix}"),
+            &posts_then_stop[..],
+            &rows[..],
+        ),
     ] {
         let query = dir.join(name);
         std::fs::write(&query, text).unwrap();
@@ -433,7 +515,7 @@ fn tblastn_drops_the_reported_title_refusals_of_a_batch_after_a_load_that_ends_t
             &db,
             (&env, "6 qseqid slen"),
         );
-        check_cell(&format!("tblastn {name}"), output, stderr, written, status);
+        check_cell(&format!("tblastn {name}"), output, stderr, written, 2);
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }

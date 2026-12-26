@@ -2912,7 +2912,8 @@ pub(crate) fn untranslated(program: Program) -> bool {
 /// Seq-align of every subject's HSPs.
 fn has_alignments(run: &RunRecord<'_>, hsps: &[HspRecord<'_>]) -> bool {
     if run.gapped {
-        hsps.iter().any(|hsp| hsp.score != 0)
+        hsps.iter()
+            .any(|hsp| crate::core::blast_hits::has_seqalign(hsp.score))
     } else {
         !hsps.is_empty()
     }
@@ -2932,7 +2933,7 @@ pub(crate) fn seq_align_hsps<'h, 'a>(
 ) -> impl Iterator<Item = &'h [HspRecord<'a>]> {
     let gapped = run.gapped;
     hsps.chunk_by(move |a, b| !gapped && a.subject == b.subject)
-        .filter(move |align| !gapped || align[0].score != 0)
+        .filter(move |align| !gapped || crate::core::blast_hits::has_seqalign(align[0].score))
 }
 
 /// The Seq-aligns of one query's HSPs, as the elements of the list that the caller opened

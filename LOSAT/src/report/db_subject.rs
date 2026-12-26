@@ -855,6 +855,30 @@ struct IdEntry {
     hi: u64,
 }
 
+/// The entries of [`LoaderIds`] used after `start` that it still surely holds
+/// ([`LoaderIds::present_rule`]).
+#[derive(Clone, Copy)]
+struct PresentAfter {
+    start: u64,
+    clock: u64,
+    k: Option<u64>,
+    k_plus: Option<u64>,
+}
+
+impl PresentAfter {
+    fn keeps(self, entry: &IdEntry) -> bool {
+        if entry.lo <= self.start || !entry.registrant.sure {
+            return false;
+        }
+        self.clock - entry.lo < LOADER_IDS as u64
+            || match self.k {
+                None => true,
+                Some(tk) if entry.lo >= tk => true,
+                Some(_) => entry.hi > entry.lo && self.k_plus.is_none_or(|tp| entry.lo >= tp),
+            }
+    }
+}
+
 /// Whether the loader's `m_Ids` holds a handle ([`LoaderIds::held`]): surely, with its
 /// registrant; maybe (LOSAT does not know whether 1,000 other handles were used after it, or
 /// whether it was added at all), with the registrant it holds if it does; surely not.
@@ -987,19 +1011,55 @@ impl LoaderIds {
     /// `LOADER_IDS` entries, so [`WalkIds`] keeps neither B-trees nor extra copies across the
     /// batch's prefetch and note.
     fn into_present_after(self, start: u64) -> rustc_hash::FxHashMap<HandleKey, IdEntry> {
-        let LoaderIds {
-            mut entries,
-            by_hi,
-            clock,
-            ..
-        } = self;
-        if clock <= start || entries.is_empty() {
+        let Some(rule) = self.present_rule(start) else {
             return Default::default();
+        };
+        let LoaderIds {
+            mut entries, by_hi, ..
+        } = self;
+        drop(by_hi);
+        entries.retain(|_, entry| rule.keeps(entry));
+        if entries.is_empty() {
+            return Default::default();
+        }
+        entries
+    }
+
+    /// [`Self::into_present_after`] of a walk that goes on: a copy of the entries that it keeps,
+    /// for the order of a batch that the walk of a call of several batches ended
+    /// ([`ScopeWalk::enter`], [`WalkIds::earlier`]).
+    fn present_after(&self, start: u64) -> rustc_hash::FxHashMap<HandleKey, IdEntry> {
+        let Some(rule) = self.present_rule(start) else {
+            return Default::default();
+        };
+        self.entries
+            .iter()
+            .filter(|(_, entry)| rule.keeps(entry))
+            .map(|(&handle, &entry)| (handle, entry))
+            .collect()
+    }
+
+    /// The handles used after `start` that LOSAT does not know were ever added (`lo == 0`: each
+    /// use one that may not have happened, a load of a blob that a failed prefetch may have
+    /// loaded, [`Self::maybe_use`]), for the order of a walk's batch ([`WalkIds::maybe`]).
+    fn maybe_after(&self, start: u64) -> rustc_hash::FxHashSet<HandleKey> {
+        self.entries
+            .iter()
+            .filter(|(_, entry)| entry.lo == 0 && entry.hi > start)
+            .map(|(&handle, _)| handle)
+            .collect()
+    }
+
+    /// The rule of [`Self::into_present_after`] and [`Self::present_after`] after `start`
+    /// (`None`: no entry is kept): the 1,000th latest `hi` (`k`) and the one after it (`k_plus`).
+    fn present_rule(&self, start: u64) -> Option<PresentAfter> {
+        if self.clock <= start || self.entries.is_empty() {
+            return None;
         }
         let mut acc = 0usize;
         let mut k: Option<u64> = None;
         let mut k_plus: Option<u64> = None;
-        for (&t, &cnt) in by_hi.iter().rev() {
+        for (&t, &cnt) in self.by_hi.iter().rev() {
             acc += cnt as usize;
             if k.is_none() && acc >= LOADER_IDS {
                 k = Some(t);
@@ -1009,22 +1069,12 @@ impl LoaderIds {
                 break;
             }
         }
-        drop(by_hi);
-        entries.retain(|_, entry| {
-            if entry.lo <= start || !entry.registrant.sure {
-                return false;
-            }
-            clock - entry.lo < LOADER_IDS as u64
-                || match k {
-                    None => true,
-                    Some(tk) if entry.lo >= tk => true,
-                    Some(_) => entry.hi > entry.lo && k_plus.is_none_or(|tp| entry.lo >= tp),
-                }
-        });
-        if entries.is_empty() {
-            return Default::default();
-        }
-        entries
+        Some(PresentAfter {
+            start,
+            clock: self.clock,
+            k,
+            k_plus,
+        })
     }
 
     /// Moves `handle`'s times to `lo` (`0` for `None`) and `hi`, with the registrant `registrant`.
@@ -2286,9 +2336,9 @@ impl ScopeRecord {
             && !(self.single_round_scope && self.keeps_scope == Some(false));
         let needs_scope = keep_current_batch || keeps_all;
         let has_order = order.is_some();
-        let (mut walk_answers, walk_last) = match order {
-            Some(walk) if walk.batch == Some(batch) => (walk.answers, walk.last),
-            _ => (Default::default(), Default::default()),
+        let (mut walk_answers, walk_last, walk_maybe) = match order {
+            Some(walk) if walk.batch == Some(batch) => (walk.answers, walk.last, walk.maybe),
+            _ => Default::default(),
         };
         let mut asked_answers = 0usize;
         for subject in subjects {
@@ -2435,8 +2485,13 @@ impl ScopeRecord {
         for (subject, blob) in &loads {
             let sequence = blob.sequence();
             let requested = subject.id_handle();
+            // A load that the walk made only as a use that may not have happened.
             let kind = requested.map_or(NoteUse::Unordered, |handle| {
-                self.lifetime_use(batch, handle)
+                if walk_maybe.contains(&handle) {
+                    NoteUse::Maybe
+                } else {
+                    self.lifetime_use(batch, handle)
+                }
             });
             if let Some(handle) = requested {
                 uses.add(kind, handle, sequence);
@@ -2738,7 +2793,41 @@ impl ScopeRecord {
     fn now(&self) -> (u32, u32) {
         (self.notes, self.total_loads)
     }
+
+    /// The record as it is now, for a return to it ([`ScopeRecord::restore`]): every part but the
+    /// blob ids, whose shared parts (`ids`, `loader_blobs`, `current_batch`) are `Arc`s; the blob
+    /// ids are not copied, as a note only adds blob ids, each with the note's number, and the
+    /// numbers only rise (`note_with`), so the mark's `notes` tells those of the notes after it.
+    /// The run-wide scope (`all_scope`, kept only where the run keeps one scope: outfmt 5) is
+    /// copied.
+    pub fn mark(&self) -> ScopeRecordMark {
+        ScopeRecordMark(ScopeRecord {
+            keeps_scope: self.keeps_scope,
+            single_round_scope: self.single_round_scope,
+            ids: self.ids.clone(),
+            loader_blobs: self.loader_blobs.clone(),
+            blob_ids: Default::default(),
+            many_blobs: self.many_blobs,
+            current_batch: self.current_batch.clone(),
+            all_scope: self.all_scope.clone(),
+            notes: self.notes,
+            total_loads: self.total_loads,
+        })
+    }
+
+    /// Back to the record of `mark` ([`ScopeRecord::mark`]): its parts, and the blob ids of the
+    /// notes before it.
+    pub fn restore(&mut self, mark: ScopeRecordMark) {
+        let ScopeRecordMark(mark) = mark;
+        let mut blob_ids = std::mem::take(&mut self.blob_ids);
+        blob_ids.retain(|_, &mut note| note < mark.notes);
+        *self = ScopeRecord { blob_ids, ..mark };
+    }
 }
+
+/// A [`ScopeRecord`] as it was at a mark ([`ScopeRecord::mark`]), without its blob ids.
+#[derive(Debug)]
+pub struct ScopeRecordMark(ScopeRecord);
 
 /// The run's [`ScopeRecord`], shared by the record (`common::database::TaxdbRun`) and the walks
 /// that read it as it was at their start.
@@ -2962,6 +3051,16 @@ pub struct WalkIds {
     batch: Option<usize>,
     last: rustc_hash::FxHashMap<HandleKey, IdEntry>,
     answers: rustc_hash::FxHashMap<HandleKey, CachedAnswer>,
+    /// EXPERIMENT (LOSAT_X_BPQBLOCK): the handles that the walk's loads of `batch` used only as
+    /// uses that may not have happened ([`LoaderIds::maybe_after`]), where the call notes each
+    /// batch (the block search's): the record's note uses them so ([`ScopeRecord::note_with`]),
+    /// as the search of all queries' one walk holds them at the next block's first batch (a blob
+    /// that the batch's failed prefetch may have loaded, loaded again by the batch's reports).
+    /// Empty elsewhere.
+    maybe: rustc_hash::FxHashSet<HandleKey>,
+    /// The orders of the batches before `batch` that the walk ended, in order, where the call
+    /// notes each batch ([`CallReads::notes_batches`], [`ScopeWalk::batches`]); empty elsewhere.
+    earlier: Vec<WalkIds>,
 }
 
 impl WalkIds {
@@ -2974,15 +3073,37 @@ impl WalkIds {
             scope,
             batch,
             batch_start,
+            batches,
             ..
         } = walk;
+        // The block search's walks alone (`batches`, `CallReads::notes_batches`): the notes of
+        // the other programs' walks keep their form.
+        let maybe = match batches {
+            Some(_) => ids.maybe_after(batch_start),
+            None => Default::default(),
+        };
         let last = ids.into_present_after(batch_start);
         let answers = scope.cache;
         WalkIds {
             batch,
             last,
             answers,
+            maybe,
+            earlier: batches.unwrap_or_default(),
         }
+    }
+
+    /// The query batch whose loads the order is of (`None`: none named).
+    pub fn batch(&self) -> Option<usize> {
+        self.batch
+    }
+
+    /// The order of each batch that the walk ended, in order, then of its last
+    /// ([`WalkIds::earlier`]), each for the note of its batch (`ScopeRecord::note_with`).
+    pub fn into_batches(mut self) -> Vec<WalkIds> {
+        let mut batches = std::mem::take(&mut self.earlier);
+        batches.push(self);
+        batches
     }
 
     /// The sequence that `m_Ids` gives for `handle` at the next batch's lookup after the walk's
@@ -3059,6 +3180,10 @@ pub struct ScopeWalk {
     batch: Option<usize>,
     /// The loader's clock where the walk's loads of `batch` began ([`WalkIds`]).
     batch_start: u64,
+    /// EXPERIMENT (LOSAT_X_BPQBLOCK): where the call notes each of its batches
+    /// ([`CallReads::notes_batches`]), the order of each batch that the walk ended, in order, as
+    /// [`WalkIds::from_walk`] takes it of the walk's last ([`ScopeWalk::enter`]); `None` elsewhere.
+    batches: Option<Vec<WalkIds>>,
     /// Whether the current scope began in the record (`before.batch`'s scope).
     in_record: bool,
     /// Whether the run keeps one scope (outfmt 5, `RunThrow::keeps_scope`).
@@ -3092,6 +3217,7 @@ impl ScopeWalk {
             blobs: Default::default(),
             scope_handles: Default::default(),
             batch,
+            batches: None,
             in_record: true,
             keeps_scope: keeps_scope.unwrap_or(false),
             other,
@@ -3152,10 +3278,27 @@ impl ScopeWalk {
         let Some(batch) = batch else {
             return false;
         };
+        let reset = self.batch.is_some_and(|current| current != batch) && !self.keeps_scope;
         if self.batch != Some(batch) {
+            // The order of the batch that ends here, for its own note (`batches`): what
+            // `WalkIds::from_walk` takes of a walk that ends with it; the scope's answers move
+            // where the scope empties, else are copied (outfmt 5 keeps one scope).
+            if let (Some(ended), Some(batches)) = (self.batch, self.batches.as_mut()) {
+                let answers = if reset {
+                    std::mem::take(&mut self.scope.cache)
+                } else {
+                    self.scope.cache.clone()
+                };
+                batches.push(WalkIds {
+                    batch: Some(ended),
+                    last: self.ids.present_after(self.batch_start),
+                    answers,
+                    maybe: self.ids.maybe_after(self.batch_start),
+                    earlier: Vec::new(),
+                });
+            }
             self.batch_start = self.ids.clock;
         }
-        let reset = self.batch.is_some_and(|current| current != batch) && !self.keeps_scope;
         if reset {
             self.reset_scope();
         }
@@ -3201,6 +3344,7 @@ impl ScopeWalk {
             },
             batch: self.batch,
             batch_start: self.batch_start,
+            batches: None,
             in_record: self.in_record,
             keeps_scope: self.keeps_scope,
             other: self
@@ -9986,7 +10130,7 @@ impl<V: Clone + PartialEq> RecordSets<V> {
 /// The report and field list of the `-outfmt` value `outfmt` as NCBI reads it
 /// (`app::parse_formatting_string`) and `app`'s formatter writes it (`TabularSpec::of_app`);
 /// `None` for a value that NCBI refuses.
-fn parsed_outfmt(
+pub(crate) fn parsed_outfmt(
     outfmt: impl AsRef<[u8]>,
     app: crate::report::archive::options::RequestKind,
 ) -> Option<(
@@ -10346,6 +10490,56 @@ struct ScopeEntry {
     loader_holds: bool,
 }
 
+/// EXPERIMENT (LOSAT_X_BPQBLOCK): what the loads of the block search's calls gave one subject
+/// with parsed Seq-ids that the one call of all queries merges in its record
+/// ([`HitLoads::run_shown`], `blastp::blast_engine::database::BlastpDatabase::shown_after_calls`):
+/// whether a lookup threw (`threw`: [`HitLoads::writes_shown_records`] reads the throws of every
+/// scope), the other sequence that a load gave (`shown`: in a run that keeps one scope the last,
+/// which that call's one record holds; else the first scope's, where its checks refuse first),
+/// and in a run that keeps one scope the holder written (`written`: `Some(None)` after a load
+/// that read the subject itself or gave another holder, as `HitLoads::note_shown` and
+/// `HitLoads::note_unwritten` leave it).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RunShown {
+    pub threw: bool,
+    pub shown: Option<ShownInstead>,
+    pub written: Option<Option<(DbSequence, usize)>>,
+}
+
+impl RunShown {
+    /// Whether the loads gave nothing that a later call reads.
+    pub fn is_empty(&self) -> bool {
+        !self.threw && self.shown.is_none() && self.written.is_none()
+    }
+
+    /// These loads after those of the calls before (`before`), in a run that keeps one scope or
+    /// not (`keeps_scope`). The same loads after their own merge give that merge again.
+    pub fn after(self, before: RunShown, keeps_scope: bool) -> RunShown {
+        RunShown {
+            threw: before.threw || self.threw,
+            shown: if keeps_scope {
+                self.shown.or(before.shown)
+            } else {
+                before.shown.or(self.shown)
+            },
+            written: match (before.written, self.written) {
+                (None, now) => now,
+                (before, None) => before,
+                (Some(before), Some(now)) => Some(before.filter(|_| before == now)),
+            },
+        }
+    }
+
+    /// Whether the one call's record writes no holder for the subject though a load gave another
+    /// sequence for it, so that its checks refuse it ([`ParsedSubject::shown_reason`] of
+    /// `shown`): a lookup threw, or (keeping one scope) a load read the subject itself or another
+    /// holder.
+    pub fn refuses(&self, keeps_scope: bool) -> bool {
+        self.shown.is_some()
+            && (self.threw || (keeps_scope && !matches!(self.written, Some(Some(_)))))
+    }
+}
+
 /// The records of the scopes of a call's walk ([`HitLoads::scope_of`]), the scopes that the walk
 /// empties at a batch change (`ScopeWalk::enter`): none where the call's reports are of one scope
 /// (one batch, or a run that keeps one scope, outfmt 5), whose record is [`HitLoads`]'s
@@ -10631,6 +10825,9 @@ pub struct HitLoads {
     /// to 4; SAM, outfmt 17, still refuses such a subject), not a run whose formats refuse a throw
     /// (`HitLoads::unordered`, whose holders are only possible).
     writes_shown: bool,
+    /// Whether NCBI keeps one scope for the run (`FormatThrow::keeps_scope`: outfmt 5), where
+    /// the formats write such records ([`HitLoads::run_shown`]).
+    keeps_scope: bool,
     /// The subjects that the walk leaves out of its loads, by report and key
     /// ([`CallReads::found`], [`HitLoads::found`], by key for [`HitLoads::found_in`]): empty
     /// where no reported subject is found.
@@ -10756,6 +10953,12 @@ pub struct CallReads {
     /// load (deltablast's one round, its queries' ids local): ties of one packed number resolve in
     /// the order in which their infos were made ([`ScopeWalk::bulk_made`]).
     pub pass_made: bool,
+    /// EXPERIMENT (LOSAT_X_BPQBLOCK): whether the call notes each of its query batches in the
+    /// run's record (a call of the block search, which holds several batches), so that its walk
+    /// keeps the order of each batch that it ends ([`ScopeWalk::batches`],
+    /// [`WalkIds::into_batches`]). False elsewhere: a call of psiblast's rounds notes its one
+    /// batch, the search of all queries notes none.
+    pub notes_batches: bool,
 }
 
 /// A subject of another call of a query batch that the batch's one prefetch loads
@@ -11218,7 +11421,14 @@ impl HitLoads {
                 scopes.then_some(watched),
             )
         };
-        let mut walk = ScopeWalk::new(before, run.keeps_scope());
+        let new_walk = |before| {
+            let mut walk = ScopeWalk::new(before, run.keeps_scope());
+            if keep_ids && call.notes_batches {
+                walk.batches = Some(Vec::new());
+            }
+            walk
+        };
+        let mut walk = new_walk(before);
         let mut loads = walk_reports(&mut walk, Default::default());
         // 2a's open point O-6 (line DBID hlb): where a scope after the first gave another
         // sequence first for a subject that a load of the call read before, the first walk,
@@ -11227,7 +11437,7 @@ impl HitLoads {
         // subjects alone. A call whose loads give no other sequence is walked once.
         if !loads.scoped.unsure.is_empty() {
             let watched = std::mem::take(&mut loads.scoped.unsure);
-            walk = ScopeWalk::new(std::mem::take(&mut walk.before), run.keeps_scope());
+            walk = new_walk(std::mem::take(&mut walk.before));
             loads = walk_reports(&mut walk, watched);
             debug_assert!(
                 loads.scoped.unsure.is_empty(),
@@ -11304,6 +11514,7 @@ impl HitLoads {
             FormatThrow::Unread => None,
         };
         loads.writes_shown = run.is_some();
+        loads.keeps_scope = run.is_some_and(|run| run.keeps_scope);
         // The subjects that a load reads (as themselves or as another sequence: a subject in
         // `loaded` before any load gives another sequence for it was read as itself,
         // `HitLoads::note_shown`), and those counted as loaded that no load reads (`counted`: a
@@ -12788,6 +12999,7 @@ impl HitLoads {
                 .filter_map(|(old, row)| Some((key(old)?, row.and_then(&key))))
                 .collect(),
             writes_shown: self.writes_shown,
+            keeps_scope: self.keeps_scope,
             // Only psiblast holds a database search's reports, and its walk is by rank: the
             // renamed walks (BLASTN's, TBLASTX's) make none.
             made: self.made,
@@ -13120,6 +13332,43 @@ impl HitLoads {
             && self.shown.contains_key(&key)
             && !self.throws.contains_key(&key)
             && matches!(self.written.get(&key), Some(Some(_)))
+    }
+
+    /// EXPERIMENT (LOSAT_X_BPQBLOCK): what the call's loads gave the subject `key` that the one
+    /// call of all queries merges with the loads of the calls before in its record
+    /// ([`RunShown`]; `blastp::blast_engine::database::BlastpDatabase::shown_after_calls`): the
+    /// throw of any scope, the other sequence of the call's last load (a run that keeps one
+    /// scope, [`HitLoads::load`]) or of its first scope that gave one (else: where
+    /// [`HitLoads::record_scopes`] refuses first), and in a run that keeps one scope the holder
+    /// written (`Some(None)` where a load read the subject itself, `note_unwritten`).
+    pub fn run_shown(&self, key: usize) -> RunShown {
+        let records = &self.scoped;
+        let shown = if self.keeps_scope || !records.split {
+            self.shown.get(&key).copied()
+        } else {
+            (0..=records.current).find_map(|scope| {
+                records
+                    .entries
+                    .get(&(scope, key))
+                    .and_then(|entry| entry.shown)
+            })
+        };
+        let written = match self.written.get(&key) {
+            _ if !self.keeps_scope => None,
+            Some(&written) => Some(written),
+            None => self.loaded(key).then_some(None),
+        };
+        RunShown {
+            threw: self.throws.contains_key(&key),
+            shown,
+            written,
+        }
+    }
+
+    /// Whether the run keeps one scope where its formats write another sequence's record
+    /// ([`HitLoads::run_shown`]).
+    pub fn keeps_one_scope(&self) -> bool {
+        self.keeps_scope
     }
 
     /// Whether the writers write another sequence's record for some subject

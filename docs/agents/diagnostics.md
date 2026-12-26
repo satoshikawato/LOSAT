@@ -2814,10 +2814,7 @@ Rebuilding less:
   `recycled_hits`: builds whose `starts` / whose `hits` are the buffer of an earlier table, `hits` only where
   it had the room; with `LOSAT_X_BPLKPAHEAD` on, a build ahead counts when it takes the vectors that the
   block before it gave to the block search's one spare after its preliminary stage. Both counts test only the
-  capacity of the spare's vectors, not where they came from: `recycled_hits` also counts the `hits` that the
-  block's thread has just replaced with a new, larger vector before giving them, where the next block's
-  records were done first (`x_ensure_hits_room`); a build counts there without reusing the earlier table's
-  `hits`). The unit tests of
+  capacity of the spare's vectors, not where they came from). The unit tests of
   `x_clut_par.rs` build on recycled vectors and on vectors of garbage (`u32::MAX`, `i32::MIN`) and compare
   every table with the serial build's and the reference's; those of `x_query_blocks.rs` and
   `x_lookup_ahead.rs` compare the contexts made with the Karlin tasks.
@@ -2838,28 +2835,23 @@ Rebuilding less:
   where it is without the switch; a panic of the build is kept and resumed where the block's search would start
   (with `panic = "abort"`, the release profile, it ends the process when it happens). blastp-fast: the build ahead
   is in two phases (`x_run_with_two_phase_ahead`, `x_bp_compressed_block_pass1` and
-  `x_bp_compressed_block_finish`). Phase 1 starts when the block's table is ready (at once when the block was
-  itself built ahead; where a batch of the block is split, the table of the batch's last query chunk) and runs
-  beside the block's preliminary stage: the next block's query frames and Karlin blocks, and the record fill,
-  4 bytes per entry, which in the block search (`LOSAT_X_BPQBLOCK`, with the defaults) also closes the block at a
-  query batch boundary, so no counting pass runs before it. It writes to no vector of the table that the
-  block's search reads. After the block's preliminary stage nothing reads that table, so the block's thread
-  gives its vectors (`starts`, `hits`, PV array) to the block search's one spare (`x_bp_lookup_spare`,
-  `XFlatSpare::give`; `x_release_hits` returns the pages of `hits` while the records are still being made), and
-  Phase 2 (layout and fill of the table from the records) runs on those vectors. Where Phase 1 has ended when
-  the table is given, the block's thread first sizes `hits` for the next block's entries
-  (`x_ensure_hits_room`), and Phase 2 runs as a task of its own beside the block's redo, traceback and output.
-  Where Phase 1 is still running (or has not started) when the table is given, Phase 2 runs in Phase 1's task
-  when Phase 1 ends, beside the rest of the block's search (or, if that has returned, before the scope ends),
-  unless the next block's entries need more room than the given `hits` and that room (1.25 times the entries,
-  4 bytes each) is below `X_MAPPED_BYTES` (`needs_main_hits_grow`): then Phase 2 runs only after the block's
-  whole search, on the block's thread at the end of the scope, which sizes `hits` there, so it does not overlap
-  the block's redo, traceback and output. Where that room is `X_MAPPED_BYTES` or more, Phase 2's pool task
-  sizes `hits` in mapped pages. A block whose search never gives its table runs Phase 2 at the end of the
-  scope, on its thread. Memory: one flat table is alive at a time beside the next block's records (4 bytes
-  per entry, in `XSegmentPool` buffers kept off transparent huge pages on Linux), the vectors of one table are
-  recycled for the next, and the block's frames and contexts are alive while the next block's table is built
-  (where `hits` are sized: above). If Phase 1 or Phase 2 gives nothing, the next block builds inline. Exact
+  `x_bp_compressed_block_finish`), both after the block's preliminary stage (since 2026-12-23; before, Phase 1
+  started when the block's table was ready and its records were held through the block's whole scan: 300
+  queries on swissprot at 8 threads, peak RSS 83-87 MB that way, 68-69 MB now). After the block's preliminary
+  stage nothing reads the block's last table (where a batch of the block is split, the table of the batch's last
+  query chunk), so the block's thread gives its vectors (`starts`, `hits`, PV array) to the block search's one
+  spare (`x_bp_lookup_spare`, `XFlatSpare::give`; `x_release_hits` returns the pages of `hits` while the records
+  are being made) and spawns one task beside the block's redo, traceback and output: Phase 1 (the next block's
+  query frames and Karlin blocks, and the record fill, 4 bytes per entry, which in the block search
+  (`LOSAT_X_BPQBLOCK`, with the defaults) also closes the block at a query batch boundary, so no counting pass
+  runs before it), then Phase 2 (layout and fill of the table from the records) on the spare's vectors. Where
+  the next block's entries need more room than the given `hits` and that room (1.25 times the entries, 4 bytes
+  each) is below `X_MAPPED_BYTES`, Phase 2 runs only after the block's whole search, on the block's thread at
+  the end of the scope, which sizes `hits` there; where that room is `X_MAPPED_BYTES` or more, Phase 2's pool
+  task sizes `hits` in mapped pages. A block whose search gives no flat table builds nothing ahead. Memory: one
+  flat table is alive at a time, the next block's records (4 bytes per entry, in `XSegmentPool` buffers kept
+  off transparent huge pages on Linux) are made only after the block's scan, and the vectors of one table are
+  recycled for the next. If Phase 1 or Phase 2 gives nothing, the next block builds inline. Exact
   blastp: one more table
   (backbone 0.44 MiB, overflow 6-8.5 MiB at 50,000-letter blocks, PV 3.5 KiB), on vectors the block search's
   thread allocates and recycles (`lookup/x_lut_direct.rs` `XAaSpares`: the same room rule for the overflow,
@@ -3353,25 +3345,21 @@ Rebuilding less:
   such a call), no `-query_loc`, every batch read, more than one block, no subject whose tabular ID the reference path rejects, and none of the
   reference path's other refusals that come before its rows (a `-window_size` whose diagonal table with all
   queries passes 2^30, or a query split that LOSAT rejects); otherwise the search of all queries.
-  With `-db` the same, and the blocks run only when every definition line
-  of the database reads and none of LOSAT's refusals of a reported title applies (`x_titles_allow_blocks`, one
-  pass over the header files in the search pool before the first block); a query whose effective search space
-  could pass NCBI's `Int8` (with `-db` or `-dbsize`) or an empty database also takes the search of all queries.
-  Refusals by format, all checked before the first block with the writers' own functions, so that a block never
-  fails after the rows of the blocks before; where one applies, the search of all queries runs and refuses (or
-  completes) exactly as it does:
+  With `-db` the same: each block's call checks the subjects it reports (their definition lines, Seq-ids, taxids
+  and the prefetch's lookups) before its own first byte, so a LOSAT refusal in a later block comes after the rows
+  of the blocks before (decision X-98-1, the form of Q-F1-REFUSAL = A), and NCBI's failure of a batch after the
+  reports of the batches before (a definition line that does not read, a search space past `Int8`, a setup count
+  LOSAT refuses; with `-db` or `-subject`, `-use_sw_tback`'s failed or endless redo and unified P-values refused for
+  a batch) is written as the search of all queries writes it: the run is taken back to the block's start
+  (the taxonomy run, the header reads and the load texts) and the block's batches before the failed one are
+  searched again as one call. An empty database takes the search of all queries.
+  Refusals by format with `-subject`, checked before the first block with the writers' own functions; where one
+  applies, the search of all queries runs and refuses (or completes) exactly as it does:
   outfmt 0 needs every shown subject title writable (not a title of punctuation that NCBI's `x_CleanAndCompress`
-  reads past the end of); outfmt 8, 9, 11 and 12 with `-db` need every definition
-  line to read, to be one line and to hold no byte outside ' ' ..= '~' (`database::x_titles_read_allow_blocks`, one
-  pass in the search pool; with `-subject` no title is read).
-  Outfmt 5 needs the database name and every query's definition line and message id writable and every `-subject`
-  record's names (conservative: the writer refuses only a subject with hits), and with `-db` the definition lines
-  as for outfmt 8; the fallbacks include a refusable `-subject` title on a subject without hits, a query id that
-  would fail in a message never written, and a `-db` sequence with an unreadable header or more than one
-  definition line. Outfmt 13 to 16 add the XML's checks; outfmt 15 and 16 with `-db` also need the Blast-def-line
-  taxid of every sequence to read and a taxonomy database that cannot refuse a lookup
-  (`database::x_titles_taxids_allow_blocks`, `common::database::taxdb_may_refuse`; the pre-check costs about +1.5 s
-  at 1 thread and +0.4 s at 4 per 2 M sequences, user time, all of it the pass over the headers); outfmt 13 and 14
+  reads past the end of); outfmt 5 needs the database name and every query's definition line and message id
+  writable and every `-subject` record's names (conservative: the writer refuses only a subject with hits); the
+  fallbacks include a refusable `-subject` title on a subject without hits and a query id that would fail in a
+  message never written. Outfmt 13 to 16 add the XML's checks; outfmt 13 and 14
   write a side file per query and the master with the last block (an unopenable side file n stops the run at
   report n as before, rc 1; a write error on it is rc 6, DECISIONS 35); outfmt 11 (one BLAST archive document per
   NCBI batch) and 13 to 16 are taken only in a call of one output without hit records and observer (Owner-delegated

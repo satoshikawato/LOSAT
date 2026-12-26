@@ -1855,15 +1855,14 @@ pub struct SeqDb {
     /// negative.
     mt_stop_at_negative: bool,
     /// Whether a reader read the title of a reported sequence that holds a byte outside
-    /// ' ' ..= '~' (`SeqDb::note_replaced_title`): only then are the reads of NCBI's caches of
-    /// header records and of released blobs modelled (`title_caches`).
+    /// ' ' ..= '~' (`SeqDb::note_replaced_title`): only then are the reads of NCBI's cache of
+    /// header records modelled, and the posts of the reads asked (`title_caches`).
     replaced_titles: AtomicBool,
-    /// The models of those caches ([`TitleCaches`]), made at their first use, from the first read
-    /// of such a title on: a run without one holds no model, only this pointer.
+    /// The models of NCBI's caches of header records and of released blobs ([`TitleCaches`]),
+    /// made at their first use: the first read of such a title, or the first batch's prefetch
+    /// (`SeqDb::batch_blobs` or `SeqDb::prefetch_blobs`, which every prefetch meets from the run's
+    /// start); a run without either holds no model, only this pointer.
     title_caches: std::sync::Mutex<Option<Box<TitleCaches>>>,
-    /// Whether a batch's prefetch loaded its subjects before that model started
-    /// (`SeqDb::note_unmodelled_prefetch`).
-    unmodelled_prefetch: AtomicBool,
     /// Whether NCBI's formatter keeps its scope across the query batches (BLAST XML, outfmt 5;
     /// `SeqDb::set_formatter_keeps_scope`), so that no release reaches the cache of released
     /// blobs (`TitleCaches::blobs`).
@@ -1884,72 +1883,116 @@ pub enum BlobHeld {
     /// Nowhere: the prefetch loads it.
     Out,
     /// Held or not, by an order of NCBI's that LOSAT does not know (a release of more than the
-    /// cache holds; a batch the model did not see).
+    /// cache holds).
     Unsure,
+}
+
+/// The reads of a database at a query block's start ([`SeqDb::reads_mark`]).
+#[derive(Debug)]
+pub struct ReadsMark {
+    utf8_claimed: u8,
+    scope_utf8_ended: bool,
+    title_caches: Option<Box<TitleCaches>>,
 }
 
 /// The models of NCBI's caches that the reads of a title with a byte outside ' ' ..= '~' meet
 /// (`SeqDb::title_caches`).
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct TitleCaches {
     /// NCBI's cache of read header records ([`SeqDb::read_header_record`]).
     headers: HeaderCache,
+    /// Whether loads that LOSAT does not model may have read header records
+    /// ([`SeqDb::header_load_unsure`]).
+    unmodelled_loads: bool,
+    /// The subjects of the loads that LOSAT does not model, after the last batch's Seq-align reads
+    /// ([`SeqDb::pend_header_loads`]).
+    pending_loads: Vec<u32>,
     /// NCBI's cache of the blobs that the formatter's scope released ([`SeqDb::batch_blobs`]).
     blobs: BlobCache,
 }
 
+impl TitleCaches {
+    /// A load of the sequence at `at` that NCBI may make or not ([`SeqDb::header_load_unsure`]).
+    fn load_unsure(&mut self, at: SeqLocation, modelled: bool) {
+        self.unmodelled_loads |= !modelled;
+        let slot = self.headers.slot(at);
+        debug_assert!(!slot.is_empty(), "the batch's Seq-aligns read the slot");
+        if slot.iter().all(|held| held.vol_oid != at.vol_oid) {
+            slot.push(at);
+        }
+    }
+}
+
 /// The model of NCBI's cache of released blobs ([`SeqDb::batch_blobs`]).
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct BlobCache {
     /// The subjects of each batch's release that the cache may still hold, oldest first.
     releases: std::collections::VecDeque<Release>,
-    /// At most how many blobs of the batches before the model the cache still holds
-    /// (`SeqDb::note_unmodelled_prefetch`; older than any release of `releases`).
-    unmodelled: usize,
-    /// Whether the model started (its first batch).
-    started: bool,
     /// The subjects that a batch's prefetch loaded in a run whose formatter keeps its scope
     /// (`batch_kept`).
-    kept: std::collections::HashSet<u32>,
+    kept: rustc_hash::FxHashSet<u32>,
 }
 
 /// The subjects of one batch's release that NCBI's cache of released blobs may still hold
 /// ([`BlobCache`]).
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Release {
-    subjects: Vec<u32>,
-    /// At most how many of `subjects` it holds.
+    /// Its subjects as the batch gave them, until a later batch asks for one (`take`): most
+    /// releases are never asked, and make no set.
+    listed: Vec<u32>,
+    /// Those of a release that a later batch asked.
+    subjects: rustc_hash::FxHashSet<u32>,
+    /// At most how many of them (`listed` and `subjects`) it holds.
     kept: usize,
-    /// Whether it holds `subjects` all: no release after it pushed out some, which ones LOSAT
+    /// Whether it holds them all: no release after it pushed out some, which ones LOSAT
     /// does not know, and none of them was asked again while some may be out.
     whole: bool,
 }
 
 impl BlobCache {
-    /// [`SeqDb::batch_blobs`]; `unmodelled`: `SeqDb::note_unmodelled_prefetch`.
-    fn batch(&mut self, subjects: &[(u32, bool)], unmodelled: bool) -> Vec<BlobHeld> {
-        if !self.started {
-            self.started = true;
-            self.unmodelled = if unmodelled { RELEASED_BLOBS } else { 0 };
+    /// [`SeqDb::batch_blobs`].
+    fn batch(&mut self, subjects: &[u32]) -> Vec<BlobHeld> {
+        let states = subjects.iter().map(|&ordinal| self.take(ordinal)).collect();
+        self.release(subjects);
+        states
+    }
+
+    /// Whether the release of a batch of `subjects` subjects fills the cache: it pushes out all of
+    /// every release before it.
+    fn filled_by(subjects: usize) -> bool {
+        subjects >= RELEASED_BLOBS
+    }
+
+    /// [`SeqDb::prefetch_blobs`]: `batch` whose answer nobody reads. Where the release fills the
+    /// cache, none of those before it is asked.
+    fn prefetch(&mut self, subjects: &[u32]) {
+        if !Self::filled_by(subjects.len()) {
+            for &ordinal in subjects {
+                self.take(ordinal);
+            }
         }
-        let states = subjects
-            .iter()
-            .map(|&(ordinal, posts)| self.take(ordinal, posts))
-            .collect();
-        self.releases.retain(|release| !release.subjects.is_empty());
+        self.release(subjects);
+    }
+
+    /// The reset after a batch releases its subjects.
+    fn release(&mut self, subjects: &[u32]) {
+        self.releases
+            .retain(|release| !(release.listed.is_empty() && release.subjects.is_empty()));
         // The reset releases the batch's subjects, in an order that LOSAT does not know: the
         // cache drops its oldest while it holds more than it keeps, all of an older release
         // before any of a later one.
         self.releases.push_back(Release {
-            subjects: subjects.iter().map(|&(ordinal, _)| ordinal).collect(),
+            listed: subjects.to_vec(),
+            subjects: Default::default(),
             kept: subjects.len(),
             whole: true,
         });
-        let mut excess = (self.unmodelled + self.releases.iter().map(|r| r.kept).sum::<usize>())
+        let mut excess = self
+            .releases
+            .iter()
+            .map(|r| r.kept)
+            .sum::<usize>()
             .saturating_sub(RELEASED_BLOBS);
-        let dropped = excess.min(self.unmodelled);
-        self.unmodelled -= dropped;
-        excess -= dropped;
         while excess > 0 {
             let oldest = self
                 .releases
@@ -1963,47 +2006,32 @@ impl BlobCache {
                 self.releases.pop_front();
             }
         }
-        states
     }
 
     /// [`SeqDb::batch_blobs`] of a run whose formatter keeps its scope: a subject that a batch's
-    /// prefetch loaded before is held; one never loaded is not, unless a batch before the model
-    /// may have loaded it (`unmodelled`, a subject whose title does not post).
-    fn batch_kept(&mut self, subjects: &[(u32, bool)], unmodelled: bool) -> Vec<BlobHeld> {
-        if !self.started {
-            self.started = true;
-            self.unmodelled = if unmodelled { RELEASED_BLOBS } else { 0 };
-        }
+    /// prefetch loaded before is held; one never loaded is not.
+    fn batch_kept(&mut self, subjects: &[u32]) -> Vec<BlobHeld> {
         subjects
             .iter()
-            .map(|&(ordinal, posts)| {
-                if !self.kept.insert(ordinal) {
-                    BlobHeld::Held
-                } else if self.unmodelled > 0 && !posts {
-                    BlobHeld::Unsure
-                } else {
+            .map(|&ordinal| {
+                if self.kept.insert(ordinal) {
                     BlobHeld::Out
+                } else {
+                    BlobHeld::Held
                 }
             })
             .collect()
     }
 
-    /// Where the cache holds the blob of `ordinal`, whose title posts or not (`posts`), as a
-    /// batch's prefetch asks for it; it leaves the cache, locked again.
-    fn take(&mut self, ordinal: u32, posts: bool) -> BlobHeld {
-        let Some(release) = self
-            .releases
-            .iter_mut()
-            .find(|release| release.subjects.contains(&ordinal))
-        else {
-            // A subject whose title posts was never loaded before the model.
-            return if self.unmodelled > 0 && !posts {
-                BlobHeld::Unsure
-            } else {
-                BlobHeld::Out
-            };
+    /// Where the cache holds the blob of `ordinal` as a batch's prefetch asks for it; it leaves
+    /// the cache, locked again.
+    fn take(&mut self, ordinal: u32) -> BlobHeld {
+        let Some(release) = self.releases.iter_mut().find_map(|release| {
+            release.subjects.extend(release.listed.drain(..));
+            release.subjects.remove(&ordinal).then_some(release)
+        }) else {
+            return BlobHeld::Out;
         };
-        release.subjects.retain(|&held| held != ordinal);
         if release.whole {
             release.kept -= 1;
             BlobHeld::Held
@@ -2016,10 +2044,35 @@ impl BlobCache {
 }
 
 /// NCBI's cache of the header records that a volume read (`CSeqDBVol::m_DeflineCache`): by volume,
-/// 256 slots, the slot of a record that of its OID in the volume modulo 256, holding the OID of
-/// the record read last there (`None`: none yet). Allocated at its first read.
-#[derive(Debug, Default)]
-struct HeaderCache(std::collections::HashMap<usize, Box<[Option<u32>; HEADER_CACHE_SLOTS]>>);
+/// 256 slots, the slot of a record that of its OID in the volume modulo 256. A slot is the list of
+/// the records it may hold, each once: none yet, the record read last there, or that one first and
+/// then those of the loads since that NCBI may have made or not
+/// ([`SeqDb::header_load_unsure`]). Allocated at its first read.
+#[derive(Clone, Debug, Default)]
+struct HeaderCache(std::collections::HashMap<usize, Box<[Vec<SeqLocation>; HEADER_CACHE_SLOTS]>>);
+
+impl HeaderCache {
+    /// The slot of the record at `at`.
+    fn slot(&mut self, at: SeqLocation) -> &mut Vec<SeqLocation> {
+        let slots = self
+            .0
+            .entry(at.volume)
+            .or_insert_with(|| Box::new(std::array::from_fn(|_| Vec::new())));
+        &mut slots[at.vol_oid as usize % HEADER_CACHE_SLOTS]
+    }
+}
+
+/// What a read of a header record through NCBI's cache does ([`SeqDb::read_header_record`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeaderRead {
+    /// The slot holds the record: nothing is read.
+    Cached,
+    /// The slot holds another record or none: the record is read.
+    Read,
+    /// Either, by a load that NCBI may have made or not: of this other record of the slot, or
+    /// (`None`) one that LOSAT does not model.
+    Unsure(Option<SeqLocation>),
+}
 
 /// The slots of NCBI's cache of a volume's header records (`m_DeflineCache`, made with 256).
 const HEADER_CACHE_SLOTS: usize = 256;
@@ -3369,7 +3422,6 @@ impl SeqDb {
             mt_stop_at_negative: false,
             replaced_titles: AtomicBool::new(false),
             title_caches: Default::default(),
-            unmodelled_prefetch: AtomicBool::new(false),
             formatter_keeps_scope: false,
         };
         // A volume list that NCBI opens and whose OIDs it then gets wrong
@@ -4085,7 +4137,7 @@ impl SeqDb {
 
     /// The OID in the database of the sequence at `at`, which the readers' messages name (the id
     /// that `at` was found by can be an ordinal id).
-    fn location_oid(&self, at: &SeqLocation) -> u32 {
+    pub(crate) fn location_oid(&self, at: &SeqLocation) -> u32 {
         self.volume_ranges[at.volume]
             .found_oid(i64::from(at.vol_oid))
             .unwrap_or(at.id)
@@ -5280,25 +5332,61 @@ impl SeqDb {
     // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbgeneral.hpp:1184-1195
     /// NCBI's read of the header record of the sequence at `at` through its volume's cache
     /// (`x_GetFilteredHeader` on the main thread, where NCBI makes the Seq-aligns of a search's
-    /// results): whether it reads the record (`true`; the slot held another record, or none),
-    /// which then holds the slot, or finds it there. The model starts at the first read of a title
+    /// results): whether it reads the record or finds it in its slot ([`HeaderRead`]), which the
+    /// record holds after it in any case. The model starts at the first read of a title
     /// with a byte outside ' ' ..= '~' (`note_replaced_title`): every read after it leaves its
     /// record in its slot, whether it was there or not, and that title's own first read is a read
     /// of the record in any case, so the slots read before do not change an answer that matters.
+    /// The loads still pending ([`SeqDb::pend_header_loads`]) come before it.
     #[cold]
     #[inline(never)]
-    pub fn read_header_record(&self, at: SeqLocation) -> bool {
+    pub fn read_header_record(&self, at: SeqLocation) -> HeaderRead {
         self.with_title_caches(|caches| {
-            let slots = caches
-                .headers
-                .0
-                .entry(at.volume)
-                .or_insert_with(|| Box::new([None; HEADER_CACHE_SLOTS]));
-            let slot = &mut slots[at.vol_oid as usize % HEADER_CACHE_SLOTS];
-            let read = *slot != Some(at.vol_oid);
-            *slot = Some(at.vol_oid);
+            for ordinal in std::mem::take(&mut caches.pending_loads) {
+                if let Some(loaded) = self.location_of(ordinal) {
+                    caches.load_unsure(loaded, false);
+                }
+            }
+            let slot = caches.headers.slot(at);
+            let read = if slot.iter().all(|held| held.vol_oid != at.vol_oid) {
+                HeaderRead::Read
+            } else {
+                match slot.iter().find(|held| held.vol_oid != at.vol_oid) {
+                    None => HeaderRead::Cached,
+                    Some(other) => HeaderRead::Unsure((!caches.unmodelled_loads).then_some(*other)),
+                }
+            };
+            slot.clear();
+            slot.push(at);
             read
         })
+    }
+
+    /// A load of the sequence at `at` that NCBI may make or not, after the Seq-align reads of its
+    /// batch: its slot may hold its header record from here on, or what it held (`HeaderCache`).
+    /// `modelled`: whether LOSAT models the loads of the run ([`HeaderRead::Unsure`]).
+    #[cold]
+    #[inline(never)]
+    pub fn header_load_unsure(&self, at: SeqLocation, modelled: bool) {
+        self.with_title_caches(|caches| caches.load_unsure(at, modelled));
+    }
+
+    /// The loads of the subjects `subjects` that LOSAT does not model, after the Seq-align reads
+    /// of their batch: each opens its slot ([`SeqDb::header_load_unsure`]) at the next read of a
+    /// header record, but those that the walk of the batch's reports leaves out before it
+    /// ([`SeqDb::narrow_header_loads`]).
+    #[cold]
+    #[inline(never)]
+    pub fn pend_header_loads(&self, subjects: &[u32]) {
+        self.with_title_caches(|caches| caches.pending_loads.extend_from_slice(subjects));
+    }
+
+    /// Runs `narrow` on the subjects of the loads still pending ([`SeqDb::pend_header_loads`]),
+    /// which leaves out those that no load reads.
+    #[cold]
+    #[inline(never)]
+    pub fn narrow_header_loads(&self, narrow: impl FnOnce(&mut Vec<u32>)) {
+        self.with_title_caches(|caches| narrow(&mut caches.pending_loads));
     }
 
     /// Runs `use_caches` on the models of NCBI's caches that the reads of titles that post meet
@@ -5321,8 +5409,38 @@ impl SeqDb {
             .title_caches
             .lock()
             .expect("the title caches are not poisoned") = None;
-        self.unmodelled_prefetch
-            .store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    // No NCBI counterpart: NCBI searches and formats each query batch once; LOSAT searches a query
+    // block's batches before a failed one again (`algorithm::blastp` `search_after_formatter`).
+    /// The loads' posts of NCBI's warning of a UTF8String header and the model of NCBI's caches
+    /// of header records at a query block's start ([`ReadsMark`]), to which
+    /// [`SeqDb::restore_reads`] goes back, as [`SeqDb::restart_utf8_loads`] and
+    /// [`SeqDb::restart_header_reads`] go back to the run's start.
+    pub fn reads_mark(&self) -> ReadsMark {
+        use std::sync::atomic::Ordering;
+        ReadsMark {
+            utf8_claimed: self.utf8_claimed.load(Ordering::Relaxed),
+            scope_utf8_ended: self.scope_utf8_ended.load(Ordering::Relaxed),
+            title_caches: self
+                .title_caches
+                .lock()
+                .expect("the title caches are not poisoned")
+                .clone(),
+        }
+    }
+
+    /// Back to the reads of `mark` ([`SeqDb::reads_mark`]).
+    pub fn restore_reads(&self, mark: ReadsMark) {
+        use std::sync::atomic::Ordering;
+        self.utf8_claimed
+            .store(mark.utf8_claimed, Ordering::Relaxed);
+        self.scope_utf8_ended
+            .store(mark.scope_utf8_ended, Ordering::Relaxed);
+        *self
+            .title_caches
+            .lock()
+            .expect("the title caches are not poisoned") = mark.title_caches;
     }
 
     /// What NCBI's read of the header record of the sequence at `at` posts for the bytes outside
@@ -5365,48 +5483,56 @@ impl SeqDb {
             .is_ok_and(|mut set| adjust_ordinal_tags(&mut set, start).unwrap_or(false))
     }
 
-    /// The slot of NCBI's cache of header records (`read_header_record`) that the record at `at`
-    /// takes: its volume and its slot there.
-    pub fn header_slot(&self, at: SeqLocation) -> (usize, usize) {
-        (at.volume, at.vol_oid as usize % HEADER_CACHE_SLOTS)
-    }
-
-    /// Notes that a query batch's prefetch loaded its subjects before the model of NCBI's cache of
-    /// released blobs started (`batch_blobs`): that cache may hold any sequence whose title does
-    /// not post, which no model saw.
-    pub fn note_unmodelled_prefetch(&self) {
-        self.unmodelled_prefetch
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-
     // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:2326-2369
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:622-648
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2638-2653
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
-    /// Where NCBI's object manager holds the blob of each of `subjects` (distinct ordinal ids, each
-    /// with whether its title posts: [`SeqDb::title_posts_at`] not empty) when a query batch's
-    /// prefetch asks for it ([`BlobHeld`]); then the batch, as the model sees it: the prefetch
-    /// holds every subject to the reset of the formatter's scope after the batch, which releases
-    /// them all at once into the data source's cache of [`RELEASED_BLOBS`], in an order that comes
-    /// from the addresses of NCBI's objects (`ResetDS`), and the cache drops its oldest while it
-    /// holds more. A subject that the cache held leaves it (`x_SetLock`). The model starts at the
-    /// first batch whose title posts were asked (`replaced_titles`): a subject whose title posts
-    /// was never loaded before it, any other may be held where a batch before prefetched
-    /// (`note_unmodelled_prefetch`). In a run whose formatter keeps its scope
-    /// (`set_formatter_keeps_scope`: BLAST XML), the prefetch links what it loads to that scope,
-    /// which no batch resets: a subject loaded once is held to the run's end.
-    pub fn batch_blobs(&self, subjects: &[(u32, bool)]) -> Vec<BlobHeld> {
-        let unmodelled = self
-            .unmodelled_prefetch
-            .load(std::sync::atomic::Ordering::Relaxed);
+    /// Where NCBI's object manager holds the blob of each of `subjects` (distinct ordinal ids) when
+    /// a query batch's prefetch asks for it ([`BlobHeld`]); then the batch, as the model sees it:
+    /// the prefetch holds every subject to the reset of the formatter's scope after the batch,
+    /// which releases them all at once into the data source's cache of [`RELEASED_BLOBS`], in an
+    /// order that comes from the addresses of NCBI's objects (`ResetDS`), and the cache drops its
+    /// oldest while it holds more. A subject that the cache held leaves it (`x_SetLock`). The
+    /// model meets every batch's prefetch from the run's start, also one before any title that
+    /// posts was met ([`SeqDb::prefetch_blobs`]), so what the cache holds at a batch is known
+    /// wherever no release of more than it keeps came before. In a run whose
+    /// formatter keeps its scope (`set_formatter_keeps_scope`: BLAST XML), the prefetch links what
+    /// it loads to that scope, which no batch resets: a subject loaded once is held to the run's
+    /// end.
+    pub fn batch_blobs(&self, subjects: &[u32]) -> Vec<BlobHeld> {
         let keeps_scope = self.formatter_keeps_scope;
         self.with_title_caches(|caches| {
             if keeps_scope {
-                caches.blobs.batch_kept(subjects, unmodelled)
+                caches.blobs.batch_kept(subjects)
             } else {
-                caches.blobs.batch(subjects, unmodelled)
+                caches.blobs.batch(subjects)
             }
         })
+    }
+
+    /// Whether [`SeqDb::prefetch_blobs`] of a batch of `subjects` distinct subjects leaves nothing
+    /// in the model of the batches before it: its release fills the cache.
+    pub fn prefetch_fills_blobs(&self, subjects: usize) -> bool {
+        !self.formatter_keeps_scope && BlobCache::filled_by(subjects)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:2326-2369
+    /// [`SeqDb::batch_blobs`] of a batch where no reader met a title that posts yet
+    /// (`replaced_titles`), so nothing of its loads posts and nobody asks where its blobs are: the
+    /// model meets its prefetch as that of a batch whose loads post, so that a later batch, of this
+    /// call or of a later one (BLASTP's query blocks), finds what the cache holds from it.
+    /// `subjects` are the batch's distinct subjects with a Seq-align, which the reader of its titles
+    /// listed (`algorithm::common::database::BatchSubjects`): no walk of its Seq-aligns is made for
+    /// them.
+    pub fn prefetch_blobs(&self, subjects: &[u32]) {
+        let keeps_scope = self.formatter_keeps_scope;
+        self.with_title_caches(|caches| {
+            if keeps_scope {
+                caches.blobs.kept.extend(subjects);
+            } else {
+                caches.blobs.prefetch(subjects);
+            }
+        });
     }
 
     /// Notes that a reader met a reported sequence whose Seq-align id the lookup gives first to

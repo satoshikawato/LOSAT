@@ -647,7 +647,7 @@ fn the_structured_formats_read_no_displayed_counts_and_write_no_query_warnings()
     // P3, which the test process may have set; the XML2 and JSON documents too, line DBID
     // taxpf-1).
     let seq_annots = |number| {
-        crate::algorithm::common::database::seq_annots_prefetch(Some(
+        crate::algorithm::common::database::prefetches_subjects(Some(
             crate::algorithm::common::database::PrefetchFormat::of(number, false),
         ))
     };

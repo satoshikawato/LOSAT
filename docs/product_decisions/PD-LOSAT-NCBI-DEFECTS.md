@@ -6804,9 +6804,9 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   not supported by LOSAT's BLASTP for query ..., which is followed in its query batch by a query
   without a search space ...", naming both queries), whether or not the query has a match. It
   finds the batch once the queries are set up, before the redo, and the error comes after the
-  reports of the query batches before (the form of 1.40) and before any byte of the batch (a
-  search that could meet it is left to the search of all queries, which writes those reports,
-  not to the search in blocks of queries). With a `-searchsp` above 0 the next context's search space is that value
+  reports of the query batches before (the form of 1.40) and before any byte of the batch (in
+  BLASTP's blocks of query batches the batches of its block before it are searched again and
+  written first, as the search of all queries writes them, `PD-LOSAT-DATABASE-SEARCH #2201`). With a `-searchsp` above 0 the next context's search space is that value
   and LOSAT writes NCBI's bytes (rule 2 above).
 
 - `losat makembindex` with an index volume of more than 4 GiB of packed sequences (version 1.60,

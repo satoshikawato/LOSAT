@@ -61,18 +61,20 @@
 //!   blocks before (`BlastpReports::x_queries_before`).
 //! - the refusals of the reference path that come before it writes anything and depend on the
 //!   hits are, for outfmt 0, those of a shown subject's title (a title of punctuation that NCBI's
-//!   `x_CleanAndCompress` reads past): the blocks are searched only when no
-//!   subject's title is refused (`blast_engine.rs` `x_block_shown_titles_allowed`, with `-db`
-//!   `database::x_titles_allow_blocks`), so that none comes after the reports of the blocks
-//!   before. The other refusals are those of outfmt 6 above. One refusal of a query's record is
-//!   made per block instead, in the call of the block that holds the query, before that block's
-//!   first byte and after the reports of the blocks before (`run_call`): outfmt 1 to 4's refusal
-//!   of the section of a record that is both a query and a subject under `-parse_deflines` that
-//!   NCBI BLAST+ aborts on (`pairwise::blastp_section_aborts`; what NCBI writes before its
-//!   abort depends on its buffers). The refusals of a database sequence that NCBI shows as a
-//!   query (`ListedTitles::refuse_generated_ids`, `refuse_display_ids_of_queries`) sit at
-//!   the same place, but run only in the search of all queries: such a sequence has parsed
-//!   Seq-ids, whose definition lines `database::x_titles_allow_blocks` never takes.
+//!   `x_CleanAndCompress` reads past): with `-subject` the blocks are searched only when no
+//!   subject's title is refused (`blast_engine.rs` `x_block_shown_titles_allowed`), so that none
+//!   comes after the reports of the blocks before. With `-db` each block's call checks the
+//!   subjects it reports itself, before its own first byte (`ListedTitles::check_shown_titles`),
+//!   so that a refusal in a later block comes after the reports of the blocks before (decision
+//!   X-98-1: the form the Owner chose for every refusal, Q-F1-REFUSAL = A). The other refusals
+//!   are those of outfmt 6 above. One refusal of a query's record is made per block in the same
+//!   way, in the call of the block that holds the query, before that block's first byte and after
+//!   the reports of the blocks before (`run_call`): outfmt 1 to 4's refusal of the section of a
+//!   record that is both a query and a subject under `-parse_deflines` that NCBI BLAST+ aborts on
+//!   (`pairwise::blastp_section_aborts`; what NCBI writes before its abort depends on its
+//!   buffers). The refusals of a database sequence that NCBI shows as a query
+//!   (`ListedTitles::refuse_generated_ids`, `refuse_display_ids_of_queries`) sit at the same
+//!   place, each block's call making them for the subjects it reports.
 //! - nothing else is written to standard error while a block is searched (only the debug trace and
 //!   `LOSAT_TIMING`'s lines, which each block prints for itself). NCBI's warning of a header record
 //!   with a UTF8String where a VisibleString is expected (once per run) comes from the block whose
@@ -90,8 +92,35 @@
 //! query wrote it, as a cleared entry would. A subject's hits therefore depend on that subject
 //! only, and the argument above holds subject by subject. The batches of `-db` are those of
 //! `-subject`. A database search can also fail after the rows of some batches where it reads the
-//! definition lines of the reported subjects; the block search runs only when no definition line
-//! of the database can fail that way (`database::x_titles_allow_blocks`).
+//! definition lines of the reported subjects (NCBI's reader error: the batch of the query that
+//! reaches it fails after the reports of the batches before, `ErrorAfterBatchReports`). A block's
+//! call makes that failure for its own batches; where the failed batch is not the run's first,
+//! the driver then takes the run back to the block's start (`BlastpDatabase::run_mark`: the
+//! taxonomy run, the header reads, the load texts and the run's records of loads, as
+//! `BlastpDatabase::restart_taxonomy` resets them for a search again), searches the block's
+//! batches before the failed one again as one call and writes the failure as the search of all
+//! queries does (`run_one_block`, `x_search_block_again`, `XBlockFailure`): the bytes are those
+//! of the run that searches all queries at once, whatever block the failing batch falls in.
+//!
+//! What a `-db` block's call reads of the run beyond its own batches is what NCBI's scope and
+//! data loader carry from batch to batch, and the blocks hand it on in batch order: the run's
+//! `BlastpDatabase` is the same for every block, so its `TaxdbRun` (the taxonomy database opened
+//! once, the (volume, taxid) lookups made, the texts already written) and its `SeqDb`'s header
+//! reads and title caches reach a block's first batch as the batches before left them. The
+//! loads of the batches before, which the search of all queries' one walk holds in hand (the
+//! loader's `m_Ids`, the blobs it loaded, outfmt 5's run scope), are the run's record of loads
+//! (`TaxdbRun::loaded`): each block call notes each of its batches there, in order, with its
+//! walk's order of that batch (`report_prep::record_block_loads`, `ScopeWalk::batches`), and the
+//! next block's walks and prefetch stops start from it (`TaxdbRun::loads_before`,
+//! `TaxdbRun::loads_at_stop`), as psiblast's calls of rounds do; the block's mark copies it
+//! (`TaxdbRun::mark`). The queries' scopes (`QueryScopes`, which the refusals of a subject shown
+//! as a query and the found query records read) are made from every query record before the
+//! first block and handed to each block numbered from its first query
+//! (`QueryScopes::numbered_from`), and a block call's batch scopes number their input records
+//! in the run (`XRunQueries::input_base`, `report_prep::BatchScopes::batch_input`), so a block's
+//! call sees the queries of the batches before it, and its own batch's, as the search of all
+//! queries does. The query numbering, the counts of outfmt 7, 5 and 13 to 16 and the archive
+//! handle of outfmt 11 move as above.
 //!
 //! With the compressed lookup table of blastp-fast (`CompressedAaLookupTable`), the hits of a
 //! block's scan reach the two-hit test in another order within a subject offset, and that order
@@ -137,9 +166,10 @@
 //!   program, the database title, the ids `Query_N` and `Subject_N` of the records, the oid of a
 //!   `-db` subject). So the blocks' documents written one after the other are the documents of
 //!   the whole search. The refusals that depend on the hits are those of a `-db` definition line
-//!   (`database::x_titles_read_allow_blocks`: every sequence has one definition line that reads and
-//!   holds no byte outside ' ' ..= '~'); a `-subject` search reads no title, and an encoder's real
-//!   (e-value, bit score) is finite, so the reference path fails nowhere that the blocks do not.
+//!   of a reported subject (one that does not read, or holds a byte outside ' ' ..= '~'), which
+//!   each block's call makes for the subjects it reports before its own first byte, after the
+//!   reports of the blocks before (decision X-98-1); a `-subject` search reads no title, and an
+//!   encoder's real (e-value, bit score) is finite.
 //! - outfmt 5 (BLAST XML): NCBI makes one formatter for the run; its first formatted query writes
 //!   the header (from that query), each query appends an Iteration numbered over the run, and the
 //!   epilog writes the end once. The writer takes the count of the queries before its block
@@ -153,9 +183,9 @@
 //!   the block search is taken only when none is refused, checked with the writer's own functions
 //!   before the first block: every query's definition line (`x_block_xml_run_allowed`), every
 //!   `-subject` record's names (`x_block_xml_subjects_allowed`; conservative, the writer refuses
-//!   only a subject with hits), and with `-db` the definition lines as for outfmt 8
-//!   (`database::x_titles_read_allow_blocks`). Otherwise the search of all queries refuses where
-//!   it does today; the file sink is not created before then.
+//!   only a subject with hits); with `-db` each block's call checks the definition lines of the
+//!   subjects it reports, as for outfmt 8. Otherwise the search of all queries refuses where it
+//!   does today; the file sink is not created before then.
 //! - outfmt 13 to 16 (BLAST JSON and XML2, single
 //!   stream (15, 16) or side files and a master file (13, 14)):
 //!   NCBI writes one complete document per query (`x_PrintXML2Report`), `PrintProlog` the start of the
@@ -168,13 +198,11 @@
 //!   was written, the held document) moves from block to block (`Xml2Carry`, taken from a block's
 //!   document and put into the next block's, `BlastpReports::xml2_carries`); the epilog flag is
 //!   the last block's, as for outfmt 5. The refusals before the first byte are those of outfmt 5
-//!   (the same `x_block_xml_run_allowed` and `x_block_xml_subjects_allowed`, and with `-db`
-//!   `x_titles_read_allow_blocks`) and the taxid and taxonomy database ones of the two formats
-//!   (`database::x_titles_taxids_allow_blocks`: the titles and the taxid decodes in one pass over the
-//!   headers, so every sequence's taxid reads, and then OF5b's `taxdb_may_refuse`, the one
-//!   implementation of "can a lookup of this database be refused?" (DECISIONS 34 and 38): where
-//!   `taxdb.bti` is not found it is `false` at once; else it answers from the smaller side, one pass
-//!   over the taxonomy database or the database's taxids looked up). The taxonomy database's messages on standard error are written at the first `Hit`
+//!   (the same `x_block_xml_run_allowed` and `x_block_xml_subjects_allowed`; with `-db` the
+//!   block's own reported subjects, as for outfmt 5) and the taxid and taxonomy database ones of
+//!   the two formats, which each block's call makes for the taxids of the subjects it reports
+//!   (a taxid that does not decode, a lookup of the taxonomy database that is refused), before
+//!   its own first byte (decision X-98-1). The taxonomy database's messages on standard error are written at the first `Hit`
 //!   that needs them (`TaxdbNotes`): the run's `TaxdbRun` (the database opened once, the (volume,
 //!   taxid) lookups already made) lives on the `-db` database, so a block writes the messages
 //!   that no block before it wrote, at the `Hit` that first needs them, which is the place in
@@ -216,8 +244,8 @@
 //!   handler or the subject reader wrote before the first batch go to the first document). Both
 //!   are updated by a document in the order the documents are written, which is the order of the
 //!   blocks, so a block sees what the search of all queries has at that batch. The refusals
-//!   before the first byte are those of outfmt 8 (with `-db` the definition lines,
-//!   `database::x_titles_read_allow_blocks`: the archive reads the same Seq-ids). A string with a
+//!   that depend on the hits are those of outfmt 8 (with `-db` the definition lines of the
+//!   block's reported subjects, made by the block's call: the archive reads the same Seq-ids). A string with a
 //!   byte that the archive's stream replaces is written with NCBI's posts where its document is
 //!   written (`write_archive`), in a block as in the search of all queries. The errors that NCBI
 //!   turns into an error archive (`run`) come after the documents of the batches before, from the

@@ -5491,6 +5491,65 @@ fn scope_record_drops_earlier_batches_when_not_keeping_scope() {
     assert_eq!(kept.all_scope.as_ref().unwrap().places.loads.len(), 2);
 }
 
+// EXPERIMENT (LOSAT_X_BPQBLOCK): a query block's mark of the run's record and the return to it
+// (`ScopeRecord::mark`, `ScopeRecord::restore`; `common::database::TaxdbRun::mark`) give the
+// record that a copy taken at the mark holds, and later notes go on from it as from the copy.
+#[test]
+fn a_record_returns_to_its_mark_with_the_blob_ids_of_the_notes_before() {
+    let batch = |b: u32, n: u32| -> Vec<ParsedSubject> {
+        (0..n)
+            .map(|i| {
+                let ord = b * 1000 + i;
+                sequence(vec![gb(&format!("AAA{:06}", ord + 1), 1)], ord)
+            })
+            .collect()
+    };
+    let blob_ids = |record: &ScopeRecord| {
+        let mut ids: Vec<_> = record
+            .blob_ids
+            .iter()
+            .map(|(&id, &note)| (id, note))
+            .collect();
+        ids.sort_unstable();
+        ids
+    };
+    let same = |a: &ScopeRecord, b: &ScopeRecord| {
+        assert_eq!(a.now(), b.now());
+        assert_eq!(a.many_blobs, b.many_blobs);
+        assert_eq!(blob_ids(a), blob_ids(b));
+        assert!(std::sync::Arc::ptr_eq(&a.ids, &b.ids));
+        assert!(std::sync::Arc::ptr_eq(&a.loader_blobs, &b.loader_blobs));
+        assert_eq!(
+            a.current_batch.as_ref().map(std::sync::Arc::as_ptr),
+            b.current_batch.as_ref().map(std::sync::Arc::as_ptr)
+        );
+        assert_eq!(
+            a.all_scope.as_ref().map(|s| s.places.loads.len()),
+            b.all_scope.as_ref().map(|s| s.places.loads.len())
+        );
+    };
+    for keeps in [Some(false), Some(true)] {
+        let mut record = ScopeRecord::default();
+        record.set_keeps_scope(keeps);
+        record.note(0, batch(0, 600).iter());
+        let copy = record.clone();
+        let mark = record.mark();
+        // The block's batches: more blob ids than BLOBS_KEPT and handles past LOADER_IDS.
+        record.note(1, batch(1, 700).iter());
+        record.note(2, batch(2, 700).iter());
+        assert!(record.blob_ids.len() > BLOBS_KEPT);
+        record.restore(mark);
+        same(&record, &copy);
+        let mut copy = copy;
+        let again = batch(1, 700);
+        record.note(1, again.iter());
+        copy.note(1, again.iter());
+        assert_eq!(record.now(), copy.now());
+        assert_eq!(blob_ids(&record), blob_ids(&copy));
+        assert_eq!(record.many_blobs, copy.many_blobs);
+    }
+}
+
 #[test]
 fn bulk_ties_resolves_unpacked_group_without_quadratic_clones_and_prunes_batches() {
     let pdb = |mol: &str, chain: &str| {
@@ -8368,7 +8427,24 @@ fn a_walk_tells_the_last_registrant_of_a_handle_only_while_its_m_ids_hold_it() {
             batch: Some(0),
             last: ids.clone().into_present_after(start),
             answers: Default::default(),
+            maybe: Default::default(),
+            earlier: Vec::new(),
         };
+        // The copy of a walk that goes on (`LoaderIds::present_after`, a batch that the walk of
+        // a block call ends) keeps the same entries.
+        let kept = |map: &rustc_hash::FxHashMap<HandleKey, IdEntry>| {
+            let mut kept: Vec<_> = map
+                .iter()
+                .map(|(&handle, entry)| (handle, entry.registrant.sequence, entry.lo, entry.hi))
+                .collect();
+            kept.sort_unstable_by_key(|&(handle, ..)| handle);
+            kept
+        };
+        assert_eq!(
+            kept(&ids.present_after(start)),
+            kept(&order.last),
+            "{others}"
+        );
         assert!(order.last.len() <= LOADER_IDS);
         assert_eq!(order.last(0, 1), told.then_some(seq(3)), "{others}");
         assert_eq!(order.last(1, 1), None);
@@ -8381,6 +8457,37 @@ fn a_walk_tells_the_last_registrant_of_a_handle_only_while_its_m_ids_hold_it() {
             );
         }
     }
+}
+
+// Line RG-X item BP-MANYQ-MEM (review R1, F1): a walk of a block call, which notes each of its
+// batches (`CallReads::notes_batches`), keeps the order of each batch that it ends as the walk
+// that ends with that batch would (`WalkIds::from_walk`): the handles used in that batch alone,
+// and the scope's answers of that batch where the scope empties at the next.
+#[test]
+fn a_block_walk_keeps_the_order_of_each_batch_it_ends() {
+    let seq = DbSequence::of_unrestricted;
+    let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+    walk.batches = Some(Vec::new());
+    walk.enter(Some(0));
+    walk.ids.register([1, 2], seq(1));
+    walk.scope.cache.insert(
+        1,
+        CachedAnswer::new(Resolved::Blob(seq(1), ShownBy::Holder, 1)),
+    );
+    assert!(walk.enter(Some(3)), "batch 3 empties the scope");
+    walk.ids.register([2, 3], seq(2));
+    let batches = WalkIds::from_walk(walk).into_batches();
+    let of = |ids: &WalkIds| {
+        let mut handles: Vec<_> = ids.last.keys().copied().collect();
+        handles.sort_unstable();
+        (ids.batch(), handles, ids.answers.len())
+    };
+    assert_eq!(
+        batches.iter().map(of).collect::<Vec<_>>(),
+        [(Some(0), vec![1, 2], 1), (Some(3), vec![2, 3], 0)]
+    );
+    assert_eq!(batches[0].last(0, 1), Some(seq(1)));
+    assert_eq!(batches[1].last(3, 2), Some(seq(2)));
 }
 
 // Line DBID ord-hold (D-7 of ad-DBID-45, family h3 with the prefetch off): batch 0's reports load
@@ -9382,7 +9489,9 @@ fn a_note_with_duplicate_subject_handles_answers_each_and_marks_asked() {
     // Batch 2's walk answered DUP -> H (line 1). Both x1 and x2 share DUP as their id handle.
     let order = WalkIds {
         batch: Some(2),
+        earlier: Vec::new(),
         last: Default::default(),
+        maybe: Default::default(),
         answers: [(
             handle,
             CachedAnswer::new(Resolved::Blob(seq(5), ShownBy::Holder, 1)),

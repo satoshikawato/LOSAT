@@ -222,20 +222,22 @@ impl BlastxDatabase {
         self.taxdb.found(&self.db)
     }
 
-    /// NCBI's posts of the titles that a batch's Seq-aligns of the subjects `aligned` read and,
-    /// where its prefetch loads them (`prefetch`), of those loads (`shared::batch_title_posts`,
-    /// asked before the batch's prefetch: the run's record as it is, `shared::PrefetchLookups::now`).
+    /// NCBI's posts of the titles that a batch's Seq-aligns of the subjects `aligned` read and of
+    /// its loads (`loads`: what the run's reports read, and the batch's distinct subjects,
+    /// `BatchTitles::subjects`; `shared::batch_title_posts`, asked before the batch's prefetch:
+    /// the run's record as it is, `shared::PrefetchLookups::now`).
     pub(crate) fn batch_title_posts(
         &self,
         aligned: impl IntoIterator<Item = u32> + Clone,
         utf8_posted: bool,
-        prefetch: bool,
+        loads: (shared::TitleReads, &[u32]),
     ) -> Result<crate::report::diag_log::Posts> {
         shared::batch_title_posts(
             &self.db,
             aligned,
             utf8_posted,
-            prefetch.then(|| shared::PrefetchLookups::now(&self.taxdb)),
+            Some(shared::PrefetchLookups::now(&self.taxdb)),
+            loads,
             self.program,
         )
     }
@@ -606,6 +608,9 @@ pub(crate) struct BatchTitles {
     listed: BTreeMap<usize, Option<Arc<[u8]>>>,
     parsed: BTreeMap<usize, Arc<ParsedSubject>>,
     sources: BTreeMap<usize, crate::report::defline::SourceTaxname>,
+    /// The batch's distinct subjects with a Seq-align, in the order of their first reads (as
+    /// `shared::BatchSubjects` lists them), for its prefetch.
+    pub(crate) subjects: Vec<u32>,
     /// The first read of a record with a UTF8String where a VisibleString is expected
     /// (`shared::HeaderReader::first_utf8`): NCBI posts its warning there (`utf8_post`).
     pub(crate) utf8: Option<shared::Utf8Read>,
@@ -741,8 +746,7 @@ impl ReportedSubjects {
     /// (`shared::read_header`). A title LOSAT does not show as NCBI is its refusal
     /// (`check_reported_title`, after the batch's reads, whose error comes first: NCBI's Seq-aligns
     /// end there, before any report; with `pairwise`, `StoredTitle::check_shown_source`). The rest
-    /// of the batch's reported sequences is `for_batch`. `one_by_one`: the reports may read the
-    /// reported sequences one by one (`shared::HeaderReader::new`).
+    /// of the batch's reported sequences is `for_batch`.
     pub(crate) fn read_titles(
         database: &BlastxDatabase,
         batches: &[BatchResults],
@@ -756,6 +760,7 @@ impl ReportedSubjects {
         let mut parsed: BTreeMap<usize, Arc<ParsedSubject>> = BTreeMap::new();
         // The sources of the empty stored titles that NCBI makes from them.
         let mut sources: BTreeMap<usize, crate::report::defline::SourceTaxname> = BTreeMap::new();
+        let mut subjects = Vec::new();
         let headers = shared::HeaderReader::new(&database.db, database.taxdb.unrecorded_calls());
         headers.note_earlier(earlier);
         // The first title or shown-source refusal that the reports refuse (`check_reported_title`,
@@ -776,6 +781,7 @@ impl ReportedSubjects {
                         continue;
                     }
                     let ordinal = u32::try_from(list.oid)?;
+                    subjects.push(ordinal);
                     match shared::read_header(
                         &headers,
                         ordinal,
@@ -828,6 +834,7 @@ impl ReportedSubjects {
             listed,
             parsed,
             sources,
+            subjects,
             utf8: headers.first_utf8(),
         })
     }
@@ -903,6 +910,7 @@ impl ReportedSubjects {
             listed,
             parsed,
             mut sources,
+            subjects: _,
             utf8: _,
         } = titles;
         // A batch whose prefetch looks up a Seq-align id whose lookup or Bioseq load fails stops
@@ -1065,11 +1073,19 @@ impl ReportedSubjects {
         // RG-XT item X7-2h-U12, U10G's KNOWN 1 in BLASTX, row `db.runend.bx.src.0`): not one that
         // only the batch's Seq-aligns read, whose reports come after the one whose load ended the
         // run.
-        let pairwise_shows = |oid: usize| {
-            reports
-                && pairwise
-                && shared::rank_read(loads.prefetches(0), prefetched, loads.load(oid)).shows()
-        };
+        let run_read =
+            |oid: usize| shared::rank_read(loads.prefetches(0), prefetched, loads.load(oid));
+        let pairwise_shows = |oid: usize| reports && pairwise && run_read(oid).shows();
+        // Before the next batch's Seq-aligns: the loads of this one, which `native::batch_titles`
+        // took before this walk. Not RPSTBLASTN's, whose caches NCBI makes for each batch and
+        // volume (`shared::TitleReads::of_outfmts`).
+        if database.program != super::args::ProgramName::RPSTBLASTN.refusal {
+            shared::narrow_title_loads(
+                &database.db,
+                |ordinal| parsed.get(&(ordinal as usize)).map(Arc::as_ref),
+                |ordinal| run_read(ordinal as usize),
+            );
+        }
         for (&oid, title) in &listed {
             let ordinal = u32::try_from(oid)?;
             let shown = title.is_some();

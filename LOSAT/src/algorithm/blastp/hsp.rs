@@ -5,6 +5,7 @@
 use std::cmp::Ordering;
 
 use crate::common::{evalue_comp, GapEditOp, Hit};
+use crate::core::blast_hits::has_seqalign;
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:125-148
 #[derive(Debug, Clone)]
@@ -712,7 +713,7 @@ pub(crate) fn hit_list_to_seqalign_order(hit_list: &mut BlastpHitList) {
         .drain(..count)
         .filter_map(|mut hsp_list| {
             sort_hsplist_by_evalue(&mut hsp_list);
-            hsp_list.hsps.retain(|hsp| hsp.raw_score != 0);
+            hsp_list.hsps.retain(|hsp| has_seqalign(hsp.raw_score));
             (!hsp_list.hsps.is_empty()).then_some(hsp_list)
         })
         .collect();

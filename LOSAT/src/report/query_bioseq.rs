@@ -1587,6 +1587,19 @@ pub struct ScopeFinds {
     pub generated: bool,
 }
 
+impl ScopeFinds {
+    /// These finds of a call's reporting queries after `before`, those of the reporting queries
+    /// of the run's calls before it (the block search's, LOSAT_X_BPQBLOCK): every scope of both
+    /// finds one, some scope of either finds one by a generated id, as the finds of all those
+    /// queries in one call. Taken again with the same finds, it gives the same answer.
+    pub fn after(self, before: ScopeFinds) -> ScopeFinds {
+        ScopeFinds {
+            every: self.every && before.every,
+            generated: self.generated || before.generated,
+        }
+    }
+}
+
 /// The frame that NCBI's tabular formatter computes for a translated subject whose Bioseq handle
 /// has length `bioseq_len`, from its 1-based alignment start `start1` (`s_start` in `tabular.cpp`,
 /// which is the higher end on a minus strand) and strand `plus`.

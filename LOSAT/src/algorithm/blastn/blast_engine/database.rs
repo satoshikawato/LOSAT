@@ -2068,8 +2068,8 @@ impl BlastnDatabase {
     /// (`shared::Utf8Read::of_read`), then NCBI's posts of the titles that its Seq-aligns read
     /// (`shared::batch_title_parts`, or those before a failed read,
     /// `blastinput::app::ErrorAfterBatchReports::title_posts`); into `loads`: where its prefetch
-    /// loads the subjects (`prefetch`: `shared::TitleReads::Prefetched`), the posts of those loads,
-    /// or LOSAT's refusal of them, which follow those posts where the prefetch does not stop
+    /// loads the subjects (`title_reads`: `shared::TitleReads::Prefetched`), the posts of those
+    /// loads, or LOSAT's refusal of them, which follow those posts where the prefetch does not stop
     /// (`shared::TitlePosts`). The error is `read_titles`'.
     pub(super) fn batch_titles(
         &self,
@@ -2077,12 +2077,13 @@ impl BlastnDatabase {
         hit_lists: &mut [Option<BlastnHitList>],
         (titles, posts): (&mut DatabaseTitles, &mut crate::report::diag_log::Posts),
         loads: &mut Result<crate::report::diag_log::Posts>,
-        prefetch: bool,
+        title_reads: shared::TitleReads,
         hits_only: bool,
     ) -> Result<()> {
         let aligned = drop_unaligned(self, hit_lists);
         let earlier = shared::EarlierUtf8::of_batch(0, fetched, aligned);
-        let read = read_titles(self, hit_lists, earlier, titles, hits_only);
+        let mut subjects = shared::BatchSubjects::default();
+        let read = read_titles(self, hit_lists, earlier, (titles, &mut subjects), hits_only);
         let first = shared::Utf8Read::of_read(&read, Option::as_ref);
         let warning =
             shared::Utf8Read::post_of(first, &self.db, self.taxdb.prefix("blastn").as_deref());
@@ -2117,7 +2118,8 @@ impl BlastnDatabase {
             &self.db,
             aligned,
             utf8_posted,
-            prefetch.then(|| shared::PrefetchLookups::now(&self.taxdb)),
+            Some(shared::PrefetchLookups::now(&self.taxdb)),
+            (title_reads, subjects.listed()),
             self.program,
         )?;
         posts.append(&parts.seq_aligns);
@@ -2167,7 +2169,9 @@ pub(super) fn drop_unaligned(
 // before; a batch without hits reads no header. A title read in an earlier batch is not
 // read again: the header file stays open, and the title is the same.
 /// Reads the definition lines of the sequences that the final hit lists `hit_lists` of a
-/// query batch name, in NCBI's order, into `titles` (`common::database::read_header`). A reader
+/// query batch name, in NCBI's order, into `titles` (`common::database::read_header`), and lists
+/// the batch's `subjects` with a Seq-align, each once (`shared::BatchSubjects`, for its prefetch;
+/// a subject whose HSPs all have score 0 is read here and has none). A reader
 /// error of NCBI's own is an `ErrorAfterBatchReports` (it fails the batch); LOSAT's refusals are errors
 /// of their own. The batch's first read of a record with a UTF8String where a VisibleString is
 /// expected, its fetches' and Seq-aligns' (`earlier`) or these, is returned
@@ -2176,7 +2180,7 @@ pub(super) fn read_titles(
     database: &BlastnDatabase,
     hit_lists: &[Option<BlastnHitList>],
     earlier: shared::EarlierUtf8,
-    titles: &mut DatabaseTitles,
+    (titles, subjects): (&mut DatabaseTitles, &mut shared::BatchSubjects),
     hits_only: bool,
 ) -> Result<Option<shared::Utf8Read>> {
     let headers = shared::HeaderReader::new(&database.db, database.taxdb.unrecorded_calls());
@@ -2187,7 +2191,12 @@ pub(super) fn read_titles(
         };
         let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
         for hsp_list in &hit_list.hsplist_array[..count] {
-            if titles.contains_key(&hsp_list.oid) {
+            let aligned = || {
+                let mut hsps = hsp_list.hsps.iter();
+                hsps.any(|hsp| crate::core::blast_hits::has_seqalign(hsp.raw_score))
+            };
+            if !subjects.unlisted_read(hsp_list.oid, aligned) || titles.contains_key(&hsp_list.oid)
+            {
                 continue;
             }
             // The search of the repeats of `-filtering_db` (`hits_only`) has no data loader: its
@@ -2255,9 +2264,15 @@ pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown
             && !shared::prefetch_always_off_at(prefetch, limit),
         titles: shared::TitleReads::of_outfmts(
             crate::report::archive::options::RequestKind::Blastn,
-            output_formats
-                .iter()
-                .map(|format| format.report_format() as i32),
+            output_formats.iter().map(|format| {
+                (
+                    format.report_format() as i32,
+                    shared::rows_load_subject(
+                        format.tabular_spec(),
+                        crate::blastinput::app::Program::Blastn,
+                    ),
+                )
+            }),
             limit,
         ),
     }
@@ -2996,6 +3011,16 @@ pub(super) fn reported_subjects(
             .as_ref()
             .map_or(shared::RankReads::Loaded, |reads| reads[rank as usize])
     };
+    // Before the next batch's Seq-aligns, where the call's reports are one batch's (the report
+    // stream's): the loads of the last batch, which `batch_titles` took before this walk.
+    shared::narrow_title_loads(
+        &database.db,
+        |ordinal| titled_parsed(titles, ordinal as usize),
+        |ordinal| match (&rank_reads, ordinals.binary_search(&ordinal)) {
+            (Some(reads), Ok(rank)) => reads[rank],
+            _ => shared::RankReads::Loaded,
+        },
+    );
     // Whether `taxdb.bti` is on the search path, looked up at the first sequence with parsed
     // Seq-ids that outfmt 0 shows.
     let taxdb_found = std::sync::OnceLock::new();

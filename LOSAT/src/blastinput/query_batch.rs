@@ -2239,23 +2239,31 @@ impl SubjectFinds {
 
     /// LOSAT's refusal of the reports of `hit_lists`, by the records that each searched query from
     /// `first` on reports, where one shows a record that it follows only unshown (`unshown`) or is
-    /// a query of the record's handle under another type of Seq-id (`other_types`). The queries are
+    /// a query of the record's handle under another type of Seq-id (`other_types`; one before
+    /// `start` is of a batch already reported). The queries are
     /// numbered as the scope's: a run without `-query_loc`, else every hit refuses.
     pub(crate) fn unfollowed<I: IntoIterator<Item = u32>>(
         &self,
-        hit_lists: impl IntoIterator<Item = (usize, I)>,
+        (start, hit_lists): (usize, impl IntoIterator<Item = (usize, I)>),
         ranged: bool,
         program: &str,
     ) -> Option<anyhow::Error> {
         let &first = self.unshown.first()?;
-        let shown = hit_lists.into_iter().find_map(|(query, records)| {
-            let typed =
-                !self.other_types.is_empty() && (ranged || self.other_types.contains(&query));
-            (records.into_iter()).find_map(|record| match self.unshown.binary_search(&record) {
-                Ok(_) => Some(record),
-                Err(_) => typed.then_some(first),
-            })
-        })?;
+        let typed = |query: usize| {
+            !self.other_types.is_empty() && (ranged || self.other_types.contains(&query))
+        };
+        let shown_of = |(query, records): (usize, I)| {
+            records
+                .into_iter()
+                .find_map(|record| match self.unshown.binary_search(&record) {
+                    Ok(_) => Some(record),
+                    Err(_) => typed(query).then_some(first),
+                })
+        };
+        let before = self.other_types.iter().any(|&query| query < start);
+        let shown = before
+            .then_some(first)
+            .or_else(|| hit_lists.into_iter().find_map(shown_of))?;
         let named = self.named(shown)?;
         Some(crate::seqid::id_scope::subject_find_refusal(named, program))
     }
@@ -4488,18 +4496,33 @@ impl QueryScopes {
         id: &crate::seqid::ParsedSeqId,
         best: &dyn Fn(usize) -> Option<&'r crate::seqid::ParsedSeqId>,
     ) -> Vec<usize> {
-        let first = crate::seqid::mask_handle::packed_genbank_family(id)
-            .and_then(|_| self.adding.handles.first_past_another_handle(id))
-            .unwrap_or(self.input_records);
+        use crate::seqid::mask_handle::{packed_genbank_family, AccessionForm};
         let (mut handle, mut own) = (Vec::new(), Vec::new());
         crate::seqid::relation::query_handle_into(id, &mut handle);
+        let accession = (packed_genbank_family(id).and_then(|_| AccessionForm::of(&handle)))
+            .map(|form| form.accession_key());
+        let (Some(accession), Some(first)) = (accession, self.first_with_own_key(id)) else {
+            return Vec::new();
+        };
+        let held: Vec<_> = (self.adding.handles.held_beside(first, &accession))
+            .filter(|(_, held)| {
+                AccessionForm::of(held).is_some_and(|held| held.accession_key() == accession)
+            })
+            .collect();
+        if held.len() < 2 {
+            return Vec::new();
+        }
+        // A holder of the handle that is not at hand any more may be of any type.
+        let dropped =
+            |item: usize| best(item).is_none() && held.contains(&(item, handle.as_slice()));
         let of_type = |&item: &usize| {
             own.clear();
-            best(item).is_some_and(|best| {
-                crate::seqid::relation::query_handle_into(best, &mut own)
-                    && own == handle
-                    && best.alternative() != id.alternative()
-            })
+            dropped(item)
+                || best(item).is_some_and(|best| {
+                    crate::seqid::relation::query_handle_into(best, &mut own)
+                        && own == handle
+                        && best.alternative() != id.alternative()
+                })
         };
         (first..self.input_records).filter(of_type).collect()
     }

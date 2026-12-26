@@ -892,8 +892,12 @@ fn an_earlier_batchs_query_of_the_same_accession_and_another_name_beside_outfmt_
 // which reports it and which LOSAT cannot tell whether NCBI's weak rule takes for it
 // (`relation::weak_match_may_hold`; outfmt 0 and 6 alone refuse it). In a call with outfmt 5 the
 // formats that write the same bytes for both write them: the default table, whose `saccver` is
-// `AB12` for both and whose counted letters are those of the query's 100, and the archive. Those
-// that show the two apart (the description line, `sseqid`) are refused as alone.
+// `AB12` for both and whose counted letters are those of the query's 100, `sallacc` and the
+// archive. Those that show the two apart (the description line, `sseqid`) are refused as alone, and
+// so is BLASTN's outfmt 17 with SR of a query of the sequence's letters (review RV_R3FG G3: NCBI
+// writes `@SQ SN:AB12 LN:300` twice, one line for each Seq-id; LOSAT wrote one, exit status 0).
+// Where an id of the batch surely blocks NCBI's rule (`pir|AB34|NAMEX`, review RV_R3FG G1), the
+// sequence itself is written in the formats that show the two apart too.
 #[test]
 fn a_query_of_the_batch_that_may_match_beside_an_earlier_own_record_and_outfmt_5() {
     for search in &DISPLAY_ID_SEARCHES[..2] {
@@ -913,21 +917,52 @@ fn a_query_of_the_batch_that_may_match_beside_an_earlier_own_record_and_outfmt_5
                 assert_formats_as_alone(argv, &formats);
             }
             let xml = search_refusing(argv, &[("5", false)]).1.remove(0);
-            for at in [0, 1] {
+            for (at, other, start) in [
+                (0, "6", "AB12\tAB12\t100.000\t"),
+                (1, "6", "AB12\tAB12\t100.000\t"),
+                (1, "6 qseqid sallacc", "AB12\tAB12"),
+            ] {
                 let mut formats = [("5", false); 2];
-                formats[at] = ("6", false);
+                formats[at] = (other, false);
                 let (call, sinks, _) = search_refusing(argv, &formats);
                 assert_eq!(call, Ok(()), "{formats:?}");
                 assert!(sinks[1 - at] == xml, "outfmt 5 as alone");
                 let table = String::from_utf8_lossy(&sinks[at]);
                 let rows: Vec<&str> = table.lines().collect();
-                let same = |row: &&str| row.starts_with("AB12\tAB12\t100.000\t");
+                let same = |row: &&str| row.starts_with(start);
                 assert!(rows.len() == 2 && rows.iter().all(same), "{table}");
             }
             for other in ["0", "6 qseqid sseqid"] {
                 for formats in [[(other, true), ("5", false)], [("5", false), (other, true)]] {
                     assert_formats_as_alone(argv, &formats);
                 }
+            }
+        });
+        let mut queries = queries;
+        queries[2].1 = whole.clone();
+        if search.nucleotide.0 {
+            search.judged_of_records("pir|AB12|", &queries, &["-parse_deflines"], |argv| {
+                assert_formats_as_alone(argv, &[("5", false), ("17 SR", true)]);
+            });
+        }
+        let blocked = [
+            queries[0].clone(),
+            queries[1].clone(),
+            ("pir|AB34|NAMEX other", drawn(search.nucleotide.0, 43)),
+            ("pir||AB12 weak", whole[..whole.len() * 5 / 6].to_vec()),
+        ];
+        let heading = format!(">pir|AB12| database sequence\nLength={}\n", whole.len());
+        search.judged_of_records("pir|AB12|", &blocked, &["-parse_deflines"], |argv| {
+            let xml = search_refusing(argv, &[("5", false)]).1.remove(0);
+            for (other, shown, times) in [
+                ("0", heading.as_str(), 2),
+                ("6 qseqid sseqid", "pir||AB12\tpir|AB12|\n", 1),
+            ] {
+                let (call, sinks, _) = search_refusing(argv, &[("5", false), (other, false)]);
+                assert_eq!(call, Ok(()), "{other}");
+                assert!(sinks[0] == xml, "outfmt 5 as alone");
+                let report = String::from_utf8_lossy(&sinks[1]);
+                assert_eq!(report.matches(shown).count(), times, "{other}: {report}");
             }
         });
     }

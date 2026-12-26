@@ -6406,7 +6406,9 @@ Scheduling (each value computed by one thread with the original function; order 
   Tests: unit `extend_pair_matches_the_general_two_hit_extension` (100,000 random draws on three row types),
   `extend_pair_keeps_the_first_strict_maximum_of_the_word`,
   `extend_pair_gives_the_hits_of_the_general_extension`; integration `LOSAT/tests/rps_pair.rs` (reports of the default
-  and of `=0` equal, the counter above zero by default). Evidence: p4ab table of #2361 (time and max RSS per row vs dev).
+  and of `=0` equal, the counter above zero by default). Evidence (#2361; instructions against dev, release builds, one
+  thread, the first 40 queries of the long inputs): rpsblast x0.936 to x0.957, rpstblastn x0.925 to x0.995, `=0`
+  x1.0000 on every row.
 - `LOSAT_X_REDOCONTAINIDX=1` blastp, blastx and tblastn (speed; in the strict set from the pull request that added
   it, 2026-10-25; `=0` turns it off; `core/composition_adjustment/x_align_index.rs` `x_contains`, `x_add_distinct`,
   `x_finish`, used by `redo_alignment.rs` `blast_redo_one_match_with_workspace_queries_and_matrix`): the

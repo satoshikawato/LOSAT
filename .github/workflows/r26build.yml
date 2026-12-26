@@ -1,0 +1,60 @@
+name: Redo release builds
+on:
+  push:
+    branches: ['codex/redo-exact-bc779711-r26']
+    paths:
+      - '.github/workflows/r26build.yml'
+      - 'scripts/r26/v3all.patch'
+      - 'scripts/r26/instrument.py'
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: "8388608"
+  BLAST_USAGE_REPORT: "false"
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [dev, v3, db0, db3, v1]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            LOSAT/src
+            LOSAT/build
+            LOSAT/tests/fixtures/wording
+            scripts/r26
+      - name: Verify and build
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          tag=${{ matrix.variant }}
+          sha256sum LOSAT/Cargo.* LOSAT/build.rs >build/input-$tag.txt
+          find LOSAT/src -type f -exec sha256sum {} + | sort -k2 >>build/input-$tag.txt
+          case "$tag" in
+            v3|db3) git apply --check scripts/r26/v3all.patch
+                    git apply scripts/r26/v3all.patch ;;
+            v1) git apply scripts/r26/v1.patch ;;
+          esac
+          if [[ $tag == db* ]]; then
+            python3 scripts/r26/instrument.py .
+            python3 scripts/r26/trace_patch.py .
+          fi
+          rustup toolchain install 1.92.0 --profile minimal --no-self-update
+          rustc +1.92.0 -Vv >build/rust-$tag
+          cargo +1.92.0 build --locked --manifest-path LOSAT/Cargo.toml --release --bin losat
+          cp LOSAT/target/release/losat build/$tag
+          sha256sum build/$tag | tee build/$tag.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: r26-${{ matrix.variant }}
+          path: build
+          retention-days: 4
+      - if: matrix.variant == 'v3'
+        run: |
+          python3 LOSAT/tests/check_fp_contract.py source
+          python3 LOSAT/tests/check_fp_contract.py binary --losat build/v3

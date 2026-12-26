@@ -1900,9 +1900,8 @@ fn run_local_search_with_redo<R: MatchRedo>(
     let log_k = gapped.k.glibc_ln();
     let scaled_by_context = vec![scaled; queries.len()];
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:411-427;
-    // core/blast_parameters.c:607-608,781-783: postredo link, when enabled, uses
-    // the zero small-gap cutoff of new parameters (calloc; no update from word parameters follows
-    // in the traceback); direct E-value uses raw subject length.
+    // core/blast_parameters.c:607-608,781-783: postredo link, when enabled, uses the zero small-gap
+    // cutoff of new parameters (calloc, not updated); direct E-value uses raw subject length.
     let mut post_link = link;
     if let Some(link) = post_link.as_mut() {
         link.cutoff_small_gap = 0;

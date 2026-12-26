@@ -684,7 +684,7 @@ fn masked_chunk_boundary_wordfinder_hsp_matches_ncbi() {
             (
                 plan.subject.frames[unit.frame].frame,
                 unit.chunk.length,
-                plan.subject.ranges(unit).to_vec(),
+                unit.ranges().to_vec(),
             )
         })
         .collect();
@@ -786,7 +786,7 @@ fn masked_no_range_middle_chunk_skips_and_later_hsp_matches_ncbi() {
             (
                 plan.subject.frames[unit.frame].frame,
                 unit.chunk.length,
-                plan.subject.ranges(unit).to_vec(),
+                unit.ranges().to_vec(),
             )
         })
         .collect();

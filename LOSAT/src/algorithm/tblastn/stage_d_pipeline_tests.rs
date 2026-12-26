@@ -3704,9 +3704,9 @@ fn a_panicking_redo_match_propagates_and_the_pool_stays_usable() {
 // LOSAT_X_TBNLOOPFREE on whole searches, the rule as it stands: the owner of the flow (two
 // threads, several subjects: the thread that calls the search inside the pool reduces the chunks
 // and is the owner) frees what it kept between subjects when its loop ends, and the serial loop
-// (one thread) keeps it (#2083 measured freeing there and kept the rule). A frame kept before the
-// search stands for what the thread keeps: after the flow it is gone (kept with `=0`), after the
-// serial loop the thread keeps frames whatever the switch says. 40 subjects of 300 bases: a chunk
+// (one thread) keeps it (#2083 measured freeing there and kept the rule). A buffer kept before
+// the search stands for what the thread keeps: after the flow it is gone (kept with `=0`), after the
+// serial loop the thread keeps buffers whatever the switch says. 40 subjects of 300 bases: a chunk
 // of the flow at two threads may hold 376 bases (one subject), so no subject runs its units on
 // the pool and each plan gives its buffers back on the thread that made it.
 #[test]

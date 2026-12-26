@@ -4,7 +4,7 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775,805-812
 //! NCBI translates the six frames of a subject and each unit reads its chunk of a frame. With the
-//! switch, the plan of a packed subject whose first frame has 1 MiB or more (3,145,722 bases)
+//! switch, the plan of a packed subject of 786,429 bases or more (over 1.5 MiB of residues)
 //! made for its use alone (the search keeps no plan of it: fewer than four query batches, or a
 //! plan over the 256 MiB of kept plans, `XSubjectSide::keeps`) has
 //! no residues, and each unit translates those of its chunk (and

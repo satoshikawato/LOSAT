@@ -1361,7 +1361,7 @@ Rebuilding less:
   (`XSubjectSide::KEEP_FROM_BATCHES`, `KEEP_LIMIT`; whether a plan is kept is decided from the
   subject's length by the first batch that reaches it, `XSubjectSide::keeps`, and a plan that is
   not kept is made per use as the plans of a search without a side are: since 2026-10-28 without
-  residues when its first frame has 1 MiB or more, `TBNUNITXLATE`). The batches go to
+  residues when the subject is long, `TBNUNITXLATE`). The batches go to
   `x_search_batches` at any thread count. A
   search of one to three batches keeps none and translates a subject again for each batch, as
   NCBI does (`blast_engine.c:627-631`): one batch has no later reader, and two or three give
@@ -1458,11 +1458,11 @@ Rebuilding less:
   stays advisory: no reader waits for another.
   The plan (`XSubjectPlan`) has one form in every tblastn search, with the switch and with `=0`: its
   six frames lie one after another in one buffer, as in NCBI's `BLAST_GetAllTranslations`, beside one
-  list of units and one of ranges. A plan a search keeps has buffers of exactly its size, residues of
-  1 MiB or more in a mapping of their own (glibc), and dropping it frees them; a plan made for one use
-  has its thread's kept buffers (`TBNFRAMEREUSE`). Residues of 6 MiB or more (a subject of 3.1 Mb) have
-  a mapping that is longer than they are, and in a `-db` search an idle buffer of
-  `utils::x_mapped::X_BYTES` that touched at most twice their bytes, as the frames of 1 MiB had before.
+  list of units, of which a masked one holds its scan ranges. A plan a search keeps has buffers of exactly its size and dropping it
+  frees them; a plan made for one use takes its thread's kept buffers where they are long enough
+  (`TBNFRAMEREUSE`). Residues of 6 MiB or more (a subject of 3.1 Mb) have, as the frames of 1 MiB had
+  before, a mapping that is longer than they are (glibc), and in a `-db` search an idle buffer of
+  `utils::x_mapped::X_BYTES` that touched at most twice their bytes.
   Byte identity: every plan is built from the subject in the same way with or without the ring, and
   every residue and both sentinels of each frame are written before the plan is read (lib tests
   `x_buffers_of_a_dropped_plan_make_the_next_plan_for_one_use`,
@@ -6307,11 +6307,10 @@ Scheduling (each value computed by one thread with the original function; order 
   instructions the same.
 - TBNFRAMEREUSE (graduated 2026-10-27, in the set since 2026-10-22 (#340), added 2026-10-19 with `TBNKEEPFEW`; no
   variable; always on; `tblastn/x_subject_translate.rs` `x_plan_buffers`, `x_drop_buffers`) tblastn (speed): a subject plan made for one use (one the search does
-  not keep) gives its buffers (the residues of its six frames, its units and their ranges) when it is dropped to the next
-  such plan of its thread, which writes every residue without clearing them first. A thread keeps one set, of less
-  than 6 MiB of residues (every plan for one use that has residues, `TBNUNITXLATE`; 1.5 MiB in frames of at most
-  256 KiB until the plan became one buffer, #2374) and at most 1.5 MiB of lists; a set of more than 1.5 MiB is freed
-  when it is more than twice the next plan. Before, every plan allocated and
+  not keep) gives its buffers (the residues of its six frames and its units) when it is dropped to the next
+  such plan of its thread, which writes every residue without clearing them first. A thread keeps one set, of at most
+  1.5 MiB of residues (a subject of 786 kb; six frames of 256 KiB until the plan became one buffer, #2374) and at most
+  1.5 MiB of units; a longer plan frees its buffers. Before, every plan allocated and
   zero-filled six new frames: with `TBNKEEPFEW` a search of many subjects makes a plan per subject
   and query batch, and the allocations and zero fills were the 0.2-0.4 % that `TBNKEEPFEW` alone
   lost at one thread and side by side. The unit test `x_buffers_of_a_dropped_plan_make_the_next_plan_for_one_use` checks that
@@ -6684,7 +6683,7 @@ Scheduling (each value computed by one thread with the original function; order 
   instructions x1.012 and 1,600 more voluntary context switches, wall about 10 ms of 90). One flow runs per query batch searched on a pool (per query chunk of a split batch), so a thread frees
   and makes its buffers once per batch. Unit tests `a_thread_frees_its_kept_frames_when_its_loop_ends`,
   `the_flow_frees_what_its_loop_kept_and_the_serial_loop_keeps_it` (whole searches: the flow's owner at two threads
-  ends with no kept frame, the serial loop at one thread keeps its frames);
+  ends with no kept buffer, the serial loop at one thread keeps its buffers);
   `tests/tblastn_db_stream.rs` `buffers_freed_at_the_end_of_a_threads_loop_give_the_same_reports` (query batches
   searched one after another on one pool, side by side, and on their own pools).
   Reach: where the subject flow runs (new) or not (ref), recorded where the flow is chosen. The serial loop (one
@@ -7302,7 +7301,9 @@ Scheduling (each value computed by one thread with the original function; order 
 - `LOSAT_X_TBNUNITXLATE=1` tblastn (speed and memory; in the strict set from the pull request that added it,
   2026-10-23; `=0` turns it off; `tblastn/x_subject_translate.rs` `x_packed_lean_plan`, `x_unit_residues`,
   `tblastn/search_gapped.rs` `XUnitResiduesPool`): the plan of a packed subject (every `-db` sequence, `-subject`
-  with `TBNSTORE`) whose first frame has 1 MiB or more (3,145,722 bases) and which is made for its use alone
+  with `TBNSTORE`) that has 786,429 bases or more (over 1.5 MiB of residues, more than a thread keeps from one
+  plan to the next, `TBNFRAMEREUSE`; before #2374 a first frame of 1 MiB or more, 3,145,722 bases, which is
+  what the measurements below ran) and which is made for its use alone
   (a search that keeps no plan of it: fewer than 4 query batches, or, since 2026-10-28, a plan that the 256 MiB
   of kept plans of `TBNSSIDE` refuses and every batch makes per use; `XSubjectSide::keeps`) has no residues: its
   frames have their lengths and its units
@@ -7331,8 +7332,8 @@ Scheduling (each value computed by one thread with the original function; order 
   genome with `hsap_b4.faa` (4 batches) at 32 threads 4,743 -> 4,751 MiB (-40 per round, 5 of 8: no change beyond the
   rounds' spread of -227 to +227); time x0.991 / 0.999 / 0.999 / 0.998 (dev against itself x0.995 / 1.001), minor
   faults +5 % on the 4-batch human search (its buffers made once per batch). The units' codons count in
-  `[X_STATS] TBNXLATESIMD`. Subjects with shorter frames keep the residues of their plans (reused by
-  `TBNFRAMEREUSE`). With `LOSAT_X_STATS=1` `[X_STATS] TBNUNITXLATE plans= units= residues= buffers= freed=`
+  `[X_STATS] TBNXLATESIMD`. Shorter subjects, and masked ones read by their ranges or letters, have plans with
+  residues (up to 1.5 MiB reused by `TBNFRAMEREUSE`). With `LOSAT_X_STATS=1` `[X_STATS] TBNUNITXLATE plans= units= residues= buffers= freed=`
   counts the plans without residues, the units' residues, and the buffers made and freed (every buffer made is
   freed at the end of its batch's preliminary stage). Measured 2026-10-23/24 on the workstation (physical cores
   of node 1 with their HT siblings idle, `--membind=1`, cores warmed 3 s before each run, pairs with the order
@@ -7352,8 +7353,8 @@ Scheduling (each value computed by one thread with the original function; order 
   a subject's plan is kept is decided from its length before the plan is made (`XSubjectSide::keeps`, the
   same bytes and limit as before, `plan_bytes_of`), and a plan the limit refuses, which every batch made per
   use with its six frames (a human chromosome of 128 Mb or more never fits; a search of 4 batches at 16 or 32
-  threads keeps its side, `TBNKEEPFEW`), is made as a plan without a side is: without residues when its
-  first frame has 1 MiB or more. Same reports; no new rule (`=0` makes every plan with its frames, as before
+  threads keeps its side, `TBNKEEPFEW`), is made as a plan without a side is: without residues when the
+  subject is long. Same reports; no new rule (`=0` makes every plan with its frames, as before
   the widening for such a search). Measured 2026-10-28 on the workstation (node 1, physical cores with their HT
   siblings idle, `--membind=1`, cores warmed 3 s, pairs with the order alternated, walls by the driver's monotonic
   clock, peak anonymous memory sampled every 50 ms from the process; load 22-138 from node 0), the pull request's

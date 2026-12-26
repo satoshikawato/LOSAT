@@ -1278,10 +1278,11 @@ fn x_preliminary_protein_hsps_by_unit<
     } else {
         walked
     };
-    let x_in_order = hard_start.is_some()
-        || plan.subject.units().iter().any(|unit| {
-            crate::algorithm::common::translated_chunks::scan_lead(plan.subject.ranges(unit)) > 0
-        });
+    let x_in_order =
+        hard_start.is_some()
+            || plan.subject.units().iter().any(|unit| {
+                crate::algorithm::common::translated_chunks::scan_lead(unit.ranges()) > 0
+            });
     let run_unit = |state: &mut UnitState<'_, S::Scratch>,
                     unit: usize|
      -> Result<Vec<(usize, GappedHsp)>> {
@@ -1290,8 +1291,7 @@ fn x_preliminary_protein_hsps_by_unit<
         let aa_seq = plan.subject.aa_seq(x_unit.frame);
         let chunk = x_unit.chunk;
         // The letters before the chunk that the unit's scan reads (masks stored out of order).
-        let x_lead =
-            crate::algorithm::common::translated_chunks::scan_lead(plan.subject.ranges(x_unit));
+        let x_lead = crate::algorithm::common::translated_chunks::scan_lead(x_unit.ranges());
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:805-812
         // EXPERIMENT (LOSAT_X_TBNUNITXLATE): the frame from `x_lead` residues before the chunk's
         // first one on: the plan's, or for a plan without residues those the unit reads,

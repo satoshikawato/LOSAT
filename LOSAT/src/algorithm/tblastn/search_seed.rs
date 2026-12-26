@@ -366,94 +366,100 @@ pub(super) struct XUnit {
     /// Index into the plan's frames.
     pub frame: usize,
     pub chunk: TranslatedChunk,
-    /// Its scan ranges in the plan's list (`XSubjectPlan::ranges`).
-    ranges: std::ops::Range<usize>,
+    ranges: XScanRanges,
+}
+
+/// The scan ranges of a unit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum XScanRanges {
+    /// The one range [0, the chunk's length] of a chunk without soft masking, no block of the heap.
+    Whole((i32, i32)),
+    Masked(Vec<(i32, i32)>),
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:261-274
+// Without soft masking each chunk has one range, [0, subject->length].
+impl XUnit {
+    fn whole(frame: usize, chunk: TranslatedChunk) -> Self {
+        let ranges = XScanRanges::Whole((0, chunk.ncbi_length));
+        Self {
+            frame,
+            chunk,
+            ranges,
+        }
+    }
+
+    /// The unit that scans `ranges`, which it keeps.
+    pub(super) fn masked(frame: usize, chunk: TranslatedChunk, ranges: Vec<(i32, i32)>) -> Self {
+        if ranges == [(0, chunk.ncbi_length)] {
+            return Self::whole(frame, chunk);
+        }
+        Self {
+            frame,
+            chunk,
+            ranges: XScanRanges::Masked(ranges),
+        }
+    }
+
+    /// Its scan ranges.
+    #[inline]
+    pub(super) fn ranges(&self) -> &[(i32, i32)] {
+        match &self.ranges {
+            XScanRanges::Whole(range) => std::slice::from_ref(range),
+            XScanRanges::Masked(ranges) => ranges,
+        }
+    }
 }
 
 /// The heap buffers of a plan.
 #[derive(Default)]
 pub(super) struct XPlanBuffers {
-    /// The most bytes `residues` has held: its resident ones (`x_subject_translate::x_plan_buffers`).
-    pub touched: usize,
     /// The frames' bytes one after another; empty for a plan without residues
     /// (`x_subject_translate::x_packed_lean_plan`).
     pub residues: Vec<u8>,
     /// The units in NCBI call order.
     pub units: Vec<XUnit>,
-    /// The units' scan ranges, one unit's after another's.
-    pub ranges: Vec<(i32, i32)>,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-500,805-812
 // NCBI calls WordFinder frame by frame and, within a frame, chunk by chunk.
 impl XPlanBuffers {
     pub(super) const EMPTY: Self = Self {
-        touched: 0,
         residues: Vec::new(),
         units: Vec::new(),
-        ranges: Vec::new(),
     };
 
-    /// Adds the unit of `chunk` of frame `frame`, which scans `ranges`.
-    fn push_unit(&mut self, frame: usize, chunk: TranslatedChunk, ranges: &[(i32, i32)]) {
-        let first = self.ranges.len();
-        self.ranges.extend_from_slice(ranges);
-        self.units.push(XUnit {
-            frame,
-            chunk,
-            ranges: first..self.ranges.len(),
-        });
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:261-274
-    /// The units of `frames` without soft masking: each chunk has one range, [0, its length].
+    /// The units of `frames` without soft masking, after those the plan has (none).
     pub(super) fn set_unmasked_units(&mut self, frames: &XFrames) {
-        let calls = || {
+        let units = || {
             frames.iter().enumerate().flat_map(|(index, frame)| {
-                x_unmasked_chunks(frame.aa_len).map(move |chunk| (index, chunk))
+                x_unmasked_chunks(frame.aa_len).map(move |chunk| XUnit::whole(index, chunk))
             })
         };
-        let count = calls().count();
-        self.units.clear();
-        self.units.reserve_exact(count);
-        self.ranges.clear();
-        self.ranges.reserve_exact(count);
-        for (index, chunk) in calls() {
-            self.push_unit(index, chunk, &[(0, chunk.ncbi_length)]);
-        }
+        self.units.reserve_exact(units().count());
+        self.units.extend(units());
     }
 
-    /// The units of `frames` whose chunks and scan ranges `calls` gives, frame by frame: a frame's
-    /// lists are freed before the next frame's are made, so a subject of many ranges holds them
-    /// once.
+    /// The units of `frames` whose chunks and scan ranges `calls` gives, frame by frame.
     pub(super) fn set_masked_units(
         &mut self,
         frames: &XFrames,
         mut calls: impl FnMut(&XFrame) -> Result<Vec<(TranslatedChunk, Vec<(i32, i32)>)>>,
     ) -> Result<()> {
-        self.units.clear();
-        self.ranges.clear();
         for (index, frame) in frames.iter().enumerate() {
             let calls = calls(frame)?;
-            // The masks of a subject give each frame about as many ranges: room for this frame's
-            // and those to come, so that the lists do not move as they grow.
-            let frames_left = frames.len() - index;
-            let ranges: usize = calls.iter().map(|(_, ranges)| ranges.len()).sum();
-            self.units.reserve_exact(calls.len() * frames_left);
-            self.ranges.reserve_exact(ranges * frames_left);
-            for (chunk, ranges) in calls {
-                self.push_unit(index, chunk, &ranges);
-            }
+            // The masks of a subject give each frame about as many units: room for this frame's
+            // and those to come, so that the list does not move as it grows.
+            self.units
+                .reserve_exact(calls.len() * (frames.len() - index));
+            self.units.extend(
+                calls
+                    .into_iter()
+                    .map(|(chunk, ranges)| XUnit::masked(index, chunk, ranges)),
+            );
         }
         self.units.shrink_to_fit();
-        self.ranges.shrink_to_fit();
         Ok(())
-    }
-
-    /// The bytes of the two lists.
-    pub(super) fn list_bytes(&self) -> usize {
-        std::mem::size_of::<XUnit>() * self.units.capacity()
-            + std::mem::size_of::<(i32, i32)>() * self.ranges.capacity()
     }
 }
 
@@ -485,12 +491,6 @@ impl XSubjectPlan {
     #[inline]
     pub(super) fn units(&self) -> &[XUnit] {
         &self.buffers.units
-    }
-
-    /// The scan ranges of `unit`, one of `units`.
-    #[inline]
-    pub(super) fn ranges(&self, unit: &XUnit) -> &[(i32, i32)] {
-        &self.buffers.ranges[unit.ranges.clone()]
     }
 }
 
@@ -680,11 +680,9 @@ impl TranslationPages {
     /// `RING_BYTES` of plans of the mean length, at least `PAGE_COUNT`.
     fn ring_pages(in_flight: bool, subjects: usize, total_bases: usize) -> usize {
         // What a plan holds beside its residues of two bytes per base: twelve sentinels, its
-        // records, one unit with one range per frame, and its slot.
-        const FIXED: usize = 12
-            + size_of::<XSubjectPlan>()
-            + 6 * (size_of::<XUnit>() + size_of::<(i32, i32)>())
-            + size_of::<XSubjectSlot>();
+        // records, one unit per frame, and its slot.
+        const FIXED: usize =
+            12 + size_of::<XSubjectPlan>() + 6 * size_of::<XUnit>() + size_of::<XSubjectSlot>();
         let every = subjects.div_ceil(PAGE_SUBJECTS);
         if in_flight || every <= PAGE_COUNT {
             return every;
@@ -1478,9 +1476,7 @@ pub(super) fn x_scan_unit_of<const CLAMP: bool>(
     // and the pairs are moved back (`x_pairs_at_chunk`) before `on_pairs` takes them.
     debug_assert_eq!(
         lead,
-        crate::algorithm::common::translated_chunks::scan_lead(
-            plan.subject.ranges(&plan.subject.units()[unit])
-        )
+        crate::algorithm::common::translated_chunks::scan_lead(plan.subject.units()[unit].ranges())
     );
     let lead_i32 = lead as i32;
     let mut on_pairs = |pairs: &mut [BlastOffsetPair]| {
@@ -1496,7 +1492,7 @@ pub(super) fn x_scan_unit_of<const CLAMP: bool>(
     let lookup = match &plan.lookup {
         XPlanLookup::Aa(lookup) => lookup,
         XPlanLookup::Compressed(table) => {
-            let ranges = plan.subject.ranges(&plan.subject.units()[unit]);
+            let ranges = plan.subject.units()[unit].ranges();
             if pairs.len() < plan.pair_capacity {
                 pairs.resize(plan.pair_capacity, BlastOffsetPair::default());
             }
@@ -1527,7 +1523,7 @@ pub(super) fn x_scan_unit_of<const CLAMP: bool>(
             return;
         }
     };
-    let ranges = plan.subject.ranges(&plan.subject.units()[unit]);
+    let ranges = plan.subject.units()[unit].ranges();
     //
     // EXPERIMENT (LOSAT_X_TBNSCANBYTE): the scan on presence bytes, for a table of tblastn's shape
     // (without AVX2 a sparse one); it writes up to X_SCAN_BYTE_SLACK entries after the capacity.

@@ -81,7 +81,6 @@ fn reference_plan(
         )
     })?;
     assert_eq!(buffers.units.capacity(), buffers.units.len());
-    assert_eq!(buffers.ranges.capacity(), buffers.ranges.len());
     Ok(Arc::new(XSubjectPlan {
         frames: laid_out,
         buffers,
@@ -396,13 +395,16 @@ fn x_plan_difference_sees_every_part_of_a_plan() {
         |plan| plan.frames = XFrames::of(2),
         |plan| {
             assert!(
-                plan.ranges(&plan.units()[3]).len() > 1,
+                plan.units()[3].ranges().len() > 1,
                 "lowercase runs split the scan ranges"
             );
-            plan.buffers.ranges[4].1 += 1;
+            let unit = &mut plan.buffers.units[3];
+            let mut ranges = unit.ranges().to_vec();
+            ranges[1].1 += 1;
+            *unit = XUnit::masked(unit.frame, unit.chunk, ranges);
         },
         |plan| plan.buffers.units[3].chunk.offset += 1,
-        |plan| drop(plan.buffers.units.pop()),
+        |plan| plan.buffers.units.truncate(5),
     ];
     for (index, change) in changes.into_iter().enumerate() {
         let mut plan = table_plan();
@@ -787,15 +789,9 @@ fn x_buffers_of_a_dropped_plan_make_the_next_plan_for_one_use() {
         let kept = packed(&subject, 4, false);
         assert_eq!(x_plan_difference(&kept, &reference), None, "{length} bases");
         let kept = kept.unwrap();
-        let XPlanBuffers {
-            touched: _,
-            residues,
-            units,
-            ranges,
-        } = &kept.buffers;
+        let XPlanBuffers { residues, units } = &kept.buffers;
         assert_eq!(residues.capacity(), residues.len(), "{length} bases");
         assert_eq!(units.capacity(), units.len(), "{length} bases");
-        assert_eq!(ranges.capacity(), ranges.len(), "{length} bases");
         assert!(residues.as_ptr() != at || residues.is_empty());
         let before = x_kept_residues();
         assert!(before >= capacity, "a kept plan leaves the thread's set");
@@ -821,43 +817,40 @@ fn x_buffers_of_a_dropped_plan_make_the_next_plan_for_one_use() {
 
 // No NCBI counterpart: test of the bounds of the buffers' capacity; it does not change any value
 // NCBI computes.
-// What a thread keeps between two plans for one use: the buffers of the longest plan that is made
-// with residues (dev kept frames of 256 KiB, a subject of 786 kb), not those of a longer one, not
-// lists above the bound, and not a long subject's through a short one. A plan a search keeps has
-// its own size, also where its residues are mapped.
+// What a thread keeps between two plans for one use: the residues and the units of up to
+// `X_KEPT_BYTES`, also through a plan without residues. A plan a search keeps has its own size.
 #[test]
-fn c5_the_kept_buffers_are_bounded_and_follow_the_next_plan() {
+fn c5_the_kept_buffers_are_bounded() {
     let bytes = |length| XFrames::of(length).residue_bytes();
-    // The plan of a subject of `length` bases made and dropped: where its residues were, and the
-    // most bytes that buffer has held.
-    let next = |length| {
-        let buffers = x_plan_buffers(true, bytes(length));
-        assert_eq!(buffers.residues.len(), bytes(length));
+    // The plan of `residues` bytes made and dropped: where its residues were.
+    let next = |residues| {
+        let buffers = x_plan_buffers(true, residues);
+        assert_eq!(buffers.residues.len(), residues);
         assert_eq!(x_kept_residues(), 0, "the thread's one set is in use");
-        let held = (buffers.residues.as_ptr(), buffers.touched);
+        let at = buffers.residues.as_ptr();
         x_drop_buffers(buffers, true);
-        assert!(x_kept_residues() >= held.1);
-        held
+        at
     };
-    let longest = 3 * (X_MAPPED_FRAME - 2) - 1;
-    assert!(!x_units_translate(longest) && bytes(longest) < X_KEPT_BYTES);
-    let first = next(longest);
-    assert_eq!(first.1, bytes(longest));
-    assert_eq!(next(longest), first);
-    assert_eq!(next(longest / 2 + 1), first, "half of the kept bytes");
-    assert_eq!(next(longest / 3).1, bytes(longest / 3), "a third of them");
-    let short = next(300_000);
-    assert_eq!(short.1, bytes(300_000));
-    assert_eq!(next(300), short, "within X_KEPT_ANYWAY");
-    // Beyond the bounds: residues, then lists.
-    let before = x_kept_residues();
-    x_drop_buffers(x_plan_buffers(false, X_KEPT_BYTES), true);
-    assert_eq!(x_kept_residues(), before);
+    let longest = (X_KEPT_BYTES - bytes(2)) / 2 + 2;
+    assert_eq!(bytes(longest), X_KEPT_BYTES);
+    let first = next(bytes(longest));
+    assert_eq!(x_kept_residues(), X_KEPT_BYTES);
+    assert_eq!(next(bytes(300)), first);
+    assert_eq!(next(0), first, "a plan without residues");
+    assert_eq!(next(bytes(longest)), first);
+    // Beyond the bounds: residues, then units.
+    next(bytes(longest + 1));
+    assert_eq!(x_kept_residues(), 0);
+    next(bytes(300));
+    assert_eq!(x_kept_residues(), bytes(300));
     let mut listed = x_plan_buffers(true, bytes(300));
-    listed.ranges.reserve_exact(X_KEPT_ANYWAY / 8 + 1);
+    listed
+        .units
+        .reserve_exact(X_KEPT_BYTES / size_of::<XUnit>() + 1);
     x_drop_buffers(listed, true);
     assert_eq!(x_kept_residues(), 0);
-    for length in [300, 500_000, 600_000, longest] {
+    let mapped = (X_MAPPED_RESIDUES - bytes(2)) / 2 + 2;
+    for length in [300, longest, longest + 1, mapped - 1] {
         let own_size = x_plan_buffers(false, bytes(length));
         assert_eq!(own_size.residues.capacity(), bytes(length));
         x_drop_buffers(own_size, false);
@@ -1012,7 +1005,6 @@ fn x_lean_plans_are_the_plans_without_residues() {
             assert_eq!(*lean.frames, *plan.frames, "{length} bases");
             assert!(lean.buffers.residues.is_empty());
             assert_eq!(lean.units(), plan.units(), "{length} bases");
-            assert_eq!(lean.buffers.ranges, plan.buffers.ranges, "{length} bases");
             for XUnit { frame, chunk, .. } in lean.units() {
                 let range = x_unit_residues(
                     &store,
@@ -1105,6 +1097,7 @@ fn x_units_of_a_frame_of_three_chunks_read_the_frames_residues() {
     }
     assert_eq!((margin, sentinel), (6, 12));
     assert_eq!(x_units_translate(length), x_units_on());
-    assert!(!x_units_translate(3 * (X_MAPPED_FRAME - 2) - 1));
-    assert_eq!(x_units_translate(3 * (X_MAPPED_FRAME - 2)), x_units_on());
+    // The longest subject whose residues a thread keeps, and one base more.
+    assert!(!x_units_translate(786_428));
+    assert_eq!(x_units_translate(786_429), x_units_on());
 }

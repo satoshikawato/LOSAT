@@ -23,7 +23,9 @@ fn x_with_units(
         ..XPlanBuffers::EMPTY
     };
     for &(frame, chunk, ranges) in calls {
-        buffers.push_unit(frame, chunk, ranges);
+        buffers
+            .units
+            .push(XUnit::masked(frame, chunk, ranges.to_vec()));
     }
     std::sync::Arc::new(XSubjectPlan {
         frames: XFrames::of(plan.frames[0].orig_len),
@@ -1523,7 +1525,7 @@ fn x_compressed_unit_pairs(plan: &XScanPlan) -> (Vec<(u32, u32)>, Vec<(u32, u32)
     let mut expected = Vec::new();
     let mut pairs = Vec::new();
     for (unit, x_unit) in plan.subject.units().iter().enumerate() {
-        let ranges = plan.subject.ranges(x_unit);
+        let ranges = x_unit.ranges();
         let residues = &plan.subject.aa_seq(x_unit.frame)[1 + x_unit.chunk.offset..];
         x_scan_unit(plan, unit, residues, 0, &mut pairs, |filled| {
             scanned.extend(filled.iter().map(|pair| (pair.q_off, pair.s_off)));
@@ -2003,11 +2005,7 @@ fn x_scan_unit_reads_a_range_before_its_chunk_at_the_chunk_s_offsets() {
         plan.subject
             .units()
             .iter()
-            .map(
-                |unit| crate::algorithm::common::translated_chunks::scan_lead(
-                    plan.subject.ranges(unit)
-                )
-            )
+            .map(|unit| crate::algorithm::common::translated_chunks::scan_lead(unit.ranges()))
             .collect::<Vec<_>>(),
         vec![0, 10, 8]
     );
@@ -2116,18 +2114,12 @@ fn c5_ring_plans_equal_the_plans_without_a_store_with_four_batches_side_by_side(
                         );
                         let slot = page.slot(oid, 1, false).unwrap();
                         if page.keeps(slot, letters[oid].len()) {
-                            let XPlanBuffers {
-                                touched: _,
-                                residues,
-                                units,
-                                ranges,
-                            } = &stored.buffers;
+                            let XPlanBuffers { residues, units } = &stored.buffers;
                             assert_eq!(
                                 residues.capacity(),
                                 XSubjectSide::plan_bytes_of(letters[oid].len())
                             );
                             assert_eq!(units.capacity(), units.len());
-                            assert_eq!(ranges.capacity(), ranges.len());
                         } else {
                             refused.fetch_add(1, Relaxed);
                         }
@@ -2320,7 +2312,7 @@ fn c5_ring_pages_hold_the_ring_bytes_of_short_subjects() {
         let plan = XSubjectSide::plan_bytes_of(length)
             + size_of::<XSubjectPlan>()
             + size_of::<XSubjectSlot>()
-            + 6 * (size_of::<XUnit>() + size_of::<(i32, i32)>());
+            + 6 * size_of::<XUnit>();
         (pages * PAGE_SUBJECTS * plan) as u64
     };
     for length in [30, 150, 600, 1_450, 4_000] {

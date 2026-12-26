@@ -639,7 +639,7 @@ NCBI の行番号は固定した tree（NCBI BLAST+ 2.17.0、`598d8ae6`）のも
 
 | # | Rust（`losat::api`） | Python（`pylosat`） | npm の `losat` と LOSAT Web |
 |---|---|---|---|
-| 1 | `SubjectHits` が値を持つ。NCBI の表に行の無い subject（`SubjectScores::row` が `None`）は値なし | `SubjectHits` に同じ値を、丸めずに | 既にある（ABI v2 の stream 15、[`docs/web/abi_v2.md`](web/abi_v2.md) §8）。変えない |
+| 1 | `SubjectHits` が値を持つ。NCBI の表に行の無い subject（`SubjectScores::row` が `None`）は値なし（2026-12-26 注: Rust は結果側の `Outcome::subject_row`、`Batch::subject_row` で引く。`SubjectHits` は dev のまま。#2338） | `SubjectHits` に同じ値を、丸めずに | 既にある（ABI v2 の stream 15、[`docs/web/abi_v2.md`](web/abi_v2.md) §8）。変えない |
 | 2 | ツールと `run` は変えない。`run_collect` は項目の中で決める | `SearchError`、`InputError` が、失敗までの出力（ツールは標準出力、検索は書きかけの報告）と診断の byte を属性で持つ。`message_bytes` はそのまま | 失敗した run の診断（stream 3）と、`-logfile` と `-export_search_strategy` の file（stream 8）を host は既に保つ（ABI v2 §5）。変えない |
 | 3 | ある。record の報告の id（`api::Id`）を足す（受け入れ条件により binding では作らない。`FastaRecord::local_id` は `Query_N`） | `Search.read`。records（番号、id、題、長さ、読み手の警告）を返し、`run`、`batches`、`run_to_file` に `Sequences` の代わりに渡せる | LOSAT Web には record の一覧がある（`register` の `records`：番号、題の最初の語、長さ。ABI v2 §4、§9）。id は報告の id ではなく、読み手の警告は run の stream 3。変えない |
 | 4 | ある（`run`） | `Search.run_into(query, subject, outfmt=, output=)`。出力先を閉じるのは呼び出し側で、返り値は診断を持つ。書き込みのたびに中断の要求を確かめる案は項目の中で確かめる | 既にある（`EngineGateway.run` は出力を `RunOutputSink` に 1 MiB ずつ送る）。変えない |

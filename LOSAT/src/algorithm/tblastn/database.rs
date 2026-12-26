@@ -1626,6 +1626,15 @@ impl RunPrefetch {
         }
     }
 
+    /// The same prefetch of a run that also hands over the values of the description table where
+    /// `handed` (`shared::ParsedShown::with_subject_scores`).
+    pub(super) fn with_subject_scores(self, handed: bool) -> Self {
+        Self {
+            shown: self.shown.with_subject_scores(handed),
+            ..self
+        }
+    }
+
     /// Whether the first format prefetches the subjects of each batch at the run's limit
     /// (`shared::prefetches_subjects_at`).
     pub(super) fn prefetches_subjects(self) -> bool {

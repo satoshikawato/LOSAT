@@ -3668,15 +3668,25 @@ fn check_answer_reports(
     // the cut, where a PSSM is made; a reported subject that no PSSM reads and no format reads is
     // written as NCBI writes it (a `giim` id in rounds with `6 qseqid`, line DBID pssmrows).
     let (reads, words, tables) = subject_reads(format_plans);
+    // A call that hands over the description table's values joins as outfmt 0 does
+    // (`common::database::joins_hits`); PHI-BLAST's hands none over (`prefetch_call`).
+    let handed = args.phi.is_none()
+        && crate::api::local_blast::wants_subject_scores(
+            prep.outputs.hits.is_some(),
+            prep.outputs.observer.as_deref(),
+        );
     let shown_records = titles.check_parsed_reports(
         database,
         reported_lists,
         format_plans.iter().any(|outfmt| outfmt.reads_subjects()),
-        format_plans.iter().any(|outfmt| match outfmt {
-            BlastpReport::Pairwise(_) | BlastpReport::Xml | BlastpReport::Xml2(_) => true,
-            BlastpReport::CustomTabular(spec) => spec.needs().joins_subjects(),
-            _ => false,
-        }),
+        crate::algorithm::common::database::joins_hits(
+            format_plans.iter().any(|outfmt| match outfmt {
+                BlastpReport::Pairwise(_) | BlastpReport::Xml | BlastpReport::Xml2(_) => true,
+                BlastpReport::CustomTabular(spec) => spec.needs().joins_subjects(),
+                _ => false,
+            }),
+            handed,
+        ),
         reads,
         (hit_loads, domain_records),
         (words, tables, writers),

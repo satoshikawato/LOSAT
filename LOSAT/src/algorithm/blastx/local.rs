@@ -988,7 +988,10 @@ fn write_run(
         crate::api::local_blast::wants_subject_scores(wants_hits, observer.as_deref())
             .then(Vec::new);
     let mut first_hsp = 0;
-    let asks = ReportedAsks::of_all(resolved, other_outfmts);
+    // A call that hands over the description table's values joins as outfmt 0 does
+    // (`common::database::joins_hits`).
+    let asks =
+        ReportedAsks::of_all(resolved, other_outfmts).with_subject_scores(run_scores.is_some());
     // Each format as line RG item X7 sorts its report: the checks of the batches' finds judge each
     // as its command line alone (`native::reported_batch`, `native::check_subject_finds`).
     let found_formats: Vec<_> = resolved

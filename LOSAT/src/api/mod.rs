@@ -183,7 +183,8 @@
 //! - The search: [`run_collect`], [`run_collect_written`], [`run`](run()), [`run_to_file`],
 //!   [`run_batches`], [`run_batches_written`]
 //! - The results: [`Outcome`], [`Batches`], [`Batch`], [`Report`], [`HspRecord`], [`Id`],
-//!   [`QueryStats`], [`QueryRounds`], [`Strand`], [`QueryHits`], [`SubjectHits`]
+//!   [`QueryStats`], [`QueryRounds`], [`Strand`], [`QueryHits`], [`SubjectHits`], [`TableRow`],
+//!   [`TableRowText`]
 //! - The tools: [`run_makeblastdb`], [`run_blastdbcmd`], [`run_dustmasker`], [`run_segmasker`],
 //!   [`run_windowmasker`], [`run_convert2blastmask`], [`run_makembindex`],
 //!   [`run_blast_formatter`]
@@ -209,6 +210,7 @@ pub(crate) mod tools;
 mod view;
 
 pub use crate::record::FastaRecord;
+pub use crate::report::subject_scores::{TableRow, TableRowText};
 pub use batches::{run_batches, run_batches_written, Batch, Batches};
 pub(crate) use describe::parameters as described_parameters;
 pub use describe::{describe, Description, Parameter, ValueKind};

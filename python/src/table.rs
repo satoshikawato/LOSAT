@@ -1,7 +1,9 @@
 //! The HSPs of a search as one Arrow record batch.
 //!
-//! The batch is the only store of the results on this side: `HspTable` hands it to Arrow's
+//! The batch is the only store of the HSPs on this side: `HspTable` hands it to Arrow's
 //! consumers without a copy, an `Hsp` is a row of it, and pickle writes it as an Arrow IPC stream.
+//! A table of a search asked for the rows of its subjects in NCBI's description table also holds
+//! those (`SubjectRow`), which `QueryHits.subjects()` hands on.
 //! Its columns are named as `-outfmt` names them, the default report's first (the `HspRecord`
 //! fields that have no column keep their names); an `Hsp` has `HspRecord`'s field names. Each
 //! value is the `HspRecord`'s, not rounded and never formatted here.
@@ -21,7 +23,9 @@ use arrow_schema::ArrowError;
 use losat::api::{HspRecord, Strand};
 use pyo3::exceptions::{PyIndexError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyCapsule, PySlice, PyType};
+use pyo3::types::{PyBytes, PyCapsule, PySlice, PyTuple, PyType};
+
+use crate::table_row::TableRow;
 
 fn ints(hsps: &[HspRecord], value: impl Fn(&HspRecord) -> usize) -> ArrayRef {
     Arc::new(Int64Array::from_iter_values(
@@ -181,6 +185,17 @@ fn runs<T: PartialEq + Copy>(values: &[T]) -> impl Iterator<Item = (T, usize, us
         })
 }
 
+/// A subject's row in NCBI's description table (`SubjectHits.row`): the subject whose first HSP
+/// has the `index` `first`.
+#[derive(Clone, Copy, PartialEq)]
+pub struct SubjectRow {
+    pub first: i64,
+    pub row: TableRow,
+}
+
+/// What pickle keeps of a `SubjectRow`: `first` and the fields of the row.
+type PickledRow = (i64, f64, f64, i64, f64, f64);
+
 /// The HSPs of a search: one row per HSP, in the order of the final hit list.
 ///
 /// A table has `len`, indexing (an `Hsp`), slicing (a table) and iteration, and any Arrow
@@ -190,43 +205,113 @@ fn runs<T: PartialEq + Copy>(values: &[T]) -> impl Iterator<Item = (T, usize, us
 /// The ids (`qaccver`, `saccver`) are text, with one U+FFFD per maximal ill-formed subpart of
 /// their bytes, as `bytes.decode("utf-8", "replace")` gives; the exact bytes are those of the
 /// HSP's row in a report, `report.bytes[report.spans[hsp.index]]`.
+///
+/// A part of a table (a slice, a query's, a subject's, a round's) shares the search's columns and
+/// copies nothing; Arrow, pickle and equality take out its rows alone.
 #[pyclass(frozen, module = "pylosat._pylosat")]
 pub struct HspTable {
+    // A table is rows `start..start + len` of the search's batch, which the tables of its
+    // queries, subjects and rounds share: a part is made without slicing the batch's columns,
+    // which are sliced where a caller takes the rows out (`sliced`).
     batch: Arc<RecordBatch>,
+    start: usize,
+    len: usize,
+    /// The rows of the search's subjects in NCBI's description table, in the order of `first`
+    /// (`SubjectHits.row`), which the parts of the table share; `None` where the search was not
+    /// asked for them.
+    subject_rows: Option<Arc<[SubjectRow]>>,
 }
 
 impl HspTable {
     pub fn new(batch: RecordBatch) -> Self {
+        Self::with_subject_rows(batch, None)
+    }
+
+    /// The table of `batch`, with the rows of its subjects in the description table
+    /// (`subject_rows`, in the order of `first`) where the search was asked for them.
+    pub fn with_subject_rows(batch: RecordBatch, subject_rows: Option<Vec<SubjectRow>>) -> Self {
         Self {
+            len: batch.num_rows(),
             batch: Arc::new(batch),
+            start: 0,
+            subject_rows: subject_rows.map(Arc::from),
         }
     }
 
+    /// Rows `start..end` of the table, which shares its batch and its subjects' rows.
     fn rows(&self, start: usize, end: usize) -> Self {
-        Self::new(self.batch.slice(start, end - start))
+        Self {
+            batch: self.batch.clone(),
+            start: self.start + start,
+            len: end - start,
+            subject_rows: self.subject_rows.clone(),
+        }
+    }
+
+    /// The table's rows of the batch.
+    fn sliced(&self) -> RecordBatch {
+        self.batch.slice(self.start, self.len)
     }
 
     fn sorted_ints(&self, name: &str) -> &[i64] {
-        self.batch
+        let values: &[i64] = self
+            .batch
             .column_by_name(name)
             .expect("a column of the table")
             .as_primitive::<Int64Type>()
-            .values()
+            .values();
+        &values[self.start..self.start + self.len]
     }
+
+    /// The description table's rows of the subjects whose first HSP is a row of the table: those
+    /// from its first `index` to its last, which grows with the rows.
+    fn own_subject_rows(&self) -> &[SubjectRow] {
+        let Some(rows) = self.subject_rows.as_deref() else {
+            return &[];
+        };
+        let indices = self.sorted_ints("index");
+        let (Some(&first), Some(&last)) = (indices.first(), indices.last()) else {
+            return &[];
+        };
+        let start = rows.partition_point(|row| row.first < first);
+        let end = rows.partition_point(|row| row.first <= last).max(start);
+        &rows[start..end]
+    }
+}
+
+/// The row of the subject whose first HSP has the `index` `first` in `rows` (in the order of
+/// `first`), where it has one.
+fn subject_row(rows: &[SubjectRow], first: i64) -> Option<TableRow> {
+    rows.binary_search_by_key(&first, |row| row.first)
+        .ok()
+        .map(|at| rows[at].row)
 }
 
 #[pymethods]
 impl HspTable {
-    /// The table of an Arrow IPC stream of a table (pickle).
+    /// The table of an Arrow IPC stream of a table, with the rows of its subjects in the
+    /// description table where its search was asked for them (pickle).
     #[new]
-    fn from_ipc(bytes: &[u8]) -> PyResult<Self> {
+    #[pyo3(signature = (bytes, subject_rows=None))]
+    fn from_ipc(bytes: &[u8], subject_rows: Option<Vec<PickledRow>>) -> PyResult<Self> {
         let batch = of_ipc_bytes(bytes).map_err(value_error)?;
         if batch.schema() != of_records(&[]).schema() {
             return Err(PyValueError::new_err(
                 "the stream does not hold a table of this version of pylosat",
             ));
         }
-        Ok(Self::new(batch))
+        let subject_rows = subject_rows.map(|rows| {
+            let mut rows: Vec<SubjectRow> = rows
+                .into_iter()
+                .map(|(first, max, total, cover, e_value, identity)| SubjectRow {
+                    first,
+                    row: TableRow::new(max, total, cover, e_value, identity),
+                })
+                .collect();
+            rows.sort_by_key(|row| row.first);
+            rows
+        });
+        Ok(Self::with_subject_rows(batch, subject_rows))
     }
 
     /// The column names.
@@ -241,7 +326,7 @@ impl HspTable {
     }
 
     fn __len__(&self) -> usize {
-        self.batch.num_rows()
+        self.len
     }
 
     fn __getitem__(&self, py: Python<'_>, key: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
@@ -262,13 +347,15 @@ impl HspTable {
         }
         let hsp = Hsp {
             batch: self.batch.clone(),
-            row: row as usize,
+            row: self.start + row as usize,
         };
         Ok(hsp.into_pyobject(py)?.into_any().unbind())
     }
 
+    /// Equal tables have the same HSPs and the same rows of their subjects in the description
+    /// table.
     fn __eq__(&self, other: &Self) -> bool {
-        self.batch == other.batch
+        self.sliced() == other.sliced() && self.own_subject_rows() == other.own_subject_rows()
     }
 
     fn __repr__(&self) -> String {
@@ -285,18 +372,37 @@ impl HspTable {
     ) -> PyResult<Bound<'py, PyCapsule>> {
         let _ = requested_schema;
         let schema = self.batch.schema();
-        let batches = [Ok(self.batch.as_ref().clone())];
+        let batches = [Ok(self.sliced())];
         let reader = RecordBatchIterator::new(batches, schema);
         let stream = FFI_ArrowArrayStream::new(Box::new(reader));
         PyCapsule::new_with_value(py, stream, c"arrow_array_stream")
     }
 
+    /// The class and the arguments of `from_ipc`: the table's rows, and the rows of its subjects
+    /// in the description table where its search was asked for them.
     fn __reduce__<'py>(
         &self,
         py: Python<'py>,
-    ) -> PyResult<(Bound<'py, PyType>, (Bound<'py, PyBytes>,))> {
-        let bytes = py.detach(|| ipc_bytes(&self.batch)).map_err(value_error)?;
-        Ok((py.get_type::<Self>(), (PyBytes::new(py, &bytes),)))
+    ) -> PyResult<(Bound<'py, PyType>, Bound<'py, PyTuple>)> {
+        let bytes = py
+            .detach(|| ipc_bytes(&self.sliced()))
+            .map_err(value_error)?;
+        let bytes = PyBytes::new(py, &bytes);
+        let arguments = match self.subject_rows {
+            None => (bytes,).into_pyobject(py)?,
+            Some(_) => {
+                let rows: Vec<PickledRow> = self
+                    .own_subject_rows()
+                    .iter()
+                    .map(|row| {
+                        let (max, total, cover, e_value, identity) = row.row.values();
+                        (row.first, max, total, cover, e_value, identity)
+                    })
+                    .collect();
+                (bytes, rows).into_pyobject(py)?
+            }
+        };
+        Ok((py.get_type::<Self>(), arguments))
     }
 
     /// The rows of query `q_idx`: the rows of a query lie together, in the order of the queries.
@@ -307,16 +413,25 @@ impl HspTable {
         self.rows(start, end)
     }
 
-    /// `(s_idx, round, rows)` of each subject of a query's rows in each round, in their order.
-    fn _subjects(&self) -> Vec<(i64, i64, Self)> {
+    /// `(s_idx, round, rows, row)` of each run of consecutive rows of a query with one subject and
+    /// round, in their order: `row` is the subject's row in the description table
+    /// (`SubjectHits.row`), where the search was asked for them and the table has one.
+    fn _subjects(&self) -> Vec<(i64, i64, Self, Option<TableRow>)> {
         let keys: Vec<(i64, i64)> = self
             .sorted_ints("s_idx")
             .iter()
             .copied()
             .zip(self.sorted_ints("round").iter().copied())
             .collect();
+        let rows = self
+            .subject_rows
+            .as_deref()
+            .map(|rows| (rows, self.sorted_ints("index")));
         runs(&keys)
-            .map(|((s_idx, round), start, end)| (s_idx, round, self.rows(start, end)))
+            .map(|((s_idx, round), start, end)| {
+                let row = rows.and_then(|(rows, indices)| subject_row(rows, indices[start]));
+                (s_idx, round, self.rows(start, end), row)
+            })
             .collect()
     }
 
@@ -399,12 +514,12 @@ impl Hsp {
     /// Row `row` of `table` (pickle).
     #[new]
     fn new(table: &HspTable, row: usize) -> PyResult<Self> {
-        if row >= table.batch.num_rows() {
+        if row >= table.len {
             return Err(PyIndexError::new_err("the table has no such row"));
         }
         Ok(Self {
             batch: table.batch.clone(),
-            row,
+            row: table.start + row,
         })
     }
 

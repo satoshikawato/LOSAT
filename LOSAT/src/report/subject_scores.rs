@@ -1,6 +1,7 @@
 //! The values that NCBI's description table shows of each subject of a query (Max Score, Total
 //! Score, Query Cover, E value, Per. Ident), for a caller that shows a table of its own (LOSAT
-//! Web's, `api::local_blast::FormatObserver::subject_scores`): the values of outfmt 0's
+//! Web's, `api::local_blast::FormatObserver::subject_scores`) or reads them as values (the
+//! library's `api::Outcome::subject_row`): the values of outfmt 0's
 //! `-sorthits` table, made by the functions that write it (`pairwise::write_description_table`),
 //! of every subject of the hit list, whatever `-num_descriptions` and `-outfmt` are.
 
@@ -21,14 +22,18 @@ pub struct SubjectScores {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1546
-/// The values of one row of the table (`x_GetScoreInfoForTable`).
+/// A subject's row in NCBI's description table (`x_GetScoreInfoForTable`; the library's
+/// `Outcome::subject_row`): Max Score, Total Score, Query Cover, E value and Per. Ident.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct TableRow {
     /// The highest bit score of the subject's HSPs (0 where none is above 0).
     pub max_score: f64,
     /// The sum of the bit scores of the subject's HSPs.
     pub total_score: f64,
-    /// The part of the query that the subject's HSPs cover together, in percent.
+    /// The part of the query that the subject's HSPs cover together, in percent of the length of
+    /// the query record (the report's `Length=`, not a `-query_loc` range), rounded to a whole
+    /// number; 99 where that is above 100, as NCBI's table writes it.
     pub query_cover: i64,
     /// The E-value of the HSP of the highest bit score, the first of equals.
     pub e_value: f64,
@@ -36,23 +41,49 @@ pub struct TableRow {
     pub percent_identity: f64,
 }
 
-/// The values of a `TableRow` as NCBI writes them.
+/// The values of a `TableRow` as NCBI writes them (`TableRow::text`).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TableRowText {
+    /// Max Score, as the table writes a bit score (`GetScoreString`).
     pub max_score: String,
+    /// Total Score, as the table writes a total bit score.
     pub total_score: String,
+    /// Query Cover: the whole number and `%`.
     pub query_cover: String,
+    /// E value, as the table writes an E-value.
     pub e_value: String,
+    /// Per. Ident as NCBI's Web table writes it: two decimals and `%` (`-outfmt 0 -sorthits`
+    /// writes it as Max Ident, rounded to a whole number).
     pub percent_identity: String,
 }
 
 impl TableRow {
+    /// The row of the values given, in the order of the fields: for LOSAT's own bindings and
+    /// tests, not a stable constructor (a later release may add fields to the row).
+    #[doc(hidden)]
+    pub fn from_parts(
+        max_score: f64,
+        total_score: f64,
+        query_cover: i64,
+        e_value: f64,
+        percent_identity: f64,
+    ) -> TableRow {
+        TableRow {
+            max_score,
+            total_score,
+            query_cover,
+            e_value,
+            percent_identity,
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1533-1541
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:947-954
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1821
     /// The scores and the E-value as `GetScoreString` writes them, the cover as `N%`, and the
-    /// identity as NCBI's Web table does (`NStr::DoubleToString`, two decimals, and `%`); BLAST+'s
-    /// `-sorthits` text rounds the same number to a whole one.
+    /// identity as NCBI's Web table does (`NStr::DoubleToString`, two decimals, and `%`;
+    /// `-outfmt 0 -sorthits` writes it as Max Ident, rounded to a whole number).
     pub fn text(&self) -> TableRowText {
         use super::outfmt6::{
             format_bitscore_ncbi, format_evalue_ncbi, format_total_bitscore_ncbi,

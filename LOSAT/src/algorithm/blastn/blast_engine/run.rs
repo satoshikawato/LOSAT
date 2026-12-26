@@ -10381,6 +10381,26 @@ fn found_check_database<'a>(
     }
 }
 
+/// What the reports of a run show of the reported database sequences
+/// (`database::parsed_shown`), made once for the run: its batches and reports take it
+/// (`ReportSubjects::parsed`). `handed`: whether the run hands the description table's values
+/// over (`api::local_blast::wants_subject_scores`); such a run joins as outfmt 0 does
+/// (`common::database::joins_hits`).
+fn run_parsed_shown(
+    hits_only: bool,
+    output_formats: &[BlastnOutputFormat],
+    handed: bool,
+) -> crate::algorithm::common::database::ParsedShown {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
+    // The search of the repeats of `-filtering_db` (`hits_only`) has no formatter: its reports
+    // read no reported subject's Bioseq and no title besides the Seq-aligns', so none of LOSAT's
+    // refusals of what the formatters read applies (line WQA D41).
+    if hits_only {
+        return crate::algorithm::common::database::ParsedShown::default();
+    }
+    database::parsed_shown(output_formats).with_subject_scores(handed)
+}
+
 /// Searches the queries in NCBI's query batches and writes the results of all of them.
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-300
@@ -10418,17 +10438,14 @@ fn run_in_pool(
         SubjectSource::Database(_) => crate::report::db_subject::ArchiveListing::default(),
     };
     let mut titles = database::DatabaseTitles::new();
-    // What the reports show of the reported database sequences (`database::parsed_shown`), made
-    // once for the run: its batches and reports take it (`ReportSubjects::parsed`).
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
-    // The search of the repeats of `-filtering_db` (`hits_only`) has no formatter: its reports
-    // read no reported subject's Bioseq and no title besides the Seq-aligns', so none of LOSAT's
-    // refusals of what the formatters read applies (line WQA D41).
-    let parsed_shown = if args.hits_only {
-        crate::algorithm::common::database::ParsedShown::default()
-    } else {
-        database::parsed_shown(&output_formats)
-    };
+    let parsed_shown = run_parsed_shown(
+        args.hits_only,
+        &output_formats,
+        crate::api::local_blast::wants_subject_scores(
+            outputs.hits.is_some(),
+            outputs.observer.as_deref(),
+        ),
+    );
     // Whether each batch's prefetch loads its subjects where LOSAT writes the run's reads of
     // their titles (`shared::TitleReads::Prefetched`; `DatabaseTitles::batch_titles`).
     let title_prefetch =

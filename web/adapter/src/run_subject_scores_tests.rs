@@ -427,6 +427,38 @@ fn a_subject_whose_row_is_refused_has_nulls() {
     );
 }
 
+/// The tabular search, which hands over the values of NCBI's description table, is refused against
+/// database sequences whose Seq-align ids NCBI BLAST+ takes for one sequence but that are not
+/// copies of one record (gb|AF000040.1| and gb|AF000040| of njoined, which NCBI's table shows in
+/// one row), with the refusal of outfmt 0 (manifest row db.id.blastn.joined.5.reject's `expect:`),
+/// also where format 0 has a search of its own: `-num_descriptions` and `-num_alignments` give it a
+/// hit list size other than the tabular formats' (`search_groups`).
+#[test]
+fn the_values_of_database_sequences_joined_but_not_copies_are_refused() {
+    let query = "tests/seqid/fasta/qnucl.fa";
+    let (result, _) = database_run(
+        &[
+            "blastn",
+            "-query",
+            query,
+            "-db",
+            "tests/db_search/ids/njoined",
+            "-outfmt",
+            "6",
+            "-num_descriptions",
+            "10",
+            "-num_alignments",
+            "10",
+        ],
+        query,
+    );
+    let error = result.unwrap_err();
+    assert!(
+        error.contains("have Seq-align ids that NCBI BLAST+ takes for one sequence"),
+        "{error}"
+    );
+}
+
 /// Each round of `psiblast` has the values of its own hit list, with the round: the highest and
 /// the total bit score of the round's HSP records of the subject.
 #[test]
@@ -483,13 +515,13 @@ fn a_subject_without_a_row_has_nulls() {
         SubjectScores {
             q_idx: 1,
             s_idx: 2,
-            row: Some(TableRow {
-                max_score: f64::INFINITY,
-                total_score: 1234.5,
-                query_cover: 7,
-                e_value: 1e-200,
-                percent_identity: 99.895,
-            }),
+            row: Some(TableRow::from_parts(
+                f64::INFINITY,
+                1234.5,
+                7,
+                1e-200,
+                99.895,
+            )),
         },
     ]);
     crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());

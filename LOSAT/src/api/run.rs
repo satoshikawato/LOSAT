@@ -29,6 +29,7 @@ use super::parts::Parts;
 use super::program::Program;
 use super::search::Search;
 use super::start::{CallStart, RunLog, RunSink};
+use super::view::SubjectRow;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::{
     parse_optional_range, record_interval, RangeRole, RecordInterval, SequenceRange,
@@ -36,6 +37,7 @@ use crate::blastinput::seq_range::{
 use crate::cli::Commands;
 use crate::report::blast_xml::XmlStats;
 use crate::report::pairwise::SumN;
+use crate::report::subject_scores::SubjectScores;
 use crate::report::PairwiseHit;
 
 /// One report of a search: the bytes that the command line writes to `-out` for this
@@ -288,6 +290,9 @@ pub struct Outcome {
     /// What the command line writes to its standard error for the search: the warnings of the
     /// reader and of the search, each once. Empty for a search without warnings.
     pub diagnostics: Vec<u8>,
+    /// The rows of the description table of the subjects of `hsps` (`Outcome::subject_row`);
+    /// empty where the call does not ask for them (`Inputs::subject_rows`).
+    pub(super) subject_rows: Vec<SubjectRow>,
 }
 
 /// A writer into memory that tells its position, for the observer of its report.
@@ -366,7 +371,9 @@ struct RangeRecorder {
 }
 
 impl RangeRecorder {
-    fn new(positions: Vec<Arc<AtomicUsize>>) -> Self {
+    /// `rows`: whether the search hands over the values of the description table of each subject
+    /// (`Inputs::subject_rows`).
+    fn new(positions: Vec<Arc<AtomicUsize>>, rows: bool) -> Self {
         let reports = positions.len();
         Self {
             positions,
@@ -375,7 +382,7 @@ impl RangeRecorder {
             headings: vec![vec![Vec::new(); reports]],
             heading_start: vec![None; reports],
             heading: vec![None; reports],
-            parts: Parts::new(),
+            parts: Parts::new(rows),
             fault: None,
         }
     }
@@ -494,6 +501,14 @@ impl FormatObserver for RangeRecorder {
 
     fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
         self.parts.phi_occurrences(occurrences);
+    }
+
+    fn wants_subject_scores(&self) -> bool {
+        self.parts.wants_subject_scores()
+    }
+
+    fn subject_scores(&mut self, scores: Vec<SubjectScores>) {
+        self.parts.subject_scores(scores);
     }
 }
 
@@ -1747,8 +1762,10 @@ struct Searched {
 }
 
 /// One search of `run_collect`, of `command`: the formats at `positions` of `formats`, where the
-/// call's other searches write `others` (`ReportOutputs::other_outfmts`); `html_posts` receives the
-/// `-html` posts of a later search's reports (`ReportOutputs::html_posts`, `later_html_posts`).
+/// call's other searches write `others` (`ReportOutputs::other_outfmts`); the values of the
+/// description table of each subject where `inputs` asks for them (`Inputs::subject_rows`);
+/// `html_posts` receives the `-html` posts of a later search's reports
+/// (`ReportOutputs::html_posts`, `later_html_posts`).
 /// `joined`: the positions of the archives that share the search and fail alone
 /// (`alone::joined_archives`); the others fail the call, at their places where `calls` orders its
 /// searches' errors (`call_steps`). What the search gathered, with its result, whose error the
@@ -1767,7 +1784,10 @@ fn collect_one(
     let ordinals = searched_queries(query_range, inputs.query);
     let mut writers: Vec<CountingWriter> =
         positions.iter().map(|_| CountingWriter::new()).collect();
-    let mut recorder = RangeRecorder::new(writers.iter().map(|w| w.position.clone()).collect());
+    let mut recorder = RangeRecorder::new(
+        writers.iter().map(|w| w.position.clone()).collect(),
+        inputs.subject_rows,
+    );
     let mut collected: Vec<Arc<Vec<PairwiseHit>>> = Vec::new();
     let result = {
         let mut on_hits = |hits| collected.push(hits);
@@ -1999,6 +2019,11 @@ pub fn run_collect(
 /// error, after the diagnostics. Of [`run_batches_written`](super::run_batches_written), an error
 /// of the query batch size from the environment (`BATCH_SIZE`; blastn's `CHUNK_SIZE`)
 /// comes without the run's warnings that `run` writes before it.
+///
+/// The refusal that only the asking for the subjects' rows makes ([`Inputs::subject_rows`]) is an
+/// error that [`run`], which ignores the asking, and the command line do not give for the same
+/// formats: there `reports` and `diagnostics` hold what the call wrote before it (the reports of
+/// the query batches before).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Failed {
@@ -2107,6 +2132,7 @@ fn collect(
                 inputs.query_count()
             ],
             diagnostics: std::mem::take(diagnostics),
+            subject_rows: Vec::new(),
         });
     }
     let mut log = start.take_log();
@@ -2157,6 +2183,11 @@ fn collect(
                 // A later search's `-html` posts are its reports' own (`later_html_posts`).
                 let posts = (ordinal > 0).then_some(&mut later_posts);
                 let others = other_formats(formats, group);
+                // The records are the first search's: only it makes the subjects' rows.
+                let inputs = Inputs {
+                    subject_rows: inputs.subject_rows && ordinal == 0,
+                    ..inputs
+                };
                 collect_one(
                     start.command(),
                     inputs,
@@ -2218,7 +2249,10 @@ fn collect(
                 let sink = log.sink(&mut repeated, false);
                 collect_one(
                     alone::rerun_command(start.command()),
-                    inputs,
+                    Inputs {
+                        subject_rows: false,
+                        ..inputs
+                    },
                     (formats, &archives, &[]),
                     &mut start,
                     sink,
@@ -2244,9 +2278,9 @@ fn collect(
         held.map_or(Ok(()), |(_, error)| Err(log.failed(&error)))
     })?;
     // The records, statistics and rounds of the first search.
-    let finished = match searched.first_mut() {
-        Some(first) => std::mem::replace(&mut first.recorder.parts, Parts::new())
-            .finish(
+    let (finished, subject_rows) = match searched.first_mut() {
+        Some(first) => std::mem::replace(&mut first.recorder.parts, Parts::new(false))
+            .finish_with_rows(
                 search.program(),
                 inputs,
                 &first.hits,
@@ -2257,8 +2291,8 @@ fn collect(
             .map_err(|fault| {
                 Error::Search(format!("internal error in the search's parts: {fault}").into())
             })?,
-        None => Parts::new()
-            .finish(search.program(), inputs, &[], None, None, 0)
+        None => Parts::new(false)
+            .finish_with_rows(search.program(), inputs, &[], None, None, 0)
             .expect("no hit list"),
     };
     // The end of the run's posts to the file of `-logfile` before the reports take the writers'
@@ -2296,6 +2330,7 @@ fn collect(
         query_stats: finished.query_stats,
         rounds: finished.rounds,
         diagnostics: std::mem::take(diagnostics),
+        subject_rows,
     })
 }
 

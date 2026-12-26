@@ -48,6 +48,8 @@ from ._pylosat import (
     InputError,
     LosatError,
     SearchError,
+    TableRow,
+    TableRowText,
 )
 
 try:
@@ -80,6 +82,8 @@ __all__ = [
     "SearchError",
     "Sequences",
     "SubjectHits",
+    "TableRow",
+    "TableRowText",
     "ToolOutput",
     "__version__",
     "blast_formatter",

@@ -14,9 +14,11 @@ use super::input::Inputs;
 use super::local_blast::{FoundSubject, ReportedSubject};
 use super::program::Program;
 use super::run::{query_ordinal, records, HspRecord, QueryRounds, QueryStats};
+use super::view::SubjectRow;
 use crate::blastinput::seq_range::SequenceRange;
 use crate::record::FastaRecord;
 use crate::report::blast_xml::XmlStats;
+use crate::report::subject_scores::{SubjectScores, TableRow};
 use crate::report::PairwiseHit;
 
 /// One search call's part of the results.
@@ -57,6 +59,15 @@ pub(super) struct Parts {
     parts: Vec<Part>,
     /// Whether the search has rounds (a `round_begin` came).
     rounds: bool,
+    /// Whether the search hands over the values of the description table of each subject
+    /// (`FormatObserver::wants_subject_scores`, `Inputs::subject_rows`).
+    rows: bool,
+    /// The values of the description table of each subject of a call's hit list
+    /// (`FormatObserver::subject_scores`), with the part of the call, in the order of the parts;
+    /// empty where the search does not hand them over. They are kept apart from the parts, so
+    /// that a search without them holds and finishes its parts as one that cannot hand them
+    /// over (`finish`, `rows`).
+    scores: Vec<(usize, Vec<SubjectScores>)>,
     /// The searched queries whose rounds converged.
     converged: Vec<usize>,
     /// The query of a PSSM search (`FormatObserver::pssm_query`), which the inputs do not hold.
@@ -77,11 +88,14 @@ pub(super) struct Finished {
 }
 
 impl Parts {
-    /// A search's parts before any event: one part, the whole search.
-    pub(super) fn new() -> Self {
+    /// A search's parts before any event: one part, the whole search. `rows`: whether the search
+    /// hands over the values of the description table of each subject (`Inputs::subject_rows`).
+    pub(super) fn new(rows: bool) -> Self {
         Self {
             parts: vec![Part::new(0, 1)],
             rounds: false,
+            rows,
+            scores: Vec::new(),
             converged: Vec::new(),
             pssm_query: None,
         }
@@ -146,6 +160,40 @@ impl Parts {
             .occurrences = Some(occurrences);
     }
 
+    /// `FormatObserver::wants_subject_scores`.
+    pub(super) fn wants_subject_scores(&self) -> bool {
+        self.rows
+    }
+
+    /// `FormatObserver::subject_scores`: the values of the hit list of the part that the call now
+    /// running fills.
+    pub(super) fn subject_scores(&mut self, scores: Vec<SubjectScores>) {
+        let part = self.current();
+        match self.scores.last_mut() {
+            Some(last) if last.0 == part => last.1 = scores,
+            _ => self.scores.push((part, scores)),
+        }
+    }
+
+    /// `finish`, and the rows of the subjects of the records in the description table where the
+    /// calls handed over its values (`SubjectRow`, in the order of their first records; empty
+    /// where none did).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn finish_with_rows(
+        mut self,
+        program: Program,
+        inputs: Inputs<'_>,
+        hits: &[Arc<Vec<PairwiseHit>>],
+        query_range: Option<SequenceRange>,
+        ordinals: Option<&[usize]>,
+        first_index: usize,
+    ) -> Result<(Finished, Vec<SubjectRow>), String> {
+        let scores = std::mem::take(&mut self.scores);
+        let finished = self.finish(program, inputs, hits, query_range, ordinals, first_index)?;
+        let rows = rows(&scores, hits, &finished);
+        Ok((finished, rows))
+    }
+
     /// The records of the parts, from the hit lists that the calls handed over (`hits`, one per
     /// call, in the order of the calls), with `index` counted from `first_index`; the statistics
     /// and rounds of each query of `inputs`, whose searched queries are `ordinals`
@@ -153,8 +201,13 @@ impl Parts {
     /// (`pssm_query`). A search that handed over no hit list has no records. The error is a fault
     /// of the engine: a search of rounds whose hit lists are not one per round, a PSSM search with
     /// hits that reported no query.
+    ///
+    /// It is a function of its own in the binary: the build that compiled it into
+    /// `finish_with_rows` ran 7 instructions more per record (callgrind, 10,791 and 24,341
+    /// records), in a search without rows too.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn finish(
+    #[inline(never)]
+    fn finish(
         self,
         program: Program,
         inputs: Inputs<'_>,
@@ -245,4 +298,44 @@ impl Parts {
             rounds,
         })
     }
+}
+
+/// The rows of the subjects of `finished`'s records in the description table, from the values that
+/// the calls handed over, `scores` (with the part of each call, in the order of the parts), and
+/// the calls' hit lists `hits` (one record per HSP, in their order): one for each run of HSPs of
+/// one query and subject that has a row, at its first record, in the order of the records.
+fn rows(
+    scores: &[(usize, Vec<SubjectScores>)],
+    hits: &[Arc<Vec<PairwiseHit>>],
+    finished: &Finished,
+) -> Vec<SubjectRow> {
+    let mut rows = Vec::new();
+    if scores.is_empty() {
+        return rows;
+    }
+    let mut first = 0;
+    let mut scores = scores.iter().peekable();
+    for (part, (list, &length)) in hits.iter().zip(&finished.lengths).enumerate() {
+        let records = &finished.hsps[first..first + length];
+        first += length;
+        let Some((_, values)) = scores.next_if(|(of, _)| *of == part) else {
+            continue;
+        };
+        let by_pair: std::collections::HashMap<(u32, u32), TableRow> = values
+            .iter()
+            .filter_map(|values| Some(((values.q_idx, values.s_idx), values.row?)))
+            .collect();
+        let pair = |hit: &PairwiseHit| (hit.hit.q_idx, hit.hit.s_idx);
+        let mut at = 0;
+        for subject in list.chunk_by(|left, right| pair(left) == pair(right)) {
+            if let Some(&row) = by_pair.get(&pair(&subject[0])) {
+                rows.push(SubjectRow {
+                    first: records[at].index,
+                    row,
+                });
+            }
+            at += subject.len();
+        }
+    }
+    rows
 }

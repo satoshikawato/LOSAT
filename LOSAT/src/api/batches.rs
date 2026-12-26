@@ -26,7 +26,7 @@ use super::run::{
 };
 use super::search::Search;
 use super::start::{CallStart, RunLog};
-use super::view::{self, QueryHits};
+use super::view::{self, QueryHits, SubjectHits, SubjectRow};
 use crate::algorithm::blastn::blast_engine::QueryBatchSizes;
 use crate::blastinput::app::query_batch_size;
 use crate::blastinput::fasta_reader::FastaRecord;
@@ -34,6 +34,7 @@ use crate::blastinput::query_batch::{BatchCount, BatchScope, LoopBatchSizes, Sco
 use crate::blastinput::seq_range::{record_interval, RecordInterval};
 use crate::cli::Commands;
 use crate::report::blast_xml::XmlStats;
+use crate::report::subject_scores::{SubjectScores, TableRow};
 use crate::report::PairwiseHit;
 
 /// The results of one query batch of a search (`run_batches`).
@@ -52,6 +53,9 @@ pub struct Batch {
     /// What the command line writes to its standard error for this batch: the warnings of its
     /// queries, and with the first batch those of the run.
     pub diagnostics: Vec<u8>,
+    /// The rows of the description table of the subjects of `hsps` (`Batch::subject_row`), as in
+    /// `Outcome`; empty where the call does not ask for them (`Inputs::subject_rows`).
+    subject_rows: Vec<SubjectRow>,
 }
 
 impl Batch {
@@ -74,6 +78,7 @@ impl Batch {
                 queries
             ],
             diagnostics,
+            subject_rows: Vec::new(),
         }
     }
 
@@ -91,6 +96,13 @@ impl Batch {
                     self.rounds.get(offset),
                 )
             })
+    }
+
+    /// The values of `subject`'s row in NCBI's description table of its query and round, where the
+    /// call asks for them (`Inputs::subject_rows`), as `Outcome::subject_row` tells; `None` also
+    /// for a subject that is not one of this batch's (`queries`).
+    pub fn subject_row(&self, subject: &SubjectHits<'_>) -> Option<&TableRow> {
+        view::subject_row(&self.hsps, &self.subject_rows, subject)
     }
 }
 
@@ -186,6 +198,14 @@ impl FormatObserver for BatchObserver {
 
     fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
         self.parts.phi_occurrences(occurrences);
+    }
+
+    fn wants_subject_scores(&self) -> bool {
+        self.parts.wants_subject_scores()
+    }
+
+    fn subject_scores(&mut self, scores: Vec<SubjectScores>) {
+        self.parts.subject_scores(scores);
     }
 }
 
@@ -707,7 +727,7 @@ impl Batches<'_> {
             diagnostics: diagnostics.position.clone(),
             queries_begin: None,
             extensions: None,
-            parts: Parts::new(),
+            parts: Parts::new(inputs.subject_rows),
         };
         let mut collected: Vec<Arc<Vec<PairwiseHit>>> = Vec::new();
         let mut report = io::sink();
@@ -753,7 +773,7 @@ impl Batches<'_> {
         if ended == RunEnd::WithoutPost {
             return Ok((Batch::ended(range, bytes), true));
         }
-        let finished = match observer.parts.finish(
+        let (finished, subject_rows) = match observer.parts.finish_with_rows(
             self.search.program(),
             inputs,
             &collected,
@@ -783,6 +803,7 @@ impl Batches<'_> {
                 query_stats: finished.query_stats,
                 rounds: finished.rounds,
                 diagnostics: bytes,
+                subject_rows,
             },
             false,
         ))
@@ -828,6 +849,7 @@ impl Iterator for Batches<'_> {
                 query_stats: Vec::new(),
                 rounds: Vec::new(),
                 diagnostics: std::mem::take(&mut self.start_messages),
+                subject_rows: Vec::new(),
             }));
         }
         // Queries without a record are one call: NCBI's `Query is Empty!`. An end of the records

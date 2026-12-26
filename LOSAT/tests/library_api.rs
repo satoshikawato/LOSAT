@@ -20,7 +20,7 @@ use losat::api::{
     describe, read_fasta, read_input_file, read_input_records, read_inputs, run, run_batches,
     run_blastdbcmd, run_collect, run_convert2blastmask, run_dustmasker, run_makeblastdb,
     run_makembindex, run_segmasker, run_to_file, run_windowmasker, validate, Error, FastaRecord,
-    HspRecord, Inputs, Outcome, Program, Role, Strand, ValueKind, API_OWNED,
+    HspRecord, Inputs, Outcome, Program, Role, Strand, TableRow, ValueKind, API_OWNED,
 };
 
 /// One search: a program, two fixtures of `tests/fasta`, options and the formats to compare.
@@ -143,6 +143,17 @@ fn command(binary: &str) -> Command {
 
 /// The command line's report for one `-outfmt`, and its standard error.
 fn cli(case: &Case, query: &Path, subject: &Path, outfmt: &str) -> (Vec<u8>, Vec<u8>) {
+    cli_with(case, query, subject, &[], outfmt)
+}
+
+/// `cli` with the options `extra` after those of the case.
+fn cli_with(
+    case: &Case,
+    query: &Path,
+    subject: &Path,
+    extra: &[&str],
+    outfmt: &str,
+) -> (Vec<u8>, Vec<u8>) {
     let out = temp_path("cli.out");
     let output = command(env!("CARGO_BIN_EXE_losat"))
         .arg(case.program.name())
@@ -151,6 +162,7 @@ fn cli(case: &Case, query: &Path, subject: &Path, outfmt: &str) -> (Vec<u8>, Vec
         .arg("-subject")
         .arg(subject)
         .args(case.options)
+        .args(extra)
         .arg("-outfmt")
         .arg(outfmt)
         .arg("-out")
@@ -6127,6 +6139,804 @@ fn a_query_with_a_gap_and_the_subject_of_its_run_are_one_record() {
             assert!(!outcome.hsps.is_empty(), "{program} -outfmt {outfmt}");
         }
     }
+}
+
+/// The rows of the `-sorthits` tables of an outfmt 0 report, by query (one entry per `Query=`):
+/// the first word of the title, then Max Score, Total Score, Query cover, E value and Max Ident,
+/// as BLAST+ writes them (web/adapter/src/run_subject_scores_tests.rs reads them the same way).
+fn table_rows(report: &str) -> Vec<Vec<[String; 6]>> {
+    let mut queries: Vec<Vec<[String; 6]>> = Vec::new();
+    let mut table = false;
+    let mut report = report.lines();
+    while let Some(line) = report.next() {
+        if line.starts_with("Query= ") {
+            queries.push(Vec::new());
+        } else if line.starts_with("Sequences producing significant alignments:") {
+            assert!(line.trim_end().ends_with("Ident"), "{line}");
+            assert_eq!(report.next(), Some(""));
+            table = true;
+        } else if table && line.is_empty() {
+            table = false;
+        } else if table {
+            // The last two words with `%` are the cover and the identity; the title may hold
+            // more words, also with `%`.
+            let words: Vec<&str> = line.split_whitespace().collect();
+            let identity = words.iter().rposition(|word| word.ends_with('%')).unwrap();
+            let cover = words[..identity]
+                .iter()
+                .rposition(|word| word.ends_with('%'))
+                .unwrap();
+            queries.last_mut().unwrap().push(
+                [
+                    words[0],
+                    words[cover - 2],
+                    words[cover - 1],
+                    words[cover],
+                    words[cover + 1],
+                    words[identity],
+                ]
+                .map(str::to_string),
+            );
+        }
+    }
+    queries
+}
+
+/// The cells of `row` as BLAST+'s `-sorthits` table writes them: Max Score, Total Score, Query
+/// cover, E value, and Max Ident, which is the identity as a whole number.
+fn table_cells(row: &TableRow) -> [String; 5] {
+    let text = row.text();
+    [
+        text.max_score,
+        text.total_score,
+        text.query_cover,
+        text.e_value,
+        format!("{}%", (0.5 + row.percent_identity) as i64),
+    ]
+}
+
+/// The first word of each title of the FASTA file `path`, in the order of its records.
+fn first_words(path: &Path) -> Vec<String> {
+    String::from_utf8(std::fs::read(path).expect("the FASTA file"))
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.strip_prefix('>'))
+        .map(|title| title.split_whitespace().next().unwrap_or("").to_string())
+        .collect()
+}
+
+/// The search of `case` with the options `extra` after its own and `formats`, asking for the
+/// rows of the description table (`Inputs::subject_rows`) where `asked`.
+fn search_rows(case: &Case, extra: &[&str], formats: &[&str], asked: bool) -> Outcome {
+    let query_bytes = std::fs::read(fixture(case.query)).expect("query fixture");
+    let subject_bytes = std::fs::read(fixture(case.subject)).expect("subject fixture");
+    let queries = read_fasta(case.program, Role::Query, &query_bytes).expect("query records");
+    let subjects =
+        read_fasta(case.program, Role::Subject, &subject_bytes).expect("subject records");
+    let options: Vec<&str> = case
+        .options
+        .iter()
+        .copied()
+        .chain(extra.iter().copied())
+        .collect();
+    let search = validate(case.program, &options).expect("the options of the case");
+    let inputs = Inputs::new(&queries, &subjects).subject_rows(asked);
+    run_collect(&search, inputs, formats)
+        .unwrap_or_else(|error| panic!("{} {options:?}: {error}", case.program))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1560
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4247-4316
+/// The values of each subject (`Outcome::subject_row`) are the cells of its row in the description
+/// table that the command line writes with `-outfmt 0 -sorthits 0` for the same search, in each of
+/// the five programs: every subject has its row, and every row of the table is a subject's.
+#[test]
+fn a_subjects_row_is_that_of_the_description_table() {
+    // Not the case of `-num_alignments 1`, whose hit list of outfmt 6 is shorter than the table.
+    for at in [0, 2, 3, 4, 5] {
+        let case = &CASES[at];
+        let context = format!("{} {:?}", case.program, case.options);
+        let (query, subject) = (fixture(case.query), fixture(case.subject));
+        let titles = first_words(&subject);
+        let outcome = search_rows(case, &["-sorthits", "0"], &["0"], true);
+        let (report, _) = cli_with(case, &query, &subject, &["-sorthits", "0"], "0");
+        let tables = table_rows(std::str::from_utf8(&report).unwrap());
+        assert_eq!(tables.len(), outcome.query_stats.len(), "{context}");
+        let mut compared = 0;
+        for (hits, mut table) in outcome.queries().zip(tables) {
+            // The table's order of equal E-values may differ from the hit list's: compare the
+            // rows of each query as sets of the title's first word and the cells.
+            let mut ours: Vec<[String; 6]> = hits
+                .subjects()
+                .map(|subject| {
+                    let row = outcome.subject_row(&subject).unwrap_or_else(|| {
+                        panic!("{context}: subject {} has no row", subject.s_idx)
+                    });
+                    let [max, total, cover, e_value, identity] = table_cells(row);
+                    [
+                        titles[subject.s_idx].clone(),
+                        max,
+                        total,
+                        cover,
+                        e_value,
+                        identity,
+                    ]
+                })
+                .collect();
+            ours.sort();
+            table.sort();
+            assert_eq!(ours, table, "{context}: query {}", hits.q_idx);
+            compared += ours.len();
+        }
+        assert!(compared > 0, "{context}: no rows");
+    }
+}
+
+/// The copies of one record in the volumes of a database that NCBI's table shows in one row (the
+/// rows `db.id.join.*` of LOSAT/tests/db_search_manifest, NCBI's tables
+/// `tests/fixtures/db_search/db.id.join.*.sh0.0.out`) are subjects of their own in the library,
+/// each with that row's values, and a copy that the table shows alone has the values of its own
+/// row: in the five programs, as web/adapter/src/run_subject_scores_tests.rs checks stream 15
+/// (`the_copies_of_a_record_have_the_values_of_their_row`), against the description table that
+/// the command line writes with `-outfmt 0 -sorthits 0` for the same search.
+#[test]
+fn the_copies_of_a_record_in_one_row_each_have_its_values() {
+    let (nucleotides, proteins) = ("db_search/ids/njoin_abc", "db_search/ids/pjoin_abc");
+    let (nucleotide, protein) = ("db_search/ids/njoin_q.fna", "db_search/ids/pjoin_q.faa");
+    for (program, db, query) in [
+        (Program::Blastn, nucleotides, nucleotide),
+        (Program::Blastp, proteins, protein),
+        (Program::Blastx, proteins, nucleotide),
+        (Program::Tblastn, nucleotides, protein),
+        (Program::Tblastx, nucleotides, nucleotide),
+    ] {
+        let case = DatabaseCase {
+            program,
+            query,
+            db,
+            options: &["-sorthits", "0"],
+        };
+        let context = format!("{} {} {}", case.program, case.db, case.query);
+        let (_, records, search) = case.read();
+        let db = engine_tests(case.db);
+        let outcome = run_collect(
+            &search,
+            Inputs::database(&records, &db).subject_rows(true),
+            &["6"],
+        )
+        .unwrap_or_else(|error| panic!("{context}: {error}"));
+        let tables = table_rows(std::str::from_utf8(&case.cli("0")).unwrap());
+        assert_eq!(tables.len(), 1, "{context}");
+        // The copies of one row follow each other in the hit list, with the same id: the id, the
+        // row and the number of its copies.
+        let mut joined: Vec<(String, TableRow, usize)> = Vec::new();
+        let mut subjects = 0usize;
+        for subject in outcome.queries().flat_map(|query| query.subjects()) {
+            let row = *outcome
+                .subject_row(&subject)
+                .unwrap_or_else(|| panic!("{context}: subject {} has no row", subject.s_idx));
+            let id = subject.hsps[0].subject_id.to_string_lossy().into_owned();
+            let copy = joined
+                .last()
+                .is_some_and(|(last, last_row, _)| *last == id && *last_row == row);
+            if copy {
+                joined.last_mut().unwrap().2 += 1;
+            } else {
+                joined.push((id, row, 1));
+            }
+            subjects += 1;
+        }
+        let ours: Vec<[String; 6]> = joined
+            .iter()
+            .map(|(id, row, _)| {
+                let [max, total, cover, e_value, identity] = table_cells(row);
+                [id.clone(), max, total, cover, e_value, identity]
+            })
+            .collect();
+        assert_eq!(ours, tables[0], "{context}");
+        // The databases hold JHA00001 three times, one of them before its twin JHA00006, and
+        // JHA00003 twice, in two pieces of the query (tests/db_search/README.md, `db.id.join.*`).
+        let mut copies: Vec<(&str, usize)> = joined
+            .iter()
+            .filter(|(_, _, copies)| *copies > 1)
+            .map(|(id, _, copies)| (id.as_str(), *copies))
+            .collect();
+        copies.sort_unstable();
+        assert_eq!(copies, [("JHA00001.1", 2), ("JHA00003.1", 2)], "{context}");
+        assert_eq!(subjects, ours.len() + 2, "{context}");
+    }
+}
+
+/// BLASTX searches a database for one batch of queries after the other (10,002 letters each, the
+/// command line's batches, `run_batches`) in one `run_collect`: the subjects of a later batch have
+/// the rows of their own HSPs, under the run's numbering of the subjects, as
+/// web/adapter/src/run_subject_scores_tests.rs checks stream 15
+/// (`the_values_of_a_later_batch_of_queries_name_the_runs_subjects`), and each query's rows are
+/// those of the description table of the run's own `-outfmt 0 -sorthits 0` report.
+#[test]
+fn the_rows_of_a_later_batch_of_queries_are_those_of_its_subjects() {
+    let bytes = std::fs::read(engine_tests("db_search/bslice_q.fna")).unwrap();
+    let second = 1 + bytes[1..].iter().position(|byte| *byte == b'>').unwrap();
+    // The two queries fill the first batch; the second batch searches the second query again.
+    let bytes = [&bytes[..], &bytes[second..]].concat();
+    let search = validate(Program::Blastx, &["-sorthits", "0"]).unwrap();
+    let (records, none) = read_inputs(&search, &bytes, b"").unwrap();
+    assert!(none.is_empty());
+    assert_eq!(records.len(), 3);
+    let db = engine_tests("db_search/bslice");
+    let outcome = run_collect(
+        &search,
+        Inputs::database(&records, &db).subject_rows(true),
+        &["0"],
+    )
+    .unwrap();
+    let tables = table_rows(std::str::from_utf8(&outcome.reports[0].bytes).unwrap());
+    assert_eq!(tables.len(), 3);
+    let mut found: Vec<Vec<(usize, TableRow)>> = Vec::new();
+    for (hits, mut table) in outcome.queries().zip(tables) {
+        let context = format!("query {}", hits.q_idx);
+        let subjects: Vec<_> = hits.subjects().collect();
+        // The table's order of equal E-values may differ from the hit list's: compare the rows
+        // of each query as sets of the subject's id and the cells.
+        let mut ours: Vec<[String; 6]> = subjects
+            .iter()
+            .map(|subject| {
+                let row = outcome
+                    .subject_row(subject)
+                    .unwrap_or_else(|| panic!("{context}: subject {} has no row", subject.s_idx));
+                let [max, total, cover, e_value, identity] = table_cells(row);
+                [
+                    subject.hsps[0].subject_id.to_string_lossy().into_owned(),
+                    max,
+                    total,
+                    cover,
+                    e_value,
+                    identity,
+                ]
+            })
+            .collect();
+        ours.sort();
+        table.sort();
+        assert!(!ours.is_empty(), "{context}");
+        assert_eq!(ours, table, "{context}");
+        found.push(
+            subjects
+                .iter()
+                .map(|subject| (subject.s_idx, *outcome.subject_row(subject).unwrap()))
+                .collect(),
+        );
+    }
+    // The second query, searched again in the second batch, has the same subjects there, by the
+    // run's numbers, with the same rows; the first query's first subject is another.
+    assert_eq!(found[1], found[2]);
+    assert_ne!(found[0][0].0, found[2][0].0, "the first subjects");
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4261-4309
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1525-1541
+/// Each round of psiblast's search has the values of its own hit list (psiblast's table has no
+/// such columns), as NCBI's `GetSeqAlignSetCalcParams` makes them of the round's HSP records of
+/// the subject: the highest and the total bit score; the E-value and the identity of the first HSP
+/// of the highest bit score above 0, in the order of the hit list (psiblast sorts nothing by
+/// `-sorthits` or `-sorthsps`); and the cover of the query ranges of the HSPs together, in percent
+/// of the query's length, plus 0.5 and cut to a whole number, 99 above 100. The subjects of a
+/// later round have rows too.
+#[test]
+fn each_round_of_psiblast_has_the_values_of_its_hit_list() {
+    let case = &CASES[ROUNDS_CASE];
+    // No `-query_loc`: `HspRecord::query_length` is the length of the query record.
+    assert!(!case.options.contains(&"-query_loc"));
+    let outcome = search_rows(case, &[], &["6"], true);
+    let mut later = 0;
+    for query in outcome.queries() {
+        for subject in query.subjects() {
+            let context = format!("{} {} {}", subject.q_idx, subject.s_idx, subject.round);
+            let row = outcome
+                .subject_row(&subject)
+                .unwrap_or_else(|| panic!("{context}: no row"));
+            let bits = subject.hsps.iter().map(|hsp| hsp.bit_score);
+            let max = bits.clone().fold(0.0, f64::max);
+            let total: f64 = bits.sum();
+            assert_eq!((row.max_score, row.total_score), (max, total), "{context}");
+            // The HSP that the row shows: each HSP that raises the highest bit score from 0.
+            let mut shown: Option<&HspRecord> = None;
+            for hsp in subject.hsps {
+                if hsp.bit_score > shown.map_or(0.0, |shown| shown.bit_score) {
+                    shown = Some(hsp);
+                }
+            }
+            let shown = shown.unwrap_or_else(|| panic!("{context}: no HSP above 0 bits"));
+            let identity = if shown.num_ident == shown.length {
+                100.0
+            } else {
+                100.0 * shown.num_ident as f64 / shown.length as f64
+            };
+            assert_eq!(
+                (row.e_value, row.percent_identity),
+                (shown.e_value, identity),
+                "{context}"
+            );
+            // The letters of the query that the HSPs cover together.
+            let mut ranges: Vec<(usize, usize)> = subject
+                .hsps
+                .iter()
+                .map(|hsp| (hsp.q_start.min(hsp.q_end), hsp.q_start.max(hsp.q_end)))
+                .collect();
+            ranges.sort_unstable();
+            let mut covered = 0;
+            let mut merged: Option<(usize, usize)> = None;
+            for (from, to) in ranges {
+                merged = match merged {
+                    Some((first, last)) if from <= last => Some((first, last.max(to))),
+                    Some((first, last)) => {
+                        covered += last - first + 1;
+                        Some((from, to))
+                    }
+                    None => Some((from, to)),
+                };
+            }
+            if let Some((first, last)) = merged {
+                covered += last - first + 1;
+            }
+            let length = subject.hsps[0].query_length;
+            let percent = (0.5 + (100 * covered) as f64 / length as f64) as i64;
+            let cover = if percent > 100 { 99 } else { percent };
+            assert_eq!(row.query_cover, cover, "{context}: {covered} of {length}");
+            if subject.round > 1 {
+                later += 1;
+            }
+        }
+    }
+    assert!(later > 0, "no subject of a later round");
+}
+
+/// A subject whose read throws in NCBI's table (BLASTX's ungapped HSP of no length) has no row
+/// (web/adapter/src/run_subject_scores_tests.rs: `a_subject_whose_row_is_refused_has_nulls`).
+#[test]
+fn a_subject_that_the_table_has_no_row_for_has_none() {
+    let options = [
+        "-ungapped",
+        "-window_size",
+        "0",
+        "-comp_based_stats",
+        "0",
+        "-seg",
+        "no",
+        "-word_size",
+        "5",
+        "-threshold",
+        "2",
+        "-evalue",
+        "1e5",
+    ];
+    let search = validate(Program::Blastx, &options).unwrap();
+    let bytes = std::fs::read(engine_tests("fasta/outfmt0/x2g_f0616_q.fna")).unwrap();
+    let (records, _) = read_inputs(&search, &bytes, b"").unwrap();
+    let db = engine_tests("db_search/x2g_f0616");
+    let outcome = run_collect(
+        &search,
+        Inputs::database(&records, &db).subject_rows(true),
+        &["6"],
+    )
+    .unwrap();
+    let subjects: Vec<_> = outcome
+        .queries()
+        .flat_map(|query| query.subjects())
+        .collect();
+    assert_eq!(subjects.len(), 1);
+    assert!(!subjects[0].hsps.is_empty());
+    assert_eq!(outcome.subject_row(&subjects[0]), None);
+}
+
+/// A call that does not ask for the rows (`Inputs::subject_rows`) gets none.
+#[test]
+fn a_call_that_does_not_ask_gets_no_rows() {
+    let outcome = search_rows(&CASES[0], &[], &["6"], false);
+    let subjects: Vec<_> = outcome
+        .queries()
+        .flat_map(|query| query.subjects())
+        .collect();
+    assert!(!subjects.is_empty());
+    assert!(subjects
+        .iter()
+        .all(|subject| outcome.subject_row(subject).is_none()));
+}
+
+/// The batches of a search (`run_batches`) have the rows of the whole search (`run_collect`), also
+/// those of psiblast's rounds.
+#[test]
+fn the_batches_have_the_rows_of_the_whole_search() {
+    for case in [&CASES[0], &CASES[ROUNDS_CASE]] {
+        let context = format!("{} {:?}", case.program, case.options);
+        let query_bytes = std::fs::read(fixture(case.query)).expect("query fixture");
+        let subject_bytes = std::fs::read(fixture(case.subject)).expect("subject fixture");
+        let queries = read_fasta(case.program, Role::Query, &query_bytes).unwrap();
+        let subjects = read_fasta(case.program, Role::Subject, &subject_bytes).unwrap();
+        let search = validate(case.program, case.options).unwrap();
+        let inputs = Inputs::new(&queries, &subjects).subject_rows(true);
+        let whole = run_collect(&search, inputs, &["6"]).unwrap();
+        let rows: Vec<(usize, usize, u32, Option<TableRow>)> = whole
+            .queries()
+            .flat_map(|query| query.subjects())
+            .map(|subject| {
+                (
+                    subject.q_idx,
+                    subject.s_idx,
+                    subject.round,
+                    whole.subject_row(&subject).copied(),
+                )
+            })
+            .collect();
+        assert!(
+            !rows.is_empty() && rows.iter().all(|(_, _, _, row)| row.is_some()),
+            "{context}"
+        );
+        let mut batched = Vec::new();
+        for batch in run_batches(&search, inputs).unwrap() {
+            let batch = batch.unwrap_or_else(|error| panic!("{context}: {error}"));
+            batched.extend(
+                batch
+                    .queries()
+                    .flat_map(|query| query.subjects())
+                    .map(|subject| {
+                        (
+                            subject.q_idx,
+                            subject.s_idx,
+                            subject.round,
+                            batch.subject_row(&subject).copied(),
+                        )
+                    }),
+            );
+        }
+        assert_eq!(batched, rows, "{context}");
+    }
+}
+
+/// A query's view (`QueryHits`, and those of its rounds) is equal in the whole search
+/// (`run_collect`) and in its batch (`run_batches`) where the call asks for the rows, and so are
+/// the rows of its subjects (`Outcome::subject_row`, `Batch::subject_row`), which each result
+/// looks up for its own views only. BLASTX's queries fill two batches
+/// (`the_rows_of_a_later_batch_of_queries_are_those_of_its_subjects`); psiblast's batches hold
+/// one query each, with its rounds (`the_pssm_files_are_the_command_lines`).
+#[test]
+fn a_query_is_equal_in_the_whole_search_and_in_its_batch() {
+    let bytes = std::fs::read(engine_tests("db_search/bslice_q.fna")).unwrap();
+    let second = 1 + bytes[1..].iter().position(|byte| *byte == b'>').unwrap();
+    // The two queries fill the first batch; the second batch searches the second query again.
+    let bytes = [&bytes[..], &bytes[second..]].concat();
+    let search = validate(Program::Blastx, &[]).unwrap();
+    let (blastx, none) = read_inputs(&search, &bytes, b"").unwrap();
+    assert!(none.is_empty());
+    let bslice = engine_tests("db_search/bslice");
+    let blastx = (search, Inputs::database(&blastx, &bslice));
+    let read = |name: &str, role: Role| {
+        read_fasta(
+            Program::Psiblast,
+            role,
+            &std::fs::read(fixture(name)).unwrap(),
+        )
+        .unwrap()
+    };
+    let queries = read("psiblast/q4c_tk_pol.faa", Role::Query);
+    let subjects = read("PajaWSV.faa", Role::Subject);
+    assert_eq!(queries.len(), 2);
+    let psiblast = (
+        validate(Program::Psiblast, &["-num_iterations", "2"]).unwrap(),
+        Inputs::new(&queries, &subjects),
+    );
+    for (search, inputs) in [&blastx, &psiblast] {
+        let context = search.program().to_string();
+        let inputs = inputs.subject_rows(true);
+        let whole = run_collect(search, inputs, &["6"])
+            .unwrap_or_else(|error| panic!("{context}: {error}"));
+        let (mut batches, mut with_rows) = (0, 0);
+        for batch in run_batches(search, inputs).unwrap() {
+            let batch = batch.unwrap_or_else(|error| panic!("{context}: {error}"));
+            batches += 1;
+            let mut rows = false;
+            for query in batch.queries() {
+                let context = format!("{context}: query {}", query.q_idx);
+                let whole_query = whole.query(query.q_idx).unwrap();
+                assert_eq!(query, whole_query, "{context}");
+                assert_eq!(
+                    query.rounds().collect::<Vec<_>>(),
+                    whole_query.rounds().collect::<Vec<_>>(),
+                    "{context}: the rounds"
+                );
+                for (subject, whole_subject) in query.subjects().zip(whole_query.subjects()) {
+                    let row = batch.subject_row(&subject);
+                    assert_eq!(row, whole.subject_row(&whole_subject), "{context}: the row");
+                    // A result looks up the rows of its own views only.
+                    assert_eq!(whole.subject_row(&subject), None, "{context}");
+                    assert_eq!(batch.subject_row(&whole_subject), None, "{context}");
+                    rows |= row.is_some();
+                }
+            }
+            with_rows += usize::from(rows);
+        }
+        assert!(batches >= 2, "{context}: {batches} batches");
+        assert!(with_rows >= 2, "{context}: {with_rows} batches with rows");
+    }
+}
+
+/// psiblast's PHI-BLAST round (`Inputs::phi_pattern`), whose tables are one per pattern
+/// occurrence, has no rows (the case of the rows `db.ak.ps.phi.ds55.long.*`).
+#[test]
+fn a_phi_blast_round_has_no_rows() {
+    let search = validate(Program::Psiblast, &["-max_target_seqs", "1"]).unwrap();
+    let bytes = std::fs::read(engine_tests("db_search/aliaskeys/q_hba_long.faa")).unwrap();
+    let (queries, _) = read_inputs(&search, &bytes, b"").unwrap();
+    let pattern = std::fs::read(engine_tests("fixtures/phi/gkvg.pat")).unwrap();
+    let db = engine_tests("db_search/taxfilter/tfp");
+    let inputs = Inputs::database(&queries, &db)
+        .phi_pattern(&pattern)
+        .subject_rows(true);
+    let outcome = run_collect(&search, inputs, &["6"]).unwrap();
+    assert!(!outcome.hsps.is_empty());
+    let subjects: Vec<_> = outcome
+        .queries()
+        .flat_map(|query| query.subjects())
+        .collect();
+    assert!(!subjects.is_empty());
+    assert!(subjects
+        .iter()
+        .all(|subject| outcome.subject_row(subject).is_none()));
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:947-954
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:629-643
+/// Query Cover is the table's, not outfmt 6's `qcovs`: a subject that covers 199 letters of a
+/// query of 200 (99.5 %) is `100%` in the table and in `TableRow::query_cover`, and 99 in `qcovs`,
+/// which adds 0.5 below 99 only; and with `-query_loc` the table divides by the length of the
+/// query record (its `Length=` line), where `qcovs` and `HspRecord::query_length` take the range's.
+#[test]
+fn the_query_cover_is_the_tables_and_not_qcovs() {
+    // Letters of a xorshift generator: no low-complexity region for the filter.
+    let mut state = 2_463_534_242u32;
+    let query: Vec<u8> = (0..200)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            b"ACGT"[(state >> 30) as usize]
+        })
+        .collect();
+    let queries = [FastaRecord::new("Query_1", b"q", &query)];
+    // The search of the query's first `letters` as the subject, with `options` after
+    // `-sorthits 0`: the row's cover, the table's cell, the `qcovs` report and the HSP record's
+    // `query_length`.
+    let cover_of = |letters: usize, options: &[&str]| -> (i64, String, String, usize) {
+        let subjects = [FastaRecord::new("Subject_1", b"s", &query[..letters])];
+        let options: Vec<&str> = ["-sorthits", "0"]
+            .into_iter()
+            .chain(options.iter().copied())
+            .collect();
+        let search = validate(Program::Blastn, &options).unwrap();
+        let outcome = run_collect(
+            &search,
+            Inputs::new(&queries, &subjects).subject_rows(true),
+            &["0", "6 qcovs"],
+        )
+        .unwrap();
+        let subjects: Vec<_> = outcome
+            .queries()
+            .flat_map(|query| query.subjects())
+            .collect();
+        assert_eq!(subjects.len(), 1, "{options:?}");
+        assert_eq!(subjects[0].hsps.len(), 1, "{options:?}");
+        let hsp = &subjects[0].hsps[0];
+        assert_eq!((hsp.q_start, hsp.q_end), (1, letters), "{options:?}");
+        let length = hsp.query_length;
+        let row = outcome
+            .subject_row(&subjects[0])
+            .expect("the subject's row");
+        let tables = table_rows(std::str::from_utf8(&outcome.reports[0].bytes).unwrap());
+        assert_eq!(tables.len(), 1, "{options:?}");
+        assert_eq!(tables[0].len(), 1, "{options:?}");
+        let cell = tables[0][0][3].clone();
+        let qcovs = String::from_utf8_lossy(&outcome.reports[1].bytes).into_owned();
+        (row.query_cover, cell, qcovs, length)
+    };
+    // 199 of 200 letters (99.5 %): 100 in the table, 99 in `qcovs`.
+    assert_eq!(
+        cover_of(199, &[]),
+        (100, "100%".to_string(), "99\n".to_string(), 200)
+    );
+    // The 100 letters of the range 1-100 of the record of 200: 50 % of the record in the table,
+    // 100 % of the range in `qcovs`.
+    assert_eq!(
+        cover_of(100, &["-query_loc", "1-100"]),
+        (50, "50%".to_string(), "100\n".to_string(), 100)
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:612-660
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1560
+/// Subjects whose Seq-ids match but which are not one FASTA id, which the table shows in one row:
+/// the `-subject` records `emb||LOCUSW` (the query's letters 601-1020) and `gb||LOCUSW` (1-600)
+/// under `-parse_deflines` (row `db.x7.s7.bn.cov6` of
+/// LOSAT/tests/db_search_manifest/blastn.x7.tsv). NCBI's `qcovs` is the cover of the HSPs of both,
+/// 100, on the row of the first in the hit list, `gb||LOCUSW`, and `N/A` on that of `emb||LOCUSW`
+/// (NCBI's report `tests/fixtures/db_search/db.x7.s7.bn.cov6.out`, which the library's equals);
+/// each of the two has the values of the table's one row of them, whose Query Cover is that cover
+/// (no `-query_loc`, and a `qcovs` of 100 is no rounded value), as the one row of the same call's
+/// `-outfmt 0 -sorthits 0` table shows (`-sorthits` sorts no outfmt above 4).
+#[test]
+fn subjects_in_one_row_have_its_cover_where_qcovs_is_na_on_the_later() {
+    let search = validate(Program::Blastn, &["-parse_deflines", "-sorthits", "0"]).unwrap();
+    let records = read_input_records(
+        &search,
+        &std::fs::read(engine_tests("db_search/x7s7/nq.fa")).unwrap(),
+        &std::fs::read(engine_tests("db_search/x7s7/ns_u.fa")).unwrap(),
+    )
+    .unwrap();
+    let outcome = run_collect(
+        &search,
+        records.inputs().subject_rows(true),
+        &["6 qseqid sseqid qcovs qcovus qcovhsp", "0"],
+    )
+    .unwrap();
+    let frozen = std::fs::read(engine_tests("fixtures/db_search/db.x7.s7.bn.cov6.out")).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&outcome.reports[0].bytes),
+        String::from_utf8_lossy(&frozen)
+    );
+    // The hit list's order: gb||LOCUSW (record 1), then emb||LOCUSW (record 0).
+    let subjects: Vec<_> = outcome
+        .queries()
+        .flat_map(|query| query.subjects())
+        .collect();
+    let order: Vec<usize> = subjects.iter().map(|subject| subject.s_idx).collect();
+    assert_eq!(order, [1, 0]);
+    let rows: Vec<TableRow> = subjects
+        .iter()
+        .map(|subject| *outcome.subject_row(subject).expect("the subject's row"))
+        .collect();
+    assert_eq!(rows[1], rows[0]);
+    assert_eq!(rows[0].query_cover, 100);
+    let tables = table_rows(std::str::from_utf8(&outcome.reports[1].bytes).unwrap());
+    assert_eq!(tables.len(), 1);
+    assert_eq!(tables[0].len(), 1, "one row of both subjects");
+    assert_eq!(tables[0][0][1..], table_cells(&rows[0]));
+    assert_eq!(tables[0][0][3], "100%");
+}
+
+/// The rows of the description table (`Inputs::subject_rows`) of two database sequences that
+/// follow each other in a query's hits and have Seq-align ids that NCBI BLAST+ takes for one
+/// sequence but are not copies of one record, which its table shows in one row (the
+/// `losat-rejection` rows `db.id.<program>.joined.*` of tests/db_search_manifest: gb|AF000040.1|
+/// and gb|AF000040| of njoined, gb|DDD00004| and gb|DDD00004.1| of pfound_v5), are refused with
+/// the refusal of the row's own format, also beside a table that does not join them, which a call
+/// that does not ask for the rows writes, and in `run_batches` (whose batches write outfmt 6). The
+/// table of pfound_v5 is one of fields that read nothing of the subject, as in
+/// src/api/local_blast_tests/blastp.rs (`formats_of_one_answer_write_or_refuse_as_alone`).
+#[test]
+fn the_rows_of_database_sequences_joined_but_not_copies_are_refused_as_outfmt_0() {
+    let (nucleotides, proteins) = ("db_search/ids/njoined", "db_search/ids/pfound_v5");
+    for (case, outfmt, table) in [
+        (
+            DatabaseCase {
+                program: Program::Blastn,
+                query: "seqid/fasta/qnucl.fa",
+                db: nucleotides,
+                options: &[],
+            },
+            "5",
+            "6",
+        ),
+        (
+            DatabaseCase {
+                program: Program::Tblastn,
+                query: "seqid/fasta/qprot.fa",
+                db: nucleotides,
+                options: &[],
+            },
+            "0",
+            "6 qseqid evalue",
+        ),
+        (
+            DatabaseCase {
+                program: Program::Tblastx,
+                query: "seqid/fasta/qnucl.fa",
+                db: nucleotides,
+                options: &["-max_hsps", "1"],
+            },
+            "16",
+            "6",
+        ),
+        (
+            DatabaseCase {
+                program: Program::Blastp,
+                query: "db_search/ids/pfound_q4.faa",
+                db: proteins,
+                options: &["-evalue", "1e-20"],
+            },
+            "5",
+            "6 qseqid evalue",
+        ),
+        (
+            DatabaseCase {
+                program: Program::Blastx,
+                query: "db_search/ids/pfound_q4.fna",
+                db: proteins,
+                options: &["-evalue", "1e-20"],
+            },
+            "5",
+            "6 qseqid evalue",
+        ),
+        (
+            DatabaseCase {
+                program: Program::Psiblast,
+                query: "db_search/ids/pfound_q4.faa",
+                db: proteins,
+                options: &["-evalue", "1e-20"],
+            },
+            "0",
+            "6 qseqid evalue",
+        ),
+    ] {
+        let context = format!("{} {}", case.program, case.db);
+        let (_, records, search) = case.read();
+        let db = engine_tests(case.db);
+        let call = |formats: &[&str], asked: bool| {
+            run_collect(
+                &search,
+                Inputs::database(&records, &db).subject_rows(asked),
+                formats,
+            )
+        };
+        let refusal = call(&[outfmt], false).expect_err(&context);
+        let error = call(&[table], true).expect_err(&context);
+        assert!(matches!(error, Error::Search(_)), "{context}: {error:?}");
+        assert_eq!(
+            String::from_utf8_lossy(error.message()),
+            String::from_utf8_lossy(refusal.message()),
+            "{context}"
+        );
+        // The words of the manifest rows' `expect:`.
+        assert!(
+            String::from_utf8_lossy(error.message())
+                .contains("have Seq-align ids that NCBI BLAST+ takes for one sequence"),
+            "{context}: {error}"
+        );
+        // `run_batches` asks so too (pylosat's `Search.batches`, and `Search.run` without
+        // `outfmt`): its first batch fails with the same refusal.
+        let batch = run_batches(&search, Inputs::database(&records, &db).subject_rows(true))
+            .and_then(|mut batches| batches.next().expect(&context))
+            .expect_err(&context);
+        assert!(matches!(batch, Error::Search(_)), "{context}: {batch:?}");
+        assert_eq!(
+            String::from_utf8_lossy(batch.message()),
+            String::from_utf8_lossy(refusal.message()),
+            "{context}: run_batches"
+        );
+        let outcome = call(&[table], false).unwrap_or_else(|error| panic!("{context}: {error}"));
+        assert!(
+            outcome.queries().any(|query| query.subjects().count() > 0),
+            "{context}"
+        );
+    }
+    // Without the rows, BLASTN's table of njoined is NCBI's (manifest row db.id.blastn.joined.6).
+    let case = DatabaseCase {
+        program: Program::Blastn,
+        query: "seqid/fasta/qnucl.fa",
+        db: nucleotides,
+        options: &[],
+    };
+    let (_, records, search) = case.read();
+    let db = engine_tests(case.db);
+    let outcome = run_collect(
+        &search,
+        Inputs::database(&records, &db).subject_rows(false),
+        &["6"],
+    )
+    .unwrap();
+    let frozen =
+        std::fs::read(engine_tests("fixtures/db_search/db.id.blastn.joined.6.out")).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&outcome.reports[0].bytes),
+        String::from_utf8_lossy(&frozen)
+    );
 }
 
 /// The rows of NCBI BLAST+ 2.17.0 of one record as a query and as a subject under

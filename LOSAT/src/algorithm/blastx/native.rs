@@ -1323,6 +1323,15 @@ impl ReportedAsks {
         asks
     }
 
+    /// What the reports ask of a call that also hands over the values of the description table
+    /// where `handed` (`common::database::joins_hits`).
+    pub(super) fn with_subject_scores(self, handed: bool) -> Self {
+        Self {
+            joined: crate::algorithm::common::database::joins_hits(self.joined, handed),
+            ..self
+        }
+    }
+
     /// What two reports of one batch ask.
     pub(super) fn or(self, other: Self) -> Self {
         Self {

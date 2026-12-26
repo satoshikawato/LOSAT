@@ -6115,10 +6115,18 @@ impl BatchReports<'_> {
                     .collect();
                 // The first format, whose prefetch the batches ask (`database::prefetch_format`).
                 let prefetch_format = super::super::database::prefetch_format(&outputs.formats);
+                // A run that hands over the description table's values joins as outfmt 0 does
+                // (`common::database::joins_hits`).
                 let shown = super::super::database::parsed_shown(
                     &formats,
                     prefetch_format,
                     self.prefetch_limit,
+                )
+                .with_subject_scores(
+                    crate::api::local_blast::wants_subject_scores(
+                        outputs.hits.is_some(),
+                        outputs.observer.as_deref(),
+                    ),
                 );
                 // The queries of each batch (`done.spans`, in the numbering of `hits`), whose
                 // prefetch decides the subjects that only the prefetch reads; the hits' engine

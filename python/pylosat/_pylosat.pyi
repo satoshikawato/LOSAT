@@ -1,4 +1,5 @@
-"""The native module. `pylosat` is its public face; only `Hsp`, `HspTable` and the exceptions show."""
+"""The native module. `pylosat` is its public face; only `Hsp`, `HspTable`, `TableRow`,
+`TableRowText` and the exceptions show."""
 
 from collections.abc import Iterator
 from typing import Any, overload
@@ -185,7 +186,11 @@ class HspTable:
     HSP's row in a report, `report.bytes[report.spans[hsp.index]]`.
     """
 
-    def __new__(cls, ipc_stream: bytes) -> HspTable: ...
+    def __new__(
+        cls,
+        bytes: bytes,
+        subject_rows: list[tuple[int, float, float, int, float, float]] | None = None,
+    ) -> HspTable: ...
     @property
     def columns(self) -> list[str]: ...
     def __len__(self) -> int: ...
@@ -196,8 +201,73 @@ class HspTable:
     def __iter__(self) -> Iterator[Hsp]: ...
     def __arrow_c_stream__(self, requested_schema: object | None = None) -> object: ...
     def _query(self, q_idx: int) -> HspTable: ...
-    def _subjects(self) -> list[tuple[int, int, HspTable]]: ...
+    def _subjects(self) -> list[tuple[int, int, HspTable, TableRow | None]]: ...
     def _round(self, round: int) -> HspTable: ...
+
+class TableRow:
+    """A subject's row in NCBI's description table of a query (`SubjectHits.row`): the values of
+    its columns Max Score, Total Score, Query Cover, E value and Per. Ident, as NCBI's Web table
+    names them (`-outfmt 0 -sorthits` writes them as Score (Bits), Total Score, Query cover, E
+    Value and Max Ident, the identity as a whole number). `max_score`, `total_score`, `e_value`
+    and `percent_identity` are not rounded, `query_cover` is a whole percent (99 where the
+    rounded value is above 100)."""
+
+    def __new__(
+        cls,
+        max_score: float,
+        total_score: float,
+        query_cover: int,
+        e_value: float,
+        percent_identity: float,
+    ) -> TableRow: ...
+    @property
+    def max_score(self) -> float:
+        """The highest bit score of the subject's HSPs (0 where none is above 0)."""
+    @property
+    def total_score(self) -> float:
+        """The sum of the bit scores of the subject's HSPs."""
+    @property
+    def query_cover(self) -> int:
+        """The part of the query that the subject's HSPs cover together, in percent of the query
+        record's length (not of a `query_loc` range), rounded to a whole number; 99 where that
+        is above 100, as NCBI's table writes it."""
+    @property
+    def e_value(self) -> float:
+        """The E-value of the HSP of the highest bit score, the first of equals."""
+    @property
+    def percent_identity(self) -> float:
+        """The identity of that HSP in percent, not rounded."""
+    def text(self) -> TableRowText:
+        """The values as the engine writes them: the scores and the E-value as the table does,
+        the cover as `N%`, and the identity as NCBI's Web table does (two decimals and `%`)."""
+
+class TableRowText:
+    """The values of a `TableRow` as the engine writes them (`TableRow.text`)."""
+
+    def __new__(
+        cls,
+        max_score: str,
+        total_score: str,
+        query_cover: str,
+        e_value: str,
+        percent_identity: str,
+    ) -> TableRowText: ...
+    @property
+    def max_score(self) -> str:
+        """Max Score, as the table writes a bit score."""
+    @property
+    def total_score(self) -> str:
+        """Total Score, as the table writes a total bit score."""
+    @property
+    def query_cover(self) -> str:
+        """Query Cover: the whole number and `%`."""
+    @property
+    def e_value(self) -> str:
+        """E value, as the table writes an E-value."""
+    @property
+    def percent_identity(self) -> str:
+        """Per. Ident as NCBI's Web table writes it: two decimals and `%` (`-outfmt 0 -sorthits`
+        writes it as Max Ident, rounded to a whole number)."""
 
 class Batches:
     def __new__(
@@ -207,6 +277,7 @@ class Batches:
         query: tuple[bytes | str, str] | str | dict[str, str],
         subject: tuple[bytes | str | None, str],
         phi_pattern: bytes | None = None,
+        subject_rows: bool = False,
     ) -> Batches: ...
     @property
     def query_count(self) -> int: ...
@@ -234,6 +305,7 @@ def run(
     subject: tuple[bytes | str | None, str],
     formats: list[str],
     phi_pattern: bytes | None = None,
+    subject_rows: bool = False,
 ) -> tuple[
     list[tuple[str, bytes, list[slice | None], list[slice | None]]],
     HspTable,

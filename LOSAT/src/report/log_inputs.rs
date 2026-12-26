@@ -184,6 +184,96 @@ impl RunInputs {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3624-3627
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2492-2504
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3814-3822
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2871-2887
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:209-210
+/// Whether the search `program` with the arguments `args` stops at an error of its options before
+/// it reads any database, list or query file that they name (line WQA D35, row D35-ARGSTOP): its
+/// `-outfmt` is one that the early read of every search refuses
+/// (`blastinput::app::early_format_choice`, before every option handler); with
+/// `-import_search_strategy`, one that the formatting handler refuses, which
+/// `SetOptionsForSavedStrategy` runs after the query and `-out` and before the database arguments
+/// (`parse_formatting_string` and NCBI's checks of the running program,
+/// `formatting_handler_check`, as `import::handlers_before_database` runs them: blastn, blastp,
+/// blastx, tblastn, tblastx; review r1 M-2 of PR #2317); or its handler of the database arguments
+/// reads `-no_taxid_expansion` where a given argument excludes it
+/// (`DbFilterArgs::excluded_flag_read` with `-db`: `blastn -window_masker_taxid` with a taxid
+/// list), before it reads the list. Each is the predicate that the run raises its error from. Such
+/// a run reads its registry files, and with an import the strategy file and the queries that the
+/// import opens before the database arguments ([`collect_stopped_inputs`]). A run's read set is
+/// what it reads before its first stop: a `-logfile` that names any other file of its command line
+/// is the run's log, which NCBI makes, or opens to append where the file is there. The error goes
+/// into it where the program's run messages go there (`ncbi_environment::run_messages_follow_log`:
+/// TBLASTX, RPSBLAST, RPSTBLASTN); the other searches write it on the standard error and leave the
+/// log as it was.
+fn options_stop(program: &str, args: &Args) -> bool {
+    use crate::blastinput::app::{
+        early_format_choice, formatting_handler_check, parse_formatting_string, Program,
+    };
+    use crate::blastinput::db_filter::DbFilterArgs;
+    use crate::ncbi_app::args::NotConverted;
+    type FilterOf = fn(&Args) -> Result<DbFilterArgs, NotConverted>;
+    // The reader of the program's database filter options, which the check runs only where the
+    // answer needs it (`-db` given and no format error); and the running program of an import
+    // whose formatting handler comes before the database arguments: deltablast, psiblast,
+    // rpsblast and rpstblastn refuse `-import_search_strategy` at LOSAT's reader (NCBI's
+    // deltablast would run `SetOptions`' handlers, the database arguments first,
+    // deltablast_app.cpp:209-210).
+    let (filter_of, import_app): (Option<FilterOf>, Option<Program>) = match program {
+        "blastn" => (Some(DbFilterArgs::from_args), Some(Program::Blastn)),
+        "tblastn" => (Some(DbFilterArgs::from_args), Some(Program::Tblastn)),
+        "tblastx" => (Some(DbFilterArgs::from_args), Some(Program::Tblastx)),
+        "deltablast" => (Some(DbFilterArgs::from_args), None),
+        "blastp" => (
+            Some(DbFilterArgs::from_args_with_ipg),
+            Some(Program::Blastp),
+        ),
+        "blastx" => (
+            Some(DbFilterArgs::from_args_with_ipg),
+            Some(Program::Blastx),
+        ),
+        "psiblast" => (Some(DbFilterArgs::from_args_with_ipg), None),
+        "rpsblast" | "rpstblastn" => (None, None),
+        _ => return false,
+    };
+    let outfmt = args
+        .os_value("outfmt")
+        .map_or(&[][..], OsStr::as_encoded_bytes);
+    let format_stops = if args.given("import_search_strategy") {
+        import_app.is_some_and(|app| {
+            parse_formatting_string(outfmt)
+                .and_then(|choice| formatting_handler_check(&choice, app))
+                .is_err()
+        })
+    } else {
+        early_format_choice(outfmt, args.given("export_search_strategy")).is_err()
+    };
+    format_stops
+        || (args.given("db")
+            && filter_of
+                .is_some_and(|read| read(args).is_ok_and(|filter| filter.excluded_flag_read())))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3810-3820
+/// The files that a run stopping at its options ([`options_stop`]) has read besides its registry
+/// files: with an import, the strategy file and the queries that the import opens before the
+/// database arguments (`import::before_database`: the strategy's, else `-query`), as the run's
+/// other reads record them (`import::kept_input`); without one, none.
+fn collect_stopped_inputs(args: &Args, supplied: Supplied<'_>, inputs: &mut RunInputs) {
+    if !args.given("import_search_strategy") {
+        return;
+    }
+    for name in ["import_search_strategy", "query"] {
+        if args.given(name) && !supplied.in_memory.contains(&name) {
+            if let Some(value) = args.os_value(name) {
+                push_non_stdin_file(&mut inputs.files, value);
+            }
+        }
+    }
+}
+
 /// What the run of `program` with `words` can open of the files of its databases and of the
 /// taxonomy files beside them: what the program opens ([`DbUse::of_program`]: a search, a tool
 /// that reads the sequences in OID order, makeblastdb's copy, any other tool) and what its options
@@ -412,7 +502,9 @@ fn disk_log_candidates(program: &str, raw_name: &OsStr) -> Vec<PathBuf> {
 /// accept (an argument error, such as an `fPreOpen` key whose file the run's files `files` do not
 /// open, `-h`, `-help`: `ncbi_app::args::Reading::checked`) and `-dryrun`
 /// of a program whose `DryRun` reads nothing (`ncbi_environment::dry_run_reads_inputs`), so only
-/// the registry inputs recorded by `start` apply there too.
+/// the registry inputs recorded by `start` apply there too. A search that stops at an error of its
+/// options before it reads what they name ([`options_stop`]) adds what it read before the stop
+/// alone ([`collect_stopped_inputs`]).
 pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
     program: &str,
     words: &[S],
@@ -442,7 +534,10 @@ pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
     let Some(reading) = program_reading(program, &read, files) else {
         return inputs;
     };
-    if let Some(args) = reading.checked(files) {
+    let checked = reading.checked(files);
+    if let Some(args) = checked.filter(|args| options_stop(program, args)) {
+        collect_stopped_inputs(args, supplied, &mut inputs);
+    } else if let Some(args) = checked {
         // The run's use reads the options that the run reads (line WQA D35: a run that ends before
         // its reader looks for no taxonomy file).
         let (run_use, lookups) = db_use(program, words);
@@ -1731,14 +1826,14 @@ struct EntryArgs<'a> {
 
 impl EntryArgs<'_> {
     /// `db_use` with the ids of the run's `-entry_batch` read (`DbUse::with_entry_batch`): their
-    /// kinds (`blastdbcmd::entry_batch_kinds`, the check's one reader of the batch), every kind
-    /// where the run names no batch file.
+    /// lookups (`blastdbcmd::entry_batch_lookups`, the check's one reader of the batch), every
+    /// kind where the run names no batch file.
     fn batch_use(self, db_use: DbUse) -> DbUse {
-        let kinds = self.batch.map_or(
-            crate::blastdbcmd::EntryKinds::ALL,
-            crate::blastdbcmd::entry_batch_kinds,
+        let lookups = self.batch.map_or(
+            crate::blastdbcmd::EntryLookups::ALL,
+            crate::blastdbcmd::entry_batch_lookups,
         );
-        db_use.with_entry_batch(kinds)
+        db_use.with_entry_batch(lookups)
     }
 }
 

@@ -149,8 +149,9 @@ pub fn xml_subject_names_of(
 
 /// The `Iteration_message` of a query (data4xmlformat.cpp:156-169), or `None` when empty.
 /// `query_id` is the id that NCBI's warnings carry (`report::query_warnings::warning_query_id`),
-/// `warnings` the query's warning messages (any order; sorted and without repeats as NCBI keeps
-/// them) and `has_hits` whether the query has Seq-aligns.
+/// `warnings` the query's warning messages (in any order, but those of a query read past its
+/// earlier record's end in NCBI's: `sorted_query_messages`) and `has_hits` whether the query has
+/// Seq-aligns.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:156-169
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:258-293

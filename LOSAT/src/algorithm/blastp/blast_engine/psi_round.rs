@@ -921,6 +921,7 @@ fn round_reports<'r>(
         last_call: false,
         psi_round: Some(io),
         stopped_pssms: None,
+        searched: None,
         query_scopes: batches
             .query_scopes
             .as_ref()
@@ -1610,6 +1611,7 @@ impl DomainCall<'_> {
             last_call: false,
             psi_round: None,
             stopped_pssms: None,
+            searched: None,
             query_scopes: batches
                 .query_scopes
                 .as_ref()

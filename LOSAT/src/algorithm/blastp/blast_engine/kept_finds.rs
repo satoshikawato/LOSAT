@@ -1,0 +1,521 @@
+//! The search of a run whose reports may tell how NCBI reads a later batch's query
+//! (`query_batch::KeptFind`: outfmt 5 of a database search under `-parse_deflines`), before any
+//! report is written: which finds they tell, and the run's hits as its batches are then read
+//! ([`Settling::settle`], [`SettledRun`]).
+//!
+//! NCBI searches and reports one batch after the other, so such a batch is searched once, as the
+//! reports before it have it. LOSAT searches all batches together: here those that the run reads
+//! without a find, and with them every batch that the finds which the reports may tell
+//! (`QueryScopes::finds_to_expect`) give other letters. The checks of the reports
+//! (`resolve_seen_queries`) then walk the batches as read, each with the hits of the searched batch
+//! of its letters, until they tell the finds that the batches were read with. A walk reads one more
+//! batch as NCBI does than the walk before it at least, so the walks end. A batch is the unit, as
+//! the redo and the query split read all of a batch's queries.
+//!
+//! So a run is searched once, whatever its number of such queries, but where a batch is read in a
+//! way that nothing told before the walk (some of its queries by a find, others not; one of three
+//! or more records of one accession), or where a batch's search fails: then the batches that were
+//! not searched as read are searched together with the others, once more.
+//!
+//! No NCBI counterpart.
+
+use rustc_hash::FxHashMap;
+
+use super::{
+    call_setup, database, resolve_seen_queries, search_call, seq_range, set_call_searched,
+    x_lookup_ahead, BlastpHitList, BlastpRanges, BlastpReports, BlastpSubjectSource, FastaRecord,
+    ReportOutputs, ResolvedBlastpArgs, Result, RunQueries, RunReader, RunRecords, SearchedCall,
+    SubjectSet,
+};
+use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink};
+use crate::blastinput::query_batch::KeptFind;
+use crate::utils::threading::SearchPool;
+
+/// What [`Settling::settle`] found of a run.
+pub(super) struct SettledRun {
+    /// The finds by which NCBI reads the run's batches; where a batch's search fails, those of the
+    /// batches before it, whose failure the run's own search meets again.
+    pub(super) finds: Vec<KeptFind>,
+    /// The search of the run read by them, for its report call (`BlastpReports::searched`);
+    /// `None`: the call searches the run itself.
+    pub(super) searched: Option<SearchedCall<'static>>,
+}
+
+/// What each reading and search of the run takes.
+pub(super) struct Settling<'r> {
+    pub(super) args: &'r ResolvedBlastpArgs,
+    pub(super) subjects: &'r SubjectSet<'r>,
+    pub(super) database: &'r database::BlastpDatabase,
+    pub(super) subject_label: &'r str,
+}
+
+/// The batches searched together ([`Settling::search`]).
+struct Together {
+    records: Vec<FastaRecord>,
+    /// The letters that each record counts, so that the call's batches are these.
+    lengths: Vec<usize>,
+    /// Of each batch, its first record and the searched query of the run that its batch starts at.
+    starts: Vec<(usize, usize)>,
+    /// The first record of the batch of these letters (`batch_letters`).
+    by_batch: FxHashMap<Vec<u8>, usize>,
+    /// The first record of these letters.
+    by_query: FxHashMap<Vec<u8>, usize>,
+}
+
+/// The letters of the queries of a batch, in order.
+fn batch_letters(queries: &[FastaRecord]) -> Vec<u8> {
+    let mut letters = Vec::with_capacity(queries.iter().map(|query| query.seq().len() + 1).sum());
+    for query in queries {
+        letters.extend_from_slice(query.seq());
+        letters.push(0);
+    }
+    letters
+}
+
+impl Together {
+    /// The batches of `base` that start before `limit`, and those of `ahead` that start after
+    /// `sure` (up to which `base` is read as NCBI reads it) with other letters; `batch_size`: the
+    /// call's.
+    fn of(
+        (base, ahead): (&RunQueries<'_>, &RunQueries<'_>),
+        (sure, limit): (usize, usize),
+        batch_size: u32,
+    ) -> Self {
+        let mut together = Self {
+            records: Vec::new(),
+            lengths: Vec::new(),
+            starts: Vec::new(),
+            by_batch: FxHashMap::default(),
+            by_query: FxHashMap::default(),
+        };
+        for (_, start) in base.batches.starts.iter().filter(|start| start.1 < limit) {
+            together.add(base, *start, batch_size);
+        }
+        for (_, start) in ahead.batches.starts.iter() {
+            let queries = &ahead.searched()[ahead.batches.searched_span(*start)];
+            if (sure + 1..limit).contains(start)
+                && !together.by_batch.contains_key(&batch_letters(queries))
+            {
+                together.add(ahead, *start, batch_size);
+            }
+        }
+        together
+    }
+
+    fn add(&mut self, run: &RunQueries<'_>, start: usize, batch_size: u32) {
+        let queries = &run.searched()[run.batches.searched_span(start)];
+        let first = self.records.len();
+        self.starts.push((first, start));
+        (self.by_batch.entry(batch_letters(queries))).or_insert(first);
+        for (place, query) in queries.iter().enumerate() {
+            if !self.by_query.contains_key(query.seq()) {
+                self.by_query.insert(query.seq().to_vec(), first + place);
+            }
+            let ends = place + 1 == queries.len();
+            self.lengths
+                .push(if ends { batch_size as usize } else { 0 });
+            self.records.push(query.clone());
+        }
+    }
+
+    /// The run's batch of the record `record`, by its first searched query.
+    fn run_start(&self, record: usize) -> usize {
+        let after = self.starts.partition_point(|&(first, _)| first <= record);
+        self.starts[after.saturating_sub(1)].1
+    }
+
+    /// Of each searched query of `run` before `limit`, the record searched for it: that of its
+    /// place in the batch of its batch's letters, else (`None` where there is none) one of its own
+    /// letters, whose hits tell as well as any before the batch is searched. And the first query
+    /// of the first batch that was not searched, or the end.
+    fn homes(&self, run: &RunQueries<'_>, limit: usize) -> (Vec<Option<usize>>, usize) {
+        let mut homes = Vec::new();
+        let mut unsearched = None;
+        for &(_, start) in run.batches.starts.iter().filter(|start| start.1 < limit) {
+            let queries = &run.searched()[run.batches.searched_span(start)];
+            match self.by_batch.get(&batch_letters(queries)) {
+                Some(&first) => homes.extend((first..first + queries.len()).map(Some)),
+                None => {
+                    unsearched.get_or_insert(start);
+                    homes.extend(
+                        (queries.iter()).map(|query| self.by_query.get(query.seq()).copied()),
+                    );
+                }
+            }
+        }
+        let end = unsearched.unwrap_or(homes.len());
+        (homes, end)
+    }
+}
+
+/// The hit lists of the queries whose records are `homes`, of the records' lists `lists`: the first
+/// query of a record takes its list, a later one a copy. And by record, the query that took it.
+fn lent_lists(
+    lists: &mut [Option<BlastpHitList>],
+    homes: &[Option<usize>],
+) -> (Vec<Option<BlastpHitList>>, Vec<Option<usize>>) {
+    let mut takers = vec![None; lists.len()];
+    let mut lent: Vec<Option<BlastpHitList>> = Vec::with_capacity(homes.len());
+    for (query, home) in homes.iter().enumerate() {
+        let list = home.and_then(|home| match takers[home] {
+            Some(taker) => {
+                let taken: &Option<BlastpHitList> = &lent[taker];
+                taken.clone()
+            }
+            None => {
+                takers[home] = Some(query);
+                lists[home].take()
+            }
+        });
+        lent.push(list);
+    }
+    (lent, takers)
+}
+
+impl Settling<'_> {
+    /// Settles the run read without a find as `base` (`reader`), whose reports may tell the finds
+    /// `expected`, for the formats of `outputs`, to which nothing is written.
+    pub(super) fn settle<'q>(
+        &self,
+        reader: &mut RunReader<'q>,
+        base: RunQueries<'q>,
+        expected: &[KeptFind],
+        outputs: &mut ReportOutputs<'_>,
+        pool: &SearchPool<'_>,
+    ) -> Result<SettledRun> {
+        reader.finds_ahead = true;
+        let settled = self.settle_read(reader, base, expected, outputs, pool);
+        reader.finds_ahead = false;
+        // The run's own reads write the texts of its reads.
+        self.database.restart_taxonomy();
+        settled
+    }
+
+    fn settle_read<'q>(
+        &self,
+        reader: &mut RunReader<'q>,
+        mut base: RunQueries<'q>,
+        expected: &[KeptFind],
+        outputs: &mut ReportOutputs<'_>,
+        pool: &SearchPool<'_>,
+    ) -> Result<SettledRun> {
+        let batch_size = self.args.query_batch_size()?;
+        let ahead = self.read(reader, expected, outputs);
+        // The finds that `base` is read with. The batches up to that of the searched query `sure`
+        // are read in it as NCBI reads them; those from `limit` on wait, as one of them fails.
+        let mut finds: Vec<KeptFind> = Vec::new();
+        let mut sure = 0;
+        let mut limit = usize::MAX;
+        loop {
+            let together = Together::of((&base, &ahead), (sure, limit), batch_size);
+            let mut call = match self.search(&together, outputs, pool) {
+                Ok(call) => call,
+                Err(error) => {
+                    let failed = error
+                        .downcast_ref::<crate::blastinput::app::ErrorAfterBatchReports>()
+                        .and_then(|failure| failure.query)
+                        .map(|query| together.run_start(query));
+                    match failed {
+                        Some(start) if start > sure => {
+                            limit = start;
+                            continue;
+                        }
+                        // The run's own search fails so.
+                        _ => {
+                            return Ok(SettledRun {
+                                finds,
+                                searched: None,
+                            })
+                        }
+                    }
+                }
+            };
+            let (homes, end) = loop {
+                let (homes, end) = together.homes(&base, limit);
+                let told = self.told(&mut call, &homes, &base, batch_size, outputs);
+                let scopes = base.batches.query_scopes.as_ref();
+                if scopes.is_none_or(|scopes| scopes.reads_by(&told)) {
+                    break (homes, end);
+                }
+                finds = told;
+                base = self.read(reader, &finds, outputs);
+            };
+            if end == base.batches.searched_done {
+                // PHI-BLAST's and RPS-BLAST's calls hold more of each query, and the warning of a
+                // header's UTF8String is of the query that read it first: those runs are searched
+                // once more.
+                let held = call.phi_call.is_none()
+                    && self.args.rps_search.is_none()
+                    && call.utf8.read().is_none()
+                    && !self.database.utf8_seen();
+                let searched = held.then(|| call.of_queries(&homes, base.searched()));
+                return Ok(SettledRun { finds, searched });
+            }
+            // The batch at `end` is read as NCBI reads it now: searched so, or with the batches
+            // from the failed one on.
+            sure = end;
+            limit = usize::MAX;
+        }
+    }
+
+    /// The run read with the finds `finds`.
+    fn read<'q>(
+        &self,
+        reader: &mut RunReader<'q>,
+        finds: &[KeptFind],
+        outputs: &mut ReportOutputs<'_>,
+    ) -> RunQueries<'q> {
+        let mut args = self.args.clone();
+        reader.read(
+            &mut args,
+            (self.subjects, Some(self.database)),
+            outputs,
+            finds,
+        )
+    }
+
+    /// The search of `together` for the formats of `outputs`, without a report.
+    fn search(
+        &self,
+        together: &Together,
+        outputs: &ReportOutputs<'_>,
+        pool: &SearchPool<'_>,
+    ) -> Result<SearchedCall<'static>> {
+        let records = together.records.as_slice();
+        let input = seq_range::QueryInput {
+            input_lengths: together.lengths.clone(),
+            ..seq_range::QueryInput::whole(records)
+        };
+        let ranges = BlastpRanges::searched(records, &input, &self.subjects.placements, 0);
+        let reports = BlastpReports {
+            x_plan_blocks: true,
+            ..BlastpReports::prelim_only(true)
+        };
+        let mut unread: Vec<std::io::Sink> = Vec::new();
+        unread.resize_with(outputs.formats.len(), std::io::sink);
+        let mut unread_posts = std::io::sink();
+        let mut silent = ReportOutputs {
+            formats: (outputs.formats.iter().zip(&mut unread))
+                .map(|(format, sink)| FormatOutput {
+                    outfmt: format.outfmt,
+                    sink: OutputSink::Writer(sink),
+                    refusal: FormatRefusal::default(),
+                })
+                .collect(),
+            diagnostics: &mut unread_posts,
+            later_warnings: None,
+            hits: None,
+            observer: None,
+            other_outfmts: outputs.other_outfmts,
+            html_posts: None,
+        };
+        let call = search_call(
+            self.args.clone(),
+            records,
+            BlastpSubjectSource::Database(self.database),
+            self.subject_label,
+            &mut silent,
+            pool,
+            None,
+            &ranges,
+            &reports,
+            x_lookup_ahead::XAheadBlock::none(),
+        )?;
+        call.map(SearchedCall::detached)
+            .ok_or_else(|| anyhow::anyhow!("LOSAT internal error: a search gave no hit lists"))
+    }
+
+    /// The finds that the reports of `run` tell of the batches of the queries `homes`, whose hits
+    /// are those of their records in `call`, up to the first that LOSAT refuses.
+    fn told(
+        &self,
+        call: &mut SearchedCall<'_>,
+        homes: &[Option<usize>],
+        run: &RunQueries<'_>,
+        batch_size: u32,
+        outputs: &ReportOutputs<'_>,
+    ) -> Vec<KeptFind> {
+        let (Some(listed), Some(held)) = (call.listed_subjects.as_ref(), call.titles.take()) else {
+            return Vec::new();
+        };
+        let queries = &run.searched()[..homes.len()];
+        let input = run.input.first_queries(queries.len(), queries.len());
+        let query_batches = input.batches(batch_size);
+        let ranges = BlastpRanges::searched(queries, &input, &self.subjects.placements, 0);
+        let archive_queries = RunRecords::archive_queries(self.args.app, queries, &run.batches);
+        let records = RunRecords::of_run(&[], archive_queries, outputs);
+        let reports = BlastpReports {
+            last_call: true,
+            query_scopes: (run.batches.query_scopes.as_ref()).map(|scopes| scopes.numbered_from(0)),
+            run_batches: Some(&run.batches),
+            record_hits: Some(&records),
+            ..BlastpReports::prelim_only(true)
+        };
+        let batch_scopes = super::report_prep::BatchScopes {
+            args: self.args,
+            reports: &reports,
+            ranges: &ranges,
+            query_batches: &query_batches,
+            xml: true,
+        };
+        let limit =
+            reports.prefetch_limit(crate::algorithm::common::database::prefetch_seqs_limit());
+        let mut titles = held.listed(listed, self.database);
+        let seen = titles.seen_state();
+        let (mut hit_lists, takers) = lent_lists(&mut call.hit_lists, homes);
+        let mut refusals = crate::report::query_bioseq::HeldRefusals::of(&outputs.formats);
+        // A refusal is the run's own check's, which meets it again.
+        let _ = resolve_seen_queries(
+            (Some(&mut titles), Some(self.database)),
+            &hit_lists,
+            queries,
+            self.args,
+            (&call.requested_formats, &mut refusals),
+            (batch_scopes, limit),
+            (true, self.database.loads_write_texts()),
+        );
+        titles.restore_seen(seen);
+        call.titles = Some(titles.held());
+        for (home, taker) in takers.into_iter().enumerate() {
+            if let Some(taker) = taker {
+                call.hit_lists[home] = hit_lists[taker].take();
+            }
+        }
+        records.take_finds_kept()
+    }
+}
+
+impl SearchedCall<'_> {
+    /// The call without its borrows, of a database search (no subject set).
+    fn detached(self) -> SearchedCall<'static> {
+        SearchedCall {
+            args: self.args,
+            requested_formats: self.requested_formats,
+            query_ids: self.query_ids,
+            query_titles: self.query_titles,
+            query_lengths: self.query_lengths,
+            query_frames: std::borrow::Cow::Owned(self.query_frames.into_owned()),
+            subject_set: std::borrow::Cow::Owned(self.subject_set.into_owned()),
+            x_meta: None,
+            subject_titles: std::borrow::Cow::Owned(self.subject_titles.into_owned()),
+            gapped_params: self.gapped_params,
+            gapped_gumbel: self.gapped_gumbel,
+            contexts: self.contexts,
+            query_batches: self.query_batches,
+            query_valid: self.query_valid,
+            query_batch_skipped: self.query_batch_skipped,
+            total_db_len: self.total_db_len,
+            rps_units: None,
+            search_spaces: self.search_spaces,
+            exact_search_spaces: self.exact_search_spaces,
+            rps_gapped_k: self.rps_gapped_k,
+            rps_multi_volume: self.rps_multi_volume,
+            rps_unlisted: self.rps_unlisted,
+            phi_call: self.phi_call,
+            hit_lists: self.hit_lists,
+            listed_subjects: self.listed_subjects,
+            titles: self.titles,
+            utf8: self.utf8,
+            timing: self.timing,
+            timing_enabled: self.timing_enabled,
+            kappa_range_counters_enabled: self.kappa_range_counters_enabled,
+            t_total: self.t_total,
+            t_search: self.t_search,
+            final_traceback_start: self.final_traceback_start,
+        }
+    }
+}
+
+impl SearchedCall<'static> {
+    /// The call of the queries `queries`, each with what the search made of its record in `homes`
+    /// (every query has one; no PHI-BLAST or RPS-BLAST search).
+    fn of_queries(mut self, homes: &[Option<usize>], queries: &[FastaRecord]) -> Self {
+        let homes_of = |query: usize| homes[query].expect("each batch was searched");
+        let (mut hit_lists, _) = lent_lists(&mut self.hit_lists, homes);
+        for (query, list) in hit_lists.iter_mut().enumerate() {
+            if let Some(list) = list {
+                let length = queries[query].seq().len();
+                super::super::query_split::rebase_hit_list(list, query as u32, 0, length);
+            }
+        }
+        self.hit_lists = hit_lists;
+        let picked = 0..homes.len();
+        // A protein query has one context, its index; its place in the concatenated queries is the
+        // letters and the sentinels before it.
+        let mut base = 0;
+        let contexts = (picked.clone()).map(|query| {
+            let mut context = self.contexts[homes_of(query)].clone();
+            context.q_idx = query as u32;
+            context.frame_base = base;
+            base += context.aa_len as i32 + 1;
+            context
+        });
+        self.contexts = contexts.collect();
+        let frames = (picked.clone()).map(|query| self.query_frames[homes_of(query)].clone());
+        self.query_frames = std::borrow::Cow::Owned(frames.collect());
+        self.query_valid = (picked.clone())
+            .map(|query| self.query_valid[homes_of(query)])
+            .collect();
+        self.search_spaces = (picked.clone())
+            .map(|query| self.search_spaces[homes_of(query)])
+            .collect();
+        self.exact_search_spaces = picked
+            .map(|query| self.exact_search_spaces[homes_of(query)])
+            .collect();
+        self
+    }
+
+    /// The search of a report call ([`SettledRun::searched`]) as `search_call` gives it: with the
+    /// call's `args`, the names of its queries `query_records`, its batches (`ranges`), the space
+    /// of its search strategy requests (`reports`) and its reads of the definition lines.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn of_call(
+        mut self,
+        args: ResolvedBlastpArgs,
+        query_records: &[FastaRecord],
+        database: Option<&database::BlastpDatabase>,
+        ranges: &BlastpRanges<'_>,
+        reports: &BlastpReports<'_>,
+    ) -> Result<Self> {
+        let call_setup::BlastpQueryMeta {
+            query_ids,
+            query_titles,
+            query_lengths,
+        } = call_setup::query_meta(query_records);
+        self.query_ids = query_ids;
+        self.query_titles = query_titles;
+        self.query_lengths = query_lengths;
+        self.query_batches = ranges.query_input.batches(args.query_batch_size()?);
+        self.query_batch_skipped =
+            call_setup::batches_skipped(&self.query_batches, &self.query_valid);
+        if let Some(call) = reports.call_requests {
+            set_call_searched(
+                call,
+                &args,
+                (None, None),
+                &self.contexts,
+                &self.gapped_params,
+                (&self.query_valid, &self.query_batch_skipped),
+                (&self.exact_search_spaces, &self.search_spaces),
+            )?;
+        }
+        let reads = database::CallTitles::new(database, &self.query_batches);
+        let titles = reads
+            .titles(
+                self.listed_subjects.as_ref(),
+                &self.hit_lists,
+                database::x_bp_listed_lean(),
+            )?
+            .map(database::ListedTitles::held);
+        let utf8 = reads.into_held();
+        self.titles = titles;
+        self.utf8 = utf8;
+        self.args = args;
+        Ok(self)
+    }
+}
+
+#[cfg(test)]
+#[path = "kept_finds_tests.rs"]
+mod tests;

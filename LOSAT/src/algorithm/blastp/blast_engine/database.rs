@@ -174,7 +174,7 @@ impl BlastpDatabase {
     /// that a read posts or noted (`SeqDb::scope_utf8_seen`, `SeqDb::utf8_posted`): (d) of the
     /// check of `archive_reads`.
     pub(super) fn loads_may_post(&self) -> bool {
-        self.loads_write_texts() || self.db.scope_utf8_seen() || self.db.utf8_posted()
+        self.loads_write_texts() || self.utf8_seen()
     }
 
     /// NCBI's posts of the titles that the failed batch of `failure` read where it made its
@@ -198,11 +198,10 @@ impl BlastpDatabase {
         self.db.restart_header_reads();
     }
 
-    /// Whether the run may have written what `restart_taxonomy` gives back, so that a search again
-    /// after it could write it again: the taxonomy database's texts, the warning of a UTF8String
-    /// header or the posts of a title.
-    pub(super) fn texts_begun(&self) -> bool {
-        self.loads_may_post() || self.db.replaced_titles()
+    /// Whether a read of the run met or posted a UTF8String header (`SeqDb::scope_utf8_seen`,
+    /// `SeqDb::utf8_posted`).
+    pub(super) fn utf8_seen(&self) -> bool {
+        self.db.scope_utf8_seen() || self.db.utf8_posted()
     }
 
     /// Whether the database may hold a sequence with the Seq-id `id`: `false` where its lookup of

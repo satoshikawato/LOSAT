@@ -2980,7 +2980,7 @@ impl QueryHandles {
     /// The record of the table of other handles that holds the handle whose form is `form`: of
     /// the entries under the form's key (`others`, then `collided`, in the order added) the one
     /// whose form it is, as a key is only a hash of the form.
-    pub(crate) fn other(&self, form: &[u8]) -> Option<usize> {
+    fn other(&self, form: &[u8]) -> Option<usize> {
         let key = (self.key_of)(form);
         let &first = self.others.get(&key)?;
         std::iter::once(first)

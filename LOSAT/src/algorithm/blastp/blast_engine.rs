@@ -151,6 +151,9 @@ mod report_prep;
 // The reports of a call's final hits, one function per arm of the loop over the formats
 // (`run_call`).
 mod report_write;
+// The search of a run whose reports may tell how NCBI reads a later batch's query, before any
+// report is written (`search_batches_read`).
+mod kept_finds;
 // An ungapped HSP of length 0 in the final hit lists: outfmt 1 to 4's refusal and `-subject`'s
 // exception (`run_call`).
 mod empty_alignments;
@@ -7090,12 +7093,16 @@ impl RunQueries<'_> {
 /// The reader of a run's query batches (`search_after_formatter`) from its records `records`:
 /// `reading`, how their reading ended, and the query batch size. It reads them once more where a
 /// batch's report told a find by which NCBI reads a later batch's query
-/// (`query_batch::KeptFind`): between two parts of the run (`RunPart`), or two batches of
-/// psiblast's and deltablast's rounds (`psi_round::search_rounds`).
+/// (`query_batch::KeptFind`): before the search of all batches (`kept_finds::Settling`), or between
+/// two batches of psiblast's and deltablast's rounds (`psi_round::search_rounds`).
 struct RunReader<'r> {
     records: &'r [FastaRecord],
     reading: QueryReading,
     batch_size: u32,
+    /// Whether the finds of a reading are those that a walk of all batches told before, which the
+    /// next has to tell again (`QueryScopes::keep_finds_ahead`): while a run is settled
+    /// (`kept_finds::Settling`).
+    finds_ahead: bool,
 }
 
 impl<'r> RunReader<'r> {
@@ -7129,7 +7136,10 @@ impl<'r> RunReader<'r> {
         };
         let mut query_scopes = blastp_query_scopes(args, query_records, outputs, database);
         if let Some(scopes) = query_scopes.as_mut() {
-            scopes.keep_finds(finds.to_vec());
+            match self.finds_ahead {
+                true => scopes.keep_finds_ahead(finds.to_vec()),
+                false => scopes.keep_finds(finds.to_vec()),
+            }
         }
         let batches = match args.app {
             // NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:158-159
@@ -7928,7 +7938,7 @@ fn blastp_query_scopes(
             .with_xml_matrix_failure(blastp_xml_matrix_failure(args, outputs, database.is_some()))
             .with_batch_starts(database.is_some())
             // A search of outfmt 5 alone reads a later batch by the finds of the reports before it
-            // (`RunPart`, `psi_round::search_rounds`).
+            // (`kept_finds::Settling`, `psi_round::search_rounds`).
             .with_finds_kept(
                 database.is_some()
                     && !crate::blastinput::query_batch::outfmts_have_both_spans(
@@ -8194,12 +8204,12 @@ fn write_prolog(
 }
 
 /// The search after its prologs (`write_prolog`), of the queries `query_records` (read after them
-/// by the command line, before its formatter by `search`'s callers), part by part (`RunPart`): the
-/// query batches (`RunReader::read`), the search of the part's batches that NCBI searches and
-/// their reports (`search_batches_read`). A run is one part but where the report of a batch may
-/// tell how NCBI reads a later batch's query (`query_batch::KeptFind`; outfmt 5 of a database
-/// search under `-parse_deflines`): such a query starts a part, whose batches are read by the finds
-/// of the parts before. Each batch is searched once, and each part ends past the one before it.
+/// by the command line, before its formatter by `search`'s callers): the query batches
+/// (`RunReader::read`), the search of the batches that NCBI searches and their reports
+/// (`search_batches_read`). Where the report of a batch may tell how NCBI reads a later batch's
+/// query (`query_batch::KeptFind`; outfmt 5 of a database search under `-parse_deflines`), the
+/// batches are read again by the finds that the reports tell, which `kept_finds::Settling` settles
+/// with the search.
 #[allow(clippy::too_many_arguments)]
 fn search_after_formatter(
     args: ResolvedBlastpArgs,
@@ -8216,14 +8226,14 @@ fn search_after_formatter(
         records: query_records,
         reading,
         batch_size: formatter.batch_size,
+        finds_ahead: false,
     };
-    let mut part = RunPart::default();
-    let mut search = |args: ResolvedBlastpArgs, part: &mut RunPart| {
+    let mut search = |args: ResolvedBlastpArgs, settled: Option<kept_finds::SettledRun>| {
         search_batches_read(
             args,
             subject_source,
             &mut reader,
-            part,
+            settled,
             subjects,
             database,
             subject_label,
@@ -8231,82 +8241,40 @@ fn search_after_formatter(
         )
     };
     // Only a database search under `-parse_deflines` keeps finds (`QueryScopes::with_finds_kept`).
-    if database.is_some() && args.parse_deflines {
-        let searched = loop {
-            match search(args.clone(), &mut part) {
-                Ok(true) => {}
-                done => break done.map(|_| ()),
-            }
-        };
-        std::mem::take(&mut part.joined).hand_over(outputs);
-        return searched;
+    if database.is_none() || !args.parse_deflines {
+        return search(args, None).map(|_| ());
     }
-    search(args, &mut part).map(|_| ())
-}
-
-/// The part of a run that `search_batches_read` searches next (`search_after_formatter`), with what
-/// the parts before it left.
-#[derive(Default)]
-struct RunPart {
-    /// The part's first searched query, a batch's first.
-    start: usize,
-    /// The finds that the reports of the parts before told (`query_batch::KeptFind`).
-    finds: Vec<crate::blastinput::query_batch::KeptFind>,
-    /// The run's records across its calls, made with its first part.
-    records: Option<RunRecords>,
-    /// The hit lists of a run of several parts, for the caller's receivers.
-    joined: crate::api::joined_records::JoinedRecords,
-}
-
-impl RunPart {
-    /// The searched query at which the part ends, of the `batches` read by its finds: before the
-    /// first batch after the part's first whose reading a report of the part may still tell
-    /// (`QueryScopes::reading_told_at`), else the run's last. A sequence of `database` is found
-    /// for an id only where the database holds the id. A part after the first is one batch where
-    /// the run may have written what a batch's search again would write again
-    /// (`BlastpDatabase::texts_begun`).
-    fn end(
-        &self,
-        batches: &crate::blastinput::query_batch::QueryBatches,
-        query_records: &[FastaRecord],
-        database: Option<&database::BlastpDatabase>,
-    ) -> usize {
-        let done = batches.searched_done;
-        let (Some(scopes), Some(database)) = (batches.query_scopes.as_ref(), database) else {
-            return done;
-        };
-        if !scopes.may_keep_finds() {
-            return done;
-        }
-        if self.start > 0 && database.texts_begun() {
-            return batches.searched_span(self.start).end.min(done);
-        }
-        scopes
-            .reading_told_at(self.start, query_records, |id| database.may_hold(id))
-            .map_or(done, |end| end.min(done))
+    match search(args.clone(), None)? {
+        Some(settled) => search(args, Some(settled)).map(|_| ()),
+        None => Ok(()),
     }
 }
 
-/// `search_after_formatter` of the part `part` of the batches that `reader` reads with its finds:
-/// whether another part follows, as which `part` then stands.
+/// `search_after_formatter` of the batches that `reader` reads with the finds of `settled`; without
+/// it, of those read without a find, or, where their reports may tell one, the run settled for a
+/// second call (`kept_finds::Settling`; nothing is searched for a report then).
 #[allow(clippy::too_many_arguments)]
 fn search_batches_read(
     mut args: ResolvedBlastpArgs,
     subject_source: BlastpSubjectSource<'_>,
     reader: &mut RunReader<'_>,
-    part: &mut RunPart,
+    settled: Option<kept_finds::SettledRun>,
     subjects: &SubjectSet<'_>,
     database: Option<&database::BlastpDatabase>,
     subject_label: &str,
     outputs: &mut ReportOutputs<'_>,
-) -> Result<bool> {
+) -> Result<Option<kept_finds::SettledRun>> {
+    let first_reading = settled.is_none();
+    let (finds, searched) = settled.map_or_else(Default::default, |settled| {
+        (settled.finds, settled.searched)
+    });
     let batch_size = reader.batch_size;
     let RunQueries {
         records,
         cut,
         input: query_input,
         batches,
-    } = reader.read(&mut args, (subjects, database), outputs, &part.finds);
+    } = reader.read(&mut args, (subjects, database), outputs, &finds);
     // Whether the run holds NCBI's view of a query that it reads as an earlier record.
     let has_views = matches!(records, std::borrow::Cow::Owned(_));
     let query_records: &[FastaRecord] = &records;
@@ -8355,17 +8323,40 @@ fn search_batches_read(
             subject_label,
             outputs,
         )?;
-        return Ok(false);
+        return Ok(None);
     }
-    let start = part.start;
-    let part_end = part.end(&batches, query_records, database);
-    let goes_on = part_end < batches.searched_done;
-    // The records of a run of several parts (`JoinedRecords`).
-    let joined = std::sync::Mutex::new((start > 0 || goes_on).then_some(&mut part.joined));
+    if let Some(database) = database.filter(|_| first_reading) {
+        let expected = batches
+            .query_scopes
+            .as_ref()
+            .map_or_else(Vec::new, |scopes| {
+                scopes.finds_to_expect(query_records, |id| database.may_hold(id))
+            });
+        if !expected.is_empty() {
+            let settling = kept_finds::Settling {
+                args: &args,
+                subjects,
+                database,
+                subject_label,
+            };
+            let run = RunQueries {
+                records,
+                cut,
+                input: query_input,
+                batches,
+            };
+            return crate::utils::threading::with_search_pool(args.num_threads, "blastp", |pool| {
+                settling.settle(reader, run, &expected, outputs, pool)
+            })
+            .map(Some);
+        }
+    }
+    // The search that settled the run, for its first report call.
+    let searched = std::sync::Mutex::new(searched);
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:294-295
     // A run that stops at a query batch writes the reports of the batches before it
     // without the epilog.
-    let epilog = batches.stop.is_none() && !goes_on;
+    let epilog = batches.stop.is_none();
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:274
     // IDENTITY's reset of the composition mode (`ResolvedBlastpArgs::identity_cbs_reset`) writes
     // through the options memento into the options that every query batch reuses: the first
@@ -8381,12 +8372,9 @@ fn search_batches_read(
     // and the archive's listing of the records, made before the search
     // (`RunRecords::archive_queries`: the query records whose handles its lookups know).
     let archive_queries = RunRecords::archive_queries(args.app, query_records, &batches);
-    let record_hits = &*part
-        .records
-        .get_or_insert_with(|| RunRecords::of_run(&subjects.records, archive_queries, outputs));
-    // The searches and reports of the part's batches (from the searched query `start`, which is
-    // its input record's number: a run of several parts has no `-query_loc` range) up to the
-    // input record `input_done` and the searched query `searched_done`; `stopped`: the PSSM files of a PSSM's stop at the last
+    let record_hits = RunRecords::of_run(&subjects.records, archive_queries, outputs);
+    // The searches and reports of the batches up to the input record `input_done` and
+    // the searched query `searched_done`; `stopped`: the PSSM files of a PSSM's stop at the last
     // of them (`BlastpReports::stopped_pssms`).
     let search_batches_once = |args: ResolvedBlastpArgs,
                                outputs: &mut ReportOutputs<'_>,
@@ -8397,84 +8385,56 @@ fn search_batches_read(
                                stopped: Option<crate::algorithm::psiblast::pssm::PssmFiles>,
                                next: Option<NextRequest<'_>>|
      -> Result<()> {
-        let done_input = seq_range::QueryInput {
-            placements: seq_range::Placements(
-                query_input
-                    .placements
-                    .0
-                    .iter()
-                    .take(searched_done)
-                    .skip(start)
-                    .copied()
-                    .collect(),
-            ),
-            ordinals: query_input.ordinals[start..searched_done]
-                .iter()
-                .map(|&ordinal| ordinal - start)
-                .collect(),
-            input_lengths: query_input.input_lengths[start..input_done].to_vec(),
-            skipped: query_input.skipped[start..input_done].to_vec(),
-            range_length: query_input.range_length,
-        };
+        let done_input = query_input.first_queries(input_done, searched_done);
         let ranges = BlastpRanges::searched(
-            &query_records[start..input_done],
+            &query_records[..input_done],
             &done_input,
             &subjects.placements,
-            start,
+            0,
         );
-        let stopped_before = stopped.is_some();
         let stopped = std::sync::Mutex::new(stopped);
         let reports = BlastpReports {
-            reader_warnings: &batches.warnings[start..searched_done],
+            reader_warnings: &batches.warnings[..searched_done],
             identity_warned,
             epilog,
-            x_prolog: start == 0,
-            x_queries_before: start,
+            x_prolog: true,
+            x_queries_before: 0,
             x_queries_apart: &[],
             xml2_carries: None,
-            // Not where the part's search ends well and another part follows.
-            last_call: !goes_on || searched_done < part_end || stopped_before,
+            last_call: true,
             psi_round: None,
             stopped_pssms: Some(&stopped),
+            searched: Some(&searched),
             query_scopes: batches
                 .query_scopes
                 .as_ref()
-                .map(|scopes| scopes.numbered_from(start)),
-            all_searched_queries: (start > 0 || goes_on).then_some(searched_queries),
+                .map(|scopes| scopes.numbered_from(0)),
+            all_searched_queries: None,
             run_batches: Some(&batches),
             scope_records: None,
             strategy_next: next,
             call_requests: None,
             x_plan_blocks: true,
             domain_results: None,
-            record_hits: Some(record_hits),
+            record_hits: Some(&record_hits),
             delta_result: None,
             batch_pass: &[],
             pass_made: false,
             batch_others: BatchOthers::default(),
         };
-        let call = |outputs: &mut ReportOutputs<'_>| {
-            run_resolved_in_pool(
-                args,
-                &searched_queries[start..searched_done],
-                subject_source,
-                "",
-                subject_label,
-                outputs,
-                pool,
-                None,
-                &ranges,
-                &reports,
-                x_lookup_ahead::XAheadBlock::from_initial(&x_initial_lookup),
-            )
-        };
-        match &mut *joined
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-        {
-            Some(joined) => joined.call(outputs, start, call),
-            None => call(outputs),
-        }
+        run_resolved_in_pool(
+            args,
+            &searched_queries[..searched_done],
+            subject_source,
+            "",
+            subject_label,
+            outputs,
+            pool,
+            None,
+            &ranges,
+            &reports,
+            x_lookup_ahead::XAheadBlock::from_initial(&x_initial_lookup),
+        )
     };
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513-523
     // psiblast makes each query's PSSM after its report: a PSSM that fails, or that LOSAT refuses
@@ -8526,7 +8486,6 @@ fn search_batches_read(
                 } = error
                     .downcast::<crate::algorithm::psiblast::pssm::PssmStop>()
                     .expect("the error was checked to be a PssmStop");
-                let query = start + query;
                 let after = batches
                     .starts
                     .partition_point(|&(_, searched)| searched <= query);
@@ -8872,6 +8831,7 @@ fn search_batches_read(
                             last_call: is_last,
                             psi_round: None,
                             stopped_pssms: None,
+                            searched: None,
                             query_scopes: batches
                                 .query_scopes
                                 .as_ref()
@@ -8883,7 +8843,7 @@ fn search_batches_read(
                             call_requests: None,
                             x_plan_blocks: false,
                             domain_results: None,
-                            record_hits: Some(record_hits),
+                            record_hits: Some(&record_hits),
                             delta_result: None,
                             batch_pass: &[],
                             pass_made: false,
@@ -8925,7 +8885,7 @@ fn search_batches_read(
             if let (Some(observer), Some(scores)) = (observer.as_deref_mut(), x_scores) {
                 observer.subject_scores(scores);
             }
-            return Ok(false);
+            return Ok(None);
         }
     }
     // The search strategy's request of a batch outside every call (`-export_search_strategy`): the
@@ -8965,16 +8925,10 @@ fn search_batches_read(
                 args.clone(),
                 outputs,
                 pool,
-                if goes_on {
-                    part_end
-                } else {
-                    batches.input_done
-                },
-                part_end,
+                batches.input_done,
+                batches.searched_done,
                 epilog,
-                (batches.stop_batch.clone())
-                    .filter(|_| !goes_on)
-                    .map(next_request),
+                batches.stop_batch.clone().map(next_request),
             );
             // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-276
             // A header file that NCBI cannot read (or rpsblast's profile sequences, read by a
@@ -9001,7 +8955,7 @@ fn search_batches_read(
                 Err(error) => {
                     match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>() {
                         Ok(failure) => match failure.query {
-                            Some(query) => Ok((start + query, failure)),
+                            Some(query) => Ok((query, failure)),
                             None => Err(Err(failure.into())),
                         },
                         Err(error) => Err(Err(error)),
@@ -9020,20 +8974,11 @@ fn search_batches_read(
                 // releases with it (`NextRequest`), or alone, after the prologs.
                 let span = batches.searched_span(failed);
                 let failed_end = span.end;
-                // The part's first batch: nothing is searched again.
-                if searched_start == start {
-                    if start == 0 {
-                        write_pairwise_prologs(
-                            &args,
-                            subject_source,
-                            subject_label,
-                            outputs,
-                            false,
-                        )?;
-                        // Formats that have all failed alone (at their prologs' checks) end the
-                        // call there, as each one's run alone (`ReportOutputs::end_if_all_failed`).
-                        outputs.end_if_all_failed()?;
-                    }
+                if searched_start == 0 {
+                    write_pairwise_prologs(&args, subject_source, subject_label, outputs, false)?;
+                    // Formats that have all failed alone (at their prologs' checks) end the call
+                    // there, as each one's run alone (`ReportOutputs::end_if_all_failed`).
+                    outputs.end_if_all_failed()?;
                     write_alone(span)?;
                     break (searched_start, failed_end);
                 }
@@ -9062,6 +9007,11 @@ fn search_batches_read(
             write_failed_batch(&args, outputs, database, messages, failed_end, &failure)?;
             Err(failure.error)
         })?;
+        // The reports tell no find but those that the batches were read with.
+        anyhow::ensure!(
+            record_hits.take_finds_kept().is_empty(),
+            "LOSAT internal error: a query batch was read before the find that decides it"
+        );
     } else if batches.stop.is_some() {
         // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:253
         // The first batch fails after the prologs (those of the first report here). A batch whose
@@ -9084,24 +9034,6 @@ fn search_batches_read(
         // no query (an empty pipe, or `-query -` after `-subject -`).
         write_reports_without_queries(&args, subject_source, subject_label, outputs)?;
     }
-    if goes_on {
-        // Each format's run alone ended with its refusal: no part follows.
-        if formats_all_failed(&outputs.formats) {
-            return Ok(false);
-        }
-        let finds = record_hits.take_finds_kept();
-        // A find told for a query that the part read itself: nothing after it is NCBI's.
-        let told_late = (batches.query_scopes.as_ref())
-            .is_some_and(|scopes| scopes.read_before(part_end, &finds));
-        anyhow::ensure!(
-            !told_late,
-            "LOSAT internal error: a query batch was read before the find that decides it"
-        );
-        part.finds.extend(finds);
-        part.start = part_end;
-        return Ok(true);
-    }
-    record_hits.pssm_end()?;
     // The stopping batch's reader messages, NCBI's posts of the bytes replaced in its request
     // (released after the reports of the batches before, or written alone), its error.
     if let Some((warnings, error)) = batches.stop {
@@ -9110,7 +9042,7 @@ fn search_batches_read(
         write_rps_stop_posts(&args, database, stop_batch, outputs.diagnostics)?;
         return Err(error);
     }
-    Ok(false)
+    Ok(None)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:140-153 (cited at
@@ -9302,8 +9234,8 @@ fn x_query_block_plan(
     // (`ResolvedBlastpArgs::subject_finds`, line RG-XT item X7-6): each reported pair is checked
     // against the scope of the run's queries (`check_subject_finds`), which a block's call, that
     // knows its own queries alone, would refuse where NCBI writes the found query. So is a run whose
-    // reports may tell how a later batch is read (`QueryScopes::may_keep_finds`), whose parts the
-    // search of all queries searches (`RunPart`).
+    // reports may tell how a later batch is read (`QueryScopes::may_keep_finds`), whose batches are
+    // read again before any report is written (`kept_finds::Settling`).
     if args.subject_finds.is_some()
         || (batches.query_scopes.as_ref())
             .is_some_and(crate::blastinput::query_batch::QueryScopes::may_keep_finds)
@@ -11054,6 +10986,7 @@ fn reports_then_batch_error(
         psi_round: None,
         // BLASTP and psiblast's PHI-BLAST round (no PSSM): no psiblast PSSM stops here.
         stopped_pssms: None,
+        searched: None,
         query_scopes: reports.query_scopes,
         all_searched_queries: reports.all_searched_queries,
         run_batches: reports.run_batches,
@@ -11302,13 +11235,16 @@ struct BlastpReports<'a> {
     /// writes them. `None` (or empty) elsewhere.
     stopped_pssms:
         Option<&'a std::sync::Mutex<Option<crate::algorithm::psiblast::pssm::PssmFiles>>>,
+    /// The search of the call's queries where one before the run's reports made it
+    /// (`kept_finds::SettledRun`): the first call takes it in place of its own search. `None` (or
+    /// empty) elsewhere.
+    searched: Option<&'a std::sync::Mutex<Option<SearchedCall<'static>>>>,
     /// Under `-parse_deflines` against a database, the scopes of the call's queries
     /// (`query_batch::QueryScopes`, numbered from the call's first), whose ids the reported
     /// subjects must not have (`ListedTitles::refuse_ids_of_queries`); `None` elsewhere.
     query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'a>>,
     /// All searched queries of the run (`psi_round` calls, which search one query per call while
-    /// a deltablast batch's scope holds every query of its batch, and the calls of a run of several
-    /// parts, `RunPart`); `None` when `query_records`
+    /// a deltablast batch's scope holds every query of its batch); `None` when `query_records`
     /// holds the call's queries from `query_scopes.first()`.
     all_searched_queries: Option<&'a [FastaRecord]>,
     /// The run's query batches, whose searched queries the call's are from
@@ -11455,29 +11391,9 @@ struct RunRecords {
     /// (`query_batch::KeptFind`), which psiblast's and deltablast's rounds take between two batches
     /// (`psi_round::run_queries`).
     finds_kept: std::sync::Mutex<Vec<crate::blastinput::query_batch::KeptFind>>,
-    /// The failed save of a PSSM file of a part of the run before its last (`RunPart`), after
-    /// which NCBI's run goes on to its end (`PssmFiles::end`).
-    pssm_failure: std::sync::Mutex<Option<anyhow::Error>>,
 }
 
 impl RunRecords {
-    /// The end `end` of the PSSM files of a call that is not the run's last.
-    fn note_pssm_end(&self, end: Result<()>) {
-        if let Err(error) = end {
-            (self.pssm_failure.lock())
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get_or_insert(error);
-        }
-    }
-
-    /// The end of the PSSM files of the run's calls before its last.
-    fn pssm_end(&self) -> Result<()> {
-        (self.pssm_failure.lock())
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-            .map_or(Ok(()), Err)
-    }
-
     /// Whether a find was noted since the last take (`finds_kept`).
     fn has_finds_kept(&self) -> bool {
         !(self.finds_kept.lock())
@@ -11514,7 +11430,6 @@ impl RunRecords {
             listing,
             first_reports: std::sync::Mutex::default(),
             finds_kept: std::sync::Mutex::default(),
-            pssm_failure: std::sync::Mutex::default(),
         }
     }
 
@@ -11648,6 +11563,7 @@ impl<'a> BlastpReports<'a> {
             last_call: false,
             psi_round: None,
             stopped_pssms: None,
+            searched: None,
             query_scopes: None,
             all_searched_queries: None,
             run_batches: None,
@@ -12852,8 +12768,7 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
     let source = batch_scopes
         .in_pssm()
         .and_then(|psi| psi.query_source.as_deref());
-    // The holders of a call that knows the run's queries (`all_queries`: psiblast's or deltablast's
-    // rounds, one query a call, or a part of a run, `RunPart`), of a batch of the call from `first`:
+    // The holders of a call of psiblast's or deltablast's rounds (`all_queries`, one query a call):
     // the run's queries up to the end of the call's batch, which NCBI's scope holds at its report,
     // as `held` gives a batch's below. psiblast's batches hold one query, and so do deltablast's
     // with `-num_iterations` above 1 (`deltablast_app.cpp:236-240`); deltablast's other runs
@@ -12862,13 +12777,10 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
     // (row `db.dl.pd.clash.before.6i`, probe d3 of decision KB-84-2011-B1). Not a later batch's
     // record, which NCBI reads after (probes p1 and d1: at the first query NCBI writes
     // `gb|KCW91004.1|` where a walk of every query takes the second's `.2`).
-    let held_end = |batch: &std::ops::Range<usize>| match all_queries {
-        Some(_) => (scopes.run().batch_span_of(scopes.first() + batch.start)).end,
-        None => scopes.first() + batch.end,
-    };
+    let held_end = scopes.run().batch_span_of(scopes.first()).end;
     let record = |query: usize| {
         let found = match all_queries {
-            Some(all) => all.get(query)?,
+            Some(all) => all.get(query).filter(|_| query < held_end)?,
             None => query_records.get(query.checked_sub(scopes.first())?)?,
         };
         Some(crate::report::query_bioseq::QueryRecordRef::of(found).with_source(source))
@@ -12911,7 +12823,8 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
     // after the first reads the batches again from the call's first: the scopes' queries too
     // (`FoundShown::walk_again`), not as far as an earlier walk read them.
     let mut walked = false;
-    // The finds that the walk told by which NCBI reads a later batch's query (`RunPart`).
+    // The finds that the walk told by which NCBI reads a later batch's query, up to its first
+    // refusal.
     let mut told: Vec<crate::blastinput::query_batch::KeptFind> = Vec::new();
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
                 _: crate::report::query_bioseq::FormatWalk|
@@ -12949,22 +12862,31 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
         // of line RG item X7-2c, E1); LOSAT keeps its refusal (decision XT-X7-2c-6).
         told.clear();
         let mut checked = 0;
-        for batch in query_batches {
-            let end = held_end(&batch.searched);
-            let held = |query: usize| record(query).filter(|_| query < end);
-            let batch_run = crate::report::query_bioseq::SeenRun {
-                known: run.known.clone(),
-                record: &held,
-                shown: run.shown.clone(),
-                ..run
-            };
-            titles.refuse_ids_of_queries(hit_lists, batch.searched.clone(), scopes, &batch_run)?;
-            checked = checked.max(batch.searched.end);
-            told.extend(titles.take_finds_kept());
+        if all_queries.is_none() {
+            for batch in query_batches {
+                let end = scopes.first() + batch.searched.end;
+                let held = |query: usize| record(query).filter(|_| query < end);
+                let batch_run = crate::report::query_bioseq::SeenRun {
+                    known: run.known.clone(),
+                    record: &held,
+                    shown: run.shown.clone(),
+                    ..run
+                };
+                let refused = titles.refuse_ids_of_queries(
+                    hit_lists,
+                    batch.searched.clone(),
+                    scopes,
+                    &batch_run,
+                );
+                checked = checked.max(batch.searched.end);
+                told.extend(titles.take_finds_kept());
+                refused?;
+            }
         }
-        titles.refuse_ids_of_queries(hit_lists, checked..hit_lists.len(), scopes, &run)?;
+        let refused =
+            titles.refuse_ids_of_queries(hit_lists, checked..hit_lists.len(), scopes, &run);
         told.extend(titles.take_finds_kept());
-        Ok(())
+        refused
     };
     // Where every format has now failed alone, the call ends here
     // (`query_bioseq::ended_if_all_failed`), by the refusal's exit, as each format's run alone
@@ -12977,15 +12899,14 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = titles.first_reports().clone();
     }
-    crate::report::query_bioseq::ended_if_all_failed(judged, &*refusals)?;
-    // The rounds and the parts of a run read the later batches after the call.
+    // The rounds read the later batches after the call; `kept_finds::Settling` reads all again.
     if let Some(run) = reports.record_hits {
         run.finds_kept
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .extend(told);
     }
-    Ok(())
+    crate::report::query_bioseq::ended_if_all_failed(judged, &*refusals)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-866
@@ -13195,19 +13116,30 @@ fn run_call(
     reports: &BlastpReports<'_>,
     x_ahead: x_lookup_ahead::XAheadBlock<'_>,
 ) -> Result<()> {
-    let Some(searched) = search_call(
-        args,
-        query_records,
-        subject_source,
-        subject_label,
-        outputs,
-        blastp_parallel_pool,
-        prelim,
-        ranges,
-        reports,
-        x_ahead,
-    )?
-    else {
+    let settled = reports.searched.and_then(|searched| {
+        (searched.lock())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+    });
+    let searched = match settled {
+        Some(searched) => {
+            let database = subject_source.database();
+            Some(searched.of_call(args, query_records, database, ranges, reports)?)
+        }
+        None => search_call(
+            args,
+            query_records,
+            subject_source,
+            subject_label,
+            outputs,
+            blastp_parallel_pool,
+            prelim,
+            ranges,
+            reports,
+            x_ahead,
+        )?,
+    };
+    let Some(searched) = searched else {
         return Ok(());
     };
     let Some((searched, prefetched)) = prefetch_call(
@@ -16253,10 +16185,7 @@ fn report_call(
     // (`PssmFiles::end`: `BLAST failed to write output`, exit status 6); the exception of a load
     // that ends the run comes in its place, as a PSSM's stop does (`PssmFiles::stopped`).
     if let Some(files) = psiblast_pssms.as_ref() {
-        match reports.record_hits.filter(|_| !reports.last_call) {
-            Some(run) => run.note_pssm_end(files.end()),
-            None => files.end()?,
-        }
+        files.end()?;
     }
 
     if let Some(timing) = timing.as_ref() {

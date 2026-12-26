@@ -668,14 +668,7 @@ pub(super) fn call_lookup(
             query_valid[context.q_idx as usize] = false;
         }
     }
-    let mut query_batch_skipped = vec![false; query_records.len()];
-    for batch in &query_batches {
-        let range = batch.searched.clone();
-        let skipped = query_valid[range.clone()].iter().all(|valid| !valid);
-        for flag in &mut query_batch_skipped[range] {
-            *flag = skipped;
-        }
-    }
+    let query_batch_skipped = batches_skipped(&query_batches, &query_valid);
     Ok(BlastpCallLookup {
         query_batches,
         x_blocks,
@@ -687,6 +680,18 @@ pub(super) fn call_lookup(
         query_valid,
         query_batch_skipped,
     })
+}
+
+/// By query, whether every query of its batch of `query_batches` is invalid (`query_valid`), which
+/// NCBI does not search.
+pub(super) fn batches_skipped(query_batches: &[RangedBatch], query_valid: &[bool]) -> Vec<bool> {
+    let mut skipped = vec![false; query_valid.len()];
+    for batch in query_batches {
+        let range = batch.searched.clone();
+        let invalid = query_valid[range.clone()].iter().all(|valid| !valid);
+        skipped[range].fill(invalid);
+    }
+    skipped
 }
 
 /// The database's extent (`db_extent`): its total length, whether the traceback sorts the

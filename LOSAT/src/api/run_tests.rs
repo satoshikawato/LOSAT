@@ -1029,13 +1029,13 @@ fn blastp_outfmt_0_beside_5_names_a_later_batchs_query_where_the_range_skips_non
     each_report_is_its_formats_alone(&search, inputs, &[&["0", "5"]], "blastp -query_loc");
 }
 
-// A search of outfmt 5 alone that its program makes in parts (`blastp::blast_engine::RunPart`):
+// A run of outfmt 5 alone that is settled before its reports (`blastp::blast_engine::kept_finds`):
 // psiblast reads one query a batch, and the report of the first tells how NCBI reads the second
 // (rows `db.ppn.ps.dbnameoff.db.*f5`: as the first query, which its scope found for the database
 // sequence `gb|KCW91010.1|`). The records are one search's: the second query's HSPs, the first's
 // again, count on in the queries, the HSPs and the statistics.
 #[test]
-fn psiblast_outfmt_5_searched_in_parts_gives_one_list_of_records() {
+fn psiblast_outfmt_5_of_a_query_read_as_an_earlier_one_gives_one_list_of_records() {
     let search = validate(Program::Psiblast, &["-parse_deflines", "-evalue", "1e-10"]).unwrap();
     let query_name = "tests/db_search/ppn/qp_dbnameoff.faa";
     let (queries, _) =

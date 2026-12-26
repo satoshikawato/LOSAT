@@ -2003,6 +2003,18 @@ most 9 in BLOSUM62).
   `../fasta/rps/nolet_mid.faa` (a record without letters between two plain queries) by `Sequence contains no data`
   (row `db.dl.emptyaux.nolet_mid.6`): deltablast's domain search fails before its PSSM engine. Line RL4 item
   deltablast-rpsdb-nomatrix-row, 2026-12-23.
+  `rps_mini_nameonly.aux` is the line `BLOSUM62` alone (an `.aux` that is not NCBI's text, which LOSAT refuses). With
+  composition-based statistics NCBI's set-up opens `.freq` after `.rps` and before it uses the `.aux` values: a `.freq`
+  left out, or replaced by `rps_mini.aux.gz` (a wrong magic number), gives NCBI's `.freq` error over this file and over
+  `empty.aux` (rows `db.dl.eanf.6`, `db.dl.ntnf.6`, `db.dl.m3v.eanf.6`, `db.rps.eabf.6`, `db.rps.ntbf.6`,
+  `db.rpstbn.eanf.6`, `db.rpstbn.ntnf.6`). Line RL4 item deltablast-rpsdb-multivol-first-errors, fix 1, 2026-12-25.
+  `abc.bin` is the 3 bytes `abc` and `magic2.bin` the 2 bytes `16 1e`: NCBI reads the magic number of a `.loo`, `.rps` or
+  `.freq` through the file's mapping, a file of 1 to 3 bytes with the zeros of its page. As any of the three, `abc.bin`
+  is not NCBI's magic number: NCBI's error (rows `db.rps.s3loo.6`, `db.rps.s3rps.6`, `db.rps.s3freq.6`, `db.dl.s3freq.6`,
+  `db.dl.s3loo.6`, `db.rpstbn.s3freq.6`); `magic2.bin` as the `.freq` is NCBI's `0x1e16`, and NCBI reads the rows past
+  the file's end, which LOSAT refuses (row `db.rps.rej.m2freq.6`). `empty.aux` as the `.freq` or `.loo` is an empty file,
+  whose magic number NCBI reads through a null pointer (it crashes), which LOSAT refuses (rows `db.rps.rej.e0freq.6`,
+  `db.rps.rej.e0loo.6`, `db.dl.rej.e0freq.6`, `db.rpstbn.rej.e0freq.6`). Fix 2, 2026-12-25.
   `rps_mini_k0.aux`, `rps_mini_kneg0.aux`, `rps_mini_kneg.aux` and `rps_mini_knegmax.aux` are `rps_mini.aux` with its
   last K (profile 103) `0`, `-0`, `-4.163980e-02` and `-1e400` (read as the most negative double), and
   `rps_mini_k0all.aux` with every K `0` (rows `db.rps.auxk0*`, `db.rps.auxkneg*`, `db.rpstbn.auxk*`: NCBI searches with

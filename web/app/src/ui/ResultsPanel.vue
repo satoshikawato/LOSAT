@@ -284,9 +284,9 @@ const selected = computed(() => props.runs.find((run) => run.snapshot.runId === 
 const selectedSearch = computed(() => (selected.value !== undefined && !isToolRun(selected.value) ? selected.value : undefined));
 const selectedTool = computed(() => (selected.value !== undefined && isToolRun(selected.value) ? selected.value : undefined));
 const loaded = computed(() => state.value.loaded);
-// The page keeps the reader's place (the plots' canvases and the tables' rows: `usePreferredPlace`) at each change of the
-// results: the notice above them, the Range of the chosen HSP, the subject's heading and the alignment as it is read
-// follow it. The store says that its state changed before Vue updates the page: a watcher in a plot would run after what
+// The page keeps the reader's place (the list of queries, the plots' canvases and the tables' rows: `usePreferredPlace`) at
+// each change of the results: the notice above them, the Range of the chosen HSP, the subject's heading and the alignment
+// as it is read follow it. The store says that its state changed before Vue updates the page: a watcher in a plot would run after what
 // is above it was updated, and measure the plot where that had moved it.
 const keepReadersPlace = (): void => void keepInPlace(NOWHERE, () => undefined);
 onUnmounted(props.results.state.subscribe(keepReadersPlace));

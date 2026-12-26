@@ -4,8 +4,8 @@
 // left out for the Alignments (styles.css), so the page keeps the place itself, the same in every browser.
 //
 // One place is kept for every change: the reader's place when the reader is at a part of the page that keeps one (the
-// Graphic Summary, the Descriptions, the table of the HSPs, the Dot Plot: the pointer over it, or the focus in it, with
-// its canvas or its rows on the screen), or else at the control that their last key was pressed on (while it has the
+// list of queries, the Graphic Summary, the Descriptions, the table of the HSPs, the Dot Plot: the pointer over it, or
+// the focus in it, with the list, its canvas or its rows on the screen), or else at the control that their last key was pressed on (while it has the
 // focus and is on the screen); else the place the change's caller gives (the
 // Alignments: the Range being read, which is the place the last keeping kept while nothing moved it since). So the plot
 // does not move from under the pointer as a Range above it is read, nor as a subject chosen in it brings its heading,
@@ -18,7 +18,7 @@
 // above the place by itself (a size change, with no change of the store) would keep the same place.
 
 import { nextTick, onMounted, onUnmounted, watch } from 'vue';
-import { pressHeld, scrollToDraw, scrollUnit, type DrawScroll } from './press-hold';
+import { onPressEnd, pressHeld, scrollToDraw, scrollUnit, type DrawScroll } from './press-hold';
 
 /** Where something is in the window (the top or the end of an element); nothing while there is nothing to keep. */
 export type Place = () => number | undefined;
@@ -81,6 +81,19 @@ function onWheel(event: Event): void {
 const scrollingElement = () => document.scrollingElement ?? document.documentElement;
 function onKey(): void {
   act = { focus: document.activeElement, scroll: scrollingElement().scrollTop };
+  endHoldOnceLeft();
+}
+/** How long after its last scroll event a scroll has stopped (WebKit before Safari 26.2 has no `scrollend`). */
+const SCROLLED_MS = 150;
+let scrolling: ReturnType<typeof setTimeout> | undefined;
+/**
+ * A scroll may take the place from under the pointer with no act after it (a finger's, whose pointer is cancelled as it
+ * begins). It is looked at once it has stopped: the page's own scroll, as a hold ends, would stop it.
+ */
+function onScroll(): void {
+  if (held === undefined) return;
+  clearTimeout(scrolling);
+  scrolling = setTimeout(endHoldOnceLeft, SCROLLED_MS);
 }
 const ACTS = [
   ['pointermove', onPointerMove],
@@ -88,8 +101,9 @@ const ACTS = [
   ['pointerup', onPointer],
   ['wheel', onWheel],
   ['keydown', onKey],
-  // No act, but it may take the reader from where they were.
+  // No acts, but they may take the reader from where they were.
   ['focusin', endHoldOnceLeft],
+  ['scroll', onScroll],
 ] as const;
 const LISTENING = { capture: true, passive: true } as const;
 function listen(on: boolean): void {
@@ -104,8 +118,8 @@ let listenings = 0;
 /**
  * The page listens to the reader's acts (the pointer, the wheel, the keys) from now until the returned stop, and while
  * another listening lasts. Every view whose changes keep a place (keepInPlace) listens from when it comes into the page
- * until it leaves, so that the act before any of its changes was heard: the Alignments, and the plots and the tables by
- * their preferred places. As the last listening ends, the page forgets the last act, and the last keeping (placeKept):
+ * until it leaves, so that the act before any of its changes was heard: the Alignments, and the list of queries, the plots
+ * and the tables by their preferred places. As the last listening ends, the page forgets the last act, and the last keeping (placeKept):
  * its place holds the view that measured it.
  */
 export function listenToReader(): () => void {
@@ -133,7 +147,9 @@ export function preferPlace(place: PreferredPlace): () => void {
   preferred.add(entry);
   const stopListening = listenToReader();
   return () => {
-    if (preferred.delete(entry)) stopListening();
+    if (!preferred.delete(entry)) return;
+    stopListening();
+    endHoldOnceLeft();
   };
 }
 
@@ -224,9 +240,14 @@ function endHold(): void {
   // A keeping that waits measures its place after this.
   if (waiting === undefined && element.isConnected) scrollKeeping(bottom(), before);
 }
-/** Once neither the pointer nor the focus is at a place below the text, and no press waits for its click. */
+/**
+ * Ends the hold once neither the pointer nor the focus is at a place below the text. It is looked at whenever that may
+ * have come: at the reader's acts, a move of the focus, a scroll, a place that leaves the page. Not while a press keeps
+ * its control in its place: then as that press ends, with or without its click (a tap moves no pointer after it); nor
+ * while a keeping waits, as what it keeps is not back under the pointer yet: then as it has scrolled the page.
+ */
 function endHoldOnceLeft(): void {
-  if (held === undefined || pressHeld()) return;
+  if (held === undefined || waiting !== undefined || pressHeld()) return;
   const { element } = held;
   const focused = [...preferred].some(({ place }) => isBelow(place.anchor(), element) && place.region()?.contains(document.activeElement));
   if (!focused && !isBelow(placeAnchor(), element)) endHold();
@@ -239,7 +260,9 @@ export function holdHeight(element: () => HTMLElement | undefined): () => void {
   const onResize = () => held !== undefined && held.width !== window.innerWidth && endHold();
   above = element;
   window.addEventListener('resize', onResize);
+  const stopPressEnd = onPressEnd(endHoldOnceLeft);
   return () => {
+    stopPressEnd();
     window.removeEventListener('resize', onResize);
     endHold();
     if (above === element) above = undefined;
@@ -328,9 +351,8 @@ export function keepInPlace(place: Place, change: () => void): Promise<void> {
       ? prior.aim
       : before;
   const mine = (waiting = { anchor, place: kept, before, aim });
-  const keep = (async () => {
-    await nextTick();
-    keeping = waiting = undefined;
+  /** Once Vue has updated the page. */
+  const scroll = (): void => {
     // As they are now: a jump since took their place (jumpTo).
     const { anchor, place: kept, before, aim } = mine;
     const after = kept();
@@ -339,6 +361,12 @@ export function keepInPlace(place: Place, change: () => void): Promise<void> {
     const reached = after === before || scrollKeeping(after, aim, { canvas: anchor?.localName === 'canvas', was: before });
     const left = kept();
     if (left !== undefined && reached) last = { anchor, place: kept, aim, left, scroll: page.scrollTop };
+  };
+  const keep = (async () => {
+    await nextTick();
+    keeping = waiting = undefined;
+    scroll();
+    endHoldOnceLeft();
   })();
   keeping = keep;
   return keep;

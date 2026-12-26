@@ -429,10 +429,13 @@ test.describe('a phone', () => {
       await page.mouse.up();
       await chosen(true);
       if (change !== 'its last words come') {
-        // The pointer and the focus elsewhere: the notice is as high as its words.
-        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-        await page.mouse.move(1, 1);
-        await page.mouse.move(2, 2);
+        // The pointer and the focus elsewhere: the notice is as high as its words. A tap elsewhere takes both, with no move.
+        if (change === AT_TOP) await page.getByRole('heading', { name: 'Descriptions', exact: true }).tap();
+        else {
+          await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+          await page.mouse.move(1, 1);
+          await page.mouse.move(2, 2);
+        }
         await expect.poll(async () => height - (await noticeHeight()), 'a line of the notice went').toBeGreaterThan(12);
       }
     });

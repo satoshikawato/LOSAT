@@ -438,8 +438,7 @@ pub(super) fn print_object(
                 // database sequence's, by their taxids (`TaxPlain::Bioseq`'s lines, `plain`); a
                 // line whose title is unset or empty takes the Bioseq's generated title
                 // (`GenerateDefline`, taxFormat.cpp:967-971), made by `BioseqRecords::of`, which
-                // refuses a title that LOSAT does not make (one of a Seq-table's features only
-                // where the report shows it). The skip of an HSP compares the
+                // refuses a title that LOSAT does not make. The skip of an HSP compares the
                 // Seq-align ids, which name the Bioseq whatever ids its lines hold: its parsed
                 // subject is its own record, as that of a Bioseq without lines (two Bioseqs with
                 // the same lines are two subjects).

@@ -79,7 +79,6 @@ use crate::seqid::relation::{
     OwnKeys, UNSURE_FIND,
 };
 use crate::seqid::ParsedSeqId;
-use crate::writedb::asn_source::LoneTitleEnd;
 
 /// Where the object's report goes: the `-out` stream and the diagnostics (`archive::Output`,
 /// `Diag`).
@@ -3805,7 +3804,7 @@ fn deflines_give_the_bioseqs_bytes(
     set: &crate::seqid::defline_set::DeflineSet,
     read: LinesRead,
     ids: &[ParsedSeqId],
-    titles: Option<&std::result::Result<BioseqTitles, LoneTitleEnd>>,
+    titles: Option<&std::result::Result<BioseqTitles, &'static str>>,
     heading: ShownHeading,
 ) -> bool {
     match read {
@@ -3888,7 +3887,7 @@ fn heading_gives_the_bioseqs_bytes(
 fn deflines_are_the_bioseqs_own(
     set: &crate::seqid::defline_set::DeflineSet,
     ids: &[ParsedSeqId],
-    titles: Option<&std::result::Result<BioseqTitles, LoneTitleEnd>>,
+    titles: Option<&std::result::Result<BioseqTitles, &'static str>>,
 ) -> bool {
     let ([line], Some(Ok(titles))) = (set.deflines.as_slice(), titles) else {
         return false;
@@ -3910,18 +3909,12 @@ fn deflines_are_the_bioseqs_own(
         })
 }
 
-/// LOSAT's words, after "a subject has", for an untitled definition line of a Bioseq whose title
-/// ends at `LoneTitleEnd::FeatureTable`.
-const FEATURE_TABLE_TITLE: &str = "a definition line without a title, which NCBI BLAST+ may title \
-     with the features of a Seq-table in the annot of its Bioseq (LOSAT does not read those \
-     features yet)";
-
 /// A Bioseq whose titles LOSAT does not make (`BioseqRecords::title_refusals`).
 #[derive(Clone, Copy, Debug)]
 pub(super) struct TitleRefusal {
     /// The Bioseq's subject index.
     pub(super) at: usize,
-    /// LOSAT's reason, after "a Bioseq" (`LoneTitleEnd::reason`).
+    /// LOSAT's reason, after "a Bioseq" (`bioseq_titles`).
     pub(super) what: &'static str,
 }
 
@@ -4015,13 +4008,14 @@ pub(super) fn bioseq_protein(bioseq: Bioseq<'_>) -> bool {
 /// query Bioseq, which the scope holds as an entry of its own): `GenerateDefline` of the whole
 /// Bioseq, its Seq-ids (`ids`, as the Bioseq lists them), its own descriptors (a BioSource's
 /// names among them), its `inst` and its features, as makeblastdb makes the title of that Bioseq
-/// (`writedb::asn_source::lone_bioseq_titles`). `Err` where LOSAT does not make them; the caller
-/// raises its `reason`, after "a Bioseq", only where the report uses the title.
+/// (`writedb::asn_source::lone_bioseq_titles`). `Err` with LOSAT's reason where LOSAT does not
+/// make them, after "a Bioseq"; the caller raises it only where the report uses the title.
 pub(crate) fn bioseq_titles(
     bioseq: Bioseq<'_>,
     ids: &[ParsedSeqId],
-) -> std::result::Result<BioseqTitles, LoneTitleEnd> {
+) -> std::result::Result<BioseqTitles, &'static str> {
     crate::writedb::asn_source::lone_bioseq_titles(bioseq.value().value, ids)
+        .map_err(crate::writedb::asn_source::LoneTitleEnd::reason)
 }
 
 /// Whether the descriptors `descr` of a Bioseq (`None` for none) hold a BioSource or an Org-ref,
@@ -4238,28 +4232,16 @@ impl BioseqRecords {
                     // The organism report reads the Bioseq's title (`GenerateDefline`) only for a
                     // line whose title is unset or empty (`ParsedSubject::tax_deflines`), the
                     // tabular subject id only for an id that its first word replaces.
-                    let organism = matches!(read, TitlesRead::Every);
-                    let bioseq_titled = set.deflines.iter().any(|defline| {
-                        if organism {
-                            defline.title.as_deref().is_none_or(<[u8]>::is_empty)
-                        } else {
-                            crate::seqid::defline_set::replaces_an_id(&defline.ids)
-                        }
+                    let bioseq_titled = set.deflines.iter().any(|defline| match read {
+                        TitlesRead::Every => defline.title.as_deref().is_none_or(<[u8]>::is_empty),
+                        _ => crate::seqid::defline_set::replaces_an_id(&defline.ids),
                     });
                     if bioseq_titled && titles.is_none() {
                         titles = Some(bioseq_titles(bioseq, &ids));
                     }
-                    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:968-972
-                    // The organism report refuses a title that LOSAT does not make where it shows
-                    // the line, whose columns and lookup do not ask the title. At the other two
-                    // ends NCBI's generator may throw before the columns widen: refused here.
-                    let shown_only = match titles.as_ref().filter(|_| bioseq_titled) {
-                        Some(Err(LoneTitleEnd::FeatureTable)) if organism => true,
-                        Some(Err(end)) => {
-                            return Err(refused(&format!("a subject Bioseq {}", end.reason())));
-                        }
-                        Some(Ok(_)) | None => false,
-                    };
+                    if let (true, Some(&Err(what))) = (bioseq_titled, titles.as_ref()) {
+                        return Err(refused(&format!("a subject Bioseq {what}")));
+                    }
                     let subject = ParsedSubject::of_request(set).map_err(|problem| {
                         refused(&format!(
                             "a subject Bioseq whose definition lines {problem}"
@@ -4269,7 +4251,6 @@ impl BioseqRecords {
                         Some(Ok(titles)) if bioseq_titled => {
                             subject.with_bioseq_titles(titles.clone())
                         }
-                        _ if shown_only => subject.with_refused_title(FEATURE_TABLE_TITLE),
                         _ => subject,
                     }))
                 }
@@ -4319,11 +4300,10 @@ impl BioseqRecords {
                     })
                     .ok()
                     .map(Arc::from);
-                    if let Some(Err(end)) = titles.as_ref() {
-                        records.title_refusals.push(TitleRefusal {
-                            at: index,
-                            what: end.reason(),
-                        });
+                    if let Some(&Err(what)) = titles.as_ref() {
+                        records
+                            .title_refusals
+                            .push(TitleRefusal { at: index, what });
                     }
                     records.parsed.push(None);
                     records.ids.push(id);
@@ -4339,11 +4319,10 @@ impl BioseqRecords {
                     if row && subject_id_reads_title(&ids, title, parse_local) {
                         titles = Some(bioseq_titles(bioseq, &ids));
                     }
-                    if let Some(Err(end)) = titles.as_ref().filter(|_| made || subject_ids) {
-                        records.title_refusals.push(TitleRefusal {
-                            at: index,
-                            what: end.reason(),
-                        });
+                    if let Some(&Err(what)) = titles.as_ref().filter(|_| made || subject_ids) {
+                        records
+                            .title_refusals
+                            .push(TitleRefusal { at: index, what });
                     }
                     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-505
                     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:219-227

@@ -3009,15 +3009,32 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "database sequence without parsed Seq-ids",
     },
-    // -outfmt 18 lists an untitled line of a Bioseq whose title LOSAT does not make
-    // (in/d74_u5.asn).
+    // -outfmt 18 titles an untitled line by its Bioseq, whose Seq-table NCBI's generator reads: it
+    // may throw there (in/d74_ot1.asn: the columns stay narrow) or not (in/d74_u1.asn,
+    // in/d74_u5.asn).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_u1_18",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "whose title NCBI BLAST+ may make with the features of a Seq-table in its annot",
+    },
     RefusedRow {
         program: "blast_formatter",
         name: "d74_u5_18",
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",
-        losat_err: "has a definition line without a title, which NCBI BLAST+ may title with",
+        losat_err: "whose title NCBI BLAST+ may make with the features of a Seq-table in its annot",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_ot1_18",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "whose title NCBI BLAST+ may make with the features of a Seq-table in its annot",
     },
     // Item aln-mix (line RG-KB): hand-made BLASTN sections whose query id names a protein query
     // and whose rows mix the widths 1 and 3 (in/alnmix_n458.asn, in/alnmix_n209.asn): NCBI's merge

@@ -1,1 +1,1 @@
-Error: the subject record ref|NM_000101.1| has a definition line without a title, which NCBI BLAST+ may title with the features of a Seq-table in the annot of its Bioseq (LOSAT does not read those features yet), which is not supported by LOSAT's BLAST_FORMATTER
+Error: the organism report (18) of a BLAST archive with a subject Bioseq whose title NCBI BLAST+ may make with the features of a Seq-table in its annot (LOSAT does not read those features yet) is not supported by LOSAT's BLAST_FORMATTER

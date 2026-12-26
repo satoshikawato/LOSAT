@@ -5220,13 +5220,6 @@ impl ParsedSubject {
         self
     }
 
-    /// This record of the definition lines of a request's Bioseq whose generated title LOSAT does
-    /// not make (`reason`, as of `SourceTaxname::Refused`): refused only where a report shows it.
-    pub fn with_refused_title(mut self, reason: &'static str) -> Self {
-        self.source = SourceTaxname::Refused(reason);
-        self
-    }
-
     /// The titles that NCBI generates of the whole Bioseq of this record (`with_bioseq_titles`);
     /// `None` for a database sequence and a record from FASTA.
     pub fn bioseq_titles(&self) -> Option<&crate::report::defline::BioseqTitles> {

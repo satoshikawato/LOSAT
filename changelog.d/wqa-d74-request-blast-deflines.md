@@ -23,8 +23,8 @@
   0, by NCBI's catch); where LOSAT knows that no part reads them, which is not so in a PSI-BLAST archive nor for a
   `-subject` Bioseq shown at a later Seq-align of its hit, any lines, which are not decoded), the organism report of
   definition lines NCBI's reader cannot read, or of a line without a title whose Bioseq has a title that LOSAT does
-  not make (a descriptor stated as NULL, or a Bioseq that LOSAT's makeblastdb refuses or ends at; where that title may
-  come from the features of a Seq-table, only if the report shows the line), the tabular fields that read
+  not make (a descriptor stated as NULL, the features of a Seq-table, or a Bioseq that LOSAT's makeblastdb refuses or
+  ends at), the tabular fields that read
   such lines, a subject that the XML or JSON formats show under more than one Seq-id where NCBI names each hit by its
   own (lines NCBI's reader cannot read; in XML2 and JSON also a taxid that the taxonomy database lacks or a line
   without a Seq-id), and definition lines that NCBI's reader posts a message about or none of which holds a Seq-id.

@@ -215,8 +215,9 @@ d74_o6_18	BLASTDB=in/d74_taxdb -archive in/d74_o6.asn -outfmt 18
 d74_w1_18	-archive in/d74_w1.asn -outfmt 18
 d74_w2_18	-archive in/d74_w2.asn -outfmt 18
 d74_w3_18	-archive in/d74_w3.asn -outfmt 18
-# Rows d74_u1_18 to d74_u5_18 (2026-12-27): NCBI BLAST+ 2.17.0 blast_formatter as above (two runs, identical), a Bioseq whose title LOSAT does not make (in/d74_lbad.asn with the Bioseq ref|NM_000101.1|, without a list and a title descriptor, a source and a Seq-table of a gene in its annot) and whose own line reads it or not. d74_u1: a line without a title, nothing listed without a taxonomy database; d74_u3: a line titled 'own line' of the ids lcl|Subject_1 and ref|NM_000101.1|; d74_u4: d74_u3 with the taxid 9606, listed; d74_u5: d74_u1 with the taxid 9606, whose title is shown: refused.
+# Rows d74_u1_18 to d74_ot1_18 (2026-12-27): NCBI BLAST+ 2.17.0 blast_formatter as above (two runs, identical), a Bioseq whose title LOSAT does not make (in/d74_lbad.asn with the Bioseq ref|NM_000101.1|, without a list and a title descriptor, a source and a Seq-table of a gene in its annot) and whose own line reads it or not. d74_u1: a line without a title, nothing listed without a taxonomy database: refused; d74_u3: a line titled 'own line' of the ids lcl|Subject_1 and ref|NM_000101.1|; d74_u4: d74_u3 with the taxid 9606, listed; d74_u5: d74_u1 with the taxid 9606, listed: refused; d74_ot1: one hit of query 1, the accession NR_000101 and a column 'comment' of an int in the Seq-table, on which NCBI's title generator throws before the columns are widened: refused.
 d74_u1_18	-archive in/d74_u1.asn -outfmt 18
 d74_u3_18	-archive in/d74_u3.asn -outfmt 18
 d74_u4_18	BLASTDB=in/d74_taxdb -archive in/d74_u4.asn -outfmt 18
 d74_u5_18	BLASTDB=in/d74_taxdb -archive in/d74_u5.asn -outfmt 18
+d74_ot1_18	-archive in/d74_ot1.asn -outfmt 18

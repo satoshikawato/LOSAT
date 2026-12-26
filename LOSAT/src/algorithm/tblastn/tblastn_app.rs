@@ -2530,6 +2530,13 @@ fn own_query_warnings(
     // line of `later_lines`.
     if result_warnings || later {
         let call_queries = query_warning_lines.len();
+        let identity = crate::report::query_warnings::IdentityReset::of_call(
+            identity_warned,
+            query_validity,
+            query_batch_skipped.first() == Some(&true),
+            crate::blastinput::query_batch::run_scopes(batches.query_scopes.as_ref()),
+            |query| queries[query].seq().is_empty(),
+        );
         crate::blastinput::query_batch::fix_run_repeats(
             batches.query_scopes.as_ref(),
             call_queries,
@@ -2540,7 +2547,7 @@ fn own_query_warnings(
                     crate::report::query_warnings::QueryRead::Protein,
                     Some(repeat),
                     query_validity[index],
-                    index < identity_warned,
+                    identity.filter(|_| index < identity_warned),
                     filtered_empty && !query_batch_skipped[index],
                 );
                 let text = query_warning_text(

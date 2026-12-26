@@ -11290,6 +11290,12 @@ impl RunRecords {
 }
 
 impl BlastpReports<'_> {
+    /// The call's first queries that IDENTITY's reset warns (`identity_warned` in the call's
+    /// numbers).
+    fn identity_warned_in_call(&self) -> usize {
+        self.identity_warned.saturating_sub(self.x_queries_before)
+    }
+
     /// `x_queries_before` of the format at `format`, with its rounds apart (`x_queries_apart`).
     fn x_queries_before_of(&self, format: usize) -> usize {
         let apart = self.x_queries_apart.get(format).copied().unwrap_or(0);
@@ -16022,7 +16028,7 @@ fn unknown_matrix_message(
                 QueryRead::Protein,
                 scopes.and_then(|scopes| scopes.repeat(start + query)),
                 true,
-                false,
+                None,
                 false,
             )
         }),

@@ -82,9 +82,9 @@ Blast4-archive ::= {
                   label str "ASN1_BlastDefLine",
                   num 1,
                   data oss {
-                    '30803080A0801A0E7331207375626A656374206F6E650000A1803080AB8002012A0000A98030
-80A1801A094E505F3030303130310000A38002010100000000000000000000A2800201000000
-00000000'H
+                    '30803080A0801A0E7331207375626A656374206F6E650000A1803080AB
+8002012A0000A9803080A1801A094E505F3030303130310000A380020101000000000000000000
+00A280020100000000000000'H
                   }
                 }
               }
@@ -218,13 +218,34 @@ F2DB267A4543E9BEF47570192012375D1156C500D3852F46D86DB56C59A9E127142439B0B9'H
             id str "gi:43",
             value int 0
           },
-          { id str "seq_evalue", value real { 447693347750701, 10, -75 } },
-          { id str "seq_bit_score", value real { 217178303557249, 10, -12 } },
-          { id str "seq_total_bit_score", value real { 217178303557249, 10, -12 } },
-          { id str "seq_percent_coverage", value int 100 },
-          { id str "seq_percent_identity", value int 99 },
-          { id str "seq_hspnum", value int 1 },
-          { id str "seq_align_totlen", value real { 120, 10, 0 } },
+          {
+            id str "seq_evalue",
+            value real { 447693347750701, 10, -75 }
+          },
+          {
+            id str "seq_bit_score",
+            value real { 217178303557249, 10, -12 }
+          },
+          {
+            id str "seq_total_bit_score",
+            value real { 217178303557249, 10, -12 }
+          },
+          {
+            id str "seq_percent_coverage",
+            value int 100
+          },
+          {
+            id str "seq_percent_identity",
+            value int 99
+          },
+          {
+            id str "seq_hspnum",
+            value int 1
+          },
+          {
+            id str "seq_align_totlen",
+            value real { 120, 10, 0 }
+          },
           {
             id str "score",
             value int 117

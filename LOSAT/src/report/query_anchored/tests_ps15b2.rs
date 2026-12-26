@@ -50,13 +50,20 @@ const INFINITE_LOOP_SITE: ThrowSite = ThrowSite {
 const INFINITE_LOOP_MSG: &[u8] =
     b"CAlnMixSegments::Build(): Internal error: Infinite loop detected.";
 
-/// The HSPs of `rows` (subject, qstart, sstart, BTOP) of a query whose Bioseq is not a protein.
+/// The HSPs of `rows` (subject, qstart, sstart, BTOP) of psiblast's query whose Bioseq is not a
+/// protein.
 fn unreadable(rows: &[(u32, u32, u32, &str)]) -> Hsps {
+    unreadable_in(rows, "PSIBLAST")
+}
+
+/// `unreadable(rows)` whose failed merge is refused in the name of `program`
+/// (`UnreadableQuery::program`).
+fn unreadable_in(rows: &[(u32, u32, u32, &str)], program: &str) -> Hsps {
     let mut hsps = Hsps::default();
     for &(subject, qstart, sstart, btop) in rows {
         push_btop(&mut hsps, subject, qstart, sstart, btop);
     }
-    hsps.set_query_not_protein();
+    hsps.set_query_unreadable(program);
     hsps
 }
 
@@ -64,7 +71,7 @@ fn unreadable(rows: &[(u32, u32, u32, &str)]) -> Hsps {
 /// section writes nothing.
 fn section(hsps: &Hsps) -> Result<Vec<u8>, MergeFailure> {
     let mut out = Vec::new();
-    match write_unreadable_section(&mut out, hsps, "PSIBLAST") {
+    match write_unreadable_section(&mut out, hsps) {
         Ok(()) => Ok(out),
         Err(error) => {
             let Some(refusal) = error
@@ -84,8 +91,7 @@ fn section(hsps: &Hsps) -> Result<Vec<u8>, MergeFailure> {
 /// `api::error::chain_bytes` (library) format the same exception report.
 fn assert_throws(hsps: &Hsps, expected_site: ThrowSite, expected_msg: &[u8]) {
     let mut out = Vec::new();
-    let error = write_unreadable_section(&mut out, hsps, "PSIBLAST")
-        .expect_err("expected NCBI CAlnException");
+    let error = write_unreadable_section(&mut out, hsps).expect_err("expected NCBI CAlnException");
     assert!(out.is_empty());
     let exception = NcbiException::of_io_error(&error).expect("io::Error must carry NcbiException");
     assert_eq!(exception.site(), expected_site);
@@ -184,11 +190,11 @@ fn widths_follow_each_sequences_molecule() {
     // A query whose Bioseq is not a protein with protein subjects (psiblast's PSSM query of the
     // molecule `other`): 3 for the query's row, 1 for the subject's.
     let mut other = Hsps::default();
-    other.set_query_not_protein();
+    other.set_query_unreadable("PSIBLAST");
     assert_eq!(merged_widths(other, None), [3, 1]);
     // The same with nucleotide subjects (TBLASTN's): nucleotides only, so none.
     let mut other = Hsps::of_translated_subjects();
-    other.set_query_not_protein();
+    other.set_query_unreadable("PSIBLAST");
     assert_eq!(merged_widths(other, None), Vec::<u32>::new());
     // A BLASTP subject whose Bioseq NCBI's scope finds a nucleotide sequence: 1 for the query's
     // row, 3 for the subject's.
@@ -348,6 +354,48 @@ fn a_failed_merge_of_a_query_row_of_the_other_molecule_is_refused() {
     ));
 }
 
+/// Review rvbfpsi F1: blast_formatter's check before the object's first byte
+/// (`refuse_other_row_merge`) of a query that NCBI's display cannot read
+/// (`Hsps::set_query_unreadable`, a PSSM query of the molecule `other`) refuses the merge that
+/// NCBI cannot finish in the writer's words, naming the program run (`BLAST_FORMATTER`, review
+/// rvbfpsi2 F6), and lets NCBI's exception and a finished merge pass to the writer. NCBI BLAST+
+/// 2.17.0 blast_formatter `-outfmt 1` on psiblast's archives of the
+/// PSSM of `tests/fixtures/pssm/ps6c_other_iupacaa.asn.gz` against the PSSM's query with its 11th
+/// letter deleted (rows `psotherd10_1`: SIGSEGV after 19 bytes), its 21st letter deleted
+/// (`psotherd20_1`: the merge's `CAlnException`, exit 255) or a letter inserted after its 20th
+/// (`psotheri20_1`: exit 0), of tests/blast_formatter/cases.tsv; the Dense-segs are the
+/// archives'.
+#[test]
+fn a_failed_merge_of_an_unread_pssm_query_is_refused_before_the_first_byte() {
+    // Starts 0,0 10,-1 11,10; lens 10,1,49.
+    let del10 = unreadable_in(&[(0, 1, 1, "10G-49")], "BLAST_FORMATTER");
+    let early = refuse_other_row_merge(&del10).unwrap_err();
+    let refusal = early
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<UnreadableMergeRefusal>())
+        .unwrap_or_else(|| panic!("{early}"));
+    assert_eq!(refusal.failure, MergeFailure::Crash);
+    assert_eq!(
+        early.to_string(),
+        "-outfmt 1 to 4 with a PSSM query of the molecule other is not supported by LOSAT's \
+         BLAST_FORMATTER where NCBI BLAST+ 2.17.0 cannot merge the query's alignments (it reads \
+         such a query as a nucleotide sequence there, and crashes)"
+    );
+    let mut out = Vec::new();
+    let writer = write_unreadable_section(&mut out, &del10).unwrap_err();
+    assert!(out.is_empty());
+    assert_eq!(early.to_string(), writer.to_string());
+    // Starts 0,0 20,-1 21,20; lens 20,1,39: NCBI's exception, which the writer writes after the
+    // report's bytes before the section, as NCBI does.
+    let del20 = unreadable_in(&[(0, 1, 1, "20L-39")], "BLAST_FORMATTER");
+    assert!(refuse_other_row_merge(&del20).is_ok());
+    assert_throws(&del20, START_ITERATOR_SITE, START_ITERATOR_MSG);
+    // Starts 0,0 -1,20 20,21; lens 20,1,40.
+    let ins20 = unreadable_in(&[(0, 1, 1, "20-W40")], "BLAST_FORMATTER");
+    assert!(refuse_other_row_merge(&ins20).is_ok());
+    assert_eq!(section(&ins20), line_feed());
+}
+
 /// Review R-L2Q-4a H-1: a section with a self-hit (the query's own Bioseq is subject 0) and a
 /// nucleotide query row whose merge NCBI cannot finish (archive `bu5`, F3/tmp/rl2q4/a/probe: a
 /// nucleotide row against its protein query as the subject, starts 0,0 10,-1 11,10; NCBI BLAST+
@@ -479,7 +527,7 @@ fn a_row_of_another_query_keeps_the_program_molecule() {
     // NCBI's scope finds for the section's query is its query row's only (`Hsps::set_found`); a
     // row of another query (`SeqKey::Row`) reads the program's query molecule, as
     // `OfQuery::is_protein` does, and a PSSM query of the molecule `other`
-    // (`Hsps::set_query_not_protein`, `other_queries`) replaces the found one on the query row.
+    // (`Hsps::set_query_unreadable`, `other_queries`) replaces the found one on the query row.
     let mut hsps = Hsps::of_translated_query(30);
     for query in [SeqKey::Query, SeqKey::Row(1)] {
         hsps.push_dense_seg(
@@ -498,7 +546,7 @@ fn a_row_of_another_query_keeps_the_program_molecule() {
     });
     let molecules = |hsps: &Hsps| [hsps.hsp(0).query_protein, hsps.hsp(1).query_protein];
     assert_eq!(molecules(&hsps), [true, false]);
-    hsps.set_query_not_protein();
+    hsps.set_query_unreadable("PSIBLAST");
     assert_eq!(molecules(&hsps), [false, false]);
 }
 
@@ -761,7 +809,7 @@ fn a_row_walked_past_its_end_is_refused() {
     );
     assert_eq!(section(&hsps), Err(MergeFailure::ReadsPastEnd));
     let mut out = Vec::new();
-    let error = write_unreadable_section(&mut out, &hsps, "PSIBLAST").unwrap_err();
+    let error = write_unreadable_section(&mut out, &hsps).unwrap_err();
     assert!(out.is_empty());
     assert!(
         error
@@ -1264,7 +1312,7 @@ fn random_sections_end_as_ncbis_merge_can() {
             .collect();
         let mut out = Vec::new();
         let written = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            write_unreadable_section(&mut out, &unreadable(&rows), "PSIBLAST")
+            write_unreadable_section(&mut out, &unreadable(&rows))
         }));
         let end = match written {
             Ok(Ok(())) => {

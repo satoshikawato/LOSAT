@@ -777,6 +777,7 @@ fn found_writers_of(
             crate::report::query_bioseq::WrittenFinds::All
         },
         alone: false,
+        split: false,
     }
 }
 
@@ -788,19 +789,6 @@ pub(super) fn subject_found_writers(
     formats: &[FoundFormat],
 ) -> crate::report::query_bioseq::FoundWriters<'static> {
     found_writers_of(formats, true)
-}
-
-/// Whether the reports `writers` (`found_writers` or `subject_found_writers` of a run's formats,
-/// or the formats of them that `report::query_bioseq::per_format` walks) show NCBI's bytes for a
-/// reported sequence that the scope finds as a query of its batch by its `-parse_deflines` id,
-/// without `-query_loc` (`ranged`): `FoundWriters::shows_shown`, which keeps RPSTBLASTN's
-/// refusal but in outfmt 0 to 4 and shows a find in the `-subject` archive (outfmt 11), whose
-/// finds are `SubjectFinds::resolve`'s (line RG-XT item X7-6c).
-pub(super) fn shows_query_bioseqs_in(
-    writers: &crate::report::query_bioseq::FoundWriters<'_>,
-    ranged: bool,
-) -> bool {
-    !ranged && writers.shows_shown()
 }
 
 /// The number of HSPs that the reports of `batches` show (`has_seqalign`).
@@ -1654,7 +1642,7 @@ fn query_row_masks<R: Fn(usize) -> bool>(
     // 0, which NCBI's programs do not write) is a plus-strand row, as `IsPositiveStrand` reads it.
     let query_row = crate::report::query_anchored::LocRow::of_ends(
         letters,
-        |column: usize| letters[column] != b'-',
+        |column: usize| crate::report::query_anchored::holds_residue(letters[column]),
         ends,
         3,
     );
@@ -1705,7 +1693,10 @@ pub(crate) fn lower_row_masks(
             crate::report::query_anchored::LocRow::of_ends(
                 sseq,
                 // A stored `-` is a residue of the subject (in order).
-                move |column: usize| sseq[column] != b'-' || stored.contains(column as u32),
+                move |column: usize| {
+                    crate::report::query_anchored::holds_residue(sseq[column])
+                        || stored.contains(column as u32)
+                },
                 (hit.hit.s_start, hit.hit.s_end),
                 1,
             )

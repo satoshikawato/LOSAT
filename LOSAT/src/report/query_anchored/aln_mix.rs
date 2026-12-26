@@ -1225,11 +1225,9 @@ impl Mix {
             // segment gapped on both rows, yet adds the HSP. A mix has a match once one of its
             // HSPs has a start in a row, as every HSP that reaches it has: a search's HSPs align
             // letters, and for these formats blast_formatter refuses first a Dense-seg without
-            // segments (`report::serial::seqalign_read::check_counts`), one with a row without
-            // letters (`seqalign_read::check_pair`) and a segment gapped on both rows
-            // (`blast_formatter::pairwise::hsp_core`). NCBI BLAST+ does not merge the first two
-            // either: its `GetSeqStop` of their empty row throws before the query's description
-            // table.)
+            // segments (`report::serial::seqalign_read::check_counts`) and one with a row without
+            // letters (`seqalign_read::check_pair`). NCBI BLAST+ does not merge either: its
+            // `GetSeqStop` of their empty row throws before the query's description table.)
             return Err(MixError::Internal("a mix without matches"));
         };
         let mut refseq = first_seq;
@@ -1651,9 +1649,13 @@ impl Mix {
                                 as usize;
                             stack.push(left);
                             if !on_stack.insert(left) {
-                                // NCBI's throw (cited above), which only the query's own Bioseq
-                                // with `fForceTranslation` (`merge_match`) and a query read at
-                                // the width 3 whose letters are a protein's (module doc) reach.
+                                // NCBI's throw (cited above), which the query's own Bioseq with
+                                // `fForceTranslation` (`merge_match`), a query read at the width
+                                // 3 whose letters are a protein's (module doc), and a translated
+                                // row that runs from its high end with the plus strand reach
+                                // (`serial::seqalign::high_end_row_segments`: blast_formatter's
+                                // BLASTX query and TBLASTN subject rows of a strand other than
+                                // minus, whose starts fall where the other row's rise).
                                 return Err(MixError::NcbiThrows(NcbiException::new(
                                     BUILD_INFINITE_LOOP,
                                     BUILD_INFINITE_LOOP_MESSAGE,

@@ -1095,6 +1095,18 @@ fn x_packs_takes_the_windows_whose_values_fit() {
 // the reference extension.
 #[test]
 fn x_pairs_bf_gives_the_hits_and_table_of_pairs() {
+    compare_two_hit_tables(false);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-607
+// Call the actual deadline loop without changing process-wide environment variables.
+// Reuse the independent per-hit reference, matrices, windows and clears above.
+#[test]
+fn x_deadline_tblastn_packed_kept_tables() {
+    compare_two_hit_tables(true);
+}
+
+fn compare_two_hit_tables(force_gd: bool) {
     let mut seed = 0x9e37_79b9_u64;
     let mut next = move |bound: usize| {
         seed = seed
@@ -1214,14 +1226,43 @@ fn x_pairs_bf_gives_the_hits_and_table_of_pairs() {
                     outcomes[outcome] += 1;
                     reference.pairs(1, 0, unit, std::slice::from_ref(pair), &mut expected);
                 }
+                let gd = packed
+                    && (force_gd || crate::algorithm::common::diag_entry::gd_enabled());
+                if gd {
+                    assert!(crate::algorithm::common::diag_entry::gd_fits(
+                        branch_free.diagonals.offset,
+                        unit.len(),
+                        3,
+                        window,
+                    ));
+                }
                 let mut got = Vec::new();
                 let mut rest = &pairs[..];
                 while !rest.is_empty() {
                     let (array, tail) = rest.split_at(1 + next(rest.len().min(50)));
-                    match branch_free.x_ungap_matrix() {
-                        None => branch_free.x_pairs_bf(1, 0, unit, array, &mut got),
-                        Some(table) => {
-                            branch_free.x_pairs_bf_of(table, 1, 0, unit, array, &mut got)
+                    if force_gd && packed {
+                        let mut entries = std::mem::replace(
+                            &mut branch_free.diagonals.entries,
+                            XDiagCells::Pair(Vec::new()),
+                        );
+                        let XDiagCells::Packed(cells) = &mut entries else {
+                            unreachable!()
+                        };
+                        match branch_free.x_ungap_matrix() {
+                            None => branch_free.gd_pairs(
+                                XBlosum62Walks, cells, 1, 0, unit, array, &mut got,
+                            ),
+                            Some(table) => branch_free.gd_pairs(
+                                table, cells, 1, 0, unit, array, &mut got,
+                            ),
+                        }
+                        branch_free.diagonals.entries = entries;
+                    } else {
+                        match branch_free.x_ungap_matrix() {
+                            None => branch_free.x_pairs_bf(1, 0, unit, array, &mut got),
+                            Some(table) => {
+                                branch_free.x_pairs_bf_of(table, 1, 0, unit, array, &mut got)
+                            }
                         }
                     }
                     rest = tail;
@@ -1249,8 +1290,18 @@ fn x_pairs_bf_gives_the_hits_and_table_of_pairs() {
                 } else {
                     reference.x_table()
                 };
+                // Decode every suppressed cell, including cells retained from older
+                // units. With native storage this comparison is unchanged.
+                let mut observed = branch_free.x_table();
+                if gd {
+                    for (last, flag) in &mut observed {
+                        if *flag {
+                            *last += window;
+                        }
+                    }
+                }
                 assert_eq!(
-                    branch_free.x_table(),
+                    observed,
                     reference_table,
                     "{matrix:?} window {window} packed {packed} {mode} unit {u}: table"
                 );

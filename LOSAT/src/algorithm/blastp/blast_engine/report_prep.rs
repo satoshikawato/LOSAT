@@ -740,6 +740,7 @@ fn query_warning_text(
 /// JSON `message`, `report_write::phi_xml_results`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:170
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-226
 pub(super) fn phi_query_messages(
     prep: &ReportPrep<'_, '_>,
     no_statistics: Option<&str>,
@@ -760,7 +761,10 @@ pub(super) fn phi_query_messages(
             // A deltablast round searched the query of its PSSM's Bioseq (`searched_letters`).
             let seq = searched_letters(reports.psi_round, record.seq());
             let identity_cbs_reset = reports.x_queries_before + q_idx < reports.identity_warned;
-            let empty_database = filtered_empty && !query_batch_skipped[q_idx];
+            // Without a Karlin block the preliminary search, which adds this message, does not run
+            // (`CLocalBlast::Run`).
+            let empty_database =
+                filtered_empty && !query_batch_skipped[q_idx] && no_statistics.is_none();
             let mut messages = match reports.query_scopes {
                 None => crate::report::query_warnings::query_messages(
                     seq,

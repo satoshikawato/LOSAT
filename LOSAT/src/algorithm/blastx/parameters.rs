@@ -465,19 +465,17 @@ pub(crate) fn subject_checks(options: &ResolvedOptions, numbers: SubjectNumbers)
         gumbel_block_used,
         options.app.name(),
     )?;
-    let Some(n) = crate::stats::setup::setup_subject_length(
+    let length = crate::stats::setup::setup_subject_length(
         db_length,
         db_count,
         gumbel_block_used.then_some((shortest, false)),
-    ) else {
-        bail!(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT);
-    };
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:759-760 (cited at
-    // `stats::setup::hit_saving_parameters_fail`)
-    if crate::stats::setup::hit_saving_parameters_fail(options.sum_stats, options.gapped, n) {
-        bail!(crate::stats::setup::HIT_SAVING_PARAMETERS_ERROR);
+    );
+    if let Some(text) =
+        crate::stats::setup::subject_length_error(length, options.sum_stats, options.gapped)
+    {
+        bail!(text);
     }
-    Ok(n)
+    Ok(length.expect("a length that passes the checks"))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:219-220 and

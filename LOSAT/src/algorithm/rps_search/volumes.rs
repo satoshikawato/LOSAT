@@ -469,15 +469,11 @@ impl RpsUnit {
         sum_stats: bool,
         gapped: bool,
     ) -> Option<&'static str> {
-        match self.setup_subject_length(gumbel) {
-            None => Some(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT),
-            Some(length)
-                if crate::stats::setup::hit_saving_parameters_fail(sum_stats, gapped, length) =>
-            {
-                Some(crate::stats::setup::HIT_SAVING_PARAMETERS_ERROR)
-            }
-            Some(_) => None,
-        }
+        crate::stats::setup::subject_length_error(
+            self.setup_subject_length(gumbel),
+            sum_stats,
+            gapped,
+        )
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1129-1149 (cited at

@@ -2,6 +2,10 @@
 // answers and however late the body comes: a browser may send it in a packet of its own after the headers. With the site
 // down, the proxy ended the connection as the site refused it, before the body had come, and the control test of
 // privacy-update.spec.ts missed the marker in it (WebKit, web run 51841355143, 2026-12-26).
+//
+// It keeps the requests of its own browser only. The port of a site that a test has stopped is free, and the proxy of a
+// test that starts then can get it: the requests for the stopped site came to that proxy, which reported them as those of
+// its own test (Firefox, web run 51845497656, 2026-12-26).
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { connect, type AddressInfo } from 'node:net';
@@ -43,6 +47,16 @@ async function post(url: string, body: string): Promise<string> {
   return answer.split('\r\n')[0]!;
 }
 
+/** Asks `through` for `url` as a browser asks its proxy, with the header lines `more`; returns the answer. */
+async function ask(through: NetworkLog, url: string, more = ''): Promise<string> {
+  const socket = connect(Number(new URL(through.proxy.server).port), '127.0.0.1');
+  let answer = '';
+  socket.on('data', (chunk: Buffer) => (answer += chunk.toString()));
+  socket.write(`GET ${url} HTTP/1.1\r\nHost: ${new URL(url).host}\r\nConnection: close\r\n${more}\r\n`);
+  await once(socket, 'close');
+  return answer.split('\r\n')[0]!;
+}
+
 describe('a body that comes after its headers is kept', () => {
   it('with the site down, whose answer stays empty', async () => {
     site.close();
@@ -71,5 +85,31 @@ describe('a body that comes after its headers is kept', () => {
     const report = { 'csp-report': { 'effective-directive': 'img-src', 'blocked-uri': 'http://elsewhere.example/' } };
     expect(await post(`${E2E_ORIGIN}${REPORTS}`, JSON.stringify(report))).toContain('204');
     expect(net.take()).toEqual([expect.objectContaining({ check: 'allow-list', seenBy: 'policy' })]);
+  });
+});
+
+describe("a proxy that has the port of another test's stopped site", () => {
+  let other: NetworkLog;
+  beforeEach(async () => {
+    other = await NetworkLog.start(new Markers([MARKER]));
+    other.serveFrom(`http://127.0.0.1:${new URL(net.proxy.server).port}`, []);
+  });
+  afterEach(() => other.stop());
+
+  it('is a site that is down to the other test, and reports nothing of it to its own', async () => {
+    expect(await ask(other, `${E2E_ORIGIN}/release.json`, 'If-None-Match: "a"\r\n')).toBe('');
+    expect(await ask(other, `${E2E_ORIGIN}/sw.js`, 'Service-Worker: script\r\nIf-None-Match: "b"\r\n')).toBe('');
+    expect(net.take()).toEqual([]);
+  });
+
+  it('reports to the other test what its browser sent', async () => {
+    expect(await ask(other, `${E2E_ORIGIN}/leak/`, `X-Note: ${MARKER}\r\n`)).toBe('');
+    expect(other.take()).toContainEqual(expect.objectContaining({ check: 'marker', seenBy: 'proxy' }));
+    expect(net.take()).toEqual([]);
+  });
+
+  it('still reports what its own browser asks of that address', async () => {
+    expect(await ask(net, `${net.proxy.server}/release.json`)).toContain('403');
+    expect(net.take()).toEqual([expect.objectContaining({ check: 'allow-list', seenBy: 'proxy' })]);
   });
 });

@@ -202,10 +202,9 @@ use std::ops::RangeInclusive;
 /// thread run per query on the pool, `blastn/blast_engine/x_qgroup_par.rs`) joined the set in the
 /// pull request that added it, after it was verified and timed with it on and off.
 /// `LOSAT_X_BNQGANY` (BLASTN's gapped stages of every subject run per query on the pool, also
-/// while the pool searches subjects in parallel or a long subject's chunks as tasks, and a
-/// database's listed sequences traced most kept HSPs first, `blastn/blast_engine/x_qgroup_par.rs`)
-/// joined the set in the pull request that added it, after it was verified and timed with it on
-/// and off.
+/// while the pool searches subjects in parallel or a long subject's chunks as tasks,
+/// `blastn/blast_engine/x_qgroup_par.rs`) joined the set in the pull request that added it, after
+/// it was verified and timed with it on and off.
 /// `LOSAT_X_BNSEEDBOUND` (BLASTN's seeds of a table whose key is the whole word, not two-stage:
 /// blastn-short and the other word sizes 4 to 8 when the query block is large enough for a
 /// full-width table; a seed whose exact ungapped extension cannot reach the cutoff, by a bound

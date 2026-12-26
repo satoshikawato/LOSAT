@@ -7558,17 +7558,23 @@ fn sam_references_are_the_queries_that_dust_bound_the_ids_to() {
     assert_eq!(dusted_sam_references(&[own], &queries, true), "!");
 }
 
-/// What the resolution of the finds of the `-subject` record `gi|91011|gb|KCW91004|` gives for the
-/// report `writer` alone after each batch of `batches` (separated by `|` between spaces, the ids of
-/// its queries by spaces) is read: `=` no find, `f` a find, `!` LOSAT's refusal, which ends the
-/// run. `ahead`: every batch is read before the one resolution.
-fn finds_by_batch(batches: &str, writer: FoundWriter<'static>, ahead: bool) -> String {
+/// What the resolution of the finds of the `-subject` records `subjects` (ids, separated by a space)
+/// gives for the report `writer` alone after each batch of `batches` (separated by `|` between
+/// spaces, the ids of its queries by spaces) is read: `=` no find, `f` a find, `!` LOSAT's refusal,
+/// which ends the run. `ahead`: every batch is read before the one resolution.
+fn finds_by_batch(
+    (subjects, batches): (&str, &str),
+    writer: FoundWriter<'static>,
+    ahead: bool,
+) -> String {
     use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes, SubjectFinds};
     use crate::seqid::id_scope::{IdScope, RecordMark};
     let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
-    let sequence = subject("gi|91011|gb|KCW91004|");
+    let sequences: Vec<ParsedSubject> = subjects.split(' ').map(subject).collect();
     let scope = IdScope::new();
-    scope.add_record(sequence.bioseq_ids(), mark(b"TTTT"), "subject");
+    for sequence in &sequences {
+        scope.add_record(sequence.bioseq_ids(), mark(b"TTTT"), "subject");
+    }
     let batches: Vec<Vec<&str>> = (batches.split(" | "))
         .map(|batch| batch.split(' ').collect())
         .collect();
@@ -7597,7 +7603,7 @@ fn finds_by_batch(batches: &str, writer: FoundWriter<'static>, ahead: bool) -> S
             &scope,
             scopes.of_query(first),
             scopes.read_items(!ahead),
-            [(0, &sequence)],
+            (0..).zip(&sequences),
             &record,
             &writers,
             "BLASTN",
@@ -7611,44 +7617,124 @@ fn finds_by_batch(batches: &str, writer: FoundWriter<'static>, ahead: bool) -> S
     shown
 }
 
-// Line RG-XT item qloc-ownid, review RVQLQ S1: a query that repeats an earlier one's accession and
-// version under another handle is a sequence of its own to NCBI; LOSAT searches it in the first's
-// letters and shows it with the first's title. A record whose display id it matches is refused with
-// the pairwise reports, whichever of the two a lookup takes and whether a report makes one, and with
-// a table where the run of a later batch's find of one query was refused before (NCBI BLAST+ 2.17.0
-// and LOSAT v0.2.0, probes `a1.py` and `a2.py` of h/lead139/QLU). A repeat of one handle is no such
-// query.
+// Line RG-XT item qloc-ownid, reviews RVQLQ S1 and RVQLU N2, N5: a query that repeats an earlier
+// one's accession and version under another handle is a sequence of its own to NCBI; LOSAT searches
+// it in the first's letters and shows it with the first's title. A record whose display id matches
+// one of the two is refused with the pairwise reports, whichever of the two a lookup takes and
+// whether a report makes one, and with a table in the runs where a record was found by its display id
+// as one query of a later batch, which were refused before (NCBI BLAST+ 2.17.0 and LOSAT v0.2.0,
+// probes `a1.py` and `a2.py` of h/lead139/QLU, `k5.py` of h/lead139/RVQLU). A repeat of one handle is
+// no such query.
 #[test]
 fn a_display_id_that_a_repeat_kept_apart_matches_is_refused() {
     let table = || FoundWriter::Table(None);
-    for (batches, tables, pairwise) in [
-        ("lcl|r | gb|KCW91004.1| | gb|KCW91004.1|NMX", "=f!", "=f!"),
-        ("lcl|r | gb|KCW91004.1|NMX | gb|KCW91004.1|", "=f!", "=f!"),
+    let (own, name) = ("gi|91011|gb|KCW91004|", "gi|5|gb||NMX");
+    let two = "gi|91011|gb|KCW91004| gi|91012|gb|KCW91005|";
+    for (subjects, batches, tables, pairwise) in [
         (
+            own,
+            "lcl|r | gb|KCW91004.1| | gb|KCW91004.1|NMX",
+            "=f!",
+            "=f!",
+        ),
+        (
+            own,
+            "lcl|r | gb|KCW91004.1|NMX | gb|KCW91004.1|",
+            "=f!",
+            "=f!",
+        ),
+        (
+            own,
             "lcl|r | gb|KCW91004.1| gb|KCW91004.1|NMX | lcl|s",
             "=ff",
             "=!",
         ),
-        ("gb|KCW91004.1| | lcl|r | gb|KCW91004.1|NMX", "fff", "ff!"),
-        ("gb|KCW91004.1|NMX gb|KCW91004.1| lcl|r", "f", "!"),
-        ("ref|KCW91004.1| | gb|KCW91004.1|", "ff", "f!"),
-        ("ref|KCW91004.1| gb|KCW91004.1|", "f", "!"),
-        ("lcl|r | gb|KCW91004.1| | emb|KCW91004.1|", "=ff", "=ff"),
-        ("gb|KCW91004.1| gb|KCW91004.1|", "f", "f"),
+        (
+            own,
+            "gb|KCW91004.1| | lcl|r | gb|KCW91004.1|NMX",
+            "fff",
+            "ff!",
+        ),
+        (own, "gb|KCW91004.1|NMX gb|KCW91004.1| lcl|r", "f", "!"),
+        (own, "ref|KCW91004.1| | gb|KCW91004.1|", "ff", "f!"),
+        (own, "ref|KCW91004.1| gb|KCW91004.1|", "f", "!"),
+        (
+            own,
+            "lcl|r | gb|KCW91004.1| | emb|KCW91004.1|",
+            "=ff",
+            "=ff",
+        ),
+        (own, "gb|KCW91004.1| gb|KCW91004.1|", "f", "f"),
+        // The first of the pair is in a batch where two versions match: no find of one query.
+        (
+            own,
+            "lcl|r | gb|KCW91004.1| gb|KCW91004.2| | gb|KCW91004.1|NMX",
+            "=ff",
+            "=f!",
+        ),
+        // Three queries of one id, two of them in the first's batch.
+        (
+            own,
+            "lcl|r | gb|KCW91004.1| gb|KCW91004.1| | gb|KCW91004.1|",
+            "=ff",
+            "=ff",
+        ),
+        // By a name, which one of the two alone has: the second, or the first.
+        (
+            name,
+            "gb|KCW91004.1| | lcl|r | gb|KCW91004.1|NMX",
+            "==!",
+            "==!",
+        ),
+        (
+            name,
+            "lcl|r | gb|KCW91004.1|NMX | gb|KCW91004.1|",
+            "=f!",
+            "=f!",
+        ),
+        (
+            name,
+            "gb|KCW91004.1|NMX | lcl|r | gb|KCW91004.1|",
+            "fff",
+            "ff!",
+        ),
+        // Another record is found as the one query of a later batch, before or after the pair.
+        (
+            two,
+            "lcl|r | gb|KCW91004.1| gb|KCW91004.1|NMX | gb|KCW91005.1|",
+            "=f!",
+            "=!",
+        ),
+        (
+            two,
+            "lcl|r | gb|KCW91004.1| gb|KCW91004.1|NMX gb|KCW91005.1|",
+            "=!",
+            "=!",
+        ),
     ] {
-        assert_eq!(finds_by_batch(batches, table(), false), tables, "{batches}");
-        let shown = finds_by_batch(batches, FoundWriter::Pairwise, false);
-        assert_eq!(shown, pairwise, "{batches}");
+        let run = (subjects, batches);
+        assert_eq!(finds_by_batch(run, table(), false), tables, "{run:?}");
+        let pairs = finds_by_batch(run, FoundWriter::Pairwise, false);
+        assert_eq!(pairs, pairwise, "{run:?}");
     }
     // Read before the search, the batches are resolved at once.
-    for (batches, tables, pairwise) in [
-        ("lcl|r | gb|KCW91004.1| | gb|KCW91004.1|NMX", "f", "!"),
-        ("ref|KCW91004.1| | gb|KCW91004.1|", "f", "!"),
-        ("lcl|r | gb|KCW91004.1| | gb|KCW91004.1|", "f", "f"),
+    for (subjects, batches, tables, pairwise) in [
+        (own, "lcl|r | gb|KCW91004.1| | gb|KCW91004.1|NMX", "f", "!"),
+        (own, "ref|KCW91004.1| | gb|KCW91004.1|", "f", "!"),
+        (own, "lcl|r | gb|KCW91004.1| | gb|KCW91004.1|", "f", "f"),
+        (name, "gb|KCW91004.1| | gb|KCW91004.1|NMX", "!", "!"),
+        (name, "lcl|r | gb|KCW91004.1|NMX | gb|KCW91004.1|", "!", "!"),
+        (
+            name,
+            "lcl|r | gb|KCW91004.1|NMX | gb|KCW91005.1|NMX gb|KCW91004.1|",
+            "f",
+            "!",
+        ),
     ] {
-        assert_eq!(finds_by_batch(batches, table(), true), tables, "{batches}");
-        let shown = finds_by_batch(batches, FoundWriter::Pairwise, true);
-        assert_eq!(shown, pairwise, "{batches}");
+        let run = (subjects, batches);
+        assert_eq!(finds_by_batch(run, table(), true), tables, "{run:?}");
+        let pairs = finds_by_batch(run, FoundWriter::Pairwise, true);
+        assert_eq!(pairs, pairwise, "{run:?}");
     }
 }
 

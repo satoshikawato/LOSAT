@@ -2360,6 +2360,28 @@ pub(super) type ScopeRecord<'r> = (
     super::input::ScopePlace<'r>,
 );
 
+/// The queries that `SubjectRecords::note_related` noted.
+#[derive(Default)]
+struct RelatedQueries {
+    /// By input record, ascending.
+    queries: Vec<(
+        usize,
+        crate::blastinput::fasta_reader::believed::BelievedIds,
+    )>,
+    /// The input records of the batches noted: the next batch's first.
+    end: usize,
+}
+
+impl RelatedQueries {
+    /// The Seq-ids of the input record `item`, where it was noted.
+    fn get(&self, item: usize) -> Option<&crate::blastinput::fasta_reader::believed::BelievedIds> {
+        let at = (self.queries)
+            .binary_search_by_key(&item, |&(at, _)| at)
+            .ok()?;
+        Some(&self.queries[at].1)
+    }
+}
+
 /// The `-subject` records of a run under `-parse_deflines`, as the finds of NCBI's scope of each
 /// batch's queries read them (line RG-XT item X7-6, `query_batch::SubjectFinds`): resolved where
 /// the loop takes the batch (`add_batch_scope`, before its search) and where the read before the
@@ -2382,10 +2404,12 @@ pub(super) struct SubjectRecords<'a> {
     /// The finds of the run's first batch whose found query's Bioseq the `-subject` archive writes
     /// in the record's place (`SubjectFinds::archived`) and the input records that hold those
     /// queries (by number ascending), kept where that batch's finds are resolved (line RG-XT item
-    /// X7-6c): every batch's archive lists them (`archived_queries`; NCBI probe P4 of the item),
-    /// and a later batch's resolve reads them, as the batch no longer holds them. Unset in a run
-    /// without such a find.
+    /// X7-6c): every batch's archive lists them (`archived_queries`; NCBI probe P4 of the item).
+    /// Unset in a run without such a find.
     archived: std::cell::OnceCell<(Vec<(u32, usize)>, Vec<(usize, FastaRecord)>)>,
+    /// The Seq-ids of the queries read that the scope finds a record for, or the record finds
+    /// (`note_related`), which a later batch no longer holds.
+    related: std::cell::RefCell<RelatedQueries>,
     /// The run's first reports of the records (`note_reports`), in the batches' order, and the
     /// ids that they looked up once the records' are parsed.
     lookups: std::cell::RefCell<(
@@ -2411,8 +2435,38 @@ impl<'a> SubjectRecords<'a> {
             writers: std::cell::OnceCell::new(),
             program,
             archived: std::cell::OnceCell::new(),
+            related: Default::default(),
             lookups: Default::default(),
         }
+    }
+
+    /// Notes the queries of the batch `ordered` (its input records from `input_before`) that a
+    /// `-subject` record's id can find in the scope (`IdScope::collision` not `None`, as BLASTN's
+    /// `TakenFindRecords`), once a read met one: a later batch's query that repeats one's ids is
+    /// told by them from a query of its own (`SubjectFinds::resolve`). A batch that the read before
+    /// the search noted is passed over by the search.
+    fn note_related(
+        &self,
+        ids: &crate::seqid::id_scope::IdScope,
+        ordered: &[ScopeRecord<'_>],
+        input_before: usize,
+    ) {
+        let mut related = self.related.borrow_mut();
+        if input_before < related.end {
+            return;
+        }
+        for (at, &(believed, _, _)) in ordered.iter().enumerate() {
+            let found = believed.filter(|believed| {
+                !matches!(
+                    ids.collision(&believed.ids, "query"),
+                    crate::seqid::id_scope::Collision::None
+                )
+            });
+            if let Some(believed) = found {
+                related.queries.push((input_before + at, believed.clone()));
+            }
+        }
+        related.end = input_before + ordered.len();
     }
 
     /// Notes the records that the batch `results` reports (its queries the run's searched ones
@@ -2505,18 +2559,24 @@ impl<'a> SubjectRecords<'a> {
                 self.show_gis,
             )
         });
+        self.note_related(ids, ordered, input_before);
         // The scope's numbers are the run's input records, those that `-query_loc` skips among
         // them (fix round F2 of #1991, item 11, as F1 numbered BLASTN's): the batch's from
-        // `input_before`. A record of an earlier batch, which the batch no longer holds, is the
-        // first batch's found query kept for the archive (`archived`), else none; a skipped record
-        // gives its Seq-ids, all that `SubjectFinds::resolve` reads of a record (its letters are
-        // not held).
-        let kept = self.archived.get().map(|(_, records)| &records[..]);
+        // `input_before`. A record of an earlier batch, which the batch no longer holds, is one
+        // that a `-subject` record's id can find (`note_related`), else none; it and a skipped
+        // record give their Seq-ids, all that `SubjectFinds::resolve` reads of a record (their
+        // letters are not held).
+        let related = self.related.borrow();
         let record = |item: usize| {
             let Some(at) = item.checked_sub(input_before) else {
-                return query_record_ref(
-                    crate::report::archive::requests::FoundRecords::Kept(kept?).get(item)?,
-                );
+                return Some(crate::report::query_bioseq::QueryRecordRef {
+                    believed: Some(related.get(item)?),
+                    local_id: "",
+                    title: &[],
+                    length: 0,
+                    letters: &[],
+                    source: None,
+                });
             };
             let &(believed, length, place) = ordered.get(at)?;
             Some(match place {

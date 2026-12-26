@@ -205,3 +205,7 @@ m_part_b1_1b	makembindex -input mv -nmer 8 ; rm mv.02.shd	BATCH_SIZE=1000000000 
 m_part_two_1b	makembindex -input mv -nmer 8 ; rm mv.02.shd	BATCH_SIZE=1000000000 -query qst2.fa -outfmt 6 -use_index true -db mv
 m_part_c1200_n	makembindex -input mv -nmer 8 ; rm mv.02.shd	CHUNK_SIZE=1200 -query q.fa -outfmt 6 -db mv
 m_part_c2000_n	makembindex -input mv -nmer 8 ; rm mv.02.shd	CHUNK_SIZE=2000 -query q.fa -outfmt 6 -db mv
+# A soft mask of an indexed volume that ends past its sequence: OID 4 of hm (2,500 bases), its one mask [2032, 2040) changed to
+# [4000, 4100) in hm.nac (little-endian) and hm.nab (big-endian), which leaves [0, 4000) to a scan. The index's hits are taken
+# without a scan of the volume, so NCBI and LOSAT search it; without the index LOSAT refuses the database.
+hm_soft_past_i	makembindex -input hm -nmer 8 ; put hm.nac 156 4000 ; put hm.nac 160 4100 ; put hm.nab 156 2685337600 ; put hm.nab 160 68157440	-query qhm.fa -outfmt 6 -use_index true -db hm -db_soft_mask 11

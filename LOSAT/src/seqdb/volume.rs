@@ -366,6 +366,16 @@ impl Volume {
         self.index.sequence_range(oid)
     }
 
+    /// The bytes of the sequence file that NCBI maps (the last page to its end,
+    /// `DbFile::readable_len`), `[first, end)` in the coordinates of protein `oid`'s residues;
+    /// `None` where the index or the file cannot be read.
+    pub(crate) fn protein_mapped_bytes(&self, oid: u32) -> Option<(i64, i64)> {
+        let (start, _) = self.protein_seq_bounds(oid).ok()?;
+        let start = i64::try_from(start).ok()?;
+        let end = i64::try_from(self.seq_file().ok()?.readable_len()).ok()?;
+        Some((-start, end - start))
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1783-1838
     /// The refusal of NCBI's read of a byte of this volume's sequence file when the file has no
     /// bytes: NCBI maps it as a null pointer and crashes where it reads through it (the bytes of a
@@ -1983,7 +1993,7 @@ impl Volume {
     /// [`Volume::nucleotide_length`] reads lies between them; `None` for a sequence whose length
     /// that read would not give (offsets out of order, past the end of the sequence file, or a
     /// length that may pass a signed 32-bit length), where `nucleotide_length` reports the error.
-    /// No read of the sequence file. For the masks' walk of `-db_hard_mask` (`SeqDb::
+    /// No read of the sequence file. For the walk of the database's masks (`SeqDb::
     /// first_searched_masks`, review 2 S4 of M4a-2b), which reads the last byte only where the
     /// refusal differs within the bounds.
     pub fn nucleotide_length_bounds(

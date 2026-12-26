@@ -99,3 +99,231 @@ fn protein_chunks_of_overlapping_masks_have_signed_lengths() {
     );
     assert_eq!(of(&[(40, 240), (60, 100)], 240), [(0, 40, 40)]);
 }
+
+// The past-end predicate (`scan_reach`) at each edge: BLASTN's own data `[0, 4 * (L / 4 + 1))`,
+// a frame's `[-1, n + 1)` with words wholly outside refused, the `zero_words` bounds, and the
+// widened `r - l` of NCBI's `Int4` values.
+#[test]
+fn scan_reach_refuses_exactly_the_reads_past_the_letters() {
+    let packed = ScanData::Packed {
+        letters: 1000,
+        lead: 0,
+        past: 4,
+    };
+    // L = 1000: 251 bytes, letters [0, 1004).
+    assert_eq!(scan_reach(990, 1004, 11, packed), ScanReach::Own);
+    assert_eq!(scan_reach(990, 1005, 11, packed), ScanReach::Past);
+    assert_eq!(scan_reach(0, 500, 11, packed), ScanReach::Own);
+    assert_eq!(
+        scan_reach(-1_294_967_296, 1000, 11, packed),
+        ScanReach::Past
+    );
+    // A range of W - 1 letters wholly past the sequence is not scanned.
+    assert_eq!(scan_reach(2000, 2010, 11, packed), ScanReach::Own);
+    // midpast (990, 1003): inside the last byte.
+    assert_eq!(scan_reach(990, 1003, 4, packed), ScanReach::Own);
+    let frame = ScanData::Residues {
+        length: 332,
+        zero_words: false,
+        readable: (i64::MIN, i64::MAX),
+    };
+    assert_eq!(scan_reach(-3, 100, 3, frame), ScanReach::Clipped);
+    assert_eq!(scan_reach(-4, 100, 3, frame), ScanReach::Past);
+    assert_eq!(scan_reach(100, 335, 3, frame), ScanReach::Clipped);
+    assert_eq!(scan_reach(100, 336, 3, frame), ScanReach::Past);
+    assert_eq!(scan_reach(100, 333, 3, frame), ScanReach::Own);
+    assert_eq!(scan_reach(0, 333, 3, frame), ScanReach::Own);
+    // TBLASTX midpast, frame +3 (n 332): (330, 334) is kept, cut.
+    assert_eq!(scan_reach(330, 334, 3, frame), ScanReach::Clipped);
+    let zero = ScanData::Residues {
+        length: 332,
+        zero_words: true,
+        readable: (i64::MIN, i64::MAX),
+    };
+    assert_eq!(scan_reach(0, 333, 3, zero), ScanReach::Own);
+    assert_eq!(scan_reach(0, 334, 3, zero), ScanReach::Past);
+    assert_eq!(scan_reach(-1, 333, 3, zero), ScanReach::Past);
+    // l 2e9, r -2e9: not scanned (no wrap of `r - l`).
+    assert_eq!(
+        scan_reach(2_000_000_000, -2_000_000_000, 3, frame),
+        ScanReach::Own
+    );
+    assert_eq!(
+        scan_reach(2_000_000_000, -2_000_000_000, 11, packed),
+        ScanReach::Own
+    );
+}
+
+// A BLASTN range that starts before the sequence is left to the query batches as far as `lead`.
+#[test]
+fn scan_reach_leaves_a_start_within_the_lead_to_the_batches() {
+    let packed = |lead| ScanData::Packed {
+        letters: 1000,
+        lead,
+        past: 4,
+    };
+    assert_eq!(scan_reach(-3, 1000, 11, packed(3)), ScanReach::Before);
+    assert_eq!(scan_reach(-1, 1004, 11, packed(3)), ScanReach::Before);
+    assert_eq!(scan_reach(-4, 1000, 11, packed(3)), ScanReach::Past);
+    assert_eq!(scan_reach(-1, 1005, 11, packed(3)), ScanReach::Past);
+    assert_eq!(scan_reach(-1, 1000, 11, packed(0)), ScanReach::Past);
+    assert_eq!(scan_reach(0, 1000, 11, packed(3)), ScanReach::Own);
+    // Shorter than a word: not scanned.
+    assert_eq!(scan_reach(-3, 7, 11, packed(3)), ScanReach::Own);
+}
+
+// `-ungapped` with `-db_hard_mask`: kept to `L + 1` at every `L % 4`, refused from `L + 2`.
+#[test]
+fn scan_reach_of_unpacked_letters_ends_at_the_sentinel() {
+    for letters in 1000..1004usize {
+        let data = |unpacked: bool| ScanData::Packed {
+            letters,
+            lead: 0,
+            past: if unpacked { 1 } else { 4 },
+        };
+        let end = letters as i64 + 1;
+        assert_eq!(scan_reach(900, end, 11, data(true)), ScanReach::Own);
+        assert_eq!(scan_reach(900, end + 1, 11, data(true)), ScanReach::Past);
+        assert_eq!(scan_reach(900, 1004, 11, data(false)), ScanReach::Own);
+    }
+}
+
+// The bytes that NCBI has set or mapped bound a range within the word past the sentinels.
+#[test]
+fn scan_reach_keeps_residues_in_the_readable_bytes() {
+    let data = |readable| ScanData::Residues {
+        length: 332,
+        zero_words: false,
+        readable,
+    };
+    let at_start = data((-1, i64::MAX));
+    assert_eq!(scan_reach(-1, 332, 3, at_start), ScanReach::Clipped);
+    assert_eq!(scan_reach(-2, 332, 3, at_start), ScanReach::Past);
+    let at_end = data((i64::MIN, 334));
+    assert_eq!(scan_reach(100, 334, 3, at_end), ScanReach::Clipped);
+    assert_eq!(scan_reach(100, 335, 3, at_end), ScanReach::Past);
+    // Further bytes do not widen the bound of the words.
+    let wide = data((-100, 1000));
+    assert_eq!(scan_reach(-4, 332, 3, wide), ScanReach::Past);
+    assert_eq!(scan_reach(100, 336, 3, wide), ScanReach::Past);
+}
+
+// The letters left are those of `clip_to_residues`.
+#[test]
+fn clipped_letters_are_those_of_the_clip() {
+    for range in [(331, 335), (-3, 100), (330, 334), (10, 20), (-2, 334)] {
+        let (left, right) = clip_to_residues(range, 0, 332);
+        assert_eq!(
+            clipped_letters(i64::from(range.0), i64::from(range.1), 332),
+            i64::from(right - left)
+        );
+    }
+    assert_eq!(clipped_letters(331, 335, 332), 2);
+}
+
+// The clamp of the soft ranges: lefts into `[0, end]`, rights into `[-1, end]` of the sequence
+// (`end` = `length + 1` for residues, `4 * (L / 4 + 1)` for BLASTN), in a chunk's coordinates.
+#[test]
+fn clip_to_residues_clamps_both_ends_to_the_sentinels() {
+    assert_eq!(clip_to_residues((-3, 100), 0, 332), (0, 100));
+    assert_eq!(clip_to_residues((330, 334), 0, 332), (330, 333));
+    assert_eq!(clip_to_residues((10, 20), 0, 332), (10, 20));
+    assert_eq!(clip_to_residues((0, 333), 0, 332), (0, 333));
+    // Ranges that are not scanned stay so: a left past the end, a right below 0 (kept below 0),
+    // and NCBI's `Int4` values of a mask past 2^31.
+    assert_eq!(clip_to_residues((400, 10), 0, 332), (333, 10));
+    assert_eq!(clip_to_residues((-100, -50), 0, 332), (0, -1));
+    assert_eq!(clip_to_residues((5, -1_294_967_296), 0, 332), (5, -1));
+    assert_eq!(
+        clip_to_residues((2_000_000_000, -2_000_000_000), 0, 332),
+        (333, -1)
+    );
+    // A chunk at 4,999,900 of a frame of 6,000,000 residues: the frame's first letter lies at
+    // -4,999,900 of the chunk, its end sentinel at 1,000,100.
+    assert_eq!(
+        clip_to_residues((-5_000_000, 1_000_105), 4_999_900, 6_000_000),
+        (-4_999_900, 1_000_101)
+    );
+    assert_eq!(
+        clip_to_residues((-20, 1_000_005), 4_999_900, 6_000_000),
+        (-20, 1_000_005)
+    );
+    assert_eq!(
+        clip_to_residues((10, -6_000_000), 4_999_900, 6_000_000),
+        (10, -4_999_901)
+    );
+}
+
+#[test]
+fn clip_to_packed_clamps_to_the_last_byte_s_letters() {
+    // L = 1000: 251 bytes, letters [0, 1004).
+    assert_eq!(clip_to_packed((990, 1003), 1000), (990, 1003));
+    assert_eq!(clip_to_packed((990, 1004), 1000), (990, 1004));
+    assert_eq!(clip_to_packed((1100, 1000), 1000), (1004, 1000));
+    assert_eq!(clip_to_packed((0, -1_294_967_296), 1000), (0, -1));
+    assert_eq!(
+        clip_to_packed((2_000_000_000, -2_000_000_000), 1000),
+        (1004, -1)
+    );
+    // An `i32` right at the end of a sequence whose last byte's letters pass `i32::MAX`.
+    let longest = i32::MAX as usize;
+    assert_eq!(clip_to_packed((0, i32::MAX), longest), (0, i32::MAX));
+    assert_eq!(clip_to_packed((-1, i32::MIN), longest), (0, -1));
+}
+
+// The clamp leaves NCBI's choice of each chunk's soft ranges as it is (`right < start` skips, `left
+// < end` takes; `translated_chunks::soft_chunk_scan_ranges`, the chunk model of
+// `blastinput::db_mask::first_past_scan`): with the masks stored out of order on a chunked
+// sequence, the first two ranges have rights below 0 and the second a left past the end. Their
+// rights stay below 0, so the first chunk still skips both and scans (50, 100) and (200, ..); a
+// right of 0 would stop the skip there, and the left past the end would end the chunk's ranges
+// before (50, 100).
+#[test]
+fn the_clamp_keeps_each_chunk_s_soft_ranges() {
+    use crate::algorithm::common::translated_chunks::soft_chunk_scan_ranges;
+    let length = 6_000_000;
+    let mut ranges = Vec::new();
+    complement_masks(
+        &[
+            (3_000_000_000, 1_000_000_000),
+            (3_000_000_000, 50),
+            (100, 200),
+        ],
+        length,
+        &mut ranges,
+    );
+    assert_eq!(
+        ranges,
+        [
+            (0, -1_294_967_296),
+            (1_000_000_000, -1_294_967_296),
+            (50, 100),
+            (200, 6_000_000)
+        ]
+    );
+    let chunks = |ranges: &[(i32, i32)]| {
+        soft_chunk_scan_ranges(ranges, length)
+            .unwrap()
+            .into_iter()
+            .map(|(chunk, ranges)| (chunk.offset, ranges))
+            .collect::<Vec<_>>()
+    };
+    let raw = chunks(&ranges);
+    assert_eq!(
+        raw,
+        [
+            (0, vec![(50, 100), (200, 5_000_000)]),
+            (4_999_900, vec![(0, 1_000_100)])
+        ]
+    );
+    let packed: Vec<_> = ranges
+        .iter()
+        .map(|&range| clip_to_packed(range, length))
+        .collect();
+    assert_eq!(chunks(&packed), raw);
+    let residues: Vec<_> = ranges
+        .iter()
+        .map(|&range| clip_to_residues(range, 0, length))
+        .collect();
+    assert_eq!(chunks(&residues), raw);
+}

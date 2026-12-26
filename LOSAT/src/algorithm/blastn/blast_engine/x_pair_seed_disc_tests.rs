@@ -2479,7 +2479,7 @@ fn the_hoisted_emit_gives_the_seeds_of_seed_of_pair() {
                     3 => 0,
                     _ => rng.below((c.s_len + 1) as u64) as usize,
                 };
-                let s_range = kmer_start + word + rng.below(5000) as usize;
+                let s_range = c.s_len;
                 let prefix: Vec<Seed> = (0..rng.below(4))
                     .map(|k| Seed {
                         context: k as u32,
@@ -2508,7 +2508,7 @@ fn the_hoisted_emit_gives_the_seeds_of_seed_of_pair() {
                 assert_eq!(push_only.0, want, "{at}");
                 let added = want.len() - prefix.len();
                 kept += added;
-                if kmer_start + word > c.s_len {
+                if kmer_start + word > s_range {
                     s_dropped += run.len();
                 } else {
                     ctx_dropped += run.len() - added;

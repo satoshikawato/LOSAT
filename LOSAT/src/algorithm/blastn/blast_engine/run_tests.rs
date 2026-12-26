@@ -1828,6 +1828,9 @@ fn hard_mask_refusals_are_the_merges_that_ncbi_decides_past_its_list() {
             .collect();
         let scan = HardScan::Nucleotide {
             scanned_word: word as usize,
+            lead: 0,
+            ungapped: false,
+            window: 0,
         };
         let shape = HardMaskShape::of_scan(&stored, None, &|| Some(length as usize), scan, None);
         // The same shape from the bounds of the length that the index gives (the packed bytes
@@ -2907,4 +2910,135 @@ fn a_run_with_subject_finds_keeps_the_related_records_of_the_batches_taken() {
         assert_eq!(read_as(all, item), local_id(item), "record {item}");
     }
     assert_eq!(read_as(all, first.len()), None);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2876-2881
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:578-580
+// The chunk model of the past-end refusal (`blastinput::db_mask::first_past_scan` reads
+// `common::translated_chunks::soft_chunk_scan_ranges` for BLASTN too) gives `SubjectSplitState`'s
+// soft chunks: the same offsets, lengths, cut ranges and the overlaps that a merge reads, with
+// masks stored in order and out of order, chunks without a range (NCBI's
+// `SUBJECT_SPLIT_NO_RANGE`) and ranges whose `Int4` ends lie below 0 or past the sequence; and the
+// clamp of the soft ranges (`core::subject_split::clip_to_packed`,
+// `BlastnDatabase::seq_ranges_into`) leaves the chunks of a searched (not refused) sequence as
+// they are. The merge after the chunk at offset 0 reads no overlap (NCBI's merge into an empty
+// list keeps the chunk's list as it is), so the test compares 0 there: of a subject of one
+// chunk, whose overlap NCBI reads from past its one hard range, `SubjectSplitState` keeps the
+// chunk overlap and `TranslatedChunk::new` 0.
+#[test]
+fn soft_chunks_follow_the_past_end_model_and_the_clamp() {
+    use crate::algorithm::common::translated_chunks::soft_chunk_scan_ranges;
+    use crate::core::subject_split::{clip_to_packed, complement_masks};
+    let read = |chunks: Vec<ModelChunk>| -> Vec<ModelChunk> {
+        chunks
+            .into_iter()
+            .map(|(offset, length, ranges, overlap)| {
+                (
+                    offset,
+                    length,
+                    ranges,
+                    if offset == 0 { 0 } else { overlap },
+                )
+            })
+            .collect()
+    };
+    let model = |length: usize, ranges: &[(i32, i32)]| -> Vec<ModelChunk> {
+        soft_chunk_scan_ranges(ranges, length)
+            .unwrap()
+            .into_iter()
+            .map(|(chunk, ranges)| {
+                (
+                    chunk.offset as i32,
+                    chunk.length as i32,
+                    ranges,
+                    chunk.overlap as i32,
+                )
+            })
+            .collect()
+    };
+    let cases: [(usize, &[(u32, u32)], bool); 6] = [
+        (1200, &[(600, 700), (100, 200)], true),
+        (12_000_000, &[(100, 204), (11_000_000, 11_000_010)], true),
+        (12_000_000, &[(100, 10_500_000)], true),
+        (
+            6_000_000,
+            &[
+                (3_000_000_000, 1_000_000_000),
+                (3_000_000_000, 50),
+                (100, 200),
+            ],
+            true,
+        ),
+        (
+            12_000_000,
+            &[
+                (100, 5_200_000),
+                (4_000_000, 3_000_000_000),
+                (5_500_000, 5_600_000),
+            ],
+            true,
+        ),
+        // Refused (a scanned range reads before the sequence): the model alone.
+        (
+            6_000_000,
+            &[(4_999_950, 3_000_000_000), (5_500_000, 5_600_000)],
+            false,
+        ),
+    ];
+    for (length, masks, searched) in cases {
+        let mut ranges = Vec::new();
+        complement_masks(masks, length, &mut ranges);
+        let found = losat_chunks(length as i32, None, Some(&ranges));
+        assert_eq!(
+            read(found.clone()),
+            read(model(length, &ranges)),
+            "{length} {masks:?}"
+        );
+        if searched {
+            let clamped: Vec<_> = ranges
+                .iter()
+                .map(|&range| clip_to_packed(range, length))
+                .collect();
+            assert_eq!(
+                losat_chunks(length as i32, None, Some(&clamped)),
+                found,
+                "clamped {length} {masks:?}"
+            );
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1647-1674
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1354
+// A subject shorter than a word is taken with a database mask, and its chunk scanned where a range
+// that ends past it holds a word: the scan of 27 letters with the range [0, 28) gives the word of
+// 28; the ranges inside the chunk stay out.
+#[test]
+fn a_masked_subject_shorter_than_a_word_is_scanned_to_its_range() {
+    use super::prelim_subject::{scans_past, shortest_subject};
+    assert_eq!(shortest_subject(28, false), 28);
+    assert_eq!(shortest_subject(28, true), 1);
+    assert!(scans_past(&[(0, 28)], 27));
+    assert!(scans_past(&[(0, 4), (9, 28)], 27));
+    assert!(!scans_past(&[(0, 27)], 27));
+    assert!(!scans_past(&[(0, 4), (2000, 27)], 27));
+    let packed = [0b00_01_10_11u8; 7];
+    for (range, words) in [((0, 28), 1), ((0, 27), 0)] {
+        for lut_word_length in [11usize, 12] {
+            let mut starts = Vec::new();
+            scan_subject_kmers_with_ranges(
+                &packed,
+                27,
+                28,
+                lut_word_length,
+                28 - lut_word_length + 1,
+                &[range],
+                true,
+                select_mb_scan_kind(lut_word_length, 28 - lut_word_length + 1, true),
+                |start, end, _| starts.push((start, end)),
+            );
+            assert_eq!(starts.len(), words, "{range:?} {lut_word_length}");
+            assert!(starts.iter().all(|&(_, end)| end == 28));
+        }
+    }
 }

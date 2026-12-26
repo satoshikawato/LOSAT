@@ -106,6 +106,19 @@ pub(crate) fn x_unpack_ncbi2na(packed: &[u8], len: usize) -> Vec<u8> {
     unpacked
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:254-258, 276
+/// The letters of the packed subject `packed` that the chunks of its hard ranges `ranges` read: its
+/// `len` letters, or up to the right of a range that ends past them (NCBI's chunk is as long as its
+/// range), inside the packed bytes (a range that ends further holds no word: the search of one that
+/// does is refused, `core::subject_split::ScanReach::Past`).
+pub(crate) fn hard_letters(packed: &[u8], len: usize, ranges: &[(i32, i32)]) -> usize {
+    let right = ranges.iter().map(|&(_, right)| right).max().unwrap_or(0);
+    usize::try_from(right)
+        .unwrap_or(0)
+        .min(packed.len() * COMPRESSION_RATIO)
+        .max(len)
+}
+
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:836-847
 /// One subject's packed sequence for the preliminary greedy calls: windows of it (`score_only`)
 /// and the one-byte copy of all of it, made on the first call that meets a fence and shared by
@@ -121,7 +134,9 @@ pub(crate) struct XPrelimSubject<'a> {
 }
 
 impl<'a> XPrelimSubject<'a> {
-    /// `greedy_prelim`: the preliminary stage of a search that uses the greedy aligner.
+    /// `greedy_prelim`: the preliminary stage of a search that uses the greedy aligner;
+    /// `len_full`: the letters that the subject's chunks read ([`hard_letters`] with hard ranges,
+    /// else the subject's length).
     pub(crate) fn new(greedy_prelim: bool, packed_full: &'a [u8], len_full: usize) -> Self {
         Self {
             packed_full,
@@ -216,9 +231,11 @@ impl<'a> XPrelimSubject<'a> {
             self.enabled,
             "a score-only greedy call runs only in the preliminary stage of a greedy search"
         );
-        // Not reached: NCBI's seed is the middle of its ungapped hit, inside the subject
-        // (blast_gapalign.c:4012-4017). The window below holds `s_off` only inside the chunk; a
-        // test build stops here rather than drop the hit without a word.
+        // Not reached: NCBI's seed is the middle of its ungapped hit (blast_gapalign.c:4012-4017),
+        // and every word that is scanned starts inside the chunk: a soft range ends less than a
+        // word past the last letter, or the search is refused
+        // (`blastinput::db_mask::first_past_scan`). The window below holds `s_off` only inside the
+        // chunk; a test build stops here rather than drop the hit without a word.
         debug_assert!(
             s_off < subject_len,
             "a greedy seed past the subject's end ({s_off} >= {subject_len})"

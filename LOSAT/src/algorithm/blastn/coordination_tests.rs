@@ -312,3 +312,22 @@ fn window_size_below_zero_is_kept_signed() {
         }
     }
 }
+
+// No number of table entries gives a word below `narrowest_lookup_word`, and an empty table has it.
+#[test]
+fn no_batch_has_a_lookup_word_below_the_narrowest() {
+    let entries = [
+        0, 249, 250, 1_249, 1_250, 8_499, 8_500, 18_000, 21_000, 60_000, 300_000, 900_000,
+        5_000_000,
+    ];
+    for word in 4..=64 {
+        let narrowest = narrowest_lookup_word(word);
+        assert!(narrowest <= word, "{word}");
+        for entries in entries {
+            let width = choose_na_lookup_table(word, entries, 1_000, false).1;
+            assert!(width >= narrowest, "{word} {entries}");
+        }
+    }
+    let of = |words: [usize; 6]| words.map(narrowest_lookup_word);
+    assert_eq!(of([4, 6, 7, 8, 11, 28]), [4, 6, 6, 7, 8, 8]);
+}

@@ -2919,6 +2919,20 @@ reaches the last letter (`make_dbmaskp_ovatha.py` has the rule); `qova.faa` is t
 their back-translation (seed 20261122). The rows run the default two-hit search, `-evalue 1000`, `-window_size 0` and
 `-ungapped -comp_based_stats 0 -evalue 1000`, outfmt 6 with the long field list, and `ov_atha` also outfmt 0 at the default.
 
+## `dbmask/past/`, `dbmaskp/past/`: database masks past the end of a sequence (line ANONMEM)
+
+Rows `db.maskpast.*` (`<program>.maskpast.tsv` of BLASTN, TBLASTN, TBLASTX, BLASTP and BLASTX: `-db_soft_mask`, BLASTN also
+`-db_hard_mask`). `make_dbmask_past.py` (seed 20261226) writes the sequences, the databases, the queries and the alias
+files, and its docstring lists each sequence's masks. It also writes the smaller databases `dbmask/past_first/`,
+`dbmask/past_onehit/`, `dbmask/past_end/`, `dbmask/past_greedy/`, `dbmask/past_short/`, `dbmask/past_next/`,
+`dbmaskp/past_first/` and `dbmaskp/past_before/`, each with its own seed. makeblastdb refuses such masks, so the script
+changes them in the finished `.nac`, `.nab`, `.pac` and `.pab` files. A new run changes the dates in the `.naa`, `.nin`,
+`.paa` and `.pin` files only. Made with NCBI BLAST+ 2.17.0:
+
+```
+python3 -I LOSAT/tests/db_search/make_dbmask_past.py $NCBI_BIN
+```
+
 ## `dbmaskt/`: database masks of TBLASTN and TBLASTX searches (line NP, series M, M4b PR 2)
 
 Rows `db.tmask.*` (`tblastn.tmask.tsv`, `tblastx.tmask.tsv`: `-db_soft_mask`, `-db_hard_mask`). The inputs are written by

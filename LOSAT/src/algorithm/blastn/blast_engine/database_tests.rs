@@ -1,5 +1,6 @@
 use super::*;
 use crate::algorithm::blastn::hsp::{BlastnHsp, BlastnHspList};
+use crate::blastinput::db_mask::MaskKind;
 #[cfg(unix)]
 use crate::cli::NativeError;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -230,24 +231,25 @@ fn a_masked_search_reads_each_sequence_s_masks() {
     let mut masks = MaskBlock::default();
     let mut ranges = Vec::new();
     database
-        .seq_ranges_into(block, 4, 11, 1200, &mut masks, &mut ranges)
+        .seq_ranges_into(block, 4, 11, MaskKind::Soft, 1200, &mut masks, &mut ranges)
         .unwrap();
     assert_eq!(ranges, [(0, 600), (700, 100), (200, 1200)]);
     // Sequence 0 has no masks of algorithm 11.
     database
-        .seq_ranges_into(block, 0, 11, 3000, &mut masks, &mut ranges)
+        .seq_ranges_into(block, 0, 11, MaskKind::Soft, 3000, &mut masks, &mut ranges)
         .unwrap();
     assert_eq!(ranges, [(0, 3000)]);
     // Another algorithm reads the block again.
     database
-        .seq_ranges_into(block, 4, 15, 1200, &mut masks, &mut ranges)
+        .seq_ranges_into(block, 4, 15, MaskKind::Soft, 1200, &mut masks, &mut ranges)
         .unwrap();
     assert_eq!(ranges, [(0, 301), (302, 500), (503, 703), (706, 1200)]);
     // A block of one sequence gives its masks alike.
     let one = database.db.x_block_range(4, 5).unwrap();
     database
-        .seq_ranges_into(one, 4, 11, 1200, &mut masks, &mut ranges)
+        .seq_ranges_into(one, 4, 11, MaskKind::Hard, 1200, &mut masks, &mut ranges)
         .unwrap();
+    // The hard ranges are the complement as it is (only soft ranges are clamped).
     assert_eq!(ranges, [(0, 600), (700, 100), (200, 1200)]);
     let shown = database.display_masks(4, 12, &mut masks).unwrap();
     assert_eq!(shown, [(100, 300), (200, 400)]);

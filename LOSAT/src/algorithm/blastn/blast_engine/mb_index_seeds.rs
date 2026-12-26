@@ -219,11 +219,9 @@ impl<'a> IndexSeeds<'a> {
         self.index.locate(self.oids.oid(ordinal).get())
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1727-1734
-    /// Whether the database sequence `ordinal` is in an index volume (`check_oid` is not
-    /// `eNotIndexed`): its chunks have the indexed word finder, else the scan.
+    /// Whether the database sequence `ordinal` is in an index volume (`LoadedIndex::covers`).
     pub(super) fn is_indexed(&self, ordinal: u32) -> bool {
-        self.index.volumes[self.locate(ordinal).0].has_index
+        self.index.covers(self.oids.oid(ordinal).get())
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:859-875

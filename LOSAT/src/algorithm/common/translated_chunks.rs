@@ -187,16 +187,47 @@ pub(crate) fn translated_chunk_scan_ranges(
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:259-310 (cited at
 // `translated_chunk_scan_ranges`)
 /// The chunks of a frame of `frame_length` residues whose soft ranges are `frame_ranges`, each with
-/// the soft ranges it scans (a chunk without one, NCBI's `SUBJECT_SPLIT_NO_RANGE`, is left out).
-fn soft_chunk_scan_ranges(
+/// the soft ranges it scans (a chunk without one, NCBI's `SUBJECT_SPLIT_NO_RANGE`, is left out):
+/// those of [`soft_chunk_cuts`] in the chunk's coordinates.
+pub(crate) fn soft_chunk_scan_ranges(
     frame_ranges: &[(i32, i32)],
     frame_length: usize,
 ) -> Result<Vec<(TranslatedChunk, Vec<(i32, i32)>)>> {
+    soft_chunk_cuts(frame_ranges, frame_length)?
+        .into_iter()
+        .map(|(chunk, cuts)| {
+            let start = chunk.offset as i64;
+            let ranges = cuts
+                .into_iter()
+                .map(|(left, right)| {
+                    Ok((i32::try_from(left - start)?, i32::try_from(right - start)?))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            Ok((chunk, ranges))
+        })
+        .collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:259-310 (cited at
+// `translated_chunk_scan_ranges`)
+/// The soft ranges that each chunk of a frame (or of a protein or BLASTN subject) of
+/// `frame_length` letters scans, in the frame's coordinates and in `i64` (NCBI's `Int4` values
+/// of `frame_ranges`, never wrapped): all of them as they are for a frame of one chunk; else
+/// the ranges from the first whose right is not below the chunk's start (from the last range of
+/// the chunk before on) while their left is below the chunk's end, the first left raised to the
+/// chunk's start and the last right lowered to its end. A chunk without one is left out. The
+/// translated searches read them in the chunk's coordinates (`soft_chunk_scan_ranges`), the
+/// past-end refusal as they are (`blastinput::db_mask::first_past_scan`).
+pub(crate) fn soft_chunk_cuts(
+    frame_ranges: &[(i32, i32)],
+    frame_length: usize,
+) -> Result<Vec<(TranslatedChunk, Vec<(i64, i64)>)>> {
+    let wide = |&(left, right): &(i32, i32)| (i64::from(left), i64::from(right));
     let mut sm_index = 0usize;
     let mut calls = Vec::new();
     for chunk in unmasked_translated_chunks(frame_length) {
         if chunk.offset == 0 && chunk.length == frame_length {
-            calls.push((chunk, frame_ranges.to_vec()));
+            calls.push((chunk, frame_ranges.iter().map(wide).collect()));
             continue;
         }
         let start = i32::try_from(chunk.offset)?;
@@ -219,13 +250,10 @@ fn soft_chunk_scan_ranges(
         if i == first {
             continue;
         }
-        let mut ranges: Vec<_> = frame_ranges[first..i]
-            .iter()
-            .map(|&(left, right)| (left - start, right - start))
-            .collect();
-        ranges[0].0 = ranges[0].0.max(0);
+        let mut ranges: Vec<_> = frame_ranges[first..i].iter().map(wide).collect();
+        ranges[0].0 = ranges[0].0.max(i64::from(start));
         let last = ranges.len() - 1;
-        ranges[last].1 = ranges[last].1.min(i32::try_from(chunk.length)?);
+        ranges[last].1 = ranges[last].1.min(i64::from(end));
         calls.push((chunk, ranges));
     }
     Ok(calls)
@@ -336,7 +364,20 @@ pub(crate) fn translated_db_mask_chunks(
     use crate::core::subject_split::DBSEQ_CHUNK_OVERLAP;
     let frame_ranges = translated_frame_ranges(nucleotide_ranges, frame, negative_first_length);
     if !hard {
-        return soft_chunk_scan_ranges(&frame_ranges, frame_length);
+        // The one clamp of the chunks' soft ranges to the frame's residues and its end sentinel
+        // (`core::subject_split::clip_to_residues`; the searched sequences whose scan would read
+        // further are refused before the search, `blastinput::db_mask::first_past_scan`).
+        let mut calls = soft_chunk_scan_ranges(&frame_ranges, frame_length)?;
+        for (chunk, ranges) in &mut calls {
+            for range in ranges.iter_mut() {
+                *range = crate::core::subject_split::clip_to_residues(
+                    *range,
+                    chunk.offset,
+                    frame_length,
+                );
+            }
+        }
+        return Ok(calls);
     }
     let mut calls = Vec::new();
     if frame_length == 0 {

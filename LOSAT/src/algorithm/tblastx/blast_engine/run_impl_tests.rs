@@ -1110,3 +1110,42 @@ fn held_results_are_split_into_the_batches_the_stream_takes() {
     }
     assert!(SearchedBatches::default().into_batches().is_empty());
 }
+
+// The letters of a chunk's soft scan reach the furthest right of its ranges: with masks stored out
+// of order in a chunked frame, a range before the last can run further into the frame than the
+// chunk plus a word, and NCBI scans the frame's letters there (blast_aascan.c:76-77). The frame
+// here: 100 residues between its sentinels; the chunk: residues [10, 30).
+#[test]
+fn soft_scan_letters_reach_the_furthest_range() {
+    let subject_full: Vec<u8> = (0..102u8).collect();
+    let chunk = SubjectChunk {
+        offset: 10,
+        length: 20,
+        overlap: DBSEQ_CHUNK_OVERLAP,
+        ncbi_length: 20,
+        overlap_past_list: false,
+    };
+    let subject = &subject_full[11..31];
+    let ranges = [(0, 50), (5, 20)];
+    let (letters, lead) = x_soft_scan_letters(Some(&ranges), subject, &subject_full, &chunk, 3);
+    assert_eq!(lead, 0);
+    assert_eq!(letters, &subject_full[11..61]);
+    // In order, to the word past the chunk (two letters for a word of 3).
+    let (letters, _) = x_soft_scan_letters(Some(&[(0, 20)]), subject, &subject_full, &chunk, 3);
+    assert_eq!(letters, &subject_full[11..33]);
+    // A range before the chunk: the letters start there; past the frame: to its end sentinel.
+    let (letters, lead) = x_soft_scan_letters(
+        Some(&[(-4, 10), (0, 95)]),
+        subject,
+        &subject_full,
+        &chunk,
+        3,
+    );
+    assert_eq!(lead, 4);
+    assert_eq!(letters, &subject_full[7..102]);
+    // Without soft ranges: the chunk alone.
+    assert_eq!(
+        x_soft_scan_letters(None, subject, &subject_full, &chunk, 3),
+        (subject, 0)
+    );
+}

@@ -1,4 +1,4 @@
-name: One-thread comparison with verified binaries
+name: Joint growth and in-process block controls
 on:
   push:
     branches: [codex/twohit-cli-ffe0b454]
@@ -13,12 +13,8 @@ env:
   BLAST_USAGE_REPORT: 'false'
 jobs:
   measure:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 70
-    strategy:
-      fail-fast: false
-      matrix:
-        run: [panels, scaling]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -46,15 +42,11 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ncbi-blast+ python3-numpy
           makeblastdb -version
-          if [ "${{ matrix.run }}" = panels ]; then
-            for task in pairs replicate variants diag; do /usr/bin/python3 studies/single.py "$task"; done
-          else
-            for task in near diverse dbnear dbdiverse; do /usr/bin/python3 studies/single.py "$task"; done
-          fi
+          /usr/bin/python3 studies/joint.py
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: report-${{ matrix.run }}
+          name: report-joint
           path: |
             evidence/
             data/*.json

@@ -1127,7 +1127,7 @@ fn a_load_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
 
 /// Review 1 of line RG-KB item 12i-c, L2: a load whose Bioseq holds the load's id only by a name
 /// alone (`pir|AB12|` of `lcl|AB12 gb||AB12`, the Bioseq of the local form's line) is refused as
-/// one that NCBI's lookup may not give as it is (`load_given_elsewhere`), where nothing but
+/// one that NCBI's lookup may not give as it is (`load_given`), where nothing but
 /// `seqid::relation::loaded_find` decides it: `Unsure` where no handle of the sequence's lines
 /// blocks the name, `NotFound` where its line `gb|AB34|NAMEX` does; its own `lcl|AB12` is found.
 #[test]
@@ -1172,15 +1172,19 @@ fn a_load_found_by_a_name_alone_is_refused_by_the_scope_s_find() {
         assert!(!loaded.bioseq_load_throws());
         assert!(!loaded.scope_finds_none());
         assert_eq!(find(&loaded, &pir), found);
-        assert!(
-            load_given_elsewhere(&loaded, &pir, NameBlockers::Unknown),
+        assert_eq!(
+            load_given(&loaded, &pir, NameBlockers::Unknown),
+            Given::Elsewhere,
             "{lines:?}"
         );
     }
     let own = id("lcl|AB12");
     let loaded = subject_of(&[name_alone], &own);
     assert_eq!(find(&loaded, &own), LoadedFind::Found);
-    assert!(!load_given_elsewhere(&loaded, &own, NameBlockers::Unknown));
+    assert_eq!(
+        load_given(&loaded, &own, NameBlockers::Unknown),
+        Given::AsIs
+    );
 }
 
 /// Review 1 of line RG-KB item 12i-c, L2: `database_sequence_of` refuses a database sequence that
@@ -1212,7 +1216,10 @@ fn a_database_sequence_found_by_a_name_alone_is_refused() {
     };
     assert!(subject.found().is_none());
     assert!(subject.unfetchable());
-    assert!(load_given_elsewhere(&subject, &pir, NameBlockers::Unknown));
+    assert_eq!(
+        load_given(&subject, &pir, NameBlockers::Unknown),
+        Given::Elsewhere
+    );
     let Err(err) = database_sequence_of(&db, &headers, &pir, (0, false), format, None) else {
         panic!("pir|AB12| of aA is refused");
     };
@@ -1252,10 +1259,10 @@ fn a_database_sequence_found_by_a_name_alone_takes_the_lookups_handles() {
     };
     let open = UnpackedAccessions::of([]);
     let opened = NameBlockers::Known(&open, open.now());
-    assert!(!load_given_elsewhere(&subject, &pir, opened));
+    assert_eq!(load_given(&subject, &pir, opened), Given::AsIs);
     let blocked = UnpackedAccessions::of_ids([&id("gb|AB34|NAMEX")]);
     let blocking = NameBlockers::Known(&blocked, blocked.now());
-    assert!(load_given_elsewhere(&subject, &pir, blocking));
+    assert_eq!(load_given(&subject, &pir, blocking), Given::Elsewhere);
     // The load asks the handles of the scope at its lookup (`database_sequence_of`): those of a
     // run whose query locations are `pir|AB12|` alone leave the name open; with `gb|AB34|NAMEX`
     // they skip it.
@@ -1277,17 +1284,15 @@ fn a_database_sequence_found_by_a_name_alone_takes_the_lookups_handles() {
     let mut later = UnpackedAccessions::of([]);
     let moment = later.now();
     later.add_ids([&id("gb|AB34|NAMEX")]);
-    assert!(!load_given_elsewhere(
-        &subject,
-        &pir,
-        NameBlockers::Known(&later, moment)
-    ));
+    assert_eq!(
+        load_given(&subject, &pir, NameBlockers::Known(&later, moment)),
+        Given::AsIs
+    );
     let unkept = UnpackedAccessions::in_trees(1 << handle_tree(&pir), []);
-    assert!(load_given_elsewhere(
-        &subject,
-        &pir,
-        NameBlockers::Known(&unkept, unkept.now())
-    ));
+    assert_eq!(
+        load_given(&subject, &pir, NameBlockers::Known(&unkept, unkept.now())),
+        Given::Elsewhere
+    );
 }
 
 /// Line RG-KB item 12i-d2 (rows `kb12id2_al8_*`: NCBI BLAST+ 2.17.0's blast_formatter with `-db
@@ -1332,7 +1337,7 @@ fn a_database_sequence_that_the_loader_does_not_keep_is_refused() {
     let headers = HeaderReader::new(&a_ao, false);
     let unkept =
         database_sequence_of(&a_ao, &headers, &pir, (0, false), format, Some(&scope)).unwrap();
-    assert!(!unkept.1);
+    assert!(!unkept.1.kept);
     let Err(err) = kept_or_refused(unkept, format) else {
         panic!("pir|AB12| of aAo is refused");
     };
@@ -1340,18 +1345,20 @@ fn a_database_sequence_that_the_loader_does_not_keep_is_refused() {
     // The loader's map of ids, which `x_GetOid` answers first, keeps what it gives.
     let mapped =
         database_sequence_of(&a_ao, &headers, &pir, (0, true), format, Some(&scope)).unwrap();
-    assert!(mapped.1);
+    assert_eq!(mapped.1, LoaderGives::AS_IS);
     let lcl = id("lcl|AB12");
     assert!(
         database_sequence_of(&a_ao, &headers, &lcl, (0, false), format, None)
             .unwrap()
             .1
+            .kept
     );
     let headers = HeaderReader::new(&a_a, false);
     assert!(
         database_sequence_of(&a_a, &headers, &pir, (0, false), format, Some(&scope))
             .unwrap()
             .1
+            .kept
     );
 }
 

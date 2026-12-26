@@ -5035,7 +5035,7 @@ impl QueryBatches {
 
     /// The searched queries of each batch, in order.
     pub(crate) fn searched_spans(&self) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
-        (self.starts.iter()).map(|&(_, start)| self.searched_span(start))
+        (self.starts.iter()).map(move |&(_, start)| self.searched_span(start))
     }
 
     /// The input records of the batch of the searched query `query` (those that NCBI's reader

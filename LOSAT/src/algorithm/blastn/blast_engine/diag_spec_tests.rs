@@ -97,12 +97,18 @@ fn search(h: &mut DiagHashTable, chunks: &[Chunk], passed_over: &mut usize) -> V
                 s_range: 0,
             };
             let pairs: Vec<OffsetPair> = hits.iter().map(pair).collect();
-            let asked = h.pairs_in_question(&pairs).expect("a second scan").len();
-            let followed = |h: &DiagHashTable, hit: &Hit| {
+            let (asked, n) = h.pairs_in_question(&pairs).expect("a second scan");
+            let mut followed = |h: &mut DiagHashTable, hit: &Hit| {
                 h.pairs_in_question(&[pair(hit)])
-                    .is_some_and(|pairs| pairs.len() == 1)
+                    .is_some_and(|(_, n)| n == 1)
             };
-            assert_eq!(asked, hits.iter().filter(|hit| followed(h, hit)).count());
+            let looked_at: Vec<&Hit> = hits.iter().filter(|hit| followed(h, hit)).collect();
+            assert_eq!(n, looked_at.len());
+            for (got, hit) in asked[..n].iter().zip(looked_at) {
+                let want = pair(hit);
+                assert_eq!((got.q_off, got.s_off), (want.q_off, want.s_off));
+            }
+            h.keep_buffer(asked);
             for &hit in hits {
                 let looked_at = followed(h, &hit);
                 assert!(!one_hit(h, hit) || looked_at, "a hit outside is rejected");

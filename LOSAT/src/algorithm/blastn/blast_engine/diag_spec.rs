@@ -333,8 +333,12 @@ struct Verify {
     /// The chunk that comes next, in `chunks`.
     next: usize,
     chains: Vec<OneThreadChain>,
-    /// The followed buckets (`OneThreadChain::followed`).
+    /// The followed buckets, and whether each bucket is one whose hits are looked at (none once a
+    /// decision was refused).
     followed: Vec<u16>,
+    looked_at: [bool; DIAGHASH_NUM_BUCKETS],
+    /// The buffer of `pairs_in_question`, kept between the batches of pairs.
+    asked: Vec<OffsetPair>,
     /// A decision was not the one-thread one.
     refused: bool,
     /// What the second scan added to the search's counters.
@@ -349,6 +353,8 @@ impl Verify {
             next: 0,
             chains: vec![OneThreadChain::default(); DIAGHASH_NUM_BUCKETS],
             followed: Vec::new(),
+            looked_at: [false; DIAGHASH_NUM_BUCKETS],
+            asked: Vec::new(),
             refused: false,
             counts: ChunkCounts::default(),
         };
@@ -361,6 +367,7 @@ impl Verify {
         for bucket in self.followed.drain(..) {
             let chain = &mut self.chains[bucket as usize];
             chain.followed = false;
+            self.looked_at[bucket as usize] = false;
             chain.head.clear();
             chain.taken.clear();
         }
@@ -376,6 +383,7 @@ impl Verify {
             if b.reach > dead {
                 let chain = &mut self.chains[b.bucket as usize];
                 chain.followed = true;
+                self.looked_at[b.bucket as usize] = true;
                 chain.dead = dead as usize;
                 self.followed.push(b.bucket);
             }
@@ -408,7 +416,7 @@ impl Verify {
 
     /// Whether the hits of `diag`'s bucket are looked at.
     fn follows(&self, diag: i32) -> bool {
-        !self.refused && self.chains[bucket_of(diag)].followed
+        self.looked_at[bucket_of(diag)]
     }
 
     /// `DiagHashTable::decided` in the second scan.
@@ -419,6 +427,7 @@ impl Verify {
         let one_thread = self.chains[bucket_of(diag)].level(diag);
         if (s_off_pos < level) != (s_off_pos < one_thread) {
             self.refused = true;
+            self.looked_at = [false; DIAGHASH_NUM_BUCKETS];
             return i32::MAX;
         }
         level
@@ -801,15 +810,36 @@ impl DiagHashTable {
             .is_some_and(|verify| verify.followed.is_empty())
     }
 
-    /// In the second scan, the lookup hits of `pairs` whose buckets are looked at, in order; `None`
-    /// on any other table, which takes them all. (A hash table's diagonals are not masked, and the
+    /// In the second scan, the lookup hits of `pairs` whose buckets are looked at, in order: the
+    /// first ones of a buffer, and how many they are; `None` on any other table, which takes them
+    /// all. `keep_buffer` takes the buffer back. (A hash table's diagonals are not masked, and the
     /// word extension keeps them.)
     #[inline]
-    pub(super) fn pairs_in_question(&self, pairs: &[OffsetPair]) -> Option<Vec<OffsetPair>> {
-        let verify = self.spec.as_ref()?.verify.as_ref()?;
-        let diag = |pair: &OffsetPair| (pair.s_off as isize - pair.q_off as isize) as i32;
-        let followed = pairs.iter().filter(|pair| verify.follows(diag(pair)));
-        Some(followed.copied().collect())
+    pub(super) fn pairs_in_question(
+        &mut self,
+        pairs: &[OffsetPair],
+    ) -> Option<(Vec<OffsetPair>, usize)> {
+        let verify = self.spec.as_mut()?.verify.as_mut()?;
+        let mut asked = std::mem::take(&mut verify.asked);
+        if let (true, Some(&any)) = (asked.len() < pairs.len(), pairs.first()) {
+            asked.resize(pairs.len(), any);
+        }
+        // Each pair is written and the count moves on for those looked at: no branch, which on
+        // repeats would go either way.
+        let mut n = 0;
+        for pair in pairs {
+            asked[n] = *pair;
+            n += usize::from(verify.follows((pair.s_off as isize - pair.q_off as isize) as i32));
+        }
+        Some((asked, n))
+    }
+
+    /// The buffer of `pairs_in_question` again, for the next batch of pairs.
+    #[inline]
+    pub(super) fn keep_buffer(&mut self, asked: Vec<OffsetPair>) {
+        if let Some(verify) = self.spec.as_mut().and_then(|spec| spec.verify.as_mut()) {
+            verify.asked = asked;
+        }
     }
 
     /// The end of a chunk searched without the history: what the check needs (`ChunkHistory`);

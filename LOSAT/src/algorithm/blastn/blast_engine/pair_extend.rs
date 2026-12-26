@@ -280,9 +280,9 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
     // (`diag_spec.rs`; one test per batch of pairs on every other table).
     let in_question = diag_hash.pairs_in_question(&offset_pairs[..*offset_pairs_len]);
     let (offset_pairs, hitsfound) = in_question
-        .as_deref()
-        .map_or((offset_pairs, *offset_pairs_len), |pairs| {
-            (pairs, pairs.len())
+        .as_ref()
+        .map_or((offset_pairs, *offset_pairs_len), |(pairs, n)| {
+            (pairs.as_slice(), *n)
         });
     // The batch's pairs (NCBI's `num_hits` first entries of `offset_pairs`): the loop's index and
     // the prefetch's (below `hitsfound`) need no bound check per pair, and the buffer's length is
@@ -913,6 +913,9 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
             );
         }
         // Gapped extension deferred to batch processing phase
+    }
+    if let Some((buffer, _)) = in_question {
+        diag_hash.keep_buffer(buffer);
     }
     *offset_pairs_len = 0;
 }

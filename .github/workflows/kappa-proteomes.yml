@@ -1,4 +1,4 @@
-name: Kappa protein validation
+name: Kappa independent component checks
 on:
   push:
     branches: ['codex/kappa-proteomes-bc779711']
@@ -11,41 +11,14 @@ env:
   NCBI_DONT_USE_LOCAL_CONFIG: "1"
   BLAST_USAGE_REPORT: "false"
 jobs:
-  internal:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            LOSAT/tests/fasta
-            LOSAT/tests/fixtures/wording
-            LOSAT/src
-            LOSAT/build
-            scripts/kprof
-      - run: |
-          mkdir -p out
-          rustup toolchain install 1.92.0 --profile minimal --no-self-update
-          rustc +1.92.0 -Vv | tee out/rust
-          cargo +1.92.0 build --locked --manifest-path LOSAT/Cargo.toml --release --bin losat --features diagnostics
-          cp LOSAT/target/release/losat out/base_diag
-          find LOSAT/src -type f -exec sha256sum {} + | sort -k2 >out/base_diag.sha256
-          sha256sum out/base_diag
-      - uses: actions/upload-artifact@v4
-        with:
-          name: internal-reference
-          path: out
   compare:
-    needs: internal
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     strategy:
       fail-fast: false
       max-parallel: 6
       matrix:
-        group: [close-blastp, far-blastp, AP027131, AP027078, refine, close-blastp-fast, far-blastp-fast, short, small, real, main, serial]
+        group: [close-blastp, far-blastp, both-fast]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -72,13 +45,6 @@ jobs:
           name: k-diag
           path: bin
       - uses: actions/download-artifact@v4
-        if: matrix.group == 'refine'
-        with:
-          run-id: 51940096404
-          github-token: ${{ github.token }}
-          name: pilot
-          path: pilot1
-      - uses: actions/download-artifact@v4
         with:
           run-id: 51935485448
           github-token: ${{ github.token }}
@@ -89,25 +55,26 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out
-          if [[ "$GROUP" == refine ]]; then cp pilot1/trial bin/pilot; fi
           f=ncbi-blast-2.17.0+-x64-linux.tar.gz
           echo "3888112d8207831aa47371d93583c601f058f88b5db22dc782438b039a3a411b  $f" | sha256sum -c -
           tar xzf "$f" ncbi-blast-2.17.0+/bin
-          case "$GROUP" in
-            main|real|short)
-              for file in general_bench.py dead_bench.py tile_inputs.py; do
-                curl -fsSL --retry 3 "https://raw.githubusercontent.com/satoshikawato/LOSAT/e1e1e4e8014e98844135e0ecf9e9420329d10ba5/scripts/$file" -o "scripts/$file"
-              done
-              sha256sum -c scripts/kprof/controls.sha256
-              ;;
-            close-*|far-*|small|serial)
-              python3 scripts/kprof/proteomes.py --download --out inputs --fasta LOSAT/tests/fasta
-              cp inputs/*.csv inputs/sources.json out
-              ;;
-          esac
-          bash scripts/kprof/panel.sh "${GROUP%%-*}" "${GROUP#*-}"
+          python3 scripts/kprof/proteomes.py --download --out inputs --fasta LOSAT/tests/fasta
+          cp inputs/*.csv inputs/sources.json out
+          export PATH="$PWD/ncbi-blast-2.17.0+/bin:$PATH"
+          gcc -O2 scripts/kprof/meter.c -o bin/meter
+          chmod +x bin/{trial,dev,diag}
+          sha256sum bin/{dev,trial,diag} >out/binaries.txt
+          measure(){
+            python3 -u scripts/kprof/run.py "$1" "$2" dev off A B C ABC ga ABC+ga split PA ABC+PA ga+PA ABC+ga+PA --stage replicate --odd -n 5 --out "out/$1-$2" --timing dev ABC ga ABC+ga PA ABC+PA ABC+ga+PA
+          }
+          if [[ "$GROUP" == both-fast ]]; then
+            measure close blastp-fast
+            measure far blastp-fast
+          else
+            measure "${GROUP%%-*}" blastp
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: validation-${{ matrix.group }}
+          name: replicate-${{ matrix.group }}
           path: out

@@ -197,7 +197,9 @@ fn main() -> Result<()> {
                 queries: records.len(),
                 letters: records.iter().map(|q| q.seq().len()).sum(),
                 slots: if mode == "D" { 1 } else { caps.queries },
-                heap_window: Some(interval),
+                // RSS-targeted mode. Lazy allocations can exceed the resident
+                // budget without being touched. Still measure live heap independently.
+                heap_window: None,
             };
             with_search_session(&s, db, None, limits, |session| {
                 if mode == "reuse" {
@@ -270,7 +272,7 @@ fn main() -> Result<()> {
                         session.serve_adaptive(nr.unwrap(),&mut sink,|o|{
                             let [p,h,u,g,l,t]=o.work;
                             writeln!(groups,"{},{},{},{},{},{},{},{},{},{},{},{p},{h},{u},{g},{l},{t},{},{},{},{}",
-                                o.group,o.n,o.aa,o.target,o.estimated,o.rss,o.anon,o.file,o.heap,o.hsps,o.output,
+                                o.group,o.n,o.aa,o.target,o.estimated,o.rss,o.anon,o.file,interval(),o.hsps,o.output,
                                 o.elapsed.as_nanos(),o.oldest.as_nanos(),o.stage,o.predicted_per_q).map_err(err)
                         })?
                     };

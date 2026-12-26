@@ -12,12 +12,13 @@ parity)
         tar -xzf "$archive" ncbi-blast-2.17.0+/bin/blastp
         extra=(--blastp ncbi-blast-2.17.0+/bin/blastp)
     fi
-    for s in smoke tie real normal mix long low dup sparse dense short; do bench "$s" "${extra[@]}"; done
-    bench budget
+    for s in smoke tie real normal mix long low dup sparse dense; do bench "$s" "${extra[@]}"; done
+    bench short --modes single,batch,reuse,q32,q128,q512,A,B,C,D "${extra[@]}"
+    bench budget --modes batch,C40,C64,C128,C256,C512,C1024,C2048
     ;;
 scale)
     bench bigger --modes batch,q32,q128,q512,A,B,C
-    bench large --modes batch,q128,q512,A,B,C,D
+    bench large --modes batch,q128,q512,A,B,C,D,C64
     bench huge --modes batch,q128,A,C
     ;;
 stress)

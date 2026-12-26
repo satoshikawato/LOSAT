@@ -9,7 +9,7 @@
   forms), and the organism report (`-outfmt 18`), which lists each line under the names of its taxid for each subject
   Bioseq that carries it (a line without a title under the Bioseq's own title), as NCBI's report skips a hit by its
   Seq-align id, not by the lines' ids (two Bioseqs with the same line list it twice); without a taxonomy database,
-  that report lists none, as NCBI's. Where NCBI's reader cannot read those definition lines, the XML writes the hit as
+  that report lists none, but takes its column widths from the lines' ids, as NCBI's. Where NCBI's reader cannot read those definition lines, the XML writes the hit as
   NCBI does (`Hit_id` the alignment's subject id, `Hit_def` and `Hit_accession` `Unknown`, `Hit_len` 0) and the JSON
   describes it by that id alone. The tabular formats read them only where a field asks for them (the `sall` ids, the
   taxonomy fields, the titles), as NCBI does. A set of no definition line is written as NCBI does: the Bioseq's own

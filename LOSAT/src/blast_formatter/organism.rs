@@ -63,8 +63,8 @@ fn report_stop(stop: Stop) -> Result<Stop> {
 /// The check that LOSAT's report skips the HSPs that NCBI's skips. NCBI's skips an HSP whose
 /// Seq-align subject id matches that of the last HSP it took (`CSeq_id::Match`); LOSAT's one of
 /// the subject of the last HSP it took, or of a subject whose Seq-align id matches it
-/// (`tax_report::SubjectTable::same`: `db_subject::joined_in_reports` of the parsed subjects
-/// `parsed`). Of `pairs`, the distinct Seq-align subject ids of one query with their subjects,
+/// (`tax_report::SubjectTable::same`: the subjects of one source, or
+/// `db_subject::joined_in_reports` of the parsed subjects `parsed`). Of `pairs`, the distinct Seq-align subject ids of one query with their subjects,
 /// refused where the two can differ: two ids of one subject (an id with itself too) that do not
 /// match, or ids of two subjects that match where the subjects do not join, or the other way.
 fn check_skips(
@@ -389,8 +389,7 @@ pub(super) fn print_object(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:90-141
     // The taxonomy names: the run's database's (`TaxdbRun`), or for `-subject` sequences those of
     // the `taxdb.bti` on the search path, which the report's lookups open (`SubjectTaxdb`), looked
-    // for once: the lookups of a Bioseq's own definition lines find it there too
-    // (`TitlesRead::Every`).
+    // for once.
     let spec = TabularSpec {
         kind: TabularKind::TaxReport,
         fields: Vec::new(),
@@ -400,10 +399,6 @@ pub(super) fn print_object(
         Some(_) => None,
         None => subject_taxonomy(Some(&TaxdbSetting::of(inputs.settings)), [&spec]).taxdb,
     };
-    let taxdb_found = || match db {
-        Some(db) => inputs.taxdb.found(db),
-        None => subject_taxdb.is_some(),
-    };
     let records = BioseqRecords::of(
         &subjects.sources,
         &scope,
@@ -411,9 +406,7 @@ pub(super) fn print_object(
         db.is_some(),
         false,
         inputs.formats(),
-        TitlesRead::Every {
-            taxdb_found: &taxdb_found,
-        },
+        TitlesRead::Every,
     )?;
     let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::with_capacity(subjects.sources.len());
     for (at, source) in subjects.sources.iter().enumerate() {
@@ -586,6 +579,7 @@ pub(super) fn print_object(
         html,
         None,
         &unread,
+        Some(&source_of),
     )?;
     let stop = report.stop();
     if let Some(TaxReportStop { query, at }) = stop {

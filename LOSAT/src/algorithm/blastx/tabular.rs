@@ -1159,6 +1159,7 @@ fn write_blastx_tax_report(
         options.is_html,
         Some(&seen),
         &[],
+        None,
     )?;
     let mut q_idx = 0;
     for batch in batches {

@@ -1,0 +1,409 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "megablast",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "Query_1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">Q1 one"
+                  }
+                }
+              },
+              title "Q1 one"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 500,
+              seq-data ncbi2na 'A344B711E7475055A55E2D6288AB9F48B3B3147AB28C69
+A2A46D0C6BD0E571E4E77EEBD379353DF6E27127620D27DC142639205A71FC24F8E0E6DB0B8C76
+18F74E4182F05CCB07C4FF199C9F67A070CD4EDD207269620EAA22AEA4EAEAAE7A56E37A1754D4
+49D3EC58BB222A9FB5F52326FDEFDAECAE70D8739C79AF06'H
+            }
+          },
+          seq {
+            id {
+              local str "Query_2"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">Q2 two"
+                  }
+                }
+              },
+              title "Q2 two"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 150,
+              seq-data ncbi2na 'A22AEA4EAEAAE7A56E37A1754D449D3EC58BB222A9FB5F
+52326FDEFDAECAE70D8739C79AF060'H
+            }
+          },
+          seq {
+            id {
+              local str "Query_3"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">Q3 three"
+                  }
+                }
+              },
+              title "Q3 three"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 200,
+              seq-data ncbi2na 'A8E90B13FFDB23B97E70602CF011B5744320D32FA19986
+96F5200DFE0C7435E6AF6B85C0153E3EEF152F6264CA83D2B5113A'H
+            }
+          }
+        }
+      },
+      subject database "db/d74o",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 263082
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 151
+          },
+          {
+            id str "blast_score",
+            value int 151
+          },
+          {
+            id str "e_value",
+            value real { 138807043526781, 10, -93 }
+          },
+          {
+            id str "bit_score",
+            value real { 279964391736737, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 151
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 307, 10, -1 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            general {
+              db "BL_ORD_ID",
+              tag id 0
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            151
+          },
+          strands {
+            plus,
+            plus
+          }
+        },
+        ext {
+          {
+            type str "use_this_seqid",
+            data {
+              {
+                label str "SEQIDS",
+                num 1,
+                data strs {
+                  "seqid:AB000002.1"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 151
+          },
+          {
+            id str "blast_score",
+            value int 151
+          },
+          {
+            id str "e_value",
+            value real { 138807043526781, 10, -93 }
+          },
+          {
+            id str "bit_score",
+            value real { 279964391736737, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 151
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 307, 10, -1 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            general {
+              db "BL_ORD_ID",
+              tag id 0
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            151
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 150
+          },
+          {
+            id str "blast_score",
+            value int 150
+          },
+          {
+            id str "e_value",
+            value real { 499238926937247, 10, -93 }
+          },
+          {
+            id str "bit_score",
+            value real { 278117742084399, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 150
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 305, 10, -1 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            general {
+              db "BL_ORD_ID",
+              tag id 0
+            }
+          },
+          starts {
+            350,
+            210
+          },
+          lens {
+            150
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 150
+          },
+          {
+            id str "blast_score",
+            value int 150
+          },
+          {
+            id str "e_value",
+            value real { 143462733582898, 10, -93 }
+          },
+          {
+            id str "bit_score",
+            value real { 278117742084399, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 150
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_2",
+            general {
+              db "BL_ORD_ID",
+              tag id 0
+            }
+          },
+          starts {
+            0,
+            210
+          },
+          lens {
+            150
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 200
+          },
+          {
+            id str "blast_score",
+            value int 200
+          },
+          {
+            id str "e_value",
+            value real { 31226105683247, 10, -120 }
+          },
+          {
+            id str "bit_score",
+            value real { 370450224701292, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 200
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_3",
+            general {
+              db "BL_ORD_ID",
+              tag id 1
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            200
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 133270576282382, 10, -14 },
+        k { 620991117264206, 10, -15 },
+        h { 112409184650114, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 128, 10, -2 },
+        k { 46, 10, -2 },
+        h { 85, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 263082",
+      "Effective search space used: 263082",
+      "Length adjustment: 11"
+    }
+  }
+}

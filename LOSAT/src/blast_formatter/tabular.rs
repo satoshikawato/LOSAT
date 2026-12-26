@@ -3924,11 +3924,8 @@ pub(super) struct TitleRefusal {
 /// where its report reads it.
 #[derive(Clone, Copy)]
 pub(super) enum TitlesRead<'a> {
-    /// Every Bioseq's (the organism report's), and whether the report's lookups of a definition
-    /// line's taxid (`CSeqDB::GetTaxInfo`) find `taxdb.bti`: on the database's search path in a
-    /// database object, else on that of the run's settings (asked only of a Bioseq with
-    /// definition lines of its own).
-    Every { taxdb_found: &'a dyn Fn() -> bool },
+    /// Every Bioseq's (the organism report's).
+    Every,
     /// Those of the subjects that the report shows, by subject index (`shown`: the pairwise
     /// formats', `pairwise::shown_subjects`), what the report reads of each one's definition
     /// lines (`lines`, by subject index: `pairwise::shown_lines`, asked only of a Bioseq with
@@ -4137,7 +4134,7 @@ impl BioseqRecords {
             // reads them (below; `TitlesRead::SubjectIds`).
             let index = records.titles.len();
             let (made, row, subject_ids, reads_deflines) = match read {
-                TitlesRead::Every { .. } => (true, false, false, true),
+                TitlesRead::Every => (true, false, false, true),
                 TitlesRead::Shown { shown, .. } => (shown[index], false, false, true),
                 TitlesRead::SubjectIds {
                     printed,
@@ -4199,19 +4196,15 @@ impl BioseqRecords {
                 // lines: its own ids and title.
                 (Some(Ok(set)), TitlesRead::SubjectIds { .. }) if set.deflines.is_empty() => None,
                 (Some(Ok(set)), TitlesRead::SubjectIds { .. }) => Some(set),
-                // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:979-1035
-                // The organism report looks each line's taxid up, which throws without the
-                // taxonomy database (`catch`: the next line): no line is listed, as LOSAT lists
-                // none of a Bioseq.
-                (Some(Ok(_)), TitlesRead::Every { taxdb_found, .. }) if !taxdb_found() => None,
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:999-1029
                 // An empty list takes the branch of a Bioseq without lines, whose lookup of
                 // taxid 0 throws (`catch`: the next subject): nothing is listed of it.
-                (Some(Ok(set)), TitlesRead::Every { .. }) if set.deflines.is_empty() => None,
-                // Where it is found, the report lists each line that the Seq-align's "use this
-                // seqid" list keeps by its taxid's names as a database sequence's lines
-                // (`ParsedSubject::tax_deflines`, `organism::listed_subject`).
-                (Some(Ok(set)), TitlesRead::Every { .. }) => Some(set),
+                (Some(Ok(set)), TitlesRead::Every) if set.deflines.is_empty() => None,
+                // The report lists each line that the Seq-align's "use this seqid" list keeps
+                // by its taxid's names as a database sequence's lines
+                // (`ParsedSubject::tax_deflines`, `organism::listed_subject`). A lookup that
+                // throws (no taxonomy database) lists none, after its line widened the columns.
+                (Some(Ok(set)), TitlesRead::Every) => Some(set),
                 // Outfmt 0 to 4 write from the Bioseq a set that gives the Bioseq's own bytes in
                 // what the report reads of it (`deflines_give_the_bioseqs_bytes`: a set that is
                 // the Bioseq's own, as `CSeqDB::GetBioseq` makes a sequence's of one line, where
@@ -4242,7 +4235,7 @@ impl BioseqRecords {
                     // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:967-971
                     // The organism report titles a line whose title is unset or empty by
                     // `GenerateDefline` of the request's Bioseq (`ParsedSubject::tax_deflines`).
-                    let untitled = matches!(read, TitlesRead::Every { .. })
+                    let untitled = matches!(read, TitlesRead::Every)
                         && set
                             .deflines
                             .iter()

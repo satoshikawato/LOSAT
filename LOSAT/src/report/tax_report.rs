@@ -641,6 +641,8 @@ pub struct SubjectTable<'p> {
     parsed: &'p [Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
     /// What the reports load of each subject (`db_subject::HitLoads`; `None`: every subject).
     loads: Option<&'p crate::report::db_subject::HitLoads>,
+    /// `with_sources`.
+    source_of: Option<&'p dyn Fn(usize) -> usize>,
     program: String,
 }
 
@@ -683,8 +685,16 @@ impl<'p> SubjectTable<'p> {
             any_lineless,
             parsed,
             loads,
+            source_of: None,
             program: program.to_owned(),
         }
+    }
+
+    /// The table where several subjects can be one sequence (blast_formatter's, one per list of
+    /// a hit): `source_of` gives a subject's sequence, whose Seq-align ids all match each other
+    /// (`None`: each subject is a sequence of its own).
+    pub fn with_sources(self, source_of: Option<&'p dyn Fn(usize) -> usize>) -> Self {
+        SubjectTable { source_of, ..self }
     }
 
     /// The table where every load of a database sequence that looks a positive taxid up throws
@@ -715,16 +725,17 @@ impl TaxSubjects for SubjectTable<'_> {
         if previous == subject {
             return true;
         }
+        // One sequence under two "use this seqid" lists.
+        if self
+            .source_of
+            .is_some_and(|source_of| source_of(previous) == source_of(subject))
+        {
+            return true;
+        }
         match (self.parsed(previous), self.parsed(subject)) {
             (Some(a), Some(b)) => {
                 crate::report::db_subject::joined_in_reports(a.alignment_id(), b.alignment_id())
             }
-            // One database sequence with and without a list (`TaxPlain::StoredUnlisted`).
-            (None, None) => matches!(
-                (self.subjects.get(&previous), self.subjects.get(&subject)),
-                (Some((_, SubjectName::Database(a), _)), Some((_, SubjectName::Database(b), _)))
-                    if a == b
-            ),
             _ => false,
         }
     }
@@ -1432,7 +1443,7 @@ pub fn write_report(
 /// batch's first byte; `loads` what the reports load of each subject (`None`: every subject).
 /// `program` names the program in LOSAT's refusals, and `app` the running application, NCBI's
 /// messages' prefix (`None`: blast_formatter, which sets none); `html`: `-html`; `seen`: the query Bioseqs that NCBI's scope finds for
-/// subjects (`TaxReport::with_seen`).
+/// subjects, and `unread` (`TaxReport::with_seen`); `source_of`: `SubjectTable::with_sources`.
 #[allow(clippy::too_many_arguments)]
 pub fn report_batch<'a, 'q>(
     queries: &[TaxQuery<'_>],
@@ -1446,8 +1457,10 @@ pub fn report_batch<'a, 'q>(
     html: bool,
     seen: Option<SeenBioseqs<'_, 'q>>,
     unread: &[Vec<usize>],
+    source_of: Option<&dyn Fn(usize) -> usize>,
 ) -> Result<TaxReport> {
     let table = SubjectTable::new(queries, parsed, plain, protein, loads, program)
+        .with_sources(source_of)
         .with_loads_that_throw(
             names
                 .and_then(TabularNames::report_db)

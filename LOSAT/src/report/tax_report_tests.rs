@@ -494,6 +494,10 @@ fn two_request_bioseqs_with_the_same_lines_are_two_subjects() {
     };
     let table = SubjectTable::new(&queries, &parsed, plain, true, None, "BLASTP");
     assert!(!table.same(0, 1));
+    // Two subjects of one source (a hit with and without a list) are the same.
+    let of_one = SubjectTable::new(&queries, &parsed, plain, true, None, "BLASTP")
+        .with_sources(Some(&|_| 0));
+    assert!(of_one.same(0, 1));
     let names = names(Some("of18"));
     let (out, _) = report(&table, queries[0].hsps.as_deref().unwrap(), names.as_ref());
     let rows: Vec<&[u8]> = out

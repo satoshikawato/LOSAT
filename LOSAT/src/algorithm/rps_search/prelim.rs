@@ -210,7 +210,8 @@ impl ContextChunks {
     /// the chunk's overlap, 0 for the first chunk; `hsp_num_max` `INT4_MAX`, gapped:
     /// `core::blast_hits::merge_subject_chunk_hsps`); `true` with the next chunk current, `false`
     /// after the last one. A merge whose score NCBI leaves undefined is LOSAT's refusal of the
-    /// frame (`common::hard_chunk_scan::chunk_merge_undefined_refusal_of`).
+    /// query (a protein query, frame 0) or its frame
+    /// (`common::hard_chunk_scan::chunk_merge_undefined_refusal_of`).
     #[cold]
     #[inline(never)]
     fn merge_and_advance(&mut self, frame: i8, program: &str) -> Result<bool> {
@@ -230,7 +231,13 @@ impl ContextChunks {
             true,
             score_compare,
         )
-        .map_err(|_| chunk_merge_undefined_refusal_of(&format!("query frame {frame}"), program))?;
+        .map_err(|_| {
+            let target = match frame {
+                0 => "query".to_string(),
+                frame => format!("query frame {frame}"),
+            };
+            chunk_merge_undefined_refusal_of(&target, program)
+        })?;
         self.incoming.clear();
         match self.split.next_chunk(DBSEQ_CHUNK_OVERLAP) {
             Some(chunk) => {
@@ -247,9 +254,8 @@ impl RpsPrelim<'_> {
     /// letters and the trailing sentinel, `subject->sequence`; `frame`: its frame, 0 for a protein
     /// query), sorted by score, at the end of `out`, as `s_BlastSearchEngineOneContext` gives them
     /// to `Blast_HSPListAppend`; the query's contexts' HSPs are concatenated in the context order
-    /// for `finish`. A context above `MAX_DBSEQ_LEN` letters (an RPSTBLASTN query above about
-    /// 15 Mbp; rpsblast refuses such a query before the search) is searched in NCBI's chunks
-    /// ([`search_context`]).
+    /// for `finish`. A context above `MAX_DBSEQ_LEN` letters (a protein query that long, or an
+    /// RPSTBLASTN query above about 15 Mbp) is searched in NCBI's chunks ([`search_context`]).
     pub(crate) fn search_frame(
         &self,
         scratch: &mut RpsPrelimScratch,

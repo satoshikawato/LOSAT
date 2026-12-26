@@ -96,9 +96,7 @@
 //! mmap threshold: shrunk to its exact length (28-31 MiB of TBLASTX `-subject`'s lists at 8
 //! threads, the laptop on 2026-12-25), its free later raised glibc's threshold to its size, and
 //! from then on every array below that size, the linking kernels' included, came from the arenas
-//! of the threads, which keep freed space for their own thread (`utils/x_mapped.rs`;
-//! `sum_stats_linking/x_link_scratch.rs`). The call holds `x_link_call`'s value while its groups
-//! are linked, so that the kernels' idle scratch sets are freed when no linking call is in flight.
+//! of the threads, which keep freed space for their own thread (`utils/x_mapped.rs`).
 //!
 //! Measured once on 2026-10-13 (one binary; a loaded machine). massif, AP027131 x AP027133
 //! (genetic code 4, one thread), heap requested: with the cut the peak is 107.3 MiB in the
@@ -118,7 +116,6 @@ use super::{
     link_hsp_group_ncbi, link_shadow_enabled, BufferPools, KarlinParams, LinkHspCutoffs,
     LinkingParams, QueryContext, UngappedHit,
 };
-use crate::algorithm::tblastx::sum_stats_linking::linking_incr::x_link_call;
 use crate::utils::x_mapped::x_mapped_capacity;
 // Diagnostic (LOSAT_TIMING): the clock of the linking call (tblastx/x_link_timing.rs); the
 // linking reads nothing from it.
@@ -465,10 +462,6 @@ fn link_groups_as(
     let total_hits = hits.len(); // Total HSP count (NCBI `hsp_list->hspcnt`)
     let starts = group_starts(&hits);
     let groups = group_slices(&mut hits, &starts);
-    // No NCBI counterpart: the call is in flight while its groups are linked; the last call in
-    // flight frees the kernels' idle scratch sets when its value is dropped, here after the kernels
-    // or in an unwind (`linking_incr::x_link_call`, "Memory" above).
-    let in_flight = x_link_call();
     lap.lap(LinkStage::Groups);
     lap.sizes(total_hits, groups.iter().map(|group| group.len()));
     let kernel_times = lap.kernels();
@@ -515,7 +508,6 @@ fn link_groups_as(
     // No assembly: the groups are in group order inside the list (module doc, item 3).
     lap.lap(LinkStage::Assemble);
     lap.add_kernels(&kernel_times);
-    drop(in_flight);
 
     LINKINGS.fetch_add(1, AtomicOrdering::Relaxed);
     GROUPS.fetch_add(group_count as u64, AtomicOrdering::Relaxed);

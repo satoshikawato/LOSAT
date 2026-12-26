@@ -1839,11 +1839,9 @@ Rebuilding less:
   mapped (D. melanogaster blastn at 16 threads 2.5 -> 3.3 s, inside the same wall).
 - `LOSAT_X_POOLIDLE=<MiB>` (tuning variable of `LOSAT_X_BNMAPPED`; not in the strict set, read once when the pool
   first takes a buffer back) the bound of the bytes that the idle buffers of `X_BYTES` (BLASTN's database blocks of
-  1 MiB or more, sequences and BLASTNA letters, BLASTP's database blocks of 1 MiB or more, TBLASTN's reads and frames),
-  and those of each pool of TBLASTX's link scratch sets (`sum_stats_linking/x_link_scratch.rs`, freed when no linking
-  call is in flight; those of the diagnostic runs of the reference body, `LOSAT_DIAGNOSTICS` and
-  `LOSAT_DEBUG_CUTOFFS`, which hold no such call, stay within the bound until one ends), may have
-  touched, 0 to 65,536. The oldest idle buffers beyond it are freed, and a buffer that alone touched more is freed at once. Unset or any other value gives 64, without a message, as the value
+  1 MiB or more, sequences and BLASTNA letters, BLASTP's database blocks of 1 MiB or more, TBLASTN's reads and frames)
+  may have touched, 0 to 65,536. The oldest idle buffers beyond it are freed, and a
+  buffer that alone touched more is freed at once. Unset or any other value gives 64, without a message, as the value
   switches of `utils/xswitch.rs` give their built-in value. The output does not depend on it. D. melanogaster blastn
   at 16 threads (above): max RSS 273 MiB with 0, 317-331 with 64, 346-367 with 256; with 0 every reuse faults again
   (x1.04 wall).

@@ -491,6 +491,13 @@ impl PlannedQuery<'_> {
         self.shared_seq_align_ids(out);
     }
 
+    /// The alignment display's exception at the query's first Seq-align that does not convert
+    /// ([`Self::end`]); the query's report ends there (`PairwiseConfig::unconverted`).
+    fn end_exception(&self) -> Option<Box<crate::ncbi_exception::NcbiException>> {
+        let (_, exception) = self.end.as_deref()?;
+        Some(Box::new(exception.clone()))
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
     /// Whether the first Seq-align id of a run is another text than the parsed id of the run's
     /// subject (`parsed`, by run: `subjects_parsed`; `ParsedSubject::is_alignment_id`): a
@@ -1824,12 +1831,7 @@ pub(super) fn print_object(
         let unread = unread_queries[q];
         config.unreadable_query = unreadable_query(unread, &subject_oids);
 
-        // The alignment display's exception at the query's first Seq-align that does not convert
-        // (`PlannedQuery::end`); the query's report ends there.
-        config.unconverted = pq
-            .end
-            .as_deref()
-            .map(|(_, exception)| Box::new(exception.clone()));
+        config.unconverted = pq.end_exception();
         config.global = pq.global;
         // The rows that the description table takes from their first Seq-align's scores.
         let given = RefCell::new(std::mem::take(&mut config.table_values));

@@ -164,6 +164,24 @@ fn debruijn_pssm_cells_hold_the_brute_force_neighbours() {
     }
 }
 
+/// `BlastLookupAddWordHit`: the offset appended to the hits of the word's index, computed from all
+/// of its letters (`ComputeTableIndex`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_lookup.c:33-77
+fn blast_lookup_add_word_hit<H: AddWordHit>(
+    thin: &mut H,
+    wordsize: usize,
+    charsize: usize,
+    seq: &[u8],
+    query_offset: i32,
+) {
+    let mut index = 0usize;
+    for &residue in &seq[..wordsize] {
+        index = (index << charsize) | residue as usize;
+    }
+    thin.add_word_hit(index, query_offset);
+}
+
 /// The hits of `thin`'s cells (`LOSAT_X_PSSMCELL`).
 fn cells_of(thin: &mut ThinBackbone) -> &mut XCellHits {
     match &mut thin.hits {
@@ -337,13 +355,21 @@ fn pssm_cell_build_preserves_every_cell_and_cursor() {
     }
 }
 
-// The chains of `XCellHits::blocks` (`LOSAT_X_PSSMCELL`) at every length from 0 to 75 hits: 0 to
-// 5 blocks of `SPILL_HITS` hits, each length that fills a block exactly and the one after it, the
-// words' hits added in turns (so their blocks interleave) and a run of one word at the end; the
-// cells, cursors and overflow array equal those of the `=0` chains and of a chain-per-word model.
+// The chains of `XCellHits::blocks` (`LOSAT_X_PSSMCELL`) at every length from 0 to 20 hits and at
+// each length that fills a chain's first 1 to 11 blocks exactly (past the last doubling of
+// `x_spill_size`), the one before it and the one after it, the words' hits added in turns (so
+// their blocks interleave) and a run of one word at the end; the cells, cursors and overflow array
+// equal those of the `=0` chains and of a chain-per-word model.
 #[test]
 fn pssm_cell_chains_of_every_length_cross_blocks() {
-    let lengths: Vec<usize> = (0..=5 * SPILL_HITS + 5).collect();
+    let mut lengths: Vec<usize> = (0..=20).collect();
+    let mut full = 0usize;
+    for block in 0..11 {
+        full += x_spill_size(block) - x_spill_head(block);
+        lengths.extend([full - 1, full, full + 1]);
+    }
+    assert_eq!(full, 844);
+    let run = full + 300;
     let mut cells = ThinBackbone::new_in(3, true);
     let mut chains = ThinBackbone::new_in(3, false);
     let mut expected = vec![Vec::new(); cells_of(&mut cells).cells.len()];
@@ -356,14 +382,14 @@ fn pssm_cell_chains_of_every_length_cross_blocks() {
         blast_lookup_add_word_hit(cells_of(&mut cells), 3, 5, &word, offset);
         blast_lookup_add_word_hit(chains_of(&mut chains), 3, 5, &word, offset);
     };
-    for turn in 0..lengths.len() {
+    for turn in 0..full + 1 {
         for (n, &length) in lengths.iter().enumerate() {
             if turn < length {
                 add(word_of(n), &mut expected);
             }
         }
     }
-    for _ in 0..3 * SPILL_HITS {
+    for _ in 0..run {
         add(word_of(lengths.len()), &mut expected);
     }
     let result = cells.finalize(1_000, 11);
@@ -383,8 +409,30 @@ fn pssm_cell_chains_of_every_length_cross_blocks() {
         assert_eq!(cell.entries, reference.entries, "cell {key}");
     }
     assert_eq!(result.overflow[..], overflow[..]);
-    let longest = lengths[lengths.len() - 1].max(3 * SPILL_HITS);
-    assert_eq!(result.longest_chain as usize, longest);
+    assert_eq!(result.longest_chain as usize, run);
+}
+
+// A block's link (`LOSAT_X_PSSMCELL`) holds every start: one whose low half is negative as an
+// `i32` (2^31 and up) and, on a 64-bit target, one that needs the high half (2^32 and up), which
+// no table of a test reaches (an 8 GiB `blocks`).
+#[test]
+fn pssm_cell_links_hold_both_halves() {
+    let mut blocks = vec![0i32; 4];
+    for link in [
+        0u64,
+        16,
+        0x8000_0000,
+        0xffff_fff0,
+        0x1_2345_6780,
+        0x7fff_ffff_ffff_fff0,
+    ] {
+        let Ok(link) = usize::try_from(link) else {
+            continue;
+        };
+        x_spill_set_link(&mut blocks, 2, link);
+        assert_eq!(x_spill_link(&blocks, 2), link);
+        assert_eq!(blocks[..2], [0, 0]);
+    }
 }
 
 // The cells (`LOSAT_X_PSSMCELL`) and the chains (`=0`) give equal tables of random PSSMs: word
@@ -461,4 +509,76 @@ fn pssm_cells_and_chains_give_equal_makeprofiledb_tables() {
     let table = build_profiles(&few, 3, -1_000, true);
     assert_same_table(&table, &build_profiles(&few, 3, -1_000, false));
     assert_eq!(table.longest_chain as usize, positions);
+}
+
+// makeprofiledb's volumes one after another in the memory of the chains of the volume before
+// (`ThinBackbone::with_space`): a volume of long chains, then one of fewer and shorter ones, then
+// the first again; each table equals the one built in memory of its own, and with
+// `LOSAT_X_PSSMCELL=0` no memory is handed on.
+#[test]
+fn pssm_cell_volumes_share_the_memory_of_their_chains() {
+    let mut rng = Lcg(11);
+    let long = random_pssm(&mut rng, 200, -4, 7);
+    let short = random_pssm(&mut rng, 60, -4, 6);
+    for in_cells in [true, false] {
+        let mut space = ChainSpace::default();
+        for (rows, threshold) in [(&long, 5i64), (&short, 9), (&long, 5)] {
+            let kept = space.0.capacity();
+            let mut thin = ThinBackbone::new_in(3, in_cells).with_space(space);
+            thin.add_pssm_words(rows, 0, threshold, &[(0, rows.len() as i64 - 1)]);
+            let (table, next) = thin.finalize_keeping_space(rows.len() + 1, threshold as i32);
+            assert!(!table.overflow.is_empty());
+            assert_same_table(&table, &build_profiles(&[rows], 3, threshold, false));
+            assert!(next.0.is_empty() && next.0.capacity() >= kept);
+            assert_eq!(next.0.capacity() > 0, in_cells);
+            space = next;
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:695-748
+// The recursion's word indexes (`prefix` of `add_pssm_word_hits_core`) against a model that shares
+// none of it: at each position every word of the alphabet is scored letter by letter, and a word
+// that reaches the threshold is added by `blast_lookup_add_word_hit`, which computes the index from
+// all its letters. Word sizes 2 to 4, thresholds from a few words to every word, the cells
+// (`LOSAT_X_PSSMCELL`) and the chains (`=0`).
+#[test]
+fn pssm_word_indexes_equal_those_of_every_word_scored() {
+    let mut rng = Lcg(2026_1226);
+    for (word_length, len, thresholds) in [
+        (2usize, 60usize, [16i32, 8, -100]),
+        (3, 24, [25, 14, -100]),
+        (4, 7, [34, 18, -100]),
+    ] {
+        let rows = random_pssm(&mut rng, len, -5, 9);
+        for threshold in thresholds {
+            let mut model = ThinBackbone::new_in(word_length, false);
+            let mut hits = 0usize;
+            for offset in 0..=len - word_length {
+                let mut word = [0u8; 4];
+                for n in 0..BLASTAA_SIZE.pow(word_length as u32) {
+                    let mut rest = n;
+                    let mut score = 0i32;
+                    for (pos, letter) in word[..word_length].iter_mut().enumerate() {
+                        *letter = (rest % BLASTAA_SIZE) as u8;
+                        rest /= BLASTAA_SIZE;
+                        score += rows.row(offset + pos)[usize::from(*letter)];
+                    }
+                    if score >= threshold {
+                        let chains = chains_of(&mut model);
+                        blast_lookup_add_word_hit(chains, word_length, 5, &word, offset as i32);
+                        hits += 1;
+                    }
+                }
+            }
+            assert!(hits > 0, "word size {word_length} threshold {threshold}");
+            let model = model.finalize(len, threshold);
+            for in_cells in [true, false] {
+                let mut thin = ThinBackbone::new_in(word_length, in_cells);
+                let whole = [(0, len as i64 - 1)];
+                thin.add_pssm_words(&rows, 0, i64::from(threshold), &whole);
+                assert_same_table(&thin.finalize(len, threshold), &model);
+            }
+        }
+    }
 }

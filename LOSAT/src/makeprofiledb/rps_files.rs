@@ -20,7 +20,7 @@
 //! text mode of the platform (`crate::writedb::ofstream::TextOfStream`): on Windows each newline
 //! of its text is `\r\n` in the file; the other three files are binary.
 
-use crate::algorithm::pssm_search::lookup::ThinBackbone;
+use crate::algorithm::pssm_search::lookup::{ChainSpace, ThinBackbone};
 use crate::algorithm::pssm_search::rows::QueryPssm;
 use crate::core::blast_util::BLASTAA_SIZE;
 use crate::ncbi_app::files::LineEnds;
@@ -310,8 +310,9 @@ impl RpsVolume {
     /// The end of `x_RPSAddFirstSequence`: the table of words with the threshold `threshold`
     /// (the scale factor times the word score threshold: a negative value is 0, a positive one
     /// is kept, 0 and NaN leave blastp's default 11, then `(Int4)`), and the header of the
-    /// `.aux` file, each value and each newline a write of its own (NCBI's `<<`).
-    pub(super) fn add_first(&mut self, threshold: f64) -> Result<(), RpsError> {
+    /// `.aux` file, each value and each newline a write of its own (NCBI's `<<`). The table's
+    /// chains are written in `space`, the memory of the volume before (`close`).
+    pub(super) fn add_first(&mut self, threshold: f64, space: ChainSpace) -> Result<(), RpsError> {
         const BLAST_WORD_THRESHOLD_BLASTP: f64 = 11.0;
         let mut option = BLAST_WORD_THRESHOLD_BLASTP;
         if threshold < 0.0 {
@@ -321,7 +322,7 @@ impl RpsVolume {
             option = threshold;
         }
         self.threshold = word_threshold(option)?;
-        self.lookup = Some(ThinBackbone::new(RPS_WORDSIZE));
+        self.lookup = Some(ThinBackbone::new(RPS_WORDSIZE).with_space(space));
         let zero = c_scientific(0.0);
         let mut gaps = Vec::new();
         push_decimal(&mut gaps, self.params.gap_open.into());
@@ -440,14 +441,15 @@ impl RpsVolume {
     /// without a profile; else finalized (`eBackbone`), each hit moved to the end of its word, the
     /// overflow of the cells of more than three hits packed, and written after the header with the
     /// backbone filled to 32,769 cells; then the files are flushed and closed in NCBI's order.
-    pub(super) fn close(mut self) -> Result<(), RpsError> {
+    /// Returns the memory of the table's chains for the next volume (`add_first`).
+    pub(super) fn close(mut self) -> Result<ChainSpace, RpsError> {
         self.pssm.close_offsets(self.num_seqs, self.curr_seq_offset);
         self.freq.close_offsets(self.num_seqs, self.curr_seq_offset);
         let Some(lookup) = self.lookup.take() else {
             return Err(RpsError::Blast("Empty database"));
         };
         // The table's own threshold is not written (the header's fields are 0).
-        let table = lookup.finalize(self.curr_seq_offset as usize, 0);
+        let (table, space) = lookup.finalize_keeping_space(self.curr_seq_offset as usize, 0);
         let mut overflow = table.overflow;
         let mut backbone = table.backbone;
         let word_end = RPS_WORDSIZE as i32 - 1;
@@ -508,7 +510,8 @@ impl RpsVolume {
         end(&mut self.pssm.stream);
         end(&mut self.aux);
         end(&mut self.freq.stream);
-        self.check()
+        self.check()?;
+        Ok(space)
     }
 }
 

@@ -136,7 +136,7 @@ fn volume_files(line_ends: LineEnds) -> [Vec<u8>; 4] {
         scale_factor: 1,
     };
     let mut volume = open_volume(&name, 1, params, line_ends).unwrap();
-    volume.add_first(11.0).unwrap();
+    volume.add_first(11.0, Default::default()).unwrap();
     let scores: Vec<i32> = (0..2 * 28).map(|score| score % 7 - 3).collect();
     let freq_ratios: Vec<f64> = (0..2 * 28).map(|ratio| f64::from(ratio) / 56.0).collect();
     let profile = ProfileData {

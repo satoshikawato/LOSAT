@@ -2512,6 +2512,29 @@ fn a_holder_is_written_where_every_report_writes_it_as_the_subject() {
     assert_eq!(weak_effect(table(&sallseqid), false), Some(TABLE_EFFECT));
     assert_eq!(weak_effect(sam(false), false), None);
     assert_eq!(weak_effect(sam(true), false), Some(SAM_EFFECT));
+    // So it lists a holder of the Seq-align id whose line has another handle of the same name, not
+    // one whose line holds the id itself.
+    let reference_effect = |held: &ParsedSubject, reference| {
+        FoundWriters {
+            program: Program::Blastn,
+            writers: vec![sam(reference)],
+            search_reads: SearchReads::None,
+            finds: WrittenFinds::All,
+            alone: false,
+            split: false,
+        }
+        .held_effect(
+            (&stored, held),
+            (false, false, false, false),
+            false,
+            &|| alike,
+        )
+    };
+    let shown = |record: &ParsedSubject| ParsedSubject::shown_by(record, 0, &stored).unwrap();
+    assert_eq!(reference_effect(&shown(&weak), false), None);
+    assert_eq!(reference_effect(&shown(&weak), true), Some(SAM_EFFECT));
+    let same = db_record(&[("pir|AB12|", "another", None)]);
+    assert_eq!(reference_effect(&shown(&same), true), None);
     // SAM names the sequence by the record's id with a version where its own has none (review
     // RV_R3FI H1: `gb|AF123456.1|` for `gb|AF123456|`).
     let versions = ["gb|AF123456|", "gb|AF123456.1|"].map(|id| db_record(&[(id, "one", None)]));

@@ -2297,7 +2297,8 @@ impl FoundWriters<'_> {
             ]
             .map(|same| same && !generated),
             sam_name: sam_name(subject.sam_id_found_as(held)) != sam_name(subject.sam_id()),
-            other_id: held.alignment_id() != subject.alignment_id(),
+            other_id: held.alignment_id() != subject.alignment_id()
+                || sam_handles_differ(subject.sam_id(), subject.sam_id_found_as(held)),
             gi: held.tabular_gi() != subject.tabular_gi(),
             all_gis: listed || !all_same(|held, own| held.gi == own.gi),
             titles: [
@@ -3019,8 +3020,10 @@ pub(crate) struct FoundShows {
     /// (`ParsedSubject::sam_id_found_as`; not a query found by a generated id, which has that id
     /// alone).
     pub sam_name: bool,
-    /// The record's Seq-id is another than the sequence's Seq-align id, whose handle finds it: SAM
-    /// with `SR` writes an `@SQ` line for each (a query found by a generated id has that id).
+    /// The record's Seq-id is another than the sequence's Seq-align id, whose handle finds it, or
+    /// SAM names it by an id of another handle (`sam_handles_differ`; a holder's record has the
+    /// Seq-align id): SAM with `SR` writes an `@SQ` line for each (a query found by a generated id
+    /// has that id).
     pub other_id: bool,
     /// The record's `sgi` is not the sequence's (a found query's is `0`, as that of a sequence
     /// whose Seq-align id is a local id).
@@ -3038,6 +3041,22 @@ pub(crate) struct FoundShows {
     /// The record's lines in the organism report are not the sequence's, where one of the two has
     /// a taxid (for a found query, `taxid` tells).
     pub tax_lines: bool,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:179-187, :445-452
+/// Whether SAM's `@SQ` list holds the references `own` and `found` as two (`CSAM_Headers` keeps
+/// their `CSeq_id_Handle`s: `pir|ABCDE|` and `pir||ABCDE`, both named `ABCDE`); two ids without a
+/// handle of their own count as two.
+fn sam_handles_differ(
+    own: &crate::seqid::model::ParsedSeqId,
+    found: &crate::seqid::model::ParsedSeqId,
+) -> bool {
+    if own == found {
+        return false;
+    }
+    let mut handles = crate::seqid::relation::HandleSet::default();
+    handles.insert(own);
+    handles.insert(found) != Some(false)
 }
 
 impl FoundShows {

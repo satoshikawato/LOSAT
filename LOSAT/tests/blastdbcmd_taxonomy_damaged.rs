@@ -16,6 +16,14 @@
 //! tax-sqlite-table-root-one, 2026-12-23): the row of the table `TaxidInfo`, an extra table with
 //! and without `IF NOT EXISTS`, and a row named `TaxidInfo` with a NULL `sql` beside the row that
 //! makes the table.
+//!
+//! The files `idx_<case>.sqlite3` are the taxfilter file with the `sql`, the root page or the
+//! rows of `sqlite_master` changed around the index (line RL4, item
+//! tax-sqlite-index-other-definitions, 2026-12-24; the cases are its probes of that name, made by
+//! Python's `sqlite3` module from the rows of the taxfilter file): an index text other than NCBI's,
+//! an index row without a statement, a later row named after the index that sets its root page,
+//! a second index of NCBI's form, and the name in a table's statement against the row's name.
+//! `blastdbcmd -taxids` runs on each, and `blastn -taxids` on one file of each kind of outcome.
 
 use std::fs;
 use std::path::Path;
@@ -30,6 +38,14 @@ const NCBI_STDERR: &str = include_str!("seqdb/taxsqlite/index_text.blastdbcmd.er
 /// `losat blastdbcmd -db tfe_n` with `args`, `taxonomy` (a file of `tests/seqdb/taxsqlite`) being
 /// the `taxonomy4blast.sqlite3` beside the database.
 fn blastdbcmd_with(taxonomy: &str, args: &[&str]) -> Output {
+    let mut words = vec!["blastdbcmd", "-db", "tfe_n"];
+    words.extend_from_slice(args);
+    losat_with(taxonomy, &words)
+}
+
+/// `losat` with `words` in a directory that holds the database `tfe_n` and, as its
+/// `taxonomy4blast.sqlite3`, the file `taxonomy` of `tests/seqdb/taxsqlite`.
+fn losat_with(taxonomy: &str, words: &[&str]) -> Output {
     let dir = unique_dir("losat-dbcmd-taxdamaged");
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let source = tests.join("db_search/taxfilter");
@@ -57,8 +73,7 @@ fn blastdbcmd_with(taxonomy: &str, args: &[&str]) -> Output {
     command
         .current_dir(&dir)
         .env("BLASTDB", &*dir)
-        .args(["blastdbcmd", "-db", "tfe_n"])
-        .args(args)
+        .args(words)
         .output()
         .unwrap()
 }
@@ -182,4 +197,179 @@ fn a_row_named_taxidinfo_on_root_page_1_without_a_statement_reads_as_the_intact_
     );
     assert_eq!(String::from_utf8_lossy(&output.stderr), "");
     assert_eq!(output.status.code(), Some(0));
+}
+
+/// What NCBI BLAST+ 2.17.0's `blastdbcmd -db tfe_n -taxids 7742 -outfmt '%a %T'` gives on a file
+/// `idx_<case>.sqlite3` (probes of line RL4 item tax-sqlite-index-other-definitions, 2026-12-24;
+/// each output is byte for byte that of the probe): standard output, standard error, exit status.
+#[derive(Clone, Copy, Debug)]
+enum Ncbi {
+    /// The output of the intact file, sequences 0, 1 and 3: the query read the table `TaxidInfo`
+    /// through an index of NCBI's form or SQLite's automatic index on the table.
+    Intact,
+    /// Sequences 1 and 3: the query read an index that holds the entries of the table `T2`, a copy
+    /// of `TaxidInfo` without the row of taxid 7955 (frozen as `idx_p_ncbi_t2.blastdbcmd.out`).
+    T2,
+    /// The schema load fails: the warning that the taxonomy files are missing, no taxid found,
+    /// exit status 1 (the standard error of `root_nan.sqlite3`).
+    Warns,
+    /// The query's step fails with `[11] database disk image is malformed`: the finalize post,
+    /// exit status 255 (the standard error of `index_text.sqlite3`).
+    Malformed,
+    /// The query's prepare fails with `[1] no such table: TaxidInfo`, exit status 255 (frozen as
+    /// `idx_tine1_idxempty.blastdbcmd.err`).
+    NoTable,
+}
+
+/// The cases and what LOSAT gives, which is NCBI's (`Ncbi`) but where a record says otherwise.
+const INDEX_CASES: &[(&str, Ncbi)] = &[
+    // the index's text other than NCBI's (on the columns `parent` and `taxid`), its rows those of the
+    // table: SQLite plans the query on the table
+    ("i_comment", Ncbi::Intact),
+    ("i_expr", Ncbi::Intact),
+    ("i_other_table", Ncbi::Intact),
+    ("i_parent", Ncbi::Intact),
+    ("i_parent_desc", Ncbi::Intact),
+    ("i_partial", Ncbi::Intact),
+    ("i_semicolon", Ncbi::Intact),
+    ("i_taxid_parent", Ncbi::Intact),
+    ("i_unique", Ncbi::Intact),
+    // the index's row with a NULL or empty `sql` (or one that a NUL byte starts), which makes no
+    // index, on a b-tree of `TaxidInfo` or of `T2`, or with the root page 'x': the table plan
+    ("n_sql_empty", Ncbi::Intact),
+    ("n_sql_null", Ncbi::Intact),
+    ("n_sql_null_badroot", Ncbi::Intact),
+    ("n_sql_null_t2", Ncbi::Intact),
+    ("n_sql_nul_t2", Ncbi::Intact),
+    // no index row at all
+    ("n_noidx", Ncbi::Warns),
+    // a later row named after the index (in any letter case) with a NULL or empty `sql` sets the
+    // index's root page by the integer its text starts with (that of the index `i2` on `T2`, the
+    // last row of two winning), fails the load where the text gives no 32-bit integer, and reads
+    // the table's b-tree with an index cursor where it names the table's root page; before the
+    // index's row it sets nothing
+    ("r_base2", Ncbi::Intact),
+    ("r_before", Ncbi::Intact),
+    ("r_null", Ncbi::T2),
+    ("r_empty", Ncbi::T2),
+    ("r_case", Ncbi::T2),
+    ("r_root_trail", Ncbi::T2),
+    ("r_twice", Ncbi::T2),
+    ("r_badroot", Ncbi::Warns),
+    ("r_root_over", Ncbi::Warns),
+    ("r_table", Ncbi::Malformed),
+    // root page 0: NCBI never ends; LOSAT stops, `PD-LOSAT-NCBI-DEFECTS exception #2321` (Owner
+    // 2026-12-24 09:4x JST 「すべて推奨通り」: Q-TAXROOT0=A)
+    ("r_zero", Ncbi::Malformed),
+    // a row whose name is NULL, with a NULL `sql`, fails the load
+    ("x_nullname", Ncbi::Warns),
+    // a non-empty text that does not begin with `CREATE` and a space fails the load: the index's,
+    // with a tab after `CREATE`, or that of an added row, `hello` (probes of 2026-12-25)
+    ("i_tab", Ncbi::Warns),
+    ("x_text", Ncbi::Warns),
+    // two indexes of NCBI's form, holding the entries of `T2` or of the table: the one loaded
+    // last is read (SQLite puts a new index first, and the planner keeps the first of equal costs)
+    ("p_extra_before", Ncbi::Intact),
+    ("p_extra_after", Ncbi::T2),
+    ("p_ncbi_t2", Ncbi::T2),
+    // an index on the column `parent` alone that holds the entries of `T2`: NCBI reads that index (T2),
+    // LOSAT the table plan; `PD-LOSAT-NCBI-DEFECTS #2346` (Owner 2026-12-24 14:34 JST
+    // 「Q-TAXIDX-PLAN=A」)
+    ("p_parent_t2", Ncbi::Intact),
+    // the name in the statement makes the table, not the row's name: `TaxidInfo` made by the row
+    // `tmaker` and a row `TaxidInfo` on page 1 that says `IF NOT EXISTS` (with the index's row, or
+    // with an index row of an empty `sql`); with `IF NOT EXISTS` on page 1 and no other table, the
+    // index's statement fails the load, and with an empty `sql` of the index the prepare fails
+    ("rvine1", Ncbi::Intact),
+    ("rvine1_idxempty", Ncbi::Intact),
+    ("tine1", Ncbi::Warns),
+    ("tine1_idxempty", Ncbi::NoTable),
+];
+
+#[test]
+fn an_index_of_another_definition_is_planned_as_ncbi_plans_it() {
+    let warns = losat::wording::losat_text(include_str!("seqdb/taxsqlite/root_nan.blastdbcmd.err"));
+    let malformed = losat::wording::losat_text(NCBI_STDERR);
+    let no_table = losat::wording::losat_text(include_str!(
+        "seqdb/taxsqlite/idx_tine1_idxempty.blastdbcmd.err"
+    ));
+    let intact = include_str!("seqdb/taxsqlite/root_real.blastdbcmd.out");
+    let t2 = include_str!("seqdb/taxsqlite/idx_p_ncbi_t2.blastdbcmd.out");
+    let mut wrong = Vec::new();
+    for &(case, ncbi) in INDEX_CASES {
+        let output = blastdbcmd_with(
+            &format!("idx_{case}.sqlite3"),
+            &["-taxids", "7742", "-outfmt", "%a %T"],
+        );
+        let (out, err, rc) = match ncbi {
+            Ncbi::Intact => (intact, "", 0),
+            Ncbi::T2 => (t2, "", 0),
+            Ncbi::Warns => ("", &*warns, 1),
+            Ncbi::Malformed => ("", &*malformed, 255),
+            Ncbi::NoTable => ("", &*no_table, 255),
+        };
+        let got = (
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+            output.status.code(),
+        );
+        if got != (out.into(), err.into(), Some(rc)) {
+            wrong.push(format!("{case} ({ncbi:?}): {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// `blastn -db tfe_n -query q.fna -taxids 7742 -outfmt '6 qseqid sseqid staxid'` on one file of
+/// each kind: both hits (taxid 9606) with the filter (i_parent, the table plan) and without it
+/// after the warning (x_nullname), and "Invalid taxidlist file" after a failed step, with its post
+/// (r_table), or a failed prepare, without one (tine1_idxempty). NCBI's outputs of the probes of
+/// line RL4 item tax-sqlite-index-other-definitions (2026-12-24).
+#[test]
+fn a_search_with_taxids_ends_as_ncbis_on_each_kind_of_index_definition() {
+    let query = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/taxfilter/q.fna");
+    let hits = include_str!("seqdb/taxsqlite/idx_i_parent.blastn.out");
+    for (case, out, err, rc) in [
+        ("i_parent", hits, "", 0),
+        (
+            "x_nullname",
+            hits,
+            include_str!("seqdb/taxsqlite/idx_x_nullname.blastn.err"),
+            0,
+        ),
+        (
+            "r_table",
+            "",
+            include_str!("seqdb/taxsqlite/idx_r_table.blastn.err"),
+            1,
+        ),
+        (
+            "tine1_idxempty",
+            "",
+            include_str!("seqdb/taxsqlite/idx_tine1_idxempty.blastn.err"),
+            1,
+        ),
+    ] {
+        let output = losat_with(
+            &format!("idx_{case}.sqlite3"),
+            &[
+                "blastn",
+                "-db",
+                "tfe_n",
+                "-query",
+                query.to_str().unwrap(),
+                "-taxids",
+                "7742",
+                "-outfmt",
+                "6 qseqid sseqid staxid",
+            ],
+        );
+        assert_eq!(String::from_utf8_lossy(&output.stdout), out, "{case}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            losat::wording::losat_text(err),
+            "{case}"
+        );
+        assert_eq!(output.status.code(), Some(rc), "{case}");
+    }
 }

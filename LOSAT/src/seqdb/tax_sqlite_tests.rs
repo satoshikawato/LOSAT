@@ -186,13 +186,13 @@ fn sanity_check_failures() {
         "{}",
         e
     );
-    // the table row removed from sqlite_master, the index there
+    // the table row removed from sqlite_master, the index there: the index of NCBI's form on a
+    // table that no earlier row made fails the schema load, before the sanity check
     let d = load("notable.sqlite3");
     let e = TaxonomySqlite::open(&d).err().unwrap().to_string();
-    assert!(
-        e.contains("does not have table TaxidInfo. Please run"),
-        "{}",
-        e
+    assert_eq!(
+        e,
+        "[11] database disk image is malformed: the schema load fails: no such table: TaxidInfo"
     );
 }
 
@@ -448,7 +448,12 @@ fn a_read_that_fails_in_the_query_gives_ncbis_sqlite_texts() {
         place(684, "eStmtFinalize", "CSQLITE_Statement::x_Finalize"),
     );
     assert_eq!(
-        String::from_utf8(failure.finalize_post("blastp")).unwrap(),
+        String::from_utf8(
+            failure
+                .finalize_post("blastp")
+                .expect("a step is finalized")
+        )
+        .unwrap(),
         crate::wording::losat_text(&ncbi_finalize)
     );
     let ncbi_step = format!(
@@ -459,7 +464,7 @@ fn a_read_that_fails_in_the_query_gives_ncbis_sqlite_texts() {
         place(762, "eStmtStep", "CSQLITE_Statement::Step"),
     );
     assert_eq!(
-        String::from_utf8(failure.step().what()).unwrap(),
+        String::from_utf8(failure.exception().what()).unwrap(),
         crate::wording::losat_text(&ncbi_step)
     );
 }
@@ -717,7 +722,12 @@ fn an_index_key_cut_short_fails_the_query_with_sqlites_corrupt_error() {
         place(684, "eStmtFinalize", "CSQLITE_Statement::x_Finalize"),
     );
     assert_eq!(
-        String::from_utf8(failure.finalize_post("blastn")).unwrap(),
+        String::from_utf8(
+            failure
+                .finalize_post("blastn")
+                .expect("a step is finalized")
+        )
+        .unwrap(),
         crate::wording::losat_text(&ncbi_finalize)
     );
     let ncbi_step = format!(
@@ -728,7 +738,7 @@ fn an_index_key_cut_short_fails_the_query_with_sqlites_corrupt_error() {
         place(762, "eStmtStep", "CSQLITE_Statement::Step"),
     );
     assert_eq!(
-        String::from_utf8(failure.step().what()).unwrap(),
+        String::from_utf8(failure.exception().what()).unwrap(),
         crate::wording::losat_text(&ncbi_step)
     );
 }
@@ -948,7 +958,12 @@ fn an_index_key_too_long_for_sqlites_allocations_is_out_of_memory() {
         let error = sorted_descendants(&data, taxid).expect_err("a key of 0x7fffff00 bytes");
         assert!(error.to_string().ends_with(place), "{taxid}: {error}");
         let failure = QueryReadFailure::of(&error).expect("SQLite's error");
-        let post = String::from_utf8(failure.finalize_post("blastn")).unwrap();
+        let post = String::from_utf8(
+            failure
+                .finalize_post("blastn")
+                .expect("a step is finalized"),
+        )
+        .unwrap();
         assert!(
             post.contains("Error from sqlite3: [7] out of memory"),
             "{post}"
@@ -999,10 +1014,12 @@ fn an_index_root_page_of_0_seeks_the_taxid_among_the_tables_rowids() {
 fn the_rowid_seek_finds_every_row_of_the_table() {
     let data = load("view.sqlite3");
     let db = TaxonomySqlite::open(&data).unwrap();
-    let root = db.table_root;
+    let Plan::Index { table: root, .. } = db.plan else {
+        panic!("the index plan: {:?}", db.plan);
+    };
     let mut rows = Vec::new();
     let mut budget = db.page_count + 64;
-    db.walk_table(root as u32, 0, &mut budget, &mut |pl: Payload| {
+    db.walk_table(root as u32, 0, &mut budget, &mut |_, pl: Payload| {
         rows.push(pl.start);
         Ok(())
     })
@@ -1062,7 +1079,7 @@ fn a_null_root_page_fails_the_schema_load() {
 // --- the root page of a `sqlite_master` row as SQLite 3.26.0's schema load takes it (line RL4, item
 // tax-sqlite-rootpage-text, 2026-12-23) ---
 
-fn int32_of(text: &str) -> i32 {
+fn int32_of(text: &str) -> Option<i32> {
     let mut t = Int32Text::Start;
     for &c in text.as_bytes() {
         t.char(c);
@@ -1070,47 +1087,53 @@ fn int32_of(text: &str) -> i32 {
     t.value()
 }
 
-/// The integer a text starts with, as SQLite's `sqlite3GetInt32` reads it, and 0 where it finds
-/// none or one outside the range of an `int`.
+/// The integer a text starts with, as SQLite's `sqlite3GetInt32` reads it, and `None` where it
+/// finds none or one outside the range of an `int` (`sqlite3Atoi`, the root page of a statement's
+/// object, takes 0 there; a row with an empty `sql` fails the schema load: "invalid rootpage").
 #[test]
 fn int32_text_reads_the_integer_a_text_starts_with() {
     for (text, v) in [
-        ("3", 3),
-        ("5abc", 5),
-        ("5.9", 5),
-        ("1e3", 1),
-        ("", 0),
-        (" 5", 0),
-        ("-3", -3),
-        ("+0003", 3),
-        ("+-3", 0),
-        ("--3", 0),
-        ("0x10", 16),
-        ("0X1f", 31),
-        ("0x00000000ff", 255),
-        ("0x7fffffff", i32::MAX),
-        ("0x80000000", 0),
-        ("0x123456789", 0),
-        ("0x", 0),
-        ("0xg", 0),
-        ("-0x10", 0),
-        ("00x10", 0),
-        ("2147483647", i32::MAX),
-        ("2147483648", 0),
-        ("-2147483648", i32::MIN),
-        ("-2147483649", 0),
-        ("00000000002147483647", i32::MAX),
-        ("12345678901", 0),
-        ("1234567890a", 1234567890),
-        ("3\u{0}4", 3),
-        ("\u{80}3", 0),
-        ("Inf", 0),
-        ("-Inf", 0),
+        ("3", Some(3)),
+        ("5abc", Some(5)),
+        ("5.9", Some(5)),
+        ("1e3", Some(1)),
+        ("", None),
+        (" 5", None),
+        ("-3", Some(-3)),
+        ("+0003", Some(3)),
+        ("+-3", None),
+        ("--3", None),
+        ("-", None),
+        ("+", None),
+        ("0", Some(0)),
+        ("-0", Some(0)),
+        ("0x10", Some(16)),
+        ("0X1f", Some(31)),
+        ("0x00000000ff", Some(255)),
+        ("0x7fffffff", Some(i32::MAX)),
+        ("0x80000000", None),
+        ("0x123456789", None),
+        ("0x", Some(0)),
+        ("0xg", Some(0)),
+        ("-0x10", Some(0)),
+        ("00x10", Some(0)),
+        ("2147483647", Some(i32::MAX)),
+        ("2147483648", None),
+        ("-2147483648", Some(i32::MIN)),
+        ("-2147483649", None),
+        ("00000000002147483647", Some(i32::MAX)),
+        ("12345678901", None),
+        ("1234567890a", Some(1234567890)),
+        ("3\u{0}4", Some(3)),
+        ("\u{80}3", None),
+        ("Inf", None),
+        ("-Inf", None),
     ] {
         assert_eq!(int32_of(text), v, "{text:?}");
+        assert_eq!(RootText(v).atoi(), v.unwrap_or(0), "{text:?}");
     }
     // The text of an integer column, its decimal digits, gives the integer itself in the range of
-    // an `int` and 0 outside it, which `RootColumn::page` takes directly.
+    // an `int` and none outside it, which `RootColumn::page` takes directly.
     for v in [
         0i64,
         1,
@@ -1120,15 +1143,10 @@ fn int32_text_reads_the_integer_a_text_starts_with() {
         -2147483648,
         -2147483649,
         3000000000000000,
+        i64::MAX,
+        i64::MIN,
     ] {
-        assert_eq!(
-            int32_of(&v.to_string()),
-            i32::try_from(v).unwrap_or(0),
-            "{v}"
-        );
-    }
-    for v in [i64::MAX, i64::MIN] {
-        assert_eq!(int32_of(&v.to_string()), 0, "{v}");
+        assert_eq!(int32_of(&v.to_string()), i32::try_from(v).ok(), "{v}");
     }
 }
 
@@ -1169,9 +1187,71 @@ fn real_text_gives_the_integer_of_sqlites_text_of_a_real() {
         (f64::NEG_INFINITY, 0),
     ] {
         let mut t = Int32Text::Start;
-        real_text(r, &mut t);
-        assert_eq!(t.value(), v, "{r:e}");
+        real_text(r, &mut |c| t.char(c));
+        assert_eq!(t.value().unwrap_or(0), v, "{r:e}");
     }
+}
+
+/// The whole text SQLite 3.26.0 writes for a real ("%!.15g"), which is also the `name` of a
+/// `sqlite_master` row stored as a real ([`NameColumn`]). The expected texts are those of line RL4
+/// item tax-sqlite-index-other-definitions' C port of SQLite's conversion in gcc's 80-bit `long
+/// double` (proof_real/realtext.c of the item's folder), with which `real_text` gave the same text
+/// on 4,178,897 doubles (the boundary values and random ones of `real_text`'s check above, and
+/// 300,000 more of random exponents).
+#[test]
+fn real_text_writes_sqlites_text_of_a_real() {
+    for (r, text) in [
+        (3.999999999999995e127, "3.99999999999999e+127"),
+        (1e15, "1.0e+15"),
+        (999999999999999.0, "999999999999999.0"),
+        (1e14, "100000000000000.0"),
+        (1e-5, "1.0e-05"),
+        (1e-4, "0.0001"),
+        (0.0001234, "0.0001234"),
+        (123.456, "123.456"),
+        (2147483648.0, "2147483648.0"),
+        (5e-324, "4.94065645841247e-324"),
+        (f64::MAX, "1.79769313486232e+308"),
+        (0.30000000000000004, "0.3"),
+        (1.0 / 3.0, "0.333333333333333"),
+        (-7.5e-300, "-7.5e-300"),
+        (100.0, "100.0"),
+        (1e100, "1.0e+100"),
+        (1.5, "1.5"),
+        (-2.25, "-2.25"),
+        (0.0, "0.0"),
+        (-0.0, "0.0"),
+        (f64::INFINITY, "Inf"),
+        (f64::NEG_INFINITY, "-Inf"),
+    ] {
+        let mut t = Vec::new();
+        real_text(r, &mut |c| t.push(c));
+        assert_eq!(String::from_utf8(t).unwrap(), text, "{r:e}");
+    }
+}
+
+/// The `name` column as the schema load gets it: a NULL (also a real that is not a number) is
+/// `None`; an integer gives its decimal digits, a real SQLite's text of it, a text its characters
+/// up to a NUL, with ASCII in lower case.
+#[test]
+fn the_name_column_is_read_as_sqlite_reads_each_kind_of_value() {
+    let name = |t: u32, b: &[u8]| {
+        let mut name = NameColumn::new(Enc::Utf8);
+        name.push(b);
+        name.finish(t)
+    };
+    for t in [0, 10, 11] {
+        assert_eq!(name(t, &[]), None, "{t}");
+    }
+    assert_eq!(name(7, &f64::NAN.to_be_bytes()), None);
+    assert_eq!(name(7, &1.5f64.to_be_bytes()), Some(b"1.5".to_vec()));
+    assert_eq!(name(7, &1e15f64.to_be_bytes()), Some(b"1.0e+15".to_vec()));
+    assert_eq!(name(7, &f64::INFINITY.to_be_bytes()), Some(b"inf".to_vec()));
+    assert_eq!(name(1, &[0xf9]), Some(b"-7".to_vec()));
+    assert_eq!(name(8, &[]), Some(b"0".to_vec()));
+    assert_eq!(name(9, &[]), Some(b"1".to_vec()));
+    assert_eq!(name(35, b"TaxidInfo\0x"), Some(b"taxidinfo".to_vec()));
+    assert_eq!(name(13, b""), Some(Vec::new()));
 }
 
 /// The root page column as the schema load gets it, its bytes handed over in pieces as a column
@@ -1185,9 +1265,14 @@ fn the_root_column_is_read_as_sqlite_reads_each_kind_of_value() {
         for piece in pieces {
             root.push(piece);
         }
-        root.page(t)
+        root.page(t).map(RootText::atoi)
     };
     let utf8 = Enc::Utf8;
+    // The text " 3" gives no integer: 0 for a statement's object, a failed load for a row with an
+    // empty `sql`.
+    let mut root = RootColumn::new(utf8);
+    root.push(b" 3");
+    assert_eq!(root.page(17), Some(RootText(None)));
     for t in [0, 10, 11] {
         assert_eq!(page(utf8, t, &[]), None, "{t}");
     }
@@ -1254,15 +1339,24 @@ fn a_root_page_stored_as_a_text_or_a_blob_is_the_integer_its_text_starts_with() 
 
 // --- a root page of 1 in `sqlite_master` (line RL4, item tax-sqlite-table-root-one, 2026-12-23) ---
 
-/// What [`CreateWords`] gives for the bytes `b` of a text column, fed in pieces of each size.
+/// What the schema load does on page 1 with an `sql` column of serial type `t` whose bytes are
+/// `pieces` ([`SqlColumn`], [`CreateWords::page_1`]): an empty text changes nothing, and another
+/// text that is not a `create ` statement fails the load on every page ([`Schema::load_row`]).
+fn on_page_1_column(enc: Enc, t: u32, pieces: &mut dyn Iterator<Item = &[u8]>) -> Step {
+    let mut sql = SqlColumn::new(enc);
+    pieces.for_each(|piece| sql.push(piece));
+    match sql.finish(t) {
+        Sql::Create(words, _) => words.page_1(),
+        Sql::Empty => Step::Keeps,
+        Sql::Other => Step::Fails,
+    }
+}
+
+/// The same for the bytes `b` of a text column, fed in pieces of each size.
 fn on_page_1_bytes(enc: Enc, b: &[u8]) -> Step {
     let all: Vec<Step> = [1, 2, 3, 7, b.len().max(1)]
         .iter()
-        .map(|&n| {
-            let mut words = CreateWords::new(enc);
-            b.chunks(n).for_each(|piece| words.push(piece));
-            words.on_page_1(13)
-        })
+        .map(|&n| on_page_1_column(enc, 13, &mut b.chunks(n)))
         .collect();
     assert!(all.iter().all(|&x| x == all[0]), "{b:?}");
     all[0]
@@ -1322,6 +1416,15 @@ fn a_table_view_or_virtual_table_on_page_1_fails_the_schema_load() {
         "CREATE /**/\u{b}INDEX i ON t(x)",
         "CREATE TABLE\0 IF NOT EXISTS t(x)",
         "CREATE /* \u{4e00}*/ */ TABLE IF NOT EXISTS junk(x)",
+        // a NUL ends the text before the name: a syntax error in the words read, which fails the
+        // load on every page (SQLite 3.26.0)
+        "CREATE INDEX\0garbage",
+        // another non-empty text, not a `create ` statement, fails the load on every page (SQLite
+        // 3.26.0's src/prepare.c:110-111; line RL4 probes extra_notcreate, an added row of the
+        // text `hello`, and idx_tab: NCBI warns that the taxonomy files are missing)
+        "CREATE\tTABLE t(x)",
+        "CREATE",
+        "hello",
     ] {
         assert_eq!(on_page_1(text), Step::Fails, "{text:?}");
     }
@@ -1340,11 +1443,7 @@ fn a_table_view_or_virtual_table_on_page_1_fails_the_schema_load() {
         "cReAtE tEmPoRaRy TrIgGeR t AFTER INSERT ON TaxidInfo BEGIN SELECT 1; END",
         "CREATE UNIQUE INDEX i ON t(x)",
         "CREATE \u{b}INDEX i ON t(x)",
-        "CREATE INDEX\0garbage",
-        // no `create ` statement: not parsed for page 1
-        "CREATE\tTABLE t(x)",
-        "CREATE",
-        "hello",
+        // an empty text, or one that a NUL starts, makes nothing
         "",
         "\0CREATE TABLE t(x)",
     ] {
@@ -1361,19 +1460,23 @@ fn a_table_view_or_virtual_table_on_page_1_fails_the_schema_load() {
     let tail: Vec<u16> = "*/ TABLE IF NOT EXISTS junk(x)".encode_utf16().collect();
     assert_eq!(at(&[&head, &[0xdc00, 0], &tail]), Step::MakesNothing);
     assert_eq!(at(&[&head, &[0], &tail]), Step::Fails);
-    // a surrogate at the end makes the word before it a name; an odd last byte is dropped
+    // a surrogate at the end makes the word before it a name; an odd last byte is dropped: a
+    // text of one space byte is empty, which makes nothing, where the text of one space fails
     let index: Vec<u16> = "CREATE INDEX".encode_utf16().collect();
     assert_eq!(at(&[&index, &[0xd800]]), Step::Fails);
-    let mut odd: Vec<u8> = index.iter().flat_map(|u| u.to_le_bytes()).collect();
-    odd.push(b'(');
-    assert_eq!(on_page_1_bytes(Enc::Utf16Le, &odd), Step::Keeps);
-    // a column that is not a text or a blob is never a statement
-    let mut words = CreateWords::new(Enc::Utf8);
-    words.push(b"CREATE TABLE t(x)");
-    assert_eq!(words.on_page_1(1), Step::Keeps);
-    let mut words = CreateWords::new(Enc::Utf8);
-    words.push(b"CREATE TABLE t(x)");
-    assert_eq!(words.on_page_1(12), Step::Fails);
+    assert_eq!(on_page_1_bytes(Enc::Utf16Le, b" "), Step::Keeps);
+    assert_eq!(on_page_1_units(&[0x20]), Step::Fails);
+    // a column that is not a text or a blob is never a statement: its text, a number, fails the
+    // load where the statement of an index would keep page 1
+    let text = b"CREATE INDEX i ON t(x)".as_slice();
+    assert_eq!(
+        on_page_1_column(Enc::Utf8, 1, &mut std::iter::once(text)),
+        Step::Fails
+    );
+    assert_eq!(
+        on_page_1_column(Enc::Utf8, 12, &mut std::iter::once(text)),
+        Step::Keeps
+    );
 }
 
 /// The row of the table `TaxidInfo` with root page 1, stored as an integer, a text or a blob (probes

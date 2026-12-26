@@ -385,12 +385,14 @@ impl DbFilterArgs {
                 match taxonomy.descendants(taxid) {
                     Ok(descendants) => tax_ids.extend(descendants),
                     // An error of SQLite's step (a read that fails, a damaged file): the
-                    // statement's destructor posts it before the per-id `catch`
-                    // (`tax_sqlite::QueryReadFailure`; review 1 of line WQA D18b, L3; line RL4
-                    // probe idxtext).
+                    // statement's destructor posts it before the per-id `catch`; a failed
+                    // prepare (no table `TaxidInfo`) posts nothing (`tax_sqlite::QueryReadFailure`;
+                    // review 1 of line WQA D18b, L3; line RL4 probes idxtext and tine1_idxempty).
                     Err(error) => {
-                        if let Some(failure) = QueryReadFailure::of(&error) {
-                            warnings.post(ERROR, &failure.finalize_post(program))?;
+                        if let Some(post) =
+                            QueryReadFailure::of(&error).and_then(|f| f.finalize_post(program))
+                        {
+                            warnings.post(ERROR, &post)?;
                         }
                         return Err(invalid());
                     }

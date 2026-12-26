@@ -668,11 +668,13 @@ async function instantiatePreparedHost(wasmPath, kind, module, identity, argv, o
         Atomics.compareExchange(slot.state, SLOT_STATE, SLOT_READY, SLOT_TAKEN) === SLOT_READY);
       if (waiting) return waiting;
       // Also one that became ready since the look above: the wait then returns at once and the next look takes it.
+      // Past the deadline, only such a one.
+      const late = performance.now() > deadline;
       const coming = recycled.find(slot => {
         const state = Atomics.load(slot.state, SLOT_STATE);
-        return state === SLOT_PREPARING || state === SLOT_READY;
+        return state === SLOT_READY || (state === SLOT_PREPARING && !late);
       });
-      if (!coming || performance.now() > deadline) return undefined;
+      if (!coming) return undefined;
       Atomics.wait(coming.state, SLOT_STATE, SLOT_PREPARING, 50);
     }
   };

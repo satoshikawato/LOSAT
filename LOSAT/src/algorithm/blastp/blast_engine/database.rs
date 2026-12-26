@@ -4768,7 +4768,7 @@ impl ListedTitles<'_> {
         shared::BatchPrefetch::prefetch_fails_in(
             Self::reported_ranks(lists).map(|rank| (rank, self.parsed_subject(rank))),
             |rank| self.listed.ordinals[rank],
-            (self.seen(), span),
+            &shared::PrefetchQueries::of_finds(self.seen(), span),
         )
     }
 

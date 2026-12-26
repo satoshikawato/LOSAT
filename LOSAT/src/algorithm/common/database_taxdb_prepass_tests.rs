@@ -3525,8 +3525,9 @@ fn a_prefetch_does_not_fail_at_an_id_that_the_batch_scope_finds_as_a_query() {
         "Warning: [rpstblastn] Error pre-fetching sequence data\n"
     );
     let fails = |scope: &dyn Fn() -> crate::seqid::relation::QueryIndex| {
-        BatchPrefetch::prefetch_fails_in_scope(
-            [(1, &throws)],
+        BatchPrefetch::prefetch_fails_in(
+            [(1, Some(&throws))],
+            std::convert::identity,
             &PrefetchQueries::new(0, Some(0), scope),
         )
     };

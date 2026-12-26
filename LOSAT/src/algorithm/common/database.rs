@@ -3666,7 +3666,7 @@ impl BatchPrefetch {
     /// prefetch of a range (numbered as the hit lists) would fail at one of its reported subjects
     /// whose lookup throws on the id and that the range's scope does not find as a query
     /// ([`BatchPrefetch::prefetch_fails_in`]; [`BatchPrefetch::prefetch_fails_among`] for the
-    /// programs that pass no finds, with its open case), asked of the ranges that prefetch. A query
+    /// TBLASTN, which passes no finds, with its open case), asked of the ranges that prefetch. A query
     /// of no range is taken both as prefetched and as read one by one.
     pub(crate) fn of(
         format: PrefetchFormat,
@@ -3862,43 +3862,40 @@ impl BatchPrefetch {
     // `prefetched_subjects`)
     /// Whether the prefetch of a batch whose reported subjects are `subjects` (each a key whose
     /// ordinal id `ordinal` gives and, with parsed Seq-ids, its parsed subject) fails at one whose
-    /// lookup throws on the id
-    /// (`ParsedSubject::prefetch_fails`) that the batch's scope does not find as a query (`seen`,
-    /// the finds of the call's queries, of the batch's queries `queries` in the call's numbering:
-    /// `FoundFrom::in_batch`, as [`PrefetchQueries::finding`] asks them): NCBI's scope gives the
-    /// query's Bioseq for such an id before its data loader is asked, so the lookup neither throws
-    /// nor fails the prefetch. The one answer of the batch's failure for its loads (the `fails` of
-    /// [`BatchPrefetch::of`] of BLASTP, PSIBLAST, DELTABLAST, BLASTN and TBLASTX:
-    /// [`BatchPrefetch::loads_one_by_one`], `ReportRead::prefetch_fails`), which leaves out the
-    /// subjects that its warning's selection leaves out as found ([`BatchPrefetch::warns_among`],
-    /// `hidden_by_query` never holding for a lookup that throws on the id): line DBID
-    /// dlz-thr-f0, where the failure without the finds had made the reports load one by one and
-    /// throw where NCBI writes the query's record. The finds, and the ordinal ids, are asked only
-    /// of a subject whose lookup throws on the id: none on an ordinary run.
+    /// lookup throws on the id (`ParsedSubject::prefetch_fails`) and whose place no query of the
+    /// batch's scope (`queries`) takes ([`PrefetchQueries::hides`], the one predicate of the
+    /// subjects that the prefetch leaves out): NCBI's scope gives the query's Bioseq for such an id
+    /// before its data loader is asked, so the lookup neither throws nor fails the prefetch. The
+    /// one answer of the batch's failure for its loads (the `fails` of [`BatchPrefetch::of`]:
+    /// [`BatchPrefetch::loads_one_by_one`], `ReportRead::prefetch_fails`), in agreement with its
+    /// warning ([`BatchPrefetch::warns_among`]): line DBID dlz-thr-f0, where the failure without
+    /// the finds had made the reports load one by one and throw where NCBI writes the query's
+    /// record. BLASTP, PSIBLAST, DELTABLAST, BLASTN and TBLASTX, which note every query that a
+    /// scope finds for a reported subject, pass those finds ([`PrefetchQueries::of_finds`]);
+    /// BLASTX and RPSTBLASTN, which note none, pass the batch's scope itself (line DBID
+    /// pig-rps-range). The finds, the scope and the ordinal ids are asked only of a subject whose
+    /// lookup throws on the id: none on an ordinary run.
     pub(crate) fn prefetch_fails_in<'s, K>(
         subjects: impl IntoIterator<Item = (K, Option<&'s crate::report::db_subject::ParsedSubject>)>,
         ordinal: impl Fn(K) -> u32,
-        (seen, queries): (
-            crate::report::query_bioseq::FoundFrom<'_>,
-            std::ops::Range<usize>,
-        ),
+        queries: &PrefetchQueries<'_>,
     ) -> bool {
-        let finds = seen.in_batch(queries);
+        let held = std::cell::OnceCell::new();
         subjects.into_iter().any(|(key, parsed)| {
             parsed.is_some_and(crate::report::db_subject::ParsedSubject::prefetch_fails)
-                && !finds(ordinal(key))
+                && !queries.hides(ordinal(key), parsed, &held)
         })
     }
 
     /// Whether the prefetch of a batch whose reported subjects are `subjects` fails at one whose
     /// lookup throws on the id ([`batch_prefetch`]'s warning; `ParsedSubject::prefetch_fails`),
     /// before the scope's finds ([`BatchPrefetch::prefetch_fails_in`] with none): the gate of
-    /// [`BatchPrefetch::may_warn_among`], and the `fails` of [`BatchPrefetch::of`] of BLASTX,
-    /// TBLASTN and RPSTBLASTN, which pass no finds (`PrefetchQueries::found`: their found
-    /// subjects are refused where the reports read the subjects' records, line RG item X7-4).
-    /// Open case (reviews 1 S2 and 2 S4 of line DBID item dlz-thr-f0): where the reports do not
-    /// read them (outfmt 18 with the prefetch on), NCBI's scope finds the query, so its prefetch
-    /// neither throws nor warns, where these programs write `Error pre-fetching sequence data`;
+    /// [`BatchPrefetch::may_warn_among`], and the `fails` of [`BatchPrefetch::of`] of TBLASTN,
+    /// which passes no finds (`PrefetchQueries::found`: its found subjects are refused where the
+    /// reports read the subjects' records, line RG item X7-4).
+    /// Open case (reviews 1 S2 and 2 S4 of line DBID item dlz-thr-f0): the prefetch itself does
+    /// not fail at a subject that a query of the batch's scope takes ([`PrefetchQueries::hides`]),
+    /// so TBLASTN writes no warning there, as NCBI, but its loads still count the batch as failed;
     /// and TBLASTN's readers of a throw read the call's record (`HitLoads::thrown`,
     /// `stops_report`, `describes_thrown`, `HitLoads::merged`), not the report's
     /// (`HitLoads::thrown_in`, `HitLoads::in_report`), which is the same while no TBLASTN report
@@ -3908,8 +3905,8 @@ impl BatchPrefetch {
     /// `tblastn::stage_e_report`'s default rows and `stopped_subject`,
     /// `common::tabular::TabularSubjects::values_for` and `stopped_subject` (with BLASTN's and
     /// TBLASTX's) and `blast_xml::HitNames::of`. Its owner is whichever of line RG-KB's X7-3 PR-D (which
-    /// produces these programs' finds) and line DBID's dlz-thr-f0 reaches dev second: it passes
-    /// the finds here, to `CallReads::found` and to [`PrefetchQueries::finding`], moves TBLASTN's
+    /// produces TBLASTN's finds) and line DBID's dlz-thr-f0 reaches dev second: it asks
+    /// [`BatchPrefetch::prefetch_fails_in`] instead of this, passes the finds to `CallReads::found` and to [`PrefetchQueries::finding`], moves TBLASTN's
     /// readers to the report's answer, with outfmt 18 rows and the rows `db.thr.tblastn.*`
     /// (`BATCH_SIZE=1`: one batch finds the subject as its query, another's lookup throws).
     pub(crate) fn prefetch_fails_among<'s>(
@@ -3919,22 +3916,6 @@ impl BatchPrefetch {
             .into_iter()
             .flatten()
             .any(crate::report::db_subject::ParsedSubject::prefetch_fails)
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
-    // `prefetched_subjects`)
-    /// [`BatchPrefetch::prefetch_fails_among`] of the subjects that no query of the batch's scope
-    /// (`queries`, made where a subject's lookup throws) takes the place of
-    /// ([`PrefetchQueries::hides`]), each with its ordinal id: NCBI's prefetch does not look the others up, so it does
-    /// not fail at them and the reports do not load the batch's subjects one by one.
-    pub(crate) fn prefetch_fails_in_scope<'s>(
-        subjects: impl IntoIterator<Item = (u32, &'s crate::report::db_subject::ParsedSubject)>,
-        queries: &PrefetchQueries<'_>,
-    ) -> bool {
-        let held = std::cell::OnceCell::new();
-        subjects.into_iter().any(|(ordinal, subject)| {
-            subject.prefetch_fails() && !queries.hides(ordinal, Some(subject), &held)
-        })
     }
 
     /// Whether the prefetch of a batch whose reported subjects have the parsed Seq-ids `subjects`
@@ -12510,6 +12491,18 @@ impl<'a> PrefetchQueries<'a> {
             batch_found: Default::default(),
             warning: PrefetchWarning::Own,
         }
+    }
+
+    /// The queries of a batch of a program that notes every query that a scope finds for a reported
+    /// subject (`found`; the batch's searched queries `batch` in its numbering,
+    /// [`PrefetchQueries::finding`]), for the reports' answer of the batch's failure
+    /// ([`BatchPrefetch::prefetch_fails_in`]), which needs no more than those finds: its scope
+    /// holds no query, it has no number and names no query of a stop.
+    pub(crate) fn of_finds(
+        found: crate::report::query_bioseq::FoundFrom<'a>,
+        batch: std::ops::Range<usize>,
+    ) -> Self {
+        Self::new(0, None, &crate::seqid::relation::QueryIndex::default).finding(found, batch)
     }
 
     /// The same batch, whose failed prefetch's warning `warning` decides ([`PrefetchWarning`]).

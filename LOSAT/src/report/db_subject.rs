@@ -6339,8 +6339,10 @@ impl ParsedSubject {
     /// (`scope_finds_none`, `load_throws`, `GivenBuild::Throws`; line RG-KB item 12, line DBID
     /// pfoff-9) or throws on the id itself (`ParsedSubject::prefetch_fails`; line DBID
     /// pig-rps-range, rows db.dlz.rtpig.two.qxyz.mts1). Such a subject is neither loaded nor looked
-    /// up at the prefetch: it stops and fails nothing, and nothing of it is read there. The one rule of a query that hides a subject at the
-    /// prefetch (the stop, `common::database::batch_stops`; the loads,
+    /// up at the prefetch: it stops and fails nothing, and nothing of it is read there. The one
+    /// rule of a query that hides a subject at the prefetch (the stop,
+    /// `common::database::batch_stops`; the failure,
+    /// `common::database::BatchPrefetch::prefetch_fails_in`; the loads,
     /// `common::database::batch_prefetch`; psiblast's traceback lists, BLASTX's reported subjects).
     /// Another subject whose id a query holds is refused before
     /// (`common::database::refuse_id_of_a_query`), and a stopping lookup that a query may take is

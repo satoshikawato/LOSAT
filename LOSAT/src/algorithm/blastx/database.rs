@@ -618,8 +618,8 @@ pub(crate) struct BatchTitles {
 }
 
 impl BatchTitles {
-    /// The reported sequences with parsed Seq-ids, each with its ordinal id, whose lookups decide whether the batch's
-    /// prefetch fails (`shared::BatchPrefetch::prefetch_fails_in_scope`, asked by
+    /// The reported sequences with parsed Seq-ids, each with its ordinal id, whose lookups decide
+    /// whether the batch's prefetch fails (`shared::BatchPrefetch::prefetch_fails_in`, asked by
     /// `native::BatchPrefetch::report_read`).
     pub(crate) fn parsed_subjects(&self) -> impl Iterator<Item = (u32, &ParsedSubject)> {
         self.parsed

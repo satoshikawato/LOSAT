@@ -2339,7 +2339,7 @@ pub(super) fn batches_prefetch(
                         )
                     }),
                 std::convert::identity,
-                (seen, span),
+                &shared::PrefetchQueries::of_finds(seen, span),
             )
         },
     )

@@ -1703,8 +1703,11 @@ impl BatchPrefetch {
             &[],
             |_| self.seq_aligns,
             |_| {
-                crate::algorithm::common::database::BatchPrefetch::prefetch_fails_in_scope(
-                    titles.parsed_subjects(),
+                crate::algorithm::common::database::BatchPrefetch::prefetch_fails_in(
+                    titles
+                        .parsed_subjects()
+                        .map(|(ordinal, subject)| (ordinal, Some(subject))),
+                    std::convert::identity,
                     queries,
                 )
             },

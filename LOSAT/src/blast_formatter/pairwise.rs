@@ -44,7 +44,7 @@ use crate::config::ScoringMatrix;
 use crate::core::subject_pos::{AlignRow, WidePositions};
 use crate::report::archive::read::options::EProgram;
 use crate::report::archive::read::queries::seq_vector::SeqMap;
-use crate::report::archive::read::request::Request;
+use crate::report::archive::read::request::{Bioseq, Queries, Request};
 use crate::report::archive::read::results::{MaskRange, Results};
 use crate::report::archive::read::Stop;
 use crate::report::db_subject::{rank_joins_in_hit, HitLoad, HitLoads, ParsedSubject};
@@ -83,6 +83,7 @@ use crate::report::tabular_seqalign::{row_extent, GeneticCodes, RowLetters};
 use crate::seqdb::{RebuildDna, SeqType};
 use crate::seqid::defline_set::{compare, Sic};
 use crate::seqid::id_scope::Finds;
+use crate::seqid::id_scope::ScopeIndex;
 use crate::seqid::ParsedSeqId;
 use crate::stats::tables::KarlinParams;
 
@@ -1034,17 +1035,8 @@ pub(super) fn print_object(
     }
 
     let subject_bioseqs = request.subject.bioseqs();
-    let subject_ids = super::tabular::scope_index(&subject_bioseqs, |_, _, _| {});
-    let queries = super::tabular::object_queries(
-        inputs,
-        &request.queries,
-        &subject_bioseqs,
-        &subject_ids,
-        PAIRWISE_FORMATS,
-    )?;
-    if sets.len() > queries.len() {
-        return Err(refused("a result set without its query Bioseq"));
-    }
+    let (queries, subject_ids) =
+        indexed_queries(inputs, &request.queries, &subject_bioseqs, sets.len())?;
     let scope = ScopeBioseqs::of_object(
         inputs,
         &queries,
@@ -1453,16 +1445,10 @@ pub(super) fn print_object(
         let ended = end.is_some();
         let hits = runs.len();
         let ids_shared = matching.take();
-        let shown = (described, formatting.counts.num_alignments);
-        let how = (
-            view,
-            ids_shared,
-            shown,
-            lookups.entry(&queries, block).length,
-        );
-        let (held_in_hits, refusal) = hits_as_shown((&runs, &joined), &subjects, sort_inputs, how);
-        let refusal = refusal
-            .and_then(|()| refuse_another_line_in_hits(&subjects, &runs, &run_ids, formatting));
+        let query_length = lookups.entry(&queries, block).length;
+        let how = ((view, ids_shared, described), query_length, formatting);
+        let hits_shown = (&runs[..], &run_ids[..], &joined);
+        let (held_in_hits, refusal) = hits_as_shown(hits_shown, &subjects, sort_inputs, how);
         // As every error of the plan: the deferred tables before it first (NCBI's table of
         // this query and of the earlier ones comes before the rows or the sort's joins).
         if held_in_hits || refusal.is_err() {
@@ -3113,17 +3099,41 @@ fn write_query_range(
     write_program_epilog(out, other_epilog, blastx, blastp_report, database, html)
 }
 
-/// `hits_of_one_subject` of one query's plan: under a sort its hits are in the order of
-/// `sorted_order`, and the join of two is the one that `sorted_join_shows` finds.
+/// The queries of an object of `sets` result sets (`object_queries`), with the index of the ids
+/// of its `-subject` Bioseqs `subjects` that their locations and the object's scope look up.
+fn indexed_queries<'r>(
+    inputs: &ObjectInputs<'_>,
+    queries: &'r Queries,
+    subjects: &[Bioseq<'r>],
+    sets: usize,
+) -> Result<(Vec<QueryEntry<'r>>, ScopeIndex)> {
+    let ids = super::tabular::scope_index(subjects, |_, _, _| {});
+    let queries =
+        super::tabular::object_queries(inputs, queries, subjects, &ids, PAIRWISE_FORMATS)?;
+    if sets > queries.len() {
+        return Err(refused("a result set without its query Bioseq"));
+    }
+    Ok((queries, ids))
+}
+
+/// `hits_of_one_subject` of one query's plan (its hits' sources and own Seq-align ids, and the
+/// Bioseqs joined to them), then `refuse_another_line_in_hits`: under a sort its hits are in the
+/// order of `sorted_order`, and the join of two is the one that `sorted_join_shows` finds.
 fn hits_as_shown(
-    hits: (&[u32], &JoinedBioseqs<'_>),
+    (runs, run_ids, joined): (&[u32], &[&ParsedSeqId], &JoinedBioseqs<'_>),
     subjects: &Subjects<'_>,
     inputs: SortInputs<'_, '_>,
-    (view, ids_shared, shown, query_length): (PairwiseView, bool, (usize, usize), i64),
+    ((view, ids_shared, described), query_length, formatting): (
+        (PairwiseView, bool, usize),
+        i64,
+        &super::formatting::Formatting,
+    ),
 ) -> (bool, Result<()>) {
+    let shown = (described, formatting.counts.num_alignments);
     let anchored = view != PairwiseView::Pairwise;
     let views = (view, inputs.sort);
-    hits_of_one_subject(hits, &subjects.sources, views, (ids_shared, shown), || {
+    let hits = (runs, joined);
+    let sorted = || {
         let groups = sorted_order(inputs)?;
         let join = ids_shared
             && sorted_join_shows(&groups, inputs, (shown, query_length), |id| {
@@ -3134,7 +3144,12 @@ fn hits_as_shown(
             .filter_map(|group| Some(inputs.s_idxs[*group.first()?] as usize))
             .collect();
         Some((order, join))
-    })
+    };
+    let (held_in_hits, refusal) =
+        hits_of_one_subject(hits, &subjects.sources, views, (ids_shared, shown), sorted);
+    let refusal =
+        refusal.and_then(|()| refuse_another_line_in_hits(subjects, runs, run_ids, formatting));
+    (held_in_hits, refusal)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2004
@@ -3212,7 +3227,7 @@ fn hits_of_one_subject(
 }
 
 /// The refusal of a query's report by `refuse_hit_of_another_line` (of the hits `runs` and their
-/// own Seq-align ids `run_ids`), which `print_object` asks after `hits_of_one_subject` refused
+/// own Seq-align ids `run_ids`), which `hits_as_shown` asks after `hits_of_one_subject` refused
 /// nothing. It reads the hits only where an id found a subject made for another id
 /// (`Subjects::found_by_other_ids`, which it asks first: a query makes no call where none did);
 /// else each hit's id is its subject's own, whose line is the subject's. `-html` and `-show_gis`

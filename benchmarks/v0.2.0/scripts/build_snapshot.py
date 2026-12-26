@@ -1984,14 +1984,16 @@ TOOL_LIMIT_RESULTS = {
 }
 WHOLE_TOOL_LIMIT_FIELDS = [
     "case", "tool", "threads", "ncbi_smallest_ok_gib", "losat_smallest_ok_gib", "ncbi_largest_failed_gib",
-    "losat_largest_failed_gib", "ncbi_failed_how", "losat_failed_how", "ncbi_tried", "losat_tried", "source", "build",
+    "losat_largest_failed_gib", "ncbi_failed_how", "losat_failed_how", "ncbi_cg_anon_mib", "losat_cg_anon_mib",
+    "ncbi_tried", "losat_tried", "source", "build",
 ]
 
 
 def build_whole_tool_memory_limit(d: Path, label: str, whole_tool: list[dict[str, object]]) -> list[dict[str, object]]:
     """One row per case of whole_tool.tsv. smallest_ok: the smallest limit of the ladder at which the run finished;
-    largest_failed: the step below it, empty where the lowest step finished; failed_how: how that run failed; tried:
-    every limit tried, ascending. Stops on a case without a finished ladder in both arms, a run that failed for another
+    largest_failed: the step below it, empty where the lowest step finished; failed_how: how that run failed; cg_anon:
+    peak anonymous memory of the cgroup in the finished run with the largest limit (the kernel counts a page that forked
+    processes share once, *_tree_anon_mib of whole_tool.tsv once per process); tried: every limit tried, ascending. Stops on a case without a finished ladder in both arms, a run that failed for another
     reason than its limit, a limit the cgroup did not have, and a finished run without the published output."""
     if extra := sorted({p.stem for p in d.glob("*.jsonl")} - {str(w["case"]) for w in whole_tool}):
         sys.exit(f"--tool-memory-limit: {d} has cases that whole_tool.tsv does not: {', '.join(extra)}")
@@ -2028,6 +2030,8 @@ def build_whole_tool_memory_limit(d: Path, label: str, whole_tool: list[dict[str
             rec[f"{arm}_smallest_ok_gib"] = f"{ok:g}"
             rec[f"{arm}_largest_failed_gib"] = "" if below is None else f"{below:g}"
             rec[f"{arm}_failed_how"] = "" if below is None else tried[below]
+            top = max(g for g, v in tried.items() if v == "ok")
+            rec[f"{arm}_cg_anon_mib"] = f"{float(last[top]['cg_anon_peak_mib']):.1f}"
             rec[f"{arm}_tried"] = " ".join(f"{g:g}:{v}" for g, v in tried.items())
         out.append(rec)
     return out

@@ -177,12 +177,14 @@
 //! every word's cell, in bits of its own (`PageBits`), and the marks are ORed. While a region has
 //! fewer than half of the table's pages in it marked and a chunk is left, the readers mark the
 //! pages of the next chunk's words too (`Fill::mark`: phase A's statements without its writes) and
-//! the marks are ORed again. The regions at the table's ends count as the others do, each on the
-//! table's own pages in it (`every_region_at_half`). Half is enough, because the choice below asks
-//! of a region only whether half of its pages are marked, and marks are only added: a region at the
-//! half (half of them marked, or more) stays there. Where the marking stops early every region is
-//! at the half; where a region never gets there every chunk has been marked. So the choice is
-//! always the one that the marks of the whole fill give. A query whose words spread over the table
+//! the marks are ORed again. Only regions that lie whole inside the table count here
+//! (`every_region_at_half`): one at its ends may hold a single page of a few cells, which no chunk
+//! may mark. Half is enough, because the choice below asks of a region only whether half of its
+//! pages are marked, and marks are only added: a region at the half (half of them marked, or more)
+//! stays there. Where the marking stops early every whole region is at the half; where one never
+//! gets there every chunk has been marked. So for whole regions the choice is always the one that
+//! the marks of the whole fill give; a region at the table's ends is chosen on the marks so far,
+//! which can only leave more 4 KiB pages there. A query whose words spread over the table
 //! stops after one chunk or a few; where a region stays below the half, as with repeats, every
 //! later chunk is read twice.
 //!
@@ -1262,15 +1264,17 @@ fn marked_share(marked: &[u64], p0: usize, p1: usize) -> (usize, bool) {
     (set, set >= (p1 - p0) - set)
 }
 
-/// No NCBI counterpart (scheduling only): whether every region of `PREFAULT_RULE` that holds a page
-/// of `hashtable` (`pages` pages, the first at the address's page `base`; the regions at its ends
-/// too) has half of the table's pages in it or more set in `marked` (`marked_share`). Then no later
-/// chunk changes the prefault round's choice for a region: marks are only added, so a region at the
-/// half stays there.
+/// No NCBI counterpart (scheduling only): whether every region of `PREFAULT_RULE` that lies whole
+/// inside `hashtable` (`pages` pages, the first at the address's page `base`) has half of its pages
+/// or more set in `marked` (`marked_share`). Then no later chunk changes the prefault round's choice
+/// for one of them: marks are only added, so a region at the half stays there. The regions at the
+/// table's ends do not count: one may hold a single page of a few cells, which no chunk may mark.
+/// They are chosen on the marks so far, so one may be taken as below the half that the whole fill
+/// would bring to it (more 4 KiB pages there, no more memory).
 fn every_region_at_half(marked: &[u64], pages: usize, base: usize) -> bool {
     let mut all = true;
-    each_region(pages, base, PREFAULT_RULE.region_shift, |p0, p1, _| {
-        all = all && marked_share(marked, p0, p1).1;
+    each_region(pages, base, PREFAULT_RULE.region_shift, |p0, p1, inside| {
+        all = all && (!inside || marked_share(marked, p0, p1).1);
     });
     all
 }

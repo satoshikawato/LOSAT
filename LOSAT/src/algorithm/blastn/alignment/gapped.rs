@@ -277,10 +277,10 @@ impl DpScore for i64 {
 /// behaviour in NCBI's C code; NCBI's binaries wrap it) and gives the bound of `Int4` that the
 /// exact value passed (the operation saturates); `dp_wide` then drops the run's result. Past that
 /// operation its values are not NCBI's (nor were they when it held them in 64 bits), and what they
-/// leave in the scratch is never read as NCBI's: the bytes of that row, and of the next after a
-/// note in row 0 or in a band's extension, are never read: a walk reads only bytes its own
-/// extension wrote, or ends (`gap_trace_script`); the run ends (`Stop::Undefined`) before another
-/// row moves the scratch's count of memory (`dp_mem_alloc`, `gap_dp_reserve_band`), and NCBI's
+/// leave in the scratch is never read as NCBI's: a later walk reads only bytes its own extension
+/// wrote, or ends (`gap_trace_script`), and this run's own walk, which starts after a note only if
+/// that fell in the last row's band extension, gives a result that is dropped; no row's end after
+/// the note moves the scratch's count of memory (`dp_mem_alloc`, `gap_dp_reserve_band`), and NCBI's
 /// count of extra cells, which sizes that memory before the first row, is formed exactly
 /// (`DpScore::extra_cells`). The value is held at the bound so that row 0 and the band's extension
 /// end where the exact values do. Two kinds of NCBI's sums are not checked as NCBI forms them, as

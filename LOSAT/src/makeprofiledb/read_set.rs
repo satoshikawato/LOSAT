@@ -12,7 +12,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
 use crate::ncbi_app::args::Args;
-use crate::utils::os_bytes::path_from_bytes;
+use crate::utils::os_bytes::path_of_bytes;
 use crate::writedb::taxid_set::TaxIdSet;
 
 use super::delta::check_delta;
@@ -72,11 +72,11 @@ impl ProfileList {
         let Some(index) = self
             .names
             .iter()
-            .position(|name| is_log(&path_from_bytes(name)))
+            .position(|name| is_log(&path_of_bytes(name)))
         else {
             return false;
         };
-        let log = path_from_bytes(&self.names[index]);
+        let log = path_of_bytes(&self.names[index]);
         !std::fs::metadata(&log).is_ok_and(|meta| !meta.is_file())
             && self.taxid_map.as_deref().is_none_or(taxid_map_reads)
             && self.names[..index].iter().all(|name| self.goes_on(name))

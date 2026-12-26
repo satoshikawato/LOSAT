@@ -4187,3 +4187,14 @@ PSSM was made against, and the `m_*.faa` files are the queries of the PSSMs `n3c
 (`tests/fixtures/pssm/README.md`). Made with NCBI BLAST+ 2.17.0 from `LOSAT/tests/db_search/n3c`:
 
     for d in lk_a0 lk_b; do makeblastdb -in $d.fa -dbtype prot -parse_seqids -blastdb_version 5 -out $d; done
+
+## `sh1_ids/`: matching but unequal ids of one database sequence (line WQA item D63-sh1, #2271)
+
+`a` holds one protein under the two definition lines `gb|AAA00001.2| line two` and `gb|AAA00001.1| line one`, then
+`gb|BBB00002.1| another`; `b` holds `gb|AAA00001.1|` and `gb|AAA00001.2|` as two proteins; `q.faa` is the query of the
+archives `tests/blast_formatter/in/sh1_ids_*.asn`, whose Seq-aligns name the subject as `AAA00001.1`, `AAA00001` (no
+version) and `AAA00001.2` (rows `sh1_ids_*` of `tests/blast_formatter/cases.d/d63-sh1.tsv`). Made with NCBI BLAST+
+2.17.0 from `LOSAT/tests/blast_formatter`:
+
+    for d in a b; do makeblastdb -in ../db_search/sh1_ids/$d.faa -dbtype prot -parse_seqids -title $d \
+        -out ../db_search/sh1_ids/$d; done

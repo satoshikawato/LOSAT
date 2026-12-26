@@ -3046,6 +3046,49 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "a sequence whose letters NCBI BLAST+'s alignment display cannot read",
     },
+    // A hit whose description line is that of another id of its database sequence than the one the
+    // archive names first (`gb|AAA00001.1|`, then `gb|AAA00001|`): a hit of its own, or a hit that
+    // the HSP sort starts with the later id (`refuse_another_line_in_hits`, line WQA D63-sh1).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "sh1_ids_apart",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "another id of a database sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "sh1_ids_chain_hs2",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "another id of a database sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "sh1_ids_one_hs2",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "another id of a database sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "sh1_ids_one_hs2_nd0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "another id of a database sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "sh1_ids_one_hs2h",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "another id of a database sequence",
+    },
 ];
 
 /// The row of `REFUSED_ROWS` for `name` of `program`.

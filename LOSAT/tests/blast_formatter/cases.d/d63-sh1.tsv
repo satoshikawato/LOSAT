@@ -108,3 +108,17 @@ bx_0dh_bdl_def_line	-archive in/bx_bdl_def_line.asn -html -outfmt 0 -num_descrip
 bl2_0dh_o1b_def_line	-archive in/bl2_o1b_def_line.asn -html -outfmt 0 -num_descriptions 0
 bl2_0d_bdl_def_line	-archive in/bl2_bdl_def_line.asn -outfmt 0 -num_descriptions 0
 bl2_0dh_bdl_def_line	-archive in/bl2_bdl_def_line.asn -outfmt 0 -num_descriptions 0 -html
+# Rows sh1_ids_* (line WQA item D63-sh1, #2271, I-2271m8b of ad-WQA-110, 2026-12-26): NCBI BLAST+ 2.17.0 on ws (two runs identical); inputs by web-qa-20261119/wqa110/m8b/mk_ids.py from blastp archives of ../db_search/sh1_ids/{a,b}: one database sequence hit by the ids gb|AAA00001.1|, gb|AAA00001| and gb|AAA00001.2| in one hit (one, chain), with gb|BBB00002.1| between them (apart), or two sequences of AAA00001.1 and AAA00001.2 (two). The description line is the definition line of the Seq-align that starts the hit as the sort leaves it; the rows whose line is then another than that of the first id found are refused by name (refuse_another_line_in_hits; REFUSED_ROWS).
+sh1_ids_one	-archive in/sh1_ids_one.asn -outfmt 0
+sh1_ids_one_hs2	-archive in/sh1_ids_one.asn -outfmt 0 -sorthsps 2
+sh1_ids_one_hs1	-archive in/sh1_ids_one.asn -outfmt 0 -sorthsps 1
+sh1_ids_one_hs2h	-archive in/sh1_ids_one.asn -outfmt 0 -sorthsps 2 -html
+sh1_ids_one_hs2_3	-archive in/sh1_ids_one.asn -sorthsps 2 -outfmt 3
+sh1_ids_one_hs2_nd0	-archive in/sh1_ids_one.asn -outfmt 0 -sorthsps 2 -num_descriptions 0
+sh1_ids_apart	-archive in/sh1_ids_apart.asn -outfmt 0
+sh1_ids_apart_sh1	-archive in/sh1_ids_apart.asn -outfmt 0 -sorthits 1
+sh1_ids_apart_sh1hs2	-archive in/sh1_ids_apart.asn -outfmt 0 -sorthits 1 -sorthsps 2
+sh1_ids_chain	-archive in/sh1_ids_chain.asn -outfmt 0
+sh1_ids_chain_hs2	-archive in/sh1_ids_chain.asn -outfmt 0 -sorthsps 2
+sh1_ids_two	-archive in/sh1_ids_two.asn -outfmt 0
+sh1_ids_two_hs2	-archive in/sh1_ids_two.asn -outfmt 0 -sorthsps 2

@@ -3349,9 +3349,10 @@ fn hits_of_one_subject(
 /// subject's. `-html` and `-show_gis` show the line's GI. A hit's description line is of the
 /// Seq-align that starts it: without a sort the first of its run in `runs`, under one the first
 /// of each hit of the sorted Seq-aligns (`sorted_order` of `inputs`), whose id can be a later one
-/// of a run of ids that `Match` and are not equal (`X.1`, `X`: NCBI BLAST+ 2.17.0 with
-/// `-sorthsps 2`, blast_formatter rows `sh1_ids_hs2`). A sort that does not reach its end shows
-/// no line.
+/// of a run of ids that `Match` and are not equal: on the hit `gb|AAA00001.1|`, `gb|AAA00001|` of
+/// one sequence NCBI BLAST+ 2.17.0 writes the line `AAA00001.1 line one`, and with `-sorthsps 2`,
+/// which starts the hit with the second, `AAA00001.2 line two` (blast_formatter rows `sh1_ids_one`
+/// and `sh1_ids_one_hs2`). A sort that does not reach its end shows no line.
 fn refuse_another_line_in_hits(
     subjects: &Subjects<'_>,
     runs: &[u32],

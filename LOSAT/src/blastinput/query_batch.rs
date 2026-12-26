@@ -1568,7 +1568,7 @@ impl SubjectFinds {
             Some((query, named)) => Err(RefusedFind {
                 query,
                 error: crate::seqid::id_scope::subject_find_refusal(&named, program),
-                found: resolved,
+                found: Box::new(resolved),
             }),
         }
     }
@@ -1673,7 +1673,7 @@ pub(crate) struct RefusedFind {
     /// LOSAT's refusal (`id_scope::subject_find_refusal`).
     pub(crate) error: anyhow::Error,
     /// The records found besides the refused ones.
-    pub(crate) found: SubjectFinds,
+    pub(crate) found: Box<SubjectFinds>,
 }
 
 /// The scopes of the query records of a search under `-parse_deflines`, by searched query:
@@ -4122,7 +4122,7 @@ impl QueryBatches {
                 Ok(finds) => Ok((finds, None)),
                 Err(refused) => match stop_of(&refused) {
                     query if query == first.1 => Err(refused.error),
-                    query => Ok((refused.found, Some((query, refused.error)))),
+                    query => Ok((*refused.found, Some((query, refused.error)))),
                 },
             }
         };

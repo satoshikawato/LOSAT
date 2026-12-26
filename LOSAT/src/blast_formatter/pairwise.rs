@@ -6365,7 +6365,7 @@ fn describing_query(
             let bioseq = query.bioseq().expect("a query Bioseq");
             let ids: Vec<_> = bioseq.ids().cloned().collect();
             let titles = super::tabular::bioseq_titles(bioseq, &ids)
-                .map_err(|what| refused(&format!("a query Bioseq {what}")))?;
+                .map_err(|end| refused(&format!("a query Bioseq {}", end.reason())))?;
             let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
                 ids,
                 crate::report::archive::bioseq::SeqLocStrand::Unknown,

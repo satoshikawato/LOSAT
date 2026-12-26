@@ -549,7 +549,7 @@ fn seq_id_string<'a>(ids: impl IntoIterator<Item = &'a ParsedSeqId>) -> String {
 fn xml_query_identity(bioseq: Bioseq<'_>) -> Result<(Vec<u8>, Vec<u8>)> {
     let ids: Vec<_> = bioseq.ids().cloned().collect();
     let titles = super::tabular::bioseq_titles(bioseq, &ids)
-        .map_err(|what| refused(&format!("a query Bioseq {what}")))?;
+        .map_err(|end| refused(&format!("a query Bioseq {}", end.reason())))?;
     match titles.into_title(false) {
         Ok(defline) => {
             if defline.reads_past_end {
@@ -2232,7 +2232,7 @@ fn bioseq_subject_names<'s>(
     }
     let title = bioseq.title().unwrap_or_default();
     let titles = super::tabular::bioseq_titles(bioseq, &ids)
-        .map_err(|what| refused(&format!("a subject Bioseq {what}")))?;
+        .map_err(|end| refused(&format!("a subject Bioseq {}", end.reason())))?;
     let believed = BelievedIds::new(ids, SeqLocStrand::Unknown);
     let mut names = SubjectNames::of_bioseq(&believed, title, Some(titles), protein)
         .map_err(|r| r.error(PROGRAM, "a subject title"))?;

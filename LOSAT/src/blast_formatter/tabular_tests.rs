@@ -1529,7 +1529,7 @@ fn titles_with(
     let value = value.expect("a Bioseq");
     let bioseq = Bioseq::of(V::new(named::BIOSEQ, &value));
     let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
-    bioseq_titles(bioseq, &ids)
+    bioseq_titles(bioseq, &ids).map_err(LoneTitleEnd::reason)
 }
 
 /// The heading's and the description's titles (`BioseqTitles::get`) as text.
@@ -2384,7 +2384,7 @@ fn only_a_bioseq_s_own_definition_line_is_written_from_the_bioseq() {
         deflines: lines,
         utf8: false,
     };
-    let titles: std::result::Result<BioseqTitles, &'static str> = Ok(BioseqTitles::new(
+    let titles: std::result::Result<BioseqTitles, LoneTitleEnd> = Ok(BioseqTitles::new(
         generate_defline(b"subject one", false, false),
         generate_defline(b"subject one", false, true),
     ));

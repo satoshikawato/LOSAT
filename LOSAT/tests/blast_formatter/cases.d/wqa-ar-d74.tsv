@@ -207,7 +207,7 @@ d74_low_18	BLASTDB=in/d74_taxdb -archive in/d74_low.asn -outfmt 18
 d74_lbn_3	-archive in/d74_lbn.asn -outfmt 3
 d74_lbn_0	-archive in/d74_lbn.asn -outfmt 0
 d74_lbh_3	-archive in/d74_lbh.asn -outfmt 3
-# Rows d74_s1a_18 to d74_w3_18 (2026-12-26): NCBI BLAST+ 2.17.0 blast_formatter as above (two runs, identical), the HSPs that -outfmt 18 skips and its column widths. in/d74_d1.asn with two HSPs of lcl|Subject_1, the second skipped by its Seq-align id whatever the lists: d74_s1a, a list on the second; d74_s1f, a list on the first that names no line (no row at all); d74_v1, seqid:AB000001.1 and gi:abc on the first (the one line is shown before the throw). d74_o6: d74_lord's first Seq-align, then the same without a list (skipped: no column is widened). Without a taxonomy database the lines still widen the columns before their lookup throws: d74_w1, a list that names no line; d74_w2, gi:abc; d74_w3, no list, a line of the 12-letter accession ABCD01000001.
+# Rows d74_s1a_18 to d74_w3_18 (2026-12-26): NCBI BLAST+ 2.17.0 blast_formatter as above (two runs, identical), the HSPs that -outfmt 18 skips and its column widths. in/d74_d1.asn with two HSPs of lcl|Subject_1, the second skipped by its Seq-align id whatever the lists: d74_s1a, a list on the second; d74_s1f, a list on the first that names no line (no row at all); d74_v1, seqid:AB000001.1 and gi:abc on the first (the first string names the one line, so gi:abc is not converted). d74_o6: d74_lord's first Seq-align, then the same without a list (skipped: no column is widened). Without a taxonomy database: d74_w1, a list that names no line, and d74_w2, gi:abc (no line is reached, no column is widened); d74_w3, no list, a line of the 12-letter accession ABCD01000001 (it widens the columns before its lookup throws).
 d74_s1a_18	BLASTDB=in/d74_taxdb -archive in/d74_s1a.asn -outfmt 18
 d74_s1f_18	BLASTDB=in/d74_taxdb -archive in/d74_s1f.asn -outfmt 18
 d74_v1_18	BLASTDB=in/d74_taxdb -archive in/d74_v1.asn -outfmt 18
@@ -215,3 +215,8 @@ d74_o6_18	BLASTDB=in/d74_taxdb -archive in/d74_o6.asn -outfmt 18
 d74_w1_18	-archive in/d74_w1.asn -outfmt 18
 d74_w2_18	-archive in/d74_w2.asn -outfmt 18
 d74_w3_18	-archive in/d74_w3.asn -outfmt 18
+# Rows d74_u1_18 to d74_u5_18 (2026-12-27): NCBI BLAST+ 2.17.0 blast_formatter as above (two runs, identical), a Bioseq whose title LOSAT does not make (in/d74_lbad.asn with the Bioseq ref|NM_000101.1|, without a list and a title descriptor, a source and a Seq-table of a gene in its annot) and whose own line reads it or not. d74_u1: a line without a title, nothing listed without a taxonomy database; d74_u3: a line titled 'own line' of the ids lcl|Subject_1 and ref|NM_000101.1|; d74_u4: d74_u3 with the taxid 9606, listed; d74_u5: d74_u1 with the taxid 9606, whose title is shown: refused.
+d74_u1_18	-archive in/d74_u1.asn -outfmt 18
+d74_u3_18	-archive in/d74_u3.asn -outfmt 18
+d74_u4_18	BLASTDB=in/d74_taxdb -archive in/d74_u4.asn -outfmt 18
+d74_u5_18	BLASTDB=in/d74_taxdb -archive in/d74_u5.asn -outfmt 18

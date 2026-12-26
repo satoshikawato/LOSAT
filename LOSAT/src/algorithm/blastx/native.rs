@@ -22,6 +22,7 @@ use super::{
 use crate::algorithm::common::database::{batch_read_error, prefetches_subjects};
 use crate::blastinput::app::ErrorAfterBatchReports;
 use crate::blastinput::earlier_records::EarlierRecords;
+use crate::blastinput::query_batch::id_types_written;
 use crate::report::blast_xml2::{FsSideFiles, NoSideFiles, RunSideFiles, Xml2Kind};
 use crate::wording::{DATABASE_ERROR, ENGINE_ERROR};
 use anyhow::{bail, Result};
@@ -476,11 +477,7 @@ fn run_inner(
             scopes
                 .named(program.refusal)
                 .with_query_range(query_range)
-                .with_id_types(crate::blastinput::query_batch::id_types_written(
-                    &choice,
-                    true,
-                    database.is_none(),
-                ))
+                .with_id_types(id_types_written(&choice, true, database.is_none()))
                 .with_strand(crate::algorithm::blastn::args::QueryStrand::from_option(
                     &options.strand,
                 ))

@@ -2256,9 +2256,10 @@ fn search_delta_batch(
     // batch's domain sections before `DoPsiBlastIterations` prefetches round 1's results: where
     // NCBI's run ends at that prefetch (`fails_after_sections`), the sections' reports come first,
     // made from what the prefetch made before it stopped (`section_db_walk`: the stopped call is
-    // kept for its walk), and the error after them, with its posts (`round_call_error`). So does
-    // LOSAT's refusal of a generated id, an error after the batch's reports too. Any other
-    // error, LOSAT's other refusals of the call, comes before them (`sections_first`, below).
+    // kept for its walk), and the error after them, with its posts (`round_call_error`). So do
+    // LOSAT's refusals where NCBI crashes on an empty taxonomy database and of a generated id,
+    // errors after the batch's reports too. Any other error, LOSAT's other refusals of the call,
+    // comes before them (`sections_first`, below).
     let mut round_stop: Option<(anyhow::Error, Option<DeltaCall<'_>>)> = None;
     'phases: for domain_phase in phases {
         if domain_phase {

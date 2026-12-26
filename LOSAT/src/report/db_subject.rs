@@ -5849,13 +5849,13 @@ impl ParsedSubject {
     /// domain database (`-show_domain_hits`), whose loader it asks before `-db`'s: `-db`'s load,
     /// which throws ([`ParsedSubject::load_throws_by_id`]), is never made, so nothing of the
     /// subject throws, as for a `-db` sequence whose load gives its own record
-    /// (`ListedTitles::note_domain_loads`).
+    /// (`ListedTitles::note_domain_loads`). The sequence that `-db`'s lookup gives for the id
+    /// (`ScopeResolution::gives`) stays with it: a check of the id's other holders knows that one
+    /// (`ParsedSubject::mine`), and would refuse the run for it otherwise.
     pub fn loaded_by_domain(&self) -> Self {
         let mut subject = self.clone();
         subject.load_throws = false;
         subject.resolution.found = None;
-        subject.resolution.gives = None;
-        subject.resolution.gives_keys = None;
         subject.resolution.gives_build = GivenBuild::default();
         subject
     }

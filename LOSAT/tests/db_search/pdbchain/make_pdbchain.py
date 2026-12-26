@@ -194,10 +194,20 @@ that ends a pdb key is the low byte of the stored chain (`GetChain()` cast to `c
 each hit's sequence up by.
 The key lines have the same length, so `.psi` (the first key of each page) does not change.
 
+`pdbdualu` and `pdbdualdomnu` (line PS, PS-FQB-O3) are `pdbdual` and `pdbdualdomn` with one title stored as a
+UTF8String, whose read makes NCBI post its warning (803.10): `first` in the first, `dom notkept` in the second. They are
+copies of the two databases' files (without `.pjs`, which names them) with that title's tag byte changed (UTF8_TITLES;
+rows `db.fqb.o3.dl.u8.*`).
+
+`pdbv5ids` and `pdbv5noids` (line PS, PS-FQB-O3) are version 5 databases of V5_DATABASES, the first with Seq-ids
+(-parse_seqids: `pdb|1AB1|A` and `gb|AB600003.1|`), the second, of X's letters, without: searched together
+(`-db "pdbv5ids pdbv5noids"`), the lookup of an accession fails in the second's files (`DB contains no accession info.`;
+rows `db.fqb.o3.dl.v5.*`).
+
 Python 3 standard library only; makeblastdb, blastdbcmd, psiblast and makeprofiledb are NCBI's (the comparison oracle
 builds the inputs, under the caller's `flock` on the oracle lock; makeblastdb and makeprofiledb write the build
 date into the index file, and makeblastdb into the `.pjs` file too, so a rebuild differs from the files in their dates
-alone).
+alone; `pdbdualu` and `pdbdualdomnu` are copied from the files that are there).
 """
 import os
 import random
@@ -395,6 +405,19 @@ DATABASES = {
     "pdbdualdomh": False,
     "pdbdualmh": False,
     "pdbdomkh": False,
+    "pdbdualu": False,
+    "pdbdualdomnu": False,
+    "pdbv5ids": False,
+    "pdbv5noids": False,
+}
+
+# The copies with a UTF8String title: name -> (the database copied, the title).
+UTF8_TITLES = {"pdbdualu": ("pdbdual", b"first"), "pdbdualdomnu": ("pdbdualdomn", b"dom notkept")}
+
+# The version 5 databases: name -> (FASTA line, the k of `record_letters`, None for X's letters).
+V5_DATABASES = {
+    "pdbv5ids": [("pdb|1AB1|A v5 dual letters", 1), ("gb|AB600003.1| after", 2)],
+    "pdbv5noids": [("plain1 other", None)],
 }
 
 # `pdbdualdom` and `pdbdualdoms` (line PS, PS-FQB-O3): DELTABLAST domain databases of DUALDOM, one profile per
@@ -649,6 +672,24 @@ def patch(base, db, nucl=False):
     open(f"{base}.{idx_ext}", "wb").write(bytes(index))
 
 
+def copy_with_utf8_title(db):
+    """The database `db` of UTF8_TITLES: its source's files, the title's VisibleString tag (0x1A) made UTF8String's
+    (0x0C)."""
+    source, title = UTF8_TITLES[db]
+    for name in sorted(os.listdir(HERE)):
+        stem, ext = os.path.splitext(name)
+        if stem != source or ext == ".pjs":
+            continue
+        with open(os.path.join(HERE, name), "rb") as f:
+            data = f.read()
+        if ext == ".phr":
+            tail = bytes([len(title)]) + title
+            assert data.count(b"\x1a" + tail) == 1
+            data = data.replace(b"\x1a" + tail, b"\x0c" + tail)
+        with open(os.path.join(HERE, db + ext), "wb") as f:
+            f.write(data)
+
+
 def patch_keys(base, db, nucl=False):
     """Rewrites the chain letter that ends the keys of the sequence index `base.psd`/`base.nsd`
     (`1ab1 a`, `1ab1|a`, `pdb|1ab1|a`; text lines `key\\x02oid\\n`) to the low byte of the stored
@@ -806,6 +847,17 @@ def main(ncbi_bin, names):
             f.write("".join(f">{line}\n{translate(letters_q)}\n" for line, letters_q in stop_queries))
     for db in names:
         fasta = os.path.join(work, f"{db}.faa")
+        if db in UTF8_TITLES:
+            copy_with_utf8_title(db)
+            continue
+        if db in V5_DATABASES:
+            with open(fasta, "w") as f:
+                for line, k in V5_DATABASES[db]:
+                    f.write(f">{line}\n" + (alt_x if k is None else record_letters(seq, k)) + "\n")
+            subprocess.run([os.path.join(ncbi_bin, "makeblastdb"), "-in", fasta, "-dbtype", "prot", "-title", db, "-out",
+                            os.path.join(HERE, db)] + (["-parse_seqids"] if db == "pdbv5ids" else []),
+                           check=True, env=env, stdout=subprocess.DEVNULL)
+            continue
         if db in DUALDOM_DATABASES:
             records = [(title, alt if k is None else record_letters(seq, k), ids) for title, k, ids in DUALDOM]
             if db == "pdbdualdoms":

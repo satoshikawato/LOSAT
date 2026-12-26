@@ -325,14 +325,12 @@ fn a_run_that_fails_after_the_file_is_made_keeps_the_command_lines_file() {
     }
 }
 
-/// A run that writes the strategy file refuses a Seq-id with a range under `-parse_deflines` as the
-/// command line's reader of the argv refuses it, also where the run writes the archive that its
-/// argv does not ask for (stream 13): the reader leaves such a record to that archive alone only
-/// where the run writes neither the argv's own archive nor a strategy
-/// (`RecordFiles::for_unasked_archive_only`; `a_ranged_seq_id_runs_without_its_refused_archive`).
+/// A run that writes the strategy file writes a record whose first word has a range under
+/// `-parse_deflines` with its generated id and the Seq-hist alignment to the defline's id, as the
+/// command line's run and NCBI BLAST+ 2.17.0 do (line RG-XT unit U11; LOSAT refused it before).
 #[test]
-fn a_strategy_run_refuses_a_ranged_seq_id_as_the_command_line() {
-    use super::tests::try_registered_streams;
+fn a_strategy_run_writes_a_ranged_seq_id_s_seq_hist() {
+    use super::tests::registered_streams;
     let words = [
         "blastn",
         "-query",
@@ -348,13 +346,13 @@ fn a_strategy_run_refuses_a_ranged_seq_id_as_the_command_line() {
     let good: &[u8] = b">s1 x\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTT\n";
     let ranged: &[u8] = b">rs:3-20 ranged\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTT\n";
     for (query, subject, role) in [(ranged, good, "query"), (good, ranged, "subject")] {
-        assert_eq!(
-            try_registered_streams(&words, query, subject).unwrap_err(),
-            format!(
-                "a {role} Seq-id with a range under -parse_deflines in the BLAST archive is not \
-                 supported by LOSAT's BLASTN"
-            ),
-            "{role}"
+        let streams = registered_streams(&words, query, subject);
+        let files = files(&streams);
+        assert_eq!(files.len(), 1, "{role}");
+        let strategy = String::from_utf8_lossy(&files[0].1);
+        assert!(
+            strategy.contains("hist {") && strategy.contains("local str \"rs\""),
+            "{role}: {strategy}"
         );
     }
 }
@@ -1063,8 +1061,8 @@ fn the_other_search_reads_names_against_the_runs_files() {
         search_groups(&outputs(program, &requested), &command)
     };
     // Two searches of the formats (sizes 3 and 2) and the archive's own (stream 13, line WUX's
-    // WUX-3 W1): with 2 rounds it keeps the uncut lists of its own search
-    // (`losat::web_adapter::psiblast_search_cuts`).
+    // WUX-3 W1): with `-out_pssm` it keeps the uncut lists of its own search
+    // (`losat::web_adapter::search_groups`).
     assert_eq!(groups.len(), 3, "three searches");
     validate(&words).unwrap();
     let (result, streams) = run_files_of(&words, words[2], words[4]);
@@ -2117,6 +2115,40 @@ fn the_files_of_a_database_search_are_no_strategy_file() {
         )
     );
     assert!(files(&streams).is_empty());
+}
+
+/// psiblast's PHI-BLAST pattern file (`-phi_pattern`) is a file that the search reads, as the PSSM
+/// inputs are: the command line's strategy file of its name empties it before the search reads it
+/// (LOSAT's command line and NCBI BLAST+ 2.17.0 then fail with `PHI pattern not read`, exit status
+/// 1), and LOSAT Web refuses that name under the option, at NCBI's first request, as it refuses the
+/// file of `-in_pssm` or `-in_msa`.
+#[test]
+fn a_pattern_file_is_no_strategy_file() {
+    let pattern = "tests/fixtures/phi/ploop.pat";
+    let argv = [
+        "psiblast",
+        "-db",
+        "tests/db_search/paja",
+        "-query",
+        "q",
+        "-num_iterations",
+        "1",
+        "-outfmt",
+        "6",
+        "-phi_pattern",
+        pattern,
+        "-export_search_strategy",
+        pattern,
+    ];
+    let (result, streams) = database_run(&argv, "tests/fasta/psiblast/tk.faa");
+    assert_eq!(
+        result.unwrap_err(),
+        format!(
+            "-export_search_strategy {DB_ROOT}/{pattern} (the file of -phi_pattern too, which the command line's strategy file empties before the search reads it) is not supported in the browser; give a file name of the run's own"
+        )
+    );
+    assert!(files(&streams).is_empty());
+    assert!(streams.get(&6).is_none_or(Vec::is_empty));
 }
 
 /// The run's files go to the host once, after the run (`RunFileArchive::close`): a file handed over

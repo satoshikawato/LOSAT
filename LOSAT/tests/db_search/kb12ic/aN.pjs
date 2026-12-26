@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "aN",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "aN.faa",
+  "number-of-letters": 20,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-23T11:26:00",
+  "number-of-volumes": 1,
+  "bytes-total": 355,
+  "bytes-to-cache": 102,
+  "files": [
+    "aN.phr",
+    "aN.pin",
+    "aN.pog",
+    "aN.psd",
+    "aN.psi",
+    "aN.psq"
+  ]
+}

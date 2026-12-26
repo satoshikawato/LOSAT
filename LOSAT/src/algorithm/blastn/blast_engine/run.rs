@@ -359,6 +359,12 @@ pub fn x_qgroup_par_print_summary() {
     x_qgroup_par::print_summary();
 }
 
+/// EXPERIMENT (LOSAT_X_DIAGLV, LOSAT_X_STATS): the summary line `main` prints at exit. No NCBI
+/// counterpart: it prints counters and changes no value NCBI computes.
+pub fn x_diag_lv_print_summary() {
+    x_diag_lv::print_summary();
+}
+
 /// EXPERIMENT (LOSAT_X_BNTBRANGELOG): the summary line `main` prints at exit. No NCBI
 /// counterpart: it prints counters and changes no value NCBI computes.
 pub fn x_tb_range_print_summary() {
@@ -3129,14 +3135,11 @@ fn x_bn_mapped() -> bool {
 /// No NCBI counterpart: EXPERIMENT (LOSAT_X_MBHITPF, in the strict set: on unless it is `0`) the
 /// first extension of a hit reads the query at a place the hit's cell chose, a cache miss for a
 /// query of megabases; the loop over the offset pairs prefetches the line of the hit `X_HIT_AHEAD`
-/// places on. It changes no value.
+/// places on. It changes no value. It has no rule of its own: it acts wherever that loop runs
+/// (`two_stage_scan`'s pair loop of `search_query_batch`), so it is not recorded (`LOSAT_X_REACH`).
 fn x_mb_hit_prefetch() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = crate::utils::xswitch::on("LOSAT_X_MBHITPF");
-        crate::utils::xreach::x_reach!("LOSAT_X_MBHITPF", on);
-        on
-    })
+    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_MBHITPF"))
 }
 const X_HIT_AHEAD: usize = 16;
 
@@ -3144,7 +3147,8 @@ const X_HIT_AHEAD: usize = 16;
 /// scan of a table laid out as packed CSR tests each word once, in the head's presence bits, when
 /// those fit the second-level cache (4^11 cells or fewer); a larger head keeps the small presence
 /// vector in front. The words it keeps are the words with hits either way (the presence vector
-/// only skips words without hits). It changes no value.
+/// only skips words without hits). It changes no value. The serial scan asks it only while
+/// `LOSAT_X_BNSCANTILE` is `0` (`x_bn_scan_tile`); the strip scan of `x_pair_seed` always.
 fn x_bn_pv_once(head: &x_dc_csr::XPacked<'_>) -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let on = *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNPVONCE"));
@@ -3164,22 +3168,25 @@ pub(super) fn x_bn_ext_first() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNEXTFIRST"))
 }
 
-/// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNRANKONCE, in the strict set: on unless it is `0`)
-/// the scans of a contiguous table laid out as CSR take each word's run from the element of the
-/// head that the ring hands over with the word (`x_dc_csr::XRing`): a word of a packed head is
-/// ranked once, where it enters the ring, not again where it leaves. The words, their runs and
-/// every value are the same. Recorded (`LOSAT_X_REACH`) where a scan chooses the table's form.
-pub(super) fn x_bn_rank_once(csr: bool) -> bool {
+/// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNSCANTILE, in the strict set: on unless it is `0`)
+/// the serial scan of a contiguous table laid out as packed CSR (`two_stage_scan`) tests each word
+/// in the head's bits with one branch per tile of words (`two_stage_scan::x_scan_tiled`): the word's
+/// bit is shifted into the tile's mask, so the reads of the bits of the words that follow (a random
+/// read of a 4 MiB head for 4^12 cells) go on while it is out. The words, their order, runs and
+/// every value are the same. `packed`: the table's head is packed (`x_reach!` marks the packed
+/// heads' scans, own side, and the scans of other heads and of tables with chains, reference side).
+pub(super) fn x_bn_scan_tile(packed: bool) -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let on = *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNRANKONCE"));
+    let on = *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNSCANTILE"));
     if on {
-        crate::utils::xreach::x_reach!("LOSAT_X_BNRANKONCE", csr);
+        crate::utils::xreach::x_reach!("LOSAT_X_BNSCANTILE", packed);
     }
-    on && csr
+    on && packed
 }
 /// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNTBRANGE) the traceback of a database search decodes
-/// a sequence of at least `x_tb_range_min` bases in the ranges of its HSPs only, as NCBI's partial
-/// fetch does (`database::traceback_listed`).
+/// a sequence of at least `x_tb_range_min` bases that is not damaged (its ambiguity runs' offsets
+/// do not decrease and its ambiguity data are not shorter than their count) in the ranges of its
+/// HSPs only, as NCBI's partial fetch does (`database::traceback_listed`).
 pub(super) fn x_bn_tb_range() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNTBRANGE"))
@@ -3234,7 +3241,7 @@ fn x_sort_idle_bytes() -> usize {
 
 /// No NCBI counterpart: LOSAT's bound of a list of initial hits (a chunk's, and a partition's of
 /// LOSAT_X_PAIRPARFOLD): a list holds fewer than `X_HITS_MAX` hits, so that their places
-/// (`x_number_hits`) and their counts and places by query (`x_qgroup_par::counts`,
+/// (`x_number_hits`) and their counts and places by query (`x_qgroup_par::Census::of`,
 /// `x_qgroup_par::group_in_place`) are `u32`s. A list that reaches it is full (`x_hits_full`):
 /// it takes no more hits (`x_push_ungapped`; the merge of a partitioned stage,
 /// `x_pair_seed::part`), and its chunk ends the search with LOSAT's out-of-memory report, exit
@@ -5194,7 +5201,7 @@ struct BlastnReportInputs<'a> {
     /// EXPERIMENT (LOSAT_X_PAIRWISEPAR): the pool that formats the outfmt 0 rows and text
     /// (`report::x_pairwise_par`); `None`: the serial writer.
     x_pairwise_pool: Option<&'a crate::utils::threading::SearchPool<'a>>,
-    /// EXPERIMENT (LOSAT_X_BNTABPAR): the pool that formats the outfmt 6 / 7 rows
+    /// EXPERIMENT (LOSAT_X_BNTABPAR): the pool that formats the tabular rows
     /// (`algorithm::blastn::x_tab_par`); `None`: the serial writer.
     x_tab_pool: Option<&'a crate::utils::threading::SearchPool<'a>>,
     /// `-out`: the base of the side files of outfmt 13 and 14 and of the names their master
@@ -6450,7 +6457,7 @@ fn write_custom_tabular(
     warnings: Option<&mut crate::report::query_warnings::QueryWarnings<'_>>,
     probe: Option<&mut FormatProbe<'_>>,
 ) -> Result<()> {
-    use super::super::tabular::{write_blastn_tabular, BlastnTabular};
+    use super::super::tabular::BlastnTabular;
     use crate::algorithm::common::tabular::TabularSubjects;
     let needs = spec.needs();
     let record_length = |s_idx: usize| {
@@ -6584,7 +6591,14 @@ fn write_custom_tabular(
         app: report.app,
         names: names.as_ref(),
     };
-    write_blastn_tabular(&tab, hit_lists, writer, warnings, probe)
+    super::super::x_tab_par::write_tabular(
+        report.x_tab_pool,
+        &tab,
+        hit_lists,
+        writer,
+        warnings,
+        probe,
+    )
 }
 
 /// `settings` are the NCBI application settings that LOSAT reproduces
@@ -8403,6 +8417,77 @@ fn write_run_prolog<'s>(
 /// makes the type in BLASTN.
 fn after_batch_reports(error: anyhow::Error) -> anyhow::Error {
     crate::blastinput::app::ErrorAfterBatchReports::new(error).into()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:891-900
+/// The seeds of the MegaBLAST database index (`mb_index_seeds::IndexSeeds`) of a batch of a
+/// database search with an index: of the batch's concatenated query `query`, its contexts and
+/// their validity, with the search's word size and two-hit window and, with `-db_hard_mask`, the
+/// algorithm of its masks; `None` for other subjects or without an index. The one producer of a
+/// batch's index seeds: the search's (`index_search`) and those of the index's `PreSearch` after an
+/// old-style index volume did not load (`index_pre_search`).
+fn batch_index_seeds<'a>(
+    args: &'a BlastnArgs,
+    subjects: SubjectSource<'a>,
+    query: &'a [u8],
+    query_contexts: &[QueryContext],
+    context_valid: &[bool],
+    word_size: usize,
+) -> Option<mb_index_seeds::IndexSeeds<'a>> {
+    let (SubjectSource::Database(database), Some(index)) =
+        (subjects, args.megablast_index_loaded.as_deref())
+    else {
+        return None;
+    };
+    let hard_mask = args
+        .db_mask_resolved
+        .as_ref()
+        .filter(|mask| mask.kind == crate::blastinput::db_mask::MaskKind::Hard)
+        .map(|mask| (database, mask.id));
+    Some(mb_index_seeds::IndexSeeds::new(
+        index,
+        database.oid_map(),
+        query,
+        query_contexts,
+        context_valid,
+        crate::dbindex::search::SearchOptions {
+            word_size: word_size as u64,
+            two_hits: crate::algorithm::blastn::coordination::determine_window_size(args) as u64,
+        },
+        hard_mask,
+    ))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:1036-1066
+/// NCBI's `PreSearch` of the MegaBLAST database index for a batch or a query chunk of a database
+/// search, which `context_statistics::context_statistics` places: with an old-style
+/// index whose volume does not load (`LoadedIndex::load_failure`), the seeds of the batch
+/// (`batch_index_seeds`) read and search the volumes before it, then the run ends
+/// (`IndexSeeds::pre_search`); otherwise nothing, and the search makes its own seeds.
+fn index_pre_search(
+    args: &BlastnArgs,
+    subjects: SubjectSource<'_>,
+    query: &[u8],
+    query_contexts: &[QueryContext],
+    context_valid: &[bool],
+    word_size: usize,
+) -> anyhow::Result<()> {
+    if args
+        .megablast_index_loaded
+        .as_deref()
+        .is_none_or(|index| index.load_failure.is_none())
+    {
+        return Ok(());
+    }
+    batch_index_seeds(
+        args,
+        subjects,
+        query,
+        query_contexts,
+        context_valid,
+        word_size,
+    )
+    .map_or(Ok(()), |index| index.pre_search(args.app().name()))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:295-312
@@ -13455,8 +13540,9 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         }
         BatchStage::ChunkPrelim { .. } => false,
     };
-    // The Karlin-Altschul blocks of the batch's contexts, the checks of the set-up and the
-    // effective search spaces (`context_statistics::context_statistics`).
+    // The Karlin-Altschul blocks of the batch's contexts, the MegaBLAST index's `PreSearch`, the
+    // checks of the set-up and the effective search spaces
+    // (`context_statistics::context_statistics`).
     let context_statistics::ContextStatistics {
         context_karlin,
         round_down_evalue_score,
@@ -13471,6 +13557,8 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             scoring_spec,
             query_contexts: &query_contexts,
             query_lengths: &query_lengths,
+            query: encoded_query_concat_blastna,
+            word_size: config.effective_word_size,
             batching,
             first_batch,
             stage,
@@ -13834,24 +13922,19 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // The seeds of the MegaBLAST database index for the batch's query (`mb_index_seeds`), the
     // index volumes that the preliminary stage reaches searched here, one after another on the
     // whole pool (`IndexSeeds::search_volumes`); a batch split into query chunks has none (each
-    // chunk searched its own above).
-    let index_seeds = match (subjects, args.megablast_index_loaded.as_deref()) {
-        (SubjectSource::Database(database), Some(index)) if index_search => {
-            Some(mb_index_seeds::IndexSeeds::new(
-                index,
-                database.oid_map(),
-                encoded_query_concat_blastna,
-                &query_contexts,
-                &context_valid,
-                crate::dbindex::search::SearchOptions {
-                    word_size: effective_word_size as u64,
-                    two_hits: crate::algorithm::blastn::coordination::determine_window_size(args)
-                        as u64,
-                },
-                db_hard_mask.map(|algo_id| (database, algo_id)),
-            ))
-        }
-        _ => None,
+    // chunk searched its own above). An old-style index volume that does not load ended the run
+    // at the batch's `PreSearch` (`index_pre_search`).
+    let index_seeds = if index_search {
+        batch_index_seeds(
+            args,
+            subjects,
+            encoded_query_concat_blastna,
+            &query_contexts,
+            &context_valid,
+            effective_word_size,
+        )
+    } else {
+        None
     };
     if let Some(index) = &index_seeds {
         index.search_volumes(parallel_pool);
@@ -13963,7 +14046,6 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         query_concat_length,
         search_karlin_ref,
         round_down_evalue_score,
-        queries: queries_ref,
         query_contexts: query_contexts_ref,
         query_eff_searchsp: trace_eff_searchsp,
         cutoff_scores: &trace_cutoffs.0,

@@ -424,7 +424,7 @@ fn a_packed_head_gives_the_same_runs_and_the_ring_skips_empty_cells() {
     for n in [0usize, 1, 15, 16, 17, 31, 32, 33, 100] {
         let mut ring: XRingPacked<'_, (u32, usize)> = packed.ring();
         let mut out = Vec::new();
-        // LOSAT_X_BNRANKONCE: the element handed over with a word is its run's.
+        // The element handed over with a word is its run's (`XHead::run_at`).
         let mut emit = |w: (u32, usize), e: usize| {
             assert_eq!(packed.run_at(e), packed.run(w.1), "word {}", w.0);
             out.push(w.0);
@@ -446,7 +446,7 @@ fn a_packed_head_gives_the_same_runs_and_the_ring_skips_empty_cells() {
     };
     assert!(dense.x_packed().is_none());
     assert_eq!(dense.x_run_any(2), dense.run(2));
-    // LOSAT_X_BNRANKONCE: the ring of a head of one element per cell emits every word, with
+    // The ring of a head of one element per cell emits every word, with
     // its cell as the element.
     for n in [0usize, 1, 31, 32, 33, 100] {
         let mut ring = XHead::ring::<(u32, usize)>(&dense);

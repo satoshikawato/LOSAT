@@ -217,10 +217,14 @@ mod report_counts_cli;
 mod rps_pair;
 #[path = "../rps_pipeline.rs"]
 mod rps_pipeline;
+#[path = "../rpsblast_long_query.rs"]
+mod rpsblast_long_query;
 #[path = "../rpsbproc_fixtures.rs"]
 mod rpsbproc_fixtures;
 #[path = "../rpstblastn_long_query.rs"]
 mod rpstblastn_long_query;
+#[path = "../run_end_batch_refusals.rs"]
+mod run_end_batch_refusals;
 #[path = "../scan_byte_copy_hold.rs"]
 mod scan_byte_copy_hold;
 #[path = "../search_environment.rs"]

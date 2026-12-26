@@ -3,7 +3,9 @@
 
 use crate::blastinput::ncbi_environment::DiagTarget;
 use crate::ncbi_app::args::Refusal;
-use crate::wording::{DATABASE_ERROR, ENGINE_ERROR, OPTIONS_ERROR, QUERY_OPTIONS_ERROR};
+use crate::wording::{
+    DATABASE_ERROR, ENGINE_ERROR, INDEXED_DATABASE_ERROR, OPTIONS_ERROR, QUERY_OPTIONS_ERROR,
+};
 use std::{ffi::OsString, fmt};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastx_args.cpp:47-49
@@ -772,7 +774,7 @@ impl NativeError {
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:248-251
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-211
     // NCBI reference (598d8ae6): c++/include/corelib/ncbiexpt.hpp:946
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiexpt.cpp:342
     /// `CATCH_ALL`'s report of an exception of NCBI's C++ Toolkit (`CException`) that ends a
@@ -781,14 +783,16 @@ impl NativeError {
     /// memory (`Out of memory`, `Failed to allocate`; exit status 4) and LOSAT's engine error
     /// otherwise (exit status 3); a `CSeqDBException`, which `CATCH_ALL` catches before (its
     /// branch comes first), is LOSAT's database error and its message, exit status 2
-    /// (`BLAST_DATABASE_ERROR`); any other is `Error: `, the exception's `what()` as a C string
-    /// (ending at the first NUL byte, dropping any bytes and trailing line feed after it; without
-    /// a NUL, `what()` ends with a line feed) and the post's line feed, exit status 255
-    /// (`BLAST_UNKNOWN_ERROR`). Every place of a `CSeqDBException` that LOSAT raises reports the
-    /// code `eInvalid` (`seqdb::throw_site`), so the texts of that branch for `eTooManyOpenFiles`
-    /// and `eMemoryMappingFailure` do not arise here (the reader's errors of those codes are
-    /// `common::database::database_error`'s). The one producer of these reports: an exception of
-    /// NCBI's that LOSAT raises where NCBI throws it becomes this error.
+    /// (`BLAST_DATABASE_ERROR`); a `CDbIndex_Exception` or a `CIndexedDbException` (of a
+    /// MegaBLAST index, `-use_index`), which `CATCH_ALL` catches next, is LOSAT's indexed database
+    /// error and its message, exit status 2 too; any other is `Error: `, the exception's `what()`
+    /// as a C string (ending at the first NUL byte, dropping any bytes and trailing line feed
+    /// after it; without a NUL, `what()` ends with a line feed) and the post's line feed, exit
+    /// status 255 (`BLAST_UNKNOWN_ERROR`). Every place of a `CSeqDBException` that LOSAT raises
+    /// reports the code `eInvalid` (`seqdb::throw_site`), so the texts of that branch for
+    /// `eTooManyOpenFiles` and `eMemoryMappingFailure` do not arise here (the reader's errors of
+    /// those codes are `common::database::database_error`'s). The one producer of these reports:
+    /// an exception of NCBI's that LOSAT raises where NCBI throws it becomes this error.
     pub(crate) fn exception(e: &crate::ncbi_exception::NcbiException) -> NativeError {
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:216-229
         // NCBI reference (598d8ae6): c++/include/algo/blast/api/remote_blast.hpp:63-64
@@ -822,6 +826,12 @@ impl NativeError {
             return NativeError {
                 exit: 2,
                 message: [DATABASE_ERROR.as_bytes(), b" ", e.get_msg(), b"\n"].concat(),
+            };
+        }
+        if e.is_class("CDbIndex_Exception") || e.is_class("CIndexedDbException") {
+            return NativeError {
+                exit: 2,
+                message: [INDEXED_DATABASE_ERROR.as_bytes(), b" ", e.get_msg(), b"\n"].concat(),
             };
         }
         let what = e.what();

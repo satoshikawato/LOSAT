@@ -933,7 +933,8 @@ The queries of its reviews put x001 in one query batch and a query that does not
 hd1) and `thr_qbig.faa` (x001 hd1, 100 fillers of 120 letters, `lcl|qb` hd1): only x001's own batch finds the subject
 as its query, and the other batch's lookup throws where that batch reports x001 (`thr_qyr`, `thr_qm`, `thr_qbig`;
 `lcl|qa` of `thr_qr` does not report it). TBLASTN refuses a subject that a batch of its call finds as its query
-(`db.thr.tblastn.*.reject`).
+(`db.thr.tblastn.*.reject`). The rows `db.thr.psiblast.it2.*`, `it3.*` and `db.thr.deltablast.it2.*`
+run the later rounds (`-num_iterations` 2 and 3): each round's report shows the query's record, as the first round's.
 
 Rewritten ends that NCBI cannot decode (merge 4 of line RG item T5c with item T7; rows `db.t5.sfu.*`, `db.t5.sfux.*`):
 `t5/make_t5.py NCBI_BIN --sfu-only` writes `t5/psfu_100009` (version 4 without `-parse_seqids`, `-taxid 100009`; the

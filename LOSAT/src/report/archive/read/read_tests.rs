@@ -151,9 +151,9 @@ const EDITED: [&str; 37] = [
 /// line (the ends of the 128-byte buffers of NCBI's parser, line RG-F3 P6F), and a first score
 /// of the other kind, written on one line (a `seq_evalue` integer, a `seq_hspnum` real), and
 /// database and `-subject` archives each followed by one whose message points to
-/// `:Blast-def-line` (the prefetch, `bl2_*_bdl_def_line` and `bl2_0d_o1*_def_line` rows: read before
-/// any run has built that class, the second object is refused).
-const BROKEN: [&str; 37] = [
+/// `:Blast-def-line` (the prefetch, `bl2_*_bdl_def_line`, `bl2_0d_o1*_def_line` and `d63mid_x1xy*`
+/// rows: read before any run has built that class, the second object is refused).
+const BROKEN: [&str; 39] = [
     "blast_formatter/in/garbage.asn",
     "blast_formatter/in/cut2.asn",
     "blast_formatter/in/bad1.asn",
@@ -191,6 +191,8 @@ const BROKEN: [&str; 37] = [
     "blast_formatter/in/bl2_o1c_def_line.asn",
     "blast_formatter/in/bl2_o1c_nb_def_line.asn",
     "blast_formatter/in/bl2_o1c_nbs_def_line.asn",
+    "blast_formatter/in/d63mid_x1xy_def_line.asn",
+    "blast_formatter/in/d63mid_x1xy_ok_def_line.asn",
 ];
 
 /// The archives with a subnormal real (`{ 145968789957799, 10, -330 }`), which the reader makes

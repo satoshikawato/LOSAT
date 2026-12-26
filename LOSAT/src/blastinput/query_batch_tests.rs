@@ -3150,6 +3150,40 @@ fn a_run_is_read_by_a_records_find_that_its_first_batch_may_tell() {
     assert!(run.record_find_untold(id, &[(told, 2)], &best));
 }
 
+// Reviews RVPPOE E1 and RVPPNY H7: a record that LOSAT follows only while no report shows it
+// (`SubjectFinds::unshown`) refuses the reports that show it, and those of a query that shares its
+// handle under another type of Seq-id, in the batch checked or one before it.
+#[test]
+fn a_record_followed_unshown_refuses_the_reports_that_show_it() {
+    use super::SubjectFinds;
+    let name = &parsed_records(b">gb|KCW91010.1| s\nMK\n")[0];
+    let finds = |other_types: &[usize]| SubjectFinds {
+        finds: vec![1, 3],
+        named: vec![name.believed().unwrap().best.clone(); 2],
+        unshown: vec![3],
+        other_types: other_types.to_vec(),
+        ..SubjectFinds::default()
+    };
+    let refuses = |finds: &SubjectFinds, start, lists: &[(usize, Vec<u32>)], ranged| {
+        let lists = lists.iter().cloned();
+        finds.unfollowed((start, lists), ranged, "BLASTN").is_some()
+    };
+    let one = finds(&[]);
+    assert!(!refuses(&one, 2, &[(2, vec![0, 1]), (3, vec![])], false));
+    assert!(refuses(&one, 2, &[(2, vec![0]), (3, vec![1, 3])], false));
+    let typed = finds(&[3]);
+    assert!(!refuses(&typed, 2, &[(2, vec![0]), (3, vec![])], false));
+    assert!(refuses(&typed, 2, &[(2, vec![]), (3, vec![0])], false));
+    assert!(refuses(&typed, 2, &[(2, vec![0])], true));
+    assert!(refuses(&typed, 4, &[], false));
+    assert!(!refuses(
+        &SubjectFinds::default(),
+        0,
+        &[(0, vec![0])],
+        false
+    ));
+}
+
 // Fuzz x3 750 of line RG-XT item pp-names-distinct-bioseq (row search-mixed-alternative-sseqid): a
 // table's Seq-id types where an earlier batch held the accession in two queries under another type.
 #[test]

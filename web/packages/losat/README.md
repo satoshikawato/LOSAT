@@ -94,7 +94,8 @@ engine's worker; no port is moved between threads.
 Two streams hold JSON Lines, which the host joins before it reads them. Stream 1 (`HITS_STREAM`)
 holds one object per HSP (`HspRecord`; `parseHitLines` reads the text). Stream 15
 (`SUBJECT_SCORES_STREAM`) holds one object per subject of a query (`SubjectScores`;
-`parseSubjectScores`), and per round of `psiblast`: the Max Score, Total Score, Query Cover, E value
+`parseSubjectScores`), per round of `psiblast` and per pattern occurrence of its PHI-BLAST round
+(`occurrence`): the Max Score, Total Score, Query Cover, E value
 and Per. Ident of NCBI's description table, as numbers to sort by and, in `text`, as NCBI writes
 them. A host shows `text` and calculates none of them from the HSPs. One case is not NCBI's: with
 `-sorthits` 1 to 4, copies of one record (`-db` with the record in two databases) that only the sort

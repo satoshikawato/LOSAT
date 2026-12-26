@@ -2984,6 +2984,28 @@ pub struct CutBuffer {
     write_ends: Option<WriteEnds>,
 }
 
+/// A place between two writes of a buffer of `CutBuffer::of_writes` without cuts
+/// (`CutBuffer::mark`): how many bytes it holds there, and how many bytes of the ends of its
+/// writes (`WriteEnds::deltas`). The default is the buffer's start.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WriteMark {
+    bytes: usize,
+    ends: usize,
+}
+
+impl WriteMark {
+    /// The bytes that the buffer holds at the mark (tests of the posts of a pool's pieces; the
+    /// cfg is the one of `x_tab_par`'s tests, its one user).
+    #[cfg(all(
+        test,
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(crate) fn bytes(self) -> usize {
+        self.bytes
+    }
+}
+
 /// The ends of a buffer's writes in increasing order, each as its distance from the one before
 /// (the first from 0) in LEB128, 7 bits a byte: one byte for a write of fewer than 128 bytes,
 /// where a cut of `Cuts` takes 16, so that the many small writes of a pool's formatted rows (a
@@ -3109,19 +3131,23 @@ impl CutBuffer {
     /// `Cut::Insertion`, as each write into the report's stream is one insertion there
     /// (`ReportStream`'s `Write`). A part of the report that the serial writer's own functions
     /// format away from the stream (on a pool's thread) is then written (`write_to`,
-    /// `query_warnings::write_marked`) in the insertions those functions make when they write into
-    /// the stream, so that the stream's buffer writes where the serial writer's does. `insertion`,
-    /// `put`, `endl`, the sites and the flushes cut as in any `CutBuffer`; a `CutBuffer::default()`
-    /// instead adds its writes to the insertion that the next cut ends (writers that cut their
-    /// insertions themselves). The ends of the writes are kept apart from `cuts`, in one byte for
-    /// most writes (`WriteEnds`), and join them in `into_parts` and `write_to`.
-    pub fn of_writes(capacity: usize) -> Self {
+    /// `write_between`, `query_warnings::write_marked`) in the insertions those functions make when
+    /// they write into the stream, so that the stream's buffer writes where the serial writer's
+    /// does. `insertion`, `put`, `endl`, the sites and the flushes cut as in any `CutBuffer`; a
+    /// `CutBuffer::default()` instead adds its writes to the insertion that the next cut ends
+    /// (writers that cut their insertions themselves). The ends of the writes are kept apart from
+    /// `cuts`, in one byte for most writes (`WriteEnds`), and join them in `into_parts` and
+    /// `write_to`. `ends` reserves the bytes of the writes' ends, a byte for each write of fewer
+    /// than 128 bytes (for rows whose fields and delimiters are written one by one, as many as
+    /// their writes: 29 a row of the default tabular fields, `DEFAULT_ROW_WRITES` of
+    /// `report/outfmt6.rs`; two bytes a row for rows written whole); both reservations grow as any
+    /// `Vec`.
+    pub fn of_writes(capacity: usize, ends: usize) -> Self {
         Self {
             bytes: Vec::with_capacity(capacity),
             cuts: Cuts::default(),
             write_ends: Some(WriteEnds {
-                // About four bytes a write (a tabular row's fields and delimiters).
-                deltas: Vec::with_capacity(capacity / 4),
+                deltas: Vec::with_capacity(ends),
                 ..WriteEnds::default()
             }),
         }
@@ -3192,6 +3218,66 @@ impl CutBuffer {
         self.cuts.cuts.clear();
         self.cuts.objects = None;
         result
+    }
+
+    /// Where the buffer is now (`WriteMark`): its bytes and the ends of its writes so far, in a
+    /// buffer of `of_writes` without cuts each of whose bytes came in a write (`Write::write_all`;
+    /// the pieces of a pool's tabular report, `x_tab_par`), so that its last write ends here. A
+    /// writer of such a buffer keeps its flushes and the acts between its writes apart, each at
+    /// its mark (`x_tab_par::PieceLines::posts`), and writes the bytes between two marks with
+    /// `write_between`.
+    pub fn mark(&self) -> WriteMark {
+        debug_assert!(
+            self.cuts.cuts.is_empty() && self.cuts.objects.is_none(),
+            "a buffer of marks has no cuts"
+        );
+        let ends = self.write_ends.as_ref();
+        debug_assert!(
+            ends.is_some_and(|ends| ends.last == self.bytes.len()),
+            "a mark is at the end of a write of a buffer of `of_writes`"
+        );
+        WriteMark {
+            bytes: self.bytes.len(),
+            ends: ends.map_or(0, |ends| ends.deltas.len()),
+        }
+    }
+
+    /// Writes the bytes from mark `from` to mark `to` (`mark`; `from` first) to `writer` as NCBI
+    /// inserts them: each write between them one insertion (`ReportWrite::insert_write_ends`, as
+    /// `write_to` writes a buffer without cuts, whose writes these are in order), nothing between
+    /// equal marks. The ends of the writes after a mark are counted from it (the deltas from the
+    /// end of the write before), so the bytes from `from` take them as they are.
+    pub fn write_between(
+        &self,
+        writer: &mut dyn ReportWrite,
+        from: WriteMark,
+        to: WriteMark,
+    ) -> std::io::Result<()> {
+        if to.bytes == from.bytes {
+            return Ok(());
+        }
+        let deltas = self
+            .write_ends
+            .as_ref()
+            .map_or(&[][..], |ends| &ends.deltas[from.ends..to.ends]);
+        writer.insert_write_ends(&self.bytes[from.bytes..to.bytes], deltas)
+    }
+
+    /// The bytes of the buffer's blocks, by their capacities: its bytes, its cuts (without the
+    /// writes recorded for objects) and the ends of its writes (tests of the memory of a pool's
+    /// pieces; the cfg is the one of `x_tab_par`'s tests, its one user).
+    #[cfg(all(
+        test,
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(crate) fn capacity_bytes(&self) -> usize {
+        self.bytes.capacity()
+            + self.cuts.cuts.capacity() * std::mem::size_of::<(usize, Cut)>()
+            + self
+                .write_ends
+                .as_ref()
+                .map_or(0, |ends| ends.deltas.capacity())
     }
 }
 

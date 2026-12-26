@@ -601,3 +601,9 @@ followed by a comment that reads as text cut from it: any comment after a plain 
 value, and after another plain value a comment whose `#` is glued to text (`#1459`) or that follows
 a double quote, a `${{` or (in `if:`) a single quote left open. CI installs PyYAML from
 `requirements-github-yaml.txt`, by version and wheel hash.
+
+`check_function_size.py --base <commit>` (tested by `test_check_function_size.py`) fails `rust lint`
+on a pull request into dev that lengthens a function of `LOSAT/src` to less than 20 lines below its
+bound (1,000 lines, or its cap). It compiles `function_size_limit.rs`, which measures the functions
+and holds the bounds and the margin, as a program of its own and runs its tests on the working tree
+and on `LOSAT/src` of the base commit. `cargo test` holds the bounds without the margin.

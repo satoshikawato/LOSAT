@@ -7,7 +7,8 @@
     the first alignment is such a subject's, and with `-html` within that table, before the subject's line. After an
     alignment of another subject, `-outfmt 0` without `-html` writes
     `Sequence with id PIG:abc no longer exists in database...alignment skipped` in its place and goes on (exit status 0);
-    `-outfmt` 1 to 4 end in the same way as before. With `-num_alignments 0` the report is whole (exit status 0).
+    `-outfmt` 1 to 4 end in the way given above. With `-num_alignments 0` and without `-html` the report is whole
+    (exit status 0).
   - `-outfmt 5` writes the subject's hit as NCBI BLAST+ does; `-outfmt` 15 and 16 leave out the report of each query that
     has such a hit, with NCBI BLAST+'s error text; `-outfmt` 13 and 14 end there with
     `Invalid input format for BLAST Archive.` (exit status 1); `-outfmt 17` writes the records before the first one of such
@@ -22,4 +23,5 @@
   `staxid`, where NCBI BLAST+ prints an uninitialised number; `-show_gis` with `-outfmt` 0 to 4 where the description
   table has such a subject's line, whose GI NCBI BLAST+ never sets; and an archive with other database sequences where
   the order of NCBI BLAST+'s loads around the failed lookup shows: in the texts of the taxonomy database that the loads
-  post, or in a later lookup that asks the ids of the sequences loaded so far.
+  post, in a later lookup that asks the ids of the sequences loaded so far, or in the messages of a later object of the
+  archive.

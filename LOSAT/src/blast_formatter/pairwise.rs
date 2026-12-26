@@ -1454,7 +1454,12 @@ pub(super) fn print_object(
         let hits = runs.len();
         let ids_shared = matching.take();
         let shown = (described, formatting.counts.num_alignments);
-        let how = (view, ids_shared, shown);
+        let how = (
+            view,
+            ids_shared,
+            shown,
+            lookups.entry(&queries, block).length,
+        );
         let (held_in_hits, refusal) = hits_as_shown((&runs, &joined), &subjects, sort_inputs, how);
         let refusal = refusal
             .and_then(|()| refuse_another_line_in_hits(&subjects, &runs, &run_ids, formatting));
@@ -3114,14 +3119,14 @@ fn hits_as_shown(
     hits: (&[u32], &JoinedBioseqs<'_>),
     subjects: &Subjects<'_>,
     inputs: SortInputs<'_, '_>,
-    (view, ids_shared, shown): (PairwiseView, bool, (usize, usize)),
+    (view, ids_shared, shown, query_length): (PairwiseView, bool, (usize, usize), i64),
 ) -> (bool, Result<()>) {
     let anchored = view != PairwiseView::Pairwise;
     let views = (view, inputs.sort);
     hits_of_one_subject(hits, &subjects.sources, views, (ids_shared, shown), || {
         let groups = sorted_order(inputs)?;
         let join = ids_shared
-            && sorted_join_shows(&groups, inputs, shown, |id| {
+            && sorted_join_shows(&groups, inputs, (shown, query_length), |id| {
                 !anchored || !subjects.finds_no_bioseq(id)
             });
         let order = groups
@@ -6985,7 +6990,7 @@ fn sorted_order(inputs: SortInputs<'_, '_>) -> Option<Vec<Vec<usize>>> {
 fn sorted_join_shows(
     groups: &[Vec<usize>],
     inputs: SortInputs<'_, '_>,
-    (described, num_alignments): (usize, usize),
+    ((described, num_alignments), query_length): ((usize, usize), i64),
     aligned: impl Fn(&ParsedSeqId) -> bool,
 ) -> bool {
     let subject_id = |at: usize| inputs.aligns[at].seq_id(1).ok();
@@ -7000,7 +7005,7 @@ fn sorted_join_shows(
     if let Some(line) = described.checked_sub(1) {
         let joined = joins.iter().skip(line).take_while(|&&joins| joins).count();
         if joins.iter().take(line).any(|&joins| joins)
-            || (joined > 0 && joined_line_differs(&groups[line..=line + joined], inputs))
+            || (joined > 0 && joined_line_differs(groups, (line, joined), inputs, query_length))
         {
             return true;
         }
@@ -7021,35 +7026,100 @@ fn sorted_join_shows(
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4275-4315
-/// Whether the description table's line of the hits `joined`, which NCBI makes one, is another
-/// than the line of the first alone. A first Seq-align with the hit's own values
-/// (`TableValues::hsp_num`) gives the line by itself. The columns of `-sorthits`
-/// (`ReportSort::shows_columns`) add every Seq-align up; without them the line shows the best bit
-/// score and its E-value, and a total wider than its heading can move the columns
-/// (`max_score` of the table's writer).
-fn joined_line_differs(joined: &[Vec<usize>], inputs: SortInputs<'_, '_>) -> bool {
-    let wide = |total: f64| format_total_bitscore_ncbi(total).len() > "Total".len();
-    let front = joined.first().and_then(|group| group.first());
-    match front.map(|&at| inputs.aligns[at].table_values()) {
-        Some(Ok(values)) if values.hsp_num != 0 => return wide(values.total_bit_score),
-        _ if inputs.sort.shows_columns() => return true,
-        _ => {}
-    }
-    // The first of the best bit scores above 0, as the line shows it; `None` where a Seq-align's
-    // scores do not read or the total is wide.
-    let line = |groups: &[Vec<usize>]| {
-        let (mut best, mut total) = ((0.0, 0.0), 0.0);
-        for &at in groups.iter().flatten() {
-            let scores = inputs.aligns[at].scores().ok()?;
-            total += scores.bit_score;
-            if scores.bit_score > best.0 {
-                best = (scores.bit_score, scores.evalue);
+/// Whether the description table with `joined` hits after the hit `line` (by index in `groups`)
+/// joined to it, as NCBI joins them, is another than the table whose last line shows that hit
+/// alone. A first Seq-align with the hit's own values (`TableValues::hsp_num`) gives the line by
+/// itself; else the line shows the best bit score and its E-value, and with the columns of
+/// `-sorthits` (`ReportSort::shows_columns`) the total, the cover (of a query of `query_length`
+/// letters) and the identity. Where the joined hits are the query's last, a total wider than the
+/// totals before it sets the width of the score column (`max_score` of the table's writer), with
+/// the columns the end of the report (`SortColumnRefusal::Total`).
+fn joined_line_differs(
+    groups: &[Vec<usize>],
+    (line, joined): (usize, usize),
+    inputs: SortInputs<'_, '_>,
+    query_length: i64,
+) -> bool {
+    let shows_columns = inputs.sort.shows_columns();
+    let Ok(values) = sort_values(inputs.aligns, inputs.failed, (inputs.sort, inputs.tblastx))
+    else {
+        return true;
+    };
+    // The bit score, the E-value, the total, and the cover and the identity of the columns.
+    type Line = (String, String, String, Option<(i64, i64)>);
+    // The line of the hits `hits`; `Err` where the table's read of them ends the report: whether
+    // at a range, which it reads of every Seq-align first (`table_reads`).
+    let line_of = |hits: &[Vec<usize>]| -> std::result::Result<Line, bool> {
+        let front = hits.first().and_then(|hit| hit.first());
+        if let Some(Ok(given)) = front.map(|&at| inputs.aligns[at].table_values()) {
+            if given.hsp_num != 0 {
+                return Ok((
+                    format_bitscore_ncbi(given.bit_score),
+                    format_evalue_ncbi(given.evalue),
+                    format_total_bitscore_ncbi(given.total_bit_score),
+                    None,
+                ));
             }
         }
-        (!wide(total)).then(|| (format_bitscore_ncbi(best.0), format_evalue_ncbi(best.1)))
+        let scores: Vec<_> = hits
+            .iter()
+            .flatten()
+            .map(|&at| values[at].scores())
+            .collect();
+        if scores.iter().any(|hsp| hsp.unread_rows != [false; 2]) {
+            return Err(true);
+        }
+        if scores
+            .iter()
+            .any(|hsp| hsp.unread_scores || (hsp.unconverted && !hsp.untranslated))
+        {
+            return Err(false);
+        }
+        // The first of the best bit scores above 0, as the line shows it.
+        let (mut best, mut shown, mut total) = (None, (0.0, 0.0), 0.0);
+        for (at, hsp) in scores.iter().enumerate() {
+            total += hsp.bits;
+            if hsp.bits > shown.0 {
+                (best, shown) = (Some(at), (hsp.bits, hsp.evalue));
+            }
+        }
+        let columns = shows_columns.then(|| {
+            let columns = crate::report::pairwise::SortColumns {
+                query_length: usize::try_from(query_length).unwrap_or(0),
+                tblastx: inputs.tblastx,
+            };
+            let columns =
+                crate::report::pairwise::SortColumnValues::of_scores(&scores, best, columns);
+            (columns.percent_coverage, columns.shown_identity())
+        });
+        Ok((
+            format_bitscore_ncbi(shown.0),
+            format_evalue_ncbi(shown.1),
+            format_total_bitscore_ncbi(total),
+            columns,
+        ))
     };
-    let alone = line(&joined[..1]);
-    alone.is_none() || alone != line(joined)
+    let (alone, one) = match (
+        line_of(&groups[line..=line]),
+        line_of(&groups[line..=line + joined]),
+    ) {
+        (Ok(alone), Ok(one)) => (alone, one),
+        (alone, one) => return alone.err() != one.err(),
+    };
+    if (&alone.0, &alone.1, alone.3) != (&one.0, &one.1, one.3)
+        || (shows_columns && alone.2 != one.2)
+    {
+        return true;
+    }
+    if line + joined + 1 < groups.len() {
+        return false;
+    }
+    let (mut score, mut total) = ("(Bits)".len().max(one.0.len()), "Total".len());
+    for before in groups[..line].chunks(1).filter_map(|hit| line_of(hit).ok()) {
+        score = score.max(before.0.len());
+        total = total.max(before.2.len());
+    }
+    one.2.len() > total && (shows_columns || one.2.len() != score)
 }
 
 /// The hits of one query that NCBI's pairwise report reads (its description table, then its

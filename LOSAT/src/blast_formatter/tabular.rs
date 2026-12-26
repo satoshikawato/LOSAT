@@ -3382,13 +3382,15 @@ impl<'db> Subjects<'db> {
         if let Some(&index) = self.unread_at.get(id) {
             return Ok(index);
         }
-        if let Some(index) = self.handle_answer(Self::text_key(inputs, id).as_ref(), id) {
-            return Ok(index);
-        }
-        let (source, _) = inputs
-            .loaders
-            .unregistered(|| self.source_of(inputs, scope, id))?;
-        let index = self.subject_index(inputs, scope, id, source, Note::Unread)?;
+        let index = match self.handle_answer(Self::text_key(inputs, id).as_ref(), id) {
+            Some(index) => index,
+            None => {
+                let (source, _) = inputs
+                    .loaders
+                    .unregistered(|| self.source_of(inputs, scope, id))?;
+                self.subject_index(inputs, scope, id, source, Note::Unread)?
+            }
+        };
         self.unread_at.insert(id.clone(), index);
         Ok(index)
     }
@@ -3592,12 +3594,12 @@ impl<'db> Subjects<'db> {
         Ok(finds_none)
     }
 
-    /// Whether the Seq-align subject id `id`, found before, is that of a subject that no Bioseq
-    /// holds (`SubjectSource::NoBioseq`).
+    /// Whether the Seq-align subject id `id`, found before (of a hit that the report reads, or
+    /// by `index_unread`), is that of a subject that no Bioseq holds (`SubjectSource::NoBioseq`).
     pub(super) fn finds_no_bioseq(&self, id: &ParsedSeqId) -> bool {
-        self.key_at
-            .get(id)
-            .is_some_and(|&at| matches!(self.sources[self.keys[at].1], SubjectSource::NoBioseq(_)))
+        let read = self.key_at.get(id).map(|&at| self.keys[at].1);
+        read.or_else(|| self.unread_at.get(id).copied())
+            .is_some_and(|index| matches!(self.sources[index], SubjectSource::NoBioseq(_)))
     }
 
     /// `source_of` of a Seq-align subject id `id` that the prefetch loads ([`kept_or_refused`]).

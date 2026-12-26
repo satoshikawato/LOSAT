@@ -6107,9 +6107,9 @@ impl<'a> GivenRows<'a> {
 
 /// The values of one row's columns of `-sorthits` (`SortColumns`).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct SortColumnValues {
+pub(crate) struct SortColumnValues {
     /// `percent_coverage`.
-    pub(super) percent_coverage: i64,
+    pub(crate) percent_coverage: i64,
     /// `percent_identity`, not rounded (`shown_identity`).
     pub(super) percent_identity: f64,
 }
@@ -6177,7 +6177,7 @@ impl SortColumnValues {
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:966-970
     /// The identity that the table shows: `percent_identity` plus 0.5, cast to `int`, 99 above 100.
-    fn shown_identity(&self) -> i64 {
+    pub(crate) fn shown_identity(&self) -> i64 {
         let shown = (0.5 + self.percent_identity) as i64;
         if shown > 100 {
             99
@@ -6199,19 +6199,29 @@ impl SortColumnValues {
         columns: SortColumns,
         (given, indices): (super::hit_sort::GivenScores<'_>, Option<&[HspIndex]>),
     ) -> Self {
-        use super::hit_sort::{percent_identity, query_coverage, HspScores};
+        use super::hit_sort::HspScores;
         let scores: Vec<HspScores> = hits
             .iter()
             .enumerate()
             .map(|(k, hit)| given.scores(hit, || indices?.get(k).copied()))
             .collect();
-        let covered = query_coverage(&scores);
+        Self::of_scores(&scores, shown_hsp_at(hits), columns)
+    }
+
+    /// `of` a subject whose HSPs have the values `scores`, the shown one at `best`.
+    pub(crate) fn of_scores(
+        scores: &[super::hit_sort::HspScores],
+        best: Option<usize>,
+        columns: SortColumns,
+    ) -> Self {
+        use super::hit_sort::{percent_identity, query_coverage};
+        let covered = query_coverage(scores);
         let mut percent_coverage =
             (0.5 + (100 * covered) as f64 / columns.query_length as f64) as i64;
         if percent_coverage > 100 {
             percent_coverage = percent_coverage.min(99);
         }
-        let (num_ident, length) = shown_hsp_at(hits).map_or((0, 1), |best| {
+        let (num_ident, length) = best.map_or((0, 1), |best| {
             (
                 scores[best].num_ident,
                 scores[best].alignment_length(columns.tblastx, false),

@@ -378,7 +378,9 @@ impl<'a> Slots<'a> {
     /// before had it. With `SR` (the subjects are the references), a subject under two names is
     /// refused where the names are two handles: NCBI lists a reference in `@SQ` once per Bioseq
     /// within a query (`m_KnownRefSeqs`) and once per handle across the queries
-    /// (`CSAM_Headers::AddSequence`), which are one where the handle is (row `d75_lc_17sr`).
+    /// (`CSAM_Headers::AddSequence`), which are one where the handle is (row `d75_lc_17sr`). A
+    /// reference that no sequence holds is refused: NCBI takes its length from an empty Bioseq
+    /// handle, a null pointer (rows `d75_nna_17sr`, `d75_lcr_17sr`).
     fn slot_of(
         &mut self,
         id: &'a ParsedSeqId,
@@ -400,6 +402,12 @@ impl<'a> Slots<'a> {
                 }
                 ReportedHeader::Stored(_) => id.clone(),
             },
+            SubjectSource::NoBioseq(_) if spec.subject_as_reference => {
+                return Err(refused(
+                    "a subject that no sequence holds with the subjects as the references (SR), \
+                     whose length NCBI BLAST+ reads through a null pointer",
+                ));
+            }
             // No Bioseq (length 0: the record has no clip after its alignment).
             SubjectSource::NoBioseq(_) => id.clone(),
             SubjectSource::Bioseq(at) => forced_accession(id, scope.subjects[*at].ids()).clone(),

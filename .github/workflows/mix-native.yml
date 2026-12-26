@@ -1,0 +1,87 @@
+name: Native protein search benchmark
+on:
+  push:
+    branches: ['codex/mix-native-a8c5ffa2']
+    paths:
+      - '.github/workflows/mix-native.yml'
+permissions:
+  contents: read
+  actions: read
+env:
+  RUST_MIN_STACK: "8388608"
+  BLAST_USAGE_REPORT: "false"
+  NCBI_DONT_USE_NCBIRC: "1"
+  NCBI_DONT_USE_LOCAL_CONFIG: "1"
+  LC_ALL: C
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 115
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [fast-small, fast-far, fast-close, far, AP027078, AP027131, close, holdout-ec, holdout, compat]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            LOSAT/src
+            LOSAT/tests/fixtures/wording
+            LOSAT/tests/fasta
+            scripts/mix
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51935485448
+          github-token: ${{ github.token }}
+          name: ncbi-linux
+      - name: Prepare exact reference and full-length inputs
+        run: |
+          set -euo pipefail
+          f=ncbi-blast-2.17.0+-x64-linux.tar.gz
+          echo "3888112d8207831aa47371d93583c601f058f88b5db22dc782438b039a3a411b  $f" | sha256sum -c -
+          tar xzf "$f" ncbi-blast-2.17.0+/bin
+          export PATH="$PWD/ncbi-blast-2.17.0+/bin:$PATH"
+          mkdir -p results
+          lscpu >results/cpu.txt
+          bash scripts/mix/matrix.sh "${{ matrix.part }}" prepare
+      - name: Check that both release artifacts are ready
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          for i in {1..40}; do
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/51956613483/artifacts" --jq '[.artifacts[] | select(.name=="mix-dev" or .name=="mix-mix")] | length')
+            if [ "$n" = 2 ]; then exit 0; fi
+            sleep 30
+          done
+          exit 1
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51956613483
+          github-token: ${{ github.token }}
+          pattern: mix-*
+          merge-multiple: true
+          path: build
+      - name: Compare full searches with the fixed builds and NCBI
+        run: |
+          set -euo pipefail
+          sha256sum -c build/*.sha256
+          cmp build/input-dev.txt build/input-mix.txt
+          cp build/*.sha256 build/rust-* results/
+          mv build bin
+          chmod +x bin/dev bin/mix
+          gcc -O2 -Wall scripts/mix/meter.c -o bin/meter
+          export PATH="$PWD/ncbi-blast-2.17.0+/bin:$PATH"
+          bash scripts/mix/matrix.sh "${{ matrix.part }}" compare
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.part }}
+          path: |
+            results/
+            work/*.csv
+            work/sources.json
+            work/*/*.json
+            work/*/make.log
+          retention-days: 7

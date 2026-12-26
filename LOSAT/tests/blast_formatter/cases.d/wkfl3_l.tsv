@@ -64,3 +64,9 @@ wkfl3_q01_15	-archive in/wkfl3_q01.asn -outfmt 15
 wkfl3_q01_16	-archive in/wkfl3_q01.asn -outfmt 16
 wkfl3_q05_15	-archive in/wkfl3_q05.asn -outfmt 15
 wkfl3_q05_16	-archive in/wkfl3_q05.asn -outfmt 16
+# Rows wkfl3_M2_* and wkfl3_T2_* (agent WKFL3-17k9b, line RG-F3, ad-RG-F3-109, 2026-12-27): the same NCBI BLAST+ 2.17.0, each run twice with identical bytes. A later object's query that several query Bioseqs of its object hold alike and no earlier lookup settled: NCBI's pick follows the memory addresses of its records and changes with -outfmt and the allocator's settings, so LOSAT refuses (REFUSED_ROWS). in/wkfl3_M2.asn: gb||AB12 and prf||AB12 for the hits' pir|AB12| (a weak match). in/wkfl3_T2.asn (made from in/wkfl3_H8.asn: object 2 of six queries, object 3 of two, both gb|AB000021.1| with other titles): at 15 NCBI shows the second title for both, at 16 the first. Without the prefetch (wkfl3_M2_15p0) the report's own lookup settles gb||AB12 first: served.
+wkfl3_M2_15	-archive in/wkfl3_M2.asn -outfmt 15
+wkfl3_M2_15p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_M2.asn -outfmt 15
+wkfl3_M2_16	-archive in/wkfl3_M2.asn -outfmt 16
+wkfl3_T2_15	-archive in/wkfl3_T2.asn -outfmt 15
+wkfl3_T2_16	-archive in/wkfl3_T2.asn -outfmt 16

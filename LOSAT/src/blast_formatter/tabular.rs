@@ -1491,6 +1491,19 @@ pub(super) struct QueryBinds {
     pub(super) bound: Vec<(ScopeHandle, usize)>,
     pub(super) conflicts: Vec<(ScopeHandle, usize)>,
     pub(super) elsewhere: Vec<ScopeHandle>,
+    /// The handles whose Bioseq NCBI picks by memory addresses ([`QueryPick::ByAddress`]); of
+    /// one in `conflicts`, the first data source's Bioseq, of candidates that differ in length.
+    pub(super) by_address: Vec<ScopeHandle>,
+}
+
+/// The query Bioseq of objects 2..N that the document's one scope binds a handle to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum QueryPick {
+    /// The one at this position in `structured::EarlierStore`.
+    One(usize),
+    /// One of several that hold the Seq-id alike and are not equal: NCBI's choice follows the
+    /// addresses of their records, so a reader that shows it refuses ([`PICKED_BY_ADDRESS`]).
+    ByAddress,
 }
 
 /// What the document's one scope gives the lookup of a handle ([`QueryBinds::answer`]).
@@ -1500,6 +1513,8 @@ enum BindAnswer {
     Bound(usize),
     /// The query of the first data source's Bioseq: the lookup conflicts.
     Conflict(usize),
+    /// A query Bioseq that NCBI picks by memory addresses ([`QueryPick::ByAddress`]).
+    ByAddress,
     /// The database's sequence or a `-subject` Bioseq: none of the query Bioseqs.
     Elsewhere,
 }
@@ -1511,7 +1526,11 @@ impl QueryBinds {
     /// to another sequence; the key of `id` is made only where the scope keeps one of these for
     /// some handle.
     fn answer(&self, id: &ParsedSeqId) -> Option<BindAnswer> {
-        if self.bound.is_empty() && self.conflicts.is_empty() && self.elsewhere.is_empty() {
+        if self.bound.is_empty()
+            && self.conflicts.is_empty()
+            && self.elsewhere.is_empty()
+            && self.by_address.is_empty()
+        {
             return None;
         }
         let key = ScopeHandle::of(id)?;
@@ -1520,6 +1539,7 @@ impl QueryBinds {
         };
         (of(&self.bound).map(BindAnswer::Bound))
             .or_else(|| of(&self.conflicts).map(BindAnswer::Conflict))
+            .or_else(|| (self.by_address.contains(&key)).then_some(BindAnswer::ByAddress))
             .or_else(|| {
                 self.elsewhere
                     .contains(&key)
@@ -1528,11 +1548,15 @@ impl QueryBinds {
     }
 
     /// The query whose length the `catch` of a conflicting lookup of `id` gives, if its lookup
-    /// conflicts.
-    fn conflict(&self, id: &ParsedSeqId) -> Option<usize> {
+    /// conflicts, with whether NCBI picks it by memory addresses.
+    fn conflict(&self, id: &ParsedSeqId) -> Option<(usize, bool)> {
         match self.answer(id)? {
-            BindAnswer::Conflict(at) => Some(at),
-            BindAnswer::Bound(_) | BindAnswer::Elsewhere => None,
+            BindAnswer::Conflict(at) => {
+                let by_address =
+                    ScopeHandle::of(id).is_some_and(|key| self.by_address.contains(&key));
+                Some((at, by_address))
+            }
+            BindAnswer::Bound(_) | BindAnswer::ByAddress | BindAnswer::Elsewhere => None,
         }
     }
 }
@@ -2044,6 +2068,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         }
         match self.query_binds.answer(id) {
             Some(BindAnswer::Bound(at) | BindAnswer::Conflict(at)) => Some(Finds::One(at)),
+            Some(BindAnswer::ByAddress) => Some(Finds::Several),
             Some(BindAnswer::Elsewhere) => None,
             None => self.source_holding(QueryDataSource::Queries, own, id, blockers),
         }
@@ -2526,7 +2551,8 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// ([`Self::query_conflict`]). The finds of the query Bioseqs' own ids (`bioseqs_found`,
     /// made before), of which `asked` gives the first queries', are the same lookups: an id that
     /// the one scope answers takes that answer (after object 1's data source, which holds none
-    /// of the ids bound or in conflict). Line RG-F3 item WKF-L3, rows `wkfl3_L2Rspi_*` and
+    /// of the ids bound or in conflict); of one that NCBI picks by memory addresses the query's
+    /// own Bioseq stays, whose report is refused (`structured::HeldPlace::of`). Line RG-F3 item WKF-L3, rows `wkfl3_L2Rspi_*` and
     /// `wkfl3_L2Qspi_*` (NCBI BLAST+ 2.17.0 rc 0, twice): object 3's query vector id
     /// `lcl|"5"`, which object 2's prefetch bound to object 2's query, shows that query.
     pub(super) fn bind_queries(&mut self, binds: QueryBinds, asked: &[QueryIds<'_>]) {
@@ -2548,9 +2574,10 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// The query (its index) whose length NCBI's `catch` gives the `Hit` of the Seq-align
     /// subject id `id`, whose lookup in an XML2/JSON object 2..N throws
     /// `CObjMgrException::eFindConflict` because two objects' query data sources hold it and no
-    /// lookup bound it ([`QueryBinds`]); `None` where the scope keeps an answer for its handle
+    /// lookup bound it ([`QueryBinds`]), with whether NCBI picks that query among several of
+    /// differing lengths by memory addresses; `None` where the scope keeps an answer for its handle
     /// (`queries_holding_own`) or for any other id.
-    pub(super) fn query_conflict(&self, id: &ParsedSeqId) -> Option<usize> {
+    pub(super) fn query_conflict(&self, id: &ParsedSeqId) -> Option<(usize, bool)> {
         if (self.subject_scope.as_ref()).is_some_and(|scope| scope.keeps(id)) {
             return None;
         }
@@ -6230,8 +6257,8 @@ pub(super) struct KeptAnswers {
 
 /// What a handle of [`KeptAnswers`] is bound to.
 enum KeptAnswer {
-    /// A query Bioseq of an object 2..N: its position in `structured::EarlierStore`.
-    Query(usize),
+    /// A query Bioseq of an object 2..N.
+    Query(QueryPick),
     /// The `-subject` Bioseqs' answer (never none found or a conflict).
     Subjects(ScopeAnswer),
 }
@@ -6252,10 +6279,10 @@ impl KeptAnswers {
         self.answers.is_empty()
     }
 
-    /// The position of the query Bioseq that the handle `key` is bound to, if to one.
-    pub(super) fn query(&self, key: &ScopeHandle) -> Option<usize> {
+    /// The query Bioseq that the handle `key` is bound to, if to one.
+    pub(super) fn query(&self, key: &ScopeHandle) -> Option<QueryPick> {
         match self.answers.get(key)? {
-            KeptAnswer::Query(at) => Some(*at),
+            KeptAnswer::Query(pick) => Some(*pick),
             KeptAnswer::Subjects(_) => None,
         }
     }
@@ -6272,9 +6299,9 @@ impl KeptAnswers {
         }
     }
 
-    /// Binds the handle `key`, if unresolved, to the query Bioseq at the position `at`.
-    pub(super) fn bind_query(&mut self, key: ScopeHandle, at: usize) {
-        self.answers.entry(key).or_insert(KeptAnswer::Query(at));
+    /// Binds the handle `key`, if unresolved, to the query Bioseq `pick`.
+    pub(super) fn bind_query(&mut self, key: ScopeHandle, pick: QueryPick) {
+        (self.answers.entry(key)).or_insert(KeptAnswer::Query(pick));
     }
 
     /// Keeps `answer`, a lookup of the `-subject` Bioseqs, for the handle `key`, if unresolved;

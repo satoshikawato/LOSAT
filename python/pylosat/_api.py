@@ -296,8 +296,9 @@ class SubjectHits:
     shows the first in the hit list's order. The PHI-BLAST round of a `phi_pattern` search
     (round 1) has a table per pattern occurrence, and a subject the values of its occurrence's
     table (`Hsp.occurrence`), also where `outfmt` 0 writes `No hits found` and no table because
-    the query's first occurrence has no hits. `percent_identity` is 0 there: NCBI's PHI-BLAST
-    search counts no identities for the table to read (the `Hsp`s count those of the alignment).
+    the query's first occurrence has no hits. In that round `percent_identity` is 0:
+    NCBI's PHI-BLAST search counts no identities for the table to read (the `Hsp`s count those of
+    the alignment).
 
     Query Cover is the table's: in percent of the query record's length (the report's `Length=`
     line; for a query id repeated under `parse_deflines`, its first record's), not of the

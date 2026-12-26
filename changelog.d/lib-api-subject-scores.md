@@ -14,20 +14,20 @@
   on the rows of the later ones. In `psiblast`, each round's subject has that round's values, and in
   the PHI-BLAST round of a pattern search, which has a table per pattern occurrence, those of its
   occurrence (`percent_identity` is 0 there: NCBI's PHI-BLAST search counts no identities for the
-  table to read); copies of one database record shown in one row each have that row's values. One case is not NCBI's: with
-  `-sorthits` 1 to 4, copies of one record (`-db` with the record in two databases) that only the
-  sort puts next to each other keep a row each, where NCBI joins them into one row, so their Total
-  Score and Query Cover are not NCBI's. Where two database sequences that follow each other in a
-  query's hits have Seq-align ids that NCBI BLAST+ takes for one sequence but are not copies of one
-  record (NCBI's table shows them in one row), a search that asks is refused as `-outfmt 0` is,
-  whatever its formats. LOSAT Web, whose tabular search asks for these values, now refuses such a
-  search as a whole: before, where `-outfmt 0` had a search of its own (as with `-num_descriptions`
-  or `-num_alignments`) or, in `blastp` and its relatives, was written apart, it wrote NCBI's
-  `-outfmt 6` and `7` and the archive and failed in `-outfmt 0` alone, while the description table's
-  values it gave were those of each sequence alone, not NCBI's one row, without a word; it stays
-  refused until LOSAT joins such rows as NCBI does. The row is empty (`None`) where the search was
-  not asked and where NCBI's table has no row for the subject. In the PHI-BLAST round,
-  `QueryHits::subjects()` / `QueryHits.subjects()` now give a subject one entry for each occurrence,
-  whether the search asks or not; before, two occurrences' entries that follow each other were one.
-  Otherwise a search that does not ask runs as before. See
+  table to read); copies of one database record shown in one row each have that row's values. One
+  case is not NCBI's: with `-sorthits` 1 to 4, copies of one record (`-db` with the record in two
+  databases) that only the sort puts next to each other keep a row each, where NCBI joins them into
+  one row, so their Total Score and Query Cover are not NCBI's. Where two database sequences that
+  follow each other in a query's hits have Seq-align ids that NCBI BLAST+ takes for one sequence but
+  are not copies of one record (NCBI's table shows them in one row), a search that asks is refused
+  as `-outfmt 0` is, whatever its formats. LOSAT Web, whose tabular search asks for these values,
+  now refuses such a search as a whole: before, where `-outfmt 0` had a search of its own (as with
+  `-num_descriptions` or `-num_alignments`) or, in `blastp` and its relatives, was written apart, it
+  wrote NCBI's `-outfmt 6` and `7` and the archive and failed in `-outfmt 0` alone, while the
+  description table's values it gave were those of each sequence alone, not NCBI's one row, without
+  a word; it stays refused until LOSAT joins such rows as NCBI does. The row is empty (`None`) where
+  the search was not asked and where NCBI's table has no row for the subject. In the PHI-BLAST
+  round, `QueryHits::subjects()` / `QueryHits.subjects()` now give a subject one entry for each
+  occurrence, whether the search asks or not; before, two occurrences' entries that follow each
+  other were one. Otherwise a search that does not ask runs as before. See
   [Python (`pylosat`)](docs/manual/src/libraries/python.md#results).

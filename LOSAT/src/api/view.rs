@@ -195,9 +195,9 @@ impl Outcome {
     /// (`Inputs::phi_pattern`, round 1) has a table per pattern occurrence, and a subject the
     /// values of its occurrence's table (`HspRecord::occurrence`), made as that of a round
     /// (`blast_formatter` reads no archive of such a search), also where outfmt 0 writes `No hits
-    /// found` and no table because the query's first occurrence has no hits. `percent_identity` is
-    /// 0 there: NCBI's PHI-BLAST search counts no identities for the table to read (the HSP
-    /// records count those of the alignment).
+    /// found` and no table because the query's first occurrence has no hits. In that round
+    /// `percent_identity` is 0: NCBI's PHI-BLAST search counts no identities for the table to read
+    /// (the HSP records count those of the alignment).
     ///
     /// Query Cover divides the letters that the HSPs cover by the length of the query record, that
     /// of the report's `Length=` line (with `-parse_deflines`, for an id that more than one record

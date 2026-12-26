@@ -2247,7 +2247,9 @@ impl QueryFinds<'_> {
     pub(crate) fn first_holder(self, keys: &[u64]) -> Option<usize> {
         match self {
             QueryFinds::Keys(_) => None,
-            QueryFinds::Index(index) => (keys.iter()).filter_map(|&key| index.first_holder(key)).min(),
+            QueryFinds::Index(index) => (keys.iter())
+                .filter_map(|&key| index.first_holder(key))
+                .min(),
         }
     }
 

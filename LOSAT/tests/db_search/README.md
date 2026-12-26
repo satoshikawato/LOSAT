@@ -4224,8 +4224,20 @@ reported sequence found as a query by its own or weak id shows that query's whol
   SAM (`-outfmt 17`) names the sequence `gb|AAQ00004|` and looks its Bioseq up again by that ID, at each record: where a
   query of the scope matches it, NCBI writes that query's length (the clips, `@SQ LN:`) and, with `SQ`, its letters
   (rows `db.qlo.bn.sam.*`, `db.qlo.bn.sub.sam.*`: 50 for `s`, an empty SEQ past its end).
-- The rows `db.qlo.{ps,dl}.sub.sevd.s1rep.it2.nd0.f0` take `-num_descriptions 0`: the table of round 2 still has the
-  line of the first Seq-align (NCBI's `x_SplitSeqAlign` counts after it takes one).
+- The rows `db.qlo.{ps,dl}.sub.sevd.s1rep.it2.nd0.f0` and `db.qlo.ps.sub.disp.first.it2.nd0.f0` take
+  `-num_descriptions 0`: the table of round 2 still has the line of the first Seq-align (NCBI's `x_SplitSeqAlign` counts
+  after it takes one). psiblast's round 2 of the first finds nothing; the last searches `sp_kcd8first.fa` (the record
+  `gi|91008|lcl|kcd8` of `../x76/kcp.fa`, then two shorter copies, `lcl|low1` and `lcl|low2`), so that the record whose
+  display ID finds the query leads the table.
+- `qnn_sam_vers.fna`: `gb|AAQ00004.1|` (200 random bases), `gb|AAQ00004.2|` (400) and `>lcl|rep reports minus` (bases
+  61-150 of `sn_sevd.fa`, reverse complement): SAM's length and letters are version 2's (rows `db.qlo.bn.sam.vers.f17sq`,
+  `db.qlo.bn.sub.sam.vers.*`).
+- `sn_pirown.fa` (`>gi|5|pir|KCPIR7| own`, 480 random bases), `qnn_pirown.fna`: that record, then `pir||KCPIR7` (100 random
+  bases) and `>lcl|rep reports` (bases 61-300 of the record), in two batches of `BATCH_SIZE=480` (row
+  `db.qlo.bn.sub.sam.pirown.f17sq`): the record's own letters in both.
+- `sn_repskip.fa` (`>gb|KCW91004|`, 480 random bases), `qnn_repskip.fna`: `gb|KCW91004.1|` (480 other bases), a query that
+  reports the record, the record itself and an unrelated query; `-query_loc 490-960` with `BATCH_SIZE=400` skips the first
+  and the third (row `db.qlo.tx.sub.repskip.f6`).
 - `qpp_dispskip.faa` (psiblast): `>lcl|kcd8 short disp` (5 letters, which `-query_loc 11-320` skips) then `>lcl|kcz2 long
   rec` (the letters of `../x76/qpp_disp_2.faa`), against `../x76/kcp.fa`: the record `gi|91008|lcl|kcd8` that both rounds
   report shows the skipped query's title (rows `db.qlo.ps.sub.dispskip.*`; `db.qlo.ps.sub.disp.it2.f0` takes

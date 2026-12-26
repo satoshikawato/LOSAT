@@ -1462,6 +1462,48 @@ pub(super) fn batch_titles(
     Ok(Some(titles))
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:450-453
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:153-155
+/// The records of the reader batch `queries` that the `-query_loc` range skips
+/// (`FastaRecord::skipped`), as the check of the batch's finds reads them
+/// (`report::query_bioseq::SeenRun::skipped`, `span_skipped`), numbered in the batch, whose
+/// `FoundShown` is its own; `holds`: whether the span asked for starts at the batch. Their letters
+/// are not kept, which no description line reads.
+#[cold]
+#[inline(never)]
+fn skipped_records(
+    queries: &[FastaRecord],
+    holds: bool,
+) -> crate::report::query_bioseq::SpanSkipped<'_> {
+    use super::input::ScopePlace;
+    use crate::report::query_bioseq::QueryRecordRef;
+    let batch = holds.then(|| {
+        super::input::scope_records(queries)
+            .into_iter()
+            .enumerate()
+            .map(|(number, (_, _, place))| (number, place.kept().is_none(), place))
+    });
+    crate::report::query_bioseq::span_skipped(None, batch, queries.len(), |place| match place {
+        ScopePlace::Skipped(skipped) => QueryRecordRef {
+            believed: skipped.believed.as_deref(),
+            local_id: &skipped.internal_id,
+            title: skipped.title(),
+            length: skipped.length,
+            letters: &[],
+            source: None,
+        },
+        ScopePlace::Kept(at) => QueryRecordRef {
+            believed: queries[at].believed(),
+            local_id: &queries[at].internal_id,
+            title: &queries[at].title,
+            length: queries[at].sequence.len(),
+            letters: &queries[at].sequence,
+            source: None,
+        },
+    })
+}
+
 /// Line RG-XT item X7-6: the check of each reported (query, `-subject` record) of the batch
 /// `results` (its records `queries`, in the scopes `scopes` numbered from the batch's first
 /// searched query) whose record the scope finds as a query (`finds`, `SubjectRecords::resolve`;
@@ -1514,6 +1556,8 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
             can_show: !ranged,
             known: known.clone(),
             record: &record,
+            // None needed: this program's reports write no found title for a `-subject`
+            // record (`FoundWriters::pairwise_reads_subject_finds`: such a find is refused).
             skipped: &crate::report::query_bioseq::no_skipped,
             protein: false,
             writers: Some(writers),
@@ -1914,6 +1958,14 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
         };
         let writers = super::report::found_writers(formats);
         let ranged = options.query_range.is_some();
+        // The records that the range skips in the scope of the span that starts at this batch.
+        let skipped = |span_first: usize| {
+            if ranged {
+                skipped_records(queries, span_first == first)
+            } else {
+                crate::report::query_bioseq::no_skipped(span_first)
+            }
+        };
         let known = first..match query_scopes {
             Some(scopes) if scopes.run().span_of(first).end != usize::MAX => first + queries.len(),
             _ => usize::MAX,
@@ -1938,7 +1990,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
                 can_show: !ranged && !database.loads_write_texts(),
                 known: known.clone(),
                 record: &record,
-                skipped: &crate::report::query_bioseq::no_skipped,
+                skipped: &skipped,
                 protein: false,
                 writers: Some(writers),
                 shown: Default::default(),

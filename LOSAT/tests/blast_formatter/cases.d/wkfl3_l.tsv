@@ -70,3 +70,8 @@ wkfl3_M2_15p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_M2.asn -outfmt 15
 wkfl3_M2_16	-archive in/wkfl3_M2.asn -outfmt 16
 wkfl3_T2_15	-archive in/wkfl3_T2.asn -outfmt 15
 wkfl3_T2_16	-archive in/wkfl3_T2.asn -outfmt 16
+# Rows wkfl3_eqD_* and wkfl3_eqE_* (agents WKFL3-17k9c and WKFL3-INT2, line RG-F3, ad-RG-F3-109 and -110, 2026-12-27): the same NCBI BLAST+ 2.17.0, each run twice with identical bytes, and the same bytes with three settings of the allocator (tcache_count=0, tcache_max=64, mmap_threshold=2000). The tie of wkfl3_T2 where nothing of it shows: object 3's two query Bioseqs, both titled "q3 other 3" with one sequence, differ in their other Seq-ids alone, so the report is the same whichever NCBI's scope takes and LOSAT writes it. Object 2 holds six queries: one Bioseq of S and I, and five with ids of their own. eqD: object 2 is D, object 3 [G], P; the lookup of the exact id G ties. eqE: object 2 is E, object 3 P, R; the weak match of I and S ties.
+wkfl3_eqD_15	-archive in/wkfl3_eqD.asn -outfmt 15
+wkfl3_eqD_16	-archive in/wkfl3_eqD.asn -outfmt 16
+wkfl3_eqE_15	-archive in/wkfl3_eqE.asn -outfmt 15
+wkfl3_eqE_16	-archive in/wkfl3_eqE.asn -outfmt 16

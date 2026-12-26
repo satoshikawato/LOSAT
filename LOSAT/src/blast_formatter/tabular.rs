@@ -881,11 +881,6 @@ impl<'r> QueryEntry<'r> {
         [bioseq.ids().next(), bioseq.best_id()]
     }
 
-    /// The Seq-id of the query's result (`CSearchResults::GetSeqId`, [`seq_ids`](Self::seq_ids)).
-    pub(super) fn result_id(&self) -> Option<&ParsedSeqId> {
-        self.seq_ids()[1]
-    }
-
     /// Whether NCBI's scope gives one sequence for this query and `other` (`scope_sequence`).
     pub(super) fn is_sequence_of(&self, other: &QueryEntry<'_>) -> bool {
         self.scope_sequence() == other.scope_sequence()

@@ -11,6 +11,7 @@
 //! - The walk of a protein sequence's diagonal table over its `-db_hard_mask` chunks (`hard_chunk_walk`)
 //! - The one word of a chunk shorter than the word, with LOSAT's refusals there (`hard_chunk_scan`)
 //! - NCBI's diagonal tables of the query batches of a search of several (`query_batch_tables`)
+//! - The reads of a call's later formats that prefetch by the other answer (`other_answer`)
 //! - The chunks of a translated subject frame and their scan ranges (`translated_chunks`)
 //! - The context of an offset of a concatenated query without the binary search (`x_context_table`)
 //! - The two-hit walks on keys of score and step, of blastp, BLASTX and TBLASTX (`x_key_walk`)
@@ -25,6 +26,8 @@ pub mod diagnostics;
 pub(crate) mod hard_chunk_scan;
 pub(crate) mod hard_chunk_walk;
 pub(crate) mod masks;
+// No NCBI counterpart: NCBI runs one format in a process.
+pub(crate) mod other_answer;
 pub(crate) mod query_batch_tables;
 pub(crate) mod tabular;
 pub(crate) mod translated_chunks;

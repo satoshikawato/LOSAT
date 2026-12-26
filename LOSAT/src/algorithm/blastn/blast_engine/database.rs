@@ -568,10 +568,25 @@ impl BlastnDatabase {
         self.taxdb.reset_scope();
     }
 
-    /// `model`, the reads of one query batch, in the state of the run alone of another answer's
-    /// formats (`shared::TaxdbRun::as_answer_run`), whose lookups `reset_scope` resets too.
-    pub(super) fn as_answer_run<T>(&self, answer: (usize, bool), model: impl FnOnce() -> T) -> T {
-        self.taxdb.as_answer_run(&self.db, answer, model)
+    /// The query batch `span`, whose search's first read of a UTF8String header is `utf8`
+    /// (`batch_titles`), as the runs alone of another answer's formats read it (`AnswerBatch`).
+    pub(super) fn answer_batch<'a>(
+        &'a self,
+        (utf8, span): (Option<&'a shared::Utf8Read>, std::ops::Range<usize>),
+        (scope, seen): (
+            &'a dyn Fn() -> crate::seqid::relation::QueryIndex,
+            crate::report::query_bioseq::FoundFrom<'a>,
+        ),
+    ) -> crate::algorithm::common::other_answer::AnswerBatch<'a> {
+        crate::algorithm::common::other_answer::AnswerBatch {
+            db: &self.db,
+            taxdb: &self.taxdb,
+            parsed_seqids: self.parsed_seqids(),
+            utf8,
+            span,
+            scope,
+            seen,
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:191-197

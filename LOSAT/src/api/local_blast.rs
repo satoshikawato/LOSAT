@@ -567,7 +567,9 @@ impl Write for PostsFirst<'_> {
 }
 
 /// The report of the `-outfmt` value `outfmt` (`None` for a value that NCBI's reading refuses).
-fn report_format_of(outfmt: impl AsRef<[u8]>) -> Option<crate::blastinput::app::ReportFormat> {
+pub(crate) fn report_format_of(
+    outfmt: impl AsRef<[u8]>,
+) -> Option<crate::blastinput::app::ReportFormat> {
     use crate::blastinput::app::{parse_formatting_string, ReportFormat};
     parse_formatting_string(outfmt)
         .ok()

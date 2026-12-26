@@ -157,6 +157,10 @@ mod frame_chunks;
 // uses the private chunk types and helpers of this file).
 #[path = "word_finder.rs"]
 mod word_finder;
+// No NCBI counterpart: NCBI runs one format in a process.
+// The reads of the later formats that prefetch by the other answer than the first.
+#[path = "other_answer.rs"]
+mod other_answer;
 use x_search_timing::XStage;
 // Diagnostic (LOSAT_TIMING): the stage times of the two linking calls, two more `[TIMING]`
 // lines after those (see tblastx/x_link_timing.rs).
@@ -2757,7 +2761,7 @@ fn write_tblastx_outputs(
                 // `database::pairwise_read_order`), the others in the Seq-aligns' (one for each
                 // subject of each query, `database::subject_hsps`).
                 let reading = super::super::database::pairwise_reading(
-                    std::slice::from_ref(&*format),
+                    [format.report_format()],
                     args.formatting.report_sort(),
                     args.report_counts,
                 );
@@ -2993,6 +2997,10 @@ fn write_tblastx_outputs(
         .archive
         .as_ref()
         .map(crate::report::archive::ArchiveHandle::formats);
+    let outfmts: Vec<&[u8]> = (outputs.formats.iter())
+        .map(|format| format.outfmt)
+        .collect();
+    let by_other = other_answer::by_other(&outfmts);
     for (format_index, (format, &output_format)) in
         outputs.formats.iter_mut().zip(&output_formats).enumerate()
     {
@@ -3030,7 +3038,10 @@ fn write_tblastx_outputs(
         let received = receivers.received();
         let (mut stderr, later_lines) = receivers.stderr(
             &mut *outputs.diagnostics,
-            (output_format == report::TblastxOutputFormat::Archive, None),
+            (
+                output_format == report::TblastxOutputFormat::Archive,
+                by_other[format_index],
+            ),
             &shared_posts,
         );
         let mut warnings = (warning_lines.is_some()
@@ -3065,8 +3076,10 @@ fn write_tblastx_outputs(
             .with_title_decodes(Some(run.title_decodes));
             // The first format's writer also writes the texts of the subjects that the reports
             // read one by one (`TblastxReportRun::query_reads`), and so does a later format's
-            // that writes its own reads' texts (`QueryWarnings::writes_own_reads`).
-            match first.is_some() || warnings.writes_own_reads() {
+            // that writes its own reads' texts (`QueryWarnings::writes_own_reads`), unless its
+            // batches prefetch by the other answer (`other_answer`), which are not the first's.
+            let as_first = by_other[format_index].is_none() && warnings.writes_own_reads();
+            match first.is_some() || as_first {
                 true => warnings.with_subject_reads(run.query_reads),
                 false => warnings,
             }
@@ -4699,6 +4712,7 @@ fn batch_error_before_setup(
 /// header file that NCBI cannot read fails this batch, after the reports of the batches before
 /// (`done`, taken there); LOSAT's refusals come after them too
 /// (`BatchReports::write_before_refusal`), as the batch loop's `refused!` writes them. Returned:
+/// the batch's first read of a UTF8String header (`shared::Utf8Read`, its query in the call), and
 /// the posts of the batch's prefetch loads, also added to the posts before its first report, or
 /// LOSAT's refusal of them (`shared::TitlePosts`), which the batch loop writes where that
 /// prefetch does not stop. A part of `run_batch_loop`, whose length the function size limit caps.
@@ -4713,12 +4727,15 @@ fn read_batch_titles(
     done: &mut SearchedBatches,
     warnings: &mut [Posts],
     batch_warnings: &mut Posts,
-) -> Result<Result<Posts>> {
+) -> Result<(
+    Option<crate::algorithm::common::database::Utf8Read>,
+    Result<Posts>,
+)> {
     let refused = |outputs: &mut ReportOutputs<'_>,
                    done: &mut SearchedBatches,
                    warnings: &[Posts],
                    error: anyhow::Error|
-     -> Result<Result<Posts>> {
+     -> Result<_> {
         reports.write_before_refusal(outputs, std::mem::take(done), warnings)?;
         Err(error)
     };
@@ -4775,7 +4792,7 @@ fn read_batch_titles(
             if let Ok(loads) = &titled.loads {
                 warnings[start].append(loads);
             }
-            Ok(titled.loads)
+            Ok((read, titled.loads))
         }
         Err(error) => {
             use crate::blastinput::app::ErrorAfterBatchReports;
@@ -4948,24 +4965,19 @@ fn run_batch_loop(
         let input = if xml_scope { 0..input.end } else { input };
         crate::blastinput::query_batch::index_of_shown_records(&query_runs.input_records[input])
     };
-    // Whether the first format writes the texts of the subjects that a query's report reads one
-    // by one where it reads each (`ReportFormat::places_subject_reads`).
+    // The first format's report, whose fetches one by one the call makes
+    // (`database::QueryFetches`).
     let first_report = outputs
         .formats
         .first()
         .and_then(crate::api::local_blast::FormatOutput::report_format);
-    let places_reads =
-        first_report.is_some_and(crate::blastinput::app::ReportFormat::places_subject_reads);
     // The pairwise reports (outfmt 0 to 4) read the subjects that they show as their writers read
     // them (for the loads); the first format places the texts in the order of its reads.
     let pairwise = super::super::database::pairwise_reading(
-        &outputs.formats,
+        (outputs.formats.iter()).map(crate::api::local_blast::FormatOutput::report_format),
         args.formatting.report_sort(),
         args.report_counts,
     );
-    let pairwise_first = first_report
-        .and_then(crate::report::pairwise::PairwiseView::of)
-        .is_some();
     // Where a query's report of a batch whose prefetch is off ends the run at a subject whose
     // load throws, no report and no batch's prefetch after it loads anything
     // (`database::report_loads`).
@@ -4974,6 +4986,11 @@ fn run_batch_loop(
         outputs.other_outfmts,
         args.html_links.is_some(),
     ));
+    // The later formats that prefetch by the other answer than the first, each as its run alone.
+    let outfmts: Vec<&[u8]> = (outputs.formats.iter())
+        .map(|format| format.outfmt)
+        .collect();
+    let other_answers = other_answer::runs(&outfmts, args.html_links.is_some());
     // Whether the reports write the same where every load of a subject with a positive taxid throws
     // (`db_subject::unchanged_by_load_throws`).
     let reports_unchanged_by_load_throws =
@@ -5384,8 +5401,9 @@ fn run_batch_loop(
         // fetches, where the batch's prefetch is off (below), by query of the batch.
         let mut query_fetches: Vec<Vec<u8>> = Vec::new();
         let mut title_loads = Ok(Posts::default());
+        let mut utf8_read = None;
         if let ShownSubjects::Database { database, .. } = &subjects.shown {
-            title_loads = read_batch_titles(
+            (utf8_read, title_loads) = read_batch_titles(
                 args,
                 database,
                 (&mut batch, start, title_prefetch),
@@ -5611,123 +5629,35 @@ fn run_batch_loop(
                         // format's own (`Posts::first_format`).
                         warnings[start].first_format(&messages);
                     }
-                    if batch_read.one_by_one {
-                        // Without `taxdb.bti` the reports' fetches look nothing up, but a lookup that
-                        // reads a UTF8String header posts a warning (`load_read_texts`).
-                        if taxdb_found || database.db.scope_utf8_seen() {
-                            debug_assert!(ordered.is_sorted_by_key(|hsp| hsp.hit.q_idx));
-                            let stores = reports.stores.borrow();
-                            for query in 0..(end - start) as u32 {
-                                let from = ordered.partition_point(|hsp| hsp.hit.q_idx < query);
-                                let to = ordered.partition_point(|hsp| hsp.hit.q_idx <= query);
-                                let query_letters = query_records[start + query as usize].seq();
-                                let identities = |hsp: &TblastxHsp| {
-                                    super::super::database::hit_identities(
-                                        &stores,
-                                        hsp,
-                                        query_letters,
-                                        &query_code,
-                                        &db_code,
-                                    )
-                                };
-                                // The first HSP of each subject whose row reads it, in report order (a
-                                // subject's HSPs follow each other): the engine's identities are counted
-                                // only for `nident` alone, until one of the subject's rows reads it.
-                                // Not a subject that no report reaches after one whose load throws
-                                // (`HitLoads::reached`; `database::report_loads`, after the reports
-                                // before it).
-                                // The scope of the batch finds a reported subject as a query
-                                // (`report::query_bioseq::FoundShown`, by the run's searched query).
-                                let seen = reports.seen.borrow();
-                                let loads = super::super::database::report_loads(
-                                    (database, &run_loads, seen.numbered_from(start)),
-                                    &ordered[from..to],
-                                    &reports.titles.borrow(),
-                                    (pairwise, start, batch_read.prefetch_fails),
-                                    identities,
-                                );
-                                let shown: Vec<&TblastxHsp> = match rows {
-                                    SubjectFetch::Every => ordered[from..to]
-                                        .iter()
-                                        .filter(|hsp| loads.reached(hsp.hit.s_idx as usize))
-                                        .collect(),
-                                    SubjectFetch::Never => Vec::new(),
-                                    SubjectFetch::WithIdentities => {
-                                        let mut read = std::collections::HashSet::new();
-                                        ordered[from..to]
-                                            .iter()
-                                            .filter(|hsp| {
-                                                loads.reached(hsp.hit.s_idx as usize)
-                                                    && !read.contains(&hsp.hit.s_idx)
-                                                    && identities(hsp) > 0
-                                                    && read.insert(hsp.hit.s_idx)
-                                            })
-                                            .collect()
-                                    }
-                                };
-                                // The first format writes the texts where it reads each subject
-                                // (`ReportFormat::places_subject_reads`), else before the
-                                // report.
-                                query_fetches.push(if shown.is_empty() {
-                                    Vec::new()
-                                } else if places_reads {
-                                    let titles = reports.titles.borrow();
-                                    let ordinals = super::super::database::read_ordinals(
-                                        &shown,
-                                        &ordered[from..to],
-                                        &titles,
-                                        pairwise.filter(|_| pairwise_first),
-                                        &loads,
-                                        first_report.is_some_and(
-                                            crate::blastinput::app::ReportFormat::joins_adjacent_copies,
-                                        ),
-                                    );
-                                    let texts = super::super::database::subject_read_texts(
-                                        database,
-                                        (ordinals, &loads),
-                                        &titles,
-                                        row_lookups,
-                                    )?;
-                                    drop(titles);
-                                    let mut reads = reports.reads.borrow_mut();
-                                    let index = start + query as usize;
-                                    if reads.len() <= index {
-                                        reads.resize_with(index + 1, Vec::new);
-                                    }
-                                    reads[index] = texts;
-                                    Vec::new()
-                                } else {
-                                    // A subject that the scope finds as a query loads nothing
-                                    // (`HitLoads::found`).
-                                    super::super::database::prefetch_messages(
-                                        database,
-                                        shown.into_iter().filter(|hsp| {
-                                            !loads.found(0, hsp.hit.s_idx as usize)
-                                        }),
-                                        &reports.titles.borrow(),
-                                    )?
-                                });
-                                // Only a row whose subject a report loads looks a name up: a row
-                                // whose load throws keeps the names of the rows before (review 1 of
-                                // line DBID pfoff-2, H1).
-                                super::super::database::open_for_rows(
-                                    database,
-                                    row_lookups,
-                                    ordered[from..to]
-                                        .iter()
-                                        .filter(|hsp| loads.loaded(hsp.hit.s_idx as usize)),
-                                    &reports.titles.borrow(),
-                                )?;
-                            }
+                    // Without `taxdb.bti` the reports' fetches look nothing up, but a lookup that
+                    // reads a UTF8String header posts a warning (`load_read_texts`).
+                    if batch_read.one_by_one && (taxdb_found || database.db.scope_utf8_seen()) {
+                        // The scope of the batch finds a reported subject as a query
+                        // (`report::query_bioseq::FoundShown`, by the run's searched query).
+                        let seen = reports.seen.borrow();
+                        let (titles, stores) = (reports.titles.borrow(), reports.stores.borrow());
+                        let mut reads = reports.reads.borrow_mut();
+                        if reads.len() < end {
+                            reads.resize_with(end, Vec::new);
                         }
+                        query_fetches = super::super::database::QueryFetches::of(
+                            (database, &titles, &stores),
+                            (&run_loads, seen.numbered_from(start)),
+                            first_report,
+                            (rows, row_lookups, pairwise),
+                            (query_records, (&query_code, &db_code)),
+                        )
+                        .batch(
+                            ordered,
+                            start..end,
+                            batch_read.prefetch_fails,
+                            &mut reads[start..end],
+                        )?;
                     }
                     Ok(())
                 })() {
                     prefetch_failed!(batch_loads_error(start, error))
                 }
-                // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:176
-                // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
-                database.reset_scope();
             }
             // The prefetch did not stop: LOSAT's refusal of its loads (`read_batch_titles`).
             if let Err(refusal) = title_loads {
@@ -5743,6 +5673,36 @@ fn run_batch_loop(
                 warnings[start].write(&mut *outputs.diagnostics, args.archive.as_ref())?;
                 return Err(refusal);
             }
+            // The later formats that prefetch by the other answer (`other_answer`; none in a call of
+            // one format, the report stream's).
+            let read = {
+                let scope = || batch_scope(input_start..input_end);
+                let (titles, stores) = (reports.titles.borrow(), reports.stores.borrow());
+                let seen = reports.seen.borrow();
+                let reads = other_answer::BatchReads {
+                    args,
+                    database,
+                    titles: &titles,
+                    stores: &stores,
+                    outfmts: &outfmts,
+                    ordered,
+                    held: (&done.hits, &done.spans),
+                    seen: &seen,
+                    records: query_records,
+                    codes: (&query_code, &db_code),
+                };
+                let batch = database.answer_batch(
+                    (utf8_read.as_ref(), start..end),
+                    (&scope, seen.numbered_from(0)),
+                );
+                let warnings = &mut warnings[start..end];
+                other_answers.read_batch(&batch, &reads, &mut outputs.formats, warnings)
+            };
+            refused!(read);
+            // The end of the batch in the scope of every format's run, the call's and theirs.
+            // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:176
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+            database.reset_scope();
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:213-218 (the
         // BLAST XML report data of a query that NCBI formats: the matrix of its formatting table,
@@ -5880,14 +5840,17 @@ fn first_format_rows(outputs: &ReportOutputs<'_>) -> SubjectFetch {
     outputs
         .formats
         .first()
-        .map_or(SubjectFetch::Every, |format| {
-            match report::output_format(format.outfmt) {
-                report::TblastxOutputFormat::CustomTabular(spec) => {
-                    spec.subject_fetch(crate::blastinput::app::Program::Tblastx)
-                }
-                _ => SubjectFetch::Every,
-            }
-        })
+        .map_or(SubjectFetch::Every, |format| format_rows(format.outfmt))
+}
+
+/// [`first_format_rows`] of the format `outfmt`.
+fn format_rows(outfmt: &[u8]) -> SubjectFetch {
+    match report::output_format(outfmt) {
+        report::TblastxOutputFormat::CustomTabular(spec) => {
+            spec.subject_fetch(crate::blastinput::app::Program::Tblastx)
+        }
+        _ => SubjectFetch::Every,
+    }
 }
 
 /// NCBI's `CODON_LENGTH`: a query shorter than one codon has no frame of positive length.
@@ -6158,7 +6121,8 @@ impl BatchReports<'_> {
                         ),
                         // The pairwise reports' reads (as `run_batch_loop`'s).
                         super::super::database::pairwise_reading(
-                            &outputs.formats,
+                            (outputs.formats.iter())
+                                .map(crate::api::local_blast::FormatOutput::report_format),
                             self.args.formatting.report_sort(),
                             self.args.report_counts,
                         ),

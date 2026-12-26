@@ -123,6 +123,27 @@ impl TblastxDatabase {
         self.taxdb.reset_scope();
     }
 
+    /// The query batch `span`, whose search's first read of a UTF8String header is `utf8`
+    /// (`read_titles`), as the runs alone of another answer's formats read it (`AnswerBatch`).
+    pub(crate) fn answer_batch<'a>(
+        &'a self,
+        (utf8, span): (Option<&'a shared::Utf8Read>, std::ops::Range<usize>),
+        (scope, seen): (
+            &'a dyn Fn() -> crate::seqid::relation::QueryIndex,
+            crate::report::query_bioseq::FoundFrom<'a>,
+        ),
+    ) -> crate::algorithm::common::other_answer::AnswerBatch<'a> {
+        crate::algorithm::common::other_answer::AnswerBatch {
+            db: &self.db,
+            taxdb: &self.taxdb,
+            parsed_seqids: self.parsed_seqids(),
+            utf8,
+            span,
+            scope,
+            seen,
+        }
+    }
+
     /// Opens the nucleotide database `name` as NCBI's `CSearchDatabase` opens it
     /// (`common::database::open_database`). The total length is NCBI's `Int8`, which the engine
     /// holds as such (`SubjectSetNumbers::total`) on every target. The formatter's opening of each
@@ -1138,20 +1159,17 @@ pub(crate) fn after_throw<O: AsRef<[u8]>>(
     )
 }
 
-/// How the pairwise reports of the formats `formats` read each query's subjects, as the first
+/// How the pairwise reports of the formats `formats` (`None`: a value that NCBI refuses) read each query's subjects, as the first
 /// pairwise format's writer reads them (`PairwiseView::reading` of `-sorthits` and `-sorthsps`
 /// `sort` and the run's numbers `counts`; the formats of a run whose loads they make share one
 /// view's order, `FormatThrow::and`); `None` without one.
 pub(crate) fn pairwise_reading(
-    formats: &[crate::api::local_blast::FormatOutput<'_>],
+    formats: impl IntoIterator<Item = Option<crate::blastinput::app::ReportFormat>>,
     sort: crate::report::hit_sort::ReportSort,
     counts: crate::blastinput::report_counts::ReportCounts,
 ) -> Option<crate::report::pairwise::PairwiseReading> {
-    let view = formats.iter().find_map(|format| {
-        format
-            .report_format()
-            .and_then(crate::report::pairwise::PairwiseView::of)
-    })?;
+    let view =
+        (formats.into_iter().flatten()).find_map(crate::report::pairwise::PairwiseView::of)?;
     Some(view.reading(sort, counts.shown()))
 }
 
@@ -1207,6 +1225,169 @@ pub(crate) fn report_loads(
         |ordinal| titled_parsed(titles, ordinal),
         |_, subject| subjects[subject].iter().map(&identities).max().unwrap_or(0),
     )
+}
+
+/// The fetches of the query batches of a run of one format (the call's first, or a later format's
+/// run alone, `common::other_answer`) that reads the subjects one by one where a batch's prefetch
+/// is off or fails (`shared::BatchPrefetch::report_read`).
+pub(crate) struct QueryFetches<'a> {
+    pub(crate) database: &'a TblastxDatabase,
+    pub(crate) titles: &'a DatabaseTitles,
+    /// The reported sequences whose letters a report reads, for `identities`.
+    pub(crate) stores: &'a ReportedStores,
+    /// The run's record of the loads after a throw (`report_loads`).
+    pub(crate) run: &'a crate::report::db_subject::RunLoads,
+    /// The found subjects, numbered from the batch's first query (`report_loads`).
+    pub(crate) seen: crate::report::query_bioseq::FoundFrom<'a>,
+    /// Whether the format writes the texts where it reads each subject
+    /// (`ReportFormat::places_subject_reads`), else before the query's report.
+    pub(crate) places: bool,
+    /// Which rows of the format read the subjects' Bioseqs (`run_impl::format_rows`).
+    pub(crate) rows: SubjectFetch,
+    /// Which rows look a taxid up themselves.
+    pub(crate) row_lookups: shared::RowLookups,
+    /// How the run's pairwise reports read the subjects (`pairwise_reading`), for the loads.
+    pub(crate) pairwise: Option<crate::report::pairwise::PairwiseReading>,
+    /// Whether the format is a pairwise one, which places the texts in the order of its reads.
+    pub(crate) pairwise_first: bool,
+    /// Whether the format joins adjacent copies of one record into one `Hit`.
+    pub(crate) joins_copies: bool,
+    /// The call's searched queries, and the genetic codes of the queries and of the database.
+    pub(crate) records: &'a [FastaRecord],
+    pub(crate) codes: (
+        &'a crate::utils::genetic_code::GeneticCode,
+        &'a crate::utils::genetic_code::GeneticCode,
+    ),
+}
+
+impl<'a> QueryFetches<'a> {
+    /// The fetches whose places and joins are those of the format `report`.
+    pub(crate) fn of(
+        (database, titles, stores): (&'a TblastxDatabase, &'a DatabaseTitles, &'a ReportedStores),
+        (run, seen): (
+            &'a crate::report::db_subject::RunLoads,
+            crate::report::query_bioseq::FoundFrom<'a>,
+        ),
+        report: Option<crate::blastinput::app::ReportFormat>,
+        (rows, row_lookups, pairwise): (
+            SubjectFetch,
+            shared::RowLookups,
+            Option<crate::report::pairwise::PairwiseReading>,
+        ),
+        (records, codes): (
+            &'a [FastaRecord],
+            (
+                &'a crate::utils::genetic_code::GeneticCode,
+                &'a crate::utils::genetic_code::GeneticCode,
+            ),
+        ),
+    ) -> Self {
+        use crate::blastinput::app::ReportFormat;
+        QueryFetches {
+            database,
+            titles,
+            stores,
+            run,
+            seen,
+            places: report.is_some_and(ReportFormat::places_subject_reads),
+            rows,
+            row_lookups,
+            pairwise,
+            pairwise_first: report
+                .and_then(crate::report::pairwise::PairwiseView::of)
+                .is_some(),
+            joins_copies: report.is_some_and(ReportFormat::joins_adjacent_copies),
+            records,
+            codes,
+        }
+    }
+
+    /// The fetches of each query of the batch `queries` (in the call), whose hits are `ordered`
+    /// (in report order, its queries numbered from 0), where its reports load one by one, its
+    /// prefetch off or failed (`prefetch_fails`, after its posts): each query's report loads the
+    /// subjects that it shows (`report_loads`, after the reports before it in the run), with the
+    /// taxonomy texts of each first read placed by subject in `query_reads` (by query of the batch,
+    /// `places`) or returned for the query's warnings; then its rows may open the taxonomy database
+    /// (`open_for_rows`).
+    pub(crate) fn batch(
+        &self,
+        ordered: &[TblastxHsp],
+        queries: std::ops::Range<usize>,
+        prefetch_fails: bool,
+        query_reads: &mut [crate::report::query_warnings::QueryReads],
+    ) -> Result<Vec<Vec<u8>>> {
+        debug_assert!(ordered.is_sorted_by_key(|hsp| hsp.hit.q_idx));
+        let first = queries.start;
+        (0..queries.len())
+            .map(|query| {
+                let hits = query_hits(ordered, query..query + 1);
+                let query_letters = self.records[first + query].seq();
+                let identities = |hsp: &TblastxHsp| {
+                    let (query_code, db_code) = self.codes;
+                    hit_identities(self.stores, hsp, query_letters, query_code, db_code)
+                };
+                let loads = report_loads(
+                    (self.database, self.run, self.seen),
+                    hits,
+                    self.titles,
+                    (self.pairwise, first, prefetch_fails),
+                    identities,
+                );
+                // The first HSP of each subject whose row reads it, in report order (a subject's
+                // HSPs follow each other): the engine's identities are counted only for `nident`
+                // alone, until one of the subject's rows reads it. Not a subject that no report
+                // reaches after one whose load throws (`HitLoads::reached`; `report_loads`, after
+                // the reports before it).
+                let reached = hits
+                    .iter()
+                    .filter(|hsp| loads.reached(hsp.hit.s_idx as usize));
+                let shown: Vec<&TblastxHsp> = match self.rows {
+                    SubjectFetch::Every => reached.collect(),
+                    SubjectFetch::Never => Vec::new(),
+                    SubjectFetch::WithIdentities => {
+                        let mut read = std::collections::HashSet::new();
+                        reached
+                            .filter(|hsp| {
+                                !read.contains(&hsp.hit.s_idx)
+                                    && identities(hsp) > 0
+                                    && read.insert(hsp.hit.s_idx)
+                            })
+                            .collect()
+                    }
+                };
+                let mut messages = Vec::new();
+                if !shown.is_empty() && self.places {
+                    let ordinals = read_ordinals(
+                        &shown,
+                        hits,
+                        self.titles,
+                        self.pairwise.filter(|_| self.pairwise_first),
+                        &loads,
+                        self.joins_copies,
+                    );
+                    query_reads[query] = subject_read_texts(
+                        self.database,
+                        (ordinals, &loads),
+                        self.titles,
+                        self.row_lookups,
+                    )?;
+                } else if !shown.is_empty() {
+                    // A subject that the scope finds as a query loads nothing (`HitLoads::found`).
+                    let loaded = shown
+                        .into_iter()
+                        .filter(|hsp| !loads.found(0, hsp.hit.s_idx as usize));
+                    messages = prefetch_messages(self.database, loaded, self.titles)?;
+                }
+                // Only a row whose subject a report loads looks a name up: a row whose load throws
+                // keeps the names of the rows before (review 1 of line DBID pfoff-2, H1).
+                let opening = hits
+                    .iter()
+                    .filter(|hsp| loads.loaded(hsp.hit.s_idx as usize));
+                open_for_rows(self.database, self.row_lookups, opening, self.titles)?;
+                Ok(messages)
+            })
+            .collect()
+    }
 }
 
 /// The Seq-aligns of the hits `ordered` (in report order) that NCBI's prefetch counts against

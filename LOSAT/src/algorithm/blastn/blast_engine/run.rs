@@ -10561,8 +10561,7 @@ fn run_in_pool(
         outputs.other_outfmts,
         args.html_links.is_some(),
     ));
-    let other_answers =
-        other_answer::OtherAnswerRuns::new(&output_formats, args.html_links.is_some());
+    let other_answers = other_answer::runs(&output_formats, args.html_links.is_some());
     // The `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT
     // item X7-6): resolved at each batch once a read met one (`SubjectFindRun`), none else.
     let mut subject_finds = SubjectFindRun::default();
@@ -11494,21 +11493,22 @@ fn run_in_pool(
             }
             // The later formats that prefetch by the other answer (the report stream takes none).
             if !args.hits_only {
-                let read = other_answer::AnswerBatch {
+                let batch = database.answer_batch(
+                    (utf8_read.as_ref(), start..end),
+                    (&scope, query_bioseqs.numbered_from(0)),
+                );
+                let reads = other_answer::BatchReads {
                     args: &args,
                     database,
                     titles: &titles,
-                    utf8: utf8_read.as_ref(),
-                    span: start..end,
+                    output_formats: &output_formats,
                     hit_lists: &batch_hit_lists,
                     held: (&hit_lists, &batch_spans),
                     placements: (batch_placements, batch_placements_first),
-                    scope: &scope,
-                    seen: query_bioseqs.numbered_from(0),
                 };
                 let warnings = batch_warnings_slice!();
                 if let Err(error) =
-                    other_answers.read_batch(&read, &output_formats, &mut outputs.formats, warnings)
+                    other_answers.read_batch(&batch, &reads, &mut outputs.formats, warnings)
                 {
                     fail_batch!(error);
                 }

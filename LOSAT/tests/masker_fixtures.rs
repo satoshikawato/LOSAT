@@ -1609,7 +1609,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "Failed SOCK_gethostbyname",
-        losat_err: "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+        losat_err: "a Seq-align id whose database sequence NCBI BLAST+'s scope does not get by that id (an empty Bioseq handle), for which NCBI BLAST+ then asks NCBI's servers",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -1617,7 +1617,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "Failed SOCK_gethostbyname",
-        losat_err: "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+        losat_err: "a Seq-align id whose database sequence NCBI BLAST+'s scope does not get by that id (an empty Bioseq handle), for which NCBI BLAST+ then asks NCBI's servers",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -1625,7 +1625,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "Failed SOCK_gethostbyname",
-        losat_err: "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+        losat_err: "a Seq-align id whose database sequence NCBI BLAST+'s scope does not get by that id (an empty Bioseq handle), for which NCBI BLAST+ then asks NCBI's servers",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -1633,7 +1633,7 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "Failed SOCK_gethostbyname",
-        losat_err: "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+        losat_err: "a Seq-align id whose database sequence NCBI BLAST+'s scope does not get by that id (an empty Bioseq handle), for which NCBI BLAST+ then asks NCBI's servers",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -2948,6 +2948,17 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_status: 139,
         ncbi_err: "",
         losat_err: "a one-hit ungapped alignment of length 0 among the alignments shown",
+    },
+    // Line DBID item pdbblank: the pdb blank chain `pdb|1ABC|`, whose lookup gives `pdb|1ABC|A`
+    // first, leaves NCBI's scope an empty Bioseq handle, after which blast_formatter's GenBank
+    // loader asks NCBI's servers for the id (a GetRecords request; here it fails, exit 255).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12i_pv4_0",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "GetRecords(pdb|1ABC| )",
+        losat_err: "for which NCBI BLAST+ then asks NCBI's servers",
     },
 ];
 

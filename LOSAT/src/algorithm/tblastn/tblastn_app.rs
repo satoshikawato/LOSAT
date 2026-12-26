@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use std::io::Write;
 
 use super::args::{search_settings, ResolvedTblastnArgs, SearchSettings, TblastnArgs};
-use super::database::{prefetch_queries, CallReads, TblastnDatabase};
+use super::database::{prefetch_queries, CallReads, RunPrefetch, TblastnDatabase};
 use super::stage_d_pipeline::{
     run_local_for_report_threads, LocalStageDProfile, SubjectSetNumbers,
 };
@@ -2007,7 +2007,7 @@ struct FoundCheck<'a> {
     scopes: Option<&'a crate::blastinput::query_batch::QueryScopes>,
     /// What the reports of the run's formats show of the reported sequences, made once by the run
     /// at its `PRE_FETCH_SEQS_LIMIT` (`database::RunPrefetch`).
-    prefetch: super::database::RunPrefetch,
+    prefetch: RunPrefetch,
     /// `-query_loc`.
     ranged: bool,
     pssm: Option<&'a crate::algorithm::pssm_search::PsiSearch>,
@@ -2999,7 +2999,7 @@ fn search(
         // NCBI's fetches with `check_oid_exclusion` of the redo and the traceback, one check for
         // the search's batches (`database::fetch_excluded`), and their reads of headers.
         // The first format, whose prefetch each batch asks, at the run's limit (`RunPrefetch`).
-        let prefetch = super::database::RunPrefetch::of(&outputs.formats);
+        let prefetch = RunPrefetch::of(&outputs.formats, resolved.formatting.report_sort());
         let reads = CallReads::of(database, prefetch, || query_input.batches(batch_size));
         // Graduated 2026-10-22 (was LOSAT_X_TBNSSIDE, LOSAT_X_TBNBATCH): the batches of the
         // loop below searched ahead (`x_search_batches`), each with its range; `None` when there

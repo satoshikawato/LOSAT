@@ -2256,7 +2256,7 @@ impl<'a> DatabaseHeading<'a> {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1952-1981
     /// The heading of a subject with parsed Seq-ids as `parsed` makes it, or `Skipped` with its
     /// Seq-align id where its load throws (`thrown`, `x_pairwise_par::QuerySections::thrown`) or
-    /// its scope gets no Bioseq (`ParsedSubject::scope_finds_none`: the alignment's handle throws
+    /// its scope gets no Bioseq (`ParsedSubject::empty_handle`: the alignment's handle throws
     /// before any heading starts, so that none counts in the ranks of the headings after it).
     fn loaded(
         subject: &'a crate::report::db_subject::ParsedSubject,
@@ -2264,7 +2264,7 @@ impl<'a> DatabaseHeading<'a> {
         hsps: usize,
         thrown: bool,
     ) -> Self {
-        if thrown || subject.scope_finds_none() {
+        if thrown || subject.empty_handle() {
             return DatabaseHeading::Skipped(subject.skipped_id());
         }
         Self::parsed(subject, gapped, hsps)
@@ -4372,7 +4372,7 @@ struct BlastpSections<'a> {
 /// a database record, `joins`) are the hit's subject, one Bioseq for NCBI's scope, but for
 /// `-subject` records, each its own (`db_subject::joins_in_hit`); `is_query`
 /// tells the subject that is the query's own Bioseq. A subject whose Bioseq NCBI's scope does not
-/// get (`parsed`, by subject index: `ParsedSubject::scope_finds_none`) is left out, and counted
+/// get (`parsed`, by subject index: `ParsedSubject::empty_handle`) is left out, and counted
 /// among the first `num_alignments`. A subject whose load gives the Bioseq that another subject
 /// loads as its own (`loads`, `HitLoads::anchored_row`) puts its HSPs in that subject's row
 /// (`CAlnMix` tells its sequences apart by Bioseq handle), or in the row of the hit that shows
@@ -6255,13 +6255,13 @@ impl SortColumnValues {
 /// The subject of `s_idx` among `parsed` when it has parsed Seq-ids (not a `-subject` record shown
 /// as one without `-parse_deflines`, `ParsedSubject::shown_as_record`).
 /// Whether NCBI's scope gets no Bioseq for subject `s_idx` of a report whose subjects with parsed
-/// Seq-ids are `parsed` (by subject index; `ParsedSubject::scope_finds_none`).
+/// Seq-ids are `parsed` (by subject index; `ParsedSubject::empty_handle`).
 fn finds_no_bioseq(
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     s_idx: u32,
 ) -> bool {
     parsed_subject(parsed, s_idx)
-        .is_some_and(crate::report::db_subject::ParsedSubject::scope_finds_none)
+        .is_some_and(crate::report::db_subject::ParsedSubject::empty_handle)
 }
 
 /// The call's query of the hits of `group` (one query's), read from its first subject's first

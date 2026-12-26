@@ -373,38 +373,41 @@ fn the_same_record_with_other_taxids_is_shown_apart_by_the_reports_of_taxids_onl
 
 #[test]
 fn a_seq_align_id_of_any_kind_is_left_to_the_lookup() {
-    // tests/db_search/ids/make_look_fasta.py (line DBID N2b): `None`, NCBI's formatters find the
-    // sequence itself; else the text of the refusal.
+    // tests/db_search/ids/make_look_fasta.py (line DBID N2b): `Ok(None)`, NCBI's formatters find
+    // the sequence itself; `Ok(Some(n))`, the lookup gives database sequence n first, which NCBI's
+    // data loader does not keep for the id: the Bioseq handle is empty and every report writes
+    // it (line DBID item pdbblank, which supersedes the refusal of line RG-KB item 12i); else
+    // the text of the refusal.
     let cwd = empty_cwd("any_kind");
     let other = |n: u32| format!("lookup gives database sequence {n} first");
     let none = "formatters do not find the sequence".to_string();
     for (name, ordinal, want) in [
-        ("ids/plook_v5", 1, None),
-        ("ids/plook_v5", 2, None),
-        ("ids/plook_v5", 3, None),
-        ("ids/plook_v5", 4, Some(none.clone())),
-        ("ids/plook_v5", 5, None),
-        ("ids/plook_v5", 6, Some(other(5))),
-        ("ids/plook_v5", 8, Some(other(7))),
-        ("ids/plook_v5", 9, None),
-        ("ids/plook_v5", 10, None),
-        ("ids/plook_v5", 11, Some(other(4))),
-        ("ids/plook_v5", 12, Some(none.clone())),
-        ("ids/plook_v5", 13, None),
-        ("ids/plook_v4", 1, Some(none.clone())),
-        ("ids/plook_v4", 2, Some(none.clone())),
-        ("ids/plook_v4", 3, None),
-        ("ids/plook_v4", 4, Some(none.clone())),
-        ("ids/plook_v4", 5, Some(other(6))),
-        ("ids/plook_v4", 9, None),
-        ("ids/plook_v4", 11, Some(other(4))),
-        ("ids/plook_v4", 12, Some(none.clone())),
-        ("ids/plook_vz", 16, None),
-        ("ids/pshare_v5", 1, None),
+        ("ids/plook_v5", 1, Ok(None)),
+        ("ids/plook_v5", 2, Ok(None)),
+        ("ids/plook_v5", 3, Ok(None)),
+        ("ids/plook_v5", 4, Err(none.clone())),
+        ("ids/plook_v5", 5, Ok(None)),
+        ("ids/plook_v5", 6, Ok(Some(5))),
+        ("ids/plook_v5", 8, Ok(Some(7))),
+        ("ids/plook_v5", 9, Ok(None)),
+        ("ids/plook_v5", 10, Ok(None)),
+        ("ids/plook_v5", 11, Ok(Some(4))),
+        ("ids/plook_v5", 12, Err(none.clone())),
+        ("ids/plook_v5", 13, Ok(None)),
+        ("ids/plook_v4", 1, Err(none.clone())),
+        ("ids/plook_v4", 2, Err(none.clone())),
+        ("ids/plook_v4", 3, Ok(None)),
+        ("ids/plook_v4", 4, Err(none.clone())),
+        ("ids/plook_v4", 5, Ok(Some(6))),
+        ("ids/plook_v4", 9, Ok(None)),
+        ("ids/plook_v4", 11, Ok(Some(4))),
+        ("ids/plook_v4", 12, Err(none.clone())),
+        ("ids/plook_vz", 16, Ok(None)),
+        ("ids/pshare_v5", 1, Ok(None)),
         (
             "ids/pshare_v5",
             2,
-            Some("whose lookup in the database throws on the id itself".to_string()),
+            Err("whose lookup in the database throws on the id itself".to_string()),
         ),
     ] {
         let db = db_search(name, None, &cwd);
@@ -418,11 +421,17 @@ fn a_seq_align_id_of_any_kind_is_left_to_the_lookup() {
             subject.fetched(false, crate::report::db_subject::HitLoad::Loaded),
             want,
         ) {
-            (Ok(()), None) => {}
-            (Err(error), Some(text)) => {
+            (Ok(()), Ok(None)) => assert!(!subject.empty_handle(), "{name} {ordinal}"),
+            (Ok(()), Ok(Some(n))) => assert!(
+                subject.scope_finds_none_of_other()
+                    && subject.empty_handle_cause().contains(&other(n)),
+                "{name} {ordinal}: {}",
+                subject.empty_handle_cause()
+            ),
+            (Err(error), Err(text)) => {
                 assert!(error.contains(&text), "{name} {ordinal}: {error}")
             }
-            (got, _) => panic!("{name} {ordinal}: {got:?}"),
+            (got, want) => panic!("{name} {ordinal}: {got:?}, want {want:?}"),
         }
     }
     // Another sequence holds the Seq-align id (review 1 of N2b; ids that differ in case alone,
@@ -2247,18 +2256,21 @@ fn a_stored_ordinal_id_of_another_number_is_not_fetched() {
     // find no sequence or another one.
     let cwd = empty_cwd("stored_ordinal_id");
     // `Ok(true)`: read as a sequence without parsed Seq-ids; `Ok(false)`: a parsed subject
-    // that the reports fetch; `Err(id)`: refused, with its Seq-align id.
+    // that the reports fetch; `Err((id, false))`: refused, with its Seq-align id; `Err((id,
+    // true))`: the lookup of its Seq-align id gives another sequence first, which NCBI's data
+    // loader does not keep for the id (`pord_v5` 4: sequence 1, `gb|FFF00007.1|`), an empty
+    // Bioseq handle that the reports write (line DBID item pdbblank).
     for (name, ordinal, want) in [
         ("ids/pord_v5", 0, Ok(false)),
         ("ids/pord_v5", 2, Ok(true)),
-        ("ids/pord_v5", 3, Err("gnl|BL_ORD_ID|6")),
-        ("ids/pord_v5", 4, Err("gnl|BL_ORD_ID|1")),
+        ("ids/pord_v5", 3, Err(("gnl|BL_ORD_ID|6", false))),
+        ("ids/pord_v5", 4, Err(("gnl|BL_ORD_ID|1", true))),
         ("ids/pord_v4", 2, Ok(true)),
-        ("ids/pord_v4", 3, Err("gnl|BL_ORD_ID|6")),
-        ("ids/pord_vx", 3, Err("gnl|BL_ORD_ID|6")),
+        ("ids/pord_v4", 3, Err(("gnl|BL_ORD_ID|6", false))),
+        ("ids/pord_vx", 3, Err(("gnl|BL_ORD_ID|6", false))),
         ("ids/pord_vx", 5, Ok(false)),
         ("ids/pord_vx", 6, Ok(true)),
-        ("ids/pord_vx", 7, Err("gnl|BL_ORD_ID|12")),
+        ("ids/pord_vx", 7, Err(("gnl|BL_ORD_ID|12", false))),
     ] {
         let db = db_search(name, None, &cwd);
         let headers = HeaderReader::new(&db, false);
@@ -2272,7 +2284,18 @@ fn a_stored_ordinal_id_of_another_number_is_not_fetched() {
                     "{name} {ordinal}"
                 )
             }
-            (ReportedHeader::Parsed(subject), Err(id)) => {
+            (ReportedHeader::Parsed(subject), Err((id, true))) => {
+                assert!(
+                    subject
+                        .fetched(false, crate::report::db_subject::HitLoad::Loaded)
+                        .is_ok()
+                        && subject.scope_finds_none_of_other()
+                        && subject.alignment_fasta() == id.as_bytes(),
+                    "{name} {ordinal}: {}",
+                    subject.empty_handle_cause()
+                )
+            }
+            (ReportedHeader::Parsed(subject), Err((id, false))) => {
                 let error = subject
                     .fetched(false, crate::report::db_subject::HitLoad::Loaded)
                     .unwrap_err();
@@ -4590,6 +4613,61 @@ fn a_load_that_may_not_be_made_is_refused_where_it_would_post_the_utf8_warning()
         "BLASTN"
     )
     .is_ok());
+}
+
+/// `asks_first` (line DBID item pdbblank, review 10 S1): which load of unknown place may write a
+/// text of the taxonomy database, by what the loads surely before it asked. The states are those of
+/// tests/db_search/kb12i/make_pv9.py, whose rows `db.kb12i.blastp.pv9*` hold n0, o and o2.
+#[test]
+fn a_load_asks_first_what_no_load_before_it_asked() {
+    use crate::report::query_warnings::ReadLoad;
+    let run = TaxdbRun::default();
+    // A load in `volume` that looks a positive taxid up or not, and the offset error's or not.
+    let load = |volume: u32, looks_up: bool, offset: bool| ReadLoad {
+        volume,
+        looks_up,
+        offset,
+        scope_utf8: false,
+        ..ReadLoad::of_scope_utf8(run.ledger())
+    };
+    let nothing = load(0, false, false);
+    let (taxid, taxid_1) = (load(0, true, false), load(1, true, false));
+    let (last, last_1) = (load(0, true, true), load(1, true, true));
+    let cwd = empty_cwd("asks_first");
+    // tm_cache151: no volume where another taxid takes the slot of the offset error's taxid.
+    let taxdb = variant("offset_last_past_end");
+    let db = db_search("tm_cache151", Some(&taxdb), &cwd);
+    assert!(run.cache_collision(&db).is_none());
+    for (state, load, before, want) in [
+        ("a load without a taxid", &nothing, &[][..], false),
+        ("nothing before", &taxid, &[], true),
+        (
+            "n0: the load before asks nothing",
+            &taxid,
+            &[&nothing],
+            true,
+        ),
+        (
+            "n: the database is open",
+            &taxid,
+            &[&nothing, &taxid],
+            false,
+        ),
+        ("open by another volume's load", &taxid_1, &[&taxid], false),
+        ("o1: the offset taxid first", &last, &[&taxid], true),
+        ("o: the offset taxid again", &last, &[&last], false),
+        ("o2: in another volume", &last_1, &[&last], true),
+        ("in both volumes before", &last_1, &[&last, &last_1], false),
+    ] {
+        assert_eq!(asks_first(&db, &run, load, before), want, "{state}");
+    }
+    // tm_cache150: the volume holds taxid 150 of the same slot, so a load before does not answer
+    // for the offset error's taxid; it does for the opening.
+    let db = db_search("tm_cache150", Some(&taxdb), &cwd);
+    let run = TaxdbRun::default();
+    assert!(run.cache_collision(&db).is_some());
+    assert!(asks_first(&db, &run, &last, &[&last]));
+    assert!(!asks_first(&db, &run, &taxid, &[&last]));
 }
 
 /// NCBI's `CATCH_ALL` takes the `CEofException` of a record that ends before its read enters

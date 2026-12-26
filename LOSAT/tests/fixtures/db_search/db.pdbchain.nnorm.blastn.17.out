@@ -1,0 +1,9 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:Query_1	LN:301
+@PG	ID:0	VN:2.17.0+	CL:/home/kawato/micromamba/bin/blastn -db tests/db_search/pdbchain/pdbnnorm -query tests/db_search/pdbchain/q_pdb1ab1_straddle.fna -outfmt 17 -num_threads 1 	PN:blastn
+1AB9_A	0	Query_1	1	255	150H301M209H	*	0	0	*	*	AS:i:301	EV:f:2.43348e-162	NM:i:0	PI:f:100.00	BS:f:556.962
+1AB8_È	0	Query_1	1	255	150H301M	*	0	0	*	*	AS:i:301	EV:f:2.43348e-162	NM:i:0	PI:f:100.00	BS:f:556.962
+1AB7_A	0	Query_1	1	255	150H301M	*	0	0	*	*	AS:i:301	EV:f:2.43348e-162	NM:i:0	PI:f:100.00	BS:f:556.962
+1ab6_A	0	Query_1	1	255	150H301M	*	0	0	*	*	AS:i:301	EV:f:2.43348e-162	NM:i:0	PI:f:100.00	BS:f:556.962
+1ABB_A	0	Query_1	1	255	150H301M209H	*	0	0	*	*	AS:i:292	EV:f:2.45076e-157	NM:i:0	PI:f:99.00	BS:f:540.342
+1ABA_A	0	Query_1	4	255	153H298M209H	*	0	0	*	*	AS:i:298	EV:f:1.13219e-160	NM:i:0	PI:f:100.00	BS:f:551.422

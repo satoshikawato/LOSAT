@@ -359,6 +359,120 @@ fn the_default_mode_sorts_a_querys_records_stably_by_start_then_evalue() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:179-235
+// A subject whose Bioseq handle is empty (`SamKey::Empty`, line DBID item pdbblank; the key that
+// `database_reference` gives only where the scope finds no query's Bioseq): as the target,
+// no clip after its range (NCBI reads no `GetBioseqLength`) and, with `SQ`, an `N` for each letter
+// of its range; as the reference (`SR`), NCBI's `@SQ` line reads the length of the empty handle
+// (a null pointer exception): LOSAT refuses there, after the records before it.
+#[test]
+fn a_subject_with_an_empty_handle_has_no_back_clip_n_letters_and_stops_as_a_reference() {
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::ObjectId;
+    use crate::seqid::ParsedSeqId;
+    let ops = [GapEditOp::Sub(10)];
+    let blank = crate::report::db_subject::ParsedSubject::no_bioseq(ParsedSeqId::Local(
+        ObjectId::Str(b"blank".to_vec()),
+    ));
+    assert!(blank.empty_handle());
+    let oids = crate::seqdb::OidMap::unrestricted();
+    let (_, key) = database_reference(Some(&blank), None, oids, 4);
+    assert!(
+        matches!(key, SamKey::Empty(EmptyHandle { subject, oid })
+            if std::ptr::eq(subject, &blank) && oid == oids.oid(4)),
+        "{key:?}"
+    );
+    let empty = SamSequence {
+        key,
+        ..subject_seq(1, "Subject_2")
+    };
+    // The scope finds a query's Bioseq for the id: that Bioseq is the reference, not empty.
+    let query_ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+        vec![db_id("gb|AB000002.3|")],
+        crate::report::archive::bioseq::SeqLocStrand::Unknown,
+    );
+    let found = crate::report::shown_bioseq::FoundBioseq::of_query(
+        crate::report::query_bioseq::QueryRecordRef {
+            believed: Some(&query_ids),
+            local_id: "Query_1",
+            title: b"q",
+            length: 8,
+            letters: b"ACGTACGT",
+            source: None,
+        },
+        false,
+    )
+    .expect("a query Bioseq");
+    let (_, key) = database_reference(Some(&blank), Some(&found), oids, 4);
+    assert!(matches!(key, SamKey::Found { .. }), "{key:?}");
+    // A sequence that the scope gets keeps its own key.
+    let plain = crate::report::db_subject::ParsedSubject::new(DeflineSet {
+        deflines: vec![BlastDefline {
+            ids: vec![db_id("gb|AB000003.1|")],
+            ..BlastDefline::default()
+        }],
+        utf8: false,
+    })
+    .unwrap();
+    assert!(!plain.empty_handle());
+    let (_, key) = database_reference(Some(&plain), None, oids, 4);
+    assert!(matches!(key, SamKey::Own(4)), "{key:?}");
+    let subjects = [subject_seq(0, "Subject_1"), empty];
+    let hsps = [
+        hsp((0, 10), (5, 15), 1, 10, &ops),
+        HspRecord {
+            subject: 1,
+            ..hsp((20, 30), (5, 15), 1, 10, &ops)
+        },
+    ];
+    let records = |spec: &str| {
+        let mut document = SamDocument::new(SamSpec::parse(spec), "2.17.0+", None);
+        let added = document.query(
+            &run_record(),
+            &query_seq(0, "Query_1"),
+            &subjects,
+            &hsps,
+            &mut Fixed,
+        );
+        let mut out = Vec::new();
+        document.finish(&mut out).unwrap();
+        (added, String::from_utf8(out).unwrap())
+    };
+    let (added, text) = records("SQ");
+    added.unwrap();
+    let rows: Vec<Vec<&str>> = text
+        .lines()
+        .filter(|line| !line.starts_with('@'))
+        .map(|line| line.split('\t').collect())
+        .collect();
+    // The subject that the scope gets: both clips; the empty handle: the front clip only.
+    assert_eq!((rows[0][0], rows[0][5]), ("Subject_1", "5H10M85H"));
+    assert_eq!((rows[1][0], rows[1][5]), ("Subject_2", "5H10M"));
+    assert!(
+        rows[0][9].len() == 10 && !rows[0][9].contains('N'),
+        "{text}"
+    );
+    assert_eq!(rows[1][9], "NNNNNNNNNN");
+    // `SR`: the first record's reference is listed and its record kept, then the stop.
+    let (added, text) = records("SR");
+    let error = added.unwrap_err().to_string();
+    assert!(
+        error.contains("at the @SQ line of the subject as a SAM reference (SR)"),
+        "{error}"
+    );
+    assert!(
+        error.starts_with("database sequence 4 has the Seq-align id lcl|blank"),
+        "{error}"
+    );
+    assert!(text.contains("@SQ\tSN:Subject_1\tLN:100\n"), "{text}");
+    assert!(!text.contains("Subject_2"), "{text}");
+    assert_eq!(
+        text.lines().filter(|line| !line.starts_with('@')).count(),
+        1,
+        "{text}"
+    );
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:445-452
 // (`AddSequence` drops a reference it has): one `@SQ` per reference of the whole run, in order of
 // first appearance, whichever call adds it.
@@ -972,7 +1086,7 @@ fn db_id(text: &str) -> ParsedSeqId {
 }
 
 /// An `SR` reference named by `id`, told apart in `@SQ` by its length `length`.
-fn reference<'a>(length: SubjectPos, id: SeqId<'a>, key: SamKey) -> SamSequence<'a> {
+fn reference<'a>(length: SubjectPos, id: SeqId<'a>, key: SamKey<'a>) -> SamSequence<'a> {
     SamSequence {
         record: SamId::Subject(SubjectRecord {
             id,

@@ -1294,6 +1294,8 @@ const FAILED_LOOKUP_UNSET_TAXID: &str = "NCBI BLAST+ prints an uninitialised sta
 /// `row_stop_refusal`).
 const FAILED_LOOKUP_EMPTY_HANDLE_SEQ: &str = "NCBI BLAST+ stops with an alignment exception (exit 255) when reading the subject's sequence in its row";
 
+const EMPTY_HANDLE_REFERENCE_NULL_POINTER: &str = "NCBI BLAST+ stops with a null pointer exception (exit 255) at the @SQ line of the subject as a SAM reference (SR), which reads the length of the subject's Bioseq that its load did not give, and reports the addresses of its own binary";
+
 const FAILED_LOOKUP_EMPTY_HANDLE_FRAME: &str = "NCBI BLAST+ stops with a null pointer exception (exit 255) when reading the minus-strand subject frame in its row";
 
 /// The reason of `failed_lookup_stop` for the `sallacc` of a subject with a definition line
@@ -1338,6 +1340,9 @@ pub enum RowRefusal {
     /// The null pointer of `sallacc` at a definition line without a Seq-id
     /// (`LookupFailure::lineless`).
     LinelessAccession,
+    /// The null pointer of the `@SQ` line of a SAM reference (`SR`) whose Bioseq handle is
+    /// empty (`report::sam::EmptyHandle`).
+    EmptyHandleReference,
 }
 
 impl RowRefusal {
@@ -1348,6 +1353,7 @@ impl RowRefusal {
             Self::UnsetTaxId => FAILED_LOOKUP_UNSET_TAXID,
             Self::EmptyHandleFrame => FAILED_LOOKUP_EMPTY_HANDLE_FRAME,
             Self::LinelessAccession => LINELESS_ACCESSION_NULL_POINTER,
+            Self::EmptyHandleReference => EMPTY_HANDLE_REFERENCE_NULL_POINTER,
         }
     }
 }
@@ -1518,9 +1524,10 @@ pub fn failed_database_subject(
             },
             crate::wording::quoted_ncbi_message(exception.get_msg())
         ),
-        (None, Some(subject)) if subject.scope_finds_none() => format!(
-            "database sequence {oid} has the Seq-align id {}, by which NCBI BLAST+'s scope gets no Bioseq (its data loader looks up the id with the PDB chain of the id's handle, which no stored id holds)",
-            String::from_utf8_lossy(&subject.alignment_fasta())
+        (None, Some(subject)) if subject.empty_handle() => format!(
+            "database sequence {oid} has the Seq-align id {}, {}",
+            String::from_utf8_lossy(&subject.alignment_fasta()),
+            subject.empty_handle_cause()
         ),
         (None, _) if lineless => format!(
             "database sequence {oid} has a definition line without a Seq-id (a hand-edited database)"
@@ -1945,7 +1952,7 @@ pub struct FailedLookup<'a> {
     /// (tabular.cpp:546-556: each line's list is pushed as it is made).
     pub all_ids: Option<&'a [DeflineIds]>,
     /// Whether the scope's Bioseq handle of the subject is empty (a database sequence whose
-    /// Bioseq NCBI's scope does not get, `report::db_subject::ParsedSubject::scope_finds_none`):
+    /// Bioseq NCBI's scope does not get, `report::db_subject::ParsedSubject::empty_handle`):
     /// `SetSubjectId` throws (`subject_id`), and `GetBioseqLength` where no field of it is asked
     /// (`LookupFailure::length`).
     pub empty_handle: bool,

@@ -2205,10 +2205,14 @@ pub(super) fn read_titles(
 
 /// What the reports `output_formats` show of a reported sequence with parsed Seq-ids
 /// (`reported_subjects`); outfmt 13 to 16 and the tabular reports of taxonomy fields write its
-/// taxids; the first format's batches prefetch the subjects. It reads `PRE_FETCH_SEQS_LIMIT` once
+/// taxids; the first format's batches prefetch the subjects; a pairwise report sorts the hits by
+/// the run's `sort` (`ParsedShown::sorted_pairwise`). It reads `PRE_FETCH_SEQS_LIMIT` once
 /// (`shared::prefetch_seqs_limit`); the run makes it once and hands it to its batches
 /// (`ReportSubjects::parsed`; review 3 of line RG-KB item 9b-2, R3-L2).
-pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown {
+pub(super) fn parsed_shown(
+    output_formats: &[BlastnOutputFormat],
+    sort: crate::report::hit_sort::ReportSort,
+) -> ParsedShown {
     let pairwise = output_formats.iter().any(|format| format.is_pairwise());
     let limit = shared::prefetch_seqs_limit();
     let prefetch = prefetch_format(output_formats);
@@ -2224,6 +2228,7 @@ pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown
             .iter()
             .any(|format| format.tabular_reads_subject()),
         pairwise,
+        sorted_pairwise: pairwise && sort.sorts_hits(),
         structured: output_formats
             .iter()
             .any(|format| format.is_structured_xml()),
@@ -3134,9 +3139,23 @@ pub(super) fn reported_subjects(
         shared::keep_source(&mut sources, rank, ordinals.len(), source);
     }
     if shown.joined && !parsed.is_empty() {
-        for (query, hit_list) in hit_lists.iter().enumerate() {
-            let Some(hit_list) = hit_list else {
+        let subject = |rank: usize| Some((ordinals[rank], parsed[rank].as_deref()?));
+        for (query, listed) in hit_lists.iter().enumerate() {
+            let Some(hit_list) = listed else {
                 continue;
+            };
+            // Where a pairwise report sorts the hits, their order as its writer reads them (the
+            // loads' `pairwise_read_order`, as `hit_loads` above takes it).
+            let sorted = || -> Result<_> {
+                Ok(pairwise.filter(|_| shown.sorted_pairwise).map(|reading| {
+                    pairwise_read_order(
+                        std::slice::from_ref(listed),
+                        |_| placements.offset(query),
+                        !gapped,
+                        reading,
+                        |rank| parsed.get(rank as usize).and_then(Option::as_deref),
+                    )
+                }))
             };
             shared::refuse_joined_hits(
                 first_query + query,
@@ -3144,10 +3163,9 @@ pub(super) fn reported_subjects(
                     .hsplist_array
                     .iter()
                     .filter(|hsp_list| !hsp_list.hsps.is_empty())
-                    .map(|hsp_list| {
-                        let rank = hsp_list.oid as usize;
-                        Some((ordinals[rank], parsed[rank].as_deref()?))
-                    }),
+                    .map(|hsp_list| hsp_list.oid as usize),
+                subject,
+                sorted,
                 db.oid_map(),
                 database.program,
             )?;

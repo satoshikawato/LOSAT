@@ -4938,10 +4938,11 @@ impl ListedTitles<'_> {
     /// `shared::PrefetchQueries::after_xml_reports`). `ranks`: the reported subjects of a BLASTP
     /// batch; psiblast's whole traceback hit lists (`check_prefetched_traceback`), which NCBI's
     /// prefetch reads as BLASTP's reads its batch's subjects: every one that no query of the
-    /// batch's scope takes the place of.
+    /// batch's scope takes the place of. `loads`: what the batch's prefetch gives for them in the
+    /// run's one walk (`shared::PrefetchSubject::given`).
     pub(super) fn batch_prefetch(
         &self,
-        database: &BlastpDatabase,
+        (database, loads): (&BlastpDatabase, &HitLoads),
         before: impl IntoIterator<Item = (usize, usize)>,
         ranks: impl IntoIterator<Item = usize>,
         queries: &shared::PrefetchQueries<'_>,
@@ -4952,7 +4953,10 @@ impl ListedTitles<'_> {
             before
                 .into_iter()
                 .map(|(batch, rank)| (batch, self.prefetch_subject(rank))),
-            ranks.into_iter().map(|rank| self.prefetch_subject(rank)),
+            ranks.into_iter().map(|rank| {
+                self.prefetch_subject(rank)
+                    .given(loads, (queries.batch, rank))
+            }),
             self.program,
             &queries.with_warning(self.prefetch_warning),
         )
@@ -6056,11 +6060,14 @@ impl ListedTitles<'_> {
     /// 6, 7, 13 to 16; `ParsedSubject::fetched`), two of them that follow each
     /// other in a hit list with matching Seq-align ids where outfmt 0, 5 or 13 to 16 is written,
     /// but for copies of one record, which those reports show in one hit (`joined`,
-    /// `shared::refuse_joined_hits`), and a word of a title made from the taxids that a table
+    /// `shared::refuse_joined_hits`; where a pairwise report, outfmt 0 to 4, sorts the hits with
+    /// `-sorthits` 1 to 4, `sorted` gives a query's hits in that order, by rank, asked only for a
+    /// hit list that holds an empty handle, and an empty handle that the sort puts next to a hit
+    /// whose Seq-align id matches is refused too), and a
+    /// word of a title made from the taxids that a table
     /// prints (`words`, `ParsedSubject::check_printed_word`). `reads`: what the formats that
     /// read a subject's Bioseq write of it (`report::db_subject::BioseqReads`: its taxids or
-    /// their names, 13 to 16, a table of taxonomy fields and the organism report; a subject whose
-    /// handle is empty, every one but the organism report).
+    /// their names, 13 to 16, a table of taxonomy fields and the organism report).
     /// `hit_lists` are in the order of the reports. `loads`: what the reports do at each
     /// subject's `Hit` (`hit_loads`, the one answer: a `Hit` that throws, a subject that no
     /// report loads, one for which NCBI's places give another sequence); `domain`: by rank
@@ -6079,6 +6086,7 @@ impl ListedTitles<'_> {
         hit_lists: &[Option<BlastpHitList>],
         fetched: bool,
         joined: bool,
+        sorted: &dyn Fn(usize) -> Option<crate::report::db_subject::PairwiseReads>,
         reads: crate::report::db_subject::BioseqReads,
         (loads, domain): (
             &HitLoads,
@@ -6201,11 +6209,14 @@ impl ListedTitles<'_> {
                 let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
                 shared::refuse_joined_hits(
                     query,
-                    hit_list.hsplist_array[..count].iter().map(|hsp_list| {
-                        let rank = hsp_list.oid as usize;
+                    hit_list.hsplist_array[..count]
+                        .iter()
+                        .map(|hsp_list| hsp_list.oid as usize),
+                    |rank| {
                         self.parsed_subject(rank)
                             .map(|subject| (self.listed.ordinals[rank], subject))
-                    }),
+                    },
+                    || Ok(sorted(query)),
                     self.oids,
                     self.program,
                 )?;

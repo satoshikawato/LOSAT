@@ -4301,7 +4301,12 @@ fn check_found_queries(
             }),
             database.oid_map(),
             &queries,
-            super::super::database::parsed_shown(&formats, prefetch_format, reports.prefetch_limit),
+            super::super::database::parsed_shown(
+                &formats,
+                prefetch_format,
+                reports.prefetch_limit,
+                reports.args.formatting.report_sort(),
+            ),
             &mut reports.seen.borrow_mut(),
             &run,
             database.program,
@@ -6141,6 +6146,7 @@ impl BatchReports<'_> {
                     &formats,
                     prefetch_format,
                     self.prefetch_limit,
+                    self.args.formatting.report_sort(),
                 );
                 // The queries of each batch (`done.spans`, in the numbering of `hits`), whose
                 // prefetch decides the subjects that only the prefetch reads; the hits' engine

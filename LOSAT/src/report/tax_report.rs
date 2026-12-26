@@ -365,7 +365,7 @@ pub trait TaxSubjects {
     /// (`db_subject::HitLoads::thrown`), or at every load where a file of the taxonomy database
     /// does not open and the load looks a positive taxid up
     /// (`SubjectTable::with_loads_that_throw`), or gives an empty handle (a database sequence
-    /// whose Bioseq the scope does not get, `ParsedSubject::scope_finds_none`, also where the
+    /// whose Bioseq the scope does not get, `ParsedSubject::empty_handle`, also where the
     /// lookup gives another sequence first, `ParsedSubject::scope_finds_none_of_other`): the
     /// report leaves its HSPs out (`organism_report`).
     fn throws(&self, _subject: usize) -> bool {
@@ -689,9 +689,9 @@ impl TaxSubjects for SubjectTable<'_> {
             || self
                 .loads
                 .is_some_and(|loads| loads.thrown(subject).is_some())
-            || self.parsed(subject).is_some_and(|parsed| {
-                parsed.scope_finds_none() || parsed.scope_finds_none_of_other()
-            })
+            || self
+                .parsed(subject)
+                .is_some_and(crate::report::db_subject::ParsedSubject::empty_handle)
     }
 
     fn meets_lineless_line(&self, subject: usize) -> bool {

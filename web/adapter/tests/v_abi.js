@@ -13,8 +13,9 @@
 // and the IDs that the response shows for the records are the first two columns of outfmt 6.
 //
 // The searches come from web/adapter/tools/v_abi_cases.py; where a frozen SHA-256
-// exists (Gate A, the Stage G matrix, NCBI's fixtures) the match is recorded as well, for a
-// search with `"frozen_prefix"` after the frozen path prefix is put back (`toFrozen`). A
+// exists (Gate A, the Stage G matrix, NCBI's fixtures) the output must match it as well, for a
+// search with `"frozen_prefix"` after the frozen path prefix is put back (`toFrozen`): every search
+// runs, the results are written, and one that differs then ends the process with status 1. A
 // search marked `"expect": "failure"` must fail in the CLI's run of the argv's own -outfmt (its
 // `"outfmt"`, else outfmt 0) and in the ABI with the same error, and stream 3 then the error must
 // be that run's standard error, byte for byte (abi_v2.md §5, §7; line WQA's sweep, D3 review,
@@ -2923,6 +2924,7 @@ async function main() {
   const frozen = results.flatMap((row) => Object.entries(row.frozen).map(([format, same]) => ({ ...row, format, same })));
   const differing = [...new Set(frozen.filter((row) => !row.same).map((row) => `${row.cases.join(",")} outfmt ${row.format}`))];
   console.log(`${results.length} runs matched the native CLI; frozen hashes: ${frozen.length - frozen.filter((row) => !row.same).length}/${frozen.length} equal${differing.length ? `, differing: ${differing.join("; ")}` : ""}`);
+  if (differing.length) process.exitCode = 1;
   fs.rmSync(scratch, { recursive: true, force: true });
 }
 

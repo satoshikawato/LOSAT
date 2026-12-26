@@ -31,6 +31,15 @@ If it does, the NCBI C/C++ reference (file path and line numbers) and the fixtur
 
 <!-- The tier that ran (quick, standard or full; skill `losat-gates`), the commit it ran on, and each check with its result. -->
 
+## Review record
+
+<!--
+Required when the pull request changes `.github/`; otherwise write "Does not change .github/". After a review by someone
+other than the author has no finding left open, write this line outside the comment, with the reviewed commit:
+Review record: <full SHA of the reviewed commit>, 0 open findings
+Then run the failed jobs again: `gh run rerun <run> --failed` (CONTRIBUTING.md, "Branches and auto-merge").
+-->
+
 ## Changelog fragment
 
 - [ ] `changelog.d/<branch name, with / written as ->.md` is added and `python3 scripts/changelog_fragments.py check` passes.

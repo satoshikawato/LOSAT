@@ -78,6 +78,27 @@ for another PR. Run it before the push as CI does,
 `python3 -I LOSAT/tests/check_decision_fragments.py --root . --base "$(git merge-base HEAD origin/dev)" --pr <PR number>`;
 without `--base` it checks only the fragments' names and form.
 
+## Review record of a change of `.github/`
+
+A PR that changes `.github/` needs this line in its body (Owner, 2026-12-26), or `review record` and
+with it `rust` fails, on a draft too:
+
+```text
+Review record: <full SHA of the reviewed commit>, 0 open findings
+```
+
+1. Have the change reviewed by an agent that did not write it, and fix every finding. A fix gets a
+   review too: the record names the last commit that was reviewed.
+2. Put the line into the body (`gh pr edit <n> --body-file <file>`), outside comments and code blocks.
+   Never write it before the review has ended, or for a commit that was not reviewed.
+3. When the `CI` run of the head has ended, `gh run rerun <run id> --failed` repeats `review record`
+   and `rust` only. Then hand the PR to the Owner.
+
+A push that leaves the PR's change of `.github/` as it was reviewed keeps the record (other files, a
+merge of `origin/dev` that touches none of the PR's `.github/` files). Any other needs a review and a
+new line; the last line counts. The rules are in `LOSAT/tests/check_review_record.py`; it can be run
+from a branch: `python3 -I LOSAT/tests/check_review_record.py --repo satoshikawato/LOSAT --pr <n>`.
+
 ## Watch CI
 
 - `ci.yml` (`rust`, `fast output regressions`) runs on every PR; `web.yml` runs its jobs on a PR that is

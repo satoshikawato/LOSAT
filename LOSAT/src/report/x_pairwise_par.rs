@@ -556,10 +556,10 @@ impl<'h> QueryGroup<'h> {
     /// that `joins(a, b)` does not join, where the HSPs `hits` (as [`Self::read_order`] takes them,
     /// with their values `scores`) are grouped, sorted and joined as [`Self::read_order`] groups,
     /// sorts and joins them (`sort_group`, the one answer to which hits the sort joins); the first
-    /// error of `apart`. Of those, only the pairs whose first hit is one of the first `joining.hits` hits
-    /// are asked: NCBI's description table takes the Seq-aligns after its last line's into that
-    /// line while their ids match, and a hit of several copies is one line. Nothing is read (or
-    /// allocated) where the sort sorts nothing.
+    /// error of `apart`. Of those, only the pairs whose first hit is one of the first
+    /// `joining.hits` hits are asked: NCBI's description table takes the Seq-aligns after its last
+    /// line's into that line while their ids match, and a hit of several copies is one line.
+    /// Nothing is read (or allocated) where the sort sorts nothing.
     pub(crate) fn sorted_neighbours<T, E>(
         hits: impl IntoIterator<Item = (u32, T)>,
         scores: impl Fn(&T) -> super::hit_sort::HspScores,

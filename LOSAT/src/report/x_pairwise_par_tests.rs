@@ -661,10 +661,10 @@ fn copies_that_the_sort_puts_next_to_each_other_are_one_hit() {
 // NCBI's pairwise reports; LOSAT refuses them (`common::database::refuse_sorted_joined_hits`).
 // The check asks `apart` of the own subjects of each two hits that the writer's sort
 // (`sort_group`) puts next to each other and does not join, and of no others, and stops at its
-// first refusal; it reads nothing where nothing is sorted. Of the pairs, it asks those whose first
-// hit is within the hits that show what is joined in them (`JoiningSort::hits`). `-sorthsps` (outfmt 0 only) orders the
-// HSPs of each hit, so outfmt 0 and outfmt 1 to 4 of one run can ask of other subjects: each sort
-// is checked (`PairwiseReading::sorts`).
+// first refusal; it reads nothing where nothing is sorted. Of the pairs, it asks those whose
+// first hit is within the hits that show what is joined in them (`JoiningSort::hits`).
+// `-sorthsps` (outfmt 0 only) orders the HSPs of each hit, so outfmt 0 and outfmt 1 to 4 of one
+// run can ask of other subjects: each sort is checked (`PairwiseReading::sorts`).
 #[test]
 fn the_check_of_the_sort_asks_each_two_hits_that_it_puts_next_to_each_other() {
     use super::super::hit_sort::{HspScores, ReportSort};

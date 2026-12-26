@@ -585,8 +585,6 @@ impl TranslatedRpsSearch {
                 x_drop_gapped_bits: x_drops.gapped,
                 x_drop_final_bits: x_drops.final_,
                 gap_trigger_bits: x_drops.gap_trigger,
-                // The engine searches each frame whole (no query is refused for its length).
-                chunks_queries: false,
                 options: &self.search,
                 program: PROGRAM,
             };

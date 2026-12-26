@@ -1,0 +1,42 @@
+name: SW14 platform probe
+on:
+  push:
+    branches: [probe/sw14-platform]
+permissions:
+  contents: read
+jobs:
+  windows:
+    name: ${{ matrix.id }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {id: windows-n1, ref: '', threads: 1}
+          - {id: windows-n4, ref: '', threads: 4}
+    runs-on: windows-2025
+    timeout-minutes: 300
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: probe
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tree
+          ref: ${{ matrix.ref }}
+      - run: git config --show-origin --get-all core.autocrlf; cd tree && git log -1 --format=%H && git ls-files --eol LOSAT/src | awk '{print $1, $2, $3}' | sort | uniq -c
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: 1.92.0
+      - run: cd tree/LOSAT && cargo build --release --bin losat --locked
+      - run: bash probe/probe/cr.sh "$PWD/tree/LOSAT/target/release/losat.exe"
+      - name: rows
+        run: cd tree && bash ../probe/probe/rows.sh python "$PWD/LOSAT/target/release/losat.exe" ../out ${{ matrix.threads }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: probe-${{ matrix.id }}
+          path: out/
+          retention-days: 5

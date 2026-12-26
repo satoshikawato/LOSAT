@@ -1864,8 +1864,7 @@ impl SubjectFound {
     /// fails the call or the format alone.
     fn check(
         &self,
-        range: std::ops::Range<usize>,
-        queries: &[FastaRecord],
+        (range, queries): (std::ops::Range<usize>, &[FastaRecord]),
         batch_results: &[super::stage_d_results::KappaResultHitList],
         (scopes, outputs): (
             &Option<crate::blastinput::query_batch::QueryScopes>,
@@ -3260,8 +3259,7 @@ fn search(
             } else if let Some(found) = subject_found.as_ref() {
                 // `-subject` (`SubjectFound::check`): its refusal stops the run at this batch.
                 if let Err(error) = found.check(
-                    range.clone(),
-                    queries,
+                    (range.clone(), queries),
                     &batch_results,
                     (&batches.query_scopes, &mut *outputs),
                     (input_records, &query_input.skipped, batch_input.clone()),

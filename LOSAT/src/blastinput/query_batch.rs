@@ -1431,11 +1431,14 @@ impl SubjectFinds {
             let ids = subject.bioseq_ids();
             let met = match scope.collision(ids, "subject") {
                 Collision::Differs { id } => id,
+                // The repeat is of a batch that the scope does not hold yet (the read before the
+                // search met it): a query that the id matches weakly is found as any other.
+                Collision::Shared(_) if found.is_some_and(|find| find.found.weak()) => 0,
                 // The record repeats a query: another query that its id matches weakly may be what
                 // the first lookup took, before the repeat was read.
                 Collision::Shared(_) => {
                     // By either id: the repeat holds both.
-                    let weak = found.filter(|find| !find.found.weak()).and_then(|_| {
+                    let weak = found.and_then(|_| {
                         let own = queries.found_weakly(keys).map(|found| (found, true));
                         let (found, own) =
                             own.or_else(|| Some((queries.display_found_weakly(keys)?, false)))?;
@@ -3545,6 +3548,14 @@ impl QueryScopes {
         span.start..batch.end.min(span.end)
     }
 
+    /// The number of records that the run's scope holds at the report of the searched query `query`
+    /// (those of `read_span_of`, the skipped ones too): the same after later batches are added,
+    /// where the span of the last batch added has no end yet.
+    pub(crate) fn read_records_of(&self, query: usize) -> usize {
+        let next = (self.batch_firsts).partition_point(|&(first, _)| first <= query);
+        (self.batch_firsts.get(next)).map_or(self.input_records, |&(_, record)| record)
+    }
+
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057, 1769-1785
     /// What a lookup of the id with the own keys `own` and the weak keys `weak` takes at the report
     /// of the searched query `query`, of the records that the run's scope holds then (those of
@@ -3553,8 +3564,7 @@ impl QueryScopes {
     /// also where the caller holds none of those queries' records.
     pub(crate) fn taken_at(&self, query: usize, own: &[u64], weak: &[u64]) -> Option<bool> {
         let finds = self.of_query(query);
-        let next = (self.batch_firsts).partition_point(|&(first, _)| first <= query);
-        let end = (self.batch_firsts.get(next)).map_or(usize::MAX, |&(_, record)| record);
+        let end = self.read_records_of(query);
         let held = |keys| finds.first_holder(keys).is_some_and(|first| first < end);
         held(own).then_some(false).or(held(weak).then_some(true))
     }

@@ -7400,6 +7400,18 @@ fn a_description_line_beyond_the_count_looks_nothing_up() {
     assert_eq!(Described::of((0, 0), 1, 0, false), Described::No);
 }
 
+// Line RG-XT item qloc-ownid, review RVQLK M3: a query that repeats the record, in a batch that the
+// scope does not hold yet though the read met it, does not hide the query that the record's id
+// matches weakly in this batch (NCBI BLAST+ 2.17.0 tblastx: probe `twx_skip` of h/lead137/RVQLK).
+#[test]
+fn a_repeat_of_a_later_batch_hides_no_weak_find() {
+    let program = (crate::blastinput::app::Program::Tblastx, "TBLASTX");
+    let pair = ("gb|KCW91004|", "=gb|KCW91004| ; gb|KCW91004.1|");
+    let finds = resolve_subject_finds(pair, vec![FoundWriter::Table(None)], program).unwrap();
+    assert_eq!(finds.finds(), &[4]);
+    assert!(matches!(finds.check_name(4), Some(Named::Record(_))));
+}
+
 /// The resolution of a batch's `-subject` record 4 (`SubjectFinds::resolve`) for a pair of the
 /// probe's cells, `(subject ids, query ids)`, the run's `writers` and `program`. The subjects
 /// after the first, separated by a space, are other `-subject` records of the scope (not resolved);
@@ -7440,10 +7452,14 @@ fn resolve_subject_finds_with(
     // The queries, separated by a space; those after a `/` are a later batch's (a leading `/`:
     // a call after others of one run, which holds none of the run's first batch); those
     // before a `;`, the queries of the calls before, which the run's scope holds and the
-    // call's does not.
+    // call's does not (a leading `=`: one that repeats the first subject).
     let (before, query_ids) = query_ids.split_once(" ; ").unwrap_or(("", query_ids));
     for ids in before.split(' ').filter(|ids| !ids.is_empty()) {
-        scope.add_record(&believed(ids).ids, mark(b"MKV"), "query");
+        let (ids, letters) = match ids.strip_prefix('=') {
+            Some(ids) => (ids, b"MKW"),
+            None => (ids, b"MKV"),
+        };
+        scope.add_record(&believed(ids).ids, mark(letters), "query");
     }
     let first = query_ids
         .split(' ')

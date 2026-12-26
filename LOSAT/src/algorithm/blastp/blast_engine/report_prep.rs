@@ -2104,7 +2104,6 @@ pub(super) fn prefetch_reported_subjects(
                                             )
                                         }),
                                         |rank| titles.parsed_subject(rank),
-                                        // In the scope of the query's batch.
                                         hit_loads.in_report(query),
                                         joins_copies,
                                         ends_on_throw,

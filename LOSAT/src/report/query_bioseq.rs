@@ -318,8 +318,8 @@ pub struct FoundShown {
     /// reads on in its holders, so that a run keeps one reading of its queries, not one a batch.
     read_span: Option<std::ops::Range<usize>>,
     /// What the lookups of `-subject` records' display ids found ([`FoundShown::read_pick`]), by the
-    /// id's first own key and the end of the queries read by then: what a scope of whole batches
-    /// finds does not change.
+    /// id's first own key and the number of records read by then
+    /// (`QueryScopes::read_records_of`): what a scope of whole batches finds does not change.
     read_picks: rustc_hash::FxHashMap<(u64, usize), Option<ReadPick>>,
 }
 
@@ -1229,10 +1229,8 @@ impl FoundShown {
         if twin && !lookups.iter().any(took_other) {
             return Ok(());
         }
-        let [pick, sure] = lookups.map(|of| {
-            let span = scopes.read_span_of(of);
-            self.read_pick((display, keys), span, (scopes, query), run)
-        });
+        let [pick, sure] =
+            lookups.map(|of| self.read_pick((display, keys), of, (scopes, query), run));
         let (pick, sure) = (pick?, sure?);
         let took_another = pick.is_none_or(|pick| pick.weak);
         if pick != sure
@@ -1255,8 +1253,8 @@ impl FoundShown {
     }
 
     /// The query that the lookup of the display id `id` of a `-subject` record (of the reported keys
-    /// `keys`) takes among the queries of `span`, those that the scope holds after a whole
-    /// batch (`QueryScopes::read_span_of`): the first added of several; `None` where none holds
+    /// `keys`) takes at the report of the searched query `of`, among the queries that the scope
+    /// holds then (`QueryScopes::read_span_of`): the first added of several; `None` where none holds
     /// the id. `scopes` and the searched query whose batch the caller `run` reads: a span that
     /// ends there reads on in the holders of the batches before ([`FoundShown::read_span`]), one
     /// that ends before is read for this lookup alone. Each lookup once ([`FoundShown::read_picks`]).
@@ -1267,12 +1265,14 @@ impl FoundShown {
             &crate::seqid::model::ParsedSeqId,
             &crate::seqid::relation::ReportedKeys,
         ),
-        span: std::ops::Range<usize>,
+        of: usize,
         (scopes, query): (&crate::blastinput::query_batch::QueryScopes, usize),
         run: &SeenRun<'_, '_>,
     ) -> Result<Option<ReadPick>, NotNoted> {
         use crate::seqid::relation::Found;
-        let at = keys.display.first().map(|&key| (key, span.end));
+        let span = scopes.read_span_of(of);
+        let read = scopes.read_records_of(of);
+        let at = keys.display.first().map(|&key| (key, read));
         if let Some(pick) = at.and_then(|at| self.read_picks.get(&at)) {
             return Ok(*pick);
         }

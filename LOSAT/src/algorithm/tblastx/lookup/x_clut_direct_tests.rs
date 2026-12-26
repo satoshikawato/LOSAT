@@ -3481,7 +3481,7 @@ fn a_refused_allocation_ends_the_serial_and_bucket_builds_out_of_memory() {
 }
 
 // Item X-wasmcell of line RG-X: with an allocator that maps no first room (WebAssembly's,
-// `X_TEST_UNMAPPED`), BLASTX's chunks (`XBucketChunks::open`) grow from their first chunk, and a
+// `X_TEST_UNMAPPED`), BLASTX's chunks (`XBxChunkStore::open`) grow from their first chunk, and a
 // build in waves grows its hits by each later wave's (`x_buckets_waves`); where the allocator
 // refuses that growth, the build ends `OutOfMemory`. The limit is the growth's own size: one byte
 // above it the same build is the count-and-fill table, so that the refused allocation is of exactly
@@ -3767,7 +3767,7 @@ fn a_refused_record_stops_its_run() {
 // Item X-wasmcell of line RG-X: BLASTX's chunks that the allocator refused a chunk's room (with
 // an allocator that maps no first room, `X_TEST_UNMAPPED`: the arena holds one chunk when made)
 // write their later appends over the last entry of the arena's first chunk
-// (`XBucketChunks::void_entry`), so that the neighbour loops test no refusal: no append panics or
+// (`XBxChunkStore::void_entry`), so that the neighbour loops test no refusal: no append panics or
 // allocates, each bucket's count stays as at the refusal (a piece's counts, `count`, never fall),
 // and `total` counts every append. Mutations caught: `void_entry` at a chunk's first entry (the
 // counts fall), `open` allocating (the capacity grows), `new` without the floor (the arena's room).
@@ -3777,23 +3777,23 @@ fn refused_chunks_write_over_their_first_chunk() {
     let buckets = 4;
     let cell = |b: u32, i: u32| (b << X_BUCKET_SHIFT) | (i % 7);
     let mut chunks = XBucketChunks::new(buckets);
-    assert!(!chunks.refused);
+    assert!(!chunks.store.refused);
     assert_eq!(
-        chunks.arena.capacity(),
+        chunks.store.arena.capacity(),
         X_BX_CHUNK as usize,
         "a chunk's room"
     );
     for i in 0..X_BX_CHUNK {
         chunks.one(cell(0, i));
     }
-    assert!(!chunks.refused);
+    assert!(!chunks.store.refused);
     let counts: Vec<u32> = (0..buckets).map(|b| chunks.count(b)).collect();
     assert_eq!(counts, [X_BX_CHUNK, 0, 0, 0]);
     for i in 0..500u32 {
         chunks.one(cell(i % buckets as u32, i));
-        assert!(chunks.refused, "the second chunk's room is refused");
+        assert!(chunks.store.refused, "the second chunk's room is refused");
         assert_eq!(
-            chunks.arena.capacity(),
+            chunks.store.arena.capacity(),
             X_BX_CHUNK as usize,
             "no allocation"
         );
@@ -3803,4 +3803,97 @@ fn refused_chunks_write_over_their_first_chunk() {
         );
     }
     assert_eq!(chunks.total, X_BX_CHUNK as usize + 500);
+}
+
+// Item BX-W2 of line RG-X: each bucket's entries are its appends in order (`for_each`, `take` in
+// pieces, `count`, `counts_into`) and `total` counts them, whichever of a call's appends opens a
+// chunk and wherever the arena moves: it starts at a chunk's room on the heap (`X_TEST_UNMAPPED`)
+// and is moved by hand after every 500 query offsets, with no spare room. Mutations caught: an
+// entry written at its bucket's index before the next (`next_entry` keeping `at`), the cell not
+// masked to its index in its bucket, `high` read once per chunks instead of per call, `total`
+// adding one per call, `take` or `for_each` reading another bucket's chunk.
+#[test]
+fn appends_land_in_their_buckets_in_order_as_the_arena_moves() {
+    let _unmapped = XRefusingHere::new(usize::MAX, true);
+    let buckets = 300usize;
+    let mask = (1u32 << X_BUCKET_SHIFT) - 1;
+    let mut chunks = XBucketChunks::new(buckets);
+    assert_eq!(
+        chunks.store.arena.capacity(),
+        X_BX_CHUNK as usize,
+        "a chunk's room on the heap"
+    );
+    let mut want: Vec<Vec<u32>> = vec![Vec::new(); buckets];
+    let mut seed = 0x9E37_79B9u32;
+    let mut rand = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed
+    };
+    let (mut moved, mut grew) = (0, 0);
+    let put = |want: &mut Vec<Vec<u32>>, high: u32, cell: u32| {
+        want[(cell >> X_BUCKET_SHIFT) as usize].push(high | (cell & mask));
+    };
+    for offset in 0..8000u32 {
+        let high = offset << 16;
+        chunks.high = high;
+        let base = chunks.store.arena.as_ptr();
+        let partial = rand() % ((buckets as u32 - 1) << X_BUCKET_SHIFT);
+        match rand() % 3 {
+            0 => {
+                let cell = rand() % ((buckets as u32) << X_BUCKET_SHIFT);
+                chunks.one(cell);
+                put(&mut want, high, cell);
+            }
+            1 => {
+                let last: Vec<u32> = (0..rand() % 40).map(|_| rand() % (mask + 1)).collect();
+                chunks.many(partial, &last);
+                for &letter in &last {
+                    put(&mut want, high, partial + letter);
+                }
+            }
+            _ => {
+                let scale = 1 + rand() % 40;
+                let codes: Vec<u8> = (0..rand() % 40).map(|_| (rand() % 24) as u8).collect();
+                chunks.many_coded(partial, scale, &codes);
+                for &code in &codes {
+                    put(&mut want, high, partial + u32::from(code) * scale);
+                }
+            }
+        }
+        grew += usize::from(chunks.store.arena.as_ptr() != base);
+        if offset % 500 == 499 {
+            let copy = chunks.store.arena.clone();
+            assert_ne!(copy.as_ptr(), chunks.store.arena.as_ptr());
+            chunks.store.arena = copy;
+            moved += 1;
+        }
+    }
+    assert!(!chunks.store.refused);
+    assert_eq!(moved, 16);
+    assert!(grew > 0, "the arena grew in place only");
+    assert_eq!(chunks.total, want.iter().map(Vec::len).sum::<usize>());
+    let mut counts = Vec::new();
+    chunks.counts_into(&mut counts);
+    for (b, want) in want.iter().enumerate() {
+        assert!(
+            want.len() > 2 * X_BX_CHUNK as usize,
+            "bucket {b}: a few chunks"
+        );
+        assert_eq!(chunks.count(b) as usize, want.len(), "bucket {b}");
+        assert_eq!(counts[b] as usize, want.len(), "bucket {b}");
+        let mut got = Vec::new();
+        chunks.for_each(b, |entry| got.push(entry));
+        assert_eq!(&got, want, "bucket {b}: for_each");
+        got.clear();
+        let mut cursor = (u32::MAX, 0);
+        let mut left = want.len() as u32;
+        while left != 0 {
+            let n = (1 + rand() % 100).min(left);
+            chunks.take(b, &mut cursor, n, |entry| got.push(entry));
+            left -= n;
+        }
+        assert_eq!(&got, want, "bucket {b}: take");
+    }
 }

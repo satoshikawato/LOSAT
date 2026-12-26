@@ -2188,6 +2188,25 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "www.ncbi.nlm.nih.gov",
         losat_err: "a subject id that names no -subject Bioseq of the request, or several",
     },
+    // The second Seq-align of a hit, `gb|AB000013.1|`, whose id matches the first one's,
+    // `gb|AB000013|`: the database holds version 2 alone, so NCBI asks its servers for it; without
+    // the prefetch, which asks for every id first, only the hit's own reads do.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_dbv_5",
+        kind: "NotInDatabase",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "is not in the database",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_dbv_15",
+        kind: "NotInDatabase",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "is not in the database",
+    },
     // A discontinuous Seq-align (Disc-seg) past the subjects of the description table
     // (`-num_descriptions 0`): only NCBI's alignment display reads it, and shows it.
     RefusedRow {

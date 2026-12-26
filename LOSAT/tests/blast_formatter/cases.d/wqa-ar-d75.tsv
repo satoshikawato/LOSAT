@@ -105,3 +105,6 @@ d75_sra3_5	-archive in/d75_sra3.asn -outfmt 5
 d75_sra3_15	-archive in/d75_sra3.asn -outfmt 15
 d75_sra3r_5	-archive in/d75_sra3r.asn -outfmt 5
 d75_sra3r_15	-archive in/d75_sra3r.asn -outfmt 15
+# Rows d75_dbv_* (line WQA-AR item D75, review round 8 of PR #2182, H2, frozen by ad-WQA-AR-64, 2026-12-26; the conditions of the rows above, but unshare -rn): in/d75_dbv.asn is in/db_h1g2.asn with the subjects of the two Seq-aligns `gb|AB000013|` and `gb|AB000013.1|`, which match; the databases hold `gb|AB000013.2|` alone, so the second one finds nothing and NCBI asks its servers (REFUSED_ROWS). NCBI writes its HSP without letters.
+d75_dbv_5	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_dbv.asn -outfmt 5
+d75_dbv_15	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_dbv.asn -outfmt 15

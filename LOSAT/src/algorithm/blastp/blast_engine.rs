@@ -14058,7 +14058,13 @@ fn search_call<'a>(
         x_listed_lean,
     )?;
     let reads = database::CallTitles::new(database, &query_batches);
-    let listed_titles = reads.titles(listed_subjects.as_ref(), &hit_lists, x_listed_lean)?;
+    let mut listed_titles = reads.titles(listed_subjects.as_ref(), &hit_lists, x_listed_lean)?;
+    let domain_side = args.delta.as_deref().and_then(DeltaRun::scope_domain);
+    if let (Some(titles), Some(side), Some(database)) =
+        (listed_titles.as_mut(), domain_side.as_deref(), database)
+    {
+        titles.note_domain_loads((side.database(), database));
+    }
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:152-172
     // NCBI's search reads the Seq-align ids of its results (above), and posts its warning of a
     // UTF8String header there: where the call's reader messages came before it

@@ -1039,6 +1039,7 @@ fn sorthits_widens_the_identity_column_and_refuses_an_identity_outside_int() {
             ),
             None,
             &crate::report::db_subject::HitLoads::default(),
+            0,
             None,
         )
         .map(|()| String::from_utf8(out).unwrap())

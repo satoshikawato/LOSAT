@@ -3801,7 +3801,9 @@ pub(crate) fn check(
     };
     // A later batch's query that outfmt 5's scope of the run finds for a database sequence whose
     // load by its Seq-align id throws (`ParsedSubject::lookup_throws`, the one owner of that
-    // throw): decision XT-X7-2c-6's take needs a load that succeeds (NCBI's load of the reporting
+    // throw; not where deltablast's domain database of `-show_domain_hits` serves the id, whose
+    // Bioseq enters the kept scope: `ParsedSubject::loaded_by_domain`, refused below by
+    // `own_record_of_another_batch`): decision XT-X7-2c-6's take needs a load that succeeds (NCBI's load of the reporting
     // batch puts the sequence's Bioseq into the kept scope, which then takes it for that query).
     // Where the load throws, nothing enters that scope: the reporting batch's reports load the
     // sequence as one that no query holds (`db_subject::HitLoads`, `FormatThrow`: a catch, a stop
@@ -4014,9 +4016,11 @@ fn scopes_pssm_refusal(
 /// (`refuse_id_of_a_query`, `earlier_batch_refusal`), and so does a sequence whose Seq-align id
 /// deltablast's domain database of `-show_domain_hits` answers (`other.domain`): its loader comes
 /// before `-db`'s (`deltablast_app.cpp:252-256`), so NCBI's scope takes the domain database's
-/// Bioseq for the id, or its load throws, and what the scope keeps for the later query is not the
-/// `-db` record (NCBI writes the domain sequence's title as that query's, or stops where that
-/// sequence is shorter than the query). Asked only where `check` refuses otherwise: it reads the
+/// Bioseq for the id, or its load throws. Of a later batch, what the scope keeps for the later
+/// query is then not the `-db` record (NCBI writes the domain sequence's title as that query's, or
+/// stops where that sequence is shorter than the query). Of an earlier batch, outfmt 5 alone shows
+/// that query, which its scope holds first, and does not ask here (its find is noted); beside it,
+/// the reports whose scope holds one batch show the domain sequence, not the query's bytes. Asked only where `check` refuses otherwise: it reads the
 /// sequence's letters.
 fn own_record_of_another_batch(
     named: Named<'_>,

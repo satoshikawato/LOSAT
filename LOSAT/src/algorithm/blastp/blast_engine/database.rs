@@ -3614,6 +3614,51 @@ impl ListedTitles<'_> {
         })
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-424
+    /// deltablast's `-show_domain_hits` where `-rpsdb` is not `-db`: of the subjects whose load
+    /// by their Seq-align id from `-db` throws (`ParsedSubject::load_throws_by_id`), those that
+    /// the domain database's loader answers with a sequence throw nothing
+    /// (`ParsedSubject::loaded_by_domain`): NCBI's scope asks that loader first and never makes
+    /// `-db`'s load. Made once, where the titles are read, so that the batch's prefetch
+    /// (`prefetch_stop`), the reports held for a later arrival (`HitLoads::make_held`) and the
+    /// find of a later batch's query (`query_bioseq::check`) all read the one answer. A subject
+    /// for which `domain_shown` refuses the domain database's answer (a lookup that fails, a
+    /// header with a UTF8String) throws nothing either, so that the refusal is reached. One
+    /// that the domain database does not serve keeps `-db`'s throw, and so does one whose load
+    /// from the domain database throws: NCBI's exception is the same there.
+    pub(super) fn note_domain_loads(&mut self, (domain, main): (&BlastpDatabase, &BlastpDatabase)) {
+        use shared::LoaderOid;
+        let db = domain.seqdb();
+        let utf8_posted = db.utf8_posted() || main.seqdb().utf8_posted();
+        let mut lookup = None;
+        for subject in self.parsed.iter_mut().flatten() {
+            if !subject.load_throws_by_id() {
+                continue;
+            }
+            let served = match lookup.get_or_insert_with(|| db.seqid_lookup()) {
+                Err(_) => true,
+                Ok(lookup) => {
+                    let loader_id = subject.loader_id();
+                    let id = subject.alignment_id();
+                    match shared::loader_oid(db, lookup, id, &loader_id, utf8_posted) {
+                        Ok(LoaderOid::NotFound | LoaderOid::NotKept) => false,
+                        Ok(LoaderOid::Kept(kept)) => kept
+                            .header
+                            .into_bioseq(db, kept.ordinal, &loader_id)
+                            .map_or(true, |(_, read)| {
+                                !read.throws && read.sure().is_none_or(|read| read.bioseq)
+                            }),
+                        Ok(_) | Err(_) => true,
+                    }
+                }
+            };
+            if served {
+                *subject = Arc::new(subject.loaded_by_domain());
+            }
+        }
+    }
+
     /// `domain_shown`'s subjects without its asks of the run's `LoaderAnswers`, for the batch's
     /// prefetch pass (`blast_engine::call_share`), which leaves the subjects of a later call of
     /// the batch that the domain loader serves out of `-db`'s pass before that call's report asks

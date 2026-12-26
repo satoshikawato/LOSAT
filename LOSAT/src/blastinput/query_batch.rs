@@ -800,9 +800,10 @@ pub(crate) struct QueryScope {
     /// `ScopeAdder::has_other_name_kind` skips hashing when no record of the opposite accession
     /// presence exists.
     name_kinds: u8,
-    /// Of the run's scope of `QueryScopes`: the finds that NCBI's scope keeps for the run
-    /// (`QueryScopes::keep_finds`), which a count's part asks of `earlier`; no other scope has any.
-    kept: Vec<KeptFind>,
+    /// Of the run's scope of `QueryScopes`: by handle, the query of each find that NCBI's scope
+    /// keeps for the run (`QueryScopes::keep_finds`, `QueryScopes::bind_dusted`), which a count's
+    /// part asks of `earlier`; no other scope has any.
+    kept: rustc_hash::FxHashMap<Vec<u8>, usize>,
     /// Of BLASTN's run's scope: the records that DUST masked, for the later batches' queries that
     /// they are read as (`QueryScopes::note_dusted`).
     masked_named: dust_binds::MaskedNamed,
@@ -818,7 +819,7 @@ pub(crate) struct QueryScope {
 /// NCBI counts, searches and shows the later query (`gb|X.1|`) as a repeat of it (`RepeatQuery`).
 /// Told by the report's check (`report::query_bioseq::check`), taken by the run's scope before it
 /// reads the later query (`QueryScopes::keep_finds`).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct KeptFind {
     /// The handle of the reported Seq-id (`seqid::relation::query_handle_into`).
     handle: Vec<u8>,
@@ -878,9 +879,8 @@ fn kept_query(earlier: Earlier<'_>, handle: Option<&[u8]>, own_keys: &[u64]) -> 
     let handle = handle?;
     earlier
         .kept
-        .iter()
-        .find(|find| find.handle == handle)
-        .map(|find| find.query)
+        .get(handle)
+        .copied()
         .or_else(|| dust_binds::bound_before(earlier, handle, own_keys))
 }
 
@@ -2208,9 +2208,9 @@ pub(crate) struct QueryScopes {
     /// The searched queries of the batches added that repeat an earlier record's ids in a batch
     /// that NCBI searches (`RepeatQuery`), ascending; empty in a run without them.
     repeats: Vec<(usize, RepeatQuery)>,
-    /// The handles that BLASTN's DUST bound in the batches whose records share an accession under
-    /// two handles (`bind_dusted`); empty in every other run.
-    dust_bound: Vec<dust_binds::Bound>,
+    /// By handle, what BLASTN's DUST bound it to in the batches whose records share an accession
+    /// under two handles (`bind_dusted`); empty in every other run.
+    dust_bound: rustc_hash::FxHashMap<Vec<u8>, Vec<dust_binds::Bound>>,
     /// The count of the batches with records that come without what a count read of them
     /// (`add_batch_records` of `None`: the tests' batches), made at the first such batch with the
     /// scopes' span, program and name (`BatchCount::of`), which asks the run's scope as a loop's
@@ -3266,7 +3266,7 @@ impl QueryScopes {
             first_end: 0,
             after_calls: false,
             repeats: Vec::new(),
-            dust_bound: Vec::new(),
+            dust_bound: rustc_hash::FxHashMap::default(),
             own_count: None,
         }
     }
@@ -3392,9 +3392,7 @@ impl QueryScopes {
     /// repeat of the query found (`Meets::Repeat`). A handle keeps its first find.
     pub(crate) fn keep_finds(&mut self, finds: Vec<KeptFind>) {
         for find in finds {
-            if !(self.adding.kept.iter()).any(|kept| kept.handle == find.handle) {
-                self.adding.kept.push(find);
-            }
+            self.adding.kept.entry(find.handle).or_insert(find.query);
         }
     }
 
@@ -3407,11 +3405,19 @@ impl QueryScopes {
     }
 
     /// Whether the finds `told` by the run's reports are those that its batches were read with
-    /// (each may be told by several reports).
+    /// (each may be told by several reports; a handle keeps its first find, as in `keep_finds`).
     pub(crate) fn reads_by(&self, told: &[KeptFind]) -> bool {
-        let told: rustc_hash::FxHashSet<&KeptFind> = told.iter().collect();
+        let mut first_told = rustc_hash::FxHashMap::default();
+        for find in told {
+            first_told
+                .entry(find.handle.as_slice())
+                .or_insert(find.query);
+        }
         let kept = &self.adding.kept;
-        kept.len() == told.len() && kept.iter().all(|find| told.contains(find))
+        kept.len() == first_told.len()
+            && kept
+                .iter()
+                .all(|(handle, query)| first_told.get(handle.as_slice()) == Some(query))
     }
 
     /// Whether a report of the run may tell a find that a later batch's reading follows

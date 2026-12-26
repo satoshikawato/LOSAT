@@ -176,6 +176,18 @@ fn a_later_batchs_query_is_a_repeat_of_the_masked_one_whose_id_without_a_name_it
         assert_eq!((counted, refusal), (vec![10, 4, 7], None));
         assert!(QueryScopes::repeats_in(Some(&scopes), 0..3).is_empty());
     }
+    // A query that DUST bound in its own batch stays bound: a later one of its id is the masked
+    // one's repeat, not its own.
+    let pair =
+        nucleotides(b">gb|ZZZ91010.1|KCNA a\nACGTAAAACG\n>gb|ZZZ91010.1|KCNB b\nACGTACGTC\n");
+    let later = nucleotides(b">gb|ZZZ91010.1|KCNB c\nACGTAC\n");
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_batch_starts(true);
+    let (counted, refusal) = read(&mut scopes, &[pair, later]);
+    assert_eq!((counted, refusal), (vec![10, 9, 10], None));
+    assert_eq!(
+        QueryScopes::repeats_in(Some(&scopes), 0..3),
+        [(1, repeat_of(0, 10)), (2, repeat_of(0, 10))]
+    );
     // DUST masks the later batch's query of another name: the earlier one's handle is its own.
     let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
     let masked = nucleotides(b">gb|ZZZ91010.1|KCNB b\nACGTAAAACG\n");

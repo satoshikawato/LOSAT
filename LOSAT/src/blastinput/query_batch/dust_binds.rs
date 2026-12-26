@@ -27,14 +27,14 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::seqid::mask_handle::AccessionForm;
 use crate::seqid::relation::RecordHandles;
 
-/// A handle that DUST bound to a query of another handle, for the reports that look a database
-/// sequence with that id up (`QueryScopes::dust_bound`).
-#[derive(Clone, Debug)]
+/// The query that a batch's DUST bound a handle to, for the reports that look a database sequence
+/// with that id up (`QueryScopes::dust_bound`), and with the run's span for the later batches'
+/// queries of that id (`QueryScope::kept`).
+#[derive(Clone, Copy, Debug)]
 pub(super) struct Bound {
     /// The scope (`QueryScopes::starts`) and the first searched query of the batch that bound it.
     scope: usize,
     batch: usize,
-    handle: Vec<u8>,
     /// The query's number in the scope.
     record: usize,
 }
@@ -175,8 +175,12 @@ impl QueryScopes {
         };
         let peers = peers_of(counted, records);
         let mut walk = Walk::default();
-        for kept in &self.adding.kept {
-            walk.resolved.insert(kept.handle.clone(), kept.query);
+        for peer in &peers {
+            for form in &peer.forms {
+                if let Some(&kept) = self.adding.kept.get(form) {
+                    walk.resolved.insert(form.clone(), kept);
+                }
+            }
         }
         let mut changed = Vec::new();
         for peer in peers.iter().filter(|peer| !skipped[peer.place]) {
@@ -246,13 +250,23 @@ impl QueryScopes {
             QueryScopeSpan::Batch => self.starts.len(),
             QueryScopeSpan::Run => 0,
         };
-        self.dust_bound
-            .extend(walk.resolved.into_iter().map(|(handle, record)| Bound {
+        for (handle, record) in walk.resolved {
+            // Each later batch's query of a handle that its Bioseq does not hold itself is read as
+            // that Bioseq too; of one that it holds, as its repeat.
+            let holds = record.checked_sub(before).is_none_or(|place| {
+                (peers.iter())
+                    .find(|peer| peer.place == place)
+                    .is_some_and(|peer| peer.forms.contains(&handle))
+            });
+            if self.span == QueryScopeSpan::Run && !holds {
+                self.adding.kept.entry(handle.clone()).or_insert(record);
+            }
+            self.dust_bound.entry(handle).or_default().push(Bound {
                 scope,
                 batch: first_searched,
-                handle,
                 record,
-            }));
+            });
+        }
     }
 
     /// Whether a handle of an earlier batch's record that an id of `masked`, the record `record`
@@ -272,11 +286,8 @@ impl QueryScopes {
             let matches = |held: &[u8]| {
                 AccessionForm::of(held).is_some_and(|held| id_form.reverse_matches(&held))
             };
-            let kept = self
-                .adding
-                .kept
-                .iter()
-                .any(|kept| kept.query != record && matches(&kept.handle));
+            let kept = (self.adding.kept.iter())
+                .any(|(handle, &query)| query != record && matches(handle));
             kept || crate::seqid::relation::OwnKeys::of(id)
                 .keys()
                 .iter()
@@ -316,13 +327,9 @@ impl QueryScopes {
                 (scope, self.starts.get(scope).copied().unwrap_or(0))
             }
         };
-        let bound = self
-            .dust_bound
-            .iter()
+        let bound = (self.dust_bound.get(&handle).into_iter().flatten())
             .find(|bound| {
-                bound.scope == scope
-                    && (self.span == QueryScopeSpan::Batch || bound.batch <= first)
-                    && bound.handle == handle
+                bound.scope == scope && (self.span == QueryScopeSpan::Batch || bound.batch <= first)
             })
             .map(|bound| start + bound.record);
         bound.or_else(|| {

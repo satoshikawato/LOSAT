@@ -3052,12 +3052,23 @@ fn the_run_s_scope_reads_a_later_query_as_the_query_that_it_keeps_for_its_id() {
     assert!(!searching.later_batch_holds(0, id));
     assert_eq!(read(&mut searching, 2, 5), [2, 4, 5, 4]);
     assert_eq!(repeats(&searching), expected);
-    // A handle keeps its first find.
-    again.keep_finds(vec![KeptFind {
+    // A handle keeps its first find; a run read ahead is read by the first finds that it tells.
+    let second = KeptFind {
         query: 1,
         ..find.clone()
-    }]);
-    assert_eq!(again.adding.kept, [find]);
+    };
+    again.keep_finds(vec![second.clone()]);
+    assert_eq!(again.adding.kept.get(&find.handle), Some(&0));
+    assert_eq!(again.adding.kept.len(), 1);
+    assert!(again.reads_by(&[find.clone(), second.clone(), find.clone()]));
+    assert!(!again.reads_by(&[second, find]) && !again.reads_by(&[]));
+    // Such a run's reports tell a find kept before again (`keep_finds_ahead`).
+    let mut ahead = scopes(true);
+    ahead.keep_finds_ahead(vec![none
+        .find_to_keep(0, id, 0)
+        .expect("the find of query 0")]);
+    read(&mut ahead, 0, 5);
+    assert!(ahead.later_batch_holds(0, id));
     // A scope of one batch keeps none.
     let batch = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP").with_finds_kept(true);
     assert!(!batch.finds_kept);

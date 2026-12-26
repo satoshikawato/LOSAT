@@ -9464,8 +9464,11 @@ fn add_batch_to_scopes<'a>(
     kept: &mut x_query_stream::Kept,
     (query_input, skipped): (&QueryInput, &[bool]),
     (input, searched): (std::ops::Range<usize>, std::ops::Range<usize>),
-    (request, count): (bool, Option<&mut BatchCount>),
-    dust: Option<super::super::coordination::DustReading>,
+    (request, count, dust): (
+        bool,
+        Option<&mut BatchCount>,
+        Option<super::super::coordination::DustReading>,
+    ),
 ) -> (
     Option<anyhow::Error>,
     Vec<Option<crate::blastinput::query_batch::RepeatQuery>>,
@@ -10830,8 +10833,7 @@ fn run_in_pool(
             &mut kept,
             (query_input, &batch_skipped),
             (input_start..input_end, start..end),
-            (args.strategy.is_some(), batch_count.as_mut()),
-            dust,
+            (args.strategy.is_some(), batch_count.as_mut(), dust),
         );
         // `-subject` records that NCBI's scope finds as a query of the run with other contents
         // (line RG-XT item X7-6): a refusal stops the run where the read's refusal of such a

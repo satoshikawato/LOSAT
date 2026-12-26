@@ -26,7 +26,8 @@ Blast4-archive ::= {
               repr raw,
               mol other,
               length 100,
-              seq-data iupacna "GCTTGCTCGATTTGATCGATCTGCAAGGTGCTGTCTAGATAGATACCATGGCCCGGAAGTACGGGCTTCTGGCGCATGTCGCACTCGTCCCTGGTCACGA"
+              seq-data iupacna "GCTTGCTCGATTTGATCGATCTGCAAGGTGCTGTCTAGATAGATAC
+CATGGCCCGGAAGTACGGGCTTCTGGCGCATGTCGCACTCGTCCCTGGTCACGA"
             }
           }
         }

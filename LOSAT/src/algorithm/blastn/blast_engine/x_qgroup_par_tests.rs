@@ -95,6 +95,23 @@ fn the_rule_names_empty_stages_and_dominant_queries() {
     assert_eq!(choose(&census_of(&[0, 7, 0]), true), Choice::Owner);
     assert_eq!(choose(&census_of(&[5, 4, 4, 3]), true), Choice::Owner);
     assert_eq!(choose(&census_of(&[4, 4, 4, 4]), true), Choice::Queries);
+    // Without look-ahead helpers a dominant query does not keep the owner loop; one query does.
+    assert_eq!(choose(&census_of(&[5, 4, 4, 3]), false), Choice::Queries);
+    assert_eq!(choose(&census_of(&[9, 1]), false), Choice::Queries);
+    assert_eq!(choose(&census_of(&[0, 7, 0]), false), Choice::Owner);
+    assert_eq!(choose(&census_of(&[0, 0, 0]), false), Choice::Empty);
+    // No list of fewer queries than `least_queries` runs per query, and one of that many can.
+    for ahead_possible in [true, false] {
+        let least = least_queries(ahead_possible);
+        assert_eq!(
+            choose(&census_of(&vec![3; least]), ahead_possible),
+            Choice::Queries
+        );
+        assert_eq!(
+            choose(&census_of(&vec![3; least - 1]), ahead_possible),
+            Choice::Owner
+        );
+    }
 }
 
 /// No NCBI counterpart (test oracle): the form before `Census`, one entry per query of the batch
@@ -577,15 +594,14 @@ fn a_panicking_query_is_raised_by_the_caller() {
 /// No NCBI counterpart (test input): one item of `runs_nested_in_a_pass_with_look_ahead_helpers_do_not_hang`,
 /// in one of three forms that the BLASTN stages take under LOSAT_X_BNQGANY: (0) the per-query
 /// jobs of a subject (`run`, its tasks without helpers); (1) an owner loop with look-ahead
-/// helpers (`xahead::with_helpers`, the loop only takes values), then the per-query jobs; (2) the
-/// parallel iterator over listed sequences with per-query jobs nested in its tasks, then an owner
-/// loop with the traceback's helpers (`xahead::with_blocking_helpers`). Returns the same value as
-/// `serial_item`.
+/// helpers (`xahead::with_blocking_helpers`, the loop only takes values), then the per-query jobs;
+/// (2) the parallel iterator over listed sequences with per-query jobs nested in its tasks, then
+/// such an owner loop. Returns the same value as `serial_item`.
 #[cfg(feature = "parallel")]
 fn nested_item(pool: &SearchPool<'_>, works: &[u64], form: usize) -> u64 {
-    use crate::utils::xahead::{with_blocking_helpers, with_helpers, Ahead};
+    use crate::utils::xahead::{with_blocking_helpers, Ahead};
     let compute = |index: usize, _: &mut ()| busy(works[index]);
-    let owner_loop = |blocking: bool| {
+    let owner_loop = || {
         let ahead: Ahead<u64> = Ahead::new(4);
         let body = || {
             let values: Vec<u64> = (0..works.len())
@@ -598,11 +614,7 @@ fn nested_item(pool: &SearchPool<'_>, works: &[u64], form: usize) -> u64 {
                 .collect();
             fold_in_order(values)
         };
-        if blocking {
-            with_blocking_helpers(Some(&ahead), 2, &|| (), &compute, body)
-        } else {
-            with_helpers(Some(&ahead), vec![(), ()], &compute, body)
-        }
+        with_blocking_helpers(Some(&ahead), 2, &|| (), &compute, body)
     };
     let per_query = |works: &[u64]| {
         let order: Vec<u32> = (0..works.len() as u32).rev().collect();
@@ -613,7 +625,7 @@ fn nested_item(pool: &SearchPool<'_>, works: &[u64], form: usize) -> u64 {
             works.len(),
             || (),
             |_, query| {
-                with_helpers(None::<&Ahead<u64>>, std::iter::empty(), &compute, || {
+                with_blocking_helpers(None::<&Ahead<u64>>, 0, &|| (), &compute, || {
                     busy(works[query as usize])
                 })
             },
@@ -622,12 +634,12 @@ fn nested_item(pool: &SearchPool<'_>, works: &[u64], form: usize) -> u64 {
     };
     match form {
         0 => per_query(works),
-        1 => owner_loop(false).wrapping_add(per_query(works)),
+        1 => owner_loop().wrapping_add(per_query(works)),
         _ => {
             let pieces: Vec<&[u64]> = works.chunks(3).collect();
             let listed: Vec<u64> =
                 pool.install(|| pieces.par_iter().map(|&piece| per_query(piece)).collect());
-            fold_in_order(listed).wrapping_add(owner_loop(true))
+            fold_in_order(listed).wrapping_add(owner_loop())
         }
     }
 }

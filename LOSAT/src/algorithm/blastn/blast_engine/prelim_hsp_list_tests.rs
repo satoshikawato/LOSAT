@@ -406,6 +406,36 @@ fn check_every_cut(lists: &Lists, threads: usize, form: Form) -> Kept {
     .unwrap()
 }
 
+// No NCBI counterpart (EXPERIMENT LOSAT_X_BNQGANY): a query with more than a quarter of a subject's
+// hits keeps the owner loop only from the length on at which that loop has look-ahead helpers (two
+// windows, 32 hits): 31 hits of two queries run per query, 32 do not, and four queries with a
+// quarter each always do. Without a window both lengths run per query.
+#[test]
+fn a_dominant_query_keeps_the_owner_loop_from_two_windows_of_hits() {
+    let window = crate::utils::xahead::WINDOW;
+    let grouped = |queries: usize, n: usize, window: Option<usize>| {
+        let mut lists = Lists::new(&vec![vec![0; 40]; queries * 2], vec![0; 40]);
+        for at in 0..n {
+            lists.hit(at % queries * 2, (0, 0), 12, 20, (0, 0));
+        }
+        let (census, order, total) = sort_ungapped_hits_for_gapped(
+            &mut lists.hits,
+            &lists.contexts,
+            true,
+            window,
+            &lists.queries,
+            &AtomicU64::new(0),
+        );
+        assert!(census.is_some());
+        assert_eq!(total, n);
+        order.map(|order| order.len())
+    };
+    assert_eq!(grouped(2, 2 * window - 1, Some(window)), Some(2));
+    assert_eq!(grouped(2, 2 * window, Some(window)), None);
+    assert_eq!(grouped(4, 2 * window, Some(window)), Some(4));
+    assert_eq!(grouped(2, 2 * window, None), Some(2));
+}
+
 // No NCBI counterpart (EXPERIMENT LOSAT_X_BNQGANY): where the loop stops for an idle thread
 // changes nothing: for every index of random lists of 1 to 40 queries (both strands), with dynamic
 // programming and greedy alignments, with and without look-ahead helpers, on 2 and 8 threads, the

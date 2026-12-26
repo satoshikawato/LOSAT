@@ -2848,6 +2848,106 @@ fn column_defaults_are_sqlites() {
     assert_eq!(Text(4).int_key(), None);
 }
 
+/// SQLite's parser stack holds a `DEFAULT` of this many nested `(` or of this many signs in a `(`, two
+/// more in the table's first column than in a later one; one more is "parser stack overflow", which
+/// fails the schema load (NCBI BLAST+ 2.17.0 warns; line RL4 probes deep_* and sign_* of T44, 2026-12-27),
+/// as 100,000 do, which must not overflow the stack of this process.
+#[test]
+fn a_default_nested_past_sqlites_parser_stack_fails_the_schema_load() {
+    let ncbi = ("i", 3, "CREATE INDEX i ON TaxidInfo(parent,taxid)");
+    let index = Plan::Index { index: 3, table: 2 };
+    let deep = format!("{CORRUPT}: the schema load fails: parser stack overflow");
+    for (open, form, deepest) in [("(", 0, 90), ("+", 1, 90), ("- ", 1, 90)] {
+        for (first, more) in [(false, 0), (true, 2)] {
+            let limit = deepest + more;
+            for n in [limit, limit + 1, 100_000] {
+                let close = if form == 0 { ")".repeat(n) } else { ")".into() };
+                let paren = if form == 0 { "" } else { "(" };
+                let parent = format!("parent INTEGER DEFAULT {paren}{}5{close}", open.repeat(n));
+                let taxid = "taxid INTEGER PRIMARY KEY";
+                let table = if first {
+                    format!("CREATE TABLE TaxidInfo ({parent}, {taxid})")
+                } else {
+                    format!("CREATE TABLE TaxidInfo ({taxid}, {parent})")
+                };
+                let want = if n == limit {
+                    Ok(index.clone())
+                } else {
+                    Err(deep.clone())
+                };
+                assert_eq!(
+                    plan_of(&[("TaxidInfo", 2, &table), ncbi]),
+                    want,
+                    "{open:?} {n}, first column: {first}"
+                );
+            }
+        }
+    }
+}
+
+/// The first term of a primary key is `DESC` by its own last word, not by that of a later term or by
+/// a column's name; records of more than 13 columns are compared the other way ([`KeyForm`]).
+#[test]
+fn the_first_term_of_a_primary_key_is_descending_by_its_own_words() {
+    for (columns, desc, many) in [
+        (
+            "taxid INTEGER, parent INTEGER, PRIMARY KEY(parent)",
+            false,
+            false,
+        ),
+        (
+            "taxid INTEGER, parent INTEGER, PRIMARY KEY(parent ASC)",
+            false,
+            false,
+        ),
+        (
+            "taxid INTEGER, parent INTEGER, PRIMARY KEY(parent DESC)",
+            true,
+            false,
+        ),
+        (
+            "taxid INTEGER, parent INTEGER, PRIMARY KEY(parent COLLATE binary desc)",
+            true,
+            false,
+        ),
+        (
+            "taxid INTEGER, parent INTEGER PRIMARY KEY DESC",
+            true,
+            false,
+        ),
+        (
+            "taxid INTEGER, parent INTEGER, PRIMARY KEY(parent, parent DESC)",
+            false,
+            false,
+        ),
+        (
+            "taxid INTEGER, parent INTEGER, \"desc\", PRIMARY KEY(parent)",
+            false,
+            false,
+        ),
+        (
+            "taxid, a, b, c, d, e, f, g, h, i, j, k, parent PRIMARY KEY",
+            false,
+            false,
+        ),
+        (
+            "taxid, a, b, c, d, e, f, g, h, i, j, k, l, parent PRIMARY KEY",
+            false,
+            true,
+        ),
+    ] {
+        let table = format!("CREATE TABLE TaxidInfo ({columns}) WITHOUT ROWID");
+        assert_eq!(
+            plan_of(&[("TaxidInfo", 2, &table)]),
+            Ok(Plan::Key {
+                root: 2,
+                form: KeyForm { desc, many }
+            }),
+            "{table}"
+        );
+    }
+}
+
 /// SQLite's automatic index of a wide `TaxidInfo` holds every column from the 64th on
 /// (src/where.c:800-815), with the defaults of the statement, and takes the `INTEGER PRIMARY KEY`
 /// among them for the rowid (src/expr.c:3229-3241): a primary key of one column whose declared

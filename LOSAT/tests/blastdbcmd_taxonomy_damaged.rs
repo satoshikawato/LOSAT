@@ -468,6 +468,31 @@ const INDEX_CASES: &[(&str, Ncbi)] = &[
         Ncbi::Prepare("[257] no such collation sequence: foo"),
     ),
     ("w_foo2_tidx", Ncbi::Malformed),
+    // the index is read where `taxid` is no rowid too: the taxfilter file with one byte of the
+    // statement changed (`INTEGDR PRIMARY KEY`), whose rows hold NULL for the `taxid` that the index
+    // holds, and a `taxid REAL` (probe set of T44 of line RL4, 2026-12-27)
+    ("b_integdr", Ncbi::Intact),
+    ("t_realcol", Ncbi::Intact),
+    // children sought by a text or a real key (`taxid TEXT` or `REAL`, `parent` of no type) in an
+    // index with one byte changed in the header of a record, which SQLite's comparison with such a
+    // key does not look at (T44)
+    ("t_textkey_header", Ncbi::Intact),
+    ("t_realkey_header", Ncbi::Intact),
+    // a key on `parent` alone (one child of each parent; `ASC`, `DESC`, 68 columns) is sought in
+    // place of NCBI's index: a damaged page of the key that holds no parent of the query's changes
+    // nothing (`page`), one that does ends it (`onway`) (T44)
+    ("w_ponly_ncbi", Ncbi::T2),
+    ("w_ponly_desc_ncbi", Ncbi::T2),
+    ("w_ponly_wide_ncbi", Ncbi::T2),
+    ("w_ponly_page", Ncbi::T2),
+    ("w_ponly_desc_page", Ncbi::T2),
+    ("w_ponly_onway", Ncbi::Malformed),
+    // `foo2` with 9606 under 9605 and 7776, 7955 under 7954 and 7776: a taxid met twice is no
+    // cycle (T44)
+    ("w_foo2_diamond", Ncbi::Intact),
+    // a `DEFAULT` of 90 nested `(` loads, one of 91 overflows the parser stack of SQLite (T44)
+    ("deep_par_90", Ncbi::Intact),
+    ("deep_par_91", Ncbi::Warns),
     // a virtual table `TaxidInfo`, whose module NCBI's SQLite does not have (probe set p5)
     ("w_v_fts5", Ncbi::Prepare("[1] no such module: fts5")),
     ("w_v_quoted", Ncbi::Prepare("[1] no such module: No \"Mod")),
@@ -515,6 +540,34 @@ fn an_index_of_another_definition_is_planned_as_ncbi_plans_it() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// `blastdbcmd -taxids 1`, where 1 is its own parent: NCBI's query never ends on these files (T44:
+/// stopped after 10 s, no output) and LOSAT gives the whole tree, sequences 0 to 3, whether it reads
+/// NCBI's index (with a rowid, one damaged byte, a key of a collation SQLite does not have) or seeks
+/// a key on `parent` alone, whose tree holds one child of each parent, here 1 itself.
+#[test]
+fn the_root_that_is_its_own_parent_ends_on_every_plan() {
+    let all = include_str!("seqdb/taxsqlite/idx_d_int_tp.blastdbcmd.out");
+    let no_child =
+        losat::wording::losat_text(include_str!("seqdb/taxsqlite/idx_d_null_tp.blastdbcmd.err"));
+    for (case, out, err, rc) in [
+        ("b_integdr", all, "", 0),
+        ("t_realcol", all, "", 0),
+        ("w_foo2_diamond", all, "", 0),
+        ("w_ponly_ncbi", "", &*no_child, 1),
+    ] {
+        let output = blastdbcmd_with(
+            &format!("idx_{case}.sqlite3"),
+            &["-taxids", "1", "-outfmt", "%a %T"],
+        );
+        let got = (
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+            output.status.code(),
+        );
+        assert_eq!(got, (out.into(), err.into(), Some(rc)), "{case}");
+    }
 }
 
 /// `blastn -db tfe_n -query q.fna -taxids 7742 -outfmt '6 qseqid sseqid staxid'` on one file of

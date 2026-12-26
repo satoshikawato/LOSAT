@@ -1,0 +1,6 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:Query_1	LN:200
+@PG	ID:0	VN:2.17.0+	CL:@BLAST_FORMATTER@ -archive in/d75_two.asn -outfmt 17 	PN:blastn
+AbC1	0	Query_1	1	255	50H200M50H	*	0	0	*	*	AS:i:200	EV:f:4.69953e-107	NM:i:0	PI:f:100.00	BS:f:370.45
+abc1	0	Query_1	2	255	91H199M10H	*	0	0	*	*	AS:i:184	EV:f:3.68473e-98	NM:i:0	PI:f:97.49	BS:f:340.904
+other	0	Query_1	2	255	21H199M10H	*	0	0	*	*	AS:i:181	EV:f:1.71434e-96	NM:i:0	PI:f:96.98	BS:f:335.364

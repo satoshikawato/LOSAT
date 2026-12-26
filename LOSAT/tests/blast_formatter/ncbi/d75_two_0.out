@@ -1,0 +1,118 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: d1; d2
+           3 sequences; 850 total letters
+
+
+
+Query= q1 query
+
+Length=200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AbC1 one                                                              370     5e-107
+other three                                                           335     2e-96 
+
+
+>AbC1 one
+Length=300
+
+ Score = 370 bits (200),  Expect = 5e-107
+ Identities = 200/200 (100%), Gaps = 0/200 (0%)
+ Strand=Plus/Plus
+
+Query  1    GGATCACAGTCTACACTGCTCACTCCAACCCCGGCCCCTGAGTCCGAGGAGAGGGTGCTT  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  51   GGATCACAGTCTACACTGCTCACTCCAACCCCGGCCCCTGAGTCCGAGGAGAGGGTGCTT  110
+
+Query  61   CAGAGTATGTATACCACTGGGTAGGATACGGCGGAGGGCACGTCAATACGGTTCAATGCC  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  111  CAGAGTATGTATACCACTGGGTAGGATACGGCGGAGGGCACGTCAATACGGTTCAATGCC  170
+
+Query  121  CTACTGCATGCTCTTGTGGTTCATCTGCATGGAGAGGGTGGGCATGGGTGGGGGTGCTGG  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  171  CTACTGCATGCTCTTGTGGTTCATCTGCATGGAGAGGGTGGGCATGGGTGGGGGTGCTGG  230
+
+Query  181  CCCGTGATCTGGACCTCCCA  200
+            ||||||||||||||||||||
+Sbjct  231  CCCGTGATCTGGACCTCCCA  250
+
+
+ Score = 340 bits (184),  Expect = 4e-98
+ Identities = 52/199 (26%), Gaps = 0/199 (0%)
+ Strand=Plus/Plus
+
+Query  2    GATCACAGTCTACACTGCTCACTCCAACCCCGGCCCCTGAGTCCGAGGAGAGGGTGCTTC  61
+            |  |   |          |||    |       | |  |          | ||  |   |
+Sbjct  92   GTCCGAGGAGAGGGTGCTTCAGAGTATGTATACCACTGGGTAGGATACGGCGGAGGGCAC  151
+
+Query  62   AGAGTATGTATACCACTGGGTAGGATACGGCGGAGGGCACGTCAATACGGTTCAATGCCC  121
+                      | | |     ||    | |     | |            |   |  |   
+Sbjct  152  GTCAATACGGTTCAATGCCCTACTGCATGCTCTTGTGGTTCATCTGCATGGAGAGGGTGG  211
+
+Query  122  TACTGCATGCTCTTGTGGTTCATCTGCATGGAGAGGGTGGGCATGGGTGGGGGTGCTGGC  181
+               ||  ||    ||  |  |       ||||        |  |  ||   ||||  || 
+Sbjct  212  GCATGGGTGGGGGTGCTGGCCCGTGATCTGGACCTCCCACGTTTCTGTTTCGGTGTAGGT  271
+
+Query  182  CCGTGATCTGGACCTCCCA  200
+             |         |     | 
+Sbjct  272  GCTAATCGACTATGCTACT  290
+
+
+>other three
+Length=230
+
+ Score = 335 bits (181),  Expect = 2e-96
+ Identities = 193/199 (97%), Gaps = 0/199 (0%)
+ Strand=Plus/Plus
+
+Query  2    GATCACAGTCTACACTGCTCACTCCAACCCCGGCCCCTGAGTCCGAGGAGAGGGTGCTTC  61
+            |||||||||||||||||||||||||||| |||||||||||||||||||||||||||| ||
+Sbjct  22   GATCACAGTCTACACTGCTCACTCCAACGCCGGCCCCTGAGTCCGAGGAGAGGGTGCATC  81
+
+Query  62   AGAGTATGTATACCACTGGGTAGGATACGGCGGAGGGCACGTCAATACGGTTCAATGCCC  121
+            |||||||||||||||||||||||||| |||||||||||||||||||||||||||| ||||
+Sbjct  82   AGAGTATGTATACCACTGGGTAGGATCCGGCGGAGGGCACGTCAATACGGTTCAAAGCCC  141
+
+Query  122  TACTGCATGCTCTTGTGGTTCATCTGCATGGAGAGGGTGGGCATGGGTGGGGGTGCTGGC  181
+            |||||||||||||||||||||||| |||||||||||||||||||||||||||| ||||||
+Sbjct  142  TACTGCATGCTCTTGTGGTTCATCAGCATGGAGAGGGTGGGCATGGGTGGGGGAGCTGGC  201
+
+Query  182  CCGTGATCTGGACCTCCCA  200
+            |||||||||||||||||||
+Sbjct  202  CCGTGATCTGGACCTCCCA  220
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 154413
+
+
+  Database: d1
+    Posted date:  Dec 27, 2026  12:40 AM
+  Number of letters in database: 300
+  Number of sequences in database:  1
+
+  Database: d2
+    Posted date:  Dec 27, 2026  12:40 AM
+  Number of letters in database: 550
+  Number of sequences in database:  2
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

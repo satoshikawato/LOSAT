@@ -1,0 +1,5 @@
+@HD	VN:1.2	GO:query
+@SQ	SN:AbC1	LN:300
+@PG	ID:0	VN:2.17.0+	CL:@BLAST_FORMATTER@ -archive in/d75_lc.asn -outfmt 17 SR 	PN:blastn
+Query_1	0	AbC1	51	255	200M	*	0	0	*	*	AS:i:200	EV:f:3.47535e-107	NM:i:0	PI:f:100.00	BS:f:370.45
+Query_1	0	abc1	72	255	200M	*	0	0	*	*	AS:i:197	EV:f:1.61692e-105	NM:i:0	PI:f:99.50	BS:f:364.91

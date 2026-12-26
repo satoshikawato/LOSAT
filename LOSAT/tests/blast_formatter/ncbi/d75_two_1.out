@@ -1,0 +1,70 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: d1; d2
+           3 sequences; 850 total letters
+
+
+
+Query= q1 query
+
+Length=200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AbC1 one                                                              370     5e-107
+other three                                                           335     2e-96 
+
+
+
+Query_1  1    GGATCACAGTCTACACTGCTCACTCCAACCCCGGCCCCTGAGTCCGAGGAGAGGGTGCTT  60
+AbC1     51   ............................................................  110
+AbC1     92    .TC.GAG.AGAGGGTGCT...GAGT.TGTATAC.A.TG.GTAGGATACG.C..AG.GCA  150
+other    22    ............................G............................A.  80
+
+Query_1  61   CAGAGTATGTATACCACTGGGTAGGATACGGCGGAGGGCACGTCAATACGGTTCAATGCC  120
+AbC1     111  ............................................................  170
+AbC1     151  .GTCAATACGG.T.A.TGCCC..CTGC.T.CTCTT.T.GTTCATCTGCAT.GAG.GG.TG  210
+other    81   ...........................C............................A...  140
+
+Query_1  121  CTACTGCATGCTCTTGTGGTTCATCTGCATGGAGAGGGTGGGCATGGGTGGGGGTGCTGG  180
+AbC1     171  ............................................................  230
+AbC1     211  GGCA..GG..GGGG..CT.GC.CGTGATC....CCTCCCAC.TT.CT..TTC....TA..  270
+other    141  .........................A............................A.....  200
+
+Query_1  181  CCCGTGATCTGGACCTCCCA  200
+AbC1     231  ....................  250
+AbC1     271  TG.TAATCGACT.TGCTA.T  290
+other    201  ....................  220
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 154413
+
+
+  Database: d1
+    Posted date:  Dec 27, 2026  12:40 AM
+  Number of letters in database: 300
+  Number of sequences in database:  1
+
+  Database: d2
+    Posted date:  Dec 27, 2026  12:40 AM
+  Number of letters in database: 550
+  Number of sequences in database:  2
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

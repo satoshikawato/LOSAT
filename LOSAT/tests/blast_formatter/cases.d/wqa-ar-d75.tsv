@@ -135,3 +135,21 @@ d75_held3_1sh1d0	-archive in/d75_held3.asn -outfmt 1 -sorthits 1 -num_descriptio
 d75_held3_0sh1d0a1	-archive in/d75_held3.asn -outfmt 0 -sorthits 1 -num_descriptions 0 -num_alignments 1
 d75_aba_0sh1d0	-archive in/nb_aba_db.asn -outfmt 0 -sorthits 1 -num_descriptions 0
 d75_lc_17	-archive in/d75_lc.asn -outfmt 17
+# Rows d75_cj_*, d75_cjh_*, d75_nozno_*, d75_noznoz_*, d75_held3z_*, d75_lcs_*, d75_lcsz_*, d75_two_* and d75_lc_17sr (line WQA-AR item D75, review round 11 of PR #2182, M1 M2 L1), frozen by I-D75Z7x of ad-WQA-AR-65, 2026-12-27; the conditions of the rows d75_sra1_*. d75_cj.asn: a hit of three Seq-aligns whose ids differ, the last in the order of -sorthsps matching the next hit's (in d75_cjh.asn the next hit scores best). d75_nozno.asn: d75_azc.asn where no Bioseq holds either form of the SRA id; the hit of `lcl|zz` scores best in d75_noznoz.asn, and in d75_held3z.asn (d75_held3.asn). d75_lcs.asn, d75_lcsz.asn: d75_lc.asn's Seq-aligns in two hits, `lcl|other` between them (it scores best in d75_lcsz.asn). d75_two.asn: `blastn -db "in/db/d75_d1 in/db/d75_d2" -outfmt 11`, a search of two databases (makeblastdb -parse_seqids) of which one holds `AbC1` and the other `abc1`: NCBI shows the sequence `AbC1` for both. Refused (REFUSED_ROWS in masker_fixtures.rs): d75_cjh_0sp1d1, d75_nozno_1sh1d0a2, d75_lcs_1.
+d75_cj_0sp1d1	-archive in/d75_cj.asn -outfmt 0 -sorthsps 1 -num_descriptions 1
+d75_cjh_0sp1d1	-archive in/d75_cjh.asn -outfmt 0 -sorthsps 1 -num_descriptions 1
+d75_noznoz_1sh1d0a2	-archive in/d75_noznoz.asn -outfmt 1 -sorthits 1 -num_descriptions 0 -num_alignments 2
+d75_nozno_1sh1d0a1	-archive in/d75_nozno.asn -outfmt 1 -sorthits 1 -num_descriptions 0 -num_alignments 1
+d75_nozno_1sh1d0a2	-archive in/d75_nozno.asn -outfmt 1 -sorthits 1 -num_descriptions 0 -num_alignments 2
+d75_held3z_0sh1d1	-archive in/d75_held3z.asn -outfmt 0 -sorthits 1 -num_descriptions 1
+d75_lc_17sr	-archive in/d75_lc.asn -outfmt "17 SR"
+d75_lcs_0	-archive in/d75_lcs.asn -outfmt 0
+d75_lcs_1	-archive in/d75_lcs.asn -outfmt 1
+d75_lcs_1d2a2	-archive in/d75_lcs.asn -outfmt 1 -num_descriptions 2 -num_alignments 2
+d75_lcs_15	-archive in/d75_lcs.asn -outfmt 15
+d75_lcsz_0sh1d1a1	-archive in/d75_lcsz.asn -outfmt 0 -sorthits 1 -num_descriptions 1 -num_alignments 1
+d75_two_0	-archive in/d75_two.asn -outfmt 0
+d75_two_1	-archive in/d75_two.asn -outfmt 1
+d75_two_5	-archive in/d75_two.asn -outfmt 5
+d75_two_6	-archive in/d75_two.asn -outfmt "6 sseqid stitle sseq"
+d75_two_17	-archive in/d75_two.asn -outfmt 17

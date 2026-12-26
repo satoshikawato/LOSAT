@@ -2250,6 +2250,33 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "Examining 5 or more matches",
         losat_err: "two hits of matching subject ids that the sort",
     },
+    // As above, where the second hit scores better than the first (`-sorthsps 1` alone, one line in
+    // the table), and where the join brings in a hit that a sequence holds (`-outfmt 1`).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_cjh_0sp1d1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "two hits of matching subject ids that the sort",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_nozno_1sh1d0a2",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Examining 5 or more matches",
+        losat_err: "two hits of matching subject ids that the sort",
+    },
+    // `lcl|AbC1` and `lcl|abc1` in two hits of one query, one Bioseq for NCBI's scope.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_lcs_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits, whose query-anchored rows",
+    },
     // The second Seq-align of a hit, `gb|AB000013.1|`, whose id matches the first one's,
     // `gb|AB000013|`: the database holds version 2 alone, so NCBI asks its servers for it; without
     // the prefetch, which asks for every id first, only the hit's own reads do.

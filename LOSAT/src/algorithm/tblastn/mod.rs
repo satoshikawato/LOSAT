@@ -89,8 +89,8 @@ mod database;
 pub(crate) mod web;
 pub use args::{check_options, TblastnArgs};
 pub(crate) use database::HeldTblastn;
-pub(crate) use tblastn_app::run_local_database_held;
-pub use tblastn_app::{run_local, run_local_database};
+pub use tblastn_app::run_local;
+pub(crate) use tblastn_app::run_local_database;
 // The summary lines `main` prints at exit (`LOSAT_X_TBNXLATESIMD`, `LOSAT_X_TBNUNITXLATE`).
 // No NCBI counterpart: it prints counters and changes no value NCBI computes.
 pub use x_subject_translate::print_summary as x_subject_translate_print_summary;

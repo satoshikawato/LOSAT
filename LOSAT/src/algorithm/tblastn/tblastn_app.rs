@@ -1361,26 +1361,9 @@ fn read_formats(
 /// ends as the command line's does (`ReportOutputs::finish_archive`).
 /// Outfmt 5 and the formats whose scope holds one query batch are searched apart where a later
 /// batch reads a record that meets an earlier batch's (`ReportOutputs::search_spans_apart`).
-pub fn run_local_database(
-    args: TblastnArgs,
-    query_records: &[FastaRecord],
-    query_end: &QueryEnd,
-    settings: crate::blastinput::ncbi_environment::ApplicationSettings,
-    outputs: &mut ReportOutputs<'_>,
-) -> Result<()> {
-    run_local_database_held(
-        args,
-        query_records,
-        query_end,
-        settings,
-        &mut HeldTblastn::default(),
-        outputs,
-    )
-}
-
-/// [`run_local_database`] of a call whose searches share their database (`held`, the library
-/// call's: `api::held`): every search of the call reads the database that its first opened.
-pub(crate) fn run_local_database_held(
+/// The searches of one run (a library call or a run of LOSAT Web) share their database (`held`,
+/// `api::held`): every search of the run reads the database that its first opened.
+pub(crate) fn run_local_database(
     args: TblastnArgs,
     query_records: &[FastaRecord],
     query_end: &QueryEnd,

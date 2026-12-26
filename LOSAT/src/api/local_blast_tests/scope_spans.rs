@@ -1315,6 +1315,7 @@ fn the_format_groups_of_a_call_read_one_taxonomy_database() {
         both < xml + archive,
         "the call opens the files {both} times, its formats alone {xml} and {archive}"
     );
+}
 
 // A run of LOSAT Web searches its format groups one after another, each with its own parse of the
 // argv, on one set of databases (`web_adapter::RunDatabases`, `api::run::search_database`; line
@@ -1363,6 +1364,8 @@ fn the_searches_of_a_web_run_open_their_databases_once() {
             assert!(!called.hit_records.is_empty(), "{context} {group:?}: hits");
             assert_eq!(called.hit_records.len(), alone.hit_records.len());
         }
+    }
+}
 
 // No NCBI counterpart: NCBI makes its search threads for each query batch
 // (c++/src/algo/blast/api/prelim_stage.cpp:142-188).

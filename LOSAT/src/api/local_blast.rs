@@ -51,12 +51,7 @@ pub(crate) use crate::algorithm::blastp::blast_engine::run_local_database as run
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:289-301
 pub use crate::algorithm::tblastn::run_local as run_local_tblastn;
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:189-193
-pub(crate) use crate::algorithm::tblastn::run_local_database_held as run_local_database_tblastn;
-// Nothing calls TBLASTN's entry without held databases any more; this keeps it from the dead code
-// lint until it goes, as the other programs' went (line LIB-SESSION, PR A).
-const _: () = {
-    let _ = crate::algorithm::tblastn::run_local_database;
-};
+pub(crate) use crate::algorithm::tblastn::run_local_database as run_local_database_tblastn;
 
 // Re-export BLASTX's shared entry (web ABI v2).
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:277-279

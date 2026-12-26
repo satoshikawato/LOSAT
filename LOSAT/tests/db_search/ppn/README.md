@@ -46,10 +46,23 @@ presence, or are the same handle; the rows run them with `-parse_deflines` again
   `gi|77|gb|X.1|`, `gb|X.1|`, `gb|X.1|` with the letters of `dbgi`'s records 2, 1 and 2, and `girepin`
   (`qp_girepin.faa`) its records 1 and 3: records 2 and 3 repeat record 1 by its second id (record 2 is read
   past record 1's end), and NCBI's warnings name them by their own id (`KCW99999`) with record 1's title.
+- Added 2026-12-27 (review RVPPNW G1, BLASTN's DUST, on by default): files whose record 1 holds letters that DUST
+  masks (a run of `AT`). `dust` (`qn_dust.fna`) `gb|X.1|KCNA`, `gb|X.1|`, `gb|X.1|KCNB` (X = `KCW91010`);
+  `dustkept` its records 1, 3 and 3 (the last shorter); `dustlate` `gb|X.1|KCNA`, then `gb|X.1|` with the masked
+  letters. `dustpairs` (`qn_dustpairs.fna`) twelve pairs of an accession a pair, in no database: record a the first
+  letters of `kcb9` with the masked run, record b the shorter first letters of `KCW91010.1`, in one of BLASTN's first
+  batches (5,000 letters). NCBI's DUST maps record a's masks with the synonyms of its Bioseq, which binds every
+  Seq-id of the scope with the same tree, accession and version (or none) that nothing has looked up yet to it:
+  record b is then read as record a, but for `gb|` and `ref|` and for two versions; with `-dust no` each is itself.
+- Added 2026-12-27 (review RVPPNW G3): `dbsame` (`qp_dbsame.faa`) `gb|KCW91010.1|` twice, the second record shorter.
+- Added 2026-12-27 (review RVPPNW G6 and P1): `beside` (`qp_beside.faa`) `sp|Q9ZZZ1|QZ2_HUMAN`, `sp||QZ1_HUMAN`, and
+  `besidelate` these and `sp|Q9ZZZ1|QZ3_HUMAN`, the first 100, 110 and 90 letters of `sp|Q9ZZZ1|QZ1_HUMAN` of the
+  database `sp` (`sp.faa`: random letters, Python `random.Random(20261227)`; NCBI BLAST+ 2.17.0 `makeblastdb -in
+  sp.faa -dbtype prot -parse_seqids -blastdb_version 4 -title "ppn sp" -out sp`).
 - `s.faa`, `s.fna`: `lcl|s_kcb9` and `lcl|s_kcw`, the letters of `kcb9` and `KCW91010.1`.
 
-NCBI BLAST+ 2.17.0 reads record 2 as a Bioseq of its own (its own letters) in every shape but `ncase` and
-`emb`, whose two ids are one Seq-id handle (the name without case; `gb|` and `emb|` of an accession that packs
+NCBI BLAST+ 2.17.0 reads record 2 as a Bioseq of its own (its own letters) in every shape (without letters that
+BLASTN's DUST masks in record 1) but `ncase` and `emb`, whose two ids are one Seq-id handle (the name without case; `gb|` and `emb|` of an accession that packs
 share the GenBank tree); a record 3 repeats the first earlier record with its handle. Each record is in one
 query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope holds one batch).
 

@@ -449,7 +449,7 @@ impl TblastnDatabase {
             None => shared::one_by_one_query_reads(
                 lists.map(|list| list.oid as usize),
                 |rank| reported.parsed_subject(rank),
-                &reported.loads,
+                reported.loads.merged(),
                 joins_copies,
                 ends_on_throw,
             ),

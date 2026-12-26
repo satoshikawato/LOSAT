@@ -25,8 +25,11 @@ export function failedOutput(run: AnyRunView, output: RunOutput): OutputPlace | 
 /** Where a run's -outfmt 11 is (`archiveFileOf`): the output that holds it, or why the run has it no longer. */
 type ArchiveFile = { readonly output: ArchiveOutput } | { readonly lost: ArchiveLoss };
 
-/** A run's archive as blast_formatter's input (`archiveOf`): its file, or why blast_formatter cannot read that file. */
-export type RunArchive = ArchiveFile | { readonly unreadable: string };
+/**
+ * A run's archive as blast_formatter's input (`archiveOf`): its file, or why blast_formatter cannot read that file, which
+ * can be lost too (`lost`).
+ */
+export type RunArchive = ArchiveFile | { readonly unreadable: string; readonly lost?: ArchiveLoss };
 
 /** Why nothing is made from a run's archive: it is lost, or blast_formatter cannot read it. */
 export type ArchiveProblem = Exclude<RunArchive, { readonly output: unknown }>;
@@ -67,20 +70,23 @@ function archiveFileOf(run: AnyRunView): ArchiveFile | undefined {
  * (`Coordinator.getArchiveFile`) and the results screen's text of the subjects past the stored outfmt 0 ask it.
  *
  * The argv tells a PHI-BLAST search: a strategy file (-import_search_strategy) starts none, as psiblast does not take the
- * option and the programs that do refuse a strategy with a pattern (`import.rs`: `imports_strategies`, `unported_setter`).
+ * option and the programs that do refuse a strategy of phiblastp (`import.rs`: `imports_strategies`, `unported_program`).
  */
 export function archiveOf(run: AnyRunView): RunArchive | undefined {
   const file = archiveFileOf(run);
-  return file !== undefined && flagGiven(run.snapshot.argv, '-phi_pattern') ? { unreadable: PHI_NO_ARCHIVE } : file;
+  if (file === undefined || !flagGiven(run.snapshot.argv, '-phi_pattern')) return file;
+  return { unreadable: PHI_NO_ARCHIVE, ...('lost' in file ? file : {}) };
 }
 
 /**
  * What -outfmt `value` of a run is had from where it is no kept output (`keptOutputOf`): 11 is the run's file as written,
- * which needs no blast_formatter (`archiveFileOf`), and every other value is made from the archive (`archiveOf`). The one
- * rule of `Coordinator.format`, the Outputs and "Download All" (`formatProblem`).
+ * which needs no blast_formatter (`archiveFileOf`), and every other value is made from the archive (`archiveOf`), which
+ * also says why a lost file cannot be had. The one rule of `Coordinator.format`, the Outputs and "Download All"
+ * (`formatProblem`).
  */
 export function formatSourceOf(run: AnyRunView, value: string, fields?: OutfmtFields): RunArchive | undefined {
-  return storedOutputOf(run.snapshot.argv, value, fields) === ARCHIVE_STREAM ? archiveFileOf(run) : archiveOf(run);
+  const file = storedOutputOf(run.snapshot.argv, value, fields) === ARCHIVE_STREAM ? archiveFileOf(run) : undefined;
+  return file !== undefined && 'output' in file ? file : archiveOf(run);
 }
 
 /** Why -outfmt `value` of a run cannot be had; undefined where it is kept, or can be made, and for a run with no archive. */

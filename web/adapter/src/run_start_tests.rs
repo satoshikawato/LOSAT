@@ -3736,6 +3736,7 @@ fn psiblast_phi_pattern_runs_as_the_cli_does() {
 // occurrence, whatever it shows of the subject under another (`link_format0`; review 8 of #2242, M2:
 // BDT63550.1, the best hit, had none). The rows are those of NCBI BLAST+ 2.17.0's outfmt 0 and 6.
 #[test]
+#[allow(clippy::type_complexity)]
 fn psiblast_phi_pattern_links_outfmt_0_per_occurrence() {
     let expected: [(&str, &[(&str, &str, bool)]); 2] = [
         (

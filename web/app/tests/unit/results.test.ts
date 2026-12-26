@@ -894,8 +894,10 @@ describe('archiveOf', () => {
       expect(['0', '6', '7', '11'].map((value) => formatProblem(phi, value))).toEqual([undefined, undefined, undefined, undefined]);
     }
     const lost = view({ argv: PHI_ARGV, archiveLost: { reason: 'storage-full' } });
-    expect(archiveOf(lost)).toEqual(unreadable);
-    expect(formatProblem(lost, '11')).toEqual({ lost: { reason: 'storage-full' } });
+    // Lost too: one problem for 11 and for the others, which tells both (review 9 of #2242, L1).
+    const both = { ...unreadable, lost: { reason: 'storage-full' } };
+    expect(archiveOf(lost)).toEqual(both);
+    expect(['11', '5'].map((value) => formatProblem(lost, value))).toEqual([both, both]);
     // A run that searched nothing (-dryrun) has none, and nothing is said of it.
     expect(archiveOf(view({ argv: PHI_ARGV, archiveBytes: 0 }))).toBeUndefined();
     // Any other psiblast search's is read.
@@ -950,6 +952,14 @@ describe('archiveOf', () => {
       `Other formats cannot be made from this run: ${PHI_WHY} To get another format, run the search again with that -outfmt in Additional options (psiblast writes no 8, 9 or 12 for a PHI-BLAST search).`,
     );
     expect(unreadable.filter((part) => part.option).map((part) => part.text)).toEqual(['-outfmt', '-outfmt']);
+    // Its archive lost too: why 11 cannot be had comes first, and nothing says that the same search again gives the others.
+    const lostToo = (loss: ArchiveLoss) =>
+      archiveProblemParts(formatProblem(view({ argv: PHI_ARGV, archiveLost: loss }), '11')!, run).map((part) => part.text).join('');
+    const others = unreadable.map((part) => part.text).join('');
+    expect(lostToo({ reason: 'storage-full' })).toBe(`The archive of this run was not stored (storage full). ${others}`);
+    expect(lostToo({ reason: 'failed', error: 'diagnostics' })).toBe(
+      `The archive of this run was not written (its error is under Warnings in Run details). ${others}`,
+    );
   });
 });
 

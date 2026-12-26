@@ -68,16 +68,18 @@
 //! * the query of [`TaxonomySqlite::descendants`] takes the plan of SQLite's planner ([`Plan`]):
 //!   the index of NCBI's form, on the columns `parent` and `taxid` of `TaxidInfo` ([`Tail`]), the
 //!   one loaded last of several whose collations the query can use ([`Coll`], [`Schema::plan`]),
-//!   where `taxid` is the rowid; without one, an automatic index on the
+//!   whether `taxid` is the rowid or not, but not where `parent` is the rowid, where the primary key
+//!   of a table made `WITHOUT ROWID` is `parent` alone (the key is sought, [`Plan::Key`]), or where
+//!   `taxid` or `parent` is at the 64th place or later; without one, an automatic index on the
 //!   column `parent` of `TaxidInfo`, which SQLite makes at each query from one walk of the table
 //!   and this reader once, reading `parent` and `taxid` where the table's statement puts them
 //!   ([`TaxonomySqlite::table_plan`], [`Layout`]); without the table `TaxidInfo`, or without its
 //!   column `taxid` or `parent`, the query fails when it is prepared ("\[1\] no such table:
 //!   TaxidInfo", "\[1\] no such column: T.taxid"); a table `TaxidInfo` of the temporary schema,
 //!   which SQLite's lookup finds first, has no page in the file, and the query's first step fails
-//!   ("\[11\] database disk image is malformed"). The query seeks the index with SQLite's binary search and steps through it entry
-//!   by entry; the whole key of each entry is read (the end test and the rowid, which is the
-//!   taxid), then its first column. When the root page of the index is 0 or below, SQLite takes the
+//!   ("\[11\] database disk image is malformed"). The query seeks the index with SQLite's binary
+//!   search and steps through it entry by entry; the whole key of each entry is read (the end test,
+//!   and the rowid where that is the taxid), then its columns. When the root page of the index is 0 or below, SQLite takes the
 //!   index for the table's rowid: the query seeks the taxid among the rowids of the table
 //!   `TaxidInfo` and reads the `parent` of the row it finds (also for an index of another form
 //!   whose first column is `parent`);
@@ -122,7 +124,9 @@
 //! Of the bytes a read walks, only those the reader uses are kept (a name of the length of a name
 //! it looks for, the root page number, the decoded text of the index definition, a few bytes of
 //! each index key), so a payload as long as SQLite allows (1e9 bytes, or a chain that loops) costs
-//! the page reads NCBI also makes and no memory. In a database with auto-vacuum, a page that a
+//! the page reads NCBI also makes and no memory, but for a column's definition in the statement of
+//! `TaxidInfo` ([`CreateWords::def`]) and a text or blob in `taxid` or `parent`
+//! ([`TaxonomySqlite::full_value`]), which are held whole. In a database with auto-vacuum, a page that a
 //! column read passes over is not read when the pointer map names the page after it as its
 //! successor, as in SQLite.
 //!
@@ -155,7 +159,10 @@
 //! * A database in WAL mode (header bytes 18/19 equal 2) is refused: the
 //!   write-ahead log is a second file this reader does not see.
 //! * SQLite's planner can also take an index of another form on `TaxidInfo` for the join (such as
-//!   one on the column `parent` alone), where this reader takes the table plan. Both read the same
+//!   one on the column `parent` alone), or read an index whole that holds both columns (NCBI's,
+//!   where `parent` is `COLLATE NOCASE` or `RTRIM`), where this reader takes the table plan. Of a
+//!   table of a [`ForeignKey`] this reader takes the index SQLite takes, but reads one that is not
+//!   of NCBI's form whole and once. Both read the same
 //!   children unless the contents of that index differ from the table, which SQLite's `PRAGMA
 //!   integrity_check` reports as a damaged file: line RL4 probe p_parent_t2 (an index on the
 //!   column `parent` alone that holds the entries of another table) gives 2 sequences for
@@ -2847,6 +2854,8 @@ struct IndexRead {
     seeks: usize,
     /// The number of columns its statement names.
     terms: usize,
+    /// It is of NCBI's form ([`Index::ncbi`]).
+    ncbi: bool,
     /// It is made `UNIQUE`.
     unique: bool,
     /// SQLite's estimate of the size of its records ([`log_est`]).
@@ -2858,8 +2867,9 @@ impl ForeignKey {
     // the index does not name follow its own, with the key's collations), :3395-3410 and :2060-2075
     // (an index holds the columns from the 64th on only where it holds all), :1711-1721
     // (estimateIndexWidth)
-    /// The index of `columns` ([`CreateWords::columns`]), made `UNIQUE` or not, on the table.
-    fn index(&self, columns: &[(Option<Vec<u8>>, Option<Coll>)], unique: bool) -> IndexRead {
+    /// The index that the statement `words` makes on the table.
+    fn index(&self, words: &CreateWords) -> IndexRead {
+        let columns = &words.columns;
         let place = |name: &[u8]| self.columns.iter().position(|c| c.0 == name);
         let mut opens = true;
         let mut at: Vec<Option<usize>> = Vec::new();
@@ -2895,7 +2905,8 @@ impl ForeignKey {
             parent: parent.is_some_and(holds),
             seeks: columns.iter().take_while(sought).count(),
             terms: columns.len(),
-            unique,
+            ncbi: words.ncbi,
+            unique: words.unique,
             width: log_est(4 * at.iter().map(size).sum::<u64>()),
         }
     }
@@ -2913,6 +2924,7 @@ impl ForeignKey {
             parent: true,
             seeks: usize::from(sought),
             terms: self.key.len(),
+            ncbi: false,
             unique: false,
             width: log_est(4 * size),
         };
@@ -5005,7 +5017,7 @@ impl Schema {
                 let whole = words.tail == Tail::Done(Some(true));
                 let read = (self.foreign.as_ref())
                     .filter(|_| whole && words.on.as_deref() == Some(b"taxidinfo"))
-                    .map(|key| key.index(&words.columns, words.unique));
+                    .map(|key| key.index(&words));
                 self.index_names.insert(words.name, self.indexes.len());
                 self.indexes.push(Index {
                     root: root.atoi(),
@@ -5060,8 +5072,8 @@ impl Schema {
             Some(&Named::Table(_, layout, ..)) if layout.parent == Col::Missing => {
                 Plan::NoColumn(NO_SUCH_PARENT)
             }
-            Some(&Named::Table(_, layout, ..)) if layout.key == Some(KeyHead::Foreign) => {
-                self.foreign_plan().0
+            Some(&Named::Table(table, layout, ..)) if layout.key == Some(KeyHead::Foreign) => {
+                self.foreign_plan(table).0
             }
             Some(&Named::Table(table, layout, ..)) => {
                 // the index has the query's parent first and can be sought by it
@@ -5105,8 +5117,10 @@ impl Schema {
     /// plan opens under a collation SQLite does not have (the key too, where the plan opens the
     /// table) goes, and the rest are weighed again. A plan that opens the table without the key
     /// fails the prepare by the key's collation; without an index there is no plan. The same as
-    /// SQLite 3.26.0 on 40,000 random schemas.
-    fn foreign_plan(&self) -> (Plan, Option<(u32, u32)>) {
+    /// SQLite 3.26.0 on 40,000 random schemas. An index of NCBI's form that the query seeks is
+    /// sought here too; of another form, or read whole, every entry is read once. `table` is the
+    /// root page of `TaxidInfo`.
+    fn foreign_plan(&self, table: i32) -> (Plan, Option<(u32, u32)>) {
         let none = (Plan::NoColumn(NO_SOLUTION), None);
         let Some(foreign) = self.foreign.as_ref() else {
             return none;
@@ -5122,8 +5136,14 @@ impl Schema {
             let (root, read) = left[at];
             match read.places.filter(|_| root > 0) {
                 Some(places) if read.opens => {
-                    let plan = if seek { Plan::Table } else { Plan::Scan };
-                    return (plan(root), Some(places));
+                    let plan = if !seek {
+                        Plan::Scan(root)
+                    } else if read.ncbi {
+                        Plan::Index { index: root, table }
+                    } else {
+                        Plan::Table(root)
+                    };
+                    return (plan, Some(places));
                 }
                 Some(_) => {
                     keyed &= at + 1 < left.len();
@@ -5143,8 +5163,8 @@ impl Schema {
     /// or of the index it reads for it ([`Self::foreign_plan`]).
     fn layout(&self) -> Layout {
         match self.main.get(b"taxidinfo".as_slice()) {
-            Some(&Named::Table(_, layout, ..)) if layout.key == Some(KeyHead::Foreign) => {
-                match self.foreign_plan().1 {
+            Some(&Named::Table(table, layout, ..)) if layout.key == Some(KeyHead::Foreign) => {
+                match self.foreign_plan(table).1 {
                     Some((taxid, parent)) => Layout {
                         taxid: Col::At(taxid),
                         parent: Col::At(parent),
@@ -5181,12 +5201,13 @@ impl Schema {
 #[derive(Clone, Debug, PartialEq)]
 enum Plan {
     /// The index of NCBI's form at root page `index`, read alone (`taxid` is the rowid of its
-    /// entries, or, where the table's `taxid` is not its rowid, their second column), or one the query seeks by the parent at root
-    /// page `index` of 0 or below; `table` is the root page of `TaxidInfo`, which the plan of an
-    /// index root page of 0 or below reads.
+    /// entries, or, where the table's `taxid` is not its rowid, their second column), or one the
+    /// query seeks by the parent at root page `index` of 0 or below; `table` is the root page of
+    /// `TaxidInfo`, which the plan of an index root page of 0 or below reads.
     Index { index: i32, table: i32 },
     /// No index of NCBI's form that the query reads: SQLite's automatic index on the table
-    /// `TaxidInfo` at this root page, made once per query ([`TaxonomySqlite::table_plan`]).
+    /// `TaxidInfo` at this root page, made once per query ([`TaxonomySqlite::table_plan`]); of a
+    /// [`ForeignKey`]'s table, an index of another form at this root page that the query seeks.
     Table(i32),
     // SQLite 3.26.0: src/vdbe.c:2055-2075 (OP_Eq under NUMERIC affinity converts a text on either
     // side; the seek of an index, only the key it seeks)
@@ -5243,8 +5264,8 @@ struct Child {
 
 impl AutoIndex {
     /// Whether `taxid` has a child and every entry's taxid is its own child, so that NCBI's query
-    /// does not end: a later SQLite writes the key's column of another collation into an index of a [`ForeignKey`]'s
-    /// table a second time, where NCBI's SQLite reads `parent`.
+    /// does not end: a later SQLite writes the key's column of another collation into an index of a
+    /// [`ForeignKey`]'s table a second time, where NCBI's SQLite reads `parent`.
     fn never_ends(&self, taxid: i32) -> bool {
         let own = |e: &(SeekKey, Child)| e.1.key.as_ref() == Some(&e.0);
         let key = SeekKey::Int(i64::from(taxid));
@@ -6993,8 +7014,9 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     /// order, i.e. ascending taxid). The order does not matter to NCBI: the caller
     /// (`s_GetTaxIDList`) puts the result into a `std::set`; tests compare sorted.
     ///
-    /// The children come from the plan of the schema load ([`Plan`]): the index of NCBI's form,
-    /// or without one SQLite's automatic index on the table ([`Self::table_plan`]); without the
+    /// The children come from the plan of the schema load ([`Plan`]): the index of NCBI's form, the
+    /// primary key `parent` alone of a table made `WITHOUT ROWID`, or without them SQLite's
+    /// automatic index on the table ([`Self::table_plan`]); without the
     /// table `TaxidInfo` the query fails when it is prepared ("\[1\] no such table: TaxidInfo",
     /// [`QueryReadFailure`]); a view `TaxidInfo` is refused ([`VIEW_REFUSAL`]).
     ///

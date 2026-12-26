@@ -3115,6 +3115,8 @@ fn a_primary_key_of_an_unknown_collation_is_never_opened() {
     let no = |coll: &str| (Plan::NoCollation(coll.to_string()), None);
     let none = || (Plan::NoColumn(NO_SOLUTION), None);
     let (seek, scan) = (Plan::Table, Plan::Scan);
+    // of NCBI's form: sought by each taxid
+    let ncbi = |index| Plan::Index { index, table: 2 };
     let ti = "taxid INTEGER, parent INTEGER";
     type Case<'a> = (String, &'a [(i32, &'a str)], (Plan, Option<(u32, u32)>));
     let cases: Vec<Case> = vec![
@@ -3122,7 +3124,7 @@ fn a_primary_key_of_an_unknown_collation_is_never_opened() {
         (
             format!("{ti}, PRIMARY KEY(parent COLLATE foo, taxid)"),
             &[(3, "parent,taxid")],
-            read(seek(3), 1, 0),
+            read(ncbi(3), 1, 0),
         ),
         (
             format!("{ti}, PRIMARY KEY(parent COLLATE foo, taxid)"),
@@ -3184,7 +3186,7 @@ fn a_primary_key_of_an_unknown_collation_is_never_opened() {
         (
             format!("{ti}, PRIMARY KEY(taxid COLLATE foo, parent)"),
             &[(0, "parent"), (3, "parent,taxid")],
-            read(seek(3), 1, 0),
+            read(ncbi(3), 1, 0),
         ),
         (
             format!("{ti}, PRIMARY KEY(taxid COLLATE foo, parent)"),
@@ -3224,7 +3226,7 @@ fn a_primary_key_of_an_unknown_collation_is_never_opened() {
         (
             "parent BLOB, taxid COLLATE foo, PRIMARY KEY(taxid, parent)".into(),
             &[(0, "parent"), (3, "parent,taxid COLLATE BINARY")],
-            read(seek(3), 1, 0),
+            read(ncbi(3), 1, 0),
         ),
         (
             "parent BLOB, taxid COLLATE foo, PRIMARY KEY(taxid, parent)".into(),

@@ -474,8 +474,8 @@ impl ResolvedMask {
     /// unmapped memory, in the translated programs another reading frame's letters or memory outside
     /// the translation. A range that ends past its chunk (`PastScan::chunk_end`) reads the
     /// sequence's own letters, but NCBI's gapped stage then starts past the chunk's end, where it
-    /// gives rows or crashes. Just past the right limit TBLASTX's NCBI output can be deterministic; it is
-    /// refused as `WordPastEnd` is.
+    /// gives rows or crashes. Just past the right limit TBLASTX's NCBI output can be
+    /// deterministic; it is refused as `WordPastEnd` is.
     fn past_scan_refusal(
         &self,
         oid: u32,
@@ -885,8 +885,8 @@ pub enum HardScan {
 /// starts within the sequence and ends below `2^31` (every range that is scanned then lies in
 /// `[0, L]`, in each frame in `[0, n + 1]`: its left is 0 or an end, its right a start or `L`)
 /// and, in a sequence that is cut into chunks, ends no lower than it starts (only then can a range
-/// that is not its chunk's last end past the chunk), without reading the length past the index. `mapped` reads `Volume::protein_mapped_bytes`, only
-/// for a protein whose masks do not decide so.
+/// that is not its chunk's last end past the chunk), without reading the length past the index.
+/// `mapped` reads `Volume::protein_mapped_bytes`, only for a protein whose masks do not decide so.
 fn searched_past_scan(
     masks: &[(u32, u32)],
     bounds: Option<(usize, usize)>,

@@ -32,7 +32,10 @@ pub struct ReevaluatedUngapped {
 /// `-db_soft_mask` word, that ends in the last packed byte's letters past the sequence. NCBI then
 /// reads the sentinel after the last letter, which scores half the smallest Int4 against every
 /// query letter: the sum starts over there and the best stretch stays, or is dropped if it is below
-/// the cutoff. The walk here ends at the last letter, which gives the same HSP.
+/// the cutoff. The walk here ends at the last letter, which gives the same HSP. For a
+/// `-db_soft_mask` word that ends two letters or more past the sequence (only
+/// `-off_diagonal_range` brings one here) NCBI also reads the bytes after the sentinel; they
+/// changed no row in about 100 inputs with up to 8 fills of the memory.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:1122-1127
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:676-735

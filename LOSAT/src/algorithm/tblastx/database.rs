@@ -1003,8 +1003,9 @@ pub(crate) struct ReportedSubjects {
 /// or the pairwise reports' reads (`pairwise`: how they read them, `pairwise_keys`). The reports
 /// are the call's first loads after `before`: the run's record of the batches before where each
 /// batch's reports are a call of their own, else the loads of the calls before
-/// (`batch_loads_before`, `HitLoads::of_call`); `base` is the call's first query in the run, which
-/// numbers its batches as the record does. A subject that the scope of the reporting query's batch
+/// (`batch_loads_before`, `HitLoads::of_call`); `queries` is the call's number of queries, each a
+/// report (`query_reports`), and `base` its first query in the run, which numbers its batches as
+/// the record does. A subject that the scope of the reporting query's batch
 /// finds as a query (`seen`, `found_keys`) is loaded by none of them. The lines of a holder that
 /// no report names are read from `db` (`shared::holder_lines`).
 fn hit_loads(
@@ -1014,18 +1015,16 @@ fn hit_loads(
         &shared::BatchPrefetch,
         crate::report::query_bioseq::FoundFrom<'_>,
     ),
-    (after, pairwise, before, base): (
+    (after, pairwise, before, (queries, base)): (
         crate::report::db_subject::FormatThrow,
         Option<crate::report::pairwise::PairwiseReading>,
         crate::report::db_subject::LoadsBefore,
-        usize,
+        (usize, usize),
     ),
     titles: &DatabaseTitles,
     identities: &dyn Fn(&TblastxHsp) -> usize,
 ) -> (HitLoads, Option<crate::report::db_subject::WalkIds>) {
-    let reports: Vec<&[TblastxHsp]> = ordered
-        .chunk_by(|a, b| a.hit.q_idx == b.hit.q_idx)
-        .collect();
+    let reports = query_reports(ordered, queries);
     let call = crate::report::db_subject::CallReads {
         found: found_keys(seen, &reports),
         ..Default::default()
@@ -1033,11 +1032,11 @@ fn hit_loads(
     HitLoads::of_noted(
         before,
         after,
-        reports.iter().map(|hits| {
+        reports.iter().enumerate().map(|(query, hits)| {
             // A batch that prefetches loads every subject, in any order. Its number is its first
             // query in the run (`base`: the call's), as the run's record numbers it
             // (`note_loaded`).
-            let read = prefetch.report_read(hits[0].hit.q_idx as usize, base);
+            let read = prefetch.report_read(query, base);
             let keys = pairwise_keys(hits, titles, after, pairwise.filter(|_| read.one_by_one))
                 .unwrap_or_else(|| {
                     crate::report::db_subject::ReportKeys::Entries(
@@ -1052,6 +1051,16 @@ fn hit_loads(
         |report, hit| identities(&reports[report][hit]),
         (&call, &|holder| shared::holder_lines(db, holder)),
     )
+}
+
+/// The hits of `ordered` (in report order, by query) of each of the call's `queries` queries, none
+/// for a query without hits: the number of a report in the walk of the call's loads is its query
+/// in the call, by which the readers ask (`HitLoads::in_report`), as BLASTN's and TBLASTN's hit
+/// lists number them.
+fn query_reports(ordered: &[TblastxHsp], queries: usize) -> Vec<&[TblastxHsp]> {
+    (0..queries)
+        .map(|query| query_hits(ordered, query..query + 1))
+        .collect()
 }
 
 /// The subjects of the reports `reports` (each a query's hits, in report order) whose Seq-align id
@@ -1496,7 +1505,7 @@ pub(crate) fn reported_subjects(
             .map(|hsp| (hsp.hit.q_idx as usize, hsp.hit.s_idx)),
     );
     // What the reports do at each subject's `Hit`, by ordinal id (the one answer, `hit_loads`).
-    let after = (after, pairwise, before.loads, base);
+    let after = (after, pairwise, before.loads, (queries, base));
     let (loads, walk) = hit_loads(
         &database.db,
         ordered,

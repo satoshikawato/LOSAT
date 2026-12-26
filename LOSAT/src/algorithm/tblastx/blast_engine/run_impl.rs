@@ -3830,6 +3830,7 @@ fn run_in_pool(
         writes: std::cell::Cell::default(),
         reads: std::cell::RefCell::default(),
         seen: std::cell::RefCell::default(),
+        lookups: std::cell::RefCell::default(),
         query_scopes: std::cell::RefCell::default(),
         repeat_views: std::cell::RefCell::default(),
         prefetch_limit: crate::algorithm::common::database::prefetch_seqs_limit(),
@@ -4503,6 +4504,13 @@ fn check_found_records(
             other_batches: None,
         };
         let mut seen = reports.seen.borrow_mut();
+        crate::report::query_bioseq::check_replaced_queries(
+            &mut seen,
+            finds.records(parsed),
+            (scopes, start),
+            &run,
+            program,
+        )?;
         for (hsp, named) in found_hsps() {
             let Some(subject) = parsed
                 .get(hsp.hit.s_idx as usize)
@@ -4580,6 +4588,20 @@ fn check_batch_found(
     ),
 ) -> Result<Option<anyhow::Error>> {
     let (input_records, skipped) = (query_runs.input_records, &query_runs.input.skipped[..]);
+    if matches!(subjects, ShownSubjects::Fasta { .. }) && reports.query_scopes.borrow().is_some() {
+        // Which records the batch reports, for the finds of the later batches: NCBI's scope keeps
+        // what a record's first report resolved its Seq-align id to
+        // (`query_bioseq::FirstReports`); no description line writes a found query's title.
+        let reported = ordered.iter().map(|hsp| {
+            let query = start + hsp.hit.q_idx as usize;
+            let described = crate::report::query_bioseq::Described::No;
+            (query, hsp.hit.s_idx, described)
+        });
+        let parsed = parsed.get().map(Vec::as_slice);
+        let mut seen = reports.seen.borrow_mut();
+        let mut lookups = reports.lookups.borrow_mut();
+        lookups.note(&mut seen, parsed, reported);
+    }
     if !finds.finds().is_empty() {
         check_found_records(
             outputs,
@@ -6048,6 +6070,8 @@ struct BatchReports<'a> {
     /// searched query (`report::query_bioseq`), noted at each batch's refusal of a sequence with
     /// the id of a query of its scope.
     seen: std::cell::RefCell<crate::report::query_bioseq::FoundShown>,
+    /// The run's first reports of the `-subject` records (`check_batch_found`).
+    lookups: std::cell::RefCell<crate::report::query_bioseq::RecordLookups>,
     /// Under `-parse_deflines`, the scopes of the batches' queries, which the loop adds to as it
     /// reads the batches (`run_batch_loop`) and the reports read (`TblastxReportRun::query_scopes`).
     query_scopes: std::cell::RefCell<Option<crate::blastinput::query_batch::QueryScopes>>,

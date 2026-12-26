@@ -1,0 +1,75 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/qlo/sn_sevd.fa).
+           1 sequences; 480 total letters
+
+
+
+Query= AAQ00004.1 long
+
+Length=480
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAQ00004 short                                                        630     0.0  
+
+
+>AAQ00004 subject own title
+Length=480
+
+ Score = 630 bits (341),  Expect = 0.0
+ Identities = 341/341 (100%), Gaps = 0/341 (0%)
+ Strand=Plus/Plus
+
+Query  60   GAACTATACGACCGGGGCACACTGCACTCAGTTCCCATTTAGAGGATCCTAGCCTAGCTA  119
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  60   GAACTATACGACCGGGGCACACTGCACTCAGTTCCCATTTAGAGGATCCTAGCCTAGCTA  119
+
+Query  120  CGCGTTTGCGCATCAGGCTGTCCCATACATCAAGCGGTTCCCCTCAAATTATCCGGACTC  179
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  120  CGCGTTTGCGCATCAGGCTGTCCCATACATCAAGCGGTTCCCCTCAAATTATCCGGACTC  179
+
+Query  180  GGTAAGGGCAGCGAGTAAATATTTTACAATACGTTTCTTGTCAATCTGCTGCTTTGTACG  239
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  180  GGTAAGGGCAGCGAGTAAATATTTTACAATACGTTTCTTGTCAATCTGCTGCTTTGTACG  239
+
+Query  240  CGTCACAGTTACTCGGCGAAGGCCCGTCTTTTTGCTGACCAGGAAATTTCACAGCTGAGC  299
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  240  CGTCACAGTTACTCGGCGAAGGCCCGTCTTTTTGCTGACCAGGAAATTTCACAGCTGAGC  299
+
+Query  300  CTAGCTTCCTAAATCCATTTGCGCGGGAAACACGGGACATGTCAACGGTCCTAGCCAGCA  359
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  300  CTAGCTTCCTAAATCCATTTGCGCGGGAAACACGGGACATGTCAACGGTCCTAGCCAGCA  359
+
+Query  360  GTTCTAGACAGTCTGAGCGATCCTCCGTGACTCGGCATACA  400
+            |||||||||||||||||||||||||||||||||||||||||
+Sbjct  360  GTTCTAGACAGTCTGAGCGATCCTCCGTGACTCGGCATACA  400
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 154770
+
+
+  Database: User specified sequence set (Input: tests/db_search/qlo/sn_sevd.fa).
+    Posted date:  Unknown
+  Number of letters in database: 480
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

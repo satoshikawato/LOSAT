@@ -12818,6 +12818,15 @@ fn check_subject_finds(
         read: &read_skipped,
     };
     let mut seen = crate::report::query_bioseq::FoundShown::default();
+    // The run's first reports of the records, from call to call, as `resolve_seen_queries`'s.
+    let first_reports = reports.record_hits.map(|run| &run.first_reports);
+    if let Some(run) = first_reports {
+        seen.with_first_reports(
+            run.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
+        );
+    }
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`), which
     // share the notes `seen`.
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
@@ -12851,13 +12860,27 @@ fn check_subject_finds(
                     continue;
                 };
                 let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-                for hsp_list in &hit_list.hsplist_array[..count] {
+                let mut aligns = 0;
+                for (rank, hsp_list) in hit_list.hsplist_array[..count].iter().enumerate() {
+                    let place = std::mem::replace(&mut aligns, aligns + hsp_list.hsps.len());
                     let index = hsp_list.oid;
                     let (Some(named), Some(Some(subject))) =
                         (finds.named(index), records_parsed.get(index as usize))
                     else {
                         continue;
                     };
+                    let rounds = reports.psi_round.is_some();
+                    let described = crate::report::query_bioseq::Described::of(
+                        (rank, if rounds { place } else { rank }),
+                        count,
+                        args.num_descriptions,
+                        args.sort.sorts(),
+                    );
+                    seen.note_described_report(
+                        subject.reported_keys(),
+                        scopes.first() + query,
+                        described,
+                    );
                     crate::report::query_bioseq::check(
                         &mut seen,
                         subject,
@@ -12908,6 +12931,10 @@ fn check_subject_finds(
     // a call that ends well releases (`CallRequests::release`; line RG item X7-2h PR 1, audit of
     // the `-subject` finds checks).
     let judged = crate::report::query_bioseq::per_format(&writers, &mut *refusals, walk);
+    if let Some(run) = first_reports {
+        *run.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = seen.first_reports().clone();
+    }
     crate::report::query_bioseq::ended_if_all_failed(judged, &*refusals)?;
     Ok(Some((seen, scopes.first())))
 }

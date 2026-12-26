@@ -1474,11 +1474,15 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
         check, per_format, FormatWalk, FoundWriters, Named, ReportedHsps, SeenRun,
     };
     let mut seen = crate::report::query_bioseq::FoundShown::default();
-    let (Some(scopes), Some(records)) = (scopes.filter(|_| !finds.finds().is_empty()), records)
-    else {
+    let (Some(scopes), Some(records)) = (scopes, records) else {
         return Ok(seen);
     };
     let first = scopes.first();
+    records.note_reports(&mut seen, results, first, options.gapped);
+    if finds.finds().is_empty() {
+        records.keep_reports(&mut seen);
+        return Ok(seen);
+    }
     let record = |query: usize| query_record_ref(queries.get(query.checked_sub(first)?)?);
     let read_skipped = |span_first: usize, read: std::ops::Range<usize>| {
         batch_skipped((span_first == first, read), queries)
@@ -1510,6 +1514,13 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
             found: crate::report::query_bioseq::NOT_COMPARED,
             other_batches: None,
         };
+        crate::report::query_bioseq::check_replaced_queries(
+            &mut seen,
+            finds.records(parsed),
+            (scopes.run(), first),
+            &run,
+            options.program().refusal,
+        )?;
         for batch in results {
             for (qidx, lists) in batch.queries.iter().enumerate() {
                 for list in lists {
@@ -1545,6 +1556,7 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
         Ok(())
     };
     per_format(records.writers(), refusals, walk)?;
+    records.keep_reports(&mut seen);
     Ok(seen)
 }
 
@@ -2374,6 +2386,12 @@ pub(super) struct SubjectRecords<'a> {
     /// and a later batch's resolve reads them, as the batch no longer holds them. Unset in a run
     /// without such a find.
     archived: std::cell::OnceCell<(Vec<(u32, usize)>, Vec<(usize, FastaRecord)>)>,
+    /// The run's first reports of the records (`note_reports`), in the batches' order, and the
+    /// ids that they looked up once the records' are parsed.
+    lookups: std::cell::RefCell<(
+        crate::report::query_bioseq::RecordLookups,
+        crate::report::query_bioseq::FirstReports,
+    )>,
 }
 
 impl<'a> SubjectRecords<'a> {
@@ -2393,7 +2411,43 @@ impl<'a> SubjectRecords<'a> {
             writers: std::cell::OnceCell::new(),
             program,
             archived: std::cell::OnceCell::new(),
+            lookups: Default::default(),
         }
+    }
+
+    /// Notes the records that the batch `results` reports (its queries the run's searched ones
+    /// from `first`; `gapped`), for the finds of the later batches: NCBI's scope keeps what a
+    /// record's first report resolved its Seq-align id to (`query_bioseq::FirstReports`). They go
+    /// into the notes of the batch, `seen`, with those of the batches before. No description line
+    /// writes a found query's title.
+    fn note_reports(
+        &self,
+        seen: &mut crate::report::query_bioseq::FoundShown,
+        results: &[BatchResults],
+        first: usize,
+        gapped: bool,
+    ) {
+        let (lookups, by_id) = &mut *self.lookups.borrow_mut();
+        let reported = results.iter().flat_map(|batch| {
+            let queries = batch.queries.iter().enumerate();
+            queries.flat_map(move |(qidx, lists)| {
+                let shown = lists
+                    .iter()
+                    .filter(move |list| super::report::reported(list, gapped));
+                shown.filter_map(move |list| {
+                    let described = crate::report::query_bioseq::Described::No;
+                    let query = first + batch.query_ordinal + qidx;
+                    Some((query, u32::try_from(list.oid).ok()?, described))
+                })
+            })
+        });
+        seen.with_first_reports(std::mem::take(by_id));
+        lookups.note(seen, self.parsed.get().map(Vec::as_slice), reported);
+    }
+
+    /// Takes the run's first reports back from the notes of a checked batch (`note_reports`).
+    fn keep_reports(&self, seen: &mut crate::report::query_bioseq::FoundShown) {
+        self.lookups.borrow_mut().1 = seen.take_first_reports();
     }
 
     /// The found queries whose Bioseqs every batch's `-subject` archive writes in their records'

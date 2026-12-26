@@ -10056,6 +10056,13 @@ fn check_batch_subject_finds(
             found: crate::report::query_bioseq::NOT_COMPARED,
             other_batches: None,
         };
+        crate::report::query_bioseq::check_replaced_queries(
+            query_bioseqs,
+            finds.records(parsed),
+            (scopes, start),
+            &run,
+            program,
+        )?;
         check_subject_find_pairs(
             (finds, parsed),
             batch_hit_lists,
@@ -10122,15 +10129,17 @@ fn check_subject_find_pairs(
 /// The `-subject` records of a run that NCBI's scope finds as a query with other contents (line
 /// RG-XT item X7-6), for `run_in_pool`: their reports' parsed records (`parsed`, made once where a
 /// read met one) and the finds of the batch being searched (`finds`; none else), with the
-/// positions in the batch of the queries found whose letters it keeps (`kept_letters`), and what
+/// positions in the batch of the queries found whose letters it keeps (`kept_letters`), what
 /// the loop keeps of the batches that it takes out of a store for the later batches' finds
-/// (`taken`).
+/// (`taken`), and which batch first reported each record (`lookups`).
 #[derive(Default)]
 struct SubjectFindRun {
     parsed: std::cell::OnceCell<ParsedSubjectRecords>,
     finds: crate::blastinput::query_batch::SubjectFinds,
     kept_letters: Vec<usize>,
     taken: TakenFindRecords,
+    /// The run's first reports of the `-subject` records (`note_reports`).
+    lookups: std::cell::RefCell<crate::report::query_bioseq::RecordLookups>,
 }
 
 /// Of the batches that the loop takes out of a store (`x_query_stream::Queries::Taken`) in a run
@@ -10267,7 +10276,12 @@ impl SubjectFindRun {
             query_scopes,
             args.id_scope.as_deref().filter(|scope| scope.differs()),
         ) {
-            let (input, input_start, _) = batch;
+            let (input, input_start, queries) = batch;
+            // The first read that met such a record: the records of the batches before are read as
+            // those that no `-subject` record relates to (`TakenFindRecords`).
+            if self.parsed.get().is_none() && matches!(queries, x_query_stream::Queries::Taken(_)) {
+                self.taken.end = input_start;
+            }
             self.finds = resolve_subject_finds(
                 scope,
                 scopes,
@@ -10357,6 +10371,51 @@ impl SubjectFindRun {
             self.taken.note(records, input_start, scope);
             x_query_drop::note_kept_for_finds(&self.taken.related[related..]);
         }
+    }
+
+    /// Notes which `-subject` records the queries of a batch (its hit lists, from the run's
+    /// searched query `start`) report, of a run whose scope may find one as a query
+    /// (`-parse_deflines`), for the finds of the later batches: NCBI's scope keeps what the first
+    /// report of a record resolved its ids to (`query_bioseq::FirstReports`). A query's final list
+    /// (`finish_query_hit_list`) describes every record of `batch_hit_lists` that has a Seq-align
+    /// where nothing cuts it, else the note says that LOSAT does not know (`Described::Maybe`).
+    fn note_reports(
+        &self,
+        batch_hit_lists: &[Option<BlastnHitList>],
+        (args, output_formats): (&BlastnArgs, &[BlastnOutputFormat]),
+        start: usize,
+        query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
+    ) {
+        use crate::report::query_bioseq::Described;
+        let descriptions = args.report_counts.num_descriptions;
+        let describes =
+            descriptions > 0 && output_formats.iter().any(|format| format.is_pairwise());
+        let filtered = args.qcov_hsp_perc.is_some_and(|percent| percent > 0.0)
+            || args.subject_besthit
+            || args.culling_limit_value() > 0
+            || args.best_hit().is_some();
+        let most = descriptions.min(args.report_counts.hitlist_size);
+        let reported = batch_hit_lists
+            .iter()
+            .enumerate()
+            .flat_map(|(q_idx, list)| {
+                let lists = list.as_ref().map_or(&[][..], |list| {
+                    &list.hsplist_array[..list.hsplist_count.min(list.hsplist_array.len())]
+                });
+                let described = match (describes, filtered || lists.len() > most) {
+                    (false, _) => Described::No,
+                    (true, false) => Described::Yes,
+                    (true, true) => Described::Maybe,
+                };
+                lists.iter().filter_map(move |hsp_list| {
+                    let shown = hsp_list.hsps.iter().find(|hsp| hsp.raw_score != 0)?;
+                    Some((start + q_idx, shown.s_idx, described))
+                })
+            });
+        let parsed = self.parsed.get().map(Vec::as_slice);
+        self.lookups
+            .borrow_mut()
+            .note(query_bioseqs, parsed, reported);
     }
 
     /// Checks the reported pairs of the batch (its hit lists, records and searched lengths) and the
@@ -10502,6 +10561,14 @@ fn check_batch_finds(
     }
     // The reported pairs of the batch's queries and the `-subject` records that the scope finds
     // as a query with other contents (line RG-XT item X7-6), checked as a database's above.
+    if query_scopes.is_some() && matches!(source, SubjectSource::Prepared(_)) {
+        subject_finds.note_reports(
+            batch_hit_lists,
+            (args, output_formats),
+            start,
+            query_bioseqs,
+        );
+    }
     subject_finds.check(
         (
             batch_hit_lists,

@@ -345,9 +345,59 @@ pub struct FoundShown {
 /// One record per run: blastp's calls carry it from call to call (`RunRecords::first_reports`),
 /// the other programs' walks hold one [`FoundShown`] for their run's batches, but blastx's holds
 /// one for each of its reader batches (`ReportedSubjects` of `algorithm::blastx::database`).
+///
+/// A `-subject` search keeps one scope over the run's batches in every format (its formatter never
+/// empties it), and its description lines (outfmt 0 to 4) look a record's display id up apart
+/// from its Seq-align id: by the scope's key of that id (`ReportedKeys::display`), the first of
+/// those lookups (`described`, [`DescribedFirst`]; [`FoundShown::describe_record`]).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FirstReports {
     first: rustc_hash::FxHashMap<u64, usize>,
+    described: rustc_hash::FxHashMap<u64, DescribedFirst>,
+}
+
+/// Whether the report of a query writes a description line (outfmt 0 to 4) of a `-subject` record
+/// that the query reports, which looks the record's display id up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Described {
+    Yes,
+    /// The caller does not know (the query's final hit list may leave the record out, or hold it
+    /// past `-num_descriptions`).
+    Maybe,
+    No,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:688, 1084, 1126
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:535-560, 1140
+impl Described {
+    /// Of the record at `rank` of a query's final hit list, whose first Seq-align is at `place`
+    /// of the list's Seq-aligns: `descriptions` description lines (`-num_descriptions`) are
+    /// written of the list in its order, or in another one (`-sorthits`, `sorted`), of the records
+    /// or, in the table of a round after an inclusion set, of the first Seq-aligns
+    /// (`x_SplitSeqAlign`).
+    pub(crate) fn of(
+        (rank, place): (usize, usize),
+        records: usize,
+        descriptions: usize,
+        sorted: bool,
+    ) -> Self {
+        if descriptions == 0 || (!sorted && rank >= descriptions) {
+            Described::No
+        } else if place < descriptions && (!sorted || records <= descriptions) {
+            Described::Yes
+        } else {
+            Described::Maybe
+        }
+    }
+}
+
+/// The run's first searched queries whose description lines look one display id up
+/// ([`FirstReports`]): `possible`, the first whose report may ([`Described::Yes`],
+/// [`Described::Maybe`]), and `sure`, the first whose report does; `usize::MAX` where none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DescribedFirst {
+    possible: usize,
+    sure: usize,
 }
 
 impl FirstReports {
@@ -365,6 +415,52 @@ impl FirstReports {
         *first
     }
 
+    /// The run's first searched query noted that reports the sequence whose reported keys are
+    /// `keys` ([`Self::noted`]).
+    fn reported(&self, keys: &crate::seqid::relation::ReportedKeys) -> Option<usize> {
+        keys.own
+            .first()
+            .and_then(|key| self.first.get(key))
+            .copied()
+    }
+
+    /// Notes that the searched query `query` reports the `-subject` record whose reported keys are
+    /// `keys`, with a description line as `described` says.
+    pub(crate) fn note_described(
+        &mut self,
+        keys: &crate::seqid::relation::ReportedKeys,
+        query: usize,
+        described: Described,
+    ) {
+        let Some(&key) = keys.display.first() else {
+            return;
+        };
+        let first = self.described.entry(key).or_insert(DescribedFirst {
+            possible: usize::MAX,
+            sure: usize::MAX,
+        });
+        if described != Described::No {
+            first.possible = first.possible.min(query);
+        }
+        if described == Described::Yes {
+            first.sure = first.sure.min(query);
+        }
+    }
+
+    /// The first lookups of the display id of the record whose reported keys are `keys`, which the
+    /// searched query `query` reports: those noted, else that report's.
+    fn described(
+        &self,
+        keys: &crate::seqid::relation::ReportedKeys,
+        query: usize,
+    ) -> DescribedFirst {
+        let noted = keys.display.first().and_then(|key| self.described.get(key));
+        noted.copied().unwrap_or(DescribedFirst {
+            possible: query,
+            sure: query,
+        })
+    }
+
     /// The queries that the scope holds at the first lookup of a sequence that the searched query
     /// `first` reports first, within the scope's span `span` (the run's, or one batch's, which
     /// holds the batch whole): from the span's first to the end of the batch of the first report
@@ -377,6 +473,71 @@ impl FirstReports {
     ) -> std::ops::Range<usize> {
         let end = batch_span_of(first.max(span.start)).end.min(span.end);
         span.start..end.max(span.start)
+    }
+}
+
+/// The first reports of a run's `-subject` records ([`FirstReports`]) in a program that reads its
+/// queries batch by batch: a record may be reported before a batch holds a query that the scope
+/// finds it as, where the records' Seq-ids are not made yet. Until they are, by subject index
+/// (12 bytes a record up to the last reported, and nothing looked up: an ordinary run); then in
+/// the notes of [`FoundShown`].
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RecordLookups {
+    /// By subject index: the first query that reports the record, and the `possible` and `sure`
+    /// first of its description lines ([`DescribedFirst`]); `u32::MAX` where none.
+    unnamed: Vec<[u32; 3]>,
+}
+
+impl RecordLookups {
+    /// Notes the reported pairs `reported` of a batch (the run's searched query, the record's
+    /// subject index, whether a description line of the query's report writes it), into `seen`
+    /// where the records' Seq-ids are made (`parsed`, by subject index), with those noted before.
+    pub(crate) fn note(
+        &mut self,
+        seen: &mut FoundShown,
+        parsed: Option<&[Option<Arc<ParsedSubject>>]>,
+        reported: impl IntoIterator<Item = (usize, u32, Described)>,
+    ) {
+        let first = &mut seen.first_reports;
+        let Some(parsed) = parsed else {
+            for (query, index, described) in reported {
+                let query = u32::try_from(query).unwrap_or(u32::MAX - 1);
+                let index = index as usize;
+                if index >= self.unnamed.len() {
+                    self.unnamed.resize(index + 1, [u32::MAX; 3]);
+                }
+                let [report, possible, sure] = &mut self.unnamed[index];
+                *report = query.min(*report);
+                if described != Described::No {
+                    *possible = query.min(*possible);
+                }
+                if described == Described::Yes {
+                    *sure = query.min(*sure);
+                }
+            }
+            return;
+        };
+        let keys_of = |index: usize| Some(parsed.get(index)?.as_deref()?.reported_keys());
+        for (index, noted) in std::mem::take(&mut self.unnamed).into_iter().enumerate() {
+            let [report, possible, sure] = noted;
+            let Some(keys) = keys_of(index).filter(|_| report != u32::MAX) else {
+                continue;
+            };
+            first.noted(keys, report as usize);
+            first.note_described(keys, report as usize, Described::No);
+            if possible != u32::MAX {
+                first.note_described(keys, possible as usize, Described::Maybe);
+            }
+            if sure != u32::MAX {
+                first.note_described(keys, sure as usize, Described::Yes);
+            }
+        }
+        for (query, index, described) in reported {
+            if let Some(keys) = keys_of(index as usize) {
+                first.noted(keys, query);
+                first.note_described(keys, query, described);
+            }
+        }
     }
 }
 
@@ -827,8 +988,7 @@ impl FoundShown {
     /// record by [`SKIPPED_HOLDER`] and its number), and whether weakly: `Err` where `known` does
     /// not hold the whole span or the scope finds no single query. A find of several records gives
     /// the first added under `several` [`OfSeveral::FirstAdded`], none under
-    /// [`OfSeveral::Refused`], and under [`OfSeveral::OneSearched`] the first added where the
-    /// searched queries alone find it.
+    /// [`OfSeveral::Refused`].
     fn span_holder<'r, 'i>(
         &mut self,
         span: std::ops::Range<usize>,
@@ -846,7 +1006,7 @@ impl FoundShown {
         ),
     ) -> Result<(usize, bool), NotNoted> {
         use crate::seqid::relation::Found;
-        let holders = self.span_holders(span.clone(), known, (record, skipped))?;
+        let holders = self.span_holders(span, known, (record, skipped))?;
         // A query found weakly is written as one found by its own id where NCBI's exact rule of
         // the pair takes it, else LOSAT keeps its refusal (decision XT-X7-2b-2).
         match find(&holders.index) {
@@ -854,17 +1014,9 @@ impl FoundShown {
             // Several records of the span's scope (a query file that repeats an id): NCBI's scope
             // finds the first added (decision XT-X7-2g, settled by item b5-2 of line RG-KB),
             // which `SpanHolders::first_added` gives where it is determined; a `-subject`
-            // record's stays refused (`OfSeveral::Refused`, `OfSeveral::OneSearched`).
-            (Some(Found::Several { weak }), id) if several != OfSeveral::Refused => holders
+            // record's by its Seq-align id stays refused (`OfSeveral::Refused`).
+            (Some(Found::Several { weak }), id) if several == OfSeveral::FirstAdded => holders
                 .first_added(id, (record, skipped))
-                .filter(|&first| {
-                    several == OfSeveral::FirstAdded || {
-                        let mut searched = SpanHolders::new(span.start);
-                        let searched = searched.read(span, (record, None));
-                        matches!(find(&searched.index).0, Some(Found::Query { item, .. })
-                            if searched.holder(item) == first)
-                    }
-                })
                 .map(|item| (item, weak))
                 .ok_or(NotNoted::NoHolder),
             _ => Err(NotNoted::NoHolder),
@@ -935,6 +1087,75 @@ impl FoundShown {
         FirstReports::held_span(first, span, batch_span_of)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057, 1769-1785
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+    /// [`Self::note_described`] of the `-subject` record `subject`, whose display id finds a query
+    /// in the scope `scopes` of the searched query `query` (`weak`: weakly alone), for the reports
+    /// of `run`: NCBI keeps the scope of a `-subject` search over the run's batches in every
+    /// format, so its description lines write what the first of them that looked the display id up
+    /// found ([`FirstReports`]) among the queries that its scope held then
+    /// (`QueryScopes::read_span_of`): the first added of the records that hold the id, skipped or
+    /// searched, or where none did, the record itself, whose own title every later line then
+    /// writes too (nothing is noted). Where the caller does not know which report looked the id up
+    /// first ([`Described::Maybe`]), only what the first that may have and the first that surely
+    /// did find alike. `Err` where LOSAT does not write the title ([`NotNoted`]), and where that
+    /// first lookup took another Bioseq for the id of a searched query of a later batch
+    /// ([`check_replaced_queries`]). Nothing where no description line looked the id up
+    /// ([`Described::No`]).
+    fn describe_record(
+        &mut self,
+        (query, ordinal): (usize, u32),
+        (subject, keys, weak): (&ParsedSubject, &crate::seqid::relation::ReportedKeys, bool),
+        scopes: &crate::blastinput::query_batch::QueryScopes,
+        run: &SeenRun<'_, '_>,
+        to: NoteTo,
+    ) -> Result<(), NotNoted> {
+        let first = self.first_reports.described(keys, query);
+        if first.possible > query {
+            return Ok(());
+        }
+        let spans = [first.possible, first.sure.min(query)].map(|of| scopes.read_span_of(of));
+        let mut picks = [None, None];
+        for (pick, span) in picks.iter_mut().zip(&spans) {
+            let find = |holders: &crate::seqid::relation::QueryIndex| holders.display_found(keys);
+            let held = (&run.record, run.skipped);
+            if self
+                .span_find(span.clone(), run.known.clone(), held, find)?
+                .is_none()
+            {
+                continue;
+            }
+            let display = subject.display_other_id().ok_or(NotNoted::NoHolder)?;
+            *pick = Some(self.span_holder(
+                span.clone(),
+                run.known.clone(),
+                held,
+                OfSeveral::FirstAdded,
+                |holders| (find(holders), display),
+            )?);
+        }
+        let [pick, sure] = picks;
+        if pick != sure
+            || !weak
+                && scopes.later_searched_holds(query, &keys.display)
+                && pick.is_none_or(|(_, weak)| weak)
+        {
+            return Err(NotNoted::NoHolder);
+        }
+        if pick.is_none() {
+            return Ok(());
+        }
+        let [span, _] = spans;
+        self.note_described(
+            (query, ordinal),
+            (subject, keys),
+            (span, run.known.clone()),
+            (&run.record, run.skipped),
+            run.protein,
+            (OfSeveral::FirstAdded, to),
+        )
+    }
+
     /// Whether a query that NCBI's scope holds at the first lookup of a reported sequence (from
     /// `span`'s first to the end of the batch of `first`, the run's first searched query that
     /// reports it: [`FirstReports::held_span`]) finds it by the reported keys `keys`, where the
@@ -985,10 +1206,25 @@ impl FoundShown {
         self.first_reports.noted(keys, query)
     }
 
+    /// [`FirstReports::note_described`] of the run's first reports.
+    pub(crate) fn note_described_report(
+        &mut self,
+        keys: &crate::seqid::relation::ReportedKeys,
+        query: usize,
+        described: Described,
+    ) {
+        self.first_reports.note_described(keys, query, described);
+    }
+
     /// The run's first reports noted so far ([`FirstReports`]), which a caller whose calls each
     /// hold a [`FoundShown`] of their own carries to the next call ([`Self::with_first_reports`]).
     pub(crate) fn first_reports(&self) -> &FirstReports {
         &self.first_reports
+    }
+
+    /// The run's first reports noted so far, taken out of these notes.
+    pub(crate) fn take_first_reports(&mut self) -> FirstReports {
+        std::mem::take(&mut self.first_reports)
     }
 
     /// Takes the run's first reports noted by the calls before (`first_reports` of the last).
@@ -2042,17 +2278,16 @@ impl FoundWriters<'_> {
     /// query-anchored formats (outfmt 1 to 4, whose description tables are the pairwise
     /// report's) write in a description line the title of the query that NCBI's scope finds by
     /// the line's display id (line RG item X7-3, [`FoundShown::note_described`]): where such a
-    /// writer writes own and weak finds ([`Self::finds_of`]), in a call whose search makes no
-    /// PSSM of the found letters (`search_reads`, as [`Self::shows_shown`]): psiblast's and
-    /// deltablast's rounds that make a PSSM (`-num_iterations` 2 or more,
-    /// `-save_pssm_after_last_round`) refuse the title, and the description tables of a writer
+    /// writer writes own and weak finds ([`Self::finds_of`]); the description tables of a writer
     /// that does not write these finds refuse it on their own
-    /// (`common::database::refuse_display_id_of_a_query`).
+    /// (`common::database::refuse_display_id_of_a_query`). A next or saved PSSM of psiblast and
+    /// deltablast reads its subjects by their Seq-align ids, never by a display id, so a call that
+    /// makes one writes the title as any other.
     pub(crate) fn describes_found(&self) -> bool {
         self.writers.iter().any(|writer| {
             matches!(writer, FoundWriter::Pairwise | FoundWriter::Anchored)
                 && self.finds_of(writer) == WrittenFinds::All
-        }) && !self.search_reads.reads()
+        })
     }
 
     /// Whether every report of the run writes NCBI's bytes for a reported sequence from the
@@ -3401,12 +3636,11 @@ impl Named<'_> {
         }
     }
 
-    /// What `check` notes for this sequence's find of several records of a span's scope
-    /// ([`OfSeveral`]), by its Seq-align id or for its description line (`described`).
-    fn of_several(self, described: bool) -> OfSeveral {
+    /// What `check` notes for this sequence's find of several records of a span's scope by its
+    /// Seq-align id ([`OfSeveral`]).
+    fn of_several(self) -> OfSeveral {
         match self {
             Named::Database(_) => OfSeveral::FirstAdded,
-            Named::Record(_) if described => OfSeveral::OneSearched,
             Named::Record(_) => OfSeveral::Refused,
         }
     }
@@ -3418,21 +3652,15 @@ impl Named<'_> {
 pub(crate) enum OfSeveral {
     /// The first added of them (`SpanHolders::first_added`, where it is determined): a database
     /// sequence's find (`Named::Database`; decision XT-X7-2g, settled by item b5-2 of line
-    /// RG-KB).
+    /// RG-KB), and a `-subject` record's by its display id, of the records that the scope holds at
+    /// the first lookup of that id ([`FoundShown::describe_record`]).
     FirstAdded,
     /// None (`NotNoted::NoHolder`): a `-subject` record's find (`Named::Record`) by its Seq-align
-    /// id (by its display id: `OneSearched`), which LOSAT keeps refused, as line RG-XT item X7-6 does (rows
-    /// `db.x76.blastn.sev_later.f6.reject`, `db.x76.blastn.sev_other.f6.reject`,
-    /// `db.x76.blastn.disp_several.f0.reject`): NCBI's scope of a `-subject` search also holds
-    /// the records and keeps a sequence's first lookup for the run
+    /// id, which LOSAT keeps refused, as line RG-XT item X7-6 does (rows
+    /// `db.x76.blastn.sev_later.f6.reject`, `db.x76.blastn.sev_other.f6.reject`): NCBI's scope of
+    /// a `-subject` search also holds the records and keeps a sequence's first lookup for the run
     /// (`query_batch::SubjectFinds::resolve`).
     Refused,
-    /// The first added where it is the one searched query of them, else none: a `-subject`
-    /// record's find by its display id, whose other queries a `-query_loc` range skips. NCBI's
-    /// description line writes the first added of them all, searched or skipped (rows
-    /// `db.qlo.{bp,bn}.sub.sevd.*`); a skipped one stays refused until line RG-XT item X7-2g-R3
-    /// gives `-subject` finds the first-added rule.
-    OneSearched,
 }
 
 /// `SeenRun::skipped`: the input records that a `-query_loc` range skips in NCBI's scope of a
@@ -3773,6 +4001,22 @@ pub(crate) fn check(
             // A walk of each format as its command line alone: its scope of one batch does not
             // hold an earlier batch's query.
             .filter(|&(_, batch)| !(alone && batch == BatchOfFind::Earlier));
+        if let (Some((display, _)), Named::Record(id)) = (display, named) {
+            // A `-subject` record has no description table that refuses what the line does not
+            // note (several queries whose first added NCBI's walk does not determine, a weak or
+            // name-only find that NCBI's exact rule does not surely take, a query whose tabular
+            // ids LOSAT refuses): the check refuses it, as the read did before line RG-XT item
+            // X7-6 (fix round F2, review R-a2 B1).
+            return seen
+                .describe_record(
+                    (query, ordinal),
+                    (subject, keys, display.weak()),
+                    scopes,
+                    run,
+                    to,
+                )
+                .map_err(|_| crate::seqid::id_scope::subject_find_refusal(id, program));
+        }
         if let Some((display, batch)) = display {
             // The pairwise and query-anchored reports, which keep one batch's scope, write the
             // title that the line finds (`FoundWriters::describes_found`).
@@ -3790,23 +4034,16 @@ pub(crate) fn check(
             }
             // The query that the line finds is one of the batch's span, also where the run's
             // scope for outfmt 5 holds others that the display id matches: none for a later
-            // batch's query, which the line's scope does not hold. A `-subject` record found by
-            // several queries is noted only as the one searched of them (`OfSeveral::OneSearched`).
-            let noted = seen.note_described(
+            // batch's query, which the line's scope does not hold. What it does not note, the
+            // description tables refuse.
+            let _ = seen.note_described(
                 (query, ordinal),
                 (subject, keys),
                 (scopes.batch_span_of(query), run.known.clone()),
                 (run.record, run.skipped),
                 run.protein,
-                (named.of_several(true), to),
+                (OfSeveral::FirstAdded, to),
             );
-            // A `-subject` record has no description table that refuses what the line does not
-            // note (several queries, a weak or name-only find that NCBI's exact rule does not
-            // surely take, a query whose tabular ids LOSAT refuses): the check refuses it, as
-            // the read did before line RG-XT item X7-6 (fix round F2, review R-a2 B1).
-            if let (Err(_), Named::Record(id)) = (noted, named) {
-                return Err(crate::seqid::id_scope::subject_find_refusal(id, program));
-            }
         }
         return Ok(());
     };
@@ -3858,7 +4095,7 @@ pub(crate) fn check(
             (span, run.known.clone()),
             (&record, run.skipped),
             run.protein,
-            (named.of_several(false), to),
+            (named.of_several(), to),
         )
     });
     if noted == Some(Ok(())) && !later_own_id {
@@ -3949,6 +4186,60 @@ pub(crate) fn check(
         }
         Named::Record(id) => Err(crate::seqid::id_scope::subject_find_refusal(id, program)),
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057, 1769-1785
+/// LOSAT's refusal of a batch (from the run's searched query `start`) that holds a query whose id
+/// a report of a batch before looked up for one of the found `-subject` records `records` (each
+/// with the Seq-id that the refusal names, `query_batch::SubjectFinds`), by its Seq-align id in
+/// every format or by its display id for a description line ([`FirstReports`], as the caller noted
+/// them, [`RecordLookups`]), where the scope resolved the id then to another Bioseq than that
+/// query's (the record itself, or a query that the id matches weakly): NCBI's scope keeps that
+/// Bioseq for the run, sets the later query up with its letters and shows it as that query. In a
+/// program that reads its queries batch by batch; one that reads them before its search refuses
+/// the record at that first report ([`check`]).
+pub(crate) fn check_replaced_queries<'s>(
+    seen: &mut FoundShown,
+    records: impl IntoIterator<Item = (&'s crate::seqid::ParsedSeqId, &'s ParsedSubject)>,
+    (scopes, start): (&crate::blastinput::query_batch::QueryScopes, usize),
+    run: &SeenRun<'_, '_>,
+    program: &str,
+) -> anyhow::Result<()> {
+    let describes = run.writers.is_some_and(FoundWriters::describes_found);
+    for (named, subject) in records {
+        let keys = subject.reported_keys();
+        let own = scopes.of_query(start).found(keys).is_some();
+        let (ids, first) = if own {
+            (&keys.own, seen.first_reports.reported(keys))
+        } else if describes {
+            let first = seen.first_reports.described(keys, start).possible;
+            (&keys.display, Some(first))
+        } else {
+            continue;
+        };
+        let Some(first) = first.filter(|&first| first < start) else {
+            continue;
+        };
+        if !scopes.later_searched_holds(start, ids) {
+            continue;
+        }
+        let held = seen.span_find(
+            scopes.read_span_of(first),
+            run.known.clone(),
+            (&run.record, run.skipped),
+            |holders| {
+                if own {
+                    holders.found(keys)
+                } else {
+                    holders.display_found(keys)
+                }
+            },
+        );
+        if !matches!(held, Ok(Some(found)) if !found.weak()) {
+            return Err(crate::seqid::id_scope::subject_find_refusal(named, program));
+        }
+    }
+    Ok(())
 }
 
 /// What NCBI does with a found PSSM query whose whole Bioseq's titles LOSAT does not make

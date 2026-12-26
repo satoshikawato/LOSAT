@@ -1,0 +1,137 @@
+PSIBLAST 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+Reference for composition-based statistics starting in round 2:
+Alejandro A. Schaffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set.
+           20 sequences; 3,200 total letters
+
+Results from round 1
+
+
+Query= kcz2 long rec
+
+Length=320
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+kcb7 kc12c disp better                                                405     2e-148
+kcd8 short disp                                                       259     8e-92 
+
+
+
+kcz2  11   NMVYPFVETMMWRALEYTITNKLMFDRRHEDSKGSEFKRCINMMKQKQHNEMRLSFLMWH  70
+kcb7  11   ............................................................  70
+
+kcz2  71   HPVMPRGEEQGPVNKTMNSHSEHADLCEWDHYTPTTAFDKCYDEWCHKEGIMFSKENPPY  130
+kcb7  71   ............................................................  130
+
+kcz2  131  CIYHLSTYTCPKDQPIDNMYRMNRRVTGHIRQPEHYCNGVKFKSRAWATKRHGWLSTWEN  190
+kcb7  131  ............................................................  190
+
+kcz2  191  RHYYHAHEQQEYKFEWYAHSTVCYGYEPPSKSSFWEMGDCVWARVTWWGNESNQNCKNDV  250
+kcb7  191  ..........                                                    200
+kcd8  1              ..................................................  50
+
+kcz2  251  DLEPDECKNTTKTATQVNFHQLGCHMCNGKHLKLTTRVGPIIFHYMLYMQDNADMACDQK  310
+kcd8  51   ............................................................  110
+
+kcz2  311  ENTPFIQRFV  320
+kcd8  111  ..........  120
+
+
+Lambda      K        H        a         alpha
+   0.322    0.134    0.465    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 632480
+Results from round 2
+
+
+Query= kcz2 long rec
+
+Length=320
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+Sequences used in model and found again:
+
+kcb7 kc12c disp better                                                360     2e-130
+kcd8 short disp                                                       223     1e-77 
+
+Sequences not found previously or not previously below threshold:
+
+
+
+
+kcz2  11   NMVYPFVETMMWRALEYTITNKLMFDRRHEDSKGSEFKRCINMMKQKQHNEMRLSFLMWH  70
+kcb7  11   ............................................................  70
+
+kcz2  71   HPVMPRGEEQGPVNKTMNSHSEHADLCEWDHYTPTTAFDKCYDEWCHKEGIMFSKENPPY  130
+kcb7  71   ...........................................----------.......  130
+                                                                \      
+                                                                |      
+                                                       EWCHKEGIMF
+
+kcz2  131  CIYHLSTYTCPKDQPIDNMYRMNRRVTGHIRQPEHYCNGVKFKSRAWATKRHGWLSTWEN  190
+kcb7  131  ............................................................  190
+
+kcz2  191  RHYYHAHEQQEYKFEWYAHSTVCYGYEPPSKSSFWEMGDCVWARVTWWGNESNQNCKNDV  250
+kcb7  191  ..........                                                    200
+kcd8  1              .................................----------.......  50
+                                                                \      
+                                                                |      
+                                                       RVTWWGNESN
+
+kcz2  251  DLEPDECKNTTKTATQVNFHQLGCHMCNGKHLKLTTRVGPIIFHYMLYMQDNADMACDQK  310
+kcd8  51   ............................................................  110
+
+kcz2  311  ENTPFIQRFV  320
+kcd8  111  ..........  120
+
+
+Lambda      K        H        a         alpha
+   0.321    0.136    0.476    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0416    0.140     1.90     42.6     43.6 
+
+Effective search space used: 632480
+
+Search has CONVERGED!
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 3,200
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

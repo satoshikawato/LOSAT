@@ -2230,6 +2230,16 @@ impl QueryFinds<'_> {
         }
     }
 
+    /// The number of the first query that has one of the own keys `own` of an id
+    /// (`defline_set::scope_keys`): the first added that holds the id itself; `None` where none
+    /// does, or where the scope keeps the keys alone.
+    pub(crate) fn first_holder(self, own: &[u64]) -> Option<usize> {
+        match self {
+            QueryFinds::Keys(_) => None,
+            QueryFinds::Index(index) => own.iter().filter_map(|&key| index.first_holder(key)).min(),
+        }
+    }
+
     /// What the scope finds for a reported sequence with the keys `keys` by its Seq-align id
     /// ([`QueryFinds::found`]), else by its display id ([`QueryFinds::display_found`]): the find
     /// of a `-subject` record that `query_batch::SubjectFinds::resolve` judges.

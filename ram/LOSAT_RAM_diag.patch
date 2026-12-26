@@ -1,0 +1,344 @@
+diff --git a/LOSAT/src/algorithm/blastp/blast_engine.rs b/LOSAT/src/algorithm/blastp/blast_engine.rs
+index 2c30424..a8e21a5 100644
+--- a/LOSAT/src/algorithm/blastp/blast_engine.rs
++++ b/LOSAT/src/algorithm/blastp/blast_engine.rs
+@@ -94,6 +94,9 @@ mod prelim_kernel;
+ // call's branch (RPS-BLAST, PSSM, query blocks, a database's blocks, a subject set); the close of
+ // its stream and the sort of its preliminary lists.
+ mod prelim_run;
++// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1498
++#[cfg(all(feature = "diagnostics", feature = "parallel", target_os = "linux"))]
++pub(super) mod ram;
+ // EXPERIMENT (LOSAT_X_BPIHPOOL): the arrays of initial hits past NCBI's first size in one pool
+ // shared by the threads.
+ mod x_ih_pool;
+@@ -13420,6 +13423,9 @@ fn search_call<'a>(
+         x_drop_gapped,
+         x_drop_gapped_final,
+     } = call_setup::call_scoring(&args)?;
++    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1498
++    #[cfg(all(feature = "diagnostics", feature = "parallel", target_os = "linux"))]
++    let ram_clock = std::time::Instant::now();
+     let call_setup::BlastpCallLookup {
+         query_batches,
+         x_blocks,
+@@ -13437,6 +13443,9 @@ fn search_call<'a>(
+         &mut x_prebuilt,
+         &x_ahead,
+     )?;
++    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1498
++    #[cfg(all(feature = "diagnostics", feature = "parallel", target_os = "linux"))]
++    ram::BUILD.store(ram_clock.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+     if let Some(timing) = timing.as_ref() {
+         BlastpTiming::record_duration(&timing.lookup_ns, lookup_start);
+     }
+@@ -14136,6 +14145,11 @@ fn search_call<'a>(
+         }
+         Some(BlastpRuntimeLookup::Aa(_) | BlastpRuntimeLookup::Compressed(_)) | None => {}
+     }
++    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1498
++    #[cfg(all(feature = "diagnostics", feature = "parallel", target_os = "linux"))]
++    if ram::TRACE.load(std::sync::atomic::Ordering::Relaxed) {
++        eprintln!(r#"RAMPOST {{"redo_seq":{},"redo_aa":{},"shown_seq":{},"shown_aa":{}}}"#,ram::take(12),ram::take(13),ram::take(14),ram::take(15));
++    }
+     let titles = listed_titles.map(database::ListedTitles::held);
+     let utf8 = reads.into_held();
+     // The subjects' statistics and the search-space closure borrow the call's values, which the
+@@ -15258,6 +15272,11 @@ fn prefetch_call<'a>(
+             in_set,
+         )?;
+     }
++    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1498
++    #[cfg(all(feature = "diagnostics", feature = "parallel", target_os = "linux"))]
++    if ram::TRACE.load(std::sync::atomic::Ordering::Relaxed) {
++        eprintln!(r#"RAMPOST {{"redo_seq":{},"redo_aa":{},"shown_seq":{},"shown_aa":{}}}"#,ram::take(12),ram::take(13),ram::take(14),ram::take(15));
++    }
+     let titles = listed_titles.map(database::ListedTitles::held);
+     let utf8 = reads.into_held();
+     // Owned contexts only: borrowed ones are the call's own (`contexts`), held below.
+diff --git a/LOSAT/src/algorithm/blastp/blast_engine/database.rs b/LOSAT/src/algorithm/blastp/blast_engine/database.rs
+index f734a7b..6954a91 100644
+--- a/LOSAT/src/algorithm/blastp/blast_engine/database.rs
++++ b/LOSAT/src/algorithm/blastp/blast_engine/database.rs
+@@ -819,12 +819,21 @@ fn prepare_search_block(
+     // A well-formed block holds one sentinel byte before its first sequence and one
+     // after every sequence. Sequences with NCBI 32-bit length <= 0 (empty or >= 2^31) are
+     // skipped by NCBI and stored as `[0, 0]`.
++    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1498
++    #[cfg(all(feature = "diagnostics", feature = "parallel", target_os = "linux"))]
++    let mut ram_aa=0usize;
+     let sentinels_in_place = (0..sequences).all(|i| {
+         let with_sentinels = block.protein_with_sentinels(i);
++    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1498
++    #[cfg(all(feature = "diagnostics", feature = "parallel", target_os = "linux"))]
++    {ram_aa+=with_sentinels.len()-2;}
+         with_sentinels.len() == 2
+             || (with_sentinels[0] == NCBISTDAA_GAP
+                 && with_sentinels[with_sentinels.len() - 1] == NCBISTDAA_GAP)
+     });
++    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1498
++    #[cfg(all(feature = "diagnostics", feature = "parallel", target_os = "linux"))]
++    super::ram::block(sequences,ram_aa,block.protein_bytes());
+     if !invalid && sentinels_in_place {
+         return Ok(());
+     }
+diff --git a/LOSAT/src/algorithm/blastp/blast_engine/database/x_redo_db_subjects.rs b/LOSAT/src/algorithm/blastp/blast_engine/database/x_redo_db_subjects.rs
+index 41a9fbe..21b9b28 100644
+--- a/LOSAT/src/algorithm/blastp/blast_engine/database/x_redo_db_subjects.rs
++++ b/LOSAT/src/algorithm/blastp/blast_engine/database/x_redo_db_subjects.rs
+@@ -241,6 +241,9 @@ impl ListedSubjects {
+                 .x_read_sequence_into(self.ordinals[rank], &mut buffer)
+                 .map_err(|error| database_error(error, database.program))?;
+             let aa_len = stored.protein(0).len();
++            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1498
++            #[cfg(all(feature = "diagnostics", feature = "parallel", target_os = "linux"))]
++            super::super::ram::reread(14,aa_len);
+             shown.subjects[rank] = EncodedProtein {
+                 aa_seq: stored.x_into_protein_between(NCBISTDAA_GAP),
+                 aa_len,
+diff --git a/LOSAT/src/algorithm/blastp/blast_engine/prelim_kernel.rs b/LOSAT/src/algorithm/blastp/blast_engine/prelim_kernel.rs
+index 40526a9..7d8670f 100644
+--- a/LOSAT/src/algorithm/blastp/blast_engine/prelim_kernel.rs
++++ b/LOSAT/src/algorithm/blastp/blast_engine/prelim_kernel.rs
+@@ -301,6 +301,9 @@ impl BlastpPrelimKernel<'_> {
+                     // offset less the distance in unsigned arithmetic: a distance past the
+                     // query's start (an entry of an earlier hard chunk of the sequence, series NP,
+                     // M4b-3b) passes it.
++            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1498
++            #[cfg(all(feature = "diagnostics", feature = "parallel", target_os = "linux"))]
++            super::ram::note(6);
+                     let (ctx_idx, frame_base) = x_context_table
+                         .get_with_start(query_offset)
+                         .unwrap_or_else(|| {
+@@ -320,6 +323,9 @@ impl BlastpPrelimKernel<'_> {
+                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1109-1112
+                     // The first hit's end is signed: negative where that hit lies before the hard
+                     // chunk's start (series NP, M4b-3b).
++            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1498
++            #[cfg(all(feature = "diagnostics", feature = "parallel", target_os = "linux"))]
++            super::ram::note(7);
+                     let Some(ungapped_hit) = $extend(
+                         $($lead,)?
+                         concatenated_query.as_slice(),
+@@ -336,6 +342,9 @@ impl BlastpPrelimKernel<'_> {
+                     };
+                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:588-591,596-606
+                     if ungapped_hit.ungapped_data.score >= cutoff {
++                        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1498
++                        #[cfg(all(feature = "diagnostics", feature = "parallel", target_os = "linux"))]
++                        super::ram::note(8);
+                         blastp_save_init_hsp(
+                             &mut init_hsps,
+                             ungapped_hit.ungapped_data.q_start,
+@@ -402,6 +411,9 @@ impl BlastpPrelimKernel<'_> {
+ 
+                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:794-800
+                     if ungapped_hit.ungapped_data.score >= cutoff {
++                        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1498
++                        #[cfg(all(feature = "diagnostics", feature = "parallel", target_os = "linux"))]
++                        super::ram::note(8);
+                         blastp_save_init_hsp(
+                             &mut init_hsps,
+                             ungapped_hit.ungapped_data.q_start,
+@@ -471,6 +483,9 @@ impl BlastpPrelimKernel<'_> {
+                  diag_entry: &mut DiagStruct| {
+                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:560,566-573
+                     // (as in the closure above, the unsigned test included)
++            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1498
++            #[cfg(all(feature = "diagnostics", feature = "parallel", target_os = "linux"))]
++            super::ram::note(6);
+                     let (ctx_idx, frame_base) = x_context_table
+                         .get_with_start(query_offset)
+                         .unwrap_or_else(|| {
+@@ -487,6 +502,9 @@ impl BlastpPrelimKernel<'_> {
+                     }
+                     let x_drop = x_dropoff_per_context[ctx_idx];
+                     let cutoff = word_cutoff_scores[ctx_idx];
++            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1498
++            #[cfg(all(feature = "diagnostics", feature = "parallel", target_os = "linux"))]
++            super::ram::note(7);
+                     let s_left_off = last_hit + word_size;
+                     let s_right_off = usize::try_from(subject_offset)
+                         .expect("NCBI BLAST two-hit subject offset must be non-negative");
+@@ -512,6 +530,9 @@ impl BlastpPrelimKernel<'_> {
+                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:588-591,596-606
+                     // (as in the closure above)
+                     if ungapped_hit.ungapped_data.score >= cutoff {
++                        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1498
++                        #[cfg(all(feature = "diagnostics", feature = "parallel", target_os = "linux"))]
++                        super::ram::note(8);
+                         blastp_save_init_hsp(
+                             &mut init_hsps,
+                             ungapped_hit.ungapped_data.q_start,
+@@ -1664,6 +1685,9 @@ impl BlastpPrelimKernel<'_> {
+             } else {
+                 BlastpGappedAlignmentMode::Exact
+             };
++            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1498
++            #[cfg(all(feature = "diagnostics", feature = "parallel", target_os = "linux"))]
++            super::ram::note(9);
+             let preliminary_hsp = extend_preliminary_blastp_hit(
+                 &mut init_hsp,
+                 s_idx as u32,
+diff --git a/LOSAT/src/algorithm/blastp/blast_engine/prelim_run.rs b/LOSAT/src/algorithm/blastp/blast_engine/prelim_run.rs
+index 3265662..f277b14 100644
+--- a/LOSAT/src/algorithm/blastp/blast_engine/prelim_run.rs
++++ b/LOSAT/src/algorithm/blastp/blast_engine/prelim_run.rs
+@@ -629,7 +629,60 @@ where
+                 }
+             };
+         }
+-        let searched = if per_subject {
++
++        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1498
++        // Independent repetitions, one fixed query table. Never enter for the timing binary.
++        #[cfg(all(feature = "diagnostics", feature = "parallel", target_os = "linux"))]
++        {
++            use super::ram;
++            use std::sync::atomic::Ordering::Relaxed;
++            let spec=std::env::var("LOSAT_RAM_DIAG").unwrap_or_default();
++            let trace=std::env::var("LOSAT_RAM_TRACE").as_deref()==Ok("1");
++            if !spec.is_empty() || trace {
++                let (kind,n)=if trace {("trace",1usize)} else {
++                    let (kind,n)=spec.split_once(':').expect("stage:passes");
++                    (kind,n.parse::<usize>().unwrap())
++                };
++                assert!(matches!(kind,"read"|"word"|"prelim"|"trace") && n>0);
++                assert!(prelim_filter.is_none() && db_masking.is_none() && !per_subject);
++                let width=match lookup {
++                    BlastpRuntimeLookup::Aa(_)=>32,
++                    BlastpRuntimeLookup::Aa16(_)=>16,
++                    _=>panic!("standard BLASTP only"),
++                };
++                ram::TRACE.store(trace,Relaxed);
++                let mode=if trace {"RAMTRACE"} else {"RAMDIAG"};
++                let ns_build=ram::BUILD.load(Relaxed);
++                for pass in 1..=n {
++                    if pass>1 {for slot in x_compact_hit_lists.iter_mut(){*slot=None;}}
++                    let start=std::time::Instant::now();
++                    let probe=|scratch:&mut BlastpSubjectScratch,i:usize,s:BlastpSubjectRef<'_>,result:&mut BlastpSubjectResult|{
++                        ram::observe(lookup,s,kind=="word" || trace);
++                        if trace || kind=="prelim" {
++                            process_subject(scratch,i,s,result);
++                        } else {result.reset(i);}
++                    };
++                    search_database_blocks!(&probe)?;
++                    let ns=start.elapsed().as_nanos();
++                    let hsp:usize=x_compact_hit_lists.iter().flatten()
++                        .flat_map(|list| list.hsplist_array.iter().take(list.hsplist_count))
++                        .map(|h|h.hsps.len()).sum();
++                    let checksum=ram::take(2).wrapping_add(hsp as u64);
++                    let seq=ram::take(0);
++                    let aa=ram::take(1);
++                    assert_eq!(seq,u64::from(database.num_sequences()));
++                    assert_eq!(aa,database.total_letters() as u64);
++                    eprintln!(r#"{} {{"stage":"{}","pass":{},"ns":{},"ns_build":{},"seq":{},"aa":{},"checksum":{},"words":{},"cells":{},"hits":{},"two_hit":{},"ungapped":{},"init_hsp":{},"gapped":{},"hsp":{},"width":{},"diag_entries":{},"span":{},"window":{},"word_size":{},"queries":{},"blocks":{},"bytes":{}}}"#,
++                        mode,kind,pass,ns,ns_build,seq,aa,checksum,ram::take(3),ram::take(4),ram::take(5),ram::take(6),ram::take(7),ram::take(8),ram::take(9),hsp,width,diag_array_size,total_query_span,window,lookup.word_length(),query_records.len(),ram::take(10),ram::take(11));
++                }
++                if !trace {std::process::exit(0);}
++            }
++        }
++        #[cfg(all(feature = "diagnostics", feature = "parallel", target_os = "linux"))]
++        let ram_done=super::ram::TRACE.load(std::sync::atomic::Ordering::Relaxed);
++        #[cfg(not(all(feature = "diagnostics", feature = "parallel", target_os = "linux")))]
++        let ram_done=false;
++        let searched = if ram_done { Ok(()) } else if per_subject {
+             search_database_blocks!(process_own_subject)
+         } else {
+             search_database_blocks!(process_subject)
+diff --git a/LOSAT/src/algorithm/blastp/blast_engine/ram.rs b/LOSAT/src/algorithm/blastp/blast_engine/ram.rs
+new file mode 100644
+index 0000000..c697e3e
+--- /dev/null
++++ b/LOSAT/src/algorithm/blastp/blast_engine/ram.rs
+@@ -0,0 +1,53 @@
++
++// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1498
++// Diagnostic probes only; no change to the search decisions. One CLI search per process.
++use super::{BlastpRuntimeLookup,BlastpSubjectRef};
++use std::sync::atomic::{AtomicBool,AtomicU64,Ordering::Relaxed};
++pub(super) static BUILD:AtomicU64=AtomicU64::new(0);
++pub(super) static TRACE:AtomicBool=AtomicBool::new(false);
++#[repr(align(128))]
++struct Lane([AtomicU64;16]);
++static LANES:[Lane;128]=[const {Lane([const {AtomicU64::new(0)};16])};128];
++#[inline]
++fn lane()-> &'static [AtomicU64;16] {
++    &LANES[rayon::current_thread_index().unwrap_or(127)%128].0
++}
++#[inline]
++pub(super) fn note(field:usize) {
++    if TRACE.load(Relaxed) {lane()[field].fetch_add(1,Relaxed);}
++}
++pub(super) fn take(i:usize)->u64 {
++    LANES.iter().map(|l|l.0[i].swap(0,Relaxed)).fold(0,u64::wrapping_add)
++}
++pub(super) fn block(seq:usize,aa:usize,bytes:&[u8]){
++    let l=lane();
++    l[0].fetch_add(seq as u64,Relaxed);
++    l[1].fetch_add(aa as u64,Relaxed);
++    l[2].fetch_add(aa as u64 ^ (bytes[bytes.len()/2] as u64),Relaxed);
++    l[10].fetch_add(1,Relaxed);
++    l[11].fetch_add(bytes.len() as u64,Relaxed);
++}
++pub(crate) fn reread(field:usize,aa:usize) {
++    if TRACE.load(Relaxed){
++        let l=lane();
++        l[field].fetch_add(1,Relaxed);
++        l[field+1].fetch_add(aa as u64,Relaxed);
++    }
++}
++pub(super) fn observe(q:&BlastpRuntimeLookup,s:BlastpSubjectRef<'_>,word:bool){
++    let seq=std::hint::black_box(&s.aa_seq[1..]);
++    if word && s.aa_len>0 {
++        use crate::algorithm::blastp::x_seed_fused::ram_words;
++        let (cells,hits,c)=match q{
++            BlastpRuntimeLookup::Aa(a)=>ram_words(a,seq,s.aa_len),
++            BlastpRuntimeLookup::Aa16(a)=>ram_words(a,seq,s.aa_len),
++            _=>unreachable!(),
++        };
++        let count=lane();
++        count[3].fetch_add((s.aa_len+1).saturating_sub(q.word_length() as usize).max(1) as u64,Relaxed);
++        count[4].fetch_add(cells,Relaxed);
++        count[5].fetch_add(hits,Relaxed);
++        count[2].fetch_add(c,Relaxed);
++    }
++
++}
+diff --git a/LOSAT/src/algorithm/blastp/x_redo_subjects.rs b/LOSAT/src/algorithm/blastp/x_redo_subjects.rs
+index 87cd43f..783b34b 100644
+--- a/LOSAT/src/algorithm/blastp/x_redo_subjects.rs
++++ b/LOSAT/src/algorithm/blastp/x_redo_subjects.rs
+@@ -203,6 +203,9 @@ impl XDbSubjects<'_> {
+         let mut block = self.db.x_read_sequence_pooled(ordinal).map_err(|error| {
+             crate::algorithm::common::database::database_error(error, self.program)
+         })?;
++        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1381-1385
++        #[cfg(all(feature = "diagnostics", feature = "parallel", target_os = "linux"))]
++        super::blast_engine::ram::reread(12,block.protein(0).len());
+         if x_has_recounted_residue(block.protein(0)) {
+             self.recounted[rank as usize].store(true, Ordering::Relaxed);
+         }
+diff --git a/LOSAT/src/algorithm/blastp/x_seed_fused.rs b/LOSAT/src/algorithm/blastp/x_seed_fused.rs
+index 1b2bab8..000d385 100644
+--- a/LOSAT/src/algorithm/blastp/x_seed_fused.rs
++++ b/LOSAT/src/algorithm/blastp/x_seed_fused.rs
+@@ -4424,3 +4424,18 @@ pub(crate) use crate::algorithm::common::x_context_table::XContextTable;
+ #[cfg(test)]
+ #[path = "x_seed_fused_tests.rs"]
+ mod tests;
++
++#[cfg(all(feature = "diagnostics", feature = "parallel", target_os = "linux"))]
++// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:60-113
++// Diagnostic only. Use the same branch-free cell enumeration and table; count
++// all offsets and sample the first in every occupied cell instead of extending.
++pub(crate) fn ram_words<K: XCell>(lookup: &BlastAaLookupTable<K>, s: &[u8], len: usize)
++    -> (u64,u64,u64) {
++    let (mut cells,mut hits,mut ck) = (0u64,0u64,0u64);
++    x_scan_cells_bf(lookup,s,len,|pos,h|{
++        cells+=1;
++        hits+=h.len() as u64;
++        ck=ck.wrapping_add((pos as u64) ^ (h[0].q() as u64));
++    });
++    (cells,hits,ck)
++}

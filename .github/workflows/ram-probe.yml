@@ -17,10 +17,6 @@ jobs:
   measure:
     runs-on: ubuntu-latest
     timeout-minutes: 80
-    strategy:
-      fail-fast: false
-      matrix:
-        scenario: [largest, many, large, small, short1t, random60, mixed, mixed1t, smallrand, sensitivity, calib2, scan12, scan80, scan256, compat]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -39,26 +35,19 @@ jobs:
           run-id: ${{ steps.binaries.outputs.run }}
           pattern: '*bin'
           merge-multiple: true
-      - name: NCBI BLAST+ 2.17.0
-        if: matrix.scenario == 'compat'
-        run: |
-          curl -fsSL --retry 3 'https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/2.17.0/ncbi-blast-2.17.0+-x64-linux.tar.gz' | tar -xz --strip-components=2 ncbi-blast-2.17.0+/bin/blastp ncbi-blast-2.17.0+/bin/makeblastdb
-          echo "$PWD" >> "$GITHUB_PATH"
-          ./blastp -version
-          sha256sum blastp makeblastdb
       - name: Run
         env:
-          SCENARIO: ${{ matrix.scenario }}
+          SCENARIO: recheck
           BLAST_USAGE_REPORT: 'false'
         run: |
           cp ram/selection.json .
           chmod +x devbin newbin diagbin
           sha256sum devbin newbin diagbin
           echo "Binary source ${{ steps.binaries.outputs.run }}"
-          python3 -u ram/bench.py "$SCENARIO"
+          python3 -u ram/recheck.py "$SCENARIO"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: logs-${{ matrix.scenario }}
+          name: logs-recheck
           path: out/
           retention-days: 10

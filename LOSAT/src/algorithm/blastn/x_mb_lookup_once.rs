@@ -169,13 +169,12 @@
 //! maps the table's block whatever its mmap threshold (`advice_reaches`: 32 MiB and a page or more,
 //! so every table of 4^12 cells; a smaller block can come from an arena's free space, where the
 //! advice would outlive the table, so a table of 4^11 cells, which is a CSR without chains to fill
-//! by default, `x_bn_csr.rs`, is not advised) and no later build of the batch loop may take the
-//! table (`Kept`, below); elsewhere (wasm32, macOS, Windows,
-//! 32-bit Linux, and 64-bit Linux with a libc other than glibc, such as a user's own musl build:
-//! LOSAT ships none) nothing is advised, so on such a Linux, and in a smaller table on glibc, under
-//! transparent huge pages a region written in part can map its whole 2 MiB, as before this rule. A
-//! region with half of its pages in
-//! the table marked or more is not advised (one whose pages there are all marked included), nor is
+//! by default, `x_bn_csr.rs`, is not advised); elsewhere (wasm32, macOS, Windows, 32-bit Linux, and
+//! 64-bit Linux with a libc other than glibc, such as a user's own musl build: LOSAT ships none)
+//! nothing is advised, so on such a Linux, and in a smaller table on glibc, under transparent huge
+//! pages a region written in part can map its whole 2 MiB, as before this rule. A region with half
+//! of its pages in the table marked or more is not advised (one whose pages there are all marked
+//! included), nor is
 //! one with no marked page (the round does not touch it). Then a set of P jobs writes 0 to the
 //! middle element of each marked page: toucher `j` to the pages whose middle element lies in a
 //! block of owner `j` (one job per page). Phase B writes the cell of every word,
@@ -205,9 +204,7 @@
 //! (another allocation's, where the table's mapping and its neighbour's are one: at most two
 //! regions; the round's first form touched those regions so too, and its max RSS was within 0.5 MiB
 //! of `=0`'s for random letters, LC738868 and three E. coli genomes at 4 threads with glibc
-//! hugetlb=1 on the workstation, 2026-12-25); in a table that a later build of the batch loop may
-//! take it touches the regions written below half too, unadvised, and a later build of no fewer
-//! cells makes the table resident whole (below). Under transparent huge pages (`enabled=always`, or
+//! hugetlb=1 on the workstation, 2026-12-25). Under transparent huge pages (`enabled=always`, or
 //! `madvise` with glibc's `glibc.malloc.hugetlb=1`) the round's write is a page's first access and
 //! can map its whole 2 MiB region, where without the round phase B's first read maps the huge zero
 //! page and its writes then map their 4 KiB pages; so a region the fill writes below half is
@@ -252,22 +249,9 @@
 //! complete it, or take it to half, leaves it touched in part, and advised where its marks are
 //! below half (phase B then maps its other written pages at 4 KiB, as without the round). The round
 //! decides from the pages the fill writes only, not from how the table's memory was mapped (fresh,
-//! reused or advised pages: its writes are zeros over zeros in each case). A fresh table that
-//! LOSAT_X_MBLUTKEEP may take back for a later build of the batch loop (every build of the loop but
-//! its last, known before the build: `BatchStage::x_last_tables` in `run.rs`; `Kept::Later`) is not
-//! advised: the round touches its marked pages as where there is no advice. A later build of no
-//! fewer cells takes it and zeroes every cell of it (and runs no round), so the table is resident
-//! whole from that build on whatever the advice, and a region the first fill advised would stay at
-//! 4 KiB pages there, where without the advice khugepaged may merge it later: on pfab3 the form
-//! that advised such tables was slower than the round's first form on a row of three batches whose
-//! first is repeat-rich (62.0 against 57.0 ms at 4 threads, +8.9 %; +3.0 % at 16) for at most 2.9 %
-//! less max RSS (67.2 against 67.7 MiB at 4 threads). The test is whether a later build may take
-//! the table, not whether one does (the next build's table, its cells and kind, is chosen from the
-//! next batch's queries, read after this build): a later build of fewer cells takes the table too
-//! but zeroes only its own cells, and a table no later build takes stays as its fill mapped it, so
-//! there the regions written below half can hold whole 2 MiB pages under transparent huge pages, as
-//! with the round's first form (never more; how often real inputs meet this is not measured). A
-//! fresh table of the loop's last build, or of a build outside the loop, is advised as above.
+//! reused or advised pages: its writes are zeros over zeros in each case). The rule is the
+//! same for every fresh table, also one that LOSAT_X_MBLUTKEEP then keeps: the keep gives an
+//! advised table to builds of fewer cells only (`x_mb_lut_keep.rs`, "The prefault round").
 //! Memory: with the round, the readers' marks, one bit per page per reader on whole cache lines
 //! (576 bytes per reader at 4^11 cells and 2,112 at 4^12 for a table that starts 16 bytes into a
 //! page, as glibc's mapped blocks do, 512 and 2,048 for a page-aligned one: 33 KiB at P = 16, 526

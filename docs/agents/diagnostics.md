@@ -4109,24 +4109,23 @@ Scheduling (each value computed by one thread with the original function; order 
   call per run of adjacent regions, made while no thread of the fill runs), so under transparent huge pages the round's
   first write in it maps a 4 KiB page, as the update's would, and not its whole 2 MiB; a region written at half or more
   is not advised, so there the round's first write maps the whole 2 MiB, whose huge page holds no more pages the fill
-  does not write than pages it writes; a region with no marked page is neither advised nor touched. No region is
-  advised in a fresh table that `LOSAT_X_MBLUTKEEP` may give a later build of the batch loop (every build of the loop
-  but its last, known before the build; below). Elsewhere (wasm32, macOS, Windows, 32-bit Linux, and 64-bit Linux with
-  a libc other than glibc, such as a user's own musl build: LOSAT ships none) nothing is advised, so on such a Linux,
-  and in a smaller table on glibc, under transparent huge pages a region written in part can map its whole 2 MiB, as
-  before these rules. The update reads
+  does not write than pages it writes; a region with no marked page is neither advised nor touched. The rule is the
+  same for every fresh table, whichever build of the batch loop it is for. Elsewhere (wasm32, macOS, Windows, 32-bit
+  Linux, and 64-bit Linux with a libc other than glibc, such as a user's own musl build: LOSAT ships none) nothing is
+  advised, so on such a Linux, and in a smaller table on glibc, under transparent huge pages a region written in part
+  can map its whole 2 MiB, as before these rules. The update reads
   a cell before it writes it, so without the round a fresh page is first mapped to the kernel's zero page and then
   copied on write, which flushes its entry from the TLBs of every other CPU running the search; written first, it takes
   one fault and no flush. Each element written holds the 0 it was allocated with (the table is zeroed, NCBI's `calloc`),
   and only pages the fill writes are marked, so every array and every report is what it is without the round, and it
   maps no page the fill does not map but in the huge page of a region it does not advise: one written at half or more
-  (no more such pages than written ones), one at an end of the table that it touches whole, whose huge page also holds
-  pages beyond the table (another allocation's, where the two mappings are one: at most two regions), and one in a table
-  a later build may take (below; no `next_pos` page: the links are written without a read). The saving rests on Linux's
-  zero page and copy-on-write; the timing evidence is Linux only. Memory: the readers' marks, one bit per page per
-  reader on whole cache lines (2,112 bytes per reader for a 4^12 table, 33 KiB at 16 threads), and their OR (one row),
-  freed with the fill. With `LOSAT_TIMING` `[TIMING] x_mb_lookup_once` adds `prefault_wall= prefault_max= prefault_sum=
-  prefault_late=` (the marking of the later chunks and the round, as the other phases) and `prefault_rounds=
+  (no more such pages than written ones) and one at an end of the table that it touches whole, whose huge page also
+  holds pages beyond the table (another allocation's, where the two mappings are one: at most two regions; no `next_pos`
+  page: the links are written without a read). The saving rests on Linux's zero page and copy-on-write; the timing
+  evidence is Linux only. Memory: the readers' marks, one bit per page per reader on whole cache lines (2,112 bytes per
+  reader for a 4^12 table, 33 KiB at 16 threads), and their OR (one row), freed with the fill. With `LOSAT_TIMING`
+  `[TIMING] x_mb_lookup_once` adds `prefault_wall= prefault_max= prefault_sum= prefault_late=` (the marking of the later
+  chunks and the round, as the other phases) and `prefault_rounds=
   prefault_touches= prefault_advised=` (fills that ran it, zeros written, 2 MiB regions advised). (Until 2026-10-22 the
   shadow of `LOSAT_X_PAIRPARSHADOW` built
   its read-once table with the round and compared every element.) The first form (2026-10-19 to 2026-12-23) ran only
@@ -4160,24 +4159,20 @@ Scheduling (each value computed by one thread with the original function; order 
   The marking of the later chunks stops only once every region within the table is fully marked, so a fill that leaves
   one page of a region unwritten marks every chunk (a cDNA query, 1 of 12,288 pages: about 3.7 ms more at 8 threads;
   LC738868, three E. coli genomes and 300 kb of a 2 kb unit 0.3-1 ms; workstation, 2026-12-25); no exact rule stops it
-  sooner, since whether a later chunk writes a page is known only by reading its words. A fresh table that
-  `LOSAT_X_MBLUTKEEP` may give a later build of the batch loop (every build of the loop but its last) is not advised:
-  a later build of no fewer cells takes it and zeroes every cell of it and runs no round, so the table is resident whole
-  from that build on whatever the advice, and a region the first fill advised would stay at 4 KiB pages where
-  without the advice khugepaged may merge it later; on pfab3 the form that advised such tables was slower than the first
-  form on a row of three batches whose first is repeat-rich and whose later ones are dense (62.0 against 57.0 ms at 4
-  threads, +8.9 %; +3.0 % at 16) for at most 2.9 % less max RSS (67.2 against 67.7 MiB at 4 threads). The test is
-  whether a later build may take the table, not whether one does (the next build's table, its cells and kind, is chosen
-  from the next batch's queries, read after this build): a later build of fewer cells takes the table too but zeroes
-  only its own cells, and a table no later build takes stays as its fill mapped it, so there the regions written below
-  half can hold whole 2 MiB pages under transparent huge pages, as with the first form (never more; how often real
-  inputs meet this is not measured). A fresh table of the loop's last build is advised as above.
-  Evidence. Line R's R5 (workstation, Linux 6.8, THP `madvise`, `v4-R/REPORT_R5.md`): the fills of three E. coli
-  genomes (65 records) against LC738868 at 64 threads made 102,000 such copies-on-write, 6.4 million TLB shootdowns
-  to the search's CPUs; a probe that wrote every page before the fill removed them (2) and took whole runs to
-  0.73-0.94 of the read-once fill's time at 16-64 threads. This round, on the i9 (2026-10-19, ws unreachable; WSL2,
-  8 alternating pairs per cell in one run, load 4-6, every report of a cell identical, the cDNAs' equal to NCBI
-  BLAST+ 2.17.0's; v4-D `results/i9_ab*_summary.md`), round / without, wall per round, and max RSS (MiB): E. coli x
+  sooner, since whether a later chunk writes a page is known only by reading its words. `LOSAT_X_MBLUTKEEP` gives an
+  advised table only to later builds of fewer cells; a build of as many finds it freed and runs the round on its own
+  fresh table. Given to every build, whose zeroing brings the advised regions in at 4 KiB pages, it cost 8.9 % of wall
+  time on three batches whose first is repeat-rich and whose later ones are dense (62.0 against 57.0 ms with the first
+  form, 4 threads; +3.0 % at 16; pfab3). Without advice on the tables a later build may take, a repeat-rich first batch
+  before a small one took max RSS to 70.2 MiB, against 39.4 without the round (2 threads, huge pages, ws A/B pfab5,
+  2026-12-26). A loop of repeat-rich full batches maps a table per batch, as with `LOSAT_X_MBLUTKEEP=0`. Measured with
+  this form: PFAB6_PLACEHOLDER. Evidence. Line R's R5 (workstation, Linux 6.8, THP `madvise`, `v4-R/REPORT_R5.md`): the
+  fills of three E. coli genomes (65 records) against LC738868 at 64 threads made 102,000 such copies-on-write, 6.4
+  million TLB shootdowns to the search's CPUs; a probe that wrote every page before the fill removed them (2) and took
+  whole runs to 0.73-0.94 of the read-once fill's time at 16-64 threads. This round, on the i9 (2026-10-19, ws
+  unreachable; WSL2, 8 alternating pairs per cell in one run, load 4-6, every report of a cell identical, the cDNAs'
+  equal to NCBI BLAST+ 2.17.0's; v4-D `results/i9_ab*_summary.md`), round / without, wall per round, and max RSS (MiB):
+  E. coli x
   LC738868 0.69 at 4 threads (141 -> 141), 0.64 at 8 (228 -> 241), 0.61 at 16 (330 -> 349), 0.63 at 32 (332 -> 354),
   0.73 at 16 with `LOSAT_X_QBATCHPAR=0` (the batch loop, now the only form; 148 -> 148); MG1655 x LC738868 (one table) 0.88 at 16 (129 -> 129) and
   0.93 at 32 (130 -> 130); megablast of 31,168 D. melanogaster cDNAs against 3 Mb of chromosome 2L 0.79 at 8 (382 ->
@@ -4305,17 +4300,18 @@ Scheduling (each value computed by one thread with the original function; order 
   with the batch (`sfree`, `:1376`); a 4^12-cell table is 64 MiB, which glibc maps per batch and unmaps at the batch's
   end, so each batch faulted the table's pages in again (or in the prefault round of `LOSAT_X_MBLUTPREFAULT`) and each
   free unmapped them and flushed their TLB entries on every CPU of the search. With the switch the loop holds the
-  longest table built so far, and every next build takes its table through the keep: it writes 0 to the cells of the
-  kept table that earlier builds wrote (on the search pool when the build runs on a pool of two threads or more; the
-  other cells are 0 already) and uses its first cells as its table, and a longer build frees the kept one first and
-  allocates its table zeroed (`calloc`, as the loop's first build does), which the keep takes back: the keep's growth,
-  with no copy (no kept value is read again: every cell of a build's table is 0 before its fill). NCBI's
-  `CBatchSizeMixer` alternates full batches with small probe batches (megablast of 31,168 cDNAs: 18 tables of 4^12
-  cells, 19 of 4^8 or 4^11), so a probe batch's table is the start of the kept one, and no build allocates a second
-  table beside it. The keep records the longest start of the table that builds wrote since it was last zeroed, so a
-  probe batch zeroes its own cells only and the rest of a full batch's cells wait for the next build that uses them
-  (megablast of 1,775 cDNAs builds tables of 4^11, 4^8 and 4^12 cells; zeroing the whole 4^11 start for the 4^8 build
-  cost 1.7 % of the run at one thread). The prefault round does not run on a kept table (its pages are mapped; the round
+  longest table built so far, and every next build takes its table through the keep: it writes 0 to as many first cells
+  of the kept table as its own table has (on the search pool when the build runs on a pool of two threads or more) and
+  uses them as its table. A longer build, and one of as many cells as a kept table that the round of
+  `LOSAT_X_MBLUTPREFAULT` advised, frees the kept one first and allocates its table zeroed (`calloc`, as the loop's
+  first build does), which the keep takes back, with no copy (no kept value is read again: every cell of a build's table
+  is 0 before its fill). NCBI's `CBatchSizeMixer` alternates full batches with small probe batches (megablast of 31,168
+  cDNAs: 18 tables of 4^12 cells, 19 of 4^8 or 4^11), so a probe batch's table is the start of the kept one, and no
+  build allocates a second table beside it. The keep records the longest start of the table that builds wrote since it
+  was last zeroed, so a probe batch zeroes its own cells only and the rest of a full batch's cells wait for the next
+  build that uses them (megablast of 1,775 cDNAs builds tables of 4^11, 4^8 and 4^12 cells; zeroing the whole 4^11 start
+  for the 4^8 build cost 1.7 % of the run at one thread). The prefault round does not run on a kept table (its pages are
+  mapped; the round
   writes zeros over zeros): the zeroing writes every cell of the build, also those past the start that builds wrote,
   which a packed CSR of `LOSAT_X_BNCSRPACK` leaves unwritten (a fill that read such a page first mapped the zero page
   and copied it on its write, one TLB flush of every CPU of the search per page). The fill finds every cell of its
@@ -4323,8 +4319,8 @@ Scheduling (each value computed by one thread with the original function; order 
   is what it is without the switch; `next_pos`, `pv_array` and
   the counters are allocated as before. Where: only the batch loop of `run_in_pool`, for the batches it searches itself
   and the query chunks of a split batch. Not the discontiguous tables of two templates, the PAIRPAR sub-lookups or the tests.
-  It has no rule of its own (every build of the loop goes through the keep, a longer one by the growth above), so it is
-  not recorded (`LOSAT_X_REACH`; class `always` since #2294).
+  It has no rule of its own (every build of the loop goes through the keep), so it is not recorded (`LOSAT_X_REACH`;
+  class `always` since #2294).
   Memory: between batches the loop holds the longest table instead of freeing it; a probe batch's peak with it stays
   below the full batch's. Since perf/bn-keep-cells the keep also serves the tables that have no `hashtable`: a build
   laid out as CSR (`LOSAT_X_BNCSR`, `LOSAT_X_DCCSR`) builds its `offsets` (one element per cell and one or two more) in
@@ -4338,10 +4334,11 @@ Scheduling (each value computed by one thread with the original function; order 
   buffers and the free space in its arena stayed resident (the dc-megablast above at one thread: anonymous RSS 84-92
   MiB depending on the build, against 80.8 for the memory floor of plan v4 line MF). With `LOSAT_TIMING` `[TIMING]
   x_mb_lut_keep: kept= fresh= csr= zero=` gives the loop's builds of a `hashtable` or chain heads on the kept table, its
-  builds (of either layout) on a fresh one (none kept, or the kept one too short, freed first), its CSR builds on the
-  kept table and the time spent zeroing (also in `x_mb_lookup_split`'s `alloc=`). Evidence. Premise probe (v4-D
-  `results/d10d2_probe1_summary.md`, workstation node 1, `LOSAT_X_QBATCHPAR=0`): megablast of 31,168 D. melanogaster
-  cDNAs against 3 Mb of chromosome 2L at 16 threads spent 0.141 s unmapping the batches' tables at their ends (serial,
+  builds (of either layout) on a fresh one (none kept, or a kept one that does not serve the build, freed first), its
+  CSR builds on the kept table and the time spent zeroing (also in `x_mb_lookup_split`'s `alloc=`). Evidence. Premise
+  probe (v4-D `results/d10d2_probe1_summary.md`, workstation node 1, `LOSAT_X_QBATCHPAR=0`): megablast of 31,168 D.
+  melanogaster cDNAs against 3 Mb of chromosome 2L at 16 threads spent 0.141 s unmapping the batches' tables at their
+  ends (serial,
   outside `[TIMING] total`) and 0.060 s in prefault rounds; keeping the table took 0.038 s of zeroing instead, with
   instructions:u -0.4 %, system time 2.24 -> 1.30 s, page faults 558K -> 268K and TLB shootdowns 152K -> 53K. Speed
   (workstation node 1, windows v4d9-w2 and v4d9-w3 against dev 80405895 and 9bc7c3cb, `results/d10d2_w2_summary.md` and

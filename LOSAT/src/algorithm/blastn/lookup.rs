@@ -618,8 +618,9 @@ struct MbLookupTable {
     pv_array_bts: usize,
     longest_chain: usize,
     /// EXPERIMENT (LOSAT_X_MBLUTKEEP): the batch loop's keep that takes `hashtable` back when the
-    /// table is dropped, with the state of its pages (`Keep::take`; `x_mb_lut_keep.rs`; a kept `hashtable` can be longer than the table, whose cells are its
-    /// first ones); `None` frees it, as NCBI's `BlastMBLookupTableDestruct`.
+    /// table is dropped, with the state of its pages (`Keep::take`; `x_mb_lut_keep.rs`; a kept
+    /// `hashtable` can be longer than the table, whose cells are its first ones); `None` frees it,
+    /// as NCBI's `BlastMBLookupTableDestruct`.
     x_keep: Option<(std::sync::Arc<x_mb_lut_keep::Keep>, x_mb_lut_keep::Pages)>,
     /// EXPERIMENT (LOSAT_X_BNCSR): the chains of a contiguous table as CSR (`x_bn_csr.rs`); then
     /// `hashtable` and `next_pos` are empty and `x_keep` is `None`.
@@ -1647,8 +1648,8 @@ fn build_mb_lookup(
     // its pages are mapped; the table is its first `table_size` cells, `hashtable[..table_size]`
     // below); a fresh zeroed table, as before, when nothing is kept (the loop's first build), when
     // the kept one does not serve this build (fewer cells, or advised and no longer than this
-    // table: freed first) or without a keep (`x_mb_lut_keep.rs`). With LOSAT_X_MB24 the cells are the first `x_table_words` words
-    // (`hashtable[..x_table_words]`).
+    // table: freed first) or without a keep (`x_mb_lut_keep.rs`). With LOSAT_X_MB24 the cells are
+    // the first `x_table_words` words (`hashtable[..x_table_words]`).
     let (mut hashtable, x_resident, mut x_pages) = match x_keep {
         Some(keep) => keep.take(x_table_words, x_mb_lookup_par::pool_threads().is_some()),
         None if x_csr_layout => (Vec::new(), false, x_mb_lut_keep::Pages::default()),

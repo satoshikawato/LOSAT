@@ -26,12 +26,12 @@
 //! (12,290 where it starts inside a page); `LOSAT_X_MB24=0` gives the 4-byte table.
 //!
 //! The round's advice (`prefault_advised=`, the 2 MiB regions advised against huge pages) goes to
-//! every fresh table: a query of 300 kb of one 60 bp unit writes far fewer than half of the pages of
-//! every region, so its table is advised, whether or not another batch follows. The batch loop's
-//! keep (`LOSAT_X_MBLUTKEEP`) then gives that table to a later build of fewer cells and frees it for
-//! a build of as many, whose fresh table gets the round (`[TIMING] x_mb_lut_keep`). The count is of
-//! the regions LOSAT asks for, whatever the host's huge page mode, and 0 where the allocator is not
-//! 64-bit glibc's.
+//! every fresh table: a query of 300 kb of one 60 bp unit writes far fewer than half of the pages
+//! of every region, so its table is advised, whether or not another batch follows. The batch loop's
+//! keep (`LOSAT_X_MBLUTKEEP`) then gives that table to a later build of fewer cells and frees it
+//! for a build of as many, whose fresh table gets the round (`[TIMING] x_mb_lut_keep`). The count
+//! is of the regions LOSAT asks for, whatever the host's huge page mode, and 0 where the allocator
+//! is not 64-bit glibc's.
 //!
 //! The fill as one broadcast (`LOSAT_X_MBONCEBAR`, in the strict set: on unless it is `0`) runs the
 //! read-once fill's phases as one `rayon::broadcast` whose threads pass a barrier between phases,
@@ -220,18 +220,19 @@ fn megablast_prefaults_the_pages_the_fill_writes() {
 }
 
 // The advice of the prefault round and the batch loop's keep (`Kept::serves` in
-// `x_mb_lut_keep.rs`). The records: `repeat`, 5,000 copies of one 60 bp unit and then 300 letters of
-// LC738868 (one alignment, so the reports are not empty): the unit has at most 120 distinct words on
-// both strands and the 300 letters 578, so they mark some 700 of the 12,289 pages of the 4^12 table
-// (1,396 at most), scattered over its 24 regions or more, about 30 a region where half is 256, and
-// its regions are advised; `genome`, LC738868, which writes nearly every page of a table of 4^12
-// cells, so none is advised; `piece`, 100 kb of LC738869, a table of 4^11 cells. Each record is a
-// batch of its own (`BATCH_SIZE=4000`; a batch holds whole records). The repeat's table is advised
-// alone and before another batch; the piece's build takes it, and the genome's, of as many cells,
-// finds it freed (also after the piece gave it back) and runs the round on a fresh one; the genome's
-// table, not advised, serves the repeat's build. Without the advice (`LOSAT_X_MBLUTPREFAULT=0`, or
-// another allocator than 64-bit glibc's) every build after the first is on the kept table, and with
-// `LOSAT_X_MBLUTKEEP=0` none is. The report is the same with the round and without it.
+// `x_mb_lut_keep.rs`). The records: `repeat`, 5,000 copies of one 60 bp unit and then 300 letters
+// of LC738868 (one alignment, so the reports are not empty): the unit has at most 120 distinct
+// words on both strands and the 300 letters 578, so they mark some 700 of the 12,289 pages of the
+// 4^12 table (1,396 at most), scattered over its 24 regions or more, about 30 a region where half
+// is 256, and its regions are advised; `genome`, LC738868, which writes nearly every page of a
+// table of 4^12 cells, so none is advised; `piece`, 100 kb of LC738869, a table of 4^11 cells. Each
+// record is a batch of its own (`BATCH_SIZE=4000`; a batch holds whole records). The repeat's table
+// is advised alone and before another batch; the piece's build takes it, and the genome's, of as
+// many cells, finds it freed (also after the piece gave it back) and runs the round on a fresh one;
+// the genome's table, not advised, serves the repeat's build. Without the advice
+// (`LOSAT_X_MBLUTPREFAULT=0`, or another allocator than 64-bit glibc's) every build after the first
+// is on the kept table, and with `LOSAT_X_MBLUTKEEP=0` none is. The report is the same with the
+// round and without it.
 #[test]
 fn megablast_advises_every_fresh_table_and_frees_an_advised_one_for_a_full_build() {
     const UNIT: &str = "GATTCAGCCATGCTAACGTGGACTTACGCATAGGTCCTGAATCGCTGTACCAAGTGCTCG";

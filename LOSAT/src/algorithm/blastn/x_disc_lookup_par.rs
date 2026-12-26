@@ -2030,8 +2030,7 @@ pub(super) struct PrefaultRule {
 /// the marks of its whole fill, without the first-chunk gate, and touches every marked page after
 /// advising off huge pages each region of which it marks fewer than half of the table's pages and
 /// at least one (`select_advice`; the regions at the table's ends too, judged on the table's own
-/// pages in them; none in a fresh table that LOSAT_X_MBLUTKEEP may give a later build of the batch
-/// loop, `x_mb_lookup_once::Kept::Later`).
+/// pages in them).
 pub(super) const PREFAULT_RULE: PrefaultRule = PrefaultRule {
     min_words_per_page: PREFAULT_MIN_WORDS_PER_PAGE,
     region_shift: 9,

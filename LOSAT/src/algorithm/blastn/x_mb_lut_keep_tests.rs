@@ -396,8 +396,8 @@ fn chains_after_a_csr_of_4_12_cells_are_the_fresh_build() {
 // more cells than the kept table takes it (filled by earlier builds), except a build of as many
 // cells as a table whose prefault round advised a region (a pool's fresh table of 4^12 cells where
 // `advice_reaches`: these queries write few of its pages), which is freed for a fresh one, and the
-// elements past the start that builds wrote stay 0. With LOSAT_X_MB24 the newest-first tables of 4^12
-// cells take the words of their 3-byte heads, fewer than 4^12. With LOSAT_X_BNCSRPACK a
+// elements past the start that builds wrote stay 0. With LOSAT_X_MB24 the newest-first tables of
+// 4^12 cells take the words of their 3-byte heads, fewer than 4^12. With LOSAT_X_BNCSRPACK a
 // newest-first table of 4^8 to 4^11 cells is CSR at any size, so those tables are built in
 // reading order here, which keeps their chains (the switch off builds them newest first too).
 #[cfg(all(

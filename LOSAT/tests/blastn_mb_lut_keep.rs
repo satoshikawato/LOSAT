@@ -3,15 +3,15 @@
 //!
 //! The switch is in the strict set since 2026-10-19 (on unless it is `0`). It chooses between two
 //! LOSAT code paths with the same tables: each batch allocates a zeroed table and frees it, or the
-//! loop keeps the largest table and the next build of that size zeroes and fills it (a longer
-//! build frees it and takes a fresh zeroed table, which the keep takes back). So the
-//! property under test is that the report does not depend on it, and that the kept path really runs
-//! where the switch says: with `LOSAT_TIMING`, `[TIMING] x_mb_lut_keep` counts `kept=` builds (at
-//! least one) and `fresh=` builds that add up to the search's builds (`[TIMING] x_mb_lookup_build:
-//! builds=`), at 4 threads (zeroing and fill on the pool) and at one thread; the prefault round of
-//! `LOSAT_X_MBLUTPREFAULT` runs only on the fresh tables (`prefault_rounds=` of `[TIMING]
-//! x_mb_lookup_once` equals `fresh=`, and the builds without the switch: every fresh table of
-//! 4^12 cells holds whole 2 MiB regions); no line with
+//! loop keeps the largest table and the next build of no more cells zeroes and fills it (a longer
+//! build, or one as long as a table that the prefault round advised, frees it and takes a fresh
+//! zeroed table, which the keep takes back). So the property under test is that the report does not
+//! depend on it, and that the kept path really runs where the switch says: with `LOSAT_TIMING`,
+//! `[TIMING] x_mb_lut_keep` counts `kept=` builds (at least one) and `fresh=` builds that add up to
+//! the search's builds (`[TIMING] x_mb_lookup_build: builds=`), at 4 threads (zeroing and fill on
+//! the pool) and at one thread; the prefault round of `LOSAT_X_MBLUTPREFAULT` runs only on the
+//! fresh tables (`prefault_rounds=` of `[TIMING] x_mb_lookup_once` equals `fresh=`, and the builds
+//! without the switch: every fresh table of 4^12 cells holds whole 2 MiB regions); no line with
 //! `LOSAT_X_MBLUTKEEP=0`, kept builds with `LOSAT_X_MBLUTONCE=0` and `LOSAT_X_MBFILL=0` (the
 //! original fill loops). That the bytes equal NCBI's is the business of the blastn fixtures.
 //!

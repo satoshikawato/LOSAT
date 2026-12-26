@@ -4208,9 +4208,8 @@ fn check_found_queries(
     // How the found query's record compares with the sequence (`compare_found`): the run's input
     // record, whole under `-query_loc` too (the searched records are cut), as NCBI's reader adds
     // the whole record to its scope and searches its range (`blast_fasta_input.cpp:395, 458-460`).
-    // Decoded database sequences are cached per ordinal so checking HSP by HSP stays O(length)
-    // when a generated-id subject has many HSPs; length-only checks read `SeqDb`'s stored length
-    // without decoding letters.
+    // Decoded database sequences are cached per ordinal, so a subject that many queries report is
+    // decoded once; length-only checks read `SeqDb`'s stored length without decoding letters.
     let decoded: std::cell::RefCell<std::collections::HashMap<u32, Option<Vec<u8>>>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
     let found = |subject: &crate::report::db_subject::ParsedSubject,
@@ -4289,14 +4288,22 @@ fn check_found_queries(
         };
         crate::algorithm::common::database::refuse_reported_ids_of_queries(
             &reports.titles.borrow(),
-            ordered.iter().map(|hsp| {
-                let range = hsp.hit.s_start.min(hsp.hit.s_end).saturating_sub(1)
-                    ..hsp.hit.s_start.max(hsp.hit.s_end);
+            // One check of a query and a sequence, with all their HSPs, as BLASTP's and BLASTN's:
+            // the report shows one Bioseq in the rows of all of them (review RV_R3FI H3).
+            super::super::database::subject_hsps(ordered).map(|hsps| {
+                let hit = &hsps[0].hit;
+                let ranges = move || {
+                    let range = |hsp: &super::TblastxHsp| {
+                        hsp.hit.s_start.min(hsp.hit.s_end).saturating_sub(1)
+                            ..hsp.hit.s_start.max(hsp.hit.s_end)
+                    };
+                    hsps.iter().map(range).collect()
+                };
                 (
-                    start + hsp.hit.q_idx as usize,
-                    hsp.hit.s_idx,
-                    move || vec![range.clone()],
-                    hsp.subject_frame < 0,
+                    start + hit.q_idx as usize,
+                    hit.s_idx,
+                    ranges,
+                    hsps.iter().any(|hsp| hsp.subject_frame < 0),
                 )
             }),
             database.oid_map(),

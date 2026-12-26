@@ -12673,7 +12673,9 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
             protein: true,
             writers: Some(writers),
             shown: Default::default(),
-            taxdb: false,
+            // Whether a field of a taxid's names shows a hidden query of the batch apart from the
+            // sequence (`query_bioseq::shown_apart`; review RV_R3FI H2).
+            taxdb: database.is_some_and(database::BlastpDatabase::taxdb_found),
             // Nothing loads a found sequence: neither the reports nor a next or saved PSSM, which
             // reads the found query's letters (line RG-XT item X7-2d, `PssmReads::after_reads`).
             loads_found: false,

@@ -2931,9 +2931,9 @@ pub(super) fn reported_subjects(
         (gapped, format, seen),
     );
     // How the scopes of the queries that report each subject find a query for it (by ordinal id;
-    // `FoundFrom::scope_finds`).
+    // `FoundFrom::scope_finds`), also where the run's scope of outfmt 5 alone finds one.
     let seen_all: std::collections::HashMap<u32, crate::report::query_bioseq::ScopeFinds> =
-        if seen.any() {
+        if seen.shows_any() {
             ordinals
                 .iter()
                 .map(|&ordinal| {

@@ -887,6 +887,332 @@ fn an_earlier_batchs_query_of_the_same_accession_and_another_name_beside_outfmt_
     });
 }
 
+/// A `-db` search of `program`, each query a batch (the tests run it in a child with `BATCH_SIZE=1`):
+/// gives `judge` the command line with `options` of the queries `queries` (id and title, letters)
+/// under `-parse_deflines` against the databases `databases`, each made of its sequences (as
+/// `queries`; a definition line's further lines after `\x01`) with `-parse_seqids` and the options
+/// of the second element.
+fn one_query_batches(
+    program: &str,
+    queries: &[(&str, Vec<u8>)],
+    databases: &[(&[(&str, Vec<u8>)], &[&str])],
+    options: &[&str],
+    judge: impl FnOnce(&[&str]),
+) {
+    let fasta = |name: &str, records: &[(&str, Vec<u8>)]| {
+        let records: Vec<(&str, &[u8])> = (records.iter())
+            .map(|(id, sequence)| (*id, &sequence[..]))
+            .collect();
+        TempFasta::new(name, &records)
+    };
+    let folder = temp_path("one_query_batches");
+    std::fs::create_dir_all(&folder).expect("database folder");
+    let names: Vec<String> = (databases.iter().enumerate())
+        .map(|(number, &(records, make))| {
+            let input = fasta("one_query_batches_db.fa", records);
+            let input = input.0.display().to_string();
+            let name = folder.join(format!("db{number}")).display().to_string();
+            let kind = if program == "blastp" { "prot" } else { "nucl" };
+            let mut words = vec![
+                "-in",
+                &input,
+                "-dbtype",
+                kind,
+                "-parse_seqids",
+                "-out",
+                &name,
+            ];
+            words.extend(make);
+            let (mut out, mut diagnostics) = (Vec::new(), Vec::new());
+            crate::api::run_makeblastdb(&words, &mut std::io::empty(), &mut out, &mut diagnostics)
+                .unwrap_or_else(|error| panic!("makeblastdb: {error}"));
+            name
+        })
+        .collect();
+    let queries = fasta("one_query_batches.fa", queries);
+    let (query, database) = (queries.0.display().to_string(), names.join(" "));
+    let mut argv = vec!["losat", program, "-query", &query, "-db", &database];
+    argv.extend(["-parse_deflines", "-evalue", "1e-10"]);
+    argv.extend(options);
+    judge(&argv);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// Each format of `others` beside outfmt 5, in either order, writes as its command line alone
+/// (`assert_formats_as_alone`), and its own bytes hold the text beside it, NCBI's.
+fn assert_beside_outfmt_5(argv: &[&str], others: &[(&str, &str)]) {
+    for &(other, text) in others {
+        for formats in [["5", other], [other, "5"]] {
+            assert_formats_as_alone(argv, &formats.map(|outfmt| (outfmt, false)));
+        }
+        let report = search_refusing(argv, &[(other, false)]).1.remove(0);
+        let report = String::from_utf8_lossy(&report);
+        assert!(report.contains(text), "{other}: {text}: {report}");
+    }
+}
+
+// Line RG-XT item X7-2g-R3, review RV_R3FI H1 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`, `w1.fna` and
+// `g1.fna` of `h/lead137/RVR3FI/probe`): SAM (outfmt 17) names the sequence by an id of the Bioseq
+// that its scope finds: beside outfmt 5, whose scope finds the first batch's query, the sequence's
+// own (`gb|AF123456|` and the query `gb|AF123456.1|`; `gi|5|gb|AF123456.1|` and the query `gi|5|`),
+// and with SR one `@SQ` line for each name.
+#[test]
+fn sam_beside_outfmt_5_names_a_sequence_that_an_earlier_batchs_query_finds() {
+    let test = "sam_beside_outfmt_5_names_a_sequence_that_an_earlier_batchs_query_finds";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let whole = drawn(true, 11);
+    for (stored, query, others) in [
+        (
+            "gb|AF123456| database sequence",
+            "gb|AF123456.1| earlier",
+            &[
+                ("17", "\nAF123456\t0\tq\t"),
+                ("17 SQ", "\nAF123456\t0\tq\t"),
+            ][..],
+        ),
+        (
+            "gi|5|gb|AF123456.1| database sequence",
+            "gi|5| earlier",
+            &[
+                ("17", "\nAF123456.1\t0\tq\t"),
+                ("17 SR", "SN:5\t"),
+                ("17 SR", "SN:AF123456.1\t"),
+            ][..],
+        ),
+    ] {
+        let queries = [(query, whole.clone()), ("lcl|q plain", whole.clone())];
+        let database = [(stored, whole.clone())];
+        one_query_batches("blastn", &queries, &[(&database, &[])], &[], |argv| {
+            assert_beside_outfmt_5(argv, others);
+        });
+    }
+}
+
+// Line RG-XT item X7-2g-R3, review RV_R3FI H2 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`, `tp.faa` and
+// `tn.fna`): a self-search of a database whose sequences have a taxid, with a taxonomy database: the
+// names of the taxid beside outfmt 5 are the sequence's in the second batch's rows, where the first
+// batch's query, its own record, has none (LOSAT's BLASTP wrote `N/A` there, exit status 0).
+#[test]
+fn a_taxids_names_beside_outfmt_5_are_the_sequences() {
+    let test = "a_taxids_names_beside_outfmt_5_are_the_sequences";
+    let taxdb = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let taxdb = taxdb.join("tests/blast_formatter/in/taxdb_good");
+    let taxdb = taxdb.display().to_string();
+    let environment = [("BATCH_SIZE", "1"), ("BLASTDB", taxdb.as_str())];
+    if !lib_child_support::in_child(module_path!(), test, &environment) {
+        return;
+    }
+    for program in ["blastp", "blastn", "tblastx"] {
+        eprintln!("{program}");
+        let whole = drawn(program != "blastp", 11);
+        let own = "gb|AAQ00001.1| database sequence";
+        let queries = [(own, whole.clone()), ("lcl|q plain", whole.clone())];
+        let database = [(own, whole)];
+        let databases = [(&database[..], &["-taxid", "9606"][..])];
+        one_query_batches(program, &queries, &databases, &[], |argv| {
+            let others = [
+                ("6 qseqid ssciname", "\nq\tHomo sapiens\n"),
+                ("6 qseqid staxid saccver", "\nq\t9606\tAAQ00001.1\n"),
+                ("18", "Homo sapiens"),
+            ];
+            assert_beside_outfmt_5(argv, &others);
+        });
+    }
+    // A query of the reporting batch that NCBI's weak rule may take for the sequence, which its own
+    // record of the first batch hides in outfmt 5's scope: refused where a field of the taxid's names
+    // tells the two apart, as the table alone.
+    for program in ["blastp", "blastn"] {
+        eprintln!("{program}: a hidden query");
+        let whole = drawn(program != "blastp", 11);
+        let own = "pir|AB12| database sequence";
+        let queries = [(own, whole.clone()), ("pir||AB12 weak", whole.clone())];
+        let database = [(own, whole)];
+        let databases = [(&database[..], &["-taxid", "9606"][..])];
+        one_query_batches(program, &queries, &databases, &[], |argv| {
+            assert_formats_as_alone(argv, &[("5", false), ("6 qseqid ssciname", true)]);
+        });
+    }
+}
+
+// Line RG-XT item X7-2g-R3, review RV_R3FI H3 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`, `tx1.fna`):
+// TBLASTX's HSPs of the second batch's query and the sequence lie in two parts of it, of which the
+// first batch's query of its id has the first part's letters and not the second's. Beside outfmt 5
+// every row of the table reads the sequence's letters.
+#[test]
+fn every_hsp_of_a_pair_reads_the_sequence_beside_outfmt_5_in_tblastx() {
+    let test = "every_hsp_of_a_pair_reads_the_sequence_beside_outfmt_5_in_tblastx";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let part = |seed, length| codons(&drawn_protein(seed, length));
+    let (one, gap, two) = (part(5, 90), part(9, 33), part(6, 60));
+    let changed: Vec<u8> = (two.iter().enumerate())
+        .map(|(at, &letter)| match (at % 6, letter) {
+            (1, b'A') => b'C',
+            (1, _) => b'A',
+            _ => letter,
+        })
+        .collect();
+    let database = [(
+        "gb|AF123456.1| database sequence",
+        [&one[..], &gap, &two].concat(),
+    )];
+    let queries = [
+        (
+            "gb|AF123456.1| earlier",
+            [&one[..], &gap, &changed].concat(),
+        ),
+        ("lcl|q plain", [&one[..], &[b'N'; 30], &two].concat()),
+    ];
+    let databases = [(&database[..], &[][..])];
+    one_query_batches("tblastx", &queries, &databases, &["-seg", "no"], |argv| {
+        assert_beside_outfmt_5(
+            argv,
+            &[
+                ("6", "\nq\tAF123456.1\t100.000\t"),
+                ("6 qseqid saccver nident sframe", "\nq\tAF123456.1\t"),
+            ],
+        );
+        let table = search_refusing(argv, &[("5", false), ("6", false)])
+            .1
+            .remove(1);
+        let table = String::from_utf8_lossy(&table);
+        let rows: Vec<&str> = table.lines().filter(|row| row.starts_with("q\t")).collect();
+        let starts: std::collections::BTreeSet<bool> = (rows.iter())
+            .filter_map(|row| row.split('\t').nth(8)?.parse::<usize>().ok())
+            .map(|start| start <= one.len())
+            .collect();
+        assert_eq!(starts.len(), 2, "HSPs in both parts: {table}");
+        assert!(
+            rows.iter().all(|row| row.contains("\t100.000\t")),
+            "{table}"
+        );
+    });
+}
+
+// Line RG-XT item X7-2g-R3, review RV_R3FI H4 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`, `hc.faa` and
+// `hd.faa`): two databases, of which the second's sequence `lcl|hq7` has a second line `lcl|x9`, the
+// id of the first's sequence. The table's scope of one batch loads `lcl|hq7` for the second query,
+// and its record then answers `lcl|x9` for the third (`slen` 120); outfmt 5's scope of the run finds
+// the first query for `lcl|hq7`, loads nothing, and shows `lcl|x9` itself (`Hit_len` 110). A call
+// makes its loads once, so it refuses the pair in outfmt 5 beside the table, with the words that say
+// so: a format that fails alone is outfmt 5, and the table writes as its command line alone. (A call
+// that runs such a format apart, PR #2285, writes both.) With the first query of `lcl|hq7`'s letters
+// (`hc.faa`) the table alone refuses, and so does the call.
+#[test]
+fn a_sequence_that_another_ones_line_answers_in_one_batchs_scope_alone_is_refused_in_outfmt_5() {
+    let test =
+        "a_sequence_that_another_ones_line_answers_in_one_batchs_scope_alone_is_refused_in_outfmt_5";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let (holder, other) = (drawn(false, 11), drawn(false, 12));
+    let own: Vec<u8> = (other[..110].iter().enumerate())
+        .map(|(at, &letter)| match (at % 9, letter) {
+            (4, b'A') => b'W',
+            (4, _) => b'A',
+            _ => letter,
+        })
+        .collect();
+    let first = [
+        ("lcl|x9 own x9", own),
+        ("lcl|big one", drawn_protein(77, 900)),
+        ("lcl|big2 one", drawn_protein(78, 900)),
+    ];
+    let second = [
+        (
+            "lcl|hq7 holder own\x01lcl|x9 line holding x9",
+            holder.clone(),
+        ),
+        ("lcl|s2 second", drawn(false, 13)),
+    ];
+    let databases = [(&first[..], &[][..]), (&second[..], &[][..])];
+    const TABLE: &str = "6 qseqid saccver slen";
+    for (title, letters, writes) in [
+        ("lcl|hq7 other letters", drawn(false, 99), true),
+        ("lcl|hq7 holder own", holder.clone(), false),
+    ] {
+        let queries = [
+            (title, letters),
+            ("lcl|k plain", holder.clone()),
+            ("lcl|q plain", other.clone()),
+        ];
+        one_query_batches("blastp", &queries, &databases, &[], |argv| {
+            let (xml, xml_sinks, _) = search_refusing(argv, &[("5", false)]);
+            assert_eq!(xml, Ok(()), "{title}: outfmt 5 alone");
+            let xml = String::from_utf8_lossy(&xml_sinks[0]);
+            assert!(xml.contains("<Hit_len>110</Hit_len>"), "{title}: {xml}");
+            let (table, table_sinks, _) = search_refusing(argv, &[(TABLE, false)]);
+            assert_eq!(table.is_ok(), writes, "{title}: the table alone: {table:?}");
+            for formats in [["5", TABLE], [TABLE, "5"]] {
+                let refusal = search_refusing(argv, &formats.map(|outfmt| (outfmt, false)))
+                    .0
+                    .expect_err("one record of loads for two scopes");
+                if !writes {
+                    assert_eq!(Some(refusal), table.clone().err(), "{title}");
+                    continue;
+                }
+                assert!(
+                    refusal
+                        .contains("in outfmt 5 beside a format whose scope holds one query batch"),
+                    "{title}: {refusal}"
+                );
+                let alone = formats.map(|outfmt| (outfmt, true));
+                let (call, sinks, refused) = search_refusing(argv, &alone);
+                assert_eq!(call, Ok(()), "{title}: each format fails alone");
+                let at = usize::from(formats[0] == "5");
+                assert!(refused[at].is_none() && refused[1 - at].is_some());
+                assert!(sinks[at] == table_sinks[0], "the table as alone");
+                let table = String::from_utf8_lossy(&sinks[at]);
+                assert!(table.contains("q\tx9\t120\n"), "{table}");
+            }
+        });
+    }
+}
+
+// Line RG-XT item X7-2g-R3, review RV_R3FI H6 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`, `lc.faa`):
+// outfmt 5 under `-query_loc` shows an earlier batch's query that is the sequence's own record as
+// that query's Bioseq, whose title has no last period, as without the range. (The first query is
+// masked, so that it does not report the sequence in its own batch, which LOSAT refuses under a
+// range.)
+#[test]
+fn an_earlier_batchs_own_record_under_query_loc_in_outfmt_5() {
+    let test = "an_earlier_batchs_own_record_under_query_loc_in_outfmt_5";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    for program in ["blastp", "blastn", "tblastx"] {
+        eprintln!("{program}");
+        let whole = drawn(program != "blastp", 11);
+        let own = "gb|AAQ00100.1| a title.";
+        let queries = [
+            (own, whole.to_ascii_lowercase()),
+            ("lcl|q plain", whole.clone()),
+        ];
+        let range = if program == "blastp" { "1-90" } else { "1-300" };
+        let database = [(own, whole)];
+        let databases = [(&database[..], &[][..])];
+        for located in [true, false] {
+            let options = ["-lcase_masking", "-query_loc", range];
+            let options = &options[..if located { 3 } else { 1 }];
+            one_query_batches(program, &queries, &databases, options, |argv| {
+                let (xml, sinks, _) = search_refusing(argv, &[("5", false)]);
+                assert_eq!(xml, Ok(()), "{program}");
+                let xml = String::from_utf8_lossy(&sinks[0]);
+                assert_eq!(
+                    xml.matches("<Hit_def>a title</Hit_def>").count(),
+                    1,
+                    "{xml}"
+                );
+                assert!(!xml.contains("<Hit_def>a title.</Hit_def>"), "{xml}");
+                assert_beside_outfmt_5(argv, &[("6 qseqid stitle", "q\ta title.\n")]);
+            });
+        }
+    }
+}
+
 // Line RG-XT item X7-2g-R3, review RV_R3FE F2 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`): the database
 // sequence `pir|AB12|`, its own record in the first batch, and in the second the query `pir||AB12`,
 // which reports it and which LOSAT cannot tell whether NCBI's weak rule takes for it

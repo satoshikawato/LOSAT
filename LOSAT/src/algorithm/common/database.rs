@@ -6617,7 +6617,9 @@ impl<'d> ShownHolders<'d> {
     /// where the writers are not given; line DBID hr-2a, review 3 of phase B, M1: rows
     /// `db.hr2.*.gmi3.*`), a holder that the scope
     /// of a query of `queries` finds (NCBI's data
-    /// loader may not load it), the lines of `holder_lines`, the light `slen` that a report of a
+    /// loader may not load it), a holder of an id for which the run's scope of outfmt 5 alone finds
+    /// a query (`FoundFrom::run_scope_alone_finds`), where that scope finds none for the subject in
+    /// some report (`finds.run_unfound`), the lines of `holder_lines`, the light `slen` that a report of a
     /// batch without the prefetch reads where the sequences that may hold the Seq-align id
     /// differ in length (`one_length_for_id`), a holder of a length that the program's rows do not
     /// write as NCBI (`HolderLength`), a holder whose own Seq-align id is the subject's in other
@@ -6646,6 +6648,23 @@ impl<'d> ShownHolders<'d> {
             shown_holder_refusal(self.db.oid(ordinal), subject, holder, why, self.program)
         };
         let record = self.holder_record(holder)?;
+        // The call's loads are those of one batch's scope. Outfmt 5 beside its formats keeps the
+        // run's scope, which loads nothing of a sequence that it finds as an earlier batch's query
+        // (line RG-XT item X7-2g-R3, review RV_R3FI H4).
+        let keeps_run_scope = || {
+            self.writers
+                .is_none_or(crate::report::query_bioseq::FoundWriters::keeps_run_scope)
+        };
+        if finds.run_unfound
+            && keeps_run_scope()
+            && queries.run_scope_alone_finds(record.deflines().iter().flat_map(|line| &line.ids))
+        {
+            return Err(interim_refusal(
+                self.db.oid(ordinal),
+                &shown_holder_reason(subject, holder, HOLDER_NOT_LOADED_BY_RUN_SCOPE),
+                self.program,
+            ));
+        }
         let bioseq = crate::report::shown_bioseq::ShownBioseq::new(&record, holder, line, subject)
             .map_err(|reason| parsed_refusal(self.db.oid(ordinal), &reason, self.program))?;
         if self.db.has_positive_list() {
@@ -6962,15 +6981,27 @@ pub(crate) fn shown_holder_refusal(
     why: &str,
     program: &str,
 ) -> anyhow::Error {
-    parsed_refusal(
-        oid,
-        &format!(
-            "has the Seq-align id {}, for which NCBI BLAST+ 2.17.0 writes the record of database sequence {holder} (its places give that sequence's Bioseq): LOSAT does not write that record {why}",
-            String::from_utf8_lossy(&subject.alignment_fasta())
-        ),
-        program,
+    parsed_refusal(oid, &shown_holder_reason(subject, holder, why), program)
+}
+
+/// The reason, after the sequence, of a refusal of the subject `subject` for which NCBI writes the
+/// record of `holder` (`shown_holder_refusal`; `why`: where LOSAT does not).
+fn shown_holder_reason(
+    subject: &crate::report::db_subject::ParsedSubject,
+    holder: crate::seqdb::DbSequence,
+    why: &str,
+) -> String {
+    format!(
+        "has the Seq-align id {}, for which NCBI BLAST+ 2.17.0 writes the record of database sequence {holder} (its places give that sequence's Bioseq): LOSAT does not write that record {why}",
+        String::from_utf8_lossy(&subject.alignment_fasta())
     )
 }
+
+/// The reason of the interim refusal (`interim_refusal`) of a holder that the scope of a query
+/// batch loads and the run's scope of outfmt 5 does not
+/// (`report::query_bioseq::FoundFrom::run_scope_alone_finds`): each format alone writes its own
+/// scope's loads, and LOSAT makes the loads of a call once.
+pub(crate) const HOLDER_NOT_LOADED_BY_RUN_SCOPE: &str = "in outfmt 5 beside a format whose scope holds one query batch, where an earlier query batch's query has an id of that sequence (NCBI's scope of outfmt 5, which holds the queries of the whole run, gives the query and may not load that sequence)";
 
 /// The reason of `shown_holder_refusal` for a holder whose Seq-align id the scope of a query
 /// finds (`report::query_bioseq::FoundShown::finds`): NCBI's scope gives that query for the

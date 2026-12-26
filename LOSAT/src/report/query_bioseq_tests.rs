@@ -2292,6 +2292,7 @@ fn a_generated_id_find_is_noted_for_the_holders() {
     let partial = ScopeFinds {
         every: false,
         generated: true,
+        run_unfound: false,
     };
     assert_eq!(seen.scope_finds([0, 1], 3), partial);
     assert_eq!(seen.scope_finds([0], 3), ScopeFinds::default());
@@ -2299,6 +2300,7 @@ fn a_generated_id_find_is_noted_for_the_holders() {
     let every = ScopeFinds {
         every: true,
         generated: true,
+        run_unfound: false,
     };
     assert_eq!(seen.scope_finds([1], 3), every);
     assert!(seen.finds(3));
@@ -2464,6 +2466,24 @@ fn a_holder_is_written_where_every_report_writes_it_as_the_subject() {
     assert_eq!(weak_effect(table(&sallseqid), false), Some(TABLE_EFFECT));
     assert_eq!(weak_effect(sam(false), false), None);
     assert_eq!(weak_effect(sam(true), false), Some(SAM_EFFECT));
+    // SAM names the sequence by the record's id with a version where its own has none (review
+    // RV_R3FI H1: `gb|AF123456.1|` for `gb|AF123456|`).
+    let versions = ["gb|AF123456|", "gb|AF123456.1|"].map(|id| db_record(&[(id, "one", None)]));
+    let named = |held| {
+        FoundWriters {
+            program: Program::Blastn,
+            writers: vec![sam(false)],
+            search_reads: SearchReads::None,
+            finds: WrittenFinds::All,
+            alone: false,
+            split: false,
+        }
+        .held_effect((&versions[0], held), (false, false, false, false), &|| {
+            alike
+        })
+    };
+    assert_eq!(named(&versions[0]), None);
+    assert_eq!(named(&versions[1]), Some(SAM_EFFECT));
     assert_eq!(effect(Program::Blastn, sam(true), &held, alike), None);
     for writer in [FoundWriter::Pairwise, FoundWriter::Structured] {
         assert!(effect(Program::Blastn, writer, &held, alike).is_some());
@@ -4691,13 +4711,14 @@ fn earlier_batch_refusal_of_several_queries_names_both_outcomes() {
     }
 }
 
-// Line RG item X7-2h (lead answer L18): the refusal of an earlier batch's query beside outfmt 5
-// holds only where a report that keeps one batch's scope (`FoundWriters::batch_view`) shows the
-// find apart from the sequence itself. BLASTN's default table (outfmt 6) reads no letters: it
-// writes an own-id find (`held_effect` of the noted query) and a generated id that the found
-// query spells so (`generated_effect`) as the sequence's own, so the call writes them; a weak
-// find and a generated id spelled otherwise (`saccver`) and the pairwise report (the found
-// query's names) show the query apart and stay refused, as BLASTP's letter-reading table does
+// Line RG item X7-2h (lead answer L18): the refusal of an earlier batch's query found by a generated
+// id beside outfmt 5 holds only where a report that keeps one batch's scope
+// (`FoundWriters::batch_view`) shows the find apart from the sequence itself. BLASTN's default table
+// (outfmt 6) reads no letters: it writes a generated id that the found query spells so
+// (`generated_effect`) as the sequence's own, so the call writes it; a generated id spelled otherwise
+// (`saccver`) and the pairwise report (the found query's names) show the query apart and stay
+// refused. A find by a Seq-id that `-parse_deflines` read, own or weak, is always refused there,
+// also where the table would write the same (line RG-XT item X7-2g-R3), as BLASTP's is
 // (`check_refuses_an_earlier_batchs_query_beside_outfmt_5`); a weak find that the weak keys
 // alone make (superset-only) is refused in the same words, and a find of several queries, whose
 // batches the scope does not tell, in words of both outcomes of such a report. Of the finds by a
@@ -4793,10 +4814,6 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
         )
         .map_err(|refusal| refusal.to_string())
     };
-    // The first batch's query by its own id, from the second batch's query: noted and written.
-    let mut seen = FoundShown::default();
-    assert_eq!(checked(&mut seen, "gb|AY000001.1|", &table, false), Ok(()));
-    assert!(seen.of(6, 1).is_some());
     // Weakly (`saccver` shows the query's version), or weakly by the weak keys alone
     // (superset-only: `pir|AB12|` for the query `pir||AB12`, a `pir` accession that packs, which
     // `relation::weak_match_holds` does not take; not noted, still refused): one text, as the
@@ -4926,21 +4943,19 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
         Ok(())
     );
     assert!(unfound.of(6, 1).is_none());
-    // Beside the pairwise report.
-    let own = checked(
-        &mut FoundShown::default(),
-        "gb|AY000001.1|",
-        &pairwise,
-        false,
-    )
-    .unwrap_err();
-    assert!(
-        own.contains(&format!(
-            "has the Seq-align id gb|AY000001.1|, the id of an earlier query batch's query read \
-             with -parse_deflines: NCBI BLAST+ {EARLIER_BATCH_EFFECT}"
-        )),
-        "{own}"
-    );
+    // The first batch's query by its own id, from the second batch's query.
+    for writers in [&table, &pairwise] {
+        let mut seen = FoundShown::default();
+        let own = checked(&mut seen, "gb|AY000001.1|", writers, false).unwrap_err();
+        assert!(
+            own.contains(&format!(
+                "has the Seq-align id gb|AY000001.1|, the id of an earlier query batch's query \
+                 read with -parse_deflines: NCBI BLAST+ {EARLIER_BATCH_EFFECT}"
+            )),
+            "{own}"
+        );
+        assert!(seen.of(6, 1).is_none());
+    }
     // By the display id alone (`gi|779|lcl|qd1`, whose Seq-align id finds no query): no find.
     for writers in [&pairwise, &table] {
         let mut undescribed = FoundShown::default();
@@ -9259,15 +9274,15 @@ fn check_keeps_the_refusal_of_a_later_batchs_query_found_weakly() {
 // by the sequence's own Seq-align id beside outfmt 5 (lead answer L17 of line RG item X7-2h): the
 // second batch's query `lcl|v3c` reports the database sequence `lcl|v3a`, the first batch's query.
 // Outfmt 5's scope of the run shows that query's Bioseq, the reports whose scope holds one batch
-// the sequence itself. Where every such report writes the same bytes for both (the default table of
-// a query with the sequence's id and letters, whatever its title; the Seq-annots), the walk of both
-// notes the query and passes. Where one does not (a heading, `stitle`: the query's Bioseq has no
-// Blast-def-line, also where the query is the sequence's own record; other letters or another
-// length; a call without `SeenRun::other_batches`), it is the run scope's refusal, before the walk
-// notes the pair, and the walk that notes each scope apart gives outfmt 5 the query and the others
-// nothing (NCBI BLAST+ 2.17.0: `h/lead137/R3FI/pb`). Outfmt 5 alone notes it as before.
+// the sequence itself. In a walk of both it is always the run scope's refusal, before the walk notes
+// the pair, whether the reports would write other bytes for the two (a heading, `stitle`, other
+// letters) or the same (the default table of the sequence's own record, the Seq-annots): no
+// comparison is made (review RV_R3FI, whose H1 to H4 are what comparisons left out). The walk that
+// notes each scope apart then gives outfmt 5 the query and the others nothing (NCBI BLAST+ 2.17.0:
+// `h/lead137/R3FI/pb`), and keeps the sequence's id as one for which outfmt 5 loads nothing
+// (`FoundFrom::run_scope_alone_finds`). Outfmt 5 alone notes the query as before.
 #[test]
-fn check_takes_an_earlier_batchs_query_apart_where_a_batch_report_writes_other_bytes() {
+fn check_always_takes_an_earlier_batchs_query_apart_beside_outfmt_5() {
     use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
     let read = |fasta: &[u8]| {
         use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
@@ -9357,6 +9372,16 @@ fn check_takes_an_earlier_batchs_query_apart_where_a_batch_report_writes_other_b
             assert!(split.is_ok(), "{split:?}");
             assert!(!found(&seen.notes) && seen.run_notes.as_deref().is_some_and(found));
             assert!(seen.notes.as_itself.is_empty());
+            // An id of a loaded record that the sequence's id finds, and one that it does not; a
+            // later call holds the id with the run's first reports, before it notes anything.
+            let mut later = FoundShown::default();
+            later.with_first_reports(seen.first_reports().clone());
+            for view in [seen.numbered_from(0), later.numbered_from(0)] {
+                let asked = |id: &str| view.run_scope_alone_finds(believed(id).ids.iter());
+                assert!(asked("lcl|V3A") && !asked("lcl|v3b"));
+            }
+            assert!(!seen.numbered_from(0).scope_finds([2], 0).run_unfound);
+            assert!(later.numbered_from(0).scope_finds([2], 0).run_unfound);
         };
     let own = db_record(&[("lcl|v3a", "first query", None)]);
     let others = [
@@ -9365,13 +9390,13 @@ fn check_takes_an_earlier_batchs_query_apart_where_a_batch_report_writes_other_b
     ];
     for subject in std::iter::once(&own).chain(&others) {
         passes(subject, &xml, b"MKVLA", true);
-        passes(subject, &same, b"MKVLA", true);
+        apart(subject, &same, b"MKVLA", true);
         apart(subject, &titled, b"MKVLA", true);
     }
     for letters in [&b"MKVLG"[..], b"MKVL", b""] {
         apart(&own, &same, letters, true);
     }
-    // Without the other batches' records no comparison is made; outfmt 5 alone needs none.
+    // A call that does not give the other batches' records too; outfmt 5 alone needs none.
     apart(&own, &same, b"MKVLA", false);
     passes(&own, &xml, b"MKVLA", false);
 }
@@ -9379,10 +9404,10 @@ fn check_takes_an_earlier_batchs_query_apart_where_a_batch_report_writes_other_b
 // Review RV_R3FG G1 (b) of line RG-XT item X7-2g-R3 (NCBI BLAST+ 2.17.0, `ek3.faa`,
 // `h/lead137/R3FI/pb`): the database sequence `pir|AB12|`, its own record in the first batch, and in
 // the second `pir||AB12`, which reports it. NCBI's rule may take that query (`HiddenFind::Query`:
-// the walk refuses it as several queries') unless the batch holds an unpacked accession of the
-// prefix in the name's tree (`pir|AB34|NAMEX`), which surely blocks it (`HiddenFind::AsItself`): the
-// table passes, and the pairwise report, taken apart for its heading, writes the sequence itself,
-// whose description line the refusal of display ids does not ask (`FoundFrom::writes_itself`).
+// the table's walk refuses it) unless the batch holds an unpacked accession of the prefix in the
+// name's tree (`pir|AB34|NAMEX`), which surely blocks it (`HiddenFind::AsItself`): the table and the
+// pairwise report, taken apart from outfmt 5, write the sequence itself, whose description line the
+// refusal of display ids does not ask (`FoundFrom::writes_itself`).
 #[test]
 fn a_query_that_the_batchs_own_ids_block_is_no_find_of_the_batch() {
     use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
@@ -9455,31 +9480,23 @@ fn a_query_that_the_batchs_own_ids_block_is_no_find_of_the_batch() {
             split: true,
             ..writers.clone()
         };
-        let several = |refusal: &anyhow::Error| {
-            is_run_scope(refusal) && refusal.to_string().contains(SEVERAL_QUERIES_EFFECT)
-        };
-        let (checked_table, seen) = checked(&table);
-        let (walked, _) = checked(&pairwise);
-        let (apart, seen_apart) = checked(&split(&pairwise));
-        if blocked {
-            assert!(checked_table.is_ok(), "{checked_table:?}");
-            assert!(seen.of(2, 0).is_some());
-            let refusal = walked.unwrap_err();
-            assert!(is_run_scope(&refusal) && !several(&refusal), "{refusal}");
-            assert!(apart.is_ok(), "{apart:?}");
+        for writers in [&table, &pairwise] {
+            let (walked, seen) = checked(writers);
+            assert!(is_run_scope(&walked.unwrap_err()));
+            assert!(seen.of(2, 0).is_none());
+            let (apart, seen_apart) = checked(&split(writers));
             let batch = seen_apart.numbered_from(0);
-            assert!(batch.of(2, 0).is_none() && batch.writes_itself(2, 0));
-            assert!(!batch.writes_itself(1, 0));
-        } else {
-            for refusal in [checked_table.unwrap_err(), walked.unwrap_err()] {
-                assert!(several(&refusal), "{refusal}");
+            assert_eq!(batch.writes_itself(2, 0), blocked);
+            if blocked {
+                assert!(apart.is_ok(), "{apart:?}");
+                assert!(batch.of(2, 0).is_none() && !batch.writes_itself(1, 0));
+            } else {
+                let refusal = apart.unwrap_err();
+                assert!(
+                    refusal.to_string().contains("can match weakly"),
+                    "{refusal}"
+                );
             }
-            let refusal = apart.unwrap_err();
-            assert!(
-                refusal.to_string().contains("can match weakly"),
-                "{refusal}"
-            );
-            assert!(!seen_apart.numbered_from(0).writes_itself(2, 0));
         }
     }
 }

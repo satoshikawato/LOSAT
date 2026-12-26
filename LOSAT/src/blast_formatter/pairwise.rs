@@ -1265,6 +1265,98 @@ fn report_parts(shape: &ReportShape<'_, '_>, ancillary: Ancillary) -> ReportPart
     }
 }
 
+/// The searches whose report LOSAT refuses before it reads the object's queries.
+fn refuse_unwritten_object(inputs: &ObjectInputs<'_>) -> Result<()> {
+    let options = inputs.options;
+    if !covered_program(options.program) {
+        return Err(refused(UNCOVERED_PROGRAM));
+    }
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:276-282
+    if inputs.database.is_none() && std::env::var_os("BL2SEQ_LEGACY").is_some() {
+        return Err(refused(
+            "-subject sequences and BL2SEQ_LEGACY set (NCBI BLAST+'s legacy bl2seq report, \
+             which LOSAT's search programs refuse too)",
+        ));
+    }
+    if super::search_program::program_type(options.program).blastn
+        && inputs.formatter.word_threshold != 0
+    {
+        return Err(refused(
+            "a blastn search with a word threshold, whose epilog line LOSAT's blastn report \
+             does not write",
+        ));
+    }
+    if options.program == EProgram::PsiBlast && matches!(inputs.iteration, Ok(None)) {
+        return Err(refused(
+            "a psiblast round number of 4294967295, which NCBI BLAST+ reads as no round",
+        ));
+    }
+    Ok(())
+}
+
+/// The view of a subject under its hit's lists (`listed`) as the report's lines read it: its title
+/// where a query describes it (`query`), and the refusals of a subject without a list.
+fn describe_listed(
+    listed: &mut ParsedSubject,
+    query: Option<(Arc<ParsedSubject>, bool)>,
+    (protein_subjects, taxdb_found): (bool, bool),
+    oid: impl Fn() -> crate::seqdb::Oid,
+) -> Result<()> {
+    if let Some((record, protein)) = query {
+        listed.set_described_as(record, protein);
+    }
+    let load = HitLoad::Loaded;
+    check_pairwise_parsed(listed, load, protein_subjects, taxdb_found, &oid, PROGRAM)?;
+    match crate::algorithm::common::database::description_line_refusal(
+        listed,
+        load,
+        protein_subjects,
+    ) {
+        Some(reason) => Err(crate::algorithm::common::database::parsed_refusal(
+            oid(),
+            &reason,
+            PROGRAM,
+        )),
+        None => Ok(()),
+    }
+}
+
+/// The statistics of the object's epilog (`CBlastAncillaryData`), from the archive's results.
+fn object_ancillary(program: EProgram, request: &Request, results: &Results) -> Ancillary {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2187-2250
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:126-128
+    let blocks = results.karlin_blocks();
+    let stats = results.search_stats(&request.service);
+    Ancillary::of_archive(
+        blocks.ungapped,
+        blocks.gapped,
+        stats.effective_search_space,
+        program == EProgram::PsiBlast,
+        matches!(program, EProgram::PsiBlast | EProgram::DeltaBlast),
+    )
+}
+
+/// The prefetch's part of the report: its first look-up, the texts of its loads and its warning.
+fn post_prefetch(
+    cell: &SinkCell<'_>,
+    prefetched: bool,
+    load_texts: &[u8],
+    threw: bool,
+) -> Result<()> {
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690
+    // The prefetch's first look-up of a subject by its Seq-id builds the OID list of a
+    // database whose constructor did not (`tabular`'s rule); its warning follows its loads.
+    if prefetched {
+        let result = cell.sink.borrow_mut().lookup(&mut Vec::new());
+        cell.keep(result).map_err(|error| cell.error_of(error))?;
+    }
+    cell.post(load_texts);
+    if threw {
+        cell.post(&prefetch_warning_of(None));
+    }
+    Ok(())
+}
+
 /// The object's report (`PrintFormattedOutput` of format 0 after the results are read): the
 /// prolog, the prefetch, each query's report, the epilog. Every refusal comes before the object's
 /// first byte.
@@ -1278,17 +1370,8 @@ pub(super) fn print_object(
     sink: &mut dyn ReportSink,
 ) -> Result<()> {
     let options = inputs.options;
-    if !covered_program(options.program) {
-        return Err(refused(UNCOVERED_PROGRAM));
-    }
+    refuse_unwritten_object(inputs)?;
     let translated = Translated::of(options.program);
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:276-282
-    if inputs.database.is_none() && std::env::var_os("BL2SEQ_LEGACY").is_some() {
-        return Err(refused(
-            "-subject sequences and BL2SEQ_LEGACY set (NCBI BLAST+'s legacy bl2seq report, \
-             which LOSAT's search programs refuse too)",
-        ));
-    }
     let program_type = super::search_program::program_type(options.program);
     let nucleotide = program_type.blastn;
     let protein_subjects = !program_type.subject_nucleotide;
@@ -1297,17 +1380,6 @@ pub(super) fn print_object(
     let psi_task = options.program == EProgram::PsiBlast;
     // The epilog's matrix name is the options' when it is printed (`ObjectInputs::formatter`).
     let values = inputs.formatter;
-    if nucleotide && values.word_threshold != 0 {
-        return Err(refused(
-            "a blastn search with a word threshold, whose epilog line LOSAT's blastn report \
-             does not write",
-        ));
-    }
-    if psi_task && matches!(inputs.iteration, Ok(None)) {
-        return Err(refused(
-            "a psiblast round number of 4294967295, which NCBI BLAST+ reads as no round",
-        ));
-    }
     let formatting = pairwise.formatting;
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:186
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:186-199
@@ -1890,33 +1962,9 @@ pub(super) fn print_object(
                 psi_task,
                 (&validated_rows.1, &validated_rows.2),
                 &|source, listed| {
-                    if let Some((record, protein)) =
-                        describing_query(listed, &scope, subjects.looked_at(source))?
-                    {
-                        listed.set_described_as(record, protein);
-                    }
+                    let query = describing_query(listed, &scope, subjects.looked_at(source))?;
                     let oid = || shown[source].oid.expect("a database subject");
-                    let load = HitLoad::Loaded;
-                    check_pairwise_parsed(
-                        listed,
-                        load,
-                        protein_subjects,
-                        taxdb_found,
-                        oid,
-                        PROGRAM,
-                    )?;
-                    match crate::algorithm::common::database::description_line_refusal(
-                        listed,
-                        load,
-                        protein_subjects,
-                    ) {
-                        Some(reason) => Err(crate::algorithm::common::database::parsed_refusal(
-                            oid(),
-                            &reason,
-                            PROGRAM,
-                        )),
-                        None => Ok(()),
-                    }
+                    describe_listed(listed, query, (protein_subjects, taxdb_found), oid)
                 },
             )?;
             Ok((
@@ -1982,17 +2030,7 @@ pub(super) fn print_object(
         .map(|query| Arc::from(query.title.as_slice()))
         .collect();
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2187-2250
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:126-128
-    let blocks = results.karlin_blocks();
-    let stats = results.search_stats(&request.service);
-    let ancillary = Ancillary::of_archive(
-        blocks.ungapped,
-        blocks.gapped,
-        stats.effective_search_space,
-        psi_task,
-        matches!(options.program, EProgram::PsiBlast | EProgram::DeltaBlast),
-    );
+    let ancillary = object_ancillary(options.program, request, results);
     let (database, num_sequences, total_letters) =
         database_lines(db, options.db_filtering_algorithm_id, &subject_bioseqs)?;
     let counts = &formatting.counts;
@@ -2056,17 +2094,7 @@ pub(super) fn print_object(
     .map_err(|error| cell.error_of(error))?;
     // A value that is no integer ends the run after the prolog.
     prefetch_limit?;
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690
-    // The prefetch's first look-up of a subject by its Seq-id builds the OID list of a
-    // database whose constructor did not (`tabular`'s rule); its warning follows its loads.
-    if prefetched {
-        let result = cell.sink.borrow_mut().lookup(&mut Vec::new());
-        cell.keep(result).map_err(|error| cell.error_of(error))?;
-    }
-    cell.post(&load_texts);
-    if prefetch.threw {
-        cell.post(&prefetch_warning_of(None));
-    }
+    post_prefetch(&cell, prefetched, &load_texts, prefetch.threw)?;
     if psi_task && inputs.iteration.is_err() && !sets.is_empty() {
         return Err(super::archive::invalid_archive());
     }

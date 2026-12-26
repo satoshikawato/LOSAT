@@ -2336,6 +2336,7 @@ fn refuse_no_bioseq_lines(
     Ok(())
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1981
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2004
 /// Refuses a query's report that shows the alignments (`shows`: the sort, whether the program is
 /// TBLASTX, `-num_alignments`; `shown_aligns`) of a hit of which a sequence holds the subject of

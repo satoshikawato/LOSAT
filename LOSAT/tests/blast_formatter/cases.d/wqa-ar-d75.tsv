@@ -116,3 +116,13 @@ d75_w_5	-archive in/d75_w.asn -outfmt 5
 d75_w_15	-archive in/d75_w.asn -outfmt 15
 d75_sra1_0a0	-archive in/d75_sra1.asn -outfmt 0 -num_alignments 0
 d75_sra1r_3a0	-archive in/d75_sra1r.asn -outfmt 3 -num_alignments 0
+# Rows d75_lc_*, d75_lcr_* and d75_gc_0 (line WQA-AR item D75, review round 10 of PR #2182, H1, frozen by I-D75Z7v-a of ad-WQA-AR-65, 2026-12-26; the conditions of the rows d75_sra1_*). The databases in/db/d75_lc and in/db/d75_gc (makeblastdb 2.17.0 -parse_seqids) hold `lcl|AbC1` and `gnl|SRA|AbC1`. The one hit's two Seq-aligns name `AbC1` and then `abc1` (d75_lc.asn, d75_gc.asn) or the reverse (d75_lcr.asn): NCBI's scope keeps one answer for the two texts, that of the first, which the database finds (both with letters) or does not (both without a Bioseq).
+d75_lc_0	-archive in/d75_lc.asn -outfmt 0
+d75_lc_5	-archive in/d75_lc.asn -outfmt 5
+d75_lc_15	-archive in/d75_lc.asn -outfmt 15
+d75_lc_6	-archive in/d75_lc.asn -outfmt "6 sseqid stitle sseq"
+d75_lcr_0	-archive in/d75_lcr.asn -outfmt 0
+d75_lcr_5	-archive in/d75_lcr.asn -outfmt 5
+d75_lcr_15	-archive in/d75_lcr.asn -outfmt 15
+d75_lcr_6	-archive in/d75_lcr.asn -outfmt "6 sseqid stitle sseq"
+d75_gc_0	-archive in/d75_gc.asn -outfmt 0

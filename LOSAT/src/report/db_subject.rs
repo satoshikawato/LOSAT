@@ -13204,7 +13204,7 @@ impl HitLoads {
     /// [`HitLoads::describes_thrown_in`], [`ScopeLoads::thrown`]), which is never a throw where
     /// the call's answer is none: that is asked first, and the finds are searched only for a throw
     /// (line DBID dlz-thr-f0 fix 3: a check of a subject that throws in no report, as every check
-    /// of a run where none throws, does what the call's answer alone does; the writers of BLASTP's
+    /// of a run where none throws, does what the call's answer alone does; every program's
     /// pairwise reports ask the call's answer before they read a group's query,
     /// `report::pairwise::group_thrown_load`).
     #[inline]

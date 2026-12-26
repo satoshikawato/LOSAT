@@ -1,0 +1,54 @@
+name: BLASTP combined scale confirmation
+on:
+  push:
+    branches: ['codex/blastp-combo-311a78d3']
+    paths: ['scripts/combined/confirm.py', '.github/workflows/combo-confirm.yml']
+permissions:
+  contents: read
+  actions: read
+env:
+  CARGO_PROFILE_RELEASE_LTO: 'off'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  MALLOC_ARENA_MAX: '2'
+  RUST_MIN_STACK: '8388608'
+  BLAST_USAGE_REPORT: 'false'
+  NCBI_DONT_USE_NCBIRC: '1'
+  NCBI_DONT_USE_LOCAL_CONFIG: '1'
+jobs:
+  both:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: integrated
+          run-id: 51900433662
+          github-token: ${{ github.token }}
+          path: bin/
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: combined-reference
+          path: bin/
+          run-id: 51900098912
+          github-token: ${{ github.token }}
+      - name: Compare dev, trial and NCBI BLAST+ 2.17.0
+        run: |
+          set -eu
+          chmod +x bin/*
+          sha256sum bin/*
+          archive=ncbi-blast-2.17.0+-x64-linux.tar.gz
+          curl --retry 3 --max-time 180 -fLsS "https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/2.17.0/$archive" -o "$archive"
+          echo "3888112d8207831aa47371d93583c601f058f88b5db22dc782438b039a3a411b  $archive" | sha256sum -c -
+          tar -xzf "$archive" ncbi-blast-2.17.0+/bin/{blastp,makeblastdb}
+          export PATH="$PWD/ncbi-blast-2.17.0+/bin:$PATH"
+          python3 scripts/combined/confirm.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: combined-both
+          path: results/
+          retention-days: 14

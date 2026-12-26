@@ -117,6 +117,9 @@ describe('SearchDraft inputs', () => {
     expect(source).toMatchObject({ origin: 'paste', name: 'query.fa', status: 'ready', excluded: [] });
     expect(rows(source.base!.records).map((r) => r.id)).toEqual(['q1', 'q2']);
     expect(source.check).toEqual({ state: 'ok', records: 2 });
+    // The verdict that is kept for the selection holds the number of the records, not their IDs and lengths.
+    const { verdicts } = draft as unknown as { verdicts: Map<string, Promise<unknown>> };
+    expect(await Promise.all(verdicts.values())).toEqual([{ ok: true, records: 2 }]);
     expect(source.head).toBe('>q1\nACGT\n>q2\nGGCC\n');
   });
 
@@ -400,6 +403,46 @@ describe('SearchDraft inputs', () => {
     draft.setIncluded('query', 'paste', [1], false);
     await draft.idle();
     expect(sourceOf(draft, 'query').check).toEqual({ state: 'ok', records: 2 });
+  });
+
+  it('leaves out and includes the records of its table only, whatever other index it is given', async () => {
+    const { draft } = setup();
+    draft.setPaste('query', '>a\nACGT\n>b\nACGT\n>c\nACGT\n');
+    await draft.idle();
+    draft.setIncluded('query', 'paste', [3, -1, 0.5, Number.NaN, 1], false);
+    expect(sourceOf(draft, 'query').excluded).toEqual([1]);
+    draft.setIncluded('query', 'paste', [3, 1], true);
+    expect(sourceOf(draft, 'query').excluded).toEqual([]);
+    await draft.idle();
+    expect(sourceOf(draft, 'query').check).toEqual({ state: 'ok', records: 3 });
+  });
+
+  it('gives a region to the only record of all sources of the role together', async () => {
+    const { draft } = setup();
+    draft.addFiles('query', [file('a.fa', '>a1\nACGTACGT\n'), file('b.fa', '>b1\nACGTACGT\n')]);
+    await draft.idle();
+    expect(draft.regionRecord('query')).toBeUndefined();
+    draft.setRegion('query', { start: '2', stop: '4' });
+    expect(draft.parameters()).toEqual([]);
+    // One record is left with the record of either file left out.
+    const [a, b] = draft.state.get().query.sources;
+    draft.setIncluded('query', a!.key, [0], false);
+    expect(draft.regionRecord('query')?.id).toBe('b1');
+    draft.setIncluded('query', a!.key, [0], true);
+    draft.setIncluded('query', b!.key, [0], false);
+    expect(draft.regionRecord('query')?.id).toBe('a1');
+    draft.setRegion('query', { start: '2', stop: '4' });
+    expect(draft.parameters()).toEqual([['-query_loc', '2-4']]);
+  });
+
+  it('names a record left out by its place where another record has its ID or it has none', async () => {
+    const { draft, requests } = setup();
+    draft.setPaste('query', '>r1\nACGT\n>r1\nGGCC\n>\nACGT\n>r4\nACGT\n>r5\nACGT\n');
+    draft.setPaste('subject', '>s\nACGTACGT\n');
+    await draft.idle();
+    draft.setIncluded('query', 'paste', [1, 2, 3], false);
+    expect(await draft.submit()).toMatchObject({ ok: true });
+    expect(datasetOf(requests[0]![0]!, 'query').from).toEqual([{ name: 'pasted text', records: 2, leftOut: ['r1 (#2)', 'record 3', 'r4'], leftOutCount: 3 }]);
   });
 
   it('maps a refused record among the included records only', async () => {

@@ -182,6 +182,31 @@ describe('rpc', () => {
     expect([update.name, update.message]).toEqual(['DataCloneError', 'function () {} could not be cloned.']);
   });
 
+  it('fails a call that could not send several messages with the browser\'s first error', async () => {
+    /** Goes on past the first update that is not told. */
+    class Twice extends Impl {
+      override async step(value: unknown, onStep: (value: unknown) => void) {
+        try {
+          onStep(value);
+        } catch {
+          // The second update tells the same.
+        }
+        onStep(value);
+        return 'told';
+      }
+    }
+    const notCloned = () => new DOMException('function () {} could not be cloned.', 'DataCloneError');
+    for (const [refusals, said] of [
+      [[CHROMIUM_CLONE_MEMORY(), notCloned()], ['AnswerMemoryError', 'The browser had no memory to pass this answer to the page.']],
+      [[notCloned(), CHROMIUM_CLONE_MEMORY()], ['DataCloneError', 'function () {} could not be cloned.']],
+    ] as const) {
+      const left: unknown[] = [...refusals];
+      const error = await rejection(connect(new Twice(), {}, () => left.shift()).step(TOO_BIG, () => undefined));
+      expect([error.name, error.message]).toEqual(said);
+      expect(left).toEqual([]);
+    }
+  });
+
   it('tells a want of memory from other failures to send', () => {
     for (const error of [CHROMIUM_CLONE_MEMORY(), new RangeError('Invalid array length'), 'out of memory', new Error('Out of memory')]) {
       expect(isMemoryFailure(error)).toBe(true);

@@ -29,7 +29,8 @@ import {
 } from '../../src/domain/result-index';
 import { subjectTable, subjectValues } from '../../src/domain/subject-values';
 import { approvedDifference, commandInputsNote, refusedByNcbi } from '../../src/domain/ncbi-difference';
-import type { RunRecord, RunSnapshot } from '../../src/domain/run';
+import { readDifferenceText } from '../../src/domain/input-parts';
+import { runInputRecord, type RunRecord, type RunSnapshot } from '../../src/domain/run';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import type { ArchiveLoss, FailedOutput } from '../../src/ports/data';
 import { NO_HSP_TEXT } from '../../src/ui/no-hsp-text';
@@ -39,6 +40,7 @@ import HspTable from '../../src/ui/HspTable.vue';
 import ResultNotices from '../../src/ui/ResultNotices.vue';
 import ResultsPanel from '../../src/ui/ResultsPanel.vue';
 import SubjectTable from '../../src/ui/SubjectTable.vue';
+import { runSetup } from './support/component-setup';
 import { optionText, renderHtml } from './support/ssr';
 
 // --- a small run: two queries (the second without hits), three subjects ----------------------
@@ -1610,6 +1612,55 @@ describe("the screen of the subjects past the stored outfmt 0 (line WPUB's DECIS
   });
 });
 
+describe('what a run read otherwise than its record tables (ResultsPanel)', () => {
+  // Review 2 of WPUB-DB-READ (2026-12-26): each draw of the panel compared all records of a role up to four times.
+  it('is told for each role from one pass over its records', async () => {
+    let reads = 0;
+    /** Records whose lengths count each time that they are asked for. */
+    const counted = (...given: Parameters<typeof recordKeys>) => {
+      const keys = recordKeys(...given);
+      return {
+        ...keys,
+        get lengths() {
+          reads++;
+          return keys.lengths;
+        },
+      };
+    };
+    const { query, subject } = snapshot('r1');
+    const readRecords = {
+      query: counted([{ id: 'q0', length: 500 }, { id: 'q1', length: 499 }]),
+      subject: counted([{ id: 's0', length: 500 }, { id: 'S1', length: 500 }, { id: 's2', length: 500 }]),
+    };
+    const said = {
+      query: readDifferenceText(query.records, readRecords.query, 1),
+      subject: readDifferenceText(subject.records, readRecords.subject, 1),
+    };
+    const onePass = reads;
+    expect(onePass).toBeGreaterThan(0);
+    const { results, runs, view } = setup({ record: { readRecords } });
+    await results.open('r1');
+    const props = { coordinator: { state: runs } as unknown as Coordinator, results, runs: [view] };
+    // Its setup listens to the document.
+    vi.stubGlobal('document', new EventTarget());
+    const { state, stop } = runSetup<{ readonly readDiffs: typeof said; view: string }>(ResultsPanel, () => props);
+    reads = 0;
+    // As a draw asks: up to four times for each role, and again when something else of the panel changes.
+    for (const tab of ['hits', 'details', 'outputs']) {
+      state.view = tab;
+      for (let time = 0; time < 4; time++) expect(state.readDiffs).toEqual(said);
+    }
+    expect(reads).toBe(onePass);
+    stop();
+    vi.unstubAllGlobals();
+    const html = (await renderHtml(ResultsPanel, props)).replaceAll('&quot;', '"');
+    for (const role of ['query', 'subject'] as const) {
+      expect(said[role]).toBeDefined();
+      expect(html).toContain(`data-testid="results-${role}-read-diff">${said[role]}</span>`);
+    }
+  });
+});
+
 describe("the Run select's options (ResultsPanel)", () => {
   it('name each run by its number, its Job Title when it has one, the program and the inputs (B-4)', async () => {
     const { results } = setup();
@@ -1660,6 +1711,54 @@ describe('ResultsBrowser', () => {
       ['s0', 300],
       ['s2', 320],
     ]);
+  });
+
+  // Each list of the subjects reads their IDs and lengths from the record table's columns, and those of a subject that the table
+  // does not hold (a run without its subject's records) from its HSPs: the round's list and each occurrence's.
+  it("names and measures a subject by its record, and one past the record table by its HSPs, also in an occurrence's table", async () => {
+    const { records: _, ...input } = snapshot('r1').subject;
+    void _;
+    const subject = { ...input, records: recordKeys([{ id: 'rec-0', length: 900 }, { id: 'rec-1', length: 300 }]) };
+    const { results } = setup({ specs: PHI, argv: PHI_ARGV, snapshot: { subject } });
+    await results.open('r1');
+    results.selectRound(1);
+    const listed = (subjects: ReturnType<typeof results.state.get>['subjects']) => subjects.map((s) => [s.sIdx, s.recordId, s.length]);
+    const tables = () => {
+      const { subjects, occurrences } = results.state.get();
+      return [subjects, ...occurrences.map((o) => o.subjects)].map(listed);
+    };
+    const [s0, s1, s2] = [[0, 'rec-0', 900], [1, 'rec-1', 300], [2, 's2', 500]];
+    expect(tables()).toEqual([[s1, s2, s0], [s1, s2], [s2, s0], []]);
+    results.setSubjectSort({ key: 'length', descending: true });
+    expect(tables()).toEqual([[s0, s2, s1], [s2, s1], [s0, s2], []]);
+    // The filter reads the record's own ID, which the rows of outfmt 6 (s1) do not hold, and NCBI's name of one without an ID.
+    results.setFilters({ subjectText: 'REC-1' });
+    expect(tables()).toEqual([[s1], [s1], [], []]);
+    results.setFilters({ subjectText: 'subject_3' });
+    expect(tables()).toEqual([[s2], [s2], [s2], []]);
+  });
+
+  it('gives no record of a run input for an index that is none of its records', () => {
+    const run = { snapshot: snapshot('r1'), record: {} };
+    // The Dot Plot and the Graphic Summary ask for -1 while no query is chosen.
+    expect([-1, 0, 1, 2, 0.5, Number.NaN].map((index) => runInputRecord(run, 'query', index)?.id)).toEqual([undefined, 'q0', 'q1', undefined, undefined, undefined]);
+    const read = { ...run, record: { readRecords: { query: recordKeys([{ id: 'only', length: 7 }]) } } };
+    expect([0, 1].map((index) => runInputRecord(read, 'query', index))).toEqual([{ id: 'only', length: 7 }, undefined]);
+  });
+
+  it('finds a query by its number where its record has no title', async () => {
+    const { records: _, ...input } = snapshot('r1').query;
+    void _;
+    const query = { ...input, records: recordKeys(['q0', '', 'Query_9'].map((id) => ({ id, length: 500 }))) };
+    const { results } = setup({ snapshot: { query } });
+    await results.open('r1');
+    const found = (queryText: string) => {
+      results.setFilters({ queryText });
+      return results.state.get().queries.map((q) => [q.qIdx, q.id]);
+    };
+    expect(found('QUERY_')).toEqual([[1, 'Query_2'], [2, 'Query_9']]);
+    expect(found('query_2')).toEqual([[1, 'Query_2']]);
+    expect(found('')).toHaveLength(3);
   });
 
   it('opens a run on its first query with hits, its first subject and HSP, and reads the HSP as written', async () => {

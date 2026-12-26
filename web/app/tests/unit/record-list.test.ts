@@ -1,11 +1,13 @@
 // The record list of a source (RecordList.vue): what its filter shows, and that a list without a filter reads only the rows in
 // view (item WPUB-DBREAD-TABLE, 2026-12-26: an input may have millions of records).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Component } from 'vue';
 import { recordIds } from 'losat/domain';
 import type { DraftSource } from '../../src/application/draft';
 import { duplicateMarks, type DatasetRecord, type RecordTable } from '../../src/domain/dataset';
 import RecordList from '../../src/ui/RecordList.vue';
 import { runSetup } from './support/component-setup';
+import { renderHtml } from './support/ssr';
 
 interface State {
   filter: string;
@@ -59,6 +61,31 @@ describe('RecordList', () => {
     state.setShown(true);
     expect(set).toEqual([[[2, 6], false], [[0, 1, 2, 3, 4, 5, 6], true]]);
     stop();
+  });
+
+  it('marks the records that share an ID, by the record and not by its row, also when a filter moves the rows', async () => {
+    const table = tableOf(['a1', 'b1', 'a2', 'b1', 'a3', 'a2']);
+    const source = { key: 'k', excluded: [], base: { records: table } } as unknown as DraftSource;
+    /** The numbers of the records drawn under this filter, with those marked "same ID". */
+    const drawn = async (filter: string) => {
+      const { setup } = RecordList as unknown as { setup(props: unknown, context: unknown): { filter: { value: string } } };
+      const filtered = {
+        ...(RecordList as object),
+        setup: (props: unknown, context: unknown) => {
+          const bindings = setup(props, context);
+          bindings.filter.value = filter;
+          return bindings;
+        },
+      } as Component;
+      const html = await renderHtml(filtered, { draft: {}, role: 'query', source, kind: 'nucleotide', duplicates: duplicateMarks(table), testid: 't' });
+      return html
+        .split('class="record-row')
+        .slice(1)
+        .map((row) => `${/#\d+/.exec(row)![0]}${row.includes('same ID') ? ' same ID' : ''}`);
+    };
+    expect(await drawn('')).toEqual(['#1', '#2 same ID', '#3 same ID', '#4 same ID', '#5', '#6 same ID']);
+    expect(await drawn('a')).toEqual(['#1', '#3 same ID', '#5', '#6 same ID']);
+    expect(await drawn('b')).toEqual(['#2 same ID', '#4 same ID']);
   });
 
   it('reads only the rows in view and keeps no list of the records while no filter is typed', () => {

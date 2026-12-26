@@ -69,6 +69,10 @@ describe('input parts', () => {
     expect(readDifferenceText(table, recordKeys([q1, { id: 'q3', length: 120 }]), 1)).toBe(
       'Read as one file, as the command line reads it, 1 record differs from the record table (record 2 (q3): length 120 instead of 180).',
     );
+    // Same count and lengths, only an ID differs:
+    expect(readDifferenceText(table, recordKeys([q1, { id: 'q3 x', length: 180 }]), 1)).toBe(
+      'Read as one file, as the command line reads it, 1 record differs from the record table (record 2: "q3 x" (length 180) instead of "q3" (length 180)).',
+    );
     // Combined files with same count, multiple records differ (including ID):
     expect(
       readDifferenceText(

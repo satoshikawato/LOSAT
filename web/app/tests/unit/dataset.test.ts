@@ -1,11 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { recordId, recordIds, recordKeys, recordMismatch } from 'losat/domain';
 import {
   duplicateMarks,
   excludedIndicesFor,
   forEachIncluded,
   includedIndex,
+  includedLetters,
+  includedOfKind,
   normalizeExclusion,
+  queriesWithText,
   recordExclusionKey,
   recordName,
   recordsWithText,
@@ -90,7 +93,35 @@ describe('dataset revisions', () => {
   });
 });
 
+describe('the letters and kinds of the included records', () => {
+  const kinds = ['nucleotide', 'protein', undefined, 'protein', 'nucleotide'] as const;
+  const table = recordTableOf(
+    kinds.map((kind, i): DatasetRecord => {
+      const { kind: _, ...row } = record(i, `r${i}`);
+      void _;
+      return { ...row, length: 10 ** i, ...(kind === undefined ? {} : { kind }) };
+    }),
+  );
+
+  it('counts no letters and no kind of a record that is left out', () => {
+    const counts = (excluded: readonly number[]) => [
+      includedLetters(table, excluded),
+      includedOfKind(table, excluded, 'nucleotide'),
+      includedOfKind(table, excluded, 'protein'),
+    ];
+    expect(counts([])).toEqual([11111, 2, 2]);
+    expect(counts([0])).toEqual([11110, 1, 2]);
+    expect(counts([1, 4])).toEqual([1101, 1, 1]);
+    expect(counts([1, 2, 3])).toEqual([10001, 2, 0]);
+    expect(counts([0, 1, 2, 3, 4])).toEqual([0, 0, 0]);
+  });
+});
+
 describe('duplicateMarks', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   const marks = (...ids: string[]) => Array.from(duplicateMarks(recordTableOf(ids.map((id, i) => record(i, id)))));
 
   it('marks every record of an ID that another has, an empty ID as any other', () => {
@@ -111,6 +142,21 @@ describe('duplicateMarks', () => {
     const table = { ...recordTableOf(['1', '2', '3', '4'].map((id, i) => record(i, id))), idBytes, idEnds: new Float64Array([1, 3, 7, 9]) };
     expect(Array.from({ length: 4 }, (_, i) => recordId(table, i))).toEqual(['\ufffd', '\ufffd', '\ufffd', 'a']);
     expect(Array.from(duplicateMarks(table))).toEqual([1, 1, 1, 0]);
+  });
+});
+
+describe('duplicateMarks of a large table', () => {
+  // Review 2 of WPUB-DB-READ (2026-12-26): every record that shared a slot was compared, and unequal IDs were decoded for it, two
+  // strings for each record of the input.
+  it('decodes no ID to tell apart ASCII IDs that share a slot, and none to find those of the same bytes', () => {
+    const ids = Array.from({ length: 3000 }, (_, i) => `SRR12345678.${i + 1}`);
+    const table = recordTableOf([...ids, ids[7]!].map((id, i) => record(i, id)));
+    const decode = vi.spyOn(TextDecoder.prototype, 'decode');
+    const marks = duplicateMarks(table);
+    const decodes = decode.mock.calls.length;
+    decode.mockRestore();
+    expect(decodes).toBe(0);
+    expect(Array.from(marks).flatMap((mark, i) => (mark === 1 ? [i] : []))).toEqual([7, 3000]);
   });
 });
 
@@ -135,6 +181,23 @@ describe('recordsWithText', () => {
     const ids = Array.from({ length: 6000 }, (_, i) => `${i % 3 === 0 ? 'ΣHit' : 'read'}${'x'.repeat(390)}é${i}`);
     const keys = recordIds(ids);
     for (const text of ['σhit', 'é5999', 'é1', 'x']) expect(Array.from(recordsWithText(keys, text)), text).toEqual(byId(ids, text));
+  });
+});
+
+describe('queriesWithText', () => {
+  it('finds the queries whose name in the results holds the text: the shown ID, else the own one, else the number', () => {
+    const own = ['ab', '', 'CD', 'ΟΔΟΣ', 'query_1x', '', 'ab'];
+    // IDs shown for no record, for some, for all of them, and for more than there are; an empty one is shown as it is.
+    const shownIds = ['X1', 'ab', '', 'Σab', 'Query_9', 'x6', 'x7', 'ab8'];
+    for (const count of [undefined, 0, 1, 3, 7, 8]) {
+      const shown = count === undefined ? undefined : { query: recordIds(shownIds.slice(0, count)), subject: recordIds(['ab']) };
+      for (const text of ['ab', 'x', 'query', 'query_2', 'query_6', '_1', 'cd', 'οσ', 'ς', 'zz', '']) {
+        const byName = own.map((id, i) => (recordName(id, 'query', i, shown).toLowerCase().includes(text) ? 1 : 0));
+        expect(Array.from(queriesWithText(recordIds(own), text, shown)), `${count} shown, ${text}`).toEqual(byName);
+      }
+    }
+    expect(Array.from(queriesWithText(recordIds(own), 'query_2'))).toEqual([0, 1, 0, 0, 0, 0, 0]);
+    expect(Array.from(queriesWithText(recordIds([]), 'a'))).toEqual([]);
   });
 });
 

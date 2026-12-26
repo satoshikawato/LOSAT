@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "aNo",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "aNo.faa",
+  "number-of-letters": 20,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-24T00:58:00",
+  "number-of-volumes": 1,
+  "bytes-total": 300,
+  "bytes-to-cache": 102,
+  "files": [
+    "aNo.phr",
+    "aNo.pin",
+    "aNo.pog",
+    "aNo.psd",
+    "aNo.psi",
+    "aNo.psq"
+  ]
+}

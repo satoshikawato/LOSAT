@@ -110,27 +110,53 @@ pub(super) struct BlastpDatabase {
     /// numbers the statistics read (`SeqDb::statistics`: a total that is not positive reads the
     /// length of OID 0 there, line RG T8n).
     formatter_reads: shared::FormatterReads,
-    /// rpsblast: the search units of the database and their statistics, built once per run where
-    /// the database opens (`rps_hooks::with_units`); `None` for every other search.
-    rps_units: Option<crate::algorithm::rps_search::volumes::RpsUnits>,
+    /// rpsblast: the search units of the database and their statistics (`RpsUnitsAtFormatter`:
+    /// the options set where the database opens, `rps_hooks::with_units`; the units built from
+    /// the statistics read at the formatter, `read_at_formatter`); `None` for every other search.
+    rps_units: Option<RpsUnitsAtFormatter>,
     /// rpsblast: what the RPS searches of this database keep from search to search (its
     /// volumes' set-up and the workers' scratch; `rps_hooks::rps_search`).
     rps_state: std::sync::Mutex<crate::algorithm::rps_search::engine::RpsRunState>,
 }
 
+/// rpsblast's search units of its database (`rps_search::volumes::RpsUnits`): the run's options
+/// that they read, set where the database opens, and the units, built once from the statistics
+/// that the reads at the formatter read (`BlastpDatabase::read_at_formatter`; line WQA-LOG item
+/// D35-RPSOID0), as rpstblastn builds its own (`RpsTblastnSearch::for_database`). NCBI reads the
+/// database's numbers for its search units at their search (`CLocalRPSBlast::Run`, the setup's
+/// read of OID 0), after its formatter: a search that ends before (an empty query, the error of
+/// an XInclude format written to standard output) reads none.
+struct RpsUnitsAtFormatter {
+    /// `-searchsp` (0: none).
+    searchsp: i64,
+    /// `-dbsize` (0: none).
+    dbsize: i64,
+    /// The units, once `read_at_formatter` has run.
+    units: std::sync::OnceLock<crate::algorithm::rps_search::volumes::RpsUnits>,
+}
+
 impl BlastpDatabase {
-    /// The database with rpsblast's search units `units` (`rps_hooks::with_units`).
-    pub(super) fn with_rps_units(
-        mut self,
-        units: crate::algorithm::rps_search::volumes::RpsUnits,
-    ) -> Self {
-        self.rps_units = Some(units);
+    /// The database of rpsblast's search, with the options of its search units, `-searchsp`
+    /// (`searchsp`, 0: none) and `-dbsize` (`dbsize`): the units are built where the search reads
+    /// the database at its formatter (`read_at_formatter`; `rps_hooks::with_units`).
+    pub(super) fn with_rps_search(mut self, searchsp: i64, dbsize: i64) -> Self {
+        self.rps_units = Some(RpsUnitsAtFormatter {
+            searchsp,
+            dbsize,
+            units: std::sync::OnceLock::new(),
+        });
         self
     }
 
-    /// rpsblast's search units (`with_rps_units`), `None` for every other search.
+    /// rpsblast's search units (`with_rps_search`), `None` for every other search. LOSAT's
+    /// internal error (a panic) where the reads at the formatter have not run
+    /// (`read_at_formatter`), as `FormatterReads::statistics`.
     pub(super) fn rps_units(&self) -> Option<&crate::algorithm::rps_search::volumes::RpsUnits> {
-        self.rps_units.as_ref()
+        self.rps_units.as_ref().map(|rps| {
+            rps.units.get().expect(
+                "LOSAT internal error: rpsblast's search units were asked for before the reads at its database's formatter (`BlastpDatabase::read_at_formatter`)",
+            )
+        })
     }
 
     /// What the RPS searches of this database keep from search to search (`RpsRunState`), held
@@ -608,9 +634,27 @@ impl BlastpDatabase {
     /// the check of its Seq-ids; a database with parsed Seq-ids, line DBID: BLASTP (ID2a) and
     /// psiblast read it): once, right after the search's check of the XInclude formats
     /// (`make_formatter`), or where deltablast opens its domain database
-    /// (`delta_hooks::open_side`).
+    /// (`delta_hooks::open_side`). rpsblast's search units are built here, from the statistics
+    /// read (`RpsUnits::of`, with the refusals of its volumes' own reads of OID 0), once: the one
+    /// read of the statistics of every search of the database.
     pub(super) fn read_at_formatter(&self) -> Result<()> {
-        self.formatter_reads.read(&self.db, self.program)
+        self.formatter_reads.read(&self.db, self.program)?;
+        if let Some(rps) = self
+            .rps_units
+            .as_ref()
+            .filter(|rps| rps.units.get().is_none())
+        {
+            let units = crate::algorithm::rps_search::volumes::RpsUnits::of(
+                &self.db,
+                self.statistics(),
+                rps.searchsp,
+                rps.dbsize,
+                self.program,
+            )?;
+            // Set once: a later call skips the build (`filter` above).
+            let _ = rps.units.set(units);
+        }
+        Ok(())
     }
 
     /// The opened database: rpsblast reads its volume's path and its profiles' consensus
@@ -679,17 +723,6 @@ impl BlastpDatabase {
     /// formatter (`read_at_formatter`).
     pub(super) fn statistics(&self) -> crate::seqdb::DbStatistics {
         self.formatter_reads.statistics()
-    }
-
-    /// The numbers the statistics read (`SeqDb::statistics`), read now, with the error of their
-    /// read of OID 0: rpsblast's search units, built where the database opens
-    /// (`rps_hooks::with_units`, as each volume's own, `RpsUnit::of_volume`). A protein
-    /// database's length of OID 0 is its index's, so this opens no file that NCBI's formatter
-    /// does not; every other reader takes the statistics read at the formatter (`statistics`).
-    pub(super) fn statistics_at_open(&self) -> Result<crate::seqdb::DbStatistics> {
-        self.db
-            .statistics()
-            .map_err(|error| shared::database_error(error, self.program))
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:904-906

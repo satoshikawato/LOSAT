@@ -1489,7 +1489,7 @@ fn link_hsp_group_ncbi(
     // NCBI: path_changed tracks whether any removed HSP had linked_to > 0
     // When `path_changed` is zero, we can skip chain validation entirely.
     let mut path_changed = true;
-    // NCBI `c++/src/algo/blast/core/link_hsps.c` takes `gap_prob` from the link parameters (:468)
+    // NCBI takes `gap_prob` from the link parameters (c++/src/algo/blast/core/link_hsps.c:468)
     // regardless of `ignore_small_gaps` (small-gap cutoff 0, :495). With small gaps the E-values of
     // sets of more than one HSP are divided by `gap_prob` and `1-gap_prob` (:918-935); with
     // large gaps only they are not divided (:939-952). gap_prob is 0 for small search spaces
@@ -1517,7 +1517,7 @@ fn link_hsp_group_ncbi(
             // NCBI does NOT check `linked_to` or `changed` flags here.
             // Processed HSPs are physically removed from the linked list (lines 975-978),
             // so they cannot appear during active-list traversal.
-            // In LOSAT, we also unlink processed HSPs (lines 1623-1642), so they cannot
+            // In LOSAT, we also unlink processed HSPs (at the end of a pass), so they cannot
             // appear in `active_head` traversal either. No defensive checks needed.
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:608-633:
             // Read the exact stored-score maxima for both channels before unchanged path validation.

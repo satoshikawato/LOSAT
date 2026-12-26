@@ -12,9 +12,10 @@
   database sequences whose IDs NCBI BLAST+ matches as one (such as `gb|X00001|` and `gb|X00001.1|`)
   but that are two sequences for it (each ID finds its own sequence in the database), and that the
   sort puts next to each other, are now refused with a message that names them. NCBI BLAST+ shows
-  the alignments of both under one description line there; before, LOSAT showed each sequence as
-  its own hit, without a word. `-outfmt` 1 to 4 with `-num_descriptions 0`, where nothing shows it,
-  is written as before.
+  the alignments of both under one description line there. Before, LOSAT showed each sequence as
+  its own hit, without a word (with `-sorthsps` alone, only BLASTN, TBLASTN and TBLASTX did; BLASTP
+  and BLASTX already refused such a search). `-outfmt` 1 to 4 whose description table ends before
+  the two (`-num_descriptions`), where nothing shows it, are written as before.
 - BLASTP and BLASTX database searches: a database sequence whose ID NCBI BLAST+ finds as another
   sequence (such as `gb|X00001|` after `gb|X00001.1|` with the same letters), and that comes right
   after that sequence in the hits, is now shown as NCBI BLAST+ shows it: in one hit with that

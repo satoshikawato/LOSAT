@@ -451,6 +451,10 @@ impl FormatObserver for PlacedObserver<'_> {
     fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
         self.observer.phi_occurrences(occurrences);
     }
+
+    fn phi_pattern_positions(&mut self, query: usize, positions: Vec<u64>) {
+        self.observer.phi_pattern_positions(query, positions);
+    }
 }
 
 impl ReportOutputs<'_> {

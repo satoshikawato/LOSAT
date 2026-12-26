@@ -190,8 +190,8 @@ pub(super) enum TabularSubjects<'a> {
             &'a dyn Fn(usize, usize) -> Option<usize>,
         )>,
         /// The call's query of every row where the rows are numbered otherwise (psiblast
-        /// `-phi_pattern`'s occurrences, `of_occurrences`; line DBID hlb 2c, review rv2c S1), by
-        /// which `loads` and `held` are asked; `None` where each row's query is the call's.
+        /// `-phi_pattern`'s occurrences, `of_occurrences`), by which `loads` and `held` answer;
+        /// `None` where each row's query is the call's.
         rows_query: Option<usize>,
     },
 }
@@ -310,8 +310,8 @@ struct LightLength {
 impl<'a> TabularSubjects<'a> {
     /// psiblast `-phi_pattern`: these subjects as the reports of the call's query `query`'s
     /// `results` pattern occurrences show them, each occurrence a result of its own
-    /// (`report::query_bioseq::FoundFrom::of_occurrences`, whose value `occurrences` holds), the
-    /// holders of `query`'s batch in their subjects' places (`held`, by the call's query).
+    /// (`report::query_bioseq::FoundFrom::of_occurrences`, whose value `occurrences` holds), with
+    /// the throws and the holders of `query`'s batch (`loads` and `held`, by `rows_query`).
     #[cold]
     pub(crate) fn of_occurrences<'b>(
         &self,
@@ -378,7 +378,7 @@ impl<'a> TabularSubjects<'a> {
                     domain_loads,
                     seen: occurrences.numbered_from(0),
                     held,
-                    // The loads and holders of the call's query: every occurrence is its.
+                    // Every occurrence is the call's query's.
                     rows_query: Some(query),
                 }
             }
@@ -395,13 +395,14 @@ impl<'a> TabularSubjects<'a> {
         }
     }
 
-    /// How the end of the run at a row of subject `s_idx` where NCBI has no result
-    /// (`report::tabular::RowStop`) names it (`report::tabular::StoppedSubject`): a `-subject`
-    /// record's title
-    /// (`failed_record_title`), or the database sequence and the load that throws
-    /// (`failed_database_subject`).
+    /// How the end of the run at a row of subject `s_idx` in the report of the rows' query
+    /// `q_idx` where NCBI has no result (`report::tabular::RowStop`) names it
+    /// (`report::tabular::StoppedSubject`): a `-subject` record's title
+    /// (`failed_record_title`), or the database sequence and the load that throws in that
+    /// report (`failed_database_subject`, `HitLoads::thrown_in` of `rows_query`).
     pub(super) fn stopped_subject(
         &self,
+        q_idx: usize,
         s_idx: usize,
         lineless: bool,
     ) -> crate::report::tabular::StoppedSubject {
@@ -414,19 +415,21 @@ impl<'a> TabularSubjects<'a> {
                 oids,
                 parsed,
                 loads,
+                rows_query,
                 ..
             } => crate::report::tabular::StoppedSubject::database(
                 oids.oid(ordinals[s_idx]),
-                loads.thrown(s_idx),
+                loads.thrown_in(rows_query.unwrap_or(q_idx), s_idx),
                 parsed.get(s_idx).and_then(Option::as_deref),
                 lineless,
             ),
         }
     }
 
-    /// The query Bioseq that NCBI's scope finds for subject `s_idx` in the report of the call's
-    /// query `q_idx` (`report::query_bioseq::FoundFrom::of`; a `-subject` record's by its subject
-    /// index, line RG-XT item X7-6).
+    /// The query Bioseq that NCBI's scope finds for subject `s_idx` in the report of the rows'
+    /// query `q_idx` (`report::query_bioseq::FoundFrom::of`, which `of_occurrences` renumbers for
+    /// a table of pattern occurrences; a `-subject` record's by its subject index, line RG-XT item
+    /// X7-6).
     pub(super) fn seen_at(
         &self,
         q_idx: usize,
@@ -459,7 +462,7 @@ impl<'a> TabularSubjects<'a> {
         }
     }
 
-    /// `values` of subject `s_idx` in the report of the call's query `q_idx`: the values of the
+    /// `values` of subject `s_idx` in the report of the rows' query `q_idx`: the values of the
     /// query Bioseq that NCBI's scope finds for it there (`seen_at`), else those that the loader
     /// gives (`values`: the catch's, a batch holder's or its own).
     fn values_for(
@@ -477,6 +480,11 @@ impl<'a> TabularSubjects<'a> {
                 spec.needs().all_deflines,
             ));
         }
+        // The scope's finds are by the rows' numbers, the throws and holders by the call's query.
+        let q_idx = match *self {
+            TabularSubjects::Database { rows_query, .. } => rows_query.unwrap_or(q_idx),
+            TabularSubjects::Records { .. } => q_idx,
+        };
         self.values(q_idx, s_idx, spec, program, iteration, light)
     }
 
@@ -595,7 +603,6 @@ impl<'a> TabularSubjects<'a> {
                 before,
                 domain_loads,
                 held: holders,
-                rows_query,
                 ..
             } => {
                 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
@@ -606,7 +613,6 @@ impl<'a> TabularSubjects<'a> {
                 // call has no holder in a report that LOSAT writes
                 // (`HitLoads::writes_shown_records_in`), though NCBI's scope, where it holds the
                 // holder already, asks no loader and writes the holder's row.
-                let q_idx = rows_query.unwrap_or(q_idx);
                 if let (Some(exception), Some(subject)) = (
                     loads.thrown_in(q_idx, s_idx),
                     parsed.get(s_idx).and_then(Option::as_deref),
@@ -1558,7 +1564,8 @@ fn write_tabular_rows<const RPS: bool>(
                         writer,
                         &buf,
                         stop,
-                        tab.subjects.stopped_subject(stop.subject, stop.lineless),
+                        tab.subjects
+                            .stopped_subject(q_idx, stop.subject, stop.lineless),
                         tab.program,
                         || {
                             if let Some(warnings) = warnings.as_deref_mut() {

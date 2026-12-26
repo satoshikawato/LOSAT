@@ -3648,7 +3648,7 @@ fn a_sequence_that_the_domain_database_serves_does_not_throw() {
         hits.update(BlastpHspList {
             oid,
             query_index: 0,
-            hsps: vec![test_hsp(0, 60)],
+            hsps: vec![test_hsp(oid, 60)],
             best_evalue: 1e-5,
         });
     }
@@ -3683,7 +3683,7 @@ fn a_sequence_that_the_domain_database_serves_does_not_throw() {
         hits.update(BlastpHspList {
             oid,
             query_index: 0,
-            hsps: vec![test_hsp(0, 60)],
+            hsps: vec![test_hsp(oid, 60)],
             best_evalue: 1e-5,
         });
         let mut hit_lists = vec![Some(hits)];

@@ -1,0 +1,15 @@
+# PHIBLASTP 2.17.0+
+# Iteration: 1
+# Query: PIG:x001 other query
+# Database: tests/db_search/t5/ppig1
+# Fields: query id, subject id, subject title
+# 1 hits found
+gnl|PIG|x001	gnl|PIG|x001	N/A
+# PHIBLASTP 2.17.0+
+# Iteration: 1
+# Query: qb query B
+# Database: tests/db_search/t5/ppig1
+# Fields: query id, subject id, subject title
+# 1 hits found
+qb	Unknown	N/A
+# BLAST processed 0 queries

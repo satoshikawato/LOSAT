@@ -2688,13 +2688,18 @@ fn phi_tax_batches(phi: &PhiPairwise<'_>) -> Vec<tabular::PhiTaxBatch> {
         .collect()
 }
 
-/// How the end of the run at a row where NCBI has no result names its subject
-/// (`report::tabular::row_stop_end`, `report::tabular::StoppedSubject`).
-fn stopped_subject(view: &ReportView<'_>, s_idx: usize) -> crate::report::tabular::StoppedSubject {
+/// How the end of the run at a row of the call's query `q_idx` where NCBI has no result names
+/// its subject `s_idx` (`report::tabular::row_stop_end`, `report::tabular::StoppedSubject`), with
+/// its throw in that query's report (`HitLoads::thrown_in`).
+fn stopped_subject(
+    view: &ReportView<'_>,
+    q_idx: usize,
+    s_idx: usize,
+) -> crate::report::tabular::StoppedSubject {
     match view.listed_titles {
         Some(titles) => crate::report::tabular::StoppedSubject::database(
             titles.oid(s_idx),
-            view.hit_loads.thrown(s_idx),
+            view.hit_loads.thrown_in(q_idx, s_idx),
             view.listed_parsed.get(s_idx).and_then(Option::as_deref),
             false,
         ),
@@ -2766,7 +2771,7 @@ pub(super) fn write_phi_text(
                 Some(slot) => std::slice::from_ref(slot),
                 None => &[None],
             };
-            let stopped = |s_idx: usize| stopped_subject(view, s_idx);
+            let stopped = |query: usize, s_idx: usize| stopped_subject(view, query, s_idx);
             // The occurrence's HSPs from their place in the call's hit list
             // (`PhiCall::first_hsp`).
             let first = phi.first_hsp(batch, occurrence);
@@ -2838,7 +2843,7 @@ pub(super) fn write_text(
         ..
     } = *view;
     let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
-    let stopped = |s_idx: usize| stopped_subject(view, s_idx);
+    let stopped = |query: usize, s_idx: usize| stopped_subject(view, query, s_idx);
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1102-1107
     write_blastp_tabular_hit_lists(
         hit_lists,

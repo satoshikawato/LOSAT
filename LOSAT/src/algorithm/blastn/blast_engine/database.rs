@@ -833,7 +833,7 @@ impl BlastnDatabase {
                     .filter(|hsp_list| !hsp_list.hsps.is_empty())
                     .map(|hsp_list| hsp_list.oid as usize),
                 |oid| titled_parsed(titles, oid),
-                loads,
+                loads.merged(),
                 joins_copies,
                 false,
             )
@@ -2306,14 +2306,16 @@ pub(super) fn seq_align_lists(
 /// (`shared::BatchPrefetch::of`): `batches` are the queries of each batch, numbered from `first`
 /// (the query of `hit_lists[0]`), `seq_aligns_of` counts a batch's Seq-aligns (`gapped`), and a
 /// batch's prefetch fails where one of its subjects' lookup throws on the id (`titles`; `None`
-/// for `-subject`'s records, whose lookups never throw, `ParsedSubject::of_record`). The one
+/// for `-subject`'s records, whose lookups never throw, `ParsedSubject::of_record`) and the
+/// batch's scope does not find it as a query (`seen`, numbered as `hit_lists`: the query of
+/// `hit_lists[r]` is its query `r`; `shared::BatchPrefetch::prefetch_fails_in`). The one
 /// producer of the prefetch that the reports' loads read (`hit_loads`; `reported_subjects`; the
 /// run loop's reads of a batch, one batch with `batches` empty) and of the batches of the
 /// refusal of the records that NCBI's scope finds one for the other (`run::write_reports`).
 pub(super) fn batches_prefetch(
     format: shared::PrefetchFormat,
     (hit_lists, titles): (&[Option<BlastnHitList>], Option<&DatabaseTitles>),
-    first: usize,
+    (first, seen): (usize, crate::report::query_bioseq::FoundFrom<'_>),
     batches: &[std::ops::Range<usize>],
     gapped: bool,
 ) -> shared::BatchPrefetch {
@@ -2323,14 +2325,21 @@ pub(super) fn batches_prefetch(
         first,
         batches,
         |span| seq_aligns_of(&hit_lists[span], gapped),
-        |span| {
-            shared::BatchPrefetch::prefetch_fails_among(
-                hit_lists[span]
+        |span: std::ops::Range<usize>| {
+            shared::BatchPrefetch::prefetch_fails_in(
+                hit_lists[span.clone()]
                     .iter()
                     .flatten()
                     .flat_map(|hit_list| hit_list.hsplist_array.iter())
                     .filter(|hsp_list| !hsp_list.hsps.is_empty())
-                    .map(|hsp_list| titled_parsed(titles?, hsp_list.oid as usize)),
+                    .map(|hsp_list| {
+                        (
+                            hsp_list.oid,
+                            titles.and_then(|titles| titled_parsed(titles, hsp_list.oid as usize)),
+                        )
+                    }),
+                std::convert::identity,
+                (seen, span),
             )
         },
     )
@@ -2880,7 +2889,7 @@ pub(super) fn reported_subjects(
     let prefetch = batches_prefetch(
         format,
         (hit_lists, Some(titles)),
-        first_query,
+        (first_query, seen),
         batches,
         gapped,
     );

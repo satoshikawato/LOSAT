@@ -84,6 +84,8 @@ mod psiblast_pssm_files;
 mod psiblast_pssm_read_order;
 #[path = "../psiblast_taxdb_blocks.rs"]
 mod psiblast_taxdb_blocks;
+#[path = "../pssm_cell_build.rs"]
+mod pssm_cell_build;
 #[path = "../run_local_blastp.rs"]
 mod run_local_blastp;
 #[path = "../run_local_blastp_blocks.rs"]

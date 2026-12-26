@@ -3638,3 +3638,145 @@ fn an_unknown_matrix_is_looked_for_as_a_file_as_on_the_command_line() {
     drop((found, missing));
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+/// The standard error of the library's run (`losat::api::run`, whose diagnostic stream is its own)
+/// of `options` with the PSSM file `pssm` against the database `database`, in the format `outfmt`
+/// alone: the CLI's of the argv.
+fn library_pssm_diagnostics(
+    program: losat::api::Program,
+    options: &[&str],
+    pssm: &std::path::Path,
+    database: &str,
+    outfmt: &str,
+) -> String {
+    let search = losat::api::validate(program, options).unwrap();
+    let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
+    losat::api::run(
+        &search,
+        losat::api::Inputs::pssm_database(pssm, database),
+        &mut [(outfmt, &mut report)],
+        &mut diagnostics,
+    )
+    .unwrap();
+    text(&diagnostics)
+}
+
+/// The PSSM file whose query's annotations make NCBI's object manager fail the main thread's
+/// diagnostic stream (`Failed to parse location of`), after which the run posts a warning (rows
+/// `db.ps.inpssm.d3.om.k01_failed_then_warn` and `db.tbn.inpssm.d3.om.k01_failed_then_warn`),
+/// written to a folder of the test `name`.
+fn stream_failing_pssm(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    use std::io::Read as _;
+    let folder = std::env::temp_dir().join(format!("web-run-diag-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut bytes = Vec::new();
+    let packed = read("tests/fixtures/pssm/d3om_k01_failed_then_alwarn.asn.gz");
+    flate2::read::GzDecoder::new(&packed[..])
+        .read_to_end(&mut bytes)
+        .unwrap();
+    let pssm = folder.join("k01.asn");
+    std::fs::write(&pssm, bytes).unwrap();
+    (folder, pssm)
+}
+
+// Line LIB-API item web-run-diag (review R1 F1 of #2410): one instance of the engine serves every
+// run of LOSAT Web, and the failed diagnostic stream of a `-in_pssm` run was the instance's: the
+// messages of each run after it were their headers alone. Each run has a stream of its own: the
+// first run writes the CLI's standard error, with the message after the failure muted, and so do the
+// blastp run after it, whole, and the same first run again.
+#[test]
+fn a_failed_diagnostic_stream_is_its_own_web_runs() {
+    let (folder, pssm) = stream_failing_pssm("runs");
+    let database = "tests/db_search/paja";
+    let words = [
+        "psiblast",
+        "-in_pssm",
+        pssm.to_str().unwrap(),
+        "-db",
+        database,
+        "-comp_based_stats",
+        "0",
+        "-outfmt",
+        "6",
+    ];
+    let absolute = losat_dir().join(database).to_string_lossy().into_owned();
+    let muted = library_pssm_diagnostics(
+        losat::api::Program::Psiblast,
+        &["-comp_based_stats", "0"],
+        &pssm,
+        &absolute,
+        "6",
+    );
+    assert!(
+        muted.starts_with("Error: (1204.6) [psiblast] Failed to parse location of \n")
+            && muted.ends_with("[psiblast] \n"),
+        "{muted:?}"
+    );
+    let query = b">p1\nXXXXXXXXXXXXXXXXXXXXXXXXX\n";
+    let subject = read("tests/fasta/outfmt0/e2e_many_subject.faa");
+    for threads in ["1", "2"] {
+        let words = [&words[..], &["-num_threads", threads]].concat();
+        for _ in 0..2 {
+            let (result, streams) = pssm_run(&words, None);
+            result.unwrap();
+            assert_eq!(text(&streams[&STREAM_DIAGNOSTICS]), muted, "{words:?}");
+            let blastp = ["blastp", "-num_threads", threads];
+            let (result, streams) = run_on(&blastp, query, &subject);
+            result.unwrap();
+            let whole = text(&streams[&STREAM_DIAGNOSTICS]);
+            assert!(
+                whole.starts_with("Warning: [blastp] Query_1 p1: Could not calculate"),
+                "{blastp:?}: {whole:?}"
+            );
+        }
+    }
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+// The same within one run (item web-run-diag): `-num_descriptions 3` gives the
+// formats 0 and 6 a search each (`search_groups`), the argv's own (0) after the tabular one, whose
+// PSSM query fails the stream: the argv's own search still writes the CLI's standard error, the
+// warning of its text `-seqidlist`, posted before the PSSM query is met, whole.
+#[test]
+fn a_failed_diagnostic_stream_is_its_own_searches() {
+    let (folder, pssm) = stream_failing_pssm("searches");
+    let database = "tests/db_search/taxfilter/tfp";
+    let list = losat_dir().join("tests/db_search/seqidlist/sl_tfp.txt");
+    let options = [
+        "-comp_based_stats",
+        "0",
+        "-num_descriptions",
+        "3",
+        "-seqidlist",
+        list.to_str().unwrap(),
+    ];
+    let words = [
+        &["psiblast", "-in_pssm", pssm.to_str().unwrap()][..],
+        &["-db", database, "-outfmt", "0"],
+        &options,
+    ]
+    .concat();
+    let (program, command, requested) = parse_run(&words).unwrap();
+    let groups = search_groups(&outputs(program, &requested), &command);
+    assert!(own_search(&groups) > 0, "a search before the argv's own");
+    let absolute = losat_dir().join(database).to_string_lossy().into_owned();
+    let own = library_pssm_diagnostics(
+        losat::api::Program::Psiblast,
+        &options,
+        &pssm,
+        &absolute,
+        "0",
+    );
+    let advice = "Warning: [psiblast] To obtain better run time performance";
+    assert!(
+        own.contains(advice)
+            && own.contains("Error: (1204.6) [psiblast] Failed to parse location of \n"),
+        "{own:?}"
+    );
+    let (result, streams) = pssm_run(&words, None);
+    result.unwrap();
+    let on_3 = text(&streams[&STREAM_DIAGNOSTICS]);
+    assert!(on_3.starts_with(&own), "{on_3:?}\n{own:?}");
+    std::fs::remove_dir_all(&folder).unwrap();
+}

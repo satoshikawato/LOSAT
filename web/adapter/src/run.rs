@@ -9,9 +9,9 @@ use losat::web_adapter::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
     run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
     run_local_database_tblastx, run_local_tblastn, run_local_tblastx, set_id_scope,
-    ApplicationSettings, CallerSink, CallerStart, Cli, Commands, CountsSource, ErrorSource,
-    FormatObserver, FormatOutput, FormatRefusal, HspIndex, IdScope, OutputSink, PairwiseHit,
-    ReportOutputs, RunFiles, StrategyFile,
+    ApplicationSettings, CallerRun, CallerSink, CallerStart, Cli, Commands, CountsSource,
+    ErrorSource, FormatObserver, FormatOutput, FormatRefusal, HspIndex, IdScope, OutputSink,
+    PairwiseHit, ReportOutputs, RunFiles, StrategyFile,
 };
 
 use crate::emit::{
@@ -1290,6 +1290,7 @@ pub fn validate_with(
     let no_files = RunFiles::receiver(Arc::new(NoFiles(run_names)));
     let mut started =
         start(words, &registry, &no_files, &mut std::io::sink()).map_err(|(message, _)| message)?;
+    let _run = started.enter();
     let parse_deflines = if started.version().is_some() {
         Some(false)
     } else {
@@ -2694,6 +2695,7 @@ pub fn run_with_ids(
     let (result, started) = match start(words, &registry, &run_files, &mut diagnostics) {
         Ok(mut started) => (
             run_started(
+                &started.enter(),
                 words,
                 RunInputs {
                     query,
@@ -2851,9 +2853,11 @@ impl losat::web_adapter::FileReceiver for RunFileArchive {
     }
 }
 
-/// Host-provided files and application settings shared across the searches of a run (`search_all`).
+/// What the searches of a run share (`search_all`): the run that this thread has entered, the
+/// host-provided files and the application settings.
 #[derive(Clone, Copy)]
 struct RunContext<'a> {
+    run: &'a CallerRun,
     run_files: &'a RunFiles,
     settings: &'a ApplicationSettings,
 }
@@ -2881,7 +2885,11 @@ struct RunInputs<'a> {
 /// nowhere where the run's messages go nowhere. The host is told first where the run's messages
 /// go (`emit::messages`, stream 10); the error of each output that the run could not write is
 /// where the sink wrote it (`CallerSink::error`, stream 9).
+///
+/// `run` is the run that this thread has entered (`CallerStart::enter`), from before its first
+/// message after the start to its end: its messages have a diagnostic stream of their own.
 fn run_started(
+    run: &CallerRun,
     words: &[&str],
     inputs: RunInputs,
     started: &mut CallerStart,
@@ -2947,6 +2955,7 @@ fn run_started(
             words,
             inputs,
             RunContext {
+                run,
                 run_files,
                 settings: &settings,
             },
@@ -3024,6 +3033,7 @@ fn search_all(
 ) -> Result<Done, String> {
     use std::io::Write as _;
     let RunContext {
+        run,
         run_files,
         settings,
     } = context;
@@ -3058,6 +3068,9 @@ fn search_all(
     // the next pool starts, so each pool of its own needed thread workers of its own.
     losat::web_adapter::with_run_pool(threads, program.name(), || -> Result<(), String> {
         for (position, group) in groups.iter().enumerate() {
+            // Each search has the messages of a command line's run of its first format
+            // (`Diagnostics`), whatever the search before it did to the run's stream.
+            run.next_search();
             let mut command = match command.take() {
                 Some(command) => command,
                 None => parse(words)?.1,

@@ -1,10 +1,11 @@
 // Unit and Wasm reactor parity tests for psiblast and tblastn -in_pssm (PSW1).
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, mkdtempSync, openAsBlob, openSync, readdirSync, readFileSync, readSync, rmSync, statSync } from 'node:fs';
+import { closeSync, mkdtempSync, openAsBlob, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { namedRunFiles, PROGRAM_INPUTS, readStoredZip, runFileOption, type DirectoryFile } from '../src/domain/index.ts';
 import { DISCARD_STREAM, ROLE_QUERY, ROLE_SUBJECT } from '../src/infra/reactor/abi.ts';
@@ -208,5 +209,45 @@ describe.skipIf(REACTORS === undefined)('psiblast and tblastn -in_pssm through t
     });
     abi.release(s3.handle);
     expect(Buffer.concat(out6_3).length).toBeGreaterThan(0);
+  }, 120_000);
+
+  // Line LIB-API item web-run-diag: NCBI's failed diagnostic stream mutes the later messages of its own run
+  // (the psiblast run's second message is its header alone), not those of the next run of the instance.
+  it('keeps a diagnostic stream that a PSSM query fails to its own run', async () => {
+    const { module } = await compileReactor(readFileSync(join(REACTORS!, 'losat-web-serial.wasm')));
+    const paths = new Map<Blob, string>();
+    const directory = new RunDirectory(undefined, osReader(paths));
+    const { abi } = await instantiateSerial(module, directory);
+    const tmp = mkdtempSync(join(tmpdir(), 'losat-pkg-stream-'));
+    try {
+      const pssm = join(tmp, 'k01.asn');
+      writeFileSync(pssm, gunzipSync(readFileSync(join(LOSAT, 'tests/fixtures/pssm/d3om_k01_failed_then_alwarn.asn.gz'))));
+      const file = await openAsBlob(pssm);
+      paths.set(file, pssm);
+      directory.open([...(await mountFolder('tests/db_search', paths)), { name: 'k01.asn', file }]);
+      const messages = (argv: string[], query: number, subject: number): string => {
+        const chunks: Uint8Array[] = [];
+        abi.run(argv, query, subject, (stream, bytes) => {
+          if (stream === 3) chunks.push(bytes.slice());
+        });
+        return Buffer.concat(chunks).toString();
+      };
+      const muted = messages(
+        ['psiblast', '-in_pssm', 'k01.asn', '-db', 'tests/db_search/paja', '-comp_based_stats', '0', '-outfmt', '6', '-num_threads', '1'],
+        0,
+        0,
+      );
+      expect(muted).toMatch(/^Error: \(1204\.6\) \[psiblast\] Failed to parse location of \n/);
+      expect(muted).toMatch(/\[psiblast\] \n$/);
+      const query = abi.register('blastp', ROLE_QUERY, true, false, Buffer.from(`>p1\n${'X'.repeat(25)}\n`));
+      const subject = abi.register('blastp', ROLE_SUBJECT, true, false, readFileSync(join(LOSAT, 'tests/fasta/psiblast/q1_subj_ids.faa')));
+      expect(messages(['blastp', '-num_threads', '1'], query.handle, subject.handle)).toMatch(
+        /^Warning: \[blastp\] Query_1 p1: Could not calculate/,
+      );
+      abi.release(query.handle);
+      abi.release(subject.handle);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   }, 120_000);
 });

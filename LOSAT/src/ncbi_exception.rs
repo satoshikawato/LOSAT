@@ -725,7 +725,8 @@ pub(crate) fn post_text_in(header: &[u8], message: &[u8], failed: bool) -> Vec<u
 // its own (`MainDiag`): the command line's process is one run (`COMMAND_LINE`); a library call
 // (`api::start::CallStart`) holds a stream of its own, which the call's code reads on the threads
 // that run it (`MainDiag::enter` where the call runs, `utils::threading::with_search_pool` for the
-// workers of its searches, `api::start::CallStart::with_pool` for the pool that they share). Two
+// workers of its searches, `api::start::CallStart::with_pool` for the pool that they share), and
+// so does a run of LOSAT Web (`api::start::CallerStart`, `CallerRun`). Two
 // calls in one process, one after the other, at once on several threads, or as two `run_batches`
 // iterators that one thread advances in turn, never see each other's stream (line RG D3-1 review 4
 // B1).
@@ -754,6 +755,13 @@ impl MainDiag {
     pub(crate) fn fail(&self) {
         self.failed
             .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The stream is whole again: the caller's run starts its next search
+    /// (`api::start::CallerRun::next_search`).
+    pub(crate) fn renew(&self) {
+        self.failed
+            .store(false, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Whether the stream has failed.
@@ -812,8 +820,8 @@ impl Drop for MainDiagGuard {
 /// (`post_line`, `post_text`) and `CATCH_ALL` its line feeds (`cli::catch_all_text`). False unless a
 /// psiblast or tblastn `-in_pssm` run or a makeblastdb run of ASN.1 input posted it: the command
 /// line's, or a library call's (`Inputs::pssm`; each call is a run with a stream of its own,
-/// `MainDiag`, as each makeblastdb run is, `makeblastdb::run_with_env`); LOSAT Web refuses
-/// `-in_pssm`.
+/// `MainDiag`, as each makeblastdb run is, `makeblastdb::run_with_env`), or a LOSAT Web run's
+/// (`api::start::CallerStart::enter`).
 pub(crate) fn main_diag_failbit() -> bool {
     MainDiag::with_current(MainDiag::failed)
 }

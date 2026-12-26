@@ -25,8 +25,8 @@ use std::sync::Arc;
 
 use losat::web_adapter::{
     blast_formatter_read_files, blastdbcmd_read_files, convert2blastmask_read_files,
-    dustmasker_read_files, segmasker_read_files, windowmasker_read_files, FileReceiver, FileStream,
-    RunFiles, PROGRAMS,
+    dustmasker_read_files, segmasker_read_files, windowmasker_read_files, CallerRun, FileReceiver,
+    FileStream, RunFiles, PROGRAMS,
 };
 
 use crate::emit::{
@@ -83,6 +83,8 @@ fn tool<'a>(words: &'a [&'a str]) -> Result<(ToolKind, &'a [&'a str]), String> {
 /// name that is not a tool that LOSAT Web runs; nothing is emitted then.
 pub fn run(words: &[&str]) -> Result<(), String> {
     let (kind, arguments) = tool(words)?;
+    // The tool's messages have a diagnostic stream of their own, as a search run's.
+    let _run = CallerRun::of_tool();
     let mut out = StreamWriter::new(STREAM_PRINTED);
     let tool_files = Arc::new(ToolFiles::for_tool(kind, arguments));
     let files = || RunFiles::receiver(tool_files.clone());

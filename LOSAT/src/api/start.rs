@@ -624,6 +624,40 @@ pub struct CallerStart {
     /// The reading of the arguments that the start's `-logfile` check made (`Opened::reading`),
     /// which the run's reader takes (`take_reading`, `web_adapter::try_parse_cli`).
     reading: Option<Reading>,
+    /// The diagnostic stream of NCBI's main thread of the run (`ncbi_exception::MainDiag`), as a
+    /// library call's (`CallStart`): the start posts to it, and the run from `enter` on.
+    diag: std::sync::Arc<crate::ncbi_exception::MainDiag>,
+}
+
+/// The calling thread runs a caller's run until this is dropped (`CallerStart::enter`,
+/// `CallerRun::of_tool`): the run's posts, and those of the pools that the thread builds, read the
+/// run's own diagnostic stream (`ncbi_exception::main_diag_failbit`), not another run's.
+pub struct CallerRun {
+    diag: std::sync::Arc<crate::ncbi_exception::MainDiag>,
+    _entered: crate::ncbi_exception::MainDiagGuard,
+}
+
+impl CallerRun {
+    fn enter(diag: std::sync::Arc<crate::ncbi_exception::MainDiag>) -> CallerRun {
+        CallerRun {
+            _entered: crate::ncbi_exception::MainDiag::enter(Some(diag.clone())),
+            diag,
+        }
+    }
+
+    /// A run of a tool, whose application start is the tool's own (`web_adapter::run_blast_formatter`
+    /// and the others): it has no `CallerStart`.
+    pub fn of_tool() -> CallerRun {
+        CallerRun::enter(Default::default())
+    }
+
+    /// The next search of the run starts, when no other search of it is under way. A run of LOSAT
+    /// Web writes formats that the command line writes in runs of their own, some of them from a
+    /// search of their own: a stream that the search before failed is whole again, as it is where
+    /// the command line's run starts.
+    pub fn next_search(&self) {
+        self.diag.renew();
+    }
 }
 
 /// The start `start`, made from the arguments `words` (after the program's name) by the caller,
@@ -644,8 +678,9 @@ pub fn begin_with<S: AsRef<OsStr> + Clone>(
     diagnostics: &mut dyn Write,
 ) -> Result<CallerStart, String> {
     use crate::blastinput::ncbi_environment::{preparse, Preparsed};
-    // A run of its own (LOSAT Web's), whose diagnostic stream never fails: LOSAT Web refuses
-    // `-in_pssm` (`ncbi_exception::main_diag_failbit`), and no call it runs reads another's.
+    // A run of its own (LOSAT Web's), with a diagnostic stream of its own from its start on.
+    let diag: std::sync::Arc<crate::ncbi_exception::MainDiag> = Default::default();
+    let _run = crate::ncbi_exception::MainDiag::enter(Some(diag.clone()));
     let follows = run_messages_follow_log(start.program());
     let program = start.program();
     let version = crate::cli::ncbi_version_request(
@@ -685,10 +720,18 @@ pub fn begin_with<S: AsRef<OsStr> + Clone>(
         log,
         target: other,
         reading: opened.reading,
+        diag,
     })
 }
 
 impl CallerStart {
+    /// The calling thread runs this run until the guard is dropped: the caller holds it from the
+    /// start to the end of the run, around the pool that the run's searches share
+    /// (`web_adapter::with_run_pool`), whose workers take the stream of the thread that builds it.
+    pub fn enter(&self) -> CallerRun {
+        CallerRun::enter(self.diag.clone())
+    }
+
     /// The error that ended the start, which ends the run, before its arguments are parsed.
     pub fn ended(&self) -> Option<&str> {
         self.ended.as_deref()

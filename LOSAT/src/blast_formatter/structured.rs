@@ -80,10 +80,10 @@ use crate::report::tabular_seqalign::GeneticCodes;
 use crate::report::tabular_seqalign::{pair_denseg, row_extent};
 use crate::seqdb::{SeqDb, SeqType};
 use crate::seqid::defline_set::{compare, MatchIndex, Sic};
-use crate::seqid::mask_handle::UnpackedAccessions;
+use crate::seqid::mask_handle::{with_handle_key, UnpackedAccessions};
 use crate::seqid::relation::{
-    asks_name_blockers, index_keys, weak_keys, AddedHandles, Finds, HandleRanks, NameBlockers,
-    OwnKeys, ScopeIndex,
+    asks_name_blockers, has_handle, index_keys, weak_keys, AddedHandles, Finds, HandleRanks,
+    NameBlockers, OwnKeys, ScopeIndex,
 };
 use crate::seqid::ParsedSeqId;
 
@@ -3560,20 +3560,13 @@ impl<'v> ScopeSources<'v> {
         own: &OwnKeys,
         id: &ParsedSeqId,
     ) -> Option<Finds> {
-        let ids_of = |at: usize| source.bioseqs[at].1.ids();
-        let blockers = self.name_blockers();
-        let added = || {
-            (source.bioseqs.iter().enumerate())
-                .flat_map(|(at, (_, bioseq))| bioseq.ids().map(move |id| (at, id)))
-        };
-        let ranks = || &*self.ranks;
         let found = (source.index).finds_added(
             (own, id),
-            blockers,
+            self.name_blockers(),
             &source.handles,
-            ranks,
-            added,
-            ids_of,
+            || &*self.ranks,
+            || source.added(),
+            |item| source.bioseqs[item].1.ids(),
         )?;
         Some(match found {
             Finds::One(at) => Finds::One(source.bioseqs[at].0),
@@ -3652,19 +3645,11 @@ impl<'v> ScopeSources<'v> {
                 bound_to += usize::from(bound);
             }
         }
-        let found = self.alike(&among, own, id);
+        let found = self.alike(&among, bound_to, own, id);
         if found.is_empty() {
             return self.whole_finds(source, own, id);
         }
-        // Of several alike, those that the scope bound a handle to.
-        let bound = found.iter().filter(|&&item| item < bound_to).count();
-        let best = if bound == 0 { found.len() } else { bound };
-        source.pick_of(
-            found[..best]
-                .iter()
-                .map(|&item| among.bioseqs[item].0)
-                .collect(),
-        )
+        source.pick_of(found.iter().map(|&item| among.bioseqs[item].0).collect())
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/priority.cpp:155-168
@@ -3680,7 +3665,7 @@ impl<'v> ScopeSources<'v> {
         own: &OwnKeys,
         id: &ParsedSeqId,
     ) -> Option<SourcePick> {
-        let found = self.alike(source, own, id);
+        let found = self.alike(source, 0, own, id);
         source.pick_of(found.iter().map(|&item| source.bioseqs[item].0).collect())
     }
 
@@ -3715,44 +3700,52 @@ impl<'v> ScopeSources<'v> {
         })
     }
 
-    /// The Bioseqs of `source` (by index, in order) among which NCBI's lookup of `id` takes one
-    /// by address, or the one it finds; none where it finds none. An exact tie: those with the
-    /// handle that finds the first added ([`Self::finds_in`]), the id's own or, of a weak match,
-    /// that Bioseq's that matches. A weak tie ([`Finds::Several`]): all that the id finds.
-    fn alike(&self, source: &SourceBioseqs<'v>, own: &OwnKeys, id: &ParsedSeqId) -> Vec<usize> {
-        let every = 0..source.bioseqs.len();
-        let at = match self.finds_in(source, own, id) {
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1437-1468
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-939
+    /// The Bioseqs of `source` (by index) among which NCBI's lookup of `id` takes one by address,
+    /// or the one it finds; none where it finds none. NCBI's walk of the handles that `id` finds
+    /// ends at one of them (`AddedHandles::walk_ends`), and the lookup takes a Bioseq that holds
+    /// that handle: of several, one that the scope bound a handle to (the first `bound` of
+    /// `source`), else any.
+    fn alike(
+        &self,
+        source: &SourceBioseqs<'v>,
+        bound: usize,
+        own: &OwnKeys,
+        id: &ParsedSeqId,
+    ) -> Vec<usize> {
+        match self.finds_in(source, own, id) {
             None => return Vec::new(),
-            Some(Finds::Several) => {
-                return every
-                    .filter(|&item| self.holds(source, source.bioseqs[item].0, own, id))
-                    .collect()
+            Some(Finds::One(at)) if !self.several_hold(source, own, id) => {
+                return vec![source.item(at).expect("a Bioseq of the data source")];
             }
-            Some(Finds::One(at)) => at,
-        };
-        let first = source.item(at).expect("a Bioseq of the data source");
-        if !self.several_hold(source, own, id) {
-            return vec![first];
+            Some(_) => {}
         }
-        let handles_of = |item: usize| source.bioseqs[item].1.ids().filter_map(ScopeHandle::of);
-        let asked = ScopeHandle::of(id);
-        let by: Vec<ScopeHandle> = if handles_of(first).any(|held| Some(&held) == asked.as_ref()) {
-            asked.into_iter().collect()
-        } else {
-            let matching: Vec<ScopeHandle> = (source.bioseqs[first].1.ids())
-                .filter(|held| compare(held, id) == Sic::Yes)
-                .filter_map(ScopeHandle::of)
-                .collect();
-            // A name that the walk matches and `compare` does not: any of its handles.
-            if matching.is_empty() {
-                handles_of(first).collect()
-            } else {
-                matching
-            }
-        };
-        every
-            .filter(|&item| item == first || handles_of(item).any(|held| by.contains(&held)))
-            .collect()
+        let ends = AddedHandles::walk_ends(
+            &source.handles,
+            id,
+            self.name_blockers(),
+            &self.ranks,
+            || source.added(),
+            |item| source.bioseqs[item].1.ids(),
+        );
+        let mut alike = Vec::new();
+        for end in ends {
+            let among = alike.len();
+            with_handle_key(end, |handle| {
+                let holds = |&item: &usize| {
+                    let mut ids = source.bioseqs[item].1.ids();
+                    ids.any(|held| has_handle(held, handle))
+                };
+                alike.extend((0..bound).filter(holds));
+                if alike.len() == among {
+                    alike.extend((bound..source.bioseqs.len()).filter(holds));
+                }
+            });
+        }
+        alike.sort_unstable();
+        alike.dedup();
+        alike
     }
 
     /// The position of object 1's query Bioseq that its data source finds for `id`: of several
@@ -3828,6 +3821,12 @@ impl<'v> SourceBioseqs<'v> {
             self.index.add(item, id);
         }
         self.bioseqs.push((at, bioseq));
+    }
+
+    /// The Seq-ids of these Bioseqs, each with its Bioseq's index, in the order added.
+    fn added(&self) -> impl Iterator<Item = (usize, &'v ParsedSeqId)> + '_ {
+        (self.bioseqs.iter().enumerate())
+            .flat_map(|(item, (_, bioseq))| bioseq.ids().map(move |id| (item, id)))
     }
 
     /// The index of the Bioseq at the position `at` of the store, if one of these.

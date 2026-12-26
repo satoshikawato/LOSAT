@@ -1551,6 +1551,74 @@ impl AddedHandles {
         let Some(text) = id.textseq() else {
             return with_other_form_handle(id, holder)?.map(Finds::One);
         };
+        // NCBI's walk of its set of these handles: one that may match (`sure` false) is walked
+        // where the set holds it, and the choice is left open where what the set holds decides it
+        // (review rv_b57 LOW-2 of line RG-KB item b5-2).
+        let (_, mut handles) = self.weak_handles(id, text, blockers, ranks, &ids_of);
+        weak_pick(&mut handles)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1437-1468
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
+    /// The held ids whose handles are those at which NCBI's walk for `id` may end
+    /// ([`AddedHandles::finds`], of the same arguments), one per handle: the id's own handle where
+    /// a Bioseq holds it, else its other form's (`other_form`), else those of [`weak_ends`]; none
+    /// where NCBI finds none. The Bioseq that NCBI takes is one of those that hold such a handle,
+    /// which a caller reads where NCBI's choice among them is not the first added
+    /// (`blast_formatter`'s copied query Bioseqs, decision D108-2). `handles` keeps the handles of
+    /// the Bioseqs `added` as in [`ScopeIndex::finds_added`].
+    pub(crate) fn walk_ends<'i, 'j, A, I>(
+        handles: &OnceCell<Self>,
+        id: &ParsedSeqId,
+        blockers: NameBlockers<'_>,
+        ranks: &HandleRanks,
+        added: impl FnOnce() -> A,
+        ids_of: impl Fn(usize) -> I,
+    ) -> Vec<&'j ParsedSeqId>
+    where
+        A: IntoIterator<Item = (usize, &'i ParsedSeqId)>,
+        I: IntoIterator<Item = &'j ParsedSeqId>,
+    {
+        let handles = handles.get_or_init(|| Self::new(added(), &ids_of));
+        let held_as = |handle: &[u8]| {
+            let item = handles.holder(hash_handle_bytes(handle), handle, &ids_of)?;
+            ids_of(item)
+                .into_iter()
+                .find(|held| has_handle(held, handle))
+        };
+        if let Some(held) = with_handle_key(id, held_as).flatten() {
+            return vec![held];
+        }
+        let Some(text) = id.textseq() else {
+            let other = with_other_form_handle(id, held_as).flatten();
+            return other.into_iter().collect();
+        };
+        let (seen, mut walked) = handles.weak_handles(id, text, blockers, ranks, &ids_of);
+        for (at, handle) in walked.iter_mut().enumerate() {
+            handle.item = at;
+        }
+        weak_ends(&mut walked)
+            .into_iter()
+            .flatten()
+            .map(|at| seen[at].1)
+            .collect()
+    }
+
+    /// Each handle of the Bioseqs that the text id `id` (its fields `text`) matches weakly, surely
+    /// or maybe (`weak_match_with` under `blockers`), once: its key with the id that showed it,
+    /// and, at the same place of the second list, the handle as NCBI's walk reads it, of its first
+    /// Bioseq and its rank in `ranks`. A key is confirmed by the handle's bytes.
+    fn weak_handles<'i, I>(
+        &self,
+        id: &ParsedSeqId,
+        text: &TextseqId,
+        blockers: NameBlockers<'_>,
+        ranks: &HandleRanks,
+        ids_of: &impl Fn(usize) -> I,
+    ) -> (Vec<(u64, &'i ParsedSeqId)>, Vec<WeakHandle>)
+    where
+        I: IntoIterator<Item = &'i ParsedSeqId>,
+    {
         let mut items: Vec<usize> = class_keys(text)
             .filter_map(|key| self.classes.get(&key))
             .flatten()
@@ -1558,8 +1626,6 @@ impl AddedHandles {
             .collect();
         items.sort_unstable();
         items.dedup();
-        // Each handle that `id` matches weakly, surely or maybe, once (a key confirmed by the
-        // handle's bytes, with the id that showed it).
         let mut seen: Vec<(u64, &'i ParsedSeqId)> = Vec::new();
         let mut handles: Vec<WeakHandle> = Vec::new();
         for item in items {
@@ -1585,10 +1651,7 @@ impl AddedHandles {
                 });
             }
         }
-        // NCBI's walk of its set of these handles: one that may match (`sure` false) is walked
-        // where the set holds it, and the choice is left open where what the set holds decides it
-        // (review rv_b57 LOW-2 of line RG-KB item b5-2).
-        weak_pick(&mut handles)
+        (seen, handles)
     }
 }
 

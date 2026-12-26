@@ -1640,6 +1640,8 @@ pub(super) fn open_search_database<'o>(
     let rps = args.rpstblastn.is_some();
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:99-174
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+    // The resolved thread count, not `-num_threads`: a negative window (a search strategy's)
+    // searches as NCBI's `-num_threads 1` (`BlastxArgs::resolve`), whose scan does not stop.
     let mt_stop = !rps
         && crate::algorithm::common::database::ncbi_mt_splits_db(
             num_threads.max(1) as usize,

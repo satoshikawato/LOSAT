@@ -36,7 +36,8 @@ use std::{
 pub use crate::cli::{exit_on_native_error, NativeError};
 
 // Parts of `run_inner` (the handlers of the query and formatting options, the set-up of the
-// options, the read of the `-subject` file, the archive of a query batch): a child module, so that it calls the private functions of this file.
+// options, the read of the `-subject` file, the archive of a query batch): a child module, so that
+// it calls the private functions of this file.
 mod run_parts;
 use run_parts::{read_subjects, ArchiveBatch, OptionHandlers, RunSetup, SubjectRead};
 // The delivery of the reader batches to the loop (`BatchTake::deliver_views`): a child module, for

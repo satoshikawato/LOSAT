@@ -1491,8 +1491,9 @@ pub struct NameRecord {
 }
 
 /// The openings of a name alone for its record (`SeqDb::read_name_records`) in this process,
-/// which a test of a call's openings counts in a child process of its own (line RG-XT item X7-2h
-/// V1: a call opens each name of its `-db` list once per search).
+/// which a test of a call's openings counts in a child process of its own: each name of a `-db`
+/// list once per opened database (line RG-XT item X7-2h V1), so once per call where the call's
+/// searches read one held database (line LIB-SESSION `Held`, `seqdb::held`).
 #[cfg(test)]
 pub(crate) static NAME_OPENINGS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
@@ -2392,8 +2393,9 @@ impl SeqDb {
     /// (BLASTN's mixer reads them for its first size before the search,
     /// `algorithm::common::database::names_total_length`) keeps the first's records. A `-db` list
     /// of several names is then not opened again: the first read's lines come again (one opening
-    /// of each name per search; line RG-XT item X7-2h V1). The database of one name meets the
-    /// errors of its walks again where a list was applied since. A read of another `name` or
+    /// of each name per opened database; line RG-XT item X7-2h V1), also for each later search
+    /// that reads a held database (`seqdb::held`). The database of one name meets the errors of
+    /// its walks again where a list was applied since. A read of another `name` or
     /// `masks` after one that ended well is LOSAT's internal error (a panic): no search does it.
     ///
     /// The read takes `&self`: NCBI's formatter makes it where the search holds its database

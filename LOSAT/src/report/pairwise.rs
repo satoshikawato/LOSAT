@@ -1798,7 +1798,8 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
                 subject_sources,
                 database,
                 true,
-                thrown_load(loads, parsed_subjects, subject).is_some(),
+                // In the scope of this query's batch (`HitLoads::thrown_in`).
+                group_thrown_load(loads, group, parsed_subjects, subject).is_some(),
                 subject,
             )
         },
@@ -2273,15 +2274,35 @@ impl<'a> DatabaseHeading<'a> {
 
 /// `x_pairwise_par::QuerySections::thrown` of a report whose subjects' loads are `loads` and whose
 /// subjects with parsed Seq-ids are `parsed`, by subject index: the exception of subject `s_idx`'s
-/// load where it throws (`HitLoads::thrown`), and whether its Seq-align id is local
-/// (`ParsedSubject::alignment_id_is_local`).
+/// load where it throws (`ScopeLoads::thrown`), and whether its Seq-align id is local
+/// (`ParsedSubject::alignment_id_is_local`). `loads` is the call's record (`HitLoads::merged`),
+/// each report's answer in a call of one query batch (BLASTN's, TBLASTX's and BLASTX's) and in
+/// TBLASTN's, whose reports find no subject as a query; in `group_thrown_load`, the call's record
+/// asked first and then the query's report's (`HitLoads::in_report`).
 fn thrown_load<'l>(
-    loads: &'l crate::report::db_subject::HitLoads,
+    loads: crate::report::db_subject::ScopeLoads<'l>,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     s_idx: u32,
 ) -> Option<(&'l crate::ncbi_exception::NcbiException, bool)> {
     let exception = loads.thrown(s_idx as usize)?;
     Some((exception, alignment_id_local(parsed, s_idx)))
+}
+
+/// `thrown_load` in the report of the query of `group` (`HitLoads::thrown_in`), for the writers
+/// whose call is of every batch (BLASTP's, psiblast's and deltablast's). A report's throw is a
+/// throw of the call (`HitLoads::thrown_in` asks the call's answer first), which is asked here
+/// (`thrown_load` of `HitLoads::merged`: its Seq-align id's answer is read only for a subject that
+/// throws, and LOSAT/tests/owner_sites.tsv counts no second call of `thrown` here) before the
+/// query is read (`group_query`, a lookup of the hits of the group's first subject): a report
+/// where no load throws reads it here for no subject (line DBID dlz-thr-f0 fix 3).
+fn group_thrown_load<'l>(
+    loads: &'l crate::report::db_subject::HitLoads,
+    group: &super::x_pairwise_par::QueryGroup<'_>,
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    s_idx: u32,
+) -> Option<(&'l crate::ncbi_exception::NcbiException, bool)> {
+    thrown_load(loads.merged(), parsed, s_idx)?;
+    thrown_load(loads.in_report(group_query(group)), parsed, s_idx)
 }
 
 /// Whether subject `s_idx` of a report whose subjects with parsed Seq-ids are `parsed` (by subject
@@ -3386,11 +3407,12 @@ fn write_subject_summary_table_with_sum_n<W: Write>(
             )
         },
         place,
+        // The call's record (`HitLoads::merged`): BLASTX's call is of one query batch.
         html.map(|((report, after), parsed, loads)| HtmlRows {
             report,
             after,
             parsed,
-            loads,
+            loads: loads.merged(),
         }),
         rows_throw,
     )
@@ -5474,11 +5496,12 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
                 )
             },
             place,
+            // In the scope of this query's batch (`HitLoads::thrown_in`).
             self.config.html_rows().map(|(report, after)| HtmlRows {
                 report,
                 after,
                 parsed,
-                loads: self.loads,
+                loads: self.loads.in_report(q_idx),
             }),
             None,
         )?;
@@ -5516,8 +5539,13 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         )
     }
 
-    fn thrown(&self, s_idx: u32) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
-        thrown_load(self.loads, self.parsed_subjects, s_idx)
+    // In the scope of the query's batch (`HitLoads::thrown_in`): BLASTP's call is of every batch.
+    fn thrown(
+        &self,
+        group: &super::x_pairwise_par::QueryGroup<'_>,
+        s_idx: u32,
+    ) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
+        group_thrown_load(self.loads, group, self.parsed_subjects, s_idx)
     }
 
     fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
@@ -6619,15 +6647,17 @@ struct HtmlRows<'a> {
     /// lines end the run (`AfterThrow::description_end`).
     after: crate::report::db_subject::AfterThrow,
     parsed: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    /// What the report's loads do at each subject, by subject (`HitLoads::thrown`).
-    loads: &'a crate::report::db_subject::HitLoads,
+    /// What the report's loads do at each subject, by subject (`ScopeLoads::thrown`): those of the
+    /// query's report (`HitLoads::in_report`) where the call is of several batches (BLASTP's,
+    /// psiblast's), else the call's record (`HitLoads::merged`).
+    loads: crate::report::db_subject::ScopeLoads<'a>,
 }
 
 impl<'a> HtmlRows<'a> {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1588-1611
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3904-3907
     /// Where the `-html` rows of the subjects `described` (in their order) end the run: the
-    /// position of the first whose load throws (`HitLoads::thrown`) and its exception, as the
+    /// position of the first whose load throws (`ScopeLoads::thrown`) and its exception, as the
     /// report's answer says (`AfterThrow::description_end`, which the model of the loads asks
     /// too): the `catch` of the row's load makes the row's link, whose `GetIDUrl` loads the
     /// subject again with the scope, and that throw leaves the report. The writer returns the
@@ -6796,11 +6826,14 @@ fn write_blastn_description_table<W: Write>(
             )
         },
         place,
+        // The call's record (`HitLoads::merged`): BLASTN's and TBLASTX's calls are of one query
+        // batch; TBLASTN refuses a found subject before its reports (open case and owner:
+        // `common::database::BatchPrefetch::prefetch_fails_among`).
         html.map(|(report, after)| HtmlRows {
             report,
             after,
             parsed,
-            loads,
+            loads: loads.merged(),
         }),
         rows_throw,
     )
@@ -7298,7 +7331,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
                     sources,
                     database,
                     gapped,
-                    self.thrown(subject).is_some(),
+                    self.thrown(group, subject).is_some(),
                     subject,
                 )
             },
@@ -7323,8 +7356,13 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         )
     }
 
-    fn thrown(&self, s_idx: u32) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
-        thrown_load(self.loads, &self.report.parsed_subjects, s_idx)
+    // The call's record (`HitLoads::merged`): the call is of one query batch.
+    fn thrown(
+        &self,
+        _group: &super::x_pairwise_par::QueryGroup<'_>,
+        s_idx: u32,
+    ) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
+        thrown_load(self.loads.merged(), &self.report.parsed_subjects, s_idx)
     }
 
     fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
@@ -8123,7 +8161,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
                     sources,
                     database,
                     false,
-                    self.thrown(subject).is_some(),
+                    self.thrown(group, subject).is_some(),
                     subject,
                 )
             },
@@ -8132,8 +8170,13 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         )
     }
 
-    fn thrown(&self, s_idx: u32) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
-        thrown_load(self.loads, &self.report.parsed_subjects, s_idx)
+    // The call's record (`HitLoads::merged`): the call is of one query batch.
+    fn thrown(
+        &self,
+        _group: &super::x_pairwise_par::QueryGroup<'_>,
+        s_idx: u32,
+    ) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
+        thrown_load(self.loads.merged(), &self.report.parsed_subjects, s_idx)
     }
 
     fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
@@ -8536,7 +8579,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
                 sources,
                 database,
                 self.report.gapped,
-                self.thrown(subject).is_some(),
+                self.thrown(group, subject).is_some(),
                 subject,
             )
         };
@@ -8563,8 +8606,15 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         Ok(())
     }
 
-    fn thrown(&self, s_idx: u32) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
-        thrown_load(self.loads, self.parsed_subjects, s_idx)
+    // The call's record (`HitLoads::merged`): TBLASTN refuses a subject that a query's scope finds
+    // before its reports (`common::database::refuse_id_of_a_query`), so no report finds one (open
+    // case and owner: `common::database::BatchPrefetch::prefetch_fails_among`).
+    fn thrown(
+        &self,
+        _group: &super::x_pairwise_par::QueryGroup<'_>,
+        s_idx: u32,
+    ) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
+        thrown_load(self.loads.merged(), self.parsed_subjects, s_idx)
     }
 
     fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
@@ -8994,7 +9044,7 @@ impl BlastxSections<'_> {
                     subject,
                     self.options.gapped,
                     group.own_hsps(s_idx),
-                    super::x_pairwise_par::QuerySections::thrown(self, s_idx).is_some(),
+                    super::x_pairwise_par::QuerySections::thrown(self, group, s_idx).is_some(),
                 )),
                 (None, Some((_, titles, _, sources, _))) => SubjectHeading::Database(
                     DatabaseHeading::Title(&titles[s_idx as usize], stored_source(sources, s_idx)),
@@ -9162,9 +9212,14 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
         Ok(())
     }
 
-    fn thrown(&self, s_idx: u32) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
+    // The call's record (`HitLoads::merged`): the call is of one query batch.
+    fn thrown(
+        &self,
+        _group: &super::x_pairwise_par::QueryGroup<'_>,
+        s_idx: u32,
+    ) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
         let parsed = self.database.map_or(&[][..], |(_, _, parsed, _, _)| parsed);
-        thrown_load(self.loads, parsed, s_idx)
+        thrown_load(self.loads.merged(), parsed, s_idx)
     }
 
     fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {

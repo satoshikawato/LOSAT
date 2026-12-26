@@ -3519,10 +3519,10 @@ Rebuilding less:
   (`blastinput::report_counts::HandlerLines`, #2014), so they are not a term of the rule; nor is the hit list size of
   formats 0 to 4, which the formats of one search share (`api::run::search_groups` groups the formats by it). XML and
   JSON (outfmt 5, 13 to 16), which cut before the PSSM and so change the next round, stay apart as before. The Web
-  adapter groups its formats by the same rule (`web_adapter::psiblast_search_cuts`), but it writes the archive only as
-  the format that the argv asks, which comes first in its search, so no Web run joins until the Web writes the archive
-  beside every search (wux3 DESIGN 5.1, STREAM_ARCHIVE). At more than one round (#2097) the archive shares round 1
-  always. At each round boundary a reads-independence check, made from the reads the PSSM makes and without a search,
+  adapter groups its formats by the same producer (`web_adapter::search_groups`) and writes the archive beside every
+  search (stream 13, STREAM_ARCHIVE), so its psiblast archive joins where this rule allows (D-M2097-2). At more than
+  one round (#2097) the archive shares round 1 always. At each round boundary a reads-independence check, made from
+  the reads the PSSM makes and without a search,
   decides whether the archive-alone run would read the same subjects and make the same PSSM; it says "same" only where
   that is proven (it errs towards "may differ"), and it does for the common databases (with and without
   `-parse_seqids`, with taxids, nr, swissprot). The check runs for every archive that shares the reads of its search's

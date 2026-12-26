@@ -375,10 +375,15 @@ fn ntso_kernel_gives_the_scalar_ports_results() {
         for (k, &b) in s.iter().enumerate() {
             packed[k / 4] |= b << (2 * (3 - k % 4));
         }
-        let qs = next(q.len() as u32) as usize;
-        let ss = (qs + s_shift + next(9) as usize)
+        let mut qs = next(q.len() as u32) as usize;
+        let mut ss = (qs + s_shift + next(9) as usize)
             .saturating_sub(q_shift)
             .min(s.len() - 8);
+        if case % 20 == 7 {
+            // a left extension that starts at the last letter of the query and crosses it all
+            qs = q.len() - super::COMPRESSION_RATIO;
+            ss = (s.len() - super::COMPRESSION_RATIO) & !3;
+        }
         let adjustment = super::COMPRESSION_RATIO - (ss % super::COMPRESSION_RATIO);
         let (mut q_length, mut s_length) = (qs + adjustment, ss + adjustment);
         if q_length > q.len() || s_length > s.len() {
@@ -453,33 +458,5 @@ fn ntso_kernel_gives_the_scalar_ports_results() {
             far > rows.x_lanes(),
             "the long pairs did not move the rows ({far})"
         );
-    }
-}
-
-// No NCBI counterpart: a query byte above 15 in the band (not a BLASTNA code) makes the kernel of
-// `utils/x_xdrop_ntso.rs` decline the call, and it leaves its rows all zero.
-#[cfg(target_arch = "x86_64")]
-#[test]
-fn ntso_kernel_declines_a_letter_above_15() {
-    use crate::utils::x_xdrop_ntso::{align, NtSoRows};
-    if !(is_x86_feature_detected!("ssse3") && is_x86_feature_detected!("sse4.1")) {
-        return;
-    }
-    let matrix = super::build_blastna_matrix(1, -2);
-    let q: Vec<u8> = (0..64).map(|i| (i % 4) as u8).collect();
-    let packed: Vec<u8> = vec![0x1B; 16];
-    let mut rows = NtSoRows::new();
-    let ok = align(
-        &mut rows, &q, &packed, 40, 40, 3, &matrix, 5, 2, 20, false, -1, 1,
-    );
-    assert!(ok.is_some());
-    for bad in [16u8, 200] {
-        let mut q2 = q.clone();
-        q2[6] = bad;
-        let got = align(
-            &mut rows, &q2, &packed, 40, 40, 3, &matrix, 5, 2, 20, false, -1, 1,
-        );
-        assert_eq!(got, None, "byte {bad}");
-        assert!(rows.x_all_zero());
     }
 }

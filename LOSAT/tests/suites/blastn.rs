@@ -14,6 +14,8 @@ mod blastn_bn_csr;
 mod blastn_bn_seed_lists;
 #[path = "../blastn_chunk_stops.rs"]
 mod blastn_chunk_stops;
+#[path = "../blastn_dp_ntso.rs"]
+mod blastn_dp_ntso;
 #[path = "../blastn_csr_qs_keep.rs"]
 mod blastn_csr_qs_keep;
 #[path = "../blastn_db_cut.rs"]

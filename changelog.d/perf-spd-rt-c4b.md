@@ -1,0 +1,1 @@
+- BLASTN: the first gapped extension of each hit in `blastn`, `blastn-short`, `rmblastn` and `dc-megablast` searches runs on a leaner vector loop on x86-64, so searches with many hits take less time (`LOSAT_X_DPNTSO`, on by default); the reports do not change.

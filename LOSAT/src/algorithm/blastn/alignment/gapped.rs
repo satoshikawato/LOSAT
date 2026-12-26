@@ -952,8 +952,8 @@ fn blast_align_packed_nucl_with_scratch(
     // that does not fit the lanes returns None and runs the scalar path. The xstats counters
     // only count work.
     // No NCBI counterpart (LOSAT_X_DPNTSO): the score-only kernel of this loop alone
-    // (`utils/x_xdrop_ntso.rs`): the 16-lane blocks of the 8-bit kernel below without its
-    // per-call setup. A call it cannot hold (None) runs the dispatch below.
+    // (`utils/x_xdrop_ntso.rs`): the blocks of the 8-bit kernel below without its per-call
+    // and per-row setup. A call it cannot hold (None) runs the dispatch below.
     #[cfg(target_arch = "x86_64")]
     {
         let level = crate::utils::x_xdrop_ntso::level();

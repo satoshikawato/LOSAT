@@ -476,6 +476,7 @@ export LOSAT_X_DPEDGE=1
 export LOSAT_X_DPEMASK=1
 export LOSAT_X_DPNEON2=1
 export LOSAT_X_DPNIBBLE=1
+export LOSAT_X_DPNTSO=1
 export LOSAT_X_DUSTREG=1
 export LOSAT_X_FOLDLEAN=1
 export LOSAT_X_GREEDYROWFUSE=1
@@ -924,6 +925,18 @@ Same values, faster computation:
   (8; user x0.838), 4 threads x0.985 (6); D. melanogaster cDNAs x genome `-db` dc-megablast 16 threads
   x1.011 (4 pairs, 0.993-1.015; user x1.000, instructions x0.9995); blastp sp4 `-subject` x1.000 (6),
   yeast `-db` x1.001 (4); user-space instructions x0.970-0.9995 in every cell.
+- `LOSAT_X_DPNTSO=1` (x86-64 with SSSE3 and SSE4.1, speed; in the strict set from the pull request that
+  added it, 2026-12-26; `=0` returns to `xdrop_align`'s kernels) blastn's preliminary gapped stage
+  runs the score-only extension of a packed subject (`s_BlastAlignPackedNucl`) on its own 8-bit
+  kernel (`utils/x_xdrop_ntso.rs`) in every task that extends by dynamic programming (blastn,
+  blastn-short, rmblastn, dc-megablast). The shared kernel sets up for tracebacks, fences and any
+  alphabet: it copies the query letters, keeps two H rows and clears its buffers around each call,
+  and one hit of this stage is two calls of a few dozen rows. This one updates one H row in place, loads the letters
+  from the query, and leaves every lane outside the band 0, so nothing is cleared. The lanes compute
+  the same values (the argument is at the head of the file); a unit test compares it with the scalar
+  NCBI loop on both instances (SSE4.1, AVX2), and `tests/blastn_dp_ntso.rs` compares whole reports
+  with `=0`. `LOSAT_X_STATS=1` prints `[X_STATS] DPNTSO calls= declined=` (calls it ran, calls it
+  handed to `xdrop_align` because the 8-bit lanes cannot hold their X-drop or gap costs).
 - `LOSAT_X_DPNIBBLE=1` (every program's vector X-drop traceback, memory; in the strict set from the
   pull request that added it, 2026-10-24; from 2026-11-03 (the fold of line SF S3 family dp-trace) to
   2026-11-06 (line EB P2', next entry) it also governed the pool of long traces, folded from `LOSAT_X_DPTRACEPOOL` (entry below): a trace past the four-bit

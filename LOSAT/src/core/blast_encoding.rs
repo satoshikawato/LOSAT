@@ -57,6 +57,16 @@ const IUPACNA_TO_BLASTNA_FULL: [u8; 256] = {
     table
 };
 
+// No NCBI counterpart: every code written by the encoders below is one of the 16 BLASTNA codes
+// (`utils/x_xdrop_ntso.rs` looks a query letter up in tables of 16 scores without a test).
+const _: () = {
+    let mut i = 0usize;
+    while i < 256 {
+        assert!(IUPACNA_TO_BLASTNA_FULL[i] < 16);
+        i += 1;
+    }
+};
+
 /// Encode an ASCII sequence to BLASTNA (IUPAC) codes (one base per byte).
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_encoding.c:85-93
 pub fn encode_iupac_to_blastna(seq: &[u8]) -> Vec<u8> {

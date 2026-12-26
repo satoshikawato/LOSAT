@@ -20,7 +20,7 @@ use super::traceback_finish::TracebackCtx;
 use super::{
     adjust_blastn_offsets, calculate_blastn_context_statistics, encode_iupac_to_blastna,
     traceback_list, ungapped, x_blastna_into_pool, BlastnHsp, BlastnSubjectRef, BlastnTiming,
-    ContextKarlin, FastaRecord, GapAlignScratch, PrelimHit, QueryContext, SubjectCtx, SubjectHits,
+    ContextKarlin, GapAlignScratch, PrelimHit, QueryContext, SubjectCtx, SubjectHits,
     SubjectScratch,
 };
 use crate::algorithm::blastn::alignment::gapped::BlastnaMatrix;
@@ -58,12 +58,11 @@ pub(super) struct TraceBatch<'a> {
     pub(super) query_concat_length: usize,
     pub(super) search_karlin_ref: &'a Vec<ContextKarlin>,
     pub(super) round_down_evalue_score: bool,
-    /// The queries and their contexts (as `PrelimBatch` holds them), each context's effective
+    /// The queries' contexts (as `PrelimBatch` holds them), each context's effective
     /// search space, cutoff and hit-saving cutoff (`batch_setup::batch_cutoffs`: the setup's; in
     /// an `-ungapped` search, which has no traceback, the preliminary stage's, `PrelimBatch`'s; in
     /// `special_subject`'s copy the subject's own cutoffs), and the LOSAT_TIMING counters (`None`
     /// when timing is off).
-    pub(super) queries: &'a [FastaRecord],
     pub(super) query_contexts: &'a [QueryContext],
     pub(super) query_eff_searchsp: &'a Vec<i64>,
     pub(super) cutoff_scores: &'a Vec<i32>,
@@ -155,7 +154,6 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
         debug_mode,
         blastn_debug,
         blastn_trace_enabled,
-        queries,
         query_contexts,
         query_eff_searchsp,
         cutoff_scores,
@@ -292,7 +290,6 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
             &trace_schedule,
             &traceback_list::TraceDrive {
                 x_qgroup_batch,
-                queries,
                 query_concat_length,
                 s_len_full,
             },

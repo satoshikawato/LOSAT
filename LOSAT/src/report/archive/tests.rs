@@ -835,6 +835,7 @@ fn the_posts_of_an_archive_s_replaced_bytes_are_dropped_after_it_or_kept_where_i
         title: b"q1 bad x\x81y title",
         letters: b"ACGTACGTACGT",
         protein: false,
+        hist: false,
     }];
     let batch = BatchArchive {
         request: writer::RequestInputs {
@@ -950,6 +951,7 @@ fn deltablast_pssm_round_keeps_saved_messages_and_posts_without_reset() {
         title: b"q1 bad x\x81y title",
         letters: b"ACDEFGHIKLMNPQRSTVWY",
         protein: true,
+        hist: false,
     }];
     let make_batch = |number: i32, takes_messages: bool| BatchArchive {
         request: writer::RequestInputs {
@@ -1086,6 +1088,7 @@ fn write_archive_restores_messages_on_site_and_pieces_errors() {
         title: b"q1 bad x\x81y title",
         letters: b"ACGTACGTACGT",
         protein: false,
+        hist: false,
     }];
     let batch = BatchArchive {
         request: writer::RequestInputs {

@@ -4035,18 +4035,18 @@ fn own_record(
 /// where such a report shows the found query apart from the sequence itself, until the call writes
 /// each format's own finds; `earlier_batch_refusal`). A walk of formats that keep one batch's
 /// scope alone (`one_batch`: none is outfmt 5, `FoundWriters::keeps_run_scope`; asked only for a
-/// find of a later batch's query or of several queries, and in a walk alone below of an earlier
-/// batch's) finds what the reporting batch's scope finds, as their command lines alone: no later
-/// batch's query, which only outfmt 5's scope of the run holds, but a query that the later one
-/// hides there (`QueryScopes::batch_of_seq_align_find`; review RV2H-1 B2-1), and of several queries
-/// of the run, the batch's one query, or its several, else nothing, as the display id's lookup
-/// finds (`FoundShown::note_described`; review RV2H-2 N2). Where the walk's notes do not hold the
-/// batch's span (`run.known`), a find of several queries stays the run's (`BatchOfFind::Untold`). A
-/// walk of each format as its command line alone (`alone`, `FoundWriters::alone`) looks an earlier
-/// batch's query up so too: what the reporting batch's scope finds, which does not hold that query;
-/// and every walk of those formats takes the find of the batch that such a query hides (`hidden`,
-/// [`hidden_find_of_the_batch`]). Any other earlier batch's query stays the find, which `check`
-/// passes where it is the sequence's own record (`own_record_of_another_batch`).
+/// find of another batch's query or of several queries) finds what the reporting batch's scope
+/// finds, as their command lines alone: no later batch's query, which only outfmt 5's scope of the
+/// run holds, but a query that the later one hides there (`QueryScopes::batch_of_seq_align_find`;
+/// review RV2H-1 B2-1), and of several queries of the run, the batch's one query, or its several,
+/// else nothing, as the display id's lookup finds (`FoundShown::note_described`; review RV2H-2
+/// N2). Where the walk's notes do not hold the batch's span (`run.known`), a find of several
+/// queries stays the run's (`BatchOfFind::Untold`). A walk of each format as its command line
+/// alone (`alone`, `FoundWriters::alone`) looks an earlier batch's query up so too: what the
+/// reporting batch's scope finds, which does not hold that query; and every walk of those formats
+/// takes the find of the batch that such a query hides (`hidden`, [`hidden_find_of_the_batch`]).
+/// Any other earlier batch's query stays the find, which `check` passes where it is the sequence's
+/// own record (`own_record_of_another_batch`).
 fn seq_align_find(
     seen: &mut FoundShown,
     scopes: &crate::blastinput::query_batch::QueryScopes,

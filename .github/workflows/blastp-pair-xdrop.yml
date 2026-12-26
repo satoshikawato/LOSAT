@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        panel: [early, quick]
+        panel: [pilot, small, diag, check, time0, time1, time2, time3, time4, bfast, mem, mema, q2, d2, both, one, many, wide, initial]
     timeout-minutes: 65
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -36,7 +36,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 51931960195
+          run-id: 51932661541
           pattern: cli-*
           merge-multiple: true
           path: bin

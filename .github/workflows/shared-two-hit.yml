@@ -16,146 +16,42 @@ env:
   CARGO_TERM_COLOR: never
   BLAST_USAGE_REPORT: 'false'
 jobs:
-  build:
-    if: "!contains(github.event.head_commit.message, '[isolated]')"
-    runs-on: ubuntu-22.04
-    timeout-minutes: 35
+  paired:
+    if: contains(github.event.head_commit.message, '[paired-arm]')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 115
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 8
+          fetch-depth: 12
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
           toolchain: 1.92.0
       - run: |
-          cd LOSAT
+          set -euo pipefail
+          lscpu | head -26
           rustc -Vv
+          cd LOSAT
           cargo build --release --locked --bin losat
           cp target/release/losat ../newbin
-          sha256sum ../newbin
-      - uses: actions/upload-artifact@v4
-        with:
-          name: newbin
-          path: newbin
-          retention-days: 5
-      - uses: actions/download-artifact@v4
-        id: baseline
-        continue-on-error: true
-        with:
-          github-token: ${{ github.token }}
-          run-id: 51892771910
-          name: devbin
-      - if: steps.baseline.outcome != 'success'
-        run: |
-          git restore --source=f99197f51284984ddf2a02e3b1b6c914ca8bd052 -- LOSAT/src
-          cd LOSAT
+          git restore --source=f99197f51284984ddf2a02e3b1b6c914ca8bd052 -- src
           touch src/algorithm/blastp/blast_engine.rs
           cargo build --release --locked --bin losat
           cp target/release/losat ../devbin
-      - uses: actions/upload-artifact@v4
-        with:
-          name: devbin
-          path: devbin
-          retention-days: 5
-      - name: First measurements on the build host
-        run: |
-          chmod +x devbin newbin
-          sha256sum devbin newbin
-          python3 -u shared_probe/bench.py --suite scale --only 0,1,2,3 --reps 5
-  experiments:
-    needs: build
-    runs-on: ubuntu-22.04
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      max-parallel: 8
-      matrix:
-        include: [{"label": "pilot", "args": "--suite pilot --reps 5"}, {"label": "check", "args": "--suite test"}, {"label": "limits", "args": "--suite limits"}, {"label": "extra", "args": "--suite extra"}, {"label": "panels", "args": "--suite panels"}, {"label": "scale0", "args": "--suite scale --shard 0 --shards 2 --reps 5"}, {"label": "scale1", "args": "--suite scale --shard 1 --shards 2 --reps 5"}, {"label": "larger", "args": "--suite large --only 0,1 --reps 2"}, {"label": "large-db", "args": "--suite large --only 2,3 --reps 0 --modes dev,auto,force"}, {"label": "large-both", "args": "--suite large --only 4,5 --reps 0 --modes dev,auto,force"}, {"label": "max-near", "args": "--suite giant --only 0 --reps 0 --modes dev,auto,force"}, {"label": "max-diverse", "args": "--suite giant --only 1 --reps 0 --modes dev,auto"}]
-    name: ${{ matrix.label }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            shared_probe
-            LOSAT/tests/fasta
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: '*bin'
-          merge-multiple: true
+          sha256sum ../devbin ../newbin
       - run: |
-          chmod +x devbin newbin
-          if [[ "${{ matrix.label }}" == "check" || "${{ matrix.label }}" == "limits" ]]; then
-            f=ncbi-blast-2.17.0+-x64-linux.tar.gz
-            curl --retry 3 -fsSL "https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/2.17.0/$f" -o "$f"
-            echo "3888112d8207831aa47371d93583c601f058f88b5db22dc782438b039a3a411b  $f" | sha256sum -c -
-            tar xzf "$f" ncbi-blast-2.17.0+/bin/blastp ncbi-blast-2.17.0+/bin/makeblastdb
-            echo "$PWD/ncbi-blast-2.17.0+/bin" >> "$GITHUB_PATH"
-          fi
-          lscpu | head -26
-          cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max || true
-      - run: python3 -u shared_probe/bench.py ${{ matrix.args }} --trace-dir traces | tee results.log
-        shell: bash
+          set -euo pipefail
+          python3 -u shared_probe/bench.py --suite scale --only 0,1,2,3,4,5,6,7,14,15,16,17 --reps 5 | tee results.log
+          python3 -u shared_probe/bench.py --suite test --trace-dir traces | tee -a results.log
+          python3 -u shared_probe/bench.py --suite panels --reps 5 | tee -a results.log
+          python3 -u shared_probe/bench.py --suite scale --only 18,19,20,21,22,23,24,25,26,27,28,29 --reps 2 --budget 2600 | tee -a results.log
+          python3 -u shared_probe/bench.py --suite extra --reps 2 --budget 900 | tee -a results.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: results-${{ matrix.label }}
+          name: arm-measurements
           path: |
             results.log
             traces/
           retention-days: 7
-
-  isolated:
-    if: contains(github.event.head_commit.message, '[isolated]')
-    runs-on: ubuntu-slim
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {label: pilot, ref: f72e3cf1cad7044d3c224d75d13d6c799e556520}
-          - {label: reference, ref: f99197f51284984ddf2a02e3b1b6c914ca8bd052}
-          - {label: optimized, ref: 1144bdee130f44e41cca163b0c57dc1564454a2f}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          ref: ${{ matrix.ref }}
-          sparse-checkout: |
-            LOSAT/src
-            LOSAT/build
-            LOSAT/tests/fixtures/wording
-            LOSAT/examples
-            LOSAT/tests/fasta
-            LOSAT/tests/db_search/delta
-      - name: Install Rust 1.92
-        shell: bash
-        run: |
-          set -eu
-          if ! command -v gcc >/dev/null; then
-            sudo apt-get update -qq
-            sudo apt-get install -y gcc libc6-dev
-          fi
-          prefix="$RUNNER_TEMP/offline"
-          for component in cargo rust-std rustc; do
-            file="$component-1.92.0-x86_64-unknown-linux-gnu.tar.xz"
-            url=https://static.rust-lang.org/dist/$file
-            curl --retry 2 -fsSL "$url" -o "$file"
-            curl --retry 2 -fsSL "$url.sha256" | awk '{print $1 "  " file}' file="$file" | sha256sum -c -
-            tar xf "$file"
-            bash "${file%.tar.xz}/install.sh" --prefix="$prefix" --disable-ldconfig
-          done
-          echo "$prefix/bin" >> "$GITHUB_PATH"
-      - run: |
-          cd LOSAT
-          git rev-parse HEAD
-          rustc -Vv
-          cargo build --locked --release -j1 --bin losat
-          cp target/release/losat ../${{ matrix.label }}
-          sha256sum ../${{ matrix.label }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.label }}
-          path: ${{ matrix.label }}
-          retention-days: 3

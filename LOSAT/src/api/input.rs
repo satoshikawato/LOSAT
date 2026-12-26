@@ -624,9 +624,11 @@ impl QueryError {
     /// their diagnostics (tblastx with `-logfile`: to that file) before the error
     /// ([`search_error`](Self::search_error)), after the messages of the records of that batch.
     /// The error of [`run_collect_written`](super::run_collect_written) holds them the same way
-    /// (`Failed::diagnostics`), and [`run_batches_written`](super::run_batches_written)'s batches
-    /// in `Batches::failed_diagnostics`; [`run_collect`](super::run_collect) and
-    /// [`run_batches`](super::run_batches) return the error alone.
+    /// (`Failed::diagnostics`), and the batch that fails leaves them in
+    /// [`Batches::failed_diagnostics`](super::Batches::failed_diagnostics), of
+    /// [`run_batches`](super::run_batches) as of
+    /// [`run_batches_written`](super::run_batches_written); [`run_collect`](super::run_collect)
+    /// returns the error alone.
     pub fn warnings(&self) -> &[u8] {
         &self.warnings
     }

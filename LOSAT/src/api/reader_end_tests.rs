@@ -1032,11 +1032,11 @@ fn a_query_that_two_readings_refuse_ends_the_search_in_its_batch() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:140-152
-// Line LIB-API item search-read: the reader's error on a query record after a batch, read once
-// (`read_input_records`), is the error that each search of the records meets in that record's
-// batch (`QueryError::search_error`: kind and bytes, after the reports of the batches before), and
-// the reader's messages about the record that it wrote before the error (`QueryError::warnings`,
-// here NCBI's two warnings of a gap line without a size) are the last bytes the search writes to
+// The reader's error on a query record after a batch, read once (`read_input_records`), is the
+// error that each search of the records meets in that record's batch (`QueryError::search_error`:
+// kind and bytes, after the reports of the batches before), and the reader's messages about the
+// record that it wrote before the error (`QueryError::warnings`, here NCBI's two warnings of the
+// gap line `>?x`, which has no size and no `[key=value]`) are the last bytes the search writes to
 // its diagnostics; `read_inputs` fails with `Error::Input` of the message instead.
 #[test]
 fn a_query_errors_search_error_and_warnings_are_the_searchs() {

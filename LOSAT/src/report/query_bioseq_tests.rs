@@ -2434,36 +2434,32 @@ fn a_holder_is_written_where_every_report_writes_it_as_the_subject() {
     for fields in [&stitle, &sallseqid, &sallacc] {
         assert!(effect(Program::Blastn, table(fields), &held, alike).is_some());
     }
-    // The names of every line's taxid, and the organism report's lines: the first lines' taxid is
-    // the same.
-    let own = db_record(&[("lcl|a", "own", Some(9))]);
-    let taxid_effect = |writer: FoundWriter<'_>, taxid, taxdb| {
-        let lines = [("lcl|b", "other", Some(9)), ("lcl|a", "own", Some(taxid))];
-        let held = ParsedSubject::shown_by(&db_record(&lines), 1, &own).unwrap();
+    // Titles that are the sequence's own (review RV_R3FM M1), but for `salltitles` of more lines;
+    // a query's record writes `N/A`.
+    let titled = |titles: &[(&str, &str)]| {
+        let lines: Vec<_> = titles
+            .iter()
+            .map(|&(id, title)| (id, title, None))
+            .collect();
+        db_record(&lines)
+    };
+    let one = titled(&[("lcl|a", "same")]);
+    let two = titled(&[("lcl|b", "same"), ("lcl|a", "same")]);
+    let two = ParsedSubject::shown_by(&two, 1, &one).unwrap();
+    let title_effect = |fields: &crate::report::tabular::TabularSpec, held| {
         FoundWriters {
             program: Program::Blastn,
-            writers: vec![writer],
+            writers: vec![table(fields)],
             search_reads: SearchReads::None,
             finds: WrittenFinds::All,
             alone: false,
             split: false,
         }
-        .held_effect((&own, &held), (false, taxdb, false, false), &|| alike)
-        .is_some()
+        .held_effect((&one, held), (false, false, false, false), &|| alike)
     };
-    let names = spec("6 qseqid sscinames");
-    for (taxid, taxdb, named, listed) in [
-        (10, true, true, true),
-        (9, true, false, true),
-        (10, false, false, false),
-    ] {
-        assert_eq!(taxid_effect(table(&names), taxid, taxdb), named, "{taxid}");
-        assert_eq!(
-            taxid_effect(FoundWriter::TaxReport, taxid, taxdb),
-            listed,
-            "{taxid}"
-        );
-    }
+    assert_eq!(title_effect(&stitle, &two), None);
+    assert!(title_effect(&spec("6 qseqid salltitles"), &two).is_some());
+    assert_eq!(title_effect(&spec("6 qseqid staxids"), &two), None);
     // Of a record of one line of the same accession (`pir||AB12` for `pir|AB12|`: `AB12` for both)
     // `sallacc` is the same and `sallseqid` not; SAM lists it as another subject with `SR`.
     let sam = |reference| FoundWriter::Sam {

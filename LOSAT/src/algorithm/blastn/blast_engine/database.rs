@@ -2957,11 +2957,20 @@ pub(super) fn reported_subjects(
         (&loads.held_loads(0..hit_lists.len()), walk),
         (gapped, format, seen),
     );
-    let run_walk_refusal = run_loads.and_then(|run| {
-        shared::RunWalkRefusal::of((&database.db, database.program), &loads, &run, |ordinal| {
-            titled_parsed(titles, ordinal)
-        })
-    });
+    let db = &database.db;
+    // The lookups that the batches' loads meet (`shared::PrefetchLookups`): the checks follow
+    // the batches' prefetches, each subject's those before the prefetch of its batch.
+    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
+    // The holders whose records the writers write for subjects (`shared::ShownHolders`); the rows
+    // read a shorter holder's letters to its end (`pairwise::context_rows_into`).
+    let holders = shared::ShownHolders::new(
+        db,
+        (crate::blastinput::app::Program::Blastn, Some(writers)),
+        database.program,
+        lookups,
+    );
+    let (loads, run_walk_refusal) =
+        holders.settled(loads, run_loads, |ordinal| titled_parsed(titles, ordinal));
     // How the scopes of the queries that report each subject find a query for it (by ordinal id;
     // `FoundFrom::scope_finds`).
     let seen_all: std::collections::HashMap<u32, crate::report::query_bioseq::ScopeFinds> =
@@ -3031,18 +3040,6 @@ pub(super) fn reported_subjects(
     // Whether `taxdb.bti` is on the search path, looked up at the first sequence with parsed
     // Seq-ids that outfmt 0 shows.
     let taxdb_found = std::sync::OnceLock::new();
-    let db = &database.db;
-    // The lookups that the batches' loads meet (`shared::PrefetchLookups`): the checks follow
-    // the batches' prefetches, each subject's those before the prefetch of its batch.
-    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
-    // The holders whose records the writers write for subjects (`shared::ShownHolders`); the rows
-    // read a shorter holder's letters to its end (`pairwise::context_rows_into`).
-    let holders = shared::ShownHolders::new(
-        db,
-        (crate::blastinput::app::Program::Blastn, Some(writers)),
-        database.program,
-        lookups,
-    );
     // The parts of the subjects, by rank, that the reports read of their holders.
     let holder_parts = std::sync::OnceLock::<Vec<shared::LoadedParts>>::new();
     let record = |&ordinal: &u32| -> Result<Reported> {

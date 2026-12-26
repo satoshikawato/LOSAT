@@ -1569,11 +1569,17 @@ pub(crate) fn reported_subjects(
     } else {
         drop(walk);
     }
-    let run_walk_refusal = run_loads.and_then(|run| {
-        shared::RunWalkRefusal::of((&database.db, database.program), &loads, &run, |ordinal| {
-            titled_parsed(titles, ordinal)
-        })
-    });
+    // The lookups that the batches' loads meet (`shared::PrefetchLookups`).
+    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
+    // The holders whose records the writers write for subjects (`shared::ShownHolders`).
+    let holders = shared::ShownHolders::new(
+        &database.db,
+        (crate::blastinput::app::Program::Tblastx, Some(writers)),
+        database.program,
+        lookups,
+    );
+    let (loads, run_walk_refusal) =
+        holders.settled(loads, run_loads, |ordinal| titled_parsed(titles, ordinal));
     // How the scopes of the queries that report each subject find a query for it (by ordinal id;
     // `FoundFrom::scope_finds`).
     let seen_all: std::collections::HashMap<u32, crate::report::query_bioseq::ScopeFinds> =
@@ -1611,15 +1617,6 @@ pub(crate) fn reported_subjects(
     let mut reaches = None;
     let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
     let mut sources = Vec::new();
-    // The holders whose records the writers write for subjects (`shared::ShownHolders`).
-    // The lookups that the batches' loads meet (`shared::PrefetchLookups`).
-    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
-    let holders = shared::ShownHolders::new(
-        &database.db,
-        (crate::blastinput::app::Program::Tblastx, Some(writers)),
-        database.program,
-        lookups,
-    );
     // Whether a report reads the aligned strings (`shared::LoadedParts`), and the parts of the
     // subjects, by rank, that the reports read of their holders.
     let strings = writers.reads_aligned_rows();

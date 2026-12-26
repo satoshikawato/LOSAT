@@ -12,7 +12,8 @@
 use super::blastp::{command_line_error, drawn_protein};
 use super::lib_child_support;
 use super::support::{
-    assert_formats_as_alone, assert_formats_as_alone_with, search_refusing, temp_path, TempFasta,
+    assert_formats_as_alone, assert_formats_as_alone_with, assert_owned_formats_as_alone,
+    search_refusing, temp_path, TempFasta,
 };
 use crate::api::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_tblastn, run_local_tblastx,
@@ -1210,8 +1211,7 @@ const HOLDER_TABLE: &str = "6 qseqid sseqid slen stitle";
 
 /// Outfmt 5 and the table `HOLDER_TABLE` of the command line `argv` (`program`), whose own scopes
 /// show other records for one sequence: each alone writes NCBI's bytes, which hold `xml` and
-/// `table`. BLASTP, which makes each format's loads apart, writes the call of both as alone; the
-/// programs that make a call's loads once refuse it.
+/// `table`, and the call of both writes each as alone (`assert_each_beside_outfmt_5`).
 fn assert_apart_beside_outfmt_5(program: &str, argv: &[&str], xml: &str, table: &str) {
     for (outfmt, text) in [("5", xml), (HOLDER_TABLE, table)] {
         let (alone, sinks, _) = search_refusing(argv, &[(outfmt, false)]);
@@ -1223,17 +1223,33 @@ fn assert_apart_beside_outfmt_5(program: &str, argv: &[&str], xml: &str, table: 
         let report = String::from_utf8_lossy(&sinks[0]);
         assert!(report.contains(text), "{program}: {text}: {report}");
     }
-    for formats in [["5", HOLDER_TABLE], [HOLDER_TABLE, "5"]] {
-        let formats = formats.map(|outfmt| (outfmt, false));
-        if program == "blastp" {
-            assert_formats_as_alone(argv, &formats);
-            continue;
-        }
-        let refusal = search_refusing(argv, &formats).0.expect_err(program);
-        assert!(
-            refusal.contains("in outfmt 5 beside a format whose scope holds one query batch"),
-            "{program}: {refusal}"
-        );
+    assert_each_beside_outfmt_5(argv, HOLDER_TABLE);
+    // BLASTP makes each format's loads apart; the programs of one walk give outfmt 5, or a call
+    // whose own loads they do not know, to the formats' runs alone (`api::alone`), without which
+    // they write nothing else.
+    if program == "blastp" {
+        return;
+    }
+    let (call, sinks, refused) = search_refusing(argv, &[("5", true), (HOLDER_TABLE, true)]);
+    if call.is_ok() {
+        let refusal = refused[0].as_deref().unwrap_or("outfmt 5 is not refused");
+        let why = "outfmt 5 beside a format whose scope holds one query batch";
+        assert!(refusal.contains(why), "{program}: {refusal}");
+        let alone = search_refusing(argv, &[(HOLDER_TABLE, false)]).1;
+        assert!(refused[1].is_some() || sinks[1] == alone[0], "{program}");
+    }
+}
+
+/// A call of outfmt 5 and `other`, in either order, through the owner of the formats' runs alone
+/// (`ReportOutputs::search_formats_alone`, as the library's and LOSAT Web's calls): each as its
+/// command line alone, its error where that fails.
+fn assert_each_beside_outfmt_5(argv: &[&str], other: &str) {
+    let fails = search_refusing(argv, &[(other, false)]).0.is_err();
+    for formats in [
+        [("5", false), (other, fails)],
+        [(other, fails), ("5", false)],
+    ] {
+        assert_owned_formats_as_alone(argv, &formats);
     }
 }
 
@@ -1321,10 +1337,12 @@ fn a_record_of_an_earlier_batch_is_kept_in_outfmt_5s_scope_alone() {
 }
 
 // Line RG-XT item X7-2g-R3, review RV_R3FM M1 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`, `m1.py` of
-// `h/lead138/RVR3FM/probe`): the same search beside formats that write nothing of the difference (the
-// Seq-align's id, the scores, the length and the letters, which both records have): the call writes
-// each format's bytes. Where a field shows the other record (`stitle`: `nine`; `sallseqid`), it is
-// refused. `-parse_deflines` changes nothing: no query has an id of a sequence.
+// `h/lead138/RVR3FM/probe`): the same search with formats that write nothing of the difference (the
+// Seq-align's id, the scores, the length and the letters, which both records have). One search
+// writes the call of outfmt 5 and such a format, the call of two of them and TBLASTX's tables,
+// which LOSAT refused; the two queries have the same letters, so the same rows. Where a field shows
+// the other record (`stitle`: `nine`; `sallseqid`) and beside outfmt 0, each format is its command
+// line's. `-parse_deflines` changes nothing: no query has an id of a sequence.
 #[test]
 fn a_record_that_no_other_format_shows_apart_is_written_beside_outfmt_5() {
     let test = "a_record_that_no_other_format_shows_apart_is_written_beside_outfmt_5";
@@ -1349,8 +1367,6 @@ fn a_record_that_no_other_format_shows_apart_is_written_beside_outfmt_5() {
                 ("lcl|q2 plain", whole.clone()),
             ];
             one_query_batches(program, &queries, &databases, &[], |argv| {
-                let (alone, xml, _) = search_refusing(argv, &[("5", false)]);
-                assert_eq!(alone, Ok(()), "{program}: outfmt 5 alone");
                 let mut written = vec![
                     "6",
                     "7",
@@ -1360,46 +1376,119 @@ fn a_record_that_no_other_format_shows_apart_is_written_beside_outfmt_5() {
                     "6 qseqid saccver evalue",
                     "6 qseqid sseqid slen",
                 ];
-                let mut refused = vec!["6 qseqid sallseqid"];
+                let mut apart = vec!["6 qseqid sallseqid", "0"];
                 if titles == one_title {
                     written.push("6 qseqid sseqid stitle");
                 } else {
-                    refused.push("6 qseqid sseqid stitle");
+                    apart.push("6 qseqid sseqid stitle");
                 }
                 for outfmt in written {
                     let (alone, bytes, _) = search_refusing(argv, &[(outfmt, false)]);
-                    for formats in [["5", outfmt], [outfmt, "5"]] {
-                        let of_xml = usize::from(formats[1] == "5");
-                        let formats = formats.map(|outfmt| (outfmt, false));
-                        let (both, sinks, _) = search_refusing(argv, &formats);
-                        assert_eq!(both, Ok(()), "{program}: 5 and {outfmt}");
-                        assert_eq!(sinks[of_xml], xml[0], "{program}: outfmt 5");
-                        let table = String::from_utf8_lossy(&sinks[1 - of_xml]);
-                        if alone.is_ok() {
-                            assert_eq!(table, String::from_utf8_lossy(&bytes[0]), "{program}");
-                        }
-                        // The two queries have the same letters, so the same rows.
-                        if outfmt != "18" {
-                            let rows = |query: &str| -> Vec<&str> {
-                                (table.lines())
-                                    .filter_map(|row| row.strip_prefix(query))
-                                    .collect()
-                            };
-                            assert!(!rows("q1").is_empty(), "{program}: {outfmt}: {table}");
-                            assert_eq!(rows("q1"), rows("q2"), "{program}: {outfmt}");
-                        }
+                    assert_eq!(alone, Ok(()), "{program}: {outfmt} alone");
+                    let table = String::from_utf8_lossy(&bytes[0]);
+                    let rows = |query: &str| -> Vec<&str> {
+                        (table.lines())
+                            .filter_map(|row| row.strip_prefix(query))
+                            .collect()
+                    };
+                    if outfmt != "18" {
+                        assert!(!rows("q1").is_empty(), "{program}: {outfmt}: {table}");
+                        assert_eq!(rows("q1"), rows("q2"), "{program}: {outfmt}");
+                    }
+                    for formats in [["5", outfmt], [outfmt, "5"], [outfmt, "7"]] {
+                        assert_formats_as_alone(argv, &formats.map(|outfmt| (outfmt, false)));
                     }
                 }
-                for outfmt in refused {
-                    for formats in [["5", outfmt], [outfmt, "5"]] {
-                        let formats = formats.map(|outfmt| (outfmt, false));
-                        let refusal = search_refusing(argv, &formats).0.expect_err(program);
-                        let why = "in outfmt 5 beside a format whose scope holds one query batch";
-                        assert!(refusal.contains(why), "{program}: {outfmt}: {refusal}");
-                    }
+                for outfmt in apart {
+                    assert_each_beside_outfmt_5(argv, outfmt);
                 }
             });
         }
+    }
+}
+
+// Line RG-XT item X7-2g-R3, review RV_R3FM N1 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`, `big.py` of
+// `h/lead138/RVR3FM/probe`, 12 sequences of three databases, two of them merged): NCBI's object
+// manager keeps ten blobs, so a sequence loaded again registers its ids again, and LOSAT does not
+// know which record the scope of a later batch gives for an id. Every one writes the same rows, so
+// the call beside outfmt 5, and the table alone, are written from one search.
+#[test]
+fn a_record_whose_order_is_not_known_is_written_where_no_format_shows_it_apart() {
+    let test = "a_record_whose_order_is_not_known_is_written_where_no_format_shows_it_apart";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let letters: Vec<Vec<u8>> = (0..12)
+        .map(|at| drawn(true, 100 + at)[..90].to_vec())
+        .collect();
+    let single = |at: usize| format!("gb|AAQ{}.1| s{at}", 10000 + at);
+    let merged = |at: usize, first: usize| {
+        let own = |line: usize| format!("gb|AAR{}.1| m{at}", first + at * 40 + line);
+        let more: Vec<String> = (1..4).map(|line| format!("\x01{}", own(line))).collect();
+        format!("{}\x01{}{}", own(0), single(at), more.concat())
+    };
+    let titles: Vec<Vec<String>> = vec![
+        (0..12).map(single).collect(),
+        (0..12).map(|at| merged(at, 30000)).collect(),
+        (0..12).map(|at| merged(at, 60000)).collect(),
+    ];
+    let records: Vec<Vec<(&str, Vec<u8>)>> = (titles.iter())
+        .map(|titles| {
+            (titles.iter().zip(&letters))
+                .map(|(title, letters)| (title.as_str(), letters.clone()))
+                .collect()
+        })
+        .collect();
+    let databases: Vec<_> = (records.iter())
+        .map(|records| (&records[..], &[][..]))
+        .collect();
+    let queries = ["q0 plain", "q1 plain", "q2 plain"].map(|title| (title, letters.concat()));
+    for (program, options) in [
+        ("blastn", &["-task", "blastn", "-dust", "no"][..]),
+        ("tblastx", &["-seg", "no"][..]),
+    ] {
+        one_query_batches(program, &queries, &databases, options, |argv| {
+            for formats in [
+                ["5", "6"],
+                ["7", "5"],
+                ["6", "7"],
+                ["10", "6 qseqid sseqid"],
+            ] {
+                assert_formats_as_alone(argv, &formats.map(|outfmt| (outfmt, false)));
+            }
+            assert_each_beside_outfmt_5(argv, "6 qseqid sallseqid");
+        });
+    }
+}
+
+// Line RG-XT item X7-2g-R3, review RV_R3FM N2 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`, `fo.py` of
+// `h/lead138/RVR3FM/probe`): outfmt 5 finds the first query, the sequence's own record, for the
+// sequence in every report (it is masked, so that it reports nothing itself), and the scopes of
+// the two other batches give the sequence itself and then the merged record, which the tables do
+// not show apart.
+#[test]
+fn a_sequence_that_outfmt_5_shows_as_a_query_alone_is_written_beside_it() {
+    let test = "a_sequence_that_outfmt_5_shows_as_a_query_alone_is_written_beside_it";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let seven = "gb|AAQ00007.1| seven";
+    let nine = format!("gb|AAQ00009.1| nine\x01{seven}");
+    let whole = drawn(true, 11);
+    let (first, second) = ([(seven, whole.clone())], [(&nine[..], whole.clone())]);
+    let databases = [(&first[..], &[][..]), (&second[..], &[][..])];
+    let queries = [
+        (seven, whole.to_ascii_lowercase()),
+        ("lcl|q2 plain", whole.clone()),
+        ("lcl|q3 plain", whole.clone()),
+    ];
+    for program in ["blastn", "tblastx"] {
+        one_query_batches(program, &queries, &databases, &["-lcase_masking"], |argv| {
+            for formats in [["5", "6"], ["7", "5"]] {
+                assert_formats_as_alone(argv, &formats.map(|outfmt| (outfmt, false)));
+            }
+            assert_each_beside_outfmt_5(argv, HOLDER_TABLE);
+        });
     }
 }
 
@@ -1515,15 +1604,16 @@ fn a_later_batchs_own_record_that_a_merged_record_answers_is_refused_in_outfmt_5
         one_query_batches(program, &queries, &databases, &[], |argv| {
             let table = "6 qseqid sseqid slen stitle";
             assert_eq!(search_refusing(argv, &[(table, false)]).0, Ok(()));
-            for formats in [&["5"][..], &["5", table], &[table, "5"]] {
-                let formats: Vec<_> = formats.iter().map(|&outfmt| (outfmt, false)).collect();
-                let refusal = search_refusing(argv, &formats)
-                    .0
-                    .expect_err("the kept lookup");
-                assert!(
-                    refusal.contains("in outfmt 5 where a later query batch"),
-                    "{refusal}"
-                );
+            let refusal = search_refusing(argv, &[("5", false)]).0;
+            let refusal = refusal.expect_err("the kept lookup");
+            assert!(
+                refusal.contains("in outfmt 5 where a later query batch"),
+                "{refusal}"
+            );
+            for formats in [[("5", true), (table, false)], [(table, false), ("5", true)]] {
+                assert_owned_formats_as_alone(argv, &formats);
+                let formats = formats.map(|(outfmt, _)| (outfmt, false));
+                assert!(search_refusing(argv, &formats).0.is_err(), "{program}");
             }
         });
         // Where no later batch reports the sequence, outfmt 5 shows the merged record once (review

@@ -9817,9 +9817,10 @@ impl FormatThrow {
 /// and TBLASTX). NCBI keeps the scope of outfmt 5 for the run and empties every other format's
 /// after each query batch, so a call of both has two walks, each with its own scope's finds: the
 /// call's one, of one batch's scope, whose loads the reports write, and outfmt 5's own beside it
-/// (`beside`): where the two may give other records for a subject ([`HitLoads::apart_from`]),
-/// outfmt 5 is refused in the call (`common::database::RunWalkRefusal`), and its
-/// run alone writes it (`api::alone`).
+/// (`beside`). Where the two may give other records for a subject ([`HitLoads::unsettled`]), the
+/// reports write outfmt 5's if no other report shows any of them apart
+/// (`common::database::ShownHolders::settled`); else outfmt 5 is refused in the call
+/// (`common::database::RunWalkRefusal`), and its run alone writes it (`api::alone`).
 #[derive(Clone, Copy, Debug)]
 pub struct CallWalks {
     /// The formats' answer to a throw, for the call's walk.
@@ -13257,48 +13258,81 @@ impl HitLoads {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
-    /// The first subject, by key, of which outfmt 5's own walk `run` and these loads (of formats
-    /// that keep one batch's scope) of the same reports may show other records, with the other
-    /// sequence that one of the two shows where LOSAT knows it; `None` where the two give one
-    /// record for every subject, so that the reports of both kinds of formats can be written from
-    /// these loads. One of them is a subject for whose id outfmt 5's scope kept another sequence
-    /// than the query that it finds ([`HitLoads::kept_instead`]), and one whose record LOSAT does
-    /// not know in one of the two (a lookup that throws or gives nothing, an unknown sequence); not
-    /// one that outfmt 5 shows as a query in every report.
-    pub(crate) fn apart_from(&self, run: &HitLoads) -> Option<(usize, Option<DbSequence>)> {
-        let mut keys: Vec<usize> = [self, run]
-            .into_iter()
+    /// The subjects, by key, for which the call's loads do not tell one record that the reports
+    /// write ([`ScopeLoads::record`]: the loads of its query batches give several, or one that
+    /// LOSAT does not know), and with outfmt 5's own walk `run` of the same reports beside them
+    /// ([`CallWalks`]) those for which it may show another record than these loads. Not one that no
+    /// load reads or whose lookup throws, which is no record. Outfmt 5's answer is not asked for a
+    /// subject that it shows as a query in every report.
+    pub(crate) fn unsettled(&self, run: Option<&HitLoads>) -> Vec<Unsettled> {
+        let mut keys: Vec<usize> = std::iter::once(self)
+            .chain(run)
             .flat_map(|loads| {
                 (loads.shown.keys().chain(loads.throws.keys()))
                     .chain(loads.placed.keys())
                     .chain(&loads.unread)
+                    .chain(loads.kept_instead.keys())
             })
             .copied()
-            .filter(|key| !run.found_only.contains(key))
-            .chain(run.kept_instead.keys().copied())
             .collect();
         keys.sort_unstable();
         keys.dedup();
-        let shown = run.merged();
-        let named = |loads: ScopeLoads<'_>, key| match loads.load(key) {
-            HitLoad::Shown(shown) => shown.holder().or(shown.named()),
+        let no_record = |load| matches!(load, HitLoad::Throws | HitLoad::Unread);
+        let named = |load| match load {
+            HitLoad::Shown(shown) => ShownInstead::holder(shown).or(shown.named()),
             _ => None,
         };
-        keys.into_iter().find_map(|key| {
-            if let Some(holder) = run.kept_instead(key) {
-                return Some((key, Some(holder)));
+        let unsettled = |key: usize| {
+            let (load, record) = (self.load(key), self.merged().record(key));
+            let kept = run.and_then(|run| run.kept_instead(key));
+            let run = run.filter(|run| kept.is_some() || !run.found_only.contains(&key));
+            let run = run.map(|run| (run.load(key), run.merged().record(key)));
+            let apart = kept.is_some()
+                || run.is_some_and(|(run_load, run_record)| match (record, run_record) {
+                    (Some(one), Some(other)) => one != other,
+                    (None, None) => !no_record(load) || load != run_load,
+                    _ => true,
+                });
+            (apart || (record.is_none() && !no_record(load))).then(|| Unsettled {
+                key,
+                apart,
+                holder: kept
+                    .or_else(|| run.and_then(|(load, _)| named(load)))
+                    .or_else(|| named(load)),
+                records: kept.is_none()
+                    && !no_record(load)
+                    && !run.is_some_and(|(load, _)| no_record(load)),
+                run_record: run.is_some_and(|(_, record)| match record {
+                    None => false,
+                    Some(holder) => holder.is_none() || self.writes_shown,
+                }),
+            })
+        };
+        keys.into_iter().filter_map(unsettled).collect()
+    }
+
+    /// Takes one answer for the subject `key` in the call's record, which the reports write: that
+    /// of outfmt 5's own walk `run`, or the subject's own record (`None`), as a place before the
+    /// lookup gives it ([`HitLoad::Placed`]). Every scope's record goes (BLASTN's and TBLASTX's
+    /// writers read the call's alone, [`HitLoads::merged`]).
+    pub(crate) fn settle(&mut self, run: Option<&HitLoads>, key: usize) {
+        self.shown.remove(&key);
+        self.written.remove(&key);
+        self.placed.remove(&key);
+        match run {
+            None => {
+                self.placed.insert(key, true);
             }
-            // Each scope's record is asked by its first report.
-            let scopes = self.scoped.scopes.iter().map(|&(first, _)| first as usize);
-            let written = shown.record(key);
-            std::iter::once(self.merged())
-                .chain(self.record_scopes(key, std::iter::once(0).chain(scopes)))
-                .find(|scope| {
-                    (written.is_none() || scope.record(key) != written)
-                        && scope.load(key) != shown.load(key)
-                })
-                .map(|scope| (key, named(shown, key).or(named(scope, key))))
-        })
+            Some(run) => {
+                (self.shown).extend(run.shown.get(&key).map(|&shown| (key, shown)));
+                (self.written).extend(run.written.get(&key).map(|&written| (key, written)));
+                (self.placed).extend(run.placed.get(&key).map(|&placed| (key, placed)));
+            }
+        }
+        self.scoped = CallScopes {
+            end: self.scoped.end,
+            ..CallScopes::default()
+        };
     }
 
     /// Whether the record writers write, for the subject `key`, the record of the other sequence
@@ -13646,7 +13680,7 @@ impl HitLoads {
     }
 
     /// These loads where the lookup of the subject `key` throws `exception` in a report
-    /// ([`HitLoads::thrown`]; the test of [`HitLoads::apart_from`]).
+    /// ([`HitLoads::thrown`]; the test of [`HitLoads::unsettled`]).
     #[cfg(test)]
     pub(crate) fn throwing(
         mut self,
@@ -13893,6 +13927,22 @@ impl HitLoads {
             (!std::mem::replace(&mut given, true)).then(|| self.merged())
         })
     }
+}
+
+/// A subject of a call whose loads do not tell one record for all of its reports
+/// ([`HitLoads::unsettled`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Unsettled {
+    pub(crate) key: usize,
+    /// Outfmt 5's own walk may show another record than the call's loads.
+    pub(crate) apart: bool,
+    /// The other sequence that one of the two walks shows, where LOSAT knows it.
+    pub(crate) holder: Option<DbSequence>,
+    /// Each load gives a record: no lookup throws, and outfmt 5 shows no sequence in a query's
+    /// place ([`HitLoads::kept_instead`]).
+    pub(crate) records: bool,
+    /// Outfmt 5's own walk gives a record that the call's reports can write.
+    pub(crate) run_record: bool,
 }
 
 /// The record that the writers write for a subject ([`ScopeLoads::record`]): the holder and its

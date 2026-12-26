@@ -11157,43 +11157,68 @@ fn a_subject_shown_in_one_scope_and_its_own_in_the_next_keeps_each_scopes_answer
     assert!(!built.loaded(0) && built.loaded_at(1, 0));
 }
 
-// Line RG-XT item X7-2g-R3, reviews RV_R3FM M3 and N1: outfmt 5's own walk against that of the
-// formats beside it. The two are apart at a subject that one scope of the formats beside shows as
-// another sequence than outfmt 5, that one of the two walks alone throws at, or whose record one
-// does not know; not where every scope gives outfmt 5's answer, nor where outfmt 5 shows a query
-// in every report.
+// Line RG-XT item X7-2g-R3, reviews RV_R3FM M1, M3 and N1: the subjects for which a call's loads
+// tell no one record, and for which outfmt 5's own walk beside them may show another one, or none
+// that LOSAT knows; and the record that is then taken for the call.
 #[test]
-fn outfmt_5s_own_walk_is_apart_where_one_scope_may_show_another_record() {
+fn the_subjects_of_a_call_without_one_record_are_unsettled() {
     let h = DbSequence::of_unrestricted(1);
-    let writes = || HitLoads {
+    let own = || HitLoads {
         writes_shown: true,
         ..HitLoads::default()
     };
     let holder = || HitLoads::writing_holder(0, h, 1);
     // Sequence 1 in the first scope and the subject itself in the second.
-    let batch = || HitLoads::writing_holder_then_own(0, h, 1, &own_subject());
-    let apart = Some((0, Some(h)));
-    assert_eq!(batch().apart_from(&writes()), apart, "the first scope");
-    assert_eq!(batch().apart_from(&holder()), apart, "the second scope");
-    assert_eq!(writes().apart_from(&holder()), apart);
-    assert_eq!(holder().apart_from(&writes()), apart);
-    assert_eq!(holder().apart_from(&holder()), None);
-    assert_eq!(writes().apart_from(&writes()), None);
+    let several = || HitLoads::writing_holder_then_own(0, h, 1, &own_subject());
     let throws = || {
-        writes().throwing(
+        own().throwing(
             0,
             crate::ncbi_exception::NcbiException::new(crate::seqdb::GET_BIOSEQ_SITE, "no lookup"),
         )
     };
-    assert_eq!(throws().apart_from(&writes()), Some((0, None)));
-    assert_eq!(writes().apart_from(&throws()), Some((0, None)));
-    assert_eq!(throws().apart_from(&throws()), None);
-    // Outfmt 5 shows a query in every report of the subject; its scope kept another sequence.
-    let mut found = writes();
+    // Whether outfmt 5 is apart, whether each load gives a record, whether outfmt 5's is known.
+    let asked = |loads: &HitLoads, run: Option<&HitLoads>| {
+        let unsettled = loads.unsettled(run);
+        assert!(unsettled.len() < 2 && unsettled.iter().all(|subject| subject.key == 0));
+        (unsettled.first()).map(|subject| (subject.apart, subject.records, subject.run_record))
+    };
+    assert_eq!(asked(&several(), None), Some((false, true, false)));
+    for loads in [own(), holder(), throws()] {
+        assert_eq!(asked(&loads, None), None);
+    }
+    for (loads, run) in [(own(), own()), (holder(), holder()), (throws(), throws())] {
+        assert_eq!(asked(&loads, Some(&run)), None);
+    }
+    for (loads, run, known) in [
+        (own(), holder(), true),
+        (holder(), own(), true),
+        (several(), own(), true),
+        (several(), several(), false),
+    ] {
+        assert_eq!(asked(&loads, Some(&run)), Some((true, true, known)));
+        assert_eq!(loads.unsettled(Some(&run))[0].holder, Some(h));
+    }
+    assert_eq!(asked(&throws(), Some(&own())), Some((true, false, true)));
+    assert_eq!(asked(&own(), Some(&throws())), Some((true, false, false)));
+    // Outfmt 5 shows a query in every report of the subject, or keeps another sequence there.
+    let mut found = own();
     found.found_only.insert(0);
-    assert_eq!(batch().apart_from(&found), None);
+    assert_eq!(asked(&own(), Some(&found)), None);
+    assert_eq!(asked(&several(), Some(&found)), Some((false, true, false)));
     found.kept_instead.insert(0, h);
-    assert_eq!(batch().apart_from(&found), apart);
+    assert_eq!(asked(&own(), Some(&found)), Some((true, false, true)));
+    // The record taken: the subject's own, or outfmt 5's.
+    let mut loads = several();
+    loads.settle(None, 0);
+    assert_eq!(
+        (loads.load(0), loads.written_holder(0)),
+        (HitLoad::Placed, None)
+    );
+    assert!(loads.unsettled(None).is_empty());
+    let mut loads = several();
+    loads.settle(Some(&holder()), 0);
+    assert_eq!(loads.written_holder(0), Some((h, 1)));
+    assert!(loads.unsettled(Some(&holder())).is_empty());
 }
 
 // (b) O3: the description line of subject 5 is NCBI's `catch` line in the first scope (its

@@ -3017,6 +3017,11 @@ impl LookupTexts {
             .is_some_and(|error| taxid > 0 && tax_cache_slot(taxid) == tax_cache_slot(error))
     }
 
+    /// Whether some lookup writes a text.
+    fn any(self) -> bool {
+        self.open || self.unknown || self.offset_error_taxid.is_some()
+    }
+
     /// The texts of the lookups of the taxonomy database of `db`.
     fn of(db: &SeqDb) -> Self {
         if !db.taxdb_found() {
@@ -6755,36 +6760,140 @@ impl<'d> ShownHolders<'d> {
     }
 
     /// Whether a report of the run writes a value that differs between the holder's record
-    /// `bioseq` and the subject's own `subject` (`ordinal`): `FoundWriters::held_effect`, with how
-    /// the holder's letters compare with the subject's (its length; its letters, read where they
-    /// have it, `same_letters`). `true` where the writers are not given.
+    /// `bioseq` and the subject's own `subject` (`ordinal`; `records_apart`). `true` where the
+    /// writers are not given.
     fn held_apart(
         &self,
         subject: &crate::report::db_subject::ParsedSubject,
         bioseq: &crate::report::shown_bioseq::ShownBioseq,
         ordinal: u32,
     ) -> Result<bool> {
-        use crate::report::query_bioseq::{found_length, FoundMatch};
         let Some(writers) = self.writers else {
             return Ok(true);
         };
-        let held = bioseq.ordinal();
-        let length = found_length(self.db, held).is_some_and(|held_length| {
+        let held = (&*bioseq.record, bioseq.ordinal());
+        self.records_apart(writers, (subject, ordinal), held)
+    }
+
+    /// Whether a report of `writers` writes a value that differs between the records `own` and
+    /// `held`, each with the ordinal id of the sequence whose letters it reads, in one database
+    /// sequence's place: `FoundWriters::held_effect`, with how the letters compare (the lengths;
+    /// the letters, read where a report shows them, `same_letters`).
+    fn records_apart(
+        &self,
+        writers: &crate::report::query_bioseq::FoundWriters<'_>,
+        (own, ordinal): (&crate::report::db_subject::ParsedSubject, u32),
+        (held, holder): (&crate::report::db_subject::ParsedSubject, u32),
+    ) -> Result<bool> {
+        use crate::report::query_bioseq::{found_length, FoundMatch};
+        let length = found_length(self.db, holder).is_some_and(|held_length| {
             found_length(self.db, ordinal).is_some_and(|length| length == held_length)
         });
+        let letters = writers.needs_found_letters(1);
         let found = FoundMatch {
             length,
-            aligned: length && self.same_letters(ordinal, held)?,
+            aligned: length && letters && self.same_letters(ordinal, holder)?,
             unstraddled: length,
         };
         let taxdb = self.db.taxdb_found();
         Ok(writers
-            .held_effect(
-                (subject, &bioseq.record),
-                (self.protein(), taxdb, true, true),
-                &|| found,
-            )
+            .held_effect((own, held), (self.protein(), taxdb, true, true), &|| found)
             .is_some())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+    /// The loads `loads` of a call's reports (by ordinal id; `parsed` gives the subject of one)
+    /// with one record for each subject that all of its query batches' reports write, in a program
+    /// that writes one record of a subject for a call (BLASTN, TBLASTX). NCBI's formatter empties
+    /// its scope after each batch, so the loads of two batches can give two sequences for one
+    /// Seq-align id, in an order that LOSAT may not know (`HitLoads::unsettled`): where no report
+    /// writes any sequence that may hold the id apart from another (`one_record_for_id`), one
+    /// record is taken, whose bytes are every other's. `run`: outfmt 5's own walk beside `loads`
+    /// (`db_subject::CallWalks`), whose record is taken where the other formats' reports do not
+    /// show it apart; else outfmt 5 is refused.
+    pub(crate) fn settled<'p>(
+        &self,
+        mut loads: crate::report::db_subject::HitLoads,
+        run: Option<crate::report::db_subject::HitLoads>,
+        parsed: impl Fn(usize) -> Option<&'p crate::report::db_subject::ParsedSubject>,
+    ) -> (crate::report::db_subject::HitLoads, Option<RunWalkRefusal>) {
+        let mut refusal = None;
+        let unsettled = loads.unsettled(run.as_ref());
+        if unsettled.is_empty() {
+            return (loads, refusal);
+        }
+        let batch_writers = run.as_ref().and(self.writers).map(|all| all.batch_view());
+        let writers = batch_writers.as_ref().or(self.writers);
+        for subject in unsettled {
+            let (Ok(ordinal), Some(record)) = (u32::try_from(subject.key), parsed(subject.key))
+            else {
+                continue;
+            };
+            let one = subject.records
+                && writers.is_some_and(|writers| self.one_record_for_id(writers, ordinal, record));
+            if one {
+                loads.settle(run.as_ref().filter(|_| subject.run_record), subject.key);
+            }
+            if subject.apart && !(one && subject.run_record) && refusal.is_none() {
+                refusal = Some(RunWalkRefusal {
+                    oid: self.db.oid(ordinal),
+                    id: record.alignment_fasta(),
+                    holder: subject.holder,
+                    program: self.program.to_owned(),
+                });
+            }
+        }
+        (loads, refusal)
+    }
+
+    /// Whether the reports `writers` write the same bytes whichever sequence NCBI's scope or its
+    /// data loader gives for the Seq-align id of the subject `ordinal` (`subject`): each that may
+    /// hold the id (`HeaderReader::id_holders`), read as the loader reads it for the id, writes as
+    /// the subject's own record (`records_apart`), and no load writes a text of its own
+    /// (`LookupTexts`, a header's UTF8String). `false` where LOSAT cannot tell.
+    fn one_record_for_id(
+        &self,
+        writers: &crate::report::query_bioseq::FoundWriters<'_>,
+        ordinal: u32,
+        subject: &crate::report::db_subject::ParsedSubject,
+    ) -> bool {
+        let texts = *self.texts.get_or_init(|| LookupTexts::of(self.db));
+        if self.db.has_positive_list()
+            || texts.any()
+            || subject.header_utf8()
+            || subject.lookup_throws().is_some()
+            || subject.bioseq_load_throws()
+        {
+            return false;
+        }
+        let alike = |holder: u32| -> Result<bool> {
+            let record = sequence_record(self.db, holder, self.program)?;
+            let set = bioseq_lines(self.db, holder)
+                .map_err(|error| database_error(error, self.program))?;
+            let Some(line) = set.bioseq_defline(subject.alignment_id()) else {
+                return Ok(false);
+            };
+            let in_case = differs_in_case_only(
+                &subject.alignment_fasta(),
+                std::slice::from_ref(record.alignment_id()),
+            );
+            if record.header_utf8() || in_case {
+                return Ok(false);
+            }
+            let Ok(held) =
+                crate::report::db_subject::ParsedSubject::shown_by(&record, line, subject)
+            else {
+                return Ok(false);
+            };
+            Ok(!self.records_apart(writers, (subject, ordinal), (&held, holder))?)
+        };
+        HeaderReader::new(self.db, false)
+            .id_holders(subject)
+            .is_some_and(|holders| {
+                (holders.into_iter())
+                    .map(|oid| self.db.ordinal_of(oid))
+                    .all(|holder| holder == ordinal || alike(holder).unwrap_or(false))
+            })
     }
 
     /// The record of the holder `holder` as the reports read a reported sequence
@@ -6991,10 +7100,10 @@ pub(crate) const HOLDER_BEFORE_OWN_QUERY: &str = "in outfmt 5 where a later quer
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
 /// The refusal of outfmt 5 in a call where it stands beside a format whose scope holds one query
-/// batch and the two may show other records for a reported sequence (`HitLoads::apart_from`), in a
-/// program of one walk for a call's formats: it writes one record of a sequence for the call, the
-/// other formats'. The records are not compared field by field: outfmt 5's run alone writes it
-/// (`api::alone`, `ReportOutputs::search_formats_alone`).
+/// batch and the two may show other records for a reported sequence, which the other format may
+/// write apart (`ShownHolders::settled`), in a program that writes one record of a sequence for a
+/// call's formats: the other formats'. Outfmt 5's run alone writes it (`api::alone`,
+/// `ReportOutputs::search_formats_alone`).
 #[derive(Debug)]
 pub(crate) struct RunWalkRefusal {
     /// The first such sequence, with its Seq-align id.
@@ -7006,24 +7115,6 @@ pub(crate) struct RunWalkRefusal {
 }
 
 impl RunWalkRefusal {
-    /// The refusal in a call of `program` against `db` whose reports write `loads`, where outfmt
-    /// 5's own walk of them is `run` (`CallWalks::beside`), both by ordinal id (`parsed`: the
-    /// subject of one); `None` where the two show one record for each subject.
-    pub(crate) fn of<'p>(
-        (db, program): (&SeqDb, &str),
-        loads: &crate::report::db_subject::HitLoads,
-        run: &crate::report::db_subject::HitLoads,
-        parsed: impl Fn(usize) -> Option<&'p crate::report::db_subject::ParsedSubject>,
-    ) -> Option<Self> {
-        let (key, holder) = loads.apart_from(run)?;
-        Some(RunWalkRefusal {
-            oid: db.oid(u32::try_from(key).ok()?),
-            id: parsed(key)?.alignment_fasta(),
-            holder,
-            program: program.to_owned(),
-        })
-    }
-
     /// Gives the refusal to each outfmt 5 of the call's formats `formats` (`FormatRefusal::check`),
     /// before any report of the call.
     pub(crate) fn refuse(

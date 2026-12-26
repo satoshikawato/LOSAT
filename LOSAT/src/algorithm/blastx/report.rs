@@ -448,6 +448,44 @@ pub(crate) fn first_batch_listing(
     )
 }
 
+/// The archive's listing of a run that streams its queries: `before`, made before they are read,
+/// or, where that one is refused, the first reader batch's (`first_batch_listing`), made as the
+/// reader gives that batch, before its search.
+pub(crate) struct RunListing<'a> {
+    before: &'a crate::report::db_subject::ArchiveListing,
+    first: std::cell::OnceCell<crate::report::db_subject::ArchiveListing>,
+}
+
+impl<'a> RunListing<'a> {
+    pub(crate) fn of(before: &'a crate::report::db_subject::ArchiveListing) -> Self {
+        Self {
+            before,
+            first: std::cell::OnceCell::new(),
+        }
+    }
+
+    /// At each reader batch `queries`: the first one's makes the listing where `before` is
+    /// refused, and its refusal ends the run (`refuse_archived_records`).
+    pub(crate) fn first_batch(
+        &self,
+        subjects: &[FastaRecord],
+        queries: &[FastaRecord],
+        options: &ResolvedOptions,
+    ) -> Result<()> {
+        if !self.before.refused() {
+            return Ok(());
+        }
+        let first = self
+            .first
+            .get_or_init(|| first_batch_listing(subjects, queries));
+        refuse_archived_records(first, options)
+    }
+
+    pub(crate) fn get(&self) -> &crate::report::db_subject::ArchiveListing {
+        self.first.get().unwrap_or(self.before)
+    }
+}
+
 /// The records of a subject set whose ids `-parse_deflines` read, by subject index: as subjects
 /// (`db_subject::parsed_records`), with what the tabular rows show of each (`None`: shown as a
 /// record without the option).

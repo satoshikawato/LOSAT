@@ -2564,6 +2564,29 @@ fn own_query_warnings(
     (query_warning_lines, later_lines)
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:220-221, 275-277, 295
+/// The archive's listing of the `-subject` records `subjects`, made once before the search
+/// (`db_subject::archive_listed`) with the handles of the first batch's queries;
+/// `refuse_parsed_records` raises its refusal. `unknown`: a PSSM's query (`-in_pssm`), whose
+/// Seq-ids are not those of a FASTA record, or an imported strategy (`ArchiveQueries::Unknown`).
+fn first_batch_listing(
+    subjects: &[FastaRecord],
+    writes_archive: bool,
+    unknown: bool,
+    input_records: &[FastaRecord],
+    batches: &crate::blastinput::query_batch::QueryBatches,
+) -> crate::report::db_subject::ArchiveListing {
+    crate::report::db_subject::ArchiveListing::of_run(
+        subjects.iter().map(FastaRecord::believed),
+        writes_archive,
+        if unknown {
+            crate::report::db_subject::ArchiveQueries::Unknown
+        } else {
+            crate::report::db_subject::ArchiveQueries::of_batches(input_records, batches)
+        },
+    )
+}
+
 fn search(
     args: &TblastnArgs,
     resolved: ResolvedTblastnArgs,
@@ -2784,19 +2807,12 @@ fn search(
             outputs,
         ),
     );
-    // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:220-221, 275-277, 295
-    // The archive's listing of the `-subject` records, made once before the search
-    // (`db_subject::archive_listed`) with the handles of the first batch's queries;
-    // `refuse_parsed_records` raises its refusal. The Seq-ids of a PSSM's query (`-in_pssm`) are
-    // not those of a FASTA record.
-    let listing = crate::report::db_subject::ArchiveListing::of_run(
-        subjects.iter().map(FastaRecord::believed),
+    let listing = first_batch_listing(
+        subjects,
         outputs.writes_archive(),
-        if pssm.is_some() {
-            crate::report::db_subject::ArchiveQueries::Unknown
-        } else {
-            crate::report::db_subject::ArchiveQueries::of_batches(input_records, &batches)
-        },
+        pssm.is_some() || args.import.is_some(),
+        input_records,
+        &batches,
     );
     // `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT item
     // X7-6): resolved once the queries are read, before any batch is searched; a refusal stops

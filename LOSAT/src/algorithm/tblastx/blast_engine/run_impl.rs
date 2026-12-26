@@ -3797,20 +3797,26 @@ fn run_in_pool(
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:137, 176-178, 198
     let listing = match &subjects.shown {
         ShownSubjects::Fasta { records, .. } if outputs.writes_archive() => {
-            let (first_end, _) = BatchCount::next_batch(
-                batch_count(&args, subjects, outputs).as_mut(),
-                &|record| query_runs.input_records[record].believed_shared(),
-                &input.input_lengths,
-                &input.skipped,
-                0,
-                sizes.current(),
-            );
+            let count = batch_count(&args, subjects, outputs).filter(|_| args.import.is_none());
             crate::report::db_subject::ArchiveListing::of_run(
                 records.iter().map(FastaRecord::believed),
                 true,
-                crate::report::db_subject::ArchiveQueries::first_batch(
-                    &query_runs.input_records[..first_end],
-                ),
+                match count {
+                    Some(mut count) => {
+                        let (first_end, _) = BatchCount::next_batch(
+                            Some(&mut count),
+                            &|record| query_runs.input_records[record].believed_shared(),
+                            &input.input_lengths,
+                            &input.skipped,
+                            0,
+                            sizes.current(),
+                        );
+                        crate::report::db_subject::ArchiveQueries::first_batch(
+                            &query_runs.input_records[..first_end],
+                        )
+                    }
+                    None => crate::report::db_subject::ArchiveQueries::Unknown,
+                },
             )
         }
         _ => crate::report::db_subject::ArchiveListing::default(),

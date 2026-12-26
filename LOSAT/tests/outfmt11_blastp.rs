@@ -391,6 +391,7 @@ struct Kept {
     written: usize,
 }
 
+const UNSURE_FIND: &str = "only by a name alone on the line of the Bioseq";
 const ONE_SEQUENCE: &str = "a query and a subject record have the Seq-id";
 
 const fn kept(
@@ -683,6 +684,46 @@ fn name_alone_listings_that_the_run_does_not_decide_stay_refused() {
             );
         }
     }
+}
+
+/// With `-import_search_strategy` the listing that the queries decide stays refused in the
+/// programs of `LISTED` that import a strategy (`report::db_subject::ArchiveQueries::Unknown`):
+/// NCBI writes every query of the strategy out before the first batch, so its first batch alone
+/// may not decide it.
+#[test]
+fn name_alone_listings_of_an_imported_strategy_stay_refused() {
+    let dir = std::env::temp_dir().join(format!("losat_outfmt11_na_import_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (program, query, subject) in [
+        ("blastn", "na_nq.fna", "na_ns1.fna"),
+        ("blastx", "na_nq.fna", "na_s1.faa"),
+        ("tblastn", "na_q.faa", "na_ns1.fna"),
+        ("tblastx", "na_nq.fna", "na_ns1.fna"),
+    ] {
+        let strategy = dir.join(format!("{program}.asn"));
+        let strategy = strategy.to_str().unwrap();
+        let (query, subject) = (input(query), input(subject));
+        let export = ["-query", &query, "-subject", &subject, "-parse_deflines"];
+        let export = [&export[..], &["-export_search_strategy", strategy]].concat();
+        let output = run_program(program, &[], &export, "1");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{program} export: {stderr}");
+        let import = ["-import_search_strategy", strategy, "-parse_deflines"];
+        let import = [&import[..], &["-outfmt", "11"]].concat();
+        for threads in ["1", "4"] {
+            let output = run_program(program, &[], &import, threads);
+            let label = format!("{program} threads {threads}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(1), "{label}: {stderr}");
+            assert!(output.stdout.is_empty(), "{label}: standard output");
+            let words = format!("not supported by LOSAT's {}", program.to_uppercase());
+            assert!(
+                stderr.contains(UNSURE_FIND) && stderr.contains(&words),
+                "{label}: the refusal: {stderr}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// `-out FILE` receives the bytes of the standard output; `ARCHIVE_FORMAT` that NCBI does not

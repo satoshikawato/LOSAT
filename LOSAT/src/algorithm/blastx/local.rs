@@ -222,13 +222,13 @@ fn search_records(
     let records_parsed = if args.parse_deflines {
         // The archive's listing of the records, made once before the search
         // (`db_subject::archive_listed`): where it is refused without the queries' handles, with
-        // those of the first reader batch.
+        // those of the first reader batch (not for an imported strategy: `ArchiveQueries::Unknown`).
         let mut listing = crate::report::db_subject::ArchiveListing::of_run(
             subjects.iter().map(|record| record.believed()),
             outputs.writes_archive(),
             crate::report::db_subject::ArchiveQueries::Unknown,
         );
-        if listing.refused() {
+        if listing.refused() && args.import.is_none() {
             if let Some(first) = first_batch_listing(
                 &subjects,
                 query_records,

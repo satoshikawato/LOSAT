@@ -9226,19 +9226,18 @@ struct LoopBatch<'a> {
 /// (`db_subject::archive_listed`) with the handles of the input records of the first batch, cut as
 /// `next_loop_batch` cuts it (`count`: the loop's, before its first record; `batch_size`: the
 /// first batch's, before the mixer sees any extension); the run's refusal of the archive raises
-/// its refusal. A streamed reading has no Seq-ids to give (`Queries::believed`).
+/// its refusal. Without `count` (no `-parse_deflines`, or an imported strategy) the handles are
+/// `ArchiveQueries::Unknown`.
 fn first_batch_listing(
     subjects: &[FastaRecord],
     queries: &x_query_stream::Queries<'_>,
     query_input: &QueryInput,
-    mut count: Option<BatchCount>,
+    count: Option<BatchCount>,
     batch_size: u32,
 ) -> crate::report::db_subject::ArchiveListing {
-    let first_batch: Vec<_> = if count.is_none() {
-        Vec::new()
-    } else {
+    let first_batch: Option<Vec<_>> = count.map(|mut count| {
         let (end, _) = BatchCount::next_batch(
-            count.as_mut(),
+            Some(&mut count),
             &|record| queries.believed(record),
             &query_input.input_lengths,
             &query_input.skipped,
@@ -9248,13 +9247,16 @@ fn first_batch_listing(
         (0..end)
             .filter_map(|record| queries.believed(record))
             .collect()
-    };
+    });
     crate::report::db_subject::ArchiveListing::of_run(
         subjects.iter().map(FastaRecord::believed),
         true,
-        crate::report::db_subject::ArchiveQueries::FirstBatch(
-            first_batch.iter().map(std::ops::Deref::deref).collect(),
-        ),
+        match &first_batch {
+            Some(read) => crate::report::db_subject::ArchiveQueries::FirstBatch(
+                read.iter().map(std::ops::Deref::deref).collect(),
+            ),
+            None => crate::report::db_subject::ArchiveQueries::Unknown,
+        },
     )
 }
 
@@ -10411,7 +10413,7 @@ fn run_in_pool(
             &prepared.records,
             &queries,
             query_input,
-            BatchCount::of(query_scopes.as_ref()),
+            BatchCount::of(query_scopes.as_ref()).filter(|_| args.import.is_none()),
             batching.batch_size,
         ),
         _ => crate::report::db_subject::ArchiveListing::default(),

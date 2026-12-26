@@ -8684,7 +8684,11 @@ pub fn archive_listed(
 /// program's own sizes and the rest is common.
 #[derive(Clone, Debug)]
 pub enum ArchiveQueries<'q> {
-    /// Not known to the caller: a lookup that they decide is refused (`UNSURE_FIND`).
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:396-440
+    /// Not known to the caller: a lookup that they decide is refused (`UNSURE_FIND`). So a run of
+    /// `-import_search_strategy` in blastn, blastx, tblastn and tblastx: NCBI writes every query
+    /// entry of the strategy out as FASTA before the first batch, whose handles may still be held
+    /// (psiblast and deltablast import no strategy in LOSAT).
     Unknown,
     /// The ids that `-parse_deflines` read (`FastaRecord::believed`) of the input records that the
     /// run's first query batch reads, those that `-query_loc` skips among them (a record without

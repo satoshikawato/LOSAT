@@ -695,8 +695,7 @@ fn run_inner(
     let no_reported = ReportedSubjects::default();
     let records_parsed = if args.parse_deflines {
         // The archive's listing of the records, made before the queries are read
-        // (`db_subject::archive_listed`): where it is refused, the first reader batch's queries
-        // decide it (`first_batch_listing` below).
+        // (`report::RunListing`); its refusal is final for an imported strategy.
         let listing = crate::report::db_subject::ArchiveListing::of_run(
             subjects.iter().map(|record| record.believed()),
             i32::from(options.outfmt) == crate::blastinput::app::output_format::ARCHIVE_FORMAT,
@@ -705,6 +704,8 @@ fn run_inner(
         report::RecordsParsed::of(&subjects, args.show_gis, args.app().name(), |parsed| {
             if options.pairwise_view().is_some() {
                 crate::report::db_subject::check_pairwise_records(parsed, true, args.app().name())
+            } else if args.import.is_some() {
+                report::refuse_archived_records(&listing, &options)
             } else {
                 Ok(())
             }
@@ -813,10 +814,7 @@ fn run_inner(
     // batch at the first batch's archive, after the loop took that batch: with the first batch's
     // found queries in their records' places (`SubjectRecords::archived_queries`, line RG-XT item
     // X7-6c).
-    // The archive's listing of those records with the handles of the first batch's queries, where
-    // the listing made without them is refused: made as the reader gives that batch, before its
-    // search (`read` below).
-    let first_batch_listing = std::cell::OnceCell::new();
+    let run_listing = report::RunListing::of(records_parsed.archive_listing());
     let archive_requests = std::cell::OnceCell::new();
     let run_requests = || {
         subject_records
@@ -827,11 +825,7 @@ fn run_inner(
                     (Some(_), Some(_)) => None,
                     _ => Some(&subjects[..]),
                 })
-                .with_listing(
-                    first_batch_listing
-                        .get()
-                        .unwrap_or_else(|| records_parsed.archive_listing()),
-                ),
+                .with_listing(run_listing.get()),
             )
     };
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:261-264
@@ -1095,13 +1089,7 @@ fn run_inner(
             batch_size,
             query_range.as_ref(),
             &mut |queries| {
-                if records_parsed.archive_listing().refused() {
-                    report::refuse_archived_records(
-                        first_batch_listing
-                            .get_or_init(|| report::first_batch_listing(&subjects, queries)),
-                        &options,
-                    )?;
-                }
+                run_listing.first_batch(&subjects, queries, &options)?;
                 batch_take.deliver_views(queries, deliver)
             },
             warn,

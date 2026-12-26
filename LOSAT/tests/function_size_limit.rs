@@ -51,8 +51,8 @@ const LIMIT: usize = 1000;
 /// function one line too long on dev, and the pull requests that ran the test failed until a repair
 /// was merged (#2311, #2351, #2378; Owner, 2026-12-26). A function that is already in the margin may
 /// stay as long as it is, also under another name or in another file. Two pull requests that add
-/// up to 20 lines each to one function no longer clash; larger ones still can, and so can one that
-/// lowers a cap to less than `MARGIN` above the function's length.
+/// up to 20 lines each to one function no longer clash; larger ones or more of them still can, and so
+/// can one that lowers a cap to less than `MARGIN` above the function's length.
 const MARGIN: usize = 20;
 
 #[test]
@@ -122,48 +122,52 @@ fn bound(f: &Function, functions: &[Function], caps: &[(&str, &str, usize)]) -> 
 
 /// Each function of `head` outside test code that is less than `MARGIN` lines below its bound and
 /// longer than at `base`. A function of `base` answers for one of `head`:
-/// - for one in the margin, a function of its name in its file that is at least as long;
+/// - for one in the margin, the shortest one of its name in its file that is at least as long;
 /// - for each other one, the shortest one left of its name in its file (it was lengthened or
 ///   shortened);
-/// - for one in the margin that is still without, one that is gone (nothing above took it) and at
-///   least as long: it was moved or renamed. When the second rule gave it a shorter one, the one
-///   that is gone has to have its name.
+/// - for one in the margin that has none so far, one that is at least as long and gone (nothing
+///   above took it) or shortened to less than the margin: it was moved or renamed, and a short
+///   function may have kept the old name. For one that was lengthened, only one of its name that is
+///   gone.
 fn without_margin(
     head: &[Function],
     base: &[Function],
     caps: &[(&str, &str, usize)],
 ) -> Vec<String> {
     let mut left = by_name(base);
-    let mut open = Vec::new();
+    // The functions of `head` in the margin without one of `base` that is long enough, and those of
+    // `base` that may answer for them, with whether they are gone.
+    let (mut open, mut free) = (Vec::new(), Vec::new());
     for (key, functions) in by_name(head) {
         let there = left.entry(key).or_default();
         let mut rest = Vec::new();
         for f in functions {
             let (most, bound) = bound(f, head, caps);
             let near = (f.lines + MARGIN > most).then_some((most, bound));
-            if near.is_some() && there.first().is_some_and(|g| g.lines >= f.lines) {
-                there.remove(0);
-            } else {
-                rest.push((f, near));
+            match there.iter().rposition(|g| g.lines >= f.lines) {
+                Some(at) if near.is_some() => drop(there.remove(at)),
+                _ => rest.push((f, near)),
             }
         }
         for (f, near) in rest.into_iter().rev() {
-            let was = there.pop();
-            if let Some((most, bound)) = near {
-                open.push((f, was, most, bound));
+            match (near, there.pop()) {
+                (Some((most, bound)), was) => open.push((f, was, most, bound)),
+                (None, Some(g)) => free.push((g, false)),
+                (None, None) => {}
             }
         }
     }
-    let mut gone: Vec<&Function> = left.into_values().flatten().collect();
-    gone.sort_by_key(|g| g.lines);
-    open.sort_by_key(|(f, ..)| (&f.file, f.line));
+    free.extend(left.into_values().flatten().map(|g| (g, true)));
+    free.sort_by_key(|(g, _)| g.lines);
+    // The lengthened ones first: fewer functions can answer for them.
+    open.sort_by_key(|(f, was, ..)| (was.is_none(), &f.file, f.line));
     let mut found = Vec::new();
     for (f, was, most, bound) in open {
-        let long = |g: &&Function| g.lines >= f.lines;
-        let named = gone.iter().position(|g| long(g) && g.name == f.name);
-        let other = || gone.iter().position(long).filter(|_| was.is_none());
-        if let Some(at) = named.or_else(other) {
-            gone.remove(at);
+        let fits = |&(g, gone): &(&Function, bool)| {
+            g.lines >= f.lines && (was.is_none() || (gone && g.name == f.name))
+        };
+        if let Some(at) = free.iter().position(fits) {
+            free.remove(at);
             continue;
         }
         let (file, line, name, lines) = (&f.file, f.line, &f.name, f.lines);
@@ -936,10 +940,25 @@ fn a_moved_or_renamed_function_is_compared_with_one_that_is_gone() {
         [""; 0]
     );
     assert_eq!(margin(short, &[("b.rs", &[("run", 990)])]), [""; 0]);
-    // Another function that is gone gives no room to one that was lengthened.
-    let base: Files = &[("a.rs", &[("run", 985), ("old", 999)])];
+    // Each takes the one that fits, so that the longer one is left for the function that moved.
+    let near: Files = &[("a.rs", &[("run", 990), ("run", 985)])];
+    let head: Files = &[("a.rs", &[("run", 985)]), ("b.rs", &[("run", 990)])];
+    assert_eq!(margin(near, head), [""; 0]);
+    // A short function keeps the old name and calls the long one, here or in another file; once.
+    for place in ["a.rs", "b.rs"] {
+        let head: Files = &[("a.rs", &[("run", 3)]), (place, &[("go", 990)])];
+        assert_eq!(margin(base, head), [""; 0]);
+    }
+    let head: Files = &[("a.rs", &[("run", 3), ("go", 990), ("on", 990)])];
+    assert_eq!(margin(base, head), [new("a.rs:994 on", 990)]);
+    // Another function that is gone gives no room to one that was lengthened, nor does one of its
+    // name in another file that was shortened.
+    let base: Files = &[("a.rs", &[("run", 985)]), ("b.rs", &[("run", 999)])];
     let longer =
         "LOSAT/src/a.rs:1 run 990 lines, 985 at the base (limit 1000; in a pull request 980)";
+    let head: Files = &[("a.rs", &[("run", 990)]), ("b.rs", &[("run", 3)])];
+    assert_eq!(margin(base, head), [longer]);
+    let base: Files = &[("a.rs", &[("run", 985), ("old", 999)])];
     assert_eq!(margin(base, &[("a.rs", &[("run", 990)])]), [longer]);
 }
 

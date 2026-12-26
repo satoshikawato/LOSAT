@@ -2911,14 +2911,15 @@ pub(super) fn drawn_protein(seed: u64, length: usize) -> Vec<u8> {
 // A query of the second query batch (`gi|77|lcl|qx`) that the first batch's query (`lcl|qa`)
 // meets by the display id of its database sequence `gi|91|lcl|qx` (outfmt 0's description line),
 // and that finds its own sequence `gi|77` after a sequence `lcl|qa` of the earlier batch's query,
-// beside outfmt 5 (whose scope is the run's): outfmt 0 refuses the earlier batch's find (kept
-// case 2 of line RG item X7-2h) and outfmt 5 writes as alone. Each walk of the call reads the
+// beside outfmt 5 (whose scope is the run's): outfmt 0 writes the earlier batch's find as the
+// sequence itself, as alone (line RG-XT item X7-2g-R3; refused until then), and outfmt 5 as that
+// query, as alone. Each walk of the call reads the
 // scope's queries again from the first batch (`FoundShown::walk_again`): a walk of outfmt 0 alone
 // after the call's walk, which read the second batch, does not meet `gi|77|lcl|qx` at the first
 // batch, where no query of its record is held, nor keeps it as one whose Bioseq LOSAT refuses
 // (review RV2H-1 A-F4 of PR #2098: outfmt 5 then refused `gi|77` and failed the call).
 #[test]
-fn a_later_batchs_query_met_by_a_display_id_leaves_outfmt_5_as_alone() {
+fn a_later_batchs_query_met_by_a_display_id_leaves_each_format_as_alone() {
     let (a, x) = (drawn_protein(11, 120), drawn_protein(29, 120));
     // `gi|77` is a weaker hit of `qx` than `lcl|qa` (ten letters changed).
     let mut weaker = x.clone();
@@ -2970,28 +2971,9 @@ fn a_later_batchs_query_met_by_a_display_id_leaves_outfmt_5_as_alone() {
         "-evalue",
         "1e-10",
     ];
-    // Outfmt 0 refuses database sequence 1 (`lcl|qa`, found as the earlier batch's query).
-    let refusal = "database sequence 1 ";
-    // Outfmt 0 fails alone and outfmt 5 fails the call: the call writes outfmt 5 as alone.
-    let (result, mut alone, _) = search_refusing(&argv, &[("5", false)]);
-    assert_eq!(result, Ok(()), "outfmt 5 alone");
-    let (result, sinks, refused) = search_refusing(&argv, &[("0", true), ("5", false)]);
-    assert_eq!(
-        result,
-        Ok(()),
-        "the call of outfmt 0 failing alone and outfmt 5"
-    );
-    assert!(
-        refused[0]
-            .as_ref()
-            .is_some_and(|error| error.contains(refusal)),
-        "outfmt 0: {:?}",
-        refused[0]
-    );
-    assert_eq!(refused[1], None, "outfmt 5");
-    assert!(sinks[1] == alone.remove(0), "outfmt 5 as alone");
-    // Both fail alone, or both fail the call.
-    assert_refused_beside_outfmt_5(&argv, &["0", "5"], refusal);
+    for formats in [["0", "5"], ["5", "0"]] {
+        assert_formats_as_alone(&argv, &formats.map(|outfmt| (outfmt, false)));
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -744,6 +744,7 @@ fn found_writers_of(
                 6 | 7 | 10 | 20 => FoundWriter::Table(format.tabular),
                 17 => FoundWriter::Sam {
                     target_letters: false,
+                    reference: false,
                 },
                 5 => FoundWriter::Xml,
                 _ => FoundWriter::Structured,

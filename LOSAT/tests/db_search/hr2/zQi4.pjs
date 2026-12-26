@@ -1,0 +1,23 @@
+{
+  "version": "1.2",
+  "dbname": "zQi4",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "zQi.fa",
+  "number-of-letters": 150,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-26T21:28:00",
+  "number-of-volumes": 1,
+  "bytes-total": 552,
+  "bytes-to-cache": 232,
+  "files": [
+    "zQi4.phr",
+    "zQi4.pin",
+    "zQi4.pnd",
+    "zQi4.pni",
+    "zQi4.pog",
+    "zQi4.psd",
+    "zQi4.psi",
+    "zQi4.psq"
+  ]
+}

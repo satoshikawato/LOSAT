@@ -287,6 +287,7 @@ pub(super) fn found_writers(
                 6 | 7 | 10 | 18 | 20 => FoundWriter::Table(spec.as_ref()),
                 17 => FoundWriter::Sam {
                     target_letters: false,
+                    reference: false,
                 },
                 5 => FoundWriter::Xml,
                 _ => FoundWriter::Structured,

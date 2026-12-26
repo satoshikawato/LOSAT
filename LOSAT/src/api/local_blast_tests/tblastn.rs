@@ -674,12 +674,13 @@ fn pssm_archive_refusal_fails_the_archive_alone() {
 // lcl|qa of the second batch finds the database sequence lcl|kco1. NCBI BLAST+ 2.17.0 writes the
 // database sequence in outfmt 0 and 6 alone, whose scope holds one batch ("kc12c own_lcl
 // subject", `Length=360`), and lcl|kco1's record in outfmt 5 (`Hit_def` "q first", `Hit_len`
-// 20160), which LOSAT's TBLASTN refuses alone (`FoundWriters::writes_one`). Beside outfmt 5 the
-// other formats refuse the find too, until each format writes with its own scope
+// 20160), which LOSAT's TBLASTN refuses alone (`FoundWriters::writes_one`). A call of
+// both judges each format as its run alone, with the find of its own scope
 // (`QueryScopes::with_batch_starts` in `tblastn_app::tblastn_query_scopes`; line RG item X7-2h
-// step 6a, lead answer L17; review RV2H-1 B2-2).
+// step 6a, review RV2H-1 B2-2; until line RG-XT item X7-2g-R3 the other formats refused the find
+// beside outfmt 5 too).
 #[test]
-fn a_find_of_an_earlier_batchs_query_seq_id_beside_outfmt_5_refuses_the_other_format() {
+fn a_find_of_an_earlier_batchs_query_seq_id_beside_outfmt_5_leaves_each_format_as_alone() {
     let fasta = super::support::with_padded_first_record(
         "tests/db_search/x76/qnp_batch_rev.faa",
         b'X',
@@ -698,12 +699,9 @@ fn a_find_of_an_earlier_batchs_query_seq_id_beside_outfmt_5_refuses_the_other_fo
         "1e-10",
     ];
     for formats in [["5", "6"], ["0", "5"]] {
-        super::support::assert_refused_beside_refused_outfmt_5(
+        super::support::assert_formats_as_alone(
             &argv,
-            &formats,
-            "the id of an earlier query batch's query read with -parse_deflines: NCBI BLAST+ \
-             keeps the run's scope, which holds that query, only for outfmt 5, and shows the \
-             sequence itself in the formats whose scope holds one batch",
+            &formats.map(|outfmt| (outfmt, outfmt == "5")),
         );
     }
 }

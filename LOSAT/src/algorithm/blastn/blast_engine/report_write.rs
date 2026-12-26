@@ -197,8 +197,15 @@ pub(super) fn refuse_pairwise_reports(
             // The pairwise report and the query-anchored formats (whose description tables
             // are the pairwise report's) write the found query's record or title
             // (`found_records`), checked here as a shown title; the subjects whose letters
-            // are another sequence's (`SubjectLetters::held`) stay refused.
-            let unshown = |q_idx: usize, ranks: Vec<u32>| {
+            // are another sequence's (`SubjectLetters::held`) stay refused, and those that the
+            // reports write as themselves although the batch's keys find a query for their id
+            // (`FoundFrom::writes_itself`) are not asked.
+            let unshown = |q_idx: usize, mut ranks: Vec<u32>| {
+                ranks.retain(|&rank| {
+                    !report
+                        .database_seen
+                        .writes_itself(q_idx, ordinals[rank as usize])
+                });
                 crate::algorithm::common::database::pairwise_unshown_ranks(
                     ranks,
                     |rank| report.subjects.held(rank as usize),

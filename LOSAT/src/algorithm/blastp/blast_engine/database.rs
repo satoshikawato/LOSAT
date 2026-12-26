@@ -4432,7 +4432,8 @@ impl ListedTitles<'_> {
     /// that the reports write (`held`, as `refuse_display_ids`). Not a subject whose line the
     /// pairwise report and the query-anchored formats (whose description tables are the pairwise
     /// report's) show with a found query's record or title (`shown_query_record`, line RG item
-    /// X7-3).
+    /// X7-3), nor one that they write as itself although the batch's keys find a query for its id
+    /// (`query_bioseq::FoundFrom::writes_itself`).
     pub(super) fn refuse_display_ids_of_queries(
         &self,
         hit_lists: &[Option<BlastpHitList>],
@@ -4446,7 +4447,11 @@ impl ListedTitles<'_> {
             |query| shared::DisplayIdScope::of_run(scopes, query),
             (false, held),
             |query| {
-                let ranks = described(query)?;
+                let mut ranks = described(query)?;
+                let seen = self.seen().in_scope(QueryScopeSpan::Batch);
+                ranks.retain(|&rank| {
+                    !seen.writes_itself(query, self.listed.ordinals[rank as usize])
+                });
                 // The description tables (outfmt 0 to 4) write the found query's record or title
                 // (`shown_query_record`), whose checks as a shown title run here
                 // (`check_shown_parsed_subject`: NCBI crashes on a title of punctuation): refused

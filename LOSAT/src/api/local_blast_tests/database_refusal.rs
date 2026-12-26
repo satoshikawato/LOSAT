@@ -12,8 +12,7 @@
 use super::blastp::{command_line_error, drawn_protein};
 use super::lib_child_support;
 use super::support::{
-    assert_formats_as_alone, assert_formats_as_alone_with, assert_refused_beside_outfmt_5,
-    search_refusing, temp_path, TempFasta,
+    assert_formats_as_alone, assert_formats_as_alone_with, search_refusing, temp_path, TempFasta,
 };
 use crate::api::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_tblastn, run_local_tblastx,
@@ -189,7 +188,8 @@ impl DisplayIdSearch {
     }
 
     /// [`Self::judged_of_records`] against a database of the sequences `subjects` (the ids of
-    /// each, titled `database sequence`, and the seed of its letters, `drawn`).
+    /// each, titled `database sequence` where no title follows them, and the seed of its letters,
+    /// `drawn`).
     fn judged_of_database(
         &self,
         subjects: &[(&str, u64)],
@@ -209,8 +209,12 @@ impl DisplayIdSearch {
         let titled: Vec<(String, Vec<u8>)> = subjects
             .iter()
             .map(|&(id, seed)| {
-                let title = format!("{id} database sequence");
-                (title, drawn(subject_nucleotide, seed))
+                let title = if id.contains(' ') {
+                    ""
+                } else {
+                    " database sequence"
+                };
+                (format!("{id}{title}"), drawn(subject_nucleotide, seed))
             })
             .collect();
         let subjects: Vec<(&str, Vec<u8>)> = titled
@@ -253,9 +257,9 @@ impl DisplayIdSearch {
 // `-parse_deflines`: NCBI BLAST+ 2.17.0 keeps the run's scope for outfmt 5 alone and one batch's
 // for the description lines, so outfmt 0 and 5 both write alone, each with the sequence's own
 // title (line RG item X7-2h, review RV2H-1 B2-1). One call of both, in every program:
-// - of a later batch's query: each format as its command line alone;
-// - of an earlier batch's query: outfmt 0 refuses it (kept case 2 of that item) with words that
-//   say so, not those of a query of the batch that reports it;
+// - of a later or an earlier batch's query: each format as its command line alone (outfmt 5 looks no
+//   display id up, and the description lines ask the scope of the reporting batch; until line RG-XT
+//   item X7-2g-R3 outfmt 0 refused the earlier batch's beside outfmt 5);
 // - of several queries of one earlier batch, whose batches the run's scope does not tell: each
 //   format as its command line alone, outfmt 0 writing the sequence, as NCBI's description lines
 //   do: they ask the scope of the reporting batch, which holds none of them (LOSAT looks the id
@@ -280,14 +284,9 @@ fn a_display_id_of_another_batchs_query_beside_outfmt_5() {
             &[("lcl|qz earlier", false, true), ("lcl|qh", true, false)],
             PARSE,
             |argv| {
-                assert_refused_beside_outfmt_5(
-                    argv,
-                    &["0", "5"],
-                    "has the display id lcl|qz (the id of its description line), the id of an \
-                     earlier query batch's query read with -parse_deflines: NCBI BLAST+ keeps the \
-                     run's scope, which holds that query, only for outfmt 5, and shows the \
-                     sequence itself in the formats whose scope holds one batch",
-                );
+                for formats in [["0", "5"], ["5", "0"]] {
+                    assert_formats_as_alone(argv, &formats.map(|outfmt| (outfmt, false)));
+                }
             },
         );
         search.judged(
@@ -790,7 +789,8 @@ fn an_own_record_query_of_another_batch_beside_a_weak_query_of_the_reporting_bat
 // outfmt 5 and another format in which one database sequence, `gb|AAQ00001|`, is found by several
 // queries of the run (so the walks note each scope's finds apart) and another, `lcl|s1`, is an
 // earlier batch's query, its own record: the part of the call that keeps one batch's scope writes
-// the second as the sequence itself, as its command line alone, in the description lines too.
+// the second as the sequence itself, as its command line alone, in the description lines and in the
+// fields that a query's Bioseq shows otherwise (`stitle`, outfmt 15) too.
 #[test]
 fn an_own_record_query_of_another_batch_beside_a_sequence_that_several_queries_find() {
     for search in &DISPLAY_ID_SEARCHES[..2] {
@@ -806,7 +806,7 @@ fn an_own_record_query_of_another_batch_beside_a_sequence_that_several_queries_f
         ];
         let subjects = [("gb|AAQ00001|", 11), ("lcl|s1", 12)];
         search.judged_of_database(&subjects, &queries, &["-parse_deflines"], |argv| {
-            for other in ["0", "1", "6"] {
+            for other in ["0", "1", "6", "6 qseqid stitle", "15"] {
                 for formats in [
                     [(other, false), ("5", false)],
                     [("5", false), (other, false)],
@@ -816,6 +816,75 @@ fn an_own_record_query_of_another_batch_beside_a_sequence_that_several_queries_f
             }
         });
     }
+}
+
+// Line RG-XT item X7-2g-R3, review RV_R3FG G2 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`, `own2.faa`,
+// `own2l.faa` and `pu.faa` of `h/lead137/R3FI/pb`): an ordinary self-search of two query batches,
+// whose second batch reports the first's query, the sequence's own record. Outfmt 5 shows that
+// query's Bioseq, which has no Blast-def-line, and the formats of one batch's scope the sequence
+// itself: they differ in `stitle` and `staxids` (`N/A` for a query), in the `accession` of outfmt
+// 15 and 16 (none for a query `lcl|s1`) and in outfmt 0's heading (a query's title without its last
+// period). A call of both wrote the query in both, exit status 0; each format is now written as its
+// command line alone. The same of a query with another title, which a call of both refused.
+#[test]
+fn an_earlier_batchs_query_with_the_id_of_a_sequence_beside_outfmt_5() {
+    for search in &DISPLAY_ID_SEARCHES {
+        let wide = matches!(search.program, "blastp" | "blastn");
+        if !wide && search.program != "tblastx" {
+            continue;
+        }
+        eprintln!("{}", search.program);
+        for (stored, query) in [
+            ("lcl|s1 a title.", "lcl|s1 a title."),
+            ("gb|AAQ00001| a title.", "gb|AAQ00001| a title."),
+            ("gb|AAQ00001| a title.", "gb|AAQ00001| another title"),
+        ] {
+            let whole = drawn(search.nucleotide.0, 11);
+            let (letter, pad) = search.pad;
+            let filler = [drawn(search.nucleotide.0, 42), vec![letter; pad]].concat();
+            let queries = [
+                (query, whole.clone()),
+                ("lcl|kfill", filler),
+                ("lcl|q plain", whole),
+            ];
+            search.judged_of_records(stored, &queries, &["-parse_deflines"], |argv| {
+                let others: &[&str] = match wide {
+                    true => &["0", "6", "6 qseqid stitle", "6 qseqid staxids", "15", "16"],
+                    false => &["6", "6 qseqid stitle", "15"],
+                };
+                for &other in others {
+                    for formats in [
+                        [(other, false), ("5", false)],
+                        [("5", false), (other, false)],
+                    ] {
+                        assert_formats_as_alone(argv, &formats);
+                    }
+                }
+                let formats = [("5", false), ("6", false), ("6 qseqid stitle", false)];
+                assert_formats_as_alone(argv, &formats);
+            });
+        }
+    }
+}
+
+// Line RG-XT item X7-2g-R3, review RV_R3FG G6 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`, `nn1.faa`):
+// the first batch's query `gb|AF123456.1|LOCN` has the handle of the database sequence
+// `gb|AF123456.1|` and another name, and the second batch's query reports that sequence. Outfmt 5
+// shows the first query for it and the tables the sequence, the same `saccver`; `sseqid` tells the
+// two apart. Each format as its command line alone (a call with outfmt 6 or 7 was refused).
+#[test]
+fn an_earlier_batchs_query_of_the_same_accession_and_another_name_beside_outfmt_5_in_blastn() {
+    let search = &DISPLAY_ID_SEARCHES[1];
+    let queries = [
+        ("gb|AF123456.1|LOCN named", true, true),
+        ("lcl|q plain", true, false),
+    ];
+    let subject = "gb|AF123456.1|";
+    search.judged_with(subject, &queries, &["-parse_deflines"], |argv| {
+        for other in ["6", "7", "6 qseqid sseqid"] {
+            assert_formats_as_alone(argv, &[("5", false), (other, false)]);
+        }
+    });
 }
 
 // Line RG-XT item X7-2g-R3, review RV_R3FE F2 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`): the database

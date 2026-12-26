@@ -168,8 +168,17 @@ fn a_record_find_holds_the_queries_that_find_the_record_as_it_does() {
         }
     );
     assert!(!weak_match_holds(&id("pir|AB12|"), &id("pir||AB12")));
-    assert!(weak_match_may_hold(&id("pir|AB12|"), &id("pir||AB12")));
-    assert!(!weak_match_may_hold(&id("pir|AB12|"), &id("pir||AB13")));
+    // Unsure without the handles, and with some that leave the name's tree open; surely blocked by
+    // an unpacked accession of the prefix in that tree (`pir|AB34|NAMEX`).
+    let may_hold = |query: &str, handles: &[&str]| {
+        let handles = unpacked(handles);
+        let known = NameBlockers::Known(&handles, handles.now());
+        [NameBlockers::Unknown, known]
+            .map(|blockers| weak_match_may_hold(&id("pir|AB12|"), &id(query), blockers))
+    };
+    assert_eq!(may_hold("pir||AB12", &["gb|AB34|NAMEX"]), [true, true]);
+    assert_eq!(may_hold("pir||AB12", &["pir|AB34|NAMEX"]), [true, false]);
+    assert_eq!(may_hold("pir||AB13", &[]), [false, false]);
     assert!(one("pir||AB12").finds_as(&packed, find));
     assert!(!one("pir||AB13").finds_as(&packed, find));
 }

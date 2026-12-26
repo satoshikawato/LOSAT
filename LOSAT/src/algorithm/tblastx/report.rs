@@ -1769,6 +1769,7 @@ impl TblastxOutputFormat {
             // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:181-233
             Self::Sam(spec) => FoundWriter::Sam {
                 target_letters: spec.sequence && !spec.subject_as_reference,
+                reference: spec.subject_as_reference,
             },
             // Refused before the search (`ReportFormat::writes`).
             Self::Unsupported => FoundWriter::Structured,

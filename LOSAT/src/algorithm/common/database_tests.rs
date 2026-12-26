@@ -1755,9 +1755,9 @@ fn the_run_scopes_are_asked_about_a_display_id_that_is_not_local() {
 // Line RG item X7-2h, review RV2H-1 B2-1: beside outfmt 5 the description lines of BLASTN,
 // BLASTX, TBLASTN and TBLASTX (and of BLASTP, `ListedTitles::refuse_display_ids_of_queries`) ask
 // the run's scope (`QueryScopes::with_batch_starts`), where outfmt 0 to 4 alone hold one batch's:
-// a query of the batch that reports the sequence keeps the refusal of outfmt 0 alone; one of an
-// earlier batch, and several, get the words of that find; one of a later batch is none, which
-// each format alone writes. An id of another batch's query does not hide a query of the reporting
+// a query of the batch that reports the sequence keeps the refusal of outfmt 0 alone; several get
+// the words of that find; one of an earlier or a later batch is none, which each format alone
+// writes. An id of another batch's query does not hide a query of the reporting
 // batch that outfmt 0 alone finds weakly. Without the batches' starts (outfmt 5 alone, or a
 // format beside it that keeps the run's scope) every find is the batch's own. Where the batches
 // keep their keys (`QueryScopes::with_batch_keys`, every program's database search with a
@@ -1774,17 +1774,6 @@ fn a_display_id_beside_outfmt_5_is_judged_by_the_batch_of_the_query_it_finds() {
     const BATCH: &str = "in the query batch that reports it, or an id that NCBI BLAST+'s scope \
                          matches weakly to it: NCBI BLAST+ shows that query's title in its \
                          description line (outfmt 0 to 4)";
-    const EARLIER: &str = "has the display id gb|AAQ00001.1| (the id of its description line), \
-                           the id of an earlier query batch's query read with -parse_deflines: \
-                           NCBI BLAST+ keeps the run's scope, which holds that query, only for \
-                           outfmt 5, and shows the sequence itself in the formats whose scope \
-                           holds one batch";
-    const EARLIER_WEAK: &str = "has the display id gb|AAQ00001| (the id of its description line), \
-                                which NCBI BLAST+'s scope can match weakly to the id of an \
-                                earlier query batch's query read with -parse_deflines: NCBI BLAST+ \
-                                keeps the run's scope, which holds that query, only for outfmt 5, \
-                                and shows the sequence itself in the formats whose scope holds \
-                                one batch";
     const SEVERAL: &str =
         "has the display id gb|AAQ00001| (the id of its description line), which \
                            NCBI BLAST+'s scope can match weakly to the ids of several queries of \
@@ -1847,15 +1836,10 @@ fn a_display_id_beside_outfmt_5_is_judged_by_the_batch_of_the_query_it_finds() {
     // The words without the batches' keys, then with them.
     for (ids, version, words, keyed) in [
         ([other, one, last], Some(1), Some(BATCH), Some(BATCH)),
-        ([one, other, last], Some(1), Some(EARLIER), Some(EARLIER)),
+        ([one, other, last], Some(1), None, None),
         ([other, last, one], Some(1), None, None),
         ([other, one, last], None, Some(BATCH), Some(BATCH)),
-        (
-            [one, other, last],
-            None,
-            Some(EARLIER_WEAK),
-            Some(EARLIER_WEAK),
-        ),
+        ([one, other, last], None, None, None),
         ([other, last, one], None, None, None),
         ([one, two, last], None, Some(SEVERAL), Some(BATCH)),
         ([other, one, two], None, Some(SEVERAL), Some(BATCH)),

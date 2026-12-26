@@ -14,7 +14,7 @@ import type { CountsLoader } from '../application/counts';
 import { downloadFormats } from '../application/format-choices';
 import { OutputSaver } from '../application/outputs';
 import type { HspId, ResultsBrowser } from '../application/results';
-import { archiveOf, isToolRun, keptOutputOf, keptOutputsWritten } from '../application/run-kept';
+import { archiveOf, archiveProblem, formatProblem, isToolRun, keptOutputsWritten } from '../application/run-kept';
 import { shellWords } from '../domain/argv';
 import { recordName, subjectLength } from '../domain/dataset';
 import { fromText, inputLabel, leavesOut, readDifferenceText } from '../domain/input-parts';
@@ -30,8 +30,9 @@ import DotPlot from './DotPlot.vue';
 import { formatCount } from './format';
 import FormatProgress from './FormatProgress.vue';
 import GraphicSummary from './GraphicSummary.vue';
+import { jumpTo, keepInPlace, NOWHERE } from './keep-in-place';
 import LosatLoader from './LosatLoader.vue';
-import { archiveLostParts } from './message-place-text';
+import { archiveProblemParts } from './message-place-text';
 import OutputsView from './OutputsView.vue';
 import QueryPicker from './QueryPicker.vue';
 import ResultFilters from './ResultFilters.vue';
@@ -145,7 +146,7 @@ const panel = (value: ResultsView) => ({ id: `${ids}-${value}`, role: 'tabpanel'
  * "Download All" lists the formats of the run, as NCBI's lists its formats, by BLAST+'s names of them (its -outfmt help;
  * `downloadFormats`, WUX-3 design §5.4): those that the run wrote are saved at once, the others are made from its archive
  * by blast_formatter in turn (`Coordinator.format`, shown by FormatProgress where the list's messages are); where the
- * archive is lost (`archiveOf`), the formats made from it are disabled and the archive's message is shown once. Then the
+ * archive is lost or blast_formatter cannot read it (`archiveOf`), the formats made from it are disabled and the archive's message is shown once. Then the
  * files that the run made besides its outputs (the file of -logfile; line RG E1w-3b), and the query and subject that are
  * files of LOSAT's, which the command names (pasted, combined, or with records left out; line WQA's D22); the one
  * chosen is saved as one file (WA-RS-05). The list opens in the page's flow, under the run's line,
@@ -159,11 +160,11 @@ type DownloadItem = { readonly key: string; readonly label: string; readonly tes
   | { readonly printed: true }
 );
 const app = useStore(props.coordinator.state);
-/** Why the formats made from the loaded run's archive cannot be had (`archiveOf`'s `lost`), told once under the list. */
-const downloadsLost = computed(() => {
+/** Why the formats made from the loaded run's archive cannot be had (`archiveProblem`), told once under the list. */
+const downloadsProblem = computed(() => {
   const run = loaded.value?.run;
-  const archive = run === undefined || run.snapshot.prints !== undefined ? undefined : archiveOf(run);
-  return run !== undefined && archive !== undefined && 'lost' in archive ? archiveLostParts(archive.lost, run) : undefined;
+  const problem = run === undefined || run.snapshot.prints !== undefined ? undefined : archiveProblem(archiveOf(run));
+  return run !== undefined && problem !== undefined ? archiveProblemParts(problem, run) : undefined;
 });
 const downloads = computed(() => {
   const run = loaded.value?.run;
@@ -179,7 +180,7 @@ const downloads = computed(() => {
             value: choice.value,
             label: choice.label,
             testid: `results-download-${choice.key === 'own' ? 'custom' : choice.key}`,
-            ...(downloadsLost.value !== undefined && keptOutputOf(run, choice.value, app.value.outfmts?.[run.snapshot.program]?.fields) === undefined ? { disabled: true as const } : {}),
+            ...(formatProblem(run, choice.value, app.value.outfmts?.[run.snapshot.program]?.fields) !== undefined ? { disabled: true as const } : {}),
           }));
   // The file of a query or subject that is not a file of the user's as given, which the run's command names (line WQA's D22).
   for (const role of ['query', 'subject'] as const) {
@@ -268,7 +269,7 @@ onUnmounted(() => {
  * The scroll is instant: Firefox ended a smooth one early while the run was read.
  */
 function showHeading(): void {
-  heading.value?.scrollIntoView({ block: 'start' });
+  if (heading.value !== undefined) jumpTo(heading.value);
   holdHeading();
 }
 /** Moves the focus to the panel's heading, which takes it only while it holds it (holdFocus): a click on it focuses nothing. */
@@ -283,6 +284,16 @@ const selected = computed(() => props.runs.find((run) => run.snapshot.runId === 
 const selectedSearch = computed(() => (selected.value !== undefined && !isToolRun(selected.value) ? selected.value : undefined));
 const selectedTool = computed(() => (selected.value !== undefined && isToolRun(selected.value) ? selected.value : undefined));
 const loaded = computed(() => state.value.loaded);
+// The page keeps the reader's place (the list of queries, the plots' canvases and the tables' rows: `usePreferredPlace`) at
+// each change of the results: the notice above them, the Range of the chosen HSP, the subject's heading and the alignment
+// as it is read follow it. The store says that its state changed before Vue updates the page: a watcher in a plot would run after what
+// is above it was updated, and measure the plot where that had moved it.
+const keepReadersPlace = (): void => void keepInPlace(NOWHERE, () => undefined);
+onUnmounted(props.results.state.subscribe(keepReadersPlace));
+// The notice and the Alignments also say what the job of the made text (`madeJob`) waits for, and have its Cancel; the lines
+// under "Download All" come and go with their jobs, and say why a download failed. Only the coordinator and the saver tell
+// these changes; the watch runs before Vue updates the panel and what it holds.
+watch([madeWaiting, () => madeJob.value !== undefined, () => downloadJobs.value.length, downloadProblem], keepReadersPlace);
 /** The selected run waits or searches: its status is shown in place of its results. */
 const active = computed(() => selected.value !== undefined && !isTerminal(selected.value.status));
 
@@ -429,8 +440,8 @@ function clearFilters(): void {
                 <button type="button" :data-testid="item.testid" :disabled="item.disabled" @click="download(item)">{{ item.label }}</button>
               </li>
             </ul>
-            <p v-if="state.phase === 'ready' && loaded && downloadsOpen && downloadsLost" class="results-message" data-testid="results-download-archive-lost">
-              <PlaceWords :parts="downloadsLost" />
+            <p v-if="state.phase === 'ready' && loaded && downloadsOpen && downloadsProblem" class="results-message" data-testid="results-download-archive-problem">
+              <PlaceWords :parts="downloadsProblem" />
             </p>
             <FormatProgress
               v-for="job in state.phase === 'ready' && loaded ? downloadJobs : []"
@@ -625,7 +636,11 @@ function clearFilters(): void {
             </section>
             <section class="hits-section" data-testid="section-descriptions">
               <h3 class="section-heading">Descriptions</h3>
-              <SubjectTable :results="results" :state="state" />
+              <!-- PHI-BLAST's round: a table per occurrence of the pattern, as NCBI's outfmt 0 writes them. -->
+              <template v-if="state.occurrences.length > 0">
+                <SubjectTable v-for="o in state.occurrences" :key="o.occurrence" :results="results" :state="state" :occurrence="o" />
+              </template>
+              <SubjectTable v-else :results="results" :state="state" />
             </section>
             <section v-if="state.hsps.length > 0" class="hits-section" data-testid="section-alignments">
               <h3 class="section-heading">Alignments</h3>

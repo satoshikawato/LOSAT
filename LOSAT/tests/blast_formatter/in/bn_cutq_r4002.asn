@@ -1,0 +1,232 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "megablast",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "q1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">q1 cut query"
+                  }
+                }
+              },
+              title "cut query"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 4002,
+              seq-data ncbi2na '3E2411A5797185B1131BC677938BEAA489681C4E362EEE
+D3BFE537096D3C7784D3825E899E7D9DA30A527A29807585A74AC174B0C29CDD0EED5194CB06CC
+09F55C3D95ECB9D27CEA7D97700D2411800DB10C9E313B64697D502AF0E0A872FAE7BFAB04FD9F
+042C98F20DD1C53ECBFC4992B9F17977D8722643D56C752AD9CA1FD34A5F7674014368226B535D
+AAACACC9EA8BE7BF78426BC99F87712444A1851642B3B3CCEE2D50FED1D279E4C874BB8F0DD205
+4AA487ECC91C25B2C2BAAE122841AB1E981B7E78BF26EF5B1CD6291F0CA069063DB7C4E2278C9F
+0077DBBEF7443ECF92895C411FB2C4869CEDB569C517E7B640CD07FD4D1DABC9DD28A995D1C43B
+935EF851D4BE271C94704E8E8B67B1A328FB400D634D312107475A8E201AE56222A3B96A0F58D8
+175022C4390E0F9687BD6FB8B7425234977C18E7CB1742B3474DD16962A55A7D7E6DC9F258C00F
+7122B140964F73208D82A13D28922CAE61A410E66C464AFFA9860016C836A3E2DA885A99878722
+193416CCE47B209F86B06A9D82928EA7F23E5AC6CF997B3FF429D617C43E58EC02100255AADE23
+383C9BC0CB5D25FB61C21F035749B3FAD7255A97620197428673FF99D85D40C6323A50F7D72F9C
+4F08D02E4B9EA2B58AC5666363BACE90CBBF33FA68C7816CE9CB9E7FAC2A261AD23B43F307348C
+494A6A34215F5ED4BA9AF2D71F0162239716562D58D7514E95B501746DDF8B04A56D7D20DDEFF8
+160A18CF54A8F9EAA6FB2ADB98088FD1E54D088EA221879F744F601CC20DD22B86DB2F1CBC5A99
+188F90E4CC80A0E113674957E380C380C0F546EF5181B48C3617AE7434E81782E01C7A0B570751
+AB2CC8DA7FB638C6F1403EE3CFAB88BDEC1168EE0AA71BEED0C9D02E1AF39B8FB046BBF646330A
+8D04DD5BBF5DCACF901B78073CE20E4D1CB0FE4A9FFEFE1A1D4BF5F677BF0A6CCA664B553BCCA3
+E2325EEAB5C09BD81185DC09AEC4069BCD1742BA84F25BBEB6901EA0A68DB7719D38F6B6B725EE
+D9AD92062DB36B08FE6182722A9FC42B93BC6B88CD9A64152A9D08FD414F59ABE2BA4209FBF131
+4FD628789392EA2D63A612C54857B3708CD3CAEE8B9E3592BC918FD9C5E67D7B5FC6A6E507775C
+2722D6850862E76683DC7C9F01C7C8E8FEF7E30400EB12A2D8AB3A5D3C5B55E7168E7AF43FBB5A
+AA06FB61FB94219D0D38D538C18757693B0E0A353D558CA76F7E8234D6F818CEDB6C400FC8E412
+1411A2FB34F24B7AC6FF6777E9897F392445202C2439B0B75ED6C884A448FC8AC9E8D332401EA2
+4E2629885C080789EC7638DED9457DC3468E39BC1731C6E71D110879371DC9A7018D1D8D7B4648
+D86CAB1937AE6787C730C59D52DE4230D13395F97601F60A23632F19A3C1D23156C8D3D80D3816
+4071'H
+            }
+          },
+          seq {
+            id {
+              local str "q2"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">q2 probe query"
+                  }
+                }
+              },
+              title "probe query"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 200,
+              seq-data ncbi2na '4B0C29CDD0EED5194CB06CC09355C3D95ECB9D27CEA7D9
+7700D2411800DB10C9E313B64697DD02AF0E0A872FAE7BFAB04FD9'H
+            }
+          }
+        }
+      },
+      subject database "../db_search/bn_cutq",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 250240
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 200
+          },
+          {
+            id str "blast_score",
+            value int 200
+          },
+          {
+            id str "e_value",
+            value real { 371243700900825, 10, -121 }
+          },
+          {
+            id str "bit_score",
+            value real { 370450224701292, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 200
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "q2",
+            local str "s1"
+          },
+          starts {
+            0,
+            30
+          },
+          lens {
+            200
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 194
+          },
+          {
+            id str "blast_score",
+            value int 194
+          },
+          {
+            id str "e_value",
+            value real { 80360145514374, 10, -117 }
+          },
+          {
+            id str "bit_score",
+            value real { 359370326787265, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 198
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "q2",
+            local str "q1"
+          },
+          starts {
+            0,
+            202
+          },
+          lens {
+            200
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 133270576282382, 10, -14 },
+        k { 620991117264206, 10, -15 },
+        h { 112409184650114, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 128, 10, -2 },
+        k { 46, 10, -2 },
+        h { 85, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 250240",
+      "Effective search space used: 250240",
+      "Length adjustment: 11"
+    }
+  }
+}

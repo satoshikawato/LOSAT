@@ -350,8 +350,8 @@ fn the_organism_report_finds_each_pairs_batch_holder() {
         held: held.then_some((
             crate::report::pairwise::FoundRecords::new(&records),
             &held_length as &dyn Fn(_, _) -> _,
-            None,
         )),
+        rows_query: None,
     };
     let hsps = || {
         Some(
@@ -396,4 +396,119 @@ fn the_organism_report_finds_each_pairs_batch_holder() {
     }
     // Without `held`, the reports write no holder.
     assert!(holder_tax_lines(&subjects(false), &queries, None).is_none());
+}
+
+// NCBI BLAST+ 2.17.0, rows `db.thr.psiblast.phi.*` (line DBID item dlz-thr-f0, review 5 B1): in
+// psiblast `-phi_pattern`'s tables, whose rows are numbered by the pattern's occurrences, a
+// subject whose lookup throws and that only the batch of the call's query 0 finds (as query 0)
+// shows query 0 in every occurrence of query 0 and throws in every occurrence of query 1.
+#[test]
+fn an_occurrence_reads_the_throws_of_its_own_query() {
+    use crate::report::db_subject::{
+        AfterThrow, FoundInstead, LoadsBefore, ReportKeys, ReportRead, RunLoads, RunThrow,
+        NO_HOLDER_LINES,
+    };
+    use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    let thrower = ParsedSubject::new(DeflineSet {
+        deflines: vec![BlastDefline {
+            title: Some(b"t".to_vec()),
+            ids: vec![crate::seqid::ParsedSeqId::Genbank(
+                crate::seqid::model::TextseqId {
+                    accession: Some(b"AAA00001".to_vec()),
+                    version: Some(1),
+                    ..Default::default()
+                },
+            )],
+            ..BlastDefline::default()
+        }],
+        utf8: false,
+    })
+    .unwrap()
+    .found_instead(Some(FoundInstead::ThrowsOnId(
+        crate::ncbi_exception::NcbiException::new(
+            crate::seqdb::isam::OBJECT_ID_GET_ID,
+            "Invalid choice selection",
+        ),
+    )));
+    let parsed = [Some(Arc::new(thrower))];
+    let report = |batch: usize| {
+        (
+            ReportRead {
+                one_by_one: true,
+                batch: Some(batch),
+                prefetch_fails: false,
+            },
+            ReportKeys::Entries(vec![Some(0)]),
+        )
+    };
+    let loads = RunLoads::new(Some(RunThrow::every_row(AfterThrow::WritesRow))).loads(
+        (
+            LoadsBefore::none(),
+            [(0, 0)].into_iter().collect(),
+            NO_HOLDER_LINES,
+        ),
+        (0..2).map(report),
+        |key| parsed.get(key).and_then(Option::as_deref),
+        |_, _| 0,
+    );
+    let mut seen = FoundShown::default();
+    let query = QueryRecordRef {
+        believed: None,
+        local_id: "Query_1",
+        title: b"query title",
+        length: 148,
+        letters: b"MKVL",
+        source: None,
+    };
+    seen.note_generated((0, 0), Some(query), true);
+    let spec = TabularSpec::of_app(
+        ReportFormat::from_number(6).unwrap(),
+        &FormatChoice {
+            number: 6,
+            spec: b"qseqid sseqid slen".to_vec(),
+            delimiter: Vec::new(),
+        },
+        BlastpApp::Psiblast.request_kind(),
+    )
+    .unwrap();
+    let ids: Vec<crate::algorithm::common::tabular::SubjectId> =
+        vec![Some(Arc::from(&b"gb|AAA00001.1|"[..]))];
+    let length = |_: usize| 120;
+    let subjects = TabularSubjects::Database {
+        ids: &ids,
+        accessions: &[],
+        ordinals: &[0],
+        oids: crate::seqdb::OidMap::unrestricted(),
+        titles: &[],
+        parsed: &parsed,
+        sources: &[],
+        length: &length,
+        taxonomy: &[],
+        loads: &loads,
+        seen: seen.numbered_from(0),
+        held: None,
+        rows_query: None,
+    };
+    let throws = |subjects: &TabularSubjects<'_>, row: usize| {
+        let values = subjects
+            .values_for(row, 0, &spec, BlastpApp::Psiblast)
+            .unwrap();
+        let stopped = format!("{:?}", subjects.stopped_subject(row, 0, false));
+        (
+            values.id.is_empty(),
+            values.length,
+            stopped.contains("Invalid choice selection"),
+        )
+    };
+    // The call's own numbers.
+    assert_eq!(throws(&subjects, 0), (false, 148, false));
+    assert_eq!(throws(&subjects, 1), (true, 0, true));
+    for (query, expected) in [(0, (false, 148, false)), (1, (true, 0, true))] {
+        let mut occurrences = FoundShown::default();
+        let shown = subjects.of_occurrences(query, 3, &mut occurrences);
+        for occurrence in 0..3 {
+            assert_eq!(throws(&shown, occurrence), expected, "{query} {occurrence}");
+        }
+    }
 }

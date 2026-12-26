@@ -32,9 +32,9 @@ use crate::report::db_subject::ParsedSubject;
 use crate::report::pairwise::PairwiseHit;
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::tabular::{
-    coverage_percent, union_length, DeflineIds, QueryCoveragePerHsp, SubjectLookup, TabularField,
-    TabularHsp, TabularKind, TabularNames, TabularQuery, TabularRows, TabularSpec, TabularSubject,
-    TabularTaxonomy, TabularWriter,
+    coverage_percent, subject_covered_length, DeflineIds, QueryCoveragePerHsp, SubjectLookup,
+    TabularField, TabularHsp, TabularKind, TabularNames, TabularQuery, TabularRows, TabularSpec,
+    TabularSubject, TabularTaxonomy, TabularWriter,
 };
 use crate::report::tax_report::HolderTaxLines;
 
@@ -143,15 +143,15 @@ pub(super) enum TabularSubjects<'a> {
         /// the call's query and rank (`blast_engine::report_prep::HeldLetters::batch_holder`,
         /// line DBID hlb): their records (`HeldLetters::found_records`) and the lengths of the
         /// pairs whose letters the reports read (`None` for the other pairs); such a row shows the
-        /// holder's (`holder_values`). `None` where the reports read no pair. The third: the
-        /// call's query of every row where the rows are numbered otherwise (psiblast
-        /// `-phi_pattern`'s occurrences, `of_occurrences`; line DBID hlb 2c, review rv2c S1),
-        /// `None` where each row's query is the call's.
+        /// holder's (`holder_values`). `None` where the reports read no pair.
         held: Option<(
             crate::report::pairwise::FoundRecords<'a>,
             &'a dyn Fn(usize, usize) -> Option<usize>,
-            Option<usize>,
         )>,
+        /// The call's query of every row where the rows are numbered otherwise (psiblast
+        /// `-phi_pattern`'s occurrences, `of_occurrences`), by which `loads` and `held` answer;
+        /// `None` where each row's query is the call's.
+        rows_query: Option<usize>,
     },
 }
 
@@ -269,8 +269,8 @@ impl SubjectValues<'_> {
 impl<'a> TabularSubjects<'a> {
     /// psiblast `-phi_pattern`: these subjects as the reports of the call's query `query`'s
     /// `results` pattern occurrences show them, each occurrence a result of its own
-    /// (`report::query_bioseq::FoundFrom::of_occurrences`, whose value `occurrences` holds), the
-    /// holders of `query`'s batch in their subjects' places (`held`, by the call's query).
+    /// (`report::query_bioseq::FoundFrom::of_occurrences`, whose value `occurrences` holds), with
+    /// the throws and the holders of `query`'s batch (`loads` and `held`, by `rows_query`).
     #[cold]
     pub(crate) fn of_occurrences<'b>(
         &self,
@@ -313,6 +313,7 @@ impl<'a> TabularSubjects<'a> {
                 loads,
                 seen,
                 held,
+                rows_query: _,
             } => {
                 *occurrences = seen.of_occurrences(query, results);
                 TabularSubjects::Database {
@@ -327,8 +328,9 @@ impl<'a> TabularSubjects<'a> {
                     taxonomy,
                     loads,
                     seen: occurrences.numbered_from(0),
-                    // The holders of the pairs of the call's query: every occurrence is its.
-                    held: held.map(|(records, length, _)| (records, length, Some(query))),
+                    held,
+                    // Every occurrence is the call's query's.
+                    rows_query: Some(query),
                 }
             }
         }
@@ -344,13 +346,14 @@ impl<'a> TabularSubjects<'a> {
         }
     }
 
-    /// How the end of the run at a row of subject `s_idx` where NCBI has no result
-    /// (`report::tabular::RowStop`) names it (`report::tabular::StoppedSubject`): a `-subject`
-    /// record's title
-    /// (`failed_record_title`), or the database sequence and the load that throws
-    /// (`failed_database_subject`).
+    /// How the end of the run at a row of subject `s_idx` in the report of the rows' query
+    /// `q_idx` where NCBI has no result (`report::tabular::RowStop`) names it
+    /// (`report::tabular::StoppedSubject`): a `-subject` record's title
+    /// (`failed_record_title`), or the database sequence and the load that throws in that
+    /// report (`failed_database_subject`, `HitLoads::thrown_in` of `rows_query`).
     pub(super) fn stopped_subject(
         &self,
+        q_idx: usize,
         s_idx: usize,
         lineless: bool,
     ) -> crate::report::tabular::StoppedSubject {
@@ -363,19 +366,21 @@ impl<'a> TabularSubjects<'a> {
                 oids,
                 parsed,
                 loads,
+                rows_query,
                 ..
             } => crate::report::tabular::StoppedSubject::database(
                 oids.oid(ordinals[s_idx]),
-                loads.thrown(s_idx),
+                loads.thrown_in(rows_query.unwrap_or(q_idx), s_idx),
                 parsed.get(s_idx).and_then(Option::as_deref),
                 lineless,
             ),
         }
     }
 
-    /// The query Bioseq that NCBI's scope finds for subject `s_idx` in the report of the call's
-    /// query `q_idx` (`report::query_bioseq::FoundFrom::of`; a `-subject` record's by its subject
-    /// index, line RG-XT item X7-6).
+    /// The query Bioseq that NCBI's scope finds for subject `s_idx` in the report of the rows'
+    /// query `q_idx` (`report::query_bioseq::FoundFrom::of`, which `of_occurrences` renumbers for
+    /// a table of pattern occurrences; a `-subject` record's by its subject index, line RG-XT item
+    /// X7-6).
     pub(super) fn seen_at(
         &self,
         q_idx: usize,
@@ -397,7 +402,7 @@ impl<'a> TabularSubjects<'a> {
         }
     }
 
-    /// `values` of subject `s_idx` in the report of the call's query `q_idx`: the values of the
+    /// `values` of subject `s_idx` in the report of the rows' query `q_idx`: the values of the
     /// record that the reports of that query's batch write for it (`pair_record`): a query
     /// Bioseq's, a holder's (`holder_values`) or its own.
     fn values_for(
@@ -407,19 +412,29 @@ impl<'a> TabularSubjects<'a> {
         spec: &TabularSpec,
         app: BlastpApp,
     ) -> Result<SubjectValues<'a>> {
-        match self.pair_record(q_idx, s_idx) {
-            PairRecord::Found(bioseq) => Ok(SubjectValues::of_query_bioseq(
-                bioseq,
-                spec.needs().all_deflines,
-            )),
-            PairRecord::Holder(length, record) => {
-                self.values(s_idx, Some((length, record)), spec, app)
+        let holder = match self.pair_record(q_idx, s_idx) {
+            PairRecord::Found(bioseq) => {
+                return Ok(SubjectValues::of_query_bioseq(
+                    bioseq,
+                    spec.needs().all_deflines,
+                ));
             }
-            PairRecord::Own => self.values(s_idx, None, spec, app),
+            PairRecord::Holder(length, record) => Some((length, record)),
+            PairRecord::Own => None,
+        };
+        self.values(self.call_query(q_idx), s_idx, holder, spec, app)
+    }
+
+    /// The call's query of the rows' query `q_idx` (`rows_query`): the scope's finds are by the
+    /// rows' numbers (`seen_at`), the throws and the holders by the call's query.
+    fn call_query(&self, q_idx: usize) -> usize {
+        match *self {
+            TabularSubjects::Database { rows_query, .. } => rows_query.unwrap_or(q_idx),
+            TabularSubjects::Records { .. } => q_idx,
         }
     }
 
-    /// The record that the reports of the batch of the call's query `q_idx` write for subject
+    /// The record that the reports of the batch of the rows' query `q_idx` write for subject
     /// `s_idx` (`PairRecord`): the query Bioseq that NCBI's scope finds for it there (`seen_at`),
     /// else the holder that those reports only write for it (`batch_holder`), else its own. The
     /// one order of the rows (`values_for`) and the organism report (`TaxScopes`,
@@ -434,7 +449,7 @@ impl<'a> TabularSubjects<'a> {
         }
     }
 
-    /// The holder that the reports of the batch of the call's query `q_idx` only write for subject
+    /// The holder that the reports of the batch of the rows' query `q_idx` only write for subject
     /// `s_idx` (`held`; line DBID hlb, `blast_engine::report_prep::HeldLetters::batch_holder`) and
     /// its length: `None` where those reports write the subject's own record, and for a record of
     /// `held` whose pair's letters the reports do not read (a found query's description)
@@ -442,10 +457,10 @@ impl<'a> TabularSubjects<'a> {
     fn batch_holder(&self, q_idx: usize, s_idx: usize) -> Option<(usize, &'a ParsedSubject)> {
         match *self {
             TabularSubjects::Database {
-                held: Some((records, length, rows_query)),
+                held: Some((records, length)),
                 ..
             } => {
-                let q_idx = rows_query.unwrap_or(q_idx);
+                let q_idx = self.call_query(q_idx);
                 length(q_idx, s_idx)
                     .zip(records.record(q_idx, s_idx as u32).map(|record| &**record))
             }
@@ -453,11 +468,13 @@ impl<'a> TabularSubjects<'a> {
         }
     }
 
-    /// The values of subject `s_idx` that the fields of `spec` show, with the record of the holder
+    /// The values of subject `s_idx` that the fields of `spec` show in the report of the call's
+    /// query `q_idx` (its throw there, `HitLoads::thrown_in`), with the record of the holder
     /// `holder` (and its length) in a database sequence's place where the reports of the rows'
     /// query's batch only write that holder for it (`values_for`, `holder_values`).
     fn values(
         &self,
+        q_idx: usize,
         s_idx: usize,
         holder: Option<(usize, &'a ParsedSubject)>,
         spec: &TabularSpec,
@@ -560,7 +577,7 @@ impl<'a> TabularSubjects<'a> {
                 ..
             } => {
                 if let (Some(exception), Some(subject)) = (
-                    loads.thrown(s_idx),
+                    loads.thrown_in(q_idx, s_idx),
                     parsed.get(s_idx).and_then(Option::as_deref),
                 ) {
                     let slen = if shows_length { length(s_idx) } else { 0 };
@@ -1342,7 +1359,8 @@ fn write_tabular_rows<const RPS: bool>(
                             .filter(|hsp| hsp.length > 0)
                             .map(|hsp| (hsp.q_start as u64 - 1, hsp.seqalign_ends().0 as u64 - 1)),
                     );
-                    group_qcovs = coverage_percent(union_length(&mut query_ranges), query_length);
+                    group_qcovs =
+                        coverage_percent(subject_covered_length(&mut query_ranges), query_length);
                     group_qcovs
                 }
                 Some(crate::report::tabular::SubjectCoverage::Kept) => group_qcovs,
@@ -1463,7 +1481,8 @@ fn write_tabular_rows<const RPS: bool>(
                         writer,
                         &buf,
                         stop,
-                        tab.subjects.stopped_subject(stop.subject, stop.lineless),
+                        tab.subjects
+                            .stopped_subject(q_idx, stop.subject, stop.lineless),
                         tab.app.name(),
                         || {
                             if let Some(warnings) = warnings.as_deref_mut() {

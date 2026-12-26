@@ -574,112 +574,19 @@ Seq-annot ::= {
       score {
         {
           id str "score",
-          value int 908
+          value int 1055
         },
         {
           id str "blast_score",
-          value int 908
+          value int 1055
         },
         {
           id str "e_value",
-          value real { 194776578850726, 10, -130 }
+          value real { 221353962371166, 10, -150 }
         },
         {
           id str "bit_score",
-          value real { 354084073577648, 10, -12 }
-        },
-        {
-          id str "num_ident",
-          value int 190
-        },
-        {
-          id str "comp_adjustment_method",
-          value int 1
-        },
-        {
-          id str "num_positives",
-          value int 190
-        },
-        {
-          id str "hsp_percent_coverage",
-          value real { 858166737558486, 10, -14 }
-        }
-      },
-      segs denseg {
-        dim 2,
-        numseg 1,
-        ids {
-          local str "Query_5",
-          general {
-            db "CDD",
-            tag id 103
-          }
-        },
-        starts {
-          1100,
-          0
-        },
-        lens {
-          190
-        },
-        strands {
-          unknown,
-          unknown
-        }
-      }
-    }
-  }
-}
-Seq-annot ::= {
-  desc {
-    user {
-      type str "Hist Seqalign",
-      data {
-        {
-          label str "Hist Seqalign",
-          data bool TRUE
-        }
-      }
-    },
-    user {
-      type str "Blast Type",
-      data {
-        {
-          label str "deltablast",
-          data int 14
-        }
-      }
-    },
-    user {
-      type str "Blast Database Title",
-      data {
-        {
-          label str "rps_mini",
-          data bool FALSE
-        }
-      }
-    }
-  },
-  data align {
-    {
-      type partial,
-      dim 2,
-      score {
-        {
-          id str "score",
-          value int 501
-        },
-        {
-          id str "blast_score",
-          value int 501
-        },
-        {
-          id str "e_value",
-          value real { 721984511878066, 10, -76 }
-        },
-        {
-          id str "bit_score",
-          value real { 197686763243573, 10, -12 }
+          value real { 411013043250211, 10, -12 }
         },
         {
           id str "num_ident",
@@ -735,11 +642,11 @@ Seq-annot ::= {
         },
         {
           id str "e_value",
-          value real { 103432326571121, 10, -14 }
+          value real { 110827257948029, 10, -14 }
         },
         {
           id str "bit_score",
-          value real { 197245591697555, 10, -13 }
+          value real { 196502741181801, 10, -13 }
         },
         {
           id str "num_ident",
@@ -805,11 +712,11 @@ Seq-annot ::= {
         },
         {
           id str "e_value",
-          value real { 128769457294416, 10, -14 }
+          value real { 139203749437124, 10, -14 }
         },
         {
           id str "bit_score",
-          value real { 193393595938381, 10, -13 }
+          value real { 192650745422627, 10, -13 }
         },
         {
           id str "num_ident",
@@ -925,11 +832,11 @@ Seq-annot ::= {
         },
         {
           id str "e_value",
-          value real { 58941932081783, 10, -13 }
+          value real { 631553602727442, 10, -14 }
         },
         {
           id str "bit_score",
-          value real { 174133617142514, 10, -13 }
+          value real { 173390766626759, 10, -13 }
         },
         {
           id str "num_ident",
@@ -987,6 +894,76 @@ Seq-annot ::= {
       score {
         {
           id str "score",
+          value int 32
+        },
+        {
+          id str "blast_score",
+          value int 32
+        },
+        {
+          id str "e_value",
+          value real { 78647278225913, 10, -13 }
+        },
+        {
+          id str "bit_score",
+          value real { 169538770867586, 10, -13 }
+        },
+        {
+          id str "num_ident",
+          value int 11
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 1
+        },
+        {
+          id str "num_positives",
+          value int 16
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 203126329221608, 10, -14 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 3,
+        ids {
+          local str "Query_5",
+          general {
+            db "CDD",
+            tag id 102
+          }
+        },
+        starts {
+          939,
+          1,
+          -1,
+          23,
+          961,
+          25
+        },
+        lens {
+          22,
+          2,
+          14
+        },
+        strands {
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          unknown
+        }
+      }
+    },
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
           value int 33
         },
         {
@@ -995,11 +972,11 @@ Seq-annot ::= {
         },
         {
           id str "e_value",
-          value real { 537623978465077, 10, -14 }
+          value real { 571007579034116, 10, -14 }
         },
         {
           id str "bit_score",
-          value real { 174133617142514, 10, -13 }
+          value real { 173390766626759, 10, -13 }
         },
         {
           id str "num_ident",
@@ -1065,11 +1042,11 @@ Seq-annot ::= {
         },
         {
           id str "e_value",
-          value real { 756273727449979, 10, -14 }
+          value real { 810286289312859, 10, -14 }
         },
         {
           id str "bit_score",
-          value real { 17028162138334, 10, -12 }
+          value real { 169538770867586, 10, -13 }
         },
         {
           id str "num_ident",
@@ -3683,112 +3660,19 @@ Seq-annot ::= {
       score {
         {
           id str "score",
-          value int 907
+          value int 999
         },
         {
           id str "blast_score",
-          value int 907
+          value int 999
         },
         {
           id str "e_value",
-          value real { 859797903476152, 10, -136 }
+          value real { 114097558174308, 10, -149 }
         },
         {
           id str "bit_score",
-          value real { 353663563977454, 10, -12 }
-        },
-        {
-          id str "num_ident",
-          value int 180
-        },
-        {
-          id str "comp_adjustment_method",
-          value int 1
-        },
-        {
-          id str "num_positives",
-          value int 180
-        },
-        {
-          id str "hsp_percent_coverage",
-          value real { 217264150943396, 10, -13 }
-        }
-      },
-      segs denseg {
-        dim 2,
-        numseg 1,
-        ids {
-          local str "Query_19",
-          general {
-            db "CDD",
-            tag id 102
-          }
-        },
-        starts {
-          300,
-          0
-        },
-        lens {
-          180
-        },
-        strands {
-          unknown,
-          unknown
-        }
-      }
-    }
-  }
-}
-Seq-annot ::= {
-  desc {
-    user {
-      type str "Hist Seqalign",
-      data {
-        {
-          label str "Hist Seqalign",
-          data bool TRUE
-        }
-      }
-    },
-    user {
-      type str "Blast Type",
-      data {
-        {
-          label str "deltablast",
-          data int 14
-        }
-      }
-    },
-    user {
-      type str "Blast Database Title",
-      data {
-        {
-          label str "rps_mini",
-          data bool FALSE
-        }
-      }
-    }
-  },
-  data align {
-    {
-      type partial,
-      dim 2,
-      score {
-        {
-          id str "score",
-          value int 505
-        },
-        {
-          id str "blast_score",
-          value int 505
-        },
-        {
-          id str "e_value",
-          value real { 13526230940332, 10, -76 }
-        },
-        {
-          id str "bit_score",
-          value real { 199337300053132, 10, -12 }
+          value real { 389423801225997, 10, -12 }
         },
         {
           id str "num_ident",
@@ -3836,19 +3720,19 @@ Seq-annot ::= {
       score {
         {
           id str "score",
-          value int 38
+          value int 37
         },
         {
           id str "blast_score",
-          value int 38
+          value int 37
         },
         {
           id str "e_value",
-          value real { 538866419496361, 10, -15 }
+          value real { 65365945235513, 10, -14 }
         },
         {
           id str "bit_score",
-          value real { 194490980997283, 10, -13 }
+          value real { 188618091935028, 10, -13 }
         },
         {
           id str "num_ident",
@@ -3904,11 +3788,11 @@ Seq-annot ::= {
         },
         {
           id str "e_value",
-          value real { 138632430860795, 10, -14 }
+          value real { 172654958419613, 10, -14 }
         },
         {
           id str "bit_score",
-          value real { 179082997960589, 10, -13 }
+          value real { 177062104657508, 10, -13 }
         },
         {
           id str "num_ident",
@@ -3964,11 +3848,11 @@ Seq-annot ::= {
         },
         {
           id str "e_value",
-          value real { 197270194577055, 10, -14 }
+          value real { 241376024038489, 10, -14 }
         },
         {
           id str "bit_score",
-          value real { 175231002201415, 10, -13 }
+          value real { 173210108898334, 10, -13 }
         },
         {
           id str "num_ident",
@@ -4016,23 +3900,23 @@ Seq-annot ::= {
       score {
         {
           id str "score",
-          value int 37
+          value int 36
         },
         {
           id str "blast_score",
-          value int 37
+          value int 36
         },
         {
           id str "e_value",
-          value real { 577744543538097, 10, -15 }
+          value real { 107876228895681, 10, -14 }
         },
         {
           id str "bit_score",
-          value real { 190638985238109, 10, -13 }
+          value real { 184766096175855, 10, -13 }
         },
         {
           id str "num_ident",
-          value int 20
+          value int 10
         },
         {
           id str "comp_adjustment_method",
@@ -4040,16 +3924,16 @@ Seq-annot ::= {
         },
         {
           id str "num_positives",
-          value int 37
+          value int 17
         },
         {
           id str "hsp_percent_coverage",
-          value real { 112311320754717, 10, -13 }
+          value real { 427358490566038, 10, -14 }
         }
       },
       segs denseg {
         dim 2,
-        numseg 5,
+        numseg 3,
         ids {
           local str "Query_19",
           general {
@@ -4058,29 +3942,19 @@ Seq-annot ::= {
           }
         },
         starts {
-          420,
-          69,
-          -1,
-          109,
-          460,
-          111,
+          479,
+          130,
           491,
           -1,
           496,
           142
         },
         lens {
-          40,
-          2,
-          31,
+          12,
           5,
           15
         },
         strands {
-          unknown,
-          unknown,
-          unknown,
-          unknown,
           unknown,
           unknown,
           unknown,
@@ -4104,11 +3978,11 @@ Seq-annot ::= {
         },
         {
           id str "e_value",
-          value real { 18954287849237, 10, -13 }
+          value real { 240177897944594, 10, -14 }
         },
         {
           id str "bit_score",
-          value real { 175231002201415, 10, -13 }
+          value real { 173210108898334, 10, -13 }
         },
         {
           id str "num_ident",
@@ -4174,11 +4048,11 @@ Seq-annot ::= {
         },
         {
           id str "e_value",
-          value real { 440477231256334, 10, -14 }
+          value real { 548356652238497, 10, -14 }
         },
         {
           id str "bit_score",
-          value real { 163675014923894, 10, -13 }
+          value real { 161654121620813, 10, -13 }
         },
         {
           id str "num_ident",
@@ -6126,112 +6000,19 @@ Seq-annot ::= {
       score {
         {
           id str "score",
-          value int 812
+          value int 1034
         },
         {
           id str "blast_score",
-          value int 812
+          value int 1034
         },
         {
           id str "e_value",
-          value real { 45998397316176, 10, -126 }
+          value real { 918732800022566, 10, -161 }
         },
         {
           id str "bit_score",
-          value real { 317093260149329, 10, -12 }
-        },
-        {
-          id str "num_ident",
-          value int 190
-        },
-        {
-          id str "comp_adjustment_method",
-          value int 1
-        },
-        {
-          id str "num_positives",
-          value int 190
-        },
-        {
-          id str "hsp_percent_coverage",
-          value real { 482386934673367, 10, -13 }
-        }
-      },
-      segs denseg {
-        dim 2,
-        numseg 1,
-        ids {
-          local str "Query_33",
-          general {
-            db "CDD",
-            tag id 101
-          }
-        },
-        starts {
-          0,
-          0
-        },
-        lens {
-          190
-        },
-        strands {
-          unknown,
-          unknown
-        }
-      }
-    }
-  }
-}
-Seq-annot ::= {
-  desc {
-    user {
-      type str "Hist Seqalign",
-      data {
-        {
-          label str "Hist Seqalign",
-          data bool TRUE
-        }
-      }
-    },
-    user {
-      type str "Blast Type",
-      data {
-        {
-          label str "deltablast",
-          data int 14
-        }
-      }
-    },
-    user {
-      type str "Blast Database Title",
-      data {
-        {
-          label str "rps_mini",
-          data bool FALSE
-        }
-      }
-    }
-  },
-  data align {
-    {
-      type partial,
-      dim 2,
-      score {
-        {
-          id str "score",
-          value int 503
-        },
-        {
-          id str "blast_score",
-          value int 503
-        },
-        {
-          id str "e_value",
-          value real { 103682545770008, 10, -80 }
-        },
-        {
-          id str "bit_score",
-          value real { 198890388133656, 10, -12 }
+          value real { 40287239417788, 10, -11 }
         },
         {
           id str "num_ident",
@@ -6279,19 +6060,19 @@ Seq-annot ::= {
       score {
         {
           id str "score",
-          value int 35
+          value int 34
         },
         {
           id str "blast_score",
-          value int 35
+          value int 34
         },
         {
           id str "e_value",
-          value real { 443210832794786, 10, -15 }
+          value real { 844478601996879, 10, -15 }
         },
         {
           id str "bit_score",
-          value real { 186169866043344, 10, -13 }
+          value real { 176728182605262, 10, -13 }
         },
         {
           id str "num_ident",
@@ -6349,23 +6130,23 @@ Seq-annot ::= {
       score {
         {
           id str "score",
-          value int 27
+          value int 40
         },
         {
           id str "blast_score",
-          value int 27
+          value int 40
         },
         {
           id str "e_value",
-          value real { 402424261666805, 10, -14 }
+          value real { 152020966901917, 10, -15 }
         },
         {
           id str "bit_score",
-          value real { 155353899969956, 10, -13 }
+          value real { 199840157160303, 10, -13 }
         },
         {
           id str "num_ident",
-          value int 7
+          value int 8
         },
         {
           id str "comp_adjustment_method",
@@ -6373,31 +6154,41 @@ Seq-annot ::= {
         },
         {
           id str "num_positives",
-          value int 8
+          value int 17
         },
         {
           id str "hsp_percent_coverage",
-          value real { 351507537688442, 10, -14 }
+          value real { 753517587939699, 10, -14 }
         }
       },
       segs denseg {
         dim 2,
-        numseg 1,
+        numseg 3,
         ids {
           local str "Query_33",
           general {
             db "CDD",
-            tag id 101
+            tag id 102
           }
         },
         starts {
-          316,
-          95
+          190,
+          128,
+          -1,
+          131,
+          193,
+          132
         },
         lens {
-          12
+          3,
+          1,
+          25
         },
         strands {
+          unknown,
+          unknown,
+          unknown,
+          unknown,
           unknown,
           unknown
         }
@@ -6409,19 +6200,19 @@ Seq-annot ::= {
       score {
         {
           id str "score",
-          value int 42
+          value int 39
         },
         {
           id str "blast_score",
-          value int 42
+          value int 39
         },
         {
           id str "e_value",
-          value real { 614682527024038, 10, -16 }
+          value real { 167703429910151, 10, -15 }
         },
         {
           id str "bit_score",
-          value real { 213133836357559, 10, -13 }
+          value real { 19598816140113, 10, -12 }
         },
         {
           id str "num_ident",
@@ -6499,19 +6290,19 @@ Seq-annot ::= {
       score {
         {
           id str "score",
-          value int 28
+          value int 27
         },
         {
           id str "blast_score",
-          value int 28
+          value int 27
         },
         {
           id str "e_value",
-          value real { 284864799424704, 10, -14 }
+          value real { 496854909696054, 10, -14 }
         },
         {
           id str "bit_score",
-          value real { 15920589572913, 10, -12 }
+          value real { 149764212291048, 10, -13 }
         },
         {
           id str "num_ident",

@@ -14,8 +14,9 @@ from <ext-dir>/bp_db_parity.tsv, and the exact LOSAT build commit of every data 
 - --uniref50-losat-commit for the UniRef50 LOSAT vs NCBI/DIAMOND/MMseqs2 comparison;
 - --silva-losat-commit for the SILVA 144 LOSAT vs NCBI/vsearch comparison;
 - webassembly CSV `commit` (with wasm_derived / wasm_derived_from unless --wasm-paired or --tier1-only);
-- the --memory-limit LABEL for memory_limit.tsv (searches under a hard memory limit; --only memory_limit rewrites
-  that table and its metadata.json entries alone).
+- the --memory-limit LABEL for memory_limit.tsv (searches under a hard memory limit) and the --tool-memory-limit LABEL
+  for whole_tool_memory_limit.tsv (published tools under one); --only TABLE rewrites one of the two and its
+  metadata.json entries alone.
 """
 
 from __future__ import annotations
@@ -948,7 +949,7 @@ SCOP_TOOL_ORDER = ("NCBI BLAST+", "LOSAT", "DIAMOND", "MMseqs2")
 # Every Spec v2.2 table this script can write; a build removes the ones it does not write from --out (stale tables).
 V22_TABLE_NAMES = (
     "search_cases", "identity_sweep", "db_subsets", "named_dbs", "query_volume", "thread_scaling", "whole_tool",
-    "scop_auc1", "memory_limit",
+    "scop_auc1", "memory_limit", "whole_tool_memory_limit",
 )
 SCOP_SHA256 = "85ec793791a78c0d6ffc2dbfcfbbed46962f1c37b540be1e2588d52f2fd2b820"
 
@@ -1965,32 +1966,108 @@ def build_memory_limit(rounds: list[list[MlRun]], label: str) -> list[dict[str, 
     return out
 
 
-def write_memory_limit_only(ap: argparse.ArgumentParser, args: argparse.Namespace, specs: list[tuple[str, Path]],
-                            base: Path) -> int:
-    """--only memory_limit: memory_limit.tsv and its metadata.json entries (v22_sources, input_checksums) in --out, as a
-    full build with the same --memory-limit writes them; every other table and metadata value stays as it is."""
+# ---------------------------------------------------------------------------
+# whole_tool_memory_limit.tsv (--tool-memory-limit): the smallest memory limit under which each run of whole_tool.tsv
+# finishes. The runner (pipe_memlimit.py) puts the whole tool run, all its processes, in one cgroup v2 scope as above and
+# goes up and down a ladder of limits (LADDER_GIB), one run per limit, writing one JSON line per run to <dir>/<case>.jsonl.
+# ---------------------------------------------------------------------------
+LADDER_GIB = (0.25, 0.375, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32)
+# the runner's verdict -> the table's word. A run counts as finished only with exit status 0, the final output of the
+# published run and no process killed: a tool can end normally with another result after one of its searches was killed.
+TOOL_LIMIT_RESULTS = {
+    "pass": "ok", "oom": "killed", "same_after_oom": "killed_same_output", "differs_after_oom": "killed_other_output",
+    "nooutput_after_oom": "killed_no_output", "timeout_after_oom": "killed_timeout", "timeout_at_limit": "timeout",
+    "fail_rc_at_limit": "error", "nooutput_at_limit": "no_output", "differs_at_limit": "other_output",
+    "oomd_at_limit": "stalled",  # stopped by systemd-oomd: every task waited for memory over half the time for 20 s
+}
+WHOLE_TOOL_LIMIT_FIELDS = [
+    "case", "tool", "threads", "ncbi_smallest_ok_gib", "losat_smallest_ok_gib", "ncbi_largest_failed_gib",
+    "losat_largest_failed_gib", "ncbi_failed_how", "losat_failed_how", "ncbi_tried", "losat_tried", "source", "build",
+]
+
+
+def build_whole_tool_memory_limit(d: Path, label: str, whole_tool: list[dict[str, object]]) -> list[dict[str, object]]:
+    """One row per case of whole_tool.tsv. smallest_ok: the smallest limit of the ladder at which the run finished;
+    largest_failed: the step below it, empty where the lowest step finished; failed_how: how that run failed; tried:
+    every limit tried, ascending. Stops on a case without a finished ladder in both arms, a run that failed for another
+    reason than its limit, a limit the cgroup did not have, and a finished run without the published output."""
+    if extra := sorted({p.stem for p in d.glob("*.jsonl")} - {str(w["case"]) for w in whole_tool}):
+        sys.exit(f"--tool-memory-limit: {d} has cases that whole_tool.tsv does not: {', '.join(extra)}")
+    out: list[dict[str, object]] = []
+    for w in whole_tool:
+        case, path = str(w["case"]), d / f"{w['case']}.jsonl"
+        if not path.is_file():
+            sys.exit(f"--tool-memory-limit: no {path}")
+        rows = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+        rec: dict[str, object] = {"case": case, "tool": w["tool"], "threads": w["threads"], "source": path.stem, "build": label}
+        for arm in ARMS:
+            ctx = f"{path} {arm}"
+            if not any(r["kind"] == "arm_end" and r["arm"] == arm for r in rows):
+                sys.exit(f"{ctx}: the ladder did not end")
+            last = {float(r["limit_gib"]): r for r in rows if r["kind"] == "try" and r["arm"] == arm}
+            tried: dict[float, str] = {}
+            for lim, r in sorted(last.items()):
+                if r["verdict"] not in TOOL_LIMIT_RESULTS:
+                    sys.exit(f"{ctx} {lim:g} GiB: {r['verdict']} is no result of the limit")
+                if str(r["threads"]) != str(w["threads"]):
+                    sys.exit(f"{ctx} {lim:g} GiB: {r['threads']} threads, whole_tool.tsv has {w['threads']}")
+                if r["limit_bytes"] != int(lim * (1 << 30)) or (
+                        r["verdict"] != "oomd_at_limit" and (r["memory_max"], r["swap_max"]) != (str(r["limit_bytes"]), "0")):
+                    sys.exit(f"{ctx} {lim:g} GiB: the cgroup had memory.max {r.get('memory_max')}, swap {r.get('swap_max')}")
+                if r["verdict"] == "pass" and (r["rc"] != 0 or r["oom_kill"] or r["output_sha16"] != r["published_sha16"]):
+                    sys.exit(f"{ctx} {lim:g} GiB: finished without the published output or with a killed process")
+                tried[lim] = TOOL_LIMIT_RESULTS[r["verdict"]]
+            ok = min((g for g, v in tried.items() if v == "ok"), default=None)
+            if ok is None:
+                sys.exit(f"{ctx}: finished at no limit ({tried})")
+            below = LADDER_GIB[LADDER_GIB.index(ok) - 1] if ok != LADDER_GIB[0] else None
+            if below is not None and below not in tried:
+                sys.exit(f"{ctx}: finished at {ok:g} GiB, but {below:g} GiB was not tried")
+            rec[f"{arm}_smallest_ok_gib"] = f"{ok:g}"
+            rec[f"{arm}_largest_failed_gib"] = "" if below is None else f"{below:g}"
+            rec[f"{arm}_failed_how"] = "" if below is None else tried[below]
+            rec[f"{arm}_tried"] = " ".join(f"{g:g}:{v}" for g, v in tried.items())
+        out.append(rec)
+    return out
+
+
+def write_only(ap: argparse.ArgumentParser, args: argparse.Namespace, base: Path) -> int:
+    """--only memory_limit / whole_tool_memory_limit: that table and its metadata.json entries (v22_sources,
+    input_checksums) in --out, as a full build with the same input option writes them; every other table and metadata
+    value stays as it is. whole_tool_memory_limit takes its cases from --out's whole_tool.tsv."""
+    table = args.only
+    dest = "tool_memory_limit" if table == "whole_tool_memory_limit" else table
+    opt = f"--{dest.replace('_', '-')}"
     if given := sorted(f"--{k.replace('_', '-')}" for k, v in vars(args).items()
-                       if k not in ("only", "out", "memory_limit") and v != ap.get_default(k)):
-        sys.exit(f"--only memory_limit writes no other table; drop {', '.join(given)}")
-    if not specs:
-        sys.exit("--only memory_limit needs --memory-limit")
+                       if k not in ("only", "out", dest) and v != ap.get_default(k)):
+        sys.exit(f"--only {table} writes no other table; drop {', '.join(given)}")
+    if not getattr(args, dest):
+        sys.exit(f"--only {table} needs {opt}")
     meta_path = args.out / "metadata.json"
     if not meta_path.is_file():
-        sys.exit(f"--only memory_limit updates {meta_path}, which does not exist (run a full build first)")
+        sys.exit(f"--only {table} updates {meta_path}, which does not exist (run a full build first)")
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    label, rounds, files = load_memory_limit_rounds(specs)
-    rows = build_memory_limit(rounds, label)
+    if table == "memory_limit":
+        fields = MEMORY_LIMIT_FIELDS
+        label, rounds, files = load_memory_limit_rounds([parse_label_dir(s, opt) for s in args.memory_limit])
+        rows = build_memory_limit(rounds, label)
+    else:
+        fields = WHOLE_TOOL_LIMIT_FIELDS
+        label, d = parse_label_dir(args.tool_memory_limit, opt)
+        files = sorted(d.glob("*.jsonl"))
+        rows = build_whole_tool_memory_limit(d, label, [dict(r) for r in read_tsv(args.out / "whole_tool.tsv")])
+    name = f"{table}.tsv"
     sources = meta.setdefault("v22_sources", {})
-    others = {s["input"] for name, srcs in sources.items() if name != "memory_limit.tsv" for s in srcs}
+    others = {s["input"] for t, srcs in sources.items() if t != name for s in srcs}
     checksums = meta["input_checksums"]
-    for s in sources.get("memory_limit.tsv", []):
+    for s in sources.get(name, []):
         if s["input"] not in others:
             checksums.pop(s["input"], None)
     checksums.update(collect_input_checksums(files, base))
-    sources["memory_limit.tsv"] = [{"input": sanitize_input_key(p, base), "build": label} for p in files]
-    write_tsv(args.out / "memory_limit.tsv", MEMORY_LIMIT_FIELDS, rows)
+    sources[name] = [{"input": sanitize_input_key(p, base), "build": label} for p in files]
+    write_tsv(args.out / name, fields, rows)
     meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-    print(f"Wrote {args.out / 'memory_limit.tsv'} ({len(rows)} rows) and its metadata.json entries")
+    print(f"Wrote {args.out / name} ({len(rows)} rows) and its metadata.json entries")
     return 0
 
 
@@ -2838,7 +2915,10 @@ def main() -> int:
     ap.add_argument("--memory-limit", action="append", default=[], metavar="LABEL=DIR",
                     help="memory-limit runs (memlimit.py DIR/*.jsonl, LABEL = build label) for memory_limit.tsv; "
                          "repeatable: round 1 first, then the repeat rounds")
-    ap.add_argument("--only", choices=["memory_limit"],
+    ap.add_argument("--tool-memory-limit", metavar="LABEL=DIR",
+                    help="published tools under a memory limit (pipe_memlimit.py DIR/*.jsonl, LABEL = build label) for "
+                         "whole_tool_memory_limit.tsv; needs --suite-e")
+    ap.add_argument("--only", choices=["memory_limit", "whole_tool_memory_limit"],
                     help="write only this table and its metadata.json entries into --out, leaving the rest as it is")
     ap.add_argument("--tier1-only", action="store_true",
                     help="build every table from this run set's files only (--tier1, --suite-e, --subset-builds, "
@@ -2846,9 +2926,11 @@ def main() -> int:
                          "UniRef50 / 2026-10-31 SILVA rows; every planned Tier 1 (case, threads, arm) needs counted "
                          "rows and every row must carry the --losat-commit build")
     args = ap.parse_args()
+    if args.only:
+        return write_only(ap, args, base)
     ml_specs = [parse_label_dir(s, "--memory-limit") for s in args.memory_limit]
-    if args.only == "memory_limit":
-        return write_memory_limit_only(ap, args, ml_specs, base)
+    tl_label, tl_dir = parse_label_dir(args.tool_memory_limit, "--tool-memory-limit") if args.tool_memory_limit else ("", None)
+    tl_files = sorted(tl_dir.glob("*.jsonl")) if tl_dir is not None else []
 
     if args.tier1_only:
         refused = [f"--{o.replace('_', '-')}" for o in TIER1_ONLY_REFUSED if getattr(args, o) != ap.get_default(o)]
@@ -2889,6 +2971,10 @@ def main() -> int:
     ml_label, ml_rounds, ml_files = load_memory_limit_rounds(ml_specs) if ml_specs else ("", [], [])
     if ml_specs and args.tier1_only and not is_commit_prefix(ml_label, args.losat_commit):
         sys.exit(f"--tier1-only: --memory-limit label {ml_label!r} is not a prefix of --losat-commit {args.losat_commit!r}")
+    if tl_dir is not None and not suite_e_specs:
+        sys.exit("--tool-memory-limit needs --suite-e")
+    if tl_dir is not None and args.tier1_only and not is_commit_prefix(tl_label, args.losat_commit):
+        sys.exit(f"--tier1-only: --tool-memory-limit label {tl_label!r} is not a prefix of --losat-commit {args.losat_commit!r}")
     tier1: Tier1Keyed = {}
     heur_v22: dict[str, Tier1Keyed] = {s: {} for s in HEURISTIC_SUITE_ARMS}
     skipped_suites: dict[str, int] = {}
@@ -2941,7 +3027,7 @@ def main() -> int:
     input_files = [
         *([j_n16_path, *j_n1_paths, j_inputs_path, ext_n0_path, ext_n1_path, ext_inputs_path, ext_bp_path]
           if old_inputs else []),
-        *wasm_csv_paths, *dt_source_paths, *dt_sha_paths, *heur_paths, *v22_paths, *ml_files,
+        *wasm_csv_paths, *dt_source_paths, *dt_sha_paths, *heur_paths, *v22_paths, *ml_files, *tl_files,
     ]
     input_checksums = collect_input_checksums(input_files, base)
 
@@ -3210,6 +3296,10 @@ def main() -> int:
     if ml_specs:
         v22_tables["memory_limit"] = (MEMORY_LIMIT_FIELDS, build_memory_limit(ml_rounds, ml_label))
         v22_sources["memory_limit.tsv"] = _src(ml_files, ml_label)
+    if tl_dir is not None:
+        v22_tables["whole_tool_memory_limit"] = (
+            WHOLE_TOOL_LIMIT_FIELDS, build_whole_tool_memory_limit(tl_dir, tl_label, v22_tables["whole_tool"][1]))
+        v22_sources["whole_tool_memory_limit.tsv"] = _src(tl_files, tl_label)
     for name, (_fields, rows) in v22_tables.items():
         v22_counts.append(f"{name}={len(rows)}")
 

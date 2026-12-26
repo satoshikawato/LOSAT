@@ -2407,10 +2407,12 @@ fn outfmt_6_after_8_holds_the_pssm_rows_wrong_magic_text_once() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450
 // `Failed to retrieve sequence` of a next PSSM's read is a line of the runs that make that PSSM:
 // on `db.ldo.ps.q1late.it2` NCBI BLAST+ 2.17.0 writes it once with outfmt 8, 9 and 5, whose runs
-// reach the second query's PSSM, and not with outfmt 6 and 0, whose runs stop at that query's
-// prefetch (exit status 2). Each format's receiver holds its own, whichever format is the call's
-// first. No call begins with outfmt 6 or 0 here: the stop of the first format's own prefetch ends
-// the call, also where that format may fail alone (`report_prep`'s `prefetch_stop`).
+// reach the second query's PSSM, and not with outfmt 6 and 0 or 13 to 16, whose runs stop at that
+// query's prefetch (exit status 2). Each format's receiver holds its own, whichever format is the
+// call's first. Outfmt 5 is beside 15 and 16 only: psiblast cuts the hit lists of the others at
+// another place, so a call of both is refused (`BlastpApp::search_cuts`). No call begins with a
+// format that stops: the stop of the first format's own prefetch ends the call, also where that
+// format may fail alone (`report_prep`'s `prefetch_stop`).
 #[test]
 fn a_formats_receiver_holds_the_read_warnings_of_its_own_pssm() {
     let test = "a_formats_receiver_holds_the_read_warnings_of_its_own_pssm";
@@ -2434,9 +2436,11 @@ fn a_formats_receiver_holds_the_read_warnings_of_its_own_pssm() {
     for formats in [
         &["8", "6"][..],
         &["8", "6", "9"],
-        &["9", "0", "6", "5"],
-        &["5", "8"],
-        &["5", "0", "8"],
+        &["9", "0", "6"],
+        &["9", "0", "8"],
+        &["5"],
+        &["5", "15"],
+        &["5", "16", "15"],
     ] {
         let marked: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, true)).collect();
         let (refused, later) = assert_marked_receivers_as_alone(&argv, &marked);

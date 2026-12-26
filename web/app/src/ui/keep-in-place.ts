@@ -4,8 +4,9 @@
 // left out for the Alignments (styles.css), so the page keeps the place itself, the same in every browser.
 //
 // One place is kept for every change: the reader's place when the reader is at a part of the page that keeps one (the
-// Dot Plot: the pointer over it, or the focus in it, with its canvas on the screen), or else at the control that their
-// last key was pressed on (while it has the focus and is on the screen); else the place the change's caller gives (the
+// Graphic Summary, the Descriptions, the table of the HSPs, the Dot Plot: the pointer over it, or the focus in it, with
+// its canvas or its rows on the screen), or else at the control that their last key was pressed on (while it has the
+// focus and is on the screen); else the place the change's caller gives (the
 // Alignments: the Range being read, which is the place the last keeping kept while nothing moved it since). So the plot
 // does not move from under the pointer as a Range above it is read, nor as a subject chosen in it brings its heading,
 // and a jump to the Alignments (the focus leaves the plot) keeps the Range jumped to, not the plot (2026-12-05); and a
@@ -16,7 +17,7 @@
 // of them on the screen, and the Range being read went 942 px down, out of the view). A later keeping of what grows
 // above the place by itself (a size change, with no change of the store) would keep the same place.
 
-import { nextTick } from 'vue';
+import { nextTick, onMounted, onUnmounted } from 'vue';
 import { pressHeld, scrollToDraw, scrollUnit } from './press-hold';
 
 /** Where something is in the window (the top or the end of an element); nothing while there is nothing to keep. */
@@ -98,9 +99,9 @@ let listenings = 0;
 /**
  * The page listens to the reader's acts (the pointer, the wheel, the keys) from now until the returned stop, and while
  * another listening lasts. Every view whose changes keep a place (keepInPlace) listens from when it comes into the page
- * until it leaves, so that the act before any of its changes was heard: the Alignments, and the Dot Plot by its
- * preferred place. As the last listening ends, the page forgets the last act, and the last keeping (placeKept): its
- * place holds the view that measured it.
+ * until it leaves, so that the act before any of its changes was heard: the Alignments, and the plots and the tables by
+ * their preferred places. As the last listening ends, the page forgets the last act, and the last keeping (placeKept):
+ * its place holds the view that measured it.
  */
 export function listenToReader(): () => void {
   if (listenings === 0) listen(true);
@@ -129,6 +130,13 @@ export function preferPlace(place: PreferredPlace): () => void {
   return () => {
     if (preferred.delete(entry)) stopListening();
   };
+}
+
+/** `preferPlace` for a component, from when it comes into the page until it leaves. */
+export function usePreferredPlace(place: PreferredPlace): void {
+  let stop: (() => void) | undefined;
+  onMounted(() => (stop = preferPlace(place)));
+  onUnmounted(() => stop?.());
 }
 
 /**

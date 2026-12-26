@@ -284,11 +284,15 @@ const selected = computed(() => props.runs.find((run) => run.snapshot.runId === 
 const selectedSearch = computed(() => (selected.value !== undefined && !isToolRun(selected.value) ? selected.value : undefined));
 const selectedTool = computed(() => (selected.value !== undefined && isToolRun(selected.value) ? selected.value : undefined));
 const loaded = computed(() => state.value.loaded);
-// The notice and the Alignments say what the job of the made text (`madeJob`) waits for, and have its Cancel: as they
-// change, the page keeps the reader's place (the plots' canvases: GraphicSummary, DotPlot), as at each change of the
-// results. Only the coordinator tells these changes, so they are watched here: this runs before Vue updates the panel
-// and what it holds.
-watch([madeWaiting, () => madeJob.value !== undefined], () => void keepInPlace(NOWHERE, () => undefined));
+// The page keeps the reader's place (the plots' canvases and the tables' rows: `usePreferredPlace`) at each change of the
+// results: the notice above them, the Range of the chosen HSP, the subject's heading and the alignment as it is read
+// follow it. The store says that its state changed before Vue updates the page: a watcher in a plot would run after what
+// is above it was updated, and measure the plot where that had moved it.
+const keepReadersPlace = (): void => void keepInPlace(NOWHERE, () => undefined);
+onUnmounted(props.results.state.subscribe(keepReadersPlace));
+// The notice and the Alignments also say what the job of the made text (`madeJob`) waits for, and have its Cancel. Only
+// the coordinator tells these changes; the watch runs before Vue updates the panel and what it holds.
+watch([madeWaiting, () => madeJob.value !== undefined], keepReadersPlace);
 /** The selected run waits or searches: its status is shown in place of its results. */
 const active = computed(() => selected.value !== undefined && !isTerminal(selected.value.status));
 

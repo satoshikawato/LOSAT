@@ -50,8 +50,8 @@ async function centre(locator: Locator): Promise<void> {
 }
 
 /**
- * Puts a plot's canvas in the middle of the window and the pointer on it, as a reader's is before they aim, and returns
- * its place: the plot keeps it from then on, whatever changes above it (keep-in-place.ts).
+ * Puts a plot's canvas, or a table's rows, in the middle of the window and the pointer on it, as a reader's is before they
+ * aim, and returns its place: the page keeps it from then on, whatever changes above it (keep-in-place.ts).
  */
 async function aimAt(canvas: Locator): Promise<{ x: number; y: number; width: number; height: number }> {
   await centre(canvas);
@@ -290,13 +290,52 @@ test.describe('a phone', () => {
     expect(missed).toBeGreaterThanOrEqual(2);
   });
 
-  /** What changes in the notice above the plots while the third subject's text is made from the run's archive. */
-  for (const change of ['its Cancel leaves', 'its last words come'] as const) {
-    test(`the Graphic Summary stays under the pointer while the notice above it changes (${change}): a click chooses the row it rests on`, async ({ page }) => {
+  /** Where the pointer rests: a row that is not the selected one, and how the page tells that a click chose it. */
+  interface Aimed {
+    /** What the row is in, which stays put. */
+    readonly rows: Locator;
+    /** The row's middle, in `rows`. */
+    readonly at: { readonly x: number; readonly y: number };
+    /** The row is chosen, or not. */
+    readonly chosen: (yes: boolean) => Promise<void>;
+  }
+  /** A row of a table: `rows` is its rows' box. */
+  const tableRow = async (rows: Locator, row: Locator): Promise<Aimed> => {
+    const [outer, inner] = [(await rows.boundingBox())!, (await row.boundingBox())!];
+    return {
+      rows,
+      at: { x: Math.min(inner.width, outer.width) / 2, y: inner.y - outer.y + inner.height / 2 },
+      chosen: (yes) => expect(row).toHaveAttribute('aria-selected', String(yes)),
+    };
+  };
+  const AIMED: Readonly<Record<string, (page: Page) => Promise<Aimed>>> = {
+    'the Graphic Summary': async (page) => {
+      const rows = page.getByTestId('graphic-canvas');
+      const third = (JSON.parse((await rows.getAttribute('data-targets'))!) as Bar[]).sort((m, n) => n.y - m.y)[0]!;
+      return {
+        rows,
+        at: third,
+        chosen: (yes) => (yes ? expect(rows) : expect(rows).not).toHaveAttribute('data-selected', third.hsp),
+      };
+    },
+    'the Descriptions': (page) => tableRow(page.getByTestId('subject-list'), page.getByTestId('subject-list').getByRole('row').nth(2)),
+    'the table of the HSPs': async (page) => {
+      // The third subject of the second query has two HSPs from the FakeEngine, and the heading of its text comes above them.
+      await page.getByTestId('query-row-1').click();
+      await page.getByTestId('subject-list').getByRole('row').nth(2).click();
+      const rows = page.getByTestId('hsp-list');
+      await expect(rows.getByRole('row')).toHaveCount(2);
+      return tableRow(rows, rows.getByRole('row').nth(1));
+    },
+  };
+  /** What changes in the notice above them while the third subject's text is made from the run's archive. */
+  const CHANGES = ['its Cancel leaves', 'its last words come'] as const;
+  for (const [what, change] of Object.keys(AIMED).flatMap((name) => CHANGES.map((one) => [name, one] as const))) {
+    test(`a click in ${what} chooses the row that the pointer rests on while the notice above changes (${change})`, async ({ page }) => {
       test.skip(BUILD_HAS_ENGINE, "the engine build's outfmt 0 holds every subject of so small a run: no text is made from its archive");
       // The third subject's text is made from the run's archive (the FakeEngine's outfmt 0 holds two). Its job and the reads
       // of what it made are held: the notice's Cancel leaves as the job ends, and its words say how the making ended once
-      // the reads are made. One of the two comes while the pointer rests on the plot.
+      // the reads are made. One of the two comes while the pointer rests on the row.
       await page.evaluate(() => {
         const w = window as unknown as { __held: Record<string, (() => void)[] | undefined> };
         w.__held = { openToolRun: [], readToolOutputRange: [] };
@@ -317,11 +356,10 @@ test.describe('a phone', () => {
           for (const send of held) send();
         }, method);
       await program(page, 'blastn');
-      await paste(page, 'query', `>q\n${dna(61, 240)}\n`);
+      await paste(page, 'query', `>q1\n${dna(61, 240)}\n>q2\n${dna(60, 240)}\n`);
       await paste(page, 'subject', [62, 63, 64].map((seed) => `>s${seed}\n${dna(seed, 100)}\n`).join(''));
       await runAndOpen(page);
-      const canvas = page.getByTestId('graphic-canvas');
-      await expect(canvas).toHaveAttribute('data-rows', '3');
+      await expect(page.getByTestId('graphic-canvas')).toHaveAttribute('data-rows', '3');
       const notice = page.locator('[data-testid="results-notice"][data-made]');
       const cancel = notice.getByTestId('made-cancel');
       await expect(notice).toHaveAttribute('data-made', 'making');
@@ -358,11 +396,10 @@ test.describe('a phone', () => {
         await notice.evaluate((element: HTMLElement) => (element.style.width = '200px'));
       }
 
-      const third = (JSON.parse((await canvas.getAttribute('data-targets'))!) as Bar[]).sort((m, n) => n.y - m.y)[0]!;
-      await expect(canvas).not.toHaveAttribute('data-selected', third.hsp);
-      const box = await aimAt(canvas);
-      await page.mouse.move(box.x + third.x, box.y + third.y);
-      await expect(page.getByTestId('graphic-popover')).toHaveAttribute('data-hsp', third.hsp);
+      const { rows, at, chosen } = await AIMED[what]!(page);
+      await chosen(false);
+      const box = await aimAt(rows);
+      await page.mouse.move(box.x + at.x, box.y + at.y);
       const height = (await notice.boundingBox())!.height;
       if (change === 'its Cancel leaves') await endJob();
       else {
@@ -370,10 +407,10 @@ test.describe('a phone', () => {
         await expect(notice).toHaveAttribute('data-made', 'ready');
       }
       expect(Math.abs((await notice.boundingBox())!.height - height), 'a line of the notice came or went').toBeGreaterThan(12);
-      // Pressed where the pointer rests: no move, and no new reading of the plot's place.
+      // Pressed where the pointer rests: no move, and no new reading of the row's place.
       await page.mouse.down();
       await page.mouse.up();
-      await expect(canvas).toHaveAttribute('data-selected', third.hsp);
+      await chosen(true);
     });
   }
 

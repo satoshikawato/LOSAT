@@ -2092,7 +2092,7 @@ impl SubjectFinds {
             // Nor does LOSAT follow the type of an id that such a query shares with the record.
             let typed = || {
                 let id = Some(subject.alignment_id()).filter(|_| writes_id_types)?;
-                scopes?.queries_of_another_type(id, &best_of).next()?;
+                scopes?.queries_of_another_type(id, &best_of).first()?;
                 scopes?.first_with_own_key(id)
             };
             let (later, display) = (
@@ -4464,24 +4464,25 @@ impl QueryScopes {
     /// GenBank, EMBL or DDBJ accession, as another type of Seq-id, where an earlier query holds the
     /// accession by another handle: NCBI's reports give the query the record's type
     /// (`mixed_type`'s rule; the record's id made the handle, as NCBI reads the records first).
-    fn queries_of_another_type<'q, 'r: 'q>(
-        &'q self,
-        id: &'q crate::seqid::ParsedSeqId,
-        best: &'q dyn Fn(usize) -> Option<&'r crate::seqid::ParsedSeqId>,
-    ) -> impl Iterator<Item = usize> + 'q {
+    fn queries_of_another_type<'r>(
+        &self,
+        id: &crate::seqid::ParsedSeqId,
+        best: &dyn Fn(usize) -> Option<&'r crate::seqid::ParsedSeqId>,
+    ) -> Vec<usize> {
         let first = crate::seqid::mask_handle::packed_genbank_family(id)
             .and_then(|_| self.adding.handles.first_past_another_handle(id))
             .unwrap_or(self.input_records);
         let (mut handle, mut own) = (Vec::new(), Vec::new());
         crate::seqid::relation::query_handle_into(id, &mut handle);
-        (first..self.input_records).filter(move |&item| {
+        let of_type = |&item: &usize| {
             own.clear();
             best(item).is_some_and(|best| {
                 crate::seqid::relation::query_handle_into(best, &mut own)
                     && own == handle
                     && best.alternative() != id.alternative()
             })
-        })
+        };
+        (first..self.input_records).filter(of_type).collect()
     }
 
     /// Whether LOSAT does not follow NCBI's SAM of the `-subject` record `subject`, whose accession

@@ -4306,6 +4306,7 @@ fn a_subject_sets_finds_of_one_record_name_it_as_subject_zero() {
         named: vec![local("s1"), local("s3")],
         queries: vec![0, 2],
         archived: vec![(1, 0), (3, 2)],
+        ..SubjectFinds::default()
     };
     assert_eq!(set.queries(), &[0, 2]);
     assert_eq!(set.archived(), &[(1, 0), (3, 2)]);

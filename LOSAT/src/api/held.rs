@@ -28,6 +28,8 @@ pub(crate) struct HeldDatabases {
     pub(crate) blastn: crate::algorithm::blastn::blast_engine::HeldBlastn,
     /// BLASTX's (`blastx::database::HeldBlastx`).
     pub(crate) blastx: crate::algorithm::blastx::database::HeldBlastx,
+    /// TBLASTN's (`tblastn::HeldTblastn`).
+    pub(crate) tblastn: crate::algorithm::tblastn::HeldTblastn,
     /// BLASTN's repeat search of `-filtering_db` with the database it holds
     /// (`blastn::repeat_filter::RepeatFilter`), made by the call's first search
     /// (`BlastnArgs::resolve_held_repeat_filter`) and read by every batch and chunk of each.

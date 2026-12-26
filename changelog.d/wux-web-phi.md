@@ -13,8 +13,9 @@
   of `-num_alignments` subjects for each occurrence (250 by default): a subject past them keeps its values and its HSPs on
   the page, and a notice says why its description and alignments are not shown (blast_formatter cannot read a PHI-BLAST
   search's `-outfmt 11`, from which the page makes them for other searches). For the same reason Outputs and Download All
-  give such a run's outfmt 0, 6, 7 and 11 and its own `-outfmt`, and say for every other format to run the search again
-  with that `-outfmt` in Additional options; Format Archive does not list the run. In the npm package, the HSP
+  give such a run's outfmt 0, 6, 7 and 11 and its own `-outfmt`, and say of the other formats to run the search again
+  with that `-outfmt` in Additional options (psiblast writes no 8, 9 or 12 for a PHI-BLAST search); Format Archive does
+  not list the run. In the npm package, the HSP
   records of that round name the pattern occurrence that found each HSP (`occurrence`) and the positions of every
   occurrence in the query (`occurrences`), and the subjects' table values of that round (stream 15) name their
   occurrence too.

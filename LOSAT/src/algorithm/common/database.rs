@@ -7248,12 +7248,35 @@ fn refuse_reported_title(db: &SeqDb, ordinal: u32, reads: TitleReads, program: &
             .is_none_or(|at| db.filters_header_sets(at))
         || (reads == TitleReads::Prefetched && !prefetch_title_posts_known(db))
     {
-        bail!(
-            "database sequence {} has a stored title with a byte outside ' ' to '~' (NCBI BLAST+ shows it as '#' and writes an error message each time it reads the definition line); this is not supported by LOSAT's {program}",
-            db.oid(ordinal)
-        );
+        return Err(reported_title_refusal(db, ordinal, program));
     }
     Ok(())
+}
+
+/// LOSAT's refusal of the database sequence `ordinal` where it does not model NCBI's reads of its
+/// title ([`refuse_reported_title`], [`unsure_header_refusal`]).
+#[cold]
+fn reported_title_refusal(db: &SeqDb, ordinal: u32, program: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "database sequence {} has a stored title with a byte outside ' ' to '~' (NCBI BLAST+ shows it as '#' and writes an error message each time it reads the definition line); this is not supported by LOSAT's {program}",
+        db.oid(ordinal)
+    )
+}
+
+/// LOSAT's refusal of a read of the header record of the sequence `ordinal`, whose title posts,
+/// where the record may be in its slot of the volume's cache or not
+/// (`HeaderRead::Unsure(other)`): NCBI posts at the read or not.
+#[cold]
+fn unsure_header_refusal(
+    db: &SeqDb,
+    ordinal: u32,
+    other: Option<crate::seqdb::SeqLocation>,
+    program: &str,
+) -> anyhow::Error {
+    match other {
+        Some(other) => prefetch_title_refusal(db, ordinal, &format!("NCBI's data source may still hold the sequence {} from a batch before, whose load would read the header record that takes the same slot of the volume's cache", db.location_oid(&other)), program),
+        None => reported_title_refusal(db, ordinal, program),
+    }
 }
 
 /// Whether LOSAT models what the loads of NCBI's prefetch of the subjects of `db` post
@@ -7268,23 +7291,43 @@ fn prefetch_title_posts_known(db: &SeqDb) -> bool {
 
 /// NCBI's posts where it makes the Seq-aligns of a batch's results (`GetSeqIDs` of each subject,
 /// [`check_reported_title`]): `reads` are the ordinal ids of the subjects of the batch's final hit
-/// lists that get a Seq-align, query by query in the order of each list, every one a read of its
-/// header record through its volume's cache (`SeqDb::read_header_record`); one that reads the
-/// record posts for each byte outside ' ' ..= '~' of its titles (`SeqDb::title_posts_at`), with
-/// the post prefix of `program`. Empty, and nothing read, where no reader met such a title
+/// lists, also of one without a Seq-align ([`BatchSubjects`]), query by query in the order of each
+/// list, every one a read of its header record through its volume's cache
+/// (`SeqDb::read_header_record`); one that reads the record posts for each byte outside
+/// ' ' ..= '~' of its titles (`SeqDb::title_posts_at`), with the post prefix of `program`. LOSAT's
+/// refusal where a title posts and whether its read reads the record is not known
+/// ([`unsure_header_refusal`]). Asked only where a reader met such a title
 /// (`SeqDb::replaced_titles`). The caller writes them after the batch's reader messages, its
 /// search strategy request's posts and NCBI's warning of its first read of a UTF8String header,
 /// before its prefetch's texts.
-#[inline]
-pub(crate) fn seq_align_title_posts(
+#[cold]
+#[inline(never)]
+fn seq_align_title_posts(
     db: &SeqDb,
-    reads: impl IntoIterator<Item = u32>,
+    reads: &mut dyn Iterator<Item = u32>,
     program: &str,
-) -> crate::report::diag_log::Posts {
-    if !db.replaced_titles() {
-        return crate::report::diag_log::Posts::default();
+) -> Result<crate::report::diag_log::Posts> {
+    use crate::seqdb::HeaderRead;
+    let prefix = program.to_ascii_lowercase();
+    let mut posts = crate::report::diag_log::Posts::default();
+    for ordinal in reads {
+        let Some(at) = db.location_of(ordinal) else {
+            continue;
+        };
+        let read = db.read_header_record(at);
+        if read == HeaderRead::Cached {
+            continue;
+        }
+        let texts = db.title_posts_at(at, &prefix);
+        match read {
+            HeaderRead::Unsure(other) if !texts.is_empty() => {
+                return Err(unsure_header_refusal(db, ordinal, other, program));
+            }
+            // Errors (`eDiag_Error`), which a BLAST archive saves as one message each.
+            _ => posts.replaced(texts),
+        }
     }
-    seq_align_title_reads(db, &mut reads.into_iter(), program)
+    Ok(posts)
 }
 
 /// [`seq_align_title_posts`] of a batch whose reads posted NCBI's warning of its first read of a
@@ -7418,8 +7461,14 @@ fn batch_title_loads(
     prefetch: Option<(Option<PrefetchLookups<'_>>, &[u32])>,
     program: &str,
 ) -> Result<(TitlePosts, Option<TitleLoads>)> {
+    // Asked once: the loads' model takes the slots that the Seq-aligns' reads left.
+    let replaced = db.replaced_titles();
     let mut posts = TitlePosts {
-        seq_aligns: seq_align_title_posts(db, reads.clone(), program),
+        seq_aligns: if replaced {
+            seq_align_title_posts(db, &mut reads.clone().into_iter(), program)?
+        } else {
+            Default::default()
+        },
         loads: Ok(Default::default()),
     };
     // The batch writes its Seq-aligns' posts where its prefetch stops too.
@@ -7435,7 +7484,7 @@ fn batch_title_loads(
             let mut unread = BatchSubjects::of(reads.clone()).seen;
             assert!(subjects.iter().all(|ordinal| unread.remove(ordinal)));
         }
-        if db.replaced_titles() {
+        if replaced {
             let mut loads = crate::report::diag_log::Posts::default();
             // The refusal of the loads is theirs, asked here (`lookups`) or not ([`TitlePosts`]).
             posts.loads =
@@ -7493,9 +7542,9 @@ fn utf8_title_order_refusal(
 /// [`BatchSubjects`]), after its Seq-aligns' `posts`. LOSAT's
 /// refusal where what a load that posts does is not known: NCBI's data source may hold its blob or
 /// not (a release of more than it keeps, in an order from the addresses of NCBI's objects; rule 3),
-/// or a subject whose blob it may hold or not takes the same slot of the header cache as one whose
-/// title posts (whether its load reads the record decides whether the other's finds its own). And
-/// LOSAT's refusal of what NCBI determines but LOSAT does not model yet: a batch whose loads of a
+/// or its record may be in its slot of the header cache or not, after a load of another subject
+/// whose blob NCBI may hold or not ([`unsure_header_refusal`]; such a load leaves its slot open for
+/// the reads after it, `SeqDb::header_load_unsure`). And LOSAT's refusal of what NCBI determines but LOSAT does not model yet: a batch whose loads of a
 /// subject with a positive taxid write texts of the run's taxonomy database ([`TitleLoads::ask`],
 /// with the run's record of the loads before the batch's prefetch, `lookups`; `None`: the check is
 /// returned for the caller to ask), and a batch whose map LOSAT does not know ([`UNNAMED_MAP`]).
@@ -7508,7 +7557,7 @@ fn prefetch_title_posts(
     posts: &mut crate::report::diag_log::Posts,
     program: &str,
 ) -> Result<Option<TitleLoads>> {
-    use crate::seqdb::BlobHeld;
+    use crate::seqdb::{BlobHeld, HeaderRead};
     let prefix = program.to_ascii_lowercase();
     // Each subject with its place and what a read of its title posts.
     let subjects: Vec<(
@@ -7526,9 +7575,8 @@ fn prefetch_title_posts(
     let held = db.batch_blobs(batch);
     let places = ordinal_prefetch_places(db, batch);
     let refuse = |ordinal: u32, why: &str| prefetch_title_refusal(db, ordinal, why, program);
-    let slot = |at: Option<crate::seqdb::SeqLocation>| at.map(|at| db.header_slot(at));
     let mut unasked: Option<TitleLoads> = None;
-    for (index, (ordinal, at, texts)) in subjects.iter().enumerate() {
+    for (index, (ordinal, _, texts)) in subjects.iter().enumerate() {
         if texts.is_empty() {
             continue;
         }
@@ -7556,37 +7604,33 @@ fn prefetch_title_posts(
                 None => unasked = Some(check),
             }
         }
-        // Whether such a load reads its record decides what the slot holds for this subject's
-        // load, and for its reads in the batches after, held or not.
-        if let Some((other, _)) =
-            subjects
-                .iter()
-                .zip(&held)
-                .find(|((other, at_other, _), state)| {
-                    **state == BlobHeld::Unsure
-                        && *other != *ordinal
-                        && slot(*at_other) == slot(*at)
-                })
-        {
-            return Err(refuse(*ordinal, &format!("NCBI's data source may still hold the sequence {} from a batch before, whose load would read the header record that takes the same slot of the volume's cache", db.oid(other.0))));
-        }
     }
     let mut order: Vec<usize> = (0..subjects.len()).collect();
     order.sort_by_key(|&index| places[index].order);
     for index in order {
-        let (_, Some(at), texts) = &subjects[index] else {
+        let (ordinal, Some(at), texts) = &subjects[index] else {
             continue;
         };
-        if held[index] != BlobHeld::Out {
-            continue;
+        match held[index] {
+            BlobHeld::Held => continue,
+            // Its title posts nothing (refused above).
+            BlobHeld::Unsure => {
+                db.header_load_unsure(*at, true);
+                continue;
+            }
+            BlobHeld::Out => {}
         }
         let read = db.read_header_record(*at);
         if texts.is_empty() {
             continue;
         }
         // An error (`eDiag_Error`), which a BLAST archive saves as one message.
-        if read {
-            posts.replaced(texts.clone());
+        match read {
+            HeaderRead::Cached => {}
+            HeaderRead::Read => posts.replaced(texts.clone()),
+            HeaderRead::Unsure(other) => {
+                return Err(unsure_header_refusal(db, *ordinal, other, program));
+            }
         }
         if !db.rewrites_header_at(*at) {
             posts.replaced(texts.clone());
@@ -7737,28 +7781,6 @@ fn title_decode_reads(
         }
     }
     decodes
-}
-
-/// [`seq_align_title_posts`] of a run whose reader met such a title.
-#[cold]
-#[inline(never)]
-fn seq_align_title_reads(
-    db: &SeqDb,
-    reads: &mut dyn Iterator<Item = u32>,
-    program: &str,
-) -> crate::report::diag_log::Posts {
-    let prefix = program.to_ascii_lowercase();
-    let mut posts = crate::report::diag_log::Posts::default();
-    for ordinal in reads {
-        let Some(at) = db.location_of(ordinal) else {
-            continue;
-        };
-        if db.read_header_record(at) {
-            // Errors (`eDiag_Error`), which a BLAST archive saves as one message each.
-            posts.replaced(db.title_posts_at(at, &prefix));
-        }
-    }
-    posts
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:169-182 (the ids of a

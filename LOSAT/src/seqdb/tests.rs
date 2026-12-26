@@ -4116,15 +4116,43 @@ fn header_reads_go_through_256_slots_per_volume() {
         vol_oid,
         id: vol_oid,
     };
-    assert!(db.read_header_record(at(0, 1)));
-    assert!(!db.read_header_record(at(0, 1)));
+    assert_eq!(db.read_header_record(at(0, 1)), HeaderRead::Read);
+    assert_eq!(db.read_header_record(at(0, 1)), HeaderRead::Cached);
     // Another volume has its own slots.
-    assert!(db.read_header_record(at(1, 1)));
-    assert!(!db.read_header_record(at(0, 1)));
+    assert_eq!(db.read_header_record(at(1, 1)), HeaderRead::Read);
+    assert_eq!(db.read_header_record(at(0, 1)), HeaderRead::Cached);
     // OIDs 256 apart share a slot; the last read holds it.
-    assert!(db.read_header_record(at(0, 257)));
-    assert!(db.read_header_record(at(0, 1)));
-    assert!(!db.read_header_record(at(0, 1)));
-    assert!(!db.read_header_record(at(1, 1)));
-    assert!(db.read_header_record(at(0, 2)));
+    assert_eq!(db.read_header_record(at(0, 257)), HeaderRead::Read);
+    assert_eq!(db.read_header_record(at(0, 1)), HeaderRead::Read);
+    assert_eq!(db.read_header_record(at(0, 1)), HeaderRead::Cached);
+    assert_eq!(db.read_header_record(at(1, 1)), HeaderRead::Cached);
+    assert_eq!(db.read_header_record(at(0, 2)), HeaderRead::Read);
+}
+
+// A load that NCBI may have made or not leaves its slot with what it held or with the load's record:
+// a read of either is open, with the other one named (none where the run's loads are not modelled),
+// a read of a third record is a sure read, and the slot is known after each.
+#[test]
+fn a_load_that_may_not_be_made_leaves_its_header_slot_open() {
+    let db = SeqDb::open(&db_name("prot_mv"), SeqType::Protein).unwrap();
+    let at = |vol_oid| SeqLocation {
+        volume: 0,
+        vol_oid,
+        id: vol_oid,
+    };
+    let after_load = |loaded, read, modelled| {
+        db.restart_header_reads();
+        assert_eq!(db.read_header_record(at(2)), HeaderRead::Read);
+        db.header_load_unsure(at(loaded), modelled);
+        let first = db.read_header_record(at(read));
+        assert_eq!(db.read_header_record(at(read)), HeaderRead::Cached);
+        first
+    };
+    assert_eq!(after_load(258, 2, true), HeaderRead::Unsure(Some(at(258))));
+    assert_eq!(after_load(258, 258, true), HeaderRead::Unsure(Some(at(2))));
+    assert_eq!(after_load(258, 2, false), HeaderRead::Unsure(None));
+    assert_eq!(after_load(258, 514, true), HeaderRead::Read);
+    // A load of the record that the slot holds changes nothing.
+    assert_eq!(after_load(2, 2, true), HeaderRead::Cached);
+    assert_eq!(after_load(2, 258, true), HeaderRead::Read);
 }

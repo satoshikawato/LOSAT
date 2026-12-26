@@ -1902,6 +1902,9 @@ pub struct ReadsMark {
 struct TitleCaches {
     /// NCBI's cache of read header records ([`SeqDb::read_header_record`]).
     headers: HeaderCache,
+    /// Whether loads that LOSAT does not model may have read header records
+    /// ([`SeqDb::header_load_unsure`]).
+    unmodelled_loads: bool,
     /// NCBI's cache of the blobs that the formatter's scope released ([`SeqDb::batch_blobs`]).
     blobs: BlobCache,
 }
@@ -2027,10 +2030,35 @@ impl BlobCache {
 }
 
 /// NCBI's cache of the header records that a volume read (`CSeqDBVol::m_DeflineCache`): by volume,
-/// 256 slots, the slot of a record that of its OID in the volume modulo 256, holding the OID of
-/// the record read last there (`None`: none yet). Allocated at its first read.
+/// 256 slots, the slot of a record that of its OID in the volume modulo 256. A slot is the list of
+/// the records it may hold, each once: none yet, the record read last there, or that one first and
+/// then those of the loads since that NCBI may have made or not
+/// ([`SeqDb::header_load_unsure`]). Allocated at its first read.
 #[derive(Clone, Debug, Default)]
-struct HeaderCache(std::collections::HashMap<usize, Box<[Option<u32>; HEADER_CACHE_SLOTS]>>);
+struct HeaderCache(std::collections::HashMap<usize, Box<[Vec<SeqLocation>; HEADER_CACHE_SLOTS]>>);
+
+impl HeaderCache {
+    /// The slot of the record at `at`.
+    fn slot(&mut self, at: SeqLocation) -> &mut Vec<SeqLocation> {
+        let slots = self
+            .0
+            .entry(at.volume)
+            .or_insert_with(|| Box::new(std::array::from_fn(|_| Vec::new())));
+        &mut slots[at.vol_oid as usize % HEADER_CACHE_SLOTS]
+    }
+}
+
+/// What a read of a header record through NCBI's cache does ([`SeqDb::read_header_record`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeaderRead {
+    /// The slot holds the record: nothing is read.
+    Cached,
+    /// The slot holds another record or none: the record is read.
+    Read,
+    /// Either, by a load that NCBI may have made or not: of this other record of the slot, or
+    /// (`None`) one that LOSAT does not model.
+    Unsure(Option<SeqLocation>),
+}
 
 /// The slots of NCBI's cache of a volume's header records (`m_DeflineCache`, made with 256).
 const HEADER_CACHE_SLOTS: usize = 256;
@@ -4078,7 +4106,7 @@ impl SeqDb {
 
     /// The OID in the database of the sequence at `at`, which the readers' messages name (the id
     /// that `at` was found by can be an ordinal id).
-    fn location_oid(&self, at: &SeqLocation) -> u32 {
+    pub(crate) fn location_oid(&self, at: &SeqLocation) -> u32 {
         self.volume_ranges[at.volume]
             .found_oid(i64::from(at.vol_oid))
             .unwrap_or(at.id)
@@ -5273,25 +5301,44 @@ impl SeqDb {
     // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbgeneral.hpp:1184-1195
     /// NCBI's read of the header record of the sequence at `at` through its volume's cache
     /// (`x_GetFilteredHeader` on the main thread, where NCBI makes the Seq-aligns of a search's
-    /// results): whether it reads the record (`true`; the slot held another record, or none),
-    /// which then holds the slot, or finds it there. The model starts at the first read of a title
+    /// results): whether it reads the record or finds it in its slot ([`HeaderRead`]), which the
+    /// record holds after it in any case. The model starts at the first read of a title
     /// with a byte outside ' ' ..= '~' (`note_replaced_title`): every read after it leaves its
     /// record in its slot, whether it was there or not, and that title's own first read is a read
     /// of the record in any case, so the slots read before do not change an answer that matters.
     #[cold]
     #[inline(never)]
-    pub fn read_header_record(&self, at: SeqLocation) -> bool {
+    pub fn read_header_record(&self, at: SeqLocation) -> HeaderRead {
         self.with_title_caches(|caches| {
-            let slots = caches
-                .headers
-                .0
-                .entry(at.volume)
-                .or_insert_with(|| Box::new([None; HEADER_CACHE_SLOTS]));
-            let slot = &mut slots[at.vol_oid as usize % HEADER_CACHE_SLOTS];
-            let read = *slot != Some(at.vol_oid);
-            *slot = Some(at.vol_oid);
+            let slot = caches.headers.slot(at);
+            let read = if slot.iter().all(|held| held.vol_oid != at.vol_oid) {
+                HeaderRead::Read
+            } else {
+                match slot.iter().find(|held| held.vol_oid != at.vol_oid) {
+                    None => HeaderRead::Cached,
+                    Some(other) => HeaderRead::Unsure((!caches.unmodelled_loads).then_some(*other)),
+                }
+            };
+            slot.clear();
+            slot.push(at);
             read
         })
+    }
+
+    /// A load of the sequence at `at` that NCBI may make or not, after the Seq-align reads of its
+    /// batch: its slot may hold its header record from here on, or what it held (`HeaderCache`).
+    /// `modelled`: whether LOSAT models the loads of the run ([`HeaderRead::Unsure`]).
+    #[cold]
+    #[inline(never)]
+    pub fn header_load_unsure(&self, at: SeqLocation, modelled: bool) {
+        self.with_title_caches(|caches| {
+            caches.unmodelled_loads |= !modelled;
+            let slot = caches.headers.slot(at);
+            debug_assert!(!slot.is_empty(), "the batch's Seq-aligns read the slot");
+            if slot.iter().all(|held| held.vol_oid != at.vol_oid) {
+                slot.push(at);
+            }
+        });
     }
 
     /// Runs `use_caches` on the models of NCBI's caches that the reads of titles that post meet
@@ -5386,12 +5433,6 @@ impl SeqDb {
         self.volumes[at.volume]
             .defline_set(at.vol_oid)
             .is_ok_and(|mut set| adjust_ordinal_tags(&mut set, start).unwrap_or(false))
-    }
-
-    /// The slot of NCBI's cache of header records (`read_header_record`) that the record at `at`
-    /// takes: its volume and its slot there.
-    pub fn header_slot(&self, at: SeqLocation) -> (usize, usize) {
-        (at.volume, at.vol_oid as usize % HEADER_CACHE_SLOTS)
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:2326-2369

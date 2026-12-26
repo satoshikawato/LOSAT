@@ -1817,7 +1817,7 @@ Rebuilding less:
   The chunk copy (one chunk of the subject, at most `MAX_DBSEQ_LEN` = 5,000,000 bases, 4.77 MiB; from the pool from
   1,048,573 bases on, where its room of 4 x ceil(length / 4) bytes reaches 1 MiB) joined the switch on 2026-12-25
   (64-bit Linux with glibc only): before, a plain `Vec` zeroed by `calloc` and freed into the arena of the thread that
-  dropped it; at the private-memory high of `draft200` with BlobToolKit's megablast options against
+  made it; at the private-memory high of `draft200` with BlobToolKit's megablast options against
   ref_prok_rep_genomes at 16 threads (RssAnon 359,404 KiB, NCBI 283,955; heaptrack of dev 7069e043ba, whose copy then
   held the whole subject, 1-32 MiB) 110,088 KiB of the 144,964 KiB free and resident in the thread arenas were space
   such copies had left. Its bases are written into the buffer's room with no zero pass (the loop over a zeroed

@@ -45,7 +45,7 @@
 //! per-subject buffers that `utils/x_mapped.rs` keeps: from 1 MiB on with 64-bit glibc it is a
 //! buffer of the pool `X_BYTES` (an idle one with its pages resident, or one glibc maps), and it
 //! is given to the pool when the chunk's gapped stage drops it, instead of leaving its space in
-//! the arena of the thread that freed it: `XPool::give` keeps it while the bytes it touched are
+//! the arena of the thread that made it: `XPool::give` keeps it while the bytes it touched are
 //! within the pool's idle bound (`LOSAT_X_POOLIDLE`; older idle buffers past the bound are freed)
 //! and frees it at once otherwise (with `LOSAT_X_POOLIDLE=0`, every one). Its bytes are written
 //! whole before they are read (`x_unpack_ncbi2na_into`, no zero pass), so what a pooled buffer

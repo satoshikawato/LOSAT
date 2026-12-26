@@ -6,7 +6,9 @@ use crate::utils::x_mapped::{X_MAPPED_ALLOCATOR, X_MAPPED_BYTES, X_MAPPED_FROM};
 
 /// `x_unpack_ncbi2na_into` into a new buffer.
 fn x_unpack_ncbi2na(packed: &[u8], len: usize) -> Vec<u8> {
-    let mut unpacked = Vec::new();
+    // The room `x_unpack_ncbi2na_into` expects of its caller: whole bytes of four bases.
+    let room = len.div_ceil(COMPRESSION_RATIO) * COMPRESSION_RATIO;
+    let mut unpacked = Vec::with_capacity(room);
     x_unpack_ncbi2na_into(&mut unpacked, packed, len);
     unpacked
 }

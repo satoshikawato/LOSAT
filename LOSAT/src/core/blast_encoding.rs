@@ -174,44 +174,93 @@ const UNAMBIGUOUS_NCBI2NA: [u8; 256] = {
 /// seeded with the length and made at the first of them (the generator is not drawn from
 /// for unambiguous letters, so a subject without one needs none).
 pub fn encode_subject_ncbi2na_packed(seq: &[u8]) -> Vec<u8> {
-    if seq.is_empty() {
-        return Vec::new();
+    let mut packed = Vec::with_capacity(subject_ncbi2na_packed_len(seq.len()));
+    append_subject_ncbi2na_packed(seq, &mut packed);
+    packed
+}
+
+/// The number of bytes of `length` letters in packed ncbi2na: one for every four letters and the
+/// last one, which holds the remainder count; none without letters.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:1167-1194
+pub(crate) const fn subject_ncbi2na_packed_len(length: usize) -> usize {
+    if length == 0 {
+        0
+    } else {
+        length / COMPRESSION_RATIO + 1
     }
-    let length = seq.len();
+}
+
+/// The letters that one call of `pack_groups` packs, a multiple of `COMPRESSION_RATIO`: few enough
+/// that a chromosome is hundreds of calls, and enough that a call costs nothing beside its loop.
+const PACK_BLOCK: usize = 1 << 16;
+
+/// Appends `encode_subject_ncbi2na_packed` of `seq` to `packed`: as many bytes as
+/// `subject_ncbi2na_packed_len` gives. `packed` is not reallocated if it has the room.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:1167-1194
+pub(crate) fn append_subject_ncbi2na_packed(seq: &[u8], packed: &mut Vec<u8>) {
+    if seq.is_empty() {
+        return;
+    }
     let mut random: Option<NcbiRandom> = None;
-    let mut code = |letter: u8| -> u8 {
-        let code = UNAMBIGUOUS_NCBI2NA[letter as usize];
-        if code != AMBIGUOUS_LETTER {
-            return code;
-        }
-        let mask = iupacna_to_ncbi4na(letter).unwrap_or(15);
-        let random = random.get_or_insert_with(|| NcbiRandom::new(length as u32));
-        resolve_ncbi4na_base(mask, random)
-    };
-    let mut packed = Vec::with_capacity(length / COMPRESSION_RATIO + 1);
-    let mut groups = seq.chunks_exact(COMPRESSION_RATIO);
-    for group in &mut groups {
+    let (groups, remainder) = seq.split_at(seq.len() - seq.len() % COMPRESSION_RATIO);
+    for letters in groups.chunks(PACK_BLOCK) {
+        pack_groups(letters, seq.len(), &mut random, packed);
+    }
+    let mut last = remainder.len() as u8;
+    for (index, &letter) in remainder.iter().enumerate() {
+        last |= subject_ncbi2na_code(letter, seq.len(), &mut random) << (6 - 2 * index);
+    }
+    packed.push(last);
+}
+
+// No NCBI counterpart for the attribute: on wasm32 (LOSAT Web) a block of letters stays a call of
+// its own. V8 switches a function from its baseline code (Liftoff) to its optimized code
+// (TurboFan) only at a later call, never inside a running one, and in the baseline code every
+// round of a loop writes the function's tier-up budget, one counter for all threads
+// (`NativeModule::tiering_budgets_`). Threads that each packed a chromosome in one call wrote that
+// counter to the end of it, and could be slower together than one thread alone. Other targets keep
+// the compiler's choice.
+/// Appends the packed bytes of `letters`, whole groups of four of a subject of `length` letters.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:1167-1194
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn pack_groups(
+    letters: &[u8],
+    length: usize,
+    random: &mut Option<NcbiRandom>,
+    packed: &mut Vec<u8>,
+) {
+    packed.extend(letters.chunks_exact(COMPRESSION_RATIO).map(|group| {
         let first = UNAMBIGUOUS_NCBI2NA[group[0] as usize];
         let second = UNAMBIGUOUS_NCBI2NA[group[1] as usize];
         let third = UNAMBIGUOUS_NCBI2NA[group[2] as usize];
         let fourth = UNAMBIGUOUS_NCBI2NA[group[3] as usize];
         if (first | second | third | fourth) & AMBIGUOUS_LETTER == 0 {
-            packed.push((first << 6) | (second << 4) | (third << 2) | fourth);
-            continue;
+            return (first << 6) | (second << 4) | (third << 2) | fourth;
         }
         // At least one ambiguous letter: the four letters in order.
-        let first = code(group[0]);
-        let second = code(group[1]);
-        let third = code(group[2]);
-        let fourth = code(group[3]);
-        packed.push((first << 6) | (second << 4) | (third << 2) | fourth);
+        let first = subject_ncbi2na_code(group[0], length, random);
+        let second = subject_ncbi2na_code(group[1], length, random);
+        let third = subject_ncbi2na_code(group[2], length, random);
+        let fourth = subject_ncbi2na_code(group[3], length, random);
+        (first << 6) | (second << 4) | (third << 2) | fourth
+    }));
+}
+
+/// The ncbi2na code of the next letter of a subject of `length` letters; `random` is the
+/// subject's generator, made at its first ambiguous letter.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:515-520
+fn subject_ncbi2na_code(letter: u8, length: usize, random: &mut Option<NcbiRandom>) -> u8 {
+    let code = UNAMBIGUOUS_NCBI2NA[letter as usize];
+    if code != AMBIGUOUS_LETTER {
+        return code;
     }
-    let mut last = (length % COMPRESSION_RATIO) as u8;
-    for (index, &letter) in groups.remainder().iter().enumerate() {
-        last |= code(letter) << (6 - 2 * index);
-    }
-    packed.push(last);
-    packed
+    let mask = iupacna_to_ncbi4na(letter).unwrap_or(15);
+    let random = random.get_or_insert_with(|| NcbiRandom::new(length as u32));
+    resolve_ncbi4na_base(mask, random)
 }
 
 #[cfg(test)]

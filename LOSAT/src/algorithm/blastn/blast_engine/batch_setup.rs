@@ -29,6 +29,7 @@ use crate::algorithm::blastn::ncbi_cutoffs::{
     cutoff_score_for_ungapped_extension, cutoff_score_max_from_evalue, gap_trigger_raw_score,
     GAP_TRIGGER_BIT_SCORE_NUCL,
 };
+use crate::algorithm::blastn::x_subject_store::PackedRecords;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::utils::dust::MaskedInterval;
 use anyhow::Result;
@@ -210,7 +211,7 @@ pub(super) struct LookupInputs<'a> {
     pub(super) query_context_masks: &'a [Vec<MaskedInterval>],
     pub(super) query_context_offsets: &'a [i32],
     pub(super) subject_records: Option<&'a [FastaRecord]>,
-    pub(super) subject_packed_cache: Option<&'a [Vec<u8>]>,
+    pub(super) subject_packed_cache: Option<&'a PackedRecords>,
     pub(super) approx_table_entries: usize,
     pub(super) x_keep: Option<&'a Arc<x_mb_lut_keep::Keep>>,
     pub(super) subjects: SubjectSource<'a>,

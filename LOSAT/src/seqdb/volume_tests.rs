@@ -2206,12 +2206,13 @@ fn a_damaged_nucleotide_in_the_file_fails_as_one_read_whole() {
             .collect()
     };
     let packed = [0x1Bu8, 0xE4, 0x1B, 0xE4, 0x02];
+    let long = [0x1Bu8; 5001];
     let forms: [(&str, &[u8], Vec<u8>, u32); 5] = [
         ("descend", &packed, data(4, &[12, 2]), 0),
         ("short", &packed, data(6, &[2, 9]), 0),
         ("no base", &[0x00], Vec::new(), 0),
         ("amb > next", &packed, Vec::new(), 1),
-        ("intact", &packed, data(2, &[5]), 0),
+        ("intact", &long, data(2, &[5]), 0),
     ];
     let mut nsq = vec![0u8];
     let (mut starts, mut ambs) = (Vec::new(), Vec::new());
@@ -2227,14 +2228,15 @@ fn a_damaged_nucleotide_in_the_file_fails_as_one_read_whole() {
     write_v4_index(
         &root.join("ld.nin"),
         SeqType::Nucleotide,
-        73,
-        18,
+        20_057,
+        20_003,
         &starts,
         Some(&ambs),
     );
     std::fs::write(root.join("ld.nhr"), b"").unwrap();
     let path = SearchPath::new(root, None, None);
-    for file in [&nsq[..], &nsq[..nsq.len() - 1]] {
+    // A file one byte short reads as 0 there, to the end of its page; one cut at a page does not.
+    for file in [&nsq[..], &nsq[..nsq.len() - 1], &nsq[..4096]] {
         std::fs::write(root.join("ld.nsq"), file).unwrap();
         let db = SeqDb::open_search_in(b"ld", SeqType::Nucleotide, &path).unwrap();
         for (ordinal, (name, ..)) in (0u32..).zip(&forms) {
@@ -2253,7 +2255,7 @@ fn a_damaged_nucleotide_in_the_file_fails_as_one_read_whole() {
             let listed = read(Some(0));
             assert_eq!(listed, read(None), "{name}, {} bytes", file.len());
             let fails = matches!(*name, "no base" | "amb > next")
-                || (*name == "intact" && file.len() < nsq.len());
+                || (*name == "intact" && file.len() == 4096);
             assert_eq!(listed.is_err(), fails, "{name}: {listed:?}");
             if *name == "short" {
                 let (slices, _, (_, _, reach)) = listed.unwrap();

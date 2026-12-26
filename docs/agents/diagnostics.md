@@ -1480,7 +1480,7 @@ Rebuilding less:
   The plan (`XSubjectPlan`) has one form in every tblastn search, with the switch and with `=0`: the
   six frames of a subject of up to 786 kb (1.5 MiB of residues, `X_JOINED_BYTES`) lie one after
   another in one buffer, as in NCBI's `BLAST_GetAllTranslations`; a longer subject's have a buffer
-  each, as every frame had before, those of 1 MiB or more a mapping (glibc) or, in a `-db` search, an
+  each, as every frame had before, those of 1 MiB or more of a packed subject a mapping (glibc) or, in a `-db` search, an
   idle buffer of `utils::x_mapped::X_BYTES`. Beside them is one list of units, of which a masked one
   holds its scan ranges. A plan a search keeps has buffers of its own and dropping it frees them (a
   mapped frame goes to `X_BYTES` in a `-db` search); a plan made for one use takes its thread's kept
@@ -7479,7 +7479,7 @@ Scheduling (each value computed by one thread with the original function; order 
   rounds' spread of -227 to +227); time x0.991 / 0.999 / 0.999 / 0.998 (dev against itself x0.995 / 1.001), minor
   faults +5 % on the 4-batch human search (its buffers made once per batch). The units' codons count in
   `[X_STATS] TBNXLATESIMD`. Shorter subjects, and those read by their ranges (masks) or
-  letters (`-subject` with `-outfmt 11`), have plans with residues (up to 1.5 MiB reused by `TBNFRAMEREUSE`). With `LOSAT_X_STATS=1` `[X_STATS] TBNUNITXLATE plans= units= residues= buffers= freed=`
+  letters (for example lower case with `-lcase_masking`, or `-subject` with `-outfmt 11`), have plans with residues (up to 1.5 MiB reused by `TBNFRAMEREUSE`). With `LOSAT_X_STATS=1` `[X_STATS] TBNUNITXLATE plans= units= residues= buffers= freed=`
   counts the plans without residues, the units' residues, and the buffers made and freed (every buffer made is
   freed at the end of its batch's preliminary stage). Measured 2026-10-23/24 on the workstation (physical cores
   of node 1 with their HT siblings idle, `--membind=1`, cores warmed 3 s before each run, pairs with the order

@@ -3717,7 +3717,7 @@ impl BatchPrefetch {
     /// hit lists of a range of the call ([`subject_seq_aligns`]), and `fails` tells whether the
     /// prefetch of a range (numbered as the hit lists) would fail at one of its reported subjects
     /// whose lookup throws on the id and that the range's scope does not find as a query
-    /// ([`BatchPrefetch::prefetch_fails_in`]; [`BatchPrefetch::prefetch_fails_among`] for the
+    /// ([`BatchPrefetch::prefetch_fails_in`]; [`BatchPrefetch::prefetch_fails_among`] for
     /// TBLASTN, which passes no finds, with its open case), asked of the ranges that prefetch. A query
     /// of no range is taken both as prefetched and as read one by one.
     pub(crate) fn of(

@@ -894,8 +894,9 @@ fn thrown_ordinal(
 /// list past the formatter's cut (`report_ordinal_ids`): NCBI's Seq-aligns read its header by
 /// OID (the stored header where the volumes are searched bare, `bare`), and its prefetch looks up
 /// the Seq-align id of every Seq-align of the batch, past the cut too, and catches the exception
-/// of one whose lookup throws on the id with its warning (`common::database::BatchPrefetch::
-/// prefetch_fails_among`). Such a profile keeps its list, under the ordinal id past the included
+/// of one whose lookup throws on the id with its warning (`common::database::batch_prefetch`, at
+/// the subjects of its `prefetch_selection`; the reports ask `BatchPrefetch::prefetch_fails_in`).
+/// Such a profile keeps its list, under the ordinal id past the included
 /// ones that the reports read it by (`thrown_ordinal`), so that their prefetch meets it as it
 /// meets an included one (probe x13 of review 1 of line DBID pig-rps-range: `rpsblast` and
 /// `rpstblastn -max_target_seqs 1` over `DBLIST dbone dtie`, `FIRST_OID 1`, `LAST_OID 3`, whose

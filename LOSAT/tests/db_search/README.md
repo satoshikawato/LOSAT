@@ -940,7 +940,9 @@ The queries of its reviews put x001 in one query batch and a query that does not
 hd1) and `thr_qbig.faa` (x001 hd1, 100 fillers of 120 letters, `lcl|qb` hd1): only x001's own batch finds the subject
 as its query, and the other batch's lookup throws where that batch reports x001 (`thr_qyr`, `thr_qm`, `thr_qbig`;
 `lcl|qa` of `thr_qr` does not report it). TBLASTN refuses a subject that a batch of its call finds as its query
-(`db.thr.tblastn.*.reject`). The rows `db.thr.psiblast.it2.*`, `it3.*` and `db.thr.deltablast.it2.*`
+(`db.thr.tblastn.*.reject`), where its report reads the subject; `-outfmt 18` and `6 qseqid evalue` read nothing of it,
+and like BLASTX's `-outfmt 18` they are written without the prefetch's warning (`db.thr.tblastn.py.f18`, `.f6q`;
+`db.thr.blastx.nby.f18`). The rows `db.thr.psiblast.it2.*`, `it3.*` and `db.thr.deltablast.it2.*`
 run the later rounds (`-num_iterations` 2 and 3): each round's report shows the query's record, as the first round's
 (but `it2.pyr.f0`, where the first round of `lcl|qb` throws, exit 255).
 The rows `db.thr.psiblast.phi.*` run `-phi_pattern` (`tests/fixtures/phi/qwca.pat`, one occurrence in x001 and in
@@ -4006,6 +4008,12 @@ hit list, not the cut ones (`CBlastFormat::x_PrintTaxReport`), and writes its ta
 loads nothing of the profile, and the report is as without the clash; no prefetch warning where the query hides
 `gnl|PIG|xyz` (`db.dlz.rtpig.two.qxyz.mts1.f0`, `.f6s`; `db.dlz.rtpig.two.qtin.mts2.f6s`). LOSAT before the fix refused
 each of these with exit status 1 (probes in `blastdb-ids-20261021/R/ad135/pigr/f9/probe/` and `R/ad136/pigr/f11/probe/`).
+`qtxb.fna` holds these letters twice, as `gnl|PIG|xyz` and then `lcl|qb`, and `qtbx.fna` in the other order. With
+`BATCH_SIZE=1` each query is a batch, and in outfmt 5 NCBI's scope keeps the queries of the batches before: over
+`qtxb.fna` the prefetch of the second batch finds the first's query for the profile and does not warn
+(`db.dlz.rtpig.two.qtxb.b1.mts1.f5`); over `qtbx.fna` the first batch does not have the query after it yet and warns
+once (`db.dlz.rtpig.two.qtbx.b1.mts1.f5`). LOSAT at 365d314482 warned over `qtxb.fna` too (probes in
+`blastdb-ids-20261021/R/ad137/pigr/rv2/work/`).
 
 ## `x7s7/`: `-subject` records whose ids NCBI takes for one sequence (line DBID item S7)
 

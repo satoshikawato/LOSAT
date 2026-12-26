@@ -810,8 +810,11 @@ def render_fig7(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     style = {"ncbi": dict(color=nc_c, ls=(0, (4, 2)), lw=1.4, mfc=theme["surface"], mec=nc_c, mew=1.0, ms=5.5, zorder=3),
              "losat": dict(color=lo_c, ls="-", lw=1.8, mec=theme["surface"], mew=0.5, ms=5.8, zorder=4)}
     # a label beside a point: BLAST+ above it first, LOSAT below (BLAST+ is the slower one in most limits)
-    beside = {"ncbi": [(0, 6, "center", "bottom"), (0, -6, "center", "top"), (7, 0, "left", "center"), (-7, 0, "right", "center")],
-              "losat": [(0, -6, "center", "top"), (0, 6, "center", "bottom"), (7, 0, "left", "center"), (-7, 0, "right", "center")]}
+    # a long one goes farther off, then to a corner, when no side is free
+    off = [(0, 10, "center", "bottom"), (0, -10, "center", "top"), (5, 5, "left", "bottom"), (-5, 5, "right", "bottom"),
+           (5, -5, "left", "top"), (-5, -5, "right", "top")]
+    beside = {"ncbi": [(0, 6, "center", "bottom"), (0, -6, "center", "top"), (7, 0, "left", "center"), (-7, 0, "right", "center"), *off],
+              "losat": [(0, -6, "center", "top"), (0, 6, "center", "bottom"), (7, 0, "left", "center"), (-7, 0, "right", "center"), *off]}
     drawn: dict[str, list[str]] = {MODE_MARKER[m]: [m] for m in FIG7_QUERIES}  # marker -> the modes it stands for
     for ci, (ax, case) in enumerate(zip(axs, cases)):
         crow = [r for r in rows if r["case"] == case]
@@ -825,7 +828,8 @@ def render_fig7(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
         ys = [num(r, "wall_s") for r in ok] + [num(r, "time_cap_s") for r in caps]
         lo_l, hi_l = math.log10(min(ys)), math.log10(max(ys))
         span = max(hi_l - lo_l, 0.6)
-        bottom = (FIG7_BAND + 0.06) if killed else 0.10  # axes heights below the lowest point
+        # axes heights below the lowest point: the crosses' band, or a label under LOSAT's points
+        bottom = (FIG7_BAND + 0.06) if killed else 0.20 if any(r["arm"] == "losat" and fig7_setting(r) for r in ok) else 0.10
         top = 0.26 if caps else 0.20  # room for a label above the highest point, or for the time cap's arrow
         y_lo = 10.0 ** (lo_l - span * bottom / (1.0 - bottom - top))
         y_hi = 10.0 ** (hi_l + span * top / (1.0 - bottom - top))

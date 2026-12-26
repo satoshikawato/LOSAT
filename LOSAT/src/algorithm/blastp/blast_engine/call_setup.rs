@@ -513,9 +513,7 @@ pub(super) fn call_lookup(
         Some(PrelimOnly::Domain { .. }) => u32::MAX,
         _ => args.query_batch_size()?,
     };
-    // The batches count whole records (`seq_range::QueryInput::batches`); the batches
-    // here are those that NCBI searches (`read_query_batches`).
-    let query_batches = ranges.query_input.batches(batch_size);
+    let query_batches = call_batches(ranges, batch_size);
     // EXPERIMENT (LOSAT_X_BPQBLOCK): the preliminary stage of the search of all queries in blocks of
     // whole batches, each block a call of its own with its own lookup table (`PrelimOnly::Block`,
     // `x_prelim_block_plan`); `None`: one table for all queries. Planned only by the search of all
@@ -680,6 +678,12 @@ pub(super) fn call_lookup(
         query_valid,
         query_batch_skipped,
     })
+}
+
+/// The query batches of a call, which count whole records (`seq_range::QueryInput::batches`):
+/// those that NCBI searches (`read_query_batches`).
+pub(super) fn call_batches(ranges: &BlastpRanges<'_>, batch_size: u32) -> Vec<RangedBatch> {
+    ranges.query_input.batches(batch_size)
 }
 
 /// By query, whether every query of its batch of `query_batches` is invalid (`query_valid`), which

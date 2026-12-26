@@ -3515,11 +3515,11 @@ impl QueryScopes {
         finds
     }
 
-    /// `keep_finds` of the finds that a walk of the reports of every batch told, for another walk
-    /// of them all: it tells them again (`later_batch_holds`), so that the program knows whether
-    /// the batches were read by them (`reads_by`).
-    pub(crate) fn keep_finds_ahead(&mut self, finds: Vec<KeptFind>) {
-        self.finds_ahead = true;
+    /// `keep_finds`; with `ahead` of the finds that a walk of the reports of every batch told, for
+    /// another walk of them all: it tells them again (`later_batch_holds`), so that the program
+    /// knows whether the batches were read by them (`reads_by`).
+    pub(crate) fn keep_finds_ahead(&mut self, finds: Vec<KeptFind>, ahead: bool) {
+        self.finds_ahead |= ahead;
         self.keep_finds(finds);
     }
 
@@ -5031,6 +5031,11 @@ impl QueryBatches {
             .get(after)
             .map_or(self.searched_done, |&(_, searched)| searched);
         self.start_of(query).1..end
+    }
+
+    /// The searched queries of each batch, in order.
+    pub(crate) fn searched_spans(&self) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+        (self.starts.iter()).map(|&(_, start)| self.searched_span(start))
     }
 
     /// The input records of the batch of the searched query `query` (those that NCBI's reader

@@ -3075,7 +3075,7 @@ fn the_run_s_scope_reads_a_later_query_as_the_query_that_it_keeps_for_its_id() {
     assert!(!again.reads_by(&[second, find.clone()]) && !again.reads_by(&[]));
     // Another walk of such a run's reports tells the find again.
     let mut ahead = scopes(true);
-    ahead.keep_finds_ahead(vec![find.clone()]);
+    ahead.keep_finds_ahead(vec![find.clone()], true);
     read(&mut ahead, 0, 5);
     assert!(ahead.later_batch_holds(0, id));
     // The find that the reports may tell, before the walk: none where the search holds no sequence

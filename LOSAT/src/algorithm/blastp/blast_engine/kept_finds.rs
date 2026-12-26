@@ -88,24 +88,27 @@ impl Together {
             by_batch: FxHashMap::default(),
             by_query: FxHashMap::default(),
         };
-        for (_, start) in base.batches.starts.iter().filter(|start| start.1 < limit) {
-            together.add(base, *start, batch_size);
+        for span in base
+            .batches
+            .searched_spans()
+            .filter(|span| span.start < limit)
+        {
+            together.add(base, span, batch_size);
         }
-        for (_, start) in ahead.batches.starts.iter() {
-            let queries = &ahead.searched()[ahead.batches.searched_span(*start)];
-            if (sure + 1..limit).contains(start)
-                && !together.by_batch.contains_key(&batch_letters(queries))
+        for span in ahead.batches.searched_spans() {
+            let letters = batch_letters(&ahead.searched()[span.clone()]);
+            if (sure + 1..limit).contains(&span.start) && !together.by_batch.contains_key(&letters)
             {
-                together.add(ahead, *start, batch_size);
+                together.add(ahead, span, batch_size);
             }
         }
         together
     }
 
-    fn add(&mut self, run: &RunQueries<'_>, start: usize, batch_size: u32) {
-        let queries = &run.searched()[run.batches.searched_span(start)];
+    fn add(&mut self, run: &RunQueries<'_>, span: std::ops::Range<usize>, batch_size: u32) {
         let first = self.records.len();
-        self.starts.push((first, start));
+        self.starts.push((first, span.start));
+        let queries = &run.searched()[span];
         (self.by_batch.entry(batch_letters(queries))).or_insert(first);
         for (place, query) in queries.iter().enumerate() {
             if !self.by_query.contains_key(query.seq()) {
@@ -131,8 +134,13 @@ impl Together {
     fn homes(&self, run: &RunQueries<'_>, limit: usize) -> (Vec<Option<usize>>, usize) {
         let mut homes = Vec::new();
         let mut unsearched = None;
-        for &(_, start) in run.batches.starts.iter().filter(|start| start.1 < limit) {
-            let queries = &run.searched()[run.batches.searched_span(start)];
+        for span in run
+            .batches
+            .searched_spans()
+            .filter(|span| span.start < limit)
+        {
+            let start = span.start;
+            let queries = &run.searched()[span];
             match self.by_batch.get(&batch_letters(queries)) {
                 Some(&first) => homes.extend((first..first + queries.len()).map(Some)),
                 None => {
@@ -232,7 +240,7 @@ impl Settling<'_> {
             };
             let (homes, end) = loop {
                 let (homes, end) = together.homes(&base, limit);
-                let told = self.told(&mut call, &homes, &base, batch_size, outputs);
+                let told = self.told(&mut call, &homes, &base, outputs);
                 let scopes = base.batches.query_scopes.as_ref();
                 if scopes.is_none_or(|scopes| scopes.reads_by(&told)) {
                     break (homes, end);
@@ -332,7 +340,6 @@ impl Settling<'_> {
         call: &mut SearchedCall<'_>,
         homes: &[Option<usize>],
         run: &RunQueries<'_>,
-        batch_size: u32,
         outputs: &ReportOutputs<'_>,
     ) -> Vec<KeptFind> {
         let (Some(listed), Some(held)) = (call.listed_subjects.as_ref(), call.titles.take()) else {
@@ -340,7 +347,13 @@ impl Settling<'_> {
         };
         let queries = &run.searched()[..homes.len()];
         let input = run.input.first_queries(queries.len(), queries.len());
-        let query_batches = input.batches(batch_size);
+        let query_batches: Vec<seq_range::RangedBatch> = (run.batches.searched_spans())
+            .filter(|span| span.start < queries.len())
+            .map(|span| seq_range::RangedBatch {
+                input: span.clone(),
+                searched: span,
+            })
+            .collect();
         let ranges = BlastpRanges::searched(queries, &input, &self.subjects.placements, 0);
         let archive_queries = RunRecords::archive_queries(self.args.app, queries, &run.batches);
         let records = RunRecords::of_run(&[], archive_queries, outputs);
@@ -486,7 +499,7 @@ impl SearchedCall<'static> {
         self.query_ids = query_ids;
         self.query_titles = query_titles;
         self.query_lengths = query_lengths;
-        self.query_batches = ranges.query_input.batches(args.query_batch_size()?);
+        self.query_batches = call_setup::call_batches(ranges, args.query_batch_size()?);
         self.query_batch_skipped =
             call_setup::batches_skipped(&self.query_batches, &self.query_valid);
         if let Some(call) = reports.call_requests {

@@ -276,7 +276,7 @@ pub(crate) fn temporary_directory() -> Option<std::path::PathBuf> {
 }
 
 /// None on WASI: Rust's `temp_dir()` panics on the WASI targets ("no filesystem on wasm",
-/// `library/std/src/sys/pal/wasip1/os.rs:119` of 1.92), where a host gives a module directories
+/// Rust 1.92: library/std/src/sys/pal/wasip1/os.rs:119), where a host gives a module directories
 /// only by its preopens. The WASI command puts the inflated copy beside the input or refuses it.
 #[cfg(target_os = "wasi")]
 pub(crate) fn temporary_directory() -> Option<std::path::PathBuf> {

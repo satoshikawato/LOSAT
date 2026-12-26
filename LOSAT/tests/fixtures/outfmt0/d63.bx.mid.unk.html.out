@@ -1,0 +1,91 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTX 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set (Input:
+tests/fasta/outfmt0/d63_mid_unk.faa).
+           3 sequences; 300 total letters
+
+
+
+<b>Query=</b> qry
+
+Length=870
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for LOCUSY" href="https://www.ncbi.nlm.nih.gov/protein/LOCUSY?report=genbank&log$=prottop&blast_rank=1&RID=" >LOCUSY </a>x                                                              <a href=#LOCUSY>274</a>     2e-98
+rnd Unknown                                                           159     4e-54
+<a title="Show report for LOCUSY" href="https://www.ncbi.nlm.nih.gov/protein/LOCUSY?report=genbank&log$=prottop&blast_rank=3&RID=" >LOCUSY </a>y                                                              <a href=#LOCUSY>108</a>     3e-35
+
+
+><a title="Show report for LOCUSY" href="https://www.ncbi.nlm.nih.gov/protein/LOCUSY?report=genbank&log$=protalign&blast_rank=1&RID=0" >LOCUSY</a><a name=LOCUSY></a> x
+Length=150
+
+ Score = 274 bits (700),  Expect = 2e-98, Method: Compositional matrix adjust.
+ Identities = 137/149 (92%), Positives = 137/149 (92%), Gaps = 0/149 (0%)
+ Frame = +1
+
+Query  1    SANDHGETVHNGVMANDWNGPWARTVPHAWLKGSCWHDAKWWHPHYVIFADCRIISKYSG  180
+            SANDH ETVHNGVMAND NGPWARTVPHA LKGSCWHDAKW HPHYVIFADCR ISKYSG
+Sbjct  1    SANDHWETVHNGVMANDANGPWARTVPHAALKGSCWHDAKWAHPHYVIFADCRWISKYSG  60
+
+Query  181  AINGTMGIECWENYFCSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQND  360
+            AINGT GIECWENYFCS WVWTIAKIHQK WIQKIGGCQET MLLRYDEVQPN KQRQND
+Sbjct  61   AINGTWGIECWENYFCSWWVWTIAKIHQKWWIQKIGGCQETWMLLRYDEVQPNWKQRQND  120
+
+Query  361  SYMQYAMDFLIGRATHSVNHDQMAPRHYG  447
+            SYMQY MDFLIGRATHS NHDQMAPRHYG
+Sbjct  121  SYMQYWMDFLIGRATHSWNHDQMAPRHYG  149
+
+
+Sequence with id rnd no longer exists in database...alignment skipped
+ Score = 108 bits (271),  Expect = 3e-35, Method: Compositional matrix adjust.
+ Identities = 50/50 (100%), Positives = 50/50 (100%), Gaps = 0/50 (0%)
+ Frame = +1
+
+Query  721  EWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC  870
+            EWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC
+Sbjct  1    EWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC  50
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 59625
+
+
+  Database: User specified sequence set (Input:
+tests/fasta/outfmt0/d63_mid_unk.faa).
+    Posted date:  Unknown
+  Number of letters in database: 300
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

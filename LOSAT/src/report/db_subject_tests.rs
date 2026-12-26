@@ -184,7 +184,7 @@ fn titles_that_ncbi_makes_from_the_seq_ids() {
     assert_eq!(
         text(
             &subject("tpg|DAA10002.1|")
-                .heading(true, false, None)
+                .heading(true, false, None, None)
                 .unwrap()
                 .unwrap()
         ),
@@ -200,7 +200,7 @@ fn titles_that_ncbi_makes_from_the_seq_ids() {
     assert_eq!(
         text(
             &subject("ref|NC_100013.1|")
-                .heading(true, false, None)
+                .heading(true, false, None, None)
                 .unwrap()
                 .unwrap()
         ),
@@ -214,7 +214,7 @@ fn titles_that_ncbi_makes_from_the_seq_ids() {
     assert_eq!(
         text(
             &subject("lcl|Subject_30")
-                .heading(true, false, None)
+                .heading(true, false, None, None)
                 .unwrap()
                 .unwrap()
         ),
@@ -224,7 +224,7 @@ fn titles_that_ncbi_makes_from_the_seq_ids() {
     assert_eq!(
         text(
             &subject("pdb|5ABC|D")
-                .heading(true, false, None)
+                .heading(true, false, None, None)
                 .unwrap()
                 .unwrap()
         ),
@@ -233,7 +233,7 @@ fn titles_that_ncbi_makes_from_the_seq_ids() {
     assert_eq!(
         text(
             &subject("lcl|Subject_36")
-                .heading(true, false, None)
+                .heading(true, false, None, None)
                 .unwrap()
                 .unwrap()
         ),
@@ -489,19 +489,19 @@ fn a_positive_list_names_the_text_ids_or_the_gis() {
     assert_eq!(strings(&subject), ["seqid:AF000001.1"]);
     // The heading leaves out the line the strings do not name, and `>` goes to the next.
     assert_eq!(
-        subject.heading(true, false, None).unwrap().unwrap(),
+        subject.heading(true, false, None, None).unwrap().unwrap(),
         b">AF000001.1 t\n"
     );
     // An ungapped Seq-align of two HSPs reaches the report without the strings.
     assert_eq!(
-        subject.heading(true, true, None).unwrap().unwrap(),
+        subject.heading(true, true, None, None).unwrap().unwrap(),
         b">loc t\n AF000001.1 t\n"
     );
     // A local id alone: no string, every line in the heading.
     let subject = lines(vec![vec![local()]]).under_positive_list(true);
     assert!(subject.use_this_seqid().is_empty());
     assert_eq!(
-        subject.heading(true, false, None).unwrap().unwrap(),
+        subject.heading(true, false, None, None).unwrap().unwrap(),
         b">loc t\n"
     );
     // A Seq-align id that is a GI: only GIs are named, and a line without one is left out.
@@ -513,7 +513,7 @@ fn a_positive_list_names_the_text_ids_or_the_gis() {
     .under_positive_list(true);
     assert_eq!(strings(&subject), ["gi:888", "gi:890"]);
     assert_eq!(
-        subject.heading(true, false, None).unwrap().unwrap(),
+        subject.heading(true, false, None, None).unwrap().unwrap(),
         b">GG000001.1 t\n GG000003.1 t\n"
     );
     // A name without an accession is not named; a PDB id is.
@@ -533,7 +533,7 @@ fn a_positive_list_names_the_text_ids_or_the_gis() {
     let subject = lines(vec![vec![local()], vec![gb("AF000001", 1)]]).under_positive_list(false);
     assert!(subject.use_this_seqid().is_empty());
     assert_eq!(
-        subject.heading(true, false, None).unwrap().unwrap(),
+        subject.heading(true, false, None, None).unwrap().unwrap(),
         b">loc t\n AF000001.1 t\n"
     );
 }
@@ -3152,34 +3152,38 @@ fn a_heading_that_does_not_decode_names_the_seq_align_id() {
     };
     let bad = subject(None, b"Bad \x81 name");
     assert_eq!(
-        bad.heading_skipped_id(false, false).as_deref(),
+        bad.heading_title(false, false).err().as_deref(),
         Some(&b"AB000010"[..])
     );
     // The heading's own making of the title gives the same id (one GenerateDefline).
     assert_eq!(
-        bad.heading(false, false, None).unwrap().unwrap_err(),
-        bad.heading_skipped_id(false, false).unwrap()
+        bad.heading(false, false, None, None).unwrap().unwrap_err(),
+        bad.heading_title(false, false).err().unwrap()
     );
     assert_eq!(text(&bad.description(false).1.text), "Unknown");
     assert_eq!(
-        subject(None, b"Homo sapiens").heading_skipped_id(false, false),
+        subject(None, b"Homo sapiens")
+            .heading_title(false, false)
+            .err(),
         None
     );
     assert_eq!(
         text(
             &subject(None, b"Homo sapiens")
-                .heading(false, false, None)
+                .heading(false, false, None, None)
                 .unwrap()
                 .unwrap()
         ),
         ">AB000010.1 Homo sapiens\n"
     );
     assert_eq!(
-        subject(Some(b"stored"), b"Bad \x81 name").heading_skipped_id(true, false),
+        subject(Some(b"stored"), b"Bad \x81 name")
+            .heading_title(true, false)
+            .err(),
         None
     );
     assert!(subject(Some(b"stored"), b"Bad \x81 name")
-        .heading(true, false, None)
+        .heading(true, false, None, None)
         .unwrap()
         .is_ok());
 }
@@ -3420,7 +3424,12 @@ fn records_read_with_parse_deflines_follow_the_ncbi_oracle() {
         assert_eq!(subject.shown_as_record(), local, "{defline}");
         if !local {
             assert_eq!(
-                text(&subject.heading(protein, false, None).unwrap().unwrap()),
+                text(
+                    &subject
+                        .heading(protein, false, None, None)
+                        .unwrap()
+                        .unwrap()
+                ),
                 heading,
                 "{defline}"
             );
@@ -3448,7 +3457,7 @@ fn a_record_heading_hides_a_subject_or_ordinal_best_id() {
             crate::report::archive::bioseq::SeqLocStrand::Unknown,
         );
         let subject = ParsedSubject::of_record(&believed, title.as_bytes()).showing_gis(show_gis);
-        String::from_utf8(subject.heading(false, false, None).unwrap().unwrap()).unwrap()
+        String::from_utf8(subject.heading(false, false, None, None).unwrap().unwrap()).unwrap()
     };
     let one = "s1 subject one";
     for (ids, title, show_gis, expected) in [
@@ -3490,6 +3499,60 @@ fn a_record_heading_hides_a_subject_or_ordinal_best_id() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2368-2463
+// NCBI BLAST+ 2.17.0 blast_formatter `-outfmt 0 -num_descriptions 0` of a `-subject` Bioseq
+// `lcl|Subject_1` titled `s1 subject one` that holds binary definition lines (a user object
+// ASN1_BlastDefLine; row `bl2_0d_o1a_ok_def_line`, finding N1 of #2271): `x_PrintDefLine` takes
+// its branch of the Blast-def-lines, whose test `!(A) || B` writes the label of a
+// `lcl|Subject_` id, writes the space only after a written id and takes the line's own title
+// (generated only where it is empty), where a Bioseq without them hides the id, always writes
+// the space and always generates the title.
+#[test]
+fn a_record_that_holds_binary_definition_lines_has_their_heading() {
+    use crate::report::defline::{BioseqTitles, UnknownEncoding};
+    let record = |ids: &str, show_gis: bool, binary: bool| {
+        let ids = crate::seqid::parse::parse_ids(ids.as_bytes(), 0, &mut |_| {})
+            .unwrap()
+            .into_iter()
+            .flatten()
+            .collect();
+        let believed = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+            ids,
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        );
+        let mut subject = ParsedSubject::of_record(&believed, b"s1 subject one")
+            .showing_gis(show_gis)
+            .with_bioseq_titles(BioseqTitles::new(
+                Err(UnknownEncoding),
+                Err(UnknownEncoding),
+            ));
+        subject.set_binary_lines(binary);
+        subject
+    };
+    let heading = |subject: &ParsedSubject| subject.heading(false, false, None, None).unwrap();
+    for (ids, show_gis, expected) in [
+        ("lcl|Subject_1", false, ">Subject_1 s1 subject one\n"),
+        (
+            "gi|123456|lcl|Subject_1",
+            true,
+            ">gi|123456|Subject_1 s1 subject one\n",
+        ),
+        ("gnl|BL_ORD_ID|7", false, ">s1 subject one\n"),
+        ("gb|AB000001.1|", false, ">AB000001.1 s1 subject one\n"),
+    ] {
+        let held = record(ids, show_gis, true);
+        assert!(!held.heading_of_bioseq(), "{ids}");
+        assert_eq!(text(&heading(&held).unwrap()), expected, "{ids}");
+        assert_eq!(held.heading_title(false, false), Ok(None), "{ids}");
+        // Without binary definition lines the heading generates the title, which here cannot be
+        // made: the Seq-id text in place of each alignment.
+        let own = record(ids, show_gis, false);
+        assert!(own.heading_of_bioseq(), "{ids}");
+        assert!(heading(&own).is_err(), "{ids}");
+        assert!(own.heading_title(false, false).is_err(), "{ids}");
+    }
+}
+
 // NCBI BLAST+ 2.17.0 -parse_deflines (review RR3-a B1 of line RG X7-6, probes `E3.multi*`,
 // `E3.multi2*`, `E3.multiown*`, `E3.multidb*`, 2026-12-09): a sequence without definition lines
 // (a `-subject` record, or a query found in a subject's place) whose display id is
@@ -3499,7 +3562,7 @@ fn a_record_heading_hides_a_subject_or_ordinal_best_id() {
 #[test]
 fn a_record_heading_leaves_out_a_subject_id_among_others() {
     let heading = |subject: &ParsedSubject| {
-        text(&subject.heading(true, false, None).unwrap().unwrap()).to_owned()
+        text(&subject.heading(true, false, None, None).unwrap().unwrap()).to_owned()
     };
     for defline in [">gi|5|lcl|Subject_1 later", ">lcl|Subject_1|gi|5 later"] {
         let record = record_subject(defline, true);
@@ -3566,7 +3629,7 @@ fn a_protein_title_ending_in_a_bracket_gets_its_end_from_the_source() {
     );
     assert_eq!(heading.source(), &bacillus());
     assert_eq!(
-        text(&heading.heading(true, false, None).unwrap().unwrap()),
+        text(&heading.heading(true, false, None, None).unwrap().unwrap()),
         ">AC400001.1 alpha, partial [Bacillus sp.]\n AD400001.1 alpha [Bacillus sp.]\n"
     );
     assert_eq!(
@@ -3594,7 +3657,12 @@ fn a_protein_title_ending_in_a_bracket_gets_its_end_from_the_source() {
     .unwrap()
     .with_source(false, |_| panic!("a nucleotide title is not adjusted"));
     assert_eq!(
-        text(&nucleotide.heading(false, false, None).unwrap().unwrap()),
+        text(
+            &nucleotide
+                .heading(false, false, None, None)
+                .unwrap()
+                .unwrap()
+        ),
         ">AC400001.1 alpha, partial [Bacillus sp.]\n AD400001.1 alpha, partial [Bacillus sp.]\n"
     );
     // The tabular word of `lcl|Subject_9nn`.
@@ -4241,11 +4309,11 @@ fn a_pdb_chain_that_the_handle_changes_finds_no_bioseq() {
         ("1AB1_A ", "Unknown", true)
     );
     assert_eq!(
-        unserved.heading(true, false, None).unwrap(),
+        unserved.heading(true, false, None, None).unwrap(),
         Err(b"1AB1_A".to_vec())
     );
     assert_eq!(
-        unserved.heading_skipped_id(true, false).as_deref(),
+        unserved.heading_title(true, false).err().as_deref(),
         Some(&b"1AB1_A"[..])
     );
     assert!(matches!(unserved.prefetched(), Prefetched::Nothing));
@@ -4300,12 +4368,17 @@ fn a_pdb_chain_that_the_handle_changes_finds_no_bioseq() {
         ("1AB1_A ", "u", false)
     );
     assert_eq!(
-        text(&other_line.heading(true, false, None).unwrap().unwrap()),
+        text(
+            &other_line
+                .heading(true, false, None, None)
+                .unwrap()
+                .unwrap()
+        ),
         ">1AB1_A t\n 1AB1_A u\n"
     );
     let untitled = two_lines(None);
     assert_eq!(
-        text(&untitled.heading(true, false, None).unwrap().unwrap()),
+        text(&untitled.heading(true, false, None, None).unwrap().unwrap()),
         ">1AB1_A u\n 1AB1_A u\n"
     );
     assert_eq!(other_line.fetched(true, HitLoad::Loaded), Ok(()));
@@ -5561,14 +5634,14 @@ fn every_heading_of_a_subject_with_a_line_without_a_seq_id_is_the_skipped_id() {
     ]);
     let skipped = subject.skipped_id().to_vec();
     assert_eq!(
-        subject.heading(true, false, None).unwrap(),
+        subject.heading(true, false, None, None).unwrap(),
         Err(skipped.clone())
     );
     assert_eq!(
-        subject.heading(true, true, None).unwrap(),
+        subject.heading(true, true, None, None).unwrap(),
         Err(skipped.clone())
     );
-    assert_eq!(subject.heading_skipped_id(true, false), Some(skipped));
+    assert_eq!(subject.heading_title(true, false).err(), Some(skipped));
 }
 
 // Outfmt 5 takes the id string of the first titled line (no throw for an empty list there) and
@@ -6262,6 +6335,60 @@ fn a_found_hit_handed_on_after_its_batch_is_dropped_is_loaded() {
     assert!(dropped.loaded(0));
     assert!(!loads(false, &[]).loaded(0));
     assert!(!loads(true, &[HeldKey::Key(0)]).loaded(0));
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3289-3299
+// Line PS, PS-DLTX-N3c: a round of psiblast's `-in_pssm` hands its held report on in the batch's
+// kept scope (`CallReads::dropped` false): first C, the `Hit` that the round before handed on
+// (`HeldKey::Carried`), whose Seq-align id that scope finds (the PSSM's query's,
+// `CallReads::later_found`), then the round's own B. NCBI's scope gives C the query and loads
+// nothing of it, so the prediction loads B and nothing throws. Where the scope found nothing,
+// C's load throws, which ends the report, and B loads nothing (`passed`). This pins the reader of
+// `later_found` in the hand-on; which carried `Hit`s a kept scope puts there is pinned by
+// report_prep_tests' `a_kept_pssm_scope_finds_the_carried_hits_of_the_querys_id` (`kept_finds`).
+#[test]
+fn a_carried_hit_that_the_kept_scope_finds_is_not_loaded() {
+    let c = sequence(vec![gb("AA000001", 1)], 0).found_instead(Some(FoundInstead::Failed(
+        LookupFailure::ncbi(crate::seqdb::tax_files::NO_ACCESSION_INFO),
+    )));
+    let b = sequence(vec![gb("BB000001", 1)], 1);
+    let walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+    assert_eq!(walk.made_later(false).load(&c), HitLoad::Throws);
+    let h = DbSequence::of_unrestricted(2);
+    let none = rustc_hash::FxHashSet::default();
+    let hand_on = |later_found: &[HeldKey]| {
+        let call = CallReads {
+            held: true,
+            later: true,
+            held_in: vec![handed_on(&c, 0)],
+            later_found: later_found.iter().copied().collect(),
+            ..CallReads::default()
+        };
+        // A holder noted for B before: B's load in the prediction writes it no more.
+        let mut loads = HitLoads::default();
+        loads.note_shown(1, ShownInstead::new(Some(h), ShownBy::Holder, 1), &none);
+        let mut pending = vec![
+            (HeldKey::Carried(0), Vec::new()),
+            (HeldKey::Key(1), vec![1]),
+        ];
+        let mut passed = rustc_hash::FxHashSet::default();
+        loads.hand_held_on(
+            &mut pending,
+            (Some(RunThrow::every_row(AfterThrow::EndsReport)), &call),
+            &walk,
+            &|key: usize| (key == 1).then_some(&b),
+            (&none, &mut passed),
+        );
+        assert_eq!(loads.held_out(), &[HeldKey::Carried(0), HeldKey::Key(1)]);
+        (loads, passed)
+    };
+    let (found, passed) = hand_on(&[HeldKey::Carried(0)]);
+    assert!(passed.is_empty(), "{passed:?}");
+    assert_eq!(found.written.get(&1), Some(&None));
+    assert!(found.throws.is_empty());
+    let (thrown, passed) = hand_on(&[]);
+    assert!(passed.contains(&1));
+    assert_eq!(thrown.written.get(&1), Some(&Some((h, 1))));
 }
 
 // Line PS, PS-DLTX (review 1, S2): the walk of a run reads a found `Hit` where the making of its
@@ -9533,7 +9660,7 @@ fn listed_all(
     records: &[Option<&crate::blastinput::fasta_reader::believed::BelievedIds>],
     program: &str,
 ) -> anyhow::Result<Vec<usize>> {
-    let listing = archive_listed(records);
+    let listing = archive_listed(records, ArchiveQueries::Unknown);
     listing.check(program)?;
     Ok((0..records.len())
         .map(|index| listing.listed(index))
@@ -9745,7 +9872,7 @@ fn the_archive_listing_keeps_the_records_listed_in_another_s_place_and_its_refus
         believed(vec![gb("LOCUSV", 3)]),
     );
     let versions = [Some(&v2), Some(&unversioned), Some(&v3)];
-    let listing = archive_listed(&versions);
+    let listing = archive_listed(&versions, ArchiveQueries::Unknown);
     assert_eq!(listing.others(), [(1, 0)]);
     assert_eq!(
         (0..4)
@@ -9754,9 +9881,12 @@ fn the_archive_listing_keeps_the_records_listed_in_another_s_place_and_its_refus
         [0, 0, 2, 3]
     );
     assert!(listing.check("PSIBLAST").is_ok());
-    assert_eq!(ArchiveListing::of_run(versions, true), listing);
     assert_eq!(
-        &ArchiveListing::of_run(versions, false),
+        ArchiveListing::of_run(versions, true, ArchiveQueries::Unknown),
+        listing
+    );
+    assert_eq!(
+        &ArchiveListing::of_run(versions, false, ArchiveQueries::Unknown),
         ArchiveListing::own()
     );
     let own = ArchiveListing::own();
@@ -9767,7 +9897,10 @@ fn the_archive_listing_keeps_the_records_listed_in_another_s_place_and_its_refus
         version: Some(2),
         ..Default::default()
     })]);
-    let refused = archive_listed(&[Some(&v3), Some(&tpg_v2), Some(&unversioned)]);
+    let refused = archive_listed(
+        &[Some(&v3), Some(&tpg_v2), Some(&unversioned)],
+        ArchiveQueries::Unknown,
+    );
     for program in ["PSIBLAST", "BLASTN"] {
         let error = refused.check(program).unwrap_err().to_string();
         assert!(
@@ -9792,7 +9925,7 @@ fn the_archive_listing_keeps_the_records_listed_in_another_s_place_and_its_refus
         name_alone(ParsedSeqId::Genbank, "AB12"),
     ]);
     let pir = believed(vec![text_id("pir|AB12|")]);
-    let error = archive_listed(&[Some(&name), Some(&pir)])
+    let error = archive_listed(&[Some(&name), Some(&pir)], ArchiveQueries::Unknown)
         .check("PSIBLAST")
         .unwrap_err()
         .to_string();
@@ -9802,6 +9935,76 @@ fn the_archive_listing_keeps_the_records_listed_in_another_s_place_and_its_refus
             && error.ends_with("not supported by LOSAT's PSIBLAST"),
         "{error}"
     );
+}
+
+// Line RG-KB item 12i-d3 (NCBI BLAST+ 2.17.0, blastp -parse_deflines -outfmt 11; the `na_*` rows
+// of `tests/outfmt11_blastp.rs`): the archive lists `pir|AB12|` as the record `lcl|AB12|gb||AB12`
+// before it where no handle of the run's first archive holds an unpacked AB.. accession in the
+// GenBank tree, and as itself where a `-subject` record (before or after it, with hits or not) or
+// a query that the first batch reads holds `gb|AB34|NAMEX`; a query of a later batch changes
+// nothing (b20_qqn_s1: NCBI lists `gb||AB12` in both archives, as the first archive's lookup found
+// it).
+#[test]
+fn a_name_alone_is_listed_by_the_handles_of_the_subject_records_and_the_first_batch() {
+    use crate::blastinput::fasta_reader::FastaRecord;
+    let text_id = |text: &str| {
+        crate::seqid::parse::seq_id_from_text(
+            text.as_bytes(),
+            crate::seqid::accguide::parse_flags::ANY_RAW,
+            &mut |_| {},
+        )
+        .expect("a Seq-id")
+    };
+    let name = believed(vec![
+        text_id("lcl|AB12"),
+        name_alone(ParsedSeqId::Genbank, "AB12"),
+    ]);
+    let pir = believed(vec![text_id("pir|AB12|")]);
+    let namex = believed(vec![text_id("gb|AB34|NAMEX")]);
+    let query = |text: &str| FastaRecord::new(text, b"", b"MKV").believing(vec![text_id(text)]);
+    let local = [query("lcl|q1")];
+    let blocking = [query("gb|AB34|NAMEX")];
+    let both = [local[0].clone(), blocking[0].clone()];
+    // q-s1, also where the first batch reads no record with ids or where the blocking query comes
+    // in a later batch (the first batch reads `lcl|q1` alone): the name's record twice.
+    for first_batch in [&local[..], &local[..0], &both[..1]] {
+        let listing = archive_listed(
+            &[Some(&name), Some(&pir)],
+            ArchiveQueries::FirstBatch(first_batch),
+        );
+        assert_eq!(listing.others(), &[(1, 0)]);
+        assert!(listing.check("BLASTP").is_ok());
+    }
+    // q-s3a and q-s3b: a third record `gb|AB34|NAMEX` after or before; qn-s1: the query; the
+    // blocking query last in the first batch.
+    for (records, first_batch) in [
+        (vec![Some(&name), Some(&pir), Some(&namex)], &local[..]),
+        (vec![Some(&namex), Some(&name), Some(&pir)], &local[..]),
+        (vec![Some(&name), Some(&pir)], &blocking[..]),
+        (vec![Some(&name), Some(&pir)], &both[..]),
+    ] {
+        let listing = archive_listed(&records, ArchiveQueries::FirstBatch(first_batch));
+        assert!(listing.lists_own(), "{listing:?}");
+    }
+    // Handles not known: refused.
+    let error = archive_listed(&[Some(&name), Some(&pir)], ArchiveQueries::Unknown)
+        .check("BLASTP")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains(crate::seqid::relation::UNSURE_FIND) && error.contains("pir|AB12|"),
+        "{error}"
+    );
+    // Records whose lookups ask no handles are listed alike either way.
+    let v1 = believed(vec![text_id("gb|LOCUSV.1|")]);
+    let unversioned = believed(vec![text_id("gb|LOCUSV|")]);
+    for queries in [
+        ArchiveQueries::FirstBatch(&blocking),
+        ArchiveQueries::Unknown,
+    ] {
+        let listing = archive_listed(&[Some(&v1), Some(&unversioned)], queries);
+        assert_eq!(listing.others(), &[(1, 0)]);
+    }
 }
 
 // Line DBID item S7 (probes `blastdb-ids-20261021/R/ad63/s7wk/p1/`, n_o0pf, n_o6pf): where a
@@ -9923,7 +10126,7 @@ fn reports_without_a_prefetch_refuse_a_weak_family_against_the_runs_earlier_batc
         refuse_weak_batches(
             &records,
             RecordLookups::Archive,
-            &archive_listed(&records),
+            &archive_listed(&records, ArchiveQueries::Unknown),
             &mut RecordHits::default(),
             batches
                 .into_iter()
@@ -10035,7 +10238,7 @@ fn a_run_whose_records_find_no_other_refuses_no_read() {
     // prefetch loads.
     let mut check = |set: &[usize]| {
         let records: Vec<_> = set.iter().map(|&entry| entries[entry]).collect();
-        let listing = archive_listed(&records);
+        let listing = archive_listed(&records, ArchiveQueries::Unknown);
         // The run's fact where it writes the archive (`listing`) and where it does not.
         let refusable = reads_refusable(records.iter().copied(), &listing);
         let finds = records_find_each_other(records.iter().copied());
@@ -10127,7 +10330,10 @@ fn a_run_whose_records_find_no_other_refuses_no_read() {
         ] {
             let records = set.map(|entry| entries[entry]);
             assert!(
-                !reads_refusable(records.iter().copied(), &archive_listed(&records)),
+                !reads_refusable(
+                    records.iter().copied(),
+                    &archive_listed(&records, ArchiveQueries::Unknown)
+                ),
                 "{set:?}"
             );
             check(&set);
@@ -10290,7 +10496,7 @@ fn a_pssm_reads_after_the_reports_in_its_order_whatever_the_format() {
         let batches = batches.into_iter().map(|(one_by_one, reads, pssm)| {
             (one_by_one, Ok(SeqAlignReads::of_report(reads)), pssm)
         });
-        let listing = archive_listed(records);
+        let listing = archive_listed(records, ArchiveQueries::Unknown);
         refuse_weak_reads(
             records, lookups, &listing, true, earlier, batches, "PSIBLAST",
         )
@@ -10391,7 +10597,7 @@ fn the_archive_refuses_the_reads_around_it() {
             refuse_weak_reads(
                 records,
                 Some(RecordLookups::Archive),
-                &archive_listed(records),
+                &archive_listed(records, ArchiveQueries::Unknown),
                 true,
                 earlier,
                 batches,
@@ -10506,7 +10712,7 @@ fn the_archive_refuses_the_reads_around_it() {
             .map(|(one_by_one, reads)| (one_by_one, Ok(SeqAlignReads::of_report(reads))))
     };
     let archive = RecordLookups::Archive;
-    let listing = archive_listed(&b_shape);
+    let listing = archive_listed(&b_shape, ArchiveQueries::Unknown);
     let run_batches = |run: &mut RecordHits, batches| {
         refuse_weak_batches(&b_shape, archive, &listing, run, batches, "BLASTN")
     };
@@ -10645,7 +10851,7 @@ fn an_archive_without_a_prefetch_holds_no_earlier_batch() {
         refuse_weak_batches(
             &records,
             RecordLookups::Archive,
-            &archive_listed(&records),
+            &archive_listed(&records, ArchiveQueries::Unknown),
             earlier,
             batches
                 .into_iter()
@@ -10714,7 +10920,7 @@ fn a_delta_batchs_archive_follows_the_loads_of_all_of_its_results() {
         let checked = refuse_weak_reads(
             &b_shape,
             Some(RecordLookups::Archive),
-            &archive_listed(&b_shape),
+            &archive_listed(&b_shape, ArchiveQueries::Unknown),
             archive_written,
             run,
             [(
@@ -10854,6 +11060,17 @@ fn a_subject_shown_in_one_scope_and_its_own_in_the_next_keeps_each_scopes_answer
     // The call's record: the second scope's own load clears the holder (`note_own`).
     assert_eq!(loads.written_holder(0), None);
     assert_eq!(loads.load(0), HitLoad::Shown(holder));
+    // Line DBID hlb 2c, review rv2c B1: the call's answer for the rows (of every scope's loads)
+    // does not load the subject; each scope's does, the first as the holder whose record it
+    // writes, the second as itself (`HitLoads::loaded_at`; the tables' taxonomy).
+    assert!(!loads.loaded(0));
+    assert!(loads.loaded_at(0, 0));
+    assert!(loads.loaded_at(1, 0));
+    // The tests' constructor of this shape.
+    let built = HitLoads::writing_holder_then_own(0, h, 1, &own_subject());
+    assert_eq!(built.load_in(0, 0), HitLoad::Shown(holder));
+    assert_eq!(built.load_in(1, 0), HitLoad::Loaded);
+    assert!(!built.loaded(0) && built.loaded_at(1, 0));
 }
 
 // (b) O3: the description line of subject 5 is NCBI's `catch` line in the first scope (its

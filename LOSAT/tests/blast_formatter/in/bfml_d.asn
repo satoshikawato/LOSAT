@@ -1,0 +1,280 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "megablast",
+      queries seq-loc-list {
+        int {
+          from 0,
+          to 999,
+          strand both,
+          id other {
+            accession "NM_912003",
+            version 1
+          }
+        }
+      },
+      subject database "in/bfml/xdb",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, -10 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "DustFiltering",
+          value boolean FALSE
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 974169
+        }
+      },
+      program-options {
+        {
+          name "LCaseMask",
+          value query-mask {
+            locations {
+              packed-int {
+                {
+                  from 760,
+                  to 779,
+                  id other {
+                    accession "NM_912003",
+                    version 1
+                  }
+                },
+                {
+                  from 760,
+                  to 779,
+                  id other {
+                    accession "NM_912003",
+                    version 1
+                  }
+                }
+              }
+            },
+            frame plus1
+          }
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 1000
+          },
+          {
+            id str "blast_score",
+            value int 1000
+          },
+          {
+            id str "e_value",
+            value real { 0, 10, 0 }
+          },
+          {
+            id str "bit_score",
+            value real { 184776994657159, 10, -11 }
+          },
+          {
+            id str "num_ident",
+            value int 1000
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            other {
+              accession "NM_912003",
+              version 1
+            },
+            other {
+              accession "NM_912003",
+              version 1
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            1000
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 302
+          },
+          {
+            id str "blast_score",
+            value int 302
+          },
+          {
+            id str "e_value",
+            value real { 589545342197767, 10, -177 }
+          },
+          {
+            id str "bit_score",
+            value real { 558808489239755, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 302
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 307, 10, -1 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            other {
+              accession "NM_912003",
+              version 1
+            },
+            other {
+              accession "NM_912003",
+              version 1
+            }
+          },
+          starts {
+            598,
+            100
+          },
+          lens {
+            302
+          },
+          strands {
+            minus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 302
+          },
+          {
+            id str "blast_score",
+            value int 302
+          },
+          {
+            id str "e_value",
+            value real { 589545342197767, 10, -177 }
+          },
+          {
+            id str "bit_score",
+            value real { 558808489239755, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 302
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 307, 10, -1 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            other {
+              accession "NM_912003",
+              version 1
+            },
+            other {
+              accession "NM_912003",
+              version 1
+            }
+          },
+          starts {
+            100,
+            598
+          },
+          lens {
+            302
+          },
+          strands {
+            minus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+      {
+        locations {
+          packed-int {
+            {
+              from 760,
+              to 779,
+              id other {
+                accession "NM_912003",
+                version 1
+              }
+            }
+          }
+        },
+        frame plus1
+      }
+    },
+    ka-blocks {
+      {
+        lambda { 133270576282382, 10, -14 },
+        k { 620991117264207, 10, -15 },
+        h { 112409184650115, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 128, 10, -2 },
+        k { 46, 10, -2 },
+        h { 85, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 974169",
+      "Effective search space used: 974169",
+      "Length adjustment: 13"
+    }
+  }
+}

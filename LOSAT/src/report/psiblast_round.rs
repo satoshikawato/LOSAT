@@ -85,6 +85,8 @@ pub(crate) fn write_psiblast_round_report(
     subject_titles: &[Arc<[u8]>],
     parsed_subjects: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     subject_sources: &[crate::report::defline::SourceTaxname],
+    // The OIDs of a database's subjects by subject index (`BlastpSections::subject_oids`).
+    subject_oids: Option<&[u32]>,
     loads: &crate::report::db_subject::HitLoads,
     report: &BlastpPairwiseReport,
     database: Option<&PairwiseDatabase>,
@@ -114,6 +116,7 @@ pub(crate) fn write_psiblast_round_report(
         database,
         parsed_subjects,
         subject_sources,
+        subject_oids,
         loads,
         found,
         round,
@@ -146,6 +149,8 @@ struct RoundSections<'a> {
     parsed_subjects: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
     /// The sources of the others' Bioseqs (`pairwise::stored_source`).
     subject_sources: &'a [crate::report::defline::SourceTaxname],
+    /// The OIDs of a database's subjects by subject index (`BlastpSections::subject_oids`).
+    subject_oids: Option<&'a [u32]>,
     /// The loads of the report's subjects, by subject index (`BlastpSections::loads`).
     loads: &'a crate::report::db_subject::HitLoads,
     /// The found queries' records in their subjects' places (`pairwise::FoundRecords`).
@@ -352,21 +357,24 @@ impl<'a> RoundSections<'a> {
     ) -> io::Result<()> {
         // As the round's (`subject`): no mask spans; `phi_round` places the subject's load posts
         // itself (`x_pairwise_par::alignment_start`).
-        let s_idx = group.heading_subject(key);
-        let parsed =
-            self.found
-                .parsed_at(self.parsed_subjects, || super::group_query(group), s_idx);
+        let records = self
+            .found
+            .query_view(self.parsed_subjects, || super::group_query(group));
         write_blastp_subject_part(
             writer,
             probe,
             self.config,
             self.database.is_some(),
-            &parsed,
+            &records,
+            self.subject_oids,
             self.subject_sources,
             self.loads,
             group,
-            key,
-            0..group.subject_hits[&key].len(),
+            (
+                key,
+                0..group.subject_hits[&key].len(),
+                self.num_alignments(),
+            ),
             HtmlRowMasks::new(None, 0),
             place,
             decoration,
@@ -551,21 +559,20 @@ impl QuerySections for RoundSections<'_> {
         part: std::ops::Range<usize>,
         place: ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
-        let s_idx = group.heading_subject(key);
-        let parsed =
-            self.found
-                .parsed_at(self.parsed_subjects, || super::group_query(group), s_idx);
+        let records = self
+            .found
+            .query_view(self.parsed_subjects, || super::group_query(group));
         write_blastp_subject_part(
             writer,
             probe,
             self.config,
             self.database.is_some(),
-            &parsed,
+            &records,
+            self.subject_oids,
             self.subject_sources,
             self.loads,
             group,
-            key,
-            part,
+            (key, part, self.num_alignments()),
             HtmlRowMasks::new(None, 0),
             place,
             &super::PlainRows,
@@ -596,10 +603,9 @@ impl QuerySections for RoundSections<'_> {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4590-4610
     /// `BlastpSections::alignment_id_texts`.
     fn alignment_id_texts(&self, s_idx: u32) -> Option<[Vec<u8>; 2]> {
-        self.config
-            .unconverted
-            .is_some()
-            .then(|| super::subject_alignment_id_texts(self.parsed_subjects, None, s_idx))
+        self.config.unconverted.is_some().then(|| {
+            super::subject_alignment_id_texts(self.parsed_subjects, self.subject_oids, s_idx)
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1550-1552
@@ -665,3 +671,7 @@ pub(crate) fn write_psiblast_epilog(
     super::write_blastp_final_footer(writer, report, database, html)?;
     writer.flush()
 }
+
+#[cfg(test)]
+#[path = "psiblast_round_tests.rs"]
+mod tests;

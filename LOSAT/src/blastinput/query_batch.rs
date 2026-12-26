@@ -145,10 +145,11 @@ impl LoopBatchSizes {
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-259 (each program's batch loop)
 /// The query records that NCBI's scope holds while it reports a query batch under
 /// `-parse_deflines` (`QueryScopes`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum QueryScopeSpan {
     /// The batch's records: the batch reader adds them to the scope, and the formatter empties
     /// it after the batch's reports.
+    #[default]
     Batch,
     /// Every batch's: the formatter keeps them with `-subject` (bl2seq) and in outfmt 5, whose
     /// XML document it writes after the last batch (NCBI BLAST+ 2.17.0 then shows a reported
@@ -195,6 +196,32 @@ pub(crate) fn outfmts_have_both_spans<O: AsRef<[u8]>>(
         }
     }
     xml && other
+}
+
+/// Whether the `-outfmt` values `outfmts` of one call of a database search have a description
+/// table (outfmt 0 to 4, whose scope holds one batch) beside outfmt 5, whose scope is the run's
+/// (`QueryScopes::with_batch_keys`: the description lines look a display id up in the reporting
+/// batch's scope alone, `common::database::DisplayIdScope`).
+pub(crate) fn outfmts_describe_beside_xml<O: AsRef<[u8]>>(
+    outfmts: impl IntoIterator<Item = O>,
+) -> bool {
+    use crate::blastinput::app::{parse_formatting_string, ReportFormat};
+    let (mut xml, mut described) = (false, false);
+    for outfmt in outfmts {
+        match parse_formatting_string(outfmt).map(|choice| ReportFormat::from_number(choice.number))
+        {
+            Ok(Some(ReportFormat::Xml)) => xml = true,
+            Ok(Some(
+                ReportFormat::Pairwise
+                | ReportFormat::QueryAnchoredIdentities
+                | ReportFormat::QueryAnchoredNoIdentities
+                | ReportFormat::FlatQueryAnchoredIdentities
+                | ReportFormat::FlatQueryAnchoredNoIdentities,
+            )) => described = true,
+            _ => {}
+        }
+    }
+    xml && described
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:157-163 (cited at
@@ -708,32 +735,6 @@ impl QueryScope {
             (true, false, false) => Meets::Repeat { first },
             _ => Meets::Other,
         }
-    }
-
-    /// The letters of the shortest earlier record that the ids `ids` of a record meeting the scope
-    /// as `Meets::Other` find by their keys (`QueryIndex::first_holder`, as `meets` asks); `None`
-    /// where an id is also found by a name that the scope holds (`id_scope::name_other_kind_keys`),
-    /// so that LOSAT cannot say which records NCBI's scope may take.
-    fn shortest_found(&self, ids: &[crate::seqid::ParsedSeqId]) -> Option<usize> {
-        let mut keys = Vec::new();
-        let mut shortest: Option<usize> = None;
-        for id in ids {
-            keys.clear();
-            crate::seqid::defline_set::scope_keys(id, &mut keys);
-            for &key in &keys {
-                // Each record added to `index` has its letters noted (`add`, `add_after_refusal`).
-                if let Some(record) = self.index.first_holder(key) {
-                    let length = self.letter_count(record);
-                    shortest = Some(shortest.map_or(length, |s| s.min(length)));
-                }
-            }
-            if crate::seqid::id_scope::name_other_kind_keys(id)
-                .is_some_and(|keys| keys.iter().any(|key| self.index.holds(*key)))
-            {
-                return None;
-            }
-        }
-        shortest
     }
 
     /// Adds the ids `ids` of a record (its number in the scope and its letters) whatever the scope
@@ -1577,9 +1578,10 @@ pub(crate) struct QueryScopes {
     /// The first searched query of each scope.
     starts: Vec<usize>,
     /// With `QueryScopeSpan::Run`, where the call also writes outfmt 13 to 16 reports that NCBI
-    /// makes after it drops their queries (`with_batch_keys`): each batch's first searched query
-    /// and the keys of its records' ids alone, the scope of one batch that NCBI's formatter of
-    /// those formats keeps (`of_query_batch`).
+    /// makes after it drops their queries, or the description lines (outfmt 0 to 4) of a database
+    /// search (`with_batch_keys`): each batch's first searched query and the keys of its records'
+    /// ids alone, the scope of one batch that NCBI's formatter of those formats keeps
+    /// (`of_query_batch`, `common::database::DisplayIdScope`).
     batch_keys: Option<Vec<(usize, crate::seqid::relation::ScopeKeySet)>>,
     /// With `QueryScopeSpan::Run` in a database search (`with_batch_starts`): each batch's first
     /// searched query and the number of its first record in the scope (`batch_of_find`).
@@ -2009,56 +2011,6 @@ pub(crate) struct XmlShow {
     pub(crate) joins_held: bool,
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:105-130
-/// What LOSAT knows of how NCBI's PSSM engine (DELTABLAST) reads one searched query of a batch
-/// that the scopes refuse (`ScopeRefusal::pssm_reads`, `deltablast_pssm_error`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PssmKnown {
-    /// The query has a valid context and its letters are read within a record's end.
-    Letters,
-    /// The query has no letters (the PSSM engine's own check, `deltablast_pssm_error`).
-    Empty,
-    /// The query is read past the end of the earlier record whose ids it repeats.
-    PastEnd,
-    /// A record of positive length whose ids meet the scope in part (`Meets::Other`) and that is
-    /// longer than an earlier record it may take, or whose earlier records LOSAT cannot name:
-    /// whether NCBI reads it past an end is not known.
-    Unknown,
-}
-
-impl PssmKnown {
-    /// How the engine reads a searched query that NCBI's set-up reads as `read`; `None` for a
-    /// record that a `-query_loc` range skips.
-    fn of(read: SetUpRead) -> Option<Self> {
-        match read {
-            SetUpRead::Skipped => None,
-            SetUpRead::Empty => Some(Self::Empty),
-            SetUpRead::Own { has_context } | SetUpRead::InFirst { has_context, .. } => {
-                Some(if has_context {
-                    Self::Letters
-                } else {
-                    Self::Empty
-                })
-            }
-            SetUpRead::PastFirst { .. } => Some(Self::PastEnd),
-        }
-    }
-
-    /// How the engine reads a searched record of `length` letters that `read` does not follow
-    /// (`SetUpReading::read`: `meets` is `Meets::Other`, or a repeat whose ids find two earlier
-    /// records): `shortest` is the letters of the shortest earlier record its ids find
-    /// (`QueryScope::shortest_found`). A record of positive length that is not longer than it reads
-    /// letters and never past an end, whichever earlier record NCBI's scope takes; a `-query_loc`
-    /// range cuts an interval of its own, which LOSAT does not follow there.
-    fn of_unfollowed(reading: SetUpReading, length: usize, shortest: Option<usize>) -> Self {
-        if reading.query_range.is_none() && shortest.is_some_and(|shortest| length <= shortest) {
-            Self::Letters
-        } else {
-            Self::Unknown
-        }
-    }
-}
-
 /// How NCBI's set-up of a refused batch reads one of the batch's records (`ScopeRefusal`), where
 /// LOSAT follows it (`QueryScopes::add_batch_records`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2481,11 +2433,6 @@ pub(crate) struct ScopeRefusal {
     /// run's searched-query number), where LOSAT follows NCBI's set-up of every searched record of
     /// the batch and each refusal of the batch is of such a repeat (`None` otherwise; `repeats`).
     repeats: Option<Vec<(usize, RepeatQuery)>>,
-    /// DELTABLAST's batch that has a searched record NCBI's set-up reading does not follow
-    /// (`SetUpReading::read` gives `None`: `reads` is `None` then): by searched query of the batch,
-    /// what LOSAT knows of how the PSSM engine reads it (`PssmKnown`). `None` for the other programs
-    /// and for a batch that holds no such record.
-    pssm: Option<Vec<PssmKnown>>,
 }
 
 impl std::fmt::Display for ScopeRefusal {
@@ -2506,16 +2453,6 @@ impl ScopeRefusal {
     /// by record of the batch, where there is one; `None` otherwise.
     pub(crate) fn setup_records(&self) -> Option<Vec<bool>> {
         self.records_matching(|read| matches!(read, SetUpRead::Own { .. }))
-    }
-
-    /// What LOSAT knows of how DELTABLAST's PSSM engine reads each searched query of the refused
-    /// batch (`pssm`), where NCBI's domain search is sure to pass the set-up: a searched query has
-    /// a valid context that LOSAT knows (NCBI fails that set-up only where no query has one,
-    /// `read_deltablast_query_batches`). `deltablast_pssm_error` decides what NCBI's engine fails
-    /// with, in the batch's order, up to the first query LOSAT cannot know.
-    pub(crate) fn pssm_reads(&self) -> Option<Vec<PssmKnown>> {
-        let pssm = self.pssm.as_ref()?;
-        pssm.contains(&PssmKnown::Letters).then(|| pssm.clone())
     }
 
     /// The records of the batch whose `SetUpRead` satisfies `pred`, by record of the batch, where
@@ -2802,16 +2739,18 @@ impl QueryScopes {
         self
     }
 
-    /// With `dropped_xml2` (the call writes outfmt 13 to 16 reports that NCBI makes after it drops
-    /// their queries, `report::blast_xml2::queries_dropped`: psiblast and deltablast against a
-    /// database) and the run's span (`QueryScopeSpan::Run`, where the call also writes BLAST XML:
-    /// a psiblast library call, which writes outfmt 5 with them from one search; review 31 of line
-    /// RG item X7-2c, C2-1): each batch keeps the keys of its records' ids alone, for the scope of
-    /// one batch that NCBI's formatter of outfmt 13 to 16 keeps, which the maker of such a report
-    /// asks (`of_query_batch`). Other calls, `-subject` searches among them, keep none (review 32,
-    /// R32a F1).
-    pub(crate) fn with_batch_keys(mut self, dropped_xml2: bool) -> Self {
-        if dropped_xml2 && self.span == QueryScopeSpan::Run {
+    /// With `keep` and the run's span (`QueryScopeSpan::Run`, where the call also writes BLAST
+    /// XML): each batch keeps the keys of its records' ids alone, the scope of one batch
+    /// (`batch_keys_of`) that two readers ask: the maker of an outfmt 13 to 16 report that NCBI
+    /// makes after it drops its queries (`report::blast_xml2::queries_dropped`: psiblast and
+    /// deltablast against a database; a psiblast library call, which writes outfmt 5 with them
+    /// from one search; review 31 of line RG item X7-2c, C2-1; `of_query_batch`), and the
+    /// description lines (outfmt 0 to 4) of a database search beside outfmt 5
+    /// (`outfmts_describe_beside_xml`), which look a display id up in the reporting batch's scope
+    /// alone (`common::database::DisplayIdScope`; review rv2011b M2 of line RG-KB). Other calls,
+    /// `-subject` searches among them, keep none (review 32, R32a F1).
+    pub(crate) fn with_batch_keys(mut self, keep: bool) -> Self {
+        if keep && self.span == QueryScopeSpan::Run {
             self.batch_keys = Some(Vec::new());
         }
         self
@@ -3068,7 +3007,8 @@ impl QueryScopes {
     /// (`BatchCount`, which every cut of the batches takes). NCBI's set-up of the batch reads each
     /// searched record that is first in the scope with its ids (`Meets::New`) with its own
     /// letters, and a repeat (`Meets::Repeat`) as its interval in the earlier record's letters,
-    /// whichever batch holds that record; a record that a range skips is not set up. The refusal
+    /// whichever batch holds that record; a record that a range skips is not set up, and its
+    /// repeat of one earlier record is no refusal (decision KB-B52-R1). The refusal
     /// holds how it reads each (`ScopeRefusal`, `SetUpRead`), where every searched repeat of the
     /// batch is one that LOSAT can follow there: no searched record meets the scope otherwise
     /// (`Meets::Other`, whose record NCBI finds by its best choice of the ids), every repeat finds
@@ -3126,9 +3066,6 @@ impl QueryScopes {
         // until a refusal of a batch of new records only: a batch that is not refused and holds
         // no repeat (every run without repeated ids) reads none.
         let mut reads = Some(Vec::new());
-        // DELTABLAST's batch from its first record that `reads` does not follow: by searched query,
-        // how the PSSM engine reads it (`ScopeRefusal::pssm`).
-        let mut pssm: Option<Vec<PssmKnown>> = None;
         let reading = self.reading;
         let mut records_read = 0;
         // The searched queries of the batch so far, whether the batch holds the run's first, and
@@ -3158,29 +3095,8 @@ impl QueryScopes {
                 }
                 match reading.read(read_meets, length, is_searched) {
                     Some(read) => batch_reads.push(read),
-                    None => {
-                        if self.program == "DELTABLAST" {
-                            pssm = Some(
-                                batch_reads
-                                    .iter()
-                                    .filter_map(|&r| PssmKnown::of(r))
-                                    .collect(),
-                            );
-                        }
-                        reads = None;
-                    }
+                    None => reads = None,
                 }
-            }
-            if let Some(pssm) = pssm.as_mut().filter(|_| is_searched) {
-                pssm.push(match reading.read(read_meets, length, true) {
-                    Some(read) => PssmKnown::of(read).expect("a searched record"),
-                    None => {
-                        let shortest = believed
-                            .filter(|_| read_meets == Meets::Other)
-                            .and_then(|believed| scope.shortest_found(&believed.ids));
-                        PssmKnown::of_unfollowed(reading, length, shortest)
-                    }
-                });
             }
             // Whether an earlier id of the scope may be one of the record's in another form.
             let mut other_form = false;
@@ -3195,8 +3111,19 @@ impl QueryScopes {
                         Ok(other_form) => other_form,
                         Err(error) => {
                             // `duplicate_id` stopped at the id it refuses: the record's other keys.
-                            unexplained |= !matches!(meets, Some(Meets::Repeat { first: Some(_) }));
-                            message.get_or_insert_with(|| error.to_string());
+                            let repeat = matches!(meets, Some(Meets::Repeat { first: Some(_) }));
+                            // A repeat that a `-query_loc` range skips is no refusal (decision
+                            // KB-B52-R1): NCBI's reader adds it to the scope and throws for its
+                            // range before counting or setting it up (`blast_fasta_input.cpp:395`,
+                            // `:450-453`; the loop passes over it, `blast_input.cpp:153-155`), so
+                            // only a lookup of the scope meets it, which finds the first added of
+                            // the records with the id (`report::query_bioseq::SpanHolders::
+                            // first_added`, item b5-2 of line RG-KB). One that meets the scope
+                            // otherwise stays refused, as a searched one.
+                            if is_searched || !repeat {
+                                unexplained |= !repeat;
+                                message.get_or_insert_with(|| error.to_string());
+                            }
                             scope.add_after_refusal(&believed.ids, record)
                         }
                     }
@@ -3298,7 +3225,6 @@ impl QueryScopes {
             setup_failure,
             xml_takes,
             repeats,
-            pssm,
         }
         .into())
     }
@@ -3347,14 +3273,20 @@ impl QueryScopes {
     /// of a scope of one batch, and with the run's span the batch's keys of `with_batch_keys`
     /// (`of_query` without them).
     pub(crate) fn of_query_batch(&self, query: usize) -> crate::seqid::relation::QueryFinds<'_> {
-        let kept = self.batch_keys.as_ref().and_then(|batches| {
-            let after = batches.partition_point(|&(start, _)| start <= query);
-            batches.get(after.checked_sub(1)?)
-        });
-        match kept {
-            Some((_, keys)) => crate::seqid::relation::QueryFinds::Keys(keys),
-            None => self.of_query(query),
-        }
+        self.batch_keys_of(query)
+            .unwrap_or_else(|| self.of_query(query))
+    }
+
+    /// The keys of the batch of the searched query `query` that the batches keep
+    /// (`with_batch_keys`): the scope of that batch alone. `None` where they keep none.
+    pub(crate) fn batch_keys_of(
+        &self,
+        query: usize,
+    ) -> Option<crate::seqid::relation::QueryFinds<'_>> {
+        let batches = self.batch_keys.as_ref()?;
+        let after = batches.partition_point(|&(start, _)| start <= query);
+        let (_, keys) = batches.get(after.checked_sub(1)?)?;
+        Some(crate::seqid::relation::QueryFinds::Keys(keys))
     }
 
     /// Which batch holds what the scope of the searched query `query` finds (`of_query`):
@@ -3532,6 +3464,14 @@ impl<'a> QueryScopesFrom<'a> {
         self.scopes.of_query(self.first + query)
     }
 
+    /// `QueryScopes::batch_keys_of` of the call's query `query`.
+    pub(crate) fn batch_keys_of(
+        &self,
+        query: usize,
+    ) -> Option<crate::seqid::relation::QueryFinds<'a>> {
+        self.scopes.batch_keys_of(self.first + query)
+    }
+
     /// `QueryScopes::batch_of_display_find` of the call's query `query`.
     pub(crate) fn batch_of_display_find(
         &self,
@@ -3689,10 +3629,14 @@ pub(crate) fn run_repeats(
     scopes: Option<&QueryScopes>,
     count: usize,
 ) -> impl Iterator<Item = (usize, RepeatQuery)> + '_ {
-    call_repeats(
-        scopes.map(|scopes| QueryScopesFrom { scopes, first: 0 }),
-        count,
-    )
+    call_repeats(run_scopes(scopes), count)
+}
+
+/// The scopes of a call that holds the run's queries from its first (`scopes`: the run's,
+/// `QueryBatches::query_scopes`), numbered as the run numbers its searched queries: a view that
+/// asks nothing (the lookups made through it count where they are made).
+pub(crate) fn run_scopes(scopes: Option<&QueryScopes>) -> Option<QueryScopesFrom<'_>> {
+    scopes.map(|scopes| QueryScopesFrom { scopes, first: 0 })
 }
 
 /// Calls `fix` for each of `call_repeats(scopes, count)`, out of line: a report makes what every
@@ -3834,6 +3778,15 @@ pub(crate) fn names_unshown_in(
     })
 }
 
+/// A batch's stop at the program's set-up error of its queries (`QueryBatches::stop_set_up`):
+/// deltablast's PSSM engine, which NCBI runs for each query of the batch in turn after the
+/// batch's domain search (`psi_round::search_delta_batch` up to the failing query).
+#[derive(Debug)]
+pub(crate) struct SetUpStop {
+    /// The query of the batch (counted from the batch's first) whose set-up fails.
+    pub(crate) at: usize,
+}
+
 /// The query batches as NCBI's batch loop reads them, up to the batch that stops the run.
 pub(crate) struct QueryBatches {
     /// The reader's messages of each batch's records (skipped ones too), before the
@@ -3861,6 +3814,10 @@ pub(crate) struct QueryBatches {
     /// round 4, 2026-11-20: psiblast's query without Karlin-Altschul parameters, blastp's
     /// subjects too short for `-searchsp`); the caller's own stops of an earlier batch replace it.
     pub(crate) scope_refusal: bool,
+    /// Where `stop` is the program's set-up error of its batch's queries (`read_batches`'
+    /// `set_up_error`: deltablast's PSSM engine), what NCBI meets before it
+    /// (`psi_round::search_delta_batch` up to the failing query). `None` for every other stop.
+    pub(crate) stop_set_up: Option<SetUpStop>,
     /// LOSAT's refusals of two queries of one scope with one id that the run's XML failure for its
     /// matrix name may take (`ScopeRefusal::xml_takes`), each with its batch (in `starts`): the
     /// reading went on past them, and the program's set-up of each batch decides whether the run
@@ -3998,6 +3955,7 @@ impl QueryBatches {
         self.searched_done = start.1;
         self.stop_batch = None;
         self.scope_refusal = false;
+        self.stop_set_up = None;
         self.stop = Some((warnings, error));
     }
 
@@ -4054,6 +4012,7 @@ impl QueryBatches {
                 self.searched_done = start.1;
                 self.stop_batch = None;
                 self.scope_refusal = !error.is::<crate::cli::NativeError>();
+                self.stop_set_up = None;
                 self.stop = Some((warnings, error));
                 return;
             }
@@ -4080,6 +4039,7 @@ impl QueryBatches {
         let error = refused_batch_error(refusal, export, |first| setup(start, first))
             .expect_err("a refusal that the XML failure takes does not stop the reading");
         self.scope_refusal = !error.is::<crate::cli::NativeError>();
+        self.stop_set_up = None;
         self.stop = Some((warnings, error));
     }
 
@@ -4285,7 +4245,7 @@ pub(crate) fn read_query_batches(
                 .err()
                 .or_else(|| no_data_batch_error(batch))
         },
-        &|_, _, _, _| None,
+        &|_, _, _| None,
         query_scopes,
     )
 }
@@ -4300,9 +4260,9 @@ pub(crate) fn read_query_batches(
 /// query` (exit 3). A batch of one query without letters (the last records, or a `-query_loc`
 /// interval that starts just past its record's end) crashes NCBI 2.17.0's psiblast (SIGSEGV);
 /// LOSAT rejects it there. A query whose Karlin-Altschul parameters cannot be computed stops the
-/// run at its batch too (`blast_engine.rs` `search`). The query splitter of the batch's search
-/// (`CPsiBlast::Run`, after the constructor's check) stops the first batch where it cannot convert
-/// `CHUNK_SIZE` or `OVERLAP_CHUNK_SIZE` (`app::check_query_split_environment`).
+/// run at its batch too (`blast_engine.rs` `search_after_formatter`). The query splitter of the
+/// batch's search (`CPsiBlast::Run`, after the constructor's check) stops the first batch where it
+/// cannot convert `CHUNK_SIZE` or `OVERLAP_CHUNK_SIZE` (`app::check_query_split_environment`).
 ///
 /// With `-phi_pattern` and one round (`phi_local`) NCBI searches each batch with `CLocalBlast`, not
 /// `CPsiBlast`: a batch of a query without letters and the next is PHI-BLAST's search of the
@@ -4344,7 +4304,7 @@ pub(crate) fn read_psiblast_query_batches(
                 crate::blastinput::app::check_query_split_environment(false, true).err()
             })
         },
-        &|_, _, _, _| None,
+        &|_, _, _| None,
         query_scopes,
     )
 }
@@ -4371,9 +4331,10 @@ pub(crate) enum PsiblastPhi {
 /// blastp's where no query of the batch has a valid context (every query without letters, or read
 /// past the end of the earlier record whose ids it repeats: `QueryScopes::add_batch_records`).
 /// Then the PSSM engine makes each query's profile in batch order and fails the batch at its
-/// first query without letters or read past that end (`deltablast_pssm_error`). Under
-/// `-export_search_strategy` (`strategy`), a refused batch keeps its refusal instead of writing a
-/// request whose partial-id record depends on NCBI's scope pick.
+/// first query without letters or read past that end (`deltablast_pssm_error`). A batch the
+/// scopes refuse keeps its refusal before any set-up error, as rpsblast's: the domain search's
+/// lines (an alias's id list, a title's reopen) come from the hits of letters that NCBI's scope
+/// picks for a record LOSAT cannot follow.
 pub(crate) fn read_deltablast_query_batches(
     input_records: &[FastaRecord],
     searched: &[FastaRecord],
@@ -4381,7 +4342,6 @@ pub(crate) fn read_deltablast_query_batches(
     reading: QueryReading,
     batch_size: u32,
     query_scopes: Option<QueryScopes>,
-    strategy: bool,
 ) -> QueryBatches {
     read_batches(
         input_records,
@@ -4394,33 +4354,26 @@ pub(crate) fn read_deltablast_query_batches(
                 .err()
                 .or_else(|| no_data_batch_error(batch))
         },
-        &move |batch, first, repeats, known| {
-            if strategy && known.is_some() {
-                None
-            } else {
-                deltablast_pssm_error(batch, first, repeats, known)
-            }
-        },
+        &deltablast_pssm_error,
         query_scopes,
     )
 }
 
-/// A program's set-up error of a batch: its searched queries, the run's number of the first, the
-/// repeats among them (`QueryScopes::repeats_in`), and, where the scopes refused the batch, what is
-/// known of the engine's reading of each query (`ScopeRefusal::pssm_reads`).
-type SetUpError = dyn Fn(
-    &[FastaRecord],
-    usize,
-    &[(usize, RepeatQuery)],
-    Option<&[PssmKnown]>,
-) -> Option<anyhow::Error>;
+/// A program's set-up error of a batch, with the query that fails (counted from the batch's
+/// first): its searched queries, the run's number of the first, the repeats among them
+/// (`QueryScopes::repeats_in`).
+type SetUpError =
+    dyn Fn(&[FastaRecord], usize, &[(usize, RepeatQuery)]) -> Option<(usize, anyhow::Error)>;
 
 /// `read_query_batches`, where the batch errors after those of NCBI's batch reader (a reader
 /// error, `Empty CBlastQueryVector`) are `batch_error` of the batch's searched queries, then, once
 /// the scopes have taken the batch, `set_up_error` of those queries (`SetUpError`): the errors of a
 /// set-up that reads the queries as NCBI's scope holds them (deltablast's PSSM engine). Where the
-/// scopes refuse the batch (not as the run's XML failure may take it), NCBI's error replaces the
-/// refusal when the refusal's known reading of the queries decides it.
+/// scopes refuse the batch (not as the run's XML failure may take it), the refusal stands before
+/// any set-up error: a batch that NCBI's PSSM engine fails runs the steps before it, the batch's
+/// domain search over every query, whose hits and lines a record the scopes cannot follow
+/// decides with letters LOSAT does not know (fix round 1 of line RL4 item
+/// deltablast-rpsdb-nomatrix-row, NCBI 2.17.0 probes `u4`, `u5`, `u6`).
 #[allow(clippy::too_many_arguments)]
 fn read_batches(
     input_records: &[FastaRecord],
@@ -4505,6 +4458,7 @@ fn read_batches(
                 stop_batch,
                 query_scopes,
                 scope_refusal: false,
+                stop_set_up: None,
                 xml_refusals,
             };
         }
@@ -4529,24 +4483,16 @@ fn read_batches(
                 if ScopeRefusal::of(&refusal).is_some_and(ScopeRefusal::xml_takes) {
                     xml_refusals.push((starts.len(), refusal));
                 } else {
-                    // NCBI's set-up of the batch fails before the scopes could matter (DELTABLAST),
-                    // as the set-up of a batch that is not refused fails (below).
-                    let known = ScopeRefusal::of(&refusal).and_then(ScopeRefusal::pssm_reads);
-                    let (error, stop_batch, scope_refusal) = match known.and_then(|known| {
-                        set_up_error(&searched[start..end], start, &[], Some(&known))
-                    }) {
-                        Some(error) => (error, Some(start..end), false),
-                        None => (refusal, None, true),
-                    };
                     return QueryBatches {
                         warnings,
                         input_done: input_start,
                         searched_done: start,
                         starts,
-                        stop: Some((batch_warnings, error)),
-                        stop_batch,
+                        stop: Some((batch_warnings, refusal)),
+                        stop_batch: None,
                         query_scopes,
-                        scope_refusal,
+                        scope_refusal: true,
+                        stop_set_up: None,
                         xml_refusals,
                     };
                 }
@@ -4554,8 +4500,8 @@ fn read_batches(
         }
         // NCBI made the batch's query factory before this set-up (`stop_batch`).
         let repeats = QueryScopes::repeats_in(query_scopes.as_ref(), start..end);
-        if let Some(error) = (!refused)
-            .then(|| set_up_error(&searched[start..end], start, repeats, None))
+        if let Some((at, error)) = (!refused)
+            .then(|| set_up_error(&searched[start..end], start, repeats))
             .flatten()
         {
             return QueryBatches {
@@ -4567,6 +4513,7 @@ fn read_batches(
                 stop_batch: Some(start..end),
                 query_scopes,
                 scope_refusal: false,
+                stop_set_up: Some(SetUpStop { at }),
                 xml_refusals,
             };
         }
@@ -4583,6 +4530,7 @@ fn read_batches(
         stop_batch: None,
         query_scopes,
         scope_refusal: false,
+        stop_set_up: None,
         xml_refusals,
     }
 }
@@ -4609,42 +4557,30 @@ fn no_data_batch_error(batch: &[FastaRecord]) -> Option<anyhow::Error> {
 /// end of the earlier record whose ids it repeats (`RepeatQuery::past_end`, whose sequence holds
 /// gap residues there) with `Gap found in query sequence` (probe 5 of line RG-KB item 7d, rows
 /// `deltablast.*.it1`).
-///
-/// Where the scopes refused the batch (`known`: `ScopeRefusal::pssm_reads`, what is known of each
-/// query's reading), the engine's error stands where it comes before the first query that LOSAT
-/// cannot know (`PssmKnown::Unknown`); else the refusal stays (line RG-KB item 7d, finding A-F4:
-/// NCBI's domain search of the batch passes, a record whose ids meet an earlier record's in part
-/// does not stop the engine by itself, and a query without letters before it, or a past-first
-/// repeat, fails it).
+/// The failing query comes with the error (counted from the batch's first: `SetUpStop::at`); the
+/// queries before it, whose letters this reading does not judge, have their own steps first
+/// (`psi_round::search_delta_batch`).
 fn deltablast_pssm_error(
     batch: &[FastaRecord],
     first: usize,
     repeats: &[(usize, RepeatQuery)],
-    known: Option<&[PssmKnown]>,
-) -> Option<anyhow::Error> {
-    let reads = |at: usize| match known {
-        Some(known) => known.get(at).copied().unwrap_or(PssmKnown::Unknown),
-        None if repeats
+) -> Option<(usize, anyhow::Error)> {
+    let past_end = |at: usize| {
+        repeats
             .iter()
-            .any(|&(query, repeat)| query == first + at && repeat.past_end.is_some()) =>
-        {
-            PssmKnown::PastEnd
-        }
-        None => PssmKnown::Letters,
+            .any(|&(query, repeat)| query == first + at && repeat.past_end.is_some())
     };
     for (at, record) in batch.iter().enumerate() {
-        let read = reads(at);
-        if read == PssmKnown::Unknown {
-            return None;
-        }
         if record.seq().is_empty() {
-            return Some(crate::blastinput::app::engine_error(
-                "Bad argument to function detected",
+            return Some((
+                at,
+                crate::blastinput::app::engine_error("Bad argument to function detected"),
             ));
         }
-        if read == PssmKnown::PastEnd {
-            return Some(crate::blastinput::app::engine_error(
-                "Gap found in query sequence",
+        if past_end(at) {
+            return Some((
+                at,
+                crate::blastinput::app::engine_error("Gap found in query sequence"),
             ));
         }
     }

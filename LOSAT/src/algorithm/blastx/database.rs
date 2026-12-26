@@ -55,17 +55,16 @@ const NCBISTDAA_TO_AMINOACID: &[u8; 28] = b"-ABCDEFGHIKLMNPQRSTVWXYZU*OJ";
 /// (`BlastxArgs::database_name`: the `-db` value without white space at its ends).
 pub(crate) struct BlastxDatabase {
     pub(crate) db: SeqDb,
-    /// The numbers the statistics read (`SeqDb::statistics`), taken where the search opens the
-    /// database: a total that is not positive reads the length of OID 0 there, the one read of
-    /// it (line RG T8n).
-    statistics: crate::seqdb::DbStatistics,
     name: Vec<u8>,
     /// The taxonomy database of the run and the taxids its volumes have looked up (XML2 and
     /// JSON, and the batches' prefetch of outfmt 0, 5, 6 and 7), kept across the query batches
     /// of the run.
     taxdb: shared::TaxdbRun,
-    /// Whether the database has parsed Seq-ids (`shared::check_seqids`).
-    parsed_seqids: bool,
+    /// The reads where NCBI makes its formatter (`shared::FormatterReads`, `read_at_formatter`):
+    /// whether the database has parsed Seq-ids, and the numbers the statistics read
+    /// (`SeqDb::statistics`: a total that is not positive reads the length of OID 0 there, line
+    /// RG T8n).
+    formatter_reads: shared::FormatterReads,
     /// The program that LOSAT's refusals of the database name (`args::ProgramName::refusal`:
     /// BLASTX, RPSTBLASTN, or the running application where it runs a BLASTX strategy), also
     /// those of its stream's reads and of a subject's length (`x_db_stream::XStreamDb`,
@@ -119,18 +118,22 @@ impl BlastxDatabase {
         self.taxdb.reset_scope();
     }
 
-    /// Opens the database of `-db name` (`algorithm::common::database::open_database`)
-    /// with the command line's errors.
+    /// Opens the database of `-db name` (`algorithm::common::database::open_database`) with the
+    /// command line's errors. The formatter's opening of each name and its reads are made too
+    /// (`open_at_formatter`, `read_at_formatter`), as a search makes them before it searches.
     #[cfg(test)]
     pub(crate) fn open(name: impl AsRef<[u8]>, settings: &ApplicationSettings) -> Result<Self> {
-        Self::open_restricted(
+        let database = Self::open_restricted(
             name.as_ref(),
             settings,
             None,
             None,
             &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
             super::args::ProgramName::BLASTX,
-        )
+        )?;
+        database.open_at_formatter(None, "blastx", None, None, &mut std::io::sink())?;
+        database.read_at_formatter()?;
+        Ok(database)
     }
 
     /// `open` with the database restricted to the taxid or seqid list `list` of the command
@@ -138,7 +141,8 @@ impl BlastxDatabase {
     /// `-db_hard_mask`; series NP, M4b) (`shared::restrict_database`, whose warnings go to
     /// `diagnostics`), for the program `program`: the run's posts have the prefix
     /// `ProgramName::app` (NCBI's lower-case name of the running application), LOSAT's refusals
-    /// name `ProgramName::refusal` (`BlastxDatabase::program`).
+    /// name `ProgramName::refusal` (`BlastxDatabase::program`). No header is read: the search
+    /// reads the first headers where NCBI makes its formatter (`read_at_formatter`).
     pub(crate) fn open_restricted(
         name: &[u8],
         settings: &ApplicationSettings,
@@ -149,30 +153,21 @@ impl BlastxDatabase {
     ) -> Result<Self> {
         let (refusal, posts) = (program.refusal, program.app);
         let mut db = shared::open_database(name, SeqType::Protein, settings, refusal)?;
-        // A database with parsed Seq-ids is read (line DBID, ID2a).
-        let parsed_seqids = shared::restrict_database(
-            &mut db,
-            name,
-            list,
-            mask,
-            diagnostics,
-            settings,
-            refusal,
-            posts,
-            true,
-        )?;
-        // The statistics, with the setup's read of OID 0 for a total that is not positive.
-        let statistics = db
-            .statistics()
-            .map_err(|error| shared::database_error(error, refusal))?;
+        shared::restrict_database(&mut db, name, list, mask, diagnostics, refusal, posts)?;
         Ok(Self {
             db,
-            statistics,
             name: name.to_vec(),
             taxdb: shared::TaxdbRun::running(posts),
-            parsed_seqids,
+            formatter_reads: shared::FormatterReads::of(settings),
             program: refusal,
         })
+    }
+
+    /// The reads of the database where NCBI makes its formatter (`shared::FormatterReads::read`:
+    /// the check of its Seq-ids; a database with parsed Seq-ids is read, line DBID ID2a): once,
+    /// right after the search's check of the XInclude formats (`native::run`, `local`).
+    pub(crate) fn read_at_formatter(&self) -> Result<()> {
+        self.formatter_reads.read(&self.db, self.program)
     }
 
     /// The prefix of the run's posts (`shared::TaxdbRun::prefix`): the running application's name.
@@ -185,10 +180,10 @@ impl BlastxDatabase {
         self.db.filtered_empty()
     }
 
-    /// The numbers the statistics read, with NCBI's types (`SeqDb::statistics`); the BLAST
-    /// archive's database length reads them too.
+    /// The numbers the statistics read, with NCBI's types (`SeqDb::statistics`), as read at the
+    /// formatter (`read_at_formatter`).
     pub(crate) fn statistics(&self) -> crate::seqdb::DbStatistics {
-        self.statistics
+        self.formatter_reads.statistics()
     }
 
     /// The taxids of the search's list (`SeqDb::list_taxids`).
@@ -201,17 +196,17 @@ impl BlastxDatabase {
         self.db.list_gis()
     }
 
-    /// Whether the database has parsed Seq-ids: a batch can then refuse one of its subjects
-    /// (`ReportedSubjects::for_batch`).
+    /// Whether the database has parsed Seq-ids, as read at the formatter (`read_at_formatter`): a
+    /// batch can then refuse one of its subjects (`ReportedSubjects::for_batch`).
     pub(crate) fn parsed_seqids(&self) -> bool {
-        self.parsed_seqids
+        self.formatter_reads.parsed_seqids()
     }
 
     /// Whether a batch's prefetch can stop at a lookup that fails on a file with NCBI's exception
     /// (`shared::TaxdbRun::prefetch_can_stop`, decided once for the run): a database with parsed
     /// Seq-ids whose lookups can fail so.
     pub(crate) fn prefetch_can_stop(&self) -> bool {
-        self.parsed_seqids && self.taxdb.prefetch_can_stop(&self.db)
+        self.parsed_seqids() && self.taxdb.prefetch_can_stop(&self.db)
     }
 
     /// The `-db` value as NCBI keeps it.
@@ -304,18 +299,20 @@ impl BlastxDatabase {
         shared::pairwise_database_masked(&self.db, mask.map(|mask| mask.shown.as_slice()))
     }
 
-    /// The formatter's step of the database masking `option` (`shared::resolve_database_masking`;
-    /// series NP, M4b): its warning goes to `diagnostics` (as one message of the archive
-    /// `archive`), and the program options to `archive` and `strategy`.
-    pub(crate) fn resolve_mask_option(
+    /// The formatter's opening of each name of the database, with the database masking `option`
+    /// (`shared::open_names_at_formatter`; line D35-E1 step 3b): its warnings and lines go to
+    /// `diagnostics` (as messages of the archive `archive`), and the masking's program options to
+    /// `archive` and `strategy`. Every search of the database makes it, masked or not, before it
+    /// asks for the names' records (`pairwise_database`).
+    pub(crate) fn open_at_formatter(
         &self,
-        option: &crate::blastinput::db_mask::DbMaskOption,
+        option: Option<&crate::blastinput::db_mask::DbMaskOption>,
         app: &str,
         archive: Option<&crate::report::archive::ArchiveHandle>,
         strategy: Option<&crate::report::archive::strategy::StrategyExport>,
         diagnostics: &mut dyn std::io::Write,
     ) -> Result<Option<crate::blastinput::db_mask::ResolvedMask>> {
-        shared::resolve_database_masking(
+        shared::open_names_at_formatter(
             &self.db,
             &self.name,
             option,
@@ -323,10 +320,7 @@ impl BlastxDatabase {
             app,
             archive,
             strategy,
-            &mut |text| match archive {
-                Some(handle) => handle.write_warning(diagnostics, text),
-                None => diagnostics.write_all(text),
-            },
+            diagnostics,
         )
     }
 
@@ -723,9 +717,16 @@ impl ReportedSubjects {
         // A gapped search fetched every subject of the redo or the traceback with
         // `check_oid_exclusion` (`Runtime::batch_end`); an ungapped one fetches no subject.
         let mut aligned = shared::SeqAligned::of(&database.db, gapped)?;
+        let ordinal = |list: &super::results::HspList| u32::try_from(list.oid).ok();
+        aligned.read_in_file_order(
+            batches
+                .iter()
+                .flat_map(|batch| batch.queries.iter().map(Vec::as_slice)),
+            ordinal,
+        );
         for batch in batches {
             for lists in &mut batch.queries {
-                aligned.retain(lists, |list| u32::try_from(list.oid).ok());
+                aligned.retain(lists, ordinal);
             }
         }
         aligned.first_utf8()

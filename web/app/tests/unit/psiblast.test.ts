@@ -61,6 +61,7 @@ function makeHarness() {
   });
   const results = new ResultsBrowser({
     data,
+    alignments: (runId, alignments) => coordinator.alignments(runId, alignments),
     describe: (p) => wrappedEngine.describe(p),
     runs: coordinator.state,
   });

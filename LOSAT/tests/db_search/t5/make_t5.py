@@ -97,7 +97,10 @@ order of such a load to a lookup that throws on its id and to another such load 
 `--sw-only` (merge 6 of T5d) it writes the databases of the reads of the composition-based redo's fetches
 before its Smith-Waterman redo fails a batch (`sw_main`); with `--nsw-only` (merge 12) TBLASTN's copies of
 line RG item X4b-1's `../x4b/excl` with a UTF8String title (`nsw_main`, no makeblastdb); with `--bnsw-only`
-(merge 15) BLASTX's copies of line RG item X4b-2's `../x4b2/excl` (`bnsw_main`).
+BLASTX's copies of `../x4b2/excl` (`bnsw_main`). With `--dmg-only` it
+writes `pz_dmg` and its nucleotide copy `nz_dmg`, databases whose header NCBI's read fails on, listed
+after `pdo_none pds` (`ndo_none nds`) by a search that posts NCBI's warning of a UTF8String header
+before that failure (`dmg_main`).
 
 Python 3 standard library only; makeblastdb is NCBI's (the comparison oracle builds the inputs).
 """
@@ -437,14 +440,16 @@ HEADER_EDITS = {
 # The edits of OID 0 too (`<kind>hd_<name>_z`).
 HEADER_EDITS_Z = ("title", "utf8")
 HEADER_SEEDS = (11, 22, 33)
+# The one codon of each letter of the proteins of `header_letters` and `dmg_main`.
+HEADER_CODONS = dict(zip("ACDEFGHIKLMNPQRSTVWY",
+                         ["GCT", "TGT", "GAT", "GAA", "TTT", "GGT", "CAT", "ATT", "AAA", "CTG",
+                          "ATG", "AAT", "CCG", "CAG", "CGT", "AGC", "ACC", "GTG", "TGG", "TAT"]))
 
 
 def header_letters():
     """The three proteins of `hd.faa` (120 letters each, a linear congruential stream of each seed)
-    and their nucleotides, one codon per letter."""
+    and their nucleotides, one codon per letter (`HEADER_CODONS`)."""
     amino = "ACDEFGHIKLMNPQRSTVWY"
-    codon = dict(zip(amino, ["GCT", "TGT", "GAT", "GAA", "TTT", "GGT", "CAT", "ATT", "AAA", "CTG",
-                             "ATG", "AAT", "CCG", "CAG", "CGT", "AGC", "ACC", "GTG", "TGG", "TAT"]))
     proteins = []
     for seed in HEADER_SEEDS:
         state, letters_ = seed, []
@@ -452,7 +457,7 @@ def header_letters():
             state = (state * 1103515245 + 12345) % 2 ** 31
             letters_.append(amino[(state >> 16) % 20])
         proteins.append("".join(letters_))
-    return proteins, ["".join(codon[c] for c in p) for p in proteins]
+    return proteins, ["".join(HEADER_CODONS[c] for c in p) for p in proteins]
 
 
 def patch_record(base, ext, oid, edit):
@@ -831,6 +836,39 @@ def dup5_main(ncbi_bin):
     os.rmdir(work)
 
 
+def dmg_main(ncbi_bin):
+    """`--dmg-only`: `pz_dmg` (version 5, protein, `-parse_seqids`, taxid 9606), the subject
+    `gb|DMG00001.1| damaged title` with hd1's letters, every 15th letter changed (so that `hd_q1.faa`
+    reaches it after OID 0 of `pdo_none pds`, which holds hd1 itself), its title stored with the tag
+    of no type of the definition line (0x1b for the VisibleString's 0x1a), which NCBI's read of the
+    header fails on; and `nz_dmg`, the same with those letters' codons (`HEADER_CODONS`, nucleotide),
+    for TBLASTN after `ndo_none nds`. Listed after them, a search of `hd_q0.faa` and `hd_q1.faa`
+    posts NCBI's warning of a UTF8String header at the first query and fails at the second, where
+    its Seq-aligns read the damaged header after OID 0's."""
+    here = os.path.join("tests", "db_search", "t5")
+    work = os.path.join(here, "work")
+    os.makedirs(work, exist_ok=True)
+    proteins, _ = header_letters()
+    amino = "ACDEFGHIKLMNPQRSTVWY"
+    letters = "".join(amino[(amino.index(c) + 1) % 20] if k % 15 == 14 else c
+                      for k, c in enumerate(proteins[1]))
+    env = {"PATH": "/usr/bin:/bin", "HOME": os.path.abspath(here), "BLAST_USAGE_REPORT": "false"}
+    for kind, dbtype, sequence in (("p", "prot", letters),
+                                   ("n", "nucl", "".join(HEADER_CODONS[c] for c in letters))):
+        name = f"{kind}z_dmg"
+        fasta = os.path.join(work, f"{name}.fa")
+        with open(fasta, "w") as f:
+            f.write(f">gb|DMG00001.1| damaged title\n{sequence}\n")
+        out = os.path.join(here, name)
+        cmd = [os.path.join(ncbi_bin, "makeblastdb"), "-in", fasta, "-dbtype", dbtype, "-blastdb_version", "5",
+               "-taxid", "9606", "-title", name, "-out", out, "-parse_seqids"]
+        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, env=env)
+        patch_record_any(out, kind, 0, lambda r: with_first_tag(r, b"\xa0\x80", 0x1A, 0x1B))
+    for name in os.listdir(work):
+        os.remove(os.path.join(work, name))
+    os.rmdir(work)
+
+
 def stored_main(ncbi_bin, prefix, stored):
     """The version 4 protein databases `<prefix>_<taxid>` of the titles `stored` (the letters of
     `pdup.faa`, `-taxid <taxid>`, none for `None`) and the alias `<prefix>` over them."""
@@ -1123,6 +1161,8 @@ if __name__ == "__main__":
         dup_main(sys.argv[1])
     elif "--dup5-only" in sys.argv[2:]:
         dup5_main(sys.argv[1])
+    elif "--dmg-only" in sys.argv[2:]:
+        dmg_main(sys.argv[1])
     elif "--header-only" in sys.argv[2:]:
         header_main(sys.argv[1], [name for name in sys.argv[2:] if not name.startswith("--")])
     elif "--sfu-only" in sys.argv[2:]:

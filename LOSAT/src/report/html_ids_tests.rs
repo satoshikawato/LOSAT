@@ -292,7 +292,12 @@ fn heading(report: &HtmlReport, lines: &[(&str, &str)], rank: usize) -> String {
         rank,
         posts: &posts,
     };
-    text(subject.heading(true, false, Some(html)).unwrap().unwrap())
+    text(
+        subject
+            .heading(true, false, Some(html), None)
+            .unwrap()
+            .unwrap(),
+    )
 }
 
 fn entrez(accession: &str, rank: usize) -> String {
@@ -428,7 +433,12 @@ fn a_record_heading_hides_its_subject_id_before_the_anchor() {
             posts: &posts,
         };
         assert_eq!(
-            text(subject.heading(false, false, Some(html)).unwrap().unwrap()),
+            text(
+                subject
+                    .heading(false, false, Some(html), None)
+                    .unwrap()
+                    .unwrap()
+            ),
             expected,
             "{shown}"
         );
@@ -468,7 +478,7 @@ fn a_registry_that_throws_skips_the_heading() {
     .unwrap();
     assert_eq!(
         subject
-            .heading(true, false, Some(html))
+            .heading(true, false, Some(html), None)
             .unwrap()
             .unwrap_err(),
         b"XP_000101"

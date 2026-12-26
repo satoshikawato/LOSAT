@@ -3,9 +3,9 @@
 // `Input:` line of a subject set, and SAM's command line. Run on the shown command in a folder with the user's files, the native CLI
 // writes the bytes that the application stored, for outfmt 0, 6, 7 and 17 (the engine build, LOSAT_WEB_REACTORS and LOSAT_WEB_NATIVE).
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { gzipSync, zstdCompressSync } from 'node:zlib';
+import { gunzipSync, gzipSync, zstdCompressSync } from 'node:zlib';
 import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
@@ -79,6 +79,12 @@ test('a compressed query or subject is named as the user gave it: the command, t
     await page.getByTestId('results-view-details').click();
     await expect(page.getByTestId('run-argv')).toHaveText(shown.replace('losat ', ''));
     await expect(page.getByTestId('run-command-0')).toHaveText(`${shown} -outfmt 0`);
+    // NCBI BLAST+ does not read a compressed file: its command names the decompressed ones, and says which file to decompress to
+    // which name (`zstd -d Q.FA.ZST` does not know the suffix: REV-NCBICMD1 N1).
+    const plain = files.map(({ name }) => name.replace(/\.(gz|bz2|zst)$/i, ''));
+    await expect(page.getByTestId('run-command-ncbi')).toHaveText(`blastn -query ${plain[0]} -subject ${plain[1]} -outfmt 0`);
+    const decompressed = files.flatMap(({ name }, i) => (name === plain[i] ? [] : [`${name} to ${plain[i]!}`]));
+    await expect(page.getByTestId('run-command-inputs')).toHaveText(`NCBI BLAST+ does not read compressed files: decompress ${decompressed.join(' and ')} first.`);
     if (NATIVE === undefined) test.info().annotations.push({ type: 'skip', description: `The CLI's bytes: ${NO_NATIVE_REASON}` });
     else {
       const stored = (await storedOutputs(page, run)).outputs;
@@ -107,4 +113,105 @@ test('a compressed query or subject is named as the user gave it: the command, t
     await page.getByTestId('param-extra').fill('');
   }
   await pickRun(page, 1);
+});
+
+// REV-NCBICMD1 S1 (2026-12-22): with a query x.fa.gz and a subject x.fa, NCBI BLAST+'s command was `-query x.fa -subject x.fa`;
+// gunzip left x.fa.gz as it was ("already exists"), and BLAST+ searched the subject against itself. The decompressed query gets a
+// name of its own, and the line says it. Run in a folder with the user's files and the query decompressed as the line says, the
+// command reads what the run read: the native CLI, in place of BLAST+, writes the stored outfmt 0.
+test("a compressed query whose decompressed name is the subject's gets a name of its own in NCBI BLAST+'s command (REV-NCBICMD1 S1)", async ({ page }) => {
+  const query: UserFile = { name: 'x.fa.gz', bytes: gzipSync(fasta('outfmt0/multi_query.fasta')) };
+  const subject: UserFile = { name: 'x.fa', bytes: fasta('outfmt0/multi_subject.fasta') };
+  await program(page, 'blastn');
+  await openFiles(page, 'query', [{ name: query.name, text: query.bytes }]);
+  await openFiles(page, 'subject', [{ name: subject.name, text: subject.bytes }]);
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await chooseRun(page, 1);
+  await page.getByTestId('results-view-details').click();
+  const command = page.getByTestId('run-command-ncbi');
+  await expect(command).toHaveText('blastn -query x_1.fa -subject x.fa -outfmt 0');
+  const line = page.getByTestId('run-command-inputs');
+  await expect(line).toHaveText('NCBI BLAST+ does not read compressed files: decompress x.fa.gz to x_1.fa first.');
+  if (NATIVE === undefined) {
+    test.info().annotations.push({ type: 'skip', description: `The command's bytes: ${NO_NATIVE_REASON}` });
+    return;
+  }
+  mkdirSync(test.info().outputPath(), { recursive: true });
+  const directory = mkdtempSync(join(test.info().outputPath(), 'user-'));
+  for (const file of [query, subject]) writeFileSync(join(directory, file.name), file.bytes);
+  const [, from, to] = /decompress (\S+) to (\S+) first\.$/.exec((await line.textContent()) ?? '') ?? [];
+  expect(from).toBe(query.name);
+  expect(existsSync(join(directory, to!)), `${to!} is a name of its own`).toBe(false);
+  writeFileSync(join(directory, to!), gunzipSync(query.bytes));
+  const words = ((await command.textContent()) ?? '').trim().split(' ');
+  const run = spawnSync(NATIVE, [...words, '-num_threads', '1'], { cwd: directory, maxBuffer: 1 << 28, argv0: 'losat' });
+  expect(run.status, run.stderr.toString('utf8')).toBe(0);
+  const stored = (await storedOutputs(page, 1)).outputs;
+  expect(stored[0].length).toBeGreaterThan(0);
+  expect(run.stdout.equals(stored[0]), `${words.join(' ')}: the native CLI's standard output`).toBe(true);
+});
+
+// Two files of one name as query and subject (x.fa from two folders): both commands were `-query x.fa -subject x.fa`, which reads
+// one file for both. What the two hold tells them apart: the subject gets a name of its own in both commands, in Run details and in
+// Outputs, and one line says to copy it there; one file given twice keeps its name and has no line. Run in a folder with the query
+// and the subject copied as the line says, the command reads what the run read: the native CLI, in place of BLAST+, writes the
+// stored outfmt 0 but for the name of the subject set's file, which outfmt 0 prints.
+test('two files of one name as query and subject get two names in both commands, one file given twice one name', async ({ page }) => {
+  const query: UserFile = { name: 'x.fa', bytes: fasta('outfmt0/multi_query.fasta') };
+  const subject: UserFile = { name: 'x.fa', bytes: fasta('outfmt0/multi_subject.fasta') };
+  await program(page, 'blastn');
+  await openFiles(page, 'query', [{ name: query.name, text: query.bytes }]);
+  await openFiles(page, 'subject', [{ name: subject.name, text: subject.bytes }]);
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await chooseRun(page, 1);
+  await page.getByTestId('results-view-details').click();
+  const losat = page.getByTestId('run-command-0');
+  await expect(losat).toHaveText('losat blastn -query x.fa -subject x_1.fa -outfmt 0');
+  const command = page.getByTestId('run-command-ncbi');
+  await expect(command).toHaveText('blastn -query x.fa -subject x_1.fa -outfmt 0');
+  const copyFirst = 'The query and the subject are two files of one name: copy the subject x.fa to x_1.fa first.';
+  const line = page.getByTestId('run-command-inputs');
+  await expect(line).toHaveText(copyFirst);
+  if (NATIVE === undefined) test.info().annotations.push({ type: 'skip', description: `The command's bytes: ${NO_NATIVE_REASON}` });
+  else {
+    mkdirSync(test.info().outputPath(), { recursive: true });
+    const directory = mkdtempSync(join(test.info().outputPath(), 'user-'));
+    writeFileSync(join(directory, query.name), query.bytes);
+    const [, from, to] = /copy the subject (\S+) to (\S+) first\.$/.exec((await line.textContent()) ?? '') ?? [];
+    expect(from).toBe(subject.name);
+    expect(existsSync(join(directory, to!)), `${to!} is a name of its own`).toBe(false);
+    writeFileSync(join(directory, to!), subject.bytes);
+    const words = ((await command.textContent()) ?? '').trim().split(' ');
+    const run = spawnSync(NATIVE, [...words, '-num_threads', '1'], { cwd: directory, maxBuffer: 1 << 28, argv0: 'losat' });
+    expect(run.status, run.stderr.toString('utf8')).toBe(0);
+    const stored = (await storedOutputs(page, 1)).outputs;
+    expect(stored[0].length).toBeGreaterThan(0);
+    // Outfmt 0 of a subject set names the file that the command read: "Database: User specified sequence set (Input: x_1.fa)."
+    // where the run read x.fa. That line, at the top and in the footer, is the one difference the copy makes; every other line
+    // is the same.
+    const input = (name: string): string => `Database: User specified sequence set (Input: ${name}).`;
+    const native = run.stdout.toString('utf8').split('\n');
+    const copied = native.filter((text) => text.trimStart() === input(to!));
+    expect(copied.length, `${words.join(' ')}: outfmt 0 names the subject set's file`).toBeGreaterThan(0);
+    const asRead = native.map((text) => (text.trimStart() === input(to!) ? text.replace(input(to!), input(subject.name)) : text));
+    expect(asRead, `${words.join(' ')}: the native CLI's standard output`).toEqual(stored[0].toString('utf8').split('\n'));
+  }
+  // Outputs: the command of the stored outfmt 0 reads the copy too, and says so.
+  expect(await shownCommand(page, 1, 0)).toBe('losat blastn -query x.fa -subject x_1.fa -outfmt 0');
+  await expect(page.getByTestId('result-command-inputs')).toHaveText(copyFirst);
+  // One file as query and subject: one name, as the user has it, and no line.
+  await page.getByTestId('tab-search').click();
+  await page.getByTestId('subject-source-0-remove').click();
+  await openFiles(page, 'subject', [{ name: query.name, text: query.bytes }]);
+  await submit(page);
+  await waitStatus(page, 2, 'completed');
+  await chooseRun(page, 2);
+  await page.getByTestId('results-view-details').click();
+  await expect(losat).toHaveText('losat blastn -query x.fa -subject x.fa -outfmt 0');
+  await expect(command).toHaveText('blastn -query x.fa -subject x.fa -outfmt 0');
+  await expect(line).toHaveCount(0);
+  expect(await shownCommand(page, 2, 0)).toBe('losat blastn -query x.fa -subject x.fa -outfmt 0');
+  await expect(page.getByTestId('result-command-inputs')).toHaveCount(0);
 });

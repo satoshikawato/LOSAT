@@ -779,3 +779,34 @@ fn blast_formatter_keeps_true_subject_positions_across_u32_jumps_in_pairwise_and
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-882
+// A TBLASTX gap Std-seg's HSP (a row without letters: in/btx_txqnb.asn the subject's,
+// in/btx_txsnb.asn the query's; in/bfsh_txq.asn and in/bfsh_txs.asn with that Seq-align's subject
+// named `Subject_9`, which no Bioseq holds) ends at the subject block's catch (`return -1`) where
+// a field reads the subject's Bioseq, before the counts' block: no read of the row without letters,
+// a row for every HSP and exit status 0 (NCBI BLAST+ 2.17.0: rows btx_txqnb_* and btx_txsnb_* of
+// tests/blast_formatter/cases.d/bf-strandless-tx-rows.tsv).
+#[test]
+fn a_row_caught_at_the_subject_block_reads_no_row_without_letters() {
+    for (archive, fields) in [
+        ("btx_txqnb", "6 sstrand"),
+        ("btx_txqnb", "6 sseqid length sseq"),
+        ("btx_txsnb", "6 sseqid length"),
+    ] {
+        let text = std::fs::read(format!(
+            "{}/tests/blast_formatter/in/{archive}.asn",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .expect("the fixture");
+        let (status, out, err) = run_words(&["-archive", "-", "-outfmt", fields], &text);
+        assert_eq!(status, 0, "{archive} {fields}: {err}");
+        let (status, ids, err) = run_words(&["-archive", "-", "-outfmt", "6 qseqid"], &text);
+        assert_eq!(status, 0, "{archive}: {err}");
+        assert_eq!(
+            out.lines().count(),
+            ids.lines().count(),
+            "{archive} {fields}: {out}"
+        );
+    }
+}

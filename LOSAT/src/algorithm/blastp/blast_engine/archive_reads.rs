@@ -7,7 +7,7 @@
 //! search's PSSM is made of the reads that the first format's reports leave; the archive's own
 //! run would make it of its own reads. Where they cannot differ the archive goes on in the
 //! shared search; where they may, the round driver stops it (`ArchiveDiverged`) and the caller
-//! runs it alone (`api::archive_rerun`), or, for an archive that fails the call
+//! runs it alone (`api::alone`), or, for an archive that fails the call
 //! (`FormatRefusal::FailsCall`), the call fails there.
 //!
 //! The check is conservative: "same" only where it is proven, so a wrong "same" (bytes that

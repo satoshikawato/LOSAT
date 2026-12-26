@@ -1159,6 +1159,20 @@ impl<'a> OfQuery<'a> {
     pub(crate) fn molecules(&self) -> FoundMolecules<'a> {
         self.found
     }
+
+    /// The query's letters where the subject `own` is the query's own Bioseq: that subject's past
+    /// the query's (`letters`). Apart from `letters`, which every query row of every section calls
+    /// and which has nothing to compare in a section without such a subject.
+    #[cold]
+    fn own_query_letters(&self, own: u32, from: u64, to: u64, out: &mut Vec<u8>) {
+        let first = out.len();
+        self.sequences.query_letters(self.q_idx, from, to, out);
+        if ((out.len() - first) as u64) < (to + 1).saturating_sub(from) {
+            out.truncate(first);
+            self.sequences
+                .subject_letters(self.q_idx, own, from, to, out);
+        }
+    }
 }
 
 impl Sequences for OfQuery<'_> {
@@ -1171,17 +1185,10 @@ impl Sequences for OfQuery<'_> {
     /// positions differ from the query's, NCBI's merge throws or gives them rows of their own.
     fn letters(&self, seq: SeqKey, from: u64, to: u64, out: &mut Vec<u8>) {
         match seq {
-            SeqKey::Query => {
-                let first = out.len();
-                self.sequences.query_letters(self.q_idx, from, to, out);
-                if let Some(own) = self.query_bioseq {
-                    if ((out.len() - first) as u64) < (to + 1).saturating_sub(from) {
-                        out.truncate(first);
-                        self.sequences
-                            .subject_letters(self.q_idx, own, from, to, out);
-                    }
-                }
-            }
+            SeqKey::Query => match self.query_bioseq {
+                None => self.sequences.query_letters(self.q_idx, from, to, out),
+                Some(own) => self.own_query_letters(own, from, to, out),
+            },
             SeqKey::Subject(s_idx) => self
                 .sequences
                 .subject_letters(self.q_idx, s_idx, from, to, out),

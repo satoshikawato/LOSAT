@@ -1063,16 +1063,18 @@ fn query_row_range(align: &ReadAlign<'_>) -> Result<(u32, u32), ReadStop> {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2969-2993
-/// `GetMasterCoverage`: the length of the union of the Seq-aligns' query ranges.
+/// `GetMasterCoverage` of the Seq-aligns `group` in their order: their query ranges as the
+/// pairwise query cover reads them (`hit_sort::master_range`: a range that ends at 2^32 - 1 and the
+/// empty range are of length 0) merged as it merges them (`hit_sort::master_covered_length`).
 fn master_coverage(group: &[ReadAlign<'_>]) -> Result<u64, ReadStop> {
+    use crate::report::hit_sort::{master_covered_length, master_range};
     let mut ranges = Vec::with_capacity(group.len());
     for align in group {
         // The query's `TSeqPos` positions (`query_row_range`).
         let (from, to) = query_row_range(align)?;
-        let (from, to) = if from > to { (to, from) } else { (from, to) };
-        ranges.push((u64::from(from), u64::from(to)));
+        ranges.push(master_range((u64::from(from), u64::from(to))));
     }
-    Ok(crate::report::tabular::union_length(&mut ranges) as u64)
+    Ok(master_covered_length(&mut ranges))
 }
 
 /// The refusal of qcovus over Std-seg Seq-aligns whose subject ranges overlap in part

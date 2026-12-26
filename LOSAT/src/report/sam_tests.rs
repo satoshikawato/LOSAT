@@ -1463,7 +1463,7 @@ impl SamLetters for SecondThrows {
 // it is not listed in `@SQ` where it is the reference; the query is, also with no record.
 #[test]
 fn a_subject_whose_handle_throws_ends_the_query_at_its_record_in_order() {
-    let at = |start: i32| PairDenseg::new(&[start, 0], [10], [Strand::Plus, Strand::Plus], [1, 1]);
+    let at = |start: i64| PairDenseg::new(&[start, 0], [10], [Strand::Plus, Strand::Plus], [1, 1]);
     let (first, second, third) = (at(0), at(10), at(20));
     let run = |spec: &str, aligns: &[(usize, &PairDenseg)]| {
         let aligns: Vec<SamAlign<'_>> = aligns

@@ -33,6 +33,9 @@ pub(crate) struct Signal {
     looks: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
     at: usize,
+    /// The engine's paths that the search took, each with the looks before it (`Stop::note`).
+    #[cfg(test)]
+    took: std::sync::Mutex<std::collections::BTreeMap<&'static str, usize>>,
 }
 
 impl StopSignal {
@@ -65,6 +68,12 @@ impl StopSignal {
     #[cfg(test)]
     pub(crate) fn looks(&self) -> usize {
         self.0.looks.load(Ordering::SeqCst)
+    }
+
+    /// The engine's paths that the searches took, each with the looks before its first use.
+    #[cfg(test)]
+    pub(crate) fn took(&self) -> std::collections::BTreeMap<&'static str, usize> {
+        self.0.took.lock().expect("the paths").clone()
     }
 }
 
@@ -112,6 +121,16 @@ impl<'a> Stop<'a> {
         match self.0 {
             None => false,
             Some(signal) => signal.look(),
+        }
+    }
+
+    /// The search takes `path`: a test asserts that its input reaches it.
+    #[cfg(test)]
+    pub(crate) fn note(self, path: &'static str) {
+        if let Some(signal) = self.0 {
+            let looks = signal.looks.load(Ordering::SeqCst);
+            let mut took = signal.took.lock().expect("the paths");
+            took.entry(path).or_insert(looks);
         }
     }
 

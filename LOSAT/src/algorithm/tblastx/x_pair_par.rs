@@ -2492,6 +2492,8 @@ impl<M: TbxScore> XPairPar<M> {
             query_batch: inp.query_batch(),
         };
         let stop = inp.failure.stop();
+        #[cfg(test)]
+        stop.note("scan in order");
         let base_seq_ranges: [(i32, i32); 1] = [(0, chunk.length as i32)];
         let scan_interiors = tblastx_scan_interiors(chunk.length, None);
         for (unit, sink) in chunk_units.iter().zip(sinks.iter_mut()) {
@@ -2833,6 +2835,8 @@ impl<M: TbxScore> XPairPar<M> {
             // order (tblastx/x_work_board.rs); the same unit function on each unit, so the same
             // lists in unit order.
             if let Some((board, batch)) = crate::algorithm::tblastx::x_work_board::current() {
+                #[cfg(test)]
+                stop.note("board");
                 let results: Vec<OnceLock<T>> = (0..units.len()).map(|_| OnceLock::new()).collect();
                 let item =
                     |i: usize, taker: &mut crate::algorithm::tblastx::x_work_board::XTaker| {
@@ -3202,6 +3206,8 @@ impl<M: TbxScore> XPairPar<M> {
         };
 
         let stop = inp.failure.stop();
+        #[cfg(test)]
+        stop.note("scan");
         let base_seq_ranges: [(i32, i32); 1] = [(0, chunk.length as i32)];
         let scan_interiors = tblastx_scan_interiors(chunk.length, None);
         for (interior_start, interior_end) in scan_interiors {

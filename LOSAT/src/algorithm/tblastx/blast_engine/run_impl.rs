@@ -6582,6 +6582,10 @@ fn search_query_batch<S: TbxScore>(
         t_read_queries,
     } = batch_setup::query_frames(args, queries_raw, &query_code, parallel_pool)?;
     parallel_pool.stop().check()?;
+    #[cfg(test)]
+    if x_seed_end.is_some() {
+        parallel_pool.stop().note("pipe");
+    }
 
     // The batch's lookup table, its contexts and their X-dropoffs (`batch_setup::batch_lookup`).
     let batch_setup::BatchLookup {
@@ -6963,8 +6967,8 @@ fn search_query_batch<S: TbxScore>(
         let lookup_ref: &crate::algorithm::tblastx::lookup::BlastAaLookupTable =
             x_seed_stage.tables();
         // A subject after a read of the database that failed, or after the caller stopped the
-        // search, is not searched; it leaves through
-        // the stages above, as a subject too short to search does.
+        // search, is not searched; it leaves through the stages above, as a subject too short to
+        // search does.
         if x_read_failure.skips(s_idx) {
             subject_emit.emit(st, s_idx);
             return;

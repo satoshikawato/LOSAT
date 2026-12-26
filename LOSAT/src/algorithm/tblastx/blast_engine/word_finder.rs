@@ -923,6 +923,8 @@ fn scan_chunk_plain<S: TbxScore>(
     // subject's own `cutoff_scores`, `WordFinderCx`).
     let cx = frame.cx;
     let stop = cx.x_read_failure.stop();
+    #[cfg(test)]
+    stop.note("reference scan");
     let &WordFinderCx {
         wordsize,
         scan_debug_range,
@@ -1150,6 +1152,8 @@ fn scan_chunk_bucketed<S: TbxScore>(
     // subject's own `cutoff_scores`, `WordFinderCx`).
     let cx = frame.cx;
     let stop = cx.x_read_failure.stop();
+    #[cfg(test)]
+    stop.note("bucketed scan");
     let &WordFinderCx {
         wordsize,
         diag_mask,
@@ -1375,6 +1379,8 @@ fn scan_chunk_one_hit<S: TbxScore, const WIDE: bool, const AROUND: bool>(
     // subject's own `cutoff_scores`, `WordFinderCx`).
     let cx = frame.cx;
     let stop = cx.x_read_failure.stop();
+    #[cfg(test)]
+    stop.note("one-hit scan");
     let &WordFinderCx {
         window,
         wordsize,

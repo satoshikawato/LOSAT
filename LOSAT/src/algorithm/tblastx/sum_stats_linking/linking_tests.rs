@@ -774,7 +774,7 @@ fn large_gap_scan_preserves_strict_ties_mapping_and_xsum_bits() {
 // These tests compare the incremental kernel with the port of s_BlastEvenGapLinkHSPs on the
 // same groups. The reference results are the literal port above, not hand-written numbers.
 use crate::algorithm::tblastx::sum_stats_linking::linking_incr::{
-    link_hsp_group_incr_with, IncrOptions, IncrStats,
+    link_hsp_group_incr_with, link_hsp_group_incr_with_slice, IncrOptions, IncrStats,
 };
 
 pub(super) fn fast_test_cutoffs() -> LinkHspCutoffs {
@@ -894,6 +894,57 @@ const VERIFIED: [IncrOptions; 2] = [
         wide_keys: true,
     },
 ];
+
+/// A caller that stops the search before a group leaves it as it was; one that stops it in the
+/// group's 256th round leaves the chains made before, and the kernel links the next group as ever.
+#[test]
+fn a_stopped_group_keeps_its_hsps() {
+    use crate::utils::stop::{Stop, StopSignal};
+    let (_, contexts, log_k) = fast_test_contexts();
+    let cutoffs = fast_test_cutoffs();
+    // 600 HSPs too far apart to link: a round each.
+    let spec: Vec<_> = (0..600)
+        .map(|i| (i * 150, i * 150 + 30, i * 150, i * 150 + 30, 60))
+        .collect();
+    let mut hits = fast_test_hits(&spec);
+    sort_hsps_by_ncbi_link_order(&mut hits, rev_compare_hsps_tbx);
+    for (link_id, hit) in hits.iter_mut().enumerate() {
+        hit.link_id = u32::try_from(link_id).unwrap();
+        hit.e_value = f64::INFINITY;
+    }
+    let link = |signal: Option<StopSignal>, options| {
+        let mut group = hits.clone();
+        let stats = link_hsp_group_incr_with_slice(
+            &mut group,
+            &cutoffs,
+            0.5,
+            300_000,
+            &contexts,
+            &[49; 6],
+            &[9_372_428_362; 6],
+            &log_k,
+            options,
+            Stop::of(&signal),
+        );
+        (group, stats)
+    };
+    for options in VERIFIED {
+        let (whole, stats) = link(None, options);
+        assert_eq!(stats.rounds, 600);
+        assert!(whole.iter().all(|hit| hit.e_value.is_finite()));
+
+        let (group, _) = link(Some(StopSignal::at_look(1)), options);
+        assert_eq!(format!("{group:?}"), format!("{hits:?}"));
+
+        let (group, stats) = link(Some(StopSignal::at_look(2)), options);
+        assert_eq!(stats.rounds, 255);
+        assert_eq!(group.len(), hits.len());
+        let linked = group.iter().filter(|hit| hit.e_value.is_finite());
+        assert_eq!(linked.count(), 255);
+
+        assert_eq!(format!("{:?}", link(None, options).0), format!("{whole:?}"));
+    }
+}
 
 /// The HSP of a fixed test, found by its query and subject start.
 fn linked_hit(hits: &[UngappedHit], q_aa_start: usize, s_aa_start: usize) -> &UngappedHit {

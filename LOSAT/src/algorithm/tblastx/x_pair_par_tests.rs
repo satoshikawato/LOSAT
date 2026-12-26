@@ -274,6 +274,19 @@ fn masked_reference<M: TbxScore>(
     (per_frame, outcomes, aliased)
 }
 
+/// `scan` with a caller that stops the search at the scan's first look: it leaves its scratch to the
+/// next scan as any unit does (the lists that the test compares come from the same scratch).
+fn stopped_at_a_scan(inp: &XSubject<'_>, scan: impl FnOnce(&XSubject<'_>) -> Vec<InitHSP>) {
+    let signal = Some(crate::utils::stop::StopSignal::at_look(1));
+    let stop = crate::utils::stop::Stop::of(&signal);
+    let failure = crate::algorithm::tblastx::subjects::XReadFailure::named("TBLASTX", stop);
+    let cut = scan(&XSubject {
+        failure: &failure,
+        ..*inp
+    });
+    assert!(cut.is_empty());
+}
+
 /// The unit path's sorted init-HSP list of every frame (one chunk per frame here).
 fn unit_lists<M: TbxScore>(pp: &XPairPar<M>, inp: &XSubject<'_>) -> Vec<Vec<InitHSP>> {
     let mut out = Vec::new();
@@ -292,6 +305,7 @@ fn unit_lists<M: TbxScore>(pp: &XPairPar<M>, inp: &XSubject<'_>) -> Vec<Vec<Init
             for (g, group) in pp.groups.iter().enumerate() {
                 if group.lookup.longest_chain > 0 {
                     let unit = pp.x_unit(inp, f, 0, chunk, g);
+                    stopped_at_a_scan(inp, |inp| pp.run_unit::<false>(&unit, inp, &mut scratch));
                     init_hsps.extend(pp.run_unit::<false>(&unit, inp, &mut scratch));
                 }
             }
@@ -1292,6 +1306,9 @@ fn unit_lists_batched<M: TbxScore>(pp: &XPairPar<M>, inp: &XSubject<'_>) -> Vec<
             for (g, group) in pp.groups.iter().enumerate() {
                 if group.lookup.longest_chain > 0 {
                     let unit = pp.x_unit(inp, f, 0, chunk, g);
+                    stopped_at_a_scan(inp, |inp| {
+                        pp.run_unit_batched::<false>(&unit, inp, &mut scratch)
+                    });
                     init_hsps.extend(pp.run_unit_batched::<false>(&unit, inp, &mut scratch));
                 }
             }

@@ -4,6 +4,7 @@ pub mod losat::api
 pub losat::api::Error::Argv(alloc::vec::Vec<u8>)
 pub losat::api::Error::Input(alloc::vec::Vec<u8>)
 pub losat::api::Error::Search(alloc::vec::Vec<u8>)
+pub losat::api::Error::Stopped
 impl losat::api::Error
 pub fn losat::api::Error::message(&self) -> &[u8]
 pub fn losat::api::Error::to_string_lossy(&self) -> alloc::borrow::Cow<'_, str>
@@ -360,6 +361,7 @@ pub fn losat::api::Inputs<'a>::phi_pattern(self, &'a [u8]) -> Self
 pub fn losat::api::Inputs<'a>::pssm(&'a std::path::Path, &'a [losat::api::FastaRecord]) -> Self
 pub fn losat::api::Inputs<'a>::pssm_database(&'a std::path::Path, &'a str) -> Self
 pub fn losat::api::Inputs<'a>::query_end(self, &'a losat::api::QueryEnd) -> Self
+pub fn losat::api::Inputs<'a>::stop(self, &'a losat::api::StopSignal) -> Self
 pub fn losat::api::Inputs<'a>::strategy(&'a losat::api::Strategy) -> Self
 impl<'a> core::clone::Clone for losat::api::Inputs<'a>
 pub fn losat::api::Inputs<'a>::clone(&self) -> losat::api::Inputs<'a>
@@ -542,6 +544,24 @@ impl core::marker::Unpin for losat::api::Search
 impl core::marker::UnsafeUnpin for losat::api::Search
 impl core::panic::unwind_safe::RefUnwindSafe for losat::api::Search
 impl core::panic::unwind_safe::UnwindSafe for losat::api::Search
+pub struct losat::api::StopSignal
+impl losat::api::StopSignal
+pub fn losat::api::StopSignal::is_stopped(&self) -> bool
+pub fn losat::api::StopSignal::new() -> Self
+pub fn losat::api::StopSignal::stop(&self)
+impl core::clone::Clone for losat::api::StopSignal
+pub fn losat::api::StopSignal::clone(&self) -> losat::api::StopSignal
+impl core::default::Default for losat::api::StopSignal
+pub fn losat::api::StopSignal::default() -> losat::api::StopSignal
+impl core::fmt::Debug for losat::api::StopSignal
+pub fn losat::api::StopSignal::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Freeze for losat::api::StopSignal
+impl core::marker::Send for losat::api::StopSignal
+impl core::marker::Sync for losat::api::StopSignal
+impl core::marker::Unpin for losat::api::StopSignal
+impl core::marker::UnsafeUnpin for losat::api::StopSignal
+impl core::panic::unwind_safe::RefUnwindSafe for losat::api::StopSignal
+impl core::panic::unwind_safe::UnwindSafe for losat::api::StopSignal
 pub struct losat::api::Strategy
 impl core::fmt::Debug for losat::api::Strategy
 pub fn losat::api::Strategy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result

@@ -621,6 +621,8 @@ impl<M: TbxScore> XPairPar<M> {
         let mut b = XPendBatch::new(BATCH);
 
         let stop = inp.failure.stop();
+        #[cfg(test)]
+        stop.note("scan in slices");
         let base_seq_ranges: [(i32, i32); 1] = [(0, chunk.length as i32)];
         let scan_interiors = tblastx_scan_interiors(chunk.length, None);
         for slice in &group.slices {

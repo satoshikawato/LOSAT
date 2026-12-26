@@ -666,6 +666,8 @@ impl<M: TbxScore> XPairPar<M> {
         };
 
         let stop = inp.failure.stop();
+        #[cfg(test)]
+        stop.note("scan with batched extensions");
         let base_seq_ranges: [(i32, i32); 1] = [(0, chunk.length as i32)];
         let scan_interiors = tblastx_scan_interiors(chunk.length, None);
         for (interior_start, interior_end) in scan_interiors {

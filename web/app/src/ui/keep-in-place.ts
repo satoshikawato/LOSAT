@@ -36,11 +36,11 @@ const preferred = new Set<{ place: PreferredPlace }>();
 
 /**
  * The reader's last act: where the pointer was and what it was over, and which element had the focus then; a key has no
- * pointer, and the page's scroll as it left the page (`scroll`: as it was at the key, or where a keeping's change took it
- * since). After a key that does nothing to where the reader is, the pointer's act stays the last one (onKey). The pointer
- * tells where the reader is only while the focus is still where it was: a jump moves the focus (to the Range's label) and
- * leaves the pointer where it was. A jump that leaves the focus where it was (`jumped`) took the reader from there all the
- * same, until their next act.
+ * pointer, and the page's scroll as it left the page (`scroll`: as it was at the key, or where a keeping took it since:
+ * scrollKeeping, keepInPlace). After a key that does nothing to where the reader is, the pointer's act stays the last one
+ * (onKey). The pointer tells where the reader is only while the focus is still where it was: a jump moves the focus (to
+ * the Range's label) and leaves the pointer where it was. A jump that leaves the focus where it was (`jumped`) took the
+ * reader from there all the same, until their next act.
  */
 let act: { x?: number; y?: number; over?: Element | null; focus: Element | null; scroll?: number; jumped?: true } | undefined;
 /** Where the pointer was at its last event, acts or not, and whether it rests there since: a finger leaves none behind. */
@@ -86,7 +86,7 @@ function onWheel(event: Event): void {
 const scrollingElement = () => document.scrollingElement ?? document.documentElement;
 /** The keys that do nothing by themselves, wherever the focus is. */
 const MODIFIERS = new Set(['Alt', 'AltGraph', 'CapsLock', 'Control', 'Fn', 'Meta', 'NumLock', 'ScrollLock', 'Shift']);
-/** Whether the page was scrolled since the last key; what a keeping's change scrolled takes the act along (keepInPlace). */
+/** Whether the page was scrolled since the last key, but for what a keeping scrolled (`act`'s `scroll`). */
 const keyScrolled = (): boolean => act?.scroll !== undefined && act.scroll !== scrollingElement().scrollTop;
 /**
  * A key acts at the focus. But while the pointer rests where its act was the last one, a click without a move still goes
@@ -398,7 +398,8 @@ export function keepInPlace(place: Place, change: () => void): Promise<void> {
     // As they are now: a jump since took their place (jumpTo).
     const { anchor, place: kept, before, aim } = mine;
     const after = kept();
-    // The browser's own scroll in this change (its scroll anchoring, the page's new end) is not a key's either.
+    // Nor is the browser's own scroll in this change (its scroll anchoring, the page's new end) a key's, where the
+    // pointer's act is the last one. The control that a key was pressed on is left where the browser takes it.
     if (act?.x !== undefined && act.scroll === scrolled) act.scroll = page.scrollTop;
     if (after === undefined || pressHeld()) return;
     // Nothing moved (a change of nothing above it): the page stays where the last keeping left it.

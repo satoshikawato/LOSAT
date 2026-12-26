@@ -1482,15 +1482,18 @@ impl<'a> ReportOutputs<'a> {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1452 (cited at
     // `FormatOutput::writes_query_warnings`): a structured report returns before the warnings.
-    /// Whether the first format writes the queries' result warnings with its reports (a call
-    /// without formats too): a structured format does not (`ReportFormat::writes_query_warnings`),
-    /// nor does a later search of its call (`later_search`), none of whose formats is the call's
-    /// first.
+    /// Whether the first written format (the first that has not failed alone, `FormatRefusal`,
+    /// whose receiver is the copy of the diagnostics, `later_receivers`) writes the queries'
+    /// result warnings with its reports (a call without one too): a structured format does not
+    /// (`ReportFormat::writes_query_warnings`), nor does a later search of its call
+    /// (`later_search`), none of whose formats is the call's first. A caller asks once for each
+    /// set of warning lines: a refusal between two answers can change them.
     pub(crate) fn first_writes_query_warnings(&self) -> bool {
         !self.later_search()
             && self
                 .formats
-                .first()
+                .iter()
+                .find(|format| !format.refusal.refused())
                 .is_none_or(FormatOutput::writes_query_warnings)
     }
 

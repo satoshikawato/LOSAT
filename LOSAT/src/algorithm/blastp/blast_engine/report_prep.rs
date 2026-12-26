@@ -573,10 +573,12 @@ pub(super) fn note_generated_ids(
 ///
 /// Also returned: by query, the queries' own messages kept for the later formats that write them
 /// (`Posts::later`, `ReportOutputs::later_warnings`), also where the first format writes them;
-/// `None` where they are not kept (`ReportOutputs::keeps_later_query_warnings`).
+/// `None` where they are not kept (`ReportOutputs::keeps_later_query_warnings`). Then whether the
+/// lines hold the queries' own messages (`warning_flags`), for the posts made of them: a refusal
+/// after this can change the first written format.
 pub(super) fn query_warning_lines(
     prep: &ReportPrep<'_, '_>,
-) -> (Vec<Vec<u8>>, Option<Vec<Vec<u8>>>) {
+) -> (Vec<Vec<u8>>, Option<Vec<Vec<u8>>>, bool) {
     let ReportPrep {
         args,
         reports,
@@ -631,7 +633,7 @@ pub(super) fn query_warning_lines(
     if reports.query_scopes.is_some() {
         fix_repeat_warnings(prep, &mut lines, &mut later_lines);
     }
-    (lines, later.then_some(later_lines))
+    (lines, later.then_some(later_lines), result_warnings)
 }
 
 /// `query_warning_lines`' flags: whether the first format writes the warnings
@@ -646,8 +648,8 @@ fn warning_flags(prep: &ReportPrep<'_, '_>) -> (bool, bool, bool) {
         ..
     } = *prep;
     // A Seq-annot format writes no result warnings (`ReportFormat::writes_query_warnings`);
-    // the warnings go with the first format, or, where it is structured, they are kept for the
-    // later formats that write them (`later`).
+    // the warnings go with the first written format where it writes them, and are also kept for
+    // the later formats that write them where the caller takes each format's (`later`).
     // PHI-BLAST's report writes them on its output (`phi_result_warnings`).
     let result_warnings = outputs.first_writes_query_warnings() && args.phi.is_none();
     let later = outputs.keeps_later_query_warnings() && args.phi.is_none();
@@ -2731,7 +2733,7 @@ type ReportReads<'r> =
 /// The posts of each batch's prefetch, by the batch's first query, that the run alone of the
 /// formats whose batches prefetch by the other answer of `s_PreFetchSeqs` makes (`OtherBatches`;
 /// `other`, that answer's reads, and `walk`, the walk of its first throw answer): where that
-/// answer prefetches and the call's first format does not (outfmt 6 or 0 after outfmt 8, 9, 13 or
+/// answer prefetches and the call's first format does not (outfmt 6 or 0 after outfmt 8, 9, 12 or
 /// the archive; the reverse answer prefetches nothing), each batch's prefetch whose run's count
 /// lets it run (`PrefetchFormat::runs_at`), as `prefetch_reported_subjects` makes the call's, up
 /// to the batch whose prefetch stops, where those formats fail alone (`other_stop_error`). The

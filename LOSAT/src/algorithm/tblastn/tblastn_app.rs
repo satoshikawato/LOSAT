@@ -2477,9 +2477,9 @@ fn query_warning_text(
 }
 
 /// Each query's warnings (`search`'s `QueryWarnings`): the reader's messages of its batch
-/// (`batches.warnings`), then, where the first format writes them (`result_warnings`), its own
-/// (`query_warning_text`), else, where a later format writes them (`later`), its own kept by query
-/// for that format (the second list, `later_lines`, one line per query). A query whose ids repeat
+/// (`batches.warnings`), then, where the first written format writes them (`result_warnings`), its
+/// own (`query_warning_text`); and, where the caller takes each format's (`later`), its own kept by
+/// query for the later formats (the second list, `later_lines`, one line per query). A query whose ids repeat
 /// an earlier record's has the messages of its read (`query_warnings::messages_of`) in place of
 /// those of its letters.
 fn own_query_warnings(
@@ -3376,9 +3376,10 @@ fn search(
         // with letters).
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1431-1452
         // A structured format (outfmt 8, 12) writes none of a query's own warnings
-        // (`ReportFormat::writes_query_warnings`); the warnings go with the first format, or, where
-        // it is structured, they are kept by query for the later formats that write them
-        // (`later_lines`, `Posts::later`, `ReportOutputs::later_warnings`).
+        // (`ReportFormat::writes_query_warnings`); the warnings go with the first written format
+        // where it writes them, and are also kept by query for the later formats that write them
+        // where the caller takes them (`later_lines`, `Posts::later`,
+        // `ReportOutputs::later_warnings`).
         let result_warnings = outputs.first_writes_query_warnings();
         let later = outputs.keeps_later_query_warnings();
         let filtered_empty = database.is_some_and(|database| database.filtered_empty());

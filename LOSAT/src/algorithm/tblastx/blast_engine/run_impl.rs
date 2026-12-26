@@ -4918,9 +4918,9 @@ fn run_batch_loop(
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1431-1452
     // A structured format (outfmt 5, 8, 9, 12) writes none of a query's own warnings
     // (`ReportFormat::writes_query_warnings`; outfmt 5 puts them in the Iteration's message,
-    // `blast_xml`); the warnings go with the first format, or, where it is structured, they are
-    // kept for the later formats that write them, each to the caller's receiver of its own
-    // (`Posts::later`, `ReportOutputs::later_warnings`).
+    // `blast_xml`); the warnings go with the first written format where it writes them, and are
+    // also kept for the later formats that write them, each to the caller's receiver of its own,
+    // where the caller takes them (`Posts::later`, `ReportOutputs::later_warnings`).
     let result_warnings = outputs.first_writes_query_warnings();
     let keeps_later = outputs.keeps_later_query_warnings();
     // Whether the batches' prefetch of a `-db` search writes the taxonomy database's messages

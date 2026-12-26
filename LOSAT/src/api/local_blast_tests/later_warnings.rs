@@ -279,6 +279,34 @@ fn each_receiver_holds_what_its_formats_reports_write_the_first_formats_too() {
     }
 }
 
+// A call whose first format failed alone before its reports (outfmt 8, which writes no result
+// warning; outfmt 0, which does): the first written format decides whether the queries' result
+// warnings go to the diagnostics, and its receiver is their copy, as in the call without the
+// refused format (`ReportOutputs::first_writes_query_warnings`; line WQA's walk F2, review of
+// PR #2426, L1, 2026-12-26).
+#[test]
+fn the_first_written_format_writes_the_query_warnings_after_a_refused_one() {
+    for program in PROGRAMS {
+        let search = search(program, "s1", &[]);
+        for formats in [["8", "0", "6"], ["0", "8", "6"], ["8", "6", "5"]] {
+            let refused = FormatRefusal::Refused(anyhow::anyhow!("refused before its reports"));
+            let given = search.run_as(&formats, true, refused);
+            assert_eq!(given.refused, [true, false, false], "{program} {formats:?}");
+            let without = search.run(&formats[1..], true);
+            assert_eq!(
+                given.diagnostics, without.diagnostics,
+                "{program} {formats:?}"
+            );
+            assert_eq!(given.later[0], "", "{program} {formats:?}");
+            assert_eq!(given.later[1..], without.later, "{program} {formats:?}");
+            assert!(
+                without.later.iter().any(|text| text.contains("qempty")),
+                "{program} {formats:?}"
+            );
+        }
+    }
+}
+
 // A receiver holds its format's warnings in the queries' order, each once: those of the first and
 // of the last query, which have no residues, around the report of the second (review r2 of this
 // change, L3, 2026-11-20).

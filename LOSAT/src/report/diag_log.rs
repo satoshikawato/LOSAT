@@ -44,8 +44,9 @@ enum Post {
     /// The loads of a batch's prefetch (`Posts::loads`): lines whose text is made where they are
     /// written.
     Loads(Vec<crate::report::query_warnings::SubjectRead>),
-    /// Lines of the query's result warnings that the call's first format does not write and a
-    /// format after it does (`Posts::later`): they show nothing on the diagnostics.
+    /// Lines of the query's result warnings kept for the formats after the call's first
+    /// (`Posts::later`), also where the first writes them (`Post::Result`): they show nothing on
+    /// the diagnostics.
     Later(Vec<u8>),
     /// Posts of `ERROR` that a read made for the bytes it replaced (`Posts::replaced`), each
     /// saved as one message, whose texts are made where they are written.
@@ -219,11 +220,11 @@ impl Posts {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1452
-    /// Adds `lines`, the query's result warnings, where the call's first format is a structured
-    /// one, which returns before them, and the caller takes those of the formats after it
-    /// (`ReportOutputs::later_warnings`): the command line's run of such a format posts them when
-    /// the query's report starts, so its writer writes them to the format's receiver there
-    /// (`write_later`, `QueryWarnings::with_later`). Nothing of them shows on the diagnostics
+    /// Adds `lines`, the query's result warnings, for the formats after the call's first where the
+    /// caller takes each format's (`ReportOutputs::later_warnings`), whether the first writes them
+    /// too or, a structured one, returns before them: the command line's run of a format that
+    /// writes them posts them when the query's report starts, so its writer writes them to the
+    /// format's receiver there (`write_later`, `write_own`). Nothing of them shows on the diagnostics
     /// (`write`, `text`, `has_text`), which are the first format's.
     pub fn later(&mut self, lines: &[u8]) {
         if !lines.is_empty() {

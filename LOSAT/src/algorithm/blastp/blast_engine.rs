@@ -13266,6 +13266,7 @@ struct CallPrefetch<'a> {
     output_format_start: Option<Instant>,
     query_warning_lines: Vec<Vec<u8>>,
     kept: Option<Vec<Vec<u8>>>,
+    results_written: bool,
     phi_messages: Option<Vec<Vec<String>>>,
     phi_result_warnings: Option<Vec<Vec<u8>>>,
     prefetched: report_prep::ReportedPrefetch,
@@ -14705,7 +14706,8 @@ fn prefetch_call<'a>(
         gapped_params: &gapped_params,
         phi: phi_call.as_ref(),
     };
-    let (mut query_warning_lines, kept) = report_prep::query_warning_lines(&prep);
+    let (mut query_warning_lines, kept, results_written) =
+        report_prep::query_warning_lines(&prep);
     // PHI-BLAST's reports (`report_write::write_phi_report`) with each query's messages.
     let phi_messages = phi_call
         .as_ref()
@@ -15279,6 +15281,7 @@ fn prefetch_call<'a>(
         output_format_start,
         query_warning_lines,
         kept,
+        results_written,
         phi_messages,
         phi_result_warnings,
         prefetched,
@@ -15375,6 +15378,7 @@ fn report_call(
         output_format_start,
         mut query_warning_lines,
         kept,
+        results_written,
         phi_messages,
         phi_result_warnings,
         mut prefetched,
@@ -15582,8 +15586,6 @@ fn report_call(
             &own_listing
         }
     };
-    // Whether the first format writes the queries' result warnings (`query_warning_lines`).
-    let results_written = outputs.first_writes_query_warnings() && args.phi.is_none();
     let observer = &mut outputs.observer;
     if let Some(observer) = observer.as_deref_mut() {
         for (q_idx, stats) in query_stats().into_iter().enumerate() {
@@ -15663,7 +15665,7 @@ fn report_call(
         std::mem::take(&mut prefetched.posts),
         prefetched.archive_prefetches,
         |query| reports.reader_warnings.get(query).map_or(0, Vec::len),
-        // The query's result warnings where the first format writes them: the kept text
+        // The query's result warnings where its lines hold them: the kept text
         // (`report_prep::query_warning_lines`).
         |query| match (results_written, kept.as_deref()) {
             (true, Some(kept)) => kept.get(query).map_or(0, Vec::len),

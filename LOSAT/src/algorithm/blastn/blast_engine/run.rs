@@ -11622,9 +11622,10 @@ fn run_in_pool(
         // its set-up (`SetupQueries_OMF`, above), any other invalid query that of its
         // Karlin-Altschul parameters.
         // A structured format (outfmt 8, 12) writes no result warnings
-        // (`ReportFormat::writes_query_warnings`); the warnings go with the first format, or, where
-        // it is structured, they are kept for the later formats that write them, each to the
-        // caller's receiver of its own (`Posts::later`, `ReportOutputs::later_warnings`).
+        // (`ReportFormat::writes_query_warnings`); the warnings go with the first written format
+        // where it writes them, and are also kept for the later formats that write them, each to
+        // the caller's receiver of its own, where the caller takes them (`Posts::later`,
+        // `ReportOutputs::later_warnings`).
         let result_warnings = outputs.first_writes_query_warnings();
         let keeps_later = outputs.keeps_later_query_warnings();
         let filtered_empty = match source {

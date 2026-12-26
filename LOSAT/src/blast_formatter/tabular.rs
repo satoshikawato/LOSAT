@@ -1420,9 +1420,6 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     /// What XML2/JSON's one scope binds the query data sources' Seq-ids to across objects
     /// ([`Self::bind_queries`]); empty elsewhere.
     query_binds: QueryBinds,
-    /// The prefetch's read of the object's Seq-aligns that [`Self::replay_subjects`] made, which
-    /// `prefetch_object` takes instead of reading the same Seq-aligns again.
-    prefetch_read: Option<PrefetchRead>,
     /// Which Bioseqs of the scope hold binary definition lines (`Bioseq::binary_deflines`),
     /// found in one pass over the queries' and the `-subject` Bioseqs at the first read that
     /// extracts them (`SubjectSource::builds_deflines`).
@@ -1489,39 +1486,6 @@ impl QueryBinds {
             BindAnswer::Conflict(at) => Some(at),
             BindAnswer::Bound(_) | BindAnswer::Database => None,
         }
-    }
-}
-
-/// The prefetch's read of an object's Seq-aligns (`prefetch_reads`, [`family_firsts`]) as
-/// [`ScopeBioseqs::replay_subjects`] made it from the object's plan: every driver hands
-/// `prefetch_object` the `sets` and `alignments` of that plan, and the read is a function of
-/// them alone, so `prefetch_object` takes it instead of reading them again.
-struct PrefetchRead {
-    /// The subject id of each Seq-align, in order.
-    ids: Vec<ParsedSeqId>,
-    /// Whether each id of `ids` is the first of its family ([`family_firsts`]).
-    first: Vec<bool>,
-}
-
-impl PrefetchRead {
-    /// The read `ids` with its family firsts `firsts` (`family_firsts(ids)`: references into
-    /// `ids`, in their order).
-    fn of(ids: &[&ParsedSeqId], firsts: &[&ParsedSeqId]) -> Self {
-        let mut firsts = firsts.iter().peekable();
-        Self {
-            first: (ids.iter())
-                .map(|&id| firsts.next_if(|&&first| std::ptr::eq(first, id)).is_some())
-                .collect(),
-            ids: ids.iter().map(|&id| id.clone()).collect(),
-        }
-    }
-
-    /// The ids and their family firsts, as `prefetch_reads` and `family_firsts` give them.
-    fn ids_and_firsts(&self) -> (Vec<&ParsedSeqId>, Vec<&ParsedSeqId>) {
-        let firsts = (self.ids.iter().zip(&self.first))
-            .filter_map(|(id, &first)| first.then_some(id))
-            .collect();
-        (self.ids.iter().collect(), firsts)
     }
 }
 
@@ -1750,7 +1714,6 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             bioseqs_found: Vec::new(),
             subject_scope: queries.iter().find_map(|query| query.subject_scope.clone()),
             query_binds: QueryBinds::default(),
-            prefetch_read: None,
             deflines_held: OnceCell::new(),
         };
         // After every add: what the scope finds for each query Bioseq's two ids asked above (none
@@ -2458,8 +2421,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             queries: self.queries,
             queries_hold: Some(&queries_hold),
         };
-        let (_, read) = scope.replay(held, Some(plan), &[], format)?;
-        self.prefetch_read = read.map(|(ids, firsts)| PrefetchRead::of(&ids, &firsts));
+        scope.replay(held, Some(plan), &[], format)?;
         self.subject_scope = Some(Arc::new(scope));
         Ok(())
     }
@@ -5135,11 +5097,12 @@ pub(super) fn print_object(
         commented && inputs.database.is_none() && std::env::var_os("BL2SEQ_LEGACY").is_some();
     // The rows' lookups, which the object's replay makes and the rows' reads follow.
     let row_lookups = RowLookups::of(&spec, blastn, ungapped);
+    let read = PrefetchRead::of(prefetch_limit, sets, alignments, inputs.formats());
     let aligns = PrefetchAligns {
         sets,
         alignments,
         held: &[],
-        runs: prefetches(prefetch_limit, sets),
+        prefetch: read.as_ref(),
         locations: true,
         rows: RowIds::Fields(row_lookups),
         cut: inputs.hitlist,
@@ -5175,10 +5138,11 @@ pub(super) fn print_object(
     // The sequence maps that the prefetch makes, and the subjects whose length then throws in
     // the rows' subject block (`MadeMaps::length_throws`).
     let mut made = MadeMaps::new(queries.len(), subject_bioseqs.len());
-    let prefetches = aligns.runs;
-    let prefetch = prefetches
-        .then(|| {
+    let prefetches = read.is_some();
+    let prefetch = read
+        .map(|read| {
             prefetch_object(
+                read,
                 sets,
                 alignments,
                 &mut subjects,
@@ -5717,7 +5681,7 @@ const UNRESOLVED_FRAME: &str =
 
 /// The Seq-aligns of an object whose lookups NCBI's scope makes in a format's order around those
 /// of its query locations ([`object_queries`], `SubjectScope::replay`): its result sets `sets`
-/// of `alignments`, whether the prefetch runs (`runs`, [`prefetches`]), whether each result
+/// of `alignments`, the prefetch's read of them where it runs (`prefetch`), whether each result
 /// set's query location is looked up (`locations`; not at `-outfmt 17`), the Seq-ids of each
 /// Seq-align that the rows look up (`rows`), the number of subjects whose Seq-aligns they
 /// reach (`cut`, `PruneSeqalign`'s; `u32::MAX`: every one) and, where outfmt 7's header of each
@@ -5739,7 +5703,7 @@ pub(super) struct PrefetchAligns<'p, 'a> {
     pub(super) sets: &'p [std::ops::Range<usize>],
     pub(super) alignments: &'p [V<'a>],
     pub(super) held: &'p [Vec<V<'a>>],
-    pub(super) runs: bool,
+    pub(super) prefetch: Option<&'p PrefetchRead<'a>>,
     pub(super) locations: bool,
     pub(super) rows: RowIds<'p>,
     pub(super) cut: u32,
@@ -5916,7 +5880,7 @@ fn located_in<'r>(
         if let Some(kept) = plan.and_then(|plan| plan.kept) {
             scope.seed(kept);
         }
-        let (answers, _) = scope.replay(held, plan, &locations, format)?;
+        let answers = scope.replay(held, plan, &locations, format)?;
         let mut out = Vec::new();
         for ((&id, answer), loc) in locations.iter().zip(answers).zip(queries.seq_locs()) {
             // A location that two copies of the `-subject` Bioseqs hold (an XML2/JSON object
@@ -6836,44 +6800,37 @@ impl SubjectScope {
     /// sets' lookups alone, where the query data source answers first (`held.queries_hold`,
     /// [`Self::find_after_queries`]; the prefetch resolves by the `-subject` Bioseqs' data source
     /// only the family firsts that no query Bioseq holds).
-    fn replay<'a>(
+    fn replay(
         &mut self,
         held: ScopeHeld<'_, '_>,
-        plan: Option<&PrefetchAligns<'_, 'a>>,
+        plan: Option<&PrefetchAligns<'_, '_>>,
         locations: &[&ParsedSeqId],
         format: FormatsName,
-    ) -> Result<(Vec<ScopeAnswer>, Option<PrefetchIds<'a>>)> {
+    ) -> Result<Vec<ScopeAnswer>> {
         let Some(plan) = plan else {
-            return Ok((
-                (locations.iter()).map(|id| self.find(held, id)).collect(),
-                None,
-            ));
+            return Ok((locations.iter()).map(|id| self.find(held, id)).collect());
         };
-        let mut read = None;
-        if plan.runs {
-            if let Some((ids, firsts)) = prefetch_handles(plan.sets, plan.alignments, format) {
-                if let Some(handles) = &mut self.handles {
-                    handles.add_ids(firsts.iter().copied());
+        if let Some(firsts) = plan.prefetch.and_then(PrefetchRead::firsts) {
+            if let Some(handles) = &mut self.handles {
+                handles.add_ids(firsts.iter().copied());
+            }
+            // The object's Seq-ids: its subjects' families and its result sets' queries.
+            self.looked.reserve(firsts.len() + plan.sets.len());
+            for &id in firsts {
+                // `GetBlobs` asks the data sources by priority: the query data source's ids are
+                // not asked of the `-subject` Bioseqs' (and their handles are bound).
+                let keys = self.looked.keys(id, &mut self.key);
+                let state = keys.handle.map(|at| &self.looked.states[at]);
+                if state.is_some_and(|state| state.queries.is_some()) {
+                    continue;
                 }
-                // The object's Seq-ids: its subjects' families and its result sets' queries.
-                self.looked.reserve(firsts.len() + plan.sets.len());
-                for &id in &firsts {
-                    // `GetBlobs` asks the data sources by priority: the query data source's ids
-                    // are not asked of the `-subject` Bioseqs' (and their handles are bound).
-                    let keys = self.looked.keys(id, &mut self.key);
-                    let state = keys.handle.map(|at| &self.looked.states[at]);
-                    if state.is_some_and(|state| state.queries.is_some()) {
-                        continue;
-                    }
-                    if self.queries_found(held, keys, id).is_some() {
-                        continue;
-                    }
-                    // NCBI's servers are asked for an unheld id ([`PREFETCH_ELSEWHERE`]).
-                    if self.find_by_source(held, id) && !asks_no_server(id) {
-                        return Err(refused_in(format, PREFETCH_ELSEWHERE));
-                    }
+                if self.queries_found(held, keys, id).is_some() {
+                    continue;
                 }
-                read = Some((ids, firsts));
+                // NCBI's servers are asked for an unheld id ([`PREFETCH_ELSEWHERE`]).
+                if self.find_by_source(held, id) && !asks_no_server(id) {
+                    return Err(refused_in(format, PREFETCH_ELSEWHERE));
+                }
             }
         }
         let mut answers = Vec::with_capacity(locations.len());
@@ -6930,7 +6887,7 @@ impl SubjectScope {
                 })
                 .collect();
         }
-        Ok((answers, read))
+        Ok(answers)
     }
 
     /// The lookups of the Seq-ids that the rows `rows` make of each Seq-align (each segment where
@@ -7412,24 +7369,45 @@ fn prefetch_reads<'a>(
     Ok(Some(ids))
 }
 
-/// The prefetch's read of an object's Seq-aligns: the subject id of each (`prefetch_reads`) and
-/// the family firsts among them (`family_firsts`), as [`SubjectScope::replay`] made it.
-pub(super) type PrefetchIds<'a> = (Vec<&'a ParsedSeqId>, Vec<&'a ParsedSeqId>);
+/// The prefetch's one read of an object's Seq-aligns, where the prefetch runs (`prefetches`): the
+/// subject id of each ([`prefetch_reads`]) and the family firsts among them ([`family_firsts`],
+/// the Seq-ids that its bulk lookup asks), both of the archive's own values; `None` where one of
+/// NCBI's exceptions ends the reads, and the error of a read that LOSAT refuses. The object's
+/// driver makes it once; the replay's prefetch ([`SubjectScope::replay`], by
+/// [`PrefetchAligns::prefetch`]) and XML2/JSON's binding of the query data sources' Seq-ids
+/// (`structured.rs` `ScopeBindings::prefetch_binds`) read its family firsts, none of a read that
+/// ended, and [`prefetch_object`] takes it and ends where it ended.
+pub(super) struct PrefetchRead<'a>(Result<Option<PrefetchIds<'a>>>);
 
-/// The prefetch's read of the Seq-aligns of `sets` among `alignments` ([`prefetch_reads`]) and
-/// the Seq-ids that its bulk lookup asks ([`family_firsts`] of the read), in a format `format`;
-/// `None` where one of NCBI's exceptions ends the reads, or where LOSAT refuses a read
-/// (`prefetch_object` refuses it): the replay's prefetch (which keeps the read for
-/// `prefetch_object`, `PrefetchRead`) and XML2/JSON's binding of the query data sources' Seq-ids
-/// (`structured.rs` `ScopeBindings::prefetch_binds`, the family firsts) read these.
-pub(super) fn prefetch_handles<'a>(
-    sets: &[std::ops::Range<usize>],
-    alignments: &[V<'a>],
-    format: FormatsName,
-) -> Option<PrefetchIds<'a>> {
-    let ids = prefetch_reads(sets, alignments, format).ok()??;
-    let firsts = family_firsts(&ids);
-    Some((ids, firsts))
+/// The subject id of each Seq-align, in order, and the family firsts among them, in order.
+type PrefetchIds<'a> = (Vec<&'a ParsedSeqId>, Vec<&'a ParsedSeqId>);
+
+impl<'a> PrefetchRead<'a> {
+    /// The read of the Seq-aligns of `sets` among `alignments` in a format `format`; `None` where
+    /// the limit `limit` of `PRE_FETCH_SEQS_LIMIT` leaves the prefetch out ([`prefetches`]).
+    pub(super) fn of(
+        limit: Option<i32>,
+        sets: &[std::ops::Range<usize>],
+        alignments: &[V<'a>],
+        format: FormatsName,
+    ) -> Option<Self> {
+        prefetches(limit, sets).then(|| {
+            let ids = prefetch_reads(sets, alignments, format);
+            PrefetchRead(ids.map(|ids| {
+                ids.map(|ids| {
+                    let firsts = family_firsts(&ids);
+                    (ids, firsts)
+                })
+            }))
+        })
+    }
+
+    /// The Seq-ids whose handles the prefetch makes, in order ([`family_firsts`]); `None` where
+    /// the read ended.
+    pub(super) fn firsts(&self) -> Option<&[&'a ParsedSeqId]> {
+        let (_, firsts) = self.0.as_ref().ok()?.as_ref()?;
+        Some(firsts)
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:666-697
@@ -8072,7 +8050,7 @@ impl MadeMaps {
 /// Whether `BlastFormatter_PreFetchSequenceData` reads the object's Seq-aligns (`s_PreFetchSeqs`):
 /// unless `PRE_FETCH_SEQS_LIMIT` (`limit`, `None` unset) is 0 or below the count of the
 /// Seq-aligns of `sets` (`INT_MAX` always loads).
-pub(super) fn prefetches(limit: Option<i32>, sets: &[std::ops::Range<usize>]) -> bool {
+fn prefetches(limit: Option<i32>, sets: &[std::ops::Range<usize>]) -> bool {
     let seq_aligns: usize = sets.iter().map(|set| set.len()).sum();
     match limit {
         None | Some(i32::MAX) => true,
@@ -8087,7 +8065,7 @@ pub(super) fn prefetches(limit: Option<i32>, sets: &[std::ops::Range<usize>]) ->
 // NCBI reference (598d8ae6): c++/include/objmgr/tse_handle.hpp:452-456
 /// The prefetch of an object that `prefetches` reads (the one owner for the tabular, pairwise and
 /// structured reports): the ids and ranges of every Seq-align as the archive holds it
-/// (`prefetch_reads`), then `LoadSequencesToScope`: `GetBioseqHandles` of every id, then a delta
+/// (`read`, [`PrefetchRead`]), then `LoadSequencesToScope`: `GetBioseqHandles` of every id, then a delta
 /// that takes the length of each subject of a range flipped for a minus query row over a plus
 /// subject row, where the null handle of an id that no Bioseq holds throws (`GetBioseqLength`),
 /// before any map. One of NCBI's exceptions ends the prefetch and NCBI posts its warning
@@ -8099,6 +8077,7 @@ pub(super) fn prefetches(limit: Option<i32>, sets: &[std::ops::Range<usize>]) ->
 /// given, the sequence maps are made (`prefetch_maps`). Refusals name the run's formats
 /// (`ObjectInputs::formats`).
 pub(super) fn prefetch_object<'db, 'r>(
+    read: PrefetchRead<'_>,
     sets: &[std::ops::Range<usize>],
     alignments: &[V<'_>],
     subjects: &mut Subjects<'db>,
@@ -8110,16 +8089,8 @@ pub(super) fn prefetch_object<'db, 'r>(
     // `s_ExtractSeqidsAndRanges` makes the handles of the first subject id of each family before
     // the lookups (line RG-F3 item WKF, probe B7L: a later row's id blocks an earlier row's
     // lookup); the other ids' handles come at their rows' lookups (design check C1, cell `Qn`).
-    // The replay of the object's lookups read the same Seq-aligns before (`PrefetchRead`).
-    let (mut ids, firsts) = match &scope.prefetch_read {
-        Some(read) => read.ids_and_firsts(),
-        None => {
-            let Some(ids) = prefetch_reads(sets, alignments, formats)? else {
-                return Ok(PrefetchRun::THREW);
-            };
-            let firsts = family_firsts(&ids);
-            (ids, firsts)
-        }
+    let Some((mut ids, firsts)) = read.0? else {
+        return Ok(PrefetchRun::THREW);
     };
     scope.note_handles(firsts.iter().copied());
     // Without a database, `GetBioseqHandles` asks NCBI's servers for a first id that no Bioseq

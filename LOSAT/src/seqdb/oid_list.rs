@@ -15,8 +15,8 @@ use super::{SeqDbAssert, SeqDbError};
 // `CMemoryFileMap` throws this text for a path that is not an existing file (a directory has the
 // length -1, ncbifile.cpp:5886-5890), and `CSeqDBFileMemMap::Init` makes it the message of a
 // `CSeqDBException` of the code `eMemoryMappingFailure` (`SeqDbError::MemoryMap`). On Windows its
-// constructor first writes every `\` of the name as `/` (`NStr::ReplaceInPlace(m_FileName, "\\", "/")`,
-// 5735-5738), so the message has no `\` there (NCBI's win64 BLAST+ 2.17.0, 2026-12-27:
+// constructor first writes every `\` of the name as `/` (5735-5738), so the message has no `\`
+// there (NCBI's win64 BLAST+ 2.17.0, 2026-12-27:
 // `'C:/.../db_search/taxfilter//losat-oidlist-fixture-missing/none.msk'`).
 /// The message of NCBI's error for a file it maps that is not a file: an OID list file, or the
 /// GI-mask data file of a volume that is not found, which NCBI maps by the empty name

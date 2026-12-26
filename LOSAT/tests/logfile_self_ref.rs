@@ -3262,6 +3262,205 @@ fn a_logfile_of_a_run_that_its_configuration_load_ends_is_the_run_s_log() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// The names in `dir`, sorted.
+fn dir_names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+// Row D35-ARGSTOP (NCBI 2.17.0): a search that stops at an error of its options before it reads
+// the files that they name (S1: `blastn -window_masker_taxid` with a taxid list reads the excluded
+// `-no_taxid_expansion`; S3: an `-outfmt` out of range) reads none of them, so a -logfile that
+// names one is the run's log: made where it is not there, opened to append where it is (the query
+// here; WQA DECISIONS 269 (4)); NCBI's exit status, nothing on the standard output, nothing else
+// made. NCBI's error goes where the program's run messages go
+// (`ncbi_environment::run_messages_follow_log`; NCBI BLAST+ 2.17.0, line RG `E/SURVEY_E1.md` and
+// line WQA-LOG's probe of these command lines, 2026-12-24): BLASTN writes it on the standard error
+// (the frozen bytes of the case `winmask_blastn` with these arguments) and leaves the log as it
+// was; TBLASTX writes it into the log, after what the file held (the frozen bytes of the
+// `strategy` case `tblastx.sub.f99.out`), and nothing on the standard error.
+#[test]
+fn a_logfile_of_a_search_that_stops_at_its_options_is_the_run_s_log() {
+    let dir = fresh_dir("d35-argstop");
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let tfn = tests.join("db_search/taxfilter/tfn");
+    let frozen = |case: &str| {
+        temp_support::expected_losat_bytes(
+            fs::read(tests.join(format!("fixtures/{case}.err"))).unwrap(),
+        )
+    };
+    let query = tests.join("db_search/taxfilter/q.fna");
+    let window_masker: &[&str] = &["-taxids", "9606", "-window_masker_taxid", "562"];
+    let nothing: &[u8] = b"";
+    for (program, case, options, outfmt, rc, into_log) in [
+        (
+            "blastn",
+            "winmask_blastn/taxlist_taxids",
+            window_masker,
+            "6",
+            1,
+            false,
+        ),
+        (
+            "blastn",
+            "winmask_blastn/taxlist_bad_outfmt_first",
+            window_masker,
+            "99",
+            255,
+            false,
+        ),
+        (
+            "tblastx",
+            "strategy/tblastx.sub.f99.out",
+            &[][..],
+            "99",
+            255,
+            true,
+        ),
+    ] {
+        let error = frozen(case);
+        let (in_log, on_stderr) = if into_log {
+            (&error[..], nothing)
+        } else {
+            (nothing, &error[..])
+        };
+        for (log, there) in [
+            ("taxonomy4blast.sqlite3", false),
+            ("taxdb.bti", false),
+            ("q.fna", true),
+        ] {
+            fs::copy(&query, dir.join("q.fna")).unwrap();
+            let before = if there {
+                fs::read(dir.join(log)).unwrap()
+            } else {
+                Vec::new()
+            };
+            let mut args = vec![program, "-query", "q.fna", "-db", tfn.to_str().unwrap()];
+            args.extend_from_slice(options);
+            args.extend_from_slice(&["-outfmt", outfmt, "-logfile", log]);
+            let out = run_in(&dir, &args, &[]);
+            let label = format!("{case} -logfile {log}");
+            assert_eq!(
+                (
+                    out.status.code(),
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                ),
+                (Some(rc), "".into(), String::from_utf8_lossy(on_stderr)),
+                "{label}"
+            );
+            let mut expected = before;
+            expected.extend_from_slice(in_log);
+            assert_eq!(
+                String::from_utf8_lossy(&fs::read(dir.join(log)).unwrap()),
+                String::from_utf8_lossy(&expected),
+                "{label}"
+            );
+            let mut names = vec![log.to_string(), "q.fna".to_string()];
+            names.sort();
+            names.dedup();
+            assert_eq!(dir_names(&dir), names, "{label}");
+            if !there {
+                fs::remove_file(dir.join(log)).unwrap();
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// Row D35-ORD0 (NCBI 2.17.0, I-D35f): `blastdbcmd` on a version 4 volume stops at the lookup of
+// `gnl|BL_ORD_ID|0` (`CObject_id::GetId()`, rc 1) before it writes a sequence where the id comes
+// first or the batch is looked up whole (`-entry_batch` without `-get_dups`), and opens no
+// `taxdb.bti`: a -logfile of that name is the run's log, with NCBI's error in LOSAT's words. The
+// batch file, which the run reads, is still refused.
+#[test]
+fn a_logfile_of_blastdbcmd_stopped_at_ordinal_id_zero_is_the_run_s_log() {
+    let dir = fresh_dir("d35-ord0");
+    let g4 = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist/g4");
+    let g4 = g4.to_str().unwrap();
+    let ord0 = "gnl|BL_ORD_ID|0";
+    let want = "Error: [blastdbcmd] Invalid choice selection: NCBI-General::Object-id.str \
+                (expected id)\n";
+    let rows: [(String, &[&str]); 4] = [
+        (format!("{ord0}\nP20106\n"), &["-entry_batch", "ids.txt"]),
+        (format!("P20106\n{ord0}\n"), &["-entry_batch", "ids.txt"]),
+        (
+            format!("{ord0}\nP20106\n"),
+            &["-entry_batch", "ids.txt", "-get_dups"],
+        ),
+        (String::new(), &["-entry", "gnl|BL_ORD_ID|0,P20106"]),
+    ];
+    for (ids, options) in rows {
+        fs::write(dir.join("ids.txt"), &ids).unwrap();
+        let args = [
+            &["blastdbcmd", "-db", g4][..],
+            options,
+            &["-logfile", "taxdb.bti"],
+        ]
+        .concat();
+        let out = run_in(&dir, &args, &[]);
+        assert_eq!(
+            (
+                out.status.code(),
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+            (Some(1), "".into(), "".into()),
+            "{args:?}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&fs::read(dir.join("taxdb.bti")).unwrap()),
+            want,
+            "{args:?}"
+        );
+        assert_eq!(dir_names(&dir), ["ids.txt", "taxdb.bti"], "{args:?}");
+        fs::remove_file(dir.join("taxdb.bti")).unwrap();
+    }
+    fs::write(dir.join("ids.txt"), format!("{ord0}\nP20106\n")).unwrap();
+    let batch = dir.join("ids.txt");
+    let before = snapshot(&batch);
+    let out = run_in(
+        &dir,
+        &[
+            "blastdbcmd",
+            "-db",
+            g4,
+            "-entry_batch",
+            "ids.txt",
+            "-logfile",
+            "ids.txt",
+        ],
+        &[],
+    );
+    assert_refused_and_unchanged(&out, &[(&batch, &before)], "-logfile ids.txt");
+    // Review r1 M-1 of PR #2317: with `-get_dups` a line whose format names a mask algorithm that
+    // g4 lacks is skipped before its id is looked up ("Invalid filtering algorithm ID: 7", then
+    // "Skipped gnl|BL_ORD_ID|0"; blastdbcmd.cpp:456-460), so the run goes on and writes P10102.1,
+    // whose names open `taxdb.bti`: that -logfile is refused.
+    fs::write(dir.join("ids.txt"), format!("{ord0} 7\nP10102.1\n")).unwrap();
+    let out = run_in(
+        &dir,
+        &[
+            "blastdbcmd",
+            "-db",
+            g4,
+            "-entry_batch",
+            "ids.txt",
+            "-get_dups",
+            "-logfile",
+            "taxdb.bti",
+        ],
+        &[],
+    );
+    assert_refused_and_unchanged(&out, &[], "-get_dups, a skipped line: -logfile taxdb.bti");
+    assert_eq!(dir_names(&dir), ["ids.txt"], "-get_dups, a skipped line");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A small program of the system that, run with these arguments and given these bytes on its
 /// standard input, writes `running` on its standard output and then waits until its standard input
 /// closes. A copy of it is the running executable of

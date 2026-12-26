@@ -5,8 +5,8 @@
 //! failed to write output`, status 6 (Owner decisions RGCUT-1, 2026-12-04, Q-RGCUT=A, and
 //! 「失敗時は exit 6 に直す」, 2026-12-05, Q-WQA3=A). LOSAT saves each file at
 //! the same point among the report's writes (`algorithm::psiblast::pssm_save`), so a PSSM file that is
-//! also a report stream gets NCBI's bytes. The runs need Linux's `/dev/full` (every write fails with
-//! ENOSPC) and `/dev/stdout`.
+//! also a report stream gets NCBI's bytes. Most runs need Linux's `/dev/full` (every write fails with
+//! ENOSPC) or its `/dev/stdout`; the PSSM that goes into the run's own pipe is tested on every Unix.
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:319-321
 
@@ -539,6 +539,39 @@ fn a_pssm_file_that_is_a_report_stream_gets_the_pssm_where_ncbi_saves_it() {
     let output = run(&["-out_pssm", path(&same), "-out", path(&same)], None);
     assert!(output.is_empty());
     assert!(std::fs::read(&same).unwrap() == asn);
+}
+
+// NCBI 2.17.0: `-out_pssm /dev/stdout` with the standard output a pipe writes the PSSM into that pipe
+// (Linux). macOS gives the name another device and inode than the pipe's own
+// (`algorithm::psiblast::pssm::descriptor_metadata`), and LOSAT refused it there as a named pipe. The
+// report goes to a file, so the pipe holds the PSSM alone.
+#[cfg(unix)]
+#[test]
+fn a_pssm_file_that_names_the_runs_own_pipe_goes_into_it() {
+    let (_base, dir, home) = scratch("own_pipe");
+    let report = dir.join("report");
+    let run = |pssm: &str| {
+        let output = losat_psiblast(&home)
+            .args(["-query", "tests/fasta/psiblast/q1b_gi.faa"])
+            .args(["-subject", "tests/fasta/psiblast/q1_subj_ids.faa"])
+            .args(["-num_threads", "1", "-save_pssm_after_last_round"])
+            .args(["-outfmt", "6", "-out", path(&report)])
+            .args(["-out_pssm", pssm])
+            .output()
+            .expect("run LOSAT CLI");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{pssm}: {error}");
+        assert!(error.is_empty(), "{pssm}: {error}");
+        (output.stdout, std::fs::read(&report).unwrap())
+    };
+    let file = dir.join("p.asn");
+    let (stdout, table) = run(path(&file));
+    assert!(stdout.is_empty());
+    let pssm = std::fs::read(&file).unwrap();
+    assert!(!pssm.is_empty() && !table.is_empty());
+    for name in ["/dev/stdout", "/dev/fd/1"] {
+        assert!(run(name) == (pssm.clone(), table.clone()), "{name}");
+    }
 }
 
 // NCBI 2.17.0 (the same run with -outfmt 5, -out_pssm or

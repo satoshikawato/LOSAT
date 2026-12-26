@@ -2153,22 +2153,12 @@ pub(super) fn prefetch_reported_subjects(
                             // A report that ends the run makes no PSSM; a held one makes it before
                             // the next query's arrival, where it ends the run
                             // (`HitLoads::passes`).
-                            if pssm_made && hit_loads.passes(query) {
-                                let texts = titles.pssm_load_texts(database, pssm_reads, query)?;
-                                if texts.iter().any(|(_, text)| !text.is_empty()) {
-                                    for (_, text) in &texts {
-                                        first_pssm_texts.extend_from_slice(text);
-                                    }
-                                    if let Some(files) = psiblast_pssms.as_mut() {
-                                        files.read_messages(query).add_load_texts(texts);
-                                    } else if let Some(io) = reports.psi_round {
-                                        let mut outcome =
-                                            io.outcome.lock().expect("the round's outcome");
-                                        if let Some(outcome) = outcome.as_mut() {
-                                            outcome.next_warnings.add_load_texts(texts);
-                                        }
-                                    }
+                            let texts = query_pssm_texts(prep, hit_loads, query)?;
+                            if !texts.is_empty() {
+                                for (_, text) in &texts {
+                                    first_pssm_texts.extend_from_slice(text);
                                 }
+                                add_pssm_warnings(reports, psiblast_pssms, query, texts);
                             }
                         }
                     }
@@ -2837,14 +2827,51 @@ fn other_answer_prefetch_posts(
                 }
             }
             // The query's PSSM reads after its report, as the call's.
-            if pssm_loads && walk.passes(query) {
-                for (_, text) in titles.pssm_load_texts(database, prep.pssm_reads, query)? {
-                    pssm_texts.extend_from_slice(&text);
-                }
+            for (_, text) in query_pssm_texts(prep, walk, query)? {
+                pssm_texts.extend_from_slice(&text);
             }
         }
     }
     Ok((posts, pssm_texts))
+}
+
+/// The texts of the loads of the PSSM that psiblast makes after query `query`'s report, in the run
+/// whose reports load as `walk` does (`ListedTitles::pssm_load_texts`, in the run's state of the
+/// lookups); none where the run ends before it or no load writes a text.
+fn query_pssm_texts(
+    prep: &ReportPrep<'_, '_>,
+    walk: &crate::report::db_subject::HitLoads,
+    query: usize,
+) -> Result<Vec<(u32, Vec<u8>)>> {
+    let (Some(titles), Some(database)) = (prep.listed_titles.as_ref(), prep.database) else {
+        return Ok(Vec::new());
+    };
+    if !prep.pssm_making.made || !walk.passes(query) {
+        return Ok(Vec::new());
+    }
+    let mut texts = titles.pssm_load_texts(database, prep.pssm_reads, query)?;
+    if texts.iter().all(|(_, text)| text.is_empty()) {
+        texts.clear();
+    }
+    Ok(texts)
+}
+
+/// Gives the texts of query `query`'s PSSM loads (`query_pssm_texts` of the call's own reads) to
+/// the PSSM's warnings: the PSSM files' or the round's next PSSM's.
+fn add_pssm_warnings(
+    reports: &BlastpReports<'_>,
+    files: &mut Option<PssmFiles>,
+    query: usize,
+    texts: Vec<(u32, Vec<u8>)>,
+) {
+    if let Some(files) = files.as_mut() {
+        files.read_messages(query).add_load_texts(texts);
+    } else if let Some(io) = reports.psi_round {
+        let mut outcome = io.outcome.lock().expect("the round's outcome");
+        if let Some(outcome) = outcome.as_mut() {
+            outcome.next_warnings.add_load_texts(texts);
+        }
+    }
 }
 
 /// The posts of the prefetch of the batch `span` that the run alone of the formats of another

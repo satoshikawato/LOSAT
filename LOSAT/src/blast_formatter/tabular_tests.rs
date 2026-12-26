@@ -2895,3 +2895,99 @@ fn display_asks_only_where_a_definition_line_id_asks_the_handles() {
     ])));
     assert!(!display_asks(&SubjectSource::Bioseq(0)));
 }
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1706-1714
+/// Without the prefetch the text of a handle that the report reads first answers for its other
+/// texts, held or not, in the queries after it too (`Subjects::unheld_at_reads`), whatever the
+/// archive's order and the ids of the hits that the report does not read (review 14 of PR #2182,
+/// H1 and M2, archives in/d75_u1.asn and in/d75_uqn.asn to in/d75_uqj.asn; the database
+/// in/db/d75_lc holds `lcl|AbC1`, not `lcl|abc1`).
+#[test]
+fn the_first_text_that_the_report_reads_answers_for_its_handle() {
+    use crate::report::archive::read::options::{BuiltOptions, EProgram, SeqRange};
+    use crate::seqdb::{SearchPath, SeqDb, SeqType};
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/blast_formatter/in/db");
+    let name = root.join("d75_lc").to_str().unwrap().as_bytes().to_vec();
+    let search = SearchPath::new(&root, None, None);
+    let db = SeqDb::open_in(&name, SeqType::Nucleotide, &search).unwrap();
+    let options = BuiltOptions {
+        program: EProgram::Blastn,
+        setters: Vec::new(),
+        entrez_query: None,
+        first_db_seq: None,
+        final_db_seq: None,
+        gi_list: None,
+        negative_gi_list: None,
+        taxid_list: None,
+        negative_taxid_list: None,
+        db_filtering_algorithm_id: None,
+        db_filtering_algorithm_key: None,
+        subject_masking_type: None,
+        query_masks: None,
+        query_range: SeqRange::EMPTY,
+    };
+    let inputs = ObjectInputs {
+        settings: &ApplicationSettings::default(),
+        options: &options,
+        believe: false,
+        choice: &FormatChoice {
+            number: 1,
+            spec: Vec::new(),
+            delimiter: Vec::new(),
+        },
+        formatter: &FormatterOptions::of(&options),
+        matrix_name: None,
+        hitlist: 500,
+        database: Some((&name, &db)),
+        taxdb: &TaxdbRun::default(),
+        loaders: &LoaderRun::default(),
+        iteration: Ok(None),
+        subject_index: &std::cell::Cell::new(0),
+        seq_ids: SeqIdsRead::ANY,
+        seq_loc_list: false,
+    };
+    let mut scope = ScopeBioseqs::new(&[], &[], ScopeIndex::default(), inputs.loaders, false);
+    assert!(!prefetches(&mut scope, Some(0), &[]));
+    let local = |text: &str| ParsedSeqId::Local(ObjectId::Str(text.as_bytes().to_vec()));
+    let (absent, held) = (local("abc1"), local("AbC1"));
+
+    // Neither text is in a hit that the report looks up at the plan (`by_handle` stays empty).
+    for (reads, unheld) in [
+        ([&absent, &held], &[&absent, &held][..]),
+        ([&held, &absent], &[]),
+    ] {
+        let mut subjects = Subjects::default();
+        for id in [&held, &absent] {
+            subjects.index_unread(&inputs, &scope, id).unwrap();
+        }
+        assert!(subjects.by_handle.is_empty() && subjects.other_texts.is_empty());
+        let found = subjects.unheld_at_reads((&inputs, &scope), reads.to_vec());
+        let unheld: FxHashSet<&ParsedSeqId> = unheld.iter().copied().collect();
+        assert_eq!(found, unheld, "{reads:?}");
+        // The queries after it keep the answer.
+        for id in reads {
+            let later = subjects.unheld_at_reads((&inputs, &scope), vec![id]);
+            assert_eq!(later.contains(id), !unheld.is_empty(), "{reads:?} {id:?}");
+        }
+    }
+
+    // An id of an earlier query that the report did not read answers for none.
+    let mut subjects = Subjects::default();
+    subjects.index_unread(&inputs, &scope, &held).unwrap();
+    assert!(subjects
+        .unheld_at_reads((&inputs, &scope), Vec::new())
+        .is_empty());
+    subjects.index_unread(&inputs, &scope, &absent).unwrap();
+    let found = subjects.unheld_at_reads((&inputs, &scope), vec![&absent]);
+    assert!(found.contains(&absent));
+
+    // A text that the other one answered at the plan, and that the sort puts first: its own.
+    let mut subjects = Subjects::default();
+    for id in [&held, &absent] {
+        subjects.index_of(&inputs, &scope, id).unwrap();
+    }
+    assert!(!subjects.finds_no_bioseq(&absent) && subjects.other_texts.contains(&absent));
+    let found = subjects.unheld_at_reads((&inputs, &scope), vec![&absent, &held]);
+    assert_eq!(found.len(), 2);
+}

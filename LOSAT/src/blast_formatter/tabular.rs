@@ -3286,6 +3286,9 @@ pub(super) struct Subjects<'db> {
     by_handle: FxHashMap<FoundKey, usize>,
     /// The ids that another text of their handle answered (`handle_answer`).
     other_texts: FxHashSet<ParsedSeqId>,
+    /// Whether a sequence holds the text of each handle that a report without the prefetch read
+    /// first, in the order of its sort (`unheld_at_reads`).
+    first_reads: FxHashMap<FoundKey, bool>,
     /// The subject index of each sequence (`SubjectSource::sequence`).
     by_sequence: FxHashMap<ScopeSequence, usize>,
     /// Index in `keys` of the most recently matched subject id (consecutive HSPs of one subject).
@@ -3695,66 +3698,46 @@ impl<'db> Subjects<'db> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1706-1714
-    /// In a report without the prefetch (`OwnHandleFinds::at_reads`), the ids of a query's reads
-    /// (`reads`, in the order of the report) that no sequence holds: of a handle that the object
-    /// names by several texts (`text_key`), all by the answer of the text read first. A text of
-    /// the queries before (`earlier`) that a sequence holds counts as read first: LOSAT does not
-    /// know which of their hits the report read. `None` where no text answered for another: each
-    /// id then has its own answer (`finds_no_bioseq`).
-    pub(super) fn unheld_at_reads(
+    /// In a report without the prefetch (`OwnHandleFinds::at_reads`), of a query's subject ids
+    /// `reads`, found before and in the order in which the report reads them, those that no
+    /// sequence holds: each by the answer, held or not, of the text of its handle (`text_key`)
+    /// that the report read first, in this query or in one asked before (`first_reads`).
+    pub(super) fn unheld_at_reads<'a>(
         &mut self,
         (inputs, scope): (&ObjectInputs<'db>, &ScopeBioseqs<'_, '_>),
-        earlier: impl Iterator<Item = ParsedSeqId>,
-        reads: impl FnOnce() -> Vec<ParsedSeqId>,
-    ) -> Option<FxHashSet<ParsedSeqId>> {
-        if self.other_texts.is_empty() {
-            return None;
-        }
-        // Whether a sequence holds each id by its own text, and each handle by the first text.
-        let mut own: FxHashMap<ParsedSeqId, bool> = FxHashMap::default();
-        let mut handles: FxHashMap<FoundKey, bool> = FxHashMap::default();
-        for id in earlier {
-            if let Some(key) = Self::text_key(inputs, &id) {
-                if self.held_by_own_text((inputs, scope), &mut own, &id) {
-                    handles.insert(key, true);
+        reads: Vec<&'a ParsedSeqId>,
+    ) -> FxHashSet<&'a ParsedSeqId> {
+        reads
+            .into_iter()
+            .filter(|&id| {
+                let key = Self::text_key(inputs, id);
+                if let Some(&held) = key.as_ref().and_then(|key| self.first_reads.get(key)) {
+                    return !held;
                 }
-            }
-        }
-        let mut unheld = FxHashSet::default();
-        for id in reads() {
-            let own_held = self.held_by_own_text((inputs, scope), &mut own, &id);
-            let held = match Self::text_key(inputs, &id) {
-                Some(key) => *handles.entry(key).or_insert(own_held),
-                None => own_held,
-            };
-            if !held {
-                unheld.insert(id);
-            }
-        }
-        Some(unheld)
+                let held = self.held_by_own_text((inputs, scope), id);
+                if let Some(key) = key {
+                    self.first_reads.insert(key, held);
+                }
+                !held
+            })
+            .collect()
     }
 
-    /// Whether a sequence holds the Seq-align subject id `id`, found before, by its own text,
-    /// asked once for each id (`own`): of an id that another text of its handle answered
-    /// (`other_texts`) by a lookup of its own, held where that is refused.
+    /// Whether a sequence holds the Seq-align subject id `id`, found before, by its own text: of
+    /// an id that another text of its handle answered (`other_texts`) by a lookup of its own,
+    /// held where that is refused.
     fn held_by_own_text(
         &mut self,
         (inputs, scope): (&ObjectInputs<'db>, &ScopeBioseqs<'_, '_>),
-        own: &mut FxHashMap<ParsedSeqId, bool>,
         id: &ParsedSeqId,
     ) -> bool {
         if !self.other_texts.contains(id) {
             return !self.finds_no_bioseq(id);
         }
-        if let Some(&held) = own.get(id) {
-            return held;
-        }
         let found = inputs
             .loaders
             .unregistered(|| self.source_of(inputs, scope, id));
-        let held = !matches!(found, Ok((SubjectSource::NoBioseq(_), _)));
-        own.insert(id.clone(), held);
-        held
+        !matches!(found, Ok((SubjectSource::NoBioseq(_), _)))
     }
 
     /// Whether one subject that a sequence holds is in two of a query's hits (`runs`, their first

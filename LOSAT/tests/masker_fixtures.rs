@@ -2316,13 +2316,22 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         name: "d75_jh2_1sh1d1a1_np",
         kind: "NotCovered",
         ncbi_status: 0,
-        ncbi_err: "",
+        ncbi_err: "Examining 5 or more matches",
         losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
     },
     // Without the prefetch the id that the sort puts first is held, and so is the other text.
     RefusedRow {
         program: "blast_formatter",
         name: "d75_u1r_1sh1d0a2_np",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Examining 5 or more matches",
+        losat_err: "two hits of matching subject ids that the sort",
+    },
+    // The same, held by the text that the query before read.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_uqh_1sh1d0a2_np",
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "Examining 5 or more matches",

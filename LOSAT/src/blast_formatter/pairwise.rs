@@ -44,7 +44,7 @@ use crate::config::ScoringMatrix;
 use crate::core::subject_pos::{AlignRow, WidePositions};
 use crate::report::archive::read::options::EProgram;
 use crate::report::archive::read::queries::seq_vector::SeqMap;
-use crate::report::archive::read::request::{Bioseq, Queries, Request};
+use crate::report::archive::read::request::Request;
 use crate::report::archive::read::results::{MaskRange, Results};
 use crate::report::archive::read::Stop;
 use crate::report::db_subject::{rank_joins_in_hit, HitLoad, HitLoads, ParsedSubject};
@@ -1450,7 +1450,7 @@ pub(super) fn print_object(
         let (held_in_hits, refusal) = hits_as_shown(
             hits_shown,
             (&mut subjects, inputs, &scope),
-            (sort_inputs, &planned[..]),
+            sort_inputs,
             how,
         );
         // As every error of the plan: the deferred tables before it first (NCBI's table of
@@ -3109,8 +3109,9 @@ fn write_query_range(
 /// Without the prefetch (`OwnHandleFinds::at_reads`) a subject in two hits is refused
 /// also where the report does not show both (row `d75_jh2_1sh1d1a1_np`): the hit that is not
 /// shown is not looked up, and another id may find another Bioseq for the one that is. There the
-/// join test asks what holds an id in the order of the sort, after the queries `planned` before
-/// (`Subjects::unheld_at_reads`; rows `d75_u1_1sh1d0a2_np` to `d75_u2_1sh1d0a2_np`).
+/// join test asks what holds an id in the order of the reads (`sorted_reads`), after those of the
+/// queries before, so each query's reads are noted, whether its hits join or not
+/// (`Subjects::unheld_at_reads`; rows `d75_u1_1sh1d0a2_np` to `d75_uqj_1sh1d0a2_np`).
 fn hits_as_shown<'db>(
     (runs, run_ids, joined): (&[u32], &[&ParsedSeqId], &JoinedBioseqs<'_>),
     (subjects, object, scope): (
@@ -3118,7 +3119,7 @@ fn hits_as_shown<'db>(
         &ObjectInputs<'db>,
         &ScopeBioseqs<'_, '_>,
     ),
-    (inputs, planned): (SortInputs<'_, '_>, &[PlannedQuery<'_>]),
+    inputs: SortInputs<'_, '_>,
     ((view, ids_shared, described), query_length, formatting): (
         (PairwiseView, bool, usize),
         i64,
@@ -3130,30 +3131,23 @@ fn hits_as_shown<'db>(
     let views = (view, inputs.sort);
     let hits = (runs, joined);
     let at_reads = scope.own_finds.at_reads;
-    let unheld = (at_reads && anchored && ids_shared && inputs.sort.sorts())
-        .then(|| {
-            let subject_id = |align: &ReadAlign<'_>| align.seq_id(1).ok().cloned();
-            subjects.unheld_at_reads(
-                (object, scope),
-                planned
-                    .iter()
-                    .flat_map(|query| &query.aligns)
-                    .filter_map(subject_id),
-                || {
-                    let order = sorted_order(inputs).unwrap_or_default();
-                    let reads = order.into_iter().flatten();
-                    reads
-                        .filter_map(|at| subject_id(&inputs.aligns[at]))
-                        .collect()
-                },
-            )
-        })
-        .flatten();
+    // Sorted once, where a use below asks for it.
+    let sorted_groups = std::cell::OnceCell::new();
+    let groups = || {
+        let groups = sorted_groups.get_or_init(|| sorted_order(inputs));
+        groups.as_deref()
+    };
+    let unheld = (at_reads && anchored && inputs.sort.sorts() && object.database.is_some())
+        .then(groups)
+        .flatten()
+        .map(|groups| {
+            subjects.unheld_at_reads((object, scope), sorted_reads(groups, inputs, shown))
+        });
     let subjects = &*subjects;
     let sorted = || {
-        let groups = sorted_order(inputs)?;
+        let groups = groups()?;
         let join = ids_shared
-            && sorted_join_shows(&groups, inputs, (shown, query_length), |id| {
+            && sorted_join_shows(groups, inputs, (shown, query_length), |id| {
                 !anchored
                     || match &unheld {
                         Some(unheld) => !unheld.contains(id),
@@ -7014,6 +7008,46 @@ fn sorted_order(inputs: SortInputs<'_, '_>) -> Option<Vec<Vec<usize>>> {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3118
+/// Of each hit but the last of `groups` (the `sorted_order` of `inputs`), whether NCBI joins the
+/// next to it: the last Seq-align of the one and the first of the other have subject ids that
+/// match (`CSeq_id::Match`).
+fn sorted_joins(groups: &[Vec<usize>], inputs: SortInputs<'_, '_>) -> Vec<bool> {
+    let subject_id = |at: usize| inputs.aligns[at].seq_id(1).ok();
+    groups
+        .windows(2)
+        .map(|pair| {
+            let last = pair[0].last().and_then(|&at| subject_id(at));
+            let first = pair[1].first().and_then(|&at| subject_id(at));
+            matches!((last, first), (Some(last), Some(first)) if compare(last, first) == Sic::Yes)
+        })
+        .collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1530
+/// The subject ids of one query that NCBI's report looks up under a sort, in the order of its
+/// reads: the description table's, the first of each of its `described` hits, then every one of
+/// the `num_alignments` hits of the alignments, both of `groups` as NCBI joins them
+/// (`sorted_joins`; `ReadHits::reads` counts the hits before the join).
+fn sorted_reads<'a>(
+    groups: &'a [Vec<usize>],
+    inputs: SortInputs<'a, '_>,
+    (described, num_alignments): (usize, usize),
+) -> Vec<&'a ParsedSeqId> {
+    let joins = sorted_joins(groups, inputs);
+    // The first of `groups` in each hit.
+    let starts: Vec<usize> = (0..groups.len())
+        .filter(|&at| at == 0 || !joins[at - 1])
+        .collect();
+    let aligned = starts.get(num_alignments).copied().unwrap_or(groups.len());
+    let table = starts.into_iter().take(described);
+    let table = table.filter_map(|at| groups[at].first());
+    table
+        .chain(groups[..aligned].iter().flatten())
+        .filter_map(|&at| inputs.aligns[at].seq_id(1).ok())
+        .collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3118
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
 /// Under `-sorthits` or `-sorthsps`, whether NCBI's description table and alignments join two of
 /// one query's hits after the sort (`groups`, the `sorted_order` of `inputs`) where the report
@@ -7034,14 +7068,7 @@ fn sorted_join_shows(
     aligned: impl Fn(&ParsedSeqId) -> bool,
 ) -> bool {
     let subject_id = |at: usize| inputs.aligns[at].seq_id(1).ok();
-    let joins: Vec<bool> = groups
-        .windows(2)
-        .map(|pair| {
-            let last = pair[0].last().and_then(|&at| subject_id(at));
-            let first = pair[1].first().and_then(|&at| subject_id(at));
-            matches!((last, first), (Some(last), Some(first)) if compare(last, first) == Sic::Yes)
-        })
-        .collect();
+    let joins = sorted_joins(groups, inputs);
     if let Some(line) = described.checked_sub(1) {
         let joined = joins.iter().skip(line).take_while(|&&joins| joins).count();
         if joins.iter().take(line).any(|&joins| joins)

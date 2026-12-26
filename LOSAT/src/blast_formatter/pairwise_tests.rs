@@ -1627,6 +1627,48 @@ fn sorted_read_hits_compare_the_seq_scores_that_the_sort_compares() {
     }
 }
 
+/// Under a sort the report reads the first Seq-align of each hit of the table, then every one of
+/// the hits of the alignments, where two hits of matching ids that the sort puts next to each
+/// other count as one (`sorted_reads`): `lcl|other` is read with two alignments, though it is the
+/// third hit (review 14 of PR #2182, M2, archive in/d75_uqj.asn).
+#[test]
+fn the_reads_of_a_sort_count_joined_hits_as_one() {
+    use crate::report::serial::asn_types::{table::named, view::V};
+    use crate::seqid::model::ObjectId;
+    let values = ["abc1", "other", "AbC1", "last"].map(|id| identity_align(id, 9, (None, false)));
+    let set: Vec<_> = values
+        .iter()
+        .map(|value| V::new(named::SEQ_ALIGN, value))
+        .collect();
+    let aligns = crate::report::serial::seqalign_read::read_set(&set, false);
+    let inputs = SortInputs {
+        aligns: &aligns,
+        s_idxs: &[0, 1, 2, 3],
+        failed: &SortFailures::default(),
+        sort: crate::report::hit_sort::ReportSort {
+            hits: Some(1),
+            hsps: None,
+        },
+        tblastx: false,
+    };
+    let groups = [vec![0], vec![2], vec![1], vec![3]];
+    assert_eq!(sorted_joins(&groups, inputs), [true, false, false]);
+    for (shown, read) in [
+        ((0, 1), &["abc1", "AbC1"][..]),
+        ((0, 0), &[]),
+        ((0, 2), &["abc1", "AbC1", "other"]),
+        ((3, 0), &["abc1", "other", "last"]),
+        ((1, 9), &["abc1", "abc1", "AbC1", "other", "last"]),
+    ] {
+        let read: Vec<_> = read
+            .iter()
+            .map(|id| ParsedSeqId::Local(ObjectId::Str(id.as_bytes().to_vec())))
+            .collect();
+        let read: Vec<_> = read.iter().collect();
+        assert_eq!(sorted_reads(&groups, inputs, shown), read, "{shown:?}");
+    }
+}
+
 // Without the prefetch, a hit that NCBI's report never reads is not looked up, whatever its
 // Seq-aligns hold (review r9m H1): s2's scores do not read, but under `-sorthsps 1` the sort
 // compares none of its one HSP's values and the report reads s1 alone (`shown` 1). Where the sort

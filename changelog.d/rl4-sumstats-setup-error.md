@@ -9,3 +9,6 @@
 - `psiblast` and `deltablast` over a database without its `.psq` file: the error of the database's
   numbers, or of the PHI-BLAST pattern, comes before the error of the missing file, as in NCBI
   BLAST+.
+- `psiblast -phi_pattern` with gap costs or a matrix without PHI-BLAST statistics no longer adds
+  `Filtering resulted in an empty database.` to a query's message where a list (`-seqidlist`) or an
+  alias file's `NSEQ 0` leaves no sequence, as in NCBI BLAST+, which does not search there.

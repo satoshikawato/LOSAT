@@ -1437,7 +1437,7 @@ struct RecordTitle<'a> {
     title: &'a [u8],
     bioseq: Option<&'a super::defline::BioseqTitles>,
     /// Whether the alignment heading has the record's line
-    /// (`ParsedSubject::record_heading_shown`).
+    /// (`ParsedSubject::heading_shown`).
     headed: bool,
 }
 
@@ -1449,7 +1449,7 @@ impl<'a> RecordTitle<'a> {
         RecordTitle {
             title,
             bioseq: record.and_then(crate::report::db_subject::ParsedSubject::bioseq_titles),
-            headed: titled_record(parsed, s_idx).is_none_or(|record| record.record_heading_shown()),
+            headed: titled_record(parsed, s_idx).is_none_or(|record| record.heading_shown(true)),
         }
     }
 
@@ -1497,11 +1497,17 @@ impl SubjectHeading<'_> {
     /// id links read it, `html_ids::id_url`; NCBI's line in place of each alignment), else one.
     fn starts(self, protein: bool, html_throws: bool) -> super::x_pairwise_par::HeadingStarts {
         use super::x_pairwise_par::HeadingStarts;
+        // A heading without a line makes neither a title nor a link.
+        let links = match self {
+            SubjectHeading::Record(record) => record.headed,
+            SubjectHeading::Database(DatabaseHeading::Parsed(subject, every_line)) => {
+                subject.heading_shown(every_line)
+            }
+            SubjectHeading::Database(_) => true,
+        };
         let throws = match self {
-            // Without its line the heading makes neither a title nor a link.
-            SubjectHeading::Record(record) if !record.headed => false,
             SubjectHeading::Database(DatabaseHeading::Skipped(_)) => return HeadingStarts::Never,
-            _ if html_throws => true,
+            _ if html_throws && links => true,
             SubjectHeading::Database(heading) => {
                 matches!(heading.skipped_id(protein, None), Ok(Some(_)))
             }

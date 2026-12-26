@@ -7469,10 +7469,10 @@ impl ParsedSubject {
         self.listed_by == ListedBy::Description || self.list_names(defline)
     }
 
-    /// Whether the outfmt 0 alignment heading of a record shown by its title (`shown_as_record`)
-    /// has its line: not where the list of the hit (`under_hit_lists`) leaves it out.
-    pub(crate) fn record_heading_shown(&self) -> bool {
-        self.listed_by == ListedBy::Database
+    /// Whether the outfmt 0 alignment heading (`heading`, with `every_line`; a record shown by its
+    /// title, `shown_as_record`: true) has a line: not where the list leaves all of them out.
+    pub(crate) fn heading_shown(&self, every_line: bool) -> bool {
+        self.lists_every_line(every_line)
             || (self.set.deflines.iter()).any(|defline| self.heading_shows(defline))
     }
 

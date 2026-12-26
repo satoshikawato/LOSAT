@@ -2572,9 +2572,19 @@ fn the_heading_of_a_subject_n_record_asks_the_hits_list() {
             SubjectHeading::Record(RecordTitle::of(b"s1 subject one", &parsed, 0))
                 .starts(false, throws)
         };
-        let headed = parsed[0].as_ref().unwrap().record_heading_shown();
+        let subject = parsed[0].as_ref().unwrap();
+        let headed = subject.heading_shown(true);
         assert!(matches!(starts(false), HeadingStarts::Once));
         assert_eq!(matches!(starts(true), HeadingStarts::EachAlignment), headed);
+        // The heading of a subject with other ids counts by the same rule.
+        for every_line in [false, true] {
+            let starts = |throws| {
+                SubjectHeading::Database(DatabaseHeading::Parsed(subject, every_line))
+                    .starts(false, throws)
+            };
+            assert!(matches!(starts(false), HeadingStarts::Once));
+            assert_eq!(matches!(starts(true), HeadingStarts::EachAlignment), headed);
+        }
         let posts = std::cell::RefCell::new(Vec::new());
         let html = html.then_some(HtmlHeading {
             report: &report,

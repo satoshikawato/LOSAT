@@ -3905,6 +3905,7 @@ fn a_later_batchs_query_is_no_find_of_a_sequence_whose_load_throws() {
             record: &record,
             letters: &letters,
             load_throws: &load_throws,
+            domain: &no_domain,
         };
         let run = SeenRun {
             can_show: true,
@@ -4786,6 +4787,7 @@ fn check_refuses_a_later_own_record_where_the_first_lookup_finds_several_queries
                         record: &other,
                         letters: &letters,
                         load_throws: &|_, _| false,
+                        domain: &no_domain,
                     }),
                 },
                 "BLASTP",
@@ -9713,6 +9715,7 @@ fn check_lets_a_later_batchs_query_through_where_it_is_the_sequences_own_record(
                     record,
                     letters: &letters,
                     load_throws: &|_, _| false,
+                    domain: &no_domain,
                 }),
             },
             "BLASTP",
@@ -9847,6 +9850,7 @@ fn check_keeps_the_refusal_of_a_later_batchs_query_found_weakly() {
                     record: &other,
                     letters: &letters,
                     load_throws: &|_, _| false,
+                    domain: &no_domain,
                 }),
             },
             "BLASTP",
@@ -9877,6 +9881,7 @@ fn check_keeps_the_refusal_of_a_later_batchs_query_found_weakly() {
         record: &whole,
         letters: &stored,
         load_throws: &|_, _| false,
+        domain: &no_domain,
     });
     let lets = |found, batch| {
         own_record_of_another_batch(Named::Database(&oid), (&own, 1), (found, batch), other)
@@ -9898,6 +9903,36 @@ fn check_keeps_the_refusal_of_a_later_batchs_query_found_weakly() {
     assert!(!lets(Found::Several { weak: false }, BatchOfFind::Untold));
     assert!(!lets(Found::Later, BatchOfFind::Later));
     assert!(!lets(Found::Unnumbered { weak: false }, BatchOfFind::Later));
+    // deltablast's `-show_domain_hits` (deltablast_app.cpp:252-256): where the domain database's
+    // loader, asked before `-db`'s, answers the sequence's Seq-align id, NCBI's scope holds the
+    // domain sequence for it, so the later query is not shown as the `-db` record.
+    let asked = std::cell::Cell::new(0);
+    let answers = |subject: &ParsedSubject| {
+        asked.set(asked.get() + 1);
+        subject.alignment_id() == own.alignment_id()
+    };
+    let with_domain = other.map(|other| OtherBatches {
+        domain: &answers,
+        ..other
+    });
+    for batch in [BatchOfFind::Later, BatchOfFind::Earlier] {
+        assert!(!own_record_of_another_batch(
+            Named::Database(&oid),
+            (&own, 1),
+            (query, batch),
+            with_domain
+        ));
+    }
+    assert_eq!(asked.get(), 2);
+    // Another record is refused without that lookup.
+    let titled = db_record(&[("lcl|v3a", "another title", None)]);
+    assert!(!own_record_of_another_batch(
+        Named::Database(&oid),
+        (&titled, 1),
+        (query, BatchOfFind::Later),
+        with_domain
+    ));
+    assert_eq!(asked.get(), 2);
 }
 
 // Line RG-XT item X7-2h-V3: the find of an EARLIER batch's query by the sequence's own Seq-align
@@ -9964,6 +9999,7 @@ fn check_lets_an_earlier_batchs_query_through_where_it_is_the_sequences_own_reco
                     record: &held,
                     letters: &letters,
                     load_throws: &|_, _| false,
+                    domain: &no_domain,
                 }),
             },
             "BLASTP",

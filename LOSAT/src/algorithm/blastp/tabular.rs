@@ -34,9 +34,9 @@ use crate::report::pairwise::PairwiseHit;
 use crate::report::query_bioseq::{CaughtLengthRead, DomainLoads, HeldBioseq, PrefetchBefore};
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::tabular::{
-    coverage_percent, union_length, DeflineIds, QueryCoveragePerHsp, SubjectLookup, TabularField,
-    TabularHsp, TabularKind, TabularNames, TabularQuery, TabularRows, TabularSpec, TabularSubject,
-    TabularTaxonomy, TabularWriter,
+    coverage_percent, subject_covered_length, DeflineIds, QueryCoveragePerHsp, SubjectLookup,
+    TabularField, TabularHsp, TabularKind, TabularNames, TabularQuery, TabularRows, TabularSpec,
+    TabularSubject, TabularTaxonomy, TabularWriter,
 };
 
 /// What the report needs besides the final hit lists (`Copy`: PHI-BLAST's report writes one view
@@ -602,8 +602,12 @@ impl<'a> TabularSubjects<'a> {
                 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
                 // `HitLoads::thrown_in`)
                 // NCBI's scope asks its loader for a subject that it holds as no query
-                // (`values_for`), and that lookup throws before it gives any Bioseq: the catch
-                // comes before a holder. `loads` numbers its reports by the call's queries.
+                // (`values_for`); where that load throws, the row is the catch's. The order of
+                // this test and the holder's below decides nothing: a subject with a throw in the
+                // call has no holder in a report that LOSAT writes
+                // (`HitLoads::writes_shown_records_in`), though NCBI's scope, where it holds the
+                // holder already, asks no loader and writes the holder's row.
+                // `loads` numbers its reports by the call's queries.
                 let q_idx = rows_query.unwrap_or(q_idx);
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-877
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-898
@@ -1448,7 +1452,8 @@ fn write_tabular_rows<const RPS: bool>(
                             .filter(|hsp| hsp.length > 0)
                             .map(|hsp| (hsp.q_start as u64 - 1, hsp.seqalign_ends().0 as u64 - 1)),
                     );
-                    group_qcovs = coverage_percent(union_length(&mut query_ranges), query_length);
+                    group_qcovs =
+                        coverage_percent(subject_covered_length(&mut query_ranges), query_length);
                     group_qcovs
                 }
                 Some(crate::report::tabular::SubjectCoverage::Kept) => group_qcovs,

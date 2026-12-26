@@ -114,8 +114,8 @@ const SCRIPT_OP_MASK: u8 = 0x07;
 const SCRIPT_EXTEND_GAP_A: u8 = 0x10;
 const SCRIPT_EXTEND_GAP_B: u8 = 0x40;
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_util.h:364-364
-// The same sentinel value as NCBI. The kernels stop at it as `ALIGN_EX` does (lines 571-575 of
-// `blast_gapalign.c`).
+// The same sentinel value as NCBI. The kernels stop at it as `ALIGN_EX` does
+// (blast_gapalign.c:571-575).
 const FENCE_SENTRY: u8 = 201;
 
 // No NCBI counterpart: the traceback rows at four bits per cell (`LOSAT_X_DPNIBBLE`). NCBI keeps one

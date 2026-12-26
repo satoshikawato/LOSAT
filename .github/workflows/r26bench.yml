@@ -1,0 +1,74 @@
+name: Protein search trials
+on:
+  push:
+    branches: ['codex/redo-exact-bc779711-r26']
+    paths:
+      - '.github/workflows/r26bench.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  ready:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Wait for release artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for n in {1..80}; do
+            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/51941658401/artifacts" --jq '[.artifacts[]|select(.name|startswith("r26-"))]|length')
+            if [[ "$count" == 5 ]]; then exit 0; fi
+            state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/51941658401" --jq .status)
+            if [[ "$state" == completed ]]; then break; fi
+            sleep 30
+          done
+          exit 1
+  trial:
+    needs: ready
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [diagnostic, pilot, checks, AP027078, AP027131, close, far, close-fast, far-fast, controls, short]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            LOSAT/src
+            LOSAT/tests/fixtures/wording
+            LOSAT/tests/fasta
+            scripts/r26
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51941658401
+          github-token: ${{ github.token }}
+          pattern: r26-*
+          merge-multiple: true
+          path: bin
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51935485448
+          github-token: ${{ github.token }}
+          name: ncbi-linux
+      - name: Check binaries and run paired trials
+        run: |
+          set -euo pipefail
+          ln -s bin build
+          sha256sum -c bin/*.sha256
+          f=ncbi-blast-2.17.0+-x64-linux.tar.gz
+          echo "3888112d8207831aa47371d93583c601f058f88b5db22dc782438b039a3a411b  $f" | sha256sum -c -
+          tar xzf "$f" ncbi-blast-2.17.0+/bin
+          bash scripts/r26/run.sh "${{ matrix.part }}"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paired-${{ matrix.part }}
+          path: |
+            results/
+            work/*/*.json
+            work/*/make.log
+          retention-days: 5

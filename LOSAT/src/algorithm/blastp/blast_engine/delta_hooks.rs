@@ -192,6 +192,12 @@ impl DomainSide {
         &self.database
     }
 
+    /// Whether the domain database has several volumes, whose domain search LOSAT refuses
+    /// (`DeltaRun::cdd_domains`) after their first volume's set-up (`DeltaRun::batch_set_up`).
+    pub(super) fn several_volumes(&self) -> bool {
+        self.database.seqdb().volumes().len() > 1
+    }
+
     /// The sequences shown for the Seq-align ids that the scope's loaders were asked for
     /// (`database::LoaderAnswers`).
     pub(super) fn answers(&self) -> &Mutex<database::LoaderAnswers> {
@@ -491,14 +497,24 @@ impl DeltaRun {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:83-90
-    /// The set-up of the domain search of a query batch whose PSSM engine fails
-    /// (`QueryBatches::stop_set_up`; `records`: the batch's searched queries, the first of them the
-    /// run's query `start`; `scopes`: the run's, as `rps_hooks::rps_volume_error`'s): its RPS files
-    /// and score block (`rps_hooks::rps_set_up`) with the reader's messages of the run's scopes
-    /// (no batch the scopes refuse comes here: its refusal comes first). The batch's domain search
-    /// and each query's steps up to the failing one follow (`psi_round::search_delta_batch` with
-    /// its stop).
-    pub(super) fn stop_set_up(
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:158-164
+    /// The set-up of the domain search of a query batch (`records`: the batch's searched queries,
+    /// the first of them the run's query `start`; `scopes`: the run's, as
+    /// `rps_hooks::rps_volume_error`'s) where the search does not set it up: a batch whose PSSM
+    /// engine fails (`stop`, `QueryBatches::stop_set_up`; its domain search and each query's steps
+    /// up to the failing one follow, `psi_round::search_delta_batch` with its stop), and every
+    /// batch of a domain database of several volumes (`DomainSide::several_volumes`), whose search
+    /// LOSAT refuses (`cdd_domains`): its RPS files and score block (`rps_hooks::rps_set_up`, the
+    /// first volume's, as NCBI's `CLocalBlast` of `-rpsdb` sets them up before it searches) with
+    /// the reader's messages of the run's scopes (no batch the scopes refuse comes here: its
+    /// refusal comes first). NCBI's errors of those files come in every batch before LOSAT's
+    /// refusal; those of the profile files (`.wcounts`, `.obsr`), which NCBI opens after the
+    /// domain search, do not (`cdd_domains`). Another batch's set-up is its search's
+    /// (`rps_hooks::rps_search`). Out of line: it runs once per batch, and inlined into the
+    /// per-query driver (`psi_round::search_delta_batch`) it changed which of that driver's
+    /// per-query callees LLVM inlines (review of #2333's cost).
+    #[inline(never)]
+    pub(super) fn batch_set_up(
         &self,
         args: &ResolvedBlastpArgs,
         (records, scopes, start): (
@@ -506,9 +522,13 @@ impl DeltaRun {
             Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
             usize,
         ),
+        stop: bool,
         diagnostics: &mut (dyn std::io::Write + Send),
     ) -> Result<()> {
         let side = self.side(&mut *diagnostics, args.archive.as_ref())?;
+        if !stop && !side.several_volumes() {
+            return Ok(());
+        }
         super::rps_hooks::rps_set_up(&side.args, &side.database, records, scopes, start)
     }
 
@@ -615,14 +635,16 @@ impl DeltaRun {
         if let Some(main) = main_database {
             side.database.share_taxdb_of(main);
         }
-        // LOSAT's refusal of a domain database of several volumes (NCBI 2.17.0 searches one,
+        // LOSAT's refusal of a domain database of several volumes (NCBI 2.17.0 searches them,
         // probes `delta2`, `delta2_0` of PS13a's fix round 2a), where NCBI's domain search starts
         // reading them: after the open and the options' check (`open_side`), so NCBI's errors of
-        // those come first (#1664's review of R6, S1: probe `d2_dih0`), and after the set-up that
-        // any batch its PSSM engine stops runs first (`psi_round::search_delta_batch`,
-        // `DeltaRun::stop_set_up`): with several volumes whose first `.aux` has no matrix name,
-        // that batch writes NCBI's error, as NCBI does.
-        if side.database.seqdb().volumes().len() > 1 {
+        // those come first (#1664's review of R6, S1: probe `d2_dih0`), and after the set-up of
+        // the first volume that every such batch runs first (`DeltaRun::batch_set_up`), so NCBI's
+        // errors of its `.aux`, `.loo`, `.rps` and `.freq` come first too, in every batch. The
+        // errors of the first volume's `.wcounts` and `.obsr` stay behind the refusal: NCBI meets
+        // them at the first query's PSSM (`fill_hits_data`), after what it writes of a domain
+        // search of several volumes.
+        if side.several_volumes() {
             bail!("a domain database of several volumes is not supported by LOSAT's DELTABLAST");
         }
         let letters: Vec<Vec<u8>> = queries

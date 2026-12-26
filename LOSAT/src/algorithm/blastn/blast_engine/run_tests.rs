@@ -2649,6 +2649,31 @@ fn each_querys_hits_sorted_in_its_group_are_the_chunks_sorted_hits_of_that_query
     }
 }
 
+// EXPERIMENT (LOSAT_X_BNUNITS): the gapped loop takes a chunk's list from its best hit on in pieces
+// (`x_give_back_hits`): the pieces put one after the other are the list, each begins at the place
+// it is given with, none is longer than the piece, and the list has given its memory back. Lists
+// of no hit, one piece, one hit more, several pieces and a rest.
+#[test]
+fn the_pieces_of_the_gapped_loop_are_the_list_in_its_order() {
+    let contexts = x_sort_test_contexts(5, 300);
+    for n in [0usize, 1, 99, 100, 101, 200, 1_234] {
+        let mut hits = x_sort_test_hits(n, &contexts, 23, true);
+        let expected = x_sort_test_fields(&hits);
+        let (mut seen, mut calls) = (Vec::new(), 0);
+        prelim_hsp_list::x_give_back_hits(&mut hits, 100, |taken, first| {
+            assert_eq!(first, seen.len(), "{n} hits: the piece's place");
+            assert!(taken.len() <= 100, "{n} hits: a piece of {}", taken.len());
+            seen.extend(x_sort_test_fields(taken));
+            calls += 1;
+        });
+        assert!(seen == expected, "{n} hits: the order");
+        assert_eq!(calls, n.div_ceil(100).max(1), "{n} hits: the pieces");
+        if n > 100 {
+            assert_eq!(hits.capacity(), 0, "{n} hits: the list's memory");
+        }
+    }
+}
+
 // No NCBI counterpart (X_HITS_MAX, decision X-68-3): a list of initial hits stops at the bound
 // (here this thread's bound of 1,000, `XHitsMaxGuard`): pushes past it are dropped with no panic,
 // its capacity never passes it (a doubling that would is cut at it, `x_reserve_ungapped`), and it

@@ -990,7 +990,10 @@ where
                     st.out.strip = i as u64;
                     let t0 = timed.then(std::time::Instant::now);
                     let pause0 = st.scan_pause_ns;
-                    arena.for_each_run(p, |seeds, pos| fold(st, seeds, pos));
+                    arena.for_each_run(p, |seeds, pos| {
+                        st.room_for_keys(seeds.len());
+                        fold(st, seeds, pos);
+                    });
                     if let Some(t0) = t0 {
                         st.fold_ns += t0.elapsed().as_nanos() as u64;
                     }

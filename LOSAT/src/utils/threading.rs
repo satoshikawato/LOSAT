@@ -1059,6 +1059,8 @@ pub(crate) struct XHelpers<'a> {
     held: std::sync::Mutex<XHeld>,
     /// a stage asked for helpers and got none (`top_up` returned 0)
     wanted: std::sync::atomic::AtomicBool,
+    /// the last `top_up` was for a scan of one strip
+    one_strip: std::sync::atomic::AtomicBool,
     /// the offers of this chunk's claim (`None`: a chunk that no claimant took)
     offers: Option<std::sync::Arc<XOffers>>,
     /// the tests' split (`XHelpers::held`): `top_up` takes nothing, so a stage runs only from the
@@ -1096,6 +1098,7 @@ impl<'a> XHelpers<'a> {
             idle,
             held: std::sync::Mutex::new(XHeld::default()),
             wanted: std::sync::atomic::AtomicBool::new(false),
+            one_strip: std::sync::atomic::AtomicBool::new(false),
             offers: X_OFFERS_HELD.with(std::cell::RefCell::take),
             #[cfg(test)]
             by_hand: false,
@@ -1142,8 +1145,10 @@ impl<'a> XHelpers<'a> {
 
     /// Takes helpers (`take_one`) until this holds `need` or none is there; returns how many it
     /// holds. None held: the stage is `wanted`. `need` 0 (a scan of one strip) takes none, and
-    /// nothing of the chunk can be shared: its offers close.
+    /// nothing of the chunk can be shared (`one_strip`): its offers close.
     pub(crate) fn top_up(&self, need: usize) -> usize {
+        self.one_strip
+            .store(need == 0, std::sync::atomic::Ordering::Relaxed);
         #[cfg(test)]
         let need = if self.by_hand { 0 } else { need };
         let holds = {
@@ -1177,10 +1182,21 @@ impl<'a> XHelpers<'a> {
         }
     }
 
-    /// Whether a stage found no helper (`top_up`), so its chunk goes to the reference scan with a
-    /// split hook.
+    /// Whether a stage found no helper (`top_up`), so its chunk goes to the reference scan, with a
+    /// split hook if the chunk can be shared (`splittable`).
     pub(crate) fn wanted(&self) -> bool {
         self.wanted.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Whether the reference scan of the chunk takes the split hook: a stage is `wanted`, and its
+    /// scan has more than one strip. A scan of one strip has nothing to split off, so the
+    /// reference walks it without the hook, as before the switch (the tests' split stops any scan).
+    pub(crate) fn splittable(&self) -> bool {
+        #[cfg(test)]
+        if self.by_hand {
+            return self.wanted();
+        }
+        self.wanted() && !self.one_strip.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Whether a helper may be there: one load of the chunk's offers and one of the idle count.

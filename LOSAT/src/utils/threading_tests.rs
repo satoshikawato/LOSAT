@@ -393,6 +393,14 @@ fn helpers_top_up_only_from_idle_threads() {
     let second = XHelpers::new(&idle);
     assert_eq!(second.top_up(3), 0);
     assert!(second.wanted(), "no idle thread: the stage is wanted");
+    assert!(second.splittable(), "its scan takes the split hook");
+    let third = XHelpers::new(&idle);
+    assert_eq!(third.top_up(0), 0);
+    assert!(
+        third.wanted() && !third.splittable(),
+        "a scan of one strip: the reference without the hook"
+    );
+    drop(third);
     assert!(!second.split(), "no idle thread: no split");
     drop(first);
     assert_eq!(idle.idle(), 3, "the tokens no job took up went back");

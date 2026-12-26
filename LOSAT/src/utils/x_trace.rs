@@ -71,6 +71,24 @@ pub fn rel() -> bool {
     static R: OnceLock<bool> = OnceLock::new();
     *R.get_or_init(|| std::env::var("LOSAT_X_TREL").map_or(true, |v| v != "0"))
 }
+fn var(name: &str, or: i64) -> i64 {
+    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or)
+}
+/// the stage's long lists given back (1), its store of pieces too (2)
+pub fn m1() -> i64 {
+    static R: OnceLock<i64> = OnceLock::new();
+    *R.get_or_init(|| var("LOSAT_X_M1", 1))
+}
+/// the gapped loop's list given back in pieces
+pub fn m2() -> bool {
+    static R: OnceLock<bool> = OnceLock::new();
+    *R.get_or_init(|| var("LOSAT_X_M2", 1) != 0)
+}
+/// the merged list mapped whatever its size
+pub fn m3() -> bool {
+    static R: OnceLock<bool> = OnceLock::new();
+    *R.get_or_init(|| var("LOSAT_X_M3", 0) != 0)
+}
 pub fn dump() {
     let Some(p) = path() else { return };
     let mut s = String::from("#S us rss anon ung part_hits part_other parts lists comb tree scanning gapped waiting\n");

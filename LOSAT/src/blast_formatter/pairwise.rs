@@ -321,6 +321,8 @@ struct PlannedQuery<'a> {
     /// The query's index and its block's query (`QueryLookups::block_query`).
     q: usize,
     block: usize,
+    /// The Bioseq of the request that the block's query is (`QueryEntry::key`).
+    block_bioseq: Option<BioseqKey>,
     /// Each run's subject is the block query's own sequence (`ReportSequences::subject_is_query`).
     self_runs: Vec<bool>,
     /// The sequence of each Seq-align's query row as `CAlnMix` tells it apart
@@ -761,11 +763,15 @@ fn described_by_others(
 ) -> Result<HashMap<usize, (ParsedSubject, bool)>> {
     let cut = |pq: &PlannedQuery<'_>| pq.hits > pq.table_rows.min(num_alignments);
     if sorted || planned.iter().any(cut) {
-        finds.set_unordered(scope, subjects, planned.iter().map(|pq| pq.block));
+        finds.set_unordered(
+            scope,
+            subjects,
+            planned.iter().filter_map(|pq| pq.block_bioseq),
+        );
     }
     let mut others = HashMap::new();
     for pq in planned {
-        finds.read_block(scope, pq.q, pq.block);
+        finds.read_block(scope, pq.q, pq.block_bioseq);
         let lines = if pq.sorted_table {
             pq.hits
         } else {
@@ -1119,6 +1125,9 @@ pub(super) fn print_object(
         .and_then(PairwiseView::of)
         .unwrap_or_default();
     let sort = view.report_sort(formatting.formatting.report_sort());
+    if sort.sorts() {
+        scope.reads_unordered();
+    }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:168-181
     // blastn's matrix-only scoring (`m_DisableKAStats`): no description table, RMBlast's report.
@@ -1297,6 +1306,10 @@ pub(super) fn print_object(
             // server for (local, or of the database SRA) only as itself, which finds the block's
             // own query; another id that no place holds goes to NCBI's servers, which
             // `row_query` refuses. So a row's query is a sequence that the scope gives.
+            // The display reads a query id that is not the location's own after the table.
+            if queries[q].location().is_some_and(|id| id != query_id) {
+                scope.reads_unordered();
+            }
             let row = match scope.row_query(query_id, &mut lookups, &scope_inputs, &mut subjects) {
                 Ok(row) => row,
                 Err(error) => {
@@ -1339,6 +1352,10 @@ pub(super) fn print_object(
             }
             // NCBI's report looks up only the hits that it reads (`ReadHits::index`).
             let hit = runs.len() - usize::from(same_hit);
+            // The display reads the further ids of a hit after the table.
+            if same_hit && previous.is_some_and(|(last, _)| last != id) {
+                scope.reads_unordered();
+            }
             let source = match read_hits.index(hit, &mut subjects, (inputs, &scope), id) {
                 Ok(source) => source,
                 Err(error) => {
@@ -1361,6 +1378,9 @@ pub(super) fn print_object(
                 runs.push(source_at);
                 run_ids.push(id);
                 runs_before += 1;
+                if read_hits.reads(hit) && hit < num_descriptions {
+                    subjects.note_line(&scope, source);
+                }
                 runs.len() - 1
             };
             // A Seq-align of another `-subject` Bioseq than its run's first Seq-align's (their
@@ -1521,6 +1541,7 @@ pub(super) fn print_object(
             rows,
             q,
             block,
+            block_bioseq: lookups.entry(&queries, block).key(block),
             self_runs: Vec::new(),
             hsp_queries: Vec::new(),
             hits,
@@ -4378,11 +4399,8 @@ fn validate_object_hits<'r>(
                 // Each row's Bioseq of the request (`BioseqKey`, as `row_keys`): the block's
                 // query, a query row of another sequence (`SeqKey::Row`), a subject's.
                 let bioseq_of = |seq: SeqKey| match seq {
-                    SeqKey::Query => block_query.bioseq().map(|_| BioseqKey::Query(pq.block)),
-                    SeqKey::Row(at) => lookups
-                        .entry(queries, at as usize)
-                        .bioseq()
-                        .map(|_| BioseqKey::Query(at as usize)),
+                    SeqKey::Query => pq.block_bioseq,
+                    SeqKey::Row(at) => lookups.entry(queries, at as usize).key(at as usize),
                     SeqKey::Subject(s_idx) => pq
                         .runs
                         .get(s_idx as usize)

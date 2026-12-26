@@ -729,6 +729,7 @@ fn plan_of(
         rows: Vec::new(),
         q: 0,
         block: 0,
+        block_bioseq: None,
         self_runs: Vec::new(),
         hsp_queries: Vec::new(),
         hits,

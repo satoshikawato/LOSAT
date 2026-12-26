@@ -1399,7 +1399,7 @@ fn a_subject_id_without_a_version_finds_the_highest_version() {
         subject_finds(
             &scope_index(subjects, OwnKeys::of),
             None,
-            subjects,
+            (subjects, TiedSubjects::FirstAdded),
             &OwnKeys::of(&id),
             &id,
             NameBlockers::Unknown,
@@ -1494,7 +1494,7 @@ fn two_subjects_of_one_id_give_the_first_added() {
         subject_finds(
             &index,
             among,
-            subjects,
+            (subjects, TiedSubjects::FirstAdded),
             &own,
             &id,
             NameBlockers::Unknown,
@@ -1526,6 +1526,98 @@ fn two_subjects_of_one_id_give_the_first_added() {
     });
     assert_eq!(finds(&[untitled, s0], None), one(0));
     assert_eq!(tie().or_else(SubjectMiss::taken), one(0));
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/priority.cpp:155-168
+/// Decision D110-2 of line RG-F3 item WKF-L3: of `-subject` Bioseqs that are not equal and hold a
+/// Seq-id, object 1's scope finds the first added; that of an object 2..N, whose order is that of
+/// memory addresses, the first added only where a report shows the same of each (they differ in
+/// a second Seq-id that is not the best and no GI), else several.
+#[test]
+fn a_later_objects_tie_is_the_first_added_only_where_a_report_shows_the_same() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    use crate::seqid::parse::seq_id_from_text;
+    let seq = |second: &str, descr: &str, letters: &str| {
+        format!(
+            "seq {{ id {{ genbank {{ accession \"AB000001\", version 1 }}{second} }}, \
+             descr {{ {descr} }}, inst {{ repr raw, mol aa, length {}, \
+             seq-data ncbieaa \"{letters}\" }} }}",
+            letters.len()
+        )
+    };
+    let title = "title \"s\"";
+    let seqs = [
+        seq("", title, "MKVL"),
+        seq(", local str \"b\"", title, "MKVL"),
+        seq("", "title \"t\"", "MKVL"),
+        seq("", title, "MKVLA"),
+        seq("", title, "MKVA"),
+        seq(", gi 7", title, "MKVL"),
+        seq("", "comment \"no title\"", "MKVL"),
+        seq(", local str \"b\"", "comment \"no title\"", "MKVL"),
+    ];
+    let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let set = V::new(named::BIOSEQ_SET, &value);
+    let item = |n: usize| {
+        let item = set.field(member::bioseq_set::SEQ_SET).item(n).unwrap();
+        Bioseq::of(item.choice().1)
+    };
+    let id = seq_id_from_text(
+        b"gb|AB000001.1|",
+        crate::seqid::accguide::parse_flags::ANY_RAW,
+        &mut |_| {},
+    )
+    .unwrap();
+    let ranks = HandleRanks::default();
+    let finds = |subjects: &[usize], tied: TiedSubjects| {
+        let bioseqs: Vec<Bioseq<'_>> = subjects.iter().map(|&at| item(at)).collect();
+        subject_finds(
+            &scope_index(&bioseqs, OwnKeys::of),
+            None,
+            (&bioseqs, tied),
+            &OwnKeys::of(&id),
+            &id,
+            NameBlockers::Unknown,
+            || &ranks,
+        )
+    };
+    let one = || Ok(Some(Finds::One(0)));
+    let untitled = || {
+        Err(SubjectMiss::UntitledTie {
+            first: 0,
+            untitled: vec![1],
+        })
+    };
+    // Another title, length, letter or GI, or no title descriptor.
+    for other in 2..=6 {
+        let tie = [0, other];
+        let first = if other == 6 { untitled() } else { one() };
+        assert_eq!(finds(&tie, TiedSubjects::FirstAdded), first, "{other}");
+        let several = Ok(Some(Finds::Several));
+        assert_eq!(finds(&tie, TiedSubjects::ByAddress), several, "{other}");
+        // One that differs among others that do not.
+        let three = [0, 1, other];
+        assert_eq!(finds(&three, TiedSubjects::ByAddress), several, "{other}");
+    }
+    // Another second Seq-id alone; the first added again (an equal Bioseq is no tie).
+    for tied in [TiedSubjects::FirstAdded, TiedSubjects::ByAddress] {
+        assert_eq!(finds(&[0, 1], tied), one());
+        assert_eq!(finds(&[1, 0], tied), one());
+        assert_eq!(finds(&[2, 2], tied), one());
+        assert_eq!(finds(&[6, 7], tied), untitled());
+    }
+    // The run's first object, then the one after it.
+    let loaders = LoaderRun::default();
+    loaders.next_object();
+    let first = TiedSubjects::of_object(&loaders);
+    loaders.next_object();
+    let later = TiedSubjects::of_object(&loaders);
+    assert_eq!(first, TiedSubjects::FirstAdded);
+    assert_eq!(later, TiedSubjects::ByAddress);
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:659-698
@@ -1594,7 +1686,7 @@ fn a_later_handle_of_a_family_finds_the_bioseq_found_before() {
         subject_finds(
             &scope_index(&bioseqs, OwnKeys::of),
             None,
-            &bioseqs,
+            (&bioseqs, TiedSubjects::FirstAdded),
             &OwnKeys::of(&id),
             &id,
             NameBlockers::Unknown,
@@ -1850,7 +1942,7 @@ fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
         subject_finds(
             &scope_index(&subjects, OwnKeys::of),
             None,
-            &subjects,
+            (&subjects, TiedSubjects::FirstAdded),
             &OwnKeys::of(&id),
             &id,
             blockers,

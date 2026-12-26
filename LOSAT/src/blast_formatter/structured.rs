@@ -3875,9 +3875,9 @@ impl<'v> SourceBioseqs<'v> {
 }
 
 /// Whether the XML2 and JSON reports of a query show the same whichever of two query Bioseqs
-/// NCBI's scope gives for it: its id and title ([`xml_query_identity`]; of two that LOSAT does
+/// NCBI's scope gives for it (of two `-subject` Bioseqs, a part of `tabular::same_shown`): its id and title ([`xml_query_identity`]; of two that LOSAT does
 /// not title, the report refuses either), its length and its letters (`inst`).
-fn same_report(one: Bioseq<'_>, other: Bioseq<'_>) -> bool {
+pub(super) fn same_report(one: Bioseq<'_>, other: Bioseq<'_>) -> bool {
     let [one_inst, other_inst] =
         [one, other].map(|bioseq| bioseq.value().field(member::bioseq::INST).value);
     one_inst == other_inst

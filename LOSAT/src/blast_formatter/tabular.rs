@@ -30,6 +30,7 @@ use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
 use super::formatter_options::FormatterOptions;
 use super::refusals::{FormatsName, Refusal};
+use super::structured::same_report;
 use super::PROGRAM;
 use crate::algorithm::common::database::{
     database_error, loader_keeps, parsed_refusal, prefetch_messages, prefetch_warning_of,
@@ -1015,14 +1016,13 @@ fn repeated_bioseq(
 /// `among`: [`SubjectScope`]), the lookup is among those alone, the handles being all of
 /// theirs. Of two
 /// Bioseqs that are not equal and hold the id's own handle, or the one handle that the walk
-/// finds, the first added ([`first_added`]: each `-subject` Bioseq is a TSE of its own whose
-/// blob order is below the one added before, and the scope and the data source both keep the
-/// best blob order, inside and outside the Bioseqs found before; line RG-F3 item WKF-L3 review 3
+/// finds, the one that `tied` says ([`first_added`]: in the first object the first added, inside
+/// and outside the Bioseqs found before; line RG-F3 item WKF-L3 review 3
 /// M-3, cells `La3` to `La6` and `M3i_b`, NCBI BLAST+ 2.17.0 rc 0, each twice), the holders by
 /// another handle aside (another name or release of an accession.version, `id 7` and
 /// `str "7"`; review 4, cells `M11a` and `M11b`): which Bioseq a later handle of a family
 /// finds is the object's scope's order of lookups ([`SubjectScope::replay`]; review 6 M-r).
-/// `Finds::Several` is the walk's pick that LOSAT does not follow. blast_formatter's
+/// `Finds::Several` is a pick by memory addresses, which LOSAT does not follow. blast_formatter's
 /// lookups know the handles wherever a `-subject` Bioseq holds a name alone (`ScopeBioseqs`
 /// keeps them for its trees), so they find or skip that Bioseq as NCBI does and never refuse it:
 /// NCBI's own `-subject` archive of probe n_s1 is written (line RG-KB item 12i-d, decision
@@ -1030,7 +1030,7 @@ fn repeated_bioseq(
 fn subject_finds<'h>(
     index: &ScopeIndex,
     among: Option<&[bool]>,
-    subjects: &[Bioseq<'_>],
+    (subjects, tied): (&[Bioseq<'_>], TiedSubjects),
     own: &OwnKeys,
     id: &ParsedSeqId,
     blockers: NameBlockers<'_>,
@@ -1046,7 +1046,7 @@ fn subject_finds<'h>(
             let mut holders = (0..subjects.len()).filter(|&at| !skipped(at) && holds_handle(at));
             match holders.next() {
                 // The first added that holds its own handle.
-                Some(first) => return first_added(subjects, first, holders),
+                Some(first) => return first_added(subjects, first, holders, tied),
                 // The keys of other handles alone (another name or release): the walk of those.
                 None => Some(Finds::Several),
             }
@@ -1080,7 +1080,7 @@ fn subject_finds<'h>(
     match weak_match_choice_in(&held, ranks()) {
         Some(at) => {
             let others = later.iter().filter(|&&(first, _)| first == at);
-            first_added(subjects, at, others.map(|&(_, other)| other))
+            first_added(subjects, at, others.map(|&(_, other)| other), tied)
         }
         None => Ok(found),
     }
@@ -1133,31 +1133,96 @@ fn finds_held(
     loaded_find(std::slice::from_ref(id_held), registered, id, blockers)
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/priority.cpp:155-168
+/// Which of the `-subject` Bioseqs that are not equal and hold one Seq-id an object's scope finds
+/// for it ([`first_added`]). NCBI makes the `-subject` Bioseqs' own scope once, in their order,
+/// and copies it into the formatter's scope of each object in the order of memory addresses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum TiedSubjects {
+    /// The first added: in the run's first object, whose addresses follow the order of the adds,
+    /// for `-outfmt 11`, and in the XML, XML2 and JSON reports.
+    #[default]
+    FirstAdded,
+    /// The one that the memory addresses decide: in objects 2..N of the other formats, whose
+    /// scope is made for each object (line RG-F3 item WKF-L3, decision D110-2: cells `na0_len`,
+    /// `na2_len` and `na3_len` at 17, NCBI BLAST+ 2.17.0 rc 0, whose output changes with the
+    /// allocator's settings).
+    ByAddress,
+}
+
+impl TiedSubjects {
+    /// Of the object begun last in a format whose scope is made for each object.
+    fn of_object(loaders: &LoaderRun) -> Self {
+        if loaders.first_object() {
+            TiedSubjects::FirstAdded
+        } else {
+            TiedSubjects::ByAddress
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:240-250, 1389-1431
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:920-939
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2505-2524
 /// The `-subject` Bioseq `first` (a position in `subjects`) that NCBI's scope finds for a Seq-id
-/// held by it and the later Bioseqs `others` ([`subject_finds`]): the first added, as
-/// `AddStaticTSE` gives each its own blob version, below the one before, and both the scope
-/// (`x_IsBetter`) and the data source (`GetBestTSEs`) keep the best. Where some of `others` that
-/// are not equal to it have no title descriptor, [`SubjectMiss::UntitledTie`] with those: the
-/// lookup binds the Seq-id to `first`, and where NCBI then makes the title of one of those of its
-/// annotations, it warns that the id is resolved to another Bioseq (cell `T1` of review 3 M-3,
-/// line RG-F3 item WKF-L3), which LOSAT does not write ([`ScopeBioseqs::made_titles`]).
+/// held by it and the later Bioseqs `others` ([`subject_finds`]). NCBI gives each Bioseq that a
+/// scope adds a version below the one added before, and the scope and the data source both keep
+/// the best. So the first added is found in the `-subject` Bioseqs' own scope, and in the
+/// formatter's scope where that was filled in the same order ([`TiedSubjects::FirstAdded`]).
+/// Where memory addresses gave the order ([`TiedSubjects::ByAddress`]), the first added stands
+/// for all only where a report shows the same of each ([`same_shown`]); else `Finds::Several`,
+/// which the readers refuse.
+///
+/// Where some of `others` that are not equal to `first` have no title descriptor,
+/// [`SubjectMiss::UntitledTie`] with those: the lookup binds the Seq-id to `first`, and where
+/// NCBI then makes the title of one of those of its annotations, it warns that the id is resolved
+/// to another Bioseq (cell `T1` of review 3 M-3, line RG-F3 item WKF-L3), which LOSAT does not
+/// write ([`ScopeBioseqs::made_titles`]).
 fn first_added(
     subjects: &[Bioseq<'_>],
     first: usize,
     others: impl IntoIterator<Item = usize>,
+    tied: TiedSubjects,
 ) -> std::result::Result<Option<Finds>, SubjectMiss> {
     let value = subjects[first].value().value;
-    let untitled: Vec<usize> = (others.into_iter())
-        .filter(|&at| subjects[at].value().value != value && subjects[at].title().is_none())
-        .collect();
+    let mut untitled = Vec::new();
+    for at in others {
+        if subjects[at].value().value == value {
+            continue;
+        }
+        if tied == TiedSubjects::ByAddress && !same_shown(subjects[first], subjects[at]) {
+            return Ok(Some(Finds::Several));
+        }
+        if subjects[at].title().is_none() {
+            untitled.push(at);
+        }
+    }
     if untitled.is_empty() {
         Ok(Some(Finds::One(first)))
     } else {
         Err(SubjectMiss::UntitledTie { first, untitled })
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:155-193
+/// Whether every report shows the same of two `-subject` Bioseqs: what a query's report shows
+/// ([`same_report`]: id, title, length and letters), the ids that the other reports take (the
+/// best of each rank and the GI), and the descriptors (every title, the binary definition lines).
+/// Any other Seq-id may differ: no report shows it.
+fn same_shown<'r>(one: Bioseq<'r>, other: Bioseq<'r>) -> bool {
+    use crate::seqid::rank::{find_best, text_score};
+    let ids = |bioseq: Bioseq<'r>| {
+        [
+            find_best(bioseq.ids(), text_score),
+            bioseq.best_id(),
+            bioseq.ids().find(|id| matches!(id, ParsedSeqId::Gi(_))),
+        ]
+    };
+    let descriptors = |bioseq: Bioseq<'r>| {
+        let descriptors = bioseq.value().get(member::bioseq::DESCR);
+        descriptors.map(|descriptors| descriptors.value)
+    };
+    ids(one) == ids(other) && descriptors(one) == descriptors(other) && same_report(one, other)
 }
 
 /// Why [`subject_finds`] gives no answer, its words made where a caller refuses ([`Self::words`]).
@@ -1166,7 +1231,8 @@ pub(super) enum SubjectMiss {
     /// The other handles of the run decide whether a Bioseq is found ([`subject_unsure`]).
     Unsure,
     /// The first added (`first`, its position) of `-subject` Bioseqs that are not equal and hold
-    /// the Seq-id, whose later holders `untitled` have no title descriptor ([`first_added`]): a
+    /// the Seq-id, whose later holders `untitled` have no title descriptor ([`first_added`]; in
+    /// an object of [`TiedSubjects::ByAddress`] only where a report shows the same of each): a
     /// row's subject lookup takes `first` and notes `untitled`, whose titles are refused where
     /// they are made ([`ScopeBioseqs::row_subjects_holding`]), in a run whose queries' lookup did
     /// not take a query location's Bioseq for the id (`ScopeBioseqs::subjects_holding`); the
@@ -1427,6 +1493,9 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     query_of: FxHashMap<ScopeSequence, usize>,
     pub(super) subjects: &'b [Bioseq<'r>],
     pub(super) subject_ids: ScopeIndex,
+    /// Which of tied `-subject` Bioseqs a lookup finds, also after the replay
+    /// ([`Self::of_object`], `SubjectScope::tied`).
+    tied: TiedSubjects,
     /// The handles of the text ids of the Bioseqs of each [`QueryDataSource`] (`obj1_ids`,
     /// `query_ids`, `location_ids`), each made by the first lookup whose keys find several of
     /// them (`source_holding`).
@@ -1771,7 +1840,10 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             alignments,
             inputs.seq_ids,
         );
-        Self::new(queries, subjects, inputs.loaders, load_names)
+        ScopeBioseqs {
+            tied: TiedSubjects::of_object(inputs.loaders),
+            ..Self::new(queries, subjects, inputs.loaders, load_names)
+        }
     }
 
     /// [`new`](Self::new), where `ids` gives each query's `QueryEntry::seq_ids` (asked here once
@@ -1858,6 +1930,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             query_of,
             subjects,
             subject_ids,
+            tied: TiedSubjects::default(),
             added_handles: Default::default(),
             ranks: (loaders.object_ranks()).map_or_else(OnceCell::new, OnceCell::from),
             handles: handles.map(RefCell::new),
@@ -2515,7 +2588,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         subject_finds(
             &self.subject_ids,
             None,
-            self.subjects,
+            (self.subjects, self.tied),
             &entry.own,
             id,
             blockers,
@@ -2603,6 +2676,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             self.subjects.len(),
             handles,
         );
+        scope.tied = self.tied;
         if let Some(kept) = plan.kept {
             scope.seed(kept);
         }
@@ -6303,6 +6377,17 @@ pub(super) struct PrefetchAligns<'p, 'a> {
     pub(super) query_bioseqs: Option<&'p ScopeBioseqs<'p, 'a>>,
 }
 
+impl PrefetchAligns<'_, '_> {
+    /// Which of tied `-subject` Bioseqs the lookups of the object begun last find: in the XML,
+    /// XML2 and JSON reports ([`RowIds::QuerySubject`]) the first added, in any object.
+    fn tied_subjects(&self, loaders: &LoaderRun) -> TiedSubjects {
+        match self.rows {
+            RowIds::QuerySubject => TiedSubjects::FirstAdded,
+            _ => TiedSubjects::of_object(loaders),
+        }
+    }
+}
+
 /// The queries `queries` of an object whose `-subject` Bioseqs are `subjects` as every output
 /// format but `-outfmt 11` takes them (`ObjectInputs`): its query Bioseqs, or the sequences that
 /// NCBI's scope gives for the locations of a `seq-loc-list` (`located_queries`, refused in the
@@ -6466,6 +6551,9 @@ fn located_in<'r>(
             },
         };
         let plan = if archive { None } else { aligns.as_ref() };
+        scope.tied = plan.map_or(TiedSubjects::FirstAdded, |plan| {
+            plan.tied_subjects(inputs.loaders)
+        });
         // An XML2/JSON object 2..N starts from the answers that the document's one scope keeps,
         // as one of query Bioseqs does (`ScopeBioseqs::replay_subjects`).
         if let Some(kept) = plan.and_then(|plan| plan.kept) {
@@ -6708,6 +6796,8 @@ pub(super) struct SubjectScope {
     /// Whether the object is an XML2/JSON object 2..N, before which NCBI added the `-subject`
     /// Bioseqs again ([`Self::seed`]).
     readded: bool,
+    /// Which of tied `-subject` Bioseqs a lookup finds, in the replay and after it.
+    tied: TiedSubjects,
     turn: u32,
     handles: Option<UnpackedAccessions>,
     ranks: std::sync::OnceLock<Arc<HandleRanks>>,
@@ -7033,6 +7123,7 @@ impl SubjectScope {
             ids,
             states: Vec::new(),
             readded: false,
+            tied: TiedSubjects::default(),
             turn: 0,
             handles,
             ranks: ranks.map_or_else(std::sync::OnceLock::new, std::sync::OnceLock::from),
@@ -7116,7 +7207,8 @@ impl SubjectScope {
         } else {
             (&self.index, None)
         };
-        subject_finds(index, among, held.subjects, own, id, blockers, ranks)
+        let subjects = (held.subjects, self.tied);
+        subject_finds(index, among, subjects, own, id, blockers, ranks)
     }
 
     /// The lookup of `id` without the answer kept: among the Bioseqs found before (one that

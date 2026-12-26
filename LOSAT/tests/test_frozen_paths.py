@@ -153,15 +153,22 @@ def case_clashes(paths: list[str]) -> list[tuple[str, ...]]:
     return sorted(tuple(sorted(group)) for group in groups.values() if len(group) > 1)
 
 
+# The attributes by which Git changes the bytes of a file in a checkout, and the values with which it does not.
+KEEPS_THE_BYTES = {"text": ("unset",), "ident": ("unspecified", "unset"), "filter": ("unspecified", "unset"),
+                   "working-tree-encoding": ("unspecified",)}
+
+
 def converted_files(root: Path) -> list[str]:
-    """The tracked files of `root` whose `text` attribute is not unset: Git may change their line ends in a
-    checkout (core.autocrlf, core.eol)."""
+    """The tracked files of `root` that Git may write with other bytes in a checkout: the `text` attribute is not
+    unset (core.autocrlf and core.eol change the line ends), or `ident`, `working-tree-encoding` or `filter` is
+    set."""
     names = subprocess.run(["git", "ls-files", "-z"], cwd=root, check=True, stdout=subprocess.PIPE).stdout
-    out = subprocess.run(["git", "check-attr", "--stdin", "-z", "text"], cwd=root, check=True, input=names,
+    out = subprocess.run(["git", "check-attr", "--stdin", "-z", *KEEPS_THE_BYTES], cwd=root, check=True, input=names,
                          stdout=subprocess.PIPE).stdout.decode("utf-8", "surrogateescape")
-    # Three fields for each file: its path, `text`, the value.
+    # Three fields for each file and attribute: the path, the attribute, its value.
     fields = out.split("\0")
-    return [path for path, value in zip(fields[0::3], fields[2::3]) if value != "unset"]
+    return list(dict.fromkeys(path for path, attribute, value in zip(fields[0::3], fields[1::3], fields[2::3])
+                              if value not in KEEPS_THE_BYTES[attribute]))
 
 
 def git_works() -> bool:
@@ -200,11 +207,17 @@ class CheckoutTests(unittest.TestCase):
             self.assertEqual(converted_files(root), [])
             (root / "sub/.gitattributes").write_text("*.txt text\n*.bin binary\n")
             self.assertEqual(converted_files(root), ["sub/b.txt"])
+            for attributes, found in (("ident", ["sub/b.txt"]), ("working-tree-encoding=UTF-16LE", ["sub/b.txt"]),
+                                      ("filter=lfs", ["sub/b.txt"]), ("text ident filter=lfs", ["sub/b.txt"]),
+                                      ("-ident -filter", []), ("!text", ["sub/b.txt"]), ("text=auto", ["sub/b.txt"])):
+                (root / "sub/.gitattributes").write_text(f"*.txt {attributes}\n")
+                self.assertEqual(converted_files(root), found, attributes)
 
     @unittest.skipUnless(git_works(), "needs a Git checkout")
     def test_no_tracked_file_is_converted(self):
         found = converted_files(REPO)
-        self.assertEqual(found[:20], [], f"{len(found)} files: their `text` attribute must be unset (.gitattributes)")
+        self.assertEqual(found[:20], [], f"{len(found)} files: their `text` attribute must be unset (.gitattributes), "
+                                         "with no `ident`, `filter` or `working-tree-encoding`")
 
 
 if __name__ == "__main__":

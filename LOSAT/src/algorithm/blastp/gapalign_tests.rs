@@ -1067,6 +1067,161 @@ fn x_standard_tables_give_the_scalar_port_for_every_matrix() {
         );
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:58,426-429,601-606
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:783-786,874,886-889
+// No NCBI counterpart: the 32-bit lanes decline an X-drop that, as they run it (`min(x_drop, R)`
+// after the clamp, at least `gap_open + gap_extend`), reaches `2^30 - MAX_M`
+// (`xdrop_align_past16`): there NCBI's `MININT` (-2^30) plus a score can pass the X-drop test,
+// as the lanes' minus infinity cannot. blastx and tblastn reach the same two dispatch functions.
+// Synthetic gap costs 2^28/2^20 on sequences of about 150 residues give `R` above 2^30 (`3 * goe
+// + gap_extend * (M + N + 1)`); with an X-drop of 2^30 + 2^28 the kernel entry declines each call,
+// and each dispatch, score-only and with traceback, in both directions, gives its scalar port's
+// result (`Blast_SemiGappedAlign`, `ALIGN_EX`: NCBI's `Int4` code). There every cell passes NCBI's
+// X-drop test, so the traceback rows cover every column: such calls are quadratic in NCBI's code.
+#[test]
+fn x_drops_past_the_32_bit_lanes_run_ncbis_scalar_code() {
+    use crate::utils::xdrop_simd::{xdrop_align, ColSeq, RowSeq};
+    let (gap_open, gap_extend, x_drop) = (1 << 28, 1 << 20, (1 << 30) + (1 << 28));
+    let mut state = 0x2F6B_4A1D_9C3E_8B57u64;
+    let mut below = move |n: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % n
+    };
+    let score_matrix = BlastpScoreMatrix::Blosum62;
+    for case in 0..3 {
+        let len1 = 150;
+        let query: Vec<u8> = (0..=len1).map(|_| 1 + below(24) as u8).collect();
+        // the subject: the query with substitutions, insertions and deletions, its first and last
+        // 8 letters copied, so that both directions start in register (the forward call pairs
+        // query[1] with subject[1], the reverse call query[len1 - 1] with subject[len2 - 1]); no
+        // gap can pay at these gap costs, so a call that starts out of register may score 0
+        let mut subject = vec![1 + below(24) as u8];
+        for (i, &r) in query.iter().enumerate().skip(1) {
+            if i <= 8 || i + 8 > len1 {
+                subject.push(r);
+                continue;
+            }
+            match below(20) {
+                0 => {}
+                1 => subject.extend([r, 1 + below(24) as u8]),
+                2..=5 => subject.push(1 + below(24) as u8),
+                _ => subject.push(r),
+            }
+        }
+        let len2 = subject.len() - 1;
+        // `R >= 3 * goe + gap_extend * (M + N + 1) >= 2^30` from `M + N` of 254 on
+        assert!(len1 + len2 >= 254, "case {case}: {len2}");
+        for reverse in [false, true] {
+            let at = format!("case {case} reverse {reverse}");
+            let mut scratch = GapAlignScratch::new();
+            let mut fence = (false, false);
+            let traceback = align_ex_protein(
+                &query,
+                &subject,
+                len1,
+                len2,
+                score_matrix,
+                gap_open,
+                gap_extend,
+                x_drop,
+                reverse,
+                &mut scratch,
+                &mut fence.0,
+                false,
+            );
+            let mut scalar = GapAlignScratch::new();
+            let expect = align_ex_protein_scalar(
+                &query,
+                &subject,
+                len1,
+                len2,
+                score_matrix,
+                gap_open,
+                gap_extend,
+                x_drop,
+                reverse,
+                &mut scalar,
+                &mut fence.1,
+                false,
+            );
+            assert_eq!(traceback, expect, "{at}: traceback");
+            assert!(expect.2 > 0, "{at}: score {}", expect.2);
+            let rows = &scalar.trace_rows[1..scalar.trace_rows_used];
+            assert!(
+                rows.len() == len1 && rows.iter().all(|row| row.len() > len2),
+                "{at}: NCBI's band covers every column"
+            );
+            let score_only = align_ex_protein_score_only(
+                &query,
+                0,
+                &subject,
+                0,
+                len1,
+                len2,
+                score_matrix,
+                gap_open,
+                gap_extend,
+                x_drop,
+                reverse,
+                &mut scratch,
+            );
+            let expect = align_ex_protein_score_only_scalar(
+                &query,
+                0,
+                &subject,
+                0,
+                len1,
+                len2,
+                score_matrix,
+                gap_open,
+                gap_extend,
+                x_drop,
+                reverse,
+                &mut GapAlignScratch::new(),
+            );
+            assert_eq!(score_only, expect, "{at}: score only");
+        }
+        // the kernel entry declines these calls (the 32-bit lanes took them before)
+        if crate::utils::xdrop_simd::KERNEL_COMPILED {
+            let q = RowSeq::Bytes {
+                data: &query,
+                base: 0,
+                step: 1,
+            };
+            let s = ColSeq {
+                data: &subject,
+                base: 1,
+                step: 1,
+                zero_from: usize::MAX,
+            };
+            let mut scratch = GapAlignScratch::new();
+            for tb in [false, true] {
+                let taken = with_x_scores(score_matrix, |scores| {
+                    xdrop_align(
+                        &q,
+                        &s,
+                        scores,
+                        len1,
+                        len2,
+                        gap_open,
+                        gap_extend,
+                        x_drop,
+                        tb,
+                        tb,
+                        &mut scratch.fast,
+                    )
+                });
+                assert!(
+                    taken.is_none(),
+                    "case {case} traceback {tb}: the lanes took it"
+                );
+            }
+        }
+    }
+}
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:563-575,634-639
 // Stop scanning the row immediately upon encountering `FENCE_SENTRY`.
 // The fence cell is never written. Only the preceding initialized bytes

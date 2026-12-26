@@ -2221,7 +2221,7 @@ fn a_long_insertion_is_written_from_where_it_is() {
 #[test]
 fn the_ends_of_a_buffer_of_writes_are_each_writes_end_among_its_other_cuts() {
     use std::io::Write;
-    let mut buffer = CutBuffer::of_writes(16);
+    let mut buffer = CutBuffer::of_writes(16, 4);
     let mut want = Cuts::default();
     let mut at = 0;
     fn write(buffer: &mut CutBuffer, want: &mut Cuts, at: &mut usize, bytes: &[u8]) {
@@ -2261,13 +2261,72 @@ fn the_ends_of_a_buffer_of_writes_are_each_writes_end_among_its_other_cuts() {
     assert_eq!(bytes.len(), at + 3);
     assert_eq!(cuts, want);
     // A buffer of no write keeps its cuts.
-    let mut buffer = CutBuffer::of_writes(0);
+    let mut buffer = CutBuffer::of_writes(0, 0);
     buffer.ncbi_flush().unwrap();
     assert_eq!(buffer.into_parts().1, {
         let mut cuts = Cuts::default();
         cuts.push(0, Cut::Flush);
         cuts
     });
+}
+
+/// Each write that a `ReportWrite` is given, in order (the default insertions: one `write_all`
+/// each).
+#[derive(Default)]
+struct Insertions(Vec<Vec<u8>>);
+
+impl std::io::Write for Insertions {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.push(buf.to_vec());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl ReportWrite for Insertions {}
+
+// The bytes of a buffer of `CutBuffer::of_writes` between its marks (`CutBuffer::mark`), written
+// from each mark to the next (`CutBuffer::write_between`), are the insertions that `write_to`
+// makes of the whole buffer: each write one insertion, whatever the marks between them (at the
+// start, two at one place, after a write of no byte, after writes whose ends take one LEB128
+// byte, two and three), and nothing between equal marks.
+#[test]
+fn the_writes_between_a_buffers_marks_are_its_insertions() {
+    use std::io::Write;
+    let lengths = [3usize, 127, 128, 0, 16_384, 1, 1, 200, 5, 300];
+    let writes = |at: usize, len: usize| vec![b'a' + at as u8; len];
+    let mut buffer = CutBuffer::of_writes(16, 4);
+    let mut marks = vec![buffer.mark()];
+    assert_eq!(marks[0], WriteMark::default());
+    for (at, &len) in lengths.iter().enumerate() {
+        buffer.write_all(&writes(at, len)).unwrap();
+        if at % 3 != 1 {
+            marks.push(buffer.mark());
+        }
+        if at == 5 {
+            marks.push(buffer.mark());
+        }
+    }
+    marks.push(buffer.mark());
+    let mut between = Insertions::default();
+    for pair in marks.windows(2) {
+        buffer
+            .write_between(&mut between, pair[0], pair[1])
+            .unwrap();
+    }
+    let mut whole = Insertions::default();
+    buffer.write_to(&mut whole).unwrap();
+    let expected: Vec<Vec<u8>> = lengths
+        .iter()
+        .enumerate()
+        .filter(|&(_, &len)| len > 0)
+        .map(|(at, &len)| writes(at, len))
+        .collect();
+    assert_eq!(whole.0, expected);
+    assert_eq!(between.0, expected);
 }
 
 /// The command line's process writes a side file's document in NCBI's pieces
@@ -2583,7 +2642,7 @@ fn insert_write_ends_and_room_skip_match_serial_writes_across_stdio_modes() {
             // 2. Direct LEB128 walk: CutBuffer::of_writes -> write_to (insert_write_ends).
             let (dev_we, calls_we) = Recorder::new(script);
             let mut r_we = flushed_over(dev_we, stream, flushed);
-            let mut buf_we = CutBuffer::of_writes(64);
+            let mut buf_we = CutBuffer::of_writes(64, 16);
             for c in &chunks {
                 buf_we.write_all(c).unwrap();
             }
@@ -2593,7 +2652,7 @@ fn insert_write_ends_and_room_skip_match_serial_writes_across_stdio_modes() {
             // 3. Expanded cuts: into_parts -> CutCursor::write (insert_cut_run with room skip).
             let (dev_cr, calls_cr) = Recorder::new(script);
             let mut r_cr = flushed_over(dev_cr, stream, flushed);
-            let mut buf_cr = CutBuffer::of_writes(64);
+            let mut buf_cr = CutBuffer::of_writes(64, 16);
             for c in &chunks {
                 buf_cr.write_all(c).unwrap();
             }

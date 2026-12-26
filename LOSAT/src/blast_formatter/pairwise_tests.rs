@@ -751,6 +751,7 @@ fn plan_of(
         row_ids: std::collections::HashMap::new(),
         mask_mismatch: false,
         hit_lists: OnceLock::new(),
+        may_list: AtomicBool::new(true),
     }
 }
 
@@ -1195,6 +1196,18 @@ fn query_entries_of<'a>(
             QueryEntry::new(bioseq, true)
         })
         .collect()
+}
+
+/// `subject` with the title that its display id's query gives its description line, if any.
+fn described_by_query(
+    subject: &mut Arc<ParsedSubject>,
+    scope: &ScopeBioseqs<'_, '_>,
+    looked_at: Option<u32>,
+) -> Result<()> {
+    if let Some((record, protein)) = describing_query(subject, scope, looked_at)? {
+        Arc::make_mut(subject).set_described_as(record, protein);
+    }
+    Ok(())
 }
 
 // In a blastn archive, a database sequence whose display id names a nucleotide query with a
@@ -2158,6 +2171,7 @@ fn listed_headings(
                 .collect();
             PlannedQuery {
                 aligns: read_set(&set, false),
+                table_rows: 500,
                 ..plan_of(vec![0; aligns.len()], vec![0], 1, Vec::new())
             }
         })
@@ -2168,6 +2182,7 @@ fn listed_headings(
         ((ReportSort::default(), false, 500), (250, view, false)),
         false,
         (&vec![(0, unread.to_vec())], &vec![false; planned.len()]),
+        &|_, _| Ok(()),
     )?;
     Ok(planned
         .iter()
@@ -2177,6 +2192,9 @@ fn listed_headings(
             let mut id = Vec::new();
             let (display, _) = subject.description_ids().unwrap();
             crate::seqid::label::content(display, true, &mut id);
+            // The title is that of the same line (`a` of A00001, `b` of A00002).
+            let title = subject.description(false).1.text;
+            assert_eq!(title, if id == b"A00001.1" { b"a" } else { b"b" });
             (
                 String::from_utf8(heading).unwrap(),
                 String::from_utf8(id).unwrap(),

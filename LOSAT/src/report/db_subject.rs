@@ -613,6 +613,15 @@ fn display_other_id_of<'a>(
         [only] => only,
         deflines => &deflines[set.display_defline(alignment_id)?.index],
     };
+    line_other_id(defline, alignment_id)
+}
+
+/// The display id of the line `defline` where its handle is not that of `alignment_id`
+/// ([`display_other_id_of`]).
+fn line_other_id<'a>(
+    defline: &'a BlastDefline,
+    alignment_id: &ParsedSeqId,
+) -> Option<&'a ParsedSeqId> {
     let display = match defline.ids.as_slice() {
         [] => return None,
         [only] => only,
@@ -5592,7 +5601,7 @@ impl ParsedSubject {
     /// `R/hr/bin/hr1open.py` D.ab: two records with other GIs and one accession). `None` where
     /// that lookup is the Seq-align id's own.
     pub fn display_keys(&self) -> Option<IdKeys> {
-        display_keys_of(&self.set, &self.alignment_id)
+        self.display_other_id().map(IdKeys::of)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
@@ -5600,6 +5609,9 @@ impl ParsedSubject {
     /// as [`ParsedSubject::display_keys`] has it, without the keys (`None` where the second lookup
     /// is the Seq-align id's own).
     pub fn display_other_id(&self) -> Option<&ParsedSeqId> {
+        if self.lists_description() {
+            return line_other_id(self.display_defline()?.0, &self.alignment_id);
+        }
         display_other_id_of(&self.set, &self.alignment_id)
     }
 
@@ -6005,17 +6017,62 @@ impl ParsedSubject {
     /// `heading` (of the one that outfmt 0's heading or the organism report's rows read) and
     /// `description` (of the one that the description line reads), each empty for none; in place
     /// of the database's positive list, which NCBI's formatter does not ask. Two lists that both
-    /// have strings are the same (`blast_formatter::pairwise::plan_hit_lists`).
+    /// have strings are the same (`blast_formatter::pairwise::plan_hit_lists`). Where the
+    /// description line's list gives it another display id, the line has the title of the Bioseq
+    /// that the second lookup, by that id, gives of this sequence (a query that has the id is the
+    /// caller's to set, `set_described_as`).
     pub(crate) fn under_hit_lists<S: AsRef<[u8]>>(&self, heading: &[S], description: &[S]) -> Self {
         let (list, listed_by) = match (heading.is_empty(), description.is_empty()) {
             (_, true) => (heading, ListedBy::Heading),
             (true, false) => (description, ListedBy::Description),
             (false, false) => (heading, ListedBy::HeadingAndDescription),
         };
-        Self {
+        let mut listed = Self {
             use_this_seqid: list.iter().map(|text| text.as_ref().to_vec()).collect(),
             listed_by,
             ..self.clone()
+        };
+        if !listed.describes_id_of(self) {
+            listed.described = match listed.display_other_id() {
+                // Another id of the loaded Bioseq finds that Bioseq.
+                Some(id) if !self.target().ids.contains(id) => (listed.set.bioseq_defline(id))
+                    .and_then(|line| u32::try_from(line).ok())
+                    .unwrap_or(listed.target),
+                _ => listed.target,
+            };
+            listed.described_other = None;
+            listed.described_protein = false;
+        }
+        listed
+    }
+
+    /// Whether the description line shows the same display id as `other`'s, a view of the same
+    /// sequence (`under_hit_lists`).
+    pub(crate) fn describes_id_of(&self, other: &Self) -> bool {
+        let id = |subject: &Self| subject.description_ids().map(|(id, _)| id.clone());
+        !self.lists_description() || id(self) == id(other)
+    }
+
+    /// The Bioseq of [`ParsedSubject::set_described_as`] and whether it is a protein.
+    pub(crate) fn described_as(&self) -> Option<(std::sync::Arc<ParsedSubject>, bool)> {
+        Some((self.described_other.clone()?, self.described_protein))
+    }
+
+    /// Whether `use_this_seqid` is the list of the description line.
+    fn lists_description(&self) -> bool {
+        matches!(
+            self.listed_by,
+            ListedBy::Description | ListedBy::HeadingAndDescription
+        )
+    }
+
+    /// Drops the database's positive list, which NCBI's formatter does not ask
+    /// (`under_hit_lists` without a list).
+    pub(crate) fn drop_positive_list(subject: &mut std::sync::Arc<Self>) {
+        if !subject.use_this_seqid.is_empty() {
+            let subject = std::sync::Arc::make_mut(subject);
+            subject.use_this_seqid = Vec::new();
+            subject.listed_by = ListedBy::Heading;
         }
     }
 
@@ -7011,21 +7068,22 @@ impl ParsedSubject {
     /// with `fLeavePrefixSuffix`) is `title`, reaches a definition line without a Seq-id: one
     /// before the line of the display id (`display_defline`), or one that the walk of the lines
     /// meets before its text passes 4096 bytes. NCBI's `catch` then writes the line
-    /// (`thrown_description`).
+    /// (`thrown_description`). Under a list of the description line, the walk adds the lines that
+    /// the list names only.
     fn description_meets_lineless_line(&self, title: &[u8]) -> bool {
         if !self.has_lineless_line() {
             return false;
         }
-        let Some(shown) = self.set.display_defline(&self.alignment_id) else {
+        let Some((shown, _)) = self.display_line() else {
             return false;
         };
-        if self.set.deflines[..shown.index]
+        if self.set.deflines[..shown]
             .iter()
             .any(|defline| defline.ids.is_empty())
         {
             return true;
         }
-        let display = self.set.deflines[shown.index].display_id();
+        let display = self.set.deflines[shown].display_id();
         let mut length = title.len();
         for defline in &self.set.deflines {
             if defline.ids.is_empty() {
@@ -7034,6 +7092,9 @@ impl ParsedSubject {
             let Some(text) = &defline.title else {
                 continue;
             };
+            if self.lists_description() && !self.list_names(defline) {
+                continue;
+            }
             if display.is_some_and(|display| {
                 defline
                     .ids
@@ -7135,15 +7196,18 @@ impl ParsedSubject {
     /// of the Seq-align id) and whether it holds the Seq-align id; where the hit's first
     /// Seq-align gives the description table a "use this seqid" list, the line that it names.
     fn display_defline(&self) -> Option<(&BlastDefline, bool)> {
-        let shown = match self.listed_by {
-            ListedBy::Description | ListedBy::HeadingAndDescription => self
-                .set
-                .display_defline_by(|defline| self.list_names(defline))?,
-            ListedBy::Database | ListedBy::Heading => {
-                self.set.display_defline(&self.alignment_id)?
-            }
+        let (index, found) = self.display_line()?;
+        Some((&self.set.deflines[index], found))
+    }
+
+    /// `display_defline` with the index of its line in the set.
+    fn display_line(&self) -> Option<(usize, bool)> {
+        let shown = if self.lists_description() {
+            (self.set).display_defline_by(|defline| self.list_names(defline))?
+        } else {
+            self.set.display_defline(&self.alignment_id)?
         };
-        Some((&self.set.deflines[shown.index], shown.found))
+        Some((shown.index, shown.found))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433

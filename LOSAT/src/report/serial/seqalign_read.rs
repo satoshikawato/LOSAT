@@ -172,6 +172,9 @@ pub(crate) struct AlnScores {
     pub(crate) sum_n: i64,
     /// The "comp_adjustment_method" score (outfmt 0's `Method:`).
     pub(crate) comp_adjustment_method: i64,
+    /// Whether the Seq-align may have a "use this seqid" list ([`ReadAlign::use_this_seq`]): a
+    /// score that names a GI, or an `ext`.
+    pub(crate) listed: bool,
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4470-4525
@@ -575,7 +578,8 @@ impl<'a> ReadAlign<'a> {
     /// `sum_e` those of its first segment (a Dense-diag's, a Std-seg's or the Dense-seg's) read
     /// on top of the values already found. A score without an id is NCBI's unset member (`GetId()`), a value of the
     /// other kind its `CInvalidChoiceSelection`; the `use_this_gi` scores are not read by the
-    /// tabular formats, but a `gi:` score that is no number throws there and is refused.
+    /// tabular formats, but a `gi:` score that is no number throws there and is refused, as is a
+    /// string of the `ext`'s list that does not convert (`check_ext_gis`).
     pub(crate) fn scores(&self) -> Result<AlnScores, ReadStop> {
         self.scores_of::<false>(&mut TableValues::default())
     }
@@ -610,13 +614,14 @@ impl<'a> ReadAlign<'a> {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4417-4443
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4517-4522
     /// Refuses a list whose strings NCBI's conversion to GIs throws on: a `gi:` string that is no
-    /// number, for the table also a number without a prefix. (Most Seq-aligns have no `ext`.)
+    /// number, for the table also a number without a prefix. Whether the Seq-align has an `ext`
+    /// (most have none).
     #[inline(always)]
-    fn check_ext_gis(&self, reads: ListReads) -> Result<(), ReadStop> {
+    fn check_ext_gis(&self, reads: ListReads) -> Result<bool, ReadStop> {
         if self.align.member(member::seq_align::EXT.index()).is_none() {
-            return Ok(());
+            return Ok(false);
         }
-        self.ext_gis_convert(reads)
+        self.ext_gis_convert(reads).map(|()| true)
     }
 
     #[cold]
@@ -709,12 +714,13 @@ impl<'a> ReadAlign<'a> {
             num_ident: -1,
             sum_n: -1,
             comp_adjustment_method: 0,
+            listed: false,
         };
         let mut named = false;
         if let Some(list) = self.own_scores() {
             let (has_score, own_named) = read_scores_of::<TABLE>(list, &mut scores, table)?;
             if has_score {
-                self.check_ext_gis(ListReads::Scores)?;
+                scores.listed |= self.check_ext_gis(ListReads::Scores)?;
                 if TABLE {
                     self.check_ext_gis(ListReads::Table)?;
                 }
@@ -729,7 +735,7 @@ impl<'a> ReadAlign<'a> {
                 read_scores_of::<TABLE>(list, &mut scores, table)?;
             }
         }
-        self.check_ext_gis(ListReads::Scores)?;
+        scores.listed |= self.check_ext_gis(ListReads::Scores)?;
         if TABLE {
             self.check_ext_gis(ListReads::Table)?;
         }
@@ -820,6 +826,7 @@ impl<'a> ReadAlign<'a> {
             num_ident: -1,
             sum_n: -1,
             comp_adjustment_method: 0,
+            listed: false,
         };
         let (lists, segment_list) = self.sam_lists();
         let mut has_score = false;
@@ -1551,6 +1558,7 @@ fn read_scores_of<const TABLE: bool>(
             b"use_this_gi" => {
                 // `use_this_seq` lists it.
                 int()?;
+                scores.listed = true;
             }
             b"sum_n" => {
                 scores.sum_n = int()?;
@@ -1564,6 +1572,7 @@ fn read_scores_of<const TABLE: bool>(
                 if gi_of_name(text).is_none() {
                     return Err(ReadStop::Unsupported(GI_THROWS));
                 }
+                scores.listed = true;
             }
             b"seq_evalue" | b"seq_bit_score" | b"seq_total_bit_score" | b"seq_align_totlen"
                 if TABLE =>

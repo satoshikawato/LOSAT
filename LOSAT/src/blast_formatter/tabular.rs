@@ -3868,11 +3868,6 @@ fn heading_gives_the_bioseqs_bytes(
     line.gi() != 0 || anchor(true) == anchor(false)
 }
 
-/// LOSAT's reason for a subject Bioseq with an unparsed id (its record has no parsed Seq-ids)
-/// whose own definition line the "use this seqid" list that a report reads does not name.
-pub(super) const SEQID_LISTED_DEFLINES: &str = "a subject Bioseq with definition lines of its own \
-     (an ASN1_BlastDefLine user object) that a Seq-align's use_this_seqid list leaves out";
-
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4735-4756
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433,498-518,894-895
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2193-2206,2250-2254,2273

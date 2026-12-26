@@ -453,9 +453,7 @@ pub(super) fn print_object(
     // another query. The database's own positive list is not the report's.
     let sources = subjects.sources.len();
     for subject in parsed.iter_mut().flatten() {
-        if !subject.use_this_seqid().is_empty() {
-            *subject = Arc::new(subject.under_hit_lists::<&[u8]>(&[], &[]));
-        }
+        ParsedSubject::drop_positive_list(subject);
     }
     let mut listed_lines: Vec<Option<Arc<ParsedSubject>>> = Vec::with_capacity(lists.len());
     for (source, list) in &lists {

@@ -59,7 +59,7 @@ fn named(string: &[u8]) -> Option<Named> {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4623-4632
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4635-4644
 /// Whether every string of `list` converts as the description table converts them
 /// (`StringGiToNumGiList`).
 pub(crate) fn converts<S: AsRef<[u8]>>(list: &[S]) -> bool {

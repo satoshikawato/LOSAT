@@ -611,6 +611,28 @@ fn lazy_handle_opens_once_and_hands_over_the_open_messages_once() {
     assert!(lazy.is_open());
 }
 
+/// Line LIB-SESSION: a handle started again ([`LazyTaxDb::restart`]) hands its texts of opening
+/// over once more, also one that no call had opened (deltablast's `share_taxdb_of` makes one):
+/// the call that opens it gives them, and no later one. Red before: the opening call left the
+/// mark of the restart, and the second call gave the texts again.
+#[test]
+fn a_handle_started_again_hands_over_the_open_messages_once() {
+    let searching = path_of(&fixture_dir().join("bad_magic"));
+    let lazy = LazyTaxDb::new(searching.search.clone());
+    lazy.restart();
+    assert!(!lazy.is_open());
+    assert!(!lazy.opened(), "its texts are still to give");
+    assert_eq!(lazy.open().unwrap(), [MSG_WRONG_MAGIC]);
+    assert!(lazy.opened());
+    assert!(lazy.open().unwrap().is_empty(), "given once");
+    // An open handle: once more.
+    lazy.restart();
+    assert!(lazy.is_open() && !lazy.opened());
+    assert_eq!(lazy.open().unwrap(), [MSG_WRONG_MAGIC]);
+    assert!(lazy.opened());
+    assert!(lazy.open().unwrap().is_empty(), "given once more");
+}
+
 #[test]
 fn err_post_line_is_what_blast_prints() {
     assert_eq!(

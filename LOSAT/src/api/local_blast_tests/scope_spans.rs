@@ -1154,3 +1154,163 @@ fn a_blastn_call_with_filtering_db_opens_its_repeats_once() {
     }
     assert_calls_as_alone(&argv);
 }
+
+// The taxonomy database of a call (line LIB-SESSION, `common::database::TaxdbRun::begin_search`):
+// its files are opened once for all its searches, as NCBI's process opens them once (the static
+// `CTaxDBFileInfo`), and what NCBI writes where it opens them comes once per run. The expected
+// bytes are the command line's, LOSAT's and NCBI BLAST+ 2.17.0's alike: `blastp -outfmt 6 -evalue
+// 1e-10` of the records of `x16_taxid_q2.faa` in the order qp2 (no hits), qp1, qp3, with
+// `BATCH_SIZE=1` and without.
+
+/// `BLASTDB` with the taxonomy database whose files have a wrong magic number.
+const BAD_MAGIC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/seqdb/taxdb/bad_magic");
+/// `BLASTDB` with the taxonomy database whose last entry (taxid 99990) ends past the data file.
+const OFFSET_ERROR: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/seqdb/taxdb/offset_last_past_end"
+);
+
+/// The rows of the command line for the queries qp2, qp1 and qp3, on `x16_taxid` and on
+/// `x16_taxid_99990`.
+const TAXID_ROWS: &str = "\
+qp1\tst2\t100.000\t135\t0\t0\t6\t140\t1\t135\t4.50e-105\t283
+qp1\tst1\t100.000\t130\t0\t0\t1\t130\t1\t130\t1.17e-100\t272
+qp3\tst2\t100.000\t120\t0\t0\t1\t120\t1\t120\t7.24e-93\t251
+qp3\tst1\t100.000\t120\t0\t0\t1\t120\t6\t125\t2.61e-92\t250
+";
+
+/// The openings of a taxonomy database's files (`seqdb::taxdb::TAXDB_OPENINGS`) that `call` makes
+/// in this process.
+fn taxdb_openings(call: impl FnOnce()) -> usize {
+    use std::sync::atomic::Ordering::Relaxed;
+    let counter = &crate::seqdb::taxdb::TAXDB_OPENINGS;
+    let before = counter.load(Relaxed);
+    call();
+    counter.load(Relaxed) - before
+}
+
+/// The records of `x16_taxid_q2.faa` of the ids `ids`, in that order.
+fn taxid_queries(ids: &[&str]) -> Vec<crate::api::FastaRecord> {
+    let records = records_of("tests/db_search/x16_taxid_q2.faa");
+    ids.iter()
+        .map(|id| {
+            let (title, letters) = records
+                .iter()
+                .find(|(title, _)| title.split(' ').next() == Some(*id))
+                .expect(id);
+            let (id, rest) = title.split_once(' ').unwrap_or((title, ""));
+            crate::api::FastaRecord::new(id.to_owned(), rest.as_bytes(), letters)
+        })
+        .collect()
+}
+
+/// In a child of the test binary `test` with `BATCH_SIZE=1` and `taxdb` as `BLASTDB`: BLASTP's
+/// call of the queries qp2, qp1 and qp3 against `db` writes the command line's rows and its
+/// `text` once (`run_collect`, one search); `run_batches` of them gives the same records, `text`
+/// with the first batch that looks a taxid up (qp1's), and with qp3's batch `third`; and six
+/// batches open the files of the taxonomy database as often as three do.
+fn assert_batches_read_one_taxonomy_database(
+    test: &str,
+    taxdb: &str,
+    db: &str,
+    text: &str,
+    third: &str,
+) {
+    let vars = [("BATCH_SIZE", "1"), ("BLASTDB", taxdb)];
+    if !lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    use crate::api::{run_batches, run_collect, validate, Inputs, Program};
+    let search = validate(Program::Blastp, &["-evalue", "1e-10"]).unwrap();
+    let queries = taxid_queries(&["qp2", "qp1", "qp3"]);
+    let call = run_collect(&search, Inputs::database(&queries, db), &["6"]).unwrap();
+    let string = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).unwrap();
+    assert_eq!(string(&call.reports[0].bytes), TAXID_ROWS, "the rows");
+    assert_eq!(string(&call.diagnostics), text, "the text of one search");
+    let (mut hsps, mut diagnostics) = (Vec::new(), Vec::new());
+    let three = taxdb_openings(|| {
+        for batch in run_batches(&search, Inputs::database(&queries, db)).unwrap() {
+            let batch = batch.unwrap();
+            hsps.extend(batch.hsps);
+            diagnostics.push(string(&batch.diagnostics));
+        }
+    });
+    assert_eq!(hsps, call.hsps, "the records of the call");
+    assert_eq!(diagnostics, ["", text, third], "each batch's text");
+    assert!(three > 0, "the batches read the taxonomy database");
+    let queries = taxid_queries(&["qp2", "qp1", "qp3", "qp1", "qp3", "qp1"]);
+    let mut batches = 0;
+    let six = taxdb_openings(|| {
+        for batch in run_batches(&search, Inputs::database(&queries, db)).unwrap() {
+            batch.unwrap();
+            batches += 1;
+        }
+    });
+    assert_eq!(batches, 6, "one batch per query");
+    assert_eq!(six, three, "a later batch opens no file again");
+}
+
+// Red before: each batch read the files again, so the text came with qp3's batch too (twice in the
+// call, once on the command line), and six batches opened the files more often than three.
+#[test]
+fn the_batches_of_a_call_read_one_taxonomy_database_and_write_its_text_once() {
+    assert_batches_read_one_taxonomy_database(
+        "the_batches_of_a_call_read_one_taxonomy_database_and_write_its_text_once",
+        BAD_MAGIC,
+        "tests/db_search/x16_taxid",
+        "Error: [blastp] Error: Tax database file has wrong magic number.\n",
+        "",
+    );
+}
+
+// The error of the database's last entry stays each batch's own (`run_batches`' documentation):
+// NCBI writes it where a volume's cache does not hold the taxid from a lookup before, and a batch
+// does not know the lookups of the batches before. The command line writes it once for the three
+// queries, the batches once each that looks the taxid up. This pins the known difference; the
+// count of the openings is red before.
+#[test]
+fn the_offset_error_of_a_taxonomy_database_comes_with_each_batch_that_looks_it_up() {
+    let text = "Error: [blastp] Error: Offset error at end of taxdb file.\n";
+    assert_batches_read_one_taxonomy_database(
+        "the_offset_error_of_a_taxonomy_database_comes_with_each_batch_that_looks_it_up",
+        OFFSET_ERROR,
+        "tests/db_search/x16_taxid_99990",
+        text,
+        text,
+    );
+}
+
+// Two searches of a call for two format groups: psiblast's outfmt 5 cuts its lists before the
+// PSSM and the archive's are uncut, so the archive (outfmt 11) is a later search. Red before: the
+// call opened the files as often as the calls of its formats alone together. The archive still
+// holds the text of the opening, as its command line's (`tests/library_out_taxdb.rs`,
+// `an_archive_searched_apart_saves_the_text_of_the_opening`).
+#[test]
+fn the_format_groups_of_a_call_read_one_taxonomy_database() {
+    let test = "the_format_groups_of_a_call_read_one_taxonomy_database";
+    if !lib_child_support::in_child(module_path!(), test, &[("BLASTDB", BAD_MAGIC)]) {
+        return;
+    }
+    use crate::api::{run_collect, search_groups, validate, Inputs, Program};
+    let search = validate(Program::Psiblast, &["-num_iterations", "2"]).unwrap();
+    let queries = taxid_queries(&["qp1", "qp3", "qp2"]);
+    let inputs = Inputs::database(&queries, "tests/db_search/x16_taxid");
+    let command = search.command_alone(inputs).unwrap();
+    assert_eq!(
+        search_groups(&command, &[5, 11], None),
+        [vec![0], vec![1]],
+        "the archive is a later search"
+    );
+    let count = |formats: &[&str]| {
+        taxdb_openings(|| {
+            run_collect(&search, inputs, formats).unwrap();
+        })
+    };
+    let [xml, archive] = [count(&["5"]), count(&["11"])];
+    assert!(xml > 0 && archive > 0, "each format alone opens the files");
+    let both = count(&["5", "11"]);
+    assert!(
+        both < xml + archive,
+        "the call opens the files {both} times, its formats alone {xml} and {archive}"
+    );
+}

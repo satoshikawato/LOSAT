@@ -6146,3 +6146,105 @@ fn prefetch_lookups_each_shown_selects_each_shown_batch_and_falls_back_when_none
     let unnumbered = [PrefetchAnswer::for_test(None, s1)];
     assert_eq!(collect(after, &unnumbered), vec![(Some(s1), None)]);
 }
+
+/// Line LIB-SESSION: `TaxdbRun::begin_search` and `TaxdbRun::restart` of a held database whose
+/// taxonomy database has a wrong magic number. The search of a later query batch goes on where the
+/// batches before left the texts of opening: its loads do not write them, and what `restart` goes
+/// back to (BLASTP's search of the batches before a failed one again) is that state, not a run
+/// that has looked nothing up. A search that stands for a run of its own writes them again, as
+/// the restart of a run's first search does. Red with a `restart` that starts the handle again
+/// whatever the batches before did (the only one until then): the text comes in the later batch.
+#[test]
+fn a_later_batchs_restart_keeps_the_opening_texts_with_the_batches_before() {
+    let cwd = empty_cwd("later_batch_restart");
+    let db = db_search("x16_taxid", Some(&variant("bad_magic")), &cwd);
+    let texts = |run: &TaxdbRun, query: usize| {
+        let posts = batch_prefetch(
+            &db,
+            run,
+            std::iter::empty(),
+            [PrefetchSubject::unflipped(0, None)],
+            "BLASTP",
+            &stop_queries(query),
+        )
+        .unwrap();
+        String::from_utf8(posts.text())
+            .unwrap()
+            .matches("Tax database file has wrong magic number.")
+            .count()
+    };
+    let mut run = TaxdbRun::default();
+    assert_eq!(texts(&run, 0), 1, "the run's first load");
+    assert!(run.looked_up(SlotsAt::Now));
+    run.restart();
+    assert!(!run.looked_up(SlotsAt::Now));
+    assert_eq!(texts(&run, 0), 1, "the first search again");
+    // Two later batches, each searched again.
+    for query in [1, 2] {
+        run.begin_search(true);
+        for pass in ["the batch", "the batch again"] {
+            assert!(run.looked_up(SlotsAt::Now), "{pass} {query}");
+            assert_eq!(texts(&run, query), 0, "{pass} {query}");
+            run.restart();
+        }
+    }
+    // The search of another format, a run of its own, and that search again.
+    run.begin_search(false);
+    for pass in ["another format", "another format again"] {
+        assert!(!run.looked_up(SlotsAt::Now), "{pass}");
+        assert_eq!(texts(&run, 0), 1, "{pass}");
+        assert_eq!(texts(&run, 1), 0, "{pass}: once");
+        run.restart();
+    }
+    // A later batch after one that looked nothing up: the first load of the run is its own, and
+    // it writes the texts again where it is searched again.
+    let mut run = TaxdbRun::default();
+    run.begin_search(true);
+    for pass in ["the batch", "the batch again"] {
+        assert!(!run.looked_up(SlotsAt::Now), "{pass}");
+        assert_eq!(texts(&run, 1), 1, "{pass}");
+        run.restart();
+    }
+}
+
+/// Line LIB-SESSION: the texts of opening kept for the rows (`TaxdbRun::open_for_rows`) that no
+/// row of the batches before wrote stay for a later batch's, and come back where that batch is
+/// searched again (`TaxdbRun::restart`), whether or not its rows took them; those that a batch
+/// before wrote do not. Red before: a later search dropped them with the run's other records, and
+/// `restart` cleared them.
+#[test]
+fn the_opening_texts_that_no_row_wrote_come_back_at_a_later_batchs_restart() {
+    let cwd = empty_cwd("later_batch_rows");
+    let db = db_search("x16_taxid", Some(&variant("bad_magic")), &cwd);
+    let taken = |run: &TaxdbRun| {
+        let posts = run.take_rows_opening("BLASTP");
+        String::from_utf8(posts)
+            .unwrap()
+            .matches("Tax database file has wrong magic number.")
+            .count()
+    };
+    let mut run = TaxdbRun::default();
+    run.open_for_rows(&db, "BLASTP").unwrap();
+    run.begin_search(true);
+    // The handle gives them no more: the rows' texts are the only ones.
+    run.open_for_rows(&db, "BLASTP").unwrap();
+    run.restart();
+    for pass in ["the batch", "the batch again"] {
+        assert_eq!(taken(&run), 1, "{pass}");
+        assert_eq!(taken(&run), 0, "{pass}: once");
+        run.restart();
+    }
+    // Taken by the batch: the next batch has none, also searched again.
+    assert_eq!(taken(&run), 1);
+    run.begin_search(true);
+    for pass in ["the next batch", "the next batch again"] {
+        run.open_for_rows(&db, "BLASTP").unwrap();
+        assert_eq!(taken(&run), 0, "{pass}");
+        run.restart();
+    }
+    // A run of its own opens for its rows again.
+    run.begin_search(false);
+    assert_eq!(taken(&run), 0);
+    run.open_for_rows(&db, "BLASTP").unwrap();
+    assert_eq!(taken(&run), 1);
+}

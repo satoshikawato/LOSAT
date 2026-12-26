@@ -3498,9 +3498,12 @@ const SCOPE_ELSEWHERE: &str =
 /// sequence's line `gb|AB34|NAMEX` blocks that name (line RG-KB item 12i-c). The scope's fall
 /// through to its GenBank loader is the same for each, but only the pdb blank chain was probed
 /// (probe i2/bf of line DBID item pdbblank: the GetRecords request for that id on the archive of
-/// `tests/db_search/kb12i/pv4`, retried every 30 s).
+/// `tests/db_search/kb12i/pv4`, retried every 30 s). Where another hit of the archive loaded that
+/// sequence, NCBI asks no server (line DBID item pdbblank); LOSAT refuses there too, as it does not
+/// write that output yet.
 const SCOPE_ASKS_SERVERS: &str = "a Seq-align id whose database sequence NCBI BLAST+'s scope does \
-     not get by that id (an empty Bioseq handle), for which NCBI BLAST+ then asks NCBI's servers";
+     not get by that id (an empty Bioseq handle), for which NCBI BLAST+ then asks NCBI's servers, \
+     unless another hit of the archive loaded that sequence,";
 
 /// The refusal of a Seq-id whose lookup in the database throws (`resolve_database_oid`).
 const LOOKUP_THROWS: &str = "an id whose lookup in the database throws, where NCBI BLAST+'s \

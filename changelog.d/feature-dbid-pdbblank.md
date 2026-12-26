@@ -12,7 +12,9 @@
   `-outfmt 0` to `4`; where that order keeps the two apart, as `-sorthits 1` and `3` can, LOSAT
   writes it as NCBI does), with `-show_gis` in `-outfmt 0` to
   `4`, in a minus-strand frame of `tblastn` and `tblastx` with an alignment field, and in `losat
-  blast_formatter`, as NCBI's `blast_formatter` then asks NCBI's servers for the ID.
+  blast_formatter`, as NCBI's `blast_formatter` then asks NCBI's servers for the ID, unless another
+  hit of the archive loaded that sequence (NCBI's output there needs no server; LOSAT does not write
+  it yet).
 - The search programs also write, as NCBI BLAST+ 2.17.0 writes it, a `-db` sequence whose Seq-align
   ID's lookup first gives another sequence that does not hold that ID (`lcl|300` after `bbs|300`,
   `lcl|CCC00003` after `gb|CCC00003.1|`, `gnl|BL_ORD_ID|4` of another sequence): NCBI BLAST+ gets no
@@ -24,8 +26,12 @@
   (`gb|AAA00001|` for `pdb|1ABC|` with the second ID `gb|AAA00001.1|`; in the same query batch or an
   earlier one), NCBI BLAST+ finds it by its own ID after all, and LOSAT writes its own IDs, title,
   length and alignment, also with the default fields of `-outfmt 6`, `7` and `10`.
-  LOSAT still refuses this in `-outfmt 17`, and in `tblastn` and `tblastx` where an earlier query
-  batch of the same run reports the sequence as `Unknown`.
+  LOSAT still refuses this in `-outfmt 17`. It also refuses a run where the sequence is `Unknown`
+  in one query batch and written as itself in a later one: `tblastn` and `tblastx` in every format;
+  `blastp` with `-outfmt 13` to `16`, `18` and tables with a taxonomy name (`sscinames`,
+  `scomnames`, `sblastnames`, `sskingdoms`); `psiblast` with `-outfmt 18`, those tables, and `15`
+  with `-num_iterations 3`; `deltablast` with `-outfmt 15`. So `-outfmt 18` refuses such runs in
+  `blastp` and `tblastx`, where v0.2.0 could write a wrong report without a message.
 - In `-outfmt 17` (SAM), such a sequence, a pdb ID without a chain and a sequence whose alignment
   `pdb` ID is looked up under another chain where no ID on the sequence matches (by which NCBI
   BLAST+ gets no sequence either) get no hard clip for the subject's letters after the alignment,

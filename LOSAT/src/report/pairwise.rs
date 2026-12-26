@@ -1497,7 +1497,7 @@ impl SubjectHeading<'_> {
     fn starts(self, protein: bool, html_throws: bool) -> super::x_pairwise_par::HeadingStarts {
         use super::x_pairwise_par::HeadingStarts;
         // A heading without a line makes neither a title nor a link.
-        let links = match self {
+        let links = || match self {
             SubjectHeading::Record(record) => record.headed,
             SubjectHeading::Database(DatabaseHeading::Parsed(subject, every_line)) => {
                 subject.heading_shown(every_line)
@@ -1506,7 +1506,7 @@ impl SubjectHeading<'_> {
         };
         let throws = match self {
             SubjectHeading::Database(DatabaseHeading::Skipped(_)) => return HeadingStarts::Never,
-            _ if html_throws && links => true,
+            _ if html_throws && links() => true,
             SubjectHeading::Database(heading) => {
                 matches!(heading.skipped_id(protein, None), Ok(Some(_)))
             }

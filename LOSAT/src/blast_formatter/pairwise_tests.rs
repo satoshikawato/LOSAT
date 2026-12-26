@@ -2524,6 +2524,14 @@ fn own_lines_of_two(at: usize) -> OwnLines {
     OwnLines::new(at, set, line("A00001"), &titles, true, shown)
 }
 
+/// The `QueryEnds` of a query whose Seq-aligns `unread` (ascending) outfmt 0 skips.
+fn skipped_aligns(unread: &[usize]) -> QueryEnds {
+    QueryEnds {
+        ends: unread.iter().map(|&i| (i, GroupEnd::Prepare)).collect(),
+        shown: None,
+    }
+}
+
 /// `plan_hit_lists` of a Bioseq with definition lines of its own (`A00001.1` and `A00002.1`; the
 /// Bioseq is `A00001.1`): each heading and description line that the report prints is asked, by
 /// the list or the id of the Seq-align that it reads, and no other.
@@ -2547,7 +2555,7 @@ fn a_bioseq_s_own_lines_are_asked_of_the_parts_that_print_them() {
             (&sources, &shown, &own),
             ((sort, false, descriptions), (alignments, view, false)),
             every_hit,
-            (&vec![(0, unread.to_vec())], &[false]),
+            &[(0, skipped_aligns(unread))],
             &|_, _| Ok(()),
         );
         let error = planned.err().map(|error| format!("{error:#}"));
@@ -2727,7 +2735,7 @@ fn listed_headings(
         (&[source], &shown, &Vec::new()),
         ((ReportSort::default(), false, 500), (250, view, false)),
         false,
-        (&vec![(0, unread.to_vec())], &vec![false; planned.len()]),
+        &[(0, skipped_aligns(unread))],
         &|_, _| Ok(()),
     )?;
     Ok(planned

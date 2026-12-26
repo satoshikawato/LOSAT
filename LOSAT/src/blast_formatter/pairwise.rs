@@ -813,7 +813,7 @@ const LISTS_DIFFER: &str = "a hit whose Seq-aligns carry different use_this_seqi
 /// other than those that LOSAT writes of the Bioseq):
 /// - outfmt 0's heading takes the list of the Seq-align that it heads: the first of the hit, in
 ///   the display's order, whose display does not end before the heading (its scores do not read,
-///   or the read of its letters throws: `unread`, `unread_queries`);
+///   or a read of its rows' letters throws: `unread`, by `QueryEnds::skips`);
 /// - the description line takes that of the hit's first Seq-align where its scores give an
 ///   `hspNum` (else the table's values have no list).
 ///
@@ -829,7 +829,7 @@ fn plan_hit_lists(
     (sources, shown, own_lines): (&[SubjectSource], &[SourceShown], &[OwnLines]),
     (table, display): ((ReportSort, bool, usize), (usize, PairwiseView, bool)),
     every_hit: bool,
-    (unread, unread_queries): (&UnreadRows, &[bool]),
+    unread: &[(usize, QueryEnds)],
     describe: &dyn Fn(usize, &mut ParsedSubject) -> Result<()>,
 ) -> Result<()> {
     let (sort, tblastx, num_descriptions) = table;
@@ -847,10 +847,8 @@ fn plan_hit_lists(
             continue;
         }
         let shows_table = pq.table_rows > 0 || pq.sorted_table;
-        let shows_heading = view == PairwiseView::Pairwise
-            && num_alignments > 0
-            && unread_queries.get(q) != Some(&true);
-        let unread = of_query(unread, q);
+        let shows_heading = view == PairwiseView::Pairwise && num_alignments > 0;
+        let ends = of_query(unread, q);
         let mut lists: Vec<HitLists> = Vec::new();
         // `headed`, `described`: whether the hit's heading and its description line are printed.
         let mut of_hit = |hit: &mut dyn Iterator<Item = usize>,
@@ -887,7 +885,7 @@ fn plan_hit_lists(
                     if pq.never_converted(i).is_some() {
                         break;
                     }
-                    if unread.binary_search(&i).is_err()
+                    if !ends.is_some_and(|ends| ends.skips(i))
                         && !matches!(align.scores(), Err(ReadStop::Stop(_)))
                     {
                         heads += 1;
@@ -1995,7 +1993,7 @@ pub(super) fn print_object(
                 (&subjects.sources, &shown, &own_lines),
                 (table, display),
                 psi_task,
-                (&validated_rows.1, &validated_rows.2),
+                &validated_rows.1,
                 &|source, listed| {
                     let query = describing_query(listed, &scope, subjects.looked_at(source))?;
                     let oid = || shown[source].oid.expect("a database subject");
@@ -3145,7 +3143,7 @@ fn align_letters(
     align_end: usize,
 ) -> AlignLetters {
     if let Some(ends) = ends {
-        if ends.ends.binary_search_by_key(&i, |&(at, _)| at).is_ok() {
+        if ends.skips(i) {
             return AlignLetters::Skipped;
         }
         if ends
@@ -4062,6 +4060,14 @@ struct QueryEnds {
     /// subjects that the alignments show (`displayed_set`): the writer reads no letter of an HSP
     /// of another (`align_letters`). `None` where no sort leaves hits out.
     shown: Option<SubjectBits>,
+}
+
+impl QueryEnds {
+    /// Whether outfmt 0 skips the Seq-align `i` (its index in `PlannedQuery::aligns`), as a read
+    /// of its rows' letters throws: it prints no alignment and heads no hit.
+    fn skips(&self, i: usize) -> bool {
+        self.ends.binary_search_by_key(&i, |&(at, _)| at).is_ok()
+    }
 }
 
 /// A set of a query's subjects (their indices in `PlannedQuery::runs`), one bit each, in 64-bit

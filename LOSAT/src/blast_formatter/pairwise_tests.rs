@@ -756,10 +756,10 @@ fn plan_of(
 }
 
 /// `shown_lines`: the parts of an outfmt 0 to 4 report that read a shown subject's definition
-/// lines (`HitReads`, the model that `note_shown_subjects_read` notes): a description line, by
-/// its hit's Seq-align id, and outfmt 0's heading, each on its own; the merged view of outfmt 1
-/// to 4 without `-html` reads none; a joined `-subject` Bioseq and, in a PSI-BLAST report, every
-/// hit count as read by each part of the view.
+/// lines (`HitReads`, the model that `note_shown_subjects_read` notes): a description line and
+/// outfmt 0's heading, each on its own; the merged view of outfmt 1 to 4 without `-html` reads
+/// none; a joined `-subject` Bioseq and, in a PSI-BLAST report, every hit count as read by each
+/// part that the report prints.
 #[test]
 fn a_shown_subject_s_lines_are_read_by_the_parts_that_show_it() {
     let merged = ReportFormat::from_number(3)
@@ -776,10 +776,9 @@ fn a_shown_subject_s_lines_are_read_by_the_parts_that_show_it() {
             every_hit,
         )
     };
-    let run_id = ParsedSeqId::Gi(1);
     let not = LinesRead::default();
     let described_read = LinesRead {
-        described: vec![&run_id],
+        described: true,
         ..LinesRead::default()
     };
     let heading_read = LinesRead {
@@ -788,7 +787,7 @@ fn a_shown_subject_s_lines_are_read_by_the_parts_that_show_it() {
     };
     let both_read = LinesRead {
         heading: true,
-        ..described_read.clone()
+        ..described_read
     };
     // Two hits (sources 4 and 5); the alignments show the first.
     let plan = |table_rows: usize| PlannedQuery {
@@ -809,28 +808,26 @@ fn a_shown_subject_s_lines_are_read_by_the_parts_that_show_it() {
     );
     let display_only = lines(plan(0), (0, 2), merged, false);
     assert_eq!((&display_only[4], &display_only[5]), (&not, &not));
-    let psi = lines(plan(0), (0, 1), merged, true);
-    assert_eq!((&psi[4], &psi[5]), (&described_read, &described_read));
-    let psi_pairwise = lines(plan(0), (0, 1), PairwiseView::Pairwise, true);
-    assert_eq!(
-        (&psi_pairwise[4], &psi_pairwise[5]),
-        (&both_read, &both_read)
-    );
-    // The run 0 shows a second `-subject` Bioseq (source 7) at its Seq-align 1.
-    let joined = |view| {
-        lines(
-            plan_of(vec![0, 0, 1], vec![4, 5, 7], 2, vec![(1, 0)]),
-            (0, 2),
-            view,
-            false,
-        )
+    // A PSI-BLAST report: every hit, of the parts that the counts leave.
+    let psi = |descriptions, alignments, view| {
+        let psi = lines(plan(descriptions), (descriptions, alignments), view, true);
+        assert_eq!(psi[4], psi[5]);
+        psi[4]
     };
-    let (joined_merged, joined_pairwise) = (joined(merged), joined(PairwiseView::Pairwise));
-    assert_eq!(
-        (&joined_merged[4], &joined_merged[7]),
-        (&not, &described_read)
-    );
-    assert_eq!(joined_pairwise[7], both_read);
+    assert_eq!(psi(1, 1, merged), described_read);
+    assert_eq!(psi(1, 1, PairwiseView::Pairwise), both_read);
+    assert_eq!(psi(1, 0, PairwiseView::Pairwise), described_read);
+    assert_eq!(psi(0, 1, PairwiseView::Pairwise), heading_read);
+    // The run 0 shows a second `-subject` Bioseq (source 7) at its Seq-align 1.
+    let joined = |table_rows, alignments, view| {
+        let plan = plan_of(vec![0, 0, 1], vec![4, 5, 7], 2, vec![(1, 0)]);
+        let plan = PlannedQuery { table_rows, ..plan };
+        lines(plan, (table_rows, alignments), view, false)[7]
+    };
+    assert_eq!(joined(2, 2, merged), described_read);
+    assert_eq!(joined(2, 2, PairwiseView::Pairwise), both_read);
+    assert_eq!(joined(2, 0, PairwiseView::Pairwise), described_read);
+    assert_eq!(joined(0, 2, PairwiseView::Pairwise), heading_read);
 }
 
 #[test]
@@ -1418,7 +1415,7 @@ fn a_subject_title_is_judged_only_where_the_report_shows_the_subject() {
             PAIRWISE_FORMATS,
             TitlesRead::Shown {
                 shown: &[titled],
-                lines: &|_| &lines,
+                lines: &|_| lines,
                 ids: ShownIds {
                     links: None,
                     show_gis: false,
@@ -2140,143 +2137,213 @@ fn align_of(
     value.unwrap()
 }
 
-/// `shown_lines` of a query with the hits `hits` (each the Seq-aligns of one subject) under the
-/// sort `sort`, `-num_descriptions` and `-num_alignments` (`counts`), the view and `-html`.
-fn lines_read_of<'a>(
+/// The query of the hits `hits` (each the Seq-aligns of one subject, of a source of its own) under
+/// the sort `sort` and `-num_descriptions`.
+fn plan_of_hits<'a>(
     hits: &'a [Vec<crate::report::serial::asn_types::Value>],
     sort: ReportSort,
-    counts: (usize, usize),
-    (view, html): (PairwiseView, bool),
-) -> Vec<LinesRead<'a>> {
+    descriptions: usize,
+) -> PlannedQuery<'a> {
     use crate::report::serial::asn_types::table::named;
     use crate::report::serial::asn_types::view::V;
     use crate::report::serial::seqalign_read::read_set;
     let set: Vec<V<'a>> = (hits.iter().flatten())
         .map(|align| V::new(named::SEQ_ALIGN, align))
         .collect();
-    let aligns = read_set(&set, false);
     let runs = 0..u32::try_from(hits.len()).unwrap();
     let align_s_idx: Vec<u32> = (runs.clone().zip(hits))
         .flat_map(|(run, aligns)| aligns.iter().map(move |_| run))
         .collect();
-    let id = |i: usize| aligns[i].seq_id(1).unwrap();
-    let is_first = |i: usize| i == 0 || align_s_idx[i] != align_s_idx[i - 1];
-    let pq = PlannedQuery {
-        run_ids: (0..aligns.len()).filter(|&i| is_first(i)).map(id).collect(),
-        ids_differ: (0..aligns.len()).any(|i| !is_first(i) && id(i) != id(i - 1)),
-        table_rows: if sort.sorts() { 0 } else { counts.0 },
-        sorted_table: sort.sorts() && counts.0 > 0,
-        ..plan_of(align_s_idx.clone(), runs.collect(), hits.len(), Vec::new())
-    };
-    let pq = PlannedQuery { aligns, ..pq };
-    shown_lines(
-        &[pq],
-        hits.len(),
-        ((sort, false, counts.0), (counts.1, view, html)),
-        false,
-    )
-}
-
-/// `LinesRead` of a description line by the ids `ids`.
-fn described<'a>(ids: &[&'a ParsedSeqId]) -> LinesRead<'a> {
-    LinesRead {
-        described: ids.to_vec(),
-        ..LinesRead::default()
+    PlannedQuery {
+        aligns: read_set(&set, false),
+        table_rows: if sort.sorts() { 0 } else { descriptions },
+        sorted_table: sort.sorts() && descriptions > 0,
+        ..plan_of(align_s_idx, runs.collect(), hits.len(), Vec::new())
     }
 }
 
-/// `shown_lines` by the Seq-aligns of the hits: under a sort the shown hits are those after it
-/// and a description line may show each id of its hit (`ids_differ`); one that reads a
-/// `use_this_seqid` list counts by the list alone (`listed`); the merged view under `-html` reads
-/// the lines of a shown hit whose row has a local id.
+/// `-sorthits` by the total score.
+const BY_TOTAL_SCORE: ReportSort = ReportSort {
+    hits: Some(2),
+    hsps: None,
+};
+
+/// `shown_lines` under a sort: the shown hits are those after it, and the merged view under
+/// `-html` reads the lines of a shown hit whose row has a local id.
 #[test]
-fn a_shown_subject_s_lines_are_read_by_the_ids_and_lists_of_its_seq_aligns() {
-    use crate::seqid::model::ObjectId;
+fn a_shown_subject_s_lines_are_read_after_the_sort_and_by_the_rows_of_the_merged_view() {
     const S: &str = "local str \"s\"";
     const T: &str = "local str \"t\"";
-    let local = |name: &str| ParsedSeqId::Local(ObjectId::Str(name.as_bytes().to_vec()));
-    let (s, t) = (local("s"), local("t"));
     let not = LinesRead::default();
+    let described = LinesRead {
+        described: true,
+        ..not
+    };
+    let (row, heading) = (
+        LinesRead {
+            merged: true,
+            ..not
+        },
+        LinesRead {
+            heading: true,
+            ..not
+        },
+    );
     let merged = ReportFormat::from_number(3)
         .and_then(PairwiseView::of)
         .expect("outfmt 3's view");
-    let by_total_score = ReportSort {
-        hits: Some(2),
-        hsps: None,
-    };
     let unsorted = ReportSort::default();
-
-    // The sort puts the second hit first; the first one's Seq-aligns have two ids.
-    let plain = |subject: &str, bits: u32| align_of((subject, bits), "", "");
-    let hits = [
-        vec![plain(S, 10), plain(T, 10), plain(S, 10)],
-        vec![plain("gi 5", 90)],
-    ];
-    let gi = ParsedSeqId::Gi(5);
-    let lines = |sort, descriptions| lines_read_of(&hits, sort, (descriptions, 0), (merged, false));
-    assert_eq!(lines(unsorted, 2), [described(&[&s]), described(&[&gi])]);
-    assert_eq!(lines(unsorted, 1), [described(&[&s]), not.clone()]);
-    assert_eq!(
-        lines(by_total_score, 2),
-        [described(&[&s, &t]), described(&[&gi])]
-    );
-    assert_eq!(lines(by_total_score, 1), [not.clone(), described(&[&gi])]);
-
-    // A list is the description line's where the scores give an `hspNum`: the first Seq-align's,
-    // under a sort only where each one has a list.
-    let hsp_num = ", { id str \"seq_hspnum\", value int 1 }";
-    let listed = || align_of((S, 10), hsp_num, "A00002.1");
-    let unnumbered = align_of((S, 10), "", "A00002.1");
-    let hits = [
-        vec![listed(), listed()],
-        vec![listed(), plain(T, 10)],
-        vec![plain(S, 10), listed()],
-        vec![unnumbered],
-    ];
-    let by_list = LinesRead {
-        listed: true,
-        ..LinesRead::default()
+    let plain = |subject: &str, bits: u32| vec![align_of((subject, bits), "", "")];
+    // A local id, a GI, a local id with the best score.
+    let hits = [plain(S, 10), plain("gi 5", 20), plain(T, 90)];
+    let lines = |sort: ReportSort, (descriptions, alignments), (view, html)| {
+        shown_lines(
+            &[plan_of_hits(&hits, sort, descriptions)],
+            hits.len(),
+            ((sort, false, descriptions), (alignments, view, html)),
+            false,
+        )
     };
-    let lines = |sort| lines_read_of(&hits, sort, (4, 0), (merged, false));
-    let by_s = described(&[&s]);
+    let table = |sort| lines(sort, (1, 0), (merged, false));
+    assert_eq!(table(unsorted), [described, not, not]);
+    assert_eq!(table(BY_TOTAL_SCORE), [not, not, described]);
+    let rows = |sort, view| lines(sort, (0, 2), view);
+    assert_eq!(rows(unsorted, (merged, true)), [row, not, not]);
+    assert_eq!(rows(BY_TOTAL_SCORE, (merged, true)), [not, not, row]);
+    assert_eq!(rows(unsorted, (merged, false)), [not, not, not]);
     assert_eq!(
-        lines(unsorted),
-        [by_list.clone(), by_list.clone(), by_s.clone(), by_s.clone()]
+        rows(unsorted, (PairwiseView::Pairwise, true)),
+        [heading, heading, not]
     );
-    assert_eq!(
-        lines(by_total_score),
-        [by_list, described(&[&s, &t]), by_s.clone(), by_s]
-    );
+}
 
-    // The rows of the merged view: a local id, a GI, a local id with the best score.
-    let hits = [
-        vec![plain(S, 10)],
-        vec![plain("gi 5", 20)],
-        vec![plain(T, 90)],
-    ];
-    let lines = |sort, view| lines_read_of(&hits, sort, (0, 2), view);
-    let row = LinesRead {
-        merged: true,
-        ..LinesRead::default()
+/// The own definition lines `A00001.1` and `A00002.1` of the Bioseq `A00001.1` of subject index
+/// `at`, as outfmt 0 without `-html` shows them.
+fn own_lines_of_two(at: usize) -> OwnLines {
+    use crate::report::defline::{generate_defline, BioseqTitles};
+    let line = |id: &str| crate::seqid::BlastDefline {
+        ids: vec![accession_id(id)],
+        ..Default::default()
     };
-    let heading = LinesRead {
-        heading: true,
-        ..LinesRead::default()
+    let set = crate::seqid::DeflineSet::from(vec![line("A00001"), line("A00002")]);
+    let titles = BioseqTitles::new(
+        generate_defline(b"a", false, false),
+        generate_defline(b"a", false, true),
+    );
+    let shown = ShownIds {
+        links: None,
+        show_gis: false,
     };
-    let none = [not.clone(), not.clone(), not.clone()];
-    assert_eq!(
-        lines(unsorted, (merged, true)),
-        [row.clone(), not.clone(), not.clone()]
-    );
-    assert_eq!(
-        lines(by_total_score, (merged, true)),
-        [not.clone(), not.clone(), row]
-    );
-    assert_eq!(lines(unsorted, (merged, false)), none);
-    assert_eq!(
-        lines(unsorted, (PairwiseView::Pairwise, true)),
-        [heading.clone(), heading, not]
-    );
+    OwnLines::new(at, set, line("A00001"), &titles, true, shown)
+}
+
+/// `plan_hit_lists` of a Bioseq with definition lines of its own (`A00001.1` and `A00002.1`; the
+/// Bioseq is `A00001.1`): each heading and description line that the report prints is asked, by
+/// the list or the id of the Seq-align that it reads, and no other.
+#[test]
+fn a_bioseq_s_own_lines_are_asked_of_the_parts_that_print_them() {
+    const FIRST: &str = "genbank { accession \"A00001\", version 1 }";
+    const SECOND: &str = "genbank { accession \"A00002\", version 1 }";
+    const NUMBERED: &str = ", { id str \"seq_hspnum\", value int 1 }";
+    let sources: Vec<SubjectSource> = (0..2).map(SubjectSource::Bioseq).collect();
+    let shown = [two_line_source().1, two_line_source().1];
+    let own = [own_lines_of_two(0), own_lines_of_two(1)];
+    let refused = |pq: PlannedQuery<'_>,
+                   sort: ReportSort,
+                   alignments: usize,
+                   view: PairwiseView,
+                   every_hit: bool,
+                   unread: &[usize]| {
+        let descriptions = if pq.sorted_table { 1 } else { pq.table_rows };
+        let planned = plan_hit_lists(
+            &[pq],
+            (&sources, &shown, &own),
+            ((sort, false, descriptions), (alignments, view, false)),
+            every_hit,
+            (&vec![(0, unread.to_vec())], &[false]),
+            &|_, _| Ok(()),
+        );
+        let error = planned.err().map(|error| format!("{error:#}"));
+        if let Some(text) = &error {
+            assert!(text.contains(UNREAD_DEFLINES), "{text}");
+        }
+        error.is_some()
+    };
+    let pairwise = PairwiseView::Pairwise;
+    let merged = ReportFormat::from_number(3)
+        .and_then(PairwiseView::of)
+        .expect("outfmt 3's view");
+    let unsorted = ReportSort::default();
+    let align = |subject: &str, bits, list: &str| align_of((subject, bits), NUMBERED, list);
+
+    // The heading of both lines, unless its list keeps the Bioseq's alone; the description line
+    // of the Seq-align id or of the list.
+    let headed = |aligns: Vec<_>, unread: &[usize]| {
+        let hits = [aligns];
+        refused(
+            plan_of_hits(&hits, unsorted, 0),
+            unsorted,
+            1,
+            pairwise,
+            false,
+            unread,
+        )
+    };
+    let described = |aligns: Vec<_>, sort| {
+        let hits = [aligns];
+        refused(plan_of_hits(&hits, sort, 1), sort, 0, pairwise, false, &[])
+    };
+    assert!(headed(vec![align(FIRST, 10, "")], &[]));
+    assert!(!headed(vec![align(FIRST, 10, "A00001.1")], &[]));
+    assert!(headed(vec![align(FIRST, 10, "A00002.1")], &[]));
+    // A later Seq-align heads only where the display of the first ends.
+    let later = || vec![align(FIRST, 10, "A00001.1"), align(FIRST, 10, "")];
+    assert!(!headed(later(), &[]) && headed(later(), &[0]));
+    assert!(!described(vec![align(FIRST, 10, "")], unsorted));
+    assert!(described(vec![align(SECOND, 10, "")], unsorted));
+    assert!(!described(vec![align(SECOND, 10, "A00001.1")], unsorted));
+    assert!(described(vec![align(FIRST, 10, "A00002.1")], unsorted));
+    // A list that the table does not read (no `hspNum`).
+    let unnumbered = align_of((FIRST, 10), "", "A00002.1");
+    assert!(!described(vec![unnumbered], unsorted));
+
+    // Only the hits that are shown: of two, the second has another line, and the best score.
+    let hits = [vec![align(FIRST, 10, "")], vec![align(SECOND, 90, "")]];
+    let table = |sort, every_hit| {
+        let pq = plan_of_hits(&hits, sort, 1);
+        refused(pq, sort, 0, merged, every_hit, &[])
+    };
+    assert!(!table(unsorted, false) && table(BY_TOTAL_SCORE, false) && table(unsorted, true));
+    // A PSI-BLAST report without alignments has no heading.
+    let psi = |alignments| {
+        let hits = [vec![align(FIRST, 10, "")]];
+        refused(
+            plan_of_hits(&hits, unsorted, 1),
+            unsorted,
+            alignments,
+            pairwise,
+            true,
+            &[],
+        )
+    };
+    assert!(!psi(0) && psi(1));
+
+    // A hit of two joined Bioseqs: the first one's description line is asked where the second one's
+    // Seq-align heads the hit.
+    let joined = |described_by: &str| {
+        let hits = [vec![
+            align(described_by, 10, ""),
+            align(FIRST, 10, "A00001.1"),
+        ]];
+        let pq = plan_of_hits(&hits, unsorted, 1);
+        let pq = PlannedQuery {
+            runs: vec![0, 1],
+            joined_aligns: vec![(1, 0)],
+            ..pq
+        };
+        refused(pq, unsorted, 1, pairwise, false, &[0])
+    };
+    assert!(joined(SECOND) && !joined(FIRST));
 }
 
 /// A database sequence of the lines `A00001.1 a` and `A00002.1 b`, as a source and as shown.

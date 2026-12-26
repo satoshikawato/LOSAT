@@ -3753,15 +3753,15 @@ pub(super) struct BioseqRecords {
     /// subject they show, the organism report for a protein, the tabular rows for a subject whose
     /// id they print: `TitlesRead::SubjectIds`).
     pub(super) title_refusals: Vec<TitleRefusal>,
-    /// The Bioseqs whose own definition lines an outfmt 0 to 4 report writes and LOSAT writes from
-    /// the Bioseq, by subject index in order.
+    /// The Bioseqs of whose own definition lines an outfmt 0 to 4 report writes, by subject index
+    /// in order.
     pub(super) own_lines: Vec<OwnLines>,
 }
 
-/// LOSAT's reason where an outfmt 0 to 4 report shows a subject Bioseq with definition lines of
-/// its own (an `ASN1_BlastDefLine` user object), which NCBI's formatters
-/// write in place of the Bioseq's ids and titles, other than lines that give the Bioseq's own
-/// bytes in each part of the report that reads them (`deflines_give_the_bioseqs_bytes`).
+/// LOSAT's reason where a part of an outfmt 0 to 4 report writes other bytes of the definition
+/// lines that a subject Bioseq carries (an `ASN1_BlastDefLine` user object), which NCBI's
+/// formatters write in place of the Bioseq's ids and titles, than of the Bioseq
+/// (`OwnLines`, asked by `pairwise::plan_hit_lists`).
 pub(super) const UNREAD_DEFLINES: &str = "a subject Bioseq with definition lines of its own (an \
      ASN1_BlastDefLine user object), whose description and heading this report does not write \
      as NCBI BLAST+ does";
@@ -3770,31 +3770,22 @@ pub(super) const UNREAD_DEFLINES: &str = "a subject Bioseq with definition lines
 /// (`TitlesRead::Shown`; `pairwise::shown_lines`, of the model of the hits whose lines NCBI's
 /// report extracts, `pairwise::HitReads`). None: no line of the subject is read, as where the
 /// merged view of outfmt 1 to 4 loads it without `-html`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct LinesRead<'a> {
-    /// Outfmt 0's alignment heading, which writes every line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct LinesRead {
+    /// Outfmt 0's alignment heading.
     pub(super) heading: bool,
-    /// The Seq-align ids by which description lines show the subject: each writes the id of one
-    /// line (`DeflineSet::display_defline`).
-    pub(super) described: Vec<&'a ParsedSeqId>,
-    /// Whether a description line shows the subject by a Seq-align's "use this seqid" list, of
-    /// which `OwnLines::under_lists` tells the line.
-    pub(super) listed: bool,
+    /// A description line.
+    pub(super) described: bool,
     /// The merged view under `-html` for a hit whose row has a local id
     /// (`CAlignFormatUtil::GetTaxidForSeqid`): it writes nothing of the lines, as the row's link
     /// takes a flag that no BLAST program sets (`query_anchored::View`).
     pub(super) merged: bool,
 }
 
-impl LinesRead<'_> {
-    /// Whether a description line shows the subject.
-    fn describes(&self) -> bool {
-        self.listed || !self.described.is_empty()
-    }
-
+impl LinesRead {
     /// Whether a part of the report writes bytes of the lines.
-    fn written(&self) -> bool {
-        self.heading || self.describes()
+    fn written(self) -> bool {
+        self.heading || self.described
     }
 }
 
@@ -3806,79 +3797,22 @@ pub(super) struct ShownIds<'a> {
     pub(super) show_gis: bool,
 }
 
-/// Whether the definition lines `set` (at least one) of a subject Bioseq give the bytes of the
-/// Bioseq without lines in each part of an outfmt 0 to 4 report that writes of them (`read`), so
-/// that LOSAT writes the report from the Bioseq: its Seq-ids are those of `bioseq`, a line of them
-/// alone, and its titles `titles`. A Bioseq whose title LOSAT does not make gives none.
-fn deflines_give_the_bioseqs_bytes(
-    set: &crate::seqid::defline_set::DeflineSet,
-    read: &LinesRead<'_>,
-    bioseq: &crate::seqid::BlastDefline,
-    titles: Option<&std::result::Result<BioseqTitles, &'static str>>,
-    shown: ShownIds<'_>,
-) -> bool {
-    if !read.written() {
-        return true;
-    }
-    let Some(Ok(titles)) = titles else {
-        return false;
-    };
-    (!read.heading || heading_gives_the_bioseqs_bytes(set, bioseq, titles, shown))
-        && (!read.describes()
-            || description_gives_the_bioseqs_bytes(set, &read.described, bioseq, shown))
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4735-4793
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433,459-498
-/// `deflines_give_the_bioseqs_bytes` of the description lines of the Seq-align ids `aln_ids`
-/// (none: of a line that a "use this seqid" list chooses, `OwnLines::under_lists`).
-/// Each writes the display id of one line, its GI (with `-show_gis` or `-html`; 0 where no line
-/// holds the Seq-align id) and the title of the Bioseq that the id finds; the first taxid of the
-/// lines enters the link of a local id. No other member of a line is written. NCBI takes the best
-/// id of every line, so one without a Seq-id is not written here.
-fn description_gives_the_bioseqs_bytes(
-    set: &crate::seqid::defline_set::DeflineSet,
-    aln_ids: &[&ParsedSeqId],
-    bioseq: &crate::seqid::BlastDefline,
-    ShownIds { links, show_gis }: ShownIds<'_>,
-) -> bool {
-    let Some(display) = bioseq.display_id() else {
-        return false;
-    };
-    let first_taxid = set.deflines.iter().find_map(|line| line.taxid);
-    set.deflines.iter().all(|line| !line.ids.is_empty())
-        && aln_ids.iter().all(|aln_id| {
-            set.display_defline(aln_id).is_some_and(|shown| {
-                let line = &set.deflines[shown.index];
-                let gi = if shown.found { line.gi() } else { 0 };
-                line.display_id() == Some(display)
-                    && (gi == bioseq.gi() || !(show_gis || links.is_some()))
-            })
-        })
-        && !links.is_some_and(|links| {
-            links.description_link_takes_taxid(&bioseq.ids, display, first_taxid.unwrap_or(0))
-        })
-}
-
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2192-2221,2250-2273
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2308-2361,2413-2463
-/// `deflines_give_the_bioseqs_bytes` of outfmt 0's heading, which writes every line: one line
-/// whose title is the Bioseq's (as an unset or empty one is) and whose id has the same bytes in
-/// NCBI's two branches. The lines' branch shows a `lcl|Subject_` id that the Bioseq's leaves out
-/// (`defline_set::alignment_line_id`), writes the space before the title without `-html` only
-/// after an id or a GI, and under `-html` links with the line's taxid and anchors with the id's
-/// version (`HtmlHeading::line_id`).
-fn heading_gives_the_bioseqs_bytes(
-    set: &crate::seqid::defline_set::DeflineSet,
+/// Whether outfmt 0's heading writes the bytes of the Bioseq `bioseq` (a line of its Seq-ids
+/// alone, titled `titles`) of its definition line `line` alone: the title is the Bioseq's (as an
+/// unset or empty one is) and the id has the same bytes in NCBI's two branches. The lines' branch
+/// shows a `lcl|Subject_` id that the Bioseq's leaves out (`defline_set::alignment_line_id`),
+/// writes the space before the title without `-html` only after an id or a GI, and under `-html`
+/// links with the line's taxid and anchors with the id's version (`HtmlHeading::line_id`).
+fn heads_as_the_bioseq(
+    line: &crate::seqid::BlastDefline,
     bioseq: &crate::seqid::BlastDefline,
     titles: &BioseqTitles,
     ShownIds { links, show_gis }: ShownIds<'_>,
 ) -> bool {
     use crate::report::html_ids::{HtmlHeading, HtmlReport};
     use crate::seqid::defline_set::alignment_line_id;
-    let [line] = set.deflines.as_slice() else {
-        return false;
-    };
     let titled = match line.title.as_deref() {
         None | Some([]) => true,
         Some(title) => titles.title(false).is_ok_and(|made| made.text == title),
@@ -3916,8 +3850,10 @@ fn heading_gives_the_bioseqs_bytes(
     written(line, line_id, false) == written(bioseq, bioseq_id, true)
 }
 
-/// The own definition lines of a subject Bioseq that an outfmt 0 to 4 report writes
-/// (`BioseqRecords::own_lines`).
+/// The own definition lines of a subject Bioseq of which an outfmt 0 to 4 report writes
+/// (`BioseqRecords::own_lines`). LOSAT writes the report from the Bioseq, so each part of it that
+/// writes of the lines is asked for its bytes (`heading`, `description`), by the "use this seqid"
+/// list that it reads.
 #[derive(Clone, Debug)]
 pub(super) struct OwnLines {
     /// The Bioseq's subject index.
@@ -3925,79 +3861,165 @@ pub(super) struct OwnLines {
     set: crate::seqid::defline_set::DeflineSet,
     /// The Bioseq's Seq-ids, as a line of them alone.
     bioseq: crate::seqid::BlastDefline,
+    /// Whether each line alone gives the heading's bytes (`heads_as_the_bioseq`; none where no
+    /// heading reads the lines).
+    heads: Vec<bool>,
+    /// Whether every line has a Seq-id and the description line's link is the one without a
+    /// taxid.
+    describes: bool,
     /// Whether the report's description lines show a GI (`-show_gis`, `-html`).
     shows_gi: bool,
+    show_gis: bool,
 }
 
-/// What the "use this seqid" lists of a hit make of its subject's own definition lines
-/// (`OwnLines::under_lists`).
+/// Which bytes a part of the report, or each of several, writes of a Bioseq's own definition
+/// lines (`OwnLines`): neither where LOSAT does not write them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ListedLines {
-    /// The bytes of the Bioseq without a list.
-    Unchanged,
-    /// The bytes that the lists make of a line of the Bioseq's Seq-ids.
-    AsTheBioseq,
-    /// Other bytes than either.
-    Others,
-    /// A string of a list on which NCBI throws.
-    Throws,
+pub(super) struct LineBytes {
+    /// Those of the Bioseq without a "use this seqid" list.
+    pub(super) unlisted: bool,
+    /// Those that the list makes of a line of the Bioseq's Seq-ids.
+    pub(super) listed: bool,
+}
+
+impl LineBytes {
+    /// Of no part.
+    pub(super) const ANY: Self = Self {
+        unlisted: true,
+        listed: true,
+    };
+    const OTHERS: Self = Self {
+        unlisted: false,
+        listed: false,
+    };
+
+    /// These of the parts of both.
+    pub(super) fn and(self, other: Self) -> Self {
+        Self {
+            unlisted: self.unlisted && other.unlisted,
+            listed: self.listed && other.listed,
+        }
+    }
 }
 
 impl OwnLines {
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4735-4793
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:484-494
+    /// The lines `set` (at least one) of the Bioseq of subject index `at`, whose Seq-ids are
+    /// those of `bioseq` and whose titles `titles`; `heading`: whether a heading reads them.
+    pub(super) fn new(
+        at: usize,
+        set: crate::seqid::defline_set::DeflineSet,
+        bioseq: crate::seqid::BlastDefline,
+        titles: &BioseqTitles,
+        heading: bool,
+        shown: ShownIds<'_>,
+    ) -> Self {
+        // The first taxid of the lines enters the link of a local id, whichever line is shown.
+        let taxid = set.deflines.iter().find_map(|line| line.taxid);
+        let takes_taxid = shown.links.is_some_and(|links| {
+            bioseq.display_id().is_some_and(|display| {
+                links.description_link_takes_taxid(&bioseq.ids, display, taxid.unwrap_or(0))
+            })
+        });
+        let heads = |line| heads_as_the_bioseq(line, &bioseq, titles, shown);
+        Self {
+            at,
+            heads: if heading {
+                set.deflines.iter().map(heads).collect()
+            } else {
+                Vec::new()
+            },
+            describes: !takes_taxid && set.deflines.iter().all(|line| !line.ids.is_empty()),
+            shows_gi: shown.show_gis || shown.links.is_some(),
+            show_gis: shown.show_gis,
+            set,
+            bioseq,
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2192-2206
-    /// What the lists of a hit's heading and of its description line (each empty where the part
-    /// is not printed or has none) make of these lines, which
-    /// `deflines_give_the_bioseqs_bytes` let through without a list: the heading keeps its one
-    /// line where the list names it; the description line shows the first line that its list
-    /// names, else the last one without a GI.
-    pub(super) fn under_lists<S: AsRef<[u8]>>(
-        &self,
-        heading: &[S],
-        description: &[S],
-    ) -> ListedLines {
+    /// The bytes of a heading under the list `list` (empty: none), which writes every line that
+    /// the list keeps; `None` where NCBI throws at a string of it.
+    pub(super) fn heading<S: AsRef<[u8]>>(&self, list: &[S]) -> Option<LineBytes> {
         use crate::report::use_this_seq::shows;
-        let lines = &self.set.deflines;
-        let (mut unchanged, mut as_bioseq) = (true, true);
-        if !heading.is_empty() {
-            let [line] = &lines[..] else {
-                return ListedLines::Others;
-            };
-            let Some(shown) = shows(heading, line) else {
-                return ListedLines::Throws;
-            };
-            unchanged = shown;
-            as_bioseq = shows(heading, &self.bioseq) == Some(shown);
-        }
-        if !description.is_empty() {
-            let mut named = None;
-            for line in lines {
-                match shows(description, line) {
-                    None => return ListedLines::Throws,
-                    Some(false) => {}
-                    Some(true) => {
-                        named = Some(line);
-                        break;
-                    }
-                }
+        let mut kept = Vec::new();
+        for (at, line) in self.set.deflines.iter().enumerate() {
+            if shows(list, line)? {
+                kept.push(at);
             }
-            let shown = named.or(lines.last()).and_then(|line| line.display_id());
-            if shown != self.bioseq.display_id() {
-                return ListedLines::Others;
+        }
+        let bioseq_kept = shows(list, &self.bioseq) == Some(true);
+        Some(match kept[..] {
+            [] => LineBytes {
+                unlisted: false,
+                listed: !bioseq_kept,
+            },
+            [at] if self.heads.get(at) == Some(&true) => LineBytes {
+                unlisted: true,
+                listed: bioseq_kept,
+            },
+            _ => LineBytes::OTHERS,
+        })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4735-4793
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433,459-498
+    /// The bytes of the description line of a hit under the list `list` (empty: none, by the
+    /// Seq-align id `aln_id`): the display id of one line, its GI (0 where the list or the
+    /// Seq-align id does not name it) and the title of the Bioseq that the id finds. No other
+    /// member of a line is written. `None` where NCBI throws at a string of the list.
+    pub(super) fn description<S: AsRef<[u8]>>(
+        &self,
+        list: &[S],
+        aln_id: &ParsedSeqId,
+    ) -> Option<LineBytes> {
+        use crate::report::use_this_seq::shows;
+        let shown = if list.is_empty() {
+            self.set.display_defline(aln_id)
+        } else {
+            for line in &self.set.deflines {
+                shows(list, line)?;
             }
-            let gi = named.map_or(0, |line| line.gi());
-            let listed_gi = match shows(description, &self.bioseq) {
-                Some(true) => self.bioseq.gi(),
-                _ => 0,
-            };
-            unchanged &= !self.shows_gi || gi == self.bioseq.gi();
-            as_bioseq &= !self.shows_gi || gi == listed_gi;
+            (self.set).display_defline_by(|line| shows(list, line) == Some(true))
+        };
+        let Some(shown) = shown.filter(|_| self.describes) else {
+            return Some(LineBytes::OTHERS);
+        };
+        let line = &self.set.deflines[shown.index];
+        if !line.display_id().is_some_and(|id| self.describes_id(id)) {
+            return Some(LineBytes::OTHERS);
         }
-        match (unchanged, as_bioseq) {
-            (true, _) => ListedLines::Unchanged,
-            (false, true) => ListedLines::AsTheBioseq,
-            (false, false) => ListedLines::Others,
-        }
+        let gi = if shown.found { line.gi() } else { 0 };
+        let listed_gi = match shows(list, &self.bioseq) {
+            Some(true) => self.bioseq.gi(),
+            _ => 0,
+        };
+        Some(LineBytes {
+            unlisted: !self.shows_gi || gi == self.bioseq.gi(),
+            listed: !self.shows_gi || gi == listed_gi,
+        })
+    }
+
+    /// Whether a description line writes the same of the display id `id` as of the Bioseq's (its
+    /// text and its label, which the links take), and `id` finds the Bioseq, whose title it shows.
+    fn describes_id(&self, id: &ParsedSeqId) -> bool {
+        use crate::report::html_ids::description_accession;
+        use crate::seqid::defline_set::description_id;
+        let written = |id: &ParsedSeqId| {
+            let (mut text, mut label) = (Vec::new(), Vec::new());
+            description_id(id, 0, self.show_gis, &mut text);
+            description_accession(id, &mut label);
+            (text, label)
+        };
+        self.bioseq.display_id().is_some_and(|display| {
+            display == id
+                || (written(display) == written(id)
+                    && self
+                        .bioseq
+                        .ids
+                        .iter()
+                        .any(|held| compare(held, id) == Sic::Yes))
+        })
     }
 }
 
@@ -4024,7 +4046,7 @@ pub(super) enum TitlesRead<'a> {
     /// lines of its own) and how it shows an id (`ids`).
     Shown {
         shown: &'a [bool],
-        lines: &'a dyn Fn(usize) -> &'a LinesRead<'a>,
+        lines: &'a dyn Fn(usize) -> LinesRead,
         ids: ShownIds<'a>,
     },
     /// The tabular rows': those of the subjects that the rows print (`printed`, by subject index)
@@ -4248,8 +4270,7 @@ impl BioseqRecords {
             // report reads them (no report made here but the merged view of outfmt 1 to 4 under
             // `-html` writes NCBI's `catch` of them: `RequestDeflinesError::refusal`; outfmt 0
             // to 4 below), and readable lines in outfmt 0 to 4 where a part of the report writes
-            // other bytes of them than the Bioseq's (`deflines_give_the_bioseqs_bytes`,
-            // `UNREAD_DEFLINES`).
+            // other bytes of them than the Bioseq's (`own_lines`, `UNREAD_DEFLINES`).
             let field = if (made || row) && reads_deflines {
                 crate::writedb::deflines::request_deflines_field(bioseq.value().value)
             } else {
@@ -4295,8 +4316,9 @@ impl BioseqRecords {
                 // throws (no taxonomy database) lists none, after its line widened the columns.
                 (Some(Ok(set)), TitlesRead::Every) => Some(set),
                 // Outfmt 0 to 4 write the report from the Bioseq where the set gives its bytes in
-                // each part that writes of the lines, and refuse every other set. The "use this
-                // seqid" lists that the parts read are asked later (`pairwise::plan_hit_lists`).
+                // each part that writes of the lines, and refuse every other set: asked by hit,
+                // with the "use this seqid" lists (`pairwise::plan_hit_lists`). The title of a
+                // Bioseq that a part shows is made (`made`).
                 (
                     Some(Ok(set)),
                     TitlesRead::Shown {
@@ -4306,21 +4328,18 @@ impl BioseqRecords {
                     },
                 ) => {
                     let read = lines(index);
-                    let own = crate::seqid::BlastDefline {
-                        ids: ids.clone(),
-                        ..Default::default()
-                    };
-                    let titles = titles.as_ref();
-                    if !deflines_give_the_bioseqs_bytes(&set, read, &own, titles, as_shown) {
-                        return Err(refused(UNREAD_DEFLINES));
-                    }
                     if read.written() {
-                        records.own_lines.push(OwnLines {
-                            at: index,
-                            set,
-                            bioseq: own,
-                            shows_gi: as_shown.show_gis || as_shown.links.is_some(),
-                        });
+                        let titles = match titles.as_ref().expect("a shown subject's titles") {
+                            Ok(titles) => titles,
+                            Err(what) => return Err(refused(&format!("a subject Bioseq {what}"))),
+                        };
+                        let own = crate::seqid::BlastDefline {
+                            ids: ids.clone(),
+                            ..Default::default()
+                        };
+                        let heading = read.heading;
+                        let own = OwnLines::new(index, set, own, titles, heading, as_shown);
+                        records.own_lines.push(own);
                     }
                     None
                 }

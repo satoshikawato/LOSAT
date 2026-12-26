@@ -1,8 +1,8 @@
 // What is read keeps its place in the window (ui/keep-in-place.ts): the page scrolls by as much as the change moved it,
 // once per update, to where it is drawn where it was (press-hold.ts's scrollToDraw), and not while a press keeps the
-// pressed control in its place. The reader's place (a plot or a table under the pointer or with the focus, its canvas or
-// its rows on the screen; else the control that the last key was pressed on, while it has the focus and is on the screen) is kept before
-// the caller's.
+// pressed control in its place. The reader's place (the list of queries, a plot or a table under the pointer or with the
+// focus, with the list, its canvas or its rows on the screen; else the control that the last key was pressed on, while it
+// has the focus and is on the screen) is kept before the caller's.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRenderer, defineComponent, h, nextTick } from 'vue';
 import { Store } from '../../src/application/store';
@@ -869,10 +869,69 @@ describe('holdHeight', () => {
     }
   });
 
-  it('ends at a key pressed with the focus elsewhere: the reader is at the focus from then on', async () => {
+  it('stays at a key pressed with the focus elsewhere while the pointer rests on the plot, and ends as the pointer leaves', async () => {
+    const { text, height, canvas } = noticeAndPlot();
+    page.activeElement = body;
+    act('pointermove', { clientX: 300, clientY: 400 });
+    const before = topOf(canvas);
+    await keepInPlace(NOWHERE, () => (text.words = 38));
+    // Shift alone too.
+    act('keydown');
+    expect([height(), topOf(canvas)]).toEqual([60, before]);
+    // Nor does the check after the next keeping end it.
+    await keepInPlace(() => 0, () => undefined);
+    expect([height(), topOf(canvas)]).toEqual([60, before]);
+    act('pointermove', { clientX: 300, clientY: 20 });
+    expect(height()).toBe(38);
+  });
+
+  it('starts after such a key too', async () => {
+    const { text, height, canvas } = noticeAndPlot();
+    page.activeElement = body;
+    act('pointermove', { clientX: 300, clientY: 400 });
+    act('keydown');
+    const before = topOf(canvas);
+    await keepInPlace(NOWHERE, () => (text.words = 38));
+    expect([height(), topOf(canvas)]).toEqual([60, before]);
+  });
+
+  for (const [last, acts] of [
+    ['the pointer', ['keydown', 'pointermove']],
+    ['Tab', ['pointermove', 'keydown']],
+  ] as const) {
+    it(`stays as the notice’s Cancel leaves with the focus, while the pointer rests on the plot (the last act: ${last})`, async () => {
+      const { text, height, canvas } = noticeAndPlot();
+      const cancel = element(() => ({ top: 110, bottom: 130 }));
+      page.activeElement = cancel;
+      for (const type of acts) act(type, { clientX: 300, clientY: 400 });
+      const before = topOf(canvas);
+      const kept = keepInPlace(NOWHERE, () => {
+        text.words = 38;
+        cancel.isConnected = false;
+      });
+      // The focus goes to the notice.
+      page.activeElement = element(() => ({ top: 100, bottom: 160 }));
+      act('focusin');
+      await kept;
+      expect([height(), topOf(canvas), win.scrollY]).toEqual([60, before, 0]);
+    });
+  }
+
+  it('ends at a key once a scroll has taken the plot from under the resting pointer', async () => {
     const { text, height } = noticeAndPlot();
     page.activeElement = body;
     act('pointermove', { clientX: 300, clientY: 400 });
+    await keepInPlace(NOWHERE, () => (text.words = 38));
+    win.scrollY = 600;
+    act('keydown');
+    expect(height()).toBe(38);
+  });
+
+  it('ends at a key pressed with the focus elsewhere after a tap on the plot: a finger leaves no pointer there', async () => {
+    const { text, height } = noticeAndPlot();
+    page.activeElement = body;
+    act('pointerdown', { clientX: 300, clientY: 400, pointerType: 'touch' });
+    act('pointerup', { clientX: 300, clientY: 400, pointerType: 'touch' });
     await keepInPlace(NOWHERE, () => (text.words = 38));
     expect(height()).toBe(60);
     act('keydown');

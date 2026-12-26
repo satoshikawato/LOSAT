@@ -42,14 +42,18 @@ const preferred = new Set<{ place: PreferredPlace }>();
  * reader from there all the same, until their next act.
  */
 let act: { x?: number; y?: number; over?: Element | null; focus: Element | null; scroll?: number; jumped?: true } | undefined;
-/** Where the pointer was at its last event, acts or not. */
-let pointer: { x: number; y: number } | undefined;
+/** Where the pointer was at its last event, acts or not, and whether it rests there since: a finger leaves none behind. */
+let pointer: { x: number; y: number; rests: boolean } | undefined;
+function pointerOf(event: Event): NonNullable<typeof pointer> {
+  const { clientX, clientY, pointerType } = event as PointerEvent;
+  return { x: clientX, y: clientY, rests: pointerType !== 'touch' };
+}
 /** The pointer's act at `event`, over what it names (nothing: the region's box alone decides). */
 function pointerAct(event: Event, over?: Element | null): void {
-  const { clientX, clientY } = event as MouseEvent;
   const focus = document.activeElement;
-  pointer = { x: clientX, y: clientY };
-  act = over === undefined ? { x: clientX, y: clientY, focus } : { x: clientX, y: clientY, over, focus };
+  pointer = pointerOf(event);
+  const { x, y } = pointer;
+  act = over === undefined ? { x, y, focus } : { x, y, over, focus };
 }
 function onPointer(event: Event): void {
   pointerAct(event, event.target as Element | null);
@@ -62,7 +66,7 @@ function onPointer(event: Event): void {
 function onPointerMove(event: Event): void {
   const { clientX, clientY, movementX, movementY } = event as MouseEvent;
   if (movementX === 0 && movementY === 0) {
-    pointer = { x: clientX, y: clientY };
+    pointer = pointerOf(event);
     return;
   }
   if (pointer?.x === clientX && pointer.y === clientY) return;
@@ -171,10 +175,14 @@ function readerAt(region: Element): boolean {
   if (act?.x !== undefined && act.y !== undefined && act.focus === focus) {
     // What the pointer was over may have left the page since (a row drawn again): then its box alone decides.
     if (act.over?.isConnected === true && !region.contains(act.over)) return false;
-    const box = region.getBoundingClientRect();
-    return act.x >= box.left && act.x < box.right && act.y >= box.top && act.y < box.bottom;
+    return isIn(region, act.x, act.y);
   }
   return focus !== null && region.contains(focus);
+}
+/** Whether the point is in the box of `region` as it is now. */
+function isIn(region: Element, x: number, y: number): boolean {
+  const box = region.getBoundingClientRect();
+  return x >= box.left && x < box.right && y >= box.top && y < box.bottom;
 }
 
 /**
@@ -217,15 +225,32 @@ function onScreen(element: Element): boolean {
 /**
  * The text above the places that may become shorter (the notice of the results), and the height that it is held at. A
  * page scrolled by less than what goes cannot keep the place: at its top, the plot went a line up from under the pointer
- * as the notice lost its Cancel. So the text keeps the height it had while the reader is at a place below it.
+ * as the notice lost its Cancel. So the text keeps the height it had while the reader is at a place below it, or the
+ * pointer rests over one: a key, or a move of the focus, takes the reader elsewhere (readerAnchor), but a click without a
+ * move still goes where the pointer is.
  */
 let above: (() => HTMLElement | undefined) | undefined;
 let held: { element: HTMLElement; width: number } | undefined;
 const isBelow = (anchor: Element | undefined, element: Element): boolean => (topOf(anchor) ?? -Infinity) > topOf(element)!;
-/** Before a change: the text does not become shorter than it is now, while the reader is at `anchor` below it. */
+/** Whether the pointer rests over a place below `element` now, with its anchor on the screen, whatever the last act was. */
+function restsBelow(element: Element): boolean {
+  if (pointer?.rests !== true) return false;
+  const { x, y } = pointer;
+  return [...preferred].some(({ place }) => {
+    const anchor = place.anchor();
+    const region = place.region();
+    return anchor !== undefined && region !== undefined && isBelow(anchor, element) && isIn(region, x, y) && onScreen(anchor);
+  });
+}
+/**
+ * Before a change: the text does not become shorter than it is now, while the reader is at `anchor` below it, or the
+ * pointer rests over a place below it.
+ */
 function holdAbove(anchor: Element | undefined): void {
   const element = above?.();
-  if (element === undefined || anchor === undefined || !isBelow(anchor, element) || placeAnchor() !== anchor) return;
+  if (element === undefined) return;
+  const readerBelow = anchor !== undefined && isBelow(anchor, element) && placeAnchor() === anchor;
+  if (!readerBelow && !restsBelow(element)) return;
   element.style.minHeight = `${element.getBoundingClientRect().height}px`;
   held = { element, width: window.innerWidth };
 }
@@ -241,20 +266,21 @@ function endHold(): void {
   if (waiting === undefined && element.isConnected) scrollKeeping(bottom(), before);
 }
 /**
- * Ends the hold once neither the pointer nor the focus is at a place below the text. It is looked at whenever that may
- * have come: at the reader's acts, a move of the focus, a scroll, a place that leaves the page. Not while a press keeps
- * its control in its place: then as that press ends, with or without its click (a tap moves no pointer after it); nor
- * while a keeping waits, as what it keeps is not back under the pointer yet: then as it has scrolled the page.
+ * Ends the hold once neither the pointer nor the focus is at a place below the text, whichever was used last. It is
+ * looked at whenever that may have come: at the reader's acts, a move of the focus, a scroll, a place that leaves the
+ * page. Not while a press keeps its control in its place: then as that press ends, with or without its click (a tap moves
+ * no pointer after it); nor while a keeping waits, as what it keeps is not back under the pointer yet: then as it has
+ * scrolled the page.
  */
 function endHoldOnceLeft(): void {
   if (held === undefined || waiting !== undefined || pressHeld()) return;
   const { element } = held;
   const focused = [...preferred].some(({ place }) => isBelow(place.anchor(), element) && place.region()?.contains(document.activeElement));
-  if (!focused && !isBelow(placeAnchor(), element)) endHold();
+  if (!focused && !isBelow(placeAnchor(), element) && !restsBelow(element)) endHold();
 }
 /**
- * Holds the height of `element`, a text above the places, while the reader is at one of them, from now until the returned
- * stop: until the pointer and the focus left them, or the window has another width.
+ * Holds the height of `element`, a text above the places, while the pointer or the focus is at one of them, from now
+ * until the returned stop: until the pointer and the focus left them, or the window has another width.
  */
 export function holdHeight(element: () => HTMLElement | undefined): () => void {
   const onResize = () => held !== undefined && held.width !== window.innerWidth && endHold();

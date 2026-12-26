@@ -4,4 +4,5 @@
   pointer, and a click there chose another row or none; in the Descriptions, only in Safari. While the pointer or the
   focus is on the plot or a table, the page now keeps its place on the screen as the message, the subject's heading, its
   alignments or the lines of a download above it change, and the message does not become shorter. A line of a
-  download that goes with the page at its top can still move them, and so can the notice of a new version of LOSAT Web.
+  download that goes with the page at its top can still move them, and so can the notice of a new version of LOSAT Web,
+  and what comes above them after a key pressed with the focus elsewhere.

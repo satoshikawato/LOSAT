@@ -38,9 +38,10 @@ const preferred = new Set<{ place: PreferredPlace }>();
  * The reader's last act: where the pointer was and what it was over, and which element had the focus then; a key has no
  * pointer, and the page's scroll as it left the page (`scroll`: as it was at the key, or where the page's own keeping took
  * it since). The pointer tells where the reader is only while the focus is still where it was: a jump moves the focus (to
- * the Range's label) and leaves the pointer where it was.
+ * the Range's label) and leaves the pointer where it was. A jump that leaves the focus where it was (`jumped`) took the
+ * reader from there all the same, until their next act.
  */
-let act: { x?: number; y?: number; over?: Element | null; focus: Element | null; scroll?: number } | undefined;
+let act: { x?: number; y?: number; over?: Element | null; focus: Element | null; scroll?: number; jumped?: true } | undefined;
 /** Where the pointer was at its last event, acts or not. */
 let pointer: { x: number; y: number } | undefined;
 /** The pointer's act at `event`, over what it names (nothing: the region's box alone decides). */
@@ -162,9 +163,11 @@ function readerAt(region: Element): boolean {
  * since: the focus did not move), is on the screen, and the page is where the key left it (a key acts at the focus; a
  * pointer's act or the wheel, at the pointer; a key that scrolled the page, an arrow or Page Down, is the reader reading
  * on, as with the wheel, and the place read is the caller's). Its top is measured again after the change wherever it went
- * (a change may push it off the screen).
+ * (a change may push it off the screen). After a jump of the page's own (jumpTo) it is none of these until the reader acts
+ * or the focus moves.
  */
 export function readerAnchor(): Element | undefined {
+  if (act?.jumped === true && act.focus === document.activeElement) return undefined;
   for (const { place } of preferred) {
     const anchor = place.anchor();
     if (anchor?.isConnected !== true) continue;
@@ -185,6 +188,8 @@ function onScreen(element: Element): boolean {
 
 /** The keeping that waits for the page's update: one at a time, as two would scroll the page twice for one change. */
 let keeping: Promise<void> | undefined;
+/** What the keeping that waits keeps: the anchor and its place (as `last`), its top before the change, and where it goes. */
+let waiting: { anchor: Element | undefined; place: Place; before: number; aim: number } | undefined;
 /**
  * What the last keeping kept: the reader's anchor (nothing: the caller's place), the place that measures it, where it
  * kept it in the window (`aim`), where it left it, and the page's scroll then; nothing where the page's top or end
@@ -244,9 +249,12 @@ export function keepInPlace(place: Place, change: () => void): Promise<void> {
     Math.abs(prior.left - prior.aim) < scrollUnit(window)
       ? prior.aim
       : before;
+  const mine = (waiting = { anchor, place: kept, before, aim });
   const keep = (async () => {
     await nextTick();
-    keeping = undefined;
+    keeping = waiting = undefined;
+    // As they are now: a jump since took their place (jumpTo).
+    const { anchor, place: kept, before, aim } = mine;
     const after = kept();
     if (after === undefined || pressHeld()) return;
     // Nothing moved (a change of nothing above it): the page stays where the last keeping left it.
@@ -259,6 +267,19 @@ export function keepInPlace(place: Place, change: () => void): Promise<void> {
   })();
   keeping = keep;
   return keep;
+}
+
+/**
+ * The page's own jump: brings `element` to the window's top ("Show alignment", a bar of the Graphic Summary, a row of the
+ * HSPs: the HSP's Range). It wins over a keeping that waits for the page's update, which keeps `element` where the jump
+ * brought it instead of the place the reader left: the page went to the Range and straight back to the plot, where the
+ * HSP's alignment had been read before (its state came between the click and the jump; 2026-12-26).
+ */
+export function jumpTo(element: Element): void {
+  if (listenings > 0) act = { focus: document.activeElement, jumped: true };
+  element.scrollIntoView({ block: 'start' });
+  const top = topOf(element);
+  if (waiting !== undefined && top !== undefined) Object.assign(waiting, { anchor: undefined, place: () => topOf(element), before: top, aim: top });
 }
 
 /** The top of `element` in the window, while it is in the page. */

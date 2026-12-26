@@ -15,7 +15,7 @@ import { sameHsp, type HspId, type RangeEntry, type ResultsBrowser, type Results
 import { windowAround } from '../domain/result-index';
 import { formatCount } from './format';
 import HspTable from './HspTable.vue';
-import { keepInPlace, listenToReader, NOWHERE, placeKept, topOf, type Place } from './keep-in-place';
+import { jumpTo, keepInPlace, listenToReader, NOWHERE, placeKept, topOf, type Place } from './keep-in-place';
 import LosatLoader from './LosatLoader.vue';
 import OutputText from './OutputText.vue';
 import { vScrollFocus } from './scroll-focus';
@@ -149,7 +149,7 @@ async function reveal(id: HspId, focus = false): Promise<void> {
   await nextTick();
   const label = labelOf(id);
   if (label === undefined) return;
-  label.scrollIntoView({ block: 'start' });
+  jumpTo(label);
   if (focus) holdFocus(label);
 }
 /** The label of a Range shown ("Range 2: 1 to 120"), which takes the focus moved to its Range (holdFocus). */

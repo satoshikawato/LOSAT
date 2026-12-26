@@ -30,7 +30,7 @@ import DotPlot from './DotPlot.vue';
 import { formatCount } from './format';
 import FormatProgress from './FormatProgress.vue';
 import GraphicSummary from './GraphicSummary.vue';
-import { keepInPlace, NOWHERE } from './keep-in-place';
+import { jumpTo, keepInPlace, NOWHERE } from './keep-in-place';
 import LosatLoader from './LosatLoader.vue';
 import { archiveLostParts } from './message-place-text';
 import OutputsView from './OutputsView.vue';
@@ -269,7 +269,7 @@ onUnmounted(() => {
  * The scroll is instant: Firefox ended a smooth one early while the run was read.
  */
 function showHeading(): void {
-  heading.value?.scrollIntoView({ block: 'start' });
+  if (heading.value !== undefined) jumpTo(heading.value);
   holdHeading();
 }
 /** Moves the focus to the panel's heading, which takes it only while it holds it (holdFocus): a click on it focuses nothing. */

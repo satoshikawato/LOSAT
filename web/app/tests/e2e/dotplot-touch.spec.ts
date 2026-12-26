@@ -414,6 +414,44 @@ test.describe('a phone', () => {
     });
   }
 
+  for (const by of ['a click', 'Enter'] as const) {
+    test(`${by} on a bar of the Graphic Summary whose alignment was read before goes to the alignment, and the page stays there`, async ({ page }) => {
+      const subjects = [dna(62, 80), dna(63, 80), dna(64, 80)];
+      await program(page, 'blastn');
+      await paste(page, 'query', `>q\n${subjects.join('')}\n`);
+      await paste(page, 'subject', subjects.map((letters, i) => `>s${i}\n${letters}\n`).join(''));
+      await runAndOpen(page);
+      const canvas = page.getByTestId('graphic-canvas');
+      await expect(canvas).toHaveAttribute('data-rows', '3');
+      const bars = (JSON.parse((await canvas.getAttribute('data-targets'))!) as Bar[]).sort((m, n) => m.y - n.y);
+      const [first, , third] = bars as [Bar, Bar, Bar];
+      const label = (bar: Bar) => page.getByTestId(`range-${bar.hsp.replace(':', '-')}`).getByTestId('range-label');
+      const detail = page.getByTestId('hsp-detail');
+      // The first HSP is read as the results open; the third as it is chosen.
+      await expect(detail).toHaveAttribute('data-hsp', first.hsp);
+      await expect(detail).toHaveAttribute('data-state', 'ready');
+      let box = await aimAt(canvas);
+      await page.mouse.click(box.x + third.x, box.y + third.y);
+      await expect(label(third)).toBeFocused();
+      await expect(label(third)).toBeInViewport();
+      await expect(detail).toHaveAttribute('data-hsp', third.hsp);
+      await expect(detail).toHaveAttribute('data-state', 'ready');
+
+      box = await aimAt(canvas);
+      if (by === 'a click') await page.mouse.click(box.x + first.x, box.y + first.y);
+      else {
+        await canvas.focus();
+        for (const key of ['ArrowUp', 'ArrowUp', 'Enter']) await page.keyboard.press(key);
+      }
+      await expect(canvas).toHaveAttribute('data-selected', first.hsp);
+      await expect(label(first)).toBeFocused();
+      await expect(detail).toHaveAttribute('data-state', 'ready');
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await expect(label(first)).toBeInViewport();
+      await expect(label(first)).toBeFocused();
+    });
+  }
+
   test('a tap on the last 8 px of the Graphic Summary header chooses the first row; a mouse click there, or a tap higher up, chooses nothing', async ({ page }) => {
     const [p, q, r] = [dna(61, 80), dna(62, 80), dna(63, 80)];
     await program(page, 'blastn');

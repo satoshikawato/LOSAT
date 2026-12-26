@@ -28,6 +28,7 @@ use crate::report::seqid::SeqId;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::seqalign_read::{read_set, PairDenseg, ReadStop};
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb};
+use crate::seqid::mask_handle::with_handle_key;
 use crate::seqid::ParsedSeqId;
 
 /// The refusal of a form that the SAM format does not write yet.
@@ -367,11 +368,17 @@ fn subject_reference_length(source: &SubjectSource, length: SubjectPos) -> Resul
     Ok(length)
 }
 
+/// Whether the Seq-ids `a` and `b` are one `CSeq_id_Handle` (`mask_handle_key`).
+fn one_handle(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
+    with_handle_key(a, |a| with_handle_key(b, |b| a == b)).flatten() == Some(true)
+}
+
 impl<'a> Slots<'a> {
     /// The slot of the Seq-align subject id `id` of the subject `source`, made where no Seq-align
-    /// before had it. With `SR` (the subjects are the references), a subject named by a second
-    /// id is refused: NCBI lists a reference in `@SQ` once per Bioseq within a query
-    /// (`m_KnownRefSeqs`) and once per Seq-id across the queries (`CSAM_Headers::AddSequence`).
+    /// before had it. With `SR` (the subjects are the references), a subject under two names is
+    /// refused where the names are two handles: NCBI lists a reference in `@SQ` once per Bioseq
+    /// within a query (`m_KnownRefSeqs`) and once per handle across the queries
+    /// (`CSAM_Headers::AddSequence`), which are one where the handle is (row `d75_lc_17sr`).
     fn slot_of(
         &mut self,
         id: &'a ParsedSeqId,
@@ -385,13 +392,6 @@ impl<'a> Slots<'a> {
         }
         if self.first_of_source.len() <= source {
             self.first_of_source.resize(source + 1, None);
-        }
-        if spec.subject_as_reference && self.first_of_source[source].is_some() {
-            return Err(refused(
-                "a subject named by two Seq-ids with the subjects as the references (SR), whose \
-                 @SQ lines NCBI BLAST+ keeps per Bioseq within a query and per Seq-id across \
-                 the queries",
-            ));
         }
         let name = match &subjects.sources[source] {
             SubjectSource::Database { header, .. } => match header {
@@ -410,6 +410,16 @@ impl<'a> Slots<'a> {
                 forced_accession(id, bioseq.ids()).clone()
             }
         };
+        if spec.subject_as_reference
+            && self.first_of_source[source]
+                .is_some_and(|first| !one_handle(&self.names[first], &name))
+        {
+            return Err(refused(
+                "a subject named by two Seq-ids with the subjects as the references (SR), whose \
+                 @SQ lines NCBI BLAST+ keeps per Bioseq within a query and per Seq-id across \
+                 the queries",
+            ));
+        }
         let slot = self.names.len();
         self.of_id.insert(id, slot);
         self.names.push(name);

@@ -3302,19 +3302,19 @@ impl<'db> Subjects<'db> {
     // NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:193-196
     /// The handle of `id` where a database finds the id by its text: a local or SRA id
     /// (`asks_no_server`), `lcl|AbC1` but not `lcl|abc1`. NCBI's scope keeps one answer per
-    /// handle, that of the first text (rows `d75_lc_*`, `d75_lcr_*`, `d75_gc_0`). `None` for the
-    /// other ids, whose every text finds the same, and without a database (`subjects_holding`
-    /// goes by the handle).
+    /// handle, that of the first text (rows `d75_lc_*`, `d75_lcr_*`, `d75_gc_0`). `None` without a
+    /// database (`subjects_holding` goes by the handle) and for the other ids: every text of one
+    /// finds the same, but for a `general` id of another database than SRA (`gnl|FOO|AbC1` and
+    /// `gnl|FOO|abc1`), whose text that is not the sequence's own is refused.
     fn text_key(inputs: &ObjectInputs<'db>, id: &ParsedSeqId) -> Option<FoundKey> {
         (inputs.database.is_some() && asks_no_server(id))
             .then(|| FoundKey::of(id))
             .flatten()
     }
 
-    /// The subject index that an id of the same handle as `id` found before (`text_key`).
-    fn handle_answer(&mut self, inputs: &ObjectInputs<'db>, id: &ParsedSeqId) -> Option<usize> {
-        let key = Self::text_key(inputs, id)?;
-        let &index = self.by_handle.get(&key)?;
+    /// The subject index that an id of the handle `key` of `id` (`text_key`) found before.
+    fn handle_answer(&mut self, key: Option<&FoundKey>, id: &ParsedSeqId) -> Option<usize> {
+        let &index = self.by_handle.get(key?)?;
         Some(self.note_found_id(index, id))
     }
 
@@ -3330,11 +3330,16 @@ impl<'db> Subjects<'db> {
             Some(index) => index,
             None => {
                 scope.note_handles([id]);
-                if let Some(index) = self.handle_answer(inputs, id) {
+                let key = Self::text_key(inputs, id);
+                if let Some(index) = self.handle_answer(key.as_ref(), id) {
                     self.keep(id, index)
                 } else {
                     let source = self.loaded_source(inputs, scope, id)?;
-                    self.admit(inputs, scope, id, source, false)?
+                    let index = self.admit(inputs, scope, id, source, false)?;
+                    if let Some(key) = key {
+                        self.by_handle.insert(key, index);
+                    }
+                    index
                 }
             }
         };
@@ -3377,7 +3382,7 @@ impl<'db> Subjects<'db> {
         if let Some(&index) = self.unread_at.get(id) {
             return Ok(index);
         }
-        if let Some(index) = self.handle_answer(inputs, id) {
+        if let Some(index) = self.handle_answer(Self::text_key(inputs, id).as_ref(), id) {
             return Ok(index);
         }
         let (source, _) = inputs
@@ -3467,10 +3472,10 @@ impl<'db> Subjects<'db> {
         // where the pieces do not decide; else after the pieces are known.
         let mut pending: Vec<(&ParsedSeqId, SubjectSource)> = Vec::new();
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-698
-        // The pass holds the first text of each handle (`text_key`); the ids of its other texts
-        // take its answer after the admits.
-        let mut handles: FxHashSet<FoundKey> = FxHashSet::default();
-        let mut others: Vec<&ParsedSeqId> = Vec::new();
+        // The pass holds the first text of each handle (`text_key`), registered in `by_handle`
+        // after the admits; the ids of its other texts then take its answer.
+        let mut handles: FxHashMap<FoundKey, &ParsedSeqId> = FxHashMap::default();
+        let mut others: Vec<(&ParsedSeqId, FoundKey)> = Vec::new();
         for &id in ids {
             if last_seen == Some(id) {
                 continue;
@@ -3478,10 +3483,11 @@ impl<'db> Subjects<'db> {
             last_seen = Some(id);
             if (!has_known || self.known(id).is_none()) && seen.insert(id) {
                 if let Some(key) = Self::text_key(inputs, id) {
-                    if self.by_handle.contains_key(&key) || !handles.insert(key) {
-                        others.push(id);
+                    if self.by_handle.contains_key(&key) || handles.contains_key(&key) {
+                        others.push((id, key));
                         continue;
                     }
+                    handles.insert(key, id);
                 }
                 if pieces_decide {
                     todo.push(id);
@@ -3573,8 +3579,13 @@ impl<'db> Subjects<'db> {
                 self.admit(inputs, scope, id, source, loads_noted)?;
             }
         }
-        for id in others {
-            if let Some(index) = self.handle_answer(inputs, id) {
+        for (key, id) in handles {
+            if let Some(&at) = self.key_at.get(id) {
+                self.by_handle.insert(key, self.keys[at].1);
+            }
+        }
+        for (id, key) in others {
+            if let Some(index) = self.handle_answer(Some(&key), id) {
                 self.keep(id, index);
             }
         }
@@ -3583,7 +3594,7 @@ impl<'db> Subjects<'db> {
 
     /// Whether the Seq-align subject id `id`, found before, is that of a subject that no Bioseq
     /// holds (`SubjectSource::NoBioseq`).
-    fn finds_no_bioseq(&self, id: &ParsedSeqId) -> bool {
+    pub(super) fn finds_no_bioseq(&self, id: &ParsedSeqId) -> bool {
         self.key_at
             .get(id)
             .is_some_and(|&at| matches!(self.sources[self.keys[at].1], SubjectSource::NoBioseq(_)))
@@ -3667,9 +3678,6 @@ impl<'db> Subjects<'db> {
     ) -> Result<usize> {
         let note = if load_noted { Note::Noted } else { Note::Load };
         let index = self.subject_index(inputs, scope, id, source, note)?;
-        if let Some(key) = Self::text_key(inputs, id) {
-            self.by_handle.insert(key, index);
-        }
         Ok(self.keep(id, index))
     }
 

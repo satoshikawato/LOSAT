@@ -944,46 +944,47 @@ fn one_bioseq_in_two_hits_is_refused_where_ncbi_joins_its_rows_or_hits() {
     assert!(refuse_bioseq_in_hits(false, sorted).is_err());
     // `hits_of_one_subject`: the joined Bioseq's two hits refuse the query-anchored formats and the
     // sorts, not the pairwise format unsorted. A subject that no sequence holds (source 0) in two
-    // hits is not counted; under a sort the sort's join (asked only then) decides.
+    // hits is not counted; under a sort the sort's join decides.
     let anchored = PairwiseView::QueryAnchored {
         identity: true,
         anchored: true,
     };
     let unsorted = ReportSort::default();
-    let of = |runs: &[u32], joined: &JoinedBioseqs<'_>, sources: &[SubjectSource], shown, join| {
-        hits_of_one_subject((runs, joined), sources, shown, || join)
+    let pairwise = PairwiseView::Pairwise;
+    let of = |(runs, joined): (&[u32], &JoinedBioseqs<'_>),
+              sources: &[SubjectSource],
+              views,
+              shown,
+              (order, join): (&[usize], bool)| {
+        let sorted = || Some((order.to_vec(), join));
+        hits_of_one_subject((runs, joined), sources, views, (true, shown), sorted)
     };
-    let (held, refusal) = of(&runs, &joined, &[], (anchored, unsorted), false);
+    let (all, order) = ((9, 9), [0usize, 1, 2]);
+    let hits = (&runs[..], &joined);
+    let (held, refusal) = of(hits, &[], (anchored, unsorted), all, (&order, false));
     assert!(held && refusal.is_err());
-    let (held, refusal) = of(
-        &runs,
-        &joined,
-        &[],
-        (PairwiseView::Pairwise, unsorted),
-        false,
-    );
+    let (held, refusal) = of(hits, &[], (pairwise, unsorted), all, (&order, false));
     assert!(held && refusal.is_ok());
-    let (held, refusal) = of(&runs, &joined, &[], (PairwiseView::Pairwise, sorted), false);
+    let (held, refusal) = of(hits, &[], (pairwise, sorted), all, (&order, false));
+    assert!(held && refusal.is_err());
+    // Only the hits that the report shows count: unsorted the first `-num_alignments`, under a sort
+    // the first of its order; a join is still refused.
+    let (held, refusal) = of(hits, &[], (anchored, unsorted), (9, 2), (&order, false));
+    assert!(held && refusal.is_ok());
+    let (held, refusal) = of(hits, &[], (pairwise, sorted), (1, 2), (&order, false));
+    assert!(held && refusal.is_ok());
+    let (held, refusal) = of(hits, &[], (pairwise, sorted), (1, 2), (&order, true));
+    assert!(held && refusal.is_err());
+    let (held, refusal) = of(hits, &[], (pairwise, sorted), (1, 2), (&[2, 0, 1], false));
     assert!(held && refusal.is_err());
     let none = JoinedBioseqs::default();
+    let hits = (&[0u32, 1, 0][..], &none);
     let nowhere = [SubjectSource::NoBioseq(kcd8_gi_subject())];
-    let (held, refusal) = of(&[0, 1, 0], &none, &nowhere, (anchored, unsorted), true);
+    let (held, refusal) = of(hits, &nowhere, (anchored, unsorted), all, (&order, true));
     assert!(!held && refusal.is_ok());
-    let (held, refusal) = of(
-        &[0, 1, 0],
-        &none,
-        &nowhere,
-        (PairwiseView::Pairwise, sorted),
-        true,
-    );
+    let (held, refusal) = of(hits, &nowhere, (pairwise, sorted), all, (&order, true));
     assert!(!held && refusal.is_err());
-    let (held, refusal) = of(
-        &[0, 1, 0],
-        &none,
-        &nowhere,
-        (PairwiseView::Pairwise, sorted),
-        false,
-    );
+    let (held, refusal) = of(hits, &nowhere, (pairwise, sorted), all, (&order, false));
     assert!(!held && refusal.is_ok());
 }
 

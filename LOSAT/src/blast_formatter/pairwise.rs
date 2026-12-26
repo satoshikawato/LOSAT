@@ -51,6 +51,9 @@ use crate::report::db_subject::{rank_joins_in_hit, HitLoad, HitLoads, ParsedSubj
 use crate::report::defline::SourceTaxname;
 use crate::report::hit_sort::ReportSort;
 use crate::report::ostream::{ReportWrite, Site};
+use crate::report::outfmt6::{
+    format_bitscore_ncbi, format_evalue_ncbi, format_total_bitscore_ncbi,
+};
 use crate::report::pairwise::psiblast_round::{
     write_psiblast_epilog, write_psiblast_round_report, ReportRound,
 };
@@ -1450,11 +1453,9 @@ pub(super) fn print_object(
         let ended = end.is_some();
         let hits = runs.len();
         let ids_shared = matching.take();
-        let (held_in_hits, refusal) =
-            hits_of_one_subject((&runs, &joined), &subjects.sources, (view, sort), || {
-                let shown = (described, formatting.counts.num_alignments);
-                ids_shared && sorted_join_shows(sort_inputs, shown)
-            });
+        let shown = (described, formatting.counts.num_alignments);
+        let how = (view, ids_shared, shown);
+        let (held_in_hits, refusal) = hits_as_shown((&runs, &joined), &subjects, sort_inputs, how);
         let refusal = refusal
             .and_then(|()| refuse_another_line_in_hits(&subjects, &runs, &run_ids, formatting));
         // As every error of the plan: the deferred tables before it first (NCBI's table of
@@ -3107,20 +3108,49 @@ fn write_query_range(
     write_program_epilog(out, other_epilog, blastx, blastp_report, database, html)
 }
 
+/// `hits_of_one_subject` of one query's plan: under a sort its hits are in the order of
+/// `sorted_order`, and the join of two is the one that `sorted_join_shows` finds.
+fn hits_as_shown(
+    hits: (&[u32], &JoinedBioseqs<'_>),
+    subjects: &Subjects<'_>,
+    inputs: SortInputs<'_, '_>,
+    (view, ids_shared, shown): (PairwiseView, bool, (usize, usize)),
+) -> (bool, Result<()>) {
+    let anchored = view != PairwiseView::Pairwise;
+    let views = (view, inputs.sort);
+    hits_of_one_subject(hits, &subjects.sources, views, (ids_shared, shown), || {
+        let groups = sorted_order(inputs)?;
+        let join = ids_shared
+            && sorted_join_shows(&groups, inputs, shown, |id| {
+                !anchored || !subjects.finds_no_bioseq(id)
+            });
+        let order = groups
+            .iter()
+            .filter_map(|group| Some(inputs.s_idxs[*group.first()?] as usize))
+            .collect();
+        Some((order, join))
+    })
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2004
 /// Whether a subject that a sequence holds is in two of a query's hits (`runs`, the hits' first
 /// sources, and the `-subject` Bioseqs `joined` shown in them, as `CAlnMix` makes one sequence per
 /// Bioseq whichever hit shows it: NCBI BLAST+ 2.17.0 on a Bioseq shown in the hit of another whose
 /// ids match and the first of a later hit shows its longer segment's row first, review 17 B1 of
 /// line DBID), and the refusal of the query's report: `refuse_bioseq_in_hits` for `view` and
-/// `sort` if so, else, under a sort, the join of two hits that `sorted_join` finds
-/// (`sorted_join_shows`). A subject that no sequence holds (`SubjectSource::NoBioseq`) has no Bioseq of which NCBI makes rows (its query-anchored display
+/// `sort` if two of the hits that the report shows are such (`described` of the table,
+/// `num_alignments` of the alignments; rows `d75_lcs_1d2a2`, `d75_lcsz_0sh1d1a1`), else, under a
+/// sort, the join of two hits. `sorted` gives the hits in the sort's order and whether a join
+/// shows, `None` where the report ends at the sort; it is asked only under a sort where a subject
+/// is in two hits or ids of the query share a key (`ids_shared`). A subject that no sequence holds
+/// (`SubjectSource::NoBioseq`) has no Bioseq of which NCBI makes rows (its query-anchored display
 /// mixes only the Seq-aligns whose subject a sequence holds), so it is not counted as held.
 fn hits_of_one_subject(
     (runs, joined): (&[u32], &JoinedBioseqs<'_>),
     sources: &[SubjectSource],
-    (view, sort): (PairwiseView, crate::report::hit_sort::ReportSort),
-    sorted_join: impl FnOnce() -> bool,
+    (view, sort): (PairwiseView, ReportSort),
+    (ids_shared, (described, num_alignments)): (bool, (usize, usize)),
+    sorted: impl FnOnce() -> Option<(Vec<usize>, bool)>,
 ) -> (bool, Result<()>) {
     let held = |source: u32| {
         !matches!(
@@ -3128,22 +3158,44 @@ fn hits_of_one_subject(
             Some(SubjectSource::NoBioseq(_))
         )
     };
-    let held_in_hits = bioseq_in_hits(
+    let held_hits = || {
         runs.iter()
             .copied()
             .enumerate()
             .chain(joined.hit_sources())
-            .filter(|&(_, source)| held(source)),
-    );
-    if held_in_hits {
+            .filter(|&(_, source)| held(source))
+    };
+    let held_in_hits = bioseq_in_hits(held_hits());
+    if !held_in_hits && !(sort.sorts() && ids_shared) {
+        return (false, Ok(()));
+    }
+    let mut shown = vec![false; runs.len()];
+    let mut join = false;
+    if sort.sorts() {
+        let Some((order, join_shows)) = sorted() else {
+            return (held_in_hits, Ok(()));
+        };
+        for hit in order.into_iter().take(described.max(num_alignments)) {
+            shown[hit] = true;
+        }
+        join = join_shows;
+    } else {
+        // Unsorted, the table and the pairwise alignments show the hits as they are: only the
+        // rows of the query-anchored alignments are refused.
+        shown
+            .iter_mut()
+            .take(num_alignments)
+            .for_each(|hit| *hit = true);
+    }
+    if held_in_hits && bioseq_in_hits(held_hits().filter(|&(hit, _)| shown[hit])) {
         return (
             true,
             refuse_bioseq_in_hits(view != PairwiseView::Pairwise, sort),
         );
     }
-    if sort.sorts() && sorted_join() {
+    if join {
         return (
-            false,
+            held_in_hits,
             Err(refused(
                 "a query with two hits of matching subject ids that the sort of -sorthits or \
                  -sorthsps (1 to 4) puts next to each other, where NCBI BLAST+ joins them in one \
@@ -3151,7 +3203,7 @@ fn hits_of_one_subject(
             )),
         );
     }
-    (false, Ok(()))
+    (held_in_hits, Ok(()))
 }
 
 /// The refusal of a query's report by `refuse_hit_of_another_line` (of the hits `runs` and their
@@ -6919,34 +6971,85 @@ fn sorted_order(inputs: SortInputs<'_, '_>) -> Option<Vec<Vec<usize>>> {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3118
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
 /// Under `-sorthits` or `-sorthsps`, whether NCBI's description table and alignments join two of
-/// one query's hits after the sort (`sorted_order` of the same inputs) where the report shows it:
-/// the last Seq-align of a hit in the sorted order and the first of the next have subject ids that
-/// match (`CSeq_id::Match` of the Seq-aligns that follow each other), whatever holds them. The
-/// first of the two is a hit of the table (`described`, the hits it shows), or one of the
-/// `num_alignments` whose alignments are shown where there are more: a hit more is then shown.
-/// Elsewhere the joined Seq-aligns show as two hits do (rows d75_held3_*). NCBI BLAST+ 2.17.0 joins the two hits of
-/// `lcl|nowhere` that a database holds none of, apart in the archive, where `-sorthits` 1 to 4
-/// puts them next to each other (review 15 B1 of line DBID ad-DBID-94). Where the sort does not
-/// reach its end, the report ends there, before any join.
+/// one query's hits after the sort (`groups`, the `sorted_order` of `inputs`) where the report
+/// shows it: the last Seq-align of a hit in the sorted order and the first of the next have
+/// subject ids that match (`CSeq_id::Match` of the Seq-aligns that follow each other), whatever
+/// holds them. It shows in the table (`described`, the hits it shows) where both hits have a line
+/// or where the last line is another with the hits joined to it (`joined_line_differs`), and in
+/// the alignments where a hit past the first `num_alignments` comes among those shown with a
+/// Seq-align whose subject id `aligned` says is shown (`-outfmt 1` to `4`: one that a sequence
+/// holds). Elsewhere the joined Seq-aligns show as two hits do (rows `d75_held3_*`, `d75_cj_*`,
+/// `d75_noznoz_*`). NCBI BLAST+ 2.17.0 joins the two hits of `lcl|nowhere` that a database holds
+/// none of, apart in the archive, where `-sorthits` 1 to 4 puts them next to each other (review 15
+/// B1 of line DBID ad-DBID-94).
 fn sorted_join_shows(
+    groups: &[Vec<usize>],
     inputs: SortInputs<'_, '_>,
     (described, num_alignments): (usize, usize),
+    aligned: impl Fn(&ParsedSeqId) -> bool,
 ) -> bool {
-    let Some(groups) = sorted_order(inputs) else {
-        return false;
+    let subject_id = |at: usize| inputs.aligns[at].seq_id(1).ok();
+    let joins: Vec<bool> = groups
+        .windows(2)
+        .map(|pair| {
+            let last = pair[0].last().and_then(|&at| subject_id(at));
+            let first = pair[1].first().and_then(|&at| subject_id(at));
+            matches!((last, first), (Some(last), Some(first)) if compare(last, first) == Sic::Yes)
+        })
+        .collect();
+    if let Some(line) = described.checked_sub(1) {
+        let joined = joins.iter().skip(line).take_while(|&&joins| joins).count();
+        if joins.iter().take(line).any(|&joins| joins)
+            || (joined > 0 && joined_line_differs(&groups[line..=line + joined], inputs))
+        {
+            return true;
+        }
+    }
+    // The hits as NCBI counts them, joined.
+    let mut hits = 0;
+    for (at, group) in groups.iter().enumerate() {
+        hits += usize::from(at > 0 && !joins[at - 1]);
+        if hits >= num_alignments {
+            break;
+        }
+        if at >= num_alignments && group.iter().any(|&at| subject_id(at).is_none_or(&aligned)) {
+            return true;
+        }
+    }
+    false
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4275-4315
+/// Whether the description table's line of the hits `joined`, which NCBI makes one, is another
+/// than the line of the first alone. A first Seq-align with the hit's own values
+/// (`TableValues::hsp_num`) gives the line by itself. The columns of `-sorthits`
+/// (`ReportSort::shows_columns`) add every Seq-align up; without them the line shows the best bit
+/// score and its E-value, and a total wider than its heading can move the columns
+/// (`max_score` of the table's writer).
+fn joined_line_differs(joined: &[Vec<usize>], inputs: SortInputs<'_, '_>) -> bool {
+    let wide = |total: f64| format_total_bitscore_ncbi(total).len() > "Total".len();
+    let front = joined.first().and_then(|group| group.first());
+    match front.map(|&at| inputs.aligns[at].table_values()) {
+        Some(Ok(values)) if values.hsp_num != 0 => return wide(values.total_bit_score),
+        _ if inputs.sort.shows_columns() => return true,
+        _ => {}
+    }
+    // The first of the best bit scores above 0, as the line shows it; `None` where a Seq-align's
+    // scores do not read or the total is wide.
+    let line = |groups: &[Vec<usize>]| {
+        let (mut best, mut total) = ((0.0, 0.0), 0.0);
+        for &at in groups.iter().flatten() {
+            let scores = inputs.aligns[at].scores().ok()?;
+            total += scores.bit_score;
+            if scores.bit_score > best.0 {
+                best = (scores.bit_score, scores.evalue);
+            }
+        }
+        (!wide(total)).then(|| (format_bitscore_ncbi(best.0), format_evalue_ncbi(best.1)))
     };
-    let subject_id = |at: Option<&usize>| at.and_then(|&at| inputs.aligns[at].seq_id(1).ok());
-    let cut = if groups.len() > num_alignments {
-        num_alignments
-    } else {
-        0
-    };
-    groups.windows(2).take(described.max(cut)).any(|pair| {
-        matches!(
-            (subject_id(pair[0].last()), subject_id(pair[1].first())),
-            (Some(last), Some(first)) if compare(last, first) == Sic::Yes
-        )
-    })
+    let alone = line(&joined[..1]);
+    alone.is_none() || alone != line(joined)
 }
 
 /// The hits of one query that NCBI's pairwise report reads (its description table, then its

@@ -102,7 +102,7 @@ fn outfmt_2_hsps(
         html: false,
     };
     let mut out = Vec::new();
-    display_rows(&mut out, &map, view, 60, data, rows, &pattern).expect("the lines");
+    display_rows(&mut out, &map, (view, 60), data, rows, &pattern, None).expect("the lines");
     String::from_utf8(out).unwrap()
 }
 

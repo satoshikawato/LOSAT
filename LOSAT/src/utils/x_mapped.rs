@@ -188,7 +188,7 @@ pub(crate) fn x_reserve_mapped<T>(v: &mut Vec<T>, additional: usize) {
 
 /// No NCBI counterpart: the entries past `v`'s length that `x_reserve_mapped(v, additional)`
 /// reserves (`reserve_exact`'s argument), 0 where `v` has the room; a caller that meets the
-/// allocator's refusal reserves them with `try_reserve_exact` (`XBucketChunks::open`).
+/// allocator's refusal reserves them with `try_reserve_exact` (`XBxChunkStore::open`).
 pub(crate) fn x_mapped_growth<T>(v: &Vec<T>, additional: usize) -> usize {
     let need = v.len().saturating_add(additional);
     if v.capacity() >= need {
@@ -406,7 +406,7 @@ impl<T: Copy> XPool<T> {
 
     /// Forgets the buffer at `v`, lent by `take` and kept by its
     /// user (a TBLASTN store made of a read buffer, freed and never given back) or about to be moved
-    /// by it (a BLASTX bucket-fill arena grown past its room, `XBucketChunks::open`), so that a
+    /// by it (a BLASTX bucket-fill arena grown past its room, `XBxChunkStore::open`), so that a
     /// buffer mapped later at the same address does not inherit its touched bytes.
     pub(crate) fn x_disown(&self, v: &[T]) {
         let addr = v.as_ptr() as usize;

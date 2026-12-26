@@ -54,7 +54,6 @@ use crate::algorithm::blastp::encoding::EncodedProtein;
 use crate::algorithm::blastp::hsp::{BlastCompoHeap, BlastpHitList};
 use crate::algorithm::blastp::x_prelim_compact::{x_expanded_lists, XPrelimHsp};
 use crate::algorithm::blastp::{tabular, x_query_blocks, x_seed_fused, x_ungapped_sent};
-use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::x_bpclut_on;
 use crate::algorithm::tblastx::lookup::QueryContext;
 use crate::algorithm::tblastx::translation::QueryFrame;
 use crate::api::local_blast::ReportOutputs;
@@ -536,11 +535,6 @@ pub(super) fn call_lookup(
     } else {
         None
     };
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2746-2748
-    // Exact blastp (`AaLookupTable`) builds no compressed table: LOSAT_X_BPCLUT does not act.
-    if matches!(args.lookup_table_type, BlastpLookupTableType::AaLookupTable) && x_bpclut_on() {
-        crate::utils::xreach::x_reach!("LOSAT_X_BPCLUT", false);
-    }
     let (lookup, mut contexts) = match args.lookup_table_type {
         // rpsblast: the queries' contexts; the search scans with the database's prebuilt table
         // (`rps_hooks::rps_contexts`).
@@ -712,8 +706,9 @@ pub(super) struct BlastpDbExtent<'a> {
     /// (`BLAST_GapAlignSetUp`): `total_db_len` and `num_subjects`, or an RPS search's first unit's
     /// without `x_AdjustDbSize`'s `DbSeqNum`.
     pub(super) setup_numbers: (i64, i32),
-    /// rpsblast: the search units of the database (`rps_hooks::with_units`, line RG D1a-4), whose
-    /// first unit's numbers these are (`rps_hooks::RpsSetup`) and whose search reads each unit's.
+    /// rpsblast: the search units of the database (built at `BlastpDatabase::read_at_formatter`,
+    /// line RG D1a-4), whose first unit's numbers these are (`rps_hooks::RpsSetup`) and whose
+    /// search reads each unit's.
     pub(super) rps_units: Option<&'a crate::algorithm::rps_search::volumes::RpsUnits>,
 }
 
@@ -740,8 +735,9 @@ pub(super) fn db_extent<'a>(
             .sum::<i64>(),
         Some(database) => database.total_letters(),
     };
-    // rpsblast: the search units of the database (`rps_hooks::with_units`, line RG D1a-4), whose
-    // first unit's numbers the set-up reads in place of the database's (`rps_hooks::RpsSetup`).
+    // rpsblast: the search units of the database (built at `BlastpDatabase::read_at_formatter`,
+    // line RG D1a-4), whose first unit's numbers the set-up reads in place of the database's
+    // (`rps_hooks::RpsSetup`).
     let rps_units = database
         .filter(|_| args.rps_search.is_some())
         .and_then(BlastpDatabase::rps_units);

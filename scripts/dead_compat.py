@@ -32,6 +32,8 @@ EXTRA = "6 qseqid sseqid pident length mismatch gapopen qstart qend sstart send 
 CHANNELS = ("file", "stdout", "stderr")
 MODES = os.getenv("DEAD_COMPAT_MODES", "b c cf d").split()
 MATRIX = ["dev", "off", *MODES, "ctl20", *(x + "20" for x in MODES)]
+if os.getenv("DEAD_TEN"):
+    MATRIX = ["dev", "off", "d", "ctl10", "d10"]
 BASE = {k: v for k, v in os.environ.items() if not k.startswith("LOSAT_")
         and k not in ("BATCH_SIZE", "CHUNK_SIZE", "OVERLAP_CHUNK_SIZE")}
 BASE.update(LC_ALL="C", BLAST_USAGE_REPORT="false", NCBI_DONT_USE_NCBIRC="1",
@@ -102,9 +104,9 @@ def prepare(name, queries, subjects, mask=False):
 def settings(mode):
     if mode in ("ncbi", "dev"):
         return {}
-    split = mode.endswith("20")
-    opts = dict(LOSAT_X_BPQBLOCK="20000", LOSAT_X_BPLKPAHEAD="0", LOSAT_X_BPLK16="1") if split else {}
-    opts["LOSAT_X_DEADLINE"] = "off" if mode == "ctl20" else mode.removesuffix("20")
+    split = mode.endswith(("10","20"))
+    opts = dict(LOSAT_X_BPQBLOCK=mode[-2:]+"000", LOSAT_X_BPLKPAHEAD="0", LOSAT_X_BPLK16="1") if split else {}
+    opts["LOSAT_X_DEADLINE"] = "off" if mode.startswith("ctl") else mode[:-2] if split else mode
     return opts
 
 

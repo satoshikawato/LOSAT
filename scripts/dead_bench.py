@@ -145,8 +145,8 @@ def prepare(folder, style, target, nq, seed):
 
 def settings(mode):
     opts = {}
-    if mode.endswith("20"):
-        opts.update(LOSAT_X_BPQBLOCK="20000", LOSAT_X_BPLKPAHEAD="0", LOSAT_X_BPLK16="1")
+    if mode.endswith(("10","20")):
+        opts.update(LOSAT_X_BPQBLOCK=mode[-2:]+"000", LOSAT_X_BPLKPAHEAD="0", LOSAT_X_BPLK16="1")
         mode = mode[:-2]
     if mode in PATHS:
         opts["LOSAT_X_DEADLINE"] = mode
@@ -226,7 +226,7 @@ def workload(args, case, folder, log, out):
               "-num_threads", str(args.threads), "-outfmt", "6", "-out", str(folder / "out")]
     # The split-only control uses the immutable dev executable. Both off
     # and dev leave LOSAT_X_DEADLINE unset to exercise actual defaults.
-    bins = {m: args.dev if m in ("dev", "ctl20") else args.trial for m in modes}
+    bins = {m: args.dev if m in ("dev", "ctl20", "ctl10") else args.trial for m in modes}
     cfg = {m: settings(m) for m in modes}
     log("plan", options=cfg, argv=search, executables=bins, rounds=reps, warmup=1, best=best)
     reference = writer = None
@@ -272,7 +272,7 @@ def workload(args, case, folder, log, out):
 
     def mid(m):
         return median(row["wall"] for row in retained[m].values())
-    pairs = [("dev", best), ("ctl20", best+"20"), ("dev", best+"20"),
+    pairs = [("dev","d10"), ("ctl10","d10"), ("d10","d20"), ("dev", best), ("ctl20", best+"20"), ("dev", best+"20"),
              ("off", "b"), ("b", "cf"), ("c", "cf"), ("cf", "d"), ("c", "d")]
     near = [(a,b) for a,b in pairs if a in modes and b in modes and abs(mid(b)/mid(a)-1) <= .02]
     if not errors and near and args.extra:
@@ -303,7 +303,7 @@ def main():
     p.add_argument("--best", default="d", choices=PATHS)
     p.add_argument("--threads", type=int, default=4)
     p.add_argument("--reps", type=int)
-    p.add_argument("--modes", nargs="+", choices=["dev","off","ctl20",*PATHS,*(m+"20" for m in PATHS)])
+    p.add_argument("--modes", nargs="+", choices=["dev","off","ctl20","ctl10","d10",*PATHS,*(m+"20" for m in PATHS)])
     p.add_argument("--extra", action=argparse.BooleanOptionalAction, default=True)
     args = p.parse_args()
     if args.threads < 1 or (args.reps is not None and args.reps < 1):

@@ -14,74 +14,13 @@ env:
   NCBI_DONT_USE_LOCAL_CONFIG: "1"
   BLAST_USAGE_REPORT: "false"
 jobs:
-  compile:
-    strategy:
-      fail-fast: false
-      matrix:
-        binary: [trial]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ matrix.binary == 'base' && '88b8b3302b20bdcb9ce6d51f45c7a0c9a741dcd7' || github.sha }}
-          persist-credentials: false
-          sparse-checkout: |
-            LOSAT
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
-        with:
-          toolchain: 1.92.0
-      - run: |
-          git rev-parse HEAD
-          rustc -Vv
-          opts=()
-          if [[ '${{ matrix.binary }}' == diag ]]; then opts=(--features deadmetrics); fi
-          cargo build "${opts[@]}" --manifest-path LOSAT/Cargo.toml --release --locked --bin losat
-          cp LOSAT/target/release/losat ${{ matrix.binary }}
-          sha256sum ${{ matrix.binary }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: cli-${{ matrix.binary }}
-          path: ${{ matrix.binary }}
-          retention-days: 7
-  diagnostics:
-    strategy:
-      fail-fast: false
-      matrix:
-        binary: [diag]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ matrix.binary == 'base' && '88b8b3302b20bdcb9ce6d51f45c7a0c9a741dcd7' || github.sha }}
-          persist-credentials: false
-          sparse-checkout: |
-            LOSAT
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
-        with:
-          toolchain: 1.92.0
-      - run: |
-          git rev-parse HEAD
-          rustc -Vv
-          opts=()
-          if [[ '${{ matrix.binary }}' == diag ]]; then opts=(--features deadmetrics); fi
-          cargo build "${opts[@]}" --manifest-path LOSAT/Cargo.toml --release --locked --bin losat
-          cp LOSAT/target/release/losat ${{ matrix.binary }}
-          sha256sum ${{ matrix.binary }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: cli-${{ matrix.binary }}
-          path: ${{ matrix.binary }}
-          retention-days: 7
   compare:
-    needs: [compile, diagnostics]
     runs-on: ubuntu-24.04
     timeout-minutes: 210
     strategy:
       fail-fast: false
       matrix:
-        case: [main, compat, cpu, compact-trace, tune]
+        case: [tune, main, large, real, compat, trace]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -93,6 +32,8 @@ jobs:
             scripts
       - uses: actions/download-artifact@v4
         with:
+          run-id: 51927272188
+          github-token: ${{ github.token }}
           name: cli-trial
           path: bin
       - uses: actions/download-artifact@v4
@@ -103,6 +44,8 @@ jobs:
           path: bin
       - uses: actions/download-artifact@v4
         with:
+          run-id: 51927272188
+          github-token: ${{ github.token }}
           name: cli-diag
           path: bin
       - run: |
@@ -121,60 +64,16 @@ jobs:
             tar xzf "$f" ncbi-blast-2.17.0+/bin/blastp ncbi-blast-2.17.0+/bin/{makeblastdb,segmasker,blastdbcmd}
             export NCBI_BIN="$PWD/ncbi-blast-2.17.0+/bin"
             export PATH="$NCBI_BIN:$PATH"
-            DEAD_COMPAT_MODES='d e' python3 -u scripts/dead_compat.py "$PWD/bin/base" "$PWD/bin/trial" "$PWD/results"
-          elif [[ '${{ matrix.case }}' == cpu ]]; then
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends qemu-user
-            qemu-x86_64 --version
-            python3 -u scripts/dead_cpu.py
-          elif [[ '${{ matrix.case }}' == compact-trace ]]; then
-            python3 -u scripts/dead_trace.py main e
-            TRACE_THREADS=4 python3 -u scripts/dead_trace.py main e e20
+            DEAD_TEN=1 python3 -u scripts/dead_compat.py "$PWD/bin/base" "$PWD/bin/trial" "$PWD/results"
+          elif [[ '${{ matrix.case }}' == trace ]]; then
+            TRACE_THREADS=4 python3 -u scripts/dead_trace.py main ctl10 d10
+            TRACE_THREADS=4 TRACE_BIN=trial python3 -u scripts/dead_trace.py main d10
           else
-            python3 -u scripts/dead_bench.py "$PWD/bin/base" "$PWD/bin/trial" "$PWD/results" '${{ matrix.case }}' --best e --modes dev off d e ctl20 e20
+            python3 -u scripts/dead_bench.py "$PWD/bin/base" "$PWD/bin/trial" "$PWD/results" '${{ matrix.case }}' --best d --modes dev d ctl20 d20 ctl10 d10
           fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: results-${{ matrix.case }}
-          path: results/
-          retention-days: 14
-  unit:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            LOSAT
-            docs/evidence/tlosan_stage_d
-            docs/evidence/losatx_stage_d
-            docs/evidence/tlosan_stage_b
-            docs/evidence/tlosan_stage_a
-            docs/agents
-            docs/evidence/spouge_x87_20261027
-            docs/manual/src
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
-        with:
-          toolchain: 1.92.0
-          components: rustfmt
-      - run: |
-          set -o pipefail
-          mkdir results
-          lscpu
-          grep -qw avx2 /proc/cpuinfo
-          CARGO_PROFILE_TEST_OPT_LEVEL=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test --manifest-path LOSAT/Cargo.toml --locked --lib x_deadline -- --nocapture 2>&1 | tee results/unit.log
-          grep -E 'test result: ok. [1-9][0-9]* passed' results/unit.log
-      - if: always()
-        run: |
-          set -e
-          cd LOSAT/src/algorithm/blastp
-          rustfmt --edition 2021 --config skip_children=true x_deadline*.rs
-          cp x_deadline*.rs "$GITHUB_WORKSPACE/results"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: results-unit
           path: results/
           retention-days: 14

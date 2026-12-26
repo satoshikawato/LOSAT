@@ -2,8 +2,7 @@
 //! (`score.tblastx.*` of `outfmt0_manifest.tsv`, exit status 0) cannot hold. The bytes of NCBI
 //! BLAST+ 2.17.0 are in `tests/fixtures/tblastx_matrix` (`<case>.out`, `<case>.err`: `tblastx
 //! ARGS -num_threads 1`, run from LOSAT/ with an empty pipe as standard input, or with the test's
-//! bytes on it). LOSAT prints them
-//! at 1, 4, 8 and 16 threads.
+//! bytes on it). LOSAT prints them at 1, 4, 8 and 16 threads.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_message.c:242-247 (a name without a table:
 //! `Blast_ScoreBlkMatrixFill` returns -1, one message per query of the batch)
@@ -323,14 +322,15 @@ fn a_batch_that_is_not_set_up_reads_no_matrix() {
     );
 }
 
-/// The batch's search strategy request is written before its score block is made, so the refused
-/// run (exit status 1) writes it, as NCBI does before it crashes (line D35-E1-TBX-EMPTYBATCH): the
-/// request of the same search with an unknown name (NCBI's error, exit status 3) but for the name.
-/// NCBI BLAST+ 2.17.0's two files differ in the name alone too.
+/// The batch's reader messages, the start of the JSON document and the batch's search strategy
+/// request are written before its score block is made, so the refused run (exit status 1) writes
+/// them, as NCBI does before it crashes (line D35-E1-TBX-EMPTYBATCH): the request is that of the
+/// same search with an unknown name (NCBI's error, exit status 3) but for the name. NCBI BLAST+
+/// 2.17.0's two files differ in the name alone too.
 #[test]
 fn a_refused_matrix_name_stops_the_batch_after_its_strategy_request() {
-    let query = format!(">q1\n{SEQUENCE}\n");
-    let request = |name: &str, status: i32| {
+    let query = format!(">q1\n-{SEQUENCE}\n");
+    let request = |name: &str, status: i32, error: &str| {
         let file = TempFile::keep_on_failure("losat_tblastx_matrix_strategy", "request.ss");
         let path: &Path = file.as_ref();
         let output = run_with_stdin(
@@ -341,28 +341,37 @@ fn a_refused_matrix_name_stops_the_batch_after_its_strategy_request() {
                 SUBJECT,
                 "-matrix",
                 name,
+                "-outfmt",
+                "15",
                 "-export_search_strategy",
                 path.to_str().expect("temp path is UTF-8"),
             ],
             "1",
             query.as_bytes(),
         );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(status), "{name}: {stderr}");
         assert_eq!(
-            output.status.code(),
-            Some(status),
-            "{name}: {}",
-            String::from_utf8_lossy(&output.stderr)
+            output.stdout,
+            fixture("identityx_blank_15.out"),
+            "{name}: the document's start"
         );
+        let at = |text: &str| {
+            stderr
+                .find(text)
+                .unwrap_or_else(|| panic!("{name}: no {text:?} in {stderr}"))
+        };
+        assert!(at("Hyphens are invalid") < at(error), "{name}: {stderr}");
         fs::read_to_string(path).unwrap_or_else(|error| panic!("{name}: the request: {error}"))
     };
-    let refused = request("IDENTITYX", 1);
+    let refused = request("IDENTITYX", 1, "-matrix IDENTITYX is read as IDENTITY");
     assert!(
         refused.starts_with("Blast4-request ::= {"),
         "the refused run's request: {refused:.100}"
     );
     assert_eq!(
         refused.replace("\"IDENTITYX\"", "\"FOO\""),
-        request("FOO", 3)
+        request("FOO", 3, "Unknown error code -1")
     );
 }
 

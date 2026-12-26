@@ -866,7 +866,7 @@ pub fn run(
         .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
     // NCBI's score block looks for the file of a `-matrix` that its tables do not have when it
     // sets up a batch (`TblastxArgs::find_matrix_file`); the run refuses it there, as the name
-    // that NCBI aborts on (`run_in_pool`).
+    // that NCBI aborts on (`batch_matrix_error`).
     args.find_matrix_file(&settings.matrix_search)?;
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:106-111
     // NCBI's option handlers read the subjects first, then open the query and the output,
@@ -4666,12 +4666,15 @@ fn batch_error_before_setup(
 // raw_scoremat.c:157-161)
 /// The error of the query batch `batch` of `query_records` for its `-matrix`, `None` for a matrix
 /// that LOSAT searches with. NCBI loads the matrix when it makes the batch's score block: after its
-/// checks that the batch has a query (`Empty CBlastQueryVector`) and that one has letters, and after
-/// the batch's search strategy request, so the first batch that passes them stops the run, and a run
-/// without such a batch reads no matrix. A name that the loader reads as IDENTITY without
-/// IDENTITY's statistics table (NCBI 2.17.0 uses arrays that it never set and crashes), and a file
-/// that NCBI reads for a name that its tables do not have (`ApplicationSettings::matrix_file`), are
-/// LOSAT's refusals; any other name without a table is NCBI's error.
+/// checks that the batch has a query (`Empty CBlastQueryVector`) and that a batch without a valid
+/// context has no query without letters (`Sequence contains no data`, blast_setup_cxx.cpp:650-652),
+/// and after the batch's search strategy request, so the first batch that passes them stops the run,
+/// and a run without such a batch reads no matrix. LOSAT's refusals are a name that the loader reads
+/// as IDENTITY without IDENTITY's statistics table (NCBI 2.17.0 crashes at the length adjustment of
+/// the batch's first valid context; a batch without one, such as queries of `N` only, it searches
+/// and reports with a warning, which LOSAT refuses too: row D35-E1-IDMX) and a file that NCBI reads
+/// for a name that its tables do not have (`ApplicationSettings::matrix_file`); any other name
+/// without a table is NCBI's error.
 ///
 /// That error has one message per query of the batch (`TSearchMessages::ToString`, after
 /// `RemoveDuplicates` in each query's list), `Error: ` first (`GetMessage`). A query keeps the

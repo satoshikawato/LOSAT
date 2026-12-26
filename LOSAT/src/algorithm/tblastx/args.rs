@@ -342,8 +342,8 @@ pub(crate) fn ungapped_matrix(name: impl AsRef<[u8]>) -> TblastxMatrix {
 
 /// LOSAT's refusal of a search whose `-matrix` name `name` the matrix loader reads as IDENTITY
 /// without IDENTITY's statistics table (`TblastxMatrix::Aborts`), at the first batch whose score
-/// block NCBI BLAST+ 2.17.0 makes and aborts on (`batch_matrix_error`); `program` is the program's
-/// name in capitals.
+/// block NCBI BLAST+ 2.17.0 makes (`batch_matrix_error`), where NCBI aborts if a query of the batch
+/// has a valid context; `program` is the program's name in capitals.
 pub(crate) fn identity_named_matrix_refusal(
     name: impl AsRef<[u8]>,
     program: &str,

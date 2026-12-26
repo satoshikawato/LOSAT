@@ -658,8 +658,8 @@ enum QuerySource<'a> {
 
 /// The queries of a search (`search`).
 enum QueryInputs<'a> {
-    /// The command line's query input (`search_cli`), read after the prologs (boxed: the reader
-    /// is far larger than the records' variant).
+    /// The query input of `search_cli` (the command line's, or web ABI v1's bytes), read after the
+    /// prologs (boxed: the reader is far larger than the records' variant).
     Source(Box<QuerySource<'a>>),
     /// The records of `search`'s other callers, read before, and how their reading ended.
     Records(&'a [FastaRecord], QueryReading),

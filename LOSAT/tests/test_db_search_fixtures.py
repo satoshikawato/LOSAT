@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Tests for db_search_fixtures.py's limits on the runs it starts, its expectation of a run that fails a write,
-its reader's rule on comment lines, its writer's rule on the manifest files that another run wrote and the form of
-the frozen bytes on Windows (no LOSAT binary is run).
+its reader's rule on comment lines, its writer's rule on the manifest files that another run wrote, the form of
+the frozen bytes on Windows and the mapping of the frozen bytes to LOSAT's words that it compares with
+(losat_wording.py; no LOSAT binary is run).
 
 No NCBI counterpart: the harness's process settings, not ported behavior."""
 from __future__ import annotations
@@ -11,6 +12,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import random
 import resource
 import subprocess
 import sys
@@ -24,6 +26,7 @@ TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 
 import db_search_fixtures  # noqa: E402
+import losat_wording  # noqa: E402
 
 
 def soft_core_zero() -> None:
@@ -311,8 +314,10 @@ class WindowsFormTests(unittest.TestCase):
             return db_search_fixtures.windows_text(b"must exist: '/losat-idlist-fixture-missing/none.txt', "
                                                    b"'/losat-oidlist-fixture-missing/none.msk', '/'", paths, [])
         base = str(db_search_fixtures.ENGINE / "tests" / "db_search").replace("/", "\\").encode()
-        # OIDLIST: the first volume's directory; the others: the alias file's.
+        # OIDLIST: the first volume's directory, or the alias file's when it lists alias files alone (`tfn` is one);
+        # the others: the alias file's.
         self.assertIn(b"'" + base + rb"\taxfilter\/losat-oidlist-fixture-missing/none.msk'", joined("oidlist/p_miss"))
+        self.assertIn(b"'" + base + rb"\oidlist\/losat-oidlist-fixture-missing/none.msk'", joined("oidlist/n_miss"))
         self.assertTrue(joined("oidlist/p_dir").endswith(b", '" + base + rb"\taxfilter\/'"))
         self.assertIn(b"'" + base + rb"\idlist\/losat-idlist-fixture-missing/none.txt'", joined("idlist/n_sqml"))
         self.assertEqual(db_search_fixtures.alias_list_paths(self.row(), None), {})
@@ -357,6 +362,61 @@ class WindowsFormTests(unittest.TestCase):
                 self.assertTrue(db_search_fixtures.windows_cannot(self.row(stderr_sha256="a" * 64)))
                 (root / "db.wt.bp.6.err").write_bytes(b"Error: (110.4) [blastp] Error reading the registry\n")
                 self.assertFalse(db_search_fixtures.windows_cannot(self.row(stderr_sha256="a" * 64)))
+
+
+class LosatWordsTests(unittest.TestCase):
+    """losat_wording.py tries its rules at the positions of `_rule_starts` alone, and reads many outputs in one
+    process (`hash-forms`)."""
+
+    # The texts that the rules read, whole and cut, and the bytes around them that the rules look at.
+    PIECES = [*losat_wording._RULE_TEXTS, *(text for pair in losat_wording.INTERNAL_NAMES for text in pair),
+              *(text for pair in losat_wording.ERROR_PREFIXES for text in pair),
+              losat_wording.LOSAT_VERSION, losat_wording.REPORT_VERSION, losat_wording.VERSION_LINE_SUFFIX,
+              b"BLASTP ", b"blastn: ", b"\x1a\x07", b"# ", b" error:", b"Post-RPSBLAST Processing Utility", b"C", b"T", b"(",
+              b"CC", b"TT", b"((", b"CUser_field::C_Data::GetStr(): Invalid choice selection: ", b"User-field.data.int",
+              b"CSeq_id::GetGi(): ", b"Invalid choice selection: Seq-id::Seq-id.local", b".not set",
+              b"CDate_std::GetYear(): Attempt to get unassigned member NCBI-General::Date-std.year",
+              b'T0 "a.cpp", line 12: Error: ', b'T10 "', b'", line 3: ', b"Critical: ", b"NCBI C++ Exception:\n    ",
+              b"(CSeqIdException::eFormat) ", b"(CInvalidChoiceSelection::eFail) CSeq_id::f() - ", b"(CObject", b"Exception::eX) ",
+              b' T10 "b.cpp", line 3: Critical: (CDbIndex_Exception::eX) f() - ', b"(CDbIndex_Exception::eX) ",
+              b"(CBlast4Exception::eX) ",
+              b"ncbi::objects::operator() - ", b'<program type="local">\n<name>blastn</name>\n', b"2.17.0</version>",
+              b"41] in string at line 7\nA", b"FF] in string at byte 9 ", b"A", b"::", b":", b": ", b" ", b"\n", b"\t", b'"', b">",
+              b"0", b"9", b"MKTCC", b"_x"]
+
+    def test_no_rule_applies_away_from_its_starts(self):
+        rng = random.Random(20261226)
+        samples = [line.partition("\t")[0] for path in (losat_wording.SAMPLES, losat_wording.OUTPUT_SAMPLES)
+                   for line in path.read_text(encoding="utf-8").splitlines() if not line.startswith("#")]
+        texts = [losat_wording.unescape_sample(sample).encode("latin-1", "replace") for sample in samples]
+        for _ in range(20000):
+            pieces = [rng.choice(self.PIECES) for _ in range(rng.randrange(1, 9))]
+            if rng.random() < 0.3:
+                cut = rng.randrange(len(pieces))
+                pieces[cut] = pieces[cut][rng.randrange(2):rng.randrange(1, len(pieces[cut]) + 1)]
+            texts.append(b"".join(pieces))
+        changed = 0
+        for text in texts:
+            names = losat_wording._internal_name_starts(text)
+            every = losat_wording._mapped_at(text, names, range(len(text)))
+            self.assertEqual(losat_wording.losat_bytes(text), every, text)
+            changed += every != text
+        self.assertGreater(changed, 10000)
+
+    def test_hash_forms_reads_each_output_as_alone(self):
+        outputs = [b"", b"# BLASTP (" + losat_wording.LOSAT_VERSION + b")\n", b"a\n12\n", b"\n",
+                   b"BLASTP " + losat_wording.NCBI_VERSION + b"\n",
+                   b"terminate called after throwing an instance of 'std::__ios_failure'\n  what():  other"]
+        stream = b"".join(b"%d\n" % len(output) + output for output in outputs)
+        command = [sys.executable, "-I", str(TESTS / "losat_wording.py"), "hash-forms", "-"]
+        run = subprocess.run(command, input=stream, capture_output=True, timeout=300)
+        self.assertEqual((run.returncode, run.stderr), (0, b""))
+        # NCBI's words of two lines (the last output's) are written on one.
+        self.assertIn("\n", losat_wording.ncbi_words_sha256(outputs[-1]))
+        self.assertEqual(run.stdout.decode().splitlines(),
+                         [losat_wording.ncbi_words_sha256(output).replace("\n", "\\n") for output in outputs])
+        # An output cut short is no output of its own.
+        self.assertNotEqual(subprocess.run(command, input=b"5\nabc", capture_output=True, timeout=300).returncode, 0)
 
 
 if __name__ == "__main__":

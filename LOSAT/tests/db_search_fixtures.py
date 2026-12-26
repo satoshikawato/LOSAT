@@ -1008,11 +1008,13 @@ def windows_text(text: bytes, list_paths: dict[bytes, bytes], argv: list[str]) -
 
 
 # NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:1963-2090
+# NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:755-876
 def alias_list_paths(row: dict[str, str], db_dir: Path | None) -> dict[bytes, bytes]:
     """The quoted path of each list file that an alias file of `row`'s database names with a leading `/`, as NCBI
     writes it on Linux (`'/x/y'`), with its text on Windows, where such a path is not absolute
-    (`SeqDB_CombinePath`): the alias file's directory (for an `OIDLIST`, which NCBI does not find there, the first
-    volume's) joined with `\\` to the value as the file has it. `db_dir` is the directory of an RPS row's files."""
+    (`SeqDB_CombinePath`): the alias file's directory (for an `OIDLIST`, which NCBI does not find there, the one of
+    the first volume that the file itself lists, `m_VolNames`, if it lists one and not alias files alone) joined
+    with `\\` to the value as the file has it. `db_dir` is the directory of an RPS row's files."""
     if (rps := rps_cell(row["db"])) is not None:
         names = [db_dir / rps[3]] if rps[3] is not None else []
     elif row["db"].startswith("subject:"):
@@ -1028,8 +1030,10 @@ def alias_list_paths(row: dict[str, str], db_dir: Path | None) -> dict[bytes, by
         for key in ("OIDLIST", "GILIST", "TILIST", "SEQIDLIST", "TAXIDLIST"):
             if keys.get(key, "").startswith("/"):
                 value = keys[key].strip()
-                volume = file.parent / keys["DBLIST"].split()[0] if key == "OIDLIST" else file
-                directory = os.path.dirname(os.path.normpath(volume)).replace("/", "\\")
+                volumes = [file.parent / name for name in keys["DBLIST"].split()
+                           if name == file.stem or not Path(f"{file.parent / name}{file.suffix}").is_file()]
+                beside = volumes[0] if key == "OIDLIST" and volumes else file
+                directory = os.path.dirname(os.path.normpath(beside)).replace("/", "\\")
                 paths[f"'{value}'".encode()] = f"'{directory}\\{value}'".encode()
     return paths
 

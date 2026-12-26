@@ -585,6 +585,8 @@ function fakeAbi(
     dataLoaders?: () => boolean;
     /** The subjects that the run found as queries (the *found* response, ABI v2 §9; decision D-53-1). */
     found?: readonly FoundSubject[];
+    /** A run of -db: whether its list restricted the database (the *database* response, ABI v2 §9); none where not given. */
+    databaseListApplied?: boolean;
   } = {},
 ) {
   const calls: string[] = [];
@@ -648,7 +650,7 @@ function fakeAbi(
         const half = options.printed.length >> 1;
         sink(PRINTED_STREAM, options.printed.subarray(0, half));
         sink(PRINTED_STREAM, options.printed.subarray(half));
-        return [];
+        return { found: [] };
       }
       sink(6, encode('q\ts\n'));
       for (const chunk of options.warnings ?? []) sink(3, chunk);
@@ -667,7 +669,7 @@ function fakeAbi(
         throw stopped;
       }
       if (options.fail !== undefined) throw new EngineCallError(options.fail);
-      return options.found ?? [];
+      return { found: options.found ?? [], ...(options.databaseListApplied === undefined ? {} : { databaseListApplied: options.databaseListApplied }) };
     },
   };
   return { abi: abi as unknown as ReactorAbi, calls };
@@ -1164,6 +1166,11 @@ describe("the Engine worker's runtime and the files of a run", () => {
       'release 102',
     ]);
     expect(together.shownIds).toEqual({ query: ['Q.1'], subject: [] });
+    // The engine's answer on whether the search's list restricted the database goes with the result; none where it sent none.
+    expect(result).not.toHaveProperty('databaseListApplied');
+    for (const applied of [true, false]) {
+      expect((await runtimeWith(fakeAbi({ databaseListApplied: applied }).abi).run(database, sink, () => undefined)).databaseListApplied).toBe(applied);
+    }
     // A subject with -db, and a run of neither: refused before the inputs are read.
     await expect(runtime.run({ ...database, subject: run.subject! }, sink, () => undefined)).rejects.toThrow('a run of -db has no subject: give no subject');
     await expect(runtime.run({ ...withoutSubject }, sink, () => undefined)).rejects.toThrow('this run needs a subject (or -db)');

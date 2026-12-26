@@ -15,7 +15,7 @@ import { smallExampleSearches } from '../../src/domain/small-examples';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
-import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { NodeInflater } from './support/node-inflater';
 
 const MODES: readonly ProgramId[] = smallExampleSearches().map((search) => search.program);
@@ -90,6 +90,7 @@ function setup(options: { threads?: readonly number[]; unavailable?: string; loa
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
     checker: new FakeInputChecker(),
+    letters: new FakeLetterReader(),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
   });
@@ -300,7 +301,7 @@ describe('the self-test', () => {
     await selfTest.start();
     expect(selfTest.state.get().problem).toBeUndefined();
     expect(selfTest.state.get().summary).toBe(before.summary);
-    expect(problemSentence('in-use', true)).toContain('a search or a tool is running or waiting');
+    expect(problemSentence('in-use', true)).toContain('LOSAT is running or waiting for something else');
   });
 
   it('holds what is asked meanwhile in the queue until it ends, and ignores a second start', async () => {

@@ -8,6 +8,7 @@ import {
   OUTPUT_FORMATS,
   parseToolDescription,
   recordMismatch,
+  type DirectoryFile,
   type PrintedKind,
   type ProgramId,
   type RecordKey,
@@ -51,6 +52,97 @@ import SEGMASKER_XMLHELP_DOC from './segmasker-xmlhelp.json';
 import WINDOWMASKER_XMLHELP_DOC from './windowmasker-xmlhelp.json';
 import { fakeReaderError, fakeRecordKeys } from './fake-fasta';
 import { WIDE, WIDE_QUERY } from './fake-wide';
+
+/** The sequences of the database that the fake's `-db` runs search, whatever its files; an OID is a place in them. */
+const FAKE_DATABASE: readonly RecordKey[] = [
+  { id: 'db_seq_1', length: 500 },
+  { id: 'db_seq_2', length: 320 },
+];
+
+/** The letters of a sequence of FAKE_DATABASE: `FAKE` again and again, or `ACGT` of a nucleotide database, from the letter of its OID. */
+export function fakeDatabaseLetters(oid: number, protein: boolean): string {
+  const word = protein ? 'FAKE' : 'ACGT';
+  return Array.from({ length: FAKE_DATABASE[oid]!.length }, (_, at) => word[(oid + at) % word.length]).join('');
+}
+
+/** The definition line of a sequence of FAKE_DATABASE, which is its title in a database without IDs of its own (made without -parse_seqids). */
+export const fakeDatabaseTitle = (oid: number): string => `${FAKE_DATABASE[oid]!.id} sequence ${oid + 1} of the FAKE database`;
+
+/**
+ * The OIDs of FAKE_DATABASE that a name of blastdbcmd's -db gives: those of its alias file, or all of a database's files;
+ * undefined where there is neither. FAKE_DATABASE is one volume whatever the names, so the bits of an alias file's OID list
+ * (`OIDLIST`, as makeblastdb writes one: the big-endian index of the last OID, then a bit for each, the first of a byte in its
+ * most significant bit) count from its first OID.
+ */
+async function fakeDatabaseOids(name: string, protein: boolean, directory: readonly DirectoryFile[]): Promise<readonly number[] | undefined> {
+  const alias = await directory.find((file) => file.name === `${name}.${protein ? 'pal' : 'nal'}`)?.file.text();
+  const all = [...FAKE_DATABASE.keys()];
+  if (alias === undefined) return directory.some((file) => file.name.startsWith(`${name}.${protein ? 'p' : 'n'}`)) ? all : undefined;
+  const words = new Map(alias.split('\n').map((line) => [line.split(' ', 1)[0]!, line.slice(line.indexOf(' ') + 1)] as const));
+  const folder = name.slice(0, name.lastIndexOf('/') + 1);
+  const oids = new Set<number>();
+  for (const each of seqdbNames(words.get('DBLIST') ?? '')) {
+    for (const oid of (await fakeDatabaseOids(folder + each, protein, directory)) ?? [NaN]) oids.add(oid);
+  }
+  const listed = words.get('OIDLIST');
+  const bits = listed === undefined ? undefined : new Uint8Array((await directory.find((file) => file.name === folder + listed)?.file.arrayBuffer()) ?? new ArrayBuffer(0));
+  const inList = (oid: number): boolean =>
+    bits === undefined || (bits.length >= 4 && oid <= new DataView(bits.buffer).getUint32(0) && ((bits[4 + (oid >> 3)] ?? 0) & (0x80 >> (oid & 7))) !== 0);
+  // FIRST_OID and LAST_OID count from 1, both ends included.
+  return oids.has(NaN)
+    ? undefined
+    : [...oids].filter((oid) => inList(oid) && oid + 1 >= Number(words.get('FIRST_OID') ?? 1) && oid + 1 <= Number(words.get('LAST_OID') ?? Infinity));
+}
+
+/**
+ * What the fake's blastdbcmd writes, as NCBI's (BLAST+ 2.17.0) does: with `-entry all` a line of -outfmt (`%o`, `%l`, `%s`; `%a`, which
+ * is `BL_ORD_ID:` and the OID in a database without IDs of its own, and `%t`, the whole definition line there), or the FASTA
+ * (`%f`), for each sequence of the names of -db, by ascending OID whatever their order, the letters cut to -range, or whole where
+ * the range starts after their end; with `-entry_batch` nothing for `gnl|BL_ORD_ID|n`, which a version 5 database does not
+ * find; with `-info` the lines of the database and its one volume, named as the first name of -db. It reads no other entry.
+ */
+async function fakeBlastdbcmd(argv: readonly string[], directory: readonly DirectoryFile[] = []): Promise<{ readonly lines: string; readonly errors: string; readonly status: number }> {
+  if (argv.includes('-info')) {
+    const protein = toolOptionValue(argv, '-dbtype') === 'prot';
+    const names = seqdbNames(toolOptionValue(argv, '-db') ?? '');
+    for (const name of names) {
+      if ((await fakeDatabaseOids(name, protein, directory)) === undefined) {
+        return { lines: '', errors: `LOSAT database error: No alias or index file found for ${protein ? 'protein' : 'nucleotide'} database [${name}]\n`, status: 2 };
+      }
+    }
+    const letters = FAKE_DATABASE.reduce((sum, { length }) => sum + length, 0);
+    const unit = protein ? 'residues' : 'bases';
+    const lines = `Database: ${FAKE_MARKER}\n\t${FAKE_DATABASE.length} sequences; ${letters} total ${unit}\n\nBLASTDB Version: 5\n\nVolumes:\n\t${names[0] ?? ''}\n`;
+    return { lines, errors: '', status: 0 };
+  }
+  const batch = toolOptionValue(argv, '-entry_batch');
+  if (batch !== undefined) {
+    const entries = ((await directory.find((file) => file.name === batch)?.file.text()) ?? '').split('\n').filter((line) => line !== '');
+    const errors = entries.map((line) => `Error: [blastdbcmd] Skipped ${line.split(' ')[0]!.replace(/^gnl\|(.*)\|(.*)$/, '$1:$2')}\n`).join('');
+    return { lines: '', errors, status: 1 };
+  }
+  if (toolOptionValue(argv, '-entry') !== 'all') return { lines: '', errors: `Error: ${FAKE_MARKER}: blastdbcmd reads -entry all\n`, status: 1 };
+  const protein = toolOptionValue(argv, '-dbtype') === 'prot';
+  const found = new Set<number>();
+  for (const name of seqdbNames(toolOptionValue(argv, '-db') ?? '')) {
+    const oids = await fakeDatabaseOids(name, protein, directory);
+    if (oids === undefined) {
+      return { lines: '', errors: `LOSAT database error: No alias or index file found for ${protein ? 'protein' : 'nucleotide'} database [${name}]\n`, status: 2 };
+    }
+    for (const oid of oids) found.add(oid);
+  }
+  const range = toolOptionValue(argv, '-range');
+  const [from, to] = (range ?? '1-').split('-').map(Number) as [number, number];
+  const format = toolOptionValue(argv, '-outfmt') ?? '%f';
+  const lines = [...found].sort((a, b) => a - b).map((oid) => {
+    const letters = fakeDatabaseLetters(oid, protein);
+    const given = from > letters.length ? letters : letters.slice(from - 1, to || undefined);
+    if (format === '%f') return `>${range === undefined ? '' : `:${range} `}${fakeDatabaseTitle(oid)}\n${given}\n`;
+    const fields: Readonly<Record<string, string>> = { o: String(oid), a: `BL_ORD_ID:${oid}`, t: fakeDatabaseTitle(oid), l: String(letters.length), s: given };
+    return `${format.replace(/%([oatls])/g, (_, field: string) => fields[field]!)}\n`;
+  });
+  return { lines: lines.join(''), errors: '', status: 0 };
+}
 
 /**
  * Each tool's `-xmlhelp`, as the engine prints it (file snapshots of tests/unit/engine-runtime.test.ts:
@@ -289,6 +381,12 @@ export class FakeEngine implements EngineGateway, ToolEngine {
       else stderrParts.push(bytes);
     };
     options.onStart?.();
+    if (argv[0] === 'blastdbcmd') {
+      const { lines, errors, status } = await fakeBlastdbcmd(argv, options.directory);
+      if (lines !== '') await writeStdout(lines);
+      if (errors !== '') await writeStderr(errors);
+      return finish(status);
+    }
     const verdict = await this.validateTool(argv);
     if (!verdict.ok) {
       await writeStderr(`${verdict.message}\n`);
@@ -568,10 +666,7 @@ export class FakeEngine implements EngineGateway, ToolEngine {
     const subjects =
       request.subject !== undefined
         ? fakeRecordKeys(request.subject.bytes, programOf(request), 'subject').slice(0, 3)
-        : [
-            { id: 'db_seq_1', length: 500 },
-            { id: 'db_seq_2', length: 320 },
-          ];
+        : FAKE_DATABASE;
     const nucleotide = { query: ['blastn', 'blastx', 'tblastx'].includes(program), subject: ['blastn', 'tblastn', 'tblastx'].includes(program) };
     const translated = { query: program === 'blastx' || program === 'tblastx', subject: program === 'tblastn' || program === 'tblastx' };
     let out0 = `${FAKE_MARKER}\nProgram: ${program}\n`;

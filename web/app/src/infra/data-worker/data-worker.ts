@@ -3,9 +3,10 @@
 // keeps the saved copies of Example sets (OPFS examples/, line WF-2).
 // Only this worker uses OPFS synchronous access handles. It holds its own instance of the
 // serial reactor, separate from the Engine worker's, for the engine's describe/start/validate
-// (web/packages/losat/src/infra/reactor/control.ts) and its name rule of compressed files; each index scan (scanner.ts
-// there), each check of an input (checker.ts) and each inflation of a compressed source or a downloaded Example set
-// (inflater.ts) runs on an instance of its own, dropped at its end. This module is the worker's composition root.
+// (web/packages/losat/src/infra/reactor/control.ts), its name rule of compressed files and its reader of the letters of
+// records (letters.ts there); each index scan (scanner.ts), each check of an input (checker.ts) and each inflation of a
+// compressed source or a downloaded Example set (inflater.ts) runs on an instance of its own, dropped at its end. This
+// module is the worker's composition root.
 import { ENGINE_ASSETS } from 'virtual:losat-engine';
 import { createFakeDataParts } from 'virtual:losat-fake-data';
 import {
@@ -14,6 +15,7 @@ import {
   reactorControl,
   ReactorInflater,
   ReactorInputChecker,
+  ReactorLetterReader,
   ReactorScanner,
   reopening,
   sha256Hex,
@@ -21,7 +23,7 @@ import {
   type ReactorAbi,
   type ToolControl,
 } from 'losat';
-import type { FileInflater, InputChecker, RecordScanner, WholeFileInflater } from 'losat/ports';
+import type { FileInflater, InputChecker, RecordLetterReader, RecordScanner, WholeFileInflater } from 'losat/ports';
 import { opfsCountsStore } from '../data/counts-store';
 import { opfsExampleStore } from '../data/example-store';
 import { inflateFile } from '../data/inflate';
@@ -38,6 +40,7 @@ let scanner: RecordScanner;
 let inflater: FileInflater;
 let whole: WholeFileInflater;
 let checker: InputChecker;
+let letters: RecordLetterReader;
 let control: EngineControl & ToolControl;
 if (ENGINE_ASSETS === null) {
   // A build without the engine (build/reactors.ts): the development build's fakes. Without the
@@ -49,6 +52,7 @@ if (ENGINE_ASSETS === null) {
   inflater = { open: async () => undefined };
   whole = { inflateFile: () => Promise.reject(new Error('this build has no engine')) };
   checker = fake.checker;
+  letters = fake.letters;
   control = {
     describe: () => Promise.reject(new Error('this build has no engine')),
     describeTool: () => Promise.reject(new Error('this build has no engine')),
@@ -70,7 +74,7 @@ if (ENGINE_ASSETS === null) {
     return compiled;
   };
   const instantiate = async (): Promise<ReactorAbi> => (await instantiateSerial(await module())).abi;
-  // The shared instance serves the control calls and the name rule. An inflation, a scan and the check of an input take
+  // The shared instance serves the control calls, the name rule and the reader of letters. An inflation, a scan and the check of an input take
   // an instance of their own, from the same compiled module, and let it go at their end: what they grew in the linear
   // memory (a zstd window of up to 128 MiB; the records; the input and its records) cannot shrink, and goes with it.
   const reactor: () => Promise<ReactorAbi> = reopening(instantiate);
@@ -80,6 +84,7 @@ if (ENGINE_ASSETS === null) {
   // A downloaded Example set takes the path of a source (inflate.ts), on an instance of its own.
   whole = { inflateFile: (file, maxBytes) => inflateFile(file, reactorInflater, maxBytes) };
   checker = new ReactorInputChecker(instantiate);
+  letters = new ReactorLetterReader(reactor);
   // A validation with the registry file of -conffile takes an instance of its own, as an inflation does.
   control = reactorControl(reactor, instantiate);
 }
@@ -90,7 +95,7 @@ if (ENGINE_ASSETS === null) {
 // session has reached the storage, before the check of its own directory (session-parts.ts, saved-store.ts).
 const parts = sessionParts(
   beginDataSession({ token, locks, opfs: opfsAccess }),
-  { scanner, inflater, checker, digest: sha256Hex, newToken: () => crypto.randomUUID(), estimate: estimateStorage },
+  { scanner, inflater, checker, letters, digest: sha256Hex, newToken: () => crypto.randomUUID(), estimate: estimateStorage },
   {
     examples: () => opfsExampleStore(heldLocks()),
     counts: (kept) => opfsCountsStore(heldLocks(), kept, estimateStorage),

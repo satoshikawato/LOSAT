@@ -244,6 +244,14 @@ export interface RuntimeInfo {
     readonly query?: readonly RecordKey[];
     readonly subject?: readonly RecordKey[];
   };
+  /**
+   * A run of `-db`: whether the argv's list (`-seqidlist`, `-taxids`, ...) restricted the database, as the engine that
+   * applied it says (ABI v2 §9 *database*). It decides which definition line of a database sequence gives the title that
+   * the run's outputs show: under a list, the first line that the list keeps; without one, the record's first line. False
+   * without a list and for a list that gave no ID (a list file of comments only; `-taxids` without the taxonomy file and
+   * without `-no_taxid_expansion`). Absent for a run of `-subject` and where the engine sent no answer.
+   */
+  readonly databaseListApplied?: boolean;
 }
 
 /** One input of a run: the exact FASTA bytes of the run snapshot and their record table. */

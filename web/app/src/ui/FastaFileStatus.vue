@@ -1,0 +1,57 @@
+<script setup lang="ts">
+// A FASTA file of the Descriptions or of the Alignments (fasta-files.ts): while one is written, what it does, how far it
+// is, and its Cancel, in both places, as the next file waits for it; then its result where it was asked: its name, size
+// and count, and the HSPs that it does not have and why.
+import { computed, ref } from 'vue';
+import type { NotWritten } from '../application/sequence-files';
+import { savedText, type FastaFiles } from './fasta-files';
+import { formatCount, formatCounted } from './format';
+import LosatLoader from './LosatLoader.vue';
+import { useKeepFocus } from './useKeepFocus';
+
+const props = defineProps<{ files: FastaFiles; place: string }>();
+/** The focus was on Cancel, which left: the parent moves it to its download button (WA2-AX-04). */
+const emit = defineEmits<{ 'focus-lost': [] }>();
+const root = ref<HTMLElement>();
+/** The items of a list that are shown; the rest are counted. */
+const LISTED = 20;
+
+const phase = props.files.phase;
+const far = computed(() => {
+  const { progress } = props.files.state.value;
+  return progress === undefined ? undefined : `${formatCount(progress.read)} of ${formatCounted(progress.records, 'record')}`;
+});
+const result = computed(() => (props.files.asked.value?.place === props.place ? props.files.asked.value.result : undefined));
+const summary = computed(() => (result.value?.ok ? result.value.summary : undefined));
+const problem = computed(() => (result.value === undefined ? undefined : props.files.problem(result.value)));
+
+const hspsText = (hsps: readonly string[]) =>
+  `${hsps.length === 1 ? 'HSP' : 'HSPs'} ${hsps.slice(0, LISTED).join(', ')}${hsps.length > LISTED ? ` and ${formatCount(hsps.length - LISTED)} more` : ''}`;
+const placeOf = ({ runNumber, round, hsps }: Pick<NotWritten, 'runNumber' | 'round' | 'hsps'>) =>
+  `Run ${runNumber}, ${round === 0 ? '' : `round ${round}, `}${hspsText(hsps)}`;
+
+useKeepFocus(root, () => emit('focus-lost'));
+</script>
+
+<template>
+  <div ref="root" class="fasta-status">
+    <p v-if="phase" class="run-status-line" data-testid="fasta-progress">
+      <span class="phase" data-testid="fasta-progress-phase"><LosatLoader />{{ phase }}</span>
+      <span v-if="far" class="elapsed muted" data-testid="fasta-progress-far">{{ far }}</span>
+      <span class="run-status-actions">
+        <button type="button" data-testid="fasta-progress-cancel" @click="files.cancel()">Cancel</button>
+      </span>
+    </p>
+    <p v-else-if="problem" class="error" data-testid="fasta-problem">{{ problem }}</p>
+    <div v-else-if="summary" data-testid="fasta-summary" :data-output="summary.output">
+      <p data-testid="fasta-saved">{{ savedText(summary) }}</p>
+      <template v-if="summary.notWritten.length > 0">
+        <p>Not written:</p>
+        <ul>
+          <li v-for="(entry, i) in summary.notWritten.slice(0, LISTED)" :key="i" data-testid="fasta-not-written">{{ placeOf(entry) }}: {{ entry.reason }}</li>
+          <li v-if="summary.notWritten.length > LISTED" class="muted">and {{ formatCount(summary.notWritten.length - LISTED) }} more</li>
+        </ul>
+      </template>
+    </div>
+  </div>
+</template>

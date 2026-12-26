@@ -64,10 +64,10 @@ describe('the subjects that a run found as queries', () => {
   });
 
   it('come from the found response of the run (ABI v2 §9), none without one', () => {
-    expect(fakeRun([]).run(['blastn'], 1, 2, () => undefined)).toEqual([]);
+    expect(fakeRun([]).run(['blastn'], 1, 2, () => undefined)).toEqual({ found: [] });
     // A response arrives in chunks of at most 1 MiB, which the host joins.
-    const found = fakeRun(['{"subjects":[{"index":6,', '"shown_id":"KCW91004.1","length":960}]}']).run(['blastn'], 1, 2, () => undefined);
-    expect(found).toEqual([{ index: 6, shownId: 'KCW91004.1', length: 960 }]);
+    const response = fakeRun(['{"subjects":[{"index":6,', '"shown_id":"KCW91004.1","length":960}]}']).run(['blastn'], 1, 2, () => undefined);
+    expect(response).toEqual({ found: [{ index: 6, shownId: 'KCW91004.1', length: 960 }] });
     for (const malformed of [
       '{}',
       '{"subjects":[{"index":-1,"shown_id":"a","length":1}]}',
@@ -82,6 +82,18 @@ describe('the subjects that a run found as queries', () => {
   });
 });
 
+describe("the database response of a run of -db (ABI v2 §9, version 22)", () => {
+  it("says whether the run's list restricted the database, and nothing else", () => {
+    expect(fakeRun(['{"list_applied":true}']).run(['blastp'], 1, 0, () => undefined)).toEqual({ found: [], databaseListApplied: true });
+    expect(fakeRun(['{"list_applied":', 'false}']).run(['blastp'], 1, 0, () => undefined)).toEqual({ found: [], databaseListApplied: false });
+    // An engine that sent no response gives no answer on the list.
+    expect(fakeRun([]).run(['blastp'], 1, 0, () => undefined)).not.toHaveProperty('databaseListApplied');
+    for (const malformed of ['{"list_applied":1}', '{"list_applied":"true"}', '{"list_applied":null}']) {
+      expect(() => fakeRun([malformed]).run(['blastp'], 1, 0, () => undefined), malformed).toThrow(EngineCallError);
+    }
+  });
+});
+
 describe.skipIf(REACTORS === undefined)('a run that finds a subject as a query, on the serial reactor', () => {
   it("names the subject as every row of outfmt 6 does (NCBI's db.x76.blastn.weak_unver.p2.f6)", async () => {
     const { module } = await compileReactor(readFileSync(join(REACTORS!, 'losat-web-serial.wasm')));
@@ -91,9 +103,11 @@ describe.skipIf(REACTORS === undefined)('a run that finds a subject as a query, 
     const inputs = abi.registerInputs(argv, fixture('tests/db_search/x76/qnn_weak_unver_2.fna'), fixture('tests/db_search/x76/kcn.fa'));
     expect(inputs.shownIds.subject[6]).toBe('KCW91004');
     const streams = new Map<number, Uint8Array[]>();
-    const found = abi.run(argv, inputs.query!.handle, inputs.subject!.handle, (stream, bytes) => {
+    const { found, ...rest } = abi.run(argv, inputs.query!.handle, inputs.subject!.handle, (stream, bytes) => {
       streams.set(stream, [...(streams.get(stream) ?? []), bytes.slice()]);
     });
+    // A run of -subject: no database response.
+    expect(rest).toEqual({});
     abi.release(inputs.query!.handle);
     abi.release(inputs.subject!.handle);
     expect(found).toEqual([{ index: 6, shownId: 'KCW91004.1', length: 960 }]);
@@ -120,7 +134,7 @@ describe.skipIf(REACTORS === undefined)('a run that finds a subject as a query, 
     expect(
       abi.run(slenArgv, again.query!.handle, again.subject!.handle, (stream, bytes) => {
         if (stream === 4) table.push(bytes.slice());
-      }),
+      }).found,
     ).toEqual(found);
     abi.release(again.query!.handle);
     abi.release(again.subject!.handle);

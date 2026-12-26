@@ -20,7 +20,7 @@
 // run (line WQA's sweep, D3, 2026-11-19). A run's files (`files`: the database of -db, the lists of its
 // filters) are the files of the instance's working directory for that run (run-directory.ts), which the
 // engine opens by name and reads in place; a run of -db takes no subject (line WQA D12a, 2026-11-20).
-import { recordMismatch, withFoundSubjects, type FoundSubject, type RecordKey } from '../../domain/dataset.js';
+import { recordMismatch, withFoundSubjects, type RecordKey } from '../../domain/dataset.js';
 import { failureText, isInstanceOf } from '../../domain/failure.js';
 import { namedRunFiles, readStoredZip, type MessagePlace, type OutputPlace, type RunFile } from '../../domain/run-files.js';
 import { InputMismatchError, withRunFiles, withRunOutputFailed, type EnginePhase, type StartInfo, type ToolValidation } from '../../ports/engine.js';
@@ -43,6 +43,7 @@ import {
   RUN_FILES_STREAM,
   type FileInfo,
   type RegisteredInputs,
+  type RunResponse,
 } from '../reactor/abi.js';
 import type { ReactorArtifact } from '../reactor/artifact.js';
 import { InputShare } from '../reactor/input-share.js';
@@ -406,9 +407,9 @@ export class EngineRuntime {
       const archive: Uint8Array[] = [];
       const printed: Uint8Array[] = [];
       let messages: MessagePlace | undefined;
-      let found: readonly FoundSubject[];
+      let response: RunResponse;
       try {
-        found = abi.run(argv, ...handles, (stream, bytes) => {
+        response = abi.run(argv, ...handles, (stream, bytes) => {
           this.options.beforeOutput?.();
           if (stream === RUN_FILES_STREAM) archive.push(bytes.slice());
           else if (stream === PRINTED_STREAM) printed.push(bytes.slice());
@@ -430,6 +431,7 @@ export class EngineRuntime {
       // A subject that the run found as a query is shown as that query in every output of the run: the ID that the run
       // reported replaces the one read before the search, and its letters the record's (ABI v2 §9 *found*; decisions
       // D-53-1 and D-53-2). Only a run that read its inputs with their IDs (-parse_deflines) finds one.
+      const { found, databaseListApplied } = response;
       if (found.length > 0 && readIds === undefined) throw new Error('the run reported found subjects without reading the IDs of its inputs');
       const shownIds = readIds === undefined ? undefined : withFoundSubjects(readIds, found);
       const linearBytesAfter = abi.memoryBytes();
@@ -455,6 +457,7 @@ export class EngineRuntime {
         ...(runFiles.length === 0 ? {} : { runFiles }),
         ...(prints ? { printed: joined(printed) } : {}),
         ...(readRecords === undefined ? {} : { readRecords }),
+        ...(databaseListApplied === undefined ? {} : { databaseListApplied }),
       };
     } finally {
       if (abi.stoppedBy === undefined) {

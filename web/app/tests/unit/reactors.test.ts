@@ -10,6 +10,14 @@ import { losatEngine, reactorFile, type Reactors } from '../../build/reactors';
 
 const APP_ROOT = resolve(import.meta.dirname, '../..');
 const LATER = ['ResultsPanel.vue', 'WindowMaskerPanel.vue', 'MaskingPanel.vue', 'MakeblastdbPanel.vue', 'FormatArchivePanel.vue'];
+/** The modules that only the writing of a FASTA file of hits uses: the planner, the reader of the letters, the writer of the file. */
+const ON_DOWNLOAD = [
+  '/src/application/sequence-writing.ts',
+  '/src/domain/extraction.ts',
+  '/src/application/residues.ts',
+  '/src/application/export-writer.ts',
+  '/packages/losat/src/domain/record-reading.ts',
+];
 
 describe('a site built with the engine', () => {
   let built: Rollup.RollupOutput;
@@ -58,6 +66,21 @@ describe('a site built with the engine', () => {
       expect(entry.moduleIds.filter((id) => id.includes(module)), module).toEqual([]);
       expect(chunks.some((chunk) => !chunk.isEntry && chunk.moduleIds.some((id) => id.includes(module))), module).toBe(true);
     }
+  });
+
+  // A feature used on a click costs the page's first load nothing: the code that writes the FASTA files of hits (design
+  // §11.4) loads on the first Download, in one chunk of its own (application/sequence-files.ts), not with the page's first
+  // code nor with the Results tab's.
+  it('loads the code that writes the FASTA files of hits on the first Download, in one chunk of its own', () => {
+    const chunks = built.output.filter((item): item is Rollup.OutputChunk => item.type === 'chunk');
+    const holding = (module: string) => chunks.filter((chunk) => chunk.moduleIds.some((id) => id.endsWith(module))).map((chunk) => chunk.fileName);
+    const written = holding('/src/domain/extraction.ts');
+    expect(written).toHaveLength(1);
+    const download = chunks.find((chunk) => chunk.fileName === written[0])!;
+    expect(download.isEntry).toBe(false);
+    expect(download.isDynamicEntry).toBe(true);
+    expect(LATER.filter((part) => download.moduleIds.some((id) => id.includes(part)))).toEqual([]);
+    for (const module of ON_DOWNLOAD) expect(holding(module), module).toEqual(written);
   });
 
   it('has the page\'s CSS in one file, loaded with the first code, plots.css before styles.css', () => {

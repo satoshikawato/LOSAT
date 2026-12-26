@@ -300,7 +300,7 @@ test('a click on the made text, in the notice or in the Alignments, focuses noth
   await expect(page.getByTestId('alignments-making')).toBeVisible();
   const notice = madeNotice(page);
   const inNotice = { name: 'notice', holder: notice, holderId: 'results-notice', before: 'filter-clear' };
-  const inAlignments = { name: 'Alignments', holder: page.getByTestId('alignments-made'), holderId: 'alignments-made', before: 'alignments-next-subject' };
+  const inAlignments = { name: 'Alignments', holder: page.getByTestId('alignments-made'), holderId: 'alignments-made', before: 'alignments-download' };
   const clickText = async (text: Locator) => {
     await text.scrollIntoViewIfNeeded();
     const box = (await text.boundingBox())!;
@@ -363,9 +363,9 @@ test('"Clear the filters" leaves with its notice: the focus goes to the tab show
 
 // An output made from the run's archive has a line with its Cancel while it is made: under "Download All", or above the
 // Outputs view's Download. The line leaves as Cancel is pressed or as the output is made, and the focus on its Cancel
-// goes to the button that made the output, "Download All" or Download, and not to the page's body (WA2-AX-04). Tab goes
-// on from "Download All" to the control after it; the Outputs' Download is the page's last control, so Shift+Tab goes to
-// the one before it. The clock holds the job.
+// goes to the button that made the output, "Download All" or Download, and not to the page's body (WA2-AX-04), as the
+// line of a FASTA file being made gives it to its Download. Tab goes on from "Download All" to the control after it; the
+// Outputs' Download is the page's last control, so Shift+Tab goes to the one before it. The clock holds the job.
 for (const place of ['Download All', 'Outputs'] as const) {
   test(`the Cancel of an output being made, ${place === 'Download All' ? 'under "Download All"' : "in the Outputs view"}, leaves the focus on the button that made it, pressed or as the output is made (WA2-AX-04)`, async ({
     page,
@@ -422,6 +422,75 @@ for (const place of ['Download All', 'Outputs'] as const) {
     expect.soft(await focused(page), 'the output made').toBe(ids.button);
     await page.keyboard.press(ids.step);
     expect.soft(await focused(page), `${ids.step} after the output made`).toBe(ids.next);
+  });
+}
+
+// A FASTA file of the Download above the Descriptions (the subjects checked) or of the Alignments' band (the subject
+// shown) has a line with its Cancel while it is written, in both places (FastaFileStatus.vue). The line leaves as the
+// Cancel is pressed or as the file is saved, and the focus on the Cancel of the place where the file was asked goes to
+// that place's Download, with the keyboard's ring, and not to the page's body (WA2-AX-04). The subjects of a search of a
+// database (-db) are read by the FakeEngine's blastdbcmd, which waits on the page's timers: the clock holds the file.
+for (const place of ['Descriptions', 'Alignments'] as const) {
+  test(`the Cancel of a FASTA file being written, ${place === 'Descriptions' ? 'above the Descriptions' : "in the Alignments' band"}, leaves the focus on its Download, pressed or as the file is saved (WA2-AX-04)`, async ({
+    page,
+  }) => {
+    test.skip(BUILD_HAS_ENGINE, "the FakeEngine's blastdbcmd waits on the page's timers, which the test holds");
+    await page.clock.install();
+    await openSearch(page);
+    await program(page, 'blastp');
+    await paste(page, 'query', `>q1\n${PROTEIN}\n`);
+    await page.getByTestId('subject-source-database').check();
+    const files = ['fake.pin', 'fake.phr', 'fake.psq'].map((name) => ({ name, mimeType: 'application/octet-stream', buffer: Buffer.from('p') }));
+    await page.getByTestId('subject-db-files-input').setInputFiles(files);
+    await expect(page.getByTestId('search-summary-line')).toContainText('database fake');
+    await submit(page);
+    await waitStatus(page, 1, 'completed');
+    await chooseRun(page, 1);
+    // Cancel is pressed with Enter in one place, Space in the other.
+    const ids =
+      place === 'Descriptions'
+        ? { download: 'subject-download', section: 'section-descriptions', key: 'Enter' }
+        : { download: 'alignments-download', section: 'section-alignments', key: 'Space' };
+    if (place === 'Descriptions') await page.getByTestId('subject-mark-all').check();
+    const download = page.getByTestId(ids.download);
+    const section = page.getByTestId(ids.section);
+    const progress = section.getByTestId('fasta-progress');
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+    /** The Download reached with the keyboard, its first item pressed, and Tab to the Cancel of the file's line there. */
+    const ask = async () => {
+      await download.focus();
+      await page.keyboard.press('Shift+Tab');
+      await page.keyboard.press('Tab');
+      await expect(download).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(page.getByTestId(`${ids.download}-menu`)).toBeVisible();
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Enter');
+      await expect(progress).toBeVisible();
+      await page.keyboard.press('Tab');
+      await expect(progress.getByTestId('fasta-progress-cancel')).toBeFocused();
+    };
+    /** The focus is on the Download of the place, with the keyboard's ring. */
+    const onDownload = async (label: string) => {
+      expect.soft(await focused(page), label).toBe(ids.download);
+      expect.soft(await download.evaluate((button) => button.matches(':focus-visible')), `${label}: the ring`).toBe(true);
+    };
+
+    // Cancel pressed: the line leaves, nothing is saved.
+    await ask();
+    await page.keyboard.press(ids.key);
+    await expect(progress).toHaveCount(0);
+    await expect(section.getByTestId('fasta-summary')).toHaveCount(0);
+    await onDownload(`Cancel pressed (${ids.key})`);
+
+    // The file is saved with the focus on its Cancel: the line leaves.
+    await ask();
+    const saved = page.waitForEvent('download');
+    await page.clock.resume();
+    expect((await saved).suggestedFilename()).toMatch(/\.sequences\.fa$/);
+    await expect(section.getByTestId('fasta-saved')).toContainText('Saved ');
+    await expect(progress).toHaveCount(0);
+    await onDownload('the file saved');
   });
 }
 

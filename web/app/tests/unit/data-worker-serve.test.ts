@@ -18,7 +18,7 @@ import {
   type OpfsAccess,
   type SessionLocks,
 } from '../../src/infra/data/session';
-import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import {
   COUNTS_STORE_METHODS,
   DATA_WORKER_METHODS,
@@ -135,6 +135,7 @@ function connect(start: DataSessionStart, stores: { readonly examples?: ExampleS
       scanner: new FakeScanner(),
       inflater: new NodeInflater(),
       checker: new FakeInputChecker(),
+      letters: new FakeLetterReader(),
       digest: sha256Hex,
       newToken: () => `token-${++token}`,
     },
@@ -317,6 +318,10 @@ describe('the Data worker while the storage opens', () => {
       reviseDataset: ['revision-0', []],
       buildRunInput: [[]],
       checkInput: [NUCLEOTIDE, []],
+      indexInput: [NUCLEOTIDE, file],
+      openResidues: [[]],
+      nextResidues: ['reading-0'],
+      closeResidues: ['reading-0'],
       previewSource: ['source-0', 6],
       previewFile: [file, 6],
       dropSource: ['source-0'],

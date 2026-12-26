@@ -686,11 +686,18 @@ function checkFailure(run, expected, search, label) {
 // The IDs that the outputs of `run` show for its records: those that register_inputs read (`shownIds`), each subject that
 // the run found as a query (`-parse_deflines`) with the found query's ID, which every row of the run shows for it, and
 // its letters (`subjectLengths`), which every output shows for it (the run's *found* response on stream 2, abi_v2.md §9;
-// decisions D-53-1 and D-53-2). Only a run that read its inputs with their IDs finds one.
-function withFound(shownIds, run, label) {
+// decisions D-53-1 and D-53-2). Only a run that read its inputs with their IDs finds one. A run of -db (`database`) ends
+// with the *database* response instead: whether its list restricted the database (abi_v2.md §9).
+function withFound(shownIds, run, label, database) {
   if (!run.streams.has(2)) return shownIds;
+  const response = JSON.parse(run.streams.get(2).toString());
+  if (database) {
+    assert.deepEqual(Object.keys(response), ["list_applied"], `${label}: a run of -db ends with the database response`);
+    assert.equal(typeof response.list_applied, "boolean", `${label}: the database response says whether a list was applied`);
+    return shownIds;
+  }
   assert.ok(shownIds, `${label}: a found response from a run that read no IDs of its inputs`);
-  const { subjects } = JSON.parse(run.streams.get(2).toString());
+  const { subjects } = response;
   const subject = [...shownIds.subject];
   const subjectLengths = new Map();
   for (const { index, shown_id, length } of subjects) {
@@ -2609,7 +2616,7 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
         for (const [name, before] of inputs) {
           assert.equal(sha256(fs.readFileSync(path.join(losatDir, name))), before, `${label}: the input ${name}`);
         }
-        checkHits(run.streams, c.program, label, qIds, withFound(shownIds, run, label), Boolean(c.db), false);
+        checkHits(run.streams, c.program, label, qIds, withFound(shownIds, run, label, Boolean(c.db)), Boolean(c.db), false);
         if (releasePerThread) {
           if (runQHandle > 0) assert.equal(reactor.call("losat_web2_release", runQHandle).status, 0);
           if (runSHandle > 0) assert.equal(reactor.call("losat_web2_release", runSHandle).status, 0);
@@ -2642,7 +2649,7 @@ async function main() {
   const all = JSON.parse(fs.readFileSync(options.cases, "utf8"));
   for (const engine of engines) {
     const { reactor: own, close, waitForWorkers } = await engine.open();
-    assert.equal(own.exports.losat_web2_abi_version(), 21);
+    assert.equal(own.exports.losat_web2_abi_version(), 22);
     checkSurface(own, options.native);
     console.log(`ok ${engine.name} describe, validate, register, scan`);
     const psw1Rows = await checkPsiblastAndTblastnPssm(engine, options.native, scratch);
@@ -2849,7 +2856,7 @@ async function main() {
           }
         }
         if (messagesPlace === 8) assert.ok(run.streams.has(8), `${label}: the run's messages are in the file of -logfile, which the run did not give`);
-        row.hits = WITH_HITS.has(program) ? checkHits(run.streams, program, label, queryIds, withFound(shownIds, run, label), search.database, search.argv.includes("-html")) : null;
+        row.hits = WITH_HITS.has(program) ? checkHits(run.streams, program, label, queryIds, withFound(shownIds, run, label, search.database), search.database, search.argv.includes("-html")) : null;
         if (together) row.inputs = "register_inputs";
         results.push(row);
         console.log(`ok ${label}`);

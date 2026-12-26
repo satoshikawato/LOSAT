@@ -965,13 +965,13 @@ impl BlastnDatabase {
         let Some((start, rows)) = note else {
             return;
         };
-        let held = |loads: &HitLoads| loads.held_loads(0..hit_lists.len());
+        let reports = 0..hit_lists.len();
         let record = crate::report::db_subject::FormatAnswers::FIRST;
         let hits = (titles, hit_lists);
         self.note_walk(
             (record, start),
             hits,
-            (&held(loads), walk),
+            (&loads.held_loads(reports.clone()), walk),
             (rows, cuts),
             reads,
         );
@@ -981,7 +981,7 @@ impl BlastnDatabase {
             self.note_walk(
                 (crate::report::db_subject::CallWalks::BESIDE, start),
                 hits,
-                (&held(loads), walk),
+                (&loads.held_loads(reports), walk),
                 (SubjectFetch::Every, cuts_beside),
                 (gapped, format, seen),
             );

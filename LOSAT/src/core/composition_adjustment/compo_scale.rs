@@ -143,19 +143,28 @@ impl PosMatrixInfo {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:606-631
 fn pos_based_start_freq_ratios(query: &[u8], rows: &mut [[f64; BLASTAA_SIZE]], sbp: &PsiScoreBlk) {
     let standard_prob = crate::stats::karlin_calc::compute_std_aa_composition();
-    for (&residue, numerator) in query.iter().zip(rows) {
-        let mut row = sbp.freq_ratios[residue as usize];
-        for (j, ratio) in row.iter_mut().enumerate() {
-            if standard_prob[residue as usize] > POS_EPSILON
-                && standard_prob[j] > POS_EPSILON
-                && j != ncbistdaa::STOP as usize
-                && j != ncbistdaa::X as usize
-                && numerator[j] > POS_EPSILON
-            {
-                *ratio = numerator[j] / standard_prob[j];
-            }
+    // NCBI's tests of the column, one bound per column: no ratio is above infinity.
+    let least: [f64; BLASTAA_SIZE] = std::array::from_fn(|j| {
+        let scored = j != ncbistdaa::STOP as usize && j != ncbistdaa::X as usize;
+        if scored && standard_prob[j] > POS_EPSILON {
+            POS_EPSILON
+        } else {
+            f64::INFINITY
         }
-        *numerator = row;
+    });
+    for (&residue, row) in query.iter().zip(rows) {
+        let start = &sbp.freq_ratios[residue as usize];
+        if standard_prob[residue as usize] > POS_EPSILON {
+            for j in 0..BLASTAA_SIZE {
+                row[j] = if row[j] > least[j] {
+                    row[j] / standard_prob[j]
+                } else {
+                    start[j]
+                };
+            }
+        } else {
+            *row = *start;
+        }
     }
 }
 

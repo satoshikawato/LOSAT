@@ -52,3 +52,55 @@ wkfl3_idhS2_14_6_7	-archive in/wkfl3_idhS2_14_6.asn -outfmt 7
 wkfl3_eqhS2_14_6_0	-archive in/wkfl3_eqhS2_14_6.asn -outfmt 0
 wkfl3_eqhS2_14_6_6	-archive in/wkfl3_eqhS2_14_6.asn -outfmt 6
 wkfl3_eqhS2_14_6_7	-archive in/wkfl3_eqhS2_14_6.asn -outfmt 7
+# Two query Bioseqs of object 2 that hold one handle or two of equal rank, asked in object 3 (agent WKFL3-BOUND, ad-RG-F3-110, 2026-12-27; also with tcache_count=0 and mxfast=0 together). same0: both hold gb|AB000021.1|, and NCBI takes the one that object 3's prefetch bound. pir1: asked pir|AB12|; one holds pir|AB12|NAMEP, the other gb||AB12, which the walk does not reach, because another Bioseq holds gb|AB000001.1|NAMEX.
+wkfl3_same0_15	-archive in/wkfl3_same0.asn -outfmt 15
+wkfl3_same0_16	-archive in/wkfl3_same0.asn -outfmt 16
+wkfl3_pir1_15	-archive in/wkfl3_pir1.asn -outfmt 15
+wkfl3_pir1_16	-archive in/wkfl3_pir1.asn -outfmt 16
+# The rows from here on are LOSAT's refusals by name (refused/, REFUSED_ROWS): of several Bioseqs that a report shows differently, NCBI picks one by the memory addresses of its records of their Seq-ids. NCBI's bytes in ncbi/ are those of its default run (twice the same). An allocator setting changes them in hS2_14_4, hS2_14_9, na0_len, na2_len, na3_len, hZ4_12_22 (16), hZ5_11_13, acc0 (16), acc0_m6 and fp1_m6; in the others the same tie gave one output under the settings tried.
+# Z4: two query Bioseqs of object 2, asked pir|AB12|; one holds pir|AB12|NAMEP and gb||AB12, the other gb||AB12; Z4r the other first. Z5: asked gb|AB000021|; both hold gb|AB000021.1|. hZ4_12_22 and hZ5_11_13: the same with more queries. hS2_14_*: -subject Bioseqs that share gb|AB000021.1| and have other titles, among further subjects. na*: -subject Bioseqs that share it, in SAM: one of another length (len) or of other letters (let).
+# acc0, acc0_m6: asked gb|AB000021|; the two hold gb|AB000021|NAMEX and gb|AB000021|NAMEY. fp1_m6: asked pir|AB12|; the two hold pir|AB12|NAMEP and gb||AB12, both reached. _m6: six more queries after them.
+wkfl3_hZ4_12_22_15	-archive in/wkfl3_hZ4_12_22.asn -outfmt 15
+wkfl3_hZ4_12_22_16	-archive in/wkfl3_hZ4_12_22.asn -outfmt 16
+wkfl3_Z4_13	-archive in/wkfl3_Z4.asn -outfmt 13 -out @OUT@/o.json
+wkfl3_Z4_15	-archive in/wkfl3_Z4.asn -outfmt 15
+wkfl3_Z4_16	-archive in/wkfl3_Z4.asn -outfmt 16
+wkfl3_Z4r_13	-archive in/wkfl3_Z4r.asn -outfmt 13 -out @OUT@/o.json
+wkfl3_Z4r_15	-archive in/wkfl3_Z4r.asn -outfmt 15
+wkfl3_Z4r_16	-archive in/wkfl3_Z4r.asn -outfmt 16
+wkfl3_hZ5_11_13_15	-archive in/wkfl3_hZ5_11_13.asn -outfmt 15
+wkfl3_hZ5_11_13_16	-archive in/wkfl3_hZ5_11_13.asn -outfmt 16
+wkfl3_Z5_15	-archive in/wkfl3_Z5.asn -outfmt 15
+wkfl3_Z5_16	-archive in/wkfl3_Z5.asn -outfmt 16
+wkfl3_hS2_14_4_0	-archive in/wkfl3_hS2_14_4.asn -outfmt 0
+wkfl3_hS2_14_4_1	-archive in/wkfl3_hS2_14_4.asn -outfmt 1
+wkfl3_hS2_14_4_3	-archive in/wkfl3_hS2_14_4.asn -outfmt 3
+wkfl3_hS2_14_4_4	-archive in/wkfl3_hS2_14_4.asn -outfmt 4
+wkfl3_hS2_14_4_6s	-archive in/wkfl3_hS2_14_4.asn -outfmt "6 std stitle slen"
+wkfl3_hS2_14_4_7	-archive in/wkfl3_hS2_14_4.asn -outfmt 7
+wkfl3_hS2_14_4_10s	-archive in/wkfl3_hS2_14_4.asn -outfmt "10 std stitle slen"
+wkfl3_hS2_14_6_0	-archive in/wkfl3_hS2_14_6.asn -outfmt 0
+wkfl3_hS2_14_6_1	-archive in/wkfl3_hS2_14_6.asn -outfmt 1
+wkfl3_hS2_14_6_3	-archive in/wkfl3_hS2_14_6.asn -outfmt 3
+wkfl3_hS2_14_6_4	-archive in/wkfl3_hS2_14_6.asn -outfmt 4
+wkfl3_hS2_14_6_6s	-archive in/wkfl3_hS2_14_6.asn -outfmt "6 std stitle slen"
+wkfl3_hS2_14_6_7	-archive in/wkfl3_hS2_14_6.asn -outfmt 7
+wkfl3_hS2_14_6_10s	-archive in/wkfl3_hS2_14_6.asn -outfmt "10 std stitle slen"
+wkfl3_hS2_14_9_0	-archive in/wkfl3_hS2_14_9.asn -outfmt 0
+wkfl3_hS2_14_9_1	-archive in/wkfl3_hS2_14_9.asn -outfmt 1
+wkfl3_hS2_14_9_3	-archive in/wkfl3_hS2_14_9.asn -outfmt 3
+wkfl3_hS2_14_9_4	-archive in/wkfl3_hS2_14_9.asn -outfmt 4
+wkfl3_hS2_14_9_6s	-archive in/wkfl3_hS2_14_9.asn -outfmt "6 std stitle slen"
+wkfl3_hS2_14_9_7	-archive in/wkfl3_hS2_14_9.asn -outfmt 7
+wkfl3_hS2_14_9_10s	-archive in/wkfl3_hS2_14_9.asn -outfmt "10 std stitle slen"
+wkfl3_na0_len_17	-archive in/wkfl3_na0_len.asn -outfmt 17
+wkfl3_na3_len_17	-archive in/wkfl3_na3_len.asn -outfmt 17
+wkfl3_na2_len_17SR	-archive in/wkfl3_na2_len.asn -outfmt "17 SR"
+wkfl3_na0_let_17SR	-archive in/wkfl3_na0_let.asn -outfmt "17 SR"
+wkfl3_na1_let_17	-archive in/wkfl3_na1_let.asn -outfmt 17
+wkfl3_acc0_15	-archive in/wkfl3_acc0.asn -outfmt 15
+wkfl3_acc0_16	-archive in/wkfl3_acc0.asn -outfmt 16
+wkfl3_acc0_m6_15	-archive in/wkfl3_acc0_m6.asn -outfmt 15
+wkfl3_acc0_m6_16	-archive in/wkfl3_acc0_m6.asn -outfmt 16
+wkfl3_fp1_m6_15	-archive in/wkfl3_fp1_m6.asn -outfmt 15
+wkfl3_fp1_m6_16	-archive in/wkfl3_fp1_m6.asn -outfmt 16

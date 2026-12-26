@@ -755,7 +755,7 @@ fn expected_row(program: &str, name: &str) -> Streams {
         )
     };
     if let Ok(err) = refused_file("err") {
-        let out = refused_file("out").unwrap_or_default();
+        let out = map_sections(&refused_file("out").unwrap_or_default(), with_losat_command);
         let refused = refused_row(program, name);
         assert!(
             refused.fits(&fixtures(program), &out, &err),
@@ -807,15 +807,21 @@ fn expected_row(program: &str, name: &str) -> Streams {
 }
 
 /// [`losat::wording::losat_output_bytes`] of a frozen `.out` file, NCBI's program in a SAM
-/// report's `@PG` command line (`CL:@BLAST_FORMATTER@ `) mapped to LOSAT's (`CL:<losat>
-/// blast_formatter `: the process's arguments, each followed by a space, as LOSAT's run writes
-/// them), each part on its own (`map_sections`).
+/// report's `@PG` command line mapped to LOSAT's ([`with_losat_command`]), each part on its own
+/// (`map_sections`).
 fn map_output_with_files(bytes: &[u8]) -> Vec<u8> {
-    let losat = format!("\tCL:{} blast_formatter ", env!("CARGO_BIN_EXE_losat"));
     map_sections(bytes, |part| {
-        let part = replaced(part, b"\tCL:@BLAST_FORMATTER@ ", losat.as_bytes());
-        losat::wording::losat_output_bytes(&part).into_owned()
+        losat::wording::losat_output_bytes(&with_losat_command(part)).into_owned()
     })
+}
+
+/// `part` with the program that a frozen SAM report's `@PG` command line names as
+/// `CL:@BLAST_FORMATTER@ ` written `CL:<losat> blast_formatter `: the process's arguments, each
+/// followed by a space, as LOSAT's run writes them. NCBI's record (`ncbi/`) and LOSAT's own bytes
+/// before a refusal (`refused/<name>.out`) name it so.
+fn with_losat_command(part: &[u8]) -> Vec<u8> {
+    let losat = format!("\tCL:{} blast_formatter ", env!("CARGO_BIN_EXE_losat"));
+    replaced(part, b"\tCL:@BLAST_FORMATTER@ ", losat.as_bytes())
 }
 
 /// `map` of the standard output of `bytes` (a frozen `.out` file or a run's `with_files`) and of
@@ -823,45 +829,59 @@ fn map_output_with_files(bytes: &[u8]) -> Vec<u8> {
 /// recorded length that of the mapped bytes (archive wording and BER length updates, a command
 /// line of another length).
 fn map_sections(bytes: &[u8], map: impl Fn(&[u8]) -> Vec<u8>) -> Vec<u8> {
-    let marker = b"\n@OUT@/";
-    let Some(first) = bytes.windows(marker.len()).position(|w| w == marker) else {
+    let Some((stdout, files)) = sections(bytes) else {
         return map(bytes);
     };
-    let mut out = map(&bytes[..first]);
-    let mut i = first;
-    while i < bytes.len() {
-        let Some(rest) = bytes[i..].strip_prefix(marker) else {
-            return map(bytes);
-        };
-        let Some(nl) = rest.iter().position(|&b| b == b'\n') else {
-            return map(bytes);
-        };
-        let header = &rest[..nl];
-        let Some(sp) = header.iter().rposition(|&b| b == b' ') else {
-            return map(bytes);
-        };
-        let Some(len) = std::str::from_utf8(&header[sp + 1..])
-            .ok()
-            .and_then(|s| s.parse::<usize>().ok())
-        else {
-            return map(bytes);
-        };
-        let body_start = i + marker.len() + nl + 1;
-        let Some(body_end) = body_start.checked_add(len) else {
-            return map(bytes);
-        };
-        let Some(body) = bytes.get(body_start..body_end) else {
-            return map(bytes);
-        };
+    let mut out = map(stdout);
+    for (name, body) in files {
         let mapped = map(body);
-        out.extend_from_slice(marker);
-        out.extend_from_slice(&header[..sp + 1]);
-        out.extend_from_slice(mapped.len().to_string().as_bytes());
-        out.push(b'\n');
+        out.extend_from_slice(FILE_MARK);
+        out.extend_from_slice(name);
+        out.extend_from_slice(format!(" {}\n", mapped.len()).as_bytes());
         out.extend_from_slice(&mapped);
-        i = body_end;
     }
     out
+}
+
+/// What comes before the name of a file in the bytes of [`with_files`].
+const FILE_MARK: &[u8] = b"\n@OUT@/";
+
+/// The name and the bytes of a file.
+type NamedFile<'a> = (&'a [u8], &'a [u8]);
+
+/// The standard output in `bytes`, and the name and the bytes of each file that [`with_files`]
+/// wrote after it; `None` where a file's length does not fit.
+fn sections(bytes: &[u8]) -> Option<(&[u8], Vec<NamedFile<'_>>)> {
+    let first = (bytes.windows(FILE_MARK.len()))
+        .position(|w| w == FILE_MARK)
+        .unwrap_or(bytes.len());
+    let (stdout, mut rest) = bytes.split_at(first);
+    let mut files = Vec::new();
+    while !rest.is_empty() {
+        rest = rest.strip_prefix(FILE_MARK)?;
+        let header = &rest[..rest.iter().position(|&b| b == b'\n')?];
+        let space = header.iter().rposition(|&b| b == b' ')?;
+        let len: usize = (std::str::from_utf8(&header[space + 1..]).ok()?)
+            .parse()
+            .ok()?;
+        let body = &rest[header.len() + 1..];
+        files.push((&header[..space], body.get(..len)?));
+        rest = &body[len..];
+    }
+    Some((stdout, files))
+}
+
+/// Whether the bytes `out` of a run that ended early are the beginning of those of the whole run
+/// `whole`: its standard output, and each file that it wrote (`-outfmt 13` and 14 write the list
+/// of their files last, so that an early end leaves the first file empty).
+fn begins(whole: &[u8], out: &[u8]) -> bool {
+    let (Some((whole, whole_files)), Some((out, files))) = (sections(whole), sections(out)) else {
+        return whole.starts_with(out);
+    };
+    whole.starts_with(out)
+        && files.iter().all(|(name, body)| {
+            (whole_files.iter()).any(|(each, whole)| each == name && whole.starts_with(body))
+        })
 }
 
 /// `bytes` with each `from` replaced by `to`.
@@ -1167,6 +1187,361 @@ static REFUSED_ROWS: &[RefusedRow] = &[
     RefusedRow {
         program: "blast_formatter",
         name: "wkfl3_p05_16",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    // Ties at the ends of the walk over the held handles, of query or -subject Bioseqs that the
+    // report shows differently (cases.d/wkfl3_t.tsv): NCBI's pick changes with the allocator's
+    // settings, or with more queries in the archive.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_hZ4_12_22_15",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_hZ4_12_22_16",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_Z4_13",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_Z4_15",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_Z4_16",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_Z4r_13",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_Z4r_15",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_Z4r_16",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_hZ5_11_13_15",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_hZ5_11_13_16",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_Z5_15",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_Z5_16",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_hS2_14_4_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_hS2_14_4_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_hS2_14_4_3",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_hS2_14_4_4",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_hS2_14_4_6s",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_hS2_14_4_7",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_hS2_14_4_10s",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_hS2_14_6_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_hS2_14_6_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_hS2_14_6_3",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_hS2_14_6_4",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_hS2_14_6_6s",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_hS2_14_6_7",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_hS2_14_6_10s",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_hS2_14_9_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_hS2_14_9_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_hS2_14_9_3",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_hS2_14_9_4",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_hS2_14_9_6s",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_hS2_14_9_7",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_hS2_14_9_10s",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_na0_len_17",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_na3_len_17",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_na2_len_17SR",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_na0_let_17SR",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_na1_let_17",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_acc0_15",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_acc0_16",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_acc0_m6_15",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_acc0_m6_16",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_fp1_m6_15",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "picks one by the memory addresses of its records of those Seq-ids",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkfl3_fp1_m6_16",
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",
@@ -3210,7 +3585,7 @@ impl RefusedRow {
             .unwrap();
         let ncbi_err = String::from_utf8_lossy(&ncbi("err")).into_owned();
         status == self.ncbi_status
-            && map_output_with_files(&ncbi("out")).starts_with(out)
+            && begins(&map_output_with_files(&ncbi("out")), out)
             && ncbi_err.contains(self.ncbi_err)
             && ncbi_err.starts_with(before)
             && message_fits
@@ -3244,6 +3619,7 @@ fn every_refused_row_names_its_refusal_and_ncbi_s_record_fits_it() {
             };
             let err = fs::read(refused.join(&file)).unwrap();
             let out = fs::read(refused.join(format!("{name}.out"))).unwrap_or_default();
+            let out = map_sections(&out, with_losat_command);
             let row = refused_row(program, name);
             assert!(row.fits(&fixtures(program), &out, &err), "{program} {name}");
         }

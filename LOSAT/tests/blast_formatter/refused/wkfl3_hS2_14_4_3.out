@@ -1,0 +1,70 @@
+BLASTP (LOSAT 0.2.0)
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set.
+           6 sequences; 630 total letters
+
+
+
+Query= the query q1
+
+Length=105
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB000021.1 tie w1 zpppppppppppppppppppppppppppppppppppppppppppppp...  204     3e-75
+AB900001.1 extra 1 zppppppppppppppppppppppppppppppppppppppppppppp...  204     3e-75
+AB900002.1 extra 2 zppppppppppppppppppppppppppppppppppppppppppppp...  204     3e-75
+AB900003.1 extra 3 zppppppppppppppppppppppppppppppppppppppppppppp...  204     3e-75
+
+
+
+q1          1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+AB000021.1  1    ............................................................  60
+AB900001.1  1    .....................W......................................  60
+AB900002.1  1    ......................W.....................................  60
+AB900003.1  1    .......................W....................................  60
+
+q1          61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+AB000021.1  61   .............................................  105
+AB900001.1  61   .............................................  105
+AB900002.1  61   .............................................  105
+AB900003.1  61   .............................................  105
+
+
+Lambda      K        H
+   0.319    0.131    0.397 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 8836
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 630
+  Number of sequences in database:  6
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

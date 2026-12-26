@@ -70,7 +70,6 @@ jobs:
         with:
           name: trial
           path: bin
-          path: bin
       - run: |
           chmod +x bin/dev bin/trial
           sha256sum bin/*

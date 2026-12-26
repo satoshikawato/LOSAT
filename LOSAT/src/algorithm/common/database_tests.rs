@@ -1116,7 +1116,7 @@ fn a_pair_of_the_query_that_ends_the_run_is_refused_on_its_description_lines_alo
     let of = |ordinals: [u32; 3]| ordinals.map(|ordinal| (ordinal, &f[ordinal as usize]));
     // The pair (6 and 7) is the second hit in the search's order.
     let next = of([0, 6, 7]);
-    for sort in [(None, None), (Some(0), None), (None, Some(2))] {
+    for sort in [(None, None), (Some(0), None)] {
         for lines in 0..4 {
             let (result, _) = loads_refusal(&next, &[0], sort, lines, &run_ended_in(1, lines));
             assert_eq!(result.is_err(), lines > 1, "{sort:?} {lines}");
@@ -1129,10 +1129,13 @@ fn a_pair_of_the_query_that_ends_the_run_is_refused_on_its_description_lines_alo
         let (result, _) = loads_refusal(&parted, &[0], sort, lines, &run_ended_in(1, lines));
         assert_eq!(result.is_err(), lines > 0, "{lines}");
     }
-    // NCBI sorts the pair of the search's order as one hit, by its total score, so the lines and
-    // the first alignment may be others than LOSAT's: refused whatever the lines.
-    let (result, _) = loads_refusal(&next, &[0], (Some(2), None), 0, &run_ended_in(1, 0));
-    result.unwrap_err();
+    // NCBI sorts the pair of the search's order as one hit, by its total score and with the HSPs
+    // of both, so the lines and the first alignment may be others than LOSAT's: refused whatever
+    // the lines.
+    for sort in [(Some(2), None), (None, Some(2)), (Some(0), Some(1))] {
+        let (result, _) = loads_refusal(&next, &[0], sort, 0, &run_ended_in(1, 0));
+        result.unwrap_err();
+    }
 }
 
 // The report wrote one line, .2's. `-sorthsps 1` begins the next hit, a joined one of .1 and the
@@ -1153,6 +1156,16 @@ fn a_hit_after_the_written_lines_that_begins_with_its_other_subject_is_checked()
     refused((None, Some(1)), 0).unwrap();
     // In the search's order the hit begins with .1.
     refused((None, None), 1).unwrap();
+    // The same where .1 and the ID without a version are two records: NCBI joins them before it
+    // sorts their HSPs, LOSAT refuses them.
+    let apart = subject(None);
+    let hits = [(2u32, &second), (1, &first), (0, &apart)];
+    let (result, _) = loads_refusal(&hits, &[0], (None, Some(1)), 1, &run_ended_in(1, 1));
+    let error = result.unwrap_err().to_string();
+    assert!(
+        error.contains("database sequences 1 and 0 follow each other in the hits of query 2"),
+        "{error}"
+    );
 }
 
 // One subject of each pair: no order joins two of them.

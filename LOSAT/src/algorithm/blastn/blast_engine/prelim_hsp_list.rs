@@ -326,8 +326,9 @@ pub(super) fn x_prelim_extend(
 
 /// The preliminary gapped loop over one list of ungapped hits in score order: the
 /// chunk's on the owner (with the look-ahead helpers, whose scratch
-/// `x_helper_scratch` holds), or one query's (LOSAT_X_QGROUPPAR, no helpers). Returns
-/// the alignments run and the hits the tree held.
+/// `x_helper_scratch` holds; with LOSAT_X_BNUNITS the next piece of them, `x_give_back_hits`),
+/// or one query's (LOSAT_X_QGROUPPAR, no helpers); `first` is the place of its first hit in the
+/// chunk's list (the verbose line). Returns the alignments run and the hits the tree held.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850
 /// Look-ahead for the preliminary loop. When the conditions below do not hold,
@@ -337,6 +338,7 @@ pub(super) fn x_prelim_extend(
 pub(super) fn gapped_score_list(
     gapped: &GappedPrelim<'_>,
     ungapped_hits: &[UngappedHit],
+    first: usize,
     state: GappedListState<'_>,
 ) -> (usize, usize) {
     let &GappedPrelim {
@@ -442,10 +444,10 @@ pub(super) fn gapped_score_list(
                 }
             }
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3886-4090 (no per-HSP logging)
-            if verbose && idx % 100 == 0 {
+            if verbose && (first + idx) % 100 == 0 {
                 crate::report::ostream::diag_line!(
                     "[INFO] Gapped extension: {}/{}",
-                    idx,
+                    first + idx,
                     total_ungapped
                 );
             }
@@ -824,6 +826,41 @@ pub(super) struct GappedDrive<'d> {
     pub(super) gapped_start_time: Option<std::time::Instant>,
 }
 
+/// No NCBI counterpart (EXPERIMENT LOSAT_X_BNUNITS): the initial hits that the gapped loop takes at
+/// a time from a chunk's list (`x_give_back_hits`): 2 MiB of them.
+const X_GAPPED_PIECE: usize = (2 << 20) / size_of::<UngappedHit>();
+
+/// No NCBI counterpart (EXPERIMENT LOSAT_X_BNUNITS): calls `run` on the list `hits` in order, at most
+/// `piece` hits at a time, with the place in the list of the first of them, and gives the memory of
+/// the hits back as they are taken: the list is turned round, so that its next hits are its last
+/// ones, which a buffer of one piece takes, and the list shrinks by them. While a chunk's gapped
+/// loop runs (seconds on a chunk of 5 Mb with a million hits, 40 MB) it so holds what it has still
+/// to read, half of the list on average. A list of one piece is run where it is. The hits are
+/// those of the whole list in its order, so the loop, whose state (the tree, the list it fills)
+/// goes on from piece to piece, does the same.
+pub(super) fn x_give_back_hits(
+    hits: &mut Vec<UngappedHit>,
+    piece: usize,
+    mut run: impl FnMut(&[UngappedHit], usize),
+) {
+    if hits.len() <= piece {
+        run(hits, 0);
+        return;
+    }
+    hits.reverse();
+    let mut taken: Vec<UngappedHit> = Vec::with_capacity(piece);
+    let mut first = 0;
+    while !hits.is_empty() {
+        let left = hits.len().saturating_sub(piece);
+        taken.clear();
+        taken.extend(hits[left..].iter().rev());
+        hits.truncate(left);
+        hits.shrink_to_fit();
+        run(&taken, first);
+        first += taken.len();
+    }
+}
+
 /// The gapped HSP list of one subject chunk, from its initial hits in score order: the gapped loop
 /// (`gapped_score_list`) per query on the pool (LOSAT_X_QGROUPPAR: each query's hits sorted, looped
 /// with a tree and scratch of the task's own and purged; the lists concatenated in query order) or
@@ -838,7 +875,7 @@ pub(super) struct GappedDrive<'d> {
 pub(super) fn gapped_hsp_list(
     gapped: &GappedPrelim<'_>,
     drive: &GappedDrive<'_>,
-    ungapped_hits: &mut [UngappedHit],
+    ungapped_hits: &mut Vec<UngappedHit>,
     state: GappedListState<'_>,
 ) -> Vec<PrelimHit> {
     let &GappedPrelim {
@@ -856,6 +893,7 @@ pub(super) fn gapped_hsp_list(
         parallel_pool,
         timing_ref,
         x_idle,
+        x_units,
         ..
     } = batch;
     let &GappedDrive {
@@ -867,7 +905,7 @@ pub(super) fn gapped_hsp_list(
         interval_tree,
         gap_scratch,
         greedy_align_scratch,
-        x_helper_scratch,
+        mut x_helper_scratch,
         prelim_hits,
     } = state;
     // Debug counters for containment analysis
@@ -918,6 +956,7 @@ pub(super) fn gapped_hsp_list(
                 let dbg = gapped_score_list(
                     gapped,
                     &hits,
+                    0,
                     GappedListState {
                         interval_tree: tree,
                         gap_scratch: gap,
@@ -964,19 +1003,27 @@ pub(super) fn gapped_hsp_list(
             0,                                // s_min
             (s_len + 1) as i32,               // s_max
         );
-        let (calls, skipped) = gapped_score_list(
-            gapped,
-            ungapped_hits,
-            GappedListState {
-                interval_tree,
-                gap_scratch,
-                greedy_align_scratch,
-                x_helper_scratch,
-                prelim_hits,
-            },
-        );
-        dbg_gapped_calls = calls;
-        dbg_containment_skipped = skipped;
+        let mut score_list = |hits: &[UngappedHit], first: usize| {
+            let (calls, skipped) = gapped_score_list(
+                gapped,
+                hits,
+                first,
+                GappedListState {
+                    interval_tree: &mut *interval_tree,
+                    gap_scratch: &mut *gap_scratch,
+                    greedy_align_scratch: &mut *greedy_align_scratch,
+                    x_helper_scratch: x_helper_scratch.as_deref_mut(),
+                    prelim_hits: &mut *prelim_hits,
+                },
+            );
+            dbg_gapped_calls += calls;
+            dbg_containment_skipped += skipped;
+        };
+        if x_units.is_some() {
+            x_give_back_hits(ungapped_hits, X_GAPPED_PIECE, score_list);
+        } else {
+            score_list(ungapped_hits, 0);
+        }
     }
 
     // DEBUG: Log gapped extension stats (the clock is read only when LOSAT_TIMING or `-verbose`

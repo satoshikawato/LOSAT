@@ -395,6 +395,33 @@ impl PartState {
         self.next = 0;
         self.map.clear();
     }
+
+    /// No NCBI counterpart (EXPERIMENT LOSAT_X_BNUNITS): room for the keys of the hits of `seeds`
+    /// more seeds (one hit per seed at most), before they are folded: a long list of keys is
+    /// mapped, as the hits are (`x_push_ungapped`), so that `give_back` returns it to the system.
+    #[inline(always)]
+    fn room_for_keys(&mut self, seeds: usize) {
+        let keys = &mut self.out.hit_keys;
+        if keys.capacity() - keys.len() < seeds && super::super::x_bnunits::on() {
+            crate::utils::x_mapped::x_reserve_mapped(keys, seeds);
+        }
+    }
+
+    /// No NCBI counterpart (EXPERIMENT LOSAT_X_BNUNITS): the partition's hits and their keys freed
+    /// where they are long (`X_MAPPED_FROM` bytes: mapped buffers), once the merge has copied the
+    /// hits into the chunk's list. A chunk of 5 Mb with a million hits left 40 to 70 MB of them in
+    /// each free scratch, the longest list each partition ever had, while the chunk's gapped
+    /// stage and other chunks' stages ran; the short lists of a stage of few hits stay for the
+    /// next one.
+    fn give_back(&mut self) {
+        fn free_long<T>(list: &mut Vec<T>) {
+            if list.capacity() * size_of::<T>() >= crate::utils::x_mapped::X_MAPPED_FROM {
+                *list = Vec::new();
+            }
+        }
+        free_long(&mut self.hits);
+        free_long(&mut self.out.hit_keys);
+    }
 }
 
 /// The seeds of one strip cut by partition: partition p's seeds are `seeds[offs[p]..offs[p +
@@ -517,7 +544,7 @@ impl<'a> FoldScratch<'a> {
 }
 
 /// No NCBI counterpart (scheduling only): the scratch a stage holds (`FoldScratch::take`); its
-/// drop gives the pool's back. A stage that unwinds frees it: its partitions are gone and the
+/// drop gives the pool's back, without the partitions' long lists (`PartState::give_back`). A stage that unwinds frees it: its partitions are gone and the
 /// owner's map may be half written.
 pub(super) struct StageScratch<'a>(FoldScratch<'a>);
 
@@ -538,8 +565,9 @@ impl std::ops::DerefMut for StageScratch<'_> {
 impl Drop for StageScratch<'_> {
     fn drop(&mut self) {
         if let Some(pool) = self.0.pool {
-            let scratch = std::mem::take(self.0.own);
+            let mut scratch = std::mem::take(self.0.own);
             if !std::thread::panicking() {
+                scratch.parts.iter_mut().for_each(PartState::give_back);
                 lock(&pool.0).push(scratch);
             }
         }
@@ -987,6 +1015,7 @@ where
                     st.out.strip = i as u64;
                     let t0 = timed.then(std::time::Instant::now);
                     let pause0 = st.scan_pause_ns;
+                    st.room_for_keys(b - a);
                     fold(st, &strip.seeds[a..b], &strip.pos[a..b]);
                     if let Some(t0) = t0 {
                         st.fold_ns += t0.elapsed().as_nanos() as u64;
@@ -1362,6 +1391,7 @@ where
                     st.out.strip = i as u64;
                     let t0 = timed.then(std::time::Instant::now);
                     let pause0 = st.scan_pause_ns;
+                    st.room_for_keys(seeds.len());
                     fold(st, seeds, pos);
                     if let Some(t0) = t0 {
                         st.fold_ns += t0.elapsed().as_nanos() as u64;

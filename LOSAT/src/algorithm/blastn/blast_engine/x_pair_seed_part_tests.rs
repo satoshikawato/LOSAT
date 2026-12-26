@@ -1698,6 +1698,37 @@ fn the_stages_of_a_batch_share_its_scratches() {
     assert!(free().is_empty(), "the batch has no more stages");
 }
 
+// EXPERIMENT (LOSAT_X_BNUNITS): a stage gives its scratch back to the batch without the partitions'
+// long lists of hits and keys (1 MiB of them or more, `PartState::give_back`); the short ones stay
+// for the next stage.
+#[test]
+fn a_scratch_goes_back_without_its_long_lists() {
+    let folds = PartPool::default();
+    let mut own = PartScratch::default();
+    let mut held = FoldScratch {
+        own: &mut own,
+        pool: Some(&folds),
+    }
+    .take();
+    for hits in [40_000usize, 100] {
+        let mut st = PartState::new();
+        st.room_for_keys(hits * 5);
+        for index in 0..hits {
+            st.hits.push(hit_of(index));
+        }
+        st.out.hit_keys.resize(hits * 5, 0);
+        held.parts.push(st);
+    }
+    drop(held);
+    let free = lock(&folds.0);
+    let kept = |p: usize| {
+        let st = &free[0].parts[p];
+        (st.hits.capacity(), st.out.hit_keys.capacity())
+    };
+    assert_eq!(kept(0), (0, 0), "the long lists");
+    assert!(kept(1).0 >= 100 && kept(1).1 >= 500, "the short lists");
+}
+
 // Stage D2c: the helpers that join a stage while it runs (`Late`, through `run_participants` and
 // `run_strips`), with stand-ins for the scan and fold of a strip.
 #[cfg(all(

@@ -3032,6 +3032,7 @@ fn write_tblastx_outputs(
             &mut *outputs.diagnostics,
             (output_format == report::TblastxOutputFormat::Archive, None),
             &shared_posts,
+            run.args.archive.as_ref(),
         );
         let mut warnings = (warning_lines.is_some()
             || received

@@ -5,7 +5,10 @@
 //! (every format failing the call), in either order, and the later search of the formats of one
 //! batch's scope gives their queries' warnings to their receivers.
 
-use super::support::{search_called, search_refusing, search_refusing_posts, TempFasta};
+use super::support::{
+    assert_later_receivers_as_alone, search_called, search_refusing, search_refusing_posts,
+    TempFasta,
+};
 use crate::api::local_blast::{FormatObserver, HspIndex};
 use crate::report::blast_xml::XmlStats;
 
@@ -316,6 +319,47 @@ fn the_archive_of_the_later_search_posts_as_alone() {
                     String::from_utf8_lossy(&later[1])
                 );
             }
+        }
+    }
+}
+
+// Of a call whose second batch repeats an earlier batch's query (`BATCH_SIZE=1`), the first format
+// of the later search too gives what only its own run writes to its receiver and not to the
+// call's diagnostics, whose lines the caller counts as every format's: here a table's warning of
+// a taxonomy database that is not there, the archive's posts of the replaced bytes of a title,
+// and the queries' result warnings. With the lines of every format's run, each receiver is its
+// format's run alone's text, line by line (line WQA's walk F2, review of PR #2426, L3,
+// 2026-12-26: a third format's same warning came twice).
+#[test]
+fn the_later_search_gives_its_first_formats_own_lines_to_its_receiver() {
+    let test = "the_later_search_gives_its_first_formats_own_lines_to_its_receiver";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    for (program, db, query) in DUP2 {
+        let records = records_of(&format!("tests/db_search/q1c/{query}"));
+        let mut text = b">lcl|dup2 first x\x81y title\n".to_vec();
+        text.extend_from_slice(&records[0].1);
+        text.extend_from_slice(b"\n>lcl|qempty no letters\n>lcl|dup2 second\n");
+        text.extend_from_slice(&records[1].1);
+        text.push(b'\n');
+        let fasta = TempFasta(super::support::temp_path(&format!(
+            "scope_spans_first_own_{program}.fa"
+        )));
+        std::fs::write(&fasta.0, text).expect("the query file");
+        let query = fasta.0.display().to_string();
+        let argv = argv_of(program, db, &query);
+        let (six, seven) = ("6 qseqid ssciname", "7 qseqid ssciname");
+        for (formats, own) in [
+            (["5", six, seven, "11"], &b"axonomy"[..]),
+            (["5", "11", six, "0"], b"Bad char"),
+        ] {
+            let later = assert_later_receivers_as_alone(&argv, &formats);
+            assert!(
+                holds(&later[1], own),
+                "{program} {formats:?}: {}",
+                String::from_utf8_lossy(&later[1])
+            );
         }
     }
 }

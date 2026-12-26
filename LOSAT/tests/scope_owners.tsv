@@ -109,7 +109,7 @@ not-a-site	window.holds	seqdb's volume window's own `holds`	-
 not-a-site	self.holds	a non-owner type's own `holds` (objmgr's annotation ranges)	-
 not-a-site	self.settle	a non-owner type's own `settle` (writedb's output)	-
 not-a-site	of_posts().with_later	the diagnostic posts' own `with_later`	-
-not-a-site	self.with_later	QueryWarnings' own `with_later` (`with_later_lines`: where a format's queries' result warnings go apart from its standard error, line WQA's walk F2)	wqa/walk-fix-laterwarn
+not-a-site	self.with_later	QueryWarnings' own `with_later` (`with_later_lines`: the queries' result warnings that a format writes to its standard error, line WQA's walk F2)	wqa/walk-fix-laterwarn
 not-a-site	self.thrown	a non-owner type's own `thrown` (report's output streams)	-
 not-a-site	sections.thrown	the report sections' own `thrown`	-
 not-a-site	of_formats().of_search	the output formats' own `of_search`	-

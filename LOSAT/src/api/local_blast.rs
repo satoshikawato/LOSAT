@@ -867,12 +867,12 @@ pub(crate) struct LaterReceivers<'s> {
     /// (`ReportFormat::writes_query_warnings`), the queries' result warnings (`Posts::later`,
     /// `QueryWarnings::with_later`).
     pub(crate) own: Option<&'s mut Vec<u8>>,
-    /// The later format writes the queries' result warnings (`own`).
+    /// The later format writes the queries' result warnings (`own`, `later_search_first`).
     pub(crate) query_warnings: bool,
     /// In the later search of a call (`ReportOutputs::later_search`), the receiver of the format
-    /// that writes the search's posts to the diagnostics, which repeat the earlier search's: the
-    /// queries' result warnings that it writes go here (`QueryWarnings::with_later`), and the BLAST
-    /// archive's posts where it is the archive (`QueryWarnings::with_archive_posts`).
+    /// that writes the search's posts to the diagnostics, which repeat the earlier search's: what
+    /// else its reports write goes here and not to the diagnostics (`ReportStderr::Apart`), with
+    /// the queries' result warnings where it writes them (`query_warnings`), as a later format's.
     pub(crate) later_search_first: Option<&'s mut Vec<u8>>,
 }
 
@@ -883,13 +883,16 @@ impl<'s> LaterReceivers<'s> {
     }
 
     /// Where the format's reports write their standard error (`ReportStderr`), the diagnostics
-    /// `diagnostics` of the call, and the receiver of the queries' result warnings that the
-    /// format writes apart from that stream (`QueryWarnings::with_later`): `None` where they go to
-    /// that stream (a later format with a receiver) or nowhere.
+    /// `diagnostics` of the call, and what of the queries' posts kept for the later formats it
+    /// writes to that stream (`QueryWarnings::with_later_lines`).
     ///
     /// `shared_posts` is on while the format writes the search's posts before a query's report
     /// (`QueryWarnings::with_shared_posts`): the lines that the run of every format writes, which
-    /// a copy to the format's receiver leaves out (`ReportStderr::Copied`).
+    /// a format's receiver leaves out (`ReportStderr::Copied`, `ReportStderr::Apart`).
+    ///
+    /// `handle`: the BLAST archive's of the call, which saves what the diagnostics take
+    /// (`report::archive::DiagTee`), and so what goes to a receiver in their place
+    /// (`ReportStderr::Apart`).
     ///
     /// `by_other`: the format's throw answer (`report::db_subject::FormatAnswers`, by index) where
     /// its batches prefetch by the other answer of NCBI's `s_PreFetchSeqs` than the call's first
@@ -900,7 +903,8 @@ impl<'s> LaterReceivers<'s> {
         diagnostics: &'d mut dyn Write,
         (archive, by_other): (bool, Option<usize>),
         shared_posts: &'d std::cell::Cell<bool>,
-    ) -> (ReportStderr<'d>, LaterLines<'d>)
+        handle: Option<&'d crate::report::archive::ArchiveHandle>,
+    ) -> (ReportStderr<'d>, LaterLines)
     where
         's: 'd,
     {
@@ -931,27 +935,29 @@ impl<'s> LaterReceivers<'s> {
             ),
             LaterReceivers {
                 later_search_first: Some(receiver),
+                query_warnings,
                 ..
-            } => match archive {
-                true => (
-                    ReportStderr::Diagnostics(diagnostics),
-                    LaterLines::ArchivePosts(receiver),
-                ),
-                false => (
-                    ReportStderr::Diagnostics(diagnostics),
-                    LaterLines::Receiver(receiver),
-                ),
-            },
+            } => (
+                ReportStderr::Apart {
+                    diagnostics,
+                    receiver,
+                    shared_posts,
+                    handle,
+                },
+                match query_warnings {
+                    true => LaterLines::Results,
+                    false => LaterLines::None,
+                },
+            ),
             _ => (ReportStderr::Diagnostics(diagnostics), LaterLines::None),
         }
     }
 }
 
-/// Where a format's queries' result warnings kept for the formats after the call's first
-/// (`Posts::later`) and the BLAST archive's posts go apart from the format's standard error
-/// (`LaterReceivers::stderr`).
-pub(crate) enum LaterLines<'s> {
-    /// The format writes none of them apart.
+/// What of the queries' posts kept for the formats after the call's first a format writes to its
+/// standard error (`LaterReceivers::stderr`).
+pub(crate) enum LaterLines {
+    /// None.
     None,
     /// To the format's standard error (`ReportStderr::Own`): the queries' result warnings where
     /// the format writes them (`query_warnings`), and where it is not the BLAST archive
@@ -965,10 +971,9 @@ pub(crate) enum LaterLines<'s> {
         reads: bool,
         by_other: Option<usize>,
     },
-    /// The queries' result warnings to this receiver, not to the diagnostics.
-    Receiver(&'s mut Vec<u8>),
-    /// The BLAST archive's posts to this receiver, not to the diagnostics.
-    ArchivePosts(&'s mut Vec<u8>),
+    /// The queries' result warnings alone (`Posts::later`, `QueryWarnings::with_later`): the format
+    /// writes the search's posts and the texts of its own reads itself (`ReportStderr::Apart`).
+    Results,
 }
 
 /// Where a format's reports write their standard error (`LaterReceivers::stderr`).
@@ -985,6 +990,16 @@ pub(crate) enum ReportStderr<'s> {
     },
     /// The format's receiver alone.
     Own(&'s mut Vec<u8>),
+    /// The diagnostics while `shared_posts` is on, else the format's receiver alone: the format
+    /// that writes the search's posts in the later search of a call, whose own lines no other
+    /// format's run writes (line WQA's walk F2, review of PR #2426, L3, 2026-12-26). The archive's
+    /// handle saves them as it saves what the diagnostics take.
+    Apart {
+        diagnostics: &'s mut dyn Write,
+        receiver: &'s mut Vec<u8>,
+        shared_posts: &'s std::cell::Cell<bool>,
+        handle: Option<&'s crate::report::archive::ArchiveHandle>,
+    },
 }
 
 impl Write for ReportStderr<'_> {
@@ -1003,14 +1018,29 @@ impl Write for ReportStderr<'_> {
                 Ok(written)
             }
             ReportStderr::Own(receiver) => receiver.write(buf),
+            ReportStderr::Apart {
+                diagnostics,
+                receiver,
+                shared_posts,
+                handle,
+            } => {
+                if shared_posts.get() {
+                    return diagnostics.write(buf);
+                }
+                receiver.extend_from_slice(buf);
+                if let Some(handle) = handle {
+                    handle.feed(buf);
+                }
+                Ok(buf.len())
+            }
         }
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
         match self {
-            ReportStderr::Diagnostics(diagnostics) | ReportStderr::Copied { diagnostics, .. } => {
-                diagnostics.flush()
-            }
+            ReportStderr::Diagnostics(diagnostics)
+            | ReportStderr::Copied { diagnostics, .. }
+            | ReportStderr::Apart { diagnostics, .. } => diagnostics.flush(),
             ReportStderr::Own(_) => Ok(()),
         }
     }
@@ -1030,9 +1060,10 @@ impl Write for ReportStderr<'_> {
 ///   diagnostics; with the queries' result warnings where its report writes them.
 /// - `later_search_first`: in the later search of a call (`ReportOutputs::later_search`), whose
 ///   formats are all later formats of the call, the format that writes the search's posts to the
-///   diagnostics (`first`): the queries' result warnings that its report writes, or the BLAST
-///   archive's posts where it is the archive (coordinator decision D-42-2 of line WUX,
-///   2026-12-15, Owner-delegated).
+///   diagnostics (`first`): what else its reports write, as `own` (coordinator decision D-42-2 of
+///   line WUX, 2026-12-15, Owner-delegated: the queries' result warnings and the BLAST archive's
+///   posts; the texts of its reads and its writer's lines went to the diagnostics, where the
+///   caller counted them as every format's: line WQA's walk F2, L3, 2026-12-26).
 ///
 /// One meaning for every program and format, the first one included (line WQA's walk F2, plan C',
 /// coordinator decision of 2026-12-24, Owner-delegated): before, a later format's receiver held the
@@ -1055,17 +1086,11 @@ pub(crate) fn later_receivers<'s>(
             copy: Some(place),
             ..LaterReceivers::default()
         },
-        (true, true) => {
-            let report_format = report_format();
-            let receives = match report_format {
-                Some(ReportFormat::ArchiveFormat) => true,
-                report_format => report_format.is_none_or(ReportFormat::writes_query_warnings),
-            };
-            LaterReceivers {
-                later_search_first: receives.then_some(place),
-                ..LaterReceivers::default()
-            }
-        }
+        (true, true) => LaterReceivers {
+            query_warnings: report_format().is_none_or(ReportFormat::writes_query_warnings),
+            later_search_first: Some(place),
+            ..LaterReceivers::default()
+        },
         (false, _) => LaterReceivers {
             query_warnings: report_format().is_none_or(ReportFormat::writes_query_warnings),
             own: Some(place),
@@ -1410,8 +1435,8 @@ pub struct ReportOutputs<'a> {
     /// In the later search of a call whose formats of the two scope spans are searched apart
     /// (`search_spans_apart`), every format is a later format of the call: the formats after its
     /// first as above, and its first writes the search's posts to the diagnostics, which repeat
-    /// the earlier search's, and to its receiver the queries' result warnings that its report
-    /// writes, or the BLAST archive's posts where it is the archive (`later_receivers`).
+    /// the earlier search's, and every other line of its reports to its receiver alone
+    /// (`later_receivers`).
     pub later_warnings: Option<&'a mut [Vec<u8>]>,
     /// Receives the final, sorted hit list with rendered alignments, once per call. It may come
     /// before or after the reports are written (blastp's query blocks hand it over after the

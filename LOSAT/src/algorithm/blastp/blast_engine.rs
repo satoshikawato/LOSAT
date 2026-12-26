@@ -14706,8 +14706,7 @@ fn prefetch_call<'a>(
         gapped_params: &gapped_params,
         phi: phi_call.as_ref(),
     };
-    let (mut query_warning_lines, kept, results_written) =
-        report_prep::query_warning_lines(&prep);
+    let (mut query_warning_lines, kept, results_written) = report_prep::query_warning_lines(&prep);
     // PHI-BLAST's reports (`report_write::write_phi_report`) with each query's messages.
     let phi_messages = phi_call
         .as_ref()
@@ -15911,6 +15910,7 @@ fn report_call(
             &mut *outputs.diagnostics,
             (outfmt == BlastpReport::Archive, by_other),
             &shared_posts,
+            args.archive.as_ref(),
         );
         let mut warnings = (first_lines.is_some()
             || received

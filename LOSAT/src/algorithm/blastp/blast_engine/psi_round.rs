@@ -1241,18 +1241,19 @@ fn write_delta_batch_archive(
         // search of a call its first format's posts go there apart from the diagnostics.
         // The archive writes none of the search's posts here (`LaterReceivers::stderr`).
         let shared_posts = std::cell::Cell::new(false);
-        let (mut stderr, later_lines) = format
+        let (mut stderr, _) = format
             .later_receivers(
                 &mut outputs.later_warnings,
                 format_index,
                 later_search,
                 first_written == Some(format_index),
             )
-            .stderr(&mut *outputs.diagnostics, (true, None), &shared_posts);
-        let posts: &mut dyn std::io::Write = match later_lines {
-            crate::api::local_blast::LaterLines::ArchivePosts(receiver) => receiver,
-            _ => &mut stderr,
-        };
+            .stderr(
+                &mut *outputs.diagnostics,
+                (true, None),
+                &shared_posts,
+                Some(handle),
+            );
         let written = requests.with_batch(batch_slice, first_placement, |request| {
             let batch = crate::report::archive::BatchArchive {
                 request: *request,
@@ -1277,7 +1278,7 @@ fn write_delta_batch_archive(
                 &batch,
                 &mut aligns,
                 &mut writer,
-                &mut *posts,
+                &mut stderr,
             )?;
             writer.flush()?;
             Ok(())
@@ -3983,6 +3984,7 @@ fn write_round_epilogs(
                 &mut *outputs.diagnostics,
                 (super::blastp_is_archive(format.outfmt), None),
                 &shared_posts,
+                args.archive.as_ref(),
             );
         // The format's counts: the run's, with its rounds apart.
         let apart = ends.apart.get(format_index).copied().unwrap_or(0);

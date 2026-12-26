@@ -6110,6 +6110,7 @@ fn post_process_hits_and_write(
                 by_other[format_index],
             ),
             &shared_posts,
+            report.archive,
         );
         // NCBI's posts of each read of a subject's definition line by a table's rows or the
         // pairwise report (`BlastnDatabase::title_decodes`), made where the database has a title that

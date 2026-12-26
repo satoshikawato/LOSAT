@@ -64,22 +64,20 @@ fn later_lines_go_to_a_later_format_s_receiver_alone() {
     }
     drop(warnings);
     assert_eq!(diagnostics, b"Warning: [blastn] reader\n");
-    // A later format whose report stops after the first query: the diagnostics get nothing,
-    // its receiver the first query's line.
-    let (mut diagnostics, mut later) = (Vec::new(), Vec::new());
-    let mut warnings =
-        QueryWarnings::of_posts(&[], None, &mut diagnostics).with_later(&posts, Some(&mut later));
+    // A later format whose report stops after the first query: its standard error, which goes to
+    // its receiver, gets the first query's line.
+    let mut later = Vec::new();
+    let mut warnings = QueryWarnings::of_posts(&[], None, &mut later).with_later(&posts);
     warnings.before_query(0, &mut report).unwrap();
     drop(warnings);
-    assert!(diagnostics.is_empty() && report.is_empty());
+    assert!(report.is_empty());
     assert_eq!(
         later,
         b"Warning: [blastn] Query_1 q: Sequence contains no data \n"
     );
     // One that writes every query's report: both lines, in the order of the queries.
     let mut later = Vec::new();
-    let mut warnings =
-        QueryWarnings::of_posts(&[], None, &mut diagnostics).with_later(&posts, Some(&mut later));
+    let mut warnings = QueryWarnings::of_posts(&[], None, &mut later).with_later(&posts);
     for query in 0..3 {
         warnings.before_query(query, &mut report).unwrap();
     }

@@ -937,6 +937,7 @@ pub(super) fn render(
             &mut *outputs.diagnostics,
             (format_number(format.outfmt) == ARCHIVE_FORMAT, None),
             &shared_posts,
+            archive.map(|render| render.handle),
         );
         let mut warnings = (warning_lines.is_some()
             || received
@@ -1210,6 +1211,7 @@ fn write_mapped_empty_prologs(
                 &mut *outputs.diagnostics,
                 (format_number(format.outfmt) == ARCHIVE_FORMAT, None),
                 &shared_posts,
+                archive.map(|render| render.handle),
             );
         let number = format_number(format.outfmt);
         let report_format = format.report_format();

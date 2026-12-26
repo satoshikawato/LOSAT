@@ -2846,13 +2846,14 @@ fn batch_holder_ids(
 /// The default tabular reports (outfmt 6 and 7 with the `std` fields and a tab), from the final
 /// hit lists; the others are written by `tabular::write_blastp_tabular`. A row where NCBI has no
 /// result (`TabularRows::default_stop`) ends the run with `application`'s refusal, which names
-/// its subject as `stopped` says (`report::tabular::row_stop_end`). A subject for which the scope
-/// of the rows' query finds a query Bioseq (`listed_titles`, `ListedTitles::found_at`; a
-/// `-subject` record's, `subject_seen` by its subject index, line RG-XT item X7-6) shows that
-/// query's `saccver`, as every table does (`tabular::TabularSubjects::values_for`); one for which
-/// the rows' query's batch only loads a holder (`held`, `report_prep::HeldLetters::batch_holder`,
-/// line DBID hlb) shows the holder's: by the pair of the rows' query, or of `held_query` where
-/// that is given (psiblast `-phi_pattern`'s batch whose rows are its first query's, the pairs
+/// its subject as `stopped` says of the row's query and subject (`report::tabular::row_stop_end`).
+/// A subject for which the scope of the rows' query finds a query Bioseq (`listed_titles`,
+/// `ListedTitles::found_at`; a `-subject` record's, `subject_seen` by its subject index, line
+/// RG-XT item X7-6) shows that query's `saccver`, as every table does
+/// (`tabular::TabularSubjects::values_for`); one for which the rows' query's batch only loads a
+/// holder (`held`, `report_prep::HeldLetters::batch_holder`, line DBID hlb) shows the holder's.
+/// The throws (`loads`) and the holders are those of the rows' query, or of `rows_query` where
+/// that is given (psiblast `-phi_pattern`'s batch whose rows are its first query's, the subjects
 /// its query's with letters; line DBID hlb 2c, review rv2c S1).
 fn write_blastp_tabular_hit_lists(
     hit_lists: &[Option<BlastpHitList>],
@@ -2866,7 +2867,7 @@ fn write_blastp_tabular_hit_lists(
         Option<&database::ListedTitles<'_>>,
         crate::report::query_bioseq::FoundFrom<'_>,
     ),
-    (loads, held, held_query): (
+    (loads, held, rows_query): (
         &crate::report::db_subject::HitLoads,
         &report_prep::HeldLetters,
         Option<usize>,
@@ -2881,7 +2882,7 @@ fn write_blastp_tabular_hit_lists(
     iteration: Option<u32>,
     query_other_coding: Option<i32>,
     (stopped, application): (
-        &dyn Fn(usize) -> crate::report::tabular::StoppedSubject,
+        &dyn Fn(usize, usize) -> crate::report::tabular::StoppedSubject,
         &str,
     ),
 ) -> Result<()> {
@@ -2904,7 +2905,7 @@ fn write_blastp_tabular_hit_lists(
             subject_ids,
             subject_accessions,
             Some(&found_at),
-            (loads, held, held_query),
+            (loads, held, rows_query),
             query_batch_skipped,
             hits_found,
             context,
@@ -2926,7 +2927,7 @@ fn write_blastp_tabular_hit_lists(
             subject_ids,
             subject_accessions,
             None,
-            (loads, held, held_query),
+            (loads, held, rows_query),
             query_batch_skipped,
             hits_found,
             context,
@@ -2951,7 +2952,7 @@ fn write_blastp_tabular_hit_lists_with<'f, const HAS_FOUND: bool>(
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     subject_accessions: &[Option<[Arc<[u8]>; 2]>],
     finding: Option<&dyn Fn(usize, usize) -> Option<&'f crate::report::shown_bioseq::FoundBioseq>>,
-    (loads, held, held_query): (
+    (loads, held, rows_query): (
         &crate::report::db_subject::HitLoads,
         &report_prep::HeldLetters,
         Option<usize>,
@@ -2966,7 +2967,7 @@ fn write_blastp_tabular_hit_lists_with<'f, const HAS_FOUND: bool>(
     iteration: Option<u32>,
     query_other_coding: Option<i32>,
     (stopped, application): (
-        &dyn Fn(usize) -> crate::report::tabular::StoppedSubject,
+        &dyn Fn(usize, usize) -> crate::report::tabular::StoppedSubject,
         &str,
     ),
 ) -> Result<()> {
@@ -3019,7 +3020,7 @@ fn write_blastp_tabular_hit_lists_with<'f, const HAS_FOUND: bool>(
                 let held_ids = match found {
                     Some(_) => None,
                     None => hsp_list.hsps.first().and_then(|first| {
-                        let q_idx = held_query.unwrap_or(first.q_idx as usize);
+                        let q_idx = rows_query.unwrap_or(first.q_idx as usize);
                         batch_holder_ids(held, q_idx, first.s_idx as usize)
                     }),
                 };
@@ -3032,12 +3033,17 @@ fn write_blastp_tabular_hit_lists_with<'f, const HAS_FOUND: bool>(
                     .as_ref()
                     .map(|ids| ids.as_ref().map_or(&[][..], |[_, _, version]| &version[..]))
             });
-            // The subject's load throws where the query's batch has its prefetch off
-            // (`report::db_subject::HitLoads`): each row is written as the catch leaves it.
-            let thrown = hsp_list
-                .hsps
-                .first()
-                .is_some_and(|first| loads.thrown(first.s_idx as usize).is_some());
+            // The subject's load throws in the query's report where its batch has its prefetch
+            // off (`report::db_subject::HitLoads::thrown_in`; none where the scope of its batch
+            // finds the subject as a query): each row is written as the catch leaves it.
+            let thrown = hsp_list.hsps.first().is_some_and(|first| {
+                loads
+                    .thrown_in(
+                        rows_query.unwrap_or(first.q_idx as usize),
+                        first.s_idx as usize,
+                    )
+                    .is_some()
+            });
             // The subject's lookups that fail at its rows' `saccver` (`TabularRows::default_stop`):
             // a holder's where its rows show one.
             let failure = match &held_ids {
@@ -3084,7 +3090,7 @@ fn write_blastp_tabular_hit_lists_with<'f, const HAS_FOUND: bool>(
                         writer,
                         &written,
                         stop,
-                        stopped(stop.subject),
+                        stopped(rows_query.unwrap_or(hsp.q_idx as usize), stop.subject),
                         application,
                         || {
                             if let Some(warnings) = warnings.as_deref_mut() {
@@ -3111,7 +3117,7 @@ fn write_blastp_tabular_hit_lists_with<'f, const HAS_FOUND: bool>(
                             };
                             let kept_held = match found {
                                 None if HAS_FOUND => {
-                                    let q_idx = held_query.unwrap_or(hsp.q_idx as usize);
+                                    let q_idx = rows_query.unwrap_or(hsp.q_idx as usize);
                                     batch_holder_ids(held, q_idx, kept)
                                 }
                                 _ => None,
@@ -11180,11 +11186,12 @@ struct BlastpReports<'a> {
 /// `shared::BatchPrefetch::warns_among` of each later call, with its finds: `call_share`).
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct BatchOthers {
-    /// Whether a subject of theirs throws on its id at the prefetch
-    /// (`shared::BatchPrefetch::prefetch_fails_among`): the reports of every call of the batch then
-    /// load what it did not (`shared::BatchPrefetch::loads_one_by_one`). A load that throws on the
-    /// taxonomy database changes no call's loads (it writes no text; each call's own
-    /// `shared::BatchPrefetch` leaves it out too).
+    /// Whether a subject of theirs throws on its id at the prefetch, one that no query of the
+    /// batch's scope takes (`shared::BatchPrefetch::prefetch_fails_in`, `call_share`): the reports
+    /// of every call of the batch then load what it did not
+    /// (`shared::BatchPrefetch::loads_one_by_one`). A load that throws on the taxonomy database
+    /// changes no call's loads (it writes no text; each call's own `shared::BatchPrefetch` leaves
+    /// it out too).
     pub(super) prefetch_fails: bool,
 }
 
@@ -14175,7 +14182,14 @@ fn search_call<'a>(
 ///   subjects that the call's own prefetch reaches, not one that a query of the batch's scope
 ///   takes (NCBI's one scope finds it; line DBID item dlzpdb, fix round 9: rows btd.dl.fa,
 ///   btd.dl.fb, btd.dl.mfa, btd.dl.mfb, where the writer had written the warning of a subject
-///   that only another call reported, found as a query);
+///   that only another call reported, found as a query); asked only with `warning` (false for
+///   the batch's first call, whose own prefetch decides its warning, `psi_round`'s
+///   `shared_prefetch`);
+/// - whether a subject of the call whose lookup throws on its id fails the batch's prefetch, after
+///   which every call's reports load one by one (`ListedTitles::prefetch_fails`, by the same
+///   finds: not one that the batch's scope finds as a query; `BlastpReports::batch_others`; line
+///   DBID dlz-thr-f0, where such a subject found as a query had made the other calls' reports load
+///   one by one);
 /// - with `pass` (`skip`: the ordinal ids taken by a call before, which it takes), the subjects of
 ///   the call's results (`db_subject::CallReads::batch_pass`) that its own prefetch would load from
 ///   `-db` (`ListedTitles::pass_subjects`): not those that the scope finds as a query
@@ -14185,8 +14199,8 @@ fn search_call<'a>(
 ///   that call records once).
 ///
 /// Where the call's reported subjects cannot fail the prefetch (no lookup throws on an id and no
-/// load throws: `ListedTitles::prefetch_may_warn`), its warning is false without being asked, and a
-/// call without `pass` makes no finds.
+/// load throws: `ListedTitles::prefetch_may_warn`), its warning and failure are false without being
+/// asked, and a call without `pass` makes no finds.
 /// The finds read the run's formats (`formats`) as the call's own steps do: a format that fails
 /// alone is left out of the walks that note the finds (`query_bioseq::HeldRefusals`, whose held
 /// errors the call's own step makes again); where a format fails the call, the call's own step
@@ -14199,13 +14213,13 @@ fn call_share(
     (database, xml): (&database::BlastpDatabase, bool),
     (ranges, reports): (&BlastpRanges<'_>, &BlastpReports<'_>),
     formats: &[crate::api::local_blast::FormatOutput<'_>],
-    pass: Option<&mut std::collections::HashSet<u32>>,
-) -> Result<(bool, Vec<crate::report::db_subject::PassSubject>)> {
+    (pass, warning): (Option<&mut std::collections::HashSet<u32>>, bool),
+) -> Result<(bool, bool, Vec<crate::report::db_subject::PassSubject>)> {
     let Some(listed) = searched.listed_subjects.as_ref() else {
-        return Ok((false, Vec::new()));
+        return Ok((false, false, Vec::new()));
     };
     let Some(held) = searched.titles.take() else {
-        return Ok((false, Vec::new()));
+        return Ok((false, false, Vec::new()));
     };
     let mut titles = held.listed(listed, database);
     // Whether the call's reported subjects can fail the batch's prefetch at all
@@ -14215,7 +14229,7 @@ fn call_share(
     let may_warn = titles.prefetch_may_warn(database, &searched.hit_lists, &searched.query_batches);
     if pass.is_none() && !may_warn {
         searched.titles = Some(titles.held());
-        return Ok((false, Vec::new()));
+        return Ok((false, false, Vec::new()));
     }
     let seen = titles.seen_state();
     let hit_lists = &searched.hit_lists;
@@ -14274,14 +14288,21 @@ fn call_share(
         .unwrap_or_default(),
         None => Vec::new(),
     };
-    let warns = if may_warn {
+    let warns = if may_warn && warning {
         titles.prefetch_warns(database, hit_lists, batch_scopes)
     } else {
         Ok(false)
     };
+    // A lookup that throws on its id is one of `may_warn`'s causes: none where it is false.
+    let fails = may_warn
+        && searched.query_batches.iter().any(|batch| {
+            hit_lists
+                .get(batch.searched.clone())
+                .is_some_and(|lists| titles.prefetch_fails(lists, batch.searched.clone()))
+        });
     titles.restore_seen(seen);
     searched.titles = Some(titles.held());
-    Ok((warns?, subjects))
+    Ok((warns?, fails, subjects))
 }
 
 /// The record sets of a call's formats (`CallPrefetch::set_of_format`), by `prefetch_call`: those

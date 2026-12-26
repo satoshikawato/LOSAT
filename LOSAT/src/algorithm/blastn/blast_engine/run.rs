@@ -11446,10 +11446,12 @@ fn run_in_pool(
                 // the texts of the reads of the loads that it did not make (review 1 of line DBID
                 // pf7, H1).
                 let format = database::prefetch_format(&output_formats);
+                // The batch's queries are the run's from `start` (its finds,
+                // `PrefetchQueries::finding` below).
                 let read = database::batches_prefetch(
                     format,
                     (&batch_hit_lists, Some(&titles)),
-                    0,
+                    (0, query_bioseqs.numbered_from(start)),
                     &[],
                     !args.ungapped,
                 )
@@ -12450,7 +12452,7 @@ fn write_reports_untimed(
             database::batches_prefetch(
                 format,
                 (&hit_lists, None),
-                written.queries,
+                (written.queries, Default::default()),
                 results.batches,
                 !args.ungapped,
             )

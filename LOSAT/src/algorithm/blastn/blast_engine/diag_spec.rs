@@ -75,7 +75,9 @@
 //!    `max(L, n)` for `L`: the `n` dead cells here are the first `n` of its chain by rank. A run whose
 //!    reach is at most its `n` passes for every `L` and is not counted in `reach`. A later hit below
 //!    a closed run's levels (a scan that steps back, over soft masks stored out of order) breaks
-//!    the argument: the bucket then has the largest reach, which no length passes.
+//!    the argument: the bucket then has the largest reach, which no length passes. (That test alone
+//!    makes a run's end right; the word's length only keeps a scan that does not step back from
+//!    failing it.)
 //!
 //!    Only the hits that are rejected or insert are looked at. A rejected hit is below a level of
 //!    its bucket, so it ends no run, and an insert of this chunk wrote that level: it needs only

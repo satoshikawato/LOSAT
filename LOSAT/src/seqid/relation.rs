@@ -2748,7 +2748,7 @@ impl<'s> HandlesBefore<'s> {
     }
 
     /// The first record before `below` added with the handle whose form is `form` in `others`.
-    fn other(&self, form: &[u8]) -> Option<usize> {
+    fn other_before(&self, form: &[u8]) -> Option<usize> {
         self.store?
             .other(form)
             .filter(|&record| record < self.below)
@@ -2932,7 +2932,7 @@ impl QueryHandles {
             {
                 false
             }
-            Some(_) if before.other(form).is_some() || self.other(form).is_some() => false,
+            Some(_) if before.other_before(form).is_some() || self.other(form).is_some() => false,
             Some(_) => {
                 self.push_other(item, form);
                 true
@@ -2972,7 +2972,7 @@ impl QueryHandles {
     /// The record of the table of other handles that holds the handle whose form is `form`: of
     /// the entries under the form's key (`others`, then `collided`, in the order added) the one
     /// whose form it is, as a key is only a hash of the form.
-    fn other(&self, form: &[u8]) -> Option<usize> {
+    pub(crate) fn other(&self, form: &[u8]) -> Option<usize> {
         let key = (self.key_of)(form);
         let &first = self.others.get(&key)?;
         std::iter::once(first)
@@ -3041,7 +3041,7 @@ impl QueryHandles {
         {
             return Some(first);
         }
-        before.other(form).or_else(|| self.other(form))
+        before.other_before(form).or_else(|| self.other(form))
     }
 
     /// The record that is first with the handle of `id`, where an earlier record holds the own key
@@ -3056,6 +3056,12 @@ impl QueryHandles {
         query_handle_into(id, &mut form)
             .then(|| self.other(&form))
             .flatten()
+    }
+
+    /// The records of the table of other handles, in order, one of several such handles more than
+    /// once.
+    pub(crate) fn past_another_records(&self) -> impl Iterator<Item = usize> + '_ {
+        self.other_records.iter().map(|other| other.record)
     }
 
     /// How many handles the table of other handles holds: 0 where every record holds the own keys

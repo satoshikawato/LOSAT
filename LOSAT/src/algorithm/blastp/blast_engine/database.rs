@@ -198,6 +198,19 @@ impl BlastpDatabase {
         self.db.restart_header_reads();
     }
 
+    /// Whether the run may have written what `restart_taxonomy` gives back, so that a search again
+    /// after it could write it again: the taxonomy database's texts, the warning of a UTF8String
+    /// header or the posts of a title.
+    pub(super) fn texts_begun(&self) -> bool {
+        self.loads_may_post() || self.db.replaced_titles()
+    }
+
+    /// Whether the database may hold a sequence with the Seq-id `id`: `false` where its lookup of
+    /// the id finds none.
+    pub(super) fn may_hold(&self, id: &crate::seqid::ParsedSeqId) -> bool {
+        (self.db.seqid_lookup()).map_or(true, |lookup| !matches!(lookup.seqid_to_oid(id), Ok(None)))
+    }
+
     /// The OIDs of the database's ordinal ids, which name the reported sequences without
     /// parsed Seq-ids (`gnl|BL_ORD_ID|n`).
     pub(super) fn oid_map(&self) -> crate::seqdb::OidMap<'_> {

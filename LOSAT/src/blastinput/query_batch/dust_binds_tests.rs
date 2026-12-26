@@ -135,8 +135,13 @@ fn a_query_of_one_accession_is_a_repeat_of_the_one_before_that_dust_masks() {
                 repeats.then_some((1, repeat_of(0, 10))).as_slice(),
                 "{first} {second} {span:?}"
             );
-            // The reports take the first query for a sequence of either id.
-            let bound = repeats.then_some(0);
+            // The reports take the first query for a sequence of either id, and a masked one
+            // that is no repeat for its own.
+            let bound = if repeats {
+                Some(0)
+            } else {
+                dusted[1].then_some(1)
+            };
             assert_eq!(scopes.dust_bound((1, 1), &id(second)), bound, "{second}");
         }
     }
@@ -167,7 +172,9 @@ fn a_later_batchs_query_is_a_repeat_of_the_masked_one_whose_id_without_a_name_it
             "{second} {letters}"
         );
         let bare = id("gb|ZZZ91010.1|");
-        assert_eq!(scopes.dust_bound((2, 2), &bare), repeats.then_some(0));
+        // The id without a name is the masked query's, whatever the later one is.
+        let masked = letters == "ACGTAAAACG";
+        assert_eq!(scopes.dust_bound((2, 2), &bare), masked.then_some(0));
         // A scope of one batch forgets the first query.
         let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTN");
         let (counted, refusal) = read(&mut scopes, &batches(second, letters));

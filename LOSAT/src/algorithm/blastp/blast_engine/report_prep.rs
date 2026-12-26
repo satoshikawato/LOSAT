@@ -306,7 +306,14 @@ impl<'a> BatchScopes<'a> {
         if !self.xml || self.in_pssm().is_some() {
             return None;
         }
-        let (records, _, _) = self.batch_input(|_| None);
+        // A part of a run holds its own input records alone (`RunPart`, without a `-query_loc` range).
+        let records = match (
+            self.reports.scope_records,
+            self.reports.all_searched_queries,
+        ) {
+            (None, Some(run)) => run,
+            _ => self.batch_input(|_| None).0,
+        };
         Some(crate::report::query_bioseq::QueryRecordRef::of(
             records.get(item)?,
         ))

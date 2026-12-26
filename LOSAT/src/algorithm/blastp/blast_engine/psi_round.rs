@@ -266,7 +266,6 @@ pub(super) fn search_rounds<'r>(
                 // them: the batches before stay (no find changes the reading of a batch before the
                 // one after its report, `KeptFind`).
                 finds.extend(state.record_hits.take_finds_kept());
-                reader.finds_ahead = false;
                 run = reader.read(
                     &mut args.clone(),
                     (subjects, subject_source.database()),

@@ -827,23 +827,6 @@ pub(crate) struct KeptFind {
     query: usize,
 }
 
-/// The stop of a search of batches read ahead (blastp's, psiblast's one round), before any report
-/// is written: the reports' checks told other finds (`finds`, `KeptFind`) than those that the
-/// batches were read with (`QueryScopes::reads_by`), so the program reads and searches the run
-/// again with them.
-#[derive(Debug)]
-pub(crate) struct ReadAgain {
-    pub(crate) finds: Vec<KeptFind>,
-}
-
-impl std::fmt::Display for ReadAgain {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("LOSAT internal error: a run was not read again with its kept finds")
-    }
-}
-
-impl std::error::Error for ReadAgain {}
-
 /// The records of a query scope before the part that a count adds to (`QueryScope::first`): the
 /// scope that holds them, `None` where the part's records are the scope's first. The questions of
 /// the part ask it of the records numbered below the part's first alone (`QueryScope`).
@@ -2179,9 +2162,6 @@ pub(crate) struct QueryScopes {
     /// Whether the program reads a later batch as the finds of the reports before it have it
     /// (`with_finds_kept`).
     finds_kept: bool,
-    /// Whether the finds kept are those that an earlier search of the run told, which the reports'
-    /// checks tell again (`keep_finds_ahead`).
-    finds_ahead: bool,
     /// Whether a read before the search added every batch (`read_ahead`).
     read_ahead: bool,
     /// Whether the batch's input records already hold the views of `repeats` (`with_batch_repeats`,
@@ -3270,7 +3250,6 @@ impl QueryScopes {
             whole_run: None,
             whole_run_handles: crate::seqid::relation::QueryHandles::default(),
             finds_kept: false,
-            finds_ahead: false,
             read_ahead: false,
             views_applied: false,
             added: 0,
@@ -3414,36 +3393,54 @@ impl QueryScopes {
         }
     }
 
-    /// `keep_finds`; with `ahead` of the finds that a search of every batch told, for a search of
-    /// every batch again: its reports tell the finds of its own (`later_batch_holds`), those kept too, so that
-    /// the program knows whether the batches were read by them (`reads_by`).
-    pub(crate) fn keep_finds_ahead(&mut self, finds: Vec<KeptFind>, ahead: bool) {
-        self.finds_ahead |= ahead;
-        self.keep_finds(finds);
-    }
-
-    /// Whether the finds `told` by the run's reports are those that its batches were read with
-    /// (each may be told by several reports; a handle keeps its first find, as in `keep_finds`).
-    pub(crate) fn reads_by(&self, told: &[KeptFind]) -> bool {
-        let mut first_told = rustc_hash::FxHashMap::default();
-        for find in told {
-            first_told
-                .entry(find.handle.as_slice())
-                .or_insert(find.query);
-        }
-        let kept = &self.adding.kept;
-        kept.len() == first_told.len()
-            && kept
-                .iter()
-                .all(|(handle, query)| first_told.get(handle.as_slice()) == Some(query))
-    }
-
     /// Whether a report of the run may tell a find that a later batch's reading follows
     /// (`find_to_keep`), of the batches added: a query is first with the handle of an own key that
-    /// an earlier query holds by another. Such a run writes no report before its last batch is
-    /// checked where it reads its batches ahead (`ReadAgain`).
+    /// an earlier query holds by another. None under a `-query_loc` range, whose reports write no
+    /// such find.
     pub(crate) fn may_keep_finds(&self) -> bool {
-        self.finds_kept && self.adding.handles.past_another_handle() > 0
+        self.finds_kept
+            && self.reading.query_range.is_none()
+            && self.adding.handles.past_another_handle() > 0
+    }
+
+    /// The first searched query of the first batch after that of the searched query `start` whose
+    /// reading a report from that batch on may still tell (`KeptFind`), of the batches added of
+    /// the input records `records` (no `-query_loc` range): one with a query that is first with
+    /// the handle of an id `id` whose own key a query of an earlier batch holds by another, where
+    /// the scope does not keep the find of `id` and the search may report a sequence of it
+    /// (`reported`).
+    pub(crate) fn reading_told_at(
+        &self,
+        start: usize,
+        records: &[FastaRecord],
+        reported: impl Fn(&crate::seqid::ParsedSeqId) -> bool,
+    ) -> Option<usize> {
+        let after = self.batch_records_of(start)?.end;
+        let holders = self.adding.handles.past_another_records();
+        holders
+            .filter(|&holder| holder >= after)
+            .find_map(|holder| {
+                let batch = self.batch_records_of(holder)?;
+                let ids = &records.get(holder)?.believed()?.ids;
+                let told = ids.iter().any(|id| {
+                    self.adding.handles.first_past_another_handle(id) == Some(holder)
+                        && crate::seqid::relation::OwnKeys::of(id)
+                            .keys()
+                            .iter()
+                            .filter_map(|&key| self.adding.index.first_holder(key))
+                            .any(|first| first < batch.start)
+                        && !self.keeps(id)
+                        && reported(id)
+                });
+                told.then_some(batch.start)
+            })
+    }
+
+    /// Whether a query before the searched query `end` is the first with the handle of one of
+    /// `finds`: it was read before the find that decides how NCBI reads it.
+    pub(crate) fn read_before(&self, end: usize, finds: &[KeptFind]) -> bool {
+        let handles = &self.adding.handles;
+        (finds.iter()).any(|find| handles.other(&find.handle).is_some_and(|item| item < end))
     }
 
     /// The scopes whose refusals name `name` (`blastinput::app::Program::name` of the running
@@ -4008,8 +4005,7 @@ impl QueryScopes {
     /// Whether, of the run's scope, a query of a batch after that of the searched query `first`
     /// is the first that holds the id `id` itself, by its handle, while an earlier query holds
     /// its own key by another handle (`gb|X.1|KCNA`, then `gb|X.1|` for `id` `gb|X.1|`), and the
-    /// scope does not keep the find of `id` yet (`keep_finds`), or keeps it from a search before
-    /// (`keep_finds_ahead`), to be told again: NCBI's scope then finds an earlier
+    /// scope does not keep the find of `id` yet (`keep_finds`): NCBI's scope then finds an earlier
     /// query for `id` where `first`'s report looks it up, and keeps that find when it adds the
     /// later one (`report::query_bioseq::check`). A record that a `-query_loc` range skips counts
     /// too. `false` where the batches keep no starts (`with_batch_starts`), as `batch_of_find` then
@@ -4023,7 +4019,7 @@ impl QueryScopes {
             .first_past_another_handle(id)
             .zip(self.batch_records_of(first))
             .is_some_and(|(holder, batch)| holder >= batch.end)
-            && (self.finds_ahead || !self.keeps(id))
+            && !self.keeps(id)
     }
 
     /// Whether the run's scope keeps the find of the Seq-id `id` (`keep_finds`).
@@ -5502,7 +5498,7 @@ impl QueryReading {
     }
 
     /// How the reading ended, once more, for a program that reads its batches again
-    /// (`ReadAgain`).
+    /// between two of them (`KeptFind`).
     pub(crate) fn again(&self) -> Self {
         match self {
             QueryReading::Records => QueryReading::Records,

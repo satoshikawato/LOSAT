@@ -359,11 +359,10 @@ the WASI imports.
   in `blastp`, `blastn` or `tblastx` a stream 0, 6 or 7 of the same search (below) fails alone where a
   reported sequence has the generated id (`lcl|Query_1`, queries read without `-parse_deflines`) of a query of an
   earlier query batch and that stream would show the query apart from the sequence (a query read with
-  `-parse_deflines` fails no stream so); in the same searches, with queries read with
-  `-parse_deflines`, the run fails where NCBI shows for a reported sequence the record of another sequence that also
-  has its id, that record has the id of a query of an earlier query batch, and LOSAT cannot tell that `-outfmt 5`
-  shows it too; and the run fails where a reported sequence has an id that another sequence of the database also holds
-  and NCBI's lookup gives that other sequence first.
+  `-parse_deflines` fails no stream so); in the same searches of
+  `blastn` and `tblastx`, the run fails where `-outfmt 5` and the other stream show different records for a reported
+  sequence whose id another sequence of the databases also has; and the run fails where a reported sequence has an id
+  that another sequence of the database also holds and NCBI's lookup gives that other sequence first.
 - `-num_descriptions` and `-num_alignments` are accepted (every program; `-max_target_seqs` excludes both, as on
   the command line) and described (§9). NCBI derives the hit list size of a format from them
   (`blast_args.cpp:2894-2973`): format 0 keeps the larger of `-num_descriptions` (500) and `-num_alignments` (250) where

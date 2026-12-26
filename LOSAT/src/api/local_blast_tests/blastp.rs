@@ -2487,6 +2487,7 @@ fn a_formats_receiver_holds_the_lines_of_the_saved_last_pssm() {
     assert!(written > 0, "a receiver holds a line");
 }
 
+// The third row of `outfmt_6_after_8_holds_the_pssm_rows_wrong_magic_text_once`'s comment.
 #[test]
 fn outfmt_6_after_8_holds_the_pssm_rows_six_offset_texts() {
     let test = "outfmt_6_after_8_holds_the_pssm_rows_six_offset_texts";

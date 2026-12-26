@@ -1478,18 +1478,19 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
 /// (`conflicts`), each with the scope's query of the first data source's Bioseq, whose length
 /// NCBI's `catch` gives: their lookup throws `CObjMgrException::eFindConflict` (line RG-F3 item
 /// WKF-L3, cells `H8`, `H10` of WKFL3-17c13 and 17c14, `PB` of review 8 M-1, NCBI BLAST+ 2.17.0
-/// rc 0, each twice); and the handles that object 1's query locations resolved to the
-/// database's sequence (`database`), which no query Bioseq answers after it: NCBI's scope
-/// resolves a handle once (rows `l5_ps3_13` to `l5_ps3_16`, NCBI BLAST+ 2.17.0 rc 0: the `Hit`s
+/// rc 0, each twice); and the handles that the scope resolved to a sequence that is no query
+/// Bioseq (`elsewhere`: the database's, by object 1's query locations, or a `-subject` Bioseq,
+/// by any lookup), which no query Bioseq answers after it: NCBI's scope resolves a handle once (rows `l5_ps3_13` to `l5_ps3_16`, NCBI BLAST+ 2.17.0 rc 0: the `Hit`s
 /// of the database's `sp|P0E1A2.1|` are the database's, not the PSSM query Bioseq's that holds
-/// its Seq-id).
+/// its Seq-id; rows `wkfl3_ds2_*`: object 2's query shows the `-subject` Bioseq that object 1's
+/// prefetch gave its Seq-id).
 // NCBI reference (598d8ae6): c++/include/objmgr/impl/scope_info.hpp:569-572
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1769-1784, 1813-1826
 #[derive(Default)]
 pub(super) struct QueryBinds {
     pub(super) bound: Vec<(ScopeHandle, usize)>,
     pub(super) conflicts: Vec<(ScopeHandle, usize)>,
-    pub(super) database: Vec<ScopeHandle>,
+    pub(super) elsewhere: Vec<ScopeHandle>,
 }
 
 /// What the document's one scope gives the lookup of a handle ([`QueryBinds::answer`]).
@@ -1499,18 +1500,18 @@ enum BindAnswer {
     Bound(usize),
     /// The query of the first data source's Bioseq: the lookup conflicts.
     Conflict(usize),
-    /// The database's sequence, which object 1's query location resolved: none of the queries.
-    Database,
+    /// The database's sequence or a `-subject` Bioseq: none of the query Bioseqs.
+    Elsewhere,
 }
 
 impl QueryBinds {
     /// What the lookup of `id` gives at the level of the document's one scope (after object 1's
     /// data source): the Bioseq bound to the handle of `id`, else the first data source's
-    /// Bioseq where the lookup conflicts, else the database's sequence where object 1's query
-    /// location resolved the handle to it; the key of `id` is made only where the scope bound,
-    /// found a conflict or resolved to the database some handle.
+    /// Bioseq where the lookup conflicts, else none of them where the scope resolved the handle
+    /// to another sequence; the key of `id` is made only where the scope keeps one of these for
+    /// some handle.
     fn answer(&self, id: &ParsedSeqId) -> Option<BindAnswer> {
-        if self.bound.is_empty() && self.conflicts.is_empty() && self.database.is_empty() {
+        if self.bound.is_empty() && self.conflicts.is_empty() && self.elsewhere.is_empty() {
             return None;
         }
         let key = ScopeHandle::of(id)?;
@@ -1519,7 +1520,11 @@ impl QueryBinds {
         };
         (of(&self.bound).map(BindAnswer::Bound))
             .or_else(|| of(&self.conflicts).map(BindAnswer::Conflict))
-            .or_else(|| self.database.contains(&key).then_some(BindAnswer::Database))
+            .or_else(|| {
+                self.elsewhere
+                    .contains(&key)
+                    .then_some(BindAnswer::Elsewhere)
+            })
     }
 
     /// The query whose length the `catch` of a conflicting lookup of `id` gives, if its lookup
@@ -1527,7 +1532,7 @@ impl QueryBinds {
     fn conflict(&self, id: &ParsedSeqId) -> Option<usize> {
         match self.answer(id)? {
             BindAnswer::Conflict(at) => Some(at),
-            BindAnswer::Bound(_) | BindAnswer::Database => None,
+            BindAnswer::Bound(_) | BindAnswer::Elsewhere => None,
         }
     }
 }
@@ -2025,9 +2030,9 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// object 1's query `gb||AB12` by a weak match, not object 2's own `prf||AB12`. Each level is
     /// one data source's own lookup (`source_holding`). A bound handle answers after object 1's
     /// data source as it would before it: each bind is the answer of a lookup that asked object
-    /// 1's data source first, which holds the same Bioseqs from object 1 on. A handle that object
-    /// 1's query location resolved to the database's sequence finds none of the queries
-    /// ([`BindAnswer::Database`]).
+    /// 1's data source first, which holds the same Bioseqs from object 1 on. A handle that
+    /// the scope resolved to another sequence finds none of the queries
+    /// ([`BindAnswer::Elsewhere`]).
     fn query_bioseqs_holding(
         &self,
         own: &OwnKeys,
@@ -2039,7 +2044,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         }
         match self.query_binds.answer(id) {
             Some(BindAnswer::Bound(at) | BindAnswer::Conflict(at)) => Some(Finds::One(at)),
-            Some(BindAnswer::Database) => None,
+            Some(BindAnswer::Elsewhere) => None,
             None => self.source_holding(QueryDataSource::Queries, own, id, blockers),
         }
     }
@@ -6207,40 +6212,88 @@ struct ScopeHeld<'h, 'r> {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:482-487
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1115-1126, 3280-3330
-/// The answers that XML2/JSON's one scope keeps for the handles of the `-subject` Bioseqs across
-/// objects (`Document::subject_kept`; NCBI formats every object in one scope and adds the
-/// `-subject` Bioseqs again before each object 2..N): of each object's lookups before its held
-/// tail ([`Self::keep_from`]), a lookup that found two copies ([`SubjectMiss::Conflict`])
-/// resolving nothing; an object 2..N starts from them ([`SubjectScope::seed`]). The rows of the
-/// held tail are looked up at its flush, after the next object's re-add and prefetch
-/// ([`PrefetchAligns::held`]).
+/// The one map of the handles that XML2/JSON's one scope has resolved, each with what it is
+/// bound to ([`KeptAnswer`]), across objects (NCBI formats every object in one scope): a handle
+/// keeps the first answer found, whichever data source gave it, and a data source added later
+/// makes only the unresolved handles look up again (`x_ClearCacheOnNewDS`). So a lookup that
+/// found nothing or two copies ([`SubjectMiss::Conflict`]) keeps nothing. Line RG-F3 item WKF-L3,
+/// rows `wkfl3_ds1_*` to `wkfl3_ds4_*` and `wkfl3_ds7_*` (NCBI BLAST+ 2.17.0 rc 0, twice).
+///
+/// One target is missing here: a database's sequence. NCBI's scope also keeps a handle that the
+/// database answered; LOSAT keeps that only of object 1's query locations
+/// (`structured::ScopeIds::obj1_located`), so in a run with a database a later object's query
+/// Bioseq of such a Seq-id is still shown as itself.
 #[derive(Default)]
 pub(super) struct KeptAnswers {
-    answers: FxHashMap<ScopeHandle, ScopeAnswer>,
+    answers: FxHashMap<ScopeHandle, KeptAnswer>,
+}
+
+/// What a handle of [`KeptAnswers`] is bound to.
+enum KeptAnswer {
+    /// A query Bioseq of an object 2..N: its position in `structured::EarlierStore`.
+    Query(usize),
+    /// The `-subject` Bioseqs' answer (never none found or a conflict).
+    Subjects(ScopeAnswer),
 }
 
 impl KeptAnswers {
-    /// Whether the scope keeps the handle `key`.
+    /// Whether the scope has resolved the handle `key`.
     pub(super) fn contains(&self, key: &ScopeHandle) -> bool {
         self.answers.contains_key(key)
     }
 
-    /// The kept handles `keys`, of answers that a test does not read (none found).
-    #[cfg(test)]
-    pub(super) fn of_keys(keys: impl IntoIterator<Item = ScopeHandle>) -> Self {
-        KeptAnswers {
-            answers: keys.into_iter().map(|key| (key, Ok(None))).collect(),
+    /// Whether the `-subject` Bioseqs answered the handle `key`.
+    pub(super) fn of_subjects(&self, key: &ScopeHandle) -> bool {
+        matches!(self.answers.get(key), Some(KeptAnswer::Subjects(_)))
+    }
+
+    /// Whether no handle is resolved.
+    pub(super) fn is_empty(&self) -> bool {
+        self.answers.is_empty()
+    }
+
+    /// The position of the query Bioseq that the handle `key` is bound to, if to one.
+    pub(super) fn query(&self, key: &ScopeHandle) -> Option<usize> {
+        match self.answers.get(key)? {
+            KeptAnswer::Query(at) => Some(*at),
+            KeptAnswer::Subjects(_) => None,
+        }
+    }
+
+    /// The `-subject` Bioseq (position) that the handle `key` is bound to, if to one: the first
+    /// added of an [`SubjectMiss::UntitledTie`]; none of several that NCBI picks by memory
+    /// addresses.
+    pub(super) fn subject(&self, key: &ScopeHandle) -> Option<usize> {
+        match self.answers.get(key)? {
+            KeptAnswer::Subjects(
+                Ok(Some(Finds::One(at))) | Err(SubjectMiss::UntitledTie { first: at, .. }),
+            ) => Some(*at),
+            _ => None,
+        }
+    }
+
+    /// Binds the handle `key`, if unresolved, to the query Bioseq at the position `at`.
+    pub(super) fn bind_query(&mut self, key: ScopeHandle, at: usize) {
+        self.answers.entry(key).or_insert(KeptAnswer::Query(at));
+    }
+
+    /// Keeps `answer`, a lookup of the `-subject` Bioseqs, for the handle `key`, if unresolved;
+    /// nothing where the lookup found none or two copies.
+    pub(super) fn keep(&mut self, key: &ScopeHandle, answer: &ScopeAnswer) {
+        if !matches!(answer, Ok(None) | Err(SubjectMiss::Conflict { .. })) {
+            (self.answers.entry(key.clone()))
+                .or_insert_with(|| KeptAnswer::Subjects(answer.clone()));
         }
     }
 
     /// Keeps the answers of the lookups of the object's scope `scope` before its result set
-    /// `set` ([`SubjectScope::replay`]: the prefetch's are turn 0), but a conflict's.
+    /// `set` ([`SubjectScope::replay`]: the prefetch's are turn 0; [`Self::keep`]). The rows of
+    /// an object's held tail are looked up at its flush, after the next object's re-add and
+    /// prefetch ([`PrefetchAligns::held`]).
     pub(super) fn keep_from(&mut self, scope: &SubjectScope, set: usize) {
         for (key, (answer, turn)) in scope.looked.resolved() {
-            if *turn as usize <= set && !matches!(answer, Err(SubjectMiss::Conflict { .. })) {
-                self.answers
-                    .entry(key.clone())
-                    .or_insert_with(|| answer.clone());
+            if *turn as usize <= set {
+                self.keep(key, answer);
             }
         }
     }
@@ -6699,6 +6752,10 @@ impl SubjectScope {
     fn seed(&mut self, kept: &KeptAnswers) {
         self.readded = true;
         for (key, answer) in &kept.answers {
+            // A query Bioseq's handle: the query data source answers it (`QueryBinds`).
+            let KeptAnswer::Subjects(answer) = answer else {
+                continue;
+            };
             let at = self.looked.handle_of_key(&key.0);
             self.looked.states[at].resolved = Some((answer.clone(), 0));
         }

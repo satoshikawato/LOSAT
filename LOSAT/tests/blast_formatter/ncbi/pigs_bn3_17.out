@@ -1,0 +1,4 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:Query_1	LN:213
+@PG	ID:0	VN:2.17.0+	CL:@BLAST_FORMATTER@ -archive in/pig_bn3.asn -outfmt 17 	PN:blastn
+AAA:zz	0	Query_1	1	255	60M234H	*	0	0	*	*	AS:i:120	EV:f:1.25786e-28	NM:i:0	PI:f:100.00	BS:f:109.488

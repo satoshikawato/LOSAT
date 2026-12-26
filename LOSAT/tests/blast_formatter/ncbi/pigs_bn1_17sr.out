@@ -1,0 +1,8 @@
+@HD	VN:1.2	GO:query
+@SQ	SN:AAA:zz	LN:294
+@PG	ID:0	VN:2.17.0+	CL:@BLAST_FORMATTER@ -archive in/pig_bn1.asn -outfmt 17 SR 	PN:blastn
+Query_1	0	AAA:zz	1	255	153M	*	0	0	*	*	AS:i:306	EV:f:2.88294e-79	NM:i:0	PI:f:100.00	BS:f:277.202
+Query_1	0	AAA:zz	142	255	16M137H	*	0	0	*	*	AS:i:32	EV:f:6.80402e-05	NM:i:0	PI:f:100.00	BS:f:30.1402
+Query_1	0	AAA:zz	281	255	139H14M	*	0	0	*	*	AS:i:28	EV:f:0.000828899	NM:i:0	PI:f:100.00	BS:f:26.5335
+Query_1	0	AAA:zz	1	255	141H12M	*	0	0	*	*	AS:i:24	EV:f:0.0100981	NM:i:0	PI:f:100.00	BS:f:22.9267
+Query_1	0	AAA:zz	283	255	12M141H	*	0	0	*	*	AS:i:24	EV:f:0.0100981	NM:i:0	PI:f:100.00	BS:f:22.9267

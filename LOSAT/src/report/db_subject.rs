@@ -6088,11 +6088,22 @@ impl ParsedSubject {
     pub fn lookup_throws(&self) -> Option<crate::ncbi_exception::NcbiException> {
         match &self.resolution.found {
             Some(FoundInstead::Failed(failure)) => failure.exception(),
-            Some(FoundInstead::ThrowsOnId(exception)) => Some(exception.clone()),
+            Some(FoundInstead::ThrowsOnId(_)) => self.throws_on_id().cloned(),
             _ if self.bioseq_load_throws() => Some(crate::ncbi_exception::NcbiException::new(
                 crate::seqdb::GET_BIOSEQ_SITE,
                 crate::seqdb::NO_TARGET_IN_HEADERS.as_bytes(),
             )),
+            _ => None,
+        }
+    }
+
+    /// The exception of a lookup that throws on the id itself (`FoundInstead::ThrowsOnId`),
+    /// borrowed: [`Self::lookup_throws`]'s answer for such an id, and the whole answer for a
+    /// subject that no Bioseq holds and no file fails (blast_formatter's
+    /// `SubjectSource::load_throws`).
+    pub(crate) fn throws_on_id(&self) -> Option<&crate::ncbi_exception::NcbiException> {
+        match &self.resolution.found {
+            Some(FoundInstead::ThrowsOnId(exception)) => Some(exception),
             _ => None,
         }
     }
@@ -11061,6 +11072,19 @@ fn held_hits<'p>(
 }
 
 impl HitLoads {
+    /// The loads of a report whose subjects `thrown` (by key, with the exception) throw where the
+    /// report loads them, every other subject loaded: blast_formatter's subjects whose lookup in
+    /// the database throws on the id (`blast_formatter::tabular::SubjectSource::load_throws`),
+    /// which its writers load one by one after the failed prefetch.
+    pub fn of_throws(
+        thrown: impl IntoIterator<Item = (usize, crate::ncbi_exception::NcbiException)>,
+    ) -> Self {
+        Self {
+            throws: thrown.into_iter().collect(),
+            ..Self::default()
+        }
+    }
+
     /// The loads of the query reports `reports`, in the order of the reports: whether the
     /// query's batch has its prefetch off, so that its report loads each subject where it reaches
     /// it (`one_by_one`, `common::database::BatchPrefetch::loads_one_by_one`), and the subject key

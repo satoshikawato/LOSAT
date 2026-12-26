@@ -19,8 +19,8 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use super::archive::{
-    cerr_line, check_queries, invalid_archive, post_line, prune_seqalign_len, psi_round,
-    stop_error, Output,
+    cerr_line, check_queries, invalid_archive, is_serial_exception, post_line, prune_seqalign_len,
+    psi_round, stop_error, Output,
 };
 use super::formatter_options::FormatterOptions;
 use super::pairwise::{covered_program, UNCOVERED_PROGRAM};
@@ -1023,7 +1023,8 @@ impl Document {
         // an object without a database that no Bioseq of it holds (`ScopeBioseqs::holds_none`;
         // NCBI's offline bytes, also where it asks a server first) and those that a database
         // lacks and NCBI asks no server for (`SubjectSource::NoBioseq`). The `Hit` of each is the
-        // `catch`'s (`SubjectNames::of_unloaded`), named after the object's subjects.
+        // `catch`'s (`SubjectNames::of_unloaded`; `of_lookup_throw` where the database's lookup
+        // throws on the id, `SubjectSource::load_throws`), named after the object's subjects.
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:710-719
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2366-2372, 2394-2413
         // Each block's query is the sequence that NCBI's scope gives, at its result set's turn
@@ -1041,9 +1042,10 @@ impl Document {
         };
         let mut lookups = QueryLookups::new();
         let mut blocks: Vec<usize> = Vec::with_capacity(sets.len());
-        // The FASTA ids of the hits' subjects that no Bioseq holds, in the order first seen, and
+        // The FASTA ids of the hits' subjects that no Bioseq holds, in the order first seen, with
+        // the exception that each load of the subject throws (`SubjectSource::load_throws`), and
         // each one's place among them.
-        let mut unscoped: Vec<Vec<u8>> = Vec::new();
+        let mut unscoped: Vec<(Vec<u8>, Option<crate::ncbi_exception::NcbiException>)> = Vec::new();
         let mut unscoped_at: rustc_hash::FxHashMap<Vec<u8>, usize> =
             rustc_hash::FxHashMap::default();
         let formats = inputs.formats();
@@ -1069,6 +1071,9 @@ impl Document {
             })
             .map_err(stop_error)?;
             let mut groups: Vec<HitGroup<'_, HitSubject>> = Vec::new();
+            // Whether a hit before ended the query's report: XML2 and JSON leave it at the load of
+            // a subject whose lookup throws, and read none of the hits after it.
+            let mut left = false;
             let mut prev_id: Option<&ParsedSeqId> = None;
             for (&align, &(sid, new_subject)) in all[..kept].iter().zip(&subject_ids) {
                 let Some(sid) = sid else {
@@ -1103,6 +1108,8 @@ impl Document {
                 } else {
                     let source = if unheld(sid)? {
                         None
+                    } else if left {
+                        Some(subjects.index_unread(&inputs, &scope, sid)?)
                     } else {
                         // The hit's report reads its subject's Bioseq.
                         let source = subjects.index_of(&inputs, &scope, sid)?;
@@ -1110,6 +1117,7 @@ impl Document {
                             &subjects.sources[source],
                             SubjectRead::Extracts(&scope),
                         );
+                        left = is_xml2 && subjects.sources[source].load_throws().is_some();
                         Some(source)
                     };
                     let subject = if let Some(source) =
@@ -1119,9 +1127,11 @@ impl Document {
                     } else {
                         let mut fasta_id = Vec::new();
                         crate::seqid::label::fasta(sid, &mut fasta_id);
+                        let throws =
+                            source.and_then(|at| subjects.sources[at].load_throws().cloned());
                         let next = unscoped.len();
                         let at = *unscoped_at.entry(fasta_id).or_insert_with_key(|fasta_id| {
-                            unscoped.push(fasta_id.clone());
+                            unscoped.push((fasta_id.clone(), throws));
                             next
                         });
                         HitSubject::Unscoped(at)
@@ -1219,10 +1229,17 @@ impl Document {
         )?;
         // NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:71-85
         // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:405-417
         // The ids that no Bioseq holds: XML2's and JSON's `len` is `sequence::GetLength` of the
-        // id, `kInvalidSeqPos` as NCBI's `int`.
-        for fasta_id in unscoped {
-            subject_names.push(SubjectNames::of_unloaded(fasta_id));
+        // id, `kInvalidSeqPos` as NCBI's `int`. Of an id whose lookup in the database throws on
+        // the id itself (`SubjectSource::thrown`), the load throws in its place: outfmt 5 writes
+        // the `catch`'s `Hit`, XML2 and JSON leave the query's report there
+        // (`SubjectNames::of_lookup_throw`; NCBI BLAST+ 2.17.0, line DBID pig-bf-throws).
+        for (fasta_id, throws) in unscoped {
+            subject_names.push(match throws {
+                Some(exception) => SubjectNames::of_lookup_throw(fasta_id, exception),
+                None => SubjectNames::of_unloaded(fasta_id),
+            });
             subject_lengths.push(-1);
         }
 
@@ -1467,7 +1484,7 @@ impl Document {
             let serial_end = doc_posts
                 .ends_run
                 .as_deref()
-                .is_some_and(|e| e.is_class("CSerialException"));
+                .is_some_and(is_serial_exception);
             if let Some(post) = caught {
                 hit_posts.caught(post);
             }
@@ -1562,7 +1579,7 @@ impl Document {
             let serial_end = doc_posts
                 .ends_run
                 .as_deref()
-                .is_some_and(|e| e.is_class("CSerialException"));
+                .is_some_and(is_serial_exception);
             let mut hit_posts = HitPosts::default();
             if let Some(post) = caught {
                 hit_posts.caught(post);
@@ -1594,7 +1611,7 @@ impl Document {
         let serial_end = doc_posts
             .ends_run
             .as_deref()
-            .is_some_and(|e| e.is_class("CSerialException"));
+            .is_some_and(is_serial_exception);
         let mut hit_posts = HitPosts::default();
         if let Some(post) = caught {
             if let Some(rest) = doc_posts.place_caught(post) {
@@ -1885,7 +1902,7 @@ fn flush_held_iters(
     let serial_end = doc_posts
         .ends_run
         .as_deref()
-        .is_some_and(|e| e.is_class("CSerialException"));
+        .is_some_and(is_serial_exception);
     let mut hit_posts = HitPosts::default();
     if let Some(post) = caught {
         if let Some(rest) = doc_posts.place_caught(post) {
@@ -2010,7 +2027,7 @@ fn write_held(
     let serial_end = doc_posts
         .ends_run
         .as_deref()
-        .is_some_and(|e| e.is_class("CSerialException"));
+        .is_some_and(is_serial_exception);
     if let Some(post) = caught {
         hit_posts.caught(post);
     }
@@ -2129,7 +2146,10 @@ fn build_subject_names(
             SubjectSource::NoBioseq(subject) => {
                 let mut fasta_id = Vec::new();
                 crate::seqid::label::fasta(subject.alignment_id(), &mut fasta_id);
-                names_out.push(SubjectNames::of_unloaded(fasta_id));
+                names_out.push(match subject.lookup_throws() {
+                    Some(exception) => SubjectNames::of_lookup_throw(fasta_id, exception),
+                    None => SubjectNames::of_unloaded(fasta_id),
+                });
                 lengths_out.push(-1);
             }
         }
@@ -2907,8 +2927,10 @@ fn flush_prolog(bytes: &[u8], output: &mut Output<'_>, diag: &mut Diag) -> Resul
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:517-524
 /// Writes `report`, a query's report or the document's end, with its posts `hit_posts`
 /// (`Output::write_structured`). The exception of a 13 or 14 side file that ends the run
-/// (`DocumentPosts::ends_run`), a `CSerialException` (`serial_end`), leaves NCBI's formatting loop
-/// through its `catch` of serial exceptions: `Invalid input format for BLAST Archive.`, exit
+/// (`DocumentPosts::ends_run`), a serial exception (`serial_end`, `archive::is_serial_exception`:
+/// `CSerialException` and its subclasses, such as the `CInvalidChoiceSelection` of a subject
+/// whose lookup throws on its id), leaves NCBI's formatting loop through its `catch` of serial
+/// exceptions: `Invalid input format for BLAST Archive.`, exit
 /// status 1. A failure of the stream is the stream's (`Output::end_object`).
 fn flush_hit_posts(
     report: &[u8],

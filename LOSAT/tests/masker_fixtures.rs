@@ -1186,7 +1186,59 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "Attempt to access NULL pointer",
         losat_err: "at the sacc or saccver of its row",
     },
-    // The same archive at -outfmt 0 and 3 with -show_gis (item 6h, review R-6H-1 H-4): the description
+    // A Seq-align subject whose lookup in the database throws on the id itself (gnl|PIG|abc, a
+    // general id of a string tag), at -outfmt 6 (line DBID pig-bf-throws): NCBI's prefetch warns,
+    // its scope gets no Bioseq, and it stops with the same null-pointer exception at the first
+    // row's subject accession, after the row's first field.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pig_rps_6",
+        kind: "FailedLookup",
+        ncbi_status: 255,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "whose lookup in the database throws on the id itself",
+    },
+    // The same with the prefetch off (`PRE_FETCH_SEQS_LIMIT=0`): no warning before it.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "piglim_rps_0_6",
+        kind: "FailedLookup",
+        ncbi_status: 255,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "whose lookup in the database throws on the id itself",
+    },
+    // Such a subject at -outfmt 0 with -show_gis: its description line prints a GI that NCBI never
+    // sets, as that of a subject that nothing holds (`r_bn_subjlcl_gis0`).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigo_aaa_qm_0_gis",
+        kind: "Undecided",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "of a subject Seq-id whose lookup in the database throws on the id itself",
+    },
+    // An object after one with such a subject, where the database sequences that NCBI's prefetch
+    // loaded before the throw decide what it does (review 2 S1): NCBI posts the bad bytes of a
+    // definition line in the wrong place only where such a sequence was read.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_dl_6e",
+        kind: "NotCovered",
+        ncbi_status: 1,
+        ncbi_err: "Bad char [0xC3] in string",
+        losat_err: "the database sequences that NCBI BLAST+'s prefetch loads before the throw",
+    },
+    // The same where the object's subject has a second id of such a sequence: NCBI's data loader
+    // gives the sequence for it only if it was loaded (here it was not: a second warning).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pigl_ids_6e",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Warning: Error pre-fetching sequence data\nWarning: Error pre-fetching sequence data",
+        losat_err: "data loader gives that sequence for the id only if it was loaded",
+    },
+    // The archive of `r_bn_subjlcl_6` at -outfmt 0 and 3 with -show_gis (item 6h, review R-6H-1 H-4): the description
     // line of that subject prints a GI that NCBI never sets (blastn: both runs agree here; blastp,
     // tblastn and tblastx archives differ from run to run).
     RefusedRow {

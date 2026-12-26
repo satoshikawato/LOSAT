@@ -1444,6 +1444,72 @@ fn an_archive_record_writes_the_scores_that_its_seq_align_has() {
     assert_eq!(&fields[11..], ["EV:f:0.001", "NM:i:0"]);
 }
 
+/// Subject 1 (`Throws`) whose Bioseq handle throws; the others load.
+struct SecondThrows;
+
+impl SamLetters for SecondThrows {
+    fn letters(&mut self, _: SamRow, _: usize, _: usize, _: usize, _: &mut Vec<u8>) -> Result<()> {
+        Ok(())
+    }
+
+    fn handle_throws(&mut self, index: usize) -> Option<anyhow::Error> {
+        (index == 1).then(|| anyhow::anyhow!("handle"))
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:131-142, 179-211
+// A subject whose Bioseq handle throws ends the query at its first record in the formatter's
+// order (sorted in the default mode, the Seq-aligns' with `SR`): the records before it stay, and
+// it is not listed in `@SQ` where it is the reference; the query is, also with no record.
+#[test]
+fn a_subject_whose_handle_throws_ends_the_query_at_its_record_in_order() {
+    let at = |start: i64| PairDenseg::new(&[start, 0], [10], [Strand::Plus, Strand::Plus], [1, 1]);
+    let (first, second, third) = (at(0), at(10), at(20));
+    let run = |spec: &str, aligns: &[(usize, &PairDenseg)]| {
+        let aligns: Vec<SamAlign<'_>> = aligns
+            .iter()
+            .map(|&(subject, dense_seg)| SamAlign {
+                subject,
+                dense_seg,
+                scores: archive_scores(),
+                sort_evalue: Some(2.5e-7),
+            })
+            .collect();
+        let mut document = SamDocument::new(SamSpec::parse(spec), "2.17.0+", None);
+        let error = document
+            .query_aligns(
+                &query_seq(0, "Query_1"),
+                &[subject_seq(0, "Loads"), subject_seq(1, "Throws")],
+                &aligns,
+                &mut SecondThrows,
+            )
+            .unwrap_err();
+        assert_eq!(error.to_string(), "handle");
+        let mut out = Vec::new();
+        document.finish(&mut out).unwrap();
+        String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .filter(|line| !line.starts_with("@HD") && !line.starts_with("@PG"))
+            .map(|line| line.split('\t').take(4).collect::<Vec<_>>().join(" "))
+            .collect::<Vec<_>>()
+    };
+    let aligns = [(0, &third), (1, &second), (0, &first)];
+    // Sorted: `first`, then the throw at `second`; `third` is not reached.
+    assert_eq!(
+        run("", &aligns),
+        ["@SQ SN:Query_1 LN:60", "Loads 0 Query_1 1"]
+    );
+    // As the Seq-aligns come: `third`, then the throw; the subject that throws is not listed.
+    assert_eq!(
+        run("SR", &aligns),
+        ["@SQ SN:Loads LN:100", "Query_1 0 Loads 1"]
+    );
+    // The first record throws: the query alone is listed, or nothing is written.
+    assert_eq!(run("", &aligns[1..2]), ["@SQ SN:Query_1 LN:60"]);
+    assert_eq!(run("SR", &aligns[1..2]), Vec::<String>::new());
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1430
 // The default mode's sort reads the e-values (`GetAlnScores`) of two records of the same start;
 // where one of them has none NCBI's comparator throws: nothing is added (`Ok(false)`). Records

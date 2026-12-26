@@ -291,7 +291,8 @@ fn x_table_plan(
     let tables = x_codon_tables(db_gencode)?;
     let ncbi2na = x_subject_ncbi2na(subject)?;
     let frames = XFrames::of(subject.len());
-    let mut buffers = x_plan_buffers(own, &frames);
+    // A long subject's frames have their own size, as every new one of this translation.
+    let mut buffers = x_plan_buffers(own, &frames, |length| vec![0; length]);
     x_generate_frames(&ncbi2na, tables, &frames, buffers.parts(&frames));
     if mask_lowercase && subject.iter().any(u8::is_ascii_lowercase) {
         let negative_first_length = frames.negative_first_length();
@@ -433,8 +434,13 @@ pub(super) fn x_kept_residues() -> usize {
 /// The buffers of a plan of `frames`, whose bytes the caller writes, every one of them
 /// (`XPlanBuffers::parts`). A plan for one use (`own`) takes those this thread kept, their bytes not
 /// cleared; a plan a search keeps has new ones. Up to `X_JOINED_BYTES` the frames share one buffer,
-/// a new one of their own size as NCBI's `malloc` gives; beyond, each has its own (`x_frame_buffer`).
-fn x_plan_buffers(own: bool, frames: &XFrames) -> XPlanBuffers {
+/// a new one of their own size as NCBI's `malloc` gives; beyond, each has its own, which
+/// `long_frame` gives for its length (`x_frame_buffer` for a packed subject's).
+fn x_plan_buffers(
+    own: bool,
+    frames: &XFrames,
+    long_frame: impl Fn(usize) -> Vec<u8>,
+) -> XPlanBuffers {
     let mut buffers = if own {
         X_KEPT_BUFFERS.take()
     } else {
@@ -444,7 +450,7 @@ fn x_plan_buffers(own: bool, frames: &XFrames) -> XPlanBuffers {
     let residues = &mut buffers.residues;
     if length > X_JOINED_BYTES {
         residues.clear();
-        let frames = frames.iter().map(|frame| x_frame_buffer(frame.aa_len + 2));
+        let frames = frames.iter().map(|frame| long_frame(frame.aa_len + 2));
         buffers.long.extend(frames);
         return buffers;
     }
@@ -457,8 +463,8 @@ fn x_plan_buffers(own: bool, frames: &XFrames) -> XPlanBuffers {
     buffers
 }
 
-/// The buffer of a frame of `length` bytes of a long subject: a new one of `x_frame_capacity`. While
-/// a `-db` stream is open, a frame of `X_MAPPED_FRAME` bytes or more is an idle buffer of
+/// The buffer of a frame of `length` bytes of a long packed subject: a new one of `x_frame_capacity`.
+/// While a `-db` stream is open, a frame of `X_MAPPED_FRAME` bytes or more is an idle buffer of
 /// `utils::x_mapped::X_BYTES` that touched at most twice its bytes, if it holds one (its pages
 /// resident).
 fn x_frame_buffer(length: usize) -> Vec<u8> {
@@ -853,7 +859,7 @@ fn x_bytes_plan(
 ) -> Result<XSubjectPlan> {
     let tables = x_codon_tables(db_gencode)?;
     let frames = XFrames::of(length);
-    let mut buffers = x_plan_buffers(own, &frames);
+    let mut buffers = x_plan_buffers(own, &frames, x_frame_buffer);
     x_packed_frames_with(
         packed,
         length,
@@ -953,7 +959,7 @@ pub(super) fn x_packed_lean_plan(
     x_codon_tables(db_gencode)?;
     let frames = XFrames::of(store.len());
     // Made for one use always (`x_units_translate`): the thread's list, no residues.
-    let mut buffers = x_plan_buffers(true, &XFrames::default());
+    let mut buffers = x_plan_buffers(true, &XFrames::default(), x_frame_buffer);
     buffers.set_unmasked_units(&frames);
     super::x_subject_store::x_count_packed_plan();
     if x_stats() {

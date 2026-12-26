@@ -295,7 +295,8 @@ fn x_compressed_word_length(table: &XCompressedLookup) -> i32 {
 // NCBI writes the six frames of a subject one after another into one buffer of about two bytes per
 // base, `frame_offsets` telling where each starts.
 /// One translated frame of a subject plan: its residues and a sentinel at both ends are
-/// `aa_len + 2` bytes, in the plan's one buffer from `start` on (`XSubjectPlan::aa_seq`).
+/// `aa_len + 2` bytes, in the plan's one buffer from `start` on, or a buffer of their own in the plan
+/// of a long subject (`XPlanBuffers::long`; `XSubjectPlan::aa_seq` reads either).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct XFrame {
     pub frame: i8,
@@ -305,7 +306,7 @@ pub(super) struct XFrame {
 }
 
 impl XFrame {
-    /// The frame's bytes of the plan's buffer.
+    /// The frame's bytes in the one buffer of a plan (`XPlanBuffers::residues`).
     pub(super) fn bytes(&self) -> std::ops::Range<usize> {
         self.start..self.start + self.aa_len + 2
     }

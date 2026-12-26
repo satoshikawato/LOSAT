@@ -836,7 +836,7 @@ fn c5_the_kept_buffers_are_bounded() {
     // The plan of a subject of `length` bases made and dropped: where its joined residues were.
     let next = |length| {
         let frames = XFrames::of(length);
-        let mut buffers = x_plan_buffers(true, &frames);
+        let mut buffers = x_plan_buffers(true, &frames, x_frame_buffer);
         assert_eq!(x_kept_residues(), 0, "the thread's one set is in use");
         let joined = frames.residue_bytes() <= X_JOINED_BYTES;
         assert_eq!(buffers.long.len(), if joined { 0 } else { frames.len() });
@@ -859,25 +859,33 @@ fn c5_the_kept_buffers_are_bounded() {
     assert!(bytes(longest) <= X_JOINED_BYTES && bytes(longest + 1) > X_JOINED_BYTES);
     let first = next(longest);
     assert_eq!(x_kept_residues(), bytes(longest));
-    for length in [300, 0, longest + 1, 2_000_000, longest] {
+    // A long plan right after a short one, and one whose frames are mapped (1 MiB or more).
+    for length in [300, longest + 1, 0, 3_200_000, longest] {
         assert_eq!(next(length), first, "{length} bases");
         assert_eq!(x_kept_residues(), bytes(longest));
     }
-    let mut listed = x_plan_buffers(true, &XFrames::of(300));
+    let mut listed = x_plan_buffers(true, &XFrames::of(300), x_frame_buffer);
     listed
         .units
         .reserve_exact(X_JOINED_BYTES / size_of::<XUnit>() + 1);
     x_drop_buffers(listed, true);
     assert_eq!(x_kept_residues(), bytes(longest));
-    let units = x_plan_buffers(true, &XFrames::of(300)).units;
+    let units = x_plan_buffers(true, &XFrames::of(300), x_frame_buffer).units;
     assert_eq!(units.capacity(), 0, "a longer list of units is freed");
     for length in [300, longest, longest + 1] {
-        let own_size = x_plan_buffers(false, &XFrames::of(length));
+        let own_size = x_plan_buffers(false, &XFrames::of(length), x_frame_buffer);
         let capacity =
             own_size.residues.capacity() + own_size.long.iter().map(Vec::capacity).sum::<usize>();
         assert_eq!(capacity, bytes(length));
         x_drop_buffers(own_size, false);
         assert_eq!(x_kept_residues(), 0, "a kept plan's buffers are freed");
+    }
+    // The frames of a plan made from letters have their own size, however long.
+    let letters = b"ACGTTGCA".repeat(400_000);
+    let plan = x_table_plan(&letters, 1, false, false).expect("genetic code 1");
+    assert_eq!(plan.buffers.long.len(), 6);
+    for frame in &plan.buffers.long {
+        assert!(frame.len() >= X_MAPPED_FRAME && frame.capacity() == frame.len());
     }
 }
 

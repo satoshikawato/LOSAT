@@ -69,14 +69,14 @@ presence, or are the same handle; the rows run them with `-parse_deflines` again
   `gi|77|gb|KCW99999.1|KCNA`, `gi|78|gb|KCW99999.1|KCNB`, `gi|77|gb|KCW99999.1|KCNB`. The last record of each
   repeats record 1: the reader looks up its Seq-loc id alone, the gi, whatever record holds its other id.
 - Added 2026-12-27 (reviews RVPPOC and RVPPOE), the letters of the `gb|KCW91010.1|` and `lcl|kcb0` records of
-  `../x76/kcp.fa` and `kcn.fa`: `subapart` (`qp_subapart.faa`) `gb|X.1|KCNA` with those of `kcb0`, then `gb|X.1|`
-  with its own; `subdisp` (`qp_subdisp.faa`, `qn_subdisp.fna`) the same ids with the letters exchanged, against
-  `sgi.faa` and `sgi.fna` (`gi|5|gb|X.1|`, `lcl|kcb0`); `giname` (`qp_giname.faa`, `qn_giname.fna`)
-  `gi|77|gb|X.1|NMA`, `gi|77|gb|X.1|`, one title and the same letters; `handrep` (`qn_handrep.fna`) `gb|X.1|KCNA`,
-  `emb|X.1|`, `emb|X.1|` (all, letters 1 to 300 and 31 to 240); `types` (`qp_types.faa`) `gb|X.1|` (60 letters),
-  `gb|X.1|KCNB`, `emb|X.1|`. With `KCW99999.1`: `dusttwo` (`qn_dusttwo.fna`) `gb|X.1|KCNC`, the masked letters of
-  `dustlate`'s record 2, and `gb|X.1|KCNA`, those of its record 1 with thirty `AT` from letter 121; `dustrange`
-  (`qn_dustrange.fna`) the records of `dustlate`.
+  `../x76/kcp.fa` and `kcn.fa`: `subapart` (`qp_subapart.faa`) `gb|X.1|KCNA` with those of `kcb0`, then `gb|X.1|` with
+  its own; `subdisp` (`qp_subdisp.faa`) the same ids with the letters exchanged, against `sgi.faa` (`gi|5|gb|X.1|`,
+  `lcl|kcb0`); `giname` (`qp_giname.faa`, `qn_giname.fna`) `gi|77|gb|X.1|NMA`, `gi|77|gb|X.1|`, one title and the same
+  letters; `handrep` (`qn_handrep.fna`) `gb|X.1|KCNA`, `emb|X.1|`, `emb|X.1|` (all, letters 1 to 300 and 31 to 240);
+  `types` (`qp_types.faa`) `gb|X.1|` and `gb|X.1|KCNB` with 60 and 120 random letters (Python
+  `random.Random(20261227)`), `emb|X.1|` with its own. With `KCW99999.1`: `dusttwo` (`qn_dusttwo.fna`) `gb|X.1|KCNC`,
+  the masked letters of `dustlate`'s record 2, and `gb|X.1|KCNA`, those of its record 1 with thirty `AT` from letter
+  121; `dustrange` (`qn_dustrange.fna`) the records of `dustlate`.
 - `s.faa`, `s.fna`: `lcl|s_kcb9` and `lcl|s_kcw`, the letters of `kcb9` and `KCW91010.1`.
 
 NCBI BLAST+ 2.17.0 reads record 2 as a Bioseq of its own (its own letters) in every shape (without letters that

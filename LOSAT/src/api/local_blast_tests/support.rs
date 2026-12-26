@@ -636,7 +636,8 @@ fn search_grouped(
         .collect();
     let groups = match numbers {
         Some(numbers) => {
-            crate::api::run::search_groups(&call_command(&typed_argv(argv), None, false), &numbers)
+            let command = call_command(&typed_argv(argv), None, false);
+            crate::api::run::search_groups(&command, &numbers, None)
         }
         // A value that does not parse fails the call's one search.
         None => vec![(0..formats.len()).collect()],

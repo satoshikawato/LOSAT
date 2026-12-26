@@ -1127,6 +1127,95 @@ fn makeblastdb_reads_a_bzip2_file_cut_short_as_makeblastdb_does() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:792-836
+// NCBI reference (598d8ae6): c++/src/util/compress/api/streambuf.cpp:377-441
+// The test of the format reads makeblastdb's calls of libbzip2 (16 KiB of output), of which a
+// failing one gives no byte: a damaged file whose fault lies in the first call "does NOT appear to
+// be FASTA", one whose fault comes after it gets no such warning; both fail the build. makeblastdb
+// 2.17.0, 2026-12-27 (line RL4, item compressed-cut-gz-bz2), exit status 6 in all three; LOSAT's
+// refusal has its own words and exit status 1.
+#[test]
+fn makeblastdb_reads_damaged_bzip2_data_in_the_format_test_as_makeblastdb_does() {
+    let dir = temp_path("makedb_bzip2_damaged", "dir");
+    fs::create_dir_all(&dir).unwrap();
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/compressed");
+    for (fixture, at, warned) in [
+        // The first block's CRC, met after its 8,415 bytes.
+        ("one_block.fa.bz2", 11, true),
+        // The first block's magic number.
+        ("cut_blocks.fa.bz2", 5, true),
+        // The first block's CRC, met after its 98,146 bytes.
+        ("cut_blocks.fa.bz2", 11, false),
+    ] {
+        let mut bytes = fs::read(fixtures.join(fixture)).unwrap();
+        bytes[at] ^= 0x10;
+        fs::write(dir.join("damaged.fa.bz2"), bytes).unwrap();
+        let run = clean_losat_command()
+            .current_dir(&dir)
+            .args(["makeblastdb", "-dbtype", "nucl", "-in", "damaged.fa.bz2"])
+            .output()
+            .expect("run makeblastdb");
+        let stderr = String::from_utf8_lossy(&run.stderr).into_owned();
+        assert_eq!(run.status.code(), Some(1), "{fixture} {at}: {stderr}");
+        assert_eq!(
+            stderr.contains("Input file damaged.fa.bz2 does NOT appear to be FASTA"),
+            warned,
+            "{fixture} {at}: {stderr}"
+        );
+        assert!(
+            stderr.contains("'damaged.fa.bz2' is named .bz2 but is not bzip2 data"),
+            "{fixture} {at}: {stderr}"
+        );
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// LOSAT: the build goes on from what the format test inflated of the first file and opens each
+// later one again (`writedb::makeblastdb::verify_input_files`): each file is read whole, once,
+// also one named twice.
+#[test]
+fn makeblastdb_reads_several_compressed_files_as_the_plain_ones() {
+    let dir = temp_path("makedb_compressed_several", "dir");
+    fs::create_dir_all(&dir).unwrap();
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/compressed");
+    for name in ["one_block", "cut_blocks"] {
+        let compressed = fs::read(fixtures.join(format!("{name}.fa.bz2"))).unwrap();
+        let mut plain = Vec::new();
+        std::io::Read::read_to_end(
+            &mut bzip2::read::BzDecoder::new(&compressed[..]),
+            &mut plain,
+        )
+        .unwrap();
+        fs::write(dir.join(format!("{name}.fa.bz2")), compressed).unwrap();
+        fs::write(dir.join(format!("{name}.fa")), plain).unwrap();
+    }
+    let build = |input: &str, out: &str| {
+        let run = clean_losat_command()
+            .current_dir(&dir)
+            .args(["makeblastdb", "-dbtype", "nucl", "-title", "t"])
+            .args(["-in", input, "-out", out])
+            .output()
+            .expect("run makeblastdb");
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "{input}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        (
+            run.stderr,
+            ["nsq", "nhr"].map(|suffix| fs::read(dir.join(format!("{out}.{suffix}"))).unwrap()),
+        )
+    };
+    assert!(
+        build(
+            "cut_blocks.fa.bz2 one_block.fa.bz2 cut_blocks.fa.bz2",
+            "db_bz2"
+        ) == build("cut_blocks.fa one_block.fa cut_blocks.fa", "db_plain")
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:140-152
 // NCBI reads the queries one batch at a time: a reader error in a later batch comes after
 // the reports of the batches before, without the epilog (oracle BI b_q_b2_bad_7), and in

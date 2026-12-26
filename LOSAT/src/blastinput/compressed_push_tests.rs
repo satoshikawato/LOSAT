@@ -511,6 +511,24 @@ fn read_by(compression: Compression, bytes: &[u8], size: usize) -> Vec<u8> {
     }
 }
 
+/// The bytes of `Compression::inflater` stepped over pieces of `piece` bytes into an output of
+/// `size` bytes.
+fn stepped(compression: Compression, bytes: &[u8], piece: usize, size: usize) -> Vec<u8> {
+    let mut inflater = compression.inflater();
+    let (mut plain, mut out, mut at) = (Vec::new(), vec![0; size], 0);
+    loop {
+        let end = bytes.len().min(at + piece);
+        let progress = inflater
+            .step(&bytes[at..end], at == bytes.len(), &mut out)
+            .unwrap();
+        at += progress.taken;
+        plain.extend_from_slice(&out[..progress.written]);
+        if progress.ended {
+            return plain;
+        }
+    }
+}
+
 /// The plain bytes of a bzip2 fixture, by bzip2's own reader (the reference of the cut files).
 fn bzip2_plain(compressed: &[u8]) -> Vec<u8> {
     let mut plain = Vec::new();
@@ -575,10 +593,19 @@ fn bzip2_files_cut_short_give_what_makeblastdb_reads() {
                 stream.len(),
                 before.len()
             );
-            // Buffers below a call's room take its output in parts (`Bzip2Streams::room`).
+            // Buffers below a call's room take its output in parts, and pieces that end inside a
+            // read give its input in parts (`Bzip2Call`).
             for size in [100, 8_192, 16_383, 16_384] {
                 let read = read_by(Compression::Bzip2, &file, size);
                 assert!(read == expected, "{what}, by {size}: {}", read.len());
+            }
+            for (piece, size) in [(1, 16_384), (7, 100), (2_032, 8_192), (5_000, 16_383)] {
+                let read = stepped(Compression::Bzip2, &file, piece, size);
+                assert!(
+                    read == expected,
+                    "{what}, pieces of {piece} by {size}: {}",
+                    read.len()
+                );
             }
             assert_eq!(checked(Compression::Bzip2, &file), Ok(expected), "{what}");
         }

@@ -3,8 +3,8 @@
 LOSAT writes the output of NCBI BLAST+ 2.17.0, apart from [listed differences](differences.md), usually in less time and with less memory:
 
 - Across 126 searches at 16 threads, LOSAT's median speedup over BLAST+ was 3.1×, with medians by mode from 1.6× (`blastn-short`) to 16× (`blastn`).
-- Its median peak memory in those searches was 22% (1/4.6) of BLAST+'s.
-- LOSAT was slower in one of them and used more memory in two ([details](#many-searches-one-mode-at-a-time)).
+- Its median memory in those searches was 22% (1/4.6) of BLAST+'s by peak memory and 66% (1/1.5) by private memory (without mapped files).
+- LOSAT was slower in one of them and used more peak memory in two, or more private memory in 34 ([details](#many-searches-one-mode-at-a-time)).
 - The output is the same at every `-num_threads`, and LOSAT also uses all threads in `-subject` searches, which BLAST+ runs on one.
 - On `core_nt` (319 GB, `megablast`), LOSAT peaked at 393 MiB and BLAST+ at 245 GiB, nearly all of it mapped database pages.
 
@@ -16,7 +16,7 @@ LOSAT v0.2.0 (`6739af03d`), BLAST+ 2.17.0 and NCBI `rpsbproc` 0.5.1 ran on a Lin
 
 Speedup is BLAST+'s time divided by LOSAT's: above `1×`, LOSAT is faster. Peak memory is the largest resident memory, given as LOSAT's share of BLAST+'s.
 
-BLAST+ maps database files into memory, so its peak memory includes database pages the system can drop and read again. In a "warm" run the database was already in the file cache; in a "cold" run it was read from disk. Values are medians: 3 runs for the standard searches, 1 to 3 elsewhere. "Same output" means the same bytes apart from the version line. In the figures, both programs searched `-db` databases, except Figure 2 (each tool decides) and [Figure 6](from-losat-v0-1.md) (LOSAT used `-subject`).
+BLAST+ maps database files into memory, so its peak memory includes database pages the system can drop and read again. Private memory (`RssAnon`), which the system cannot drop, is plotted directly in Figures 3 and 7. In a "warm" run the database was already in the file cache; in a "cold" run it was read from disk. Values are medians: 3 runs for the standard searches, 1 to 3 elsewhere. "Same output" means the same bytes apart from the version line. In the figures, both programs searched `-db` databases, except Figure 2 (each tool decides) and [Figure 6](from-losat-v0-1.md) (LOSAT used `-subject`).
 
 ## Speed and memory by program
 
@@ -56,7 +56,7 @@ At 16 threads, LOSAT was 1.5× (`psiblast`) to 85× (`tblastn`) faster in them. 
 
 ## Many searches, one mode at a time
 
-Figure 1 shows how much the gain varies: one search per mode can be far from the mode's median (`tblastn`: 85× against 7.6×; `blastn`: 2.4× against 16×). Across all 126 searches, the median speedup was 3.1× and the largest 178× (`tblastn`, 20 proteins vs GRCh38). LOSAT was slower in one: `rpstblastn`, a single 300-kb genome segment vs CDD (0.6×). It used more memory in two, both vs Swiss-Prot: `blastp`, 10,000 proteins (153%), and `blastp-fast`, 23,879 proteins (301%).
+Figure 1 shows how much the gain varies: one search per mode can be far from the mode's median (`tblastn`: 85× against 7.6×; `blastn`: 2.4× against 16×). Across all 126 searches, the median speedup was 3.1× and the largest 178× (`tblastn`, 20 proteins vs GRCh38). LOSAT was slower in one: `rpstblastn`, a single 300-kb genome segment vs CDD (0.6×). By peak memory it used more in two, both vs Swiss-Prot: `blastp`, 10,000 proteins (153%), and `blastp-fast`, 23,879 proteins (301%); by private memory it was above BLAST+ in 34 of the 126 searches (213% and 469% in those two).
 
 LOSAT's output was the same as BLAST+'s in every search of the figure. Left out are one search that BLAST+ had not finished after 12.4 hours (LOSAT: 62.0 s) and four `-subject` searches, which BLAST+ runs on one thread. In one of these, `tblastx` with genetic code 4, LOSAT used 571 against BLAST+'s 279 MiB at 16 threads and the outputs differ on purpose, because BLAST+ translates `-subject` sequences with code 1 ([Differences](differences.md#a-local--subject-search-of-tblastx-and-tblastn-uses--db_gencode)).
 
@@ -120,7 +120,14 @@ With 16 threads instead of 1, LOSAT ran 11× (`psiblast`) to 16× (`megablast`) 
 
 Memory grows with the size of the query batch, the size of a database volume and `-num_threads`. A `-subject` search, which BLAST+ runs on one thread, can use more memory in LOSAT: `tblastx` of three 1.9-Mb genomes used 571 against BLAST+'s 279 MiB at 16 threads (build `6739af03d`), others above 64 threads ([Threads with `-subject`](differences.md#threads-with--subject)). When memory runs out, a LOSAT search aborts, where BLAST+ ends with exit status `4` ([Differences](differences.md#a-write-that-fails-a-closed-pipe-memory)). Then lower `-num_threads` or split the query file.
 
-In `megablast`, `blastp` and `blastx`, LOSAT's memory grows little with the database (Figure 3**a**). From 1/128 of `ref_prok_rep_genomes` to all of it, 133× as much data, its `megablast` peak grew 1.6×; BLAST+'s, with its mapped pages, grew 60×. The number of queries matters more (Figure 3**b**): `megablast` needed 28.5 MiB for 1,000 reads and 750 MiB for 10,000,000; `blastp` 17.0 MiB for 10 proteins and 2.0 GiB for 10,000, more than BLAST+'s 1.3 GiB. LOSAT's output was BLAST+'s in every search of Figure 3. With 20 proteins, `tblastn` needed 19.0 MiB on *E. coli* and 1.2 GiB on GRCh38.
+In `megablast`, `blastp` and `blastx`, private memory grows little with the database (Figure 3**a**). From 1/128 of `ref_prok_rep_genomes` to all of it, 133× as much data, LOSAT's `megablast` private memory grew 1.6× (218 to 343 MiB) and BLAST+'s grew 1.4× (189 to 261 MiB; its peak RSS, with mapped pages, grew 60×). The number of queries matters more (Figure 3**b**): in `megablast`, private memory rose from 24.3 MiB for 1,000 reads to 743 MiB for 10,000,000 (BLAST+: 37.1 MiB to 8.5 GiB); in `blastp`, LOSAT's rose from 10.3 MiB for 10 proteins to 2.0 GiB for 10,000, passing BLAST+'s 20.3 MiB to 972 MiB (213% of BLAST+'s at 10,000 proteins). LOSAT's output was BLAST+'s in every search of Figure 3. With 20 proteins, `tblastn` needed 13.9 MiB of private memory on *E. coli* and 1.1 GiB on GRCh38 (BLAST+: 18.6 MiB and 5.4 GiB).
+
+Under a hard Linux memory limit with no swap (Figure 7), LOSAT kept 16 threads in `megablast` on 1M and 10M reads down to 0.5 and 1 GiB and in `tblastn` on the zebrafish genome down to 0.5 GiB; BLAST+ had to drop threads or split the query into ten parts there, making LOSAT 2.0× to 20× faster, and could not finish 1M reads at 0.5 GiB with the settings tried. Against large mapped databases (`ref_prok_rep_genomes`, `core_nt`) both programs kept 16 threads with LOSAT 2.3× to 3.2× faster, while on GRCh38 `tblastn` LOSAT could not finish at 0.5 GiB with the settings tried and dropped to 4 threads at 1 GiB (where BLAST+ needed 2 threads). With many protein queries (`blastp-fast`, 23,879 proteins against Swiss-Prot), BLAST+ finished at 1 and 2 GiB at 16 threads, whereas LOSAT could not finish at 1 GiB with the settings tried and, at 2 GiB, was stopped at 2 to 16 threads and did not finish within 20 min at 1 thread ([Under a memory limit](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/benchmarks/v0.2.0/README.md#7-under-a-memory-limit-figure-7)).
+
+<img class="figure-for-light" src="images/fig7_memory_limit.png" alt="Wall time of LOSAT and BLAST+ under hard memory limits in seven searches, and private memory at 1×, 10× and 100× queries" width="100%">
+<img class="figure-for-dark" src="images/fig7_memory_limit_dark.png" alt="Wall time of LOSAT and BLAST+ under hard memory limits in seven searches, and private memory at 1×, 10× and 100× queries" width="100%">
+
+**Figure 7.** Wall time under a hard memory limit (**a**–**g**) and private memory as query count grows (**h**) for LOSAT `6739af03d` (orange, filled) and BLAST+ 2.17.0 (grey, open, dashed), on log scales. In **a**–**g**, each point is the fastest setting that finished (16 threads on the whole query unless marked otherwise: "8 thr" is threads, "10 parts" is the query split into ten parts run one after the other, "none" is no limit); lines join tested limits that finished. A cross (×) in the bottom band marks a limit where every setting tried was stopped by the memory limit; an arrow (↑) marks one where the remaining setting did not finish within the time cap ("> 20 min"). **h**, Peak private memory (`RssAnon`) of the warm 16-thread runs from Figure 3**b** at 1×, 10× and 100× queries (1× = 100,000 reads in `megablast`, 100 proteins in `blastp`).
 
 ## LOSAT or a faster aligner
 

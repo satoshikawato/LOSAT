@@ -2802,7 +2802,6 @@ impl<'a> BatchTake<'a> {
         )?;
         self.write_request(diagnostics, queries, queries_before)?;
         if let Some(stop) = stop {
-            self.write_failed_search_start(diagnostics)?;
             return Err(stop.error);
         }
         // NCBI's set-up error of the batch that its delivery found (`Delivered::setup_error`),
@@ -2814,7 +2813,6 @@ impl<'a> BatchTake<'a> {
                 self.delivered.has_setup_error.set(false);
             }
             if let Some(error) = error {
-                self.write_failed_search_start(diagnostics)?;
                 return Err(error);
             }
         }
@@ -2841,10 +2839,9 @@ impl<'a> BatchTake<'a> {
         Ok(posts.write(diagnostics, self.archive)?)
     }
 
-    /// Before the error of a batch that its take or its search fails: the lines of the alias
-    /// files' id lists where the search made its first request of OIDs before the error
-    /// (`search::search_core`, `reader_batch::set_up_error`;
-    /// `common::database::failed_search_posts`).
+    /// Before the error of a batch that its search fails: the lines of the alias files' id lists
+    /// where the search made its first request of OIDs before the error (`search::search_core`;
+    /// `common::database::failed_search_posts`). A batch that its take fails has made none.
     fn write_failed_search_start(&self, diagnostics: &mut dyn Write) -> Result<()> {
         match self.searched_db() {
             Some(db) => self.write_search_start(

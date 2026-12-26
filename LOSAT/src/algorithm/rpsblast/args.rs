@@ -254,6 +254,7 @@ impl RpsblastArgs {
                 sum_stats: self.sum_stats == Some(true),
                 use_sw_tback: self.use_sw_tback,
                 domain_search: false,
+                matrix_search: Default::default(),
             }),
             delta: None,
         })

@@ -75,6 +75,7 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
         &self,
         options: &ResolvedOptions,
         database: Option<&BlastxDatabase>,
+        matrix_search: &crate::blastinput::ncbi_environment::MatrixSearch,
         requests: bool,
     ) -> Result<Arc<dyn RpsTblastnSearch>> {
         let Some(database) = database else {
@@ -95,7 +96,7 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
         // LOSAT's refusal of `-ungapped` does (`search_window`, `check_options`).
         let volumes = RpsVolumeSet::with_order(database.x_seqdb(), units.order().to_vec());
         let mut setup = RpsVolumeSetup::new(PROGRAM)
-            .with_matrix_search(&self.search.matrix_search)
+            .with_matrix_search(matrix_search)
             .with_database(database.name(), volumes.volumes.len(), false);
         // The files open as each batch's set-up opens them (`search_window`'s `reopen`): with
         // composition-based statistics the `.freq` file too, in NCBI's order.

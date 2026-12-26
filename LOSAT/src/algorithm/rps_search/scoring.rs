@@ -70,11 +70,11 @@ impl RpsScoring {
                     return Ok(Err(unsupported_matrix_messages(&name.to_ascii_uppercase())));
                 }
                 if let Some(file) = search.file(name).map_err(anyhow::Error::msg)? {
-                    bail!(crate::blastinput::ncbi_environment::matrix_file_refusal(
-                        &String::from_utf8_lossy(name),
-                        &file,
-                        program,
-                    ));
+                    bail!(
+                        "the profile database's .aux names the matrix {}, which is not in NCBI BLAST+'s tables, and NCBI BLAST+ reads it from the file {} (its search then fails); this is not supported by LOSAT's {program}",
+                        String::from_utf8_lossy(name),
+                        file.display()
+                    );
                 }
                 return Ok(Err(vec![UNKNOWN_MATRIX.to_vec()]));
             }

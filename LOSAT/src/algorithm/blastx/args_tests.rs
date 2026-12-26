@@ -280,6 +280,7 @@ fn resolved_options_request_kind_matches_rpstblastn_presence() {
             &self,
             _: &ResolvedOptions,
             _: Option<&crate::algorithm::blastx::database::BlastxDatabase>,
+            _: &crate::blastinput::ncbi_environment::MatrixSearch,
             _: bool,
         ) -> Result<std::sync::Arc<dyn RpsTblastnSearch>> {
             unreachable!()

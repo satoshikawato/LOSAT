@@ -59,7 +59,8 @@ pub struct RpsSearch {
     /// refusals name `"DELTABLAST"`, and the one-time `.loo` hit check reads the overflow array
     /// through a 1 MiB sliding buffer so unused `.loo` pages are not faulted into the resident set.
     pub(crate) domain_search: bool,
-    /// Where NCBI looks for the file of an `.aux` matrix name that its tables do not have.
+    /// Where NCBI looks for the file of an `.aux` matrix name that its tables do not have
+    /// (rpsblast and the domain search; rpstblastn's comes with its database).
     pub(crate) matrix_search: crate::blastinput::ncbi_environment::MatrixSearch,
 }
 

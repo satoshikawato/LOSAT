@@ -709,7 +709,7 @@ fn a_missing_freq_file_fails_the_first_batch_before_the_options_refusals() {
     search.search.sum_stats = true;
     search.search.requested_cbs = 1;
     assert!(search
-        .for_database(&options(&[]), Some(&database), false)
+        .for_database(&options(&[]), Some(&database), &Default::default(), false)
         .is_ok());
     let outcome = window_errors(&search, &database, &[&n_only, &valid]);
     assert!(
@@ -721,7 +721,7 @@ fn a_missing_freq_file_fails_the_first_batch_before_the_options_refusals() {
     search.search.requested_cbs = 0;
     search.ungapped = true;
     assert!(search
-        .for_database(&options(&[]), Some(&database), false)
+        .for_database(&options(&[]), Some(&database), &Default::default(), false)
         .is_ok());
     let outcome = window_errors(&search, &database, &[&n_only, &valid]);
     assert!(matches!(outcome[0], Some(Ok(()))), "{outcome:?}");

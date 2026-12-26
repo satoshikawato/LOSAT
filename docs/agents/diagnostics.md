@@ -4113,19 +4113,18 @@ Scheduling (each value computed by one thread with the original function; order 
   same for every fresh table, whichever build of the batch loop it is for. Elsewhere (wasm32, macOS, Windows, 32-bit
   Linux, and 64-bit Linux with a libc other than glibc, such as a user's own musl build: LOSAT ships none) nothing is
   advised, so on such a Linux, and in a smaller table on glibc, under transparent huge pages a region written in part
-  can map its whole 2 MiB, as before these rules. The update reads
-  a cell before it writes it, so without the round a fresh page is first mapped to the kernel's zero page and then
-  copied on write, which flushes its entry from the TLBs of every other CPU running the search; written first, it takes
-  one fault and no flush. Each element written holds the 0 it was allocated with (the table is zeroed, NCBI's `calloc`),
-  and only pages the fill writes are marked, so every array and every report is what it is without the round, and it
-  maps no page the fill does not map but in the huge page of a region it does not advise: one written at half or more
-  (no more such pages than written ones) and one at an end of the table that it touches whole, whose huge page also
-  holds pages beyond the table (another allocation's, where the two mappings are one: at most two regions; no `next_pos`
-  page: the links are written without a read). The saving rests on Linux's zero page and copy-on-write; the timing
-  evidence is Linux only. Memory: the readers' marks, one bit per page per reader on whole cache lines (2,112 bytes per
-  reader for a 4^12 table, 33 KiB at 16 threads), and their OR (one row), freed with the fill. With `LOSAT_TIMING`
-  `[TIMING] x_mb_lookup_once` adds `prefault_wall= prefault_max= prefault_sum= prefault_late=` (the marking of the later
-  chunks and the round, as the other phases) and `prefault_rounds=
+  can map its whole 2 MiB. The update reads a cell before it writes it, so without the round a fresh page is first
+  mapped to the kernel's zero page and then copied on write, which flushes its entry from the TLBs of every other CPU
+  running the search; written first, it takes one fault and no flush. Each element written holds the 0 it was allocated
+  with (the table is zeroed, NCBI's `calloc`), and only pages the fill writes are marked, so every array and every
+  report is what it is without the round, and it maps no page the fill does not map but in the huge page of a region it
+  does not advise: one written at half or more (no more such pages than written ones) and one at an end of the table
+  that it touches whole, whose huge page also holds pages beyond the table (another allocation's, where the two mappings
+  are one: at most two regions; no `next_pos` page: the links are written without a read). The saving rests on Linux's
+  zero page and copy-on-write; the timing evidence is Linux only. Memory: the readers' marks, one bit per page per
+  reader on whole cache lines (2,112 bytes per reader for a 4^12 table, 33 KiB at 16 threads), and their OR (one row),
+  freed with the fill. With `LOSAT_TIMING` `[TIMING] x_mb_lookup_once` adds `prefault_wall= prefault_max= prefault_sum=
+  prefault_late=` (the marking of the later chunks and the round, as the other phases) and `prefault_rounds=
   prefault_touches= prefault_advised=` (fills that ran it, zeros written, 2 MiB regions advised). (Until 2026-10-22 the
   shadow of `LOSAT_X_PAIRPARSHADOW` built
   its read-once table with the round and compared every element.) The first form (2026-10-19 to 2026-12-23) ran only
@@ -4165,14 +4164,14 @@ Scheduling (each value computed by one thread with the original function; order 
   time on three batches whose first is repeat-rich and whose later ones are dense (62.0 against 57.0 ms with the first
   form, 4 threads; +3.0 % at 16; pfab3). Without advice on the tables a later build may take, a repeat-rich first batch
   before a small one took max RSS to 70.2 MiB, against 39.4 without the round (2 threads, huge pages, ws A/B pfab5,
-  2026-12-26). A loop of repeat-rich full batches maps a table per batch, as with `LOSAT_X_MBLUTKEEP=0`. Measured with
-  this form: PFAB6_PLACEHOLDER. Evidence. Line R's R5 (workstation, Linux 6.8, THP `madvise`, `v4-R/REPORT_R5.md`): the
-  fills of three E. coli genomes (65 records) against LC738868 at 64 threads made 102,000 such copies-on-write, 6.4
-  million TLB shootdowns to the search's CPUs; a probe that wrote every page before the fill removed them (2) and took
-  whole runs to 0.73-0.94 of the read-once fill's time at 16-64 threads. This round, on the i9 (2026-10-19, ws
-  unreachable; WSL2, 8 alternating pairs per cell in one run, load 4-6, every report of a cell identical, the cDNAs'
-  equal to NCBI BLAST+ 2.17.0's; v4-D `results/i9_ab*_summary.md`), round / without, wall per round, and max RSS (MiB):
-  E. coli x
+  2026-12-26). One advised region is enough, so a loop whose full batches each write some region below half maps a table
+  per batch, as with `LOSAT_X_MBLUTKEEP=0`. Measured with this form: PFAB6_PLACEHOLDER. Evidence. Line R's R5
+  (workstation, Linux 6.8, THP `madvise`, `v4-R/REPORT_R5.md`): the fills of three E. coli genomes (65 records) against
+  LC738868 at 64 threads made 102,000 such copies-on-write, 6.4 million TLB shootdowns to the search's CPUs; a probe
+  that wrote every page before the fill removed them (2) and took whole runs to 0.73-0.94 of the read-once fill's time
+  at 16-64 threads. This round, on the i9 (2026-10-19, ws unreachable; WSL2, 8 alternating pairs per cell in one run,
+  load 4-6, every report of a cell identical, the cDNAs' equal to NCBI BLAST+ 2.17.0's; v4-D
+  `results/i9_ab*_summary.md`), round / without, wall per round, and max RSS (MiB): E. coli x
   LC738868 0.69 at 4 threads (141 -> 141), 0.64 at 8 (228 -> 241), 0.61 at 16 (330 -> 349), 0.63 at 32 (332 -> 354),
   0.73 at 16 with `LOSAT_X_QBATCHPAR=0` (the batch loop, now the only form; 148 -> 148); MG1655 x LC738868 (one table) 0.88 at 16 (129 -> 129) and
   0.93 at 32 (130 -> 130); megablast of 31,168 D. melanogaster cDNAs against 3 Mb of chromosome 2L 0.79 at 8 (382 ->

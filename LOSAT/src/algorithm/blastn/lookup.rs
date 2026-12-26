@@ -1883,8 +1883,8 @@ pub(crate) fn build_two_stage_lookup(
 }
 
 /// `build_two_stage_lookup` with the batch loop's keep of LOSAT_X_MBLUTKEEP (`x_keep`: the
-/// table is built on the kept one when it has the size, and goes back to it when dropped) and the
-/// letters the search scans (`x_scan_letters`, LOSAT_X_MBCSR's size rule).
+/// table is built on the kept one where that serves it, `Kept::serves`, and goes back to the keep
+/// when dropped) and the letters the search scans (`x_scan_letters`, LOSAT_X_MBCSR's size rule).
 pub(crate) fn build_two_stage_lookup_kept(
     queries_blastna: &[&[u8]],
     query_offsets: &[i32],

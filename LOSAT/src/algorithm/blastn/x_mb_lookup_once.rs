@@ -172,10 +172,9 @@
 //! by default, `x_bn_csr.rs`, is not advised); elsewhere (wasm32, macOS, Windows, 32-bit Linux, and
 //! 64-bit Linux with a libc other than glibc, such as a user's own musl build: LOSAT ships none)
 //! nothing is advised, so on such a Linux, and in a smaller table on glibc, under transparent huge
-//! pages a region written in part can map its whole 2 MiB, as before this rule. A region with half
-//! of its pages in the table marked or more is not advised (one whose pages there are all marked
-//! included), nor is
-//! one with no marked page (the round does not touch it). Then a set of P jobs writes 0 to the
+//! pages a region written in part can map its whole 2 MiB. A region with half of its pages in the
+//! table marked or more is not advised (one whose pages there are all marked included), nor is one
+//! with no marked page (the round does not touch it). Then a set of P jobs writes 0 to the
 //! middle element of each marked page: toucher `j` to the pages whose middle element lies in a
 //! block of owner `j` (one job per page). Phase B writes the cell of every word,
 //! so a marked page is a page the fill writes; and before the first phase B every element of

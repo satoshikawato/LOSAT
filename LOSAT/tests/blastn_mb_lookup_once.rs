@@ -222,14 +222,15 @@ fn megablast_prefaults_the_pages_the_fill_writes() {
 // The advice of the prefault round and the batch loop's keep (`Kept::serves` in
 // `x_mb_lut_keep.rs`). The records: `repeat`, 5,000 copies of one 60 bp unit and then 300 letters
 // of LC738868 (one alignment, so the reports are not empty): the unit has at most 120 distinct
-// words on both strands and the 300 letters 578, so they mark some 700 of the 12,289 pages of the
-// 4^12 table (1,396 at most), scattered over its 24 regions or more, about 30 a region where half
-// is 256, and its regions are advised; `genome`, LC738868, which writes nearly every page of a
-// table of 4^12 cells, so none is advised; `piece`, 100 kb of LC738869, a table of 4^11 cells. Each
-// record is a batch of its own (`BATCH_SIZE=4000`; a batch holds whole records). The repeat's table
-// is advised alone and before another batch; the piece's build takes it, and the genome's, of as
-// many cells, finds it freed (also after the piece gave it back) and runs the round on a fresh one;
-// the genome's table, not advised, serves the repeat's build. Without the advice
+// words on both strands and the 300 letters 578, so they mark a few hundred of the 12,289 pages of
+// the 4^12 table (1,396 at most), scattered over its 24 regions or more where half a region is 256,
+// and its regions are advised; `genome`, LC738868, which writes nearly every page of a table of
+// 4^12 cells, so none is advised; `piece`, 100 kb of LC738869, a table of 4^11 cells (chains, or by
+// default a packed CSR, `LOSAT_X_BNCSRPACK`: its `offsets` take the kept table and go back advised
+// too). Each record is a batch of its own (`BATCH_SIZE=4000`; a batch holds whole records). The
+// repeat's table is advised alone and before another batch; the piece's build takes it, and the
+// genome's, of as many cells, finds it freed (also after the piece gave it back) and runs the round
+// on a fresh one; the genome's table, not advised, serves the repeat's build. Without the advice
 // (`LOSAT_X_MBLUTPREFAULT=0`, or another allocator than 64-bit glibc's) every build after the first
 // is on the kept table, and with `LOSAT_X_MBLUTKEEP=0` none is. The report is the same with the
 // round and without it.
@@ -238,6 +239,7 @@ fn megablast_advises_every_fresh_table_and_frees_an_advised_one_for_a_full_build
     const UNIT: &str = "GATTCAGCCATGCTAACGTGGACTTACGCATAGGTCCTGAATCGCTGTACCAAGTGCTCG";
     const BATCH: (&str, &str) = ("BATCH_SIZE", "4000");
     const KEEP_OFF: (&str, &str) = ("LOSAT_X_MBLUTKEEP", "0");
+    const PACK_ON: (&str, &str) = ("LOSAT_X_BNCSRPACK", "1");
     const KEEP: &str = "[TIMING] x_mb_lut_keep: ";
     // `utils::x_mapped::X_MAPPED_ALLOCATOR`.
     let mapped = cfg!(all(
@@ -265,25 +267,30 @@ fn megablast_advises_every_fresh_table_and_frees_an_advised_one_for_a_full_build
         (&[repeat, piece][..], &[BATCH][..], 1, true),
         (&[repeat, genome][..], &[BATCH][..], 2, true),
         (&[repeat, piece, genome][..], &[BATCH][..], 2, true),
+        (&[repeat, piece, genome][..], &[BATCH, PACK_ON][..], 2, true),
         (&[genome, repeat][..], &[BATCH][..], 1, false),
         (&[repeat, genome][..], &[BATCH, KEEP_OFF][..], 2, true),
     ] {
-        let builds = records.len() as u64;
+        // The piece's build, laid out as packed CSR, and the others, each with a hashtable.
+        let packed = u64::from(switches.contains(&PACK_ON));
+        let builds = records.len() as u64 - packed;
         let keeps = !switches.contains(&KEEP_OFF);
-        let what = format!("{builds} records {switches:?} fresh {fresh}");
+        let what = format!("{} records {switches:?} fresh {fresh}", records.len());
         let file = TempFile::new("blastn_mb_lookup_once_repeat", "query.fasta");
         let text: String = (records.iter().enumerate())
             .map(|(i, letters)| format!(">record{i}\n{letters}\n"))
             .collect();
         std::fs::write(&*file, text).expect("write the query");
         let query = file.to_str().expect("a UTF-8 path");
-        // The builds, all by the read-once fill, and of them the fresh ones.
+        // The builds of a hashtable, all by the read-once fill, and of them the fresh ones; the
+        // packed build is on the kept table.
         let check_tables = |stderr: &str, fresh: u64| {
             assert_eq!(field(stderr, ONCE, "fills="), builds, "{what}: {stderr}");
             if keeps {
                 assert_eq!(field(stderr, KEEP, "fresh="), fresh, "{what}: {stderr}");
                 let kept = field(stderr, KEEP, "kept=");
                 assert_eq!(kept, builds - fresh, "{what}: {stderr}");
+                assert_eq!(field(stderr, KEEP, "csr="), packed, "{what}: {stderr}");
             } else {
                 assert!(!stderr.contains(KEEP), "{what}: {stderr}");
             }

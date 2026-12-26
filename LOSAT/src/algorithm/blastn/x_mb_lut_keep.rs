@@ -80,8 +80,8 @@
 //! serves only builds of fewer cells: the zeroing for a build of as many would write all of its
 //! pages, 4 KiB at a time in the advised regions, which made a loop of dense batches after a
 //! repeat-rich one slower. Such a build finds the kept table freed, as one too short, and runs the
-//! round on a fresh one, so a loop of repeat-rich full batches maps a table per batch, as without
-//! the keep. The measurements are in `docs/agents/diagnostics.md` (LOSAT_X_MBLUTPREFAULT).
+//! round on a fresh one; one advised region is enough, so a loop whose full batches each write some
+//! region below half maps a table per batch, as without the keep. The measurements are in `docs/agents/diagnostics.md` (LOSAT_X_MBLUTPREFAULT).
 //!
 //! Where. Only the batch loop of `run_in_pool` keeps a table, for the batches it searches (and the
 //! query chunks of a split batch). Until 2026-10-28 it kept none while the query-batch slots of

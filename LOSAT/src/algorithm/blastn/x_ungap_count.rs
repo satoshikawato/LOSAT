@@ -379,7 +379,6 @@ fn mismatches<const LEFT: bool>(query: &[u8], q: usize, bases: u64) -> u8 {
 /// query buffer and the subject (`q >= 8`, `s >= 8`, `q + k + 8` and `s + k + 8` at most the
 /// lengths; the walk's step counts are then at least 8 and `k + 8`). An invalid context (cutoff
 /// `i32::MAX`, X-drop 0) passes them and is rejected or extended as the walk would decide.
-#[derive(Clone, Copy)]
 pub(crate) struct SeedBound {
     word: DirectWord,
     /// `k * reward` in `i64`.

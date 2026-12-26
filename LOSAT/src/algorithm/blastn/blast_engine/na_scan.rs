@@ -105,7 +105,7 @@ fn seed_rejected(
     cutoff: i32,
 ) -> bool {
     let scan = x.scan;
-    scan.seed_bound.as_ref().is_some_and(|bound| {
+    scan.seed_bound.is_some_and(|bound| {
         bound.rejects(
             scan.encoded_query_concat_blastna,
             x.search_seq_packed,
@@ -141,7 +141,7 @@ fn extend_seed(
             x.s_len,
             x_dropoff,
             scan.score_matrix,
-            scan.seed_bound.as_ref(),
+            scan.seed_bound,
         )
     } else {
         extend_hit_ungapped_approx_ncbi(

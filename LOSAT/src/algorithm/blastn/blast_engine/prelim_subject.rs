@@ -255,10 +255,12 @@ pub(super) struct ScanBatch<'a> {
     pub(super) exact_ungapped: bool,
     /// LOSAT_X_BNSEEDBOUND (`x_ungap_count::SeedBound`): the bound of the seeds of a table that is
     /// not two-stage (the key is the whole word, `safe_k` letters) under the exact extension,
-    /// built once from the matrix; `None` with the switch off, with a two-stage table, with the
+    /// built once from the matrix (`ScanBatch::seed_bound_of`) and read through a reference, so that
+    /// the copy of these values for a subject with statistics of its own (`special_subject`) leaves its
+    /// table where it is; `None` with the switch off, with a two-stage table, with the
     /// approximate extension, and with the trace lines or the debug window, which print each
     /// extension's score (the debug counters count a rejected seed as a failed extension).
-    pub(super) seed_bound: Option<SeedBound>,
+    pub(super) seed_bound: Option<&'a SeedBound>,
     /// The words: the word size capped at 31 letters (`safe_k`, the na tables' word), the word and
     /// lookup word lengths (the two-stage table's, else `safe_k`), the scan step, the off-diagonal
     /// range, the window and whether it is a two-hit search, the size at which a batch of offset
@@ -323,8 +325,38 @@ pub(super) struct SpecialFinders<'a> {
 }
 
 impl<'a> ScanBatch<'a> {
-    /// The word finder's values of `batch` with its lookup tables `tables`.
-    pub(super) fn new(batch: &'a PrelimBatch<'a>, tables: &'a LookupTables) -> Self {
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:740-742
+    /// `ScanBatch::exact_ungapped` of `batch` with a word of `word_length` letters.
+    fn exact_ungapped_of(batch: &PrelimBatch<'_>, word_length: usize) -> bool {
+        batch.matrix_only || word_length < 11
+    }
+
+    /// No NCBI counterpart: `ScanBatch::seed_bound` of `batch` with its lookup tables `tables`, for
+    /// the caller of `new` to hold.
+    pub(super) fn seed_bound_of(
+        batch: &PrelimBatch<'_>,
+        tables: &LookupTables,
+    ) -> Option<SeedBound> {
+        let safe_k = batch.effective_word_size.min(31);
+        if tables.two_stage_lookup.is_none()
+            && Self::exact_ungapped_of(batch, safe_k)
+            && !batch.blastn_trace_enabled
+            && batch.debug_window.is_none()
+            && x_ungap_count::seed_bound_on()
+        {
+            SeedBound::new(safe_k, batch.score_matrix)
+        } else {
+            None
+        }
+    }
+
+    /// The word finder's values of `batch` with its lookup tables `tables` and its bound of the
+    /// seeds (`seed_bound_of`).
+    pub(super) fn new(
+        batch: &'a PrelimBatch<'a>,
+        tables: &'a LookupTables,
+        seed_bound: Option<&'a SeedBound>,
+    ) -> Self {
         // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_nalookup.h:131-156
         let two_stage_lookup_ref = tables.two_stage_lookup.as_ref();
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:166-233
@@ -340,17 +372,7 @@ impl<'a> ScanBatch<'a> {
         let window_size = batch.window_size;
         let two_hits = window_size > 0;
         let debug_enabled = batch.debug_mode || batch.blastn_debug;
-        let exact_ungapped = batch.matrix_only || word_length < 11;
-        let seed_bound = if exact_ungapped
-            && two_stage_lookup_ref.is_none()
-            && !batch.blastn_trace_enabled
-            && batch.debug_window.is_none()
-            && x_ungap_count::seed_bound_on()
-        {
-            SeedBound::new(safe_k, batch.score_matrix)
-        } else {
-            None
-        };
+        let exact_ungapped = Self::exact_ungapped_of(batch, word_length);
         ScanBatch {
             batch,
             two_stage_lookup_ref,
@@ -810,7 +832,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     score_matrix: scan.score_matrix,
                     nucl_score_table: scan.nucl_score_table,
                     exact_ungapped: scan.exact_ungapped,
-                    seed_bound: scan.seed_bound.as_ref(),
+                    seed_bound: scan.seed_bound,
                     diag_offset,
                     diag_hash_window: diag_hash_insert_window(
                         scan.window_size,

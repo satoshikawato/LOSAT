@@ -378,12 +378,8 @@ pub(super) fn batch_lookup<S: TbxScore>(inputs: &LookupInputs<'_, S>) -> BatchLo
     // from the chain builder (`build_ncbi_lookup_for_profile`) or filled in place from per-cell
     // counts; the same table.
     let (lookup, contexts) = match x_pair_lut_stub {
-        Some(stub) if S::BLOSUM62 => {
-            crate::algorithm::tblastx::lookup::x_tbxlut_reach_stub();
-            stub
-        }
+        Some(stub) if S::BLOSUM62 => stub,
         Some((lookup, mut contexts)) => {
-            crate::algorithm::tblastx::lookup::x_tbxlut_reach_stub();
             // Another matrix's contexts (SC7b): the alpha and beta of its ungapped row, as in the
             // reference branch below (`blast_setup.c:812-822`).
             for ctx in contexts.iter_mut().filter(|ctx| ctx.is_valid) {

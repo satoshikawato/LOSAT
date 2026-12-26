@@ -55,6 +55,7 @@ pub(crate) fn write() {
     crate::core::composition_adjustment::adjust_scores::x_newtonexact_print_stats();
     crate::algorithm::tblastx::x_seed_bucket::print_summary();
     crate::algorithm::tblastx::blast_engine::x_pair_par_print_summary();
+    crate::algorithm::tblastx::subjects::x_resolve_print_summary();
     crate::algorithm::tblastx::blast_engine::x_seed_release_print_summary();
     crate::algorithm::tblastx::sum_stats_linking::x_hsp_inplace_print_summary();
     crate::algorithm::tblastx::sum_stats_linking::x_link_sort_print_summary();

@@ -161,11 +161,6 @@ impl<'a> Subjects<'a> {
             Self::Fasta(records) => {
                 let letters = records[oid].seq();
                 let unambiguous = is_unambiguous(letters);
-                let by_table = x_resolve_by_table();
-                // A record of A, C, G and T only copies its letters with either side.
-                if by_table {
-                    crate::utils::xreach::x_reach!("LOSAT_X_TBXRESOLVE", !unambiguous);
-                }
                 if unambiguous {
                     let frames = x_generate_frames_in_windows(
                         letters.len(),
@@ -176,7 +171,7 @@ impl<'a> Subjects<'a> {
                 }
                 Ok(Some((
                     letters.len(),
-                    x_resolved_record_frames(letters, table, by_table),
+                    x_resolved_record_frames(letters, table, x_resolve_by_table()),
                     false,
                     None,
                 )))
@@ -376,6 +371,26 @@ pub(crate) fn x_tbx_store() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBXSTORE"))
 }
 
+// No NCBI counterpart: LOSAT_X_STATS counters; they do not change any value NCBI computes.
+/// Records resolved with the table (`[0]`) and letter by letter (`[1]`, `LOSAT_X_TBXRESOLVE=0`).
+static X_RESOLVED: [std::sync::atomic::AtomicU64; 2] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// The `[X_STATS] TBXRESOLVE table= letters=` line (printed by `main` at exit) with
+/// `LOSAT_X_STATS`, when TBLASTX resolved any record from its letters.
+// No NCBI counterpart: prints the counters above; it does not change any value NCBI computes.
+pub(crate) fn x_resolve_print_summary() {
+    if std::env::var_os("LOSAT_X_STATS").is_none() {
+        return;
+    }
+    let [table, letters] = X_RESOLVED
+        .each_ref()
+        .map(|c| c.load(std::sync::atomic::Ordering::Relaxed));
+    if table + letters > 0 {
+        crate::report::ostream::diag_line!("[X_STATS] TBXRESOLVE table={table} letters={letters}");
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:424-425,441-450
 // NCBI draws from `CRandom` only for an ncbi4na value that `ctable` does not map (not 1, 2, 4 or
 // 8). EXPERIMENT (LOSAT_X_TBXRESOLVE): the bytes whose value `ncbi4na_of` gives is one of those
@@ -406,6 +421,7 @@ fn x_resolved_record_frames(
     table: &GeneticCode,
     by_table: bool,
 ) -> Vec<QueryFrame> {
+    X_RESOLVED[usize::from(!by_table)].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut random = crate::utils::random_gen::NcbiRandom::new(letters.len() as u32);
     let mut resolve = |letter: u8| {
         let code = ncbi4na_of(letter);

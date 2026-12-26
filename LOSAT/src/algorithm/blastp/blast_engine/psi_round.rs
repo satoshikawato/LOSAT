@@ -2983,6 +2983,7 @@ fn run_queries(
                         break;
                     }
                     first_round_alignments |= round == 1;
+                    let messages = outcome.read_messages(outputs.formats.len());
                     last_candidate = outcome.last;
                     state.advance(outcome.set);
                     // The archive that shares the search stops where its own run may differ: what it
@@ -3003,7 +3004,6 @@ fn run_queries(
                         (state.go(), plan.save_last),
                     )?
                     .into_iter();
-                    let messages = outcome.read_messages(outputs.formats.len());
                     if delta.is_some() && plan.num_iterations == 1 {
                         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:384-396
                         // One round: NCBI makes the last PSSM after the batch's reports.
@@ -3050,8 +3050,10 @@ fn run_queries(
                 // later round without them it saves the PSSM of the alignments before with round 1's
                 // ancillary data (`RoundOutcome::last`; from round 1's alignments that is the PSSM that
                 // round searched). One round saves it after the batch (`batch_last`).
+                // Its reads' warnings are lines of each format's run, a line apart's too, which saves
+                // no file here; psiblast makes no such PSSM.
                 let last_saved = match last_candidate {
-                    Some((last, warnings)) if first_round_alignments => {
+                    Some((last, warnings)) if delta.is_some() && first_round_alignments => {
                         let messages = vec![warnings.bytes(); outputs.formats.len().max(1)];
                         write_pssm_messages(outputs, &masked, branch.is_none(), &messages)?;
                         Some(last)

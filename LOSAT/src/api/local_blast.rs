@@ -1462,7 +1462,9 @@ pub struct ReportOutputs<'a> {
     /// (`search_spans_apart`), every format is a later format of the call: the formats after its
     /// first as above, and its first writes the search's posts to the diagnostics, which repeat
     /// the earlier search's, and every other line of its reports to its receiver alone
-    /// (`later_receivers`).
+    /// (`later_receivers`). So does the first format of a call of the first line of a psiblast
+    /// query's rounds where a line apart writes the first format that has not failed
+    /// (`lead_apart`).
     pub later_warnings: Option<&'a mut [Vec<u8>]>,
     /// Receives the final, sorted hit list with rendered alignments, once per call. It may come
     /// before or after the reports are written (blastp's query blocks hand it over after the

@@ -4,6 +4,7 @@ on:
     branches: ['codex/blastp-left-avx2-bc779711']
 permissions:
   contents: read
+  actions: read
 env:
   RUSTFLAGS: "-C target-cpu=x86-64-v3 -C target-feature=-avx512f"
   LOSAT_X_NEWTONEXACT_LEVEL: "1"
@@ -23,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        binary: [base, ncbi]
+        binary: [trial, tests]
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -32,6 +33,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             LOSAT
+            lab
             docs/evidence/tlosan_stage_d
             docs/evidence/tlosan_stage_b
             docs/evidence/tlosan_stage_a
@@ -48,6 +50,9 @@ jobs:
           set -eu
           git rev-parse HEAD
           git status --porcelain
+          git apply --check lab/left.patch
+          git apply lab/left.patch
+          git diff --stat
           lscpu
           case '${{ matrix.binary }}' in
             ncbi)
@@ -57,7 +62,7 @@ jobs:
               tar xzf "$f" --strip-components=2 ncbi-blast-2.17.0+/bin/blastp ncbi-blast-2.17.0+/bin/makeblastdb
               ./blastp -version ;;
             tests)
-              ls docs/evidence/spouge_x87_20261027
+              rustc -Vv
               cargo test --manifest-path LOSAT/Cargo.toml --locked --lib left_walk -- --nocapture
               cargo test --manifest-path LOSAT/Cargo.toml --locked --lib x_ungapped_sent -- --nocapture ;;
             *)
@@ -67,6 +72,7 @@ jobs:
               f=${{ matrix.binary }}
               cp LOSAT/target/release/losat $f
               sha256sum $f
+              objdump -dCw "$f" | awk '/^[[:xdigit:]]+ </{f=$0} /vpgather|vpm[a-z]*sd|vpcmpgtd/{if(f~/left_walk|::left::cell/)print f,$0}' | head -40 || true
               objdump -dCw "$f" | awk '/^[[:xdigit:]]+ </{f=$0} /:[[:space:]]+62 / {ev++; a[f]++} /%ymm/{y++} END{print "evex",ev+0, "ymm",y+0; for (i in a)print i,a[i]}' ;;
           esac
       - uses: actions/upload-artifact@v4
@@ -79,3 +85,45 @@ jobs:
             blastp
             makeblastdb
           retention-days: 7
+
+  run:
+    needs: compile
+    if: always() && !cancelled()
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        panel: ['pilot 4 pilot', 'pilot 4 auditV1', 'real 4 auditV1', 'main 4 auditV1', 'main 4 pilot', 'AP027078 4 auditV1', 'AP027078 4 pilot', 'real 4 pilot']
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            LOSAT/tests/fasta
+            lab
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51939526243
+          pattern: cli-*
+          merge-multiple: true
+          path: bin
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-trial
+          path: bin
+      - name: Run
+        run: |
+          set -eu
+          chmod +x bin/*
+          export PATH="$PWD/bin:$PATH"
+          sha256sum bin/*
+          lscpu
+          python3 -u lab/run.py ${{ matrix.panel }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-${{ matrix.panel }}
+          path: result/
+          retention-days: 14

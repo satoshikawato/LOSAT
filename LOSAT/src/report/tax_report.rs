@@ -816,6 +816,8 @@ impl TaxSubjects for SubjectTable<'_> {
     }
 
     fn throws(&self, subject: usize) -> bool {
+        // The call's one answer (`HitLoads::thrown`) is a report's here: where a report finds the
+        // subject as a query, or a holder in its place, `SeenSubjects` answers before this.
         (self.taxid_loads_throw && self.taxid_loads.contains(&subject))
             || self
                 .loads
@@ -1508,8 +1510,8 @@ pub fn write_report(
 /// `names` carries (`TaxLookups::new`) and the reports (`TaxReport::new`), all made before the
 /// batch's first byte; `loads` what the reports load of each subject (`None`: every subject).
 /// `program` names the program in LOSAT's refusals, and `app` the running application, NCBI's
-/// messages' prefix (`None`: blast_formatter, which sets none); `html`: `-html`; `seen`: the records
-/// that NCBI's scope finds in subjects' places, query Bioseqs and batch holders
+/// messages' prefix (`None`: blast_formatter, which sets none); `html`: `-html`; `seen`: the
+/// records that NCBI's scope finds in subjects' places, query Bioseqs and batch holders
 /// (`TaxReport::with_seen`).
 #[allow(clippy::too_many_arguments)]
 pub fn report_batch<'a, 'q>(

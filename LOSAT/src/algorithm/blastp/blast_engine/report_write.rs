@@ -2289,7 +2289,8 @@ pub(super) fn write_custom_tabular(
         _ => Vec::new(),
     };
     // The taxids of the holders that the reports of some query batches only write for a subject
-    // (line DBID hlb 2c-tax): their rows look the holder's names up (`TabularSubjects::values_for`).
+    // (line DBID hlb 2c-tax): their rows look the holder's names up
+    // (`TabularSubjects::values_for`).
     // None (no heap) in a call without such a holder, and for the organism report (outfmt 18),
     // which looks each taxid up itself (`database::tabular_names` does not read them).
     let held_taxonomy: Vec<crate::report::tabular::TabularTaxonomy> = if needs.taxonomy_names

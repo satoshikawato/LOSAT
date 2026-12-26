@@ -2390,14 +2390,19 @@ fn a_load_beside_a_prefetch_s_throw_is_unsure_until_a_report_reads_it() {
     assert!(!run.reads_noted() && !run.subjects_read_unsure());
     assert_eq!([later(1), later(2), later(3)], [Some(1), Some(2), Some(3)]);
     // No prefetch, and rows that load no subject (rows `pigl_unread_*`): the classes of the
-    // definition lines are not built, and a later id whose lookup in the database throws is that
-    // throw (`None`); a sequence that an earlier object loaded for certain stays so.
+    // definition lines are not built, and NCBI's map holds no id of them: the database's lookup
+    // decides (`None`), whether it finds another sequence (rows `pigl_dup_*`), none or throws. A
+    // sequence that an earlier object loaded for certain stays so.
     run.note_load_in(&database, 3, [&id(3)]);
     run.note_load_in(&database, 4, [&id(4)]);
     run.note_loads_unsure(3..=4, Unsure::Rows);
     assert!(!run.subjects_read() && !run.subjects_read_unsure() && !run.reads_noted());
     run.next_object();
-    assert_eq!([later(3), later(4)], [Some(3), Some(4)]);
+    assert_eq!(later(3), Some(3));
+    for found in [None, Some(4), Some(5)] {
+        let given = run.resolve_in(&database, &id(4), found, format);
+        assert_eq!(given.ok(), Some(None), "{found:?}");
+    }
     // The answer for the id of `oid` whose lookup in the database throws; `Err`: refused.
     let thrown = |oid: u32| {
         let name = (database.0.as_slice(), database.1);
@@ -2413,6 +2418,46 @@ fn a_load_beside_a_prefetch_s_throw_is_unsure_until_a_report_reads_it() {
     run.note_loads_unsure(4..=4, Unsure::Rows);
     run.next_object();
     assert_eq!((thrown(4), later(4)), (Err(()), None));
+}
+
+/// The loads of a table's rows register every id of every definition line of their sequences for a
+/// later id whose lookup in the database throws (`PrePass::registered_before`, rows `pigl_ac_*`);
+/// the scope's Bioseq, which `slen` alone asks, holds those of its own line. An id of two
+/// sequences tells none.
+#[test]
+fn a_row_load_registers_every_id_of_its_sequence() {
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::parse::seq_id_from_text;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let key = |text: &str| FoundKey::of(&id(text)).expect("a key");
+    let subject = |lines: &[&str]| {
+        ParsedSubject::new(DeflineSet {
+            deflines: lines
+                .iter()
+                .map(|text| BlastDefline {
+                    ids: vec![id(text)],
+                    ..BlastDefline::default()
+                })
+                .collect(),
+            utf8: false,
+        })
+        .unwrap()
+    };
+    let mut loads = RowLoads::default();
+    loads.add(7, &subject(&["gnl|ZZZ|zz", "gnl|PIG|abc"]));
+    assert_eq!(loads.ids.get(&key("gnl|PIG|abc")), Some(&Some(7)));
+    assert!(loads.bioseqs.contains(&key("gnl|ZZZ|zz")));
+    assert!(!loads.bioseqs.contains(&key("gnl|PIG|abc")));
+    // The same sequence again, then another one with one of its ids.
+    loads.add(7, &subject(&["gnl|PIG|abc", "gnl|ZZZ|zz"]));
+    assert_eq!(loads.ids.get(&key("gnl|PIG|abc")), Some(&Some(7)));
+    loads.add(8, &subject(&["gnl|AAA|a", "gnl|PIG|abc"]));
+    assert_eq!(loads.ids.get(&key("gnl|PIG|abc")), Some(&None));
+    assert_eq!(loads.ids.get(&key("gnl|ZZZ|zz")), Some(&Some(7)));
+    assert_eq!(loads.ids.get(&key("gnl|PIG|xyz")), None);
 }
 
 /// A subject's first-look moment (`Subjects::looked_at`) is kept only where a lookup of its

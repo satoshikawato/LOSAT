@@ -4245,6 +4245,26 @@ impl ScopeWalk {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-387
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
+    /// The ordinal id of the sequence that the walk's places give for the Seq-align id of
+    /// `subject`, whose lookup in the database throws: the scope's cache, else the loader's map of
+    /// ids, which NCBI reads before that lookup and where a load registered every id of its
+    /// sequence. `None` where no load registered the id (the lookup throws), `Err` where LOSAT
+    /// does not know which load did.
+    pub(crate) fn registered_ordinal(&self, subject: &ParsedSubject) -> Result<Option<u32>, ()> {
+        let resolved = subject.id_handle().and_then(|handle| {
+            self.cached(handle)
+                .or_else(|| self.registered_place(handle))
+        });
+        match resolved {
+            _ if self.other.is_some() => Err(()),
+            Some(Resolved::Blob(_, ShownBy::Order, _) | Resolved::Unknown(..)) => Err(()),
+            Some(Resolved::Blob(sequence, ..)) => Ok(Some(sequence.ordinal())),
+            Some(Resolved::Throws | Resolved::Nothing) | None => Ok(None),
+        }
+    }
+
     /// The blob that a load of `subject` by the loader would give without the scope's index
     /// ([`ScopeWalk::loader`] without its records): none where the scope's cache resolved its
     /// Seq-align id, the blob of the sequence that the loader registered for its handle last (by

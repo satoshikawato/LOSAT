@@ -1455,7 +1455,8 @@ pub(super) fn print_object(
                 sorted_hits_join(sort_inputs)
             });
         let refusal = refusal
-            .and_then(|()| refuse_another_line_in_hits(&subjects, &runs, &run_ids, formatting));
+            .and_then(|()| refuse_another_line_in_hits(&subjects, &runs, &run_ids, formatting))
+            .and_then(|()| subjects.refuse_registered_later(&runs, inputs.formats()));
         // As every error of the plan: the deferred tables before it first (NCBI's table of
         // this query and of the earlier ones comes before the rows or the sort's joins).
         if held_in_hits || refusal.is_err() {

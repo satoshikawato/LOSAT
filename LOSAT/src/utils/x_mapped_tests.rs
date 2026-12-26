@@ -342,12 +342,13 @@ fn idle_buffers_are_kept_and_lent_by_the_bytes_they_are_told() {
     assert_eq!(idle.touched, 1);
 }
 
-// Line RG-X item M8-FIX-W6HSAP: `XIdle::kept_of` tells which buffers the gives after it leave in the
-// pool, beside other owners' idle ones, and changes nothing there. Mutations caught: an order or a
-// bound of its own (a buffer that alone passes the bound, the newest freed first, the idle ones
-// not counted).
+// Line RG-X item M8-FIX-W6HSAP: `XIdle::make_room` tells which buffers the gives after it leave in
+// the pool, beside other owners' idle ones; with the idle ones it takes out freed and only the kept
+// ones given, the pool ends as after every give. Mutations caught: an order or a bound of its own
+// (a buffer that alone passes the bound, the newest freed first, the idle ones not counted), an
+// idle buffer that the gives free left in the pool, one that they keep taken out.
 #[test]
-fn kept_of_tells_what_the_gives_keep() {
+fn make_room_and_the_kept_gives_end_as_every_give() {
     let mut seed = 0x9E37_79B9_7F4A_7C15u64;
     let mut rand = |below: u64| {
         seed ^= seed << 13;
@@ -357,23 +358,38 @@ fn kept_of_tells_what_the_gives_keep() {
     };
     let cap = 100;
     let mut seen = [0usize; 2];
+    let mut taken_out = 0;
     for case in 0..2_000 {
+        let mut every = XIdle::new();
         let mut idle = XIdle::new();
-        for _ in 0..rand(5) {
-            idle.give(None, rand(60), cap);
+        for i in 0..rand(5) {
+            let bytes = rand(60);
+            every.give(i, bytes, cap);
+            idle.give(i, bytes, cap);
         }
-        let before = idle.buffers.clone();
         let touched: Vec<usize> = (0..rand(9)).map(|_| rand(120)).collect();
-        let kept = idle.kept_of(&touched, cap);
-        assert_eq!(idle.buffers, before, "case {case}: the pool as it was");
+        let what = format!("case {case}: {touched:?} given to {:?}", idle.buffers);
+        let mut left: Vec<usize> = Vec::new();
         for (i, &bytes) in touched.iter().enumerate() {
-            idle.give(Some(i), bytes, cap);
+            left.extend(every.give(10 + i, bytes, cap).1);
         }
-        for (i, &kept) in kept.iter().enumerate() {
-            let there = idle.buffers.iter().any(|&(v, _)| v == Some(i));
-            assert_eq!(kept, there, "case {case}: buffer {i} of {touched:?}");
+        let (kept, freed) = idle.make_room(&touched, cap);
+        taken_out += freed.len();
+        let mut gone = freed;
+        for (i, (&bytes, &kept)) in touched.iter().zip(&kept).enumerate() {
             seen[usize::from(kept)] += 1;
+            if kept {
+                assert_eq!(idle.give(10 + i, bytes, cap), (true, vec![]), "{what}");
+            } else {
+                gone.push(10 + i);
+            }
         }
+        assert_eq!(idle.buffers, every.buffers, "{what}: the pool's end");
+        assert_eq!(idle.touched, every.touched, "{what}: its bytes");
+        left.sort_unstable();
+        gone.sort_unstable();
+        assert_eq!(gone, left, "{what}: what is freed");
     }
     assert!(seen.iter().all(|&n| n > 1_000), "both outcomes: {seen:?}");
+    assert!(taken_out > 1_000, "idle buffers taken out: {taken_out}");
 }

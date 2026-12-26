@@ -371,25 +371,30 @@ impl<V> XIdle<V> {
         (kept, freed)
     }
 
-    /// Which of buffers that touched `touched` bytes would still be here after a `give` of each, in
-    /// order, within `cap` bytes; nothing is given. The gives are `give`'s, on a copy of the counts.
-    pub(crate) fn kept_of(&self, touched: &[usize], cap: usize) -> Vec<bool> {
+    /// Before a `give` of buffers that touched `touched` bytes, in order, within `cap` bytes: takes
+    /// out the idle buffers that those gives would free, for the caller to free once it holds no
+    /// lock, and tells which of the given ones they would leave here. The gives of only those then
+    /// end as all of them would have (they are `give`'s own, on a copy of the counts).
+    pub(crate) fn make_room(&mut self, touched: &[usize], cap: usize) -> (Vec<bool>, Vec<V>) {
+        let idle = self.buffers.len();
+        let counts = self.buffers.iter().map(|&(_, bytes)| bytes).enumerate();
         let mut after = XIdle {
-            buffers: self
-                .buffers
-                .iter()
-                .map(|&(_, bytes)| (None, bytes))
-                .collect(),
+            buffers: counts.collect(),
             touched: self.touched,
         };
         for (i, &bytes) in touched.iter().enumerate() {
-            after.give(Some(i), bytes, cap);
+            after.give(idle + i, bytes, cap);
         }
-        let mut kept = vec![false; touched.len()];
-        for i in after.buffers.into_iter().filter_map(|(i, _)| i) {
-            kept[i] = true;
+        let mut stays = vec![false; idle + touched.len()];
+        for (i, _) in after.buffers {
+            stays[i] = true;
         }
-        kept
+        let kept = stays.split_off(idle);
+        let mut freed = Vec::new();
+        for i in (0..idle).rev().filter(|&i| !stays[i]) {
+            freed.push(self.remove(i).0);
+        }
+        (kept, freed)
     }
 }
 

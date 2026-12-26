@@ -110,27 +110,53 @@ pub(super) struct BlastpDatabase {
     /// numbers the statistics read (`SeqDb::statistics`: a total that is not positive reads the
     /// length of OID 0 there, line RG T8n).
     formatter_reads: shared::FormatterReads,
-    /// rpsblast: the search units of the database and their statistics, built once per run where
-    /// the database opens (`rps_hooks::with_units`); `None` for every other search.
-    rps_units: Option<crate::algorithm::rps_search::volumes::RpsUnits>,
+    /// rpsblast: the search units of the database and their statistics (`RpsUnitsAtFormatter`:
+    /// the options set where the database opens, `rps_hooks::with_units`; the units built from
+    /// the statistics read at the formatter, `read_at_formatter`); `None` for every other search.
+    rps_units: Option<RpsUnitsAtFormatter>,
     /// rpsblast: what the RPS searches of this database keep from search to search (its
     /// volumes' set-up and the workers' scratch; `rps_hooks::rps_search`).
     rps_state: std::sync::Mutex<crate::algorithm::rps_search::engine::RpsRunState>,
 }
 
+/// rpsblast's search units of its database (`rps_search::volumes::RpsUnits`): the run's options
+/// that they read, set where the database opens, and the units, built once from the statistics
+/// that the reads at the formatter read (`BlastpDatabase::read_at_formatter`; line WQA-LOG item
+/// D35-RPSOID0), as rpstblastn builds its own (`RpsTblastnSearch::for_database`). NCBI reads the
+/// database's numbers for its search units at their search (`CLocalRPSBlast::Run`, the setup's
+/// read of OID 0), after its formatter: a search that ends before (an empty query, the error of
+/// an XInclude format written to standard output) reads none.
+struct RpsUnitsAtFormatter {
+    /// `-searchsp` (0: none).
+    searchsp: i64,
+    /// `-dbsize` (0: none).
+    dbsize: i64,
+    /// The units, once `read_at_formatter` has run.
+    units: std::sync::OnceLock<crate::algorithm::rps_search::volumes::RpsUnits>,
+}
+
 impl BlastpDatabase {
-    /// The database with rpsblast's search units `units` (`rps_hooks::with_units`).
-    pub(super) fn with_rps_units(
-        mut self,
-        units: crate::algorithm::rps_search::volumes::RpsUnits,
-    ) -> Self {
-        self.rps_units = Some(units);
+    /// The database of rpsblast's search, with the options of its search units, `-searchsp`
+    /// (`searchsp`, 0: none) and `-dbsize` (`dbsize`): the units are built where the search reads
+    /// the database at its formatter (`read_at_formatter`; `rps_hooks::with_units`).
+    pub(super) fn with_rps_search(mut self, searchsp: i64, dbsize: i64) -> Self {
+        self.rps_units = Some(RpsUnitsAtFormatter {
+            searchsp,
+            dbsize,
+            units: std::sync::OnceLock::new(),
+        });
         self
     }
 
-    /// rpsblast's search units (`with_rps_units`), `None` for every other search.
+    /// rpsblast's search units (`with_rps_search`), `None` for every other search. LOSAT's
+    /// internal error (a panic) where the reads at the formatter have not run
+    /// (`read_at_formatter`), as `FormatterReads::statistics`.
     pub(super) fn rps_units(&self) -> Option<&crate::algorithm::rps_search::volumes::RpsUnits> {
-        self.rps_units.as_ref()
+        self.rps_units.as_ref().map(|rps| {
+            rps.units.get().expect(
+                "LOSAT internal error: rpsblast's search units were asked for before the reads at its database's formatter (`BlastpDatabase::read_at_formatter`)",
+            )
+        })
     }
 
     /// What the RPS searches of this database keep from search to search (`RpsRunState`), held
@@ -609,9 +635,27 @@ impl BlastpDatabase {
     /// the check of its Seq-ids; a database with parsed Seq-ids, line DBID: BLASTP (ID2a) and
     /// psiblast read it): once, right after the search's check of the XInclude formats
     /// (`make_formatter`), or where deltablast opens its domain database
-    /// (`delta_hooks::open_side`).
+    /// (`delta_hooks::open_side`). rpsblast's search units are built here, from the statistics
+    /// read (`RpsUnits::of`, with the refusals of its volumes' own reads of OID 0), once: the one
+    /// read of the statistics of every search of the database.
     pub(super) fn read_at_formatter(&self) -> Result<()> {
-        self.formatter_reads.read(&self.db, self.program)
+        self.formatter_reads.read(&self.db, self.program)?;
+        if let Some(rps) = self
+            .rps_units
+            .as_ref()
+            .filter(|rps| rps.units.get().is_none())
+        {
+            let units = crate::algorithm::rps_search::volumes::RpsUnits::of(
+                &self.db,
+                self.statistics(),
+                rps.searchsp,
+                rps.dbsize,
+                self.program,
+            )?;
+            // Set once: a later call skips the build (`filter` above).
+            let _ = rps.units.set(units);
+        }
+        Ok(())
     }
 
     /// The opened database: rpsblast reads its volume's path and its profiles' consensus
@@ -666,17 +710,6 @@ impl BlastpDatabase {
     /// formatter (`read_at_formatter`).
     pub(super) fn statistics(&self) -> crate::seqdb::DbStatistics {
         self.formatter_reads.statistics()
-    }
-
-    /// The numbers the statistics read (`SeqDb::statistics`), read now, with the error of their
-    /// read of OID 0: rpsblast's search units, built where the database opens
-    /// (`rps_hooks::with_units`, as each volume's own, `RpsUnit::of_volume`). A protein
-    /// database's length of OID 0 is its index's, so this opens no file that NCBI's formatter
-    /// does not; every other reader takes the statistics read at the formatter (`statistics`).
-    pub(super) fn statistics_at_open(&self) -> Result<crate::seqdb::DbStatistics> {
-        self.db
-            .statistics()
-            .map_err(|error| shared::database_error(error, self.program))
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:904-906
@@ -4204,8 +4237,7 @@ impl ListedTitles<'_> {
     /// subject's place, and the query-anchored merge of the query's own Bioseq can abort (`double
     /// free or corruption`, as `pairwise::blastp_section_aborts`). A weak match
     /// (`ReportedKeys::weak`, of text Seq-ids) never meets a local id. A refusal of a report
-    /// stops the check; the first refusal of psiblast's next PSSM alone
-    /// (`query_bioseq::AfterRoundReport`) is held and given (`Ok(Some)`) where no report differs.
+    /// stops the check.
     pub(super) fn refuse_generated_ids(
         &self,
         hit_lists: &[Option<BlastpHitList>],
@@ -4213,9 +4245,9 @@ impl ListedTitles<'_> {
         queries: &crate::blastinput::query_batch::BatchQueries<'_>,
         run: &crate::report::query_bioseq::SeenRun<'_, '_>,
         num_ident: impl Fn((u32, u32, u32), &super::super::hsp::BlastpHsp) -> usize,
-    ) -> Result<Option<anyhow::Error>> {
+    ) -> Result<()> {
         if self.parsed.is_empty() {
-            return Ok(None);
+            return Ok(());
         }
         // `check`'s generated path notes each find here (`note_generated_find`, with the found
         // query's Bioseq where the caller gives its record) and reads it back (`seen.of`) to pick
@@ -4227,7 +4259,6 @@ impl ListedTitles<'_> {
             queries,
             crate::blastinput::query_batch::BatchQueries::Generated(_)
         );
-        let mut after_report = None;
         for query in searched {
             let Some(Some(hit_list)) = hit_lists.get(query) else {
                 continue;
@@ -4246,7 +4277,7 @@ impl ListedTitles<'_> {
                 for (index, hsp) in hsp_list.hsps.iter().enumerate() {
                     let range =
                         hsp.s_start.min(hsp.s_end).saturating_sub(1)..hsp.s_start.max(hsp.s_end);
-                    let checked = crate::report::query_bioseq::check(
+                    crate::report::query_bioseq::check(
                         seen,
                         subject,
                         crate::report::query_bioseq::Named::Database(&|| self.oids.oid(ordinal)),
@@ -4262,19 +4293,11 @@ impl ListedTitles<'_> {
                         queries,
                         run,
                         self.program,
-                    );
-                    if let Err(error) = checked {
-                        match error.downcast::<crate::report::query_bioseq::AfterRoundReport>() {
-                            Ok(held) => {
-                                after_report.get_or_insert(held.0);
-                            }
-                            Err(error) => return Err(error),
-                        }
-                    }
+                    )?;
                 }
             }
         }
-        Ok(after_report)
+        Ok(())
     }
 
     /// With `-parse_deflines` (or a PSSM query shown with its ids) and a description table
@@ -5059,13 +5082,19 @@ impl ListedTitles<'_> {
                 let ordinal = self.listed.ordinals[rank];
                 if let Some(found) = self.pssm_found_by_scope(&reads, rank) {
                     // NCBI's scope gives the query's Bioseq for the id and makes no lookup: the
-                    // read takes the query's letters (`pssm_holds`, where X7's check keeps that
-                    // Bioseq; else the check compares them with the subject's own over the
-                    // included ranges), and loads nothing.
-                    if let Err(reason) = found {
-                        reads
-                            .refused
-                            .get_or_insert((self.oids.oid(ordinal), reason, self.program));
+                    // read takes the query's letters (`psi_round::SubjectKeys::letters`) and
+                    // loads nothing (line RG-XT item X7-2d).
+                    match found {
+                        Ok(()) => {
+                            reads.found.insert(rank);
+                        }
+                        Err(reason) => {
+                            reads.refused.get_or_insert((
+                                self.oids.oid(ordinal),
+                                reason,
+                                self.program,
+                            ));
+                        }
                     }
                     if any_loads {
                         reads.other_blobs.insert(rank, None);
@@ -5137,6 +5166,12 @@ impl ListedTitles<'_> {
             if !shared::blob_taxids(&database.db, ordinal, None, ordinal, self.program)?.is_empty()
             {
                 reads.read.insert(rank, None);
+            }
+        }
+        // The reads that a found query's Bioseq answers load nothing, one by one too.
+        if !reads.found.is_empty() {
+            for ranks in &mut reads.one_by_one {
+                ranks.retain(|rank| !reads.found.contains(rank));
             }
         }
         Ok(reads)
@@ -5287,14 +5322,9 @@ impl ListedTitles<'_> {
         for (query, order) in &reads.order {
             for &(rank, reach, end) in order {
                 // The query's scope gives a query for the id (`pssm_found_by_scope`): no place's
-                // sequence is read, and the read takes the letters of that query's Bioseq where
-                // the reports keep it (`FoundFrom::of`: one found by its own or weak id, or by a
-                // generated id whose record the check has; `report::query_bioseq::WrittenFinds::
-                // pssm_reads_found`, which the check reads).
+                // sequence is read; the read takes that query's letters
+                // (`psi_round::SubjectKeys::letters`, line RG-XT item X7-2d).
                 if self.queries_finding(|| std::iter::once(*query), rank) == Some(true) {
-                    if let Some(found) = self.seen().of(*query, self.listed.ordinals[rank]) {
-                        held.insert((*query, rank), Some(found_pssm_letters(found.letters())));
-                    }
                     continue;
                 }
                 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
@@ -5482,8 +5512,10 @@ impl ListedTitles<'_> {
         };
         let mut texts = Vec::new();
         for &rank in &loads.ranks {
-            // A read that another sequence holds writes nothing (`pssm_held_load_reason`).
-            if reads.is_held(None, query, rank as usize) {
+            // A read that another sequence holds writes nothing (`pssm_held_load_reason`), nor
+            // one that a found query's Bioseq answers, which no loader is asked for
+            // (`PssmReads::found`).
+            if reads.is_held(None, query, rank as usize) || reads.found.contains(&(rank as usize)) {
                 texts.push((rank, Vec::new()));
                 continue;
             }
@@ -6752,10 +6784,16 @@ pub(super) struct PssmReads {
     /// blob from `-db`'s loader where the domain loader serves nothing for them, which no other
     /// sequence holds, so the call's walk does not take them (`after_reads`).
     unparsed: std::collections::BTreeSet<usize>,
+    /// The ranks of `order` whose Seq-align id the scope of every query whose PSSM reads them
+    /// finds as a query (`ListedTitles::pssm_found_by_scope`): NCBI's scope gives that query's
+    /// Bioseq without asking a loader, so the read takes its letters
+    /// (`psi_round::SubjectKeys::letters`) and loads nothing: the call's walk does not take them
+    /// (`after_reads`, `domain_reads`), nor the loads one by one (`one_by_one`,
+    /// `ListedTitles::pssm_load_texts`; line RG-XT item X7-2d).
+    found: std::collections::BTreeSet<usize>,
     /// By query (of the call) and rank, the letters of the reads that another sequence holds
     /// after the query's report (`ListedTitles::pssm_holds`: that sequence's, between two
-    /// sentinels as `read`'s, or `None` for no sequence), or that the query's scope answers with
-    /// a query's Bioseq (that query's, `found_pssm_letters`), before `read`; set where a PSSM is
+    /// sentinels as `read`'s, or `None` for no sequence), before `read`; set where a PSSM is
     /// made, after the call's walk, for the round only (nothing of it outlives the call).
     held: std::sync::OnceLock<PssmHeld>,
 }
@@ -6783,22 +6821,6 @@ fn pssm_subject_end(hsp_list: &crate::algorithm::blastp::hsp::BlastpHspList) -> 
         .map(|hsp| crate::algorithm::psiblast::pssm::PssmAlignment::of_hsp(hsp, 0).subject_end())
         .max()
         .unwrap_or(0)
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:409-451
-/// The letters that psiblast's and deltablast's PSSM reads by a subject's Seq-align id where the
-/// scope of the reading query finds a query for it: the `CSeqVector` of that query's Bioseq
-/// (`letters`, upper case as the scope holds it: `report::shown_bioseq::FoundBioseq::letters`)
-/// in NCBIstdaa (`psiblast::pssm::ncbistdaa_letters`, as a `-subject` record's), between two
-/// sentinels as `ListedTitles::pssm_letters` gives a sequence's (`PssmReads::letters` reads them
-/// without). Each read of an included Seq-align takes them where they reach its range's end, and
-/// warns `Failed to retrieve sequence` where they do not (`psiblast::pssm::input_msa`).
-fn found_pssm_letters(letters: &[u8]) -> Vec<u8> {
-    let mut between = Vec::with_capacity(letters.len() + 2);
-    between.push(0);
-    between.extend(crate::algorithm::psiblast::pssm::ncbistdaa_letters(letters));
-    between.push(0);
-    between
 }
 
 /// Whether psiblast's PSSM includes the subject of `hsp_list`, so reads its letters: one of its
@@ -6855,6 +6877,8 @@ impl PssmReads {
         self.reads_after(queries, |_| true)
     }
 
+    /// The ranks of `order` that each of the call's first `queries` queries reads from a place
+    /// (not a found query's Bioseq, `found`), of those that `keep` takes.
     fn reads_after(&self, queries: usize, keep: impl Fn(usize) -> bool) -> Vec<Vec<usize>> {
         let mut after = vec![Vec::new(); queries];
         for (query, order) in &self.order {
@@ -6863,7 +6887,7 @@ impl PssmReads {
                     order
                         .iter()
                         .map(|&(rank, ..)| rank)
-                        .filter(|&rank| keep(rank)),
+                        .filter(|&rank| keep(rank) && !self.found.contains(&rank)),
                 );
             }
         }

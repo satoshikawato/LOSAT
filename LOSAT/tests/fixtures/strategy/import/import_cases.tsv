@@ -8,19 +8,35 @@
 # overrides the strategy's inputs or index options, official build, frozen 2026-12-21; the rows O.*: errors
 # of the command line's own arguments after an import, in NCBI's order and after the import's warnings,
 # official build, frozen 2026-12-21; the rows D.*: the archive's subjects are the strategy's own Bioseqs, with
-# -parse_deflines too, official build, frozen 2026-12-21; the rows E.*.f11*: a strategy that cannot be read or run, with
-# -outfmt 11: NCBI's error archive is the output, official build, frozen 2026-12-22; the rows E.*.taxid_empty.f11,
-# E.*.neg_taxid_empty.f11, E.*.taxid_both*, I.blastn.seqidlist.f11 and C.tblastx.from.blastn.seqidlist.f11: a strategy's taxid
-# lists over its database, an empty list kept in the archive, both lists NCBI's engine error, official build, frozen
-# 2026-12-22; the rows E.blastn.trunc_half_useidx.*: the -use_index warning before the import's error, in the
-# archive too, and E.tblastx.trunc_half.f11.log: TBLASTX's file of -logfile holds the error, official build, frozen
-# 2026-12-22; the rows E.*.stdin.*: the strategy "-", the standard input, which is empty here, NCBI BLAST+
-# 2.17.0, probe of 2026-12-24, the bytes of the rows E.*.trunc_half.f11 and .f11spec). A row with {out}, a new
-# file that -out names (O.*.out*, E.*.out): the out column
-# is that file, "absent" where the run makes none, and the standard output is empty. A row with {log}, a new
-# file that -logfile names (E.*.log): the err column is that file, and the standard error is empty. The rows
-# O.*.only.* give no input besides the strategy file, so tests/library_strategy.rs runs them through the
-# library too.
+# -parse_deflines too, official build, frozen 2026-12-21; the rows E.*.f11*: a strategy that cannot be read or
+# run, with -outfmt 11: NCBI's error archive is the output, official build, frozen 2026-12-22; the rows
+# E.*.taxid_empty.f11, E.*.neg_taxid_empty.f11, E.*.taxid_both*, I.blastn.seqidlist.f11 and
+# C.tblastx.from.blastn.seqidlist.f11: a strategy's taxid lists over its database, an empty list kept in the
+# archive, both lists NCBI's engine error, official build, frozen 2026-12-22; the rows
+# E.blastn.trunc_half_useidx.*: the -use_index warning before the import's error, in the archive too, and
+# E.tblastx.trunc_half.f11.log: TBLASTX's file of -logfile holds the error, official build, frozen 2026-12-22;
+# the rows E.*.stdin.*: the strategy "-", the standard input, which is empty here, NCBI BLAST+ 2.17.0, probe of
+# 2026-12-24, the bytes of the rows E.*.trunc_half.f11 and .f11spec; the row I.blastn.query_range_id.pd.f11 of
+# line RG-XT unit U11: the archive of a hand-edited strategy whose query id has a range under -parse_deflines,
+# craft/blastn.query_range_id = blastn.sub.ss with Query_1:1-5, whose query Bioseq holds NCBI's Seq-hist
+# alignment, official build, frozen 2026-12-23; the rows I.<program>.sub.pd.f11 and I.blastn.sub_odd.* of the
+# same unit: archives of a strategy's subject Bioseqs, which NCBI writes as the strategy holds them (their
+# DefLine the line its reader read, also under -parse_deflines), and blastn.sub_odd.ss, NCBI's export of
+# tests/fasta/outfmt11/arch_q.fna and in/s_odd_n.fna, whose subject deflines hold a `>`, a backslash, quotes, a
+# tab and spaces at the end, official build, frozen 2026-12-23; the rows I.<program>.sub_range.* of the same
+# unit, review RVU11 F1: blastn.sub_range.ss and blastp.sub_range.ss, NCBI's -parse_deflines exports of
+# tests/fasta/outfmt11/arch_q.fna and in/s_range_n.fna (blastp: arch_bp_q.faa and in/s_range_p.faa), whose
+# subjects' first words have a range, so that each subject Bioseq holds the id Subject_N, its DefLine and the
+# Seq-hist alignment to the defline's id, imported with and without -parse_deflines, official build, frozen
+# 2026-12-24; the rows I.blastn.sub_tab*.* of the same unit, review RVU11C F3: blastn.sub_tab.ss and
+# blastn.sub_tab_pd.ss, NCBI's exports without and with -parse_deflines of in/q_tab_n.fna and in/s_tab_n.fna,
+# whose subject's first word a tab ends and whose title repeats it, so that both subject Bioseqs hold the same
+# DefLine and title and only the second the Seq-hist alignment, which the archive of each import writes as the
+# strategy holds it, official build, frozen 2026-12-24). A row with {out}, a new file that -out names (O.*.out*,
+# E.*.out): the out column is that file, "absent" where the run makes none, and the standard output is empty. A
+# row with {log}, a new file that -logfile names (E.*.log): the err column is that file, and the standard error
+# is empty. The rows O.*.only.* give no input besides the strategy file, so tests/library_strategy.rs runs them
+# through the library too.
 name	program	args	rc	out	err
 I.blastn.db.alone	blastn	-import_search_strategy {ss}/blastn.db.ss	0	18d4dad5d024ef63	c7d9e175b47ef7bc
 I.blastn.db.q2	blastn	-import_search_strategy {ss}/blastn.db.ss -query tests/fixtures/strategy/import/in/q2_n.fna	0	d3756404cf373675	5fb617f6dbc5f542
@@ -942,6 +958,23 @@ I.blastx.db.own.f11	blastx	-import_search_strategy {ss}/blastx.db.ss -query test
 I.tblastn.db.own.f11	tblastn	-import_search_strategy {ss}/tblastn.db.ss -query tests/fixtures/strategy/import/in/q2_p.faa -outfmt 11	0	3bd04b720fb3be97	e79afac1ff651fcf
 I.tblastx.db.own.f11	tblastx	-import_search_strategy {ss}/tblastx.db.ss -query tests/fixtures/strategy/import/in/q2_n.fna -outfmt 11	0	e022f5bff7c7348a	4060005c2ddb4b6f
 B.blastn.db.useidx_name.f11	blastn	-import_search_strategy {ss}/blastn.db.ss -use_index true -index_name nosuch -outfmt 11	0	f6897db4d90841b0	1394dc56e87c1370
+I.blastn.query_range_id.pd.f11	blastn	-import_search_strategy {ss}/craft/blastn.query_range_id -parse_deflines -outfmt 11	0	f36bc4e739dffa7f	c7d9e175b47ef7bc
+I.blastn.sub.pd.f11	blastn	-import_search_strategy {ss}/blastn.sub.ss -parse_deflines -outfmt 11	0	54497b71e83d0e92	c7d9e175b47ef7bc
+I.blastp.sub.pd.f11	blastp	-import_search_strategy {ss}/blastp.sub.ss -parse_deflines -outfmt 11	0	867dd718747d0010	1fc42b53917c7075
+I.blastx.sub.pd.f11	blastx	-import_search_strategy {ss}/blastx.sub.ss -parse_deflines -outfmt 11	0	7f80ec218f7c28b8	570c01346c395517
+I.tblastn.sub.pd.f11	tblastn	-import_search_strategy {ss}/tblastn.sub.ss -parse_deflines -outfmt 11	0	eb6da6392d505a8b	ce435f6509352102
+I.tblastx.sub.pd.f11	tblastx	-import_search_strategy {ss}/tblastx.sub.ss -parse_deflines -outfmt 11	0	23e2c239d4327e03	d6dbca01209bf9a6
+I.blastn.sub_odd.alone	blastn	-import_search_strategy {ss}/blastn.sub_odd.ss	0	11796b313efc0cfb	c7d9e175b47ef7bc
+I.blastn.sub_odd.f11	blastn	-import_search_strategy {ss}/blastn.sub_odd.ss -outfmt 11	0	c1590f956d8c01d7	c7d9e175b47ef7bc
+I.blastn.sub_odd.pd.f11	blastn	-import_search_strategy {ss}/blastn.sub_odd.ss -parse_deflines -outfmt 11	0	8f336e66b7bf0dfe	c7d9e175b47ef7bc
+I.blastn.sub_range.alone	blastn	-import_search_strategy {ss}/blastn.sub_range.ss	0	febe4a07082ef3a4	c7d9e175b47ef7bc
+I.blastn.sub_range.f11	blastn	-import_search_strategy {ss}/blastn.sub_range.ss -outfmt 11	0	ba70f02c36280236	c7d9e175b47ef7bc
+I.blastn.sub_range.pd.f11	blastn	-import_search_strategy {ss}/blastn.sub_range.ss -parse_deflines -outfmt 11	0	a18bb8e63c5982f3	c7d9e175b47ef7bc
+I.blastp.sub_range.pd.f11	blastp	-import_search_strategy {ss}/blastp.sub_range.ss -parse_deflines -outfmt 11	0	ced4fed559acfe09	1fc42b53917c7075
+I.blastn.sub_tab.f11	blastn	-import_search_strategy {ss}/blastn.sub_tab.ss -outfmt 11	0	391701b7f95d461d	c7d9e175b47ef7bc
+I.blastn.sub_tab.pd.f11	blastn	-import_search_strategy {ss}/blastn.sub_tab.ss -parse_deflines -outfmt 11	0	9008ea432a36f200	c7d9e175b47ef7bc
+I.blastn.sub_tab_pd.f11	blastn	-import_search_strategy {ss}/blastn.sub_tab_pd.ss -outfmt 11	0	927285f89abb8fb2	c7d9e175b47ef7bc
+I.blastn.sub_tab_pd.pd.f11	blastn	-import_search_strategy {ss}/blastn.sub_tab_pd.ss -parse_deflines -outfmt 11	0	122d08024dce3983	c7d9e175b47ef7bc
 O.blastn.sub.fmt99	blastn	-import_search_strategy {ss}/blastn.sub.ss -query tests/fixtures/strategy/import/in/q2_n.fna -subject tests/fasta/outfmt11/arch_s.fna -outfmt 99	255	-	8c27a1605d4131eb
 O.blastn.sub.fmt99.noquery	blastn	-import_search_strategy {ss}/blastn.sub.ss -query nosuch_q.fa -subject tests/fasta/outfmt11/arch_s.fna -outfmt 99	1	-	521c4ca95b16c186
 O.blastn.sub.fmt99.nosubject	blastn	-import_search_strategy {ss}/blastn.sub.ss -query tests/fixtures/strategy/import/in/q2_n.fna -subject nosuch_s.fa -outfmt 99	255	-	8c27a1605d4131eb

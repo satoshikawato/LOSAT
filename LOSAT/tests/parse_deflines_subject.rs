@@ -364,15 +364,34 @@ fn a_subject_named_as_a_database_ordinal_is_its_own_record() {
     );
 }
 
+// Line RG-XT unit U11: every program writes a subject whose first word has a range into the
+// archive with its generated id and the Seq-hist alignment to the defline's id, as NCBI BLAST+
+// 2.17.0 does (`CFastaReader::xCreateAlignment`; the bytes: rows `db.pd.*.range.s.11` of
+// tests/db_search_manifest); LOSAT refused it before.
 #[test]
-fn a_subject_with_a_range_in_the_archive_is_refused() {
-    refused(
-        "range",
-        &["q1 a"],
-        &["s1:20-50 x"],
-        "11",
-        "a subject Seq-id with a range under -parse_deflines in the BLAST archive",
-    );
+fn a_subject_with_a_range_is_written_in_the_archive() {
+    for &(program, query_letters, subject_letters) in &PROGRAMS {
+        let (status, stdout, stderr) = run(
+            "range",
+            program,
+            query_letters,
+            subject_letters,
+            &["q1 a"],
+            &["s1:20-50 x"],
+            "11",
+        );
+        assert_eq!(status, 0, "{program}: {stderr}");
+        let text: String = String::from_utf8_lossy(&stdout)
+            .split_whitespace()
+            .collect();
+        assert!(
+            text.contains(
+                "hist{assembly{{typepartial,dim2,segsdenseg{dim2,numseg1,ids{localstr\"Subject_1\",\
+                 localstr\"s1\"},starts{0,19},lens{31}}}}}"
+            ),
+            "{program}: {text}"
+        );
+    }
 }
 
 // DECISIONS 15, 19: outfmt 6 of the programs whose NCBI reports do not change; the rows of this

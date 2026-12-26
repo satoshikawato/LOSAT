@@ -102,7 +102,7 @@ const madeWords = computed(() => {
   if (made?.phase === 'failed') return `The ${what(count)} of ${words} are not shown: ${sentence(made.reason)}`;
   const loaded = props.state.loaded;
   const archive = loaded === undefined ? undefined : archiveOf(loaded.run);
-  if (made === undefined && (archive === undefined || 'lost' in archive)) return '';
+  if (made === undefined && (archive === undefined || !('output' in archive))) return '';
   if (made === undefined) return `The ${what(count)} of ${words} are made from the run's archive by blast_formatter when they come into view.`;
   const unmatched = Math.min(props.state.madeUnmatched, count);
   const notThose = (n: number) => `${n === 1 ? 'its' : 'their'} alignments in blast_formatter's text are not those of the run's HSPs.`;

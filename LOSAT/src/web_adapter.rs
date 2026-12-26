@@ -927,7 +927,6 @@ pub fn resolve_blastn_repeat_filter(args: &mut BlastnArgs, settings: &Applicatio
 // web-matrix-search-path).
 pub use crate::api::start::give_subject_matrix_search;
 
-pub use crate::algorithm::blastp::args::ListCut;
 pub use crate::algorithm::blastp::blast_engine::check_options as check_blastp_options;
 pub use crate::algorithm::blastx::check_options as check_blastx_options;
 pub use crate::algorithm::blastx::BlastxArgs;
@@ -958,19 +957,20 @@ pub fn check_psiblast_outfmt(outfmt: &str, strategy: bool) -> anyhow::Result<()>
 /// before its search.
 pub use crate::algorithm::psiblast::pssm::refuse_pssm_files as refuse_psiblast_pssm_files;
 
-/// The cuts by which `psiblast`'s output formats `numbers` (in the order in which the run's
-/// searches write them) are searched with others, with the options of `command`
-/// (`BlastpApp::search_cuts`, the library's `api::run` grouping), used by `web/adapter` to group
-/// formats into searches.
-pub fn psiblast_search_cuts(command: &Commands, numbers: &[i32]) -> Vec<ListCut> {
-    crate::api::search_cuts(command, numbers)
+/// The searches of a run of the output formats `numbers` (in the caller's order) with the options
+/// of `command`, each the positions in `numbers` of its formats in the order in which it writes
+/// them, `lead` (LOSAT Web's argv format) first in its search: the library's grouping
+/// (`api::run::search_groups`, by hit list size and by the cut of the hit lists), used by
+/// `web/adapter` to group its formats into searches.
+pub fn search_groups(command: &Commands, numbers: &[i32], lead: Option<usize>) -> Vec<Vec<usize>> {
+    crate::api::search_groups(command, numbers, lead)
 }
 
 /// The counts (the hit list size and the pairwise format's numbers) that the command line derives
 /// for the output format `outfmt` from the options of `command`, from an imported search
 /// strategy's `HitlistSize` where it has one, as each program counts the format
-/// (`api::report_counts_of`), used by `web/adapter` to group formats into searches and for the
-/// formatting handler's warnings of a format.
+/// (`api::report_counts_of`), used by `web/adapter` for the formatting handler's warnings of a
+/// format.
 pub fn report_counts_of(
     command: &Commands,
     outfmt: i32,
@@ -1035,11 +1035,9 @@ pub use crate::report::tabular::field_names;
 // before the reader's error, and the error, which the run meets in its batch. What the run writes
 // of the records (`RecordFiles`: the BLAST archive, the search strategy) sets what its reader keeps.
 // The archive that a run does not ask for is read with the run's reader, which keeps the deflines
-// for it and does not refuse its records: LOSAT's refusal of those records in the archive
-// (`archive_records_refusal`) fails it alone.
+// for it.
 pub use crate::api::input::{
-    archive_records_refusal, parse_deflines_of, read_query_records, read_search_inputs,
-    set_id_scope, RecordFiles,
+    parse_deflines_of, read_query_records, read_search_inputs, set_id_scope, RecordFiles,
 };
 // The ids of the reading of both inputs under `-parse_deflines` (`InputRecords::id_scope`), which a
 // run of them keeps as the command line keeps its readers' (`set_id_scope`, line RG-XT item X7-6).

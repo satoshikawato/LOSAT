@@ -38,7 +38,7 @@ import { subjectValues, type SubjectTable, type SubjectValues } from '../domain/
 import { toolTakesValue } from '../domain/tools';
 import type { RunStore, ToolRunStore } from '../ports/data';
 import { NotMadeError, type AnyRunView, type AppState, type MadeOutput, type RunView, type ToolRunView } from './coordinator';
-import { failedOutput, isToolRun, keptOutputsWritten } from './run-kept';
+import { archiveOf, failedOutput, isToolRun, keptOutputsWritten } from './run-kept';
 import { Store } from './store';
 
 /** The identity of an HSP: its run, its query record, its round (0 without rounds), and its rank within that (query, round). */
@@ -235,7 +235,8 @@ export interface ResultsState {
    * The outfmt 0 text that blast_formatter makes from the run's archive (`ResultsDeps.alignments`;
    * line WPUB's DECISIONS 66, Owner 2026-12-22), from which the headings and sections that the run's stored outfmt 0
    * does not hold are read: undefined until a subject or an HSP without them first needs its text (`requestHeadings`,
-   * `readSection`, the selected HSP's detail). A PHI-BLAST run has none, from its opening on (`PHI_NO_ARCHIVE`).
+   * `readSection`, the selected HSP's detail). A run whose archive blast_formatter cannot
+   * read (`archiveOf`: a PHI-BLAST search's) has none, from its opening on.
    */
   readonly made?: MadeTextState;
   /** Subjects of the selected query (its round) without stored text whose made text does not show their HSPs: they have none. */
@@ -434,13 +435,14 @@ export class ResultsBrowser {
       };
       const queries = this.queryEntries(loaded, this.state.get().filters);
       const first = queries.find((q) => q.hsps > 0) ?? queries[0];
+      const archive = archiveOf(run);
       this.state.set({
         ...this.state.get(),
         phase: 'ready',
         loaded,
         queries,
         takesValue: this.searchOptionsOf(run.snapshot.program, description),
-        ...(phiBlast(loaded.index) ? { made: { phase: 'failed', reason: PHI_NO_ARCHIVE, final: true } } : {}),
+        ...(archive !== undefined && 'unreadable' in archive ? { made: { phase: 'failed', reason: archive.unreadable, final: true } } : {}),
       });
       if (first !== undefined) this.selectQuery(first.qIdx);
     } catch (error) {
@@ -803,9 +805,9 @@ export class ResultsBrowser {
    * hit list of one query or round of its records, `largestHitList`), read in pieces into its index (`MadeOutfmt0Indexer`)
    * and matched to the records once (`mapMadeOutfmt0`); no copy of it stays on the page. Asked once per run: a failure
    * that is the run's answer (`NotMadeError`) stays, another is asked again at the next request that may make it again
-   * (`again`: a section's read, not a heading's). A PHI-BLAST run has its answer when it is opened (`PHI_NO_ARCHIVE`): no
-   * job is asked. Undefined for a run left meanwhile (`loadToken`): it gets nothing of
-   * this one's text.
+   * (`again`: a section's read, not a heading's). A run whose archive blast_formatter cannot
+   * read has its answer when it is opened (`archiveOf`): no job is asked. Undefined for a run left meanwhile (`loadToken`):
+   * it gets nothing of this one's text.
    */
   private madeText(loaded: LoadedRun, again: boolean): Promise<MadeText | undefined> {
     if (this.madeRead !== undefined) return this.madeRead;
@@ -1185,19 +1187,6 @@ export class ResultsBrowser {
 
 /** Why a subject has no made text: it does not show the subject's HSPs as the records hold them (`mapMadeOutfmt0`). */
 const UNMATCHED = "its alignments in blast_formatter's text are not those of the run's HSPs";
-/**
- * Why a PHI-BLAST run (psiblast's `-phi_pattern`) has no made text, in any of its rounds: psiblast's -outfmt 11 writes
- * PHI-BLAST's round as its outfmt 0 report, and only the rounds after it as archives (NCBI's `PrintPhiResult`, whose list
- * of structured formats, blast_format.cpp:2024-2037, leaves the archive out), so that blast_formatter, NCBI's too, refuses
- * the file ("Invalid input format for BLAST Archive"). It is known without asking.
- */
-const PHI_NO_ARCHIVE = "blast_formatter cannot read a PHI-BLAST search's -outfmt 11, which holds the first round as a report and not as an archive";
-
-/** Whether the run is a PHI-BLAST search with HSPs: its first round's records name their pattern occurrence. */
-function phiBlast(index: ResultIndex): boolean {
-  return index.table.occurrence.some((occurrence) => occurrence > 0);
-}
-
 /**
  * The table row from which a subject of a round has its heading, which is the same before each of its HSPs: one that the
  * stored outfmt 0 shows, else its first. Outfmt 0 shows all of a subject's HSPs or none, except in a PHI-BLAST round,

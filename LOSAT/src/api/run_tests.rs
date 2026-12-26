@@ -37,20 +37,23 @@ fn groups_follow_the_hit_list_sizes() {
         .unwrap()
         .command_alone(inputs)
         .unwrap();
-    assert_eq!(search_groups(&plain, &[6, 0, 7]), vec![vec![0, 1, 2]]);
+    assert_eq!(search_groups(&plain, &[6, 0, 7], None), vec![vec![0, 1, 2]]);
     // -num_alignments changes the pairwise formats' hit list size only: two searches, the
     // tabular formats first.
     let split = validate(Program::Blastp, &["-num_alignments", "1"])
         .unwrap()
         .command_alone(inputs)
         .unwrap();
-    assert_eq!(search_groups(&split, &[0, 6, 7]), vec![vec![1, 2], vec![0]]);
+    assert_eq!(
+        search_groups(&split, &[0, 6, 7], None),
+        vec![vec![1, 2], vec![0]]
+    );
     // -max_target_seqs sets every format's size.
     let same = validate(Program::Blastp, &["-max_target_seqs", "5"])
         .unwrap()
         .command_alone(inputs)
         .unwrap();
-    assert_eq!(search_groups(&same, &[0, 6]), vec![vec![0, 1]]);
+    assert_eq!(search_groups(&same, &[0, 6], None), vec![vec![0, 1]]);
 }
 
 // The archive that shares the search of a psiblast call with rounds fails alone
@@ -70,7 +73,7 @@ fn the_joined_archive_of_a_search_with_rounds_fails_alone() {
     let joins = crate::utils::xswitch::on("LOSAT_X_PSIARCH");
     let archive_of = |command: &Commands, formats: &[&str]| -> Vec<usize> {
         let numbers: Vec<i32> = formats.iter().map(|f| f.parse().unwrap()).collect();
-        let groups = search_groups(command, &numbers);
+        let groups = search_groups(command, &numbers, None);
         groups
             .iter()
             .flat_map(|group| joined_archives(command, formats, group))
@@ -139,21 +142,27 @@ fn groups_follow_the_cuts_of_the_hit_lists() {
     let joined = |on: Vec<Vec<usize>>, off: Vec<Vec<usize>>| if joins { on } else { off };
     let psiblast = command(Program::Psiblast, &[]);
     assert_eq!(
-        search_groups(&psiblast, &[6, 11]),
+        search_groups(&psiblast, &[6, 11], None),
         joined(vec![vec![0, 1]], vec![vec![0], vec![1]])
     );
     assert_eq!(
-        search_groups(&psiblast, &[0, 6, 7, 11]),
+        search_groups(&psiblast, &[0, 6, 7, 11], None),
         joined(vec![vec![0, 1, 2, 3]], vec![vec![0, 1, 2], vec![3]])
     );
-    assert_eq!(search_groups(&psiblast, &[11, 6]), vec![vec![0], vec![1]]);
     assert_eq!(
-        search_groups(&psiblast, &[6, 11, 18]),
+        search_groups(&psiblast, &[11, 6], None),
+        vec![vec![0], vec![1]]
+    );
+    assert_eq!(
+        search_groups(&psiblast, &[6, 11, 18], None),
         vec![vec![0], vec![1, 2]]
     );
-    assert_eq!(search_groups(&psiblast, &[8, 5]), vec![vec![0], vec![1]]);
     assert_eq!(
-        search_groups(&psiblast, &[6, 5, 7, 11, 8, 9, 10]),
+        search_groups(&psiblast, &[8, 5], None),
+        vec![vec![0], vec![1]]
+    );
+    assert_eq!(
+        search_groups(&psiblast, &[6, 5, 7, 11, 8, 9, 10], None),
         joined(
             vec![vec![0, 2, 3, 4, 5, 6], vec![1]],
             vec![vec![0, 2, 4, 5, 6], vec![1], vec![3]]
@@ -163,14 +172,14 @@ fn groups_follow_the_cuts_of_the_hit_lists() {
     // tabular format before it.
     let split = command(Program::Psiblast, &["-num_alignments", "1"]);
     assert_eq!(
-        search_groups(&split, &[0, 5, 6, 11]),
+        search_groups(&split, &[0, 5, 6, 11], None),
         joined(
             vec![vec![1], vec![2, 3], vec![0]],
             vec![vec![1], vec![2], vec![3], vec![0]]
         )
     );
     assert_eq!(
-        search_groups(&split, &[0, 11, 5]),
+        search_groups(&split, &[0, 11, 5], None),
         vec![vec![1], vec![2], vec![0]]
     );
     // The rule's options: the archive joins the search at any number of rounds (Q-PSIARCH-ROUNDS=A,
@@ -179,14 +188,17 @@ fn groups_follow_the_cuts_of_the_hit_lists() {
     // of `-outfmt 11` alone, Q-PSIARCH-H=A).
     let rounds = command(Program::Psiblast, &["-num_iterations", "2"]);
     assert_eq!(
-        search_groups(&rounds, &[6, 11]),
+        search_groups(&rounds, &[6, 11], None),
         joined(vec![vec![0, 1]], vec![vec![0], vec![1]])
     );
     let pssm_file = command(
         Program::Psiblast,
         &["-num_iterations", "2", "-out_pssm", "p.asn"],
     );
-    assert_eq!(search_groups(&pssm_file, &[6, 11]), vec![vec![0], vec![1]]);
+    assert_eq!(
+        search_groups(&pssm_file, &[6, 11], None),
+        vec![vec![0], vec![1]]
+    );
     // The organism report (outfmt 18) keeps the lists as the archive does: the archive after it
     // shares its search whatever the rule (at rounds, where the rule refuses, the engine stops it
     // before round 1 and the call runs it alone, `ArchiveShare::Alone`); an archive first, and one
@@ -200,39 +212,54 @@ fn groups_follow_the_cuts_of_the_hit_lists() {
         (&pssm_file, &[11, 18, 11], vec![vec![0, 1, 2]]),
     ];
     for (command, numbers, groups) in organisms {
-        assert_eq!(search_groups(command, numbers), groups, "{numbers:?}");
+        assert_eq!(search_groups(command, numbers, None), groups, "{numbers:?}");
     }
-    // The Web adapter groups its searches by the cuts of the same producer
-    // (`web_adapter::psiblast_search_cuts`): the archive after the organism report has its cut.
+    // LOSAT Web takes its searches of the same producer (`web_adapter::search_groups`), its argv's
+    // format leading its search: the archive after the organism report has its cut. The lead is
+    // first in its search, and the cuts are taken in that order: the Web's psiblast run of format
+    // 0 (its formats tabular first, the archive after 6 and 7) is one search where the archive
+    // joins, and an archive given before format 0 joins format 0's search where format 0 leads,
+    // where without a lead it comes first and keeps its own.
     {
-        use crate::algorithm::blastp::args::ListCut::Uncut;
-        use crate::web_adapter::psiblast_search_cuts;
+        use crate::web_adapter::search_groups as web_groups;
         assert_eq!(
-            psiblast_search_cuts(&pssm_file, &[18, 11, 11]),
-            vec![Uncut; 3]
+            web_groups(&pssm_file, &[18, 11, 11], Some(0)),
+            vec![vec![0, 1, 2]]
         );
-        assert_eq!(psiblast_search_cuts(&rounds, &[18, 11]), vec![Uncut, Uncut]);
+        assert_eq!(web_groups(&rounds, &[18, 11], Some(0)), vec![vec![0, 1]]);
+        assert_eq!(web_groups(&pssm_file, &[11, 18], Some(0)), vec![vec![0, 1]]);
         assert_eq!(
-            psiblast_search_cuts(&pssm_file, &[11, 18]),
-            vec![Uncut, Uncut]
+            web_groups(&psiblast, &[6, 7, 11, 0], Some(3)),
+            joined(vec![vec![3, 0, 1, 2]], vec![vec![3, 0, 1], vec![2]])
+        );
+        assert_eq!(
+            web_groups(&psiblast, &[11, 0], Some(1)),
+            joined(vec![vec![1, 0]], vec![vec![0], vec![1]])
+        );
+        assert_eq!(
+            web_groups(&psiblast, &[11, 0], None),
+            vec![vec![0], vec![1]]
         );
     }
     let one_round = command(
         Program::Psiblast,
         &["-num_iterations", "1", "-out_pssm", "p.asn"],
     );
-    assert_eq!(search_groups(&one_round, &[18, 11]), vec![vec![0, 1]]);
+    assert_eq!(search_groups(&one_round, &[18, 11], None), vec![vec![0, 1]]);
     let line_length = command(Program::Psiblast, &["-line_length", "80"]);
     for first in [0, 6] {
         assert_eq!(
-            search_groups(&line_length, &[first, 11]),
+            search_groups(&line_length, &[first, 11], None),
             joined(vec![vec![0, 1]], vec![vec![0], vec![1]]),
             "-line_length 80, [{first}, 11]"
         );
     }
     // BLASTP's lists are not cut: one search.
     let blastp = command(Program::Blastp, &[]);
-    assert_eq!(search_groups(&blastp, &[6, 11, 5]), vec![vec![0, 1, 2]]);
+    assert_eq!(
+        search_groups(&blastp, &[6, 11, 5], None),
+        vec![vec![0, 1, 2]]
+    );
 }
 
 // The end of an archive that joined a search at rounds (its error, or its run alone) comes where
@@ -375,7 +402,11 @@ fn psiblast_archive_joined_over_rounds_is_ncbis() {
         let command = search.command_alone(inputs).unwrap();
         for (first, number) in [("6", 6), ("0", 0)] {
             let case = format!("{row}, [{first}, 11]");
-            assert_eq!(search_groups(&command, &[number, 11]), joined, "{case}");
+            assert_eq!(
+                search_groups(&command, &[number, 11], None),
+                joined,
+                "{case}"
+            );
             let outcome = run_collect(&search, inputs, &[first, "11"]).unwrap();
             let alone = run_collect(&search, inputs, &[first])
                 .unwrap()
@@ -591,7 +622,7 @@ fn psiblast_archive_joins_where_the_rule_allows_and_each_report_stays_its_format
         let command = search.command_alone(inputs).unwrap();
         for first in [0, 6] {
             assert_eq!(
-                search_groups(&command, &[first, 11]),
+                search_groups(&command, &[first, 11], None),
                 joined,
                 "{options:?}, [{first}, 11]"
             );
@@ -849,7 +880,7 @@ fn psiblast_archive_of_a_pssm_query_against_subjects_keeps_its_own_search() {
         let inputs = inputs.named("ignored", subject_name);
         let command = search.command_alone(inputs).unwrap();
         assert_eq!(
-            search_groups(&command, &[6, 11]),
+            search_groups(&command, &[6, 11], None),
             vec![vec![0], vec![1]],
             "{case}: two searches"
         );
@@ -940,7 +971,7 @@ fn psiblast_archive_joined_with_ranges_is_its_formats_alone() {
         ),
     ] {
         let command = search.command_alone(inputs).unwrap();
-        assert_eq!(search_groups(&command, &[6, 11]), joined, "{case}");
+        assert_eq!(search_groups(&command, &[6, 11], None), joined, "{case}");
         each_report_is_its_formats_alone(search, inputs, &[&["6", "11"]], case);
     }
 }
@@ -988,7 +1019,7 @@ fn blastp_outfmt_0_beside_5_names_a_later_batchs_query_where_the_range_skips_non
     let inputs =
         Inputs::database(&queries, "tests/db_search/kb12c/kcp").named("qpp_fill.faa", "ignored");
     let command = search.command_alone(inputs).unwrap();
-    assert_eq!(search_groups(&command, &[0, 5]), vec![vec![0, 1]]);
+    assert_eq!(search_groups(&command, &[0, 5], None), vec![vec![0, 1]]);
     let outcome = run_collect(&search, inputs, &["0", "5"]).unwrap();
     let pairwise = String::from_utf8_lossy(&outcome.reports[0].bytes);
     assert!(
@@ -1630,7 +1661,8 @@ fn one_search_refusing(
     )?;
     // The query records as the call reads them (`check_inputs`), as `run` searches them.
     let inputs = queries.of(inputs);
-    with_run_pool(threads, search.program().name(), || {
+    let app = search.program().name();
+    CallStart::with_pool(start.enter(), threads, app, || {
         let command = start.command();
         let mut sink = log.sink(&mut diagnostics, true);
         let mut outputs = ReportOutputs {
@@ -1736,7 +1768,7 @@ fn psiblast_archive_after_formats_0_to_4_joins_and_saves_the_handlers_lines_of_i
                 let all: Vec<usize> = (0..formats.len()).collect();
                 let apart = vec![all[..formats.len() - 1].to_vec(), vec![formats.len() - 1]];
                 assert_eq!(
-                    search_groups(&command, &numbers(formats)),
+                    search_groups(&command, &numbers(formats), None),
                     if joins { vec![all] } else { apart },
                     "{options:?} {formats:?}: one search"
                 );
@@ -1768,7 +1800,7 @@ fn psiblast_archive_after_formats_0_to_4_joins_and_saves_the_handlers_lines_of_i
                 (false, false) => vec![vec![1, 2, 0], vec![3]],
             };
             assert_eq!(
-                search_groups(&command, &numbers(lists[0])),
+                search_groups(&command, &numbers(lists[0]), None),
                 groups,
                 "{options:?} {:?}",
                 lists[0]

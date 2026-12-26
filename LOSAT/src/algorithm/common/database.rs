@@ -9933,9 +9933,10 @@ impl TaxdbRun {
     /// Whether a load of a sequence with a positive taxid can write a text or throw in this run
     /// ([`PrefetchTexts`] of a damaged taxonomy database, [`TaxdbRun::load_throws`]): where NCBI's
     /// scope finds a query for a reported sequence it loads nothing of that sequence, which LOSAT's
-    /// prefetch ([`batch_prefetch`]) and its reports' loads follow; a run whose loads still
-    /// load it (`report::query_bioseq::SeenRun::loads_found`: psiblast's PSSM reads, BLASTX,
-    /// TBLASTN, RPSTBLASTN) keeps LOSAT's refusal of it (`report::query_bioseq::check`: of a
+    /// prefetch ([`batch_prefetch`]) and its reports' loads follow (and psiblast's and
+    /// deltablast's PSSM reads, line RG-XT item X7-2d); a run whose loads still load it
+    /// (`report::query_bioseq::SeenRun::loads_found`: BLASTX, TBLASTN, RPSTBLASTN) keeps LOSAT's
+    /// refusal of it (`report::query_bioseq::check`: of a
     /// generated id, its `LOAD_EFFECT`; of a `-parse_deflines` id, [`refuse_id_of_a_query`], as
     /// such a run shows no query for a database sequence, `SeenRun::shows`), after the batch's
     /// prefetch.
@@ -15026,8 +15027,13 @@ fn kept_bioseq(
     }
 }
 
-/// [`loader_keeps_header`] of a header with parsed Seq-ids, the definition lines `set`.
-fn loader_keeps(set: &crate::seqid::DeflineSet, loader_id: &crate::seqid::ParsedSeqId) -> bool {
+/// [`loader_keeps_header`] of a header with parsed Seq-ids, the definition lines `set`; also
+/// blast_formatter's test of the database sequence that its lookup of an archive's Seq-id gives
+/// (`blast_formatter::tabular::database_sequence_of`).
+pub(crate) fn loader_keeps(
+    set: &crate::seqid::DeflineSet,
+    loader_id: &crate::seqid::ParsedSeqId,
+) -> bool {
     holds_loader_id(set.ids(), loader_id)
 }
 

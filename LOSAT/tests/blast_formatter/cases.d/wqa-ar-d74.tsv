@@ -186,3 +186,8 @@ d74_ldt_3h	-archive in/d74_ldt.asn -outfmt 3 -html
 d74_ltx_18	BLASTDB=in/d74_taxdb -archive in/d74_ltx.asn -outfmt 18
 d74_lbad_18	BLASTDB=in/d74_taxdb -archive in/d74_lbad.asn -outfmt 18
 d74_lord_0	-archive in/d74_lord.asn -outfmt 0
+# Rows d74_lsu_0s1 to d74_lordh_3d (2026-12-26): NCBI BLAST+ 2.17.0 blast_formatter as above (two runs, identical). d74_lsu_0s1: the lists under -sorthits: query 1's heading keeps the three lines, query 2's the listed one. in/d74_lst.asn: in/d74_lsu.asn whose query 2's Seq-align (id AB000002.1) has the scores seq_hspnum 1 and its companions and the list seqid:AB000003.1: the description line has that line's id and title (AB000003.1 third title), the rows keep the Seq-align's id. in/d74_lsq.asn: in/d74_lst.asn whose query 3 has the id AB000003.1: the description line has that query's title (Q3 three), as the scope holds the queries first. in/d74_lordh.asn: in/d74_lord.asn with seq_hspnum 1, at -outfmt 3 -num_descriptions 0: no line that reads the list is printed, so it is not refused.
+d74_lsu_0s1	-archive in/d74_lsu.asn -outfmt 0 -sorthits 1
+d74_lst_3	-archive in/d74_lst.asn -outfmt 3
+d74_lsq_3	-archive in/d74_lsq.asn -outfmt 3
+d74_lordh_3d	-archive in/d74_lordh.asn -outfmt 3 -num_descriptions 0

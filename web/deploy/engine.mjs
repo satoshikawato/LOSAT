@@ -6,6 +6,7 @@
 //   node web/deploy/engine.mjs key [commit]                 the key of a commit (HEAD)
 //   node web/deploy/engine.mjs check-sources <dep-info>...  HEAD has a key, and the files that Cargo read are in it
 //   node web/deploy/engine.mjs publish <reactors dir>       upload the archive of HEAD (needs gh)
+//   node web/deploy/engine.mjs request                      HEAD is dev's: start the workflow if its archive is missing (needs gh)
 //
 // The commands work on the repository of the current directory. This file imports nothing of the
 // repository: `publish` also runs the copy that the branch main has.
@@ -244,6 +245,40 @@ export async function publishEngine(root, dir, { wait = 20_000 } = {}) {
   return name;
 }
 
+/**
+ * Starts the Web workflow on dev when the release has no archive of the engine of HEAD, dev's newest commit, and no run
+ * of that commit is under way. A push to dev leaves the archive, but GitHub starts no run for a merge that Auto-merge made.
+ */
+export function requestEngine(root) {
+  const name = archiveName(engineKey(root));
+  const head = git(root, 'rev-parse', 'HEAD').trim();
+  // The runs before the files: a run that ends between the two questions has left its archive by the second one.
+  const runs = JSON.parse(
+    gh('run', 'list', '--repo', ENGINE_REPOSITORY, '--workflow', 'web.yml', '--branch', 'dev', '--limit', '100', '--json', 'conclusion,event,headSha,status,url'),
+  ).filter(({ event, headSha }) => headSha === head && (event === 'push' || event === 'workflow_dispatch'));
+  if (listAssets(releaseId()).some((asset) => asset.name === name && asset.state === 'uploaded')) {
+    console.log(`${name} is in the release ${ENGINE_RELEASE} already`);
+    return;
+  }
+  // A run of an older commit does not count: its engine may be another one.
+  const underWay = runs.find(({ status }) => status !== 'completed');
+  if (underWay) {
+    console.log(`${name} is missing; the Web workflow is under way on dev (${head.slice(0, 9)}): ${underWay.url}`);
+    return;
+  }
+  // A run that passed without leaving the archive did not make one: started by hand without the input, or skipped by the
+  // job `changes`.
+  const failed = runs.find(({ conclusion }) => conclusion !== 'success');
+  if (failed) {
+    throw new Error(
+      `The Web workflow ended '${failed.conclusion}' on dev (${head.slice(0, 9)}) and left no ${name} in the release ${ENGINE_RELEASE}: ${failed.url}\n` +
+        'It is not started again. Re-run its failed jobs, or run it by hand on dev with the input engine_archive.',
+    );
+  }
+  gh('workflow', 'run', 'web.yml', '--repo', ENGINE_REPOSITORY, '--ref', 'dev', '-f', 'engine_archive=true');
+  console.log(`${name} is missing: started the Web workflow on dev (${head.slice(0, 9)})`);
+}
+
 /** The archive's bytes. Tries again after an error of the network or the server, but not when the archive does not exist. */
 async function download(url, wait) {
   for (let attempt = 1; ; attempt += 1) {
@@ -301,8 +336,10 @@ async function main([command, ...args]) {
     console.log(`the engine's key ${key} covers the ${checkSources(root, args)} files of the repository that Cargo read`);
   } else if (command === 'publish' && args.length === 1) {
     await publishEngine(root, resolve(args[0]));
+  } else if (command === 'request' && args.length === 0) {
+    requestEngine(root);
   } else {
-    throw new Error('usage: node web/deploy/engine.mjs key [commit] | check-sources <dep-info>... | publish <reactors dir>');
+    throw new Error('usage: node web/deploy/engine.mjs key [commit] | check-sources <dep-info>... | publish <reactors dir> | request');
   }
 }
 

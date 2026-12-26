@@ -1,0 +1,67 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: nsort_so
+           2 sequences; 1,920 total letters
+
+
+
+Query= psq1 query one
+
+Length=320
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+JHT00001.1 record one                                                 216     1e-72
+
+
+
+Query_1     144  FWNWRVFKKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNKSNSFTSPR  203
+JHT00001.1  1           ........................................K...R.....M..  159
+JHT00001.1  1           ........................................K...R.....M..  159
+JHT00001.1  163  M..KML.LRPWM..QQSSKPQLTTKIN.C.-L.YK------.ML..Q..MRNA         300
+JHT00001.1  163  M..KML.LRPWM..QQSSKPQLTTKIN.C.-L.YK------.ML..Q..MRNA         300
+
+Query_1     204  SMWDKMLFLRPQMGDQQSSKPQLTTKISVCWLWYKYMLSVQDCMRNAYCIVQMANHHIVV  263
+JHT00001.1  160  ...N.......W...............N..........PL........LH.........F  360
+                                                                          \  
+                                                                          |  
+                                                                    GDYCPER
+JHT00001.1  160  ...N.......W...............N..........PL........LH.........F  360
+                                                                          \  
+                                                                          |  
+                                                                    GDYCPER
+
+Query_1     264  NWLTISDLI  272
+JHT00001.1  361  .YY.NGL..  387
+JHT00001.1  361  .YY.NGL..  387
+
+
+Lambda      K        H        a         alpha
+   0.323    0.135    0.481    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 165888
+
+
+  Database: nsort_so
+    Posted date:  Dec 24, 2026  8:15 AM
+  Number of letters in database: 1,920
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

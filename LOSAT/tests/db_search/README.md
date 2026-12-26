@@ -1114,6 +1114,82 @@ refused until line DBID hr-2, which writes the holder that the lookup gives firs
 hold r10 with taxid 9606 and a second definition line `lcl|loc10`, which the outfmt 0 heading under `-taxids 9606
 -no_taxid_expansion` hides where each copy has one HSP.
 
+Copies of one record that only `-sorthits` puts next to each other (line WPUB SORT; rows `db.sortjoin.*`, files
+`db_search_manifest/<program>.sortjoin.tsv`): `make_ids.py --sortjoin-only` writes, from the FASTA of
+`ids/make_sortjoin_fasta.py`, `ids/psort_a`, `ids/psort_b` and `ids/nsort_a`, `ids/nsort_b` (version 5) and the aliases
+`ids/psort_ab.pal` and `ids/nsort_ab.nal` (queries `psort_q.faa` and `nsort_q.fna`). s1 (`gb|JHS00001.1|`) is in a and
+b; s2, in a after s1, has s1's best HSP (the same score and E-value) and a second one, so NCBI's hit list orders the
+three by their ordinal ids (s1 of b, s2, s1 of a) and `-sorthits 2` (total score) and `-sorthits 4` (query cover) put
+s2 first and the copies next to each other. NCBI's pairwise reports (`SortSeqalignForSortableFormat` flattens the
+sorted hits into one Seq-align set, whose table, cuts and alignments join a Seq-align whose id matches the one before
+it) then show the copies as one hit: one description line with the scores and the cover of the HSPs of both, one
+heading. The rows hold that in the five programs (BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX, `-sorthits 2`; BLASTP
+also `-sorthits 4` and outfmt 3), and the Web engine's values of each copy are compared with their tables
+(`web/adapter/src/run_subject_scores_tests.rs`).
+
+Two records whose Seq-align ids match but that are not copies, which only `-sorthits` puts next to each other (line
+WPUB SORT9; rows `db.sortjoin.<program>.m1.*` and `.m2.*`): `make_ids.py --sortjoin-only` also writes `ids/psort_m1`,
+`ids/psort_m2`, `ids/nsort_m1` and `ids/nsort_m2` (version 5) from the FASTA of `ids/make_sortjoin_fasta.py`
+(`MATCHING`): s1's letters under `gb|JHT00001|` and `gb|JHT00001.1|`, first and third, with s2 between them, so that
+`-sorthits 2` puts the two records next to each other and NCBI's outfmt 0 to 4 reports show them as one hit. In m2
+the first is `gb|JHT00001|`: two Bioseqs, not copies of one record, and LOSAT refuses the report after its prolog
+(rows `.m2.sh2.0.reject`, NCBI's first bytes up to the report of the query). In m1 the first is `gb|JHT00001.1|`, which
+NCBI's lookup gives for the third's id too: copies for LOSAT as well, and the report is NCBI's (rows `.m1.sh2.0`,
+which a refusal of more than the m2 records would break).
+
+The m2 pair in outfmt 1 without descriptions (line WPUB SORT34; rows `db.sortjoin.blastp.m2.sh2.nd0.1` and
+`db.sortjoin.blastn.m2.sh2.nd0.1`, `-sorthits 2 -num_descriptions 0`): the query-anchored formats show which hits are
+joined in the description table alone, so nothing in the report shows the pair's join, and LOSAT writes NCBI's report.
+With one description (line WPUB SORT35; rows `.m2.sh2.nd1.1`) the table ends before the pair, and LOSAT writes NCBI's
+report as well; with two (rows `.m2.sh2.nd2.1.reject`) its last line shows the pair as one hit, and LOSAT refuses the
+report after its prolog.
+
+The same two records next to each other in the search's order (line WPUB SORT11; rows `db.sortjoin.<program>.so.0`,
+no `-sorthits`): `make_ids.py --sortjoin-only` also writes `ids/psort_so` and `ids/nsort_so` (version 5) from the
+FASTA of `ids/make_sortjoin_fasta.py` (`MATCHING` so): `gb|JHT00001.1|`, then `gb|JHT00001|`, both with s1's letters.
+NCBI's lookup of the second's id gives the first, so its reports show both in one hit with the first's names; every
+program reads the pair with the record that the writer writes (the holder's), as the check of the sort's order does.
+Their table (rows `db.sortjoin.<program>.so.6.qcov`, `6 std qcovs qcovus`, line WPUB SORT14) shows the coverage of
+both on the first's rows and `N/A` on the second's: the rows keep a hit's coverage only while their Seq-align id has
+the FASTA string of the row before (`report::tabular::subject_coverage`), and the second's is `gb|JHT00001|`.
+Their query-anchored rows (rows `db.sortjoin.<program>.so.1`, `.so.3`, and `.m1.sh2.1`, `.m1.sh2.3` of the m1
+pair, line WPUB SORT15) are two sequences of the alignment: where the prefetch loads them, NCBI loads a Bioseq for
+each Seq-align id, so the first's rows come first and the second's after them, where copies of one record
+(`psort_ab`, one id) share their rows. In BLASTN's four rows each record has one HSP, so they show the same either
+way; its rows `db.sortjoin.blastn.rep.1`, `.rep.3` (line WPUB SORT23) tell them apart: `make_ids.py --sortjoin-only`
+also writes `ids/nsort_rep` (version 5) from `ids/nsort_rep.fna` of `ids/make_sortjoin_fasta.py`, ids of the so pair's
+kind, `gb|JHT00009.1|` and `gb|JHT00009|`, on one record that holds the query `ids/nsort_qr.fna` once and its first 150 nt
+once more, so each has two HSPs that overlap on the query, and NCBI shows the second's rows after the first's.
+The same reports with the prefetch off (line WPUB SORT18; rows `db.sortjoin.<program>.pf1.*`, `PRE_FETCH_SEQS_LIMIT=1`
+in their extra_args): read one by one, NCBI's scope loads a hit by its first Seq-align id, and the other subjects
+shown in the hit are that hit's Bioseq, so their HSPs share the hit's rows: the copies of one record in three
+databases (`ids/pjoin_abc`, `ids/njoin_abc`; rows `.pf1.join.1`, `.pf1.join.3`) and the copies that `-sorthits 2`
+puts in one hit (`psort_ab`, `nsort_ab`; rows `.pf1.sh2.3`). LOSAT keeps a subject that the loads give no row in the
+hit's row where the reports read their subjects one by one, and makes it a Bioseq of its own where the batch's
+prefetch loads them (`report::db_subject::HitLoads::anchored_bioseq_in`). The so pair (rows `.pf1.so.1`) is one
+Bioseq read one by one, its rows mixed, where the prefetch makes it two (rows `.so.1`); so is BLASTN's rep pair (rows
+`.pf1.rep.1`, `.rep.1`).
+One run whose query batches do both (line WPUB SORT22B; rows `db.sortjoin.tblastx.mix.b1000.1`, `.mix.b1300.1`):
+`ids/make_sortjoin_fasta.py` also writes `ids/nsort_q4.fna`, a query without hits at `-evalue 1e-10` (q0) and three
+copies of `nsort_q.fna` (t1 to t3). With `-out` (device `out-stdout-merged`) the command line writes each query batch
+as a call of its own, and `PRE_FETCH_SEQS_LIMIT=3` with `BATCH_SIZE=1000` or `1300` leaves the prefetch of one batch
+on (t1's or t3's): the so pair is two Bioseqs in that query and one in the others, as NCBI decides batch by batch.
+These rows guard that rule of one batch at a time. They do not guard the numbering of a call's reports
+(`algorithm::tblastx::database::hit_loads`, where a query without hits keeps the numbers of the queries after it): that
+can change rows only where one call writes several batches at its end (`algorithm::tblastx::report_stream::check`: a
+library call whose sink is a file the call creates (`OutputSink::File`), that keeps the hit records, has an observer or
+writes several formats), and its guard is the unit test `a_query_without_hits_keeps_the_numbers_of_the_reports_after_it`.
+A hit of two sequences that `-sorthsps` alone ends on the second's HSP (line WPUB SORT32; rows
+`db.sortjoin.blastp.hs.*` and `db.sortjoin.blastn.hs.*`): `make_ids.py --sortjoin-only` also writes `ids/psort_hs` and
+`ids/nsort_hs` (version 5) from the FASTA of `ids/make_sortjoin_fasta.py`: `gb|JHT00001.1|`, `gb|JHT00001|` and
+`gb|JHT00001.2|`, each with another piece of the query. The search finds them in the order second, first, third. The
+first two are one hit (NCBI's lookup of the second's id gives the first), and the third is another: two description
+lines and two headings (rows `.hs.0`). `-sorthsps 2` sorts the first two's HSPs by their query start, so the second's
+comes last, and its id matches the third's: NCBI shows the three as one hit. The third is not a copy, so LOSAT refuses
+the report after its prolog, with `-sorthits 0` too (rows `.hs.sp2.0.reject`, `.hs.sh0.sp2.0.reject`). BLASTP's rows
+have `-evalue 1e-10`, which leaves out the chance hits of the random residues: one of them, of the first, would end the
+hit.
+
 Sequences whose only Seq-id is `gnl|BL_ORD_ID|n` (line DBID N2a; rows `db.id.*.ord.*`): `make_ids.py` writes, from
 the FASTA of `ids/make_ord_fasta.py`, `ids/pord_v5` and `ids/pord_v4` from `ids/pord.faa` (two accessions, then
 `gnl|BL_ORD_ID|2`, its own number, `gnl|BL_ORD_ID|6`, the number of no sequence, and `gnl|BL_ORD_ID|1`, the

@@ -126,7 +126,7 @@ batch-driver	LOSAT/src/algorithm/blastx/args.rs	loop	1	1
 batch-driver	LOSAT/src/algorithm/blastx/args.rs	reader	1	1	
 batch-driver	LOSAT/src/algorithm/blastx/blast_xml.rs	loop	3	3	
 batch-driver	LOSAT/src/algorithm/blastx/blast_xml.rs	reader	1	1	
-batch-driver	LOSAT/src/algorithm/blastx/database.rs	loop	8	8	
+batch-driver	LOSAT/src/algorithm/blastx/database.rs	loop	7	7	
 batch-driver	LOSAT/src/algorithm/blastx/empty_rows.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/blastx/input_source.rs	reader	2	1	#1870 stream_before_search stays live after folding #1853 prescan_id_scope retry (c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395; LOSAT/src/blastinput/batch_run.rs does not yet drive BLASTX prescan)
 batch-driver	LOSAT/src/algorithm/blastx/kappa.rs	wrap	3	3	

@@ -1,0 +1,95 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: nsort_ab (two databases, parsed Seq-ids)
+           4 sequences; 3,690 total letters
+
+
+
+Query= nsq1 query one
+
+Length=960
+                                                                      Score   Total  Query    E      Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value   Ident
+
+JHS00002.1 two-piece record two                                       483      727    53%    1e-139  93%       
+JHS00001.1 copied record one                                          483      966    34%    1e-139  93%       
+
+
+
+Query_1     61   CAGGAGATCTATGGCGAAGGCAGTATGAAGGAAGATGCTTGGGCTTGCGCGACAGAGTGG  120
+JHS00002.1  781  ......CAA............T.GGG...............................GA.  840
+
+Query_1     121  GAAGACGTCACGTCCCAG-ATTCCACACCAGTGGGTATGCGATTGTGGCGCGTGTACTAC  179
+JHS00002.1  841  ..................TGG.T.-...................................  899
+
+Query_1     180  ACTGGGTACTTCATATAGAGAAGATTGCACAGCATCCGCTAGGCGACCGTTTGACCCTTA  239
+JHS00002.1  900  .......................................................       954
+
+Query_1     240  CCGGCCTGACCACGCTCAGGATGGTCCGCATGCCATGTTCAAGCATACGGGGTTTATTCA  299
+
+Query_1     300  TCCCATGGATATAATGAAATCACGGAACATAAAAACTTATAAAGACCAGAGGATGCAAAT  359
+
+Query_1     360  TAACTTCAAGGACGACATGGACCAATGCGATTGGTTCCATGTCCGGATAGGTCATATGAC  419
+
+Query_1     420  TCATGTTTGGTTCTGGAATTGGAGGGTTTTCAAAAAGGATCATCAGGGTGACATGATGTT  479
+JHS00002.1  1                                   .............................  29
+JHS00001.1  1                                   .............................  29
+JHS00001.1  1                                   .............................  29
+
+Query_1     480  CTGCGAAGGTAACTCTCACGCCCACTGGGATGTAGCCTGGAGTTCCTGGTTAGAAGGCGG  539
+JHS00002.1  30   ............................................................  89
+JHS00001.1  30   ............................................................  89
+JHS00001.1  30   ............................................................  89
+
+Query_1     540  CAAACAGCGGCCGTATCGGGCCCCACTTTGGGATTGCTTGAATAAGAGCAATTCGTTCAC  599
+JHS00002.1  90   ...............................A.G.........CGC..............  149
+JHS00001.1  90   ...............................A.G.........CGC..............  149
+JHS00001.1  90   ...............................A.G.........CGC..............  149
+
+Query_1     600  CTCGCCAAGATCCATGTGGGATAAGATGCTATTCCTAAGGCCTCAAATGGGCGATCAGCA  659
+JHS00002.1  150  .AT................A.......................TGG..............  209
+JHS00001.1  150  .AT................A.......................TGG..............  209
+JHS00001.1  150  .AT................A.......................TGG..............  209
+
+Query_1     660  GTCCAGCAAGCCCCAATTGACAACAAAAATAAGTGTATGTTGGCTATGGTATAAATATAT  719
+JHS00002.1  210  ................................AC..........................  269
+JHS00001.1  210  ................................AC..........................  269
+JHS00001.1  210  ................................AC..........................  269
+
+Query_1     720  GTTAA-GTGTACAGGATTGCATGCGTAATGCATAC-TGTATTGTACAAATGGCAAATCAC  777
+JHS00002.1  270  ....CC.CT.-........................C.CC.C-..................  327
+JHS00001.1  270  ....CC.CT.-........................C.CC.C-..................  327
+JHS00001.1  270  ....CC.CT.-........................C.CC.C-..................  327
+
+Query_1     778  CAT  780
+JHS00002.1  328  ...  330
+JHS00001.1  328  ...  330
+JHS00001.1  328  ...  330
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 3437764
+
+
+  Database: nsort_ab (two databases, parsed Seq-ids)
+    Posted date:  Dec 22, 2026  7:15 AM
+  Number of letters in database: 3,690
+  Number of sequences in database:  4
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

@@ -1164,7 +1164,9 @@ fn run_inner(
 pub(super) struct ReportedAsks {
     tabular: bool,
     tabular_reads: bool,
-    pairwise: bool,
+    /// How the pairwise reports read each query's subjects: the first one's reading, with the
+    /// sort of a later one that reads another (`PairwiseReading::with_later`).
+    pairwise: Option<crate::report::pairwise::PairwiseReading>,
     structured: bool,
     taxids: bool,
     joined: bool,
@@ -1211,7 +1213,7 @@ impl ReportedAsks {
                     options.tabular,
                     crate::blastinput::app::Program::Blastx,
                 ),
-            pairwise: options.pairwise_view().is_some(),
+            pairwise: options.pairwise_reading(),
             structured: matches!(options.outfmt, 5 | 13..=16),
             taxids: matches!(options.outfmt, 13..=16),
             joined: matches!(options.outfmt, 0..=5 | 13..=16)
@@ -1328,7 +1330,12 @@ impl ReportedAsks {
         Self {
             tabular: self.tabular || other.tabular,
             tabular_reads: self.tabular_reads || other.tabular_reads,
-            pairwise: self.pairwise || other.pairwise,
+            pairwise: match (self.pairwise, other.pairwise) {
+                (Some(first), Some(later)) => Some(
+                    crate::report::pairwise::PairwiseReading::with_later(first, later),
+                ),
+                (first, later) => first.or(later),
+            },
             structured: self.structured || other.structured,
             taxids: self.taxids || other.taxids,
             joined: self.joined || other.joined,
@@ -1403,7 +1410,7 @@ pub(super) fn batch_titles(
         database,
         results,
         gapped,
-        (asks.pairwise, asks.titles),
+        (asks.pairwise.is_some(), asks.titles),
         earlier,
     );
     super::x_timing::run(XRun::Titles, x_t);
@@ -1856,7 +1863,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
         options.gapped,
         asks.tabular,
         asks.tabular_reads,
-        asks.pairwise,
+        asks.pairwise.is_some(),
         asks.structured,
         asks.taxids,
         asks.joined,
@@ -1868,7 +1875,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
         (
             asks.throw,
             // The pairwise report reads the subjects that it shows as its writer reads them.
-            options.pairwise_reading(),
+            asks.pairwise,
         ),
         crate::algorithm::common::database::HolderTables::of(
             crate::blastinput::app::Program::Blastx,
@@ -1880,7 +1887,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
     let mut reported = reported.map_err(reported_error)?;
     // `-db_soft_mask` and `-db_hard_mask`: the rows of outfmt 0 to 4 show the stored masks in
     // lower case (`ReportedSubjects::shown_db_masks`).
-    if let Some(mask) = options.db_mask.as_ref().filter(|_| asks.pairwise) {
+    if let Some(mask) = options.db_mask.as_ref().filter(|_| asks.pairwise.is_some()) {
         reported.read_db_masks(database, mask.id)?;
     }
     // The check of line RG item X7: under `-parse_deflines` the run's scopes; else the generated

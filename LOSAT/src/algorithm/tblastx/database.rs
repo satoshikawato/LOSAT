@@ -730,7 +730,7 @@ pub(crate) fn pairwise_read_order<'h, 'p>(
     let parsed = |key: u32| parsed(key as usize);
     crate::report::x_pairwise_par::QueryGroup::read_order(
         ordered.into_iter().map(|hsp| (hsp.hit.s_idx, hsp)),
-        |hsp| crate::report::hit_sort::HspScores::of_hit(&hsp.hit, hsp.hit.num_ident as i64),
+        |hsp| pairwise_scores(hsp),
         |previous, ordinal| match (parsed(previous), parsed(ordinal)) {
             (Some(earlier), Some(later)) => crate::report::db_subject::joins_in_hit(earlier, later),
             _ => false,
@@ -739,6 +739,12 @@ pub(crate) fn pairwise_read_order<'h, 'p>(
         true,
         None,
     )
+}
+
+/// The values of the row of the HSP `hsp` that a pairwise report sorts by (`pairwise_read_order`,
+/// the check of the sort's joins in `reported_subjects`).
+fn pairwise_scores(hsp: &TblastxHsp) -> crate::report::hit_sort::HspScores {
+    crate::report::hit_sort::HspScores::of_hit(&hsp.hit, hsp.hit.num_ident as i64)
 }
 
 /// The subjects of one query's report of the hits `hits` for `HitLoads::of_call` where the run's
@@ -1000,13 +1006,14 @@ pub(crate) struct ReportedSubjects {
 /// throws (`FormatThrow::of_outfmts`), `identities` the engine's identities of a hit
 /// (`hit_identities`), which tell whether a row of `nident` alone reads its subject; the `Hit`s
 /// are those that `blast_xml` makes (the HSPs of each query, a subject's following each other),
-/// or the pairwise reports' reads (`pairwise`: how they read them, `pairwise_keys`). The reports
-/// are the call's first loads after `before`: the run's record of the batches before where each
-/// batch's reports are a call of their own, else the loads of the calls before
-/// (`batch_loads_before`, `HitLoads::of_call`); `base` is the call's first query in the run, which
-/// numbers its batches as the record does. A subject that the scope of the reporting query's batch
-/// finds as a query (`seen`, `found_keys`) is loaded by none of them. The lines of a holder that
-/// no report names are read from `db` (`shared::holder_lines`).
+/// or the pairwise reports' reads (`pairwise`: how they read them, `pairwise_keys`). The reports,
+/// one per query of the call (`queries` of them; a query without hits gives one without entries)
+/// and numbered by it as the writers ask them (`HitLoads::of_call`), are the call's first loads
+/// after `before`: the run's record of the batches before where each batch's reports are a call of
+/// their own, else the loads of the calls before (`batch_loads_before`); `base` is the call's first
+/// query in the run, which numbers its batches as the record does. A subject that the scope of the
+/// reporting query's batch finds as a query (`seen`, `found_keys`) is loaded by none of them. The
+/// lines of a holder that no report names are read from `db` (`shared::holder_lines`).
 fn hit_loads(
     db: &SeqDb,
     ordered: &[TblastxHsp],
@@ -1014,17 +1021,26 @@ fn hit_loads(
         &shared::BatchPrefetch,
         crate::report::query_bioseq::FoundFrom<'_>,
     ),
-    (after, pairwise, before, base): (
+    (after, pairwise, before, (queries, base)): (
         crate::report::db_subject::FormatThrow,
         Option<crate::report::pairwise::PairwiseReading>,
         crate::report::db_subject::LoadsBefore,
-        usize,
+        (usize, usize),
     ),
     titles: &DatabaseTitles,
     identities: &dyn Fn(&TblastxHsp) -> usize,
 ) -> (HitLoads, Option<crate::report::db_subject::WalkIds>) {
-    let reports: Vec<&[TblastxHsp]> = ordered
-        .chunk_by(|a, b| a.hit.q_idx == b.hit.q_idx)
+    debug_assert!(
+        ordered.is_sorted_by_key(|hsp| hsp.hit.q_idx)
+            && ordered
+                .last()
+                .is_none_or(|hsp| (hsp.hit.q_idx as usize) < queries),
+        "the hits of the call's queries, in query order"
+    );
+    // One report per query of the call, as BLASTP's, BLASTN's and TBLASTN's walks give theirs:
+    // the writers ask a report by its query (`report::pairwise`'s `SectionRows`, `RowReads`).
+    let reports: Vec<&[TblastxHsp]> = (0..queries)
+        .map(|query| query_hits(ordered, query..query + 1))
         .collect();
     let call = crate::report::db_subject::CallReads {
         found: found_keys(seen, &reports),
@@ -1033,11 +1049,11 @@ fn hit_loads(
     HitLoads::of_noted(
         before,
         after,
-        reports.iter().map(|hits| {
+        reports.iter().enumerate().map(|(query, hits)| {
             // A batch that prefetches loads every subject, in any order. Its number is its first
             // query in the run (`base`: the call's), as the run's record numbers it
             // (`note_loaded`).
-            let read = prefetch.report_read(hits[0].hit.q_idx as usize, base);
+            let read = prefetch.report_read(query, base);
             let keys = pairwise_keys(hits, titles, after, pairwise.filter(|_| read.one_by_one))
                 .unwrap_or_else(|| {
                     crate::report::db_subject::ReportKeys::Entries(
@@ -1141,18 +1157,20 @@ pub(crate) fn after_throw<O: AsRef<[u8]>>(
 /// How the pairwise reports of the formats `formats` read each query's subjects, as the first
 /// pairwise format's writer reads them (`PairwiseView::reading` of `-sorthits` and `-sorthsps`
 /// `sort` and the run's numbers `counts`; the formats of a run whose loads they make share one
-/// view's order, `FormatThrow::and`); `None` without one.
+/// view's order, `FormatThrow::and`), with the sort of a later one that reads another
+/// (`PairwiseReading::with_later`); `None` without one.
 pub(crate) fn pairwise_reading(
     formats: &[crate::api::local_blast::FormatOutput<'_>],
     sort: crate::report::hit_sort::ReportSort,
     counts: crate::blastinput::report_counts::ReportCounts,
 ) -> Option<crate::report::pairwise::PairwiseReading> {
-    let view = formats.iter().find_map(|format| {
-        format
-            .report_format()
-            .and_then(crate::report::pairwise::PairwiseView::of)
-    })?;
-    Some(view.reading(sort, counts.shown()))
+    formats
+        .iter()
+        .filter_map(|format| {
+            let view = crate::report::pairwise::PairwiseView::of(format.report_format()?)?;
+            Some(view.reading(sort, counts.shown()))
+        })
+        .reduce(crate::report::pairwise::PairwiseReading::with_later)
 }
 
 /// What one query's report of the hits `ordered` (in report order) loads where its batch's
@@ -1439,7 +1457,7 @@ fn held_reaches(ordered: &[TblastxHsp], ranks: usize) -> Vec<usize> {
 /// `stream`, `written_letters`) are kept for the reports. A reported sequence whose stored title LOSAT does not
 /// report as NCBI does is LOSAT's refusal, and so is one with parsed Seq-ids that the reports
 /// `shown` (with the first format `format`, whose prefetch the batches ask) do not write as NCBI (`common::database::check_reported_parsed`, and with
-/// `shown.joined` `refuse_joined_hits`; where only the prefetch reads a subject, a batch whose
+/// `shown.joined` `check_joined_hits`; where only the prefetch reads a subject, a batch whose
 /// prefetch is on reports it, `batches_prefetch` of the hits' `queries` queries and the queries of
 /// each batch `spans`; `after`: what the formats do after a subject whose lookup throws and how
 /// the pairwise reports read the subjects, for the one answer of what the reports load,
@@ -1488,7 +1506,7 @@ pub(crate) fn reported_subjects(
             .map(|hsp| (hsp.hit.q_idx as usize, hsp.hit.s_idx)),
     );
     // What the reports do at each subject's `Hit`, by ordinal id (the one answer, `hit_loads`).
-    let after = (after, pairwise, before.loads, base);
+    let after = (after, pairwise, before.loads, (queries, base));
     let (loads, walk) = hit_loads(
         &database.db,
         ordered,
@@ -1721,14 +1739,18 @@ pub(crate) fn reported_subjects(
                 .map(|hsp| hsp.hit.s_idx)
                 .collect();
             ranks.dedup();
-            shared::refuse_joined_hits(
+            let subject = |rank: u32| {
+                let rank = rank as usize;
+                Some((ordinals[rank], parsed[rank].as_deref()?))
+            };
+            shared::check_joined_hits(
                 q_idx as usize,
-                ranks.iter().map(|&rank| {
-                    let subject = parsed[rank as usize].as_deref()?;
-                    Some((ordinals[rank as usize], subject))
-                }),
-                database.db.oid_map(),
-                database.program,
+                || ranks.iter().map(|&rank| subject(rank)),
+                (pairwise.map_or([None; 2], |reading| reading.sorts()), true),
+                || Ok(ordered[start..end].iter().map(|hsp| (hsp.hit.s_idx, hsp))),
+                |hsp: &&TblastxHsp| pairwise_scores(hsp),
+                subject,
+                (database.db.oid_map(), database.program),
             )?;
             start = end;
         }

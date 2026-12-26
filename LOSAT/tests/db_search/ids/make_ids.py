@@ -226,6 +226,14 @@ taxid 9606, read in place of the b databases through `pjoin_abt.pal` and `njoin_
 read after `pjoin_a` and `njoin_a` through `pjoin_ax.pal` and `njoin_ax.nal`; `njoin_ta.*` and `njoin_tb.*` from
 `njoin_t.fna` with taxid 9606, through `njoin_tab.nal`. `--join-only` builds only these.
 
+Copies of one record that only `-sorthits` puts next to each other (line WPUB SORT; `make_sortjoin_fasta.py`), version
+5: `psort_a.*`, `psort_b.*` and `nsort_a.*`, `nsort_b.*` from the FASTA of the same names, read through `psort_ab.pal`
+and `nsort_ab.nal`; `psort_m1.*`, `psort_m2.*`, `nsort_m1.*` and `nsort_m2.*` (records whose Seq-align ids match but
+that are not copies); `psort_so.*` and `nsort_so.*` (two such records next to each other in the search's order);
+`nsort_rep.*` (such a pair whose record holds the query `nsort_qr.fna` once and its first 150 nt once more, line WPUB SORT23);
+`psort_hs.*` and `nsort_hs.*` (such a pair and a third record whose id matches the second's, line WPUB SORT32).
+`--sortjoin-only` builds only these.
+
 psiblast's PSSM reads that another sequence answers, across the run's queries (line DBID hr-3, review 1), version 5,
 from the FASTA of the same names: through `prd_hzhy.pal`, `prd_hz` (Z `gi|8199|ref|XP_819999.1|`), `prd_hh` (H with
 the lines `gi|8101|ref|XP_810001.1|`, `ref|NP_100001.1|` and `gi|8199|ref|XP_819999.1|`), `prd_hy` (Y with
@@ -543,6 +551,25 @@ def build_join(args: argparse.Namespace) -> None:
             f"DBLIST {names}\n")
 
 
+def build_sortjoin(args: argparse.Namespace) -> None:
+    """Line WPUB SORT: copies of one record that only `-sorthits` puts next to each other."""
+    for name, fasta, dbtype in (("psort_a", "psort_a.faa", "prot"), ("psort_b", "psort_b.faa", "prot"),
+                                ("nsort_a", "nsort_a.fna", "nucl"), ("nsort_b", "nsort_b.fna", "nucl"),
+                                ("psort_m1", "psort_m1.faa", "prot"), ("psort_m2", "psort_m2.faa", "prot"),
+                                ("nsort_m1", "nsort_m1.fna", "nucl"), ("nsort_m2", "nsort_m2.fna", "nucl"),
+                                ("psort_so", "psort_so.faa", "prot"), ("nsort_so", "nsort_so.fna", "nucl"),
+                                ("nsort_rep", "nsort_rep.fna", "nucl"),
+                                ("psort_hs", "psort_hs.faa", "prot"), ("nsort_hs", "nsort_hs.fna", "nucl")):
+        subprocess.run(
+            [str(args.ncbi_bin / "makeblastdb"), "-in", str(HERE / fasta), "-dbtype", dbtype, "-parse_seqids",
+             "-blastdb_version", "5", "-title", name, "-out", str(args.out / name)],
+            check=True, stdout=subprocess.DEVNULL)
+    for alias, names, extension in (("psort_ab", "psort_a psort_b", "pal"), ("nsort_ab", "nsort_a nsort_b", "nal")):
+        (args.out / f"{alias}.{extension}").write_text(
+            f"#\n# Alias file of line WPUB, SORT\n#\nTITLE {alias} (two databases, parsed Seq-ids)\n"
+            f"DBLIST {names}\n")
+
+
 def build_contig(args: argparse.Namespace) -> None:
     """Line DBID hr2c3: assemblies whose contigs share a name (`make_contig_fasta.py`), searched together."""
     for name in ("nctg_a", "nctg_l", "nctg_g", "nctg_s", "nctg_0t", "nctg_m", "nctg_mg", "nctg_ms", "nctg_0p",
@@ -601,6 +628,7 @@ def main() -> int:
     ap.add_argument("--lru-only", action="store_true", help="build only the databases of line DBID hr-1 f1 (m_Ids LRU)")
     ap.add_argument("--heldread-only", action="store_true", help="build only the databases of line DBID hr-3")
     ap.add_argument("--contig-only", action="store_true", help="build only the databases of line DBID hr2c3")
+    ap.add_argument("--sortjoin-only", action="store_true", help="build only the databases of line WPUB SORT")
     args = ap.parse_args()
     if args.weak_only:
         build_weak(args)
@@ -658,6 +686,9 @@ def main() -> int:
         return 0
     if args.contig_only:
         build_contig(args)
+        return 0
+    if args.sortjoin_only:
+        build_sortjoin(args)
         return 0
     variants = [r for r in records(SEQID / "variants.fa") if r[1:].split()[0] not in DROPPED_VARIANTS]
     all_records = (records(SEQID / "prot_ids.fa") + records(SEQID / "prot_extra.fa") + variants
@@ -782,6 +813,7 @@ def main() -> int:
     build_weak(args)
     build_copytaxid(args)
     build_join(args)
+    build_sortjoin(args)
     build_titlesrc(args)
     build_titlesrcgi(args)
     build_runendgi(args)

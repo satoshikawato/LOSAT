@@ -264,45 +264,98 @@ fn coverage_merges_touching_ranges() {
 // Line DBID item S7 (NCBI BLAST+ 2.17.0's blastp with `-subject -parse_deflines`, probes
 // `blastdb-ids-20261021/R/ad63/s7wk/p1/`): the hit lists of a query whose subjects' Seq-align ids
 // match follow each other as one hit (`InsertSubjectScores`), whose first list's rows show the
-// coverage of the HSPs of all its lists; a later list's rows keep it while each subject is a copy
-// of the one before it (`x_SetQueryCovSubject` compares the FASTA ids), then show `N/A`, as does a
-// list without HSPs.
+// coverage of the HSPs of all its lists; a later list's rows keep it while each subject's Seq-align
+// id has the FASTA string of the one before it (`x_SetQueryCovSubject` compares them), then show
+// `N/A`, as does a list without HSPs. Line WPUB SORT14 (NCBI BLAST+ 2.17.0): rows
+// `db.sortjoin.<program>.so.6.qcov` (`gb|JHT00001|` after `gb|JHT00001.1|`, whose record NCBI's
+// lookup gives for both: `N/A`), and blastp `-subject -parse_deflines` of two records
+// `gb|JHT00001.1|` with other titles (the coverage kept) and of `emb||LOCUSY x`, `gb||LOCUSY y`
+// (`N/A`).
 #[test]
 fn subject_coverage_shows_a_joined_group_on_its_first_list() {
+    use crate::report::db_subject::ParsedSubject;
+    use crate::seqid::{BlastDefline, DeflineSet, ParsedSeqId};
+    use std::sync::Arc;
     use SubjectCoverage::{Group, Kept, Unset};
-    let coverage = |lists: &[Option<usize>], families: &[&[usize]], copies: &[(usize, usize)]| {
-        let family = |subject: usize| families.iter().position(|family| family.contains(&subject));
-        subject_coverage(
-            lists,
-            |list| *list,
-            |earlier, later| family(earlier).is_some() && family(earlier) == family(later),
-            |earlier, later| copies.contains(&(earlier, later)),
-        )
+    let gb = |accession: &str, version: Option<i32>| {
+        ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+            accession: Some(accession.as_bytes().to_vec()),
+            version,
+            ..Default::default()
+        })
     };
-    // One family of three records, a copy then another record, and a record of its own after a
-    // list without HSPs.
+    // A database sequence of one definition line.
+    let sequence = |id: ParsedSeqId, title: &[u8]| {
+        ParsedSubject::new(DeflineSet {
+            deflines: vec![BlastDefline {
+                title: Some(title.to_vec()),
+                ids: vec![id],
+                ..BlastDefline::default()
+            }],
+            utf8: false,
+        })
+        .unwrap()
+    };
+    let first = sequence(gb("JHT00001", Some(1)), b"record one");
+    // `gb|JHT00001|` as the writer reads it: the record of `first`, which NCBI's lookup of its id
+    // gives, with its own Seq-align id.
+    let held = ParsedSubject::shown_by(
+        &first,
+        0,
+        &sequence(gb("JHT00001", None), b"record one again"),
+    )
+    .unwrap();
+    let parsed: Vec<Option<Arc<ParsedSubject>>> = vec![
+        Some(Arc::new(first.clone())),
+        Some(Arc::new(held.clone())),
+        // A copy of `first` (another volume's) and one of `held`.
+        Some(Arc::new(first)),
+        Some(Arc::new(held)),
+        Some(Arc::new(sequence(gb("JHT00002", Some(1)), b"record two"))),
+        // A subject without parsed Seq-ids.
+        None,
+    ];
+    let coverage = |lists: &[Option<usize>]| subject_coverage(lists, |list| *list, &parsed);
+    // One hit (the holder's names), but another Seq-align id: `N/A`.
+    assert_eq!(coverage(&[Some(0), Some(1)]), [Group(0..2), Unset]);
+    // A copy keeps the coverage; then another Seq-align id, and the list of a copy of that one
+    // after it: `N/A` (the rows forget the coverage).
     assert_eq!(
-        coverage(
-            &[Some(0), Some(1), Some(2), None, Some(3)],
-            &[&[0, 1, 2]],
-            &[(0, 1)]
-        ),
-        [Group(0..3), Kept, Unset, Unset, Group(4..5)]
+        coverage(&[Some(0), Some(2), Some(1), Some(3)]),
+        [Group(0..4), Kept, Unset, Unset]
     );
-    // `N/A` after a list that is no copy, even for a copy of that list.
+    // A list without HSPs inside the group neither ends it nor breaks the copies; another
+    // sequence stands alone.
     assert_eq!(
-        coverage(&[Some(0), Some(1), Some(2)], &[&[0, 1, 2]], &[(1, 2)]),
-        [Group(0..3), Unset, Unset]
+        coverage(&[Some(0), None, Some(2), Some(4)]),
+        [Group(0..3), Unset, Kept, Group(3..4)]
     );
-    // A list without HSPs inside the group neither ends it nor breaks the copies.
+    // Lists of the same subject join, also without parsed Seq-ids.
     assert_eq!(
-        coverage(&[Some(0), None, Some(1)], &[&[0, 1]], &[(0, 1)]),
-        [Group(0..3), Unset, Kept]
+        coverage(&[None, Some(5), Some(5), Some(4), Some(4)]),
+        [Unset, Group(1..3), Kept, Group(3..5), Kept]
     );
-    // Lists of the same subject join without `joins`; unrelated subjects stand alone.
+    // `-subject` records: one Seq-align id with other titles keeps the coverage; two names under
+    // two types are one hit of two Seq-align ids.
+    let record = |id: ParsedSeqId, title: &[u8]| {
+        let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+            vec![id],
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        );
+        Some(Arc::new(ParsedSubject::of_record(&ids, title)))
+    };
+    let mut records = vec![
+        record(gb("JHT00001", Some(1)), b"record one"),
+        record(gb("JHT00001", Some(1)), b"record two"),
+    ];
+    records.extend(crate::report::db_subject::records_joined_in_hit());
     assert_eq!(
-        coverage(&[None, Some(4), Some(4), Some(5)], &[], &[]),
-        [Unset, Group(1..3), Kept, Group(3..4)]
+        subject_coverage(&[Some(0), Some(1)], |list| *list, &records),
+        [Group(0..2), Kept]
+    );
+    assert_eq!(
+        subject_coverage(&[Some(2), Some(3)], |list| *list, &records),
+        [Group(0..2), Unset]
     );
 }
 

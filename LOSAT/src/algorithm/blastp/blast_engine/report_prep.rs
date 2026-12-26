@@ -847,17 +847,9 @@ pub(super) fn pairwise_read_order(
     found_before: Option<&[bool]>,
 ) -> crate::report::db_subject::PairwiseReads {
     let mut results = shown.iter().map(|result| {
-        let hits = collect_hits_and_methods_from_hit_lists(
-            std::slice::from_ref(result),
-            query,
-            engine_counts,
-        );
         crate::report::x_pairwise_par::QueryGroup::read_order(
-            hits.into_iter()
-                .map(|(hit, _, seqalign_num_ident, _)| (hit.s_idx, (hit, seqalign_num_ident))),
-            |(hit, seqalign_num_ident)| {
-                crate::report::hit_sort::HspScores::of_hit(hit, *seqalign_num_ident as i64)
-            },
+            pairwise_hits(std::slice::from_ref(result), query, engine_counts),
+            pairwise_scores,
             |previous, s_idx| {
                 crate::report::db_subject::rank_joins_in_hit(
                     parsed,
@@ -919,6 +911,26 @@ fn then_result(
         described,
         aligned: aligned + next_aligned,
     }
+}
+
+/// The HSPs of query `query`'s hit list `shown` that its pairwise report reads, in the order of
+/// its rows, each with the key of its subject and its Seq-align's `num_ident` (`engine_counts`):
+/// those of `pairwise_read_order` and of the check of the sort's joins (`check_answer_reports`).
+fn pairwise_hits(
+    shown: &[Option<BlastpHitList>],
+    query: usize,
+    engine_counts: &EngineCounts,
+) -> impl Iterator<Item = (u32, (crate::common::Hit, usize))> {
+    collect_hits_and_methods_from_hit_lists(shown, query, engine_counts)
+        .into_iter()
+        .map(|(hit, _, seqalign_num_ident, _)| (hit.s_idx, (hit, seqalign_num_ident)))
+}
+
+/// The values of the row of an HSP of `pairwise_hits` that a pairwise report sorts by.
+fn pairwise_scores(
+    (hit, seqalign_num_ident): &(crate::common::Hit, usize),
+) -> crate::report::hit_sort::HspScores {
+    crate::report::hit_sort::HspScores::of_hit(hit, *seqalign_num_ident as i64)
 }
 
 /// How the report of the format `outfmt` reads each query's subjects where it is a pairwise one
@@ -3901,9 +3913,10 @@ fn check_answer_reports(
     let domain_records = domain.map_or(&[][..], |domain| domain.records.as_slice());
     // The subjects with parsed Seq-ids that the reports asked for do not write as NCBI
     // (the formats that read a subject's Bioseq need its sequence found by its Seq-align
-    // id, which a table of fields that read nothing of the subject does not; outfmt 0, 5 and
-    // 13 to 16 join the hits of matching Seq-align ids, which LOSAT does for copies of one
-    // record; 13 to 16 and the tables of taxonomy fields write their taxids).
+    // id, which a table of fields that read nothing of the subject does not; outfmt 0 to 5,
+    // 13 to 16 and the tables with qcovs or qcovus join the hits of matching Seq-align ids, which
+    // LOSAT does for copies of one record; 13 to 16 and the tables of taxonomy fields write their
+    // taxids).
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450
     // psiblast's PSSM (`-out_pssm`, `-out_ascii_pssm`, and each round's PSSM for the next
     // round) reads the letters of each included subject by its Seq-align id, as those formats
@@ -3915,15 +3928,42 @@ fn check_answer_reports(
         database,
         reported_lists,
         format_plans.iter().any(|outfmt| outfmt.reads_subjects()),
-        format_plans.iter().any(|outfmt| match outfmt {
-            BlastpReport::Pairwise(_) | BlastpReport::Xml | BlastpReport::Xml2(_) => true,
-            BlastpReport::CustomTabular(spec) => spec.needs().joins_subjects(),
-            _ => false,
-        }),
         reads,
         (hit_loads, domain_records),
         (words, tables, writers),
     )?;
+    // The hits that the reports join, in the search's order and in the pairwise report's (the
+    // sort of each pairwise format, `PairwiseReading::with_later`), each subject with the record
+    // that the writer joins by (`ListedTitles::written_subject`): its holder's where the answer's
+    // reports write one. psiblast hands no sort to its formatter (`ResolvedBlastpArgs::sort`).
+    if format_plans.iter().any(|outfmt| match outfmt {
+        BlastpReport::Pairwise(_) | BlastpReport::Xml | BlastpReport::Xml2(_) => true,
+        BlastpReport::CustomTabular(spec) => spec.needs().joins_subjects(),
+        _ => false,
+    }) {
+        let sorts = (format_plans.iter())
+            .filter_map(|&plan| pairwise_reading(args, plan))
+            .reduce(crate::report::pairwise::PairwiseReading::with_later)
+            .map_or([None; 2], |reading| reading.sorts());
+        for (query, hit_list) in reported_lists.iter().enumerate() {
+            let Some(hit_list) = hit_list else {
+                continue;
+            };
+            titles.check_joined_hits(
+                (query, hit_list),
+                sorts,
+                || {
+                    pairwise_hits(
+                        std::slice::from_ref(&reported_lists[query]),
+                        query,
+                        prep.engine_counts,
+                    )
+                },
+                pairwise_scores,
+                (&shown_records, hit_loads),
+            )?;
+        }
+    }
     // The holders' titles are read as the subjects' own (`check_reported_titles`), a domain
     // sequence's from the domain database.
     let scoped = shown_records

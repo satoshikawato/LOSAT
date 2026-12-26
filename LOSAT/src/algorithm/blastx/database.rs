@@ -681,6 +681,27 @@ pub(super) fn pairwise_read_order<'p>(
     parsed: impl Fn(u32) -> Option<&'p ParsedSubject>,
     reading: crate::report::pairwise::PairwiseReading,
 ) -> Result<crate::report::db_subject::PairwiseReads> {
+    Ok(crate::report::x_pairwise_par::QueryGroup::read_order(
+        pairwise_hits(lists, query_length, gapped)?,
+        |scores| *scores,
+        |previous, key| match (parsed(previous), parsed(key)) {
+            (Some(earlier), Some(later)) => crate::report::db_subject::joins_in_hit(earlier, later),
+            _ => false,
+        },
+        reading,
+        false,
+        None,
+    ))
+}
+
+/// The HSPs of the hit lists `lists` that a pairwise report reads, in the order of its rows, each
+/// with the key of its subject and the values of its row (`pairwise_read_order`): those of
+/// `pairwise_read_order` and of the check of the sort's joins (`ReportedSubjects::for_batch`).
+fn pairwise_hits(
+    lists: &[super::results::HspList],
+    query_length: usize,
+    gapped: bool,
+) -> Result<Vec<(u32, crate::report::hit_sort::HspScores)>> {
     let mut hits = Vec::new();
     for list in lists {
         for hsp in list.evalue_order() {
@@ -692,17 +713,7 @@ pub(super) fn pairwise_read_order<'p>(
             }
         }
     }
-    Ok(crate::report::x_pairwise_par::QueryGroup::read_order(
-        hits,
-        |scores| *scores,
-        |previous, key| match (parsed(previous), parsed(key)) {
-            (Some(earlier), Some(later)) => crate::report::db_subject::joins_in_hit(earlier, later),
-            _ => false,
-        },
-        reading,
-        false,
-        None,
-    ))
+    Ok(hits)
 }
 
 impl ReportedSubjects {
@@ -833,20 +844,20 @@ impl ReportedSubjects {
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:286-291
-    /// The reported sequences of the batches `batches` (one query batch: the results of
-    /// one search), with their hit lists renamed from ordinal ids to ranks, from their titles
+    /// The reported sequences of the batches `batches` (one query batch: the results of one
+    /// search), with their hit lists renamed from ordinal ids to ranks, from their titles
     /// (`titles`, `read_titles`), before any report of the batch: a title LOSAT does not show as
     /// NCBI is its refusal (with `tabular`, `tabular_subject_id`; with `pairwise`,
-    /// `check_shown_protein_title`). A sequence with parsed Seq-ids has LOSAT's refusals of `ParsedSubject::fetched`, of
-    /// `shared::check_shown_parsed_subject` (with `pairwise`), of `shared::refuse_joined_hits`
-    /// (with `joined`: outfmt 0, 5 and 13 to 16) and of `ParsedSubject::tabular_ids` (with
-    /// `tabular_reads`, and `ParsedSubject::check_printed_word` of the ids it prints, `words`).
-    /// `tabular`: a tabular report, which takes every reported sequence's ids
-    /// (`tabular_ids`); `tabular_reads`: one whose fields read the sequence found by the
-    /// subject's Seq-align id (`report::tabular::reads_subject`), the only kind that refuses the
-    /// ids. `structured`: outfmt 5 or 13 to 16, which read the Bioseq. `taxonomy`: whether the
-    /// report writes the sequences' taxids or their names (13 to 16, a table of taxonomy fields;
-    /// `ParsedSubject::fetched`).
+    /// `check_shown_protein_title`). A sequence with parsed Seq-ids has LOSAT's refusals of
+    /// `ParsedSubject::fetched`, of `shared::check_shown_parsed_subject` (with `pairwise`), of
+    /// `shared::check_joined_hits` (with `joined`: outfmt 0 to 5, 13 to 16 and a table with
+    /// `qcovs` or `qcovus`) and of `ParsedSubject::tabular_ids` (with `tabular_reads`, and
+    /// `ParsedSubject::check_printed_word` of the ids it prints, `words`). `tabular`: a tabular
+    /// report, which takes every reported sequence's ids (`tabular_ids`); `tabular_reads`: one
+    /// whose fields read the sequence found by the subject's Seq-align id
+    /// (`report::tabular::reads_subject`), the only kind that refuses the ids. `structured`: outfmt
+    /// 5 or 13 to 16, which read the Bioseq. `taxonomy`: whether the report writes the sequences'
+    /// taxids or their names (13 to 16, a table of taxonomy fields; `ParsedSubject::fetched`).
     /// `prefetched`: whether the batch's prefetch reads the subjects
     /// (`shared::prefetches_subjects`, and the batch's Seq-aligns do not outnumber a positive
     /// `PRE_FETCH_SEQS_LIMIT`, `shared::prefetch_off`), which where no report reads their Bioseqs
@@ -869,11 +880,12 @@ impl ReportedSubjects {
     /// `read` is one by one, which subjects throw and which no report loads; the refusals, the
     /// names, the tables' rows, the taxonomy reads and the run's record of the loads,
     /// `note_loaded`, take that one answer), with how a pairwise report reads the subjects
-    /// (`pairwise_read_order`): the batch's reports come after the loads of the record (the batches
-    /// before and the calls before, `TaxdbRun::loads_before`), in the batch's scope
-    /// (`HitLoads::of_noted`). `holder_tables`: what the tables read of a holder besides its record
-    /// (`shared::HolderTables`), which decides whether the reports write the record of a holder
-    /// (`shown_records`).
+    /// (`pairwise_read_order`) and which sorts of the call's pairwise reports join its hits
+    /// (`PairwiseReading::sorts`, for `shared::check_joined_hits`): the batch's reports come after
+    /// the loads of the record (the batches before and the calls before, `TaxdbRun::loads_before`),
+    /// in the batch's scope (`HitLoads::of_noted`). `holder_tables`: what the tables read of a
+    /// holder besides its record (`shared::HolderTables`), which decides whether the reports write
+    /// the record of a holder (`shown_records`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn for_batch(
         database: &BlastxDatabase,
@@ -926,24 +938,6 @@ impl ReportedSubjects {
                     }),
                 &shared::PrefetchQueries::new(0, read.batch, prefetch_scope),
             ));
-        if reports && joined && !parsed.is_empty() {
-            for batch in batches.iter() {
-                for (qidx, lists) in batch.queries.iter().enumerate() {
-                    shared::refuse_joined_hits(
-                        batch.query_ordinal + qidx,
-                        lists
-                            .iter()
-                            .filter(|list| super::report::reported(list, gapped))
-                            .map(|list| {
-                                let ordinal = u32::try_from(list.oid).ok()?;
-                                Some((ordinal, parsed.get(&list.oid)?.as_ref()))
-                            }),
-                        database.db.oid_map(),
-                        database.program,
-                    )?;
-                }
-            }
-        }
         // RPSTBLASTN's merged lists of several volumes, longer than the hit list size: NCBI's
         // formatter keeps the Seq-aligns of its first `cut` subjects, counting following ones
         // whose Seq-ids match as one (`PruneSeqalign`, cited at `shared::joined_cut`): a copy of
@@ -977,29 +971,34 @@ impl ReportedSubjects {
         }
         // What the reports do at each subject's `Hit`, by ordinal id (renamed to ranks below),
         // with the `Hit`s that the writer makes (`blast_xml::write_blastx_xml`: the reported lists
-        // of each query that the cut above keeps, `report::reported`).
-        let report_lists: Vec<&[super::results::HspList]> = batches
+        // of each query that the cut above keeps, `report::reported`), and apart, by the same
+        // index, each query's length (`lengths`), which the walk does not read.
+        let (lengths, report_lists): (Vec<usize>, Vec<&[super::results::HspList]>) = batches
             .iter()
-            .flat_map(|batch| (0..batch.queries.len()).map(move |qidx| batch.cut_lists(qidx, cut)))
-            .collect();
+            .flat_map(|batch| {
+                (0..batch.queries.len()).map(move |qidx| {
+                    let length = batch.prepared.original_lengths[qidx];
+                    (length, batch.cut_lists(qidx, cut))
+                })
+            })
+            .unzip();
+        let (after, pairwise_reading) = after;
+        let sorts = pairwise_reading.map_or([None; 2], |reading| reading.sorts());
         let one_by_one = read.one_by_one;
         // A pairwise report's reads (`pairwise_read_order`), of the lists that the formatter's cut
         // keeps (`BatchResults::cut_lists`).
-        let (after, pairwise_reading) = after;
         let pairwise_reading = pairwise_reading
             .filter(|_| one_by_one && after.run().is_some_and(|run| run.after.is_pairwise()));
         let mut pairwise_reads = Vec::new();
         if let Some(reading) = pairwise_reading {
-            for batch in batches.iter() {
-                for index in 0..batch.queries.len() {
-                    pairwise_reads.push(pairwise_read_order(
-                        batch.cut_lists(index, cut),
-                        batch.prepared.original_lengths[index],
-                        gapped,
-                        |oid| parsed.get(&(oid as usize)).map(Arc::as_ref),
-                        reading,
-                    )?);
-                }
+            for (&length, &lists) in lengths.iter().zip(&report_lists) {
+                pairwise_reads.push(pairwise_read_order(
+                    lists,
+                    length,
+                    gapped,
+                    |oid| parsed.get(&(oid as usize)).map(Arc::as_ref),
+                    reading,
+                )?);
             }
         }
         let mut pairwise_reads = pairwise_reads.into_iter();
@@ -1055,6 +1054,46 @@ impl ReportedSubjects {
         } else {
             BTreeMap::new()
         };
+        // Each subject with the record that the writer joins by (`QuerySections::joins` of
+        // `reported.parsed`): its holder's where the reports write one (`shown_records`,
+        // `Written::of`), so that two sequences whose holder is one record (NCBI's lookup of the
+        // second's Seq-align id gives the first) are the copies that the writer shows in one hit.
+        // The one reading of the checks of the joined hits.
+        let written = |oid: u32| {
+            let subject = match shown_records.get(&(oid as usize)) {
+                Some(holder) => &holder.record,
+                None => parsed.get(&(oid as usize))?,
+            };
+            Some((oid, subject.as_ref()))
+        };
+        // The hits that the reports join: in the search's order of all reported lists, in the
+        // sort's of those that the formatter's cut keeps (`BatchResults::cut_lists`).
+        if reports && joined && !parsed.is_empty() {
+            for batch in batches.iter() {
+                for (qidx, lists) in batch.queries.iter().enumerate() {
+                    shared::check_joined_hits(
+                        batch.query_ordinal + qidx,
+                        || {
+                            lists
+                                .iter()
+                                .filter(|list| super::report::reported(list, gapped))
+                                .map(|list| written(u32::try_from(list.oid).ok()?))
+                        },
+                        (sorts, false),
+                        || {
+                            pairwise_hits(
+                                batch.cut_lists(qidx, cut),
+                                batch.prepared.original_lengths[qidx],
+                                gapped,
+                            )
+                        },
+                        |scores| *scores,
+                        written,
+                        (database.db.oid_map(), database.program),
+                    )?;
+                }
+            }
+        }
         let mut reported = ReportedSubjects {
             resolves_subjects: reads || prefetched,
             walk: walk.filter(|_| reads || prefetched),

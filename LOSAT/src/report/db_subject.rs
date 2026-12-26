@@ -7682,6 +7682,22 @@ pub fn joined_in_reports(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
     compare(a, b) == Sic::Yes
 }
 
+// No NCBI counterpart: the first pass of `common::database::check_joined_hits`.
+/// Whether any two of the Seq-align ids `ids` match (`joined_in_reports`), wherever they stand:
+/// where none do, no order of the subjects puts two next to each other that the reports join.
+/// Two ids that match share a key of the index, and the pass ends at the first match.
+pub(crate) fn any_joined_in_reports(ids: &[&ParsedSeqId]) -> bool {
+    if ids.len() < 2 {
+        return false;
+    }
+    let mut index = crate::seqid::defline_set::MatchIndex::with_capacity(ids.len());
+    ids.iter().enumerate().any(|(at, &id)| {
+        index
+            .add_first(id, at, |earlier| joined_in_reports(ids[earlier], id))
+            .is_some_and(|first| first != at)
+    })
+}
+
 // No NCBI counterpart: LOSAT joins the hits that NCBI joins only where they are copies of one
 // record; it refuses the others (`common::database::refuse_joined_hits`).
 /// Whether `later`, which follows `earlier` in a hit list, is shown in `earlier`'s hit by the
@@ -10358,8 +10374,10 @@ struct CallScopes {
     current: u32,
     /// Whether the walk entered a second scope (`entries` then holds each scope's record).
     split: bool,
-    /// Each scope's record of a subject, by scope and key.
-    entries: std::collections::HashMap<(u32, usize), ScopeEntry>,
+    /// Each scope's record of a subject, by scope and key. Its order reaches nothing: each walk
+    /// over it rewrites or tests an entry by its own value (`join_copies`, `renamed`'s keys are
+    /// distinct, `HitLoads::note_scope_reads`).
+    entries: rustc_hash::FxHashMap<(u32, usize), ScopeEntry>,
     /// The first report and number of each scope after the first that holds an entry, and of the
     /// scope after each scope that holds one, in order: a report of a scope that holds none maps
     /// to a scope without entries ([`HitLoads::scope_of`]).
@@ -10623,8 +10641,13 @@ pub struct HitLoads {
     described: std::collections::HashMap<usize, Option<Described>>,
     /// The subject whose row of outfmt 1 to 4 a subject's HSPs join where its loads give a Bioseq
     /// that another row has (another sequence's, or a copy's of its record), by key
-    /// ([`HitLoads::anchored_row`]): `None` where LOSAT does not merge it as NCBI does.
-    rows: std::collections::HashMap<usize, Option<usize>>,
+    /// ([`HitLoads::anchored_row`]): `None` where LOSAT does not merge it as NCBI does. Its order
+    /// reaches nothing: each walk over it rewrites a row by its own value (`join_copies`), fills
+    /// distinct keys (`next_scope`) or renames them to distinct keys (`renamed`).
+    rows: rustc_hash::FxHashMap<usize, Option<usize>>,
+    /// How the reports read the subjects of their rows of outfmt 1 to 4: which reports' rows their
+    /// batch's prefetch noted ([`HitLoads::anchored_bioseq_in`]).
+    row_reads: RowReads,
     /// Whether the run's formats write the record of the sequence that a load gives for a subject
     /// (`ShownInstead::written`, the record writers of line DBID hr-2a: the tables of outfmt 6,
     /// 7, 10 and 20, BLAST XML, outfmt 13 to 16 and 18; of hr-2b: the pairwise reports, outfmt 0
@@ -10651,6 +10674,54 @@ pub struct HitLoads {
     /// The records of the walk's scopes where the reports are of more than one
     /// ([`HitLoads::scope_of`], the `_in` forms of the per-subject answers).
     scoped: CallScopes,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:756-788
+/// How a call's reports read the subjects of their query-anchored rows (outfmt 1 to 4,
+/// [`HitLoads::anchored_bioseq_in`]): the reports whose batch's prefetch loaded the subjects and
+/// noted the rows ([`HitLoads::note_rows`] with `bulk`), as runs of reports (first, end) in their
+/// order, and whether some report of the call reads its subjects one by one
+/// (`ReportRead::one_by_one`: its prefetch off or failed). The reports of the batches that
+/// prefetch one after another are one run, so most calls have the first run alone and allocate
+/// nothing.
+#[derive(Clone, Debug, Default)]
+struct RowReads {
+    /// The first run.
+    first: Option<(u32, u32)>,
+    /// The runs after it.
+    more: Vec<(u32, u32)>,
+    one_by_one: bool,
+}
+
+impl RowReads {
+    /// The reports `reports` (one batch's) whose rows their batch's prefetch noted.
+    fn note_prefetched(&mut self, reports: std::ops::Range<usize>) {
+        let (first, end) = (reports.start as u32, reports.end as u32);
+        match self.more.last_mut().or(self.first.as_mut()) {
+            Some(last) if last.1 == first => last.1 = end,
+            Some(_) => self.more.push((first, end)),
+            None => self.first = Some((first, end)),
+        }
+    }
+
+    /// Whether the batch's prefetch of report `report` loaded its subjects and noted its rows:
+    /// for every report of a call whose prefetch noted rows and none of whose reports reads one
+    /// by one (the number by which a writer names the section's query is not read there), else
+    /// for the reports of those runs, by the call's report numbers (as [`HitLoads::scope_of`]
+    /// reads them).
+    fn prefetched(&self, report: usize) -> bool {
+        let Some(first) = self.first else {
+            return false;
+        };
+        if !self.one_by_one {
+            return true;
+        }
+        let after = self
+            .more
+            .partition_point(|&(start, _)| start as usize <= report);
+        let (start, end) = after.checked_sub(1).map_or(first, |at| self.more[at]);
+        (start as usize..end as usize).contains(&report)
+    }
 }
 
 /// The definition lines of a database sequence as the database holds them (its header), which a
@@ -11065,10 +11136,13 @@ impl HitLoads {
     /// query's batch has its prefetch off, so that its report loads each subject where it reaches
     /// it (`one_by_one`, `common::database::BatchPrefetch::loads_one_by_one`), and the subject key
     /// of each of its HSP lists (or HSPs) in the report's order (`None` for an entry that shows
-    /// nothing). Each load asks NCBI's places ([`ScopeWalk`], after the loads `before` of the
-    /// run: its record of the batches, rounds and calls before these reports; [`LoadsBefore::none`]
-    /// for the run's first reports), which give the subject itself, another sequence
-    /// (`HitLoad::Shown`) or a lookup that throws. The entries make `Hit`s as the XML writers make
+    /// nothing). There is one report per query of the call, numbered by it (a query without hits
+    /// gives one without entries), as the writers number the queries: the `_in` answers
+    /// ([`HitLoads::anchored_row_in`]) and `RowReads` read that number. Each load asks NCBI's
+    /// places ([`ScopeWalk`], after the loads `before` of the run: its record of the batches,
+    /// rounds and calls before these reports; [`LoadsBefore::none`] for the run's first reports),
+    /// which give the subject itself, another sequence (`HitLoad::Shown`) or a lookup that throws.
+    /// The entries make `Hit`s as the XML writers make
     /// them (`blast_xml::hit_ranges`: a copy of one record that follows another joins its `Hit`,
     /// `joins_as_copy`; the entries of one subject that follow each other are one). In a report
     /// that reads one by one, a `Hit` loads its first subject at its first row that loads it: every
@@ -11413,8 +11487,11 @@ impl HitLoads {
             }
             // The batch's prefetch, which the run reaches, may have loaded every subject of the
             // batch whose load does not throw before it failed (`ScopeWalk::failed_prefetch`).
-            if let Some(keys) = failed_prefetches
-                .remove(&read.batch)
+            // Only a call with such a batch looks its batch up (a lookup hashes the batch even
+            // where the map holds nothing).
+            if let Some(keys) = (!failed_prefetches.is_empty())
+                .then(|| failed_prefetches.remove(&read.batch))
+                .flatten()
                 .filter(|_| read.prefetch_fails && !ended.get())
             {
                 failed_prefetched.extend(loads.failed_prefetch(walk, (read.batch, keys), &parsed));
@@ -11501,6 +11578,7 @@ impl HitLoads {
                             }),
                             true,
                         );
+                        loads.row_reads.note_prefetched(report..end);
                     }
                 }
                 if !ended.get() {
@@ -11532,6 +11610,10 @@ impl HitLoads {
                 if !call.held {
                     continue;
                 }
+            } else {
+                // Some report of the call reads its subjects one by one (`RowReads`): every report
+                // reaches this test, and nothing in this walk reads the flag.
+                loads.row_reads.one_by_one = true;
             }
             if call.held {
                 // The arrival of this report's results: NCBI makes the held report before it,
@@ -12787,6 +12869,8 @@ impl HitLoads {
                 .into_iter()
                 .filter_map(|(old, row)| Some((key(old)?, row.and_then(&key))))
                 .collect(),
+            // By report: no key to rename.
+            row_reads: self.row_reads,
             writes_shown: self.writes_shown,
             // Only psiblast holds a database search's reports, and its walk is by rank: the
             // renamed walks (BLASTN's, TBLASTX's) make none.
@@ -13174,10 +13258,12 @@ impl HitLoads {
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:441-449
     /// The subject whose row the HSPs of the subject `key` join in the query-anchored sections of
     /// outfmt 1 to 4 (`CAlnMix` tells its sequences apart by Bioseq handle, and NCBI's places give
-    /// the Bioseq of a held subject's Seq-align id): `None` for its own row, `Some(Some(other))`
+    /// the Bioseq of a held subject's Seq-align id): `None` where its loads note no row (its own
+    /// Bioseq where its report's batch's prefetch noted the rows, a subject shown in another
+    /// subject's hit read one by one that hit's, [`HitLoads::anchored_bioseq_in`]), `Some(Some(other))`
     /// where its loads give the Bioseq of the subject `other`'s row ([`HitLoads::note_rows`]; one
     /// `other` for every subject of that Bioseq, whose first in a section holds the row there,
-    /// `pairwise::anchored_section_row`), `Some(None)` where LOSAT does not merge its rows as NCBI
+    /// `pairwise::SectionRows::row`), `Some(None)` where LOSAT does not merge its rows as NCBI
     /// does (no one row of that Bioseq, or a subject that joins another row in one query or batch
     /// than in another): only a subject whose loads give another sequence, which the programs
     /// refuse before any report (`common::database::ShownHolders::shown`,
@@ -13263,7 +13349,7 @@ impl HitLoads {
             // subject of the section joins is noted only where its holder's own Bioseq is
             // another row of it (`anchored_row` of a subject whose row is not in a section
             // is there the row of the first subject of that Bioseq that the section shows,
-            // its own where it is the only one, `pairwise::anchored_section_row`). The copies
+            // its own where it is the only one, `pairwise::SectionRows::row`). The copies
             // of the row's own subject join it where it is known.
             let noted = bulk || joined.is_none() || rows.len() > 1 || owned(sequence);
             for (key, _, row) in rows {
@@ -13346,7 +13432,7 @@ impl HitLoads {
     /// one Bioseq in every scope). Where another query or batch gave it another row, both rows
     /// are of that one Bioseq: they join, every subject of the later of the two taking the
     /// earlier (the row of its first subject in a section is the section's,
-    /// `pairwise::anchored_section_row`). So a copy's row is always one that LOSAT names. The
+    /// `pairwise::SectionRows::row`). So a copy's row is always one that LOSAT names. The
     /// scope's record joins them apart from the call's ([`CallScopes::join_copies`]): rows that
     /// the call's record joined in an earlier scope are not yet joined in this one.
     fn join_copies(&mut self, key: usize, row: usize) {
@@ -13374,7 +13460,7 @@ impl HitLoads {
     }
 
     /// Loads whose copies `copies` (key, row) join as [`HitLoads::join_copies`] joins them (the
-    /// rows of the query-anchored sections, `pairwise::anchored_section_row`).
+    /// rows of the query-anchored sections, `pairwise::SectionRows::row`).
     #[cfg(test)]
     pub(crate) fn with_joined_copies(copies: &[(usize, usize)]) -> Self {
         let mut loads = Self::default();
@@ -13384,10 +13470,32 @@ impl HitLoads {
         loads
     }
 
+    /// Loads whose held subjects `held` (key, row) give the Bioseq of the row of `row` as
+    /// [`HitLoads::note_row`] notes it (the rows of the query-anchored sections,
+    /// `pairwise::SectionRows`): a held subject of its own row where `row` is its key.
+    #[cfg(test)]
+    pub(crate) fn with_held_rows(held: &[(usize, usize)]) -> Self {
+        let mut loads = Self::default();
+        for &(key, row) in held {
+            loads.note_row(key, Some(row));
+        }
+        loads
+    }
+
+    /// [`HitLoads::with_held_rows`] of a call of one report whose batch's prefetch loaded its
+    /// subjects and noted their rows ([`HitLoads::note_rows`] with `bulk`): a subject whose loads
+    /// note no row is a Bioseq of its own there ([`HitLoads::anchored_bioseq_in`]).
+    #[cfg(test)]
+    pub(crate) fn with_prefetched_rows(held: &[(usize, usize)]) -> Self {
+        let mut loads = Self::with_held_rows(held);
+        loads.row_reads.note_prefetched(0..1);
+        loads
+    }
+
     /// Loads of a call of `end` reports whose walk enters a second scope at the report `first`,
     /// whose loads join the copies `copies` as [`HitLoads::join_copies`] joins them: in that
     /// scope's record (and the call's), not in the first scope's (a query of a scoped batch,
-    /// `pairwise::anchored_section_row`).
+    /// `pairwise::SectionRows`).
     #[cfg(test)]
     pub(crate) fn with_copies_joined_after(
         first: usize,
@@ -13624,6 +13732,27 @@ impl HitLoads {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:756-788
+    /// The Bioseq of the HSPs of the subject `own` shown in the hit of the subject `head` in the
+    /// query-anchored section of report `report` (outfmt 1 to 4; `own` is `head` for the hit's
+    /// own HSPs), as the subject whose row holds them: the row that its loads note
+    /// ([`HitLoads::anchored_row_in`]); where they note none, its own where it is the hit's
+    /// subject or where the report's batch's prefetch loaded the subjects and noted their rows
+    /// (each Seq-align id handle loads a blob of its own, so a subject that shares no handle with
+    /// another is a Bioseq of its own, [`HitLoads::note_rows`]: a held sequence's rows after the
+    /// hit's), else the hit's (read one by one, NCBI's scope loads a hit by its first Seq-align
+    /// id, and the other subjects shown in the hit are that Bioseq: their HSPs share its rows).
+    /// The one answer of the rows of a section (`pairwise::SectionRows::bioseq`).
+    pub fn anchored_bioseq_in(&self, report: usize, head: usize, own: usize) -> usize {
+        let noted = |key| self.anchored_row_in(report, key).flatten();
+        match noted(own) {
+            Some(row) => row,
+            None if own == head || self.row_reads.prefetched(report) => own,
+            None => noted(head).unwrap_or(head),
+        }
+    }
+
     /// The answers of the scope of report `report` ([`HitLoads::scope_of`]), for a check of a
     /// subject's record there.
     pub fn in_report(&self, report: usize) -> ScopeLoads<'_> {
@@ -13856,16 +13985,18 @@ fn batch_end(reports: &[(ReportRead, ReportKeys)], first: usize) -> usize {
 /// `batch_end`): the subjects of its reports (as a set), and its further subjects that no report
 /// of it shows (`call`, [`CallReads::prefetched`]); not those that the batch's scope finds as a
 /// query ([`CallReads::found`]), whose Seq-align ids the scope resolves before the data loader's
-/// prefetch, which then neither looks them up nor loads them.
+/// prefetch, which then neither looks them up nor loads them. The set's order reaches nothing: the
+/// bulk sorts its subjects ([`ScopeWalk::bulk`]), each description line's second lookup asks by
+/// the subject's own display id, and [`HitLoads::note_rows`] sorts its rows.
 fn batch_prefetch_set(
     reports: &[(ReportRead, ReportKeys)],
     batch: std::ops::Range<usize>,
     call: &CallReads,
-) -> (std::collections::HashSet<usize>, Vec<usize>) {
-    let mut shown = std::collections::HashSet::new();
+) -> (rustc_hash::FxHashSet<usize>, Vec<usize>) {
+    let mut shown = rustc_hash::FxHashSet::default();
     let mut further = Vec::new();
     let any_found = !call.found.is_empty();
-    let mut found = std::collections::HashSet::new();
+    let mut found = rustc_hash::FxHashSet::default();
     for report in batch {
         reserve_keys(&mut shown, reports[report].1.len_hint());
         for key in reports[report].1.keys() {

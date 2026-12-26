@@ -2396,18 +2396,7 @@ pub(super) fn pairwise_read_order<'p>(
     parsed: impl Fn(u32) -> Option<&'p ParsedSubject>,
 ) -> crate::report::db_subject::PairwiseReads {
     crate::report::x_pairwise_par::QueryGroup::read_order(
-        hit_lists.iter().enumerate().flat_map(|(query, hit_list)| {
-            let offset = query_offset(query);
-            shown_lists(hit_list)
-                .iter()
-                .filter(|hsp_list| !hsp_list.hsps.is_empty())
-                .flat_map(move |hsp_list| {
-                    hsp_list
-                        .hsps
-                        .iter()
-                        .map(move |hsp| (hsp_list.oid, (hsp, offset)))
-                })
-        }),
+        pairwise_hsps(hit_lists, query_offset),
         |&(hsp, offset)| {
             crate::algorithm::blastn::left_of_query::blastn_hsp_scores(hsp, offset, ungapped)
         },
@@ -2419,6 +2408,30 @@ pub(super) fn pairwise_read_order<'p>(
         false,
         None,
     )
+}
+
+/// The HSPs of the hit lists `hit_lists` that a pairwise report reads, in the order of its rows,
+/// each with the key of its subject and the `-query_loc` offset of its query (`query_offset`):
+/// those of `pairwise_read_order` and of the check of the sort's joins in `reported_subjects`.
+fn pairwise_hsps(
+    hit_lists: &[Option<BlastnHitList>],
+    query_offset: impl Fn(usize) -> usize,
+) -> impl Iterator<Item = (u32, (&crate::algorithm::blastn::hsp::BlastnHsp, usize))> {
+    hit_lists
+        .iter()
+        .enumerate()
+        .flat_map(move |(query, hit_list)| {
+            let offset = query_offset(query);
+            shown_lists(hit_list)
+                .iter()
+                .filter(|hsp_list| !hsp_list.hsps.is_empty())
+                .flat_map(move |hsp_list| {
+                    hsp_list
+                        .hsps
+                        .iter()
+                        .map(move |hsp| (hsp_list.oid, (hsp, offset)))
+                })
+        })
 }
 
 /// The subjects of the query report of `hit_list` for `HitLoads::of_call` where the run's formats
@@ -2690,16 +2703,20 @@ pub(super) fn after_throw(
 /// (`QueryGroup::read_order`): as the first pairwise format's view reads them
 /// (`PairwiseView::reading` of `-sorthits` and `-sorthsps` `sort` and the run's numbers
 /// `counts`; the formats of a run whose loads they make share one view's order,
-/// `FormatThrow::and`); `None` without one.
+/// `FormatThrow::and`), with the sort of a later one that reads another
+/// (`PairwiseReading::with_later`); `None` without one.
 pub(super) fn pairwise_reading(
     output_formats: &[BlastnOutputFormat],
     sort: crate::report::hit_sort::ReportSort,
     counts: crate::blastinput::report_counts::ReportCounts,
 ) -> Option<crate::report::pairwise::PairwiseReading> {
-    output_formats.iter().find_map(|format| match format {
-        BlastnOutputFormat::Pairwise(view) => Some(view.reading(sort, counts.shown())),
-        _ => None,
-    })
+    output_formats
+        .iter()
+        .filter_map(|format| match format {
+            BlastnOutputFormat::Pairwise(view) => Some(view.reading(sort, counts.shown())),
+            _ => None,
+        })
+        .reduce(crate::report::pairwise::PairwiseReading::with_later)
 }
 
 /// Whether every format of `output_formats` writes the same where every load of a subject with a
@@ -2831,7 +2848,7 @@ fn titled_parsed(titles: &DatabaseTitles, ordinal: usize) -> Option<&ParsedSubje
 /// formats with letters read them; `reported_store`). A reported sequence whose stored title LOSAT
 /// does not report as NCBI does is LOSAT's refusal, and so is one with parsed Seq-ids that the
 /// reports `shown` do not write as NCBI (`common::database::check_reported_parsed`, and with
-/// `shown.joined` `refuse_joined_hits`; `first_query`: the index of the query of `hit_lists[0]`;
+/// `shown.joined` `check_joined_hits`; `first_query`: the index of the query of `hit_lists[0]`;
 /// `batches`: the queries of each batch, numbered from `first_query`, whose prefetch, where only
 /// the prefetch reads a subject, is `batches_prefetch`'s, with the Seq-aligns of a `gapped`
 /// search or not; `after`: what the formats do after a subject whose lookup throws
@@ -3129,8 +3146,7 @@ pub(super) fn reported_subjects(
             let Some(hit_list) = hit_list else {
                 continue;
             };
-            shared::refuse_joined_hits(
-                first_query + query,
+            let subjects = || {
                 hit_list
                     .hsplist_array
                     .iter()
@@ -3138,9 +3154,27 @@ pub(super) fn reported_subjects(
                     .map(|hsp_list| {
                         let rank = hsp_list.oid as usize;
                         Some((ordinals[rank], parsed[rank].as_deref()?))
-                    }),
-                db.oid_map(),
-                database.program,
+                    })
+            };
+            shared::check_joined_hits(
+                first_query + query,
+                subjects,
+                (pairwise.map_or([None; 2], |reading| reading.sorts()), false),
+                || {
+                    let offset = placements.offset(first_query + query);
+                    Ok(pairwise_hsps(
+                        std::slice::from_ref(&hit_lists[query]),
+                        move |_| offset,
+                    ))
+                },
+                |&(hsp, offset)| {
+                    crate::algorithm::blastn::left_of_query::blastn_hsp_scores(hsp, offset, !gapped)
+                },
+                |rank| {
+                    let rank = rank as usize;
+                    Some((ordinals[rank], parsed[rank].as_deref()?))
+                },
+                (db.oid_map(), database.program),
             )?;
         }
     }

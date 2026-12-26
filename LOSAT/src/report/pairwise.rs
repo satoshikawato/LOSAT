@@ -383,8 +383,15 @@ impl PairwiseView {
         sort: super::hit_sort::ReportSort,
         shown: crate::report::db_subject::Shown,
     ) -> PairwiseReading {
+        let sort = self.report_sort(sort);
+        // A query-anchored view shows which hits are joined in its description table alone.
+        let hits = match self {
+            Self::Pairwise => usize::MAX,
+            Self::QueryAnchored { .. } => shown.descriptions,
+        };
         PairwiseReading {
-            sort: self.report_sort(sort),
+            sort,
+            joining_sorts: [Some(JoiningSort { sort, hits }), None],
             shown,
         }
     }
@@ -403,6 +410,15 @@ impl PairwiseView {
     }
 }
 
+/// The sort of a pairwise report and how many of the hits it puts in order show what is joined
+/// in them: all in outfmt 0 (a heading at each hit's alignments), those of the description table
+/// (`-num_descriptions`) in outfmt 1 to 4 (`PairwiseView::reading`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JoiningSort {
+    pub sort: super::hit_sort::ReportSort,
+    pub hits: usize,
+}
+
 /// How a pairwise report (outfmt 0 to 4) reads the subjects of each query, for the models of its
 /// reads made before it is written (`x_pairwise_par::QueryGroup::read_order`): the order of its
 /// sorted hits (`sort`, `PairwiseView::report_sort` of `-sorthits` and `-sorthsps`) and what it
@@ -412,7 +428,39 @@ impl PairwiseView {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PairwiseReading {
     pub sort: super::hit_sort::ReportSort,
+    /// The sorts of the call's pairwise formats, each once (`sorts`).
+    pub joining_sorts: [Option<JoiningSort>; 2],
     pub shown: crate::report::db_subject::Shown,
+}
+
+impl PairwiseReading {
+    /// The reading of a call of several pairwise formats: this one, the first format's, with the
+    /// sort of `later`, a later format's, where it differs; of two formats with one sort, the
+    /// larger number of hits holds. A call has at most two sorts: outfmt 0's, and that of outfmt 1
+    /// to 4, which do not read `-sorthsps` (`PairwiseView::report_sort`).
+    pub(crate) fn with_later(self, later: Self) -> Self {
+        let mut joining_sorts = self.joining_sorts;
+        for JoiningSort { sort, hits } in later.joining_sorts.into_iter().flatten() {
+            // The place of the same sort, else the first free one.
+            let place = joining_sorts
+                .iter_mut()
+                .find(|own| own.is_none_or(|own| own.sort == sort));
+            if let Some(place) = place {
+                let hits = place.map_or(hits, |own| own.hits.max(hits));
+                *place = Some(JoiningSort { sort, hits });
+            }
+        }
+        Self {
+            joining_sorts,
+            ..self
+        }
+    }
+
+    /// The sorts of the call's pairwise reports, each once, with the hits that show what is joined
+    /// in them, for the check of those hits (`common::database::check_joined_hits`).
+    pub(crate) fn sorts(self) -> [Option<JoiningSort>; 2] {
+        self.joining_sorts
+    }
 }
 
 impl PairwiseConfig {
@@ -815,7 +863,7 @@ fn seen_row_range(
 fn read_row_range<'a>(
     remaps: bool,
     mut oids: impl Iterator<Item = &'a u32>,
-    grouped: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
+    grouped: &rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>>,
     row: AlignRow,
 ) -> Option<RowRangeError> {
     oids.find_map(|oid| {
@@ -935,7 +983,7 @@ fn sort_stop(
     sort: super::hit_sort::ReportSort,
     remaps: bool,
     order: &[u32],
-    grouped: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
+    grouped: &rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>>,
 ) -> Option<EmptyRowsStop> {
     // Whether the subject holds an HSP with empty rows that the mapper rewrote: its Dense-seg
     // throws.
@@ -3351,7 +3399,7 @@ fn write_subject_summary_table_with_sum_n<W: Write>(
     writer: &mut W,
     subject_order: &[u32],
     last_row_counted: bool,
-    subject_hits: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
+    subject_hits: &rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>>,
     // The rows taken from their first Seq-align's scores (`GivenRows`).
     given: GivenRows<'_>,
     subject_labels: &[DescriptionLabel],
@@ -4347,15 +4395,16 @@ struct BlastpSections<'a> {
 /// `num_alignments` subjects of the query's sorted hits (`QueryGroup::aligned`), each with all its
 /// HSPs in their order. An HSP's Dense-seg is its Seq-align's, which `segments_of` makes and gives
 /// its rows' strands and query frame of (`seqalign::protein_row_segments`,
-/// `nucleotide_row_segments`, `translated_row_segments`); the subjects shown in one hit (copies of
-/// a database record, `joins`) are the hit's subject, one Bioseq for NCBI's scope, but for
-/// `-subject` records, each its own (`db_subject::joins_in_hit`); `is_query`
-/// tells the subject that is the query's own Bioseq. A subject whose Bioseq NCBI's scope does not
-/// get (`parsed`, by subject index: `ParsedSubject::scope_finds_none`) is left out, and counted
-/// among the first `num_alignments`. A subject whose load gives the Bioseq that another subject
-/// loads as its own (`loads`, `HitLoads::anchored_row`) puts its HSPs in that subject's row
-/// (`CAlnMix` tells its sequences apart by Bioseq handle), or in the row of the hit that shows
-/// that subject as a copy of its record (`anchored_section_row`).
+/// `nucleotide_row_segments`, `translated_row_segments`); `is_query` tells the subject that is the
+/// query's own Bioseq. A subject whose Bioseq NCBI's scope does not get (`parsed`, by subject
+/// index: `ParsedSubject::scope_finds_none`) is left out, and counted among the first
+/// `num_alignments`. Each HSP is in the row of its own subject's Bioseq (`CAlnMix` tells its
+/// sequences apart by Bioseq handle; `SectionRows`): the subjects shown in one hit (`joins`) share
+/// the hit's row where they are copies of one record (one Bioseq for NCBI's scope), but a
+/// `-subject` record is its own (`db_subject::joins_in_hit`), and so is a database sequence whose
+/// loads give a Bioseq of its own (a Seq-align id of its own handle, `loads`); a subject whose
+/// load gives the Bioseq that another subject loads as its own (`HitLoads::anchored_row`) puts
+/// its HSPs in that subject's row.
 fn section_hsps(
     hsps: super::query_anchored::Hsps,
     num_alignments: usize,
@@ -4417,7 +4466,15 @@ fn section_hsps_of(
     } else {
         found.parsed_of(parsed, group_query(group))
     };
-    let loads = loads.map(|loads| (loads, group_query(group)));
+    let rows = SectionRows {
+        group,
+        aligned,
+        parsed,
+        loads: loads.map(|loads| (loads, group_query(group))),
+    };
+    // The row of the query row's subject (blast_formatter's query of a subject's Bioseq), kept
+    // for the HSPs after it.
+    let mut query_row: Option<(u32, u32)> = None;
     for &s_idx in aligned {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2003
         if finds_no_bioseq(&shown, s_idx) {
@@ -4426,15 +4483,21 @@ fn section_hsps_of(
         if is_query(s_idx) {
             hsps.set_query_bioseq(s_idx);
         }
-        // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
-        // The row of the subject whose Bioseq this one's loads give, in the section.
         debug_assert!(
-            loads.is_none_or(
+            rows.loads.is_none_or(
                 |(loads, query)| loads.anchored_row_in(query, s_idx as usize) != Some(None)
             ),
             "a subject whose row LOSAT does not name is refused before the report"
         );
-        let row = anchored_section_row(group, aligned, s_idx, loads).unwrap_or(s_idx);
+        // The hit's row: that of the Bioseq of its subject's own HSPs.
+        let bioseq = rows.bioseq(s_idx, s_idx);
+        let row = if bioseq == s_idx {
+            s_idx
+        } else {
+            rows.row(bioseq)
+        };
+        // The row of the HSPs of another subject shown in this hit, kept for its next HSPs.
+        let mut shown_row: Option<(u32, u32)> = None;
         for (hit, &hsp) in group.subject_hits[&s_idx]
             .iter()
             .zip(&group.subject_hit_indices[&s_idx])
@@ -4443,24 +4506,33 @@ fn section_hsps_of(
             // A query row that is a subject's Bioseq has that subject's row (as a subject does).
             let query = match query_of(hsp) {
                 super::query_anchored::SeqKey::Subject(subject) => {
-                    super::query_anchored::SeqKey::Subject(
-                        anchored_section_row(group, aligned, subject, loads).unwrap_or(subject),
-                    )
+                    super::query_anchored::SeqKey::Subject(match query_row {
+                        Some((of, row)) if of == subject => row,
+                        _ => {
+                            let row = rows.row(rows.bioseq(subject, subject));
+                            query_row = Some((subject, row));
+                            row
+                        }
+                    })
                 }
                 query => query,
             };
-            // A `-subject` record shown in another record's hit is its own Bioseq for NCBI's
-            // scope (`db_subject::joins_in_hit`): its own row. Whether a subject is one is its
-            // own record's (`parsed`): a found query's record in a database subject's place
-            // (`ParsedSubject::of_record`) stands for the one Bioseq that its copies' Seq-align
-            // id gives, and a holder's is a database sequence's.
+            // An HSP of another subject shown in this hit (`QueryGroup::new`'s `joins`) is in the
+            // hit's row where its Bioseq is the hit's, else in that of its own Bioseq.
             let own = hit.hit.s_idx;
-            let row = if own != s_idx
-                && crate::report::db_subject::rank_is_record(parsed, own as usize)
-            {
-                own
-            } else {
-                row
+            let row = match shown_row {
+                _ if own == s_idx => row,
+                Some((of, row)) if of == own => row,
+                _ => {
+                    let of_own = rows.bioseq(s_idx, own);
+                    let own_row = if of_own == bioseq {
+                        row
+                    } else {
+                        rows.row(of_own)
+                    };
+                    shown_row = Some((own, own_row));
+                    own_row
+                }
             };
             hsps.push_dense_seg(
                 query,
@@ -4476,45 +4548,70 @@ fn section_hsps_of(
     hsps
 }
 
-/// The subject of a query-anchored section (`aligned`, the hits that it shows) whose row holds the
-/// HSPs of the shown subject `s_idx` where its loads give the Bioseq of another subject's row,
-/// `row` (`loads`, with the section's query: `HitLoads::anchored_row_in` in the scope of that
-/// query's batch, line DBID hlb): `row` where it is one of them, else the one whose
-/// hit shows `row` as a copy of its record (`QueryGroup::new`'s `joins`: one Bioseq), else the
-/// first whose hit shows a subject of that Bioseq (the section does not show `row`: a
-/// `-num_alignments` cut, or another query's or batch's row). `None` for a subject of its own
-/// row (also one whose row LOSAT does not name, which the programs refuse before any report).
-fn anchored_section_row(
-    group: &super::x_pairwise_par::QueryGroup<'_>,
-    aligned: &[u32],
-    s_idx: u32,
-    loads: Option<(&crate::report::db_subject::HitLoads, usize)>,
-) -> Option<u32> {
-    let (loads, query) = loads?;
-    let row_of = |subject: u32| {
-        loads
-            .anchored_row_in(query, subject as usize)
-            .flatten()
-            .and_then(|row| u32::try_from(row).ok())
-    };
-    let row = row_of(s_idx)?;
-    if aligned.contains(&row) {
-        return Some(row);
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
+/// The rows of a query-anchored section (`aligned`, the hits that it shows): `CAlnMix` tells its
+/// sequences apart by Bioseq handle, so the HSPs of one Bioseq share a row, whichever hit shows
+/// them, and a hit's HSPs of two Bioseqs are two rows (`section_hsps_of`).
+struct SectionRows<'g, 'h> {
+    group: &'g super::x_pairwise_par::QueryGroup<'h>,
+    aligned: &'g [u32],
+    /// The subjects' own records (`db_subject::rank_is_record`), by subject.
+    parsed: &'g [Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    /// The loads of the writer's call with the section's query (`HitLoads::anchored_row_in` in
+    /// the scope of that query's batch, line DBID hlb).
+    loads: Option<(&'g crate::report::db_subject::HitLoads, usize)>,
+}
+
+impl SectionRows<'_, '_> {
+    /// The Bioseq of the HSPs of the subject `own` shown in the hit of `head` (`own` itself for
+    /// the hit's own subject), as the subject whose row holds them: a `-subject` record shown in
+    /// another record's hit is its own Bioseq for NCBI's scope (`db_subject::joins_in_hit`;
+    /// whether a subject is one is its own record's: a found query's record in a database
+    /// subject's place, `ParsedSubject::of_record`, stands for the one Bioseq that its copies'
+    /// Seq-align id gives, and a holder's is a database sequence's); else the one its loads give
+    /// (`HitLoads::anchored_bioseq_in`: the row they note, else its own where the batch's
+    /// prefetch loaded the subjects, else the hit's where they were read one by one); without
+    /// loads, the hit's.
+    fn bioseq(&self, head: u32, own: u32) -> u32 {
+        if own != head && crate::report::db_subject::rank_is_record(self.parsed, own as usize) {
+            return own;
+        }
+        let Some((loads, query)) = self.loads else {
+            return head;
+        };
+        u32::try_from(loads.anchored_bioseq_in(query, head as usize, own as usize)).unwrap_or(own)
     }
-    let shows = |shown: &u32, of: &dyn Fn(u32) -> bool| {
-        group.subject_hits[shown]
-            .iter()
-            .any(|hit| of(hit.hit.s_idx))
-    };
-    aligned
-        .iter()
-        .find(|shown| shows(shown, &|subject| subject == row))
-        .or_else(|| {
-            aligned
-                .iter()
-                .find(|shown| shows(shown, &|subject| row_of(subject) == Some(row)))
-        })
-        .copied()
+
+    /// The subject whose row holds the HSPs of the Bioseq `bioseq` (`SectionRows::bioseq`) in the
+    /// section: `bioseq` where it is one of its hits, else the row of the first HSP that the
+    /// section shows of `bioseq` itself, else of the first of that Bioseq (the section does not
+    /// show `bioseq`: a `-num_alignments` cut, or another query's or batch's row), where an
+    /// HSP's row is its hit's where its Bioseq is that of the hit's own subject, else its own
+    /// subject.
+    fn row(&self, bioseq: u32) -> u32 {
+        if self.aligned.contains(&bioseq) {
+            return bioseq;
+        }
+        let first = |of: &dyn Fn(u32, u32) -> bool| {
+            self.aligned.iter().find_map(|&head| {
+                let hit = self.bioseq(head, head);
+                self.group.subject_hits[&head]
+                    .iter()
+                    .map(|shown| shown.hit.s_idx)
+                    .find(|&own| of(head, own))
+                    .map(|own| {
+                        if own == head || self.bioseq(head, own) == hit {
+                            head
+                        } else {
+                            own
+                        }
+                    })
+            })
+        };
+        first(&|head, own| own == bioseq && self.bioseq(head, own) == bioseq)
+            .or_else(|| first(&|head, own| self.bioseq(head, own) == bioseq))
+            .unwrap_or(bioseq)
+    }
 }
 
 /// `section_hsps` of a BLASTP section (`seqalign::protein_row_segments`: no strands).
@@ -4748,7 +4845,7 @@ fn described_row_range(
     remaps: bool,
     given: GivenRows<'_>,
     descriptions: &[u32],
-    grouped: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
+    grouped: &rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>>,
 ) -> Option<RowRangeError> {
     descriptions.iter().find_map(|oid| {
         if given.of_subject(*oid).is_some() {
@@ -4769,7 +4866,7 @@ fn described_row_range(
 pub(super) fn table_reads_throw(
     reads: super::subject_scores::RowReads,
     s_idx: u32,
-    grouped: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
+    grouped: &rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>>,
 ) -> bool {
     use super::subject_scores::RowReads;
     match reads {
@@ -5762,7 +5859,7 @@ fn write_description_table<W: Write>(
     writer: &mut W,
     described: &[u32],
     last_row_counted: bool,
-    subject_hits: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
+    subject_hits: &rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>>,
     given: GivenRows<'_>,
     show_sum_n: bool,
     columns: Option<SortColumns>,
@@ -6046,7 +6143,7 @@ pub(crate) fn is_sort_column_refusal(error: &anyhow::Error) -> bool {
 pub(crate) struct GivenRows<'a> {
     values: &'a [(u32, super::serial::seqalign_read::TableValues)],
     scores: super::hit_sort::GivenScores<'a>,
-    first: Option<&'a std::collections::HashMap<u32, Vec<HspIndex>>>,
+    first: Option<&'a rustc_hash::FxHashMap<u32, Vec<HspIndex>>>,
 }
 
 impl<'a> GivenRows<'a> {
@@ -6064,7 +6161,7 @@ impl<'a> GivenRows<'a> {
     /// archive gives), with each subject's HSP indices `first`.
     pub(crate) fn of(
         config: &'a PairwiseConfig,
-        first: &'a std::collections::HashMap<u32, Vec<HspIndex>>,
+        first: &'a rustc_hash::FxHashMap<u32, Vec<HspIndex>>,
     ) -> Self {
         Self {
             values: &config.table_values,
@@ -6750,10 +6847,10 @@ fn write_blastn_description_table<W: Write>(
     writer: &mut W,
     described: &[u32],
     last_row_counted: bool,
-    subject_hits: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
+    subject_hits: &rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>>,
     // The rows taken from their first Seq-align's scores (`GivenRows`).
     given: GivenRows<'_>,
-    subject_titles: &std::collections::HashMap<u32, Vec<u8>>,
+    subject_titles: &rustc_hash::FxHashMap<u32, Vec<u8>>,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     sources: &[super::defline::SourceTaxname],
     show_sum_n: bool,

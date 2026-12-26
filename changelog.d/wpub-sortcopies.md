@@ -1,0 +1,42 @@
+- Pairwise reports (`-outfmt` 0 to 4) with `-sorthits`: copies of one database record (the same
+  record in two databases searched together) that the sort puts next to each other now have one
+  description line and one alignment heading, with the scores of all their alignments, as in NCBI
+  BLAST+. Before, each copy had its own line and heading, and LOSAT Web's table had the values of
+  one copy only. Reports without `-sorthits` already showed such copies so.
+- Pairwise reports (`-outfmt` 0 to 4) with `-sorthits`: a database sequence whose ID NCBI BLAST+
+  finds as another sequence (such as `gb|X00001|`, found as `gb|X00001.1|` with the same letters),
+  and that the sort puts next to that sequence, is now shown in one hit with it, as in NCBI BLAST+:
+  one description line and, in `-outfmt` 0, one alignment heading, under that sequence's names.
+  Before, LOSAT showed the two as two hits.
+- Pairwise reports (`-outfmt` 0 to 4) with `-sorthits` or, in `-outfmt` 0, `-sorthsps`: two
+  database sequences whose IDs NCBI BLAST+ matches as one (such as `gb|X00001|` and `gb|X00001.1|`)
+  but that are two sequences for it (each ID finds its own sequence in the database), and that the
+  sort puts next to each other, are now refused with a message that names them. NCBI BLAST+ shows
+  the alignments of both under one description line there. Before, LOSAT showed each sequence as
+  its own hit, without a word (with `-sorthsps` alone, only BLASTN, TBLASTN and TBLASTX did; BLASTP
+  and BLASTX already refused such a search). `-outfmt` 1 to 4 whose description table ends before
+  the two (`-num_descriptions`), where nothing shows it, are written as before.
+- BLASTP and BLASTX database searches: a database sequence whose ID NCBI BLAST+ finds as another
+  sequence (such as `gb|X00001|` after `gb|X00001.1|` with the same letters), and that comes right
+  after that sequence in the hits, is now shown as NCBI BLAST+ shows it: in one hit with that
+  sequence, under that sequence's names (`-outfmt` 0 to 5 and 13 to 16), with its rows after that
+  sequence's rows in the query-anchored reports (`-outfmt` 1 to 4) where the prefetch loads the
+  sequences, and with `N/A` in `qcovs` and `qcovus` on its rows in the tables (`-outfmt` 6, 7 and
+  10) with a field that reads the subject sequence (its IDs, title, length, letters or taxonomy,
+  such as `sseqid`, also in `std`, `stitle`, `slen` or `sseq`; the coordinates `sstart` and `send`
+  alone do not). Before, BLASTP and BLASTX refused these searches. BLASTN, TBLASTN and TBLASTX
+  already showed such a sequence in one hit in `-outfmt` 0, 5 and 13 to 16.
+- Tabular reports (`-outfmt` 6, 7 and 10) with `qcovs` or `qcovus` and a field that reads the
+  subject sequence (such as `sseqid`; `sstart` and `send` alone do not): a database sequence whose
+  ID NCBI BLAST+ finds as another sequence (such as `gb|X00001|` after `gb|X00001.1|`), and that
+  comes right after that sequence in the hits, now shows `N/A` in these columns on its rows, as in
+  NCBI BLAST+; the rows of the first show the coverage of both. Before, BLASTN, TBLASTN and TBLASTX
+  showed that coverage on the second sequence's rows too.
+- Query-anchored reports (`-outfmt` 1 to 4): two such database sequences shown in one hit (such
+  as `gb|X00001.1|` and `gb|X00001|` with the same letters, right after each other in the hits or
+  put next to each other by `-sorthits`) now show the first sequence's rows, then the second's, as
+  in NCBI BLAST+. Before, BLASTN (where a sequence's alignments overlap on the query), TBLASTN
+  and TBLASTX mixed the rows of the two where they follow each other in the hits. With the
+  prefetch of the sequences off (the environment variable `PRE_FETCH_SEQS_LIMIT`), NCBI BLAST+
+  reads two such sequences that follow each other in the hits as one and mixes their rows, and
+  so does LOSAT; copies of one record keep sharing their rows there too.

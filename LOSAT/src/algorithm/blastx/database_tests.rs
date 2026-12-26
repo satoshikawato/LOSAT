@@ -191,6 +191,7 @@ fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
     let parsed = crate::report::db_subject::records_joined_in_hit();
     let reading = crate::report::pairwise::PairwiseReading {
         sort: crate::report::hit_sort::ReportSort::default(),
+        joining_sorts: [None; 2],
         shown: crate::report::db_subject::Shown {
             descriptions: 500,
             alignments: 250,

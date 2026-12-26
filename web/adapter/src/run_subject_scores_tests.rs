@@ -380,6 +380,56 @@ fn the_copies_of_a_record_have_the_values_of_their_row() {
     }
 }
 
+/// Copies of one database record that only `-sorthits` puts next to each other have one row in
+/// the table, of the HSPs of both: each copy has that row's values. The rows are those of NCBI
+/// BLAST+ 2.17.0 (`db.sortjoin.*.sh2.0` of LOSAT/tests/db_search_manifest, `-sorthits 2`), in the
+/// five programs. Stream 15 is in the order of the search, the table in that of the sort, so the
+/// two are compared by the subjects' names.
+#[test]
+fn the_copies_that_the_sort_puts_together_have_the_values_of_their_row() {
+    for (program, db, query) in [
+        ("blastn", "nsort_ab", "nsort_q.fna"),
+        ("blastp", "psort_ab", "psort_q.faa"),
+        ("blastx", "psort_ab", "nsort_q.fna"),
+        ("tblastn", "nsort_ab", "psort_q.faa"),
+        ("tblastx", "nsort_ab", "nsort_q.fna"),
+    ] {
+        let db = format!("tests/db_search/ids/{db}");
+        let query = format!("tests/db_search/ids/{query}");
+        let words = [program, "-query", &query, "-db", &db, "-sorthits", "2"];
+        let (result, streams) = database_run(&words, &query);
+        result.unwrap();
+        // Format 6 has a line for each HSP record, with the subject's name.
+        let (named, records) = (lines(&streams, 6), lines(&streams, STREAM_HITS));
+        assert_eq!(named.len(), records.len(), "{program}");
+        let names: BTreeMap<u32, String> = records
+            .iter()
+            .zip(&named)
+            .map(|(record, line)| (pair(record).1, line.split('\t').nth(1).unwrap().to_string()))
+            .collect();
+        let report = format!("tests/fixtures/db_search/db.sortjoin.{program}.sh2.0.out");
+        let ncbi: BTreeMap<String, Vec<String>> =
+            table_rows(&String::from_utf8(read(&report)).unwrap())
+                .concat()
+                .into_iter()
+                .map(|[name, values @ ..]| (name, values.to_vec()))
+                .collect();
+        let mut copies = BTreeMap::new();
+        for (_, s_idx, values) in value_rows(&streams) {
+            let name = &names[&s_idx];
+            assert_eq!(Some(&values.to_vec()), ncbi.get(name), "{program} {name}");
+            *copies.entry(name.clone()).or_insert(0) += 1;
+        }
+        // The databases hold JHS00001 twice, apart in the search, next to each other in the
+        // sort (tests/db_search/README.md, `db.sortjoin.*`).
+        assert_eq!(
+            copies.keys().collect::<Vec<_>>(),
+            ncbi.keys().collect::<Vec<_>>()
+        );
+        assert_eq!(copies["JHS00001.1"], 2, "{program}");
+    }
+}
+
 /// BLASTX searches a database for one batch of queries (10,002 letters) after the other: the
 /// subjects of a later batch's values are counted as those of its HSP records
 /// (`assert_the_scores_follow_the_records`), also where they are not the first batch's.

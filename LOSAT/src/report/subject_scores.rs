@@ -8,7 +8,7 @@
 
 use super::hit_sort::ReportSort;
 use super::pairwise::{self, PairwiseHit, SortColumnValues, SortColumns};
-use super::x_pairwise_par::{shown_subjects, QueryGroup};
+use super::x_pairwise_par::QueryGroup;
 
 /// The values of one subject of a query in NCBI's description table.
 #[derive(Clone, Debug, PartialEq)]
@@ -102,8 +102,8 @@ impl SubjectScores {
     /// The values of each subject of the hit list `hits` (each query's HSPs one after the other,
     /// as the reports print them), in the order of the subjects' first HSPs. `query_length`: the
     /// length of a query's Bioseq by its index, that of the report's `Length=` line. A subject
-    /// whose HSPs the report shows in the row of another (copies of one record) has that row's
-    /// values.
+    /// whose HSPs the report shows in the row of another (copies of one record that follow each
+    /// other in the hit list, or that `-sorthits` puts next to each other) has that row's values.
     pub(crate) fn of_hits(
         hits: &[PairwiseHit],
         report: &TableReport<'_>,
@@ -187,15 +187,19 @@ fn push_table(
             (shown, (!throws).then(|| table_row(hsps, columns)))
         })
         .collect();
-    let s_idxs = || query.iter().map(|hit| hit.hit.s_idx);
+    // The row of each subject: that of the hit that shows its HSPs.
+    let mut shown_in = std::collections::HashMap::new();
+    for (shown, hit) in group.hsps() {
+        shown_in.entry(hit.hit.s_idx).or_insert(shown);
+    }
     let mut listed = std::collections::HashSet::new();
-    for (s_idx, shown) in s_idxs().zip(shown_subjects(s_idxs(), joins)) {
+    for s_idx in query.iter().map(|hit| hit.hit.s_idx) {
         if listed.insert(s_idx) {
             scores.push(SubjectScores {
                 q_idx,
                 s_idx,
                 occurrence,
-                row: rows[&shown],
+                row: rows[&shown_in[&s_idx]],
             });
         }
     }

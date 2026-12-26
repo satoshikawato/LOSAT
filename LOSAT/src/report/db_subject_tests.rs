@@ -3824,6 +3824,7 @@ fn the_model_and_the_writer_end_the_run_at_the_same_alignment() {
             parsed.iter().map(ParsedSubject::lookup_throws).collect();
         let reading = crate::report::pairwise::PairwiseReading {
             sort: ReportSort { hits, hsps: None },
+            joining_sorts: [None; 2],
             shown: Shown {
                 descriptions: 0,
                 alignments,
@@ -7065,6 +7066,80 @@ fn copies_of_one_record_share_the_first_copys_row() {
     );
     assert_eq!(bulk.anchored_row(9), Some(Some(8)));
     assert_eq!(bulk.anchored_row(10), None);
+}
+
+// Line WPUB SORT20 (rows `db.sortjoin.<program>.so.1` and `.so.3`): a call's walk notes the
+// reports whose batch's prefetch loaded the subjects and noted their rows (`RowReads`), so that a
+// subject shown in another subject's hit whose loads note no row is a Bioseq of its own in those
+// reports and the hit's in a report read one by one (`HitLoads::anchored_bioseq_in`), batch by
+// batch; adjacent runs of reports join.
+#[test]
+fn a_subject_without_a_noted_row_is_its_own_bioseq_where_the_prefetch_loaded_it() {
+    let a = sequence(vec![gb("AA000001", 1)], 0);
+    let b = sequence(vec![gb("BB000001", 1)], 1);
+    let parsed = |key: usize| match key {
+        0 => Some(&a),
+        1 => Some(&b),
+        _ => None,
+    };
+    let walk = |reads: &[(usize, bool)]| {
+        HitLoads::of(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(AfterThrow::EndsAtAlignment {
+                html: false,
+            })),
+            // Read one by one, the report reads 1 in the hit of 0 (as `-sorthits` shows it);
+            // the prefetch loads both.
+            reads.iter().map(|&(batch, one_by_one)| {
+                let keys = if one_by_one {
+                    ReportKeys::Pairwise(PairwiseReads {
+                        hits: vec![vec![0, 1]],
+                        described: vec![0],
+                        aligned: 1,
+                    })
+                } else {
+                    ReportKeys::Entries(vec![Some(0), Some(1)])
+                };
+                let read = ReportRead {
+                    one_by_one,
+                    batch: Some(batch),
+                    prefetch_fails: false,
+                };
+                (read, keys)
+            }),
+            parsed,
+            |_, _| 0,
+        )
+    };
+    let bulk = walk(&[(0, false), (0, false)]);
+    assert_eq!(bulk.anchored_row_in(0, 1), None);
+    assert_eq!(
+        [0, 1].map(|report| bulk.anchored_bioseq_in(report, 0, 1)),
+        [1, 1]
+    );
+    assert_eq!(bulk.anchored_bioseq_in(0, 1, 1), 1);
+    let one_by_one = walk(&[(0, true)]);
+    assert_eq!(one_by_one.anchored_bioseq_in(0, 0, 1), 0);
+    assert_eq!(one_by_one.anchored_bioseq_in(0, 1, 1), 1);
+    let mixed = walk(&[(0, false), (1, true), (2, false), (3, false)]);
+    assert_eq!(
+        [0, 1, 2, 3].map(|report| mixed.anchored_bioseq_in(report, 0, 1)),
+        [1, 0, 1, 1]
+    );
+    assert_eq!(mixed.row_reads.first, Some((0, 1)));
+    assert_eq!(mixed.row_reads.more, [(2, 4)]);
+    // The one report read one by one may come last: the walk's loop over the reports notes it
+    // there (`RowReads::one_by_one`).
+    let last = walk(&[(0, false), (0, false), (1, true)]);
+    assert!(last.row_reads.one_by_one && mixed.row_reads.one_by_one);
+    assert!(!bulk.row_reads.one_by_one);
+    assert_eq!(last.row_reads.first, Some((0, 2)));
+    assert!(last.row_reads.more.is_empty());
+    assert_eq!(
+        [0, 1, 2].map(|report| last.anchored_bioseq_in(report, 0, 1)),
+        [1, 1, 0]
+    );
+    assert_eq!(HitLoads::default().anchored_bioseq_in(0, 0, 1), 0);
 }
 
 // Review 1 of line DBID hr-2b, L-3: a copy that loads its own record joins the first copy's row
@@ -11805,6 +11880,43 @@ fn copies_join_their_rows_in_each_scope() {
     assert_eq!(loads.scopes_of(5).collect::<Vec<_>>(), [0, 1]);
 }
 
+// Line WPUB SORT26: the rows (`HitLoads::rows`) and each scope's record (`CallScopes::entries`)
+// are maps whose order is their hasher's; every walk over them rewrites a row by its own value
+// and a renaming gives distinct keys, so each set of joined copies takes its least subject's row
+// in the call's record and in each scope's, whichever order the copies come in, and keeps it
+// renamed (`HitLoads::join_copies`, `HitLoads::renamed`).
+#[test]
+fn joined_rows_take_the_least_copy_s_row_in_any_join_order() {
+    // Forty subjects in four sets of ten, each joined to the one before it in its set.
+    let pairs: Vec<(usize, usize)> = (0..40)
+        .filter(|key| key % 10 != 0)
+        .map(|key| (key, key - 1))
+        .collect();
+    let joined = || (0..40).filter(|key| key % 10 != 0);
+    let least = |key: usize| key - key % 10;
+    let mut reversed = pairs.clone();
+    reversed.reverse();
+    for copies in [&pairs, &reversed] {
+        let mut loads = HitLoads::default();
+        loads.next_scope(1);
+        for &(key, row) in copies {
+            loads.join_copies(key, row);
+        }
+        loads.scoped.end = 2;
+        for key in joined() {
+            let row = Some(Some(least(key)));
+            assert_eq!(loads.anchored_row(key), row, "{key}");
+            assert_eq!(loads.anchored_row_in(1, key), row, "{key}");
+        }
+        let renamed = loads.renamed(|key| Some(key + 100));
+        for key in joined() {
+            let row = Some(Some(least(key) + 100));
+            assert_eq!(renamed.anchored_row(key + 100), row, "{key}");
+            assert_eq!(renamed.anchored_row_in(1, key + 100), row, "{key}");
+        }
+    }
+}
+
 /// The batch test that the walks made before line PAUD SIS-1 (the oracle of `batch_end`): whether
 /// the reports `one` and `other` (`other` after `one`) of `reports` are of one query batch, the
 /// reports between rescanned at each ask.
@@ -12042,6 +12154,7 @@ fn a_pairwise_report_that_sorts_its_hits_reads_them_in_the_sorted_order() {
     use crate::report::pairwise::PairwiseReading;
     let reading = |hits: Option<u8>, hsps: Option<u8>| PairwiseReading {
         sort: ReportSort { hits, hsps },
+        joining_sorts: [None; 2],
         shown: Shown {
             descriptions: 500,
             alignments: 250,
@@ -12189,6 +12302,7 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
                 hits: Some(hits),
                 hsps: None,
             },
+            joining_sorts: [None; 2],
             shown: Shown {
                 descriptions: 500,
                 alignments: 250,

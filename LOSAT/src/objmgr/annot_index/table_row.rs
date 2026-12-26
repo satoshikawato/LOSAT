@@ -66,6 +66,7 @@ pub(crate) enum RowRefusal {
     Index(Refusal),
     /// The column sets a field inside `location` or `product`: NCBI has indexed the row by its
     /// location columns, and writes into the table's own Seq-loc or Seq-id, which later rows share.
+    /// So does a fuzz column (whose name may be empty) of a Seq-loc column with a default.
     Location(Vec<u8>),
     /// The column sets a field inside a Seq-id, which LOSAT keeps as its own model.
     SeqId(Vec<u8>),
@@ -275,6 +276,14 @@ fn set_fuzz(
                 return Err(setter_throw(line, function, "Incompatible fuzz field"));
             }
         };
+        // The Seq-loc is the table's own: rows that share one share its fuzz.
+        if cols
+            .loc
+            .is_some_and(|loc| loc.default().is_some() || loc.sparse_other().is_some())
+        {
+            let name = column.field_name().unwrap_or_default();
+            return Err(RowEnd::Refuse(RowRefusal::Location(name.to_vec())));
+        }
         part.set_member(m.index(), choice(int_fuzz::LIM, Value::Enum(value)));
     }
     Ok(())

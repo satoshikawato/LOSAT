@@ -45,6 +45,13 @@ pub(crate) fn scan<K:XCell,F>(
     n:usize,entries:&mut [DiagStruct],mask:i32,offset:i32,window:i32,word:i32,
     mut candidate:F,
 ) where F: FnMut(i32,i32,i32,i32,&mut DiagStruct) {
+    if crate::algorithm::common::diag_entry::gd_enabled() && reason!="mask-or-chunk" {
+        if general::<4,_,_>(lookup,subject,n,entries,mask,offset,window,word,&mut candidate,0).is_some() {
+            #[cfg(feature="deadmetrics")]
+            stats::finish();
+            return;
+        }
+    }
     let m=selected();
     #[cfg(all(feature="deadparts",not(feature="deadmetrics")))]
     if m==0 && reason=="eligible" && eligible(offset,n,window,word) && parts::sample(){
@@ -167,11 +174,15 @@ unsafe fn update<const M:u8>(coords:[u32;8],s:i32,table:&mut XDiagTable<'_>,t:XD
     // M=4: remove the sign extension's right shift. The doubled
     // coordinate is still a signed i32. Only the movemask consumes the
     // candidate predicate, so the suppression bit is already in place.
-    let flag=if M==4 { old } else { _mm256_srai_epi32::<31>(old) };
+    let flag=if M==4 || M==6 { old } else { _mm256_srai_epi32::<31>(old) };
     let twice=_mm256_slli_epi32::<1>(old);
-    let x=if M==4 {twice} else {_mm256_srai_epi32::<1>(twice)};
-    let scale=if M==4 {2} else {1};
-    let keep=if M==1 {
+    let x=if M==4 || M==6 {twice} else {_mm256_srai_epi32::<1>(twice)};
+    let scale=if M==4 || M==6 {2} else {1};
+    let keep=if M==6 {
+        // For native L, compare 2L > 2h - (flag ? 0 : 2W).
+        let span=_mm256_andnot_si256(_mm256_srai_epi32::<31>(old),_mm256_set1_epi32(2*t.window));
+        _mm256_cmpgt_epi32(x,_mm256_sub_epi32(_mm256_set1_epi32(2*h),span))
+    } else if M==1 {
         let normal=_mm256_cmpgt_epi32(_mm256_set1_epi32(t.window),_mm256_sub_epi32(v,x));
         _mm256_blendv_epi8(normal,_mm256_cmpgt_epi32(x,v),flag)
     } else {
@@ -183,7 +194,7 @@ unsafe fn update<const M:u8>(coords:[u32;8],s:i32,table:&mut XDiagTable<'_>,t:XD
     }
     let overlap=_mm256_cmpgt_epi32(x,_mm256_set1_epi32(scale*(h-t.word_size)));
     let cand=_mm256_andnot_si256(_mm256_or_si256(flag,overlap),keep);
-    let new=if M==4 {
+    let new=if M==4 || M==6 {
         _mm256_castps_si256(_mm256_blendv_ps(_mm256_castsi256_ps(v),
             _mm256_castsi256_ps(old),_mm256_castsi256_ps(keep)))
     }else{_mm256_blendv_epi8(v,old,keep)};
@@ -295,7 +306,7 @@ where
         let diff = s.wrapping_sub(last_hit);
         candidate(query_offset, s, last_hit, diff, entry);
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:596-606
-        if M >= 2 && entry.flag() != 0 {
+        if M >= 2 && M != 6 && entry.flag() != 0 {
             entry.set_last_hit(entry.last_hit() - test.window);
         }
     }
@@ -306,3 +317,72 @@ where
 #[cfg(all(test,target_arch="x86_64"))]
 #[path="x_deadline_tests.rs"]
 mod tests;
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-606
+// Full, unmasked subjects use D's persistent T-W. Shared/mixed rings
+// compare in the native encoding (M=6) so no state conversion is needed.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub(super) fn general<const M:u8,K:XCell,F>(
+    lookup:&BlastAaLookupTable<K>,subject:&[u8],n:usize,entries:&mut [DiagStruct],
+    mask:i32,offset:i32,window:i32,word:i32,candidate:&mut F,route:usize
+) -> Option<[u64;4]> where F:FnMut(i32,i32,i32,i32,&mut DiagStruct) {
+    use crate::algorithm::common::diag_entry::{gd_fits,gd_native};
+    if !gd_fits(offset,n,word,window) {
+        #[cfg(feature="deadmetrics")]
+        {
+            let mut total=0;
+            x_scan_cells_bf(lookup,subject,n,|_,hits| total+=hits.len() as u64);
+            crate::algorithm::common::diag_entry::gd_record(12,total,0);
+        }
+        return None;
+    }
+    let table=&mut XDiagTable::new(entries,mask);
+    let test=XDiagTest{diag_offset:offset,window,word_size:word,prefetch:X_PREFETCH_DISTANCE};
+    #[cfg(target_arch="x86_64")]
+    if x_cross_available() && x_bp_table_ratio(lookup).0 >= x_bp_masked_min() {
+        // SAFETY: checked features, signed headroom, exact same padded
+        // cells and unique coordinates within a cell as the native scan.
+        let counts=unsafe{gd_vectors::<M,_,_>(lookup,subject,n,table,test,candidate)};
+        #[cfg(feature="deadmetrics")]
+        crate::algorithm::common::diag_entry::gd_record(route,counts.hits,counts.candidates);
+        return Some([counts.cells,counts.hits,counts.candidates,0]);
+    }
+    let _=(test,route);
+    let mut counts=XDiagCounts::default();
+    x_scan_cells_bf(lookup,subject,n,|s,hits|{
+        let mut passed=0;
+        for &hit in hits {
+            let q=hit.q();
+            let e=table.entry(q,s);
+            let (raw,pass)=gd_native(e.raw_bits(),s+offset,word,window);
+            e.set_raw_bits(raw);
+            if pass {
+                let last=e.last_hit()-offset;
+                candidate(q,s,last,s-last,e);
+                passed+=1;
+            }
+        }
+        counts.add_cell(hits.len(),passed);
+    });
+    #[cfg(feature="deadmetrics")]
+    crate::algorithm::common::diag_entry::gd_record(2,counts.hits,counts.candidates);
+    Some([counts.cells,counts.hits,counts.candidates,0])
+}
+
+#[cfg(target_arch="x86_64")]
+#[target_feature(enable="avx2,popcnt")]
+#[inline(never)]
+unsafe fn gd_vectors<const M:u8,K:XCell,F>(
+    lookup:&BlastAaLookupTable<K>,subject:&[u8],n:usize,table:&mut XDiagTable<'_>,
+    test:XDiagTest,candidate:&mut F,
+) -> XDiagCounts where F:FnMut(i32,i32,i32,i32,&mut DiagStruct) {
+    let mut buffer=X_DEFER_BUFFER.take();
+    let mut counts=XDiagCounts::default();
+    x_scan_cells_bf(lookup,subject,n,|s,hits|{
+        let passed=unsafe{cell::<M,_,_>(hits,s,table,test,candidate,&mut buffer)};
+        counts.add_cell(hits.len(),passed);
+    });
+    X_DEFER_BUFFER.set(buffer);
+    counts
+}

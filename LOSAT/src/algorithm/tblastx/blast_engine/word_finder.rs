@@ -993,6 +993,17 @@ fn scan_chunk_plain<S: TbxScore>(
             length: chunk.length,
         },
     };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-607
+    // The reference ring is also read by hard-chunk code. Keep its external
+    // representation native at every hit, including the final flag of a chunk.
+    // Preserve the scanner's diagnostics and the order of out-of-chunk hits.
+    use crate::algorithm::common::diag_entry::{gd_enabled, gd_fits, gd_native};
+    let gd = gd_enabled()
+        && x_soft_calls.is_none()
+        && !cx.diag_enabled
+        && !cx.extension_debug_enabled
+        && scan_debug_range.is_none()
+        && gd_fits(*diag_offset, chunk.length, wordsize, cx.window);
     for (interior_start, interior_end) in scan_interiors.into_iter() {
         // The ranges on the scan's letters (`x_scan_ranges`, moved by `x_lead`).
         let seq_ranges = match x_soft {
@@ -1048,6 +1059,47 @@ fn scan_chunk_plain<S: TbxScore>(
             if x_lead > 0 {
                 x_pairs_at_chunk(&mut offset_pairs[..hits as usize], x_lead);
             }
+
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-607
+            if gd {
+                #[cfg(feature = "deadmetrics")]
+                let mut candidates = 0u64;
+                for pair in &offset_pairs[..hits as usize] {
+                    debug_assert!(scan_order.takes(order_ranges, wordsize, pair.s_off as i32));
+                    let index = (pair.q_off.wrapping_sub(pair.s_off) & cx.diag_mask as u32) as usize;
+                    let entry = &mut diag_array[index];
+                    let (next, candidate) = gd_native(
+                        entry.raw_bits(),
+                        chunk_cx.diag_offset + pair.s_off as i32,
+                        wordsize,
+                        cx.window,
+                    );
+                    if !candidate {
+                        entry.set_raw_bits(next);
+                        continue;
+                    }
+                    #[cfg(feature = "deadmetrics")]
+                    {
+                        candidates += 1;
+                    }
+                    if let Some(init) = two_hit_one_hit(
+                        cx,
+                        frame,
+                        &chunk_cx,
+                        diag_array,
+                        &mut stats,
+                        pair.q_off,
+                        pair.s_off,
+                    ) {
+                        init_hsps.push(init);
+                    }
+                }
+                #[cfg(feature = "deadmetrics")]
+                crate::algorithm::common::diag_entry::gd_record(10, hits as u64, candidates);
+                continue;
+            }
+            #[cfg(feature = "deadmetrics")]
+            crate::algorithm::common::diag_entry::gd_record(9, hits as u64, 0);
 
             // Process each scanned offset pair in order.
             // OPTIMIZATION: Use raw pointers to eliminate bounds checking in hot loop
@@ -1255,6 +1307,10 @@ fn scan_chunk_bucketed<S: TbxScore>(
             ) else {
                 break;
             };
+
+            // No NCBI counterpart: measure unchanged bucket scans.
+            #[cfg(feature = "deadmetrics")]
+            crate::algorithm::common::diag_entry::gd_record(9, hits as u64, 0);
 
             // The hits of this scan call are appended to the buckets and
             // processed, bucket by bucket, when the buffer is full.

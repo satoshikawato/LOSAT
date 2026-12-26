@@ -584,6 +584,10 @@ where
     // EXPERIMENT (LOSAT_X_BXHITBF): the constants of the branch-free test (the caller checked
     // XHitBf::fits).
     let bf = XHitBf::in_range(diagonals.offset, window, word);
+    use crate::algorithm::common::diag_entry::{gd_enabled,gd_fits,gd_native};
+    let gd=gd_enabled() && gd_fits(diagonals.offset,length,word,window);
+    #[cfg(feature="deadmetrics")]
+    let (mut total,mut passed)=(0u64,0u64);
     X_PAIRS.with(|buffer| {
         let mut buffer = buffer.borrow_mut();
         if buffer.len() < room {
@@ -606,18 +610,26 @@ where
                     x_compressed_scan(l, scanned, &ranges, pairs, array_size, &mut range)
                 }
             };
+            #[cfg(feature="deadmetrics")]
+            {total+=n as u64;}
             for pair in &pairs[..n as usize] {
                 let (q, s) = (pair.q_off as i32, pair.s_off as i32);
                 // EXPERIMENT (LOSAT_X_BXHITBF): a flag-0 cell's too-far and overlap outcomes
                 // without a branch; a flag-1 cell or a candidate goes on to the statements below.
-                if HIT_BF {
+                if gd || HIT_BF {
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516
                     let index = ((q - s) & mask) as usize;
                     debug_assert!(index < diagonals.entries.len());
                     // SAFETY: 0 <= index <= mask = entries.len() - 1 (a power of two less one,
                     // `Diagonals::new`).
                     let cell = unsafe { diagonals.entries.get_unchecked_mut(index) };
-                    if bf.test(cell, bf.here(s)) {
+                    if gd {
+                        let (next,pass)=gd_native(cell.raw_bits(),s+diagonals.offset,word,window);
+                        cell.set_raw_bits(next);
+                        if !pass {continue;}
+                        #[cfg(feature="deadmetrics")]
+                        {passed+=1;}
+                    } else if bf.test(cell, bf.here(s)) {
                         continue;
                     }
                 }
@@ -720,6 +732,8 @@ where
             }
         }
     });
+    #[cfg(feature="deadmetrics")]
+    crate::algorithm::common::diag_entry::gd_record(if gd {11} else {13},total,passed);
     // The rest of word_finder, unchanged.
     diagonals.finish_subject(subject.len().saturating_sub(1))?;
     hits.sort_by(|a, b| {

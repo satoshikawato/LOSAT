@@ -268,3 +268,41 @@ fn x_deadline_cf() { run::<3>(); }
 
 #[test]
 fn x_deadline_d(){run::<4>();}
+
+#[test]
+fn x_deadline_vectors_general() {
+    if !std::arch::is_x86_feature_detected!("avx2") {return;}
+    for word in 2..=7 {
+        for window in [word+1, 16, 24, 40, 64, 255, 65536] {
+            for offset in [window, (1<<30)-2*window-500] {
+                let t=XDiagTest{window,word_size:word,..params(offset)};
+                let mut native=[DiagStruct::default();8];
+                let mut biased=native;
+                let mut expected=native;
+                let mut seed=41u32;
+                for s in 0..400 {
+                    let mut bits=0;
+                    for i in 0..8 {
+                        if x_test_hit(&mut expected[i],s,offset,window,word).is_some(){bits|=1<<i;}
+                    }
+                    let coords=[0,1,2,3,4,5,6,7];
+                    assert_eq!(unsafe{update::<4>(coords,s,&mut XDiagTable::new(&mut biased,7),t)},bits);
+                    assert_eq!(unsafe{update::<6>(coords,s,&mut XDiagTable::new(&mut native,7),t)},bits);
+                    for i in 0..8 {
+                        assert_eq!(native[i],expected[i]);
+                        let flag=biased[i].flag();
+                        assert_eq!(state(biased[i].last_hit()+window*flag as i32,flag),expected[i]);
+                        seed=seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                        if bits & (1<<i)!=0 && seed%3!=0 {
+                            let f=(seed>>31)&1;
+                            let last=offset+s+f as i32*(seed%47) as i32;
+                            expected[i]=state(last,f);
+                            native[i]=expected[i];
+                            biased[i]=state(last-window*f as i32,f);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

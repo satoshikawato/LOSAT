@@ -28,6 +28,8 @@ pub fn main_entry() -> Result<()> {
     // refusals end them.
     crate::report::archive::strategy::install_panic_hook();
     let result = run_main_entry();
+    #[cfg(feature="deadmetrics")]
+    crate::algorithm::common::diag_entry::gd_print();
     // LOSAT's own errors (its refusals, which NCBI has no message for) stay on the terminal when
     // the standard error went to the `-logfile` target (tblastx, rpsblast and rpstblastn,
     // `ncbi_environment::run_messages_follow_log`): written as `main`'s `Result` writes them,

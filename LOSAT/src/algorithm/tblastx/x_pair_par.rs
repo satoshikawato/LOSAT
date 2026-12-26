@@ -3279,6 +3279,58 @@ fn x_unit_batch<
         return false;
     }
     probe.batch(hits as usize);
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-607
+    // A fresh unit starts from zero and uses the same window, chunk length and
+    // offset in all batches. Never interpret an extension-batch slot as a deadline.
+    use crate::algorithm::common::diag_entry::{gd_enabled, gd_fits, gd_step};
+    if BF && gd_enabled() && gd_fits(h.diag_offset, h.subject.len(), h.wordsize, h.window) {
+        #[cfg(feature = "deadmetrics")]
+        let mut candidates = 0u64;
+        let batch = &scratch.offset_pairs[..hits as usize];
+        for (i, pair) in batch.iter().enumerate() {
+            #[cfg(target_arch = "x86_64")]
+            if PF && i + X_PREFETCH_AHEAD < batch.len() {
+                let ahead = &batch[i + X_PREFETCH_AHEAD];
+                let cell = cells.cell(ahead.q_off, ahead.s_off);
+                // SAFETY: prefetch only, for a hit of this same unit.
+                unsafe {
+                    core::arch::x86_64::_mm_prefetch(
+                        scratch.diag.as_ptr().wrapping_add(cell) as *const i8,
+                        core::arch::x86_64::_MM_HINT_T0,
+                    );
+                }
+            }
+            #[cfg(not(target_arch = "x86_64"))]
+            let _ = i;
+            let entry = &mut scratch.diag[cells.cell(pair.q_off, pair.s_off)];
+            let (next, candidate) = gd_step(
+                entry.raw_bits(),
+                h.diag_offset + pair.s_off as i32,
+                h.wordsize,
+                h.window,
+            );
+            if !candidate {
+                entry.set_raw_bits(next);
+                continue;
+            }
+            #[cfg(feature = "deadmetrics")]
+            {
+                candidates += 1;
+            }
+            x_hit::<S, P, _, SENT>(entry, pair.q_off, pair.s_off, h, init_hsps, probe);
+            if entry.flag() != 0 {
+                entry.set_last_hit(entry.last_hit() - h.window);
+            }
+        }
+        #[cfg(feature = "deadmetrics")]
+        crate::algorithm::common::diag_entry::gd_record(8, hits as u64, candidates);
+        probe.batch_end();
+        return true;
+    }
+    #[cfg(feature = "deadmetrics")]
+    if !BF {
+        crate::algorithm::common::diag_entry::gd_record(9, hits as u64, 0);
+    }
     let diag_ptr = scratch.diag.as_mut_ptr();
     let offset_pairs_ptr = scratch.offset_pairs.as_ptr();
     // EXPERIMENT (LOSAT_X_TBXHITBF): the loop below, with the too-far and overlap outcomes of

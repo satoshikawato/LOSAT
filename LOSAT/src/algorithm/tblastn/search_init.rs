@@ -884,6 +884,9 @@ impl<'a> XTwoHit<'a> {
                 && (!self.x_ungap_fast || self.matrix == ScoringMatrix::Blosum62)
         );
         if !super::x_tbn_hitbf::fits(self.window, self.word_size) {
+            // No NCBI counterpart: count fallback hits per scan buffer.
+            #[cfg(feature = "deadmetrics")]
+            crate::algorithm::common::diag_entry::gd_record(7, pairs.len() as u64, 0);
             self.pairs_with(
                 XBlosum62Walks,
                 frame,
@@ -936,6 +939,9 @@ impl<'a> XTwoHit<'a> {
         // The walks of the finder's own table, which `x_tbn_ungap` built for its matrix.
         debug_assert!(self.x_ungap_matrix.is_some_and(|t| std::ptr::eq(t, table)));
         if !super::x_tbn_hitbf::fits(self.window, self.word_size) {
+            // No NCBI counterpart: count fallback hits per scan buffer.
+            #[cfg(feature = "deadmetrics")]
+            crate::algorithm::common::diag_entry::gd_record(7, pairs.len() as u64, 0);
             self.pairs_with(table, frame, chunk_offset, subject_sequence, pairs, hits);
             return;
         }
@@ -979,6 +985,9 @@ impl<'a> XTwoHit<'a> {
     ) {
         debug_assert!(self.x_ungap_fast && self.x_ungap_matrix.is_none());
         if !super::x_tbn_hitbf::fits(self.window, self.word_size) {
+            // No NCBI counterpart: count fallback hits per scan buffer.
+            #[cfg(feature = "deadmetrics")]
+            crate::algorithm::common::diag_entry::gd_record(7, pairs.len() as u64, 0);
             self.pairs_with(walks, frame, chunk_offset, subject_sequence, pairs, hits);
             return;
         }
@@ -1023,6 +1032,61 @@ impl<'a> XTwoHit<'a> {
         self.x_ungap_matrix
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-607
+    // The packed path has no negative lead or backwards chunk transitions (x_packs).
+    // A chunk uses one encoding throughout its batches. At the following chunk's first
+    // position even the largest prior suppression endpoint has expired: offset advanced
+    // by the previous length + window, or finish_frame cleared the table. This also
+    // covers a fallback at a chunk boundary. Candidates enter pairs_on with flag zero
+    // and their native last_hit. Only right extensions need a new bias on return.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn gd_pairs<C: super::x_tbn_hitbf::XDiagCell, W: XUngapWalks>(
+        &self,
+        walks: W,
+        cells: &mut [C],
+        frame: i8,
+        chunk_offset: u32,
+        subject_sequence: &[u8],
+        pairs: &[crate::algorithm::tblastx::blast_aascan::BlastOffsetPair],
+        hits: &mut Vec<InitHsp>,
+    ) {
+        use crate::algorithm::common::diag_entry::gd_step;
+        let word = self.word_size as i32;
+        let offset = self.diagonals.offset;
+        let mask = self.diagonals.mask as u32;
+        #[cfg(feature = "deadmetrics")]
+        let mut candidates = 0u64;
+        for pair in pairs {
+            let index = (pair.q_off.wrapping_sub(pair.s_off) & mask) as usize;
+            let raw = cells[index].bf_read().0 as u32;
+            let (next, candidate) = gd_step(raw, offset + pair.s_off as i32, word, self.window);
+            if !candidate {
+                cells[index].set((next & 0x7fff_ffff) as i32, next >> 31 != 0);
+                continue;
+            }
+            #[cfg(feature = "deadmetrics")]
+            {
+                candidates += 1;
+            }
+            self.pairs_on(
+                walks,
+                cells,
+                frame,
+                chunk_offset,
+                subject_sequence,
+                std::slice::from_ref(pair),
+                hits,
+            );
+            let (last, flag) = cells[index].get();
+            if flag {
+                cells[index].set(last - self.window, true);
+            }
+        }
+        #[cfg(feature = "deadmetrics")]
+        crate::algorithm::common::diag_entry::gd_record(6, pairs.len() as u64, candidates);
+    }
+
     /// `x_pairs_bf` on the table's `cells` (either layout, `x_tbn_hitbf::XDiagCell`) with the
     /// walks `walks`; the loop `x_tbn_hitbf::x_hits_steps` unless `LOSAT_X_TBNHITSTEP=0` (read once
     /// per call), else `x_tbn_hitbf::x_hits_bf`.
@@ -1038,6 +1102,22 @@ impl<'a> XTwoHit<'a> {
         pairs: &[crate::algorithm::tblastx::blast_aascan::BlastOffsetPair],
         hits: &mut Vec<InitHsp>,
     ) {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-607
+        use crate::algorithm::common::diag_entry::{gd_enabled, gd_fits};
+        if C::PACKED
+            && gd_enabled()
+            && self.x_around.is_none()
+            && gd_fits(
+                self.diagonals.offset,
+                subject_sequence.len(),
+                self.word_size as i32,
+                self.window,
+            )
+        {
+            return self.gd_pairs(walks, cells, frame, chunk_offset, subject_sequence, pairs, hits);
+        }
+        #[cfg(feature = "deadmetrics")]
+        crate::algorithm::common::diag_entry::gd_record(7, pairs.len() as u64, 0);
         if super::x_tbn_hitbf::x_hit_steps() {
             self.x_pairs_bf_with::<C, W, true>(
                 walks,

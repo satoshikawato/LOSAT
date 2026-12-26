@@ -1153,6 +1153,13 @@ pub(crate) fn x_scan_two_hit<K: XCell, F>(
 ) where
     F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
 {
+    if crate::algorithm::common::diag_entry::gd_enabled() {
+        if let Some(counts) = x_deadline::general::<6,_,_>(lookup, subject, subject_length,
+            diag_array, diag_mask, diag_offset, window, word_size, &mut candidate, 1) {
+            let _ = counts;
+            return;
+        }
+    }
     let test = XDiagTest {
         diag_offset,
         window,
@@ -1299,6 +1306,13 @@ pub(crate) fn x_scan_two_hit_with<K: XCell, F>(
 where
     F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
 {
+    if branch_free && crate::algorithm::common::diag_entry::gd_enabled() {
+        if let Some(counts) = x_deadline::general::<6,_,_>(lookup, subject, subject_length,
+            diag_array, diag_mask, diag_offset, window, word_size, &mut candidate, 3) {
+            let _ = counts;
+            return counts;
+        }
+    }
     let test = XDiagTest {
         diag_offset,
         window,

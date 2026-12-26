@@ -256,3 +256,107 @@ pub(crate) fn batch_context_distance(q: i32, diff: i32, batch_start: i32) -> i32
         diff
     }
 }
+
+// No NCBI counterpart. Keep the experiment off unless explicitly requested.
+#[inline]
+pub(crate) fn gd_enabled() -> bool {
+    static MODE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| std::env::var("LOSAT_X_DEADLINE").as_deref() == Ok("gd"))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:87-173
+// Require a positive two-hit window, a valid word and headroom in the
+// signed 31-bit field even after an extension. Check the entire walk.
+#[inline]
+pub(crate) fn gd_fits(offset: i32, n: usize, word: i32, window: i32) -> bool {
+    (2..=7).contains(&word) && window > word && offset >= window &&
+        n >= word as usize && n < (1usize << 30) &&
+        i64::from(offset) + n as i64 + 2 * i64::from(window) < (1i64 << 30)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-606
+// BIASED: stored coordinate T-W. NATIVE: represent the same predicate by
+// shifting the comparison threshold for a suppressed hit. This version can
+// share a live ring with unmodified walkers. A candidate is always native.
+#[inline(always)]
+fn gd_transition<const BIASED: bool>(raw: u32, h: i32, word: i32, window: i32) -> (u32, bool) {
+    let last = ((raw << 1) as i32) >> 1;
+    let flag_mask = (raw as i32) >> 31;
+    let limit = if BIASED { h - window } else { h - (window & !flag_mask) };
+    let keep = last > limit;
+    let candidate = keep & (last <= h - word) & (flag_mask == 0);
+    (if keep { raw } else { h as u32 }, candidate)
+}
+
+#[inline(always)]
+pub(crate) fn gd_step(raw: u32, h: i32, word: i32, window: i32) -> (u32, bool) {
+    gd_transition::<true>(raw, h, word, window)
+}
+
+#[inline(always)]
+pub(crate) fn gd_native(raw: u32, h: i32, word: i32, window: i32) -> (u32, bool) {
+    gd_transition::<false>(raw, h, word, window)
+}
+
+// No NCBI counterpart. Only diagnostic builds count completed scans or
+// blocks. No per-hit atomics in the timed CLI.
+#[cfg(feature = "deadmetrics")]
+static GD: [[std::sync::atomic::AtomicU64; 3]; 16] =
+    [const { [const { std::sync::atomic::AtomicU64::new(0) }; 3] }; 16];
+
+#[cfg(feature = "deadmetrics")]
+pub(crate) fn gd_record(route: usize, hits: u64, candidates: u64) {
+    for (slot, n) in GD[route].iter().zip([1, hits, candidates]) {
+        slot.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[cfg(feature = "deadmetrics")]
+pub(crate) fn gd_print() {
+    if !gd_enabled() { return; }
+    for (i, row) in GD.iter().enumerate() {
+        let [calls, hits, candidates] =
+            std::array::from_fn(|k| row[k].load(std::sync::atomic::Ordering::Relaxed));
+        if calls != 0 {
+            eprintln!("[GD] route={i} calls={calls} hits={hits} candidates={candidates}");
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn x_deadline_general_transitions() {
+    for word in 2..=7 {
+        for window in [word + 1, 16, 24, 40, 64, 255, 65536] {
+            let end = (1 << 30) - 2*window - 101;
+            assert!(gd_fits(end, 100, word, window));
+            assert!(!gd_fits(end + 1, 100, word, window));
+            assert!(!gd_fits(end, usize::MAX, word, window));
+            for offset in [window, end] {
+                for s in 0..100 {
+                    let h = s + offset;
+                    for last in [-window, 0, h+1, h, h-1, h-word+1, h-word, h-word-1,
+                                 h-window+1, h-window, h-window-1] {
+                        for f in 0..=1 {
+                            let mut e = DiagStruct::default();
+                            e.set_last_hit(last);
+                            e.set_flag(f);
+                            let native = gd_native(e.raw_bits(), h, word, window);
+                            let mut biased = e;
+                            if f != 0 { biased.set_last_hit(last-window); }
+                            let (raw, pass) = gd_step(biased.raw_bits(), h, word, window);
+                            biased.set_raw_bits(raw);
+                            if biased.flag() != 0 { biased.set_last_hit(biased.last_hit()+window); }
+                            let candidate = x_test_hit(&mut e, s, offset, window, word).is_some();
+                            assert_eq!(native, (e.raw_bits(), candidate));
+                            assert_eq!((biased, pass), (e, candidate));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for (offset, word, window) in [(39, 3, 40), (40, 3, 0), (40, 4, 4), (40, 8, 40)] {
+        assert!(!gd_fits(offset, 100, word, window));
+    }
+}

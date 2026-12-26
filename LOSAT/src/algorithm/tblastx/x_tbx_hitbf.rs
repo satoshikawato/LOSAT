@@ -171,6 +171,9 @@ pub(super) unsafe fn x_hits_bf<C: XCells, const PF: bool, const STEP: bool>(
     wordsize: i32,
     rare: impl FnMut(usize, u32, u32),
 ) {
+    // No NCBI counterpart: count the original unit, slice and deferred-extension calls.
+    #[cfg(feature = "deadmetrics")]
+    crate::algorithm::common::diag_entry::gd_record(9, n as u64, 0);
     if STEP {
         // SAFETY: the caller's bounds, passed on.
         unsafe { x_hits_steps::<C, PF>(diag_ptr, pairs, n, cells, width, window, wordsize, rare) }

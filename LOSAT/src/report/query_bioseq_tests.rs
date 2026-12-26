@@ -7065,7 +7065,7 @@ fn check_refuses_a_subject_record_in_the_words_of_the_read() {
 // record whose display id alone the scope finds as a query, in a call whose pairwise report
 // writes such a find's title (`FoundWriters::describes_found`): `check` notes the one query's
 // title for the description line; a display id that several queries hold, which
-// `FoundShown::note_described` does not note for a `-subject` record (`OfSeveral::Refused`), is
+// `FoundShown::note_described` does not note for a `-subject` record (`OfSeveral::OneSearched`), is
 // refused in the words of the read, where a database sequence's description line writes the title
 // of the first added of them (item b5-2 of line RG-KB, rows `db.x73.bp.sevd.*`).
 #[test]
@@ -7196,6 +7196,96 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
     )
     .unwrap();
     assert!(!seen.describes_any());
+}
+
+// Line RG-XT item qloc-ownid, finding F3: a `-subject` record `gi|91011|gb|KCW91004|` whose display
+// id two queries match weakly (`.1` and `.2`), one of which `-query_loc` skips. NCBI's description
+// line writes the title of the one with the better handle, `.2`, in either order (rows
+// `db.qlo.{bp,bn}.sub.sevd.*`): the searched one is noted, a skipped one refused; without the
+// skipped records `check` took the searched query alone and wrote its title with exit status 0.
+// One skipped query alone is noted; two skipped ones are refused.
+#[test]
+fn check_of_a_subject_record_that_several_queries_and_a_skipped_one_match() {
+    use crate::blastinput::app::Program;
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    let named = id("gb|KCW91004.1|");
+    let sequence = subject("gi|91011|gb|KCW91004|");
+    let writers = FoundWriters {
+        program: Program::Blastp,
+        writers: vec![FoundWriter::Pairwise],
+        search_reads: SearchReads::None,
+        finds: WrittenFinds::All,
+        alone: false,
+        split: false,
+    };
+    // The length of the query whose title the first searched query's report writes, of the input
+    // records (the id, whether the range skips the record: 3 letters, else 5).
+    let described = |input: &[(&str, bool)], holds_skipped: bool| {
+        let fasta: String = (input.iter())
+            .map(|&(id, skips)| format!(">{id} q\n{}\n", if skips { "MKV" } else { "MKVLA" }))
+            .collect();
+        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(fasta.as_bytes(), config);
+        let input_records = read_all(&mut source, &mut |_| Ok(())).unwrap();
+        let skipped: Vec<bool> = input.iter().map(|&(_, skips)| skips).collect();
+        let searched_at: Vec<usize> = (0..input.len()).filter(|&n| !skipped[n]).collect();
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
+        scopes.add_batch(&input_records, &skipped, 0).unwrap();
+        let record = |h: usize| Some(QueryRecordRef::of(&input_records[*searched_at.get(h)?]));
+        let read = |first: usize, read: std::ops::Range<usize>| {
+            let batch = (0..searched_at.len(), 0..input_records.len());
+            batch_skipped((first, read), batch, (&input_records, &skipped))
+        };
+        let run = SeenRun {
+            can_show: true,
+            known: 0..usize::MAX,
+            record: &record,
+            skipped: holds_skipped.then_some(SkippedOf {
+                end: input_records.len(),
+                read: &read,
+            }),
+            protein: true,
+            writers: Some(&writers),
+            shown: Default::default(),
+            taxdb: false,
+            loads_found: false,
+            load_texts: false,
+            found: NOT_COMPARED,
+            other_batches: None,
+        };
+        let hsps = ReportedHsps {
+            num_ident: 1,
+            ranges: &Vec::new,
+            minus: false,
+        };
+        let mut seen = FoundShown::default();
+        let queries = BatchQueries::Shown(&scopes);
+        let named = Named::Record(&named);
+        check(
+            &mut seen,
+            &sequence,
+            named,
+            (0, 1),
+            &hsps,
+            &queries,
+            &run,
+            "BLASTP",
+        )
+        .ok()
+        .and_then(|()| seen.described_query(0, 1).map(FoundBioseq::length))
+    };
+    let (one, two) = ("gb|KCW91004.1|", "gb|KCW91004.2|");
+    assert_eq!(described(&[(two, true), (one, false)], true), None);
+    assert_eq!(described(&[(one, false), (two, true)], true), None);
+    assert_eq!(described(&[(two, true), (one, false)], false), Some(5));
+    assert_eq!(described(&[(one, true), (two, false)], true), Some(5));
+    assert_eq!(described(&[(two, false), (one, true)], true), Some(5));
+    let rep = ("lcl|rep", false);
+    assert_eq!(described(&[(one, true), rep], true), Some(3));
+    assert_eq!(described(&[rep, (one, true)], true), Some(3));
+    assert_eq!(described(&[(one, true), (two, true), rep], true), None);
+    assert_eq!(described(&[(one, false), (two, false)], true), None);
 }
 
 /// The resolution of a batch's `-subject` record 4 (`SubjectFinds::resolve`) for a pair of the

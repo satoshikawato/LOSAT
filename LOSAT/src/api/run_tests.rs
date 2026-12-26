@@ -952,9 +952,11 @@ fn psiblast_archive_joined_with_ranges_is_its_formats_alone() {
 // database sequence `gi|91008|lcl|kcd8` of `kb12c/kcp`, whose display id is the second batch's
 // query `lcl|kcd8` (row `db.x73.bp.disp.mp1d.ql.f0` of NCBI BLAST+ 2.17.0 alone), takes that
 // query's title on the description line as in outfmt 0 alone; LOSAT refused it (exit 1) where
-// it bounded the searched queries whenever a range was given.
+// it bounded the searched queries whenever a range was given. The same with a skipped record in
+// the second batch, which the scope's holders hold as they hold the searched queries (line RG-XT
+// item qloc-ownid; dev, whose holders read the first batch's skipped records alone, refused it).
 #[test]
-fn blastp_outfmt_0_beside_5_names_a_later_batchs_query_where_the_range_skips_none() {
+fn blastp_outfmt_0_beside_5_names_a_later_batchs_query_under_query_loc() {
     let search = validate(
         Program::Blastp,
         &[
@@ -967,8 +969,8 @@ fn blastp_outfmt_0_beside_5_names_a_later_batchs_query_where_the_range_skips_non
     )
     .unwrap();
     // A first record of 10,200 letters fills blastp's first batch (10,000 letters), so the
-    // query of `qpp_disp_1.faa` (160 letters) is the second batch's; no record is shorter than
-    // the range's start.
+    // query of `qpp_disp_1.faa` (160 letters) is the second batch's, after no record or one of 5
+    // letters, which the range skips.
     let amino = b"ACDEFGHIKLMNPQRSTVWY";
     let mut state = 2011u32;
     let filler: Vec<u8> = (0..10_200)
@@ -982,20 +984,26 @@ fn blastp_outfmt_0_beside_5_names_a_later_batchs_query_where_the_range_skips_non
         query.extend_from_slice(line);
         query.push(b'\n');
     }
-    query.extend_from_slice(&std::fs::read("tests/db_search/kb12c/qpp_disp_1.faa").unwrap());
-    let (queries, _) = crate::api::read_inputs(&search, &query, b"").unwrap();
-    assert_eq!(queries.len(), 2);
-    let inputs =
-        Inputs::database(&queries, "tests/db_search/kb12c/kcp").named("qpp_fill.faa", "ignored");
-    let command = search.command_alone(inputs).unwrap();
-    assert_eq!(search_groups(&command, &[0, 5]), vec![vec![0, 1]]);
-    let outcome = run_collect(&search, inputs, &["0", "5"]).unwrap();
-    let pairwise = String::from_utf8_lossy(&outcome.reports[0].bytes);
-    assert!(
-        pairwise.contains("\nkcd8 q disp pos1 "),
-        "the description line of gi|91008|lcl|kcd8 takes the query's title: {pairwise}"
-    );
-    each_report_is_its_formats_alone(&search, inputs, &[&["0", "5"]], "blastp -query_loc");
+    let found = std::fs::read("tests/db_search/kb12c/qpp_disp_1.faa").unwrap();
+    for (skipped, name) in [
+        ("", "none skipped"),
+        (">lcl|kcs1 short\nMKVLA\n", "skipped"),
+    ] {
+        let query = [&query[..], skipped.as_bytes(), &found].concat();
+        let (queries, _) = crate::api::read_inputs(&search, &query, b"").unwrap();
+        assert_eq!(queries.len(), 2 + usize::from(!skipped.is_empty()));
+        let inputs = Inputs::database(&queries, "tests/db_search/kb12c/kcp")
+            .named("qpp_fill.faa", "ignored");
+        let command = search.command_alone(inputs).unwrap();
+        assert_eq!(search_groups(&command, &[0, 5]), vec![vec![0, 1]]);
+        let outcome = run_collect(&search, inputs, &["0", "5"]).unwrap();
+        let pairwise = String::from_utf8_lossy(&outcome.reports[0].bytes);
+        assert!(
+            pairwise.contains("\nkcd8 q disp pos1 "),
+            "{name}: the description line of gi|91008|lcl|kcd8 takes the query's title: {pairwise}"
+        );
+        each_report_is_its_formats_alone(&search, inputs, &[&["0", "5"]], name);
+    }
 }
 
 // Several queries searched by two threads, and a PHI-BLAST search (whose archive keeps its own

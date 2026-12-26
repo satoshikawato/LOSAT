@@ -772,7 +772,7 @@ impl FoundShown {
     /// searched one, and the line writes its title (item X7-3 b-6b, probe `b6b/pr`). Not where the display id is the Seq-align id's
     /// (`ParsedSubject::display_other_id`), where the scope finds the Seq-align id itself (the
     /// found query is then written whole, [`FoundFrom::of`]), nor where it does not note a
-    /// Seq-align id's find ([`NotNoted`]: several queries under [`OfSeveral::Refused`], a weak
+    /// Seq-align id's find ([`NotNoted`]: several queries as [`OfSeveral`] says, a weak
     /// find that NCBI's exact rule does not surely take; several under `several`
     /// [`OfSeveral::FirstAdded`] give the first added, item b5-2 of line RG-KB). Noted into the
     /// notes that `to` names ([`NoteTo`]).
@@ -827,7 +827,8 @@ impl FoundShown {
     /// record by [`SKIPPED_HOLDER`] and its number), and whether weakly: `Err` where `known` does
     /// not hold the whole span or the scope finds no single query. A find of several records gives
     /// the first added under `several` [`OfSeveral::FirstAdded`], none under
-    /// [`OfSeveral::Refused`].
+    /// [`OfSeveral::Refused`], and under [`OfSeveral::OneSearched`] the first added where the
+    /// searched queries alone find it.
     fn span_holder<'r, 'i>(
         &mut self,
         span: std::ops::Range<usize>,
@@ -837,7 +838,7 @@ impl FoundShown {
             Option<SkippedOf<'_, 'r>>,
         ),
         several: OfSeveral,
-        find: impl FnOnce(
+        find: impl Fn(
             &crate::seqid::relation::QueryIndex,
         ) -> (
             Option<crate::seqid::relation::Found>,
@@ -845,7 +846,7 @@ impl FoundShown {
         ),
     ) -> Result<(usize, bool), NotNoted> {
         use crate::seqid::relation::Found;
-        let holders = self.span_holders(span, known, (record, skipped))?;
+        let holders = self.span_holders(span.clone(), known, (record, skipped))?;
         // A query found weakly is written as one found by its own id where NCBI's exact rule of
         // the pair takes it, else LOSAT keeps its refusal (decision XT-X7-2b-2).
         match find(&holders.index) {
@@ -853,9 +854,17 @@ impl FoundShown {
             // Several records of the span's scope (a query file that repeats an id): NCBI's scope
             // finds the first added (decision XT-X7-2g, settled by item b5-2 of line RG-KB),
             // which `SpanHolders::first_added` gives where it is determined; a `-subject`
-            // record's stays refused (`OfSeveral::Refused`).
-            (Some(Found::Several { weak }), id) if several == OfSeveral::FirstAdded => holders
+            // record's stays refused (`OfSeveral::Refused`, `OfSeveral::OneSearched`).
+            (Some(Found::Several { weak }), id) if several != OfSeveral::Refused => holders
                 .first_added(id, (record, skipped))
+                .filter(|&first| {
+                    several == OfSeveral::FirstAdded || {
+                        let mut searched = SpanHolders::new(span.start);
+                        let searched = searched.read(span, (record, None));
+                        matches!(find(&searched.index).0, Some(Found::Query { item, .. })
+                            if searched.holder(item) == first)
+                    }
+                })
                 .map(|item| (item, weak))
                 .ok_or(NotNoted::NoHolder),
             _ => Err(NotNoted::NoHolder),
@@ -3393,10 +3402,11 @@ impl Named<'_> {
     }
 
     /// What `check` notes for this sequence's find of several records of a span's scope
-    /// ([`OfSeveral`]).
-    fn of_several(self) -> OfSeveral {
+    /// ([`OfSeveral`]), by its Seq-align id or for its description line (`described`).
+    fn of_several(self, described: bool) -> OfSeveral {
         match self {
             Named::Database(_) => OfSeveral::FirstAdded,
+            Named::Record(_) if described => OfSeveral::OneSearched,
             Named::Record(_) => OfSeveral::Refused,
         }
     }
@@ -3411,12 +3421,18 @@ pub(crate) enum OfSeveral {
     /// RG-KB).
     FirstAdded,
     /// None (`NotNoted::NoHolder`): a `-subject` record's find (`Named::Record`) by its Seq-align
-    /// id or its display id, which LOSAT keeps refused, as line RG-XT item X7-6 does (rows
+    /// id (by its display id: `OneSearched`), which LOSAT keeps refused, as line RG-XT item X7-6 does (rows
     /// `db.x76.blastn.sev_later.f6.reject`, `db.x76.blastn.sev_other.f6.reject`,
     /// `db.x76.blastn.disp_several.f0.reject`): NCBI's scope of a `-subject` search also holds
     /// the records and keeps a sequence's first lookup for the run
     /// (`query_batch::SubjectFinds::resolve`).
     Refused,
+    /// The first added where it is the one searched query of them, else none: a `-subject`
+    /// record's find by its display id, whose other queries a `-query_loc` range skips. NCBI's
+    /// description line writes the first added of them all, searched or skipped (rows
+    /// `db.qlo.{bp,bn}.sub.sevd.*`); a skipped one stays refused until line RG-XT item X7-2g-R3
+    /// gives `-subject` finds the first-added rule.
+    OneSearched,
 }
 
 /// `SeenRun::skipped`: the input records that a `-query_loc` range skips in NCBI's scope of a
@@ -3775,14 +3791,14 @@ pub(crate) fn check(
             // The query that the line finds is one of the batch's span, also where the run's
             // scope for outfmt 5 holds others that the display id matches: none for a later
             // batch's query, which the line's scope does not hold. A `-subject` record found by
-            // several queries is not noted (`OfSeveral::Refused`).
+            // several queries is noted only as the one searched of them (`OfSeveral::OneSearched`).
             let noted = seen.note_described(
                 (query, ordinal),
                 (subject, keys),
                 (scopes.batch_span_of(query), run.known.clone()),
                 (run.record, run.skipped),
                 run.protein,
-                (named.of_several(), to),
+                (named.of_several(true), to),
             );
             // A `-subject` record has no description table that refuses what the line does not
             // note (several queries, a weak or name-only find that NCBI's exact rule does not
@@ -3842,7 +3858,7 @@ pub(crate) fn check(
             (span, run.known.clone()),
             (&record, run.skipped),
             run.protein,
-            (named.of_several(), to),
+            (named.of_several(false), to),
         )
     });
     if noted == Some(Ok(())) && !later_own_id {

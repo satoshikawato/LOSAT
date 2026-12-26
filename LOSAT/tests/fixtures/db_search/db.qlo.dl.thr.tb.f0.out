@@ -1,0 +1,113 @@
+DELTABLAST 2.17.0+
+
+
+Reference for DELTA-BLAST: Grzegorz M. Boratyn, Alejandro A.
+Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and
+Thomas L. Madden (2012) "Domain enhanced lookup time accelerated
+BLAST", Biology Direct 7:12.
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+
+Database: pw
+           5 sequences; 264 total letters
+
+
+
+Query= PIG:abc query A
+
+Length=44
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+xyz:77 five                                                           63.2    8e-21
+
+
+>xyz:77 five
+Length=44
+
+ Score = 63.2 bits (152),  Expect = 8e-21, Method: Composition-based stats.
+ Identities = 40/40 (100%), Positives = 40/40 (100%), Gaps = 0/40 (0%)
+
+Query  1   MKVLAAGIVGLLLAQSTWAEPVTQEQKDALLKGVSEKLQA  40
+           MKVLAAGIVGLLLAQSTWAEPVTQEQKDALLKGVSEKLQA
+Sbjct  1   MKVLAAGIVGLLLAQSTWAEPVTQEQKDALLKGVSEKLQA  40
+
+
+
+Lambda      K        H        a         alpha
+   0.321    0.131    0.345    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0400    0.140     1.90     42.6     43.6 
+
+Effective search space used: 6789
+
+
+Query= zzq other query
+
+Length=55
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NP_7001.1 one                                                         71.3    6e-24
+PIG:abc query A                                                       70.5    1e-23
+
+
+>NP_7001.1 one
+Length=55
+
+ Score = 71.3 bits (173),  Expect = 6e-24, Method: Composition-based stats.
+ Identities = 38/40 (95%), Positives = 39/40 (98%), Gaps = 0/40 (0%)
+
+Query  1   MKTAYIAKQEQISFVKSHFSRQLEEKLGLIEVQAPILSRV  40
+           MKTAYIAKQ QISFVKSHFSRQLEE+LGLIEVQAPILSRV
+Sbjct  1   MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRV  40
+
+
+>PIG:abc query A
+Length=44
+
+ Score = 70.5 bits (171),  Expect = 1e-23, Method: Composition-based stats.
+ Identities = 3/40 (8%), Positives = 9/40 (23%), Gaps = 0/40 (0%)
+
+Query  1   MKTAYIAKQEQISFVKSHFSRQLEEKLGLIEVQAPILSRV  40
+           MK         +    +      +E+   +        + 
+Sbjct  1   MKVLAAGIVGLLLAQSTWAEPVTQEQKDALLKGVSEKLQA  40
+
+
+
+Lambda      K        H        a         alpha
+   0.320    0.137    0.369    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0418    0.140     1.90     42.6     43.6 
+
+Effective search space used: 6789
+
+
+  Database: pw
+    Posted date:  Nov 24, 2026  11:51 PM
+  Number of letters in database: 264
+  Number of sequences in database:  5
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

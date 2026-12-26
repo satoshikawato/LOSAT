@@ -20,9 +20,9 @@
 use super::traceback_finish::{self, TracebackCtx};
 use super::{
     blastn_trace, traceback_hsp, x_qgroup_par, BlastIntervalTree, BlastnHsp, BlastnTiming,
-    FastaRecord, GapAlignScratch, GreedyAlignScratch, PrelimHit, SubjectHits, TreeHsp,
-    XAheadScratch,
+    GapAlignScratch, GreedyAlignScratch, PrelimHit, SubjectHits, TreeHsp, XAheadScratch,
 };
+use crate::algorithm::blastn::interval_tree::x_group_grid_cells;
 use crate::utils::threading::SearchPool;
 
 /// What schedules the traceback loop of one list on the threads of the pool: the speculative
@@ -552,16 +552,14 @@ pub(super) fn trace_hsp_list(
 
 /// What the traceback of one subject's kept HSPs reads besides the search's values and the
 /// schedule: whether the query groups may run for this batch (LOSAT_X_QGROUPPAR,
-/// `x_qgroup_batch`), the batch's queries (their number) and the lengths that bound a query group
-/// task's interval tree (the concatenated queries and the whole subject). `Copy` values and a
-/// shared reference.
+/// `x_qgroup_batch`) and the lengths that bound a query group task's interval tree (the
+/// concatenated queries and the whole subject). `Copy` values.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:371-373
 /// The bounds of each query group task's tree are those of the subject's tree. No NCBI
 /// counterpart for the query groups themselves (scheduling only).
-pub(super) struct TraceDrive<'q> {
+pub(super) struct TraceDrive {
     pub(super) x_qgroup_batch: bool,
-    pub(super) queries: &'q [FastaRecord],
     pub(super) query_concat_length: usize,
     pub(super) s_len_full: usize,
 }
@@ -582,7 +580,7 @@ pub(super) struct TraceDrive<'q> {
 pub(super) fn traceback_subject_hits(
     traceback_ctx: &TracebackCtx<'_>,
     schedule: &TraceSchedule<'_>,
-    drive: &TraceDrive<'_>,
+    drive: &TraceDrive,
     prelim_hits: &[PrelimHit],
     state: TraceListState<'_>,
 ) -> (SubjectHits, [usize; 5]) {
@@ -593,7 +591,6 @@ pub(super) fn traceback_subject_hits(
     } = schedule;
     let &TraceDrive {
         x_qgroup_batch,
-        queries,
         query_concat_length,
         s_len_full,
     } = drive;
@@ -612,14 +609,16 @@ pub(super) fn traceback_subject_hits(
     // final lists concatenated in query order and sorted by score (stable, so ties stay in
     // query order, as the serial sort leaves them: its input, the second purge's output, is
     // ordered by context first; see x_qgroup_par.rs), or the loop over the subject's list.
-    let x_trace_counts = (x_qgroup_batch
-        && x_qgroup_par::in_query_order(prelim_hits.iter().map(|hit| hit.query_idx)))
-    .then(|| x_qgroup_par::counts(prelim_hits.iter().map(|hit| hit.query_idx), queries.len()));
-    let x_trace_order = x_trace_counts
-        .as_deref()
-        .and_then(|counts| x_qgroup_par::plan(counts, x_qgroup_par::Stage::Traceback));
-    if let Some(order) = x_trace_order.as_ref() {
-        let x_starts = x_qgroup_par::starts(x_trace_counts.as_deref().unwrap_or(&[]));
+    // The census reads the runs of the list (`None` when it is not in query order).
+    let mut x_trace_census = if x_qgroup_batch {
+        x_qgroup_par::Census::of_runs(prelim_hits.iter().map(|hit| hit.query_idx))
+    } else {
+        None
+    };
+    let x_trace_order = x_trace_census
+        .as_mut()
+        .and_then(|census| x_qgroup_par::plan(census, x_qgroup_par::Stage::Traceback));
+    if let (Some(order), Some(census)) = (x_trace_order.as_ref(), x_trace_census.as_ref()) {
         let x_kept: &[PrelimHit] = prelim_hits;
         let x_tree_q_max = (query_concat_length + 1) as i32;
         let x_tree_s_max = (s_len_full + 1) as i32;
@@ -627,7 +626,7 @@ pub(super) fn traceback_subject_hits(
             parallel_pool,
             x_qgroup_par::Stage::Traceback,
             order,
-            queries.len(),
+            census.len(),
             || {
                 (
                     BlastIntervalTree::new(0, x_tree_q_max, 0, x_tree_s_max),
@@ -635,20 +634,31 @@ pub(super) fn traceback_subject_hits(
                     GreedyAlignScratch::new(),
                 )
             },
-            |(tree, gap, greedy), query| {
+            |(tree, gap, greedy), group| {
                 // EXPERIMENT (LOSAT_X_BNUNITS): a per-query job counts its thread helping (once,
                 // on the thread whose list this is).
                 let _x_helping = x_idle.map(crate::utils::threading::XIdle::helping);
-                let query = query as usize;
+                let kept = census.range(group);
                 let mut edit_lengths = Vec::new();
                 let mut alignment_lengths = Vec::new();
                 // (the list holds the query's preliminary count, as NCBI's traced list does:
                 // the subject path below)
-                let mut hits = Vec::with_capacity(x_starts[query + 1] - x_starts[query]);
+                let mut hits = Vec::with_capacity(kept.len());
+                // The tree's ranges as before; its grid the subject tree's once the query's kept
+                // HSPs need that many cells, else sized by them (the trace's and the final tree
+                // hold at most one HSP each; the grid's size changes no answer).
+                // `trace_hsp_list` and `traceback_final_list` reset it, keeping both.
+                tree.reset_with_bounds_cells(
+                    0,
+                    x_tree_q_max,
+                    0,
+                    x_tree_s_max,
+                    x_group_grid_cells(kept.len()),
+                );
                 trace_hsp_list(
                     traceback_ctx,
                     schedule,
-                    &x_kept[x_starts[query]..x_starts[query + 1]],
+                    &x_kept[kept],
                     TraceListState {
                         interval_tree: tree,
                         gap_scratch: gap,

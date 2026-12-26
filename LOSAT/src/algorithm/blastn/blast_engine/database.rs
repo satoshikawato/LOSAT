@@ -833,7 +833,7 @@ impl BlastnDatabase {
                     .filter(|hsp_list| !hsp_list.hsps.is_empty())
                     .map(|hsp_list| hsp_list.oid as usize),
                 |oid| titled_parsed(titles, oid),
-                loads,
+                loads.merged(),
                 joins_copies,
                 false,
             )
@@ -2311,14 +2311,16 @@ pub(super) fn seq_align_lists(
 /// (`shared::BatchPrefetch::of`): `batches` are the queries of each batch, numbered from `first`
 /// (the query of `hit_lists[0]`), `seq_aligns_of` counts a batch's Seq-aligns (`gapped`), and a
 /// batch's prefetch fails where one of its subjects' lookup throws on the id (`titles`; `None`
-/// for `-subject`'s records, whose lookups never throw, `ParsedSubject::of_record`). The one
+/// for `-subject`'s records, whose lookups never throw, `ParsedSubject::of_record`) and the
+/// batch's scope does not find it as a query (`seen`, numbered as `hit_lists`: the query of
+/// `hit_lists[r]` is its query `r`; `shared::BatchPrefetch::prefetch_fails_in`). The one
 /// producer of the prefetch that the reports' loads read (`hit_loads`; `reported_subjects`; the
 /// run loop's reads of a batch, one batch with `batches` empty) and of the batches of the
 /// refusal of the records that NCBI's scope finds one for the other (`run::write_reports`).
 pub(super) fn batches_prefetch(
     format: shared::PrefetchFormat,
     (hit_lists, titles): (&[Option<BlastnHitList>], Option<&DatabaseTitles>),
-    first: usize,
+    (first, seen): (usize, crate::report::query_bioseq::FoundFrom<'_>),
     batches: &[std::ops::Range<usize>],
     gapped: bool,
 ) -> shared::BatchPrefetch {
@@ -2328,14 +2330,21 @@ pub(super) fn batches_prefetch(
         first,
         batches,
         |span| seq_aligns_of(&hit_lists[span], gapped),
-        |span| {
-            shared::BatchPrefetch::prefetch_fails_among(
-                hit_lists[span]
+        |span: std::ops::Range<usize>| {
+            shared::BatchPrefetch::prefetch_fails_in(
+                hit_lists[span.clone()]
                     .iter()
                     .flatten()
                     .flat_map(|hit_list| hit_list.hsplist_array.iter())
                     .filter(|hsp_list| !hsp_list.hsps.is_empty())
-                    .map(|hsp_list| titled_parsed(titles?, hsp_list.oid as usize)),
+                    .map(|hsp_list| {
+                        (
+                            hsp_list.oid,
+                            titles.and_then(|titles| titled_parsed(titles, hsp_list.oid as usize)),
+                        )
+                    }),
+                std::convert::identity,
+                (seen, span),
             )
         },
     )
@@ -2781,6 +2790,38 @@ pub(super) fn hit_loads<'p>(
     )
 }
 
+/// What NCBI's run reads of each reported subject of the final hit lists `hit_lists` (named by
+/// rank; `ordinals`, their ordinal ids, by which the walk `loads` answers), whose batches
+/// prefetch as `prefetch` (`shared::RunReads::reads`, for `reported_subjects`, which asks it
+/// where a subject may be read by no load): `batches`, the queries of each batch numbered from
+/// the call's first query `first` (none where the call is one batch,
+/// `run::BatchResults::batches`), which the reads take numbered from the call's first hit list,
+/// as the batches' prefetch does (`shared::call_batches`).
+#[cold]
+#[inline(never)]
+fn run_reads(
+    loads: &HitLoads,
+    prefetch: &shared::BatchPrefetch,
+    (batches, first): (&[std::ops::Range<usize>], usize),
+    hit_lists: &[Option<BlastnHitList>],
+    ordinals: &[u32],
+) -> Option<Vec<shared::RankReads>> {
+    let spans: Vec<std::ops::Range<usize>> = shared::call_batches(first, hit_lists.len(), batches)
+        .map(|(_, span)| span)
+        .collect();
+    let reports = || {
+        (hit_lists.iter().enumerate())
+            .filter_map(|(query, hit_list)| Some((query, hit_list.as_ref()?)))
+            .flat_map(|(query, hit_list)| {
+                (hit_list.hsplist_array.iter())
+                    .filter(|hsp_list| !hsp_list.hsps.is_empty())
+                    .map(move |hsp_list| (query, hsp_list.oid as usize))
+            })
+    };
+    let key = |rank: usize| ordinals[rank] as usize;
+    shared::RunReads::new(loads, prefetch, &spans, key, ordinals.len()).reads(reports)
+}
+
 /// The subject with parsed Seq-ids of the ordinal id `ordinal` in `titles`.
 fn titled_parsed(titles: &DatabaseTitles, ordinal: usize) -> Option<&ParsedSubject> {
     match titles.get(&u32::try_from(ordinal).ok()?) {
@@ -2853,7 +2894,7 @@ pub(super) fn reported_subjects(
     let prefetch = batches_prefetch(
         format,
         (hit_lists, Some(titles)),
-        first_query,
+        (first_query, seen),
         batches,
         gapped,
     );
@@ -2948,6 +2989,27 @@ pub(super) fn reported_subjects(
             }
         }
     }
+    // What NCBI's run reads of each rank (`shared::RunReads`, the one form of the programs' checks
+    // of their reported subjects; line RG-XT item X7-2h-U12, U10G's KNOWN 1 in BLASTN, row
+    // `db.runend.bn.src.0`), made before the records, which are checked on the pool, where a
+    // subject may be read by no load: every subject is loaded otherwise.
+    let rank_reads = loads
+        .leaves_unread()
+        .then(|| {
+            run_reads(
+                &loads,
+                &prefetch,
+                (batches, first_query),
+                hit_lists,
+                &ordinals,
+            )
+        })
+        .flatten();
+    let read_of = |rank: u32| {
+        rank_reads
+            .as_ref()
+            .map_or(shared::RankReads::Loaded, |reads| reads[rank as usize])
+    };
     // Whether `taxdb.bti` is on the search path, looked up at the first sequence with parsed
     // Seq-ids that outfmt 0 shows.
     let taxdb_found = std::sync::OnceLock::new();
@@ -2971,21 +3033,17 @@ pub(super) fn reported_subjects(
             .with_context(|| format!("database sequence {} has no title read", db.oid(ordinal)))?;
         let (title, subject, source, read) = match header {
             ReportedHeader::Stored(stored) => {
-                shared::check_reported_title(
-                    db,
-                    ordinal,
-                    stored.replaced_bytes,
-                    shown.titles,
-                    database.program,
-                )?;
-                if shown.pairwise {
-                    stored.check_shown_source(|| db.oid(ordinal), database.program)?;
-                }
+                // As NCBI's run reads the subject (`StoredTitle::check_reported`, TBLASTN's).
+                let read = || read_of(rank(ordinal));
+                stored.check_reported(db, ordinal, (shown, read), database.program)?;
                 (stored.title.clone(), None, stored.source.clone(), ordinal)
             }
             ReportedHeader::Parsed(subject) => {
                 let taxdb = shown.pairwise && *taxdb_found.get_or_init(|| db.taxdb_found());
-                let shown = reads.shown(shown, ordinal);
+                // As NCBI's run reads the subject (`shared::RankReads`, as TBLASTN's): nothing of
+                // one that no batch the run reaches reports, and of one that only its batch's
+                // Seq-aligns read, the title they read alone.
+                let run_shown = read_of(rank(ordinal)).shown(reads.shown(shown, ordinal));
                 let finds = seen_all.get(&ordinal).copied().unwrap_or_default();
                 let (load, seen_by_scope) = loads.load_seen(ordinal as usize, finds.every);
                 let shown_bioseq = holders.shown(
@@ -3000,21 +3058,23 @@ pub(super) fn reported_subjects(
                     (ordinal, subject),
                     || load,
                 );
-                shared::check_reported_parsed(
-                    db,
-                    written.record,
-                    shown,
-                    written.load,
-                    false,
-                    taxdb,
-                    (
-                        written.ordinal,
-                        lookups,
-                        loads.prefetched_batches(ordinal as usize),
-                    ),
-                    written.seen_by_scope(seen_by_scope),
-                    database.program,
-                )?;
+                if let Some(shown) = run_shown {
+                    shared::check_reported_parsed(
+                        db,
+                        written.record,
+                        shown,
+                        written.load,
+                        false,
+                        taxdb,
+                        (
+                            written.ordinal,
+                            lookups,
+                            loads.prefetched_batches(ordinal as usize),
+                        ),
+                        written.seen_by_scope(seen_by_scope),
+                        database.program,
+                    )?;
+                }
                 (
                     written.record.first_title().to_vec(),
                     Some(Arc::clone(written.record)),

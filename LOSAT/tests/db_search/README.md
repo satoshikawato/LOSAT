@@ -811,6 +811,13 @@ title, the letters of `bptg/na`'s seq A, without a taxid and with 9606, through 
 `ids/ndupg_q.faa` is `pdup_q.faa`'s pdq, then `bptg/h2.faa`'s b3_A. The lookup of a GI does not throw in a list with
 `multidb/nnp` (no accession table), that of `ndupe_at`'s accession does: in one batch with the prefetch off, NCBI's
 outfmt 0 ends the run at pdq's first alignment and never shows the copies that only b3_A's report shows.
+`make_ids.py --runendgi-only` writes their protein twin (line RG-XT item X7-2h-U12; rows `db.runend.bp.src.0`,
+`db.runend.bp.srcb.0`, `db.runend.ps.src.0`): `ids/pdupg_a` and `ids/pdupg_t` (`pdupg.faa`, `gi|9007|gb|EEN00097.1|`
+without a title, the letters of `ndupg_q.faa`'s b3_A, without a taxid and with 9606, through `ids/pdupg_at.pal`), read
+in a list with `ids/noacc_v5` and `ids/pdupe_at` by `ndupg_q.faa`; and `ids/plng_v5` (`plng.faa`) and `ids/nlng_v5`
+(`nlng.fna`), one sequence each of the letters of `pdupg.faa` and `ndupg.fna` under a `gnl` description id longer than
+65 bytes, whose outfmt 0 line NCBI pads without end (rows `db.runend.*.lng.0`: only the report after the run's end
+describes it).
 
 An empty title without parsed Seq-ids (line DBID H3; rows `db.id.bare.*`): `make_ids.py --emptytitle-only` writes
 `ids/nbare_t` and `ids/pbare_t` (`nbare.fna` and `pbare.faa`, the letters of `ndup.fna` and `pdup.faa` under `>` alone,
@@ -919,6 +926,26 @@ id stops NCBI's prefetch), the nucleotide `ndo5_same`, `nds5`, `npig1`, and the 
 `hd_q02.*` (q0, q2). A prefetch whose loads end at the throwing lookup writes `Error pre-fetching sequence data` and
 no warning, which the next batch's prefetch writes; the reject rows are orders that NCBI takes from the addresses of
 its Seq-id infos and a report that reads the throwing subject. Probe: `remaining-gaps-20261112/T/fix5_t5d.md`.
+Rows `db.thr.*` (line DBID item dlz-thr-f0): `make_t5.py --thr-only` (no NCBI program) writes the queries `thr_q.faa`
+(`lcl|qa` hd0, `gnl|PIG|x001` hd1), `thr_qx.faa` (x001 hd1), `thr_qy.faa` (`lcl|qb` hd1, x001 hd1), `thr_qv.faa`
+(`lcl|qb` hd1, x001 hd0), `thr_qz.faa` (`lcl|qb` hd1), `thr_qd.faa` (`gb|DUP00005.1|` hd0, `lcl|qb` hd0), `thr_nq.fna`
+(`lcl|qa` the first 60 bases of hd1's codons, x001 hd1's codons) and `thr_nqy.fna` (`lcl|qb` and x001, hd1's codons),
+searched against `ppig1` or `npig1` alone or after `pdo5_same pds5` or `ndo5_same nds5` (DELTABLAST with `-rpsdb
+dlz/dm2`): NCBI's scope finds a reported subject whose Seq-id a query of the same batch holds as that query's Bioseq, so
+the lookup that throws on x001 never runs (exit 0, the query's record in outfmt 0-4); `thr_qz` (no query holds the id)
+and PSIBLAST's one-query batches are the controls whose lookup throws. Probe: `blastdb-ids-20261021/R/ad124/inv/thr/REPORT.md`.
+The queries of its reviews put x001 in one query batch and a query that does not hold its id in another
+(`BATCH_SIZE=1`, PSIBLAST's one-query batches, or a second batch at BLASTP's 10000 letters): `thr_qyr.faa` (x001 hd1,
+`lcl|qb` hd1), `thr_qr.faa` (x001 hd1, `lcl|qa` hd0), `thr_qm.faa` (`lcl|qc` hd0 and the first 70 letters of hd1, x001
+hd1) and `thr_qbig.faa` (x001 hd1, 100 fillers of 120 letters, `lcl|qb` hd1): only x001's own batch finds the subject
+as its query, and the other batch's lookup throws where that batch reports x001 (`thr_qyr`, `thr_qm`, `thr_qbig`;
+`lcl|qa` of `thr_qr` does not report it). TBLASTN refuses a subject that a batch of its call finds as its query
+(`db.thr.tblastn.*.reject`). The rows `db.thr.psiblast.it2.*`, `it3.*` and `db.thr.deltablast.it2.*`
+run the later rounds (`-num_iterations` 2 and 3): each round's report shows the query's record, as the first round's
+(but `it2.pyr.f0`, where the first round of `lcl|qb` throws, exit 255).
+The rows `db.thr.psiblast.phi.*` run `-phi_pattern` (`tests/fixtures/phi/qwca.pat`, one occurrence in x001 and in
+`lcl|qb`; `wdye.pat`, several) in the reports that do not show its letters, whose rows are numbered by the pattern's
+occurrences: x001's occurrences show the query's record, and every occurrence of `lcl|qb` throws.
 
 Rewritten ends that NCBI cannot decode (merge 4 of line RG item T5c with item T7; rows `db.t5.sfu.*`, `db.t5.sfux.*`):
 `t5/make_t5.py NCBI_BIN --sfu-only` writes `t5/psfu_100009` (version 4 without `-parse_seqids`, `-taxid 100009`; the
@@ -3419,6 +3446,27 @@ including `psiblast` one-round and multi-round runs and `rpsblast`/`rpstblastn` 
   query batch reports a subject whose holder (from the first batch) is in another volume than the lookup's record, with
   no taxonomy database; `pcnc/README.md` says how they were built.
 
+## `runend/`: batches after the run's end (line RG-XT item X7-2h-U12)
+
+`runend/make_runend.py` (run from `LOSAT/`) writes the queries of the rows `db.runend.*` (`blastp`, `psiblast`,
+`tblastx`, `blastn`, `blastx`; `PRE_FETCH_SEQS_LIMIT=0`) from the records of `multidb/` and `tchar/`, each copied byte for byte: the first
+query of `multidb/mix2_qc.faa` (`multidb/mix2_q.fna`) hits `ids/noacc_v5` (`multidb/nnp`) alone, and the second's
+report loads `multidb/pa`'s (`multidb/na`'s) parsed subject, whose lookup in a list with that database without an
+accession table throws and ends NCBI's run (`BLAST Database error`, exit status 2); the third query reads a database of
+`tchar/` that NCBI never reaches there: `q_cu2.faa` (`tchar/tc_qu8.faa`'s qu2: `tc_u85_p`'s titles with 0xE9 and a
+UTF8String header, the title posts of a batch after the run's end), `q_mz.faa` (`tchar/tc_qv5z.faa`'s z1: the XML2 and
+JSON documents' taxid reads), `q_ca.faa` and `q_ma.fna` (FAM's family A, `tchar/tc_qaba`'s first query: in one batch,
+the titles that only the report after the load that ends the run reports), `q_mw.fna` (`tchar/tc_qv5.fna`'s w1, a
+subject with parsed Seq-ids) and `q_cpa.faa` (mix2_qc's first query, then one query of mix2_qc's second query's letters
+followed by FAM A's: the `Hit`s after the one whose load throws, in the report that ends the run). `q_txsrc.fna`
+(`ids/ndup_q.fna`'s ndq, then one query of `ids/ndupg.fna`'s letters) is TBLASTX's twin of `ids/ndupg_q.faa` (row
+`db.runend.tx.src.0`: the copies of `gi|9006|` that only the report after the run's end shows), and BLASTN's in the
+same list (row `db.runend.bn.src.0`) and BLASTX's in that of `db.runend.bp.src.0` (row `db.runend.bx.src.0`: the
+translations of ndq and nb3 hit `ids/pdupe_at`'s `gb|EEE00006.1|` copies and `ids/pdupg_at`'s `gi|9007|` copies). The rows `.nva.6s` and
+`.nvw.6s` run under `-negative_taxids 999999 -no_taxid_expansion`, a taxid list that applies (without
+`-no_taxid_expansion` and without `taxonomy4blast.sqlite3` both programs drop it), under which LOSAT refuses a title
+that a reached batch's Seq-aligns read: so they tell a subject that the run never reads from one that they read.
+
 ## `apost/`: outfmt 11 posts of a replaced title byte on a failing device (line RG item T8f)
 
 Rows `db.device.*.apost.*` (`tests/db_search_manifest/<program>.device.tsv`, device `out-full`). The queries
@@ -4168,6 +4216,35 @@ compares their bytes).
 - `fasta/psiblast/tk.faa` with `-query_loc 100-300 -phi_pattern tests/fixtures/phi/ploop.pat` against `paja`
   (row `db.hlb.px.qloc.3`): the occurrence's positions lie left of an HSP's query row, and NCBI writes no pattern
   row there (outfmt 3).
+
+## `x7d/`: a `-subject` record found as the query, with other letters (line RG-XT item X7-2d)
+
+Inputs of the rows `db.x7d.ps.sb.mut.it3` and `db.x7d.dl.sb.mut.it2` of
+`../db_search_manifest/psiblast.x7d.tsv` and `deltablast.x7d.tsv`; NCBI BLAST+ 2.17.0, 2026-12-23. Letters made for this
+item (the KB 12c subject `lcl|kco1` of `x76/kcp.fa`, changed).
+
+- `qm1.faa`: the query `lcl|kcm1` (120 letters, `lcl|kco1`'s).
+- `kcm.fa`: `-subject` records `lcl|kcm1` (the query's id, its letters differing at 10 of 120 positions: 91.7 %
+  identity, under the 94 % at which a PSSM purges a near-identical row), `lcl|kcm2`, `lcl|kcs1`, `lcl|kcs2` (other
+  changes and shifts), `lcl|Query_1` (a generated id's spelling) and `lcl|kco1` (`lcl|kco1`'s own letters).
+- `qs1.faa`: the query `lcl|kcs1` (120 letters, `lcl|kco1`'s), whose Seq-align's range on the 125-letter record
+  `lcl|kcs1` of `kcm.fa` ends past the query's 120 letters: rows `db.x7d.ps.sb.short.*` and `db.x7d.dl.sb.short.it3.f6`.
+- `sgen.fa`: one `-subject` record without an id (generated `lcl|Subject_1`), `lcl|kco1`'s 120 letters; `qgen.faa`:
+  the query `lcl|Subject_1` of its letters 41 to 120 (80 letters): row `db.x7d.ps.sb.gen.short.it2.f6`.
+- `kcp_kcd8first.fa`: `x76/kcp.fa` with its record `gi|91008|lcl|kcd8` moved first (2026-12-24): deltablast makes a
+  `-subject` search's round-2 PSSM from the first record's round-1 alignments, and `kcd8` aligns with
+  `kb12c/qpp_disp_1.faa` (`kcp.fa`'s first record `lcl|kco1` does not), so the search runs round 2: row
+  `db.x7d.dl.sb.disp.k8.it2.f0`.
+- `dbf` (from `dbf.fa`, NCBI makeblastdb 2.17.0 `-dbtype prot -parse_seqids`, database version 5, 2026-12-24):
+  `lcl|Query_1` (letters 6 to 120 of the PSSM query of `../fixtures/pssm/x7d_lo_iupacaa.asn.gz`) and `lcl|kcz1` (all
+  120 letters): NCBI's scope finds `lcl|Query_1` as that PSSM query, whose letters are partly lower case: row
+  `db.x7d.ps.inpssm_lo.it2.f8.reject`.
+
+With `-parse_deflines` NCBI's scope finds `lcl|kcm1` as the query, so its reports write the query in the record's
+place and the next or saved PSSM reads the query's letters by that Seq-align id, not the record's
+(`psi_pssm_input.cpp:440-447`): the ASCII PSSM of the last round is the one made of the query's letters. Where the
+query's letters end before the Seq-align's subject range, that read fails: NCBI warns `Failed to retrieve sequence`
+with the record's Seq-align id and puts the query's letters in the row (`psi_pssm_input.cpp:343-354, 445-450`).
 
 ## `n3c/`: a database sequence that holds a local PSSM query id (line PS, PS-DLTX-N3c)
 

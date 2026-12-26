@@ -1152,7 +1152,7 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
     // The initial hits sorted by score for the gapped loop, or grouped by query for its
     // query group tasks (LOSAT_X_QGROUPPAR), and counted
     // (`prelim_hsp_list::sort_ungapped_hits_for_gapped`).
-    let (x_counts, x_order, total_ungapped) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
+    let (x_census, x_order, total_ungapped) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
         ungapped_hits,
         batch.query_contexts,
         batch.x_qgroup_batch,
@@ -1191,7 +1191,7 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
     prelim_hsp_list::gapped_hsp_list(
         &gapped,
         &prelim_hsp_list::GappedDrive {
-            x_counts: &x_counts,
+            x_census: &x_census,
             x_order: &x_order,
             gapped_start_time,
         },

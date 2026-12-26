@@ -1378,11 +1378,11 @@ impl SubjectFinds {
     /// refusal is the earliest found query's (`RefusedFind`, with the finds of the others), as the
     /// read's refusal of such a record came at the first query read that the scope found as it. The
     /// refusal names the id of the found query that the scope finds the record by
-    /// (`IdScope::collision` of the query's ids); a find of several queries or of none numbered
-    /// names, alike, the first query read (by number, below `read.end`) that the record's lookup
-    /// finds by the same id and as weakly (`QueryIndex::finds_as` of a scope of that query's ids),
-    /// where the read's refusal of the record came, not a query found as another record; else the
-    /// record's id.
+    /// (`IdScope::collision` of the query's ids), of several queries the one that NCBI's scope takes
+    /// where one is numbered; a find of none numbered names the first query read (by number, below
+    /// `read.end`) that the record's lookup finds by the same id and as weakly
+    /// (`QueryIndex::finds_as` of a scope of that query's ids), where the read's refusal of the
+    /// record came, not a query found as another record; else the record's id.
     pub(crate) fn resolve<'s, 'r>(
         scope: &crate::seqid::id_scope::IdScope,
         queries: crate::seqid::relation::QueryFinds<'_>,
@@ -1485,8 +1485,8 @@ impl SubjectFinds {
                 || (own && ((archive && !archived) || refuses_own))
                 || (!own && refuses_display);
             if refused {
-                // A find of several queries or of none numbered is the first query's; of one
-                // query's finds, the first record's.
+                // A find of no numbered query is the first query's; of one query's finds, the
+                // first record's.
                 let earliest = |query: Option<usize>| query.unwrap_or(0);
                 if refusal
                     .as_ref()
@@ -1524,9 +1524,9 @@ impl SubjectFinds {
         &self.finds
     }
 
-    /// The scope's numbers (input records) of the queries found for the records of `finds`, where
-    /// one query was found (BLASTN's batch keeps their letters for the reports, line RG-XT item
-    /// X7-6).
+    /// The scope's numbers (input records) of the queries found for the records of `finds`, of
+    /// several queries the one that NCBI's scope takes where `resolve` tells it (BLASTN's batch
+    /// keeps their letters for the reports, line RG-XT item X7-6).
     pub(crate) fn queries(&self) -> &[usize] {
         &self.queries
     }
@@ -1615,9 +1615,9 @@ fn first_added_of<'r>(
 /// write.
 #[derive(Debug)]
 pub(crate) struct RefusedFind {
-    /// The found query's number in the batch's scope (`Found::Query`: its input record, skipped
-    /// ones too); `None` for a find of several queries or of none numbered, which stops at the
-    /// first batch.
+    /// The found query's number in the batch's scope (its input record, skipped ones too; of
+    /// several queries the one that NCBI's scope takes); `None` for a find of no numbered query,
+    /// which stops at the first batch.
     pub(crate) query: Option<usize>,
     /// LOSAT's refusal (`id_scope::subject_find_refusal`).
     pub(crate) error: anyhow::Error,
@@ -3363,6 +3363,20 @@ impl QueryScopes {
         Some(crate::seqid::relation::QueryFinds::Keys(keys))
     }
 
+    /// The numbers in the run's scope of the records of the batch of the searched query `query`
+    /// (skipped ones too), `None` where the batches keep no starts (`with_batch_starts`): to the
+    /// next batch's first, or of the last batch added to the scope's last (a later one's records
+    /// are only in `whole_run`).
+    pub(crate) fn batch_records_of(&self, query: usize) -> Option<std::ops::Range<usize>> {
+        let batches = self.batch_starts.as_ref()?;
+        let after = batches.partition_point(|&(start, _)| start <= query);
+        let &(_, first) = batches.get(after.checked_sub(1)?)?;
+        let end = batches
+            .get(after)
+            .map_or(self.adding.records, |&(_, next)| next);
+        Some(first..end)
+    }
+
     /// Which batch holds what the scope of the searched query `query` finds (`of_query`):
     /// `BatchOfFind::Reporting` of every find where the batches keep no starts
     /// (`with_batch_starts`), as each format's scope is then the one asked.
@@ -3372,21 +3386,12 @@ impl QueryScopes {
         found: crate::seqid::relation::Found,
     ) -> BatchOfFind {
         use crate::seqid::relation::Found;
-        let Some(batches) = &self.batch_starts else {
+        let Some(records) = self.batch_records_of(query) else {
             return BatchOfFind::Reporting;
         };
-        let after = batches.partition_point(|&(start, _)| start <= query);
-        let Some(&(_, first)) = after.checked_sub(1).and_then(|batch| batches.get(batch)) else {
-            return BatchOfFind::Reporting;
-        };
-        // The records of `query`'s batch: to the next batch's first, or of the last batch added
-        // to the scope's last (a later one's records are only in `whole_run`).
-        let end = batches
-            .get(after)
-            .map_or(self.adding.records, |&(_, next)| next);
         match found {
-            Found::Query { item, .. } if item < first => BatchOfFind::Earlier,
-            Found::Query { item, .. } if item >= end => BatchOfFind::Later,
+            Found::Query { item, .. } if item < records.start => BatchOfFind::Earlier,
+            Found::Query { item, .. } if item >= records.end => BatchOfFind::Later,
             Found::Query { .. } | Found::Unnumbered { .. } => BatchOfFind::Reporting,
             Found::Later => BatchOfFind::Later,
             Found::Several { .. } => BatchOfFind::Untold,

@@ -3273,6 +3273,13 @@ impl ListedTitles<'_> {
                 let rank = hsp_list.oid as usize;
                 if let Some(subject) = &self.parsed[rank] {
                     let ordinal = self.listed.ordinals[rank];
+                    let ranges = || -> Vec<std::ops::Range<usize>> {
+                        let hsps = hsp_list.hsps.iter();
+                        hsps.map(|hsp| {
+                            hsp.s_start.min(hsp.s_end).saturating_sub(1)..hsp.s_start.max(hsp.s_end)
+                        })
+                        .collect()
+                    };
                     crate::report::query_bioseq::check(
                         &mut self.seen,
                         subject,
@@ -3280,7 +3287,7 @@ impl ListedTitles<'_> {
                         (scopes.first() + query, ordinal),
                         &crate::report::query_bioseq::ReportedHsps {
                             num_ident: 1,
-                            ranges: &Vec::<std::ops::Range<usize>>::new,
+                            ranges: &ranges,
                             minus: false,
                         },
                         &crate::blastinput::query_batch::BatchQueries::Shown(scopes.run()),

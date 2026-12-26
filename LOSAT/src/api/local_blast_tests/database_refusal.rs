@@ -185,19 +185,39 @@ impl DisplayIdSearch {
         options: &[&str],
         judge: impl FnOnce(&[&str]),
     ) {
+        self.judged_of_database(&[(subject_id, 11)], records, options, judge);
+    }
+
+    /// [`Self::judged_of_records`] against a database of the sequences `subjects` (the ids of
+    /// each, titled `database sequence`, and the seed of its letters, `drawn`).
+    fn judged_of_database(
+        &self,
+        subjects: &[(&str, u64)],
+        records: &[(&str, Vec<u8>)],
+        options: &[&str],
+        judge: impl FnOnce(&[&str]),
+    ) {
         let subject_nucleotide = self.nucleotide.1;
-        let records: Vec<(&str, &[u8])> = records
+        let fasta = |name: &str, records: &[(&str, Vec<u8>)]| {
+            let records: Vec<(&str, &[u8])> = records
+                .iter()
+                .map(|(id, sequence)| (*id, &sequence[..]))
+                .collect();
+            TempFasta::new(name, &records)
+        };
+        let queries = fasta("display_id_queries.fa", records);
+        let titled: Vec<(String, Vec<u8>)> = subjects
             .iter()
-            .map(|(id, sequence)| (*id, &sequence[..]))
+            .map(|&(id, seed)| {
+                let title = format!("{id} database sequence");
+                (title, drawn(subject_nucleotide, seed))
+            })
             .collect();
-        let queries = TempFasta::new("display_id_queries.fa", &records);
-        let subject = TempFasta::new(
-            "display_id_subject.fa",
-            &[(
-                &format!("{subject_id} database sequence"),
-                &drawn(subject_nucleotide, 11),
-            )],
-        );
+        let subjects: Vec<(&str, Vec<u8>)> = titled
+            .iter()
+            .map(|(title, sequence)| (title.as_str(), sequence.clone()))
+            .collect();
+        let subject = fasta("display_id_subject.fa", &subjects);
         let folder = temp_path("display_id_db");
         std::fs::create_dir_all(&folder).expect("database folder");
         let database = folder.join("db").display().to_string();
@@ -763,6 +783,84 @@ fn an_own_record_query_of_another_batch_beside_a_weak_query_of_the_reporting_bat
             &[("gb|AAQ00009.1| weak", true, true), (OWN, true, false)],
             true,
         );
+    }
+}
+
+// Line RG-XT item X7-2g-R3, review RV_R3FE F1 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`): a call of
+// outfmt 5 and another format in which one database sequence, `gb|AAQ00001|`, is found by several
+// queries of the run (so the walks note each scope's finds apart) and another, `lcl|s1`, is an
+// earlier batch's query, its own record: the part of the call that keeps one batch's scope writes
+// the second as the sequence itself, as its command line alone, in the description lines too.
+#[test]
+fn an_own_record_query_of_another_batch_beside_a_sequence_that_several_queries_find() {
+    for search in &DISPLAY_ID_SEARCHES[..2] {
+        eprintln!("{}", search.program);
+        let drawn = |seed| drawn(search.nucleotide.0, seed);
+        let (letter, pad) = search.pad;
+        let ends_batch = [drawn(44), vec![letter; pad]].concat();
+        let queries = [
+            ("lcl|s1 database sequence", drawn(12)),
+            ("gb|AAQ00001.1| one", drawn(43)),
+            ("gb|AAQ00001.2| two", ends_batch),
+            ("lcl|q both", [drawn(11), drawn(12)].concat()),
+        ];
+        let subjects = [("gb|AAQ00001|", 11), ("lcl|s1", 12)];
+        search.judged_of_database(&subjects, &queries, &["-parse_deflines"], |argv| {
+            for other in ["0", "1", "6"] {
+                for formats in [
+                    [(other, false), ("5", false)],
+                    [("5", false), (other, false)],
+                ] {
+                    assert_formats_as_alone(argv, &formats);
+                }
+            }
+        });
+    }
+}
+
+// Line RG-XT item X7-2g-R3, review RV_R3FE F2 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`): the database
+// sequence `pir|AB12|`, its own record in the first batch, and in the second the query `pir||AB12`,
+// which reports it and which LOSAT cannot tell whether NCBI's weak rule takes for it
+// (`relation::weak_match_may_hold`; outfmt 0 and 6 alone refuse it). In a call with outfmt 5 the
+// formats that write the same bytes for both write them: the default table, whose `saccver` is
+// `AB12` for both and whose counted letters are those of the query's 100, and the archive. Those
+// that show the two apart (the description line, `sseqid`) are refused as alone.
+#[test]
+fn a_query_of_the_batch_that_may_match_beside_an_earlier_own_record_and_outfmt_5() {
+    for search in &DISPLAY_ID_SEARCHES[..2] {
+        eprintln!("{}", search.program);
+        let whole = drawn(search.nucleotide.0, 11);
+        let (letter, pad) = search.pad;
+        let queries = [
+            ("pir|AB12| database sequence", whole.clone()),
+            (
+                "lcl|kfill",
+                [drawn(search.nucleotide.0, 42), vec![letter; pad]].concat(),
+            ),
+            ("pir||AB12 weak", whole[..whole.len() * 5 / 6].to_vec()),
+        ];
+        search.judged_of_records("pir|AB12|", &queries, &["-parse_deflines"], |argv| {
+            for formats in [[("11", false), ("5", false)], [("5", false), ("11", false)]] {
+                assert_formats_as_alone(argv, &formats);
+            }
+            let xml = search_refusing(argv, &[("5", false)]).1.remove(0);
+            for at in [0, 1] {
+                let mut formats = [("5", false); 2];
+                formats[at] = ("6", false);
+                let (call, sinks, _) = search_refusing(argv, &formats);
+                assert_eq!(call, Ok(()), "{formats:?}");
+                assert!(sinks[1 - at] == xml, "outfmt 5 as alone");
+                let table = String::from_utf8_lossy(&sinks[at]);
+                let rows: Vec<&str> = table.lines().collect();
+                let same = |row: &&str| row.starts_with("AB12\tAB12\t100.000\t");
+                assert!(rows.len() == 2 && rows.iter().all(same), "{table}");
+            }
+            for other in ["0", "6 qseqid sseqid"] {
+                for formats in [[(other, true), ("5", false)], [("5", false), (other, true)]] {
+                    assert_formats_as_alone(argv, &formats);
+                }
+            }
+        });
     }
 }
 

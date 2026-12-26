@@ -168,6 +168,8 @@ fn a_record_find_holds_the_queries_that_find_the_record_as_it_does() {
         }
     );
     assert!(!weak_match_holds(&id("pir|AB12|"), &id("pir||AB12")));
+    assert!(weak_match_may_hold(&id("pir|AB12|"), &id("pir||AB12")));
+    assert!(!weak_match_may_hold(&id("pir|AB12|"), &id("pir||AB13")));
     assert!(one("pir||AB12").finds_as(&packed, find));
     assert!(!one("pir||AB13").finds_as(&packed, find));
 }

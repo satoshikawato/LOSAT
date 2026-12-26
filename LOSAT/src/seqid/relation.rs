@@ -460,6 +460,13 @@ pub(crate) fn weak_match_holds(reported: &ParsedSeqId, query: &ParsedSeqId) -> b
     weak_match_holds_with(reported, query, NameBlockers::Unknown)
 }
 
+/// Whether NCBI's weak match takes, or may take, the query's id `query` for the reported Seq-align
+/// id `reported`: [`weak_match_holds`], or the one lookup that it leaves unsure (a `pir` or `prf`
+/// accession alone that packs, by the name). `false` where NCBI surely does not take it.
+pub(crate) fn weak_match_may_hold(reported: &ParsedSeqId, query: &ParsedSeqId) -> bool {
+    weak_match_with(reported, query, NameBlockers::Unknown) != Some(false)
+}
+
 /// [`weak_match_holds`] of a lookup whose handles' unpacked accessions are `blockers`: a `pir` or
 /// `prf` accession alone that packs takes the name where the name's tree (`handle_tree` of
 /// `query`) holds no unpacked accession of its prefix.

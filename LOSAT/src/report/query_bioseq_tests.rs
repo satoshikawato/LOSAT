@@ -2385,7 +2385,11 @@ fn a_holder_is_written_where_every_report_writes_it_as_the_subject() {
             alone: false,
             split: false,
         }
-        .held_effect((&own, held), (program == Program::Blastp, false), found)
+        .held_effect(
+            (&own, held),
+            (program == Program::Blastp, false, true),
+            &|| found,
+        )
     };
     // BLASTN's default fields read the id alone (`gn3.mi2.b1.7`, `.mb.6`); BLASTP's read the
     // letters (`g3.mi2.b1.6`).
@@ -7102,7 +7106,7 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
         ),
         Ok((vec![4], Some(id("lcl|kco1")), None))
     );
-    // Several queries of a later batch found: as in the first batch, the find names the first
+    // Several queries of a later batch found: no query is numbered, the find names the first
     // query read that the scope finds as the record, and `check` refuses it.
     assert_eq!(
         resolve(
@@ -9289,7 +9293,7 @@ fn check_lets_an_earlier_batchs_query_through_where_it_is_the_sequences_own_reco
 // 2026-12-24): the first batch's query is the database sequence `gb|AAQ00009|`'s own record, the
 // second batch's `gb|AAQ00009.1|`, which the id matches weakly, reports the sequence. Outfmt 5's
 // scope of the run shows the first and a table's, of one batch, the second, which the first hides
-// in the run's index (`hides_a_query_of_the_batch`): the walk of both is the run's scope refusal
+// in the run's index (`hidden_find_of_the_batch`): the walk of both is the run's scope refusal
 // (`is_run_scope`), after which each scope's finds are noted apart; the walk of outfmt 5 alone
 // notes the first, a walk of the table the second, also where outfmt 5 has failed before (no
 // split, no `alone`). Two queries of the reporting batch are the better of them (`.2`).

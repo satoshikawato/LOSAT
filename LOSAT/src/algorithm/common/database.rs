@@ -6758,7 +6758,11 @@ impl<'d> ShownHolders<'d> {
         };
         let taxdb = self.db.taxdb_found();
         Ok(writers
-            .held_effect((subject, &bioseq.record), (self.protein(), taxdb), found)
+            .held_effect(
+                (subject, &bioseq.record),
+                (self.protein(), taxdb, true),
+                &|| found,
+            )
             .is_some())
     }
 

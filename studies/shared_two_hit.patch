@@ -1,0 +1,639 @@
+diff --git a/LOSAT/src/algorithm/blastp/blast_engine.rs b/LOSAT/src/algorithm/blastp/blast_engine.rs
+index 767898f..d542f3f 100644
+--- a/LOSAT/src/algorithm/blastp/blast_engine.rs
++++ b/LOSAT/src/algorithm/blastp/blast_engine.rs
+@@ -90,6 +90,7 @@ pub(super) use redo_run::{sw_batch_failed, sw_endless, SwErrorText};
+ // The kernel of one subject (`BlastpPrelimKernel::search_subject`): its scan and ungapped
+ // extensions, then its gapped half, from the subject's letters to its HSP lists.
+ mod prelim_kernel;
++mod shared_two;
+ // The preliminary stage of a call after its kernel (`run_call`): the choice of the pool and the
+ // call's branch (RPS-BLAST, PSSM, query blocks, a database's blocks, a subject set); the close of
+ // its stream and the sort of its preliminary lists.
+@@ -295,6 +296,7 @@ struct BlastpPrelimValues<'a> {
+ }
+ 
+ struct BlastpSubjectScratch {
++    shared_work: shared_two::Work,
+     offset_pairs: Vec<OffsetPair>,
+     diag_array: Vec<DiagStruct>,
+     diag_offset: i32,
+@@ -517,6 +519,7 @@ fn print_blastp_timing(timing: &BlastpTiming, total_start: Option<Instant>) {
+ impl BlastpSubjectScratch {
+     fn new(offset_array_size: i32, diag_array_size: i32, window: i32, query_span: i32) -> Self {
+         Self {
++            shared_work: shared_two::Work::default(),
+             offset_pairs: vec![
+                 OffsetPair::default();
+                 usize::try_from(offset_array_size)
+@@ -13601,7 +13604,30 @@ fn search_call<'a>(
+     // calls it with the subject's preliminary statistics `values` (`prelim_run::
+     // run_preliminary_with`), alone or inside the masked kernels (`db_masked.rs`).
+     let tree_without_end = std::sync::atomic::AtomicBool::new(false);
++    let shared = shared_two::prepare(
++        &args,
++        &contexts,
++        &lookup,
++        database,
++        x_blocks.is_some() || query_chunk,
++    );
++    let mut lookup = lookup;
++    if shared.is_some() && std::env::var_os("LOSAT_TH_V1").is_none() {
++        match &mut lookup {
++            BlastpRuntimeLookup::Aa(t) => {
++                t.backbone = Vec::new().into();
++                t.overflow = Vec::new().into();
++            }
++            BlastpRuntimeLookup::Aa16(t) => {
++                t.backbone = Vec::new().into();
++                t.overflow = Vec::new().into();
++            }
++            _ => unreachable!(),
++        }
++    }
+     let kernel = prelim_kernel::BlastpPrelimKernel {
++        shared: shared.as_ref(),
++        th_trace: std::env::var_os("LOSAT_TH_TRACE").is_some(),
+         args: &args,
+         query_ids: &query_ids,
+         contexts: &contexts,
+@@ -13722,6 +13748,7 @@ fn search_call<'a>(
+             outputs,
+         )?,
+     };
++    drop(shared);
+     if tree_without_end.load(std::sync::atomic::Ordering::Relaxed) {
+         anyhow::bail!("BLASTP: an interval tree insertion of a whole subject never ends");
+     }
+diff --git a/LOSAT/src/algorithm/blastp/blast_engine/prelim_kernel.rs b/LOSAT/src/algorithm/blastp/blast_engine/prelim_kernel.rs
+index 40526a9..b2da079 100644
+--- a/LOSAT/src/algorithm/blastp/blast_engine/prelim_kernel.rs
++++ b/LOSAT/src/algorithm/blastp/blast_engine/prelim_kernel.rs
+@@ -70,6 +70,8 @@ use crate::utils::call_boundary::out_of_line;
+ /// did in the closure. `run_call` makes it once, before the kernel's callers `process_subject` and
+ /// `process_own_subject`.
+ pub(super) struct BlastpPrelimKernel<'a> {
++    pub(super) th_trace: bool,
++    pub(super) shared: Option<&'a super::shared_two::Plan>,
+     // The call's options and its queries.
+     pub(super) args: &'a ResolvedBlastpArgs,
+     pub(super) query_ids: &'a Vec<Arc<[u8]>>,
+@@ -301,6 +303,9 @@ impl BlastpPrelimKernel<'_> {
+                     // offset less the distance in unsigned arithmetic: a distance past the
+                     // query's start (an entry of an earlier hard chunk of the sequence, series NP,
+                     // M4b-3b) passes it.
++                    if self.th_trace {
++                        eprintln!("THC {s_idx} {subject_offset} {query_offset} {last_hit} {diff} {}",diag_entry.raw_bits());
++                    }
+                     let (ctx_idx, frame_base) = x_context_table
+                         .get_with_start(query_offset)
+                         .unwrap_or_else(|| {
+@@ -313,6 +318,7 @@ impl BlastpPrelimKernel<'_> {
+                         });
+                     if (query_offset.wrapping_sub(diff) as u32) < frame_base as u32 {
+                         diag_entry.set_last_hit(subject_offset + subject_diag_offset);
++                        if self.th_trace { eprintln!("THB {}",diag_entry.raw_bits()); }
+                         return;
+                     }
+                     let x_drop = x_dropoff_per_context[ctx_idx];
+@@ -346,6 +352,10 @@ impl BlastpPrelimKernel<'_> {
+                             ungapped_hit.ungapped_data.score,
+                         );
+                     }
++                    if self.th_trace {
++                        let v=&ungapped_hit.ungapped_data;
++                        eprintln!("THE {} {} {} {} {} {}",v.q_start,v.s_start,v.length,v.score,ungapped_hit.right_extend,ungapped_hit.s_last_off);
++                    }
+                     if ungapped_hit.right_extend {
+                         diag_entry.set_flag(1);
+                         diag_entry.set_last_hit(
+@@ -354,6 +364,7 @@ impl BlastpPrelimKernel<'_> {
+                     } else {
+                         diag_entry.set_last_hit(subject_offset + subject_diag_offset);
+                     }
++                    if self.th_trace {eprintln!("THD {}",diag_entry.raw_bits());}
+                 }
+             };
+         }
+@@ -471,6 +482,9 @@ impl BlastpPrelimKernel<'_> {
+                  diag_entry: &mut DiagStruct| {
+                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:560,566-573
+                     // (as in the closure above, the unsigned test included)
++                    if self.th_trace {
++                        eprintln!("THC {s_idx} {subject_offset} {query_offset} {last_hit} {diff} {}",diag_entry.raw_bits());
++                    }
+                     let (ctx_idx, frame_base) = x_context_table
+                         .get_with_start(query_offset)
+                         .unwrap_or_else(|| {
+@@ -483,6 +497,7 @@ impl BlastpPrelimKernel<'_> {
+                         });
+                     if (query_offset.wrapping_sub(diff) as u32) < frame_base as u32 {
+                         diag_entry.set_last_hit(subject_offset + subject_diag_offset);
++                        if self.th_trace { eprintln!("THB {}",diag_entry.raw_bits()); }
+                         return;
+                     }
+                     let x_drop = x_dropoff_per_context[ctx_idx];
+@@ -522,6 +537,10 @@ impl BlastpPrelimKernel<'_> {
+                             ungapped_hit.ungapped_data.score,
+                         );
+                     }
++                    if self.th_trace {
++                        let v=&ungapped_hit.ungapped_data;
++                        eprintln!("THE {} {} {} {} {} {}",v.q_start,v.s_start,v.length,v.score,ungapped_hit.right_extend,ungapped_hit.s_last_off);
++                    }
+                     if ungapped_hit.right_extend {
+                         diag_entry.set_flag(1);
+                         diag_entry.set_last_hit(
+@@ -530,6 +549,7 @@ impl BlastpPrelimKernel<'_> {
+                     } else {
+                         diag_entry.set_last_hit(subject_offset + subject_diag_offset);
+                     }
++                    if self.th_trace {eprintln!("THD {}",diag_entry.raw_bits());}
+                 }
+             };
+         }
+@@ -742,6 +762,29 @@ impl BlastpPrelimKernel<'_> {
+                     word_size,
+                     x_candidate,
+                 );
++            } else if let Some(plan) = self.shared {
++                if let Some((sent_query, sent_subject, _)) = x_sent16 {
++                    plan.scan(
++                        &mut scratch.shared_work,
++                        subject_raw,
++                        subject_diag_offset,
++                        x_candidate_sent!(sent_query, sent_subject),
++                    );
++                } else if let Some((sent_query, sent_subject, _)) = x_sent {
++                    plan.scan(
++                        &mut scratch.shared_work,
++                        subject_raw,
++                        subject_diag_offset,
++                        x_candidate_sent!(sent_query, sent_subject),
++                    );
++                } else {
++                    plan.scan(
++                        &mut scratch.shared_work,
++                        subject_raw,
++                        subject_diag_offset,
++                        x_candidate,
++                    );
++                }
+             } else if let Some((sent_query, sent_subject, aa_lookup)) = x_sent16 {
+                 blastp::x_seed_fused::x_scan_two_hit(
+                     aa_lookup,
+diff --git a/LOSAT/src/algorithm/blastp/blast_engine/shared_two.rs b/LOSAT/src/algorithm/blastp/blast_engine/shared_two.rs
+new file mode 100644
+index 0000000..7fc6d6e
+--- /dev/null
++++ b/LOSAT/src/algorithm/blastp/blast_engine/shared_two.rs
+@@ -0,0 +1,449 @@
++//! Optional sharing for standard BLASTP. Retain the order of each real lookup
++//! cell by packing only consecutive increasing runs at a single local offset.
++//! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:502-606
++//! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:46-65
++use super::{database::BlastpDatabase, BlastpRuntimeLookup};
++use crate::algorithm::blastp::args::{BlastpApp, BlastpSegSpec, ResolvedBlastpArgs};
++use crate::algorithm::common::diag_entry::{x_test_hit, DiagStruct};
++use crate::algorithm::tblastx::lookup::{BlastAaLookupTable, QueryContext, XCell, XHit};
++use crate::config::ScoringMatrix;
++use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
++use std::time::Instant;
++
++#[derive(Clone, Copy, Default)]
++struct Pack {
++    base: u32,
++    bits: u32,
++}
++struct Table {
++    starts: Vec<u32>,
++    hits: Vec<Pack>,
++    stride: usize,
++    groups: usize,
++}
++pub(super) struct Plan {
++    table: Table,
++    stats: bool,
++    v1: bool,
++    counts: [AtomicU64; 8],
++}
++impl Drop for Plan {
++    fn drop(&mut self) {
++        if self.stats {
++            let v = self.counts.each_ref().map(|x| x.load(Relaxed));
++            eprintln!("THSTAT subjects={} aa={} rows={} visits={} split={} calls={} callback_ns={} adv={}",v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7]);
++        }
++    }
++}
++fn word(w: &[u8]) -> usize {
++    ((w[0] as usize) << 10 | (w[1] as usize) << 5 | w[2] as usize) & 32767
++}
++fn eligible(a: &ResolvedBlastpArgs, q: &[QueryContext]) -> bool {
++    a.app == BlastpApp::Blastp
++        && a.task == "blastp"
++        && a.word_size == 3
++        && a.window_size == 40
++        && a.threshold == 11.0
++        && a.scoring.matrix == ScoringMatrix::Blosum62
++        && !a.lcase_masking
++        && a.db_mask.is_none()
++        && a.db_mask_resolved.is_none()
++        && matches!(a.seg, BlastpSegSpec::No)
++        && a.db.is_some()
++        && (2..=8192).contains(&q.len())
++        && (10..=2048).contains(&q[0].aa_len)
++        && q.iter().enumerate().all(|(i, c)| {
++            c.aa_len == q[0].aa_len
++                && c.frame_base as usize == i * (c.aa_len + 1)
++                && c.is_valid
++                && c.aa_seq.len() == c.aa_len + 2
++                && c.aa_seq[1..=c.aa_len]
++                    .iter()
++                    .all(|&b| matches!(b, 1 | 3..=20 | 22))
++        })
++}
++#[inline]
++fn fold<K: XCell>(
++    tab: &BlastAaLookupTable<K>,
++    key: usize,
++    stride: usize,
++    mut put: impl FnMut(Pack),
++) {
++    let mut p = Pack::default();
++    if let Some(cell) = tab.backbone.get(key) {
++        for &h in cell.hits(&tab.overflow) {
++            let q = h.q() as usize;
++            let lane = (q / stride) & 31;
++            let base = (q - lane * stride) as u32;
++            let bit = 1_u32 << lane;
++            if p.bits != 0 && (p.base != base || p.bits >= bit) {
++                put(p);
++                p.bits = 0;
++            }
++            p.base = base;
++            p.bits |= bit;
++        }
++    }
++    if p.bits != 0 {
++        put(p)
++    }
++}
++fn build<K: XCell>(
++    tab: &BlastAaLookupTable<K>,
++    stride: usize,
++    n: usize,
++    db: &BlastpDatabase,
++    auto: bool,
++) -> Option<Table> {
++    if tab.charsize != 5 || tab.mask != 32767 || tab.word_length != 3 || tab.query_length <= 0 {
++        return None;
++    }
++    let groups = n.div_ceil(32);
++    // Sample at most 16 DB records. No trial searches in the selector.
++    if auto {
++        if n < 16 || groups * stride > 65536 {
++            return None;
++        }
++        let mut freq = vec![0_u16; 32768];
++        let mut sampled = 0;
++        for i in 0..(db.num_sequences() / 2).min(16) {
++            let seq = db.seqdb().read_protein_search_sequence(i).ok()?;
++            for w in seq.protein(0).windows(3).take(8192 - sampled) {
++                freq[word(w)] += 1;
++                sampled += 1;
++            }
++            if sampled >= 8192 {
++                break;
++            }
++        }
++        let (mut flat, mut shared, mut partial) = (0_u64, 0_u64, 0_u64);
++        for (key, &count) in freq.iter().enumerate().filter(|&(_, c)| *c > 0) {
++            fold(tab, key, stride, |p| {
++                flat += p.bits.count_ones() as u64 * count as u64;
++                shared += count as u64;
++                if p.bits != u32::MAX {
++                    partial += count as u64
++                }
++            });
++        }
++        let ratio = flat as f64 / shared.max(1) as f64;
++        let frac = partial as f64 / shared.max(1) as f64;
++        eprintln!("THP n={n} words={sampled} ratio={ratio:.4} partial={frac:.4}");
++        if ratio < 12.0 || frac > 0.9 {
++            return None;
++        }
++    }
++    let mut starts = Vec::with_capacity(32769);
++    let mut hits = Vec::new();
++    for key in 0..32768 {
++        starts.push(hits.len() as u32);
++        fold(tab, key, stride, |p| hits.push(p));
++        if hits.len() > 16_777_216 {
++            return None;
++        }
++    }
++    starts.push(hits.len() as u32);
++    Some(Table {
++        starts,
++        hits,
++        stride,
++        groups,
++    })
++}
++pub(super) fn prepare(
++    args: &ResolvedBlastpArgs,
++    q: &[QueryContext],
++    lookup: &BlastpRuntimeLookup,
++    db: Option<&BlastpDatabase>,
++    skip: bool,
++) -> Option<Plan> {
++    if skip {
++        return None;
++    }
++    let mode = std::env::var("LOSAT_TWO_HIT").unwrap_or_default();
++    let stats = std::env::var_os("LOSAT_TH_STATS").is_some();
++    if mode != "force" && mode != "auto" {
++        if stats {
++            eprintln!("TH off n={}", q.len())
++        }
++        return None;
++    }
++    let start = Instant::now();
++    let auto = mode == "auto";
++    let table = if let Some(d) = db.filter(|_| eligible(args, q)) {
++        match lookup {
++            BlastpRuntimeLookup::Aa(t) => build(t, q[0].aa_len + 1, q.len(), d, auto),
++            BlastpRuntimeLookup::Aa16(t) => build(t, q[0].aa_len + 1, q.len(), d, auto),
++            _ => None,
++        }
++    } else {
++        None
++    };
++    eprintln!(
++        "TH {} n={} rows={} build_us={}",
++        if table.is_some() {
++            "shared"
++        } else {
++            "fallback"
++        },
++        q.len(),
++        table.as_ref().map_or(0, |t| t.hits.len()),
++        start.elapsed().as_micros()
++    );
++    table.map(|table| Plan {
++        table,
++        stats,
++        v1: std::env::var_os("LOSAT_TH_V1").is_some(),
++        counts: Default::default(),
++    })
++}
++
++#[derive(Default, Copy, Clone)]
++struct Part {
++    bits: u32,
++    state: DiagStruct,
++}
++#[derive(Default)]
++pub(super) struct Work {
++    epochs: Vec<i32>,
++    slots: Vec<Vec<Part>>,
++}
++impl Work {
++    // For q=j*stride+u, d=(u-s) mod stride, and k=(s+d-u)/stride,
++    // q-s = (j-k)*stride+d. As k increases by one the same diagonal
++    // belongs to lane j+1, including the carry into the next group.
++    // Retain even candidates rejected by the subsequent context check.
++    #[inline]
++    fn row(&mut self, d: usize, k: i32, groups: usize, s: i32) -> &mut [Vec<Part>] {
++        let row = &mut self.slots[d * groups..(d + 1) * groups];
++        let prev = self.epochs[d];
++        if k != prev {
++            self.epochs[d] = k;
++            if prev < 0 || k - prev >= 32 * groups as i32 {
++                for bucket in row.iter_mut() {
++                    bucket.clear()
++                }
++            } else {
++                for _ in prev..k {
++                    let mut carry = None;
++                    for bucket in row.iter_mut() {
++                        let old = carry.take();
++                        bucket.retain_mut(|part| {
++                            if s - part.state.last_hit() >= 40 {
++                                return false;
++                            }
++                            if part.bits >> 31 != 0 {
++                                carry = Some(Part {
++                                    bits: 1,
++                                    state: part.state,
++                                })
++                            }
++                            part.bits <<= 1;
++                            part.bits != 0
++                        });
++                        if let Some(part) = old {
++                            merge(bucket, part)
++                        }
++                    }
++                }
++            }
++        }
++        row
++    }
++}
++#[inline(always)]
++fn merge(bucket: &mut Vec<Part>, p: Part) {
++    if let Some(part) = bucket.iter_mut().find(|v| v.state == p.state) {
++        part.bits |= p.bits
++    } else {
++        bucket.push(p)
++    }
++}
++impl Plan {
++    pub(super) fn scan(
++        &self,
++        work: &mut Work,
++        seq: &[u8],
++        offset: i32,
++        mut call: impl FnMut(i32, i32, i32, i32, &mut DiagStruct),
++    ) {
++        if self.v1 {
++            self.run::<false, false>(work, seq, offset, &mut call)
++        } else if self.stats {
++            self.run::<true, true>(work, seq, offset, &mut call)
++        } else {
++            self.run::<false, true>(work, seq, offset, &mut call)
++        }
++    }
++    #[inline(never)]
++    fn run<const STATS: bool, const FAST: bool>(
++        &self,
++        work: &mut Work,
++        seq: &[u8],
++        offset: i32,
++        call: &mut impl FnMut(i32, i32, i32, i32, &mut DiagStruct),
++    ) {
++        let Table {
++            starts,
++            hits,
++            stride,
++            groups,
++        } = &self.table;
++        let (stride, groups) = (*stride, *groups);
++        work.epochs.resize(stride, -1);
++        work.epochs.fill(-1);
++        work.slots.resize_with(stride * groups, Vec::new);
++        let mut totals = [1, seq.len() as u64, 0, 0, 0, 0, 0, 0];
++        let mut before = [DiagStruct::default(); 32];
++        for (s, w) in seq.windows(3).enumerate() {
++            let key = word(w);
++            let slice = &hits[starts[key] as usize..starts[key + 1] as usize];
++            if slice.is_empty() {
++                continue;
++            }
++            let phase = s % stride;
++            let cycle = s / stride;
++            let now = offset + s as i32;
++            for p in slice {
++                let group = p.base as usize / (stride * 32);
++                let u = p.base as usize - group * stride * 32;
++                let borrow = usize::from(u < phase);
++                let d = u + stride * borrow - phase;
++                let k = (cycle + borrow) as i32;
++                if STATS {
++                    totals[2] += 1;
++                    totals[3] += p.bits.count_ones() as u64;
++                    totals[7] += u64::from(work.epochs[d] != k)
++                }
++                let bucket = &mut work.row(d, k, groups, now)[group];
++                // V2: replace expired singleton partitions directly. In the
++                // common no-divergence case never build a per-lane input list.
++                if FAST && bucket.len() <= 1 {
++                    if bucket.is_empty() || now - bucket[0].state.last_hit() >= 40 {
++                        let mut state = DiagStruct::default();
++                        state.set_last_hit(now);
++                        let new = Part {
++                            bits: p.bits,
++                            state,
++                        };
++                        if bucket.is_empty() {
++                            bucket.push(new)
++                        } else {
++                            bucket[0] = new
++                        }
++                        continue;
++                    }
++                    if bucket[0].bits == p.bits {
++                        let old = bucket[0].state;
++                        let Some((last, diff)) =
++                            x_test_hit(&mut bucket[0].state, s as i32, offset, 40, 3)
++                        else {
++                            continue;
++                        };
++                        bucket.clear();
++                        let mut m = p.bits;
++                        let mut common = Part::default();
++                        while m != 0 {
++                            let lane = m.trailing_zeros() as usize;
++                            m &= m - 1;
++                            let mut state = old;
++                            let tick = STATS.then(Instant::now);
++                            call(
++                                (p.base as usize + stride * lane) as i32,
++                                s as i32,
++                                last,
++                                diff,
++                                &mut state,
++                            );
++                            if let Some(t) = tick {
++                                totals[5] += 1;
++                                totals[6] += t.elapsed().as_nanos() as u64
++                            }
++                            if common.bits == 0 || common.state == state {
++                                common.state = state;
++                                common.bits |= 1 << lane
++                            } else {
++                                merge(
++                                    bucket,
++                                    Part {
++                                        bits: 1 << lane,
++                                        state,
++                                    },
++                                )
++                            }
++                        }
++                        bucket.push(common);
++                        continue;
++                    }
++                }
++                let mut fresh = p.bits;
++                let mut fire = 0;
++                let mut splits = 0;
++                let mut reset = 0;
++                bucket.retain_mut(|part| {
++                    if now - part.state.last_hit() >= 40 {
++                        return false;
++                    }
++                    let overlap = part.bits & fresh;
++                    if overlap != 0 {
++                        fresh &= !overlap;
++                        splits += 1;
++                        let mut test = part.state;
++                        if x_test_hit(&mut test, s as i32, offset, 40, 3).is_some() {
++                            fire |= overlap;
++                            let mut m = overlap;
++                            while m != 0 {
++                                before[m.trailing_zeros() as usize] = part.state;
++                                m &= m - 1
++                            }
++                            part.bits &= !overlap;
++                        } else if test != part.state {
++                            part.bits &= !overlap;
++                            reset |= overlap;
++                        }
++                    }
++                    part.bits != 0
++                });
++                if STATS && splits + u32::from(fresh != 0) > 1 {
++                    totals[4] += 1
++                }
++                fresh |= reset;
++                if fresh != 0 {
++                    let mut state = DiagStruct::default();
++                    state.set_last_hit(now);
++                    merge(bucket, Part { bits: fresh, state })
++                }
++                while fire != 0 {
++                    let lane = fire.trailing_zeros() as usize;
++                    fire &= fire - 1;
++                    let mut state = before[lane];
++                    let last = state.last_hit() - offset;
++                    let tick = STATS.then(Instant::now);
++                    call(
++                        (p.base as usize + stride * lane) as i32,
++                        s as i32,
++                        last,
++                        s as i32 - last,
++                        &mut state,
++                    );
++                    if let Some(t) = tick {
++                        totals[5] += 1;
++                        totals[6] += t.elapsed().as_nanos() as u64
++                    }
++                    merge(
++                        bucket,
++                        Part {
++                            bits: 1 << lane,
++                            state,
++                        },
++                    );
++                }
++            }
++        }
++        if STATS {
++            for (c, v) in self.counts.iter().zip(totals) {
++                c.fetch_add(v, Relaxed);
++            }
++        }
++    }
++}

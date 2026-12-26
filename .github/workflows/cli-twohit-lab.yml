@@ -1,0 +1,89 @@
+name: Two-hit CLI controlled measurement
+on:
+  push:
+    branches: [codex/twohit-cli-ffe0b454]
+permissions:
+  contents: read
+env:
+  RUST_MIN_STACK: '8388608'
+  MALLOC_ARENA_MAX: '2'
+  NCBI_DONT_USE_NCBIRC: '1'
+  NCBI_DONT_USE_LOCAL_CONFIG: '1'
+  BLAST_USAGE_REPORT: 'false'
+  CARGO_PROFILE_RELEASE_LTO: 'off'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '256'
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 36
+    strategy:
+      matrix:
+        version: [dev,trial]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            LOSAT/src
+            LOSAT/build
+            LOSAT/tests/fasta
+            LOSAT/tests/fixtures/wording
+            LOSAT/examples
+            studies
+      - run: |
+          mkdir -p bin
+          rustup toolchain install 1.92.0 --profile minimal
+          rustup default 1.92.0
+          rustc -Vv
+          if [ "${{ matrix.version }}" = trial ]; then git apply studies/shared_two_hit.patch; python3 studies/driver.py .; fi
+          cd LOSAT
+          cargo build --release --locked --bin losat
+          cp target/release/losat ../bin/${{ matrix.version }}
+          sha256sum ../bin/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.version }}
+          path: bin/
+          retention-days: 2
+  measure:
+    runs-on: ubuntu-22.04
+    needs: build
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        run: [ram,quick,grid-near-32-80-5,grid-near-128-12-5,grid-diverse-32-80-3,grid-near-1024-80-1,grid-near-128-80-3,grid-near-1024-12-3,grid-diverse-128-12-3,grid-diverse-1024-12-1]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            LOSAT/tests/fasta
+            studies
+      - uses: actions/download-artifact@v4
+        with:
+          name: dev
+          path: bin
+      - uses: actions/download-artifact@v4
+        with:
+          name: trial
+          path: bin
+          path: bin
+      - run: |
+          chmod +x bin/dev bin/trial
+          sha256sum bin/*
+          lscpu
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ncbi-blast+ python3-numpy
+          makeblastdb -version
+          python3 studies/additional.py ${{ matrix.run }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: report-${{ matrix.run }}
+          path: |
+            evidence/
+            data/*.json
+          retention-days: 3

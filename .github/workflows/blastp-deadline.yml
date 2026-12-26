@@ -1,0 +1,45 @@
+name: BLASTP deadline experiment
+on:
+  push:
+    branches: ['codex/blastp-deadline-88b8b330']
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "32"
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+  RUST_MIN_STACK: "8388608"
+  NCBI_DONT_USE_NCBIRC: "1"
+  NCBI_DONT_USE_LOCAL_CONFIG: "1"
+  BLAST_USAGE_REPORT: "false"
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 210
+    strategy:
+      fail-fast: false
+      matrix:
+        case: ['main large', mixed, 'tune800 tune2000 real previous']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            LOSAT/tests/fasta
+            scripts
+      - run: |
+          lscpu
+          cat /sys/fs/cgroup/cpu.max || true
+          f=ncbi-blast-2.17.0+-x64-linux.tar.gz
+          curl --retry 3 -fsSL "https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/2.17.0/$f" -o "$f"
+          echo "3888112d8207831aa47371d93583c601f058f88b5db22dc782438b039a3a411b  $f" | sha256sum -c -
+          tar xzf "$f" ncbi-blast-2.17.0+/bin/blastp ncbi-blast-2.17.0+/bin/{makeblastdb,segmasker,blastdbcmd}
+          export NCBI_BIN="$PWD/ncbi-blast-2.17.0+/bin"
+          export PATH="$NCBI_BIN:$PATH"
+          python3 -u scripts/dead_reference.py ${{ matrix.case }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-${{ matrix.case }}
+          path: results/
+          retention-days: 14

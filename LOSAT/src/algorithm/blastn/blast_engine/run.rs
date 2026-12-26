@@ -3147,7 +3147,8 @@ const X_HIT_AHEAD: usize = 16;
 /// scan of a table laid out as packed CSR tests each word once, in the head's presence bits, when
 /// those fit the second-level cache (4^11 cells or fewer); a larger head keeps the small presence
 /// vector in front. The words it keeps are the words with hits either way (the presence vector
-/// only skips words without hits). It changes no value.
+/// only skips words without hits). It changes no value. The serial scan asks it only while
+/// `LOSAT_X_BNSCANTILE` is `0` (`x_bn_scan_tile`); the strip scan of `x_pair_seed` always.
 fn x_bn_pv_once(head: &x_dc_csr::XPacked<'_>) -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let on = *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNPVONCE"));
@@ -3167,6 +3168,21 @@ pub(super) fn x_bn_ext_first() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNEXTFIRST"))
 }
 
+/// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNSCANTILE, in the strict set: on unless it is `0`)
+/// the serial scan of a contiguous table laid out as packed CSR (`two_stage_scan`) tests each word
+/// in the head's bits with one branch per tile of words (`two_stage_scan::x_scan_tiled`): the word's
+/// bit is shifted into the tile's mask, so the reads of the bits of the words that follow (a random
+/// read of a 4 MiB head for 4^12 cells) go on while it is out. The words, their order, runs and
+/// every value are the same. `packed`: the table's head is packed (`x_reach!` marks the packed
+/// heads' scans, own side, and the scans of other heads and of tables with chains, reference side).
+pub(super) fn x_bn_scan_tile(packed: bool) -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let on = *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNSCANTILE"));
+    if on {
+        crate::utils::xreach::x_reach!("LOSAT_X_BNSCANTILE", packed);
+    }
+    on && packed
+}
 /// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNTBRANGE) the traceback of a database search decodes
 /// a sequence of at least `x_tb_range_min` bases that is not damaged (its ambiguity runs' offsets
 /// do not decrease and its ambiguity data are not shorter than their count) in the ranges of its
@@ -5185,7 +5201,7 @@ struct BlastnReportInputs<'a> {
     /// EXPERIMENT (LOSAT_X_PAIRWISEPAR): the pool that formats the outfmt 0 rows and text
     /// (`report::x_pairwise_par`); `None`: the serial writer.
     x_pairwise_pool: Option<&'a crate::utils::threading::SearchPool<'a>>,
-    /// EXPERIMENT (LOSAT_X_BNTABPAR): the pool that formats the outfmt 6 / 7 rows
+    /// EXPERIMENT (LOSAT_X_BNTABPAR): the pool that formats the tabular rows
     /// (`algorithm::blastn::x_tab_par`); `None`: the serial writer.
     x_tab_pool: Option<&'a crate::utils::threading::SearchPool<'a>>,
     /// `-out`: the base of the side files of outfmt 13 and 14 and of the names their master
@@ -6441,7 +6457,7 @@ fn write_custom_tabular(
     warnings: Option<&mut crate::report::query_warnings::QueryWarnings<'_>>,
     probe: Option<&mut FormatProbe<'_>>,
 ) -> Result<()> {
-    use super::super::tabular::{write_blastn_tabular, BlastnTabular};
+    use super::super::tabular::BlastnTabular;
     use crate::algorithm::common::tabular::TabularSubjects;
     let needs = spec.needs();
     let record_length = |s_idx: usize| {
@@ -6575,7 +6591,14 @@ fn write_custom_tabular(
         app: report.app,
         names: names.as_ref(),
     };
-    write_blastn_tabular(&tab, hit_lists, writer, warnings, probe)
+    super::super::x_tab_par::write_tabular(
+        report.x_tab_pool,
+        &tab,
+        hit_lists,
+        writer,
+        warnings,
+        probe,
+    )
 }
 
 /// `settings` are the NCBI application settings that LOSAT reproduces

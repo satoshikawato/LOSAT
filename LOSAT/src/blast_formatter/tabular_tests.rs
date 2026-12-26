@@ -3084,7 +3084,7 @@ fn a_further_id_of_a_hit_is_asked_of_the_loaded_sequences() {
             lookups.rows.push(entry);
         }
         match lookups
-            .loaded_subject(&scope, &Subjects::default(), &seq_id(asked), true)
+            .loaded_subject(&scope, &Subjects::default(), &seq_id(asked), None, true)
             .unwrap()
         {
             Some(LoadedSubject::From(LoadedFrom::Row(at))) => Some(at),
@@ -3138,6 +3138,102 @@ fn a_further_id_of_a_hit_is_asked_of_the_found_subject_bioseqs() {
         assert_eq!(found(&[2, 1], "gb|AB000013.2|"), Some(1));
         assert_eq!(found(&[], bare), None);
     });
+}
+
+/// Review 15 of PR #2182, M2: of several loaded sequences that a name alone matches the last
+/// loaded (rows `d75_nna2_5_np`, `d75_nnb2_5_np`, `d75_nnd_5_np`); an id that one holds itself
+/// and an accession without a version are not asked so.
+#[test]
+fn a_name_that_several_loaded_sequences_match_takes_the_last_loaded() {
+    let loaders = LoaderRun::default();
+    let scope = ScopeBioseqs::new(&[], &[], ScopeIndex::default(), &loaders, false);
+    let last = |loads: &[&str], asked: &str| {
+        let mut lookups = QueryLookups::new();
+        for (at, &text) in loads.iter().enumerate() {
+            let entry = QueryEntry::unresolved(&seq_id(text), false, None);
+            let sequence = ScopeSequence::Bioseq(at);
+            lookups.load(&[seq_id(text)], sequence, LoadedFrom::Row(at));
+            lookups.rows.push(entry);
+        }
+        match lookups
+            .last_of_several(&scope, &[], &seq_id(asked))
+            .unwrap()
+        {
+            Some(LoadedFrom::Row(at)) => Some(at),
+            None => None,
+            Some(_) => unreachable!("only rows are loaded"),
+        }
+    };
+    let (a, b) = ("gb|AB000013.1|LOCN", "gb|AB000014.1|LOCN");
+    assert_eq!(last(&[a, b], "gb||LOCN"), Some(1));
+    assert_eq!(last(&[a, b, "gb|AB000099.1|"], "gb||LOCN"), Some(1));
+    assert_eq!(last(&[a], "gb||LOCN"), None);
+    assert_eq!(last(&["gb||LOCN", b], "gb||LOCN"), None);
+    assert_eq!(
+        last(&["gb|AB000013.1|", "gb|AB000013.2|"], "gb|AB000013|"),
+        None
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
+/// Review 15 of PR #2182, H1: the title of a line of the description table is that of the first
+/// added of the loaded Bioseqs of the display id, whose first answer stays (rows `d75_two2_0`,
+/// `d75_abc_0`, `d75_ttb_0`, `d75_tte_0`); a protein, and an order that is not modelled, only
+/// where nothing depends on them.
+#[test]
+fn a_display_id_finds_the_first_added_of_the_loaded_bioseqs() {
+    let shared = "genbank { accession \"AB000013\", version 2 }";
+    let texts = |molecule: &str, data: &str| {
+        ["one", "two", "three"].map(|name| {
+            format!(
+                "seq {{ id {{ local str \"{name}\", {shared} }}, inst {{ repr raw, mol \
+                 {molecule}, length 4, seq-data {data} \"ACGT\" }} }}"
+            )
+        })
+    };
+    // The answers for the reads `reads` in turn, the Bioseqs `before` loaded by the prefetch.
+    let answers = |seqs: &[String], before: &[usize], reads: &[usize], unordered: bool| {
+        let mut found = Vec::new();
+        with_bioseqs(seqs, |bioseqs| {
+            let ids = scope_index(bioseqs, |_, _, _| {});
+            let scope = ScopeBioseqs::new(&[], bioseqs, ids, &LoaderRun::default(), false);
+            let id = |at: usize| seq_id(["lcl|one", "lcl|two", "lcl|three"][at]);
+            let subjects = Subjects {
+                sources: (0..3).map(SubjectSource::Bioseq).collect(),
+                keys: before.iter().map(|&at| (id(at), at)).collect(),
+                ..Subjects::default()
+            };
+            let mut finds = DisplayFinds::of(&scope, &subjects, true, true).expect("shared ids");
+            if unordered {
+                finds.set_unordered(&scope, &subjects, std::iter::empty());
+            }
+            for &at in reads {
+                finds.read(&scope, &id(at), &subjects.sources[at]);
+                found.push(finds.described(&scope, &subjects.sources[at]).unwrap());
+            }
+        });
+        found
+    };
+    let by = |at| Described::By(BioseqKey::Subject(at));
+    let dna = texts("na", "iupacna");
+    assert_eq!(
+        answers(&dna, &[0, 1, 2], &[2, 1, 0], false),
+        [by(0), by(0), Described::Own]
+    );
+    // Loaded by the reads: the answer of the first line stays.
+    assert_eq!(
+        answers(&dna, &[], &[1, 0, 2], false),
+        [Described::Own, by(1), by(1)]
+    );
+    assert_eq!(answers(&dna, &[0, 1, 2], &[2], true), [by(0)]);
+    assert!(matches!(
+        answers(&dna, &[], &[2], true)[..],
+        [Described::Unsure(_)]
+    ));
+    assert_eq!(
+        answers(&texts("aa", "iupacaa"), &[0, 1, 2], &[2], false),
+        [Described::Unsure(vec![BioseqKey::Subject(0)])]
+    );
 }
 
 /// Review 14 of PR #2182, L1 and L2: a table that shows nothing of the subject takes an id that

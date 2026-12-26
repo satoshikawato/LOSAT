@@ -96,8 +96,7 @@ impl SeqDb {
             printed_num_seqs: _,
             printed_total_length: _,
             volume_set_length: _,
-            #[cfg(any(test, feature = "parallel"))]
-                included_length: _,
+            included_length: _,
             alias_totals: _,
             all_bits_shape: _,
             oid_list_set_up,

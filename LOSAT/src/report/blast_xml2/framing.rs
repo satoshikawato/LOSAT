@@ -388,9 +388,6 @@ pub struct Xml2Document<F: SideFiles = NoSideFiles> {
     pending: Vec<u8>,
     pending_made: MadeReport,
     has_pending: bool,
-    /// The empty buffer that the next report is made in (`report`, `take_room`), with the room of
-    /// a report made before (`keep_room`).
-    room: Vec<u8>,
     /// The held report (`delayed`) failed with this exception (`CaughtException`): NCBI makes it,
     /// and fails, when it writes it.
     pending_failure: Option<crate::ncbi_exception::NcbiException>,
@@ -573,7 +570,6 @@ impl<F: SideFiles> Xml2Document<F> {
             pending: Vec::new(),
             pending_made: MadeReport::default(),
             has_pending: false,
-            room: Vec::new(),
             pending_failure: None,
             held: HeldSearches::default(),
             pending_hits: Vec::new(),
@@ -616,13 +612,10 @@ impl<F: SideFiles> Xml2Document<F> {
     /// Hands one query's report (`x_PrintXML2Report`): appends to `out` what the framing writes
     /// before the report that this call writes (the document's start if it is not written yet,
     /// outfmt 15's separator `,\n` before every report but the first), then `make` formats the
-    /// query's report into an empty buffer, given where the report written now starts in `out`,
-    /// and the framing appends the report written now to `out`. The buffer is the document's room
-    /// or that of an empty `out`, whichever is larger: the report written last became the
-    /// output's buffer (`take_report`), so its room makes the next report. NCBI writes the
-    /// separator (`x_WriteXML2`, blast_format.cpp:2337-2342) before `s_FillBlastOutput` loads the
-    /// report's subjects, and writes the report after those loads: what they post comes between
-    /// the two.
+    /// query's report into `report`, given where the report written now starts in `out`, and the
+    /// framing appends that report to `out`; `report` is left empty. NCBI writes the separator
+    /// (`x_WriteXML2`, blast_format.cpp:2337-2342) before `s_FillBlastOutput` loads the report's
+    /// subjects, and writes the report after those loads: what they post comes between the two.
     /// The report is held (a `-subject` run's or an iterative program's, `reports_held`, the only
     /// ones made whole: a report that is not held is written in parts while it is made,
     /// `start_report_in_parts`) and the one held before it
@@ -632,6 +625,7 @@ impl<F: SideFiles> Xml2Document<F> {
     /// unchanged.
     pub fn report(
         &mut self,
+        report: &mut Vec<u8>,
         out: &mut Vec<u8>,
         make: impl FnOnce(usize, &mut Vec<u8>) -> Result<MadeReport>,
     ) -> Result<()> {
@@ -641,11 +635,6 @@ impl<F: SideFiles> Xml2Document<F> {
         );
         // NCBI makes the held report when this result arrives, before it accumulates this one.
         self.release_held()?;
-        // The caller wrote and emptied the output, whose buffer the report written last was made
-        // in: the next one is made there.
-        if out.is_empty() && out.capacity() > self.room.capacity() {
-            std::mem::swap(out, &mut self.room);
-        }
         self.prolog(out);
         // The held report is made now: its `Hit`s post here, where the writer did not hand the
         // model's texts of their loads (`arrive`).
@@ -662,6 +651,7 @@ impl<F: SideFiles> Xml2Document<F> {
                 self.has_pending = false;
                 self.pending.clear();
                 let made = std::mem::take(&mut self.pending_made);
+                report.clear();
                 return self.failed(made, exception, out.len());
             }
         }
@@ -669,16 +659,16 @@ impl<F: SideFiles> Xml2Document<F> {
         if self.has_pending {
             self.separator(out);
         }
-        let mut report = self.take_room();
+        report.clear();
         // A report that raised an exception that NCBI's report function catches
         // (`CaughtException`) is a failed report (`failed`), held as the others are; it made no
         // bytes and posted nothing of its stream.
-        let (mut made, failure) = match make(out.len(), &mut report) {
+        let (mut made, failure) = match make(out.len(), report) {
             Ok(made) => (made, None),
             Err(error) => match error.downcast::<crate::report::blast_xml::CaughtException>() {
                 Ok(caught) => (MadeReport::default(), Some(caught.0)),
                 Err(error) => {
-                    self.keep_room(report);
+                    report.clear();
                     return Err(error);
                 }
             },
@@ -686,38 +676,20 @@ impl<F: SideFiles> Xml2Document<F> {
         // The report just made is held; the one held before it is written now. (A `-subject`
         // run reads no database: a failed making cuts no loads, `DocumentPosts::cut`.)
         let had_pending = std::mem::replace(&mut self.has_pending, true);
-        std::mem::swap(&mut report, &mut self.pending);
-        // A held report keeps no more room than its own growth leaves (a buffer doubles), whatever
-        // the size of the report whose room it was made in.
-        self.pending.shrink_to(2 * self.pending.len());
+        std::mem::swap(report, &mut self.pending);
         std::mem::swap(&mut made, &mut self.pending_made);
         let failure = std::mem::replace(&mut self.pending_failure, failure);
-        let result = match failure {
-            _ if !had_pending => Ok(()),
-            Some(exception) => self.failed(made, exception, out.len()),
-            None => self.write(&mut report, made, out),
-        };
-        self.keep_room(report);
-        result
-    }
-
-    /// The empty buffer to make a report in (`room`), handed back by `keep_room`.
-    pub(super) fn take_room(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.room)
-    }
-
-    /// Keeps the buffer of a report written or not made, emptied, for the next report: the larger
-    /// of it and the one kept.
-    pub(super) fn keep_room(&mut self, mut buffer: Vec<u8>) {
-        if buffer.capacity() > self.room.capacity() {
-            buffer.clear();
-            self.room = buffer;
+        if !had_pending {
+            report.clear();
+            return Ok(());
         }
-    }
-
-    /// The capacity of the kept room (`BufferSizes`).
-    pub(super) fn room_size(&self) -> usize {
-        self.room.capacity()
+        if let Some(exception) = failure {
+            report.clear();
+            return self.failed(made, exception, out.len());
+        }
+        let result = self.write(report, made, out);
+        report.clear();
+        result
     }
 
     /// What the framing writes before a report that is not held and is written in parts while it
@@ -949,12 +921,10 @@ impl<F: SideFiles> Xml2Document<F> {
         let made = std::mem::take(&mut self.pending_made);
         self.prolog(out);
         self.separator(out);
-        let result = match self.pending_failure.take() {
-            Some(exception) => self.failed(made, exception, out.len()),
-            None => self.write(&mut pending, made, out),
-        };
-        self.keep_room(pending);
-        result
+        if let Some(exception) = self.pending_failure.take() {
+            return self.failed(made, exception, out.len());
+        }
+        self.write(&mut pending, made, out)
     }
 
     /// The held database report that its writer made where NCBI makes it (`StructuredXml::write_made`),

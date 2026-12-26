@@ -4844,6 +4844,26 @@ fn batch_search_start(subjects: &RunSubjects<'_>, taken: &Result<TblastxBatch>) 
         .unwrap_or_default()
 }
 
+/// Whether what NCBI wrote before the messages of the batch that starts at the input record
+/// `input_start` is written when `run_batch_loop` comes to the batch's search: for the first batch
+/// the prologs, unless an XML2 or JSON document's comes with the first report; for a later batch
+/// the reports of the batches before.
+fn written_before_batch(
+    input_start: usize,
+    reports: &BatchReports<'_>,
+    outputs: &ReportOutputs<'_>,
+) -> bool {
+    match input_start {
+        0 => !outputs.formats.iter().any(|format| {
+            matches!(
+                report::output_format(format.outfmt),
+                report::TblastxOutputFormat::Xml2(_)
+            )
+        }),
+        _ => reports.writes.get() == report_stream::Writes::Each,
+    }
+}
+
 /// Reads the reported sequences (or their lengths alone when no report reads letters) of one
 /// TBLASTX database batch from `stream`: `Ok(None)` on success, `Ok(Some(err))` on a database
 /// read error (written after earlier batches' reports and this batch's reader messages), `Err` on
@@ -5274,15 +5294,7 @@ fn run_batch_loop(
         // `report_stream::Writes::Each`), what NCBI wrote before the search is made now, the
         // batch's messages and its search strategy request with them (`ostream::before_wait`).
         // Else they come before the batch's first report, after what comes before them.
-        let written_before = match input_start {
-            0 => !outputs.formats.iter().any(|format| {
-                matches!(
-                    report::output_format(format.outfmt),
-                    report::TblastxOutputFormat::Xml2(_)
-                )
-            }),
-            _ => reports.writes.get() == report_stream::Writes::Each,
-        };
+        let written_before = written_before_batch(input_start, reports, outputs);
         if written_before {
             crate::report::ostream::before_wait(
                 &std::mem::take(&mut batch_warnings),

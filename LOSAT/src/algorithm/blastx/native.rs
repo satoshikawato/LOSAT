@@ -648,11 +648,11 @@ fn run_inner(
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:146-155 (cited at
     // `input_source::BatchCutter::add`: the batch drops a record whose range starts past its end, after
     // the reader added it to its scope)
-    // The records that `-query_loc` skips are kept for NCBI's scope of a batch's prefetch, which
-    // only a stop of the prefetch asks (`BatchScopes::of_batch`): where a prefetch of the run can
-    // stop (review 5 of line DBID loadord, L2; the gate opens the database's lookup files once),
-    // which the reads at the formatter tell (above; the stream reads no record before its
-    // batches); and under `-parse_deflines` for the scopes of the queries (`add_batch_scope`,
+    // The records that `-query_loc` skips are kept for NCBI's scope of a batch's prefetch
+    // (`BatchScopes::of_batch`), which with generated ids only a stop of the prefetch asks: where a
+    // prefetch of the run can stop (review 5 of line DBID loadord, L2; the gate opens the database's
+    // lookup files once), which the reads at the formatter tell (above; the stream reads no record
+    // before its batches); and under `-parse_deflines` for the scopes of the queries (`add_batch_scope`,
     // `QueryStreamSettings::stream`).
     query_stream.keep_skipped |= query_range.is_some()
         && database
@@ -1736,18 +1736,21 @@ impl BatchPrefetch {
 /// (`common::database::PrefetchQueries`), whose reader drops each batch once it is reported: the
 /// batch's records (those that the `-query_loc` range skipped included, `input::shown_ids`;
 /// `query_batch::index_of_shown`), and in outfmt 5, whose scope the formatter keeps, those
-/// of the batches before, which the run keeps as they are reported (`reported`), against a
-/// database whose prefetch can stop only (`BlastxDatabase::prefetch_can_stop`, asked at the first
-/// batch reported; review 3 of line DBID loadord, M1). `query_batch::QueryScopes`, the owner of the
-/// run's scopes, holds the ids that `-parse_deflines` reads only (it refuses two records of one
-/// id), where `refuse_id_of_a_query` refuses every reported sequence with an id of the run's
-/// scope before the prefetch; the scope kept here is that of the generated ids too, so it stays
-/// apart.
+/// of the batches before, which the run keeps as they are reported (`reported`) where a prefetch
+/// can depend on them: under `-parse_deflines` against every database with parsed Seq-ids, as a
+/// query can then have the id of a subject whose lookup throws on the id, which neither fails the
+/// prefetch nor writes its warning (`ParsedSubject::hidden_by_query`; RPSTBLASTN's profile past
+/// `-max_target_seqs`, review 2 of line DBID pig-rps-range, B1); with generated ids, for which no
+/// lookup throws so, against a database whose prefetch can stop only
+/// (`BlastxDatabase::prefetch_can_stop`, asked at the first batch reported; review 3 of line DBID
+/// loadord, M1). `query_batch::QueryScopes`, the owner of the run's scopes, does not answer here:
+/// it has the ids that `-parse_deflines` reads only, and RPSTBLASTN's loop adds batches to it
+/// before the reports of the batch before them, whose scope does not hold them yet.
 pub(super) struct BatchScopes<'a> {
     /// The run's database where its reports include outfmt 5.
     database: Option<&'a BlastxDatabase>,
     before: std::cell::RefCell<Option<crate::seqid::relation::QueryIndex>>,
-    /// Whether the database's prefetch can stop, asked once.
+    /// Whether the run keeps the records of the batches before (`reported`), asked once.
     keeps: std::cell::OnceCell<bool>,
 }
 
@@ -1773,20 +1776,29 @@ impl<'a> BatchScopes<'a> {
     }
 
     /// The batch of the records `queries` was reported: in outfmt 5 its records stay in the scope
-    /// of the batches after it, where a prefetch of the run can stop.
+    /// of the batches after it, where a prefetch of the run can depend on them.
     pub(super) fn reported(&self, queries: &[FastaRecord]) {
         let Some(database) = self.database else {
             return;
         };
-        if !*self.keeps.get_or_init(|| database.prefetch_can_stop()) {
+        // The ids of `-parse_deflines` (the first record's tell, as `index_of_shown` takes them).
+        let believed = || {
+            super::input::shown_ids(queries)
+                .next()
+                .is_some_and(|(_, believed)| believed.is_some())
+        };
+        if !*self
+            .keeps
+            .get_or_init(|| believed() || database.prefetch_can_stop())
+        {
             return;
         }
         let batch =
             crate::blastinput::query_batch::index_of_shown(super::input::shown_ids(queries));
-        self.before
-            .borrow_mut()
-            .get_or_insert_with(Default::default)
-            .extend(&batch);
+        let mut before = self.before.borrow_mut();
+        let before = before.get_or_insert_with(Default::default);
+        before.extend(&batch);
+        before.settle();
     }
 }
 

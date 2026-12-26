@@ -884,6 +884,7 @@ fn what_the_reports_show_of_a_rank_is_what_its_read_reads() {
     let shown = shared::ParsedShown {
         tabular: true,
         pairwise: true,
+        sorted_pairwise: true,
         structured: true,
         joined: true,
         sam: true,
@@ -899,6 +900,7 @@ fn what_the_reports_show_of_a_rank_is_what_its_read_reads() {
     assert!(!seq_aligns.reads_bioseq());
     assert!(!seq_aligns.resolves_subject());
     assert!(!seq_aligns.pairwise && !seq_aligns.tabular && !seq_aligns.prefetched);
+    assert!(!seq_aligns.sorted_pairwise);
     assert_eq!(
         seq_aligns.words,
         crate::report::tabular::PrintedIds::default()

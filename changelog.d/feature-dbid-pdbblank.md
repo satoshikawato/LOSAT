@@ -24,6 +24,8 @@
   (`gb|AAA00001|` for `pdb|1ABC|` with the second ID `gb|AAA00001.1|`; in the same query batch or an
   earlier one), NCBI BLAST+ finds it by its own ID after all, and LOSAT writes its own IDs, title,
   length and alignment, also with the default fields of `-outfmt 6`, `7` and `10`.
+  LOSAT still refuses this in `-outfmt 17`, and in `tblastn` and `tblastx` where an earlier query
+  batch of the same run reports the sequence as `Unknown`.
 - In `-outfmt 17` (SAM), such a sequence, a pdb ID without a chain and a sequence whose alignment
   `pdb` ID is looked up under another chain where no ID on the sequence matches (by which NCBI
   BLAST+ gets no sequence either) get no hard clip for the subject's letters after the alignment,

@@ -1,0 +1,61 @@
+name: Count initial HSPs and repeated inputs
+on:
+  push:
+    branches: ['codex/redo-exact-bc779711-r26']
+    paths: ['.github/workflows/r26tally.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  counters:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            LOSAT/src
+            LOSAT/build
+            LOSAT/tests/fixtures/wording
+            LOSAT/tests/fasta
+            scripts/r26
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51935485448
+          github-token: ${{ github.token }}
+          name: ncbi-linux
+      - name: Profile without recording wall time
+        run: |
+          set -euo pipefail
+          export RUST_MIN_STACK=8388608 NCBI_DONT_USE_NCBIRC=1 NCBI_DONT_USE_LOCAL_CONFIG=1 BLAST_USAGE_REPORT=false LC_ALL=C REPO=$PWD
+          f=ncbi-blast-2.17.0+-x64-linux.tar.gz
+          echo "3888112d8207831aa47371d93583c601f058f88b5db22dc782438b039a3a411b  $f" | sha256sum -c -
+          tar xzf "$f" ncbi-blast-2.17.0+/bin
+          export PATH="$PWD/ncbi-blast-2.17.0+/bin:$PATH"
+          cp -r scripts/r26/. ./
+          python3 count_initial.py .
+          rustup toolchain install 1.92.0 --profile minimal --no-self-update
+          cargo +1.92.0 build --locked --manifest-path LOSAT/Cargo.toml --release --bin losat --features diagnostics
+          mkdir -p count
+          profile(){
+            python3 prepare.py "$1"
+            LOSAT_X_ADJMEMO_STATS=1 LOSAT_X_STATS=1 LOSAT_TIMING=1 LOSAT/target/release/losat blastp -task blastp -query "work/$1/q.fa" -db "work/$1/db" -num_threads 4 -outfmt 6 -out "count/$1.tsv" 2>"count/$1.initial"
+            sha256sum "count/$1.tsv"
+            grep ADJMEMO "count/$1.initial" || true
+            awk '/^\[INITIAL\]/{n+=$2; e+=$3}END{print n,e}' "count/$1.initial"
+          }
+          profile AP027078
+          profile AP027131
+          for f in general_bench dead_bench tile_inputs; do
+            curl --fail --retry 4 -sSL "https://raw.githubusercontent.com/satoshikawato/LOSAT/e1e1e4e8014e98844135e0ecf9e9420329d10ba5/scripts/$f.py" -o "ga/scripts/$f.py"
+          done
+          sha256sum -c generators.sha256
+          python3 ga/scripts/controls.py ga/controls main
+          profile main
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paired-tally
+          path: count/
+          retention-days: 5

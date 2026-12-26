@@ -16,8 +16,10 @@ name: Python wheels
 #
 # Each wheel is installed into a fresh virtual environment of the oldest and of the newest CPython
 # it serves, and a blastp search through it must write the report and the diagnostics whose hashes
-# the command line is checked against on every pull request (python/tools/wheel_smoke.py). The job
-# summary shows each wheel's tags and size. The wheels are kept as workflow artifacts for 7 days.
+# the command line is checked against on every pull request (python/tools/wheel_smoke.py). The same
+# search then runs with pyarrow reading its HSP table, in that environment and in one where the wheel
+# took the place of the pylosat that PyPI serves. The job summary shows each wheel's tags and size.
+# The wheels are kept as workflow artifacts for 7 days.
 #
 # The source distribution (job `sdist`) is what `pip install pylosat` builds where no wheel fits: the
 # job builds a wheel from it as pip does and runs the same search.
@@ -175,6 +177,54 @@ jobs:
             # Outside the checkout and with -I, so that the import finds the wheel's pylosat.
             (cd "$RUNNER_TEMP" && "$py" -I "$GITHUB_WORKSPACE/python/tools/wheel_smoke.py" \
               --repo "$GITHUB_WORKSPACE" --wheel "$wheel") | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
+      # What a release's users do next: hand the results to an Arrow consumer, and upgrade. pip takes the
+      # published pylosat out and puts the wheel in; `--force-reinstall`, because between two releases
+      # the wheel has the published version's number, which `--upgrade` leaves alone.
+      - name: Read its results with pyarrow, also after an upgrade from PyPI
+        working-directory: python
+        env:
+          OLDEST: ${{ steps.oldest.outputs.python-path }}
+          NEWEST: ${{ steps.newest.outputs.python-path }}
+          RUNNER_LABEL: ${{ matrix.runner }}
+        run: |
+          set -euo pipefail
+          wheel=$GITHUB_WORKSPACE/python/$(ls dist/*.whl)
+          pip=(-m pip install --disable-pip-version-check --quiet)
+          for oldest_or_newest in oldest newest; do
+            if [ $oldest_or_newest = oldest ]; then
+              python=$OLDEST
+              # The last pyarrow for CPython 3.10.
+              pyarrow=pyarrow==25.0.1
+            else
+              python=$NEWEST
+              pyarrow=$(grep '^pyarrow==' tests/requirements.txt)
+            fi
+            for from in fresh upgraded; do
+              venv=$RUNNER_TEMP/venv-$oldest_or_newest
+              title="after a fresh install"
+              if [ $from = upgraded ]; then
+                venv=$venv-upgraded
+                "$python" -m venv "$venv"
+              fi
+              if [ "$RUNNER_OS" = Windows ]; then py=$venv/Scripts/python.exe; else py=$venv/bin/python; fi
+              "$py" "${pip[@]}" --only-binary :all: "$pyarrow"
+              if [ $from = upgraded ]; then
+                "$py" "${pip[@]}" --only-binary :all: pylosat
+                title="after an upgrade from pylosat $("$py" -I -c 'import importlib.metadata as m; print(m.version("pylosat"))')"
+                "$py" "${pip[@]}" --no-index --no-deps --force-reinstall "$wheel"
+              fi
+              {
+                echo "### pylosat wheel read by pyarrow $title, $RUNNER_LABEL"
+                echo
+                echo "| Python | wheel | tags | size | blastp report (SicyWSV x PajaWSV, outfmt 6); Arrow table |"
+                echo "|---|---|---|---|---|"
+              } >> "$GITHUB_STEP_SUMMARY"
+              (cd "$RUNNER_TEMP" && "$py" -I "$GITHUB_WORKSPACE/python/tools/wheel_smoke.py" \
+                --repo "$GITHUB_WORKSPACE" --wheel "$wheel" --arrow) | tee -a "$GITHUB_STEP_SUMMARY"
+              echo >> "$GITHUB_STEP_SUMMARY"
+            done
           done
 
       # The oldest glibc the Linux wheel serves: the same install and search with CPython 3.10 of

@@ -168,7 +168,8 @@ into `main` that changes `.github/` only; the PyPI run then starts on `main`, wh
    (`testpypi` rehearses the same upload on TestPyPI from any commit). It builds the five wheels and
    the sdist, runs the frozen search through each, and uploads them from the environment `pypi` by
    Trusted Publishing: no token is stored. PyPI never takes a file name twice, so a wrong upload
-   cannot be replaced, only yanked.
+   cannot be replaced, only yanked. While every version on PyPI is yanked, the step that upgrades
+   from the published version finds none and fails; it then needs a change of `.github/` as above.
 2. crates.io, last: workflow `Publish crate` (`.github/workflows/publish-crate.yml`). With `publish`
    off it packages the crate, holds it to the 10 MiB limit, compares it byte for byte with the GitHub
    release's `losat-<version>.crate` and runs `cargo publish --dry-run`; with `publish` on it then

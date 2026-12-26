@@ -3882,16 +3882,18 @@ fn a_later_batchs_query_is_no_find_of_a_sequence_whose_load_throws() {
             search_reads: SearchReads::None,
             finds: WrittenFinds::All,
             alone: false,
+            split: false,
         };
         let outfmt5 = matches!(writer, FoundWriter::Xml);
         assert_eq!(writers.keeps_run_scope(), outfmt5);
         let run = SeenRun {
-            shows: writers.shows_shown(),
+            can_show: true,
             known: 0..usize::MAX,
             record: &first_batch,
             skipped: &no_skipped,
             protein: true,
             writers: Some(&writers),
+            shown: Default::default(),
             taxdb: false,
             loads_found: false,
             load_texts: false,

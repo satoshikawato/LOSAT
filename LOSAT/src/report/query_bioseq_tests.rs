@@ -1864,7 +1864,7 @@ fn a_generated_id_is_refused_where_a_report_differs() {
 }
 
 // Line RG item X7-3 (RG-XT's Q-XT2): the pairwise report (outfmt 0, with `-html` and `-show_gis`)
-// writes BLASTP's engine's own and weak finds (blastp, psiblast's first round, deltablast) from
+// writes BLASTP's engine's own and weak finds (blastp, psiblast, deltablast, every round) from
 // the found query's record and letters, and so do its query-anchored formats (PR-C,
 // `a_blastp_anchored_report_writes_finds`); other programs and the programs' narrower rules keep
 // LOSAT's refusal. The structured reports write the found query where the program's rows read it
@@ -1903,12 +1903,7 @@ fn the_pairwise_report_writes_blastp_finds() {
         assert_eq!(lifted.finds_of(&FoundWriter::Pairwise), WrittenFinds::All);
         assert!(lifted.shows_shown(), "{program:?}");
         assert!(lifted.describes_found(), "{program:?}");
-        let anchored = writers(
-            program,
-            vec![FoundWriter::Anchored],
-            WrittenFinds::All,
-            SearchReads::None,
-        );
+        let anchored = writers(program, vec![FoundWriter::Anchored], WrittenFinds::All);
         assert_eq!(
             anchored.finds_of(&FoundWriter::Anchored),
             WrittenFinds::All,
@@ -1982,7 +1977,6 @@ fn a_blastp_anchored_report_writes_finds() {
         assert_eq!(narrower.finds_of(&FoundWriter::Anchored), finds);
         assert!(!narrower.shows_shown(), "{finds:?}");
         assert!(!narrower.describes_found(), "{finds:?}");
-    }
     }
 }
 

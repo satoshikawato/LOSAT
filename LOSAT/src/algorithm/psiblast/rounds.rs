@@ -315,6 +315,13 @@ impl IterationState {
     }
 }
 
+/// The reports that a call's walk made before the stop of its batch's prefetch, with their records
+/// (`PsiRoundIo::stop_walk`).
+pub(crate) type StopWalk = (
+    Vec<crate::report::db_subject::HeldMade>,
+    Vec<crate::algorithm::blastp::held_report::MadeRecord>,
+);
+
 /// What the round driver hands one round's search (`BlastpReports::psi_round`), and what the
 /// search hands back (`outcome`, filled by `blast_engine::psi_round::round_outcome` from the
 /// round's Seq-aligns before the formatter's cut).
@@ -380,6 +387,14 @@ pub(crate) struct PsiRoundIo {
     /// a row of the call's report that reads a subject's length alone takes
     /// (`HeldBioseq::of`); `None` for the other calls.
     pub(crate) domain_loads: Option<std::sync::Arc<crate::report::query_bioseq::DomainLoads>>,
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-423,489-490
+    /// A call whose batch's prefetch stops the run: the reports that its walk made before that
+    /// stop, with their records (`HitLoads::made`, `ReportedPrefetch::made_records`), which its
+    /// prefetch puts here before it returns the stop's error. deltablast's rounds format a batch's
+    /// domain sections before round 1's prefetch, and the held report that a section's arrival
+    /// makes takes its `-db` `Hit`s from the walk of round 1's call of its query, also where that
+    /// call stops (`blast_engine::psi_round::section_db_walk`). `None` for the other calls.
+    pub(crate) stop_walk: std::sync::Mutex<Option<StopWalk>>,
     /// psiblast `-phi_pattern`'s rounds after round 1 (item PS8b): the batch's context 0 that
     /// PHI-BLAST's round 1 left in the options handle of the archive (`RoundOutcome::phi_handle`);
     /// `None` for the other rounds.

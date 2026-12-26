@@ -779,16 +779,17 @@ pub(crate) trait QuerySections: Sync {
         self.view() != super::pairwise::PairwiseView::Pairwise
     }
 
-    /// The load of subject `s_idx` where it throws in the report of the call's query `q_idx`
+    /// The load of subject `s_idx` where it throws in the report of `group`'s query
     /// (`pairwise::group_query`; its batch's prefetch is off and its lookup fails, and that
     /// query's scope does not find the subject as a query,
     /// `report::db_subject::HitLoads::thrown_in`): its exception, and whether its Seq-align id
-    /// is a local id (`pairwise::thrown_load`); `None` by default (every subject loads). Its
-    /// description line and alignments are written as NCBI's `catch`es write them, and the
-    /// query's alignments may end the run there (`alignment_end`).
+    /// is a local id (`pairwise::thrown_load`, which reads the query only for a subject whose
+    /// load throws); `None` by default (every subject loads). Its description line and
+    /// alignments are written as NCBI's `catch`es write them, and the query's alignments may end
+    /// the run there (`alignment_end`).
     fn thrown(
         &self,
-        _q_idx: usize,
+        _group: &QueryGroup<'_>,
         _s_idx: u32,
     ) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
         None
@@ -916,11 +917,10 @@ pub(crate) fn alignment_end<'s, S: QuerySections>(
     sections: &'s S,
     group: &QueryGroup<'_>,
 ) -> Option<(usize, &'s crate::ncbi_exception::NcbiException)> {
-    let query = super::pairwise::group_query(group);
     aligned_end(
         sections.view().after_throw(sections.html_links().is_some()),
         group.aligned(sections.num_alignments()),
-        |s_idx| sections.thrown(query, s_idx),
+        |s_idx| sections.thrown(group, s_idx),
     )
 }
 

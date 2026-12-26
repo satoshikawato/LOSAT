@@ -154,6 +154,7 @@ fn a_taxonomy_read_that_fails_in_the_query_is_one_error_post() {
                 service: "plain",
                 algorithm: Vec::new(),
                 database: None,
+                subjects: None,
                 step_number: None,
             },
             OptionsHandle::default(),

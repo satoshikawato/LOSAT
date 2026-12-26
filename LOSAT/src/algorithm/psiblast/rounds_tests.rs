@@ -160,6 +160,7 @@ fn round_io(total: u32, done: u32, save_last: bool) -> PsiRoundIo {
         follows_query: false,
         follows_section: false,
         domain_loads: None,
+        stop_walk: std::sync::Mutex::new(None),
         phi_handle: None,
         archive_keys: false,
     }

@@ -1,9 +1,9 @@
 //! psiblast's rounds of FASTA queries (`-num_iterations` other than 1; series PS, item PS5a) and of
 //! a PSSM query (`-in_pssm` with `-num_iterations` other than 1 or a PSSM file, item PS5b): the
-//! round driver (`search_rounds`), which `search` calls for such a run, and the hook of one
-//! round's search (`round_outcome`), which `run_resolved_in_pool` calls beside `psiblast_pssms`.
-//! Both are cold: blastp's default path only tests `ResolvedBlastpArgs::psi_rounds` and
-//! `BlastpReports::psi_round`.
+//! round driver (`search_rounds`), which `search_after_formatter` calls for such a run, and the
+//! hook of one round's search (`round_outcome`), which `run_resolved_in_pool` calls beside
+//! `psiblast_pssms`. Both are cold: blastp's default path only tests
+//! `ResolvedBlastpArgs::psi_rounds` and `BlastpReports::psi_round`.
 //!
 //! The driver runs `run_resolved_in_pool` once per round per query, as NCBI's `CPsiBlast` searches
 //! one query per batch and round (psiblast_app.cpp:468, `x_RunLocalPsiBlastIterations`; cited at
@@ -59,8 +59,8 @@ use crate::report::db_subject::ParsedSubject;
 use crate::stats::KarlinParams;
 
 /// The run of a psiblast search of FASTA queries with `-num_iterations` other than 1, after the
-/// query batches are read (`search`): the rounds of each searched batch's query, the epilog, then
-/// the stop of the batch after them.
+/// query batches are read (`search_after_formatter`): the rounds of each searched batch's query,
+/// the epilog, then the stop of the batch after them.
 #[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
@@ -122,7 +122,8 @@ pub(super) fn search_rounds(
         }
     };
     if batches.searched_done == 0 {
-        // As `search`: the first batch's stop after the prolog, or the reports of no query.
+        // As `search_after_formatter`: the first batch's stop after the prolog, or the reports of
+        // no query.
         if let Some((warnings, error)) = batches.stop.as_ref() {
             // The prologs of the first report (the start of the XML2 and JSON documents,
             // `PrintProlog`: psiblast_app.cpp:506, deltablast_app.cpp:288, as in `run_queries`).
@@ -148,8 +149,11 @@ pub(super) fn search_rounds(
                         let mut files = RoundFiles::new(&plan.request, args.app.ncbi_name());
                         let xml2_carries =
                             crate::algorithm::blastp::held_report::HeldCarries::default();
-                        let record_hits =
-                            super::RunRecords::of_run(subject_source.fasta_records(), outputs);
+                        let record_hits = super::RunRecords::of_run(
+                            subject_source.fasta_records(),
+                            super::RunRecords::archive_queries(args.app, query_records, &batches),
+                            outputs,
+                        );
                         crate::utils::threading::with_search_pool(
                             args.num_threads,
                             "blastp",
@@ -426,9 +430,10 @@ fn phi_second_set_options(
 /// query's PSSM, then searches it), so that NCBI's errors of the domain stage come first (#1664's
 /// review of R6, S1: NCBI 2.17.0 probes `subjlim_*`, `swt_*`, rows `db.dl.r1.*`). They are the
 /// options' limits of the search (`validate_requested_blastp_support` and
-/// `check_identity_compressed_lookup_of`, which `search` leaves to this for deltablast). With
-/// `-outfmt 0` they follow the start of the report, which `search` writes before the first query
-/// batch, where NCBI's `PrintProlog` writes it (`deltablast_app.cpp:288`).
+/// `check_identity_compressed_lookup_of`, which `search_after_formatter` leaves to this for
+/// deltablast). With `-outfmt 0` they follow the start of the report, which
+/// `search_after_formatter` writes before the first query batch, where NCBI's `PrintProlog` writes
+/// it (`deltablast_app.cpp:288`).
 fn refuse_at_round_one(args: &ResolvedBlastpArgs) -> Result<()> {
     super::validate_requested_blastp_support(args)?;
     super::check_identity_compressed_lookup_of(args)?;
@@ -862,6 +867,7 @@ fn round_io(
         follows_query: false,
         follows_section: false,
         domain_loads: None,
+        stop_walk: std::sync::Mutex::new(None),
         archive_keys: false,
     }
 }
@@ -919,12 +925,13 @@ fn round_reports<'r>(
 
 /// The error of a failed round's call (`error`), with what NCBI writes before it. A header file
 /// that NCBI cannot read fails the round whose results reach it first, at its prefetch, after the
-/// reports of the rounds before (`search`'s rule for the batches), after the start of the XML2 and
-/// JSON documents (`run_queries` wrote it before its query loop): psiblast writes the reader's
-/// messages of a batch whose first round fails (`reader_warnings`, with NCBI's posts of the bytes
-/// replaced in the query's request, which round 1's report did not place); deltablast wrote them
-/// at the start of its batch. Then NCBI's warning of its first read of a UTF8String header, where
-/// the round's Seq-aligns made it before the failure (once per run: a round before posted its own).
+/// reports of the rounds before (`search_after_formatter`'s rule for the batches), after the start
+/// of the XML2 and JSON documents (`run_queries` wrote it before its query loop): psiblast writes
+/// the reader's messages of a batch whose first round fails (`reader_warnings`, with NCBI's posts
+/// of the bytes replaced in the query's request, which round 1's report did not place); deltablast
+/// wrote them at the start of its batch. Then NCBI's warning of its first read of a UTF8String
+/// header, where the round's Seq-aligns made it before the failure (once per run: a round before
+/// posted its own).
 fn round_call_error(
     error: anyhow::Error,
     args: &ResolvedBlastpArgs,
@@ -947,9 +954,10 @@ fn round_call_error(
     // it before the failure (once per run: a round before posted its own), then the posts of the
     // titles that its Seq-aligns read before the failure, then those of its prefetch where it
     // fails after it (`ErrorAfterBatchReports::prefetch_posts`). Made after the prolog, the
-    // warnings and the request's posts, as the search of one round makes them (`search`): LOSAT's
-    // refusal of the failed round's title posts (e.g. both 803.10 and 803.7 in one round) comes
-    // where its other refusals at a query batch come, after what NCBI writes first.
+    // warnings and the request's posts, as the search of one round makes them
+    // (`search_after_formatter`): LOSAT's refusal of the failed round's title posts (e.g. both
+    // 803.10 and 803.7 in one round) comes where its other refusals at a query batch come, after
+    // what NCBI writes first.
     let database = subject_source.database();
     let utf8 = database.and_then(|database| {
         failure.utf8.as_ref()?.run_post(
@@ -1509,22 +1517,34 @@ type SectionDbWalk<'w> = (
 /// walk's report there (at the arrival, after the batch's prefetch, with one round; before that
 /// prefetch with rounds, `HeldCarry::made_first`) is the one that the section's writer makes.
 /// `None` where the next call is another query's (a section of a batch of several queries with
-/// rounds, whose report holds no `-db` `Hit`s) or none follows.
+/// rounds, whose report holds no `-db` `Hit`s) or none follows. `next`: that call's query and walk
+/// (`call_db_walk`), or, with rounds where round 1's first call stops at its batch's prefetch, the
+/// stopped call's (`PsiRoundIo::stop_walk`): its walk makes the report before that prefetch.
 fn section_db_walk<'p>(
     section: &DomainCall<'_>,
-    next: Option<&'p (
+    next: Option<(usize, SectionDbWalk<'p>)>,
+) -> Option<SectionDbWalk<'p>> {
+    next.filter(|(query, _)| *query == section.query)
+        .map(|(_, walk)| walk)
+}
+
+/// The query of a prefetched `-db` call `next` and its walk's made reports with their records
+/// (`section_db_walk`).
+fn call_db_walk<'p>(
+    next: &'p (
         DeltaCall<'_>,
         super::SearchedCall<'_>,
         super::CallPrefetch<'_>,
-    )>,
-) -> Option<SectionDbWalk<'p>> {
-    next.filter(|(call, _, _)| call.query == section.query)
-        .map(|(_, _, done)| {
-            (
-                done.prefetched.hit_loads().made(),
-                done.prefetched.made_records.as_slice(),
-            )
-        })
+    ),
+) -> (usize, SectionDbWalk<'p>) {
+    let (call, _, done) = next;
+    (
+        call.query,
+        (
+            done.prefetched.hit_loads().made(),
+            done.prefetched.made_records.as_slice(),
+        ),
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:363-368
@@ -2216,7 +2236,16 @@ fn search_delta_batch(
     let xml = crate::blastinput::query_batch::outfmts_have_xml(
         outputs.formats.iter().map(|format| format.outfmt),
     );
-    for domain_phase in phases {
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-423,489-490
+    // The error that stops round 1's prefetch (`batch_pass`, `prefetch_call`), which ends the
+    // phases: with one round it comes before every report of the batch (its prefetch is the
+    // batch's first step after `SavePssmToFile`); with rounds NCBI has formatted the batch's
+    // domain sections before `DoPsiBlastIterations` prefetches round 1's results, so the sections'
+    // reports (made from what round 1's prefetch made before it stopped, `section_db_walk`: the
+    // stopped call is kept for its walk) come first and the error after them, with its posts
+    // (`round_call_error`).
+    let mut round_stop: Option<(anyhow::Error, Option<DeltaCall<'_>>)> = None;
+    'phases: for domain_phase in phases {
         if domain_phase {
             let Some(domain) = domain_reports.as_ref() else {
                 continue;
@@ -2279,7 +2308,13 @@ fn search_delta_batch(
             continue;
         }
         let (pass_call, pass, others) =
-            batch_pass(run, scope_records, &mut held, (xml, &outputs.formats))?;
+            match batch_pass(run, scope_records, &mut held, (xml, &outputs.formats)) {
+                Ok(pass) => pass,
+                Err(error) => {
+                    round_stop = Some((error, None));
+                    break 'phases;
+                }
+            };
         let last = held.len().saturating_sub(1);
         for (at, (call, searched)) in std::mem::take(&mut held).into_iter().enumerate() {
             let record = std::slice::from_ref(&searched_queries[call.query]);
@@ -2348,17 +2383,8 @@ fn search_delta_batch(
                 Ok(Some((searched, done))) => prefetched.push((call, searched, done)),
                 Ok(None) => {}
                 Err(error) => {
-                    if error.is::<ErrorAfterBatchReports>() {
-                        return Err(round_call_error(
-                            error,
-                            args,
-                            1,
-                            &[],
-                            subject_source,
-                            outputs,
-                        )?);
-                    }
-                    return Err(error);
+                    round_stop = Some((error, Some(call)));
+                    break 'phases;
                 }
             }
         }
@@ -2382,12 +2408,31 @@ fn search_delta_batch(
     // The query of the result reported last, and whether it was a domain section
     // (`PsiRoundIo::follows_query`, `PsiRoundIo::follows_section`).
     let mut reported_query = None;
+    // The walk of round 1's call that stopped at its batch's prefetch, where no call of the round
+    // was prefetched before it (`PsiRoundIo::stop_walk`), for the sections' held reports.
+    let stop_walk = round_stop
+        .as_ref()
+        .and_then(|(_, call)| call.as_ref())
+        .filter(|_| prefetched.is_empty())
+        .and_then(|call| {
+            let walk = call
+                .io
+                .stop_walk
+                .lock()
+                .expect("the stopped call's walk")
+                .take();
+            Some((call.query, walk?))
+        });
     if !one_round {
         for (call, searched, done) in domain_sections.by_ref() {
             reported_query = Some((call.query, true));
             let domain = domain_reports.as_ref().expect("the domain sections' calls");
             // The batch's round 1 follows its sections, which NCBI formats before its prefetch.
-            let db_walk = section_db_walk(&call, prefetched.first());
+            let next = prefetched.first().map(call_db_walk).or_else(|| {
+                (stop_walk.as_ref())
+                    .map(|(query, (made, records))| (*query, (made.as_slice(), records.as_slice())))
+            });
+            let db_walk = section_db_walk(&call, next);
             let reported = report_call(
                 searched,
                 done,
@@ -2402,6 +2447,19 @@ fn search_delta_batch(
                 return Err(domain_call_error(error, domain, outputs)?);
             }
         }
+    }
+    // The stop of round 1's prefetch, after the sections that rounds format before it (one round
+    // has none before it); `round_call_error` passes on an error that is not
+    // `ErrorAfterBatchReports` (`batch_pass`'s) as it is.
+    if let Some((error, _)) = round_stop {
+        return Err(round_call_error(
+            error,
+            args,
+            1,
+            &[],
+            subject_source,
+            outputs,
+        )?);
     }
     write_delta_batch_archive(
         args,
@@ -2431,7 +2489,7 @@ fn search_delta_batch(
             reported_query = Some((call.query, true));
             let domain = domain_reports.as_ref().expect("the domain sections' calls");
             let next = rounds.peek();
-            let db_walk = section_db_walk(&call, next);
+            let db_walk = section_db_walk(&call, next.map(call_db_walk));
             let db_read = section_db_read(&call, next);
             let reported = report_call(
                 searched,
@@ -2639,7 +2697,11 @@ fn run_queries(
     let xml2_carries = crate::algorithm::blastp::held_report::HeldCarries::default();
     // The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`),
     // and the archive's listing of the records, made before the rounds' searches.
-    let record_hits = super::RunRecords::of_run(subject_source.fasta_records(), outputs);
+    let record_hits = super::RunRecords::of_run(
+        subject_source.fasta_records(),
+        super::RunRecords::archive_queries(args.app, query_records, batches),
+        outputs,
+    );
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506-515
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:288
     // Their start comes before the query loop (`PrintProlog`; deltablast's before its batch loop),
@@ -4198,10 +4260,7 @@ pub(super) fn round_outcome(
 ) -> Result<(Option<FoundBefore>, Option<NextPssm>)> {
     let key = |s_idx: u32| keys.key(s_idx);
     // PHI-BLAST's round 1 (item PS8b): the round's outcome is its first occurrence's result.
-    let first_occurrence = phi.map(|phi| phi_first_occurrence(hit_lists, phi));
-    let hit_lists = first_occurrence
-        .as_ref()
-        .map_or(hit_lists, std::slice::from_ref);
+    let hit_lists = super::phi_hooks::PhiCall::pssm_input(phi, hit_lists);
     let hsps: Vec<&crate::algorithm::blastp::hsp::BlastpHsp> = hit_lists
         .first()
         .and_then(Option::as_ref)
@@ -4305,28 +4364,6 @@ pub(super) fn round_outcome(
         archive_keys: None,
     });
     Ok((found_before, next))
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:290-310
-/// The result of the first pattern occurrence of PHI-BLAST's round 1 (the first result of the
-/// round's result set, whose Seq-aligns and ancillary data the next round's PSSM reads): the
-/// query's hit list split by occurrence as its reports split it
-/// (`phi_hooks::split_hit_list_by_occurrence`), its first part.
-#[cold]
-#[inline(never)]
-fn phi_first_occurrence(
-    hit_lists: &[Option<BlastpHitList>],
-    phi: &super::phi_hooks::PhiCall,
-) -> Option<BlastpHitList> {
-    let mut list = hit_lists.first().cloned().flatten()?;
-    super::phi_hooks::split_hit_list_by_occurrence(Some(&mut list), phi.occurrences(0), |_, hsp| {
-        hsp.take_phi_occurrence()
-            .expect("every PHI HSP carries a PhiOccurrenceIndex from phi_traceback")
-            .index()
-    })
-    .into_iter()
-    .next()
-    .flatten()
 }
 
 /// What the two-part description table of a round after one with an inclusion set reads of the

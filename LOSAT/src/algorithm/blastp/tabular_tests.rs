@@ -264,6 +264,8 @@ fn a_domain_sections_messages_name_deltablast() {
                 before: crate::report::query_bioseq::PrefetchBefore::None,
                 domain_loads: None,
                 seen: Default::default(),
+                held: None,
+                rows_query: None,
             },
             unsearched: &[false],
             hits_found: None,
@@ -497,6 +499,8 @@ fn the_slen_of_a_subject_whose_load_throws_reads_the_domain_database_first() {
             before: crate::report::query_bioseq::PrefetchBefore::None,
             domain_loads: None,
             seen: Default::default(),
+            held: None,
+            rows_query: None,
         };
         let spec = custom_tabular_spec(fields, BlastpApp::Deltablast).unwrap();
         // A local, dropped before the subjects and the lookups that its values borrow.
@@ -614,6 +618,8 @@ fn the_slen_of_a_loaded_subject_reads_the_domain_database_where_nothing_holds_it
             before: crate::report::query_bioseq::PrefetchBefore::None,
             domain_loads: None,
             seen: Default::default(),
+            held: None,
+            rows_query: None,
         };
         let spec = custom_tabular_spec(fields, BlastpApp::Deltablast).unwrap();
         // A local, dropped before the subjects and the lookups that its values borrow.
@@ -751,6 +757,8 @@ fn a_domain_section_subject_whose_db_load_throws_writes_the_catch_of_the_load() 
             before: crate::report::query_bioseq::PrefetchBefore::None,
             domain_loads: None,
             seen: Default::default(),
+            held: None,
+            rows_query: None,
         };
         // A local, dropped before the subjects and the lookups that its values borrow.
         let values = subjects.values(0, 0, spec, "DELTABLAST", None, subjects.light_length(spec));
@@ -969,6 +977,8 @@ fn the_slen_of_a_subject_without_parsed_ids_reads_the_domain_database_by_its_oid
             before: PrefetchBefore::None,
             domain_loads: None,
             seen: Default::default(),
+            held: None,
+            rows_query: None,
         };
         let spec = custom_tabular_spec("7 qseqid slen evalue", BlastpApp::Deltablast).unwrap();
         // A local, dropped before the subjects and the lookups that its values borrow.
@@ -1068,6 +1078,8 @@ fn the_slen_of_a_domain_sections_light_row_reads_the_domain_database_first() {
             before,
             domain_loads: None,
             seen: Default::default(),
+            held: None,
+            rows_query: None,
         };
         let spec = custom_tabular_spec("7 qseqid slen evalue", BlastpApp::Rpsblast).unwrap();
         // A local, dropped before the subjects and the lookups that its values borrow. The
@@ -1172,6 +1184,8 @@ fn a_db_reports_light_row_takes_what_the_domain_prefetch_loaded() {
             before: PrefetchBefore::None,
             domain_loads: Some(&domain),
             seen: Default::default(),
+            held: None,
+            rows_query: None,
         };
         let spec = custom_tabular_spec("7 qseqid slen evalue", BlastpApp::Deltablast).unwrap();
         // A local, dropped before the subjects and the lookups that its values borrow.

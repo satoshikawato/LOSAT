@@ -492,3 +492,300 @@ fn deltablast_refuses_its_pssm_file_after_its_prolog() {
         false,
     );
 }
+
+/// The PSSM fixture `name` of `tests/fixtures/pssm`, unpacked into the directory `dir` for
+/// `-in_pssm`: its name there.
+fn unpacked_pssm(dir: &Path, name: &str) -> String {
+    let packed = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/pssm")
+        .join(format!("{name}.asn.gz"));
+    let packed = std::fs::File::open(packed).expect("open the PSSM");
+    let mut file = std::fs::File::create(dir.join(format!("{name}.asn"))).expect("make the PSSM");
+    std::io::copy(&mut flate2::read::GzDecoder::new(packed), &mut file).expect("unpack the PSSM");
+    format!("{name}.asn")
+}
+
+/// The `-subject` file whose record `lcl|Query_1` NCBI's scope finds as the query of `q1_tfp`.
+fn subject_of_the_pssm_query() -> String {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fasta/psiblast/q1_subj_q1.faa")
+        .to_str()
+        .expect("fixture path is UTF-8")
+        .to_string()
+}
+
+fn psiblast_of_pssm(pssm: &str, outfmt: &str, extra: &[&str]) -> Vec<String> {
+    ["psiblast", "-in_pssm", pssm, "-outfmt", outfmt]
+        .iter()
+        .chain(extra)
+        .map(|arg| arg.to_string())
+        .collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506, 537, 548, 248
+/// psiblast `-in_pssm`: LOSAT's refusals of what NCBI does with the PSSM after its prolog come
+/// after it, as a FASTA query's: an `-out_pssm` name (`SavePssmToFile` in `DoIterations`), a PSSM
+/// that NCBI writes back only in part (NCBI 2.17.0 probe `f.ratio`: its prolog, then the C++
+/// exception of the file), and a `-subject` record that the scope finds as the PSSM's query
+/// (`AddTopLevelSeqEntry`, :537). Before line D35-E1-INPSSM they came before the prolog.
+#[test]
+fn psiblast_in_pssm_refuses_after_its_prolog() {
+    let dir = unique_dir("losat_prolog_before_query_read_in_pssm");
+    std::os::unix::fs::symlink("nowhere/p.asn", dir.join("dang")).expect("make the link");
+    let q1 = unpacked_pssm(&dir, "q1_tfp");
+    let ratio = unpacked_pssm(&dir, "ps5_ratio30_noparams");
+    let database = fixture("delta/dbs");
+    let subject = subject_of_the_pssm_query();
+    let db = ["-db", database.as_str()];
+    let subjects = ["-subject", subject.as_str()];
+    for (pssm, search, refused, refusal) in [
+        (
+            &q1,
+            db,
+            &["-out_pssm", "dang"][..],
+            "(dang) is not supported by LOSAT's PSIBLAST",
+        ),
+        (
+            &ratio,
+            db,
+            &["-out_pssm", "p"][..],
+            "a PSSM of frequency ratios only without params.rpsdbparams with -out_pssm",
+        ),
+        (
+            &q1,
+            subjects,
+            &["-parse_deflines"][..],
+            "a query and a subject record have the Seq-id lcl|Query_1",
+        ),
+    ] {
+        let label = format!("psiblast -in_pssm {pssm} {search:?} {refused:?}");
+        let run_of = |pssm: &str, extra: &[&str]| {
+            run(
+                &dir,
+                &psiblast_of_pssm(pssm, "0", &[&search[..], extra].concat()),
+                &[],
+            )
+        };
+        let ended = run_of(pssm, refused);
+        let stderr = String::from_utf8_lossy(&ended.stderr);
+        assert_eq!(ended.status.code(), Some(1), "{label}: {stderr}");
+        assert!(stderr.contains(refusal), "{label}: {stderr}");
+        // The prolog of a run that NCBI and LOSAT both make (it does not depend on the PSSM).
+        let whole = run_of(&q1, &[]);
+        assert_eq!(whole.status.code(), Some(0), "{label}: the run without it");
+        assert_whole_prolog(
+            &label,
+            &ended.stdout,
+            &whole.stdout,
+            &["Results from round 1", "Query= "],
+        );
+        assert!(!dir.join("p").exists(), "{label}: the PSSM file");
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:482-503, 537, 548
+/// psiblast `-in_pssm`: a run that ends at NCBI's formatter ends there with NCBI's error, before
+/// the refusals of `psiblast_in_pssm_refuses_after_its_prolog`, that of the archive's PSSM
+/// (`WriteArchive`, :275) and the object manager's posts about the PSSM's query (:537), which the
+/// error archive of `-outfmt 11` does not hold (NCBI 2.17.0 probes `e.reopen.*` and
+/// `f.ratio.reopen`: exit status 255, the exception of the alias file's `NSEQ n1`, no PSSM file).
+/// With `-subject` the formatter's end is the XInclude error (:503). Before line D35-E1-INPSSM
+/// the refusals and the posts came first.
+#[test]
+fn psiblast_in_pssm_ends_at_its_formatter_before_its_refusals() {
+    let dir = unique_dir("losat_prolog_before_query_read_in_pssm_formatter");
+    std::os::unix::fs::symlink("nowhere/p.asn", dir.join("dang")).expect("make the link");
+    for entry in std::fs::read_dir(fixture("ids")).expect("read the fixtures") {
+        let entry = entry.expect("fixture entry");
+        if entry.file_name().to_string_lossy().starts_with("prot_v5.") {
+            std::fs::copy(entry.path(), dir.join(entry.file_name())).expect("copy the database");
+        }
+    }
+    std::fs::write(dir.join("alx.pal"), "TITLE t\nDBLIST prot_v5\nNSEQ n1\n")
+        .expect("write the alias");
+    std::fs::write(dir.join("ids.txt"), "XP_000001.1\n").expect("write the list");
+    let q1 = unpacked_pssm(&dir, "q1_tfp");
+    let ratio = unpacked_pssm(&dir, "ps5_ratio30_noparams");
+    let posts = unpacked_pssm(&dir, "d3om_f33_failed_then_empty_region");
+    let subject = subject_of_the_pssm_query();
+    let reopened = ["-db", "alx", "-seqidlist", "ids.txt"];
+    let conversion = "Cannot convert string 'n1' to Int8";
+    for (pssm, outfmt, extra, status, error) in [
+        (
+            &q1,
+            "0",
+            [&reopened[..], &["-out_pssm", "dang"]].concat(),
+            255,
+            conversion,
+        ),
+        (
+            &ratio,
+            "0",
+            [&reopened[..], &["-out_pssm", "p"]].concat(),
+            255,
+            conversion,
+        ),
+        (&ratio, "11", reopened.to_vec(), 255, conversion),
+        (&posts, "11", reopened.to_vec(), 255, conversion),
+        (
+            &q1,
+            "13",
+            vec!["-subject", subject.as_str(), "-parse_deflines"],
+            1,
+            "Please provide a file name for outfmt 13.",
+        ),
+    ] {
+        let label = format!("psiblast -in_pssm {pssm} -outfmt {outfmt} {extra:?}");
+        let ended = run(&dir, &psiblast_of_pssm(pssm, outfmt, &extra), &[]);
+        let stderr = String::from_utf8_lossy(&ended.stderr);
+        let stdout = String::from_utf8_lossy(&ended.stdout);
+        assert_eq!(ended.status.code(), Some(status), "{label}: {stderr}");
+        assert!(stderr.contains(error), "{label}: {stderr}");
+        assert!(!stderr.contains("not supported"), "{label}: {stderr}");
+        if outfmt == "11" {
+            assert!(
+                stdout.contains("request-id \"Error\""),
+                "{label}: the error archive: {stdout}"
+            );
+        } else {
+            assert!(stdout.is_empty(), "{label}: standard output {stdout}");
+        }
+        for text in [&stderr, &stdout] {
+            assert!(!text.contains("Failed to parse"), "{label}: {text}");
+        }
+        assert!(!dir.join("p").exists(), "{label}: the PSSM file");
+    }
+}
+
+/// `program` of the queries `query` and the database `delta/dbs` (deltablast's domain database
+/// `delta/deltatest`), two rounds, with `-out_pssm <name>`.
+fn rounds_with_pssm_file(
+    program: &str,
+    query: &str,
+    name: &str,
+    parse_deflines: bool,
+) -> Vec<String> {
+    let database = fixture("delta/dbs");
+    let mut args = [
+        program,
+        "-query",
+        query,
+        "-db",
+        database.as_str(),
+        "-outfmt",
+        "0",
+        "-num_iterations",
+        "2",
+        "-out_pssm",
+        name,
+    ]
+    .map(String::from)
+    .to_vec();
+    if program == "deltablast" {
+        args.extend(["-rpsdb".to_string(), fixture("delta/deltatest")]);
+    }
+    if parse_deflines {
+        args.push("-parse_deflines".to_string());
+    }
+    args
+}
+
+/// `program` (`rounds_with_pssm_file`) with an `-out_pssm` name that LOSAT refuses ends with
+/// NCBI's error of its first batch of queries, not with the refusal: the queries are `query`, the
+/// error holds `error` and the exit status is `status`. Standard output holds the whole prolog,
+/// as in NCBI 2.17.0's run (probes `ps.*` and `dl.*`: no PSSM file, and none asked for).
+fn assert_ends_at_its_first_batch_before_its_pssm_file(
+    program: &str,
+    (query, parse_deflines): (&str, bool),
+    (status, error): (i32, &str),
+) {
+    let dir = unique_dir(&format!(
+        "losat_prolog_before_query_read_batch_{program}_{status}"
+    ));
+    std::os::unix::fs::symlink("nowhere/p.asn", dir.join("dang")).expect("make the link");
+    std::fs::write(dir.join("ended.fa"), query).expect("write the query");
+    let args_of =
+        |query: &str, name: &str| rounds_with_pssm_file(program, query, name, parse_deflines);
+    let ended = run(&dir, &args_of("ended.fa", "dang"), &[]);
+    let stderr = String::from_utf8_lossy(&ended.stderr);
+    assert_eq!(ended.status.code(), Some(status), "{program}: {stderr}");
+    assert!(
+        stderr.contains(error) && !stderr.contains("not supported"),
+        "{program}: {stderr}"
+    );
+    let whole = run(
+        &dir,
+        &args_of(&fixture("delta/q_serpin.faa"), "ok.asn"),
+        &[],
+    );
+    assert_eq!(whole.status.code(), Some(0), "{program}: a query it reads");
+    assert_whole_prolog(
+        program,
+        &ended.stdout,
+        &whole.stdout,
+        &["Results from round 1", "Query= "],
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:515, 340, 248
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:293, 297, 353
+/// The read error of the first batch comes before the refusal of the PSSM file, which NCBI writes
+/// only after it has read and searched the batch (probes `ps.badid*`, `dl.badid.nodir`). Before
+/// line D35-E1-READERR the refusal came first.
+#[test]
+fn the_first_batchs_read_error_comes_before_the_pssm_file_refusal() {
+    for program in ["psiblast", "deltablast"] {
+        assert_ends_at_its_first_batch_before_its_pssm_file(
+            program,
+            (">gi|abc bad\nMKVLAAGIVG\n", true),
+            (1, "Could not construct seq-id from 'gi|abc'"),
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-250
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:326-353
+/// So does the error of the first batch's search: psiblast's set-up of a query of X alone, and
+/// deltablast's domain stage of it (`CDeltaBlast::Run`, before `SavePssmToFile`; probes
+/// `ps.allx.nodir`, `dl.allx.nodir`). Before lines D35-E1-READERR and D35-E1-INPSSM the refusal
+/// came first.
+#[test]
+fn the_first_batchs_search_error_comes_before_the_pssm_file_refusal() {
+    let query = format!(">x\n{}\n", "X".repeat(30));
+    for (program, error) in [
+        (
+            "psiblast",
+            "Could not calculate ungapped Karlin-Altschul parameters",
+        ),
+        ("deltablast", "NULL alignments"),
+    ] {
+        assert_ends_at_its_first_batch_before_its_pssm_file(
+            program,
+            (query.as_str(), false),
+            (3, error),
+        );
+    }
+}
+
+/// The read error of a later record does not come first: NCBI has written the first query's PSSM
+/// file by then, so LOSAT's refusal of that file ends the run after the prolog (unchanged by line
+/// D35-E1-READERR, whose rule is the first batch's).
+#[test]
+fn a_later_records_read_error_comes_after_the_pssm_file_refusal() {
+    let dir = unique_dir("losat_prolog_before_query_read_later_record");
+    std::os::unix::fs::symlink("nowhere/p.asn", dir.join("dang")).expect("make the link");
+    let mut queries = std::fs::read(fixture("delta/q_serpin.faa")).expect("read the query");
+    queries.extend_from_slice(b"\n>gi|abc bad\nMKVLAAGIVG\n");
+    std::fs::write(dir.join("later.fa"), queries).expect("write the queries");
+    for program in ["psiblast", "deltablast"] {
+        let args = rounds_with_pssm_file(program, "later.fa", "dang", true);
+        let ended = run(&dir, &args, &[]);
+        let stderr = String::from_utf8_lossy(&ended.stderr);
+        assert_eq!(ended.status.code(), Some(1), "{program}: {stderr}");
+        assert!(
+            stderr.contains("(dang) is not supported") && !stderr.contains("gi|abc"),
+            "{program}: {stderr}"
+        );
+        assert!(!ended.stdout.is_empty(), "{program}: the prolog");
+    }
+}

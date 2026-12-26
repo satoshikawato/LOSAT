@@ -6065,12 +6065,13 @@ fn pssm_query(args: &BlastpArgs) -> bool {
 /// One place for every run (the command line's, the records' and a PSSM query's): NCBI writes no
 /// PSSM file before the request of its first batch (`SaveSearchStrategy`, whose own refusal
 /// `check_first_request_stream` makes just before), so a run that ends earlier ends with NCBI's
-/// error: at the formatter (`make_formatter`), at the prolog, at the read of its first batch, or
-/// at that batch's set-up (`batches.starts` empty, as for LOSAT's limits of the search). A PSSM
-/// query's run writes its input PSSM's files before the query's set-up, and none where the object
-/// manager or the request ends it (`PsiSearch::writes_round_files`). `scope` says how many queries
-/// the names of `-save_each_pssm` count: the call's `records`, or the run's in the first of the
-/// library's query batches (none in the later ones, whose first batch made the check).
+/// error: at the formatter (`make_formatter`), at the prolog, at the read of its first batch, at
+/// that batch's set-up (`batches.starts` empty, as for LOSAT's limits of the search), or in
+/// deltablast's domain stage, before its call of this check (`psi_round::search_delta_batch`). A
+/// PSSM query's run writes its input PSSM's files before the query's set-up, and none where the
+/// object manager or the request ends it (`PsiSearch::writes_round_files`). `scope` says how many
+/// queries the names of `-save_each_pssm` count: the call's `records`, or the run's in the first of
+/// the library's query batches (none in the later ones, whose first batch made the check).
 fn check_psiblast_pssm_files(
     resolved: &ResolvedBlastpArgs,
     records: &[FastaRecord],
@@ -8130,14 +8131,17 @@ fn search_after_formatter(
     // LOSAT's refusal of a strategy file on a report stream comes where NCBI writes its first
     // request (`first_request_end`).
     check_first_request_stream(&args, &batches, subject_source, subject_label, outputs)?;
-    // Those of the PSSM files come after it, before the batch is searched.
-    check_psiblast_pssm_files(
-        &args,
-        query_records,
-        &batches,
-        database.is_some(),
-        pssm_scope,
-    )?;
+    // Those of the PSSM files come after it, before the batch is searched; deltablast's after its
+    // domain stage, where its round 1 starts (`psi_round::search_delta_batch`).
+    if args.delta.is_none() {
+        check_psiblast_pssm_files(
+            &args,
+            query_records,
+            &batches,
+            database.is_some(),
+            pssm_scope,
+        )?;
+    }
     // LOSAT's limits come where NCBI starts the search, after its checks: a run that stops at its
     // first batch (`batches.starts` empty: a reader's error, NCBI's check of a PSSM, the object
     // manager's stop as a PSSM's query joins the scope) never searches, and gives NCBI's error
@@ -8183,6 +8187,7 @@ fn search_after_formatter(
             subject_source,
             subject_label,
             outputs,
+            pssm_scope,
         );
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:294-295

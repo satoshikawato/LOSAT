@@ -77,6 +77,14 @@
 //!    a closed run's levels (a scan that steps back, over soft masks stored out of order) breaks
 //!    the argument: the bucket then has the largest reach, which no length passes.
 //!
+//!    Only the hits that are rejected or insert are looked at. A rejected hit is below a level of
+//!    its bucket, so it ends no run, and an insert of this chunk wrote that level: it needs only
+//!    the test against the closed runs (`at_rejected_hit`). A hit that is not rejected and is
+//!    masked needs nothing: it writes no cell and is not saved, whether the one-thread table
+//!    rejects it or not, and a run that it could have ended goes on to the next insert, which ends
+//!    it when it is past the same levels, and else belongs to it. An insert has both tests
+//!    (`at_insert`).
+//!
 //! The second scan (`begin_verify`), for a sequence with a bucket whose `reach > L`: such a
 //! bucket's decisions may still be the one-thread ones, and only its hits can tell. The hand-over
 //! runs the sequence's search once more on a table that knows the one-thread lengths and what the
@@ -223,6 +231,8 @@ pub(super) struct Spec {
     touched: Vec<u16>,
     /// The word's length (`1 - window_size` of the inserts, module doc).
     word: i32,
+    /// The largest `closed_level` of the buckets: no hit at it or after is below a closed run.
+    closed_level: i32,
     /// What the chunk added to the search's counters, which a search again would count a second
     /// time.
     counts: ChunkCounts,
@@ -238,32 +248,46 @@ impl Spec {
             buckets: vec![SpecBucket::NEW; DIAGHASH_NUM_BUCKETS],
             touched: Vec::new(),
             word: 0,
+            closed_level: i32::MIN,
             counts: ChunkCounts::default(),
             chunks: Vec::new(),
             verify: None,
         }
     }
 
+    /// A hit at `s_off_pos` that the search rejected: below the levels of a closed run of its
+    /// bucket no length passes (module doc, item 5). The scan does not step back in general, so
+    /// this is one test per rejected hit.
     #[inline(always)]
-    fn see(&mut self, bucket: usize) {
-        if !self.buckets[bucket].seen {
-            self.buckets[bucket].seen = true;
-            self.touched.push(bucket as u16);
+    fn at_rejected_hit(&mut self, diag: i32, s_off_pos: i32) {
+        if s_off_pos < self.closed_level {
+            let b = &mut self.buckets[bucket_of(diag)];
+            if s_off_pos < b.closed_level {
+                b.reach = u32::MAX;
+            }
         }
     }
 
-    /// A hit of the bucket at `s_off_pos`: ends the open run when it is past every level by a
-    /// word's length (module doc, item 5).
+    /// The insert of a hit of the bucket at `s_off_pos`, before it writes `level`: the bucket is
+    /// touched, and the open run ends when the hit is past every level by a word's length (module
+    /// doc, item 5). Whether it ended: then every cell of the bucket is writable.
     #[inline(always)]
-    fn at_hit(&mut self, bucket: usize, s_off_pos: i32) {
-        self.see(bucket);
+    fn at_insert(&mut self, bucket: usize, s_off_pos: i32, level: i32) -> bool {
         let b = &mut self.buckets[bucket];
+        if !b.seen {
+            b.seen = true;
+            self.touched.push(bucket as u16);
+        }
+        let past =
+            b.max_level > b.closed_level && s_off_pos >= b.max_level.saturating_add(self.word);
         if s_off_pos < b.closed_level {
             b.reach = u32::MAX;
-        } else if b.max_level > b.closed_level && s_off_pos >= b.max_level.saturating_add(self.word)
-        {
+        } else if past {
             b.close_run();
+            self.closed_level = self.closed_level.max(b.closed_level);
         }
+        b.max_level = b.max_level.max(level);
+        past
     }
 }
 
@@ -807,6 +831,7 @@ impl DiagHashTable {
             *b = SpecBucket::NEW;
             self.backbone[bucket as usize] = 0;
         }
+        spec.closed_level = i32::MIN;
         self.occupancy = 1;
         ChunkHistory { buckets }
     }
@@ -912,8 +937,8 @@ impl DiagHashTable {
     }
 
     /// The level that decides a hit on `diag` at `s_off_pos`, which read `level` (0 for no cell): the
-    /// hit is rejected when `s_off_pos` is before it. On a table searched without the history the
-    /// hit is noted for the check; in the second scan (module doc) the largest level rejects the
+    /// hit is rejected when `s_off_pos` is before it. On a table searched without the history a
+    /// rejected hit is noted for the check (`at_rejected_hit`); in the second scan (module doc) the largest level rejects the
     /// hits that are not looked at. `level` itself on any other table, after one test.
     #[inline(always)]
     pub(super) fn decided(&mut self, diag: i32, s_off_pos: i32, level: i32) -> i32 {
@@ -921,7 +946,9 @@ impl DiagHashTable {
             if let Some(verify) = spec.verify.as_deref_mut() {
                 return verify.decided(diag, s_off_pos, level);
             }
-            spec.at_hit(bucket_of(diag), s_off_pos);
+            if s_off_pos < level {
+                spec.at_rejected_hit(diag, s_off_pos);
+            }
         }
         level
     }
@@ -929,7 +956,8 @@ impl DiagHashTable {
     /// `insert_inl`'s statements on a table searched without the history: the same cell is written
     /// (the first writable one), a cell is made at the chain's tail instead of its head, and the
     /// bucket's reach and cells made are kept (module doc). The second scan inserts into the
-    /// bucket's one-thread chain too.
+    /// bucket's one-thread chain too. `s_off` is the inserting hit's `s_off_pos`, the one its
+    /// decision was made with (na_ungapped.c:839, 939-941).
     #[allow(clippy::too_many_arguments)]
     #[inline(never)]
     pub(super) fn insert_spec(
@@ -946,18 +974,22 @@ impl DiagHashTable {
             .spec
             .as_deref_mut()
             .expect("insert_spec on a table that is not searched without the history");
-        spec.see(bucket);
         spec.counts.extended += 1;
         spec.word = 1 - window_size;
+        let all_writable = spec.at_insert(bucket, s_off, level);
         if let Some(verify) = spec.verify.as_deref_mut() {
             verify.chains[bucket].insert(diag, level, s_off, window_size);
         }
-        let b = &mut spec.buckets[bucket];
-        b.max_level = b.max_level.max(level);
         let mut index = self.backbone[bucket];
         let mut rank = 0u32;
         let mut first = 0u32;
         let mut last_rank = 0u32;
+        if all_writable {
+            // The first cell is the one to write, and the last one's rank is the number of cells
+            // the run starts with, which does not count (module doc, item 5): no walk.
+            first = index;
+            index = 0;
+        }
         while index != 0 {
             rank += 1;
             let cell = &self.chain[index as usize];

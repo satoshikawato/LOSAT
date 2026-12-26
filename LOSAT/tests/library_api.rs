@@ -144,7 +144,8 @@ fn command(binary: &str) -> Command {
 /// Runs the test `test` of this file alone in a child process of this test binary with the variables
 /// `set`, which the library reads from the process's environment, where other tests run at once.
 /// The caller's own `NCBI*`, `BATCH_SIZE`, `BLASTDB` and `PRE_FETCH_SEQS_LIMIT` do not reach the
-/// child: until 2026-12-27 the test passed without a run where one of them was set.
+/// child: until 2026-12-27 the tests passed without a run where one of those that they looked at was
+/// set (two of the four looked at `NCBI*` and `BATCH_SIZE` only).
 fn run_in_child(test: &str, set: &[(&str, &str)]) {
     let mut child = command(std::env::current_exe().unwrap().to_str().unwrap());
     for (name, _) in std::env::vars_os() {

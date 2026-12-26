@@ -998,6 +998,38 @@ fn refuse_unwritten(inputs: &ObjectInputs<'_>) -> Result<()> {
     Ok(())
 }
 
+/// The lookups of the report of the Seq-aligns `alignments` in the result sets `sets`, as the
+/// object's scope makes them before the report ([`ScopeBioseqs::replay_subjects`]): the prefetch's
+/// (`prefetch`), then for each query the hits that the description table and the alignments show,
+/// at most `descriptions` and `shown` of them, in the order `order` in which the report reads them.
+fn report_aligns<'p, 'a>(
+    inputs: &ObjectInputs<'_>,
+    (sets, alignments): (
+        &'p [Range<usize>],
+        &'p [crate::report::serial::asn_types::view::V<'a>],
+    ),
+    prefetch: Option<&'p PrefetchRead<'a>>,
+    (descriptions, shown): (usize, usize),
+    order: ReportOrder,
+) -> super::tabular::PrefetchAligns<'p, 'a> {
+    super::tabular::PrefetchAligns {
+        sets,
+        alignments,
+        held: &[],
+        prefetch,
+        locations: true,
+        rows: super::tabular::RowIds::Pairwise {
+            descriptions,
+            alignments: shown,
+            order,
+        },
+        cut: inputs.hitlist,
+        headers: None,
+        kept: None,
+        query_bioseqs: None,
+    }
+}
+
 /// The object's report (`PrintFormattedOutput` of format 0 after the results are read): the
 /// prolog, the prefetch, each query's report, the epilog. Every refusal comes before the object's
 /// first byte.
@@ -1057,25 +1089,14 @@ pub(super) fn print_object(
         sort,
         tblastx,
     };
-    let aligns = super::tabular::PrefetchAligns {
-        sets,
-        alignments,
-        held: &[],
-        prefetch: read.as_ref(),
-        locations: true,
-        rows: super::tabular::RowIds::Pairwise {
-            descriptions: match matrix_only {
-                true => 0,
-                false => formatting.counts.num_descriptions,
-            },
-            alignments: formatting.counts.num_alignments,
-            order,
-        },
-        cut: inputs.hitlist,
-        headers: None,
-        kept: None,
-        query_bioseqs: None,
+    let shown = match matrix_only {
+        true => (0, formatting.counts.num_alignments),
+        false => (
+            formatting.counts.num_descriptions,
+            formatting.counts.num_alignments,
+        ),
     };
+    let aligns = report_aligns(inputs, (sets, alignments), read.as_ref(), shown, order);
     let queries = super::tabular::object_queries(
         inputs,
         &request.queries,

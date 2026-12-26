@@ -2298,7 +2298,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2117-2157
             // A located run's query id that two copies of the `-subject` Bioseqs hold: the
             // query of the data source's Bioseq, as of its location (`located_in`), whose report
-            // and HSPs are the `catch`'s (`QueryScope::conflicted`), as of query Bioseqs (cells
+            // and HSPs are the `catch`'s (`QueryScope::query_lookup`), as of query Bioseqs (cells
             // `Eb`, `Ew`, `Na` of WKFL3-14h, `LFm` of WKFL3-16f).
             Err(SubjectMiss::Conflict { source, .. }) => self.located_query(source),
             Ok(Some(Finds::Several)) => {
@@ -6480,7 +6480,7 @@ fn located_in<'r>(
         let mut out = Vec::new();
         for ((&id, answer), loc) in locations.iter().zip(answers).zip(queries.seq_locs()) {
             // A location that two copies of the `-subject` Bioseqs hold (an XML2/JSON object
-            // 2..N): its report is the `catch`'s (`QueryScope::conflicted`, which reads the kept
+            // 2..N): its report is the `catch`'s (`QueryScope::query_lookup`, which reads the kept
             // answers), whose query the data source's Bioseq is (cells `LFc`, `LFm` of
             // WKFL3-16f), which gives it only the length of a whole location (`location_length`):
             // where NCBI picks that by memory addresses (`by_address`), several (refused below).
@@ -7380,7 +7380,7 @@ impl SubjectScope {
         }
         let mut answers = Vec::with_capacity(locations.len());
         // The rows of a held report that the object's flush makes (`plan.held`), at the
-        // prefetch's turn: no location of theirs is looked up again (`QueryScope::conflicted`).
+        // prefetch's turn: no location of theirs is looked up again (`QueryScope::query_lookup`).
         let mut stopped = false;
         for set in plan.held {
             stopped = stopped || !self.rows_of(held, set, plan.rows, plan.cut);

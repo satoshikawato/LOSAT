@@ -204,15 +204,15 @@ fn xml2_readded_subject_scope_conflicts_for_a_location_no_lookup_kept() {
     };
     let kept = answered(&gb1);
     let readded = QueryScope::new(None, &ids, &kept, true);
-    assert!(readded.conflicted(None, Some(&gb3)));
-    assert!(!readded.conflicted(None, Some(&gb1)));
-    assert!(!readded.conflicted(None, None));
+    assert!(readded.query_lookup(None, Some(&gb3)).conflicted);
+    assert!(!readded.query_lookup(None, Some(&gb1)).conflicted);
+    assert!(!readded.query_lookup(None, None).conflicted);
     let kept = answered(&gb3);
     let readded = QueryScope::new(None, &ids, &kept, true);
-    assert!(!readded.conflicted(None, Some(&emb3)));
+    assert!(!readded.query_lookup(None, Some(&emb3)).conflicted);
     let unbound = KeptAnswers::default();
     let before = QueryScope::new(None, &ids, &unbound, false);
-    assert!(!before.conflicted(None, Some(&gb3)));
+    assert!(!before.query_lookup(None, Some(&gb3)).conflicted);
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166
@@ -468,7 +468,7 @@ fn a_weak_tie_of_a_later_object_is_bound_by_address_and_refused() {
         let scope = QueryScope::new(Some(&sources), &ids, kept, true);
         let binds = scope.binds(&[], &[], [id]);
         assert!(binds.by_address == [(key.clone(), None)] && binds.conflicts.is_empty());
-        scope.refuse_by_address(Some(id), None).is_err()
+        scope.query_lookup(Some(id), None).shown().is_err()
     };
     assert!(refused(&kept));
     let pick = sources.look_up(&OwnKeys::of(id), id);
@@ -517,7 +517,7 @@ fn a_tie_is_refused_only_where_the_report_shows_the_bioseqs_differently() {
         let reads = |kept: &KeptAnswers| {
             let scope = QueryScope::new(Some(&sources), &ids, kept, true);
             let binds = scope.binds(&entries, &[Some(0), Some(1)], [id]);
-            let refused = scope.refuse_by_address(Some(id), None).is_err();
+            let refused = scope.query_lookup(Some(id), None).shown().is_err();
             (refused, binds.by_address)
         };
         let before = reads(&kept);
@@ -588,7 +588,10 @@ fn a_seq_id_that_a_subject_answered_finds_no_later_query() {
     let binds = |kept: &KeptAnswers| {
         let scope = QueryScope::new(Some(&sources), &ids, kept, true);
         let binds = scope.binds(&entries, &[Some(0)], [id]);
-        let conflicts = (scope.conflicted(Some(id), None), binds.conflicts.len());
+        let conflicts = (
+            scope.query_lookup(Some(id), None).conflicted,
+            binds.conflicts.len(),
+        );
         (conflicts, binds.elsewhere.contains(&key))
     };
     let mut kept = KeptAnswers::default();

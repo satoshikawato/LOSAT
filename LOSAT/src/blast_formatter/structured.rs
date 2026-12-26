@@ -274,7 +274,7 @@ struct StaleQuery {
     /// stands for it). Boxed: the field of a query without one is a pointer's width.
     result_id: Option<Box<ParsedSeqId>>,
     /// The location of the query that the report shows (`shown_of`) where a `-subject` Bioseq
-    /// gives its sequence, which NCBI's report looks up (`QueryScope::conflicted`); `None` for any
+    /// gives its sequence, which NCBI's report looks up (`QueryScope::query_lookup`); `None` for any
     /// other query. Boxed as `result_id`.
     location: Option<Box<ParsedSeqId>>,
     /// Whether the shown query is a whole location, whose `len` the scope gives (an interval's
@@ -633,7 +633,7 @@ pub(super) struct Document {
     /// the objects after them, with the index of their Seq-ids ([`EarlierStore`]).
     earlier: EarlierStore,
     /// The handles that XML2/JSON's one scope keeps for the `-subject` Bioseqs
-    /// (`QueryScope::conflicted`).
+    /// (`QueryScope::query_lookup`).
     bindings: ScopeBindings,
     /// Iterations / `-subject` searches of the currently held XML2/JSON query (`holds_back()`)
     /// kept past their objects, which own their queries; an object's own borrow
@@ -1664,7 +1664,7 @@ impl Document {
             // Seq-id, a query Bioseq's best id (`q`'s own request Bioseq's, not the shown query's
             // nor the Bioseq that the scope gives, `OwnQueries::result_id`), kept where it is not
             // the shown query's best id (`StaleQuery::result_id`).
-            // A location whose sequence a `-subject` Bioseq gives (`QueryScope::conflicted`).
+            // A location whose sequence a `-subject` Bioseq gives (`QueryScope::query_lookup`).
             let subject_location = location.filter(|_| block.bioseq().is_some());
             stale.push(StaleQuery::new(
                 identity,
@@ -2125,9 +2125,9 @@ impl Document {
                 &self.bindings.answers,
                 self.bindings.readded,
             );
-            query_scope.refuse_by_address(q_stale.seq_id.as_ref(), q_stale.location.as_deref())?;
-            let conflicted = is_xml2
-                && query_scope.conflicted(q_stale.seq_id.as_ref(), q_stale.location.as_deref());
+            let query =
+                query_scope.query_lookup(q_stale.seq_id.as_ref(), q_stale.location.as_deref());
+            let conflicted = query.shown()? && is_xml2;
             let xml_query = XmlQuery {
                 id: if conflicted {
                     &q_stale.fasta_id
@@ -2360,7 +2360,7 @@ impl<T> IndexedIds<T> {
 /// (its prefetch's, its reports' query locations and rows, `KeptAnswers::keep_from`) and
 /// those of each object's prefetch, whose bulk lookup resolves without a conflict, with their
 /// answers. A resolved handle stays (`x_ClearCacheOnNewDS` makes only unresolved ones look up
-/// again); a later lookup of another Seq-id finds it in two copies (`QueryScope::conflicted`,
+/// again); a later lookup of another Seq-id finds it in two copies (`QueryScope::query_lookup`,
 /// `SubjectScope::seed`).
 ///
 /// It also keeps the bindings of the Seq-ids of the query data sources that each object 2..N's
@@ -2370,10 +2370,10 @@ impl<T> IndexedIds<T> {
 /// first data source's (`GetBioseqHandles`, [`Self::prefetch_binds`]); a single lookup binds it where one object's
 /// data source alone holds it ([`Self::single_binds`]); an id that two objects' data sources hold
 /// and no lookup bound throws `CObjMgrException::eFindConflict` at each lookup and stays unbound
-/// (`QueryScope::conflicted`, `QueryBinds`). Where several Bioseqs of
+/// (`QueryScope::query_lookup`, `QueryBinds`). Where several Bioseqs of
 /// one data source hold the id alike and no lookup before decides, NCBI picks by memory addresses
 /// ([`QueryPick::ByAddress`]), and a reader that shows what differs among them refuses. Its readers: the report of a query
-/// (`QueryScope::conflicted`), a held report's flush (`Document::rebind_held`), the replay and the rows
+/// (`QueryScope::query_lookup`), a held report's flush (`Document::rebind_held`), the replay and the rows
 /// (`ScopeBioseqs::bind_queries`) and an object's own query Bioseqs (`Document::object`). Line
 /// RG-F3 item WKF-L3, decision D97-1; cells `H8`, `H10` of WKFL3-17c13 and 17c14 (NCBI BLAST+
 /// 2.17.0, rc 0, each twice).
@@ -2499,6 +2499,29 @@ struct ScopeIds {
     obj1_located: IndexedIds<Option<usize>>,
 }
 
+/// What a report's lookup of its query finds ([`QueryScope::query_lookup`]).
+struct QueryLookup {
+    /// It throws `CObjMgrException::eFindConflict`: two data sources hold the query.
+    conflicted: bool,
+    /// NCBI picks the sequence by memory addresses among several that the report shows
+    /// differently.
+    by_address: bool,
+}
+
+impl QueryLookup {
+    /// Whether the lookup of a query that the report shows conflicts; refused where NCBI picks
+    /// its sequence by memory addresses.
+    fn shown(self) -> Result<bool> {
+        if self.by_address {
+            return Err(refused(&format!(
+                "a query id that names several query Bioseqs of the request, {}",
+                crate::seqid::relation::PICKED_BY_ADDRESS
+            )));
+        }
+        Ok(self.conflicted)
+    }
+}
+
 /// XML2/JSON's cumulative `CScope` of the queries of an object 2..N: its query data sources
 /// ([`ScopeSources`]: object 1's query Bioseqs at priority -1, each object 2..N's at priority 9),
 /// the handles that object 1's query locations resolved and the bindings of the document's one
@@ -2548,7 +2571,8 @@ impl<'a, 'k> QueryScope<'a, 'k> {
         self.ids.obj1_located.first(id, |_| true).is_some()
     }
 
-    /// Whether the report's lookup of its query throws `CObjMgrException::eFindConflict`: of its
+    /// The report's lookup of its query. It throws `CObjMgrException::eFindConflict`
+    /// ([`QueryLookup::conflicted`]) of its
     /// `-subject` location `location` (`StaleQuery::location`) once the `-subject` Bioseqs were
     /// added again, where no lookup before kept its handle (`bound`): each object's
     /// `AddScope` of the `-subject` scope copies its Bioseqs into a data source of its own at
@@ -2556,65 +2580,44 @@ impl<'a, 'k> QueryScope<'a, 'k> {
     /// data sources find ([`SourceFinds::Conflict`]), bound by no lookup (`bound`), and which
     /// object 1 does not answer (a query Bioseq at priority -1, or a handle that its query
     /// locations resolved). Line RG-F3 item WKF-L3, cells `Eb`, `Ec`, `Ew`, `Na`, `Nb` (NCBI
-    /// BLAST+ 2.17.0, rc 0, twice) and `PC_15` of review 8 M-1.
+    /// BLAST+ 2.17.0, rc 0, twice) and `PC_15` of review 8 M-1. It gives a sequence by memory
+    /// addresses ([`QueryLookup::by_address`]) where `query_id` (without a location, whose
+    /// lookup reads no query Bioseq) names several that the report shows differently: the one
+    /// bound to its handle ([`QueryPick::ByAddress`]), or the first of a conflict among several
+    /// of differing lengths ([`SourceFinds::Conflict`]: the `catch` shows the length alone).
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:486-488
     // NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_args.hpp:951-955
     // NCBI reference (598d8ae6): c++/src/objmgr/priority.cpp:143-173
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:206-216, 1115-1126, 2117-2157
-    fn conflicted(&self, query_id: Option<&ParsedSeqId>, location: Option<&ParsedSeqId>) -> bool {
-        if let Some(location) = location.filter(|_| self.readded) {
-            if !ScopeHandle::of(location).is_some_and(|key| self.bound.of_subjects(&key)) {
-                return true;
-            }
-        }
-        let (Some(id), Some(_)) = (query_id, self.sources) else {
-            return false;
-        };
-        let own = OwnKeys::of(id);
-        matches!(
-            self.later_finds(&own, id),
-            Some(SourceFinds::Conflict { .. })
-        ) && !ScopeHandle::of(id).is_some_and(|key| self.bound.contains(&key))
-            && !self.in_obj1(&own, id)
-    }
-
-    /// Refuses the report of a query `query_id` (`location`: its `-subject` location, whose
-    /// lookup reads no query Bioseq) whose sequence NCBI picks by memory addresses among several
-    /// that the report shows differently: the one bound
-    /// to its handle ([`QueryPick::ByAddress`]), or the first of a conflict among several of
-    /// differing lengths ([`SourceFinds::Conflict`]: the `catch` shows the length alone).
-    fn refuse_by_address(
+    fn query_lookup(
         &self,
         query_id: Option<&ParsedSeqId>,
         location: Option<&ParsedSeqId>,
-    ) -> Result<()> {
-        let (Some(id), None, Some(_)) = (query_id, location, self.sources) else {
-            return Ok(());
+    ) -> QueryLookup {
+        let found = |conflicted: bool, by_address: bool| QueryLookup {
+            conflicted,
+            by_address: by_address && location.is_none(),
         };
-        let bound = ScopeHandle::of(id).filter(|key| self.bound.contains(key));
-        let by_address = match bound {
-            Some(key) => self.bound.query(&key) == Some(QueryPick::ByAddress { alike: None }),
-            None => {
-                let own = OwnKeys::of(id);
-                matches!(
-                    self.later_finds(&own, id),
-                    Some(
-                        SourceFinds::One(QueryPick::ByAddress { alike: None })
-                            | SourceFinds::Conflict {
-                                by_address: true,
-                                ..
-                            }
-                    )
-                ) && !self.in_obj1(&own, id)
+        if let Some(location) = location.filter(|_| self.readded) {
+            if !ScopeHandle::of(location).is_some_and(|key| self.bound.of_subjects(&key)) {
+                return found(true, false);
             }
-        };
-        if by_address {
-            return Err(refused(&format!(
-                "a query id that names several query Bioseqs of the request, {}",
-                crate::seqid::relation::PICKED_BY_ADDRESS
-            )));
         }
-        Ok(())
+        let (Some(id), Some(_)) = (query_id, self.sources) else {
+            return found(false, false);
+        };
+        let tied = QueryPick::ByAddress { alike: None };
+        if let Some(key) = ScopeHandle::of(id).filter(|key| self.bound.contains(key)) {
+            return found(false, self.bound.query(&key) == Some(tied));
+        }
+        let own = OwnKeys::of(id);
+        let (conflicted, by_address) = match self.later_finds(&own, id) {
+            Some(SourceFinds::Conflict { by_address, .. }) => (true, by_address),
+            Some(SourceFinds::One(pick)) if pick == tied => (false, true),
+            _ => return found(false, false),
+        };
+        let later = !self.in_obj1(&own, id);
+        found(conflicted && later, by_address && later)
     }
 
     /// Whether object 1 answers the lookup of `id` (own keys `own`): a query Bioseq of it
@@ -2644,7 +2647,7 @@ impl<'a, 'k> QueryScope<'a, 'k> {
     /// `positions`) and of `ids` (the object's lookups' Seq-ids), each with the first query of
     /// the bound Bioseq, and the handles of `ids` that two objects' query data sources find and
     /// no lookup bound,
-    /// where object 1 does not answer them ([`Self::conflicted`]), each with the first query of
+    /// where object 1 does not answer them ([`Self::query_lookup`]), each with the first query of
     /// the first data source's Bioseq, the handles of `ids` whose Bioseq NCBI picks by memory
     /// addresses, each with the first query of the one that stands for them in a query's report
     /// (`QueryBinds::by_address`), and the handles of `ids` that object 1's query locations
@@ -3681,10 +3684,19 @@ impl<'v> ScopeSources<'v> {
         source.pick_of(found.iter().map(|&item| source.bioseqs[item].0).collect())
     }
 
+    /// The Bioseq of `source` that alone has a key, own (`own`) or weak, of `id`, or several.
+    fn held_in(
+        &self,
+        source: &SourceBioseqs<'v>,
+        own: &OwnKeys,
+        id: &ParsedSeqId,
+    ) -> Option<Finds> {
+        (source.index).held_by_any_key(own, id, self.name_blockers())
+    }
+
     /// Whether several Bioseqs of `source` have a key, own (`own`) or weak, of `id`.
     fn several_hold(&self, source: &SourceBioseqs<'v>, own: &OwnKeys, id: &ParsedSeqId) -> bool {
-        let held = (source.index).held_by_any_key(own, id, self.name_blockers());
-        held == Some(Finds::Several)
+        self.held_in(source, own, id) == Some(Finds::Several)
     }
 
     /// Whether the Bioseq at the position `at` of the store is one of `source` that `id` finds
@@ -3794,9 +3806,8 @@ impl<'v> ScopeSources<'v> {
 
     /// Whether more than one query Bioseq of objects 2..N has a key, own (`own`) or weak, of `id`.
     fn contested(&self, own: &OwnKeys, id: &ParsedSeqId) -> bool {
-        let blockers = self.name_blockers();
-        let mut held = (self.sources[1..].iter())
-            .filter_map(|source| source.index.held_by_any_key(own, id, blockers));
+        let mut held =
+            (self.sources[1..].iter()).filter_map(|source| self.held_in(source, own, id));
         matches!(held.next(), Some(first) if first == Finds::Several || held.next().is_some())
     }
 }
@@ -4163,7 +4174,7 @@ fn object_aligns<'p, 'a>(
 
 /// What the flushing object's scope asks the [`EarlierStore`] for the held reports `held`: the
 /// Seq-ids of their queries given as Bioseqs, which their reports' lookups ask
-/// ([`QueryScope::conflicted`]), and of the kept ones ([`HeldSet::Kept`]) their Seq-aligns'
+/// ([`QueryScope::query_lookup`]), and of the kept ones ([`HeldSet::Kept`]) their Seq-aligns'
 /// Seq-ids and the positions of their queries kept there ([`HeldQuery::Earlier`]).
 fn held_lookups<'h>(held: &'h [HeldReport<'_>]) -> (Vec<&'h ParsedSeqId>, Vec<usize>) {
     let (mut ids, mut at) = (Vec::new(), Vec::new());
@@ -4383,10 +4394,10 @@ struct HeldPlace {
     joins_held: bool,
     /// The lookup of the report's query (its shown query's location, `StaleQuery::seq_id`, of the
     /// first held iteration: NCBI's report data holds one query) conflicts in NCBI's scope
-    /// (`QueryScope::conflicted`): its `query_id` is the location's Seq-id, without a title.
+    /// (`QueryScope::query_lookup`): its `query_id` is the location's Seq-id, without a title.
     query_conflicted: bool,
     /// The lookups of its Seq-aligns' query id (`StaleQuery::result_id`, its own) conflict
-    /// (`QueryScope::conflicted`): its `Hit`s are the unloaded subject's (`XmlHit::unloaded`),
+    /// (`QueryScope::query_lookup`): its `Hit`s are the unloaded subject's (`XmlHit::unloaded`),
     /// whose HSPs are the `catch`'s.
     aligns_conflicted: bool,
 }
@@ -4400,24 +4411,23 @@ impl HeldPlace {
     /// and `-subject` location, of the first held iteration: the report data's `m_Query`), each
     /// HSP its own Seq-align's query id, which is its iteration's `own` (the results' query id,
     /// whose Seq-aligns a result holds, and its location), each by
-    /// [`QueryScope::conflicted`] (cell `PC_15` of review 8 M-1 of line RG-F3 item WKF-L3, NCBI
+    /// [`QueryScope::query_lookup`] (cell `PC_15` of review 8 M-1 of line RG-F3 item WKF-L3, NCBI
     /// BLAST+ 2.17.0, rc 0, twice: in a report of `lcl|5` and `lcl|"5"`, the first `Search`'s
     /// HSPs are the `catch`'s, the second's aligned, its Seq-aligns' query id bound by the
     /// flushing object's prefetch). The same ids look up the same answer once. Refused where the
     /// report shows a query that NCBI picks by memory addresses
-    /// ([`QueryScope::refuse_by_address`]; an HSP's: `ScopeBioseqs::row_query`).
+    /// ([`QueryLookup::shown`]; an HSP's: `ScopeBioseqs::row_query`).
     fn of(
         scope: &QueryScope<'_, '_>,
         query: [Option<&ParsedSeqId>; 2],
         own: [Option<&ParsedSeqId>; 2],
         joins_held: bool,
     ) -> Result<Self> {
-        scope.refuse_by_address(query[0], query[1])?;
-        let query_conflicted = scope.conflicted(query[0], query[1]);
+        let query_conflicted = scope.query_lookup(query[0], query[1]).shown()?;
         let aligns_conflicted = if own == query {
             query_conflicted
         } else {
-            scope.conflicted(own[0], own[1])
+            scope.query_lookup(own[0], own[1]).conflicted
         };
         Ok(HeldPlace {
             joins_held,

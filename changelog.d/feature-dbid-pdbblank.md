@@ -33,7 +33,9 @@
   `scomname`, `sblastname`, `sskingdom` and their plural fields); `psiblast` with `-outfmt 18`,
   those tables, and `13` to `16` with `-num_iterations` above 1; `deltablast` with `-outfmt 13` to
   `16`. So `-outfmt 18` refuses such runs in these programs, where v0.2.0 could write a wrong
-  report without a message.
+  report without a message. `psiblast` and `deltablast` also still refuse a sequence written as
+  itself where the taxonomy database is damaged in the entry of the other sequence's taxid and
+  reading it is an error.
 - In `-outfmt 17` (SAM), such a sequence, a pdb ID without a chain and a sequence whose alignment
   `pdb` ID is looked up under another chain where no ID on the sequence matches (by which NCBI
   BLAST+ gets no sequence either) get no hard clip for the subject's letters after the alignment,

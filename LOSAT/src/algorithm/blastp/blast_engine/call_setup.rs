@@ -54,7 +54,6 @@ use crate::algorithm::blastp::encoding::EncodedProtein;
 use crate::algorithm::blastp::hsp::{BlastCompoHeap, BlastpHitList};
 use crate::algorithm::blastp::x_prelim_compact::{x_expanded_lists, XPrelimHsp};
 use crate::algorithm::blastp::{tabular, x_query_blocks, x_seed_fused, x_ungapped_sent};
-use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::x_bpclut_on;
 use crate::algorithm::tblastx::lookup::QueryContext;
 use crate::algorithm::tblastx::translation::QueryFrame;
 use crate::api::local_blast::ReportOutputs;
@@ -536,11 +535,6 @@ pub(super) fn call_lookup(
     } else {
         None
     };
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2746-2748
-    // Exact blastp (`AaLookupTable`) builds no compressed table: LOSAT_X_BPCLUT does not act.
-    if matches!(args.lookup_table_type, BlastpLookupTableType::AaLookupTable) && x_bpclut_on() {
-        crate::utils::xreach::x_reach!("LOSAT_X_BPCLUT", false);
-    }
     let (lookup, mut contexts) = match args.lookup_table_type {
         // rpsblast: the queries' contexts; the search scans with the database's prebuilt table
         // (`rps_hooks::rps_contexts`).

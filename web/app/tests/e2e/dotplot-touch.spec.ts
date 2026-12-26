@@ -429,8 +429,9 @@ test.describe('a phone', () => {
       await page.mouse.up();
       await chosen(true);
       if (change !== 'its last words come') {
-        // The pointer and the focus elsewhere: the notice is as high as its words. A tap elsewhere takes both, with no move.
-        if (change === AT_TOP) await page.getByRole('heading', { name: 'Descriptions', exact: true }).tap();
+        // The pointer and the focus elsewhere: the notice is as high as its words. A tap elsewhere takes both, with no move
+        // (a click in the Descriptions leaves both there; one in the Graphic Summary goes to the alignment).
+        if (what === 'the Descriptions') await page.getByRole('tab', { name: 'Results' }).tap();
         else {
           await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
           await page.mouse.move(1, 1);

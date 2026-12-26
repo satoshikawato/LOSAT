@@ -36,11 +36,11 @@ class LosatError(Exception):
     the whole call's, those of the batches before included; of a step of `Search.batches`, what
     its own batch wrote, the batches before having given theirs: the whole call's is
     `b"".join(b.diagnostics_bytes for b in seen) + error.diagnostics_bytes`. Of both, the error
-    of a taxonomy database's last entry (`Offset error at end of taxdb file.`), which the command
-    line writes once per volume of the database, comes with every batch that looks that entry up,
-    and an error of the query batch size from the environment (`BATCH_SIZE`; blastn's
-    `CHUNK_SIZE`) comes without the run's warnings that the command line
-    writes before it. A search's error is not in it: the command line writes the error after it,
+    of a taxonomy database's last entry (`Offset error at end of taxdb file.`) comes with every
+    batch that looks that entry up, so it can come more often than from the command line, and an
+    error of the query batch size from the environment (`BATCH_SIZE`; blastn's `CHUNK_SIZE`)
+    comes without the run's warnings that the command line writes before it. A search's error is
+    not in it: the command line writes the error after it,
     a message of NCBI's as `message_bytes` holds it (`diagnostics_bytes + message_bytes` is then
     the command line's standard error; tblastx with `-logfile` writes the error to that file),
     LOSAT's own refusal after `Error: ` and with a newline (one with causes in Rust's

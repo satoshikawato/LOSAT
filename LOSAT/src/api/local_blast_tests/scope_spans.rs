@@ -349,7 +349,7 @@ fn the_later_search_gives_its_first_formats_own_lines_to_its_receiver() {
         std::fs::write(&fasta.0, text).expect("the query file");
         let query = fasta.0.display().to_string();
         let argv = argv_of(program, db, &query);
-        let (six, seven) = ("6 qseqid ssciname", "7 qseqid ssciname");
+        let (six, seven) = ("6 qseqid sscinames", "7 qseqid sscinames");
         for (formats, own) in [
             (["5", six, seven, "11"], &b"axonomy"[..]),
             (["5", "11", six, "0"], b"Bad char"),

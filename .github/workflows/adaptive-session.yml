@@ -1,0 +1,41 @@
+name: BLASTP adaptive offline build inputs
+on:
+  push:
+    branches: ['codex/adaptive-session-ad6f4e3b']
+permissions:
+  contents: read
+concurrency:
+  group: adaptive-session-ad6f4e3b
+  cancel-in-progress: true
+env:
+  MALLOC_ARENA_MAX: '2'
+  RUST_MIN_STACK: '8388608'
+  NCBI_DONT_USE_NCBIRC: '1'
+  NCBI_DONT_USE_LOCAL_CONFIG: '1'
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+          components: rustfmt
+      - name: Prepare a reproducible offline build for isolated benchmark hosts
+        run: |
+          mkdir -p inputs bundle/.cargo
+          git archive HEAD LOSAT/src LOSAT/examples LOSAT/Cargo.toml LOSAT/Cargo.lock LOSAT/tests/fasta scripts/queue_probe | tar -x -C bundle
+          cp LOSAT/*.rs bundle/LOSAT/ 2>/dev/null || true
+          cp LOSAT/README.md bundle/LOSAT/
+          (cd LOSAT && cargo vendor --locked ../bundle/vendor >../bundle/.cargo/config.toml)
+          tar -cf - bundle | zstd -5 -T2 | split -b 28M - inputs/src-
+           (cd "$(rustc --print sysroot)" && tar -cf - bin/rustc bin/cargo bin/rustfmt lib/*.so* lib/rustlib/x86_64-unknown-linux-gnu/lib) | zstd -5 -T2 | split -b 28M - inputs/rust-
+          sha256sum inputs/*
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: offline-build
+          path: inputs/
+          retention-days: 1

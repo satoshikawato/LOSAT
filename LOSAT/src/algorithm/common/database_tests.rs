@@ -2569,6 +2569,276 @@ fn a_check_by_oid_answers_as_each_read_of_the_header() {
     assert_eq!(other.read(2).unwrap(), keeps[2]);
 }
 
+// Line RG-XT unit U10 (K-N and review RV_U10 F1, F2) and item X7-2h-U12 (review RVU12A F2: the one
+// form of TBLASTN, TBLASTX, BLASTP and psiblast, `RunReads`): what NCBI's run reads of each rank,
+// the most that a query that reports it reads, each query asking with its batch's first query
+// (whether the run reaches that batch, `HitLoads::prefetches` there); a query in no batch range
+// asks by itself. The titles that a rank's reads check: none where the run reads nothing of it,
+// the Seq-aligns' where no load reads it, the reports' where one does. A walk that leaves no
+// subject unread asks nothing: every rank is loaded.
+#[test]
+fn what_the_run_reads_of_a_rank_is_the_most_that_a_query_that_reports_it_reads() {
+    use RankReads::{Loaded, Never, SeqAligns};
+    // Queries 0 and 1 in one batch, 2 and 3 in the next, 4 in none; ranks 0 to 5: query 0 reports
+    // rank 0, query 1 rank 1, query 2 ranks 2 and 0, query 3 rank 3, query 4 rank 4.
+    let reports = [(0, 0), (1, 1), (2, 2), (2, 0), (3, 3), (4, 4)];
+    let batches = [0..2, 2..4];
+    assert_eq!(
+        (0..5)
+            .map(|query| batch_first(&batches, query))
+            .collect::<Vec<_>>(),
+        [0, 0, 2, 2, 4]
+    );
+    let by_batch = |reached: fn(usize) -> bool| {
+        move |_: usize, first: usize, _: usize| if reached(first) { Loaded } else { Never }
+    };
+    // The run ends at query 1's report: the batch of query 2 is not reached; query 4 asks itself.
+    let reads = rank_reads(
+        reports,
+        &batches,
+        by_batch(|first| first < 2 || first == 4),
+        6,
+    );
+    assert_eq!(reads, [Loaded, Loaded, Never, Never, Loaded, Never]);
+    // Query 3 asks with its batch's first query, 2.
+    let reads = rank_reads(reports, &batches, by_batch(|first| first == 2), 6);
+    assert_eq!(reads, [Loaded, Never, Loaded, Loaded, Never, Never]);
+    // Rank 0: query 0's Seq-aligns, then query 2's load; then the other way round.
+    let by_query = |of: [RankReads; 5]| move |query: usize, _: usize, _: usize| of[query];
+    let reads = rank_reads(
+        reports,
+        &batches,
+        by_query([SeqAligns, SeqAligns, Loaded, Never, SeqAligns]),
+        6,
+    );
+    assert_eq!(reads, [Loaded, SeqAligns, Loaded, Never, SeqAligns, Never]);
+    let reads = rank_reads(
+        reports,
+        &batches,
+        by_query([Loaded, Never, SeqAligns, SeqAligns, Never]),
+        6,
+    );
+    assert_eq!(reads, [Loaded, Never, SeqAligns, SeqAligns, Never, Never]);
+    // Rank 0: query 0's Seq-aligns, then query 2's batch, which the run does not reach: a later
+    // query that reads less leaves what an earlier one read.
+    let reads = rank_reads(
+        reports,
+        &batches,
+        by_query([SeqAligns, Loaded, Never, Never, Never]),
+        6,
+    );
+    assert_eq!(reads, [SeqAligns, Loaded, Never, Never, Never, Never]);
+    // The titles checked.
+    let titles = TitleReads::Reports;
+    assert_eq!(Never.titles(titles), None);
+    assert_eq!(SeqAligns.titles(titles), Some(TitleReads::SeqAligns));
+    assert_eq!(Loaded.titles(titles), Some(titles));
+    // A walk that leaves no subject unread: every rank is loaded, and the reports are not asked.
+    let loads = crate::report::db_subject::HitLoads::default();
+    let prefetch = BatchPrefetch::at(
+        Some(0),
+        PrefetchFormat::of(6, false),
+        5,
+        0,
+        &batches,
+        (
+            |_: std::ops::Range<usize>| 0,
+            |_: std::ops::Range<usize>| false,
+        ),
+    );
+    let mut run = RunReads::new(&loads, &prefetch, &batches, |rank: usize| rank, 6);
+    let unasked = || -> [(usize, usize); 0] { panic!("no subject is unread") };
+    assert_eq!(run.of(5, unasked), Loaded);
+}
+
+// Line RG-XT unit U10 (U10G's KNOWN 1, row `db.tchar.tblastn.u10.titlesrc.0`) and item X7-2h-U12
+// (the one form of TBLASTN, TBLASTX, BLASTP and psiblast): what LOSAT's refusals of a rank check
+// (`RankReads::shown`): nothing where the run reads nothing of it; where its batch's Seq-aligns
+// alone read it, their title read and nothing that a report shows (no row, description, `Hit`,
+// name or prefetch of it is written or made); the run's reports where a load reads it.
+#[test]
+fn what_the_reports_show_of_a_rank_is_what_its_read_reads() {
+    use RankReads::{Loaded, Never, SeqAligns};
+    let printed = crate::report::tabular::PrintedIds {
+        subject: true,
+        all: true,
+    };
+    let shown = ParsedShown {
+        tabular: true,
+        pairwise: true,
+        structured: true,
+        joined: true,
+        sam: true,
+        taxonomy: true,
+        words: printed,
+        prefetched: true,
+        titles: TitleReads::Reports,
+        holder_tables: HolderTables::default(),
+    };
+    assert!(Never.shown(shown).is_none());
+    let seq_aligns = SeqAligns.shown(shown).unwrap();
+    assert_eq!(seq_aligns.titles, TitleReads::SeqAligns);
+    assert!(!seq_aligns.reads_bioseq());
+    assert!(!seq_aligns.resolves_subject());
+    assert!(!seq_aligns.pairwise && !seq_aligns.tabular && !seq_aligns.prefetched);
+    assert_eq!(
+        seq_aligns.words,
+        crate::report::tabular::PrintedIds::default()
+    );
+    let loaded = Loaded.shown(shown).unwrap();
+    assert_eq!(loaded.titles, TitleReads::Reports);
+    assert!(loaded.pairwise && loaded.tabular && loaded.structured && loaded.sam);
+    assert!(loaded.taxonomy && loaded.prefetched && loaded.joined);
+    assert_eq!(loaded.words, printed);
+}
+
+// Line RG-XT unit U10 (review RV_U10 F1, F2; run 4 mutation never_off) and item X7-2h-U12 (the one
+// form): what NCBI's run reads of a subject that a query reports (`rank_read`): nothing in a batch
+// that the run does not reach, whatever its prefetch or its loads would read (the CLI test of a
+// run restricted by a taxid list,
+// `tblastn_refuses_no_title_of_the_batches_after_a_load_that_ends_a_restricted_run`, and the rows
+// `db.runend.bp.nva.6s` and `db.runend.tx.nvw.6s` tell Never from SeqAligns too:
+// `SeqDb::filters_header_sets` holds there); a load where the batch's prefetch or a report's load
+// reads it; the Seq-aligns alone where neither does.
+#[test]
+fn a_subject_of_a_batch_that_the_run_does_not_reach_is_read_by_nothing() {
+    use crate::report::db_subject::HitLoad;
+    use RankReads::{Loaded, Never, SeqAligns};
+    for prefetched in [false, true] {
+        for load in [HitLoad::Unread, HitLoad::Loaded, HitLoad::Throws] {
+            assert_eq!(
+                rank_read(false, prefetched, load),
+                Never,
+                "{prefetched} {load:?}"
+            );
+        }
+    }
+    assert_eq!(rank_read(true, true, HitLoad::Unread), Loaded);
+    assert_eq!(rank_read(true, false, HitLoad::Loaded), Loaded);
+    assert_eq!(rank_read(true, false, HitLoad::Throws), Loaded);
+    assert_eq!(rank_read(true, false, HitLoad::Unread), SeqAligns);
+}
+
+// Line RG-XT item X7-2h-U12 (U10G's KNOWN 1 in the other programs, rows `db.runend.*.src.0`): the
+// stored title of a reported subject is checked as NCBI's run reads it (`StoredTitle::check_reported`,
+// the one check of TBLASTN's, TBLASTX's and BLASTN's stored titles): outfmt 0's title made from a
+// source that LOSAT refuses only where a report that the run makes shows the subject (a load
+// reads it, `RankReads::shows`), a title with a replaced byte with the title reads of
+// `RankReads::shown` (the Seq-aligns' alone of a subject that no load reads, which a database
+// without a filtered header set does not refuse), and the run's reads are not asked where neither
+// can refuse.
+#[test]
+fn a_stored_title_is_refused_only_as_the_run_reads_it() {
+    use RankReads::{Loaded, Never, SeqAligns};
+    let base =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/tchar/tc_dmg_p");
+    let db = SeqDb::open(base.to_str().unwrap(), SeqType::Protein).unwrap();
+    let check = |stored: &StoredTitle, shown: ParsedShown, read: RankReads| {
+        stored.check_reported(&db, 0, (shown, || read), "BLASTN")
+    };
+    let refused = StoredTitle {
+        source: crate::report::defline::SourceTaxname::Refused("a source refused here"),
+        ..StoredTitle::default()
+    };
+    let pairwise = ParsedShown {
+        pairwise: true,
+        titles: TitleReads::Reports,
+        ..ParsedShown::default()
+    };
+    assert!(check(&refused, pairwise, Never).is_ok());
+    assert!(check(&refused, pairwise, SeqAligns).is_ok());
+    let error = check(&refused, pairwise, Loaded).unwrap_err().to_string();
+    assert!(error.contains("a source refused here"), "{error}");
+    let table = ParsedShown {
+        tabular: true,
+        titles: TitleReads::Reports,
+        ..ParsedShown::default()
+    };
+    let unasked = || -> RankReads { panic!("nothing can be refused") };
+    assert!(refused
+        .check_reported(&db, 0, (table, unasked), "BLASTN")
+        .is_ok());
+    let replaced = StoredTitle {
+        replaced_bytes: true,
+        ..StoredTitle::default()
+    };
+    assert!(check(&replaced, table, Never).is_ok());
+    assert!(check(&replaced, table, SeqAligns).is_ok());
+    let error = check(&replaced, table, Loaded).unwrap_err().to_string();
+    assert!(
+        error.contains("a stored title with a byte outside"),
+        "{error}"
+    );
+}
+
+// Line RG-XT item X7-2h-U12 (U10G's KNOWN 1 in BLASTN, BLASTP and psiblast): what the run reads of
+// every rank, for a check that asks them apart from the reads (`RunReads::reads`: BLASTN's records
+// on the search's pool, BLASTP's pairwise shown titles of each format): `None` where every subject
+// is loaded, else each rank's `RunReads::of`, with `RankReads::shows` true for a loaded one alone.
+#[test]
+fn every_ranks_read_is_its_read_where_a_subject_may_be_read_by_no_load() {
+    use crate::report::db_subject::{FoundInstead, HitLoads, LookupFailure};
+    use RankReads::{Loaded, Never, SeqAligns};
+    let set = |accession: &str| crate::seqid::DeflineSet {
+        deflines: vec![crate::seqid::BlastDefline {
+            title: Some(b"t".to_vec()),
+            ids: vec![crate::seqid::ParsedSeqId::Genbank(
+                crate::seqid::model::TextseqId {
+                    accession: Some(accession.as_bytes().to_vec()),
+                    version: Some(1),
+                    ..Default::default()
+                },
+            )],
+            ..Default::default()
+        }],
+        utf8: false,
+    };
+    let failure = LookupFailure::ncbi(crate::seqdb::tax_files::NO_ACCESSION_INFO);
+    let thrown = crate::report::db_subject::ParsedSubject::new(set("AAA00001"))
+        .unwrap()
+        .found_instead(Some(FoundInstead::Failed(failure)));
+    let found = |accession| crate::report::db_subject::ParsedSubject::new(set(accession)).unwrap();
+    let parsed = [thrown, found("AAA00002"), found("AAA00003")];
+    let batches = [0..1];
+    let prefetch = BatchPrefetch::at(
+        Some(0),
+        PrefetchFormat::of(6, false),
+        1,
+        0,
+        &batches,
+        (
+            |_: std::ops::Range<usize>| 0,
+            |_: std::ops::Range<usize>| false,
+        ),
+    );
+    let reports = || [(0, 1), (0, 0), (0, 2)];
+    // Every subject loaded: nothing to ask.
+    let loaded = HitLoads::default();
+    let unasked = || -> [(usize, usize); 0] { panic!("no subject is unread") };
+    let run = RunReads::new(&loaded, &prefetch, &batches, |rank: usize| rank, 4);
+    assert_eq!(run.reads(unasked), None);
+    // One report read one by one: rank 1, then rank 0 (whose lookup throws and ends the report),
+    // then rank 2, which no load reads; rank 3 no report shows.
+    let loads = HitLoads::of(
+        crate::report::db_subject::LoadsBefore::none(),
+        Some(crate::report::db_subject::RunThrow::every_row(
+            crate::report::db_subject::AfterThrow::EndsReport,
+        )),
+        [(true, vec![Some(1), Some(0), Some(2)])],
+        |rank: usize| parsed.get(rank),
+        |_, _| 0,
+    );
+    assert!(loads.leaves_unread());
+    let mut run = RunReads::new(&loads, &prefetch, &batches, |rank: usize| rank, 4);
+    assert_eq!(run.of(2, reports), SeqAligns);
+    let reads = run.reads(reports).unwrap();
+    assert_eq!(reads, [Loaded, Loaded, SeqAligns, Never]);
+    assert_eq!(
+        reads.iter().map(|read| read.shows()).collect::<Vec<_>>(),
+        [true, true, false, false]
+    );
+}
+
 // Line RG-X BP-HDR-SERIAL (review R2 F-R2-1): the file-order reads before a batch's checks
 // (`LineCheck::read_in_file_order`) take ids that the hit lists name again and again (one item
 // per query and list): each id is read once, in ascending order, an id whose read fails once

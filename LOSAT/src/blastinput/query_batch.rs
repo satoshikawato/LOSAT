@@ -3640,7 +3640,7 @@ fn query_messages_in_cold(
     seq: &[u8],
     query: usize,
     valid: bool,
-    identity_cbs_reset: bool,
+    identity: Option<crate::report::query_warnings::IdentityReset>,
     empty_database: bool,
 ) -> Vec<String> {
     crate::report::query_warnings::messages_of(
@@ -3648,7 +3648,7 @@ fn query_messages_in_cold(
         crate::report::query_warnings::QueryRead::Protein,
         QueryScopes::repeat(Some(scopes), query),
         valid,
-        identity_cbs_reset,
+        identity,
         empty_database,
     )
 }
@@ -3734,7 +3734,7 @@ impl<'a> QueryScopesFrom<'a> {
         seq: &[u8],
         query: usize,
         valid: bool,
-        identity_cbs_reset: bool,
+        identity: Option<crate::report::query_warnings::IdentityReset>,
         empty_database: bool,
     ) -> Vec<String> {
         if !self.scopes.repeats.is_empty() {
@@ -3743,14 +3743,14 @@ impl<'a> QueryScopesFrom<'a> {
                 seq,
                 self.first + query,
                 valid,
-                identity_cbs_reset,
+                identity,
                 empty_database,
             )
         } else {
             crate::report::query_warnings::query_messages(
                 seq,
                 valid,
-                identity_cbs_reset,
+                identity.is_some(),
                 empty_database,
             )
         }

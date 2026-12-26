@@ -58,7 +58,12 @@ fn keys_for(matrix: ScoringMatrix) -> &'static KeyTable {
 
 /// The path on its own (independent of the switch) with the table of `matrix`: the query
 /// block as blastp builds it, without its leading sentinel.
-fn query_of(matrix: ScoringMatrix, block: &[u8], x_drops: &[i32]) -> Option<XSentQuery> {
+fn query_of(
+    matrix: ScoringMatrix,
+    block: &[u8],
+    x_drops: &[i32],
+    word_size: usize,
+) -> Option<XSentQuery> {
     if x_drops.iter().any(|d| !(1..=MAX_DROPOFF).contains(d))
         || block.iter().fold(0u8, |a, &c| a | c) >= CODES
     {
@@ -67,6 +72,7 @@ fn query_of(matrix: ScoringMatrix, block: &[u8], x_drops: &[i32]) -> Option<XSen
     Some(XSentQuery {
         padded: padded_rows(block),
         keys: keys_for(matrix),
+        word_size,
     })
 }
 
@@ -87,15 +93,48 @@ fn check_call_of(
     qr: usize,
     d: i32,
 ) {
-    let q = query_of(matrix, block, &[d]).expect("block on the path");
+    check_call_word(matrix, 3, block, subject, sl, sr, qr, d);
+}
+
+/// [`check_call_of`] with the word size `w`: the run-time word loop ([`two_hit`]) and the
+/// instance with `w` a constant ([`two_hit_of`]) against the reference's `word_size` `w`.
+#[allow(clippy::too_many_arguments)]
+fn check_call_word(
+    matrix: ScoringMatrix,
+    w: usize,
+    block: &[u8],
+    subject: &[u8],
+    sl: usize,
+    sr: usize,
+    qr: usize,
+    d: i32,
+) {
+    let q = query_of(matrix, block, &[d], w).expect("block on the path");
     let s = XSentSubject::new(subject).expect("subject on the path");
     let raw = &subject[1..subject.len() - 1];
-    let expect = extend_two_hit(matrix, block, raw, sl as i32, sr, qr, d, 3);
-    // SAFETY: d is in 1..=127 (checked by `query_of`).
-    let got = unsafe { two_hit(&q, s, sl as i32, sr, qr, d) };
+    let expect = extend_two_hit(matrix, block, raw, sl as i32, sr, qr, d, w);
+    // SAFETY: d is in 1..=127 (checked by `query_of`); `two_hit_of`'s `W` is `w`.
+    let (got, got_of) = unsafe {
+        let sl = sl as i32;
+        let got_of = match w {
+            1 => two_hit_of::<1>(&q, s, sl, sr, qr, d),
+            2 => two_hit_of::<2>(&q, s, sl, sr, qr, d),
+            3 => two_hit_of::<3>(&q, s, sl, sr, qr, d),
+            4 => two_hit_of::<4>(&q, s, sl, sr, qr, d),
+            5 => two_hit_of::<5>(&q, s, sl, sr, qr, d),
+            6 => two_hit_of::<6>(&q, s, sl, sr, qr, d),
+            7 => two_hit_of::<7>(&q, s, sl, sr, qr, d),
+            _ => unreachable!("word size {w} of no search"),
+        };
+        (two_hit(&q, s, sl, sr, qr, d), got_of)
+    };
     assert_eq!(
         got, expect,
-        "{matrix:?} two_hit sl={sl} sr={sr} qr={qr} d={d}"
+        "{matrix:?} two_hit w={w} sl={sl} sr={sr} qr={qr} d={d}"
+    );
+    assert_eq!(
+        got_of, expect,
+        "{matrix:?} two_hit_of w={w} sl={sl} sr={sr} qr={qr} d={d}"
     );
 }
 
@@ -113,6 +152,19 @@ fn check_pair_of(
     calls: usize,
     dmax: i32,
 ) -> u64 {
+    check_pair_word(matrix, 3, block, subject, rng, calls, dmax)
+}
+
+/// [`check_pair_of`] with the word size `w`.
+fn check_pair_word(
+    matrix: ScoringMatrix,
+    w: usize,
+    block: &[u8],
+    subject: &[u8],
+    rng: &mut Rng,
+    calls: usize,
+    dmax: i32,
+) -> u64 {
     let slen = subject.len() - 2;
     for _ in 0..calls {
         let d = 1 + rng.below(dmax as u64) as i32;
@@ -124,7 +176,7 @@ fn check_pair_of(
         } else {
             0
         };
-        check_call_of(matrix, block, subject, sl, sr, qr, d);
+        check_call_word(matrix, w, block, subject, sl, sr, qr, d);
     }
     calls as u64
 }
@@ -355,21 +407,30 @@ fn checks_refuse_inputs_outside_the_path() {
     let block: Vec<u8> = (1..=20).chain([0]).collect();
     let x_drops = [16, 127, 1];
     if state().on {
-        assert!(XSentQuery::new(&block, &x_drops, 3, 3).is_some());
+        // every word size of a search, of any lookup table (blastp-fast's 5, `-word_size` 1 to 7)
+        for w in 1..=MAX_WORD_SIZE {
+            let q = XSentQuery::new(&block, &x_drops, w).expect("block on the path");
+            assert_eq!(q.word_size(), w);
+        }
     }
-    // X-drops outside 1..=127, other word sizes, a code >= 32: refused whatever the switch says
+    // X-drops outside 1..=127, word sizes of no search, a code >= 32: refused whatever the switch
+    // says
     for d in [i32::MIN, -5, 0, 128, 8193, i32::MAX] {
-        assert!(XSentQuery::new(&block, &[16, d], 3, 3).is_none(), "d={d}");
+        assert!(XSentQuery::new(&block, &[16, d], 3).is_none(), "d={d}");
     }
-    for (lw, ew) in [(2, 2), (2, 3), (3, 2), (5, 5), (6, 6), (3, 11)] {
-        assert!(
-            XSentQuery::new(&block, &x_drops, lw, ew).is_none(),
-            "w={lw}/{ew}"
-        );
+    for w in [0, MAX_WORD_SIZE + 1, 11] {
+        assert!(XSentQuery::new(&block, &x_drops, w).is_none(), "w={w}");
     }
     let mut wide = block.clone();
     wide[7] = 32;
-    assert!(XSentQuery::new(&wide, &x_drops, 3, 3).is_none());
+    assert!(XSentQuery::new(&wide, &x_drops, 3).is_none());
+    // the largest code below 32 is on the path
+    wide[7] = 31;
+    assert_eq!(
+        XSentQuery::new(&wide, &x_drops, 3).is_some(),
+        state().on,
+        "code 31"
+    );
     // subjects: a sentinel at each end, codes below 32, two bytes at least
     let s: Vec<u8> = [0u8].into_iter().chain(1..=20).chain([0]).collect();
     assert!(XSentSubject::new(&s).is_some());
@@ -383,6 +444,14 @@ fn checks_refuse_inputs_outside_the_path() {
     assert!(XSentSubject::new(&deep).is_none());
     deep[9] = 31;
     assert!(XSentSubject::new(&deep).is_some());
+    // a blastp subject, whose codes are below 28 from where it was made: the same sentinels and
+    // length
+    assert!(XSentSubject::of_residues(&s).is_some());
+    assert!(XSentSubject::of_residues(&[0, 0]).is_some());
+    assert!(XSentSubject::of_residues(&[0]).is_none());
+    assert!(XSentSubject::of_residues(&[]).is_none());
+    assert!(XSentSubject::of_residues(&s[1..]).is_none());
+    assert!(XSentSubject::of_residues(&s[..s.len() - 1]).is_none());
     // the early return for a word that does not fit is the reference's
     check_call(&block, &s, 0, 18, 3, 16);
     check_call(&block, &s, 0, 3, 19, 16);
@@ -414,21 +483,70 @@ fn other_matrices_take_the_sentinel_walks() {
             assert_eq!(table[c << 5], -128, "{matrix:?} {c} against the sentinel");
         }
         if state().on {
-            assert!(XSentQuery::new_of(matrix, &block, &x_drops, 3, 3).is_some());
+            for w in 1..=MAX_WORD_SIZE {
+                assert!(XSentQuery::new_of(matrix, &block, &x_drops, w).is_some());
+            }
         }
         for d in [0, 128] {
-            assert!(XSentQuery::new_of(matrix, &block, &[16, d], 3, 3).is_none());
+            assert!(XSentQuery::new_of(matrix, &block, &[16, d], 3).is_none());
         }
-        for (lw, ew) in [(2, 3), (3, 2), (5, 5), (6, 6)] {
-            assert!(XSentQuery::new_of(matrix, &block, &x_drops, lw, ew).is_none());
+        for w in [0, MAX_WORD_SIZE + 1] {
+            assert!(XSentQuery::new_of(matrix, &block, &x_drops, w).is_none());
         }
         let mut wide = block.clone();
         wide[7] = 32;
-        assert!(XSentQuery::new_of(matrix, &wide, &x_drops, 3, 3).is_none());
+        assert!(XSentQuery::new_of(matrix, &wide, &x_drops, 3).is_none());
     }
     // The length bound (`MAX_BLOCK_LEN_OF` in `new_of`), here on a small bound.
-    assert!(fits_of(&block, &x_drops, 3, 3, block.len()));
-    assert!(!fits_of(&block, &x_drops, 3, 3, block.len() - 1));
+    assert!(fits_of(&block, &x_drops, 3, block.len()));
+    assert!(!fits_of(&block, &x_drops, 3, block.len() - 1));
+}
+
+/// The word loop's bound for another matrix (module comment): a table whose largest score `M`
+/// makes `(W - 1) * M >= 128` for a word size `W` of a search is refused at that `W`, where a
+/// sentinel in the word could be made up by the letters after it (a sentinel and six letters of
+/// 22: -128 + 132 = 4 > 0, where the reference's -32768 keeps the sum below 0), and taken at the
+/// word sizes of at most `127 / M` letters (`MatrixTable::takes_word`, the check of the reference
+/// closure). Every matrix LOSAT reads takes every word size of a search.
+#[test]
+fn another_matrix_takes_only_the_words_its_table_takes() {
+    // a matrix of no search: the sentinel's BLAST_SCORE_MIN, 22 for a pair of equal letters
+    const M: i32 = 22;
+    let table = MatrixTable::of_scores(|q, s| {
+        if q == 0 || s == 0 {
+            crate::utils::matrix::BLAST_SCORE_MIN
+        } else if q == s {
+            M
+        } else {
+            -1
+        }
+    })
+    .expect("the scores fit bytes");
+    let sent = table
+        .sent_table()
+        .expect("M <= 31: the table is on the path");
+    let keys: &'static KeyTable = Box::leak(key_table(sent));
+    let block: Vec<u8> = (1..=20).chain([0]).collect();
+    let x_drops = [16, 127, 1];
+    for w in 1..=MAX_WORD_SIZE {
+        let taken = XSentQuery::of_table(&table, keys, &block, &x_drops, w).is_some();
+        // the reference closure's rule, `w * M <= 127`
+        assert_eq!(taken, w as i32 * M <= 127, "w={w}");
+        // which keeps every word size the word loop is not exact for off the path
+        if (w as i32 - 1) * M >= 128 {
+            assert!(!taken, "w={w}");
+        }
+    }
+    // refused at 7 ((7 - 1) * 22 = 132), taken at 5 (127 / 22)
+    assert!(XSentQuery::of_table(&table, keys, &block, &x_drops, 7).is_none());
+    assert!(XSentQuery::of_table(&table, keys, &block, &x_drops, 5).is_some());
+    // the matrices LOSAT reads (largest score 17, PAM250's: 7 * 17 = 119 <= 127)
+    for matrix in ScoringMatrix::ALL {
+        let table = super::super::x_ungapped_fast::matrix_table(matrix).expect("fits bytes");
+        for w in 1..=MAX_WORD_SIZE {
+            assert!(table.takes_word(w), "{matrix:?} w={w}");
+        }
+    }
 }
 
 /// The other matrices' tables on random, related and boundary inputs, as for BLOSUM62.
@@ -462,4 +580,41 @@ fn sentinel_extension_of_other_matrices_equals_the_reference() {
         }
     }
     assert!(compared >= 7 * 80 * 160);
+}
+
+/// Every word size of a blastp search (1 to 7: the table of single letters, and the compressed
+/// tables of blastp-fast's 5 and `-word_size` 6 and 7), BLOSUM62 and the other matrices, on random,
+/// related and several-context inputs, sentinels inside the subject, and X-drops from 1 to 127:
+/// the run-time word loop and its const instances give the reference's result.
+#[test]
+fn sentinel_extension_equals_the_reference_for_every_word_size() {
+    let mut rng = Rng(0x6A09_E667_F3BC_C908);
+    let mut compared = 0u64;
+    let matrices = [ScoringMatrix::Blosum62].into_iter().chain(OTHER_MATRICES);
+    for matrix in matrices {
+        for w in 1..=MAX_WORD_SIZE {
+            for round in 0..24 {
+                let len = match round % 3 {
+                    0 => 1 + rng.below(12) as usize,
+                    1 => 20 + rng.below(200) as usize,
+                    _ => 300 + rng.below(1500) as usize,
+                };
+                let dmax = [1, 16, 127][round / 3 % 3];
+                let q = random_seq(&mut rng, len, 1, 28);
+                let rate = 2 + rng.below(12);
+                let s_related = mutate(&mut rng, &q, rate);
+                let extra = rng.below(30) as usize;
+                let s_random = random_seq(&mut rng, len + extra, 1, 28);
+                compared += check_pair_word(matrix, w, &q[1..], &s_related, &mut rng, 30, dmax);
+                compared += check_pair_word(matrix, w, &q[1..], &s_random, &mut rng, 15, dmax);
+                let mut block = q[1..].to_vec();
+                block.extend(block_of(&mut rng, 1 + round % 3, len));
+                compared += check_pair_word(matrix, w, &block, &s_related, &mut rng, 30, dmax);
+                let mut inner = s_related.clone();
+                inner[1 + rng.below(len as u64) as usize] = 0;
+                compared += check_pair_word(matrix, w, &q[1..], &inner, &mut rng, 15, dmax);
+            }
+        }
+    }
+    assert!(compared >= 8 * 7 * 24 * 90);
 }

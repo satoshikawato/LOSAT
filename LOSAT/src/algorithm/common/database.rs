@@ -2106,6 +2106,37 @@ impl StoredTitle {
     ) -> Result<()> {
         source_name(&self.source, oid, program).map(drop)
     }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
+    // `db_subject::RunLoads`)
+    /// LOSAT's refusals of the reported database sequence `ordinal` of `db` with this stored
+    /// title, in reports that show `shown`, as NCBI's run reads it (`read`, [`RankReads`], asked
+    /// only where a refusal may come): its title where it holds a byte outside ' ' ..= '~'
+    /// ([`check_reported_title`], with the reads of [`RankReads::shown`]), and outfmt 0's title
+    /// made from its source ([`StoredTitle::check_shown_source`]) only where a report that the run
+    /// makes shows it: NCBI's application ends at a report's load that throws, and no report shows
+    /// a subject that only its batch's Seq-aligns read (line RG-XT unit U10, U10G's KNOWN 1, and
+    /// item X7-2h-U12, its twins). The one check of the stored titles of TBLASTN's, TBLASTX's and
+    /// BLASTN's reported subjects (`program` names the program).
+    pub(crate) fn check_reported(
+        &self,
+        db: &SeqDb,
+        ordinal: u32,
+        (shown, read): (ParsedShown, impl FnOnce() -> RankReads),
+        program: &str,
+    ) -> Result<()> {
+        if !(self.replaced_bytes || shown.pairwise) {
+            return Ok(());
+        }
+        let Some(read) = read().shown(shown) else {
+            return Ok(());
+        };
+        check_reported_title(db, ordinal, self.replaced_bytes, read.titles, program)?;
+        if read.pairwise {
+            self.check_shown_source(|| db.oid(ordinal), program)?;
+        }
+        Ok(())
+    }
 }
 
 /// The name of the source `source` of a database sequence without parsed Seq-ids (`oid` gives its
@@ -3657,6 +3688,27 @@ enum Batches {
     Each(Vec<Option<bool>>),
 }
 
+/// The batches of a call of `queries` queries whose first is the run's query `first` (`batches`,
+/// the queries of each batch as the run numbers them; the whole call as one batch where `batches`
+/// is empty): of each, its first query as the run numbers it and its queries numbered from the
+/// call's first, as the call's hit lists are (empty for a batch that the run wrote before the
+/// call). The one numbering of a call's batches ([`BatchPrefetch::at`]; BLASTN's run reads,
+/// `blastn::blast_engine::database::run_reads`; review RVU12B N6 of line RG-XT item X7-2h-U12).
+pub(crate) fn call_batches(
+    first: usize,
+    queries: usize,
+    batches: &[std::ops::Range<usize>],
+) -> impl Iterator<Item = (usize, std::ops::Range<usize>)> + '_ {
+    let whole = batches.is_empty().then_some(first..first + queries);
+    (whole.into_iter())
+        .chain(batches.iter().cloned())
+        .map(move |batch| {
+            let span = batch.start.saturating_sub(first).min(queries)
+                ..batch.end.saturating_sub(first).min(queries);
+            (batch.start, span)
+        })
+}
+
 impl BatchPrefetch {
     /// The batches of a call of `queries` queries (its hit lists, numbered from 0) of a run of the
     /// first format `format`: `batches`, the ranges of the queries of each batch numbered from
@@ -3699,19 +3751,9 @@ impl BatchPrefetch {
             impl Fn(std::ops::Range<usize>) -> bool,
         ),
     ) -> Self {
-        let whole = [first..first + queries];
-        let batches = if batches.is_empty() {
-            &whole[..]
-        } else {
-            batches
-        };
-        let span = |batch: &std::ops::Range<usize>| {
-            batch.start.saturating_sub(first).min(queries)
-                ..batch.end.saturating_sub(first).min(queries)
-        };
         let mut starts = vec![None; queries];
-        for batch in batches {
-            starts[span(batch)].fill(Some(batch.start));
+        for (start, span) in call_batches(first, queries, batches) {
+            starts[span].fill(Some(start));
         }
         let starts = BatchStarts(starts);
         // No batch's count decides where every count gives the same answer.
@@ -3721,8 +3763,7 @@ impl BatchPrefetch {
             Batches::Every
         } else {
             let mut on = vec![None; queries];
-            for batch in batches {
-                let span = span(batch);
+            for (_, span) in call_batches(first, queries, batches) {
                 if !span.is_empty() {
                     let prefetches = format.runs_at(limit, seq_aligns(span.clone()));
                     on[span].fill(Some(prefetches));
@@ -3733,8 +3774,7 @@ impl BatchPrefetch {
         // The batches that prefetch and whose prefetch fails.
         let mut failing = vec![false; queries];
         if !matches!(every, Batches::None) {
-            for batch in batches {
-                let span = span(batch);
+            for (_, span) in call_batches(first, queries, batches) {
                 let prefetches = match &every {
                     Batches::Each(on) => on.get(span.start).copied().flatten() == Some(true),
                     Batches::Every | Batches::None => true,
@@ -4324,16 +4364,21 @@ impl<'a> HeaderReader<'a> {
         let _ = self.batches.set(starts);
     }
 
-    /// The place in NCBI's order of a read of `phase` by `query`: its batch's (`batches`), then
-    /// its phase's, then its query's.
-    fn order(&self, phase: Utf8Phase, query: usize) -> u128 {
-        let batch = self.batches.get().map_or(0, |starts| {
+    /// The first query of the batch of the reader's query `query` (`batches`; 0 without them).
+    #[inline]
+    pub(crate) fn batch_start(&self, query: usize) -> usize {
+        self.batches.get().map_or(0, |starts| {
             starts[..starts.partition_point(|&start| start <= query)]
                 .last()
                 .copied()
                 .unwrap_or(0)
-        });
-        phase.order(batch, query)
+        })
+    }
+
+    /// The place in NCBI's order of a read of `phase` by `query`: its batch's (`batch_start`),
+    /// then its phase's, then its query's.
+    fn order(&self, phase: Utf8Phase, query: usize) -> u128 {
+        phase.order(self.batch_start(query), query)
     }
 
     /// Notes the reads of the batches' fetches and Seq-aligns that come before those of the
@@ -6148,7 +6193,12 @@ pub(crate) fn description_line_refusal(
 /// LOSAT does not write as NCBI, the sequences whose description lines its report shows
 /// (`described`, by rank: `pairwise::blastp_described_subjects`, the first `-num_descriptions`); a
 /// sequence below `-num_descriptions` prints no line and is not refused (review 1 of line RG-KB
-/// item 12, R1). Nothing is asked where no sequence has such a line. The `-subject` records go
+/// item 12, R1). Nothing is asked where no sequence has such a line. Nor of a sequence that no
+/// report of the run loads (`load_of` gives `HitLoad::Unread`): the reports that the run makes
+/// load each sequence whose description line they print (`HitLoads`, `PairwiseReads::subjects`),
+/// and NCBI's application ends at a report's load that throws, so a sequence that only the reports
+/// after it describe has no line (line RG-XT item X7-2h-U12, a twin of U10G's KNOWN 1; row
+/// `db.runend.bp.lng.0`). The `-subject` records go
 /// through the same refusals (`refuse_described_records`). `protein`: whether the lines are those
 /// of a protein program's subjects (`description_line_refusal`); `program`: the name in the
 /// refusal (the running application's, also where it runs another program's strategy).
@@ -6212,9 +6262,12 @@ fn described_refusal(
         .iter()
         .enumerate()
         .filter_map(|(rank, subject)| {
+            // Only a parsed subject's line is refused: the walk is asked of those alone.
+            let subject = subject.as_deref()?;
             let rank = u32::try_from(rank).ok()?;
-            description_line_refusal(subject.as_deref()?, load_of(rank), protein)
-                .map(|reason| (rank, reason))
+            let load = Some(load_of(rank))
+                .filter(|&load| load != crate::report::db_subject::HitLoad::Unread)?;
+            description_line_refusal(subject, load, protein).map(|reason| (rank, reason))
         })
         .collect();
     if refusals.is_empty() {
@@ -7307,6 +7360,224 @@ fn refuse_reported_title(db: &SeqDb, ordinal: u32, reads: TitleReads, program: &
         );
     }
     Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
+// `db_subject::RunLoads`)
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqdb.cpp:67-70 (cited at
+// `TitleReads`)
+/// What NCBI's run reads of a reported subject, for LOSAT's refusals of it ([`RunReads`]; line
+/// RG-XT unit U10, K-N, and review RV_U10 F1, F2: those refusals came where NCBI never read it;
+/// line RG-XT item X7-2h-U12, review RVU12A F2: the one form of TBLASTN, TBLASTX, BLASTP and
+/// psiblast; and its round of U10G's KNOWN 1, the reports' shown titles: also of BLASTN and
+/// BLASTX). NCBI's application ends at a report's load that throws (`CATCH_ALL`), and the formats
+/// that end a report at a `Hit` that throws load nothing after it there (`HitLoads`, the one answer
+/// of the reports' loads).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum RankReads {
+    /// Nothing: only the batches after the run's end report it, which NCBI never searches. Not
+    /// `SeqAligns`: LOSAT still refuses a title that the Seq-aligns read where the subject's
+    /// volume filters the header sets it reads (`SeqDb::filters_header_sets`: the search's taxid
+    /// or seqid list, an id list of the volume's alias, a `MEMB_BIT`, an `OID_MASK_TYPE`), whose
+    /// reads by the traceback it does not model ([`check_reported_title`]; under a taxid list that
+    /// applies, `-no_taxid_expansion`, the CLI test
+    /// `tblastn_refuses_no_title_of_the_batches_after_a_load_that_ends_a_restricted_run` and the
+    /// rows `db.runend.bp.nva.6s` and `db.runend.tx.nvw.6s` tell the two apart).
+    Never,
+    /// Its batch's Seq-aligns alone (and the traceback's fetches): the run reaches the batch, but
+    /// no load reads the subject: its prefetch is off and the subject's `Hit`s come after the
+    /// run's end or after a `Hit` that threw, or no row reads it and its lookup throws
+    /// (`HitLoad::Unread`).
+    SeqAligns,
+    /// A load too: the batch's prefetch, or a report's.
+    Loaded,
+}
+
+impl RankReads {
+    /// What the run's reports show of the subject, for LOSAT's refusals of it
+    /// ([`check_reported_parsed`], [`check_reported_title`], [`StoredTitle::check_shown_source`]):
+    /// the run's `shown` where a load reads it; where its batch's Seq-aligns alone read it, their
+    /// read of its definition line and nothing else (no report writes a row, a description, a
+    /// `Hit` or a name of it: its `Hit`s come after the run's end or after a `Hit` that threw, or
+    /// its rows read nothing of it and its lookup throws; line RG-XT unit U10, U10G's KNOWN 1, row
+    /// `db.tchar.tblastn.u10.titlesrc.0`); `None` where the run reads nothing of the subject, of
+    /// which LOSAT then refuses nothing.
+    pub(crate) fn shown(self, shown: ParsedShown) -> Option<ParsedShown> {
+        match self {
+            RankReads::Never => None,
+            RankReads::SeqAligns => Some(ParsedShown {
+                titles: TitleReads::SeqAligns,
+                ..ParsedShown::default()
+            }),
+            RankReads::Loaded => Some(shown),
+        }
+    }
+
+    /// Whether a report that the run makes shows the subject (a row, a description line, a `Hit`
+    /// or a name of it): a load reads it ([`RankReads::shown`] keeps the run's `shown` there
+    /// alone). For the checks of what the reports show that a program makes apart from
+    /// [`RankReads::shown`]: BLASTP's and psiblast's shown titles of each pairwise format
+    /// (`blast_engine::check_pairwise_shown_titles`), BLASTX's of each batch
+    /// (`blastx::database::ReportedSubjects::for_batch`).
+    pub(crate) fn shows(self) -> bool {
+        self == RankReads::Loaded
+    }
+
+    /// The reads of the subject's definition line of [`RankReads::shown`] (`titles`, the run's
+    /// where a load reads it), for a check of its stored title alone (BLASTP's and psiblast's
+    /// `ListedTitles::check_reported_titles`).
+    pub(crate) fn titles(self, titles: TitleReads) -> Option<TitleReads> {
+        let shown = ParsedShown {
+            titles,
+            ..ParsedShown::default()
+        };
+        self.shown(shown).map(|shown| shown.titles)
+    }
+}
+
+/// What NCBI's run reads of a subject that a query reports ([`rank_reads`]' `read`): nothing where
+/// the run does not reach the query's batch (`reached`: `HitLoads::prefetches` of the batch's first
+/// query, as the batches' title posts ask it, `HitLoads::reaches_batch`), a load too where the
+/// batch's prefetch reads it (`prefetched`, `BatchPrefetch::prefetches` of the query) or a report's
+/// load does (`load`, what the reports do at the subject's `Hit`, not `HitLoad::Unread`), its
+/// batch's Seq-aligns alone otherwise. The answer of a call of one batch too, whose `reached` and
+/// `prefetched` are the batch's (BLASTX's, `blastx::database::ReportedSubjects::for_batch`).
+pub(crate) fn rank_read(
+    reached: bool,
+    prefetched: bool,
+    load: crate::report::db_subject::HitLoad,
+) -> RankReads {
+    if !reached {
+        RankReads::Never
+    } else if prefetched || load != crate::report::db_subject::HitLoad::Unread {
+        RankReads::Loaded
+    } else {
+        RankReads::SeqAligns
+    }
+}
+
+/// What NCBI's run reads of each reported subject of a call ([`RankReads`], by rank), the one
+/// answer of the checks of the reported subjects of TBLASTN, TBLASTX, BLASTN, BLASTP and psiblast
+/// (BLASTX's call is one batch: [`rank_read`]): made once, at the first rank that asks
+/// ([`RunReads::of`]) or for a check that asks every rank apart ([`RunReads::reads`]), and only
+/// where a subject may be read by no load (`HitLoads::leaves_unread`, also every subject that only
+/// the batches after the run's end report); every subject is loaded otherwise.
+pub(crate) struct RunReads<'a, K> {
+    /// The walk of the reports' loads, by the key that `key` gives a rank.
+    loads: &'a crate::report::db_subject::HitLoads,
+    /// The call's batches' prefetch (`BatchPrefetch::prefetches`).
+    prefetch: &'a BatchPrefetch,
+    /// The query ranges of the call's batches, in order.
+    batches: &'a [std::ops::Range<usize>],
+    key: K,
+    ranks: usize,
+    asks: bool,
+    made: Option<Vec<RankReads>>,
+}
+
+impl<'a, K: Fn(usize) -> usize> RunReads<'a, K> {
+    /// The reads of the `ranks` reported subjects of a call whose reports' loads the walk `loads`
+    /// answers by the key `key` of a rank, whose batches (`batches`, the query ranges) prefetch as
+    /// `prefetch`.
+    pub(crate) fn new(
+        loads: &'a crate::report::db_subject::HitLoads,
+        prefetch: &'a BatchPrefetch,
+        batches: &'a [std::ops::Range<usize>],
+        key: K,
+        ranks: usize,
+    ) -> Self {
+        Self {
+            loads,
+            prefetch,
+            batches,
+            key,
+            ranks,
+            asks: loads.leaves_unread(),
+            made: None,
+        }
+    }
+
+    /// What the run reads of the subject of rank `rank`; `reports` gives each (query, rank) of the
+    /// call's reports, asked once where a subject may be read by no load ([`rank_reads`]).
+    pub(crate) fn of<I: IntoIterator<Item = (usize, usize)>>(
+        &mut self,
+        rank: usize,
+        reports: impl FnOnce() -> I,
+    ) -> RankReads {
+        if !self.asks {
+            return RankReads::Loaded;
+        }
+        self.every_read(reports)[rank]
+    }
+
+    /// What the run reads of every rank ([`RunReads::of`] of each), for a check that asks them
+    /// apart from these reads (BLASTN's checks of its records on the search's pool, BLASTP's and
+    /// psiblast's shown titles of each pairwise format, `AnswerRecords::reads_of`): `None`
+    /// where every subject is loaded.
+    pub(crate) fn reads<I: IntoIterator<Item = (usize, usize)>>(
+        mut self,
+        reports: impl FnOnce() -> I,
+    ) -> Option<Vec<RankReads>> {
+        if !self.asks {
+            return None;
+        }
+        self.every_read(reports);
+        self.made
+    }
+
+    /// The reads of every rank, made once ([`rank_reads`] of `reports`).
+    fn every_read<I: IntoIterator<Item = (usize, usize)>>(
+        &mut self,
+        reports: impl FnOnce() -> I,
+    ) -> &[RankReads] {
+        let (loads, prefetch, batches, ranks) =
+            (self.loads, self.prefetch, self.batches, self.ranks);
+        let key = &self.key;
+        self.made.get_or_insert_with(|| {
+            let read = |query, first, rank| {
+                rank_read(
+                    loads.prefetches(first),
+                    prefetch.prefetches(query),
+                    loads.load(key(rank)),
+                )
+            };
+            rank_reads(reports(), batches, read, ranks)
+        })
+    }
+}
+
+/// What NCBI's run reads of each of `ranks` reported subjects (named by rank), of the reports
+/// `reports` (each (query, rank) of a query's report; `batches`, the query ranges of their
+/// batches): the most that a query that reports it reads (`read` of the query, the first query of
+/// its batch and the rank, [`rank_read`]; a query in no range asks by itself). Made
+/// where a rank asks and a subject may be read by no load ([`RunReads`]).
+#[cold]
+#[inline(never)]
+pub(crate) fn rank_reads(
+    reports: impl IntoIterator<Item = (usize, usize)>,
+    batches: &[std::ops::Range<usize>],
+    read: impl Fn(usize, usize, usize) -> RankReads,
+    ranks: usize,
+) -> Vec<RankReads> {
+    let mut reads = vec![RankReads::Never; ranks];
+    for (query, rank) in reports {
+        if let Some(most) = reads.get_mut(rank) {
+            if *most < RankReads::Loaded {
+                *most = (*most).max(read(query, batch_first(batches, query), rank));
+            }
+        }
+    }
+    reads
+}
+
+/// The first query of the batch of `batches` (the query ranges of a call's batches, in order)
+/// that holds the query `query`, or `query` itself where no batch holds it.
+pub(crate) fn batch_first(batches: &[std::ops::Range<usize>], query: usize) -> usize {
+    // The batches are in query order: the first whose end is past the query holds it.
+    batches
+        .get(batches.partition_point(|batch| batch.end <= query))
+        .filter(|batch| batch.contains(&query))
+        .map_or(query, |batch| batch.start)
 }
 
 /// Whether LOSAT models what the loads of NCBI's prefetch of the subjects of `db` post

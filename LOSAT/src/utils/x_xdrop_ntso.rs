@@ -486,7 +486,7 @@ unsafe fn body<const REV: bool, const W32: bool>(
     // The packed bytes of the rows: backward from the last (the extension starts on a byte
     // boundary, blast_gapalign.c:2975-2984), forward from byte `subject_byte_offset + 1`.
     let byte0 = if REV {
-        if len1 % 4 != 0 || len1 / 4 > subject_packed.len() {
+        if !len1.is_multiple_of(4) || len1 / 4 > subject_packed.len() {
             return None;
         }
         len1 / 4 - 1

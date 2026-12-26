@@ -341,3 +341,39 @@ fn idle_buffers_are_kept_and_lent_by_the_bytes_they_are_told() {
     assert_eq!(idle.take::<false>(0, |v, _| *v != "b"), None);
     assert_eq!(idle.touched, 1);
 }
+
+// Line RG-X item M8-FIX-W6HSAP: `XIdle::kept_of` tells which buffers the gives after it leave in the
+// pool, beside other owners' idle ones, and changes nothing there. Mutations caught: an order or a
+// bound of its own (a buffer that alone passes the bound, the newest freed first, the idle ones
+// not counted).
+#[test]
+fn kept_of_tells_what_the_gives_keep() {
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut rand = |below: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % below) as usize
+    };
+    let cap = 100;
+    let mut seen = [0usize; 2];
+    for case in 0..2_000 {
+        let mut idle = XIdle::new();
+        for _ in 0..rand(5) {
+            idle.give(None, rand(60), cap);
+        }
+        let before = idle.buffers.clone();
+        let touched: Vec<usize> = (0..rand(9)).map(|_| rand(120)).collect();
+        let kept = idle.kept_of(&touched, cap);
+        assert_eq!(idle.buffers, before, "case {case}: the pool as it was");
+        for (i, &bytes) in touched.iter().enumerate() {
+            idle.give(Some(i), bytes, cap);
+        }
+        for (i, &kept) in kept.iter().enumerate() {
+            let there = idle.buffers.iter().any(|&(v, _)| v == Some(i));
+            assert_eq!(kept, there, "case {case}: buffer {i} of {touched:?}");
+            seen[usize::from(kept)] += 1;
+        }
+    }
+    assert!(seen.iter().all(|&n| n > 1_000), "both outcomes: {seen:?}");
+}

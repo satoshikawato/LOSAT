@@ -3840,7 +3840,7 @@ fn refused_chunks_write_over_their_first_chunk() {
         let _unmapped = XRefusingHere::new(X_BX_CHUNK_BYTES << X_BX_SLOT_SHIFT, true);
         let layout = XBxLayout::new(buckets);
         let chunks = XBucketChunks::new(buckets, layout);
-        assert!(chunks.store.refused && chunks.store.arena.at.is_empty());
+        assert!(chunks.store.refused && chunks.store.arena.slabs.is_empty());
         assert_eq!(chunks.count(0), 0);
         layout
     };
@@ -3849,7 +3849,7 @@ fn refused_chunks_write_over_their_first_chunk() {
     let unit = X_BX_CHUNK_BYTES << X_BX_SLOT_SHIFT;
     let _refusing = XRefusingHere::new(unit + X_BX_CHUNK_BYTES + 1, true);
     let chunks = XBucketChunks::new(buckets, layout);
-    assert_eq!(chunks.store.arena.at.len(), 1, "a unit's room");
+    assert_eq!(chunks.store.arena.room, 1, "a unit's room");
     x_refused_after(chunks, 2);
     #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
     {
@@ -3859,7 +3859,8 @@ fn refused_chunks_write_over_their_first_chunk() {
         assert!(layout.returns_pages());
         let arena = XBxArena::new(layout).expect("an arena");
         let mut chunks = XBucketChunks::on(Ok(arena), buckets, layout);
-        chunks.store.arena.top = X_BX_SLAB_UNITS;
+        let room = chunks.store.arena.room;
+        chunks.store.arena.units.resize(room, X_BX_HOLE);
         X_TEST_REFUSED_BYTES.set(X_MAPPED_BYTES);
         x_refused_after(chunks, 1);
     }
@@ -3867,8 +3868,8 @@ fn refused_chunks_write_over_their_first_chunk() {
 
 // Line RG-X item M8-FIX-W6HSAP: where no page can be returned (a WebAssembly memory keeps every page
 // it grows by), a part's slabs hold at most a slot, or twice its chunks' slots, and the alignment of
-// each slab, however few appends it has. Mutations caught: a unit of 16 slots there, a slab of
-// `X_BX_SLAB_UNITS` units.
+// each slab, however few appends it has. Mutations caught: a unit of several slots there, a slab of
+// 32 MiB.
 #[test]
 fn a_part_without_page_returns_holds_at_most_twice_its_chunks() {
     let _unmapped = XRefusingHere::new(usize::MAX, true);
@@ -3883,7 +3884,7 @@ fn a_part_without_page_returns_holds_at_most_twice_its_chunks() {
                 }
             }
             let slabs = &chunks.store.arena.slabs;
-            let held: usize = slabs.iter().map(|slab| slab.capacity() * 4).sum();
+            let held: usize = slabs.iter().map(|slab| slab.room.capacity() * 4).sum();
             let slots = (used * chunks_each as usize).div_ceil(1 << X_BX_SLOT_SHIFT);
             let most = slots.next_power_of_two() * slot + slabs.len() * X_BX_CHUNK_BYTES;
             assert!(
@@ -3899,7 +3900,7 @@ fn a_part_without_page_returns_holds_at_most_twice_its_chunks() {
 fn x_refused_after(mut chunks: XBucketChunks, units: u32) {
     let buckets = chunks.next.len() as u32;
     let cell = |b: u32, i: u32| (b << X_BUCKET_SHIFT) | (i % 7);
-    let filled = units * chunks.store.layout.unit * X_BX_CHUNK;
+    let filled = units * chunks.store.layout.unit_chunks() * X_BX_CHUNK;
     for i in 0..filled {
         chunks.one(cell(0, i));
     }
@@ -3920,8 +3921,8 @@ fn x_refused_after(mut chunks: XBucketChunks, units: u32) {
     assert_eq!(chunks.total, filled as usize + 500);
 }
 
-// Line RG-X item M8-FIX-W6HSAP: BLASTX's bucket fill that returns a group's full units as soon as
-// it has placed the group's buckets (`XBxChunkStore::release_group`) makes the table of the fill
+// Line RG-X item M8-FIX-W6HSAP: BLASTX's bucket fill that returns the arenas the pool would not keep
+// while it places their buckets (`XBxChunkStore::release_group`) makes the table of the fill
 // that returns none (`X_TEST_UNMAPPED`: one group) in one part, in 1 to 16 parts on a pool of 4
 // threads, twice each (the second build takes the arenas the first gave back, their returned pages
 // included): a page returned before its entries are placed reads zeros and changes the table. No
@@ -3976,7 +3977,7 @@ fn blastx_bucket_fill_returning_group_units_makes_the_same_table() {
                 if unmapped {
                     assert!(log.is_empty(), "{what}: no page returned");
                 } else {
-                    assert!(!log.is_empty(), "{what}: full units returned");
+                    assert!(!log.is_empty(), "{what}: pages returned");
                 }
                 log.sort_unstable();
                 assert!(
@@ -3989,13 +3990,14 @@ fn blastx_bucket_fill_returning_group_units_makes_the_same_table() {
 }
 
 // Line RG-X item M8-FIX-W6HSAP, design review must-fix 1(a): the fill's units pay for the hits'
-// pages only where the hits are made anew (`XHitsDebt`). A pooled build whose lent hits have the
-// room returns no page (their pages were resident before it: a returned unit would lower no peak
-// and fault again in the next build), while the build that made them returns some. Mutation
-// caught: the debt set to the hits' bytes whatever the room of the lent hits. The pool keeps hits
+// pages only where the hits are made anew (`x_bx_pay`). A pooled build whose lent hits have the
+// room returns no page (their pages were resident before it: a returned one would lower no peak),
+// also where the pool keeps no arena (`X_TEST_BX_IDLE` 0), while the build that made them returns
+// some there, and none where the pool keeps every arena. Mutations caught: `x_bx_pay` called
+// whatever the room of the lent hits, an arena the pool keeps returned. The pool keeps hits
 // of up to 32 MiB of capacity (`x_take_arena_sized`; larger ones go back to the system), so the
 // query is short enough (1,200 letters: about 5 M appends, 12 MiB of hits with the slack) for the
-// second build to take them, and long enough for a part to fill a group's units.
+// second build to take them.
 // Other tests may lend or give back the pool's hits meanwhile: an attempt checks only where the
 // first build made its hits (their capacity) and the second took them (their address).
 #[cfg(all(
@@ -4013,9 +4015,11 @@ fn a_pooled_blastx_bucket_fill_on_lent_hits_with_room_returns_no_page() {
     let mut rng = XorShift(0x9E37_79B9_7F4A_7C15);
     let query = random_subject(&mut rng, 1_200, 0);
     let segments = vec![(0, 599), (603, 1_199)];
-    let build = || {
+    let build = |idle: usize| {
         pool.install(|| {
+            X_TEST_BX_IDLE.set(Some(idle));
             let built = x_bx_buckets_on::<5>(1100, &query, &segments, true, 2);
+            X_TEST_BX_IDLE.set(None);
             match built {
                 XBucketBuild::Built(Some(XFlatBuild::Table(table))) => table,
                 _ => panic!("BLASTX's bucket fill builds this table"),
@@ -4030,7 +4034,10 @@ fn a_pooled_blastx_bucket_fill_on_lent_hits_with_room_returns_no_page() {
     for _ in 0..8 {
         x_flat_pool::<u16>().kept.clear();
         let _ = returned();
-        let mut first = build();
+        drop(build(usize::MAX));
+        assert!(returned().is_empty(), "kept arenas: no page returned");
+        x_flat_pool::<u16>().kept.clear();
+        let mut first = build(0);
         let made = first.hits.len() + first.hits.len() / 4;
         let first_log = returned();
         assert!(
@@ -4042,11 +4049,11 @@ fn a_pooled_blastx_bucket_fill_on_lent_hits_with_room_returns_no_page() {
         if first.hits.capacity() != made {
             continue;
         }
-        assert!(!first_log.is_empty(), "hits made anew: full units returned");
+        assert!(!first_log.is_empty(), "hits made anew: pages returned");
         let hits = first.hits.as_ptr();
         let want = first.hits.clone();
         x_give_back_flat(&mut first);
-        let mut second = build();
+        let mut second = build(0);
         let second_log = returned();
         if second.hits.as_ptr() != hits {
             continue;
@@ -4064,15 +4071,23 @@ fn a_pooled_blastx_bucket_fill_on_lent_hits_with_room_returns_no_page() {
     panic!("no attempt made the hits and then lent them (hits, capacity): {seen:?}");
 }
 
-/// The number of a unit's pages the process holds, all at its start (`XBxArena::touched`).
+/// Whether the process holds the pages of unit `unit`: all of them or none.
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
-fn x_unit_pages(arena: &XBxArena, unit: usize, page: usize) -> usize {
-    let held: Vec<bool> = (0..X_BX_UNIT / page)
-        .map(|i| crate::utils::x_mapped::x_page_held(arena.at[unit] + i * page))
+fn x_unit_held(arena: &XBxArena, unit: usize, layout: XBxLayout) -> bool {
+    crate::utils::x_mapped::x_page_held(arena.at(arena.place(unit, layout)))
+}
+
+/// The units of `arena` whose pages the process holds, which are those it counts as holding some.
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+fn x_units_held(arena: &XBxArena, layout: XBxLayout, what: &str) -> Vec<usize> {
+    let held: Vec<usize> = (0..arena.room)
+        .filter(|&unit| x_unit_held(arena, unit, layout))
         .collect();
-    let n = held.iter().filter(|&&held| held).count();
-    assert!(held[..n].iter().all(|&held| held), "unit {unit}: a prefix");
-    n
+    let counted: Vec<usize> = (0..arena.units.len())
+        .filter(|&unit| arena.units[unit] != X_BX_HOLE)
+        .collect();
+    assert_eq!(held, counted, "{what}: the units with pages");
+    held
 }
 
 /// `n` appends more to bucket `b`, each entry a function of its rank in the bucket (`x_bx_entry`).
@@ -4101,261 +4116,299 @@ fn x_bx_assert_bucket(chunks: &XBucketChunks, b: usize, n: u32, what: &str) {
     assert_eq!(i, n, "{what}: bucket {b}");
 }
 
-// Line RG-X item M8-FIX-W6HSAP: `XBxChunkStore::release_group` returns the pages of its group's
-// full units, as many units as the hits' debt claims (`XHitsDebt`), the last cut first, once, one
-// range a run of adjacent units; no page of another group's units, of the group's last unit, opened
-// in part, or of a unit the debt does not claim: the other groups' entries read as they were
-// appended, and the pages the arena counts of each unit (`count_touched`) are those the process
-// holds. With no debt nothing is returned. Mutations caught: the partial unit returned, a run past
-// its units or not joined, the debt not claimed or claimed past its units (the ranges differ),
-// `released` not counted (`touched`).
+// Line RG-X item M8-FIX-W6HSAP: an arena that pays (`XBxChunkStore::return_as_placed`) returns each
+// block of 1 MiB that holds pages exactly once: at once where this build cut none of its units, else
+// as soon as every group with units in it is placed (`release_group`), whole, its units of an
+// earlier build and its groups' partly filled ones included; adjacent blocks in one range. The
+// groups not placed read as they were appended. With the groups placed one after the other the
+// blocks returned after each are checked; on 4 threads at once, that the blocks went back once
+// each and no page is held. A group without a chunk (14) returns nothing. Mutations caught: a
+// block returned at its first group (entries read as zeros), a stale unit that holds a block, a
+// partial unit kept, a block counted by groups that place it twice.
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
 #[test]
-fn release_group_returns_the_pages_of_the_full_units_the_debt_claims() {
-    let page = rustix::param::page_size();
+fn a_paying_arena_returns_each_block_once_its_last_group_is_placed() {
     let buckets = 32;
     let layout = XBxLayout::new(buckets);
-    assert_eq!(
-        (layout.per_group, layout.groups, layout.page),
-        (2, 16, page)
-    );
-    let arena = XBxArena::new(layout).expect("an arena");
-    let mut chunks = XBucketChunks::on(Ok(arena), buckets, layout);
-    // Group 0 alone (its home, then three units of its run), then every bucket in turn, to its own
-    // count: bucket 31's group (15) opens no more than a part of its home.
-    let unit = X_BX_UNIT_CHUNKS * X_BX_CHUNK;
-    x_bx_append(&mut chunks, 0, 4 * unit);
-    let goal = |b: usize| match b {
-        0 => 5 * unit,
+    assert_eq!((layout.per_group, layout.groups), (2, 16));
+    let goal = |b: usize, round: usize| match b {
+        28 | 29 => 0,
         30 | 31 => 100,
-        b => (b as u32 % 5 + 1) * 9_000 + 7 * b as u32,
+        b if round == 0 => (b as u32 % 5 + 1) * 90_000 + 7 * b as u32,
+        b => (b as u32 % 3 + 1) * 40_000 + 11 * b as u32,
     };
-    for _ in 0..50 {
-        for b in 0..buckets {
-            let left = goal(b) - chunks.count(b);
-            x_bx_append(&mut chunks, b, left.min(1_000));
-        }
-    }
-    for b in 0..buckets {
-        x_bx_assert_bucket(&chunks, b, goal(b), "before any release");
-    }
-    assert_eq!(chunks.store.groups[0].units[..4], [0, 16, 17, 18]);
-    assert!(chunks.store.groups[15].full().is_empty());
-    let returned = || X_PAGES_RETURNED.with(|log| std::mem::take(&mut *log.borrow_mut()));
-    let _ = returned();
-    chunks.store.release_group(5, &XHitsDebt::new(0));
-    assert!(returned().is_empty(), "no debt: no page returned");
-    // A debt of all the full units but two, and half a unit, which is spent with no page returned.
-    let full: usize = chunks.store.groups.iter().map(|g| g.full().len()).sum();
-    assert!(full > 20);
-    let debt = XHitsDebt::new((full - 2) * X_BX_UNIT + X_BX_UNIT / 2);
-    let mut left = full - 2;
-    let mut released = vec![false; layout.groups];
-    for g in [5, 0, 15, 1, 9, 2, 14, 3, 13, 4, 12, 6, 11, 7, 10, 8] {
-        let units = chunks.store.groups[g].full();
-        let claimed = left.min(units.len());
-        left -= claimed;
-        let mut units = units[units.len() - claimed..].to_vec();
-        units.sort_unstable();
-        let mut want: Vec<(usize, usize)> = Vec::new();
-        for unit in units {
-            let start = chunks.store.arena.at[unit as usize];
-            match want.last_mut() {
-                Some(run) if run.1 == start => run.1 += X_BX_UNIT,
-                _ => want.push((start, start + X_BX_UNIT)),
+    let build = |arena: XBxArena, round: usize| {
+        let mut chunks = XBucketChunks::on(Ok(arena), buckets, layout);
+        for _ in 0..500 {
+            for b in 0..buckets {
+                let left = goal(b, round) - chunks.count(b);
+                x_bx_append(&mut chunks, b, left.min(1_000));
             }
         }
-        chunks.store.release_group(g, &debt);
-        released[g] = true;
-        assert_eq!(returned(), want, "group {g}");
-        for b in (0..buckets).filter(|b| !released[b / layout.per_group]) {
-            x_bx_assert_bucket(&chunks, b, goal(b), "after a release");
+        chunks
+    };
+    let returned = || X_PAGES_RETURNED.with(|log| std::mem::take(&mut *log.borrow_mut()));
+    for threads in [1, 4] {
+        // The second build leaves pages of the first uncut.
+        let mut first = build(XBxArena::new(layout).expect("an arena"), 0);
+        let mut chunks = build(first.store.end_build(), 1);
+        let store = &mut chunks.store;
+        x_units_held(&store.arena, layout, "before any return");
+        // Per block with pages: its address and the groups with units in it.
+        let blocks: Vec<(usize, Vec<usize>)> = store
+            .arena
+            .units
+            .chunks(layout.block_units())
+            .enumerate()
+            .filter(|(_, units)| units.iter().any(|&unit| unit != X_BX_HOLE))
+            .map(|(block, units)| {
+                let groups = (0..layout.groups)
+                    .filter(|&g| units.contains(&(X_BX_CUT + g as u8)))
+                    .collect();
+                let first = store.arena.place(block * layout.block_units(), layout);
+                (store.arena.at(first), groups)
+            })
+            .collect();
+        assert!(blocks.iter().any(|(_, groups)| groups.is_empty()));
+        assert!(blocks.iter().any(|(_, groups)| groups.len() == 1));
+        assert!(blocks.iter().any(|(_, groups)| groups.len() > 1));
+        assert!(blocks.iter().all(|(_, groups)| !groups.contains(&14)));
+        // The ranges of the blocks whose groups are `placed`, but for those `gone` before.
+        let mut gone = vec![false; blocks.len()];
+        let mut due = |placed: &[usize]| {
+            let mut ranges: Vec<(usize, usize)> = Vec::new();
+            for ((at, groups), gone) in blocks.iter().zip(&mut gone) {
+                if !*gone && groups.iter().all(|g| placed.contains(g)) {
+                    *gone = true;
+                    match ranges.last_mut() {
+                        Some(range) if range.1 == *at => range.1 += X_BX_BLOCK,
+                        _ => ranges.push((*at, at + X_BX_BLOCK)),
+                    }
+                }
+            }
+            ranges
+        };
+        let _ = returned();
+        store.return_as_placed();
+        assert_eq!(returned(), due(&[]), "the blocks of the first build");
+        let order = [5, 0, 15, 1, 9, 2, 14, 3, 13, 4, 12, 6, 11, 7, 10, 8];
+        if threads == 1 {
+            for placed in 1..=order.len() {
+                chunks.store.release_group(order[placed - 1]);
+                assert_eq!(returned(), due(&order[..placed]), "{placed} groups placed");
+                for b in (0..buckets).filter(|b| !order[..placed].contains(&(b / 2))) {
+                    x_bx_assert_bucket(&chunks, b, goal(b, 1), "after a return");
+                }
+            }
+        } else {
+            let store = &chunks.store;
+            let mut log: Vec<(usize, usize)> = std::thread::scope(|scope| {
+                let tasks: Vec<_> = (0..threads)
+                    .map(|task| {
+                        scope.spawn(move || {
+                            for &g in order.iter().skip(task).step_by(threads) {
+                                store.release_group(g);
+                            }
+                            X_PAGES_RETURNED.with(|log| std::mem::take(&mut *log.borrow_mut()))
+                        })
+                    })
+                    .collect();
+                tasks
+                    .into_iter()
+                    .flat_map(|task| task.join().expect("a task"))
+                    .collect()
+            });
+            log.sort_unstable();
+            let bytes = |ranges: &[(usize, usize)]| -> usize {
+                ranges.iter().map(|(from, to)| to - from).sum()
+            };
+            assert!(log.windows(2).all(|w| w[0].1 <= w[1].0), "a block twice");
+            assert_eq!(bytes(&log), bytes(&due(&order)), "every block");
+        }
+        let arena = &chunks.store.arena;
+        for unit in 0..arena.room {
+            assert!(!x_unit_held(arena, unit, layout), "unit {unit}");
         }
     }
-    assert_eq!(debt.left(), 0, "the debt short of a unit is spent");
-    chunks.store.count_touched();
-    let arena = &chunks.store.arena;
-    for unit in 0..X_BX_SLAB_UNITS {
-        assert_eq!(
-            usize::from(arena.touched[unit]),
-            x_unit_pages(arena, unit, page),
-            "unit {unit}"
-        );
-    }
-    let used: usize = chunks.store.groups.iter().map(|g| g.units.len()).sum();
-    assert!(arena.resident(page) <= (used - full + 2) * X_BX_UNIT + page);
+    // An arena of one partial page.
+    let mut chunks = XBucketChunks::on(XBxArena::new(layout), buckets, layout);
+    x_bx_append(&mut chunks, 7, 1);
+    chunks.store.return_as_placed();
+    assert!(returned().is_empty());
+    let home = chunks.store.arena.at(0);
+    (0..layout.groups).for_each(|g| chunks.store.release_group(g));
+    assert_eq!(returned(), [(home, home + X_BX_BLOCK)]);
 }
 
 // Line RG-X item M8-FIX-W6HSAP: each group's first unit is its home, whichever group opens a chunk
-// first, so that two builds on one arena whose groups open in opposite orders, to opposite sizes,
-// leave resident only the pages either wrote there, and the arena counts them (`count_touched`): a
-// new arena holds none. Mutations caught: a group's first unit cut in the order the groups open, a
-// unit's count lowered by a build that wrote less of it, the pages of a partial unit rounded down.
+// first, so that two builds on one arena whose groups open in opposite orders leave resident only
+// the units either wrote, and the arena counts them (`x_units_held`): a new arena holds none. The
+// pool counts it as the most bytes of chunks a build opened, whatever the pages. Mutations caught:
+// a group's first unit cut in the order the groups open, a unit the second build did not write
+// counted a hole, `used` the last build's.
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
 #[test]
 fn groups_open_chunks_in_their_homes_whatever_their_order() {
-    let page = rustix::param::page_size();
     let buckets = 32;
     let layout = XBxLayout::new(buckets);
     assert!(layout.returns_pages());
     let mut arena = XBxArena::new(layout).expect("an arena");
-    for unit in 0..X_BX_SLAB_UNITS {
-        assert_eq!(x_unit_pages(&arena, unit, page), 0, "a new arena's {unit}");
-    }
-    let mut most = vec![0usize; layout.groups];
+    assert!(x_units_held(&arena, layout, "a new arena").is_empty());
+    let mut used = 0;
+    // Groups 1 to 15 in the first build, 15 down to 0 in the second.
     for round in 0..2 {
-        let mut chunks = XBucketChunks::on(Ok(std::mem::take(&mut arena)), buckets, layout);
-        for rank in 0..buckets {
-            let b = if round == 0 { rank } else { buckets - 1 - rank };
-            x_bx_append(&mut chunks, b, 50 + 200 * rank as u32);
-            x_bx_assert_bucket(&chunks, b, 50 + 200 * rank as u32, "a build");
+        let mut chunks = XBucketChunks::on(Ok(arena), buckets, layout);
+        for rank in 0..buckets - 2 * (1 - round) {
+            let b = if round == 0 {
+                rank + 2
+            } else {
+                buckets - 1 - rank
+            };
+            let n = if round == 0 { 450 } else { 40 + b as u32 };
+            x_bx_append(&mut chunks, b, n);
+            x_bx_assert_bucket(&chunks, b, n, "a build");
         }
-        for (g, group) in chunks.store.groups.iter().enumerate() {
-            assert_eq!(group.units, [g as u32], "round {round}");
-            let pages = (group.next % X_BX_UNIT_CHUNKS) as usize * X_BX_CHUNK_BYTES;
-            most[g] = most[g].max(pages.div_ceil(page));
+        for (g, &unit) in chunks.store.arena.units.iter().enumerate() {
+            let want = if g == 0 && round == 0 {
+                X_BX_HOLE
+            } else {
+                X_BX_CUT + g as u8
+            };
+            assert_eq!(unit, want, "round {round}, unit {g}");
         }
-        chunks.store.count_touched();
-        arena = std::mem::take(&mut chunks.store.arena);
-        for unit in 0..X_BX_SLAB_UNITS {
-            let want = most.get(unit).copied().unwrap_or(0);
-            assert_eq!(usize::from(arena.touched[unit]), want, "unit {unit}");
-            assert_eq!(x_unit_pages(&arena, unit, page), want, "unit {unit}");
-        }
+        used = used.max(
+            (0..buckets)
+                .map(|b| chunks.count(b).div_ceil(X_BX_CHUNK))
+                .sum(),
+        );
+        arena = chunks.store.end_build();
+        assert_eq!(arena.used, used as usize * X_BX_CHUNK_BYTES);
+        let want: Vec<usize> = (1 - round..layout.homes()).collect();
+        assert_eq!(x_units_held(&arena, layout, "a build's end"), want);
     }
 }
 
 // Line RG-X item M8-FIX-W6HSAP: the order in which the groups of a kept arena cut its units
-// (`XBxChunkStore::next_unit`): the home that holds pages, the units that hold the most, the home
-// that holds none, then a run of holes in address order that other groups skip and that ends at a
-// unit with pages, at `X_BX_RUN` units, at a slab's end or at the arena's top, then a run of new
-// units. The units a run does not reach are holes of the next build. Mutations caught: holes taken
-// in turn, a run of more than `X_BX_RUN` units, across a slab or past a unit with pages.
+// (`XBxChunkStore::next_unit`), with units of 4 KiB: the home that holds pages, a run of resident
+// units in address order that ends at a hole or at a block's end (256 units), another group's
+// resident unit, the home that holds none, then a run of holes that ends at a resident unit, a
+// block's end or the covered units' end, then a run of new units up to a block's end. Mutations
+// caught: a run past a block's end, the lowest resident unit taken from a run while unreserved ones
+// are left, a new unit cut before a hole, a unit cut twice.
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
 #[test]
-fn a_kept_arenas_units_are_cut_by_the_pages_they_hold_then_in_runs() {
-    let layout = XBxLayout::new(32);
+fn a_kept_arenas_units_are_cut_resident_first_in_runs_of_a_block() {
+    let layout = XBxLayout {
+        per_group: 2,
+        groups: 16,
+        page: 4096,
+        unit: 4096,
+    };
     let mut arena = XBxArena::new(layout).expect("an arena");
-    arena.top = 80;
-    for (unit, pages) in [(3, 5), (20, 9), (21, 4), (22, 9), (40, 1)] {
-        arena.touched[unit] = pages;
+    arena.units.resize(600, X_BX_HOLE);
+    for unit in [3, 20, 21, 22, 254, 255, 256, 257, 300] {
+        arena.units[unit] = X_BX_RESIDENT;
     }
     let mut chunks = XBucketChunks::on(Ok(arena), 32, layout);
     let store = &mut chunks.store;
     let mut cut = |g: usize, want: &[usize]| {
         for &want in want {
-            let got = store.next_unit(g).ok();
-            assert_eq!(got, Some(want), "group {g}");
+            let chunk = store.cut(g).ok().expect("a unit");
+            let at = store.arena.at(store.arena.place(want, layout));
+            assert_eq!(store.at(chunk), at, "group {g}, unit {want}");
         }
     };
     cut(3, &[3, 20]);
-    cut(0, &[22, 21, 40, 0]);
-    cut(3, &[16]);
-    cut(0, &[23, 24]);
-    cut(3, &[17, 18, 19, 39, 41]);
-    cut(1, &[1, 57]);
-    cut(2, &[2, 73, 74, 75, 76, 77, 78, 79, 80]);
-    cut(4, &[4, 96]);
-    cut(2, &[81]);
-    cut(0, &[25]);
-    assert_eq!(store.arena.top, 112);
-    // The next build: what no group cut is a hole again, up to the new top.
-    let touched = vec![0; 2 * X_BX_SLAB_UNITS];
-    let mut holes = X_BX_SLAB_UNITS - 7..X_BX_SLAB_UNITS + 20;
-    let runs: Vec<_> = (0..4)
-        .map(|_| x_bx_hole_run(&touched, &mut holes))
-        .collect();
-    assert_eq!(runs, [505..512, 512..528, 528..532, 532..532]);
+    cut(0, &[254]);
+    cut(1, &[256]);
+    cut(2, &[300]);
+    cut(3, &[21, 22, 255]);
+    cut(0, &[257, 0]);
+    cut(1, &[1, 16, 17]);
+    cut(4, &[4, 23]);
+    cut(1, &[18, 19, 258]);
+    cut(5, &[5, 301]);
+    cut(6, &[6, 512]);
+    cut(7, &[7, 600]);
+    cut(8, &[8, 768]);
+    cut(7, &[601]);
+    assert_eq!(store.arena.units.len(), 1024);
+    // The next build starts from what this one cut, the rest of the runs holes again.
+    let arena = store.end_build();
+    let resident = arena.units.iter().filter(|&&unit| unit == X_BX_RESIDENT);
+    assert_eq!(resident.count(), 27);
+    assert_eq!(arena.units[24], X_BX_HOLE);
 }
 
 // Line RG-X item M8-FIX-W6HSAP: an arena grows by a slab that glibc maps, off transparent huge
 // pages (its mapping carries `nh`, where the kernel has them) with no page resident, and no unit
-// moves: the entries of both slabs read as appended. A run of units ends where a slab does, in one
-// range each. Mutations caught: a slab without the advice, a range across two slabs.
+// moves: the entries of both slabs read as appended. Blocks go back in one range a slab. Mutations
+// caught: a slab without the advice, a unit's address taken from another slab, a range across two
+// slabs.
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
 #[test]
 fn an_arena_grows_by_a_slab_and_moves_no_unit() {
-    let page = rustix::param::page_size();
     let layout = XBxLayout::new(32);
     let mut chunks = XBucketChunks::on(XBxArena::new(layout), 32, layout);
-    let before = chunks.store.arena.at.clone();
-    assert_eq!(before.len(), X_BX_SLAB_UNITS);
+    let slab = X_BX_SLAB_BLOCKS * layout.block_units();
+    assert_eq!(chunks.store.arena.room, slab);
+    let first = chunks.store.arena.slabs[0].at;
     // Group 0: its home, the slab's other units past the homes, two units and a part of a third.
-    let unit = X_BX_UNIT_CHUNKS * X_BX_CHUNK;
-    let n = (1 + X_BX_SLAB_UNITS - X_BX_GROUPS + 2) as u32 * unit + 100;
+    let n = (1 + slab - X_BX_GROUPS + 2) as u32 * layout.unit_chunks() * X_BX_CHUNK + 100;
     x_bx_append(&mut chunks, 0, n);
     x_bx_assert_bucket(&chunks, 0, n, "two slabs");
     let arena = &chunks.store.arena;
-    assert_eq!((arena.slabs.len(), arena.at.len()), (2, 2 * before.len()));
-    assert!(arena.at.starts_with(&before));
-    assert_eq!(x_unit_pages(arena, X_BX_SLAB_UNITS + 3, page), 0);
+    assert_eq!((arena.slabs.len(), arena.room), (2, 2 * slab));
+    assert_eq!(arena.slabs[0].at, first);
+    assert!(x_unit_held(arena, slab + 2, layout) && !x_unit_held(arena, slab + 3, layout));
+    let starts = [first, arena.slabs[1].at];
     if std::path::Path::new("/sys/kernel/mm/transparent_hugepage").exists() {
-        for unit in [1, X_BX_SLAB_UNITS + 1] {
-            let flags = crate::utils::x_mapped::x_vm_flags_at(arena.at[unit]);
-            assert!(flags.iter().any(|flag| flag == "nh"), "unit {unit}");
+        for at in starts {
+            let flags = crate::utils::x_mapped::x_vm_flags_at(at);
+            assert!(flags.iter().any(|flag| flag == "nh"), "the slab at {at:#x}");
         }
     }
+    chunks.store.return_as_placed();
     X_PAGES_RETURNED.with(|log| log.borrow_mut().clear());
-    let debt = XHitsDebt::new(usize::MAX);
-    chunks.store.release_group(0, &debt);
-    let range = |from: usize, units: usize| {
-        let start = chunks.store.arena.at[from];
-        (start, start + units * X_BX_UNIT)
-    };
+    chunks.store.release_group(0);
     assert_eq!(
         X_PAGES_RETURNED.with(|log| log.borrow().clone()),
         [
-            range(0, 1),
-            range(X_BX_GROUPS, X_BX_SLAB_UNITS - X_BX_GROUPS),
-            range(X_BX_SLAB_UNITS, 2)
+            (starts[0], starts[0] + X_BX_SLAB_BLOCKS * X_BX_BLOCK),
+            (starts[1], starts[1] + X_BX_BLOCK)
         ]
     );
-    chunks.store.count_touched();
-    let kept = (100 * std::mem::size_of::<u32>()).div_ceil(page) + 2;
-    assert_eq!(chunks.store.arena.resident(page), kept * page);
 }
 
-// Line RG-X item M8-FIX-W6HSAP, design review should-fix 5: the part's link (one per chunk of
-// its slots) grows to a mapped capacity once it reaches `X_MAPPED_FROM` bytes
-// (`XBxChunkStore::cut`, `x_mapped_growth`), so that a large build's link does not double in the
-// heap of the part's thread and stay there freed. Below that it is a heap one. Mutation caught:
-// the link grown by doubling only (its capacity never mapped).
+// Line RG-X item M8-FIX-W6HSAP, design review should-fix 5: the part's block table grows to a
+// mapped capacity once it reaches `X_MAPPED_FROM` bytes (`XBxChunkStore::cut`, `x_mapped_growth`),
+// so that a large build's table does not double in the heap of the part's thread and stay there
+// freed. Below that it is a heap one. Mutation caught: the table grown by doubling only (its
+// capacity never mapped).
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
 #[test]
-fn a_bucket_fill_maps_its_link_once_it_reaches_the_mapped_size() {
+fn a_bucket_fill_maps_its_block_table_once_it_reaches_the_mapped_size() {
     use crate::utils::x_mapped::{x_is_mapped, X_MAPPED_BYTES, X_MAPPED_FROM};
-    let size = std::mem::size_of::<u32>();
-    // Groups 0 to 14 open one chunk a bucket, as many as the threshold's links, before group 15's
-    // first.
-    let per_group = (X_MAPPED_FROM / size).div_ceil(X_BX_GROUPS - 1) + 1;
-    let buckets = per_group * X_BX_GROUPS;
-    let layout = XBxLayout::new(buckets);
-    assert!(layout.returns_pages());
-    assert_eq!((layout.per_group, layout.groups), (per_group, X_BX_GROUPS));
-    let mut chunks = XBucketChunks::new(buckets, layout);
-    chunks.high = 1 << 16;
-    let append = |chunks: &mut XBucketChunks, b: usize| {
-        chunks.one((b as u32) << X_BUCKET_SHIFT);
-    };
-    append(&mut chunks, 0);
-    let first = chunks.store.link.capacity() * size;
+    let size = std::mem::size_of::<XBxSlot>();
+    let layout = XBxLayout::new(32);
+    let mut chunks = XBucketChunks::new(32, layout);
+    let store = &mut chunks.store;
+    let _ = store.cut(0).ok().expect("a unit");
+    let first = store.slots.capacity() * size;
     assert!(
         !x_is_mapped(first),
-        "the first link in the heap ({first} bytes)"
+        "the first table in the heap ({first} bytes)"
     );
-    for b in 1..(X_BX_GROUPS - 1) * per_group {
-        append(&mut chunks, b);
+    while store.slots.len() * size < X_MAPPED_FROM {
+        let _ = store.cut(0).ok().expect("a unit");
     }
-    append(&mut chunks, (X_BX_GROUPS - 1) * per_group);
-    assert!(chunks.store.link.len() * size >= X_MAPPED_FROM);
-    let last = chunks.store.link.capacity() * size;
+    let last = store.slots.capacity() * size;
     assert!(
         x_is_mapped(last) && last >= X_MAPPED_BYTES,
-        "the link past the mapped size: {last} bytes"
+        "the table past the mapped size: {last} bytes"
     );
-    let mut got = Vec::new();
-    chunks.for_each((X_BX_GROUPS - 1) * per_group, |entry| got.push(entry));
-    assert_eq!(got, vec![1 << 16]);
+    // Units cut without a chunk opened in them hold no page: this arena is not for the pool.
+    store.arena = XBxArena::default();
 }
 
 // Line RG-X item M8-FIX-W6HSAP (its A/B of 2026-12-24): the advice covers a block's whole mapping,
@@ -4393,7 +4446,7 @@ fn appends_land_in_their_buckets_in_order_as_the_arena_grows() {
     let buckets = 300usize;
     let mask = (1u32 << X_BUCKET_SHIFT) - 1;
     let mut chunks = XBucketChunks::new(buckets, XBxLayout::new(buckets));
-    assert_eq!(chunks.store.arena.at.len(), 1, "a unit on the heap");
+    assert_eq!(chunks.store.arena.room, 1, "a unit on the heap");
     let mut want: Vec<Vec<u32>> = vec![Vec::new(); buckets];
     let mut seed = 0x9E37_79B9u32;
     let mut rand = move || {

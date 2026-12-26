@@ -370,6 +370,27 @@ impl<V> XIdle<V> {
         }
         (kept, freed)
     }
+
+    /// Which of buffers that touched `touched` bytes would still be here after a `give` of each, in
+    /// order, within `cap` bytes; nothing is given. The gives are `give`'s, on a copy of the counts.
+    pub(crate) fn kept_of(&self, touched: &[usize], cap: usize) -> Vec<bool> {
+        let mut after = XIdle {
+            buffers: self
+                .buffers
+                .iter()
+                .map(|&(_, bytes)| (None, bytes))
+                .collect(),
+            touched: self.touched,
+        };
+        for (i, &bytes) in touched.iter().enumerate() {
+            after.give(Some(i), bytes, cap);
+        }
+        let mut kept = vec![false; touched.len()];
+        for i in after.buffers.into_iter().filter_map(|(i, _)| i) {
+            kept[i] = true;
+        }
+        kept
+    }
 }
 
 struct XPoolState<T> {

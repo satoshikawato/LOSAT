@@ -49,6 +49,11 @@ path = "examples/session_probe.rs"
 required-features = ["experimental-session"]
 
 [[example]]
+name = "adaptive_checks"
+path = "examples/adaptive_checks.rs"
+required-features = ["experimental-session"]
+
+[[example]]
 name = "adaptive_probe"
 path = "examples/adaptive_probe.rs"
 required-features = ["experimental-session"]

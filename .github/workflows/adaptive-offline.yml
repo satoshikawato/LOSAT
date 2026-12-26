@@ -1,12 +1,12 @@
 name: Reproduce isolated BLASTP measurements
 on:
-  push:
-    branches: ['codex/adaptive-session-ad6f4e3b']
-    paths: ['.github/workflows/adaptive-offline.yml']
+  workflow_dispatch:
+    # Run on the adaptive experiment branch to stage an isolated benchmark.
 permissions:
   contents: read
 jobs:
   inputs:
+    if: github.ref == 'refs/heads/codex/adaptive-session-ad6f4e3b'
     runs-on: ubuntu-slim
     timeout-minutes: 15
     steps:
@@ -15,6 +15,8 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             LOSAT/src
+            LOSAT/build
+            LOSAT/tests/fixtures/wording
             LOSAT/examples
             LOSAT/tests/fasta
             LOSAT/tests/db_search/delta
@@ -51,6 +53,7 @@ jobs:
           mkdir -p .cargo
           tar xf cargo-*.tar.xz
           (cd LOSAT && ../cargo-*/cargo/bin/cargo vendor --locked ../vendor > ../.cargo/config.toml)
+          sed -i 's@\.\./vendor@vendor@' .cargo/config.toml
           tar czf locked.tgz .cargo/config.toml vendor LOSAT scripts
           sha256sum locked.tgz
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

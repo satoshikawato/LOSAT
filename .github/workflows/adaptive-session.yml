@@ -9,13 +9,14 @@ concurrency:
   group: adaptive-session-bench-ad6f4e3b
   cancel-in-progress: true
 env:
+  BLAST_USAGE_REPORT: 'false'
   MALLOC_ARENA_MAX: '2'
   RUST_MIN_STACK: '8388608'
   NCBI_DONT_USE_NCBIRC: '1'
   NCBI_DONT_USE_LOCAL_CONFIG: '1'
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -32,7 +33,7 @@ jobs:
           CARGO_PROFILE_RELEASE_DEBUG: '0'
         run: |
           rustc --version --verbose
-          cargo build --release --locked --features experimental-session --bin losat --example adaptive_probe
+          cargo build --release --locked --features experimental-session --bin losat --example adaptive_probe --example adaptive_checks
           mkdir ../adaptive-tools
           cp target/release/losat target/release/examples/adaptive_probe ../adaptive-tools/
           sha256sum ../adaptive-tools/*
@@ -41,12 +42,28 @@ jobs:
           name: adaptive-tools
           path: adaptive-tools/
           retention-days: 1
+      - name: Exercise the public API
+        working-directory: LOSAT
+        run: timeout 120 target/release/examples/adaptive_checks
+      - name: Verify child cgroup completion with swap disabled
+        continue-on-error: true
+        run: |
+          mkdir -p hard
+          sudo --preserve-env=MALLOC_ARENA_MAX,RUST_MIN_STACK,NCBI_DONT_USE_NCBIRC,NCBI_DONT_USE_LOCAL_CONFIG,BLAST_USAGE_REPORT python3 scripts/adaptive/cgroup.py adaptive-tools/losat adaptive-tools/adaptive_probe hard
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: adaptive-hard
+          path: hard/
+          retention-days: 7
       - name: Run scheduler regression tests
+        env:
+          CARGO_PROFILE_TEST_DEBUG: "0"
         working-directory: LOSAT
         run: cargo test --locked --features experimental-session --lib api::session::adaptive::tests
   bench:
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 90
     strategy:
       fail-fast: false

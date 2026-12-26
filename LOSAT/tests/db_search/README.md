@@ -4009,6 +4009,16 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   `ns_tpg.fa` and `ns_ltd.fa` are their nucleotide forms, and `v_nq2_bt.fa` holds `v_nq_bt.fa`'s record as `qry`
   and as `qry2` (two batches with `BATCH_SIZE=1`; rows `db.x7.s7.ld.p.*`). Probes in
   `blastdb-ids-20261021/R/ad134/s7v/rv8/work/probe/` and `R/ad134/s7v/f12b/probe/`.
+- `s_up.fa` (`emb||LOCUSY` without a title, `gb||LOCUSY unnamed protein product`) and `s_eu.fa` (`emb||LOCUSY` titled
+  `caf` and the byte 0x81, which is no UTF-8, `gb||LOCUSY Unknown`), both with `s_xyt.fa`'s letters and its
+  `lcl|rnd m`; `ns_up.fa` and `ns_eu.fa` are their nucleotide forms (line DBID item s7v fix 13). `-sorthits 3` puts
+  `gb||LOCUSY`'s HSP first in the one hit of the two. NCBI shows an untitled protein as `unnamed protein product`, so
+  `s_up.fa` reads alike under either record (`db.x7.s7.ld.p.bp.up.s3.f0`) and `ns_up.fa` does not
+  (`db.x7.s7.ld.p.tn.up.s3.f1.reject`). It shows a title that it cannot decode as `Unknown` in the description line
+  (`db.x7.s7.ld.p.tn.eu.s3.f1`, outfmt 1) and skips that record's alignments with their heading in outfmt 0
+  (`db.x7.s7.ld.p.bp.eu.s3.f0.reject`). `db.x7.s7.ld.p.bp.rc.s3.f0html` searches `s_xyt.fa` with a configuration file
+  that NCBI cannot read (`tests/db_search/html/rc/ncbibad`): the report ends at the hit's first link under either
+  record. Probes in `blastdb-ids-20261021/R/ad135/s7v/f13/probe/` (`a.tsv`, `bad.tsv`).
 - `q_cut.fa` (`qry` = `lcl|rnd`'s letters followed by `emb||LOCUSZ`'s, then `qxrr` = `gb||LOCUSZ`'s followed by
   `lcl|rnd`'s twice) and `q_w.fa` (`qe` = `emb||LOCUSZ`'s letters, then `qrg` = `lcl|rnd`'s followed by `gb||LOCUSZ`'s
   first 60), against `s_ur.fa` with `-max_target_seqs 1`: PSIBLAST's prefetch counts and loads the subjects of all of a

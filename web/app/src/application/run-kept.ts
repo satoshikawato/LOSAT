@@ -4,6 +4,7 @@
 // (PR-2 review round 1, L4: before, coordinator.ts and results.ts imported values of each other).
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type OutputPlace, type RunOutput } from 'losat/domain';
 import { archiveOutput, runOutputs, storedOutputOf, type ArchiveOutput, type OutfmtFields } from '../domain/output-format';
+import { flagGiven } from '../domain/result-index';
 import { isToolSnapshot } from '../domain/run';
 import type { ArchiveLoss } from '../ports/data';
 import type { AnyRunView, ToolRunView } from './coordinator';
@@ -21,20 +22,32 @@ export function failedOutput(run: AnyRunView, output: RunOutput): OutputPlace | 
   return run.result?.failed.find((failed) => failed.output === output)?.error;
 }
 
-/** A run's archive (`archiveOf`): the output that holds it, or why the run has it no longer. */
-export type RunArchive = { readonly output: ArchiveOutput } | { readonly lost: ArchiveLoss };
+/** Where a run's -outfmt 11 is (`archiveFileOf`): the output that holds it, or why the run has it no longer. */
+type ArchiveFile = { readonly output: ArchiveOutput } | { readonly lost: ArchiveLoss };
+
+/** A run's archive as blast_formatter's input (`archiveOf`): its file, or why blast_formatter cannot read that file. */
+export type RunArchive = ArchiveFile | { readonly unreadable: string };
+
+/** Why nothing is made from a run's archive: it is lost, or blast_formatter cannot read it. */
+export type ArchiveProblem = Exclude<RunArchive, { readonly output: unknown }>;
 
 /**
- * The archive of a run, the BLAST archive from which the other formats are made: the output that holds it
+ * Why blast_formatter reads no archive of a PHI-BLAST search (psiblast's `-phi_pattern`): its -outfmt 11 writes
+ * PHI-BLAST's round as its outfmt 0 report, and only the rounds after it as archives (NCBI's `PrintPhiResult`, whose list
+ * of structured formats, blast_format.cpp:2024-2037, leaves the archive out), so that blast_formatter, NCBI's too, refuses
+ * the file ("Invalid input format for BLAST Archive").
+ */
+const PHI_NO_ARCHIVE = "blast_formatter cannot read a PHI-BLAST search's -outfmt 11, which holds the first round as a report and not as an archive";
+
+/**
+ * The -outfmt 11 of a run, as written: the output that holds it
  * (`archiveOutput`: the output of an own -outfmt 11, else stream 13), or why it is not stored (`lost`: the storage was
  * full, or the engine could not write it, with where its error is); undefined for a run that is not a completed search
  * with a result, and for one whose archive has no bytes: an engine that writes no archive (stream 13 before line WUX's
  * WUX-3 W1), and a run that searched nothing (-help, -version, -dryrun), have none, and nothing is made from it or said
- * of it (line WUX's D-33-1, 2026-12-09). The one rule of whether a run's archive can be read (WUX-3 design §5.3): the
- * formats offered (`formatChoices`), the session's archives (`sessionArchiveOf`) and the read of one
- * (`Coordinator.getArchiveFile`) ask it, and a lost archive is not read.
+ * of it (line WUX's D-33-1, 2026-12-09).
  */
-export function archiveOf(run: AnyRunView): RunArchive | undefined {
+function archiveFileOf(run: AnyRunView): ArchiveFile | undefined {
   if (isToolRun(run) || run.status !== 'completed' || run.result === undefined) return undefined;
   const output = archiveOutput(run.snapshot.argv);
   if (output === CUSTOM_OUTPUT) {
@@ -45,6 +58,40 @@ export function archiveOf(run: AnyRunView): RunArchive | undefined {
   }
   if (run.result.archiveLost !== undefined) return { lost: run.result.archiveLost };
   return (run.result.archiveByteLength ?? 0) > 0 ? { output } : undefined;
+}
+
+/**
+ * The archive of a run from which the other formats are made (`archiveFileOf`), or why blast_formatter cannot read it, lost
+ * or not: a PHI-BLAST search's (`PHI_NO_ARCHIVE`). The one rule of whether a run's archive can be read (WUX-3 design §5.3):
+ * the formats offered (`formatChoices`), the session's archives (`sessionArchiveOf`), the read of one
+ * (`Coordinator.getArchiveFile`) and the results screen's text of the subjects past the stored outfmt 0 ask it.
+ *
+ * The argv tells a PHI-BLAST search: a strategy file (-import_search_strategy) starts none, as psiblast does not take the
+ * option and the programs that do refuse a strategy with a pattern (`import.rs`: `imports_strategies`, `unported_setter`).
+ */
+export function archiveOf(run: AnyRunView): RunArchive | undefined {
+  const file = archiveFileOf(run);
+  return file !== undefined && flagGiven(run.snapshot.argv, '-phi_pattern') ? { unreadable: PHI_NO_ARCHIVE } : file;
+}
+
+/**
+ * What -outfmt `value` of a run is had from where it is no kept output (`keptOutputOf`): 11 is the run's file as written,
+ * which needs no blast_formatter (`archiveFileOf`), and every other value is made from the archive (`archiveOf`). The one
+ * rule of `Coordinator.format`, the Outputs and "Download All" (`formatProblem`).
+ */
+export function formatSourceOf(run: AnyRunView, value: string, fields?: OutfmtFields): RunArchive | undefined {
+  return storedOutputOf(run.snapshot.argv, value, fields) === ARCHIVE_STREAM ? archiveFileOf(run) : archiveOf(run);
+}
+
+/** Why -outfmt `value` of a run cannot be had; undefined where it is kept, or can be made, and for a run with no archive. */
+export function formatProblem(run: AnyRunView, value: string, fields?: OutfmtFields): ArchiveProblem | undefined {
+  if (keptOutputOf(run, value, fields) !== undefined) return undefined;
+  return archiveProblem(formatSourceOf(run, value, fields));
+}
+
+/** What keeps `archive` from being read, if anything does. */
+export function archiveProblem(archive: RunArchive | undefined): ArchiveProblem | undefined {
+  return archive === undefined || 'output' in archive ? undefined : archive;
 }
 
 /**

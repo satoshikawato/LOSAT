@@ -7,7 +7,7 @@
 // label): the words name it so and say nothing of which messages the file still holds (DECISIONS 66, 2026-11-29).
 import { runFileOption, type MessagePlace, type OutputPlace, type RunFile } from 'losat/domain';
 import type { RunView } from '../application/coordinator';
-import type { ArchiveLoss } from '../ports/data';
+import type { ArchiveProblem } from '../application/run-kept';
 import { optionValue } from '../domain/argv';
 import { runFileName } from '../domain/tool-argv';
 
@@ -39,10 +39,18 @@ export function sentenceParts(text: string): readonly PlacePart[] {
 }
 
 /**
- * Why the formats made from a run's archive, and 11, cannot be had (`archiveOf`'s `lost`; WUX-3 design §5.2), in parts: the
- * storage was full, or the engine could not write the archive, with where its error is (`placeParts`).
+ * Why the formats made from a run's archive cannot be had (`archiveOf`; WUX-3 design §5.2), in parts: the storage was full,
+ * or the engine could not write the archive, with where its error is (`placeParts`), so that 11 cannot be had either; or
+ * blast_formatter cannot read it, a PHI-BLAST search's, whose own -outfmt psiblast writes in every format but NCBI's 8, 9
+ * and 12 (they end in its engine error).
  */
-export function archiveLostParts(loss: ArchiveLoss, run: RunView): readonly PlacePart[] {
+export function archiveProblemParts(problem: ArchiveProblem, run: RunView): readonly PlacePart[] {
+  if ('unreadable' in problem) {
+    return sentenceParts(
+      `Other formats cannot be made from this run: ${problem.unreadable}. To get another format, run the search again with that -outfmt in Additional options (psiblast writes no 8, 9 or 12 for a PHI-BLAST search).`,
+    );
+  }
+  const loss = problem.lost;
   if (loss.reason === 'storage-full') {
     return [{ text: 'The archive of this run was not stored (storage full); run the search again to make other formats.' }];
   }

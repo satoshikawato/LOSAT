@@ -230,6 +230,23 @@ test.describe('PSIBLAST and TBLASTN -in_pssm UI', () => {
         ['BDT63550.1', '3.9', '3.9', '5%', '0.40', '0.00%'],
       ]);
     }
+
+    // The Outputs: what the run wrote and its -outfmt 11 can be had; a format that blast_formatter would make cannot, and
+    // the page says why and what to do.
+    await page.getByTestId('results-view-outputs').click();
+    const problem = page.getByTestId('outputs-archive-problem');
+    const download = page.getByTestId('export-output');
+    await expect(download).toBeEnabled();
+    await expect(problem).toHaveCount(0);
+    await page.getByTestId('output-format').selectOption('11');
+    await expect(download).toBeEnabled();
+    await expect(problem).toHaveCount(0);
+    await expect(page.getByTestId('format-archive-action')).toHaveCount(0);
+    await page.getByTestId('output-format').selectOption('5');
+    await expect(problem).toContainText("blast_formatter cannot read a PHI-BLAST search's -outfmt 11");
+    await expect(problem).toContainText('run the search again with that -outfmt in Additional options');
+    await expect(download).toBeDisabled();
+    await expect(page.getByTestId('result-command')).toHaveCount(0);
   });
 
   test("measures each pattern occurrence's description table by its own rows: an empty one by its headers, and no number cut at 390 px", async ({

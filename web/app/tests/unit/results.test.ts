@@ -6,7 +6,7 @@ import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type MessagePlace, type StoredOutput } f
 import { RunCancelledError, type HspRecord, type ProgramDescription } from 'losat/ports';
 import { NotMadeError, type AppState, type Coordinator, type MadeOutput, type RunView, type ToolRunView } from '../../src/application/coordinator';
 import { developmentBuildNote, noHspReason, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
-import { archiveOf, keptOutputOf, keptOutputs } from '../../src/application/run-kept';
+import { archiveOf, formatProblem, formatSourceOf, keptOutputOf, keptOutputs } from '../../src/application/run-kept';
 import { Store } from '../../src/application/store';
 import { hspTable, out0Range, out6Range, frame, subjectSpan } from '../../src/domain/hsp-table';
 import { commandWords, ncbiCommandWords, type CommandInputs } from '../../src/domain/argv';
@@ -32,7 +32,7 @@ import type { RunRecord, RunSnapshot } from '../../src/domain/run';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import type { ArchiveLoss, FailedOutput } from '../../src/ports/data';
 import { NO_HSP_TEXT } from '../../src/ui/no-hsp-text';
-import { archiveLostParts, NO_WARNINGS, placeParts, placeText, sentenceParts, warningsPlaceParts, warningsPlaceText } from '../../src/ui/message-place-text';
+import { archiveProblemParts, NO_WARNINGS, placeParts, placeText, sentenceParts, warningsPlaceParts, warningsPlaceText } from '../../src/ui/message-place-text';
 import AlignmentsView from '../../src/ui/AlignmentsView.vue';
 import HspTable from '../../src/ui/HspTable.vue';
 import ResultNotices from '../../src/ui/ResultNotices.vue';
@@ -284,6 +284,9 @@ const PHI: readonly Spec[] = [
 ];
 const PHI_ARGV = ['psiblast', '-query', 'q.fa', '-subject', 's.fa', '-phi_pattern', 'p.pat', '-num_iterations', '2'];
 
+/** The stored result of a PHI-BLAST run, with its -outfmt 11 (stream 13). */
+const PHI_RESULT: RunView['result'] = { runId: 'r1', byteLengths: { 0: 1, 6: 1, 7: 1 }, hitCount: 4, failed: [], archiveByteLength: 8 };
+
 const PHI_WHY =
   "blast_formatter cannot read a PHI-BLAST search's -outfmt 11, which holds the first round as a report and not as an archive.";
 
@@ -291,7 +294,7 @@ describe("PHI-BLAST's round: a description table per pattern occurrence", () => 
   it('says why a subject past the stored outfmt 0 has no text and asks blast_formatter nothing; a subject shown in another occurrence keeps its description', async () => {
     // -num_alignments cuts each occurrence: subject 2 is cut in occurrence 1 and shown in 2, subject 0 is shown in none.
     const cut = PHI.map((spec, i) => (i === 1 || i === 3 ? { ...spec, shown: false } : spec));
-    const { results, madeAsked } = setup({ specs: cut, argv: PHI_ARGV, made: 'a text of another search' });
+    const { results, madeAsked } = setup({ specs: cut, argv: PHI_ARGV, result: PHI_RESULT, made: 'a text of another search' });
     await results.open('r1');
     expect(results.state.get().made).toMatchObject({ phase: 'failed', final: true });
     results.selectRound(1);
@@ -319,6 +322,26 @@ describe("PHI-BLAST's round: a description table per pattern occurrence", () => 
     const table = (await results.readSection({ runId: 'r1', qIdx: 0, round: 1, rank: 3 }).catch((error: Error) => error)) as Error;
     expect([hidden.hspCount, table.message]).toEqual([1, PHI_WHY.slice(0, -1)]);
     results.retryMade();
+    expect(madeAsked).toEqual([]);
+  });
+
+  it('keeps the description of a subject that an outfmt 0 of its own search shows in one occurrence only', async () => {
+    // -num_alignments 1 makes outfmt 0 a second search, which shows the first subject of each occurrence: subject 1 in
+    // occurrence 1, subject 2 in occurrence 2 and not in 1.
+    const specs = PHI.slice(0, 3).map((spec, i) => (i === 1 ? { ...spec, shown: false } : spec));
+    const { results, madeAsked } = setup({ specs, argv: [...PHI_ARGV, '-num_alignments', '1'], result: PHI_RESULT, made: 'a text of another search' });
+    await results.open('r1');
+    results.requestHeadings([1, 2]);
+    results.selectSubject(2);
+    await settle();
+    await settle();
+    const state = results.state.get();
+    expect(state.occurrences.map((o) => o.subjects.map((s) => [s.sIdx, s.text]))).toEqual([[[1, 'stored'], [2, 'stored']], [[2, 'stored']], []]);
+    expect([...state.headings.keys()].sort()).toEqual([1, 2]);
+    // Both subjects are shown, so no notice says that some are not; the HSP of occurrence 1 says so at its Range.
+    expect(state.outfmt0Subjects).toBe(2);
+    expect(await renderHtml(ResultNotices, { state })).not.toContain('data-kind="outfmt0-partial"');
+    expect(state.ranges.map((range) => range.text)).toEqual(['missing', 'stored']);
     expect(madeAsked).toEqual([]);
   });
 
@@ -403,7 +426,7 @@ describe("PHI-BLAST's round: a description table per pattern occurrence", () => 
       { q: 0, s: 0, round: 1, occurrence: [3, PHI_AT], bits: 2.7, e: 2.1, coords: [301, 316, 5, 20], shown: false },
     ];
     const notices = async (argv: readonly string[]) => {
-      const { results } = setup({ specs: LATER, argv });
+      const { results } = setup({ specs: LATER, argv, result: PHI_RESULT });
       await results.open('r1');
       results.selectRound(1);
       const state = results.state.get();
@@ -860,6 +883,27 @@ describe('archiveOf', () => {
     expect(archiveOf(view({ argv: own11, archiveBytes: 1 }))).toEqual({ output: CUSTOM_OUTPUT });
   });
 
+  // blast_formatter refuses a PHI-BLAST search's -outfmt 11 (WUX-WEB-PHI), which stays an output of the run as written.
+  it("says that blast_formatter cannot read a PHI-BLAST search's archive, stored or lost; its file is served as 11", () => {
+    const unreadable = { unreadable: PHI_WHY.slice(0, -1) };
+    for (const argv of [PHI_ARGV, ['psiblast', '-query', 'q.fa', '-subject', 's.fa', '-phi_pattern=p.pat']]) {
+      const phi = view({ argv });
+      expect(archiveOf(phi)).toEqual(unreadable);
+      expect(formatSourceOf(phi, '11')).toEqual({ output: ARCHIVE_STREAM });
+      expect(['5', '9', '6 qseqid'].map((value) => formatProblem(phi, value))).toEqual([unreadable, unreadable, unreadable]);
+      expect(['0', '6', '7', '11'].map((value) => formatProblem(phi, value))).toEqual([undefined, undefined, undefined, undefined]);
+    }
+    const lost = view({ argv: PHI_ARGV, archiveLost: { reason: 'storage-full' } });
+    expect(archiveOf(lost)).toEqual(unreadable);
+    expect(formatProblem(lost, '11')).toEqual({ lost: { reason: 'storage-full' } });
+    // A run that searched nothing (-dryrun) has none, and nothing is said of it.
+    expect(archiveOf(view({ argv: PHI_ARGV, archiveBytes: 0 }))).toBeUndefined();
+    // Any other psiblast search's is read.
+    const psi = view({ argv: ['psiblast', '-query', 'q.fa', '-subject', 's.fa', '-num_iterations', '2'] });
+    expect(archiveOf(psi)).toEqual({ output: ARCHIVE_STREAM });
+    expect(formatProblem(psi, '5')).toBeUndefined();
+  });
+
   it('gives none for a run that is not a completed search with a result', () => {
     // A failed run keeps the outputs written before its error, and no archive (the engine discards it).
     expect(archiveOf(view({ status: 'failed' }))).toBeUndefined();
@@ -891,15 +935,21 @@ describe('archiveOf', () => {
   });
 
   // WUX-3 design §5.2: why the formats made from a lost archive cannot be had, with where the engine's error is.
-  it('archiveLostParts: the storage was full, or the archive was not written and where its error is', () => {
+  it('archiveProblemParts: the storage was full, the archive was not written and where its error is, or it cannot be read', () => {
     const run = view();
-    const text = (loss: ArchiveLoss) => archiveLostParts(loss, run).map((part) => part.text).join('');
+    const text = (loss: ArchiveLoss) => archiveProblemParts({ lost: loss }, run).map((part) => part.text).join('');
     expect(text({ reason: 'storage-full' })).toBe(
       'The archive of this run was not stored (storage full); run the search again to make other formats.',
     );
     expect(text({ reason: 'failed', error: 'diagnostics' })).toBe(
       'The archive of this run was not written (its error is under Warnings in Run details), so other formats cannot be made.',
     );
+    // A PHI-BLAST search's: what the user can do, with the option names as parts of their own.
+    const unreadable = archiveProblemParts(formatProblem(view({ argv: PHI_ARGV }), '5')!, run);
+    expect(unreadable.map((part) => part.text).join('')).toBe(
+      `Other formats cannot be made from this run: ${PHI_WHY} To get another format, run the search again with that -outfmt in Additional options (psiblast writes no 8, 9 or 12 for a PHI-BLAST search).`,
+    );
+    expect(unreadable.filter((part) => part.option).map((part) => part.text)).toEqual(['-outfmt', '-outfmt']);
   });
 });
 

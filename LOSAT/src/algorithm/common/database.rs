@@ -6547,12 +6547,12 @@ impl<'d> ShownHolders<'d> {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
     /// The loads that the call's reports write where outfmt 5's own walk `run` goes beside that of
-    /// the other formats `loads`, both by ordinal id (`HitLoads::settled`): outfmt 5's record of a
+    /// the other formats `loads`, both by ordinal id (`HitLoads::of_both_walks`): outfmt 5's record of a
     /// subject for which the two differ, where none of the other formats writes another value for
     /// it (`records_apart`), as their writers read one record for a subject and call; a subject
     /// for which one does is refused (`check_run_walk`). `parsed` gives the subject of a key,
     /// `reports` the reports that list it, each with its query as `seen` numbers it.
-    pub(crate) fn settled<'p>(
+    pub(crate) fn loads_of_both<'p>(
         &self,
         (loads, run): (
             crate::report::db_subject::HitLoads,
@@ -6586,7 +6586,7 @@ impl<'d> ShownHolders<'d> {
             )
             .ok()
         };
-        loads.settled(
+        loads.of_both_walks(
             run,
             &|key| {
                 (reports(key).into_iter())

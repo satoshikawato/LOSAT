@@ -9814,7 +9814,7 @@ impl FormatThrow {
 /// after each query batch, so a call of both has two walks, each with its own scope's finds: the
 /// call's one, of one batch's scope, and outfmt 5's own beside it (`beside`): where the two give
 /// other records for a subject, the reports write outfmt 5's where no other report shows the
-/// difference ([`HitLoads::settled`]).
+/// difference ([`HitLoads::of_both_walks`]).
 #[derive(Clone, Copy, Debug)]
 pub struct CallWalks {
     /// The formats' answer to a throw, for the call's walk.
@@ -10669,7 +10669,7 @@ pub struct HitLoads {
     /// earlier load ([`HitLoads::kept_instead`]).
     kept_instead: rustc_hash::FxHashMap<usize, DbSequence>,
     /// The subjects that outfmt 5's own walk beside these loads shows apart
-    /// ([`HitLoads::apart`], written by [`HitLoads::settled`] alone).
+    /// ([`HitLoads::apart`], written by [`HitLoads::of_both_walks`] alone).
     apart: rustc_hash::FxHashMap<usize, Option<DbSequence>>,
     throws: std::collections::HashMap<usize, crate::ncbi_exception::NcbiException>,
     /// Keys whose throw ended a report or the run (`AfterThrow::EndsReport` / `EndsRun`,
@@ -13276,7 +13276,7 @@ impl HitLoads {
     }
 
     /// The subject `key` for which outfmt 5's own walk and that of the formats beside it give
-    /// records that one of those formats writes apart ([`HitLoads::settled`]), with the other
+    /// records that one of those formats writes apart ([`HitLoads::of_both_walks`]), with the other
     /// sequence that one of the two shows; `Some(None)` where LOSAT does not know which.
     pub fn apart(&self, key: usize) -> Option<Option<DbSequence>> {
         self.apart.get(&key).copied()
@@ -13294,7 +13294,7 @@ impl HitLoads {
     /// sequence). Not asked where outfmt 5 shows a query in every report of the subject. The call's
     /// record alone is left of these loads where an answer is taken ([`HitLoads::merged`]: BLASTN's
     /// and TBLASTX's writers read no scope's).
-    pub(crate) fn settled(
+    pub(crate) fn of_both_walks(
         mut self,
         mut run: HitLoads,
         reports: &dyn Fn(usize) -> Vec<usize>,
@@ -13356,7 +13356,7 @@ impl HitLoads {
         self
     }
 
-    /// Takes `run`'s answer for the subject `key` in the call's record ([`HitLoads::settled`]).
+    /// Takes `run`'s answer for the subject `key` in the call's record ([`HitLoads::of_both_walks`]).
     fn take_answer(&mut self, run: &mut HitLoads, key: usize) {
         fn moved<V, S: std::hash::BuildHasher>(
             to: &mut std::collections::HashMap<usize, V, S>,
@@ -13729,7 +13729,7 @@ impl HitLoads {
     }
 
     /// These loads where the lookup of the subject `key` throws `exception` in a report
-    /// ([`HitLoads::thrown`]; the test of [`HitLoads::settled`]).
+    /// ([`HitLoads::thrown`]; the test of [`HitLoads::of_both_walks`]).
     #[cfg(test)]
     pub(crate) fn throwing(
         mut self,
@@ -13978,7 +13978,7 @@ impl HitLoads {
     }
 }
 
-/// The record that the writers write for a subject ([`HitLoads::settled`]): the holder and its line,
+/// The record that the writers write for a subject ([`HitLoads::of_both_walks`]): the holder and its line,
 /// or `None` for the subject's own.
 pub(crate) type WrittenHolder = Option<(DbSequence, usize)>;
 

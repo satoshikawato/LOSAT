@@ -360,8 +360,9 @@ the WASI imports.
   reported sequence has the generated id (`lcl|Query_1`, queries read without `-parse_deflines`) of a query of an
   earlier query batch and that stream would show the query apart from the sequence (a query read with
   `-parse_deflines` fails no stream so); in the same searches of
-  `blastn` and `tblastx`, the run fails where `-outfmt 5` and the other stream show different records for a reported
-  sequence whose id another sequence of the databases also has; and the run fails where a reported sequence has an id
+  `blastn` and `tblastx`, the run fails where NCBI BLAST+ shows, for a reported sequence whose id another sequence of the
+  databases also has, that sequence in one of `-outfmt 5` and the other stream alone, and the other stream writes
+  something that differs between the two sequences (a title, or outfmt 0); and the run fails where a reported sequence has an id
   that another sequence of the database also holds and NCBI's lookup gives that other sequence first.
 - `-num_descriptions` and `-num_alignments` are accepted (every program; `-max_target_seqs` excludes both, as on
   the command line) and described (§9). NCBI derives the hit list size of a format from them

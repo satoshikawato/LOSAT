@@ -11170,7 +11170,7 @@ fn outfmt_5s_own_walk_is_taken_where_no_other_format_shows_a_difference() {
     let asked = std::cell::RefCell::new(Vec::new());
     let settled = |loads: HitLoads, run, differs: bool| {
         asked.borrow_mut().clear();
-        loads.settled(run, &reports, &|key, run, own| {
+        loads.of_both_walks(run, &reports, &|key, run, own| {
             asked.borrow_mut().push((key, run, own));
             differs
         })

@@ -2822,7 +2822,7 @@ fn run_reads(
 }
 
 /// The reports of `hit_lists` that list the sequence `ordinal`, each with its query, which numbers
-/// it (`shared::ShownHolders::settled`).
+/// it (`shared::ShownHolders::loads_of_both`).
 #[cold]
 fn queries_listing(hit_lists: &[Option<BlastnHitList>], ordinal: usize) -> Vec<(usize, usize)> {
     let lists = |hit_list: &BlastnHitList| {
@@ -2982,7 +2982,7 @@ pub(super) fn reported_subjects(
     );
     let loads = match run_loads {
         None => loads,
-        Some(run) => holders.settled(
+        Some(run) => holders.loads_of_both(
             (loads, run),
             &|ordinal| titled_parsed(titles, ordinal),
             &|ordinal| queries_listing(&*hit_lists, ordinal),

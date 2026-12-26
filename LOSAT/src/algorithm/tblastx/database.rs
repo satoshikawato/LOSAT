@@ -1117,7 +1117,7 @@ fn found_keys(
 }
 
 /// The reports of the hits `ordered` (each a query's, in report order, as [`hit_loads`] numbers
-/// them) that list the sequence `ordinal`, each with its query (`shared::ShownHolders::settled`).
+/// them) that list the sequence `ordinal`, each with its query (`shared::ShownHolders::loads_of_both`).
 #[cold]
 fn reports_listing(ordered: &[TblastxHsp], ordinal: usize) -> Vec<(usize, usize)> {
     (ordered.chunk_by(|a, b| a.hit.q_idx == b.hit.q_idx))
@@ -1572,7 +1572,7 @@ pub(crate) fn reported_subjects(
     );
     let loads = match run_loads {
         None => loads,
-        Some(run) => holders.settled(
+        Some(run) => holders.loads_of_both(
             (loads, run),
             &|ordinal| titled_parsed(titles, ordinal),
             &|ordinal| reports_listing(ordered, ordinal),

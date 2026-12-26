@@ -3363,7 +3363,10 @@ fn a_subject_sets_finds_of_one_record_name_it_as_subject_zero() {
     // A record that a query repeats stays one there (`SubjectFinds::check_name`).
     use crate::report::query_bioseq::Named;
     assert!(matches!(one.check_name(0), Some(Named::Twin(id)) if *id == local("s3")));
-    assert!(matches!(set.of_one(1).check_name(0), Some(Named::Record(_))));
+    assert!(matches!(
+        set.of_one(1).check_name(0),
+        Some(Named::Record(_))
+    ));
     assert_eq!(set.of_one(1).named(0), Some(&local("s1")));
     for subject in [0, 2, 4, usize::MAX] {
         let none = set.of_one(subject);

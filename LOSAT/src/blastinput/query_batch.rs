@@ -1365,8 +1365,8 @@ impl SubjectFinds {
     /// whose check follows the first lookup
     /// (`report::query_bioseq::FoundShown::describe_record`), so it passes here whatever the batch
     /// of its query. A record that SAM names by a third id of its own that finds a query is
-    /// refused (`ParsedSubject::sam_lookup`). What a report before a query's batch looked up may take that query's place in
-    /// the search (`report::query_bioseq::check_replaced_queries`).
+    /// refused (`ParsedSubject::sam_lookup`). What a report before a query's batch looked up may
+    /// take that query's place in the search (`report::query_bioseq::check_replaced_queries`).
     /// A call that holds none of the run's first batch (`read.start` 0, `QueryScopes::after_calls`)
     /// does not know what the calls before it read and looked up: there a record that the scope
     /// finds as another (`IdScope::collision`) is refused in every case, also where no query of
@@ -1445,29 +1445,35 @@ impl SubjectFinds {
                     if let Some(weak) = weak {
                         let other = (0..read.end).find_map(|item| {
                             let query = record(item)?.believed?;
-                            (query.ids.iter())
-                                .find(|&id| {
-                                    index_of_bioseq_ids(std::slice::from_ref(id))
-                                        .finds_as(keys, weak)
-                                })
-                                .cloned()
+                            let id = query.ids.iter().find(|&id| {
+                                index_of_bioseq_ids(std::slice::from_ref(id)).finds_as(keys, weak)
+                            })?;
+                            Some((item, id.clone()))
                         });
-                        let named = other.unwrap_or_else(|| subject.alignment_id().clone());
-                        if read.start == 0 {
-                            // What the calls before looked up is not known.
+                        let (other, named) =
+                            other.unwrap_or_else(|| (0, subject.alignment_id().clone()));
+                        let repeat = match found {
+                            Some(RecordFound {
+                                found: Found::Query { item, .. },
+                                ..
+                            }) => Some(item),
+                            _ => None,
+                        };
+                        // What the calls before looked up is not known. The archive looks every
+                        // record up at the run's first batch: it finds the other query there where
+                        // that batch does not hold the repeat too.
+                        let archived_as_other = archive
+                            && weak.own
+                            && other < read.start
+                            && repeat.is_none_or(|item| item >= read.start);
+                        if read.start == 0 || archived_as_other {
                             refusal.get_or_insert((None, named));
                             continue;
                         }
                         resolved.finds.push(index);
                         resolved.named.push(named);
                         resolved.twins.push(index);
-                        if let Some(RecordFound {
-                            found: Found::Query { item, .. },
-                            ..
-                        }) = found
-                        {
-                            resolved.queries.push(item);
-                        }
+                        resolved.queries.extend(repeat);
                     }
                     continue;
                 }

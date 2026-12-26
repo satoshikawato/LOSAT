@@ -7281,33 +7281,45 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
         ),
         Ok((vec![4], Some(id("lcl|kco1")), None))
     );
-    // Several queries of a later batch found: refused at the first one's batch, as a find of one
-    // query, naming the first query read that the scope finds as the record (`[c] [1s 2]` and
-    // `[c] [1s 2s c2]`: a batch before showed the record as itself, which NCBI's scope keeps).
+    // Several queries of a later batch found weakly: as in the first batch, the find names the
+    // first query read that the scope finds as the record, and `check` refuses it where a report
+    // shows the record.
     for queries in [
         "lcl|qa / gb|KCW91004.1| gb|KCW91004.2|",
         "lcl|qa / gb|KCW91004.1| gb|KCW91004.2| lcl|qb",
         "lcl|qa / gb|KCW91004.1| / gb|KCW91004.2|",
+        "gb|KCW91004.1| / gb|KCW91004.2|",
     ] {
         for subject in ["gb|KCW91004|", "gi|990001|gb|KCW91004|"] {
-            let refused = resolve_finds((subject, queries), vec![FoundWriter::Table(None)], blastp)
-                .expect_err(queries);
-            assert_eq!(
-                (refused.query, refused.error.to_string()),
-                (Some(1), words("gb|KCW91004.1|", "BLASTP")),
-                "{subject} {queries}"
-            );
+            for writer in [FoundWriter::Table(None), FoundWriter::Pairwise] {
+                assert_eq!(
+                    resolve((subject, queries), vec![writer], blastp),
+                    Ok((vec![4], Some(id("gb|KCW91004.1|")), None)),
+                    "{subject} {queries}"
+                );
+            }
         }
     }
-    // ... and a find of several whose first query is of the first batch stays, which `check`
-    // refuses.
+    // Several with the record's id itself: refused at the first one's batch, as a find of one
+    // query (NCBI reads those queries as the record that a batch before looked up); by the display
+    // id alone, only where a report looks that id up.
+    let twice = "lcl|qa / gb|KCW91004| gb|KCW91004|";
+    let with_gi = "gi|990001|gb|KCW91004|";
+    for (subject, writer) in [
+        ("gb|KCW91004|", FoundWriter::Table(None)),
+        ("gb|KCW91004|", FoundWriter::Pairwise),
+        (with_gi, FoundWriter::Pairwise),
+    ] {
+        let refused = resolve_finds((subject, twice), vec![writer], blastp).expect_err(subject);
+        assert_eq!(
+            (refused.query, refused.error.to_string()),
+            (Some(1), words("gb|KCW91004|", "BLASTP")),
+            "{subject}"
+        );
+    }
     assert_eq!(
-        resolve(
-            ("gb|KCW91004|", "gb|KCW91004.1| / gb|KCW91004.2|"),
-            vec![FoundWriter::Table(None)],
-            blastp
-        ),
-        Ok((vec![4], Some(id("gb|KCW91004.1|")), None))
+        resolve((with_gi, twice), vec![FoundWriter::Table(None)], blastp),
+        Ok((vec![4], Some(id("gb|KCW91004|")), None))
     );
     // ... and not a query read before them that the scope finds as another `-subject` record
     // (`lcl|kco1`, whose own find is written; fix round F4 of #1991, input `sev`), in the first
@@ -7316,10 +7328,10 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
         "lcl|kco1 / gb|KCW91004.1| gb|KCW91004.2|",
         "lcl|kco1 gb|KCW91004.2| gb|KCW91004.1|",
     ] {
-        let expected = if queries.contains('/') {
-            Err(words("gb|KCW91004.1|", "BLASTP"))
+        let named = if queries.contains('/') {
+            "gb|KCW91004.1|"
         } else {
-            Ok((vec![4], Some(id("gb|KCW91004.2|")), None))
+            "gb|KCW91004.2|"
         };
         assert_eq!(
             resolve(
@@ -7327,7 +7339,7 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
                 vec![FoundWriter::Table(None)],
                 blastp
             ),
-            expected,
+            Ok((vec![4], Some(id(named)), None)),
             "{queries}"
         );
     }
@@ -7614,6 +7626,111 @@ fn two_queries_with_a_subject_records_id_follow_the_first_query() {
         subject_find_refusal(&named, "BLASTP").to_string()
     );
     assert!(seen.is_empty());
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
+// `IdScope::add_record`: the scope finds a subject's id among the queries)
+// A `-subject` record that the run's scope finds weakly as several queries, one skipped by
+// `-query_loc` and one searched, both of the second batch: refused at the reported pair where the
+// report looks up an id that finds them (by the display id the pairwise report alone), as a batch
+// before may have looked the record up. Of the run's first batch, the line names the skipped one.
+#[test]
+fn check_refuses_a_subject_record_found_as_several_queries_of_a_later_batch() {
+    use crate::blastinput::app::Program;
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    let input = {
+        let config = ReaderConfig::query("BLASTN", false, false).with_parse_deflines(true);
+        let fasta: &[u8] =
+            b">lcl|qa a\nACGT\n>gb|KCW91004.1| skipped_1\nACGA\n>gb|KCW91004.2| second\nACGC\n";
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    let searched = [
+        (believed("lcl|qa"), &b"a"[..], 4),
+        (believed("gb|KCW91004.2|"), &b"second"[..], 4),
+    ];
+    let record = records(&searched);
+    let skipped_ids = believed("gb|KCW91004.1|");
+    let skipped = |_: usize| SpanSkipped {
+        records: vec![SkippedRecord {
+            number: 1,
+            after: 1,
+            record: QueryRecordRef {
+                believed: Some(&skipped_ids),
+                local_id: "",
+                title: b"skipped_1",
+                length: 4,
+                letters: &[],
+                source: None,
+            },
+        }],
+        covers: 2,
+    };
+    let named = id("gb|KCW91004.1|");
+    // The title of the pair's description line, or the refusal, of a run whose first batch holds
+    // the first `first_batch` input records.
+    let checked = |first_batch: usize, ids: &str, writer: FoundWriter<'static>| {
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
+        let skips = [false, true, false];
+        let (first, second) = input.split_at(first_batch);
+        scopes.add_batch(first, &skips[..first_batch], 0).unwrap();
+        if !second.is_empty() {
+            scopes.add_batch(second, &skips[first_batch..], 1).unwrap();
+        }
+        let writers = FoundWriters {
+            program: Program::Blastn,
+            writers: vec![writer],
+            search_reads: SearchReads::None,
+            finds: WrittenFinds::All,
+            alone: false,
+            split: false,
+        };
+        let run = SeenRun {
+            can_show: true,
+            known: 0..usize::MAX,
+            record: &record,
+            skipped: &skipped,
+            protein: false,
+            writers: Some(&writers),
+            shown: Default::default(),
+            taxdb: false,
+            loads_found: false,
+            load_texts: false,
+            found: NOT_COMPARED,
+            other_batches: None,
+        };
+        let subject_ids = believed(ids);
+        let reported = ParsedSubject::of_record(&subject_ids, b"subject");
+        let mut seen = FoundShown::default();
+        check(
+            &mut seen,
+            &reported,
+            Named::Record(&named),
+            (1, 4),
+            &ReportedHsps {
+                num_ident: 1,
+                ranges: &Vec::new,
+                minus: false,
+            },
+            &BatchQueries::Shown(&scopes),
+            &run,
+            "BLASTN",
+        )
+        .map(|()| seen.described_query(1, 4).is_some())
+        .map_err(|error| error.to_string())
+    };
+    let refusal = crate::seqid::id_scope::subject_find_refusal(&named, "BLASTN").to_string();
+    let with_gi = "gi|990001|gb|KCW91004|";
+    let table = || FoundWriter::Table(None);
+    assert_eq!(
+        checked(1, with_gi, FoundWriter::Pairwise),
+        Err(refusal.clone())
+    );
+    assert_eq!(checked(1, with_gi, table()), Ok(false));
+    assert_eq!(checked(1, "gb|KCW91004|", table()), Err(refusal));
+    // One batch.
+    assert_eq!(checked(3, with_gi, FoundWriter::Pairwise), Ok(true));
 }
 
 // Line RG item X7-2h (step 2): the verdict of each format of one call apart, `shows_one`,

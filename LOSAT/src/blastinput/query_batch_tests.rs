@@ -3516,8 +3516,7 @@ fn two_queries_are_judged_together_in_the_last_batch_or_before_it() {
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
 // A run that reads its queries before it searches stops at the batch of the first query that a
-// `-subject` record is found as, where that query is of a later batch than the first, where it is
-// the first of several, and where a query of a later batch has the record's id itself, with the
+// `-subject` record is found as, where that query is of a later batch than the first and where a query of a later batch has the record's id itself, with the
 // record's contents or others: no batch from there on is reported.
 #[test]
 fn a_run_stops_at_the_batch_of_the_first_query_that_a_subject_record_is_found_as() {
@@ -3612,9 +3611,13 @@ fn a_run_stops_at_the_batch_of_the_first_query_that_a_subject_record_is_found_as
             "{later}"
         );
     }
-    // Found as two queries of later batches: the first one's batch.
+    // Found weakly as two queries of later batches: every batch is searched, and the reports'
+    // `check` refuses the find where one reports the record.
     let second = ">gb|KCW91004.2| c\nMKVLAF\n";
-    assert_eq!(run(&[qa, VERSIONED, second], 1), stopped(vec![(0, 0)], 1));
+    assert_eq!(
+        run(&[qa, VERSIONED, second], 1),
+        (vec![(0, 0), (1, 1), (2, 2)], 3, Some(vec![0]), None)
+    );
     // Found as a query of the first batch, which no later query hides: every batch is searched.
     assert_eq!(
         run(&[VERSIONED, qa, qb], 2),

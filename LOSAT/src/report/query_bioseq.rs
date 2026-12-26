@@ -3797,6 +3797,20 @@ pub(crate) fn check(
     // One lookup of the scope per reported sequence: the note and the refusal read the same find
     // (`common::database::refuse_id_of_a_query`).
     let seq_align = seq_align_find(seen, scopes, (query, keys, finds), (run, alone), one_batch);
+    // A `-subject` record found as several queries, none of them of the run's first batch: a batch
+    // before may have looked the record's id up, a lookup that NCBI's scope keeps for the run
+    // (`SubjectFinds::resolve`, which hands a weak find of several on). Asked of the run's scope:
+    // the reporting batch may hold one of them alone.
+    let several_later = |found: crate::seqid::relation::Found, own: bool| match named {
+        Named::Record(id) if matches!(found, crate::seqid::relation::Found::Several { .. }) => {
+            let find = crate::seqid::relation::RecordFound { found, own };
+            finds
+                .first_of(keys, find)
+                .filter(|&first| first >= scopes.read_items().start)
+                .map(|_| crate::seqid::id_scope::subject_find_refusal(id, program))
+        }
+        _ => None,
+    };
     let Some((found, span, batch)) = seq_align else {
         // Line RG item X7-3: the pairwise report's description line looks the title up again by
         // the display id (`FoundShown::note_described`); what it does not note, the description
@@ -3812,6 +3826,9 @@ pub(crate) fn check(
             // hold an earlier batch's query.
             .filter(|&(_, batch)| !(alone && batch == BatchOfFind::Earlier));
         if let Some((display, batch)) = display {
+            if let Some(refusal) = several_later(display, false) {
+                return Err(refusal);
+            }
             // The pairwise and query-anchored reports, which keep one batch's scope, write the
             // title that the line finds (`FoundWriters::describes_found`).
             let earlier = earlier_batch(
@@ -3848,6 +3865,9 @@ pub(crate) fn check(
         }
         return Ok(());
     };
+    if let Some(refusal) = several_later(found, true) {
+        return Err(refusal);
+    }
     // The first lookup of the sequence in the run (`FirstReports`, by that Seq-align id: a
     // `-show_domain_hits` section's domain database sequence is apart from the `-db` sequence of
     // its ordinal): noted at every report whose scope finds a query by its Seq-align id, read

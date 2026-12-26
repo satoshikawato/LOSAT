@@ -1349,8 +1349,7 @@ impl SubjectFinds {
     ///    whose title it does not write (`FoundWriters::describes_found`).
     ///
     /// Before them, a record found as a query that is not in the run's first batch (its number at
-    /// or past `read.start`, `QueryScopes::read_items`; of a find of several queries, the first
-    /// one's, `QueryFinds::first_of`) is refused, in every program and format:
+    /// or past `read.start`, `QueryScopes::read_items`) is refused, in every program and format:
     /// NCBI's scope keeps a sequence's first lookup for the run (bl2seq never resets its history),
     /// so such a query shows the record as itself where a batch before looked its id up, or NCBI
     /// reads the query's letters in the record's and fails (review R-b of #1991, FINDING 1), and
@@ -1359,6 +1358,13 @@ impl SubjectFinds {
     /// does not see the queries of the calls before it either: there a record that the scope
     /// finds as another (`IdScope::collision`) is refused also where no query of the call finds
     /// it, naming the record's id.
+    ///
+    /// Of a find of several queries, the first one's batch counts (`QueryFinds::first_of`). Where
+    /// they have the record's id itself, NCBI reads them as the record that a batch before looked
+    /// up, reported or not: refused here, by the display id where a report looks that id up (the
+    /// pairwise and query-anchored ones). Where the record finds them weakly, NCBI reads them as
+    /// themselves and only a report of the record shows the choice: the find is handed on, and
+    /// `query_bioseq::check` refuses it at the reported pair.
     ///
     /// The scope's first lookup of a record decides for the run. Where a query with the record's id
     /// itself is of a later batch than another query, which the lookup finds weakly (an accession
@@ -1506,7 +1512,11 @@ impl SubjectFinds {
                 );
             let refused = unseen
                 || later
-                || first.is_some_and(|first| first >= read.start)
+                || (first.is_some_and(|first| first >= read.start)
+                    && (item.is_some()
+                        || found.is_some_and(|find| {
+                            !find.found.weak() && (find.own || reports(&pairwise))
+                        })))
                 || (mapper
                     && query.is_some_and(|query| {
                         crate::seqid::relation::mapper_synonyms(subject.alignment_id(), &query.best)

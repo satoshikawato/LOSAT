@@ -1,0 +1,358 @@
+diff --git a/LOSAT/src/algorithm/blastp/blast_engine.rs b/LOSAT/src/algorithm/blastp/blast_engine.rs
+index 3bf1f5b8..00cdd577 100644
+--- a/LOSAT/src/algorithm/blastp/blast_engine.rs
++++ b/LOSAT/src/algorithm/blastp/blast_engine.rs
+@@ -8436,6 +8436,16 @@ fn search_after_formatter(
+             strategy.stop_after(end);
+         }
+     }
++    // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-292
++    // Reuse the ordered writer and its eligibility, failure and scope checks.
++    let stream = database.is_some()
++        && args.lookup_table_type == BlastpLookupTableType::AaLookupTable
++        && outputs.formats.len() == 1
++        && matches!(outputs.formats[0].outfmt, b"6" | b"7")
++        && outputs.hits.is_none()
++        && outputs.observer.is_none()
++        && super::x_query_blocks::x_bp_qblock().is_some();
++    let limits = stream.then(x_stream_limits).flatten();
+     let x_plan = x_query_block_plan(
+         &args,
+         &searched_queries,
+@@ -8445,6 +8455,7 @@ fn search_after_formatter(
+         outputs,
+         batch_size,
+         record_hits.refusable,
++        limits,
+     );
+     if x_plan.is_none() {
+         super::x_query_blocks::x_reach_block_search(false);
+@@ -8493,6 +8504,7 @@ fn search_after_formatter(
+                     block_letters,
+                     pool,
+                     &x_initial_lookup,
++                    limits,
+                 ) else {
+                     super::x_query_blocks::x_reach_block_search(false);
+                     return Ok(false);
+@@ -8690,6 +8702,7 @@ fn search_after_formatter(
+                         )
+                     },
+                     run_one_block,
++                    (limits.is_some() && x_stream_adaptive()).then_some(&x_subjects.dense_output),
+                 );
+                 // The last block's tail; a block's tail comes before an error of the blocks after.
+                 let blocks_run =
+@@ -9067,6 +9080,7 @@ fn x_query_block_plan(
+     outputs: &ReportOutputs<'_>,
+     batch_size: u32,
+     reads_refusable: bool,
++    limits: Option<(usize, usize)>,
+ ) -> Option<(
+     Vec<super::x_query_blocks::XBlockReport>,
+     Vec<std::ops::Range<usize>>,
+@@ -9241,7 +9255,22 @@ fn x_query_block_plan(
+     // `ErrorAfterBatchReports`), in the block that holds it: `run_one_block` writes it as the
+     // search of all queries does.
+     let query_batches = query_input.batches(batch_size);
+-    let blocks = x_batch_blocks(args, queries, &query_batches, true)?;
++    let blocks = if let Some(caps) = limits {
++        // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-292
++        let blocks = super::x_query_blocks::x_pack_batches(
++            &query_batches,
++            &lengths,
++            super::x_query_blocks::x_bp_qblock()?,
++            None,
++            Some(caps),
++        )?;
++        if blocks.len() < 2 && !x_aa_one_block_splits(args, queries, &query_batches) {
++            return None;
++        }
++        blocks
++    } else {
++        x_batch_blocks(args, queries, &query_batches, true)?
++    };
+     x_block_search_refuses_nothing(args, queries, &query_batches, &lengths).then_some((
+         kinds,
+         blocks,
+@@ -9590,14 +9619,55 @@ fn x_run_block_mode(
+     all_batches: &[seq_range::RangedBatch],
+     block_letters: usize,
+     input_of: impl Fn(&std::ops::Range<usize>) -> seq_range::QueryInput,
+-    run_one_block: impl FnMut(
++    mut run_one_block: impl FnMut(
+         usize,
+         std::ops::Range<usize>,
+         bool,
+         x_lookup_ahead::XAheadBlock<'_>,
+     ) -> Result<()>,
++    density: Option<&std::sync::atomic::AtomicBool>,
+ ) -> Result<()> {
+     match mode {
++        // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-292
++        // Keep each in-flight table paired with its range. Only subdivide
++        // an unstarted group so the word limit can never increase.
++        XBlockRunMode::Static(blocks, _) if density.is_some() => {
++            let dense = density.unwrap();
++            let mut b = 0;
++            let mut part = 0;
++            let mut take = || {
++                let outer = blocks.get(part)?;
++                let start = all_batches.get(b)?.searched.start;
++                let single = dense.load(std::sync::atomic::Ordering::Relaxed);
++                loop {
++                    let end = all_batches[b].searched.end;
++                    b += 1;
++                    if end == outer.end {
++                        part += 1;
++                        return Some(start..end);
++                    }
++                    if single {
++                        return Some(start..end);
++                    }
++                }
++            };
++            let mut current = take();
++            let mut i = 0;
++            while let Some(block) = current {
++                current = take();
++                let later = current
++                    .as_ref()
++                    .map_or(0, |n| 1 + usize::from(n.end < searched_queries.len()));
++                let next = current
++                    .as_ref()
++                    .map(|n| (&searched_queries[n.clone()], input_of(n)));
++                x_ahead.run_block(next, later, |prepared| {
++                    run_one_block(i, block, later == 0, prepared)
++                })?;
++                i += 1;
++            }
++            Ok(())
++        }
+         XBlockRunMode::Static(blocks, _) => {
+             x_ahead.run_static_blocks(&blocks, searched_queries, input_of, run_one_block)
+         }
+@@ -9636,7 +9706,21 @@ fn x_resolve_block_mode(
+     block_letters: usize,
+     pool: &crate::utils::threading::SearchPool<'_>,
+     x_initial_lookup: &std::sync::Mutex<Option<x_lookup_ahead::XAheadLookup>>,
++    limits: Option<(usize, usize)>,
+ ) -> Option<XBlockRunMode> {
++    // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-292
++    if limits.is_some() {
++        let (planned, words) = x_aa_word_blocks(
++            args,
++            searched_queries,
++            query_input,
++            batch_size,
++            pool,
++            limits,
++        )
++        .unwrap_or_else(|| (blocks.to_vec(), Vec::new()));
++        return (planned.len() > 1).then_some(XBlockRunMode::Static(planned, words));
++    }
+     if x_cut_in_build(args) {
+         if blocks.len() == 1 {
+             let first = match x_lookup_ahead::x_build_next_compressed_block(
+@@ -9934,7 +10018,7 @@ fn x_word_blocks(
+     };
+     if args.lookup_table_type != BlastpLookupTableType::CompressedAaLookupTable {
+         return Some(
+-            x_aa_word_blocks(args, queries, query_input, batch_size, pool)
++            x_aa_word_blocks(args, queries, query_input, batch_size, pool, None)
+                 .unwrap_or_else(|| (blocks.to_vec(), Vec::new())),
+         );
+     }
+@@ -10064,6 +10148,7 @@ fn x_aa_word_blocks(
+     query_input: &seq_range::QueryInput,
+     batch_size: u32,
+     pool: &crate::utils::threading::SearchPool<'_>,
++    limits: Option<(usize, usize)>,
+ ) -> Option<(Vec<std::ops::Range<usize>>, Vec<u64>)> {
+     let counter = x_aa_word_counter(args)?;
+     let query_batches = query_input.batches(batch_size);
+@@ -10077,11 +10162,12 @@ fn x_aa_word_blocks(
+             0
+         }
+     });
+-    let blocks = super::x_query_blocks::x_query_blocks(
++    let blocks = super::x_query_blocks::x_pack_batches(
+         &query_batches,
+         &lengths,
+         super::x_query_blocks::x_bp_qblock()?,
+         Some((&batch_words, x_aa_most_words(&counter, &batch_words))),
++        limits,
+     )?;
+     let block_words = x_block_words_of(&query_batches, &batch_words, &blocks);
+     Some((blocks, block_words))
+@@ -13017,7 +13103,9 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
+         let found = match all_queries {
+             Some(all) => all.get(query).filter(|_| query < held_end)?,
+             // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:256-292
+-            None if reports.x_run_queries.is_some() => reports.x_run_queries?.searched.get(query)?,
++            None if reports.x_run_queries.is_some() => {
++                reports.x_run_queries?.searched.get(query)?
++            }
+             None => query_records.get(query.checked_sub(scopes.first())?)?,
+         };
+         Some(crate::report::query_bioseq::QueryRecordRef::of(found).with_source(source))
+@@ -13169,7 +13257,9 @@ fn check_subject_finds(
+         let found = match all_queries {
+             Some(all) => all.get(query)?,
+             // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:256-292
+-            None if reports.x_run_queries.is_some() => reports.x_run_queries?.searched.get(query)?,
++            None if reports.x_run_queries.is_some() => {
++                reports.x_run_queries?.searched.get(query)?
++            }
+             None => query_records.get(query.checked_sub(scopes.first())?)?,
+         };
+         let source = args
+@@ -14915,6 +15005,18 @@ fn prefetch_call<'a>(
+         unlisted: &rps_unlisted,
+         phi: phi_call.as_ref(),
+     };
++    // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:279-292
++    // Keep one bit per run. Alignment count estimates output work and
++    // never limits how many hits the formatter receives.
++    if x_stream_adaptive() {
++        if let Some(state) = blastp_parallel_pool.x_ext::<super::x_query_blocks::XBlockSubjects>() {
++            let rows = blastp_seq_aligns(&hit_lists, !args.ungapped);
++            state.dense_output.store(
++                rows > hit_lists.len().saturating_mul(16),
++                std::sync::atomic::Ordering::Relaxed,
++            );
++        }
++    }
+     let first_batch_hits = query_batches.first().is_some_and(|batch| {
+         blastp_seq_aligns(&hit_lists[batch.searched.clone()], !args.ungapped) > 0
+     });
+@@ -16884,3 +16986,23 @@ impl<'a> RowBuildInputs<'a> {
+ #[cfg(test)]
+ #[path = "blast_engine_tests.rs"]
+ mod tests;
++
++// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-292
++// A zero restores the original planner. Keep no HSPs or output buffers.
++fn x_stream_limits() -> Option<(usize, usize)> {
++    let value = |name: &str, default| {
++        std::env::var(name)
++            .ok()
++            .and_then(|v| v.parse::<usize>().ok())
++            .unwrap_or(default)
++    };
++    let n = value("LOSAT_BPS_Q", 640);
++    let aa = value("LOSAT_BPS_AA", 32_000);
++    (n != 0 && aa != 0).then_some((n, aa))
++}
++
++// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:279-292
++fn x_stream_adaptive() -> bool {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ON.get_or_init(|| std::env::var("LOSAT_BPS_ADAPT").as_deref() == Ok("1"))
++}
+diff --git a/LOSAT/src/algorithm/blastp/blast_engine_tests.rs b/LOSAT/src/algorithm/blastp/blast_engine_tests.rs
+index a3b69b5d..44584c00 100644
+--- a/LOSAT/src/algorithm/blastp/blast_engine_tests.rs
++++ b/LOSAT/src/algorithm/blastp/blast_engine_tests.rs
+@@ -3027,6 +3027,7 @@ fn x_query_block_plan_is_kept_without_the_gumbel_block_and_for_a_count_of_0() {
+             &outputs,
+             10000,
+             false,
++            None,
+         )
+         .map(|(_, blocks, _)| blocks.len())
+     };
+@@ -4763,3 +4764,25 @@ fn the_archive_queries_are_the_input_records_of_the_first_batch() {
+         assert_eq!(first(app, &two), None);
+     }
+ }
++
++// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-171
++#[test]
++fn split_stream_keeps_whole_batches_and_word_bound() {
++    use crate::algorithm::blastp::x_query_blocks::x_pack_batches;
++    let b = |r: std::ops::Range<usize>| seq_range::RangedBatch {
++        input: r.clone(),
++        searched: r,
++    };
++    let bs = [b(0..2), b(2..4), b(4..5), b(5..6)];
++    let l = [10, 20, 10, 20, 33000, 1];
++    let pack = |n, a| x_pack_batches(&bs, &l, 50000, None, Some((n, a))).unwrap();
++    assert_eq!(pack(4, 60), vec![0..4, 4..5, 5..6]);
++    for (n, a) in [(3, 60), (4, 59), (1, 1)] {
++        assert_eq!(pack(n, a), vec![0..2, 2..4, 4..5, 5..6]);
++    }
++    assert_eq!(
++        x_pack_batches(&bs, &l, 50000, Some((&[8, 8, 1, 1], 10)), Some((5, 60))).unwrap(),
++        pack(3, 60)
++    );
++    assert!(x_pack_batches(&[b(1..2)], &l, 50000, None, Some((2, 60))).is_none());
++}
+diff --git a/LOSAT/src/algorithm/blastp/x_query_blocks.rs b/LOSAT/src/algorithm/blastp/x_query_blocks.rs
+index 43fa14c7..f80f9374 100644
+--- a/LOSAT/src/algorithm/blastp/x_query_blocks.rs
++++ b/LOSAT/src/algorithm/blastp/x_query_blocks.rs
+@@ -539,6 +539,18 @@ pub(crate) fn x_query_blocks(
+     lengths: &[usize],
+     block_letters: usize,
+     words: Option<(&[u64], u64)>,
++) -> Option<Vec<Range<usize>>> {
++    x_pack_batches(batches, lengths, block_letters, words, None)
++}
++
++// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-171
++// Preserve batch boundaries, including one batch larger than either limit.
++pub(crate) fn x_pack_batches(
++    batches: &[RangedBatch],
++    lengths: &[usize],
++    block_letters: usize,
++    words: Option<(&[u64], u64)>,
++    limits: Option<(usize, usize)>,
+ ) -> Option<Vec<Range<usize>>> {
+     if words.is_some_and(|(batch_words, _)| batch_words.len() != batches.len()) {
+         return None;
+@@ -552,6 +564,18 @@ pub(crate) fn x_query_blocks(
+         if batch.searched.is_empty() || batch.searched.start != end {
+             return None;
+         }
++        // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-292
++        let add = lengths.get(batch.searched.clone())?.iter().sum::<usize>();
++        if start < end
++            && limits.is_some_and(|(n, aa)| {
++                batch.searched.end - start > n || letters.saturating_add(add) > aa
++            })
++        {
++            blocks.push(start..end);
++            start = end;
++            letters = 0;
++            block_words = 0;
++        }
+         if let Some((batch_words, most)) = words {
+             let added = batch_words[index];
+             if start < end && block_words.saturating_add(added) > most {
+@@ -563,7 +587,7 @@ pub(crate) fn x_query_blocks(
+             block_words = block_words.saturating_add(added);
+         }
+         end = batch.searched.end;
+-        letters += lengths.get(batch.searched.clone())?.iter().sum::<usize>();
++        letters += add;
+         if letters >= block_letters {
+             blocks.push(start..end);
+             start = end;
+@@ -670,6 +694,8 @@ pub(crate) struct XBlockSubjects {
+     /// Each block's queries (`x_key`: the address and count of its records) and words
+     /// (`blast_engine.rs` `x_word_blocks`), for its table's build (`x_block_appends`).
+     x_block_words: Vec<((usize, usize), u64)>,
++    // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:279-292
++    pub(crate) dense_output: std::sync::atomic::AtomicBool,
+     /// The SEG-masked subject ranges of the redo of `encoded`, kept from block to block
+     /// (`x_block_seg_store`).
+     x_seg_store: std::sync::Arc<super::kappa::XSharedSubjectRanges>,
+@@ -687,6 +713,7 @@ impl XBlockSubjects {
+             x_segments: XSegmentPool::default(),
+             x_aa_spares: XAaSpares::default(),
+             x_block_words: Vec::new(),
++            dense_output: std::sync::atomic::AtomicBool::new(false),
+             x_seg_store: std::sync::Arc::new(super::kappa::XSharedSubjectRanges::new()),
+         }
+     }

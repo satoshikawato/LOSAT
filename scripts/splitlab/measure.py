@@ -31,6 +31,11 @@ def run(case,parsed,surface,version=4,diag=False):
         if case in hashes: assert [info["db_fasta_sha"],info["query_sha"]]==hashes[case]
         mode=surface if surface in ("run","collect","batches","typed") else "cli"
         arms=[(k,mode,'base') for k in "ABCD"]
+        if surface.startswith("guard"):
+            m='run' if surface=='guardapi' else 'cli'
+            arms=[(k,m,'base') for k in 'ACE']
+            if case in ('compare','high','step4'):
+                arms+=[('D',m,'base'),('C',m,'20000'),('E',m,'wide'),('C',m,'repeat')]
         if surface=="consume":
             arms=[("A",m,"base") for m in ("run","collect","typed","batches")]
         if surface=="settings":

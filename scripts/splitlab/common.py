@@ -138,8 +138,8 @@ def prepare(case, folder, parsed, version):
     subprocess.run(mk, check=True, stdout=subprocess.DEVNULL)
     build_s = (time.perf_counter_ns() - before) / 1e9
 
-    info = dict(seed=SEED, query_seed=SEED+1, db_aa=aa, subjects=oid, queries=nq,
-                query_aa=sum(len(l) for l in query.read_bytes().splitlines() if l[:1]!=b">"), lengths=lengths, query_types=counts,
+    info = dict(seed=SEED, query_seed=(None if case=="high" else SEED+(501 if case in ("low","novel") else 1)), db_aa=aa, subjects=oid, queries=nq,
+                query_aa=sum(len(l) for l in query.read_bytes().splitlines() if l[:1]!=b">"), lengths=("uniform 25..340" if case=="novel" else lengths), query_types=counts,
                 source_proteins=original, fixture_sha=hashes, db_fasta_sha=sha(source),
                 query_sha=sha(query), makeblastdb=mk, db_build_s=build_s)
     return db, query, info

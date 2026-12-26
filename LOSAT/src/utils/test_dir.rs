@@ -2,14 +2,14 @@
 //! a test's directory (`TempDir`), a copy of a fixture database with a UTF8String title
 //! (`d4_with_utf8_title`), the name NCBI's database reader gives such a directory (`ncbi_dir`)
 //! and its files (`ncbi_path`, `lists_file`, `name_in_dir`), and a path of NCBI's text from Linux
-//! as NCBI's code writes it on the platform (`ncbi_platform_path`), and a link to a directory of
-//! 0 bytes (`link_a_directory_of_0_bytes`).
+//! as NCBI's code writes it on the platform (`ncbi_platform_path`), a link to a directory of
+//! 0 bytes (`link_a_directory_of_0_bytes`), and a named pipe (`make_fifo`).
 //!
 //! No NCBI counterpart for the first four: test plumbing; the product code that needs a temporary
 //! directory handles WASI itself (`blastinput::input_files::temporary_directory`).
 
 /// `std::env::temp_dir()` off WASI. On WASI Rust's `temp_dir()` panics ("no filesystem on wasm",
-/// `library/std/src/sys/pal/wasip1/os.rs:119` of 1.92), and the panic aborts the whole test binary
+/// Rust 1.92: library/std/src/sys/pal/wasip1/os.rs:119), and the panic aborts the whole test binary
 /// (`panic=abort` on `wasm32`). There a host gives a module directories only by its preopens, so
 /// the `TMPDIR` variable names the directory when it is set and not empty, and `/tmp` is the
 /// default (`web/tools/wasi-test-runner.mjs` preopens `/`).
@@ -31,7 +31,7 @@ pub(crate) fn temp_dir() -> std::path::PathBuf {
 }
 
 /// `std::process::id()` off WASI. On WASI Rust's `process::id()` panics ("unsupported",
-/// `library/std/src/sys/pal/wasip1/os.rs:131` of 1.92) and the panic aborts the test binary. There
+/// Rust 1.92: library/std/src/sys/pal/wasip1/os.rs:131) and the panic aborts the test binary. There
 /// the number is made once per process from the clock, so that the tests of two runs at the same
 /// time (the sweep of `web/tools/wasi-test-runner.mjs` runs) do not share their directories.
 ///
@@ -72,6 +72,32 @@ pub(crate) fn link_a_directory_of_0_bytes(link: &std::path::Path) -> bool {
             eprintln!("skipped: no directory of 0 bytes at /sys/kernel");
             false
         }
+    }
+}
+
+/// Makes the named pipe `path`, which its owner may read and write. `false`, with the reason
+/// printed, on macOS, where rustix 1.1.6 has no `mkfifoat` (a test then skips that case): a test
+/// that calls it there stops the whole test binary from compiling. Not by the `mkfifo` command, as
+/// the tests of `LOSAT/tests` make theirs: nothing under `LOSAT/src` starts another program
+/// (`LOSAT/tests/check_pure_rust_runtime_boundary.py`).
+///
+/// The tests call this instead of `rustix::fs::mkfifoat`; `clippy.toml` refuses the latter.
+#[cfg(unix)]
+pub(crate) fn make_fifo(path: &std::path::Path) -> bool {
+    #[cfg(not(target_vendor = "apple"))]
+    {
+        let mode = rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR;
+        #[allow(clippy::disallowed_methods)] // the one call, off macOS
+        rustix::fs::mkfifoat(rustix::fs::CWD, path, mode).unwrap();
+        true
+    }
+    #[cfg(target_vendor = "apple")]
+    {
+        eprintln!(
+            "skipped: no call that makes the named pipe {}",
+            path.display()
+        );
+        false
     }
 }
 

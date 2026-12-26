@@ -249,10 +249,6 @@ pub(crate) struct RpsRun<'a> {
     pub(crate) x_drop_gapped_bits: f64,
     pub(crate) x_drop_final_bits: f64,
     pub(crate) gap_trigger_bits: f64,
-    /// Whether NCBI's engine cuts a valid query above `MAX_DBSEQ_LEN` letters into chunks
-    /// (RPSBLAST): LOSAT's refusal of each such query's search (`chunked_query_refusal`). `false`
-    /// for RPSTBLASTN, whose frames the engine searches whole.
-    pub(crate) chunks_queries: bool,
     pub(crate) options: &'a RpsSearch,
     /// The program of LOSAT's refusals (`RPSBLAST`, `RPSTBLASTN`).
     pub(crate) program: &'static str,
@@ -265,22 +261,6 @@ fn scale_overflow(scale: f64, program: &str) -> anyhow::Error {
         "a profile database of the scale {scale} (its scaled gap costs, X-drops or score cutoffs leave 32-bit integers) is not supported by LOSAT's {program}"
     )
 }
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:246-250
-/// The refusal of a query of `length` letters that NCBI's engine would cut into chunks
-/// (`s_GetNextSubjectChunk`; `RpsRun::chunks_queries`).
-#[cold]
-#[inline(never)]
-fn chunked_query_refusal(length: usize, program: &str) -> anyhow::Error {
-    anyhow::anyhow!(
-        "a query of {length} letters (NCBI BLAST+ searches a query above {MAX_DBSEQ_LEN} letters in chunks) is not supported by LOSAT's {program}"
-    )
-}
-
-// `MAX_DBSEQ_LEN`: the longest subject (here a user query) that NCBI's engine searches whole.
-//
-// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_gapalign.h:54
-use crate::core::subject_split::MAX_DBSEQ_LEN;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:870-873
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:559-561
@@ -773,13 +753,7 @@ impl RpsRun<'_> {
         for (q_idx, query) in self.queries.iter().enumerate() {
             first_unit.push(units.len());
             let searched = refused[q_idx].is_none();
-            // A valid query that NCBI's engine would cut into chunks gets LOSAT's refusal as the
-            // error of its search, and no unit.
-            let chunked = searched
-                && self.chunks_queries
-                && query.translation_length() > MAX_DBSEQ_LEN
-                && query.frames.iter().any(|frame| frame.valid);
-            if searched && !chunked {
+            if searched {
                 for (context, frame) in query.frames.iter().enumerate() {
                     if frame.valid {
                         units.push((q_idx, context));
@@ -788,13 +762,7 @@ impl RpsRun<'_> {
                 }
             }
             let count = units.len() - first_unit[q_idx];
-            if chunked {
-                *results[q_idx]
-                    .get_mut()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Err(
-                    chunked_query_refusal(query.translation_length(), self.program),
-                ));
-            } else if searched && count == 0 {
+            if searched && count == 0 {
                 *results[q_idx]
                     .get_mut()
                     .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Ok(RpsTraced {

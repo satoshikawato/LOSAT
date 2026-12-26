@@ -140,30 +140,21 @@ pub(super) fn note_handle_sets(
     )
 }
 
-/// `database` with the search units of rpsblast's search of it and their statistics
-/// (`rps_search::volumes::RpsUnits`, one owner with rpstblastn's, built once per run here, where
-/// the database opens: `open_search_database`), with the run's `-searchsp` and `-dbsize`. Their
-/// refusals come where NCBI meets them: the setup's counts in `run_call` where a query of the run
-/// is valid (`call_setup::setup_fails`), the concatenated lengths at each unit's search
-/// (`rps_search`, `RpsUnit::check_engine_length`).
+/// `database` as the database of rpsblast's search, with the run's `-searchsp` and `-dbsize`,
+/// where the database opens (`open_search_database`): its search units and their statistics
+/// (`rps_search::volumes::RpsUnits`, one owner with rpstblastn's) are built once per run where the
+/// search reads the database at its formatter, from the statistics read there
+/// (`BlastpDatabase::read_at_formatter`; line WQA-LOG item D35-RPSOID0). Their refusals come
+/// where NCBI meets them: the setup's counts in `run_call` where a query of the run is valid
+/// (`call_setup::setup_fails`), the concatenated lengths at each unit's search (`rps_search`,
+/// `RpsUnit::check_engine_length`).
 #[cold]
 #[inline(never)]
 pub(super) fn with_units(
     args: &ResolvedBlastpArgs,
     database: database::BlastpDatabase,
-) -> Result<database::BlastpDatabase> {
-    let program = args
-        .rps_search
-        .as_deref()
-        .map_or("RPSBLAST", RpsSearch::program);
-    let units = RpsUnits::of(
-        database.seqdb(),
-        database.statistics_at_open()?,
-        args.searchsp.unwrap_or(0),
-        args.dbsize,
-        program,
-    )?;
-    Ok(database.with_rps_units(units))
+) -> database::BlastpDatabase {
+    database.with_rps_search(args.searchsp.unwrap_or(0), args.dbsize)
 }
 
 /// The queries' contexts (their letters and `kbp_std`, the composition with BLOSUM62, and
@@ -608,9 +599,6 @@ pub(super) fn rps_search(
             x_drop_gapped_bits: x_drops.gapped,
             x_drop_final_bits: x_drops.final_,
             gap_trigger_bits: x_drops.gap_trigger,
-            // Each valid query that NCBI's engine would cut into chunks is refused in its own
-            // search (`RpsRun::chunks_queries`).
-            chunks_queries: true,
             options: rps,
             program,
         };

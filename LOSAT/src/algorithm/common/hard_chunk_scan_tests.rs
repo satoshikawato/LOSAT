@@ -206,7 +206,7 @@ fn short_chunk_refusals_name_the_oid_and_pass_as_is() {
     let undefined_prefix = |program: &str, target: &str| {
         format!(
             "{program}: {target} has alignments across a chunk overlap whose \
-             merged score calculation is undefined in NCBI BLAST+"
+             merged score calculation is undefined in NCBI BLAST+ (zero length sum or"
         )
     };
     for (error, prefix, suffix) in [

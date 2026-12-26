@@ -656,7 +656,9 @@ enum QuerySource<'a> {
     Bytes(crate::blastinput::fasta_reader::FastaInputSource<&'a [u8]>),
 }
 
-/// The queries of a search (`search`).
+/// The queries of a search (`search`): records of NCBI's protein reader, as its subjects are those
+/// of the nucleotide reader (a subject without letters stays in the database, its warning written
+/// before the prolog, `before_prolog`).
 enum QueryInputs<'a> {
     /// The query input of `search_cli` (the command line's, or web ABI v1's bytes), read after the
     /// prologs (boxed: the reader is far larger than the records' variant).
@@ -2745,12 +2747,9 @@ fn search(
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:270-278
     // The command line's queries are read here, after the prologs: a run that ends at the prologs
     // reads none of them, as NCBI's (`QueryInputs::read`).
-    // The records are NCBI's reader's records: the subjects of its nucleotide reader (a
-    // subject without letters stays in the database, its warning written before the prolog,
-    // `before_prolog`) and the queries of its protein reader. The query range applies to
-    // every query record as NCBI's batch reader reads it (`seq_range::cut_queries`): a record
-    // is searched cut, and one whose interval starts just past its end is a query without
-    // data (`Sequence contains no data`, as a record without residues).
+    // The query range applies to every query record as NCBI's batch reader reads it
+    // (`seq_range::cut_queries`): a record is searched cut, and one whose interval starts just past
+    // its end is a query without data (`Sequence contains no data`, as a record without residues).
     let (query_records, reading) = queries.read(batch_size);
     let input_records = &query_records[..];
     let (searched_queries, query_input) = match resolved.query_range.as_ref() {

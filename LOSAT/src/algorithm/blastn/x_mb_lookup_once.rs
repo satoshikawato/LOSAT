@@ -1373,7 +1373,7 @@ pub(super) struct OnceStats {
     pub(super) arena_lines: usize,
     pub(super) prefault_rounds: usize,
     pub(super) touches: usize,
-    advised_regions: usize,
+    pub(super) advised_regions: usize,
     #[cfg(test)]
     pub(super) owners_with_values: usize,
     #[cfg(test)]
@@ -1399,8 +1399,9 @@ pub(super) struct OnceStats {
 /// a build of the search (LOSAT_TIMING's `[TIMING] x_mb_lookup_once` counts it). `hashtable`
 /// must be zeroed (as `build_mb_lookup` allocates it, NCBI's `calloc`): the loop's
 /// empty cells, and the premise of the prefault round (LOSAT_X_MBLUTPREFAULT), which LOSAT_X_REACH
-/// counts on its own side where it wrote a page and on the other where it wrote none. `kept`: what
-/// LOSAT_X_MBLUTKEEP does with the table (`Kept`). `counts`: the database word counts of
+/// counts on its own side where it wrote a page and on the other where it wrote none. `resident`: a
+/// table kept by LOSAT_X_MBLUTKEEP and zeroed, whose pages are mapped: no prefault round
+/// (`x_mb_lut_keep.rs`, "The prefault round"). `counts`: the database word counts of
 /// `limit_lookup`, whose words over the limit the readers leave out as the loop does
 /// (`Fill::read`).
 pub(super) fn fill(
@@ -1410,9 +1411,9 @@ pub(super) fn fill(
     tables: Tables<'_>,
     in_pool: bool,
     timed: bool,
-    kept: Kept,
+    resident: bool,
 ) -> OnceStats {
-    if kept == Kept::Resident && prefault_on() {
+    if resident && prefault_on() {
         crate::utils::xreach::x_reach!("LOSAT_X_MBLUTPREFAULT", false);
     }
     fill_chunked(
@@ -1423,31 +1424,13 @@ pub(super) fn fill(
         in_pool,
         timed,
         chunk_positions(parts),
-        prefault_on() && kept != Kept::Resident,
-        kept == Kept::Later,
+        prefault_on() && !resident,
         bar_on(),
     )
 }
 
-/// No NCBI counterpart: what LOSAT_X_MBLUTKEEP does with the table a build fills (`fill`), which
-/// decides the prefault round (LOSAT_X_MBLUTPREFAULT; `x_mb_lut_keep.rs`, "The prefault round").
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Kept {
-    /// A fresh table that no later build of the batch loop may take (no keep, or the loop's last
-    /// build): the round with the advice of the regions marked below half (`select_advice`).
-    No,
-    /// A fresh table that the keep may give a later build of the loop (any build of the loop but
-    /// its last), which zeroes every cell of its table and so, with no fewer cells, makes it
-    /// resident whole: the round without the advice (a region it would advise stays mergeable into
-    /// huge pages, as without the round; the module documentation, EXPERIMENT
-    /// (LOSAT_X_MBLUTPREFAULT)).
-    Later,
-    /// A table kept by LOSAT_X_MBLUTKEEP and zeroed, whose pages are mapped: no round.
-    Resident,
-}
-
 /// `fill` with the chunk size, LOSAT_X_MBLUTPREFAULT (`prefault`) and LOSAT_X_MBONCEBAR (`bar`)
-/// given (the tests take others). `kept_later`: `kept == Kept::Later` (no advice).
+/// given (the tests take others).
 #[allow(clippy::too_many_arguments)]
 fn fill_chunked(
     parts: usize,
@@ -1458,7 +1441,6 @@ fn fill_chunked(
     timed: bool,
     chunk: usize,
     prefault: bool,
-    kept_later: bool,
     bar: bool,
 ) -> OnceStats {
     // LOSAT_X_MB24: a table of 3-byte cells (`x_mb_narrow.rs`) has `kmer_mask + 1` cells in fewer
@@ -1532,11 +1514,9 @@ fn fill_chunked(
     let regions = ((base + pages) >> region_shift).saturating_sub(base.div_ceil(1 << region_shift));
     let round_on = prefault && regions > 0;
     // Whether the regions marked below half are advised (`select_advice`): the table's block is one
-    // glibc maps whatever its mmap threshold (`advice_reaches`) and no later build of the loop may
-    // take the table (`Kept::Later`, which a
-    // later build of no fewer cells makes resident whole); elsewhere there is no advice and their
-    // marked pages are touched as such.
-    let advise = !kept_later && advice_reaches(shared.hashtable.len);
+    // glibc maps whatever its mmap threshold (`advice_reaches`); elsewhere there is no advice and
+    // their marked pages are touched as such.
+    let advise = advice_reaches(shared.hashtable.len);
     // Whether every region within `hashtable` has all its pages set in `marked` (the OR of the
     // readers' marks): no chunk after this one can change which of those regions the round touches
     // in full. A later chunk could still mark the rest of a region at the table's ends, which the

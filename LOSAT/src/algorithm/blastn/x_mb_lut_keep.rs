@@ -75,12 +75,7 @@
 //! documentation, `x_mb_lookup_once.rs`), and a kept table's pages are mapped already (written by
 //! an earlier fill or by the zeroing, which writes every cell of the build: the cells past those
 //! that builds wrote too, as a packed CSR of LOSAT_X_BNCSRPACK writes only the start of a table).
-//! On a fresh table that the keep may give a later build of the loop (any build of the loop but its
-//! last, `BatchStage::x_last_tables` in `run.rs`) the round runs without its advice of the regions
-//! the fill writes below half (`x_mb_lookup_once::Kept::Later`): a later build of no fewer cells
-//! makes the table resident whole by its zeroing, and an advised region would stay at 4 KiB pages
-//! there, where without the advice khugepaged may merge it. Its writes are zeros over zeros, so the
-//! arrays are the same either way.
+//! Its writes are zeros over zeros, so the arrays are the same either way.
 //!
 //! Where. Only the batch loop of `run_in_pool` keeps a table, for the batches it searches (and the
 //! query chunks of a split batch). Until 2026-10-28 it kept none while the query-batch slots of
@@ -208,12 +203,40 @@ static QS_FRESH: AtomicU64 = AtomicU64::new(0);
 static QS_IDLE: AtomicU64 = AtomicU64::new(0);
 static QS_LAST: AtomicU64 = AtomicU64::new(0);
 
-/// The kept table: as long as the largest table built so far; its first `dirty` elements may
-/// hold values of earlier fills (the longest start that builds wrote since it was last zeroed),
-/// the others are 0.
+/// The state of a table's pages, which goes with it from the keep to a build and back: its first
+/// `dirty` elements may hold values of earlier fills (the longest start that builds wrote since it
+/// was last zeroed), the others are 0; `advised`: the prefault round of the build that allocated it
+/// advised a region of it off huge pages, for as long as the table is mapped (module comment, "The
+/// prefault round").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Pages {
+    pub(super) dirty: usize,
+    pub(super) advised: bool,
+}
+
+impl Pages {
+    /// Those of a fresh table that a build of `cells` cells fills.
+    pub(super) fn fresh(cells: usize) -> Self {
+        Pages {
+            dirty: cells,
+            advised: false,
+        }
+    }
+}
+
+/// The kept table: the longest one given back since the keep last freed its table.
 struct Kept {
     table: Vec<u32>,
-    dirty: usize,
+    pages: Pages,
+}
+
+impl Kept {
+    /// Whether a build of `elements` elements takes the table, which has `room` for as many: an
+    /// advised table only for a build of fewer elements than its own (module comment, "The
+    /// prefault round").
+    fn serves(&self, elements: usize, room: usize) -> bool {
+        elements <= room && (!self.pages.advised || elements < self.table.len())
+    }
 }
 
 /// EXPERIMENT (LOSAT_X_CSRQSKEEP): the kept `qs` (the one with the most room of the dropped CSRs
@@ -239,27 +262,29 @@ impl Keep {
         on().then(|| Arc::new(Keep::default()))
     }
 
-    /// A table for a build of `cells` cells, its first `cells` elements 0, and the number of its
-    /// first elements that may hold values once the build has filled it: the kept one (`true`;
+    /// A table for a build of `cells` cells, its first `cells` elements 0, and its pages
+    /// once the build has filled it: the kept one (`true`;
     /// the build uses its first `cells`), with its first `cells` elements written with 0 (the
     /// written elements past them stay as they are and stay counted); a fresh `vec![0; cells]`
     /// (`false`, room for two elements more) when nothing is kept (the loop's first build) or the
-    /// kept one is shorter, which is freed first: the keep's growth, with no copy (every cell of
-    /// a build's table is 0 before its fill, so none of the kept values is read again). `on_pool`:
+    /// kept one does not serve the build (`Kept::serves`: shorter, or advised and no longer), which
+    /// is freed first: the keep's growth, with no copy (every cell of a build's table is 0 before
+    /// its fill, so none of the kept values is read again). `on_pool`:
     /// the build runs on a pool of two threads or more, which writes the zeros.
-    pub(super) fn take(&self, cells: usize, on_pool: bool) -> (Vec<u32>, bool, usize) {
+    pub(super) fn take(&self, cells: usize, on_pool: bool) -> (Vec<u32>, bool, Pages) {
         let kept = self.kept.lock().unwrap_or_else(|e| e.into_inner()).take();
-        // A kept table shorter than the build's is dropped here, before the allocation below: none
+        // A kept table that does not serve the build is dropped here, before the allocation below: none
         // of its values is read again (the build's cells are all 0 before its fill), so the table
         // grows by a free and a fresh zeroed allocation (`calloc`: a mapped one gets the kernel's
         // zero pages), with no copy and no second zeroing, and the two are never held together.
-        let Some(Kept { mut table, dirty }) = kept.filter(|kept| kept.table.len() >= cells) else {
+        let kept = kept.filter(|kept| kept.serves(cells, kept.table.len()));
+        let Some(Kept { mut table, pages }) = kept else {
             FRESH.fetch_add(1, Ordering::Relaxed);
             // Room for the `offsets` of a later CSR build (two elements more, `x_bn_csr`), which
             // takes the table from the keep (`take_buffer`).
             let mut table = vec![0u32; cells + 2];
             table.truncate(cells);
-            return (table, false, cells);
+            return (table, false, Pages::fresh(cells));
         };
         let start = super::x_mb_lookup_par::timing_on().then(std::time::Instant::now);
         // Every element of the build's cells, also those past `dirty`, which no build wrote: a
@@ -273,32 +298,34 @@ impl Keep {
             ZERO_NANOS.fetch_add(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
         }
         KEPT.fetch_add(1, Ordering::Relaxed);
-        (table, true, dirty.max(cells))
+        let dirty = pages.dirty.max(cells);
+        (table, true, Pages { dirty, ..pages })
     }
 
     /// The kept table as the buffer of a CSR's `offsets` (`x_dc_csr::x_offsets_buffer`; the
-    /// build writes every element it uses): the table, its length and the number of its first
-    /// elements that earlier builds wrote, when it has room for `len` elements (the most a build
-    /// of the table writes; a discontiguous table's heads are the first cells of a CSR's
-    /// `offsets`, one shorter); else an empty vector, for the build's own allocation, after the
+    /// build writes every element it uses): the table, its length and its pages, when
+    /// it serves a build of `len` elements (`Kept::serves`; the most a build of the table writes;
+    /// a discontiguous table's heads are the first cells of a CSR's `offsets`, one shorter); else an empty vector, for the build's own allocation, after the
     /// kept one is freed (the growth of `take`). The CSR gives its `offsets` back when it is
     /// dropped (`give_back_buffer`), so a loop whose batches alternate between CSR and chains
     /// keeps one table for both.
-    pub(super) fn take_buffer(&self, len: usize) -> (Vec<u32>, usize, usize) {
+    pub(super) fn take_buffer(&self, len: usize) -> (Vec<u32>, usize, Pages) {
         let kept = self.kept.lock().unwrap_or_else(|e| e.into_inner()).take();
-        // A kept table with less room is dropped here, before the build allocates its own.
-        let Some(Kept { table, dirty }) = kept.filter(|kept| kept.table.capacity() >= len) else {
+        // A kept table that does not serve the build is dropped here, before the build allocates
+        // its own.
+        let kept = kept.filter(|kept| kept.serves(len, kept.table.capacity()));
+        let Some(Kept { table, pages }) = kept else {
             FRESH.fetch_add(1, Ordering::Relaxed);
-            return (Vec::new(), 0, 0);
+            return (Vec::new(), 0, Pages::default());
         };
         CSR.fetch_add(1, Ordering::Relaxed);
         let length = table.len();
-        (table, length, dirty)
+        (table, length, pages)
     }
 
     /// Takes back a CSR's `offsets` (`take_buffer`'s table of `length` elements, or a vector of its
     /// own when `length` is 0), with every element the build wrote counted as written.
-    pub(super) fn give_back_buffer(&self, mut table: Vec<u32>, length: usize, dirty: usize) {
+    pub(super) fn give_back_buffer(&self, mut table: Vec<u32>, length: usize, pages: Pages) {
         let used = table.len();
         if length > used {
             // SAFETY: a `length` above 0 is that of a table of `length` initialized elements handed
@@ -310,20 +337,22 @@ impl Keep {
             // with less room is freed by `take_buffer`, whose length 0 sets nothing here.
             unsafe { table.set_len(length) };
         }
-        self.give_back(table, dirty.max(used));
+        let dirty = pages.dirty.max(used);
+        self.give_back(table, Pages { dirty, ..pages });
     }
 
-    /// Takes back the table of a dropped `MbLookupTable`, whose first `dirty` elements may hold
-    /// values (`take`'s third value): kept when nothing is kept or the kept one is shorter, else
+    /// Takes back the table of a dropped `MbLookupTable` with its pages (`take`'s third value, with
+    /// `advised` set when the build's round advised a region): kept when nothing is kept or the kept one is shorter, else
     /// freed.
-    pub(super) fn give_back(&self, table: Vec<u32>, dirty: usize) {
+    pub(super) fn give_back(&self, table: Vec<u32>, pages: Pages) {
         let mut slot = self.kept.lock().unwrap_or_else(|e| e.into_inner());
         if slot
             .as_ref()
             .is_none_or(|kept| kept.table.len() < table.len())
         {
-            let dirty = dirty.min(table.len());
-            let old = slot.replace(Kept { table, dirty });
+            let dirty = pages.dirty.min(table.len());
+            let pages = Pages { dirty, ..pages };
+            let old = slot.replace(Kept { table, pages });
             drop(slot);
             drop(old);
         }

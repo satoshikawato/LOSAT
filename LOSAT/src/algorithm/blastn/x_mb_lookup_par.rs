@@ -551,10 +551,12 @@ impl Private<'_> {
 
 /// No NCBI counterpart (scheduling only): what one fill did. `once`: the read-once fill
 /// (LOSAT_X_MBLUTONCE, `x_mb_lookup_once.rs`) made the table; for `[TIMING] x_mb_lookup_build`'s
-/// `once=`.
+/// `once=`. `advised`: its prefault round advised a region of `hashtable` off huge pages
+/// (`OnceStats::advised_regions`), which LOSAT_X_MBLUTKEEP's keep records with the table.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct FillStats {
     pub(super) once: bool,
+    pub(super) advised: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -778,22 +780,31 @@ pub(super) fn plan(table_size: usize, pv_array_bts: usize, parts: usize) -> (usi
 /// search pool (or one after another, `in_pool == false`, where the unit tests run it without a
 /// pool). Returns what the fill did (the read-once fill of LOSAT_X_MBLUTONCE or not). `counts`:
 /// the database word counts of `limit_lookup`, which only the read-once fill takes (`parts`
-/// gives no workers for them without it). `kept`: what LOSAT_X_MBLUTKEEP does with the table
-/// (`x_mb_lookup_once::Kept`), which decides the read-once fill's prefault round.
+/// gives no workers for them without it). `resident`: `hashtable` is a kept table whose pages are
+/// mapped (LOSAT_X_MBLUTKEEP), on which the read-once fill skips its prefault round.
 pub(super) fn fill(
     parts: usize,
     words: &Words<'_>,
     counts: Option<WordCounts<'_>>,
     tables: Tables<'_>,
     in_pool: bool,
-    kept: super::x_mb_lookup_once::Kept,
+    resident: bool,
 ) -> FillStats {
-    fill_mode(once(), true, parts, words, counts, tables, in_pool, kept)
+    fill_mode(
+        once(),
+        true,
+        parts,
+        words,
+        counts,
+        tables,
+        in_pool,
+        resident,
+    )
 }
 
 /// No NCBI counterpart: `fill` with LOSAT_X_MBLUTONCE given as `once` (the tests take each).
 /// `timed`: a build of the search, whose read-once phases LOSAT_TIMING's `[TIMING]
-/// x_mb_lookup_once` line counts. `counts`, `kept`: as `fill`'s.
+/// x_mb_lookup_once` line counts. `counts`, `resident`: as `fill`'s.
 #[allow(clippy::too_many_arguments)]
 fn fill_mode(
     once: bool,
@@ -803,14 +814,18 @@ fn fill_mode(
     counts: Option<WordCounts<'_>>,
     tables: Tables<'_>,
     in_pool: bool,
-    kept: super::x_mb_lookup_once::Kept,
+    resident: bool,
 ) -> FillStats {
     // Dispatch point of LOSAT_X_MBLUTONCE (first): each query position read once, the words
     // handed to the owners of their cells (`x_mb_lookup_once.rs`, which counts into private
     // copies); off, the fill of this module.
     if once {
-        let _ = super::x_mb_lookup_once::fill(parts, words, counts, tables, in_pool, timed, kept);
-        return FillStats { once: true };
+        let stats =
+            super::x_mb_lookup_once::fill(parts, words, counts, tables, in_pool, timed, resident);
+        return FillStats {
+            once: true,
+            advised: stats.advised_regions > 0,
+        };
     }
     // The fill of this module reads every word without the counts: `parts` sends a table with
     // them here only with the read-once fill.
@@ -879,7 +894,7 @@ fn fill_with<const H24: bool>(
             fill_part::<H24>(part as u8, owner, block_shift, words, shared);
         }
     }
-    FillStats { once: false }
+    FillStats::default()
 }
 
 #[cfg(test)]

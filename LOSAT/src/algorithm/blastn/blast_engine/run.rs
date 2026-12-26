@@ -9226,8 +9226,7 @@ impl BatchStage<'_> {
     /// batch (`Search`'s `last`; a split one builds none of its own, after its chunks') or the last
     /// chunk of a split last batch (`ChunkPrelim`'s `x_last`). The one test of it for the loop's
     /// keep: it closes the keep to `qs` once these tables are built and frees its table after the
-    /// last batch's preliminary stage, and before it the megablast table's prefault round advises
-    /// nothing on a fresh table the keep may give a later build (`LookupInputs`'s `x_kept_later`).
+    /// last batch's preliminary stage.
     fn x_last_tables(self) -> bool {
         matches!(
             self,
@@ -13722,7 +13721,6 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             subject_packed_cache: subject_packed_cache_ref,
             approx_table_entries,
             x_keep,
-            x_kept_later: x_keep.is_some() && !stage.x_last_tables(),
             subjects,
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:110-163
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:460-462

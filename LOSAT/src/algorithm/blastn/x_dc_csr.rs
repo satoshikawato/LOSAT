@@ -155,12 +155,12 @@ pub struct Csr {
     x_bits: Vec<u64>,
     qs: Vec<u32>,
     /// EXPERIMENT (LOSAT_X_MBLUTKEEP): the batch loop's keep that takes `offsets` back when the CSR
-    /// is dropped, with `Keep::take_buffer`'s length and written elements (`x_kept`), and
+    /// is dropped, with `Keep::take_buffer`'s length and pages (`x_kept`), and
     /// whether it is offered `qs` too (LOSAT_X_CSRQSKEEP, `x_kept_with_qs`).
     x_keep: Option<(
         std::sync::Arc<super::x_mb_lut_keep::Keep>,
         usize,
-        usize,
+        super::x_mb_lut_keep::Pages,
         bool,
     )>,
 }
@@ -172,8 +172,8 @@ pub struct Csr {
 // No NCBI counterpart (memory only): where the CSR's arrays go when its batch drops it.
 impl Drop for Csr {
     fn drop(&mut self) {
-        if let Some((keep, length, dirty, qs_back)) = self.x_keep.take() {
-            keep.give_back_buffer(std::mem::take(&mut self.offsets), length, dirty);
+        if let Some((keep, length, pages, qs_back)) = self.x_keep.take() {
+            keep.give_back_buffer(std::mem::take(&mut self.offsets), length, pages);
             if qs_back {
                 keep.give_back_qs(&mut self.qs);
             }
@@ -183,12 +183,12 @@ impl Drop for Csr {
 
 impl Csr {
     /// EXPERIMENT (LOSAT_X_MBLUTKEEP): the CSR whose `offsets` goes back to `keep` when it is
-    /// dropped (`take` = `Keep::take_buffer`'s length and written elements). Its `qs` is freed
+    /// dropped (`take` = `Keep::take_buffer`'s length and pages). Its `qs` is freed
     /// with it (a contiguous build, `x_bn_csr`).
     pub(super) fn x_kept(
         mut self,
         keep: &std::sync::Arc<super::x_mb_lut_keep::Keep>,
-        take: (usize, usize),
+        take: (usize, super::x_mb_lut_keep::Pages),
     ) -> Self {
         self.x_keep = Some((std::sync::Arc::clone(keep), take.0, take.1, false));
         self
@@ -200,7 +200,7 @@ impl Csr {
     pub(super) fn x_kept_with_qs(
         mut self,
         keep: &std::sync::Arc<super::x_mb_lut_keep::Keep>,
-        take: (usize, usize),
+        take: (usize, super::x_mb_lut_keep::Pages),
     ) -> Self {
         self.x_keep = Some((std::sync::Arc::clone(keep), take.0, take.1, true));
         self

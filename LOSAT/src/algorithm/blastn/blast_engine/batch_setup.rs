@@ -213,9 +213,6 @@ pub(super) struct LookupInputs<'a> {
     pub(super) subject_packed_cache: Option<&'a [Vec<u8>]>,
     pub(super) approx_table_entries: usize,
     pub(super) x_keep: Option<&'a Arc<x_mb_lut_keep::Keep>>,
-    /// A later build of the batch loop may take the megablast table from `x_keep` (this build is
-    /// not the loop's last): its prefault round advises nothing (`x_mb_lookup_once::Kept`).
-    pub(super) x_kept_later: bool,
     pub(super) subjects: SubjectSource<'a>,
     /// The batch is split into query chunks, which have their own tables.
     pub(super) split: bool,
@@ -239,7 +236,6 @@ pub(super) fn batch_lookup_tables(inputs: &LookupInputs<'_>) -> (LookupTables, u
         subject_packed_cache: subject_packed_cache_ref,
         approx_table_entries,
         x_keep,
-        x_kept_later,
         subjects,
         split,
     } = inputs;
@@ -272,7 +268,6 @@ pub(super) fn batch_lookup_tables(inputs: &LookupInputs<'_>) -> (LookupTables, u
             subject_packed_cache_ref,
             approx_table_entries,
             x_keep,
-            x_kept_later,
             Some(subjects.metadata().db_len_total as u64),
         );
         crate::utils::xtiming::add(crate::utils::xtiming::Phase::BuildLookup, t_build_lookup);

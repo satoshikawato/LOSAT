@@ -4,13 +4,13 @@
 use crate::algorithm::blastp::encoding::{
     encode_protein_query_frame_with_seg, encode_protein_query_frame_with_seg_timed,
 };
-use crate::algorithm::common::translated_chunks::TranslatedChunk;
+use crate::algorithm::common::translated_chunks::{
+    frame_length, x_unmasked_chunks, TranslatedChunk, NCBI_FRAMES,
+};
 use crate::algorithm::tblastx::blast_aascan::BlastOffsetPair;
 use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{XCompressedLookup, X_TBLASTN};
 #[cfg(test)]
 use crate::algorithm::tblastx::lookup::{build_ncbi_lookup, build_ncbi_lookup_for_profile};
-#[cfg(test)]
-use crate::algorithm::tblastx::translation::generate_frames;
 use crate::algorithm::tblastx::translation::QueryFrame;
 use crate::cli::NativeError;
 use crate::config::ScoringMatrix;
@@ -291,24 +291,588 @@ fn x_compressed_word_length(table: &XCompressedLookup) -> i32 {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1058,1063-1064,1080-1090
+// NCBI writes the six frames of a subject one after another into one buffer of about two bytes per
+// base, `frame_offsets` telling where each starts.
+/// One translated frame of a subject plan: its residues and a sentinel at both ends are
+/// `aa_len + 2` bytes, in the plan's one buffer from `start` on, or a buffer of their own in the plan
+/// of a long subject (`XPlanBuffers::long`; `XSubjectPlan::aa_seq` reads either).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct XFrame {
+    pub frame: i8,
+    pub aa_len: usize,
+    pub orig_len: usize,
+    pub start: usize,
+}
+
+impl XFrame {
+    /// The frame's bytes in the one buffer of a plan (`XPlanBuffers::residues`).
+    pub(super) fn bytes(&self) -> std::ops::Range<usize> {
+        self.start..self.start + self.aa_len + 2
+    }
+}
+
+/// The frames of a subject in NCBI's order (six; fewer for a subject of 3 or 4 bases, none for a
+/// shorter one).
+#[derive(Default)]
+pub(super) struct XFrames {
+    list: [XFrame; 6],
+    count: usize,
+}
+
+impl std::ops::Deref for XFrames {
+    type Target = [XFrame];
+
+    fn deref(&self) -> &[XFrame] {
+        &self.list[..self.count]
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1080-1090
+impl XFrames {
+    /// The frames of a subject of `length` bases.
+    pub(super) fn of(length: usize) -> Self {
+        let mut frames = Self::default();
+        for frame in NCBI_FRAMES {
+            if let Some(aa_len) = frame_length(length, frame) {
+                frames.list[frames.count] = XFrame {
+                    frame,
+                    aa_len,
+                    orig_len: length,
+                    start: frames.residue_bytes(),
+                };
+                frames.count += 1;
+            }
+        }
+        frames
+    }
+
+    /// The bytes of the frames with their sentinels.
+    pub(super) fn residue_bytes(&self) -> usize {
+        self.last().map_or(0, |frame| frame.bytes().end)
+    }
+
+    /// The length of frame -1 (0 without one), which the ranges of the negative frames are
+    /// reflected by (`translated_frame_ranges`).
+    pub(super) fn negative_first_length(&self) -> usize {
+        self.iter()
+            .find(|frame| frame.frame == -1)
+            .map_or(0, |frame| frame.aa_len)
+    }
+}
+
+/// One (frame, chunk) unit of a plan.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct XUnit {
+    /// Index into the plan's frames.
+    pub frame: usize,
+    pub chunk: TranslatedChunk,
+    ranges: XScanRanges,
+}
+
+/// The scan ranges of a unit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum XScanRanges {
+    /// The one range [0, the chunk's length] of a chunk without soft masking, no block of the heap.
+    Whole((i32, i32)),
+    Masked(Vec<(i32, i32)>),
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:261-274
+// Without soft masking each chunk has one range, [0, subject->length].
+impl XUnit {
+    fn whole(frame: usize, chunk: TranslatedChunk) -> Self {
+        let ranges = XScanRanges::Whole((0, chunk.ncbi_length));
+        Self {
+            frame,
+            chunk,
+            ranges,
+        }
+    }
+
+    /// The unit that scans `ranges`, which it keeps.
+    pub(super) fn masked(frame: usize, chunk: TranslatedChunk, ranges: Vec<(i32, i32)>) -> Self {
+        if ranges == [(0, chunk.ncbi_length)] {
+            return Self::whole(frame, chunk);
+        }
+        Self {
+            frame,
+            chunk,
+            ranges: XScanRanges::Masked(ranges),
+        }
+    }
+
+    /// Its scan ranges.
+    #[inline]
+    pub(super) fn ranges(&self) -> &[(i32, i32)] {
+        match &self.ranges {
+            XScanRanges::Whole(range) => std::slice::from_ref(range),
+            XScanRanges::Masked(ranges) => ranges,
+        }
+    }
+}
+
+/// The heap buffers of a plan.
+#[derive(Default)]
+pub(super) struct XPlanBuffers {
+    /// The frames' bytes one after another (`XFrame::start`); empty for a plan without residues
+    /// (`x_subject_translate::x_packed_lean_plan`) and for a long one.
+    pub residues: Vec<u8>,
+    /// The frames' bytes of a long subject's plan, a buffer per frame
+    /// (`x_subject_translate::X_JOINED_BYTES`); empty for the others.
+    pub long: Vec<Vec<u8>>,
+    /// The units in NCBI call order.
+    pub units: Vec<XUnit>,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-500,805-812
+// NCBI calls WordFinder frame by frame and, within a frame, chunk by chunk.
+impl XPlanBuffers {
+    pub(super) const EMPTY: Self = Self {
+        residues: Vec::new(),
+        long: Vec::new(),
+        units: Vec::new(),
+    };
+
+    /// The bytes of each of `frames`, the frames of the plan, to be written.
+    pub(super) fn parts(&mut self, frames: &XFrames) -> [&mut [u8]; 6] {
+        let mut rest = self.residues.as_mut_slice();
+        let mut long = self.long.iter_mut();
+        std::array::from_fn(|index| match (frames.get(index), long.next()) {
+            (None, _) => Default::default(),
+            (Some(_), Some(frame)) => frame.as_mut_slice(),
+            (Some(frame), None) => {
+                let (part, after) = std::mem::take(&mut rest).split_at_mut(frame.aa_len + 2);
+                rest = after;
+                part
+            }
+        })
+    }
+
+    /// The units of `frames` without soft masking, after those the plan has (none).
+    pub(super) fn set_unmasked_units(&mut self, frames: &XFrames) {
+        let units = || {
+            frames.iter().enumerate().flat_map(|(index, frame)| {
+                x_unmasked_chunks(frame.aa_len).map(move |chunk| XUnit::whole(index, chunk))
+            })
+        };
+        self.units.reserve_exact(units().count());
+        self.units.extend(units());
+    }
+
+    /// The units of `frames` whose chunks and scan ranges `calls` gives, frame by frame.
+    pub(super) fn set_masked_units(
+        &mut self,
+        frames: &XFrames,
+        mut calls: impl FnMut(&XFrame) -> Result<Vec<(TranslatedChunk, Vec<(i32, i32)>)>>,
+    ) -> Result<()> {
+        for (index, frame) in frames.iter().enumerate() {
+            let calls = calls(frame)?;
+            // The masks of a subject give each frame about as many units: room for this frame's
+            // and those to come, so that the list does not move as it grows.
+            self.units
+                .reserve_exact(calls.len() * (frames.len() - index));
+            self.units.extend(
+                calls
+                    .into_iter()
+                    .map(|(chunk, ranges)| XUnit::masked(index, chunk, ranges)),
+            );
+        }
+        self.units.shrink_to_fit();
+        Ok(())
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775,805-812
 // The six translated frames of one subject and the (frame, chunk, scan range) units in NCBI call
 // order.
 /// Graduated 2026-10-22 (was `LOSAT_X_TBNSSIDE`): the part of a scan plan that depends on the
 /// subject only.
 pub(super) struct XSubjectPlan {
-    pub frames: Vec<QueryFrame>,
-    /// (index into `frames`, chunk, scan ranges) in NCBI call order.
-    pub units: Vec<(usize, TranslatedChunk, Vec<(i32, i32)>)>,
+    pub frames: XFrames,
+    pub(super) buffers: XPlanBuffers,
+    /// Made for one use (`x_scan_plan`): its buffers are its thread's kept ones
+    /// (`x_subject_translate::x_plan_buffers`). A plan a search keeps has its own.
+    pub(super) own: bool,
+}
+
+// No NCBI counterpart: reads the parts of a plan; it changes no value NCBI computes.
+impl XSubjectPlan {
+    /// The bytes of frame `index`, its sentinels included; empty in a plan without residues.
+    #[inline]
+    pub(super) fn aa_seq(&self, index: usize) -> &[u8] {
+        if let Some(frame) = self.buffers.long.get(index) {
+            return frame;
+        }
+        if self.buffers.residues.is_empty() {
+            return &[];
+        }
+        &self.buffers.residues[self.frames[index].bytes()]
+    }
+
+    /// The units in NCBI call order.
+    #[inline]
+    pub(super) fn units(&self) -> &[XUnit] {
+        &self.buffers.units
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:627-631
-// NCBI frees a subject's translation after the subject; a dropped plan gives its frames to the
-// next plan of the thread instead.
+// NCBI frees a subject's translation after the subject; a dropped plan made for one use gives its
+// buffers to the next such plan of the thread instead.
 impl Drop for XSubjectPlan {
     fn drop(&mut self) {
-        for frame in self.frames.drain(..) {
-            super::x_subject_translate::x_reuse_frame(frame.aa_seq);
+        super::x_subject_translate::x_drop_buffers(std::mem::take(&mut self.buffers), self.own);
+    }
+}
+
+// No NCBI counterpart: reads LOSAT_X_TBNPAGES once; it changes no value NCBI computes.
+/// EXPERIMENT (LOSAT_X_TBNPAGES): a switch of the strict set (`utils/xswitch.rs`), on unless it is
+/// `0`. With it a search that keeps subject plans (`XSubjectSide::for_batches`: the same searches)
+/// keeps them in a ring of pages of `PAGE_SUBJECTS` consecutive subjects
+/// (`TranslationPages::Ring`, `ring_pages`), and a reader keeps the page of its previous subject
+/// (`TranslationPages::read`). `=0` keeps every plan to the end of the search
+/// (`TranslationPages::Whole`).
+pub(super) fn x_pages_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBNPAGES"))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:627-631,772-775
+// An NCBI query batch makes its own subject translation and frees it after the subject. Batches
+// searched at the same time can share the same values. Sharing is advisory: a reader that falls
+// behind translates again, never waits for another batch to advance, and never drops an input
+// sequence.
+/// EXPERIMENT (LOSAT_X_TBNPAGES): subjects of one page of the ring. With `PAGE_COUNT` and
+/// `RING_BYTES` it sizes the ring and chooses no path (`TranslationPages::ring_pages`).
+pub(super) const PAGE_SUBJECTS: usize = 32;
+/// EXPERIMENT (LOSAT_X_TBNPAGES): the fewest pages of the ring (512 subjects) of a search of more
+/// subjects whose plans are more than its threads have in flight.
+const PAGE_COUNT: usize = 16;
+/// EXPERIMENT (LOSAT_X_TBNPAGES): the bytes of plans such a ring holds where `PAGE_COUNT` pages
+/// hold less: short subjects.
+const RING_BYTES: u64 = 8 << 20;
+
+type Page = std::sync::Arc<XSubjectSide>;
+
+/// EXPERIMENT (LOSAT_X_TBNPAGES): one cell of the ring.
+#[derive(Default)]
+pub(super) struct XPageCell {
+    /// The page in the ring.
+    page: Option<Page>,
+    /// The first subjects and handles of the pages replaced here while a reader pinned them. A
+    /// batch that comes to such a page puts it back instead of making it again, so the search
+    /// never holds two copies of one plan. At most one per reader of the ring; one no reader pins
+    /// any more goes at the next replacement in the cell.
+    read: Vec<(usize, std::sync::Weak<XSubjectSide>)>,
+}
+
+type PageCell = std::sync::Mutex<XPageCell>;
+
+/// The subject plans of one search (`TranslationPages::for_batches`): one store for all its
+/// subjects (`LOSAT_X_TBNPAGES=0`), or (EXPERIMENT, LOSAT_X_TBNPAGES) a ring of pages of
+/// `PAGE_SUBJECTS` consecutive subjects (page `oid / PAGE_SUBJECTS` in cell `page % cells`). A
+/// reader pins the page of its subject (`acquire`, `read`) through the subject's length, plan
+/// decision, translation and scan; a page that a later one replaced in its cell is freed when its
+/// last reader drops it, and gives its kept bytes back to the search's budget. A batch that comes
+/// to a replaced page while a reader still pins it takes that page (`XPageCell::read`), so every
+/// page is alive at most once and the ring holds no plan twice: never more plans than the store of
+/// the whole search. The ring's live pages (at most the cells and the pages the threads pin) share
+/// the search's `KEEP_LIMIT`.
+pub(super) enum TranslationPages {
+    Whole(XSubjectSide),
+    Ring {
+        /// The ring's own number in the process (`X_RINGS`): a page a thread kept from another
+        /// ring is never read for this one (`read`).
+        id: u64,
+        subjects: usize,
+        gencode: u8,
+        mask_lowercase: bool,
+        cells: Box<[PageCell]>,
+        /// Kept bytes of the live pages of the search, within `limit`.
+        budget: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        limit: usize,
+    },
+}
+
+/// The store of one subject as `TranslationPages::acquire` and `read` hand it out.
+pub(super) enum XPage<'a> {
+    Whole(&'a XSubjectSide),
+    Ring(Page),
+    /// `TranslationPages::read`: the page of a reader, which the thread keeps for its next subject
+    /// when the handle is dropped.
+    Read(XReadPage),
+}
+
+/// EXPERIMENT (LOSAT_X_TBNPAGES): a reader's page of ring `ring`; dropped, it becomes the page this
+/// thread keeps (`X_READER_PAGE`).
+pub(super) struct XReadPage {
+    ring: u64,
+    /// `Some` until the handle is dropped.
+    page: Option<Page>,
+}
+
+// No NCBI counterpart: keeps a handle of a cached store for the thread's next subject; it changes
+// no value NCBI computes.
+impl Drop for XReadPage {
+    fn drop(&mut self) {
+        if let Some(page) = self.page.take() {
+            let ring = self.ring;
+            // A page the thread kept meanwhile (a subject searched inside this one's) is
+            // dropped here, outside any lock; a thread that is ending keeps nothing.
+            let replaced = X_READER_PAGE.try_with(|kept| kept.replace(Some((ring, page))));
+            drop(replaced);
+        }
+    }
+}
+
+thread_local! {
+    /// EXPERIMENT (LOSAT_X_TBNPAGES): the page of this thread's previous subject and its ring.
+    static X_READER_PAGE: std::cell::Cell<Option<(u64, Page)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// The number of the next ring of the process (`TranslationPages::Ring::id`).
+static X_RINGS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+// No NCBI counterpart: releases a cached store at the end of a thread's loop over subjects; it
+// changes no value NCBI computes.
+/// EXPERIMENT (LOSAT_X_TBNPAGES): drops the page this thread kept from its previous subject, at the
+/// end of its loop over the subjects of a batch or over the chunks of a flow. A thread that read no
+/// ring keeps none, and this does nothing.
+pub(super) fn x_leave_page() {
+    drop(X_READER_PAGE.try_with(std::cell::Cell::take));
+}
+
+/// Calls `x_leave_page` when it goes out of scope.
+pub(super) struct XLeavePage;
+
+// No NCBI counterpart: see `x_leave_page`.
+impl Drop for XLeavePage {
+    fn drop(&mut self) {
+        x_leave_page();
+    }
+}
+
+impl std::ops::Deref for XPage<'_> {
+    type Target = XSubjectSide;
+
+    fn deref(&self) -> &XSubjectSide {
+        match self {
+            Self::Whole(side) => side,
+            Self::Ring(page) => page,
+            Self::Read(read) => read
+                .page
+                .as_deref()
+                .expect("a reader's page is held until its handle is dropped"),
+        }
+    }
+}
+
+// No NCBI counterpart: the methods below keep and hand out the stores of cached subject plans (a
+// memo of x_build_subject); they change no value NCBI computes.
+impl TranslationPages {
+    /// The store of a search of `batches` query batches, or `None` where it keeps none: exactly
+    /// where `XSubjectSide::for_batches` gives none. With `LOSAT_X_TBNPAGES` the store is the
+    /// ring (of `ring_pages`; `in_flight` is `XSubjectSide::kept_within_threads` of the search),
+    /// `=0` the store of the whole search.
+    pub(super) fn for_batches(
+        on: bool,
+        in_flight: bool,
+        batches: usize,
+        subjects: usize,
+        total_bases: usize,
+        gencode: u8,
+        mask_lowercase: bool,
+    ) -> Option<Self> {
+        let pages = x_pages_on().then(|| Self::ring_pages(in_flight, subjects, total_bases));
+        Self::for_batches_in(pages, on, batches, subjects, gencode, mask_lowercase)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:627-631
+    // NCBI holds the translations of the subjects its threads are on. No NCBI counterpart for the
+    // number of pages: it decides how long a translation is kept, not its values.
+    /// EXPERIMENT (LOSAT_X_TBNPAGES): the pages of the ring of a search of `subjects` subjects of
+    /// `total_bases` bases, never more than one for every `PAGE_SUBJECTS` subjects.
+    /// Where the plans of all of them are no more than the threads of the search could have in
+    /// flight (`in_flight`, `XSubjectSide::kept_within_threads`, the rule by which the store is
+    /// kept between batches searched one after another), the ring has that many and evicts none:
+    /// it keeps what the store of the whole search keeps, in as much memory. A genome whose long
+    /// sequences are most of its bases holds their plans at its peak either way, and evicting
+    /// would make them again in every batch. Otherwise the ring has the pages that hold
+    /// `RING_BYTES` of plans of the mean length, at least `PAGE_COUNT`.
+    fn ring_pages(in_flight: bool, subjects: usize, total_bases: usize) -> usize {
+        // What a plan holds beside its residues of two bytes per base: twelve sentinels, its
+        // records, one unit per frame, and its slot.
+        const FIXED: usize =
+            12 + size_of::<XSubjectPlan>() + 6 * size_of::<XUnit>() + size_of::<XSubjectSlot>();
+        let every = subjects.div_ceil(PAGE_SUBJECTS);
+        if in_flight || every <= PAGE_COUNT {
+            return every;
+        }
+        // In u64: two bytes per base can pass usize where it has 32 bits.
+        let mean_plan = 2 * total_bases as u64 / subjects as u64 + FIXED as u64;
+        let pages = RING_BYTES / (mean_plan * PAGE_SUBJECTS as u64);
+        usize::try_from(pages).map_or(every, |pages| pages.clamp(PAGE_COUNT, every))
+    }
+
+    /// `for_batches` with the ring of `pages` pages, or (`None`) the store of the whole search.
+    fn for_batches_in(
+        pages: Option<usize>,
+        on: bool,
+        batches: usize,
+        subjects: usize,
+        gencode: u8,
+        mask_lowercase: bool,
+    ) -> Option<Self> {
+        let pages = match pages {
+            Some(pages) if on && batches >= XSubjectSide::KEEP_FROM_BATCHES => pages,
+            // Dev's store, or none (with dev's reach marks).
+            _ => {
+                return XSubjectSide::for_batches(on, batches, subjects, gencode, mask_lowercase)
+                    .map(Self::Whole)
+            }
+        };
+        // The ring is the only store wherever a store exists (no rule of its own).
+        crate::utils::xreach::x_reach!("LOSAT_X_TBNPAGES", true);
+        Some(Self::ring(
+            pages,
+            subjects,
+            gencode,
+            mask_lowercase,
+            XSubjectSide::KEEP_LIMIT,
+        ))
+    }
+
+    /// A ring of `pages` empty cells for `subjects` subjects, its live pages within `limit` bytes
+    /// of kept plans.
+    pub(super) fn ring(
+        pages: usize,
+        subjects: usize,
+        gencode: u8,
+        mask_lowercase: bool,
+        limit: usize,
+    ) -> Self {
+        Self::Ring {
+            id: X_RINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            subjects,
+            gencode,
+            mask_lowercase,
+            cells: (0..pages.max(1)).map(|_| PageCell::default()).collect(),
+            budget: std::sync::Arc::default(),
+            limit,
+        }
+    }
+
+    // Keep this handle through the length check, lean/full decision, translation and scan of the
+    // same subject: they must all see the same reservation even when a later page has replaced
+    // the directory entry. Only the publication of a page is locked; no database access, plan
+    // construction, wait on a OnceLock or destruction of a plan takes place with the lock held.
+    /// The store of subject `oid`, or `None` past the subjects of the search.
+    pub(super) fn acquire(&self, oid: usize) -> Option<XPage<'_>> {
+        let (subjects, gencode, mask_lowercase, cells, budget, limit) = match self {
+            Self::Whole(side) => return (oid < side.slots.len()).then_some(XPage::Whole(side)),
+            Self::Ring {
+                subjects,
+                gencode,
+                mask_lowercase,
+                cells,
+                budget,
+                limit,
+                ..
+            } => (*subjects, *gencode, *mask_lowercase, cells, budget, *limit),
+        };
+        if oid >= subjects {
+            return None;
+        }
+        let number = oid / PAGE_SUBJECTS;
+        let first = number * PAGE_SUBJECTS;
+        let mut entry = cells[number % cells.len()]
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(page) = entry.page.as_ref().filter(|page| page.first == first) {
+            return Some(XPage::Ring(Page::clone(page)));
+        }
+        // The page itself where a reader still pins it (only its own handle is upgraded: another
+        // page's last handle must not be dropped with the lock held), else a new one.
+        let pinned = entry
+            .read
+            .iter()
+            .find(|(replaced, _)| *replaced == first)
+            .and_then(|(_, page)| page.upgrade());
+        let page = pinned.unwrap_or_else(|| {
+            let length = (subjects - first).min(PAGE_SUBJECTS);
+            let mut side =
+                XSubjectSide::with_limit(length, gencode, mask_lowercase, limit).sharing(budget);
+            side.first = first;
+            Page::new(side)
+        });
+        entry
+            .read
+            .retain(|(replaced, page)| *replaced != first && page.strong_count() > 0);
+        let old = entry.page.replace(Page::clone(&page));
+        // A handle beside the cell's is a reader's: new ones are made only from the cell, under its
+        // lock, or by the reader itself.
+        if let Some(old) = old.as_ref().filter(|old| Page::strong_count(old) > 1) {
+            entry.read.push((old.first, Page::downgrade(old)));
+        }
+        drop(entry);
+        // The page it replaced goes (when no reader pins it) after the lock is released.
+        drop(old);
+        Some(XPage::Ring(page))
+    }
+
+    /// The store of subject `oid` for a reader that searches the subjects of its batch in order:
+    /// `acquire`, but the page the thread kept from its previous subject while `oid` is on it,
+    /// without the cell's lock or a new handle (one lock and one handle per page instead of per
+    /// subject). A page another batch replaced in its cell meanwhile stays the reader's: the rest
+    /// of its subjects' plans are made in it (the bound of the pages readers pin), also for a batch
+    /// that comes to the page later (`XPageCell::read`). The whole store
+    /// is read as `acquire` reads it.
+    pub(super) fn read(&self, oid: usize) -> Option<XPage<'_>> {
+        let Self::Ring { id, .. } = self else {
+            return self.acquire(oid);
+        };
+        let id = *id;
+        let kept = X_READER_PAGE.try_with(std::cell::Cell::take).ok().flatten();
+        let page = match kept {
+            Some((ring, page)) if ring == id && page.has_subject(oid) => page,
+            other => {
+                // The page of the previous subject goes before the cell is locked.
+                drop(other);
+                match self.acquire(oid)? {
+                    XPage::Ring(page) => page,
+                    other => return Some(other),
+                }
+            }
+        };
+        Some(XPage::Read(XReadPage {
+            ring: id,
+            page: Some(page),
+        }))
+    }
+
+    /// The budget the pages of a ring share, for tests.
+    #[cfg(test)]
+    fn budget(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicUsize>> {
+        match self {
+            Self::Whole(_) => None,
+            Self::Ring { budget, .. } => Some(std::sync::Arc::clone(budget)),
+        }
+    }
+
+    /// Kept bytes of the store (the whole one), or of the pages in the cells, for tests.
+    #[cfg(test)]
+    fn directory_kept_bytes(&self) -> usize {
+        match self {
+            Self::Whole(side) => side.kept_bytes(),
+            Self::Ring { cells, .. } => cells
+                .iter()
+                .filter_map(|cell| {
+                    let cell = cell.lock().unwrap();
+                    cell.page.as_ref().map(|page| page.kept_bytes())
+                })
+                .sum(),
         }
     }
 }
@@ -343,6 +907,11 @@ impl Drop for XSubjectPlan {
 /// are kept. A search that searches batches side by side keeps them
 /// (`stage_d_pipeline::x_searched_side_by_side`).
 ///
+/// With `LOSAT_X_TBNPAGES` (EXPERIMENT) this value is a page of `PAGE_SUBJECTS` subjects of a ring
+/// (`TranslationPages::Ring`, `first`), and its plans live while the page is in the ring or a
+/// reader pins it (to the end of the search only where every page has a cell); the pages share the
+/// search's limit (`budget`).
+///
 /// Batches can reach a subject at the same time. Whether its plan is kept is
 /// decided by one of them while the others wait, and its bytes are added to
 /// `kept_bytes` once; the kept plan is then made by one of them while the
@@ -351,11 +920,30 @@ impl Drop for XSubjectPlan {
 pub(super) struct XSubjectSide {
     gencode: u8,
     mask_lowercase: bool,
+    /// The index of the first subject of the cells (a page of `TranslationPages`; 0 for the
+    /// whole search).
+    first: usize,
     /// One cell per subject.
     slots: Vec<XSubjectSlot>,
     kept_bytes: std::sync::atomic::AtomicUsize,
     /// `KEEP_LIMIT` (a smaller limit in tests).
     limit: usize,
+    /// The kept bytes of all live pages of the search (LOSAT_X_TBNPAGES), held within `limit`
+    /// (`None`: `kept_bytes` is). A page gives its bytes back when it is dropped.
+    budget: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
+}
+
+// No NCBI counterpart: gives a page's reservation back to the search; it changes no value NCBI
+// computes.
+impl Drop for XSubjectSide {
+    fn drop(&mut self) {
+        if let Some(budget) = &self.budget {
+            budget.fetch_sub(
+                *self.kept_bytes.get_mut(),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
+    }
 }
 
 /// The cell of one subject of `XSubjectSide`: unset until a batch reaches the
@@ -389,7 +977,8 @@ impl XSubjectSide {
     // batch. Below this number of batches the search does the same.
     /// Query batches (20,000 query residues each) from which a search keeps its
     /// subject plans. A kept plan saves the later batches the translation of
-    /// its subject and holds the translated residues until the search ends.
+    /// its subject and holds the translated residues until the search ends (with
+    /// `LOSAT_X_TBNPAGES` while its page is in the ring, `TranslationPages`).
     /// Timed on 28,036 subjects (40.6 Mb) at 4 and 8 threads: the plans hold
     /// 115 MiB, and a search of two, three or four batches without them took a
     /// median of 1.03 to 1.11 of the time with them. The saving does not start
@@ -433,9 +1022,42 @@ impl XSubjectSide {
         Self {
             gencode,
             mask_lowercase,
+            first: 0,
             slots: (0..subjects).map(|_| XSubjectSlot::default()).collect(),
             kept_bytes: std::sync::atomic::AtomicUsize::new(0),
             limit,
+            budget: None,
+        }
+    }
+
+    /// This page's plans reserved within the search's `budget` (LOSAT_X_TBNPAGES).
+    fn sharing(mut self, budget: &std::sync::Arc<std::sync::atomic::AtomicUsize>) -> Self {
+        self.budget = Some(std::sync::Arc::clone(budget));
+        self
+    }
+
+    /// Reserves `bytes` of a kept plan within the limit (the search's budget for a page of a
+    /// ring).
+    fn reserve_plan(&self, bytes: usize) -> bool {
+        match &self.budget {
+            None => Self::reserve(&self.kept_bytes, bytes, self.limit),
+            Some(budget) => {
+                let kept = Self::reserve(budget, bytes, self.limit);
+                if kept {
+                    self.kept_bytes
+                        .fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
+                }
+                kept
+            }
+        }
+    }
+
+    /// Gives back the `bytes` of a plan `reserve_plan` reserved.
+    fn release_plan(&self, bytes: usize) {
+        self.kept_bytes
+            .fetch_sub(bytes, std::sync::atomic::Ordering::Relaxed);
+        if let Some(budget) = &self.budget {
+            budget.fetch_sub(bytes, std::sync::atomic::Ordering::Relaxed);
         }
     }
 
@@ -467,20 +1089,26 @@ impl XSubjectSide {
         if self.gencode != gencode || self.mask_lowercase != mask_lowercase {
             return None;
         }
-        self.slots.get(oid)
+        self.slots.get(oid.checked_sub(self.first)?)
+    }
+
+    /// Whether subject `oid` is one of the subjects of this store (a page of the ring).
+    fn has_subject(&self, oid: usize) -> bool {
+        oid.checked_sub(self.first)
+            .is_some_and(|index| index < self.slots.len())
     }
 
     /// Translated residues of a plan: what `KEEP_LIMIT` counts
     /// (`plan_bytes_of`, from the length; this one checks it in tests).
     #[cfg(test)]
     fn plan_bytes(plan: &XSubjectPlan) -> usize {
-        plan.frames.iter().map(|frame| frame.aa_seq.len()).sum()
+        plan.buffers.residues.len() + plan.buffers.long.iter().map(Vec::len).sum::<usize>()
     }
 
     /// `plan_bytes` of the plan of a subject of `length` bases, from the
     /// length alone: the frames `i + 1` and `-(i + 1)` (`i + 3 <= length`)
     /// hold `(length - i) / 3` residues and two sentinels each
-    /// (`x_subject_translate::x_packed_frames`, `x_frame`).
+    /// (`XFrames::residue_bytes`).
     fn plan_bytes_of(length: usize) -> usize {
         (0..3)
             .filter(|&i| i + 3 <= length)
@@ -496,7 +1124,7 @@ impl XSubjectSide {
     /// sequence is read for its units).
     fn keeps(&self, slot: &XSubjectSlot, length: usize) -> bool {
         let decided = slot.kept.get_or_init(|| {
-            let kept = Self::reserve(&self.kept_bytes, Self::plan_bytes_of(length), self.limit);
+            let kept = self.reserve_plan(Self::plan_bytes_of(length));
             // The own side is recorded where a plan is kept or refused.
             crate::utils::xreach::x_reach!("LOSAT_X_TBNSSIDE", kept);
             // A `-db` sequence's length (NCBI's `Int4`) is below the bit; a longer record's is
@@ -559,10 +1187,7 @@ impl XSubjectSide {
         let kept = slot.plan.get_or_init(|| match build() {
             Ok(plan) => Some(plan),
             Err(error) => {
-                self.kept_bytes.fetch_sub(
-                    Self::plan_bytes_of(length),
-                    std::sync::atomic::Ordering::Relaxed,
-                );
+                self.release_plan(Self::plan_bytes_of(length));
                 failed = Some(error);
                 None
             }
@@ -720,17 +1345,19 @@ pub(super) fn x_scan_plan(
                     length,
                     db_gencode,
                     db_mask,
+                    x_own,
                 )
             }),
             XPrelimSubject::Nt(SubjectNt::Letters(letters)) => {
                 match super::x_subject_store::x_plan_store(letters, mask_lowercase) {
                     Some(store) => {
-                        super::x_subject_translate::x_packed_subject_plan(&store, db_gencode)
+                        super::x_subject_translate::x_packed_subject_plan(&store, db_gencode, x_own)
                     }
                     None => super::x_subject_translate::x_subject_plan(
                         letters,
                         db_gencode,
                         mask_lowercase,
+                        x_own,
                     ),
                 }
             }
@@ -749,7 +1376,7 @@ pub(super) fn x_scan_plan(
                         return super::x_subject_translate::x_packed_lean_plan(store, db_gencode);
                     }
                 }
-                super::x_subject_translate::x_packed_subject_plan(store, db_gencode)
+                super::x_subject_translate::x_packed_subject_plan(store, db_gencode, x_own)
             }
         }
     };
@@ -872,7 +1499,7 @@ pub(super) fn x_scan_unit_of<const CLAMP: bool>(
     // and the pairs are moved back (`x_pairs_at_chunk`) before `on_pairs` takes them.
     debug_assert_eq!(
         lead,
-        crate::algorithm::common::translated_chunks::scan_lead(&plan.subject.units[unit].2)
+        crate::algorithm::common::translated_chunks::scan_lead(plan.subject.units()[unit].ranges())
     );
     let lead_i32 = lead as i32;
     let mut on_pairs = |pairs: &mut [BlastOffsetPair]| {
@@ -888,7 +1515,7 @@ pub(super) fn x_scan_unit_of<const CLAMP: bool>(
     let lookup = match &plan.lookup {
         XPlanLookup::Aa(lookup) => lookup,
         XPlanLookup::Compressed(table) => {
-            let (_, _, ranges) = &plan.subject.units[unit];
+            let ranges = plan.subject.units()[unit].ranges();
             if pairs.len() < plan.pair_capacity {
                 pairs.resize(plan.pair_capacity, BlastOffsetPair::default());
             }
@@ -919,7 +1546,7 @@ pub(super) fn x_scan_unit_of<const CLAMP: bool>(
             return;
         }
     };
-    let (_, _, ranges) = &plan.subject.units[unit];
+    let ranges = plan.subject.units()[unit].ranges();
     //
     // EXPERIMENT (LOSAT_X_TBNSCANBYTE): the scan on presence bytes, for a table of tblastn's shape
     // (without AVX2 a sparse one); it writes up to X_SCAN_BYTE_SLACK entries after the capacity.

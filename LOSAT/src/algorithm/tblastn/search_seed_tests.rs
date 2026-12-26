@@ -7,6 +7,34 @@ use anyhow::bail;
 use std::collections::HashMap;
 use std::fs;
 
+/// Frame `frame` of `plan` and its index.
+fn x_frame_of(plan: &XSubjectPlan, frame: i8) -> (usize, XFrame) {
+    let index = plan.frames.iter().position(|f| f.frame == frame).unwrap();
+    (index, plan.frames[index])
+}
+
+/// `plan` with the units `calls` (index of the frame, chunk, scan ranges) in place of its own.
+fn x_with_units(
+    plan: &XSubjectPlan,
+    calls: &[(usize, TranslatedChunk, &[(i32, i32)])],
+) -> std::sync::Arc<XSubjectPlan> {
+    let mut buffers = XPlanBuffers {
+        residues: plan.buffers.residues.clone(),
+        long: plan.buffers.long.clone(),
+        ..XPlanBuffers::EMPTY
+    };
+    for &(frame, chunk, ranges) in calls {
+        buffers
+            .units
+            .push(XUnit::masked(frame, chunk, ranges.to_vec()));
+    }
+    std::sync::Arc::new(XSubjectPlan {
+        frames: XFrames::of(plan.frames[0].orig_len),
+        buffers,
+        own: false,
+    })
+}
+
 fn read_fasta(path: &str) -> Vec<(String, Vec<u8>)> {
     let text = fs::read_to_string(path).unwrap();
     let mut records: Vec<(String, Vec<u8>)> = Vec::new();
@@ -226,13 +254,8 @@ fn ncbi_preliminary_subject_frames_match_all_fixture_bytes() {
             .unwrap()
             .unwrap()
         });
-        let actual = plan
-            .subject
-            .frames
-            .iter()
-            .find(|f| f.frame == frame)
-            .unwrap();
-        let actual_hex: String = actual.aa_seq[1..actual.aa_seq.len() - 1]
+        let (index, actual) = x_frame_of(&plan.subject, frame);
+        let actual_hex: String = plan.subject.aa_seq(index)[1..=actual.aa_len]
             .iter()
             .map(|base| format!("{base:02x}"))
             .collect();
@@ -376,13 +399,12 @@ fn ncbi_ambiguity_spectrum_frames_and_candidates_match() {
     )
     .unwrap()
     .unwrap();
-    let actual_frames = &plan.subject.frames;
     let frame_trace = fs::read_to_string(format!("{root}ncbi_frame_trace.tsv")).unwrap();
     for line in frame_trace.lines().skip(1) {
         let f: Vec<_> = line.split('\t').collect();
         let frame: i8 = f[2].parse().unwrap();
-        let actual = actual_frames.iter().find(|x| x.frame == frame).unwrap();
-        let hex: String = actual.aa_seq[1..actual.aa_seq.len() - 1]
+        let (index, actual) = x_frame_of(&plan.subject, frame);
+        let hex: String = plan.subject.aa_seq(index)[1..=actual.aa_len]
             .iter()
             .map(|base| format!("{base:02x}"))
             .collect();
@@ -454,13 +476,8 @@ fn six_frame_translation_and_seed_coverage() {
         )
         .unwrap()
         .unwrap();
-        let frame = plan
-            .subject
-            .frames
-            .iter()
-            .find(|f| f.frame == expected_frame)
-            .unwrap();
-        let translated: String = frame.aa_seq[1..frame.aa_seq.len() - 1]
+        let (index, frame) = x_frame_of(&plan.subject, expected_frame);
+        let translated: String = plan.subject.aa_seq(index)[1..=frame.aa_len]
             .iter()
             .map(|&aa| ncbistdaa_to_ascii(aa))
             .collect();
@@ -1081,7 +1098,6 @@ fn x_test_subject(length: usize) -> Vec<u8> {
 fn x_subject_plan_is_made_and_charged_once_when_batches_race() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let subject = x_test_subject(9_000);
-    let code = GeneticCode::try_from_id(1).unwrap();
     let side = XSubjectSide::new(3, 1, false);
     let slot = side.slot(1, 1, false).unwrap();
     let builds = AtomicUsize::new(0);
@@ -1089,10 +1105,7 @@ fn x_subject_plan_is_made_and_charged_once_when_batches_race() {
         builds.fetch_add(1, Ordering::Relaxed);
         // Long enough for every thread to arrive while the first builds.
         std::thread::sleep(std::time::Duration::from_millis(50));
-        Ok(std::sync::Arc::new(XSubjectPlan {
-            frames: generate_frames(&subject, &code),
-            units: Vec::new(),
-        }))
+        crate::algorithm::tblastn::x_subject_translate::x_subject_plan(&subject, 1, false, false)
     };
     let threads = 8;
     let barrier = std::sync::Barrier::new(threads);
@@ -1175,7 +1188,7 @@ fn x_scan_plans_of_racing_batches_share_one_subject_plan() {
         assert!(std::sync::Arc::ptr_eq(&plans[0], plan));
     }
     assert_eq!(side.kept_bytes(), XSubjectSide::plan_bytes(&plans[0]));
-    assert!(!plans[0].units.is_empty());
+    assert!(!plans[0].units().is_empty());
 }
 
 // No NCBI counterpart: test of when the plan cache exists (XSubjectSide::for_batches); it does
@@ -1227,14 +1240,12 @@ fn x_subject_plans_are_kept_only_from_four_batches() {
     let (kept, read) = (scan(Some(&four)), scan(Some(&four)));
     assert!(std::sync::Arc::ptr_eq(&kept, &read));
     assert_eq!(four.kept_bytes(), XSubjectSide::plan_bytes(&kept));
-    // The kept plan is the plan a use makes for itself, in every field. For subject plans
-    // `aa_seq_nomask` is None and `seg_masks` is empty (and `mask_lowercase` is off here), so
-    // the comparison is trivial for those two; it covers the residues, lengths and units.
+    // The kept plan is the plan a use makes for itself, in every field.
     assert_eq!(
         crate::algorithm::tblastn::x_subject_translate::x_plan_fields_difference(&first, &kept),
         None
     );
-    assert!(!first.units.is_empty());
+    assert!(!first.units().is_empty());
 }
 
 // No NCBI counterpart: test of when LOSAT_X_TBNKEEPFEW keeps the plans; it does not change any
@@ -1362,14 +1373,14 @@ fn x_plan_bytes_of_a_length_are_the_bytes_of_its_plan() {
     for length in (1..=40).chain([1_000, 4_999, 100_003]) {
         let subject = x_test_subject(length);
         let bytes = XSubjectSide::plan_bytes_of(length);
-        let letters = x_subject_plan(&subject, 1, false).unwrap();
+        let letters = x_subject_plan(&subject, 1, false, false).unwrap();
         assert_eq!(
             XSubjectSide::plan_bytes(&letters),
             bytes,
             "{length} bases, letters"
         );
         let store = PackedNucleotide::from_subject_letters(&subject).expect("letters");
-        let packed = x_packed_subject_plan(&store, 1).unwrap();
+        let packed = x_packed_subject_plan(&store, 1, false).unwrap();
         assert_eq!(
             XSubjectSide::plan_bytes(&packed),
             bytes,
@@ -1451,14 +1462,14 @@ fn x_plans_the_side_does_not_keep_are_made_per_use_as_without_a_side() {
         assert!(!std::sync::Arc::ptr_eq(&first, &second));
         assert_eq!(side.kept_bytes(), 0);
         assert!(!side.keeps(side.slot(0, 1, false).unwrap(), length));
-        assert_eq!(first.frames[0].aa_seq.is_empty(), lean, "{length} bases");
+        assert_eq!(first.aa_seq(0).is_empty(), lean, "{length} bases");
         assert_eq!(x_plan_fields_difference(&first, &scan(None, store)), None);
         // The default limit keeps both: the plan has its residues and the next use reads it.
         let side = XSubjectSide::new(1, 1, false);
         assert!(!x_lean_subject(Some((&side, 0)), length, 1, false));
         let (kept, read) = (scan(Some(&side), store), scan(Some(&side), store));
         assert!(std::sync::Arc::ptr_eq(&kept, &read));
-        assert!(!kept.frames[0].aa_seq.is_empty());
+        assert!(!kept.aa_seq(0).is_empty());
         assert_eq!(side.kept_bytes(), XSubjectSide::plan_bytes(&kept));
         assert_eq!(side.kept_bytes(), XSubjectSide::plan_bytes_of(length));
     }
@@ -1514,8 +1525,9 @@ fn x_compressed_unit_pairs(plan: &XScanPlan) -> (Vec<(u32, u32)>, Vec<(u32, u32)
     let mut scanned = Vec::new();
     let mut expected = Vec::new();
     let mut pairs = Vec::new();
-    for (unit, (frame_index, chunk, ranges)) in plan.subject.units.iter().enumerate() {
-        let residues = &plan.subject.frames[*frame_index].aa_seq[1 + chunk.offset..];
+    for (unit, x_unit) in plan.subject.units().iter().enumerate() {
+        let ranges = x_unit.ranges();
+        let residues = &plan.subject.aa_seq(x_unit.frame)[1 + x_unit.chunk.offset..];
         x_scan_unit(plan, unit, residues, 0, &mut pairs, |filled| {
             scanned.extend(filled.iter().map(|pair| (pair.q_off, pair.s_off)));
         });
@@ -1813,20 +1825,20 @@ fn x_scan_unit_does_not_scan_a_raised_word_past_the_frame() {
         matches!(plan.lookup, XPlanLookup::Aa(_)),
         "the standard table"
     );
-    let frame = plan.subject.frames[0].clone();
+    let frame = plan.subject.frames[0];
     assert_eq!((frame.frame, frame.aa_len), (1, query.len()));
     let length = query.len() as i32;
     let chunk = TranslatedChunk::new(0, query.len());
-    plan.subject = std::sync::Arc::new(XSubjectPlan {
-        frames: vec![frame],
-        units: vec![
-            (0, chunk, vec![(length - 1, length)]),
-            (0, chunk, vec![(length - 2, length)]),
-            (0, chunk, vec![(0, length)]),
+    plan.subject = x_with_units(
+        &plan.subject,
+        &[
+            (0, chunk, &[(length - 1, length)]),
+            (0, chunk, &[(length - 2, length)]),
+            (0, chunk, &[(0, length)]),
         ],
-    });
+    );
     // The frame from the chunk's first residue to its closing NULLB, as a unit reads it.
-    let residues = &plan.subject.frames[0].aa_seq[1..];
+    let residues = &plan.subject.aa_seq(0)[1..];
     assert_eq!(residues.len(), query.len() + 1);
     let mut pairs = Vec::new();
     let calls: Vec<Vec<Vec<(u32, u32)>>> = (0..3)
@@ -1892,19 +1904,18 @@ fn x_scan_unit_of_one_hit_does_not_scan_a_unit_whose_first_range_is_short() {
     )
     .unwrap()
     .unwrap();
-    let frame = plan.subject.frames[0].clone();
     let length = query.len() as i32;
     let chunk = TranslatedChunk::new(0, query.len());
-    plan.subject = std::sync::Arc::new(XSubjectPlan {
-        frames: vec![frame],
-        units: vec![
+    plan.subject = x_with_units(
+        &plan.subject,
+        &[
             // A first range of two letters, then the rest.
-            (0, chunk, vec![(0, 2), (5, length)]),
+            (0, chunk, &[(0, 2), (5, length)]),
             // A first range of a word, then the rest.
-            (0, chunk, vec![(0, 3), (5, length)]),
+            (0, chunk, &[(0, 3), (5, length)]),
         ],
-    });
-    let residues = &plan.subject.frames[0].aa_seq[1..];
+    );
+    let residues = &plan.subject.aa_seq(0)[1..];
     let mut pairs = Vec::new();
     let mut scan = |unit: usize, one_hit: bool| {
         let mut words = Vec::new();
@@ -1978,32 +1989,31 @@ fn x_scan_unit_reads_a_range_before_its_chunk_at_the_chunk_s_offsets() {
         matches!(plan.lookup, XPlanLookup::Aa(_)),
         "the standard table"
     );
-    let frame = plan.subject.frames[0].clone();
     let length = query.len() as i32;
     // The frame's 30 letters scanned whole, and a chunk of its last 20 (from letter 10) with the
     // ranges that masks stored out of order give it.
     let whole = TranslatedChunk::new(0, query.len());
     let chunk = TranslatedChunk::new(10, 20);
-    plan.subject = std::sync::Arc::new(XSubjectPlan {
-        frames: vec![frame],
-        units: vec![
-            (0, whole, vec![(0, length)]),
-            (0, chunk, vec![(2, 6), (12, -4), (-10, 20)]),
-            (0, chunk, vec![(19, 19), (19, -6), (-8, 20)]),
+    plan.subject = x_with_units(
+        &plan.subject,
+        &[
+            (0, whole, &[(0, length)]),
+            (0, chunk, &[(2, 6), (12, -4), (-10, 20)]),
+            (0, chunk, &[(19, 19), (19, -6), (-8, 20)]),
         ],
-    });
+    );
     assert_eq!(
         plan.subject
-            .units
+            .units()
             .iter()
-            .map(|(_, _, ranges)| crate::algorithm::common::translated_chunks::scan_lead(ranges))
+            .map(|unit| crate::algorithm::common::translated_chunks::scan_lead(unit.ranges()))
             .collect::<Vec<_>>(),
         vec![0, 10, 8]
     );
-    let aa_seq = plan.subject.frames[0].aa_seq.clone();
+    let aa_seq = plan.subject.aa_seq(0);
     let mut pairs = Vec::new();
     let mut scan = |unit: usize, lead: usize| {
-        let offset = plan.subject.units[unit].1.offset;
+        let offset = plan.subject.units()[unit].chunk.offset;
         let mut words = Vec::new();
         x_scan_unit(
             &plan,
@@ -2036,4 +2046,425 @@ fn x_scan_unit_reads_a_range_before_its_chunk_at_the_chunk_s_offsets() {
     // (19, 19), raised to the word at the frame's last letter: none (it holds the NULLB after the
     // frame); (19, -6): none; (-8, 20): frame 2 to 27.
     assert_eq!(scan(2, 8), at_chunk(2..=27));
+}
+
+// No NCBI counterpart (LOSAT_X_TBNPAGES): the plan of `subject` (subject `oid` of `side`), for the
+// tests of the ring below.
+fn x_c5_plan(subject: &[u8], side: Option<(&XSubjectSide, usize)>) -> std::sync::Arc<XSubjectPlan> {
+    let query: &[u8] = b"MKVLAAGIVGLLLAQWERTYHHNDCFPSMKTAYIAKQRQISFVKSHFSRQ";
+    let lookup = std::sync::OnceLock::new();
+    x_scan_plan(
+        &[query],
+        SubjectNt::Letters(subject).into(),
+        1,
+        None,
+        13,
+        false,
+        ScoringMatrix::Blosum62,
+        3,
+        &lookup,
+        &Default::default(),
+        side,
+        None,
+    )
+    .unwrap()
+    .unwrap()
+    .subject
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775
+// NCBI makes a subject's plan in every batch; a plan read from a page, made again after its page
+// was evicted, or made per use when the shared limit is reached has every field of the plan made
+// without a store. Four batches go round more than 512 subjects at the same time, from different
+// subjects: they share pages near each other and evict pages 16 pages apart; their threads
+// acquire each subject's page, or read it as the search does, keeping the page of the previous one.
+// A kept plan's buffers are its own, of exactly its size: what the limit counts is what it holds.
+#[test]
+fn c5_ring_plans_equal_the_plans_without_a_store_with_four_batches_side_by_side() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let subjects = 3 * PAGE_COUNT * PAGE_SUBJECTS + 7;
+    let letters: Vec<Vec<u8>> = (0..subjects)
+        .map(|oid| x_test_subject(90 + (oid * 37) % 400))
+        .collect();
+    // The plans of about 200 of the subjects: reached.
+    let limit = 200 * XSubjectSide::plan_bytes_of(290);
+    for reader in [false, true] {
+        let ring = TranslationPages::ring(PAGE_COUNT, subjects, 1, false, limit);
+        let budget = ring.budget().unwrap();
+        let refused = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for batch in 0..4usize {
+                let (ring, letters, budget, refused) = (&ring, &letters, &budget, &refused);
+                scope.spawn(move || {
+                    for step in 0..subjects {
+                        let oid = (batch * 389 + step) % subjects;
+                        let page = if reader {
+                            ring.read(oid)
+                        } else {
+                            ring.acquire(oid)
+                        }
+                        .unwrap();
+                        let stored = x_c5_plan(&letters[oid], Some((&*page, oid)));
+                        let expected = x_c5_plan(&letters[oid], None);
+                        assert_eq!(
+                            super::super::x_subject_translate::x_plan_fields_difference(
+                                &stored, &expected
+                            ),
+                            None,
+                            "reader {reader}, oid {oid}"
+                        );
+                        let slot = page.slot(oid, 1, false).unwrap();
+                        if page.keeps(slot, letters[oid].len()) {
+                            let XPlanBuffers {
+                                residues,
+                                long,
+                                units,
+                            } = &stored.buffers;
+                            assert_eq!(
+                                residues.capacity() + long.iter().map(Vec::capacity).sum::<usize>(),
+                                XSubjectSide::plan_bytes_of(letters[oid].len())
+                            );
+                            assert_eq!(units.capacity(), units.len());
+                        } else {
+                            refused.fetch_add(1, Relaxed);
+                        }
+                        assert!(budget.load(Relaxed) <= limit);
+                        assert_eq!(page.length(oid, 1, false), Some(letters[oid].len()));
+                    }
+                    x_leave_page();
+                });
+            }
+        });
+        assert!(refused.load(Relaxed) > 0, "the limit must be reached");
+        assert_eq!(budget.load(Relaxed), ring.directory_kept_bytes());
+        drop(ring);
+        assert_eq!(budget.load(Relaxed), 0, "every page gives its bytes back");
+    }
+}
+
+// No NCBI counterpart (LOSAT_X_TBNPAGES): the pages of a ring reserve from one limit; a page that a
+// later one replaced keeps its bytes while a reader pins it and gives them back when the last one
+// drops it; a page acquired again starts empty (its lengths are read again).
+#[test]
+fn c5_ring_pages_share_the_limit_and_give_it_back_when_evicted() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let wrap = PAGE_COUNT * PAGE_SUBJECTS;
+    let each = XSubjectSide::plan_bytes_of(720);
+    let ring = TranslationPages::ring(PAGE_COUNT, 2 * wrap, 1, false, 40 * each);
+    let budget = ring.budget().unwrap();
+    let held: Vec<_> = (0..64).map(|oid| ring.acquire(oid).unwrap()).collect();
+    for (oid, page) in held.iter().enumerate() {
+        assert_eq!(page.keeps(page.slot(oid, 1, false).unwrap(), 720), oid < 40);
+    }
+    assert_eq!(budget.load(Relaxed), 40 * each);
+    let next = ring.acquire(wrap).unwrap();
+    assert!(next.slot(0, 1, false).is_none());
+    assert!(
+        !next.keeps(next.slot(wrap, 1, false).unwrap(), 720),
+        "the limit holds"
+    );
+    drop(held);
+    // Page 0 (32 plans) is gone; page 1 (8 plans) is still in its cell.
+    assert_eq!(budget.load(Relaxed), 8 * each);
+    assert!(next.keeps(next.slot(wrap + 1, 1, false).unwrap(), 720));
+    let again = ring.acquire(0).unwrap();
+    assert_eq!(again.length(0, 1, false), None);
+    assert!(again.keeps(again.slot(0, 1, false).unwrap(), 720));
+    assert_eq!(budget.load(Relaxed), 10 * each);
+    drop(next);
+    assert_eq!(budget.load(Relaxed), 9 * each);
+    assert!(ring.acquire(2 * wrap).is_none());
+    drop(again);
+    drop(ring);
+    assert_eq!(budget.load(Relaxed), 0);
+}
+
+// No NCBI counterpart (LOSAT_X_TBNPAGES): a search of no more than 512 subjects never evicts a
+// page, so the ring keeps the plans the whole store keeps (the same decisions in the same order,
+// the same kept bytes) and keeps every length it read.
+#[test]
+fn c5_ring_keeps_what_the_whole_store_keeps_within_512_subjects() {
+    let subjects = PAGE_COUNT * PAGE_SUBJECTS;
+    let length = |oid: usize| 60 + (oid * 7919) % 3_000;
+    let limit = 150 * XSubjectSide::plan_bytes_of(1_500);
+    let whole = TranslationPages::Whole(XSubjectSide::with_limit(subjects, 1, false, limit));
+    let ring = TranslationPages::ring(PAGE_COUNT, subjects, 1, false, limit);
+    let order: Vec<usize> = (0..subjects).chain((0..subjects).rev()).collect();
+    let mut kept = 0;
+    for &oid in &order {
+        let (w, r) = (whole.acquire(oid).unwrap(), ring.acquire(oid).unwrap());
+        let decided = w.keeps(w.slot(oid, 1, false).unwrap(), length(oid));
+        assert_eq!(
+            decided,
+            r.keeps(r.slot(oid, 1, false).unwrap(), length(oid))
+        );
+        kept += usize::from(decided);
+    }
+    assert!(
+        kept > 0 && kept < 2 * subjects,
+        "some plans kept, some refused"
+    );
+    assert_eq!(whole.directory_kept_bytes(), ring.directory_kept_bytes());
+    assert_eq!(
+        ring.budget()
+            .unwrap()
+            .load(std::sync::atomic::Ordering::Relaxed),
+        whole.directory_kept_bytes()
+    );
+    for oid in 0..subjects {
+        let page = ring.acquire(oid).unwrap();
+        assert_eq!(page.length(oid, 1, false), Some(length(oid)), "oid {oid}");
+    }
+    assert!(whole.acquire(subjects).is_none() && ring.acquire(subjects).is_none());
+}
+
+// No NCBI counterpart (LOSAT_X_TBNPAGES): the ring and the store of the whole search (`=0`) are
+// kept exactly where a search keeps a store (`LOSAT_X_TBNKEEPFEW=0` is `on` at four or more batches),
+// whatever the number of subjects (no rule of the ring's own), the ring with the search's limit and
+// the pages of `ring_pages`.
+#[test]
+fn c5_the_ring_is_kept_where_dev_keeps_a_store() {
+    let wrap = PAGE_COUNT * PAGE_SUBJECTS;
+    for (on, batches) in [(false, 7), (true, 3), (true, 4), (true, 29)] {
+        for subjects in [1, wrap, wrap + 1, 24_000] {
+            let every = subjects.div_ceil(PAGE_SUBJECTS);
+            let dev = XSubjectSide::for_batches(on, batches, subjects, 1, false).is_some();
+            for pages in [None, Some(PAGE_COUNT), Some(every)] {
+                let store =
+                    TranslationPages::for_batches_in(pages, on, batches, subjects, 1, false);
+                let what = format!("pages {pages:?} on {on} batches {batches} subjects {subjects}");
+                match store {
+                    None => assert!(!dev, "{what}"),
+                    Some(TranslationPages::Whole(side)) => {
+                        assert!(
+                            dev && pages.is_none() && side.slots.len() == subjects,
+                            "{what}"
+                        )
+                    }
+                    Some(TranslationPages::Ring {
+                        subjects: count,
+                        cells,
+                        limit,
+                        ..
+                    }) => assert!(
+                        dev && pages == Some(cells.len())
+                            && count == subjects
+                            && limit == XSubjectSide::KEEP_LIMIT,
+                        "{what}"
+                    ),
+                }
+            }
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:627-631
+// LOSAT_X_TBNPAGES: a genome of a few chromosomes and 1,863 short scaffolds (the fly genome's
+// sequences: more than 512 subjects) whose plans are no more than the threads could have in flight
+// keeps every plan the whole store keeps from one batch to the next (the chromosomes, on the first
+// page, are not made again in every batch); a search over that bound evicts.
+#[test]
+fn c5_the_ring_keeps_a_genome_of_many_scaffolds_between_batches() {
+    let chromosomes = [
+        23_513_712, 25_286_936, 28_110_227, 32_079_331, 1_348_131, 23_542_271, 3_667_352,
+    ];
+    let subjects = 1_870;
+    let length = |oid: usize| chromosomes.get(oid).copied().unwrap_or(1_000 + oid);
+    let total: usize = (0..subjects).map(length).sum();
+    let in_flight = |threads| XSubjectSide::kept_within_threads(32_079_331, total, threads);
+    assert!(in_flight(8) && !in_flight(4));
+    let whole = TranslationPages::Whole(XSubjectSide::new(subjects, 1, false));
+    let ring = |threads| {
+        let pages = TranslationPages::ring_pages(in_flight(threads), subjects, total);
+        TranslationPages::for_batches_in(Some(pages), true, 4, subjects, 1, false).unwrap()
+    };
+    let (kept, evicting) = (ring(8), ring(4));
+    let batch = |store: &TranslationPages| -> Vec<bool> {
+        (0..subjects)
+            .map(|oid| {
+                let page = store.acquire(oid).unwrap();
+                page.keeps(page.slot(oid, 1, false).unwrap(), length(oid))
+            })
+            .collect()
+    };
+    let decisions = batch(&whole);
+    assert!(
+        decisions[0] && decisions.contains(&false),
+        "the limit is reached"
+    );
+    assert_eq!(batch(&kept), decisions);
+    batch(&evicting);
+    assert_eq!(kept.directory_kept_bytes(), whole.directory_kept_bytes());
+    // At the start of the next batch the chromosomes' lengths and decisions are still there.
+    let known = |store: &TranslationPages, oid| store.acquire(oid).unwrap().length(oid, 1, false);
+    for oid in 0..chromosomes.len() {
+        assert_eq!(known(&kept, oid), Some(length(oid)), "oid {oid}");
+        assert_eq!(known(&evicting, oid), None, "oid {oid}");
+    }
+}
+
+// No NCBI counterpart (LOSAT_X_TBNPAGES): the pages of the ring. A ring of short subjects holds
+// `RING_BYTES` of plans; one of longer subjects has `PAGE_COUNT` pages; no ring has more pages
+// than its subjects fill, and one whose plans the threads have in flight has them all.
+#[test]
+fn c5_ring_pages_hold_the_ring_bytes_of_short_subjects() {
+    let pages = |in_flight, subjects: usize, length: usize| {
+        TranslationPages::ring_pages(in_flight, subjects, subjects * length)
+    };
+    let wrap = PAGE_COUNT * PAGE_SUBJECTS;
+    // What the pages of plans of `length` bases hold, their lists and records included.
+    let held = |pages: usize, length: usize| {
+        let plan = XSubjectSide::plan_bytes_of(length)
+            + size_of::<XSubjectPlan>()
+            + size_of::<XSubjectSlot>()
+            + 6 * size_of::<XUnit>();
+        (pages * PAGE_SUBJECTS * plan) as u64
+    };
+    for length in [30, 150, 600, 1_450, 4_000] {
+        let short = pages(false, 1_000_000, length);
+        assert!(short > PAGE_COUNT, "{length} bases: {short} pages");
+        // Two bytes per base are at most four above the residues of a plan.
+        let (below, above) = (held(short, length), held(short + 1, length + 2));
+        assert!(
+            below <= RING_BYTES && RING_BYTES < above,
+            "{length} bases: {short} pages hold {below} bytes, one more {above}"
+        );
+        // Fewer subjects than the ring could hold: a page for every 32 of them.
+        assert_eq!(pages(false, wrap + 1, length), PAGE_COUNT + 1);
+    }
+    for length in [8_192, 170_000] {
+        assert_eq!(pages(false, 24_000, length), PAGE_COUNT, "{length} bases");
+        assert_eq!(pages(true, 24_000, length), 750, "{length} bases");
+    }
+    for in_flight in [false, true] {
+        for length in [30, 100_000] {
+            assert_eq!(pages(in_flight, 0, length), 0);
+            assert_eq!(pages(in_flight, 1, length), 1);
+            assert_eq!(pages(in_flight, wrap, length), PAGE_COUNT);
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:246-264
+// The chunks of a frame around one chunk's length and of several chunks: each starts
+// `DBSEQ_CHUNK_OVERLAP` before the end of the one before, and the last ends the frame.
+#[test]
+fn c5_the_chunk_iterator_covers_a_frame_in_overlapping_chunks() {
+    use crate::core::subject_split::{DBSEQ_CHUNK_OVERLAP, MAX_DBSEQ_LEN};
+    assert_eq!(x_unmasked_chunks(0).count(), 0);
+    let step = MAX_DBSEQ_LEN - DBSEQ_CHUNK_OVERLAP;
+    for length in [
+        1,
+        2,
+        MAX_DBSEQ_LEN - 1,
+        MAX_DBSEQ_LEN,
+        MAX_DBSEQ_LEN + 1,
+        3 * MAX_DBSEQ_LEN + 5,
+        7 * MAX_DBSEQ_LEN,
+    ] {
+        let chunks: Vec<_> = x_unmasked_chunks(length)
+            .map(|chunk| (chunk.offset, chunk.length))
+            .collect();
+        let count = 1 + length.saturating_sub(MAX_DBSEQ_LEN).div_ceil(step);
+        let expected: Vec<_> = (0..count)
+            .map(|index| (index * step, MAX_DBSEQ_LEN.min(length - index * step)))
+            .collect();
+        assert_eq!(chunks, expected, "frame length {length}");
+    }
+}
+
+// No NCBI counterpart (LOSAT_X_TBNPAGES): a reader keeps the page of its previous subject while
+// its subjects are on it; when other batches replace that page in its cell, the reader keeps it
+// and makes the rest of its plans in it, each with every field of the plan made without a store,
+// while the cell holds another page; the page goes (and gives its bytes back) when the reader
+// leaves it, and a page of another ring is never read for this one.
+#[test]
+fn c5_a_reader_keeps_its_page_when_another_batch_evicts_it() {
+    use super::super::x_subject_translate::x_plan_fields_difference;
+    use std::sync::atomic::Ordering::Relaxed;
+    let wrap = PAGE_COUNT * PAGE_SUBJECTS;
+    let subjects = 2 * wrap;
+    let letters: Vec<Vec<u8>> = (0..subjects)
+        .map(|oid| x_test_subject(90 + (oid * 37) % 400))
+        .collect();
+    let ring = TranslationPages::ring(PAGE_COUNT, subjects, 1, false, XSubjectSide::KEEP_LIMIT);
+    let budget = ring.budget().unwrap();
+    x_leave_page();
+    // Reads subject `oid` as the search does: its plan, and the page it was read from.
+    let read = |pages: &TranslationPages, oid: usize| -> usize {
+        let page = pages.read(oid).unwrap();
+        assert!(matches!(page, XPage::Read(_)), "oid {oid}");
+        let made = x_c5_plan(&letters[oid], Some((&*page, oid)));
+        assert_eq!(
+            x_plan_fields_difference(&made, &x_c5_plan(&letters[oid], None)),
+            None,
+            "oid {oid}"
+        );
+        assert_eq!(page.length(oid, 1, false), Some(letters[oid].len()));
+        // The address of the page in the ring (the handle only derefs to it), compared, never
+        // turned back into a pointer.
+        let side: &XSubjectSide = &page;
+        std::ptr::from_ref(side).addr()
+    };
+    let first = read(&ring, 0);
+    for oid in 1..5 {
+        assert_eq!(read(&ring, oid), first, "oid {oid}: same page");
+    }
+    // Another batch puts page 16 in cell 0.
+    let evict = |page: usize| {
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| drop(ring.acquire(page * PAGE_SUBJECTS).unwrap()))
+                .join()
+                .unwrap();
+        });
+    };
+    evict(PAGE_COUNT);
+    for oid in 5..PAGE_SUBJECTS {
+        assert_eq!(read(&ring, oid), first, "oid {oid}: the reader's page");
+    }
+    // The plans made before the eviction are still read from the reader's page.
+    for oid in 0..5 {
+        assert_eq!(read(&ring, oid), first, "oid {oid}: kept plan");
+    }
+    let held = ring.read(1).unwrap().kept_bytes();
+    assert!(held > 0);
+    assert_eq!(budget.load(Relaxed), ring.directory_kept_bytes() + held);
+    // A batch that comes to page 0 while the reader pins it takes that page, with its plans, and
+    // puts it back in the cell: no plan is held twice. So does a batch after another eviction.
+    for _ in 0..2 {
+        let again = ring.acquire(3).unwrap();
+        assert_eq!(
+            std::ptr::from_ref::<XSubjectSide>(&again).addr(),
+            first,
+            "the reader's page 0 back in the cell"
+        );
+        assert_eq!(again.length(3, 1, false), Some(letters[3].len()));
+        drop(again);
+        assert_eq!(budget.load(Relaxed), held, "page 0 is counted once");
+        assert_eq!(ring.directory_kept_bytes(), held);
+        evict(PAGE_COUNT);
+    }
+    // Leaving the page drops it: its bytes go back.
+    let next = read(&ring, PAGE_SUBJECTS);
+    assert_ne!(next, first);
+    assert_eq!(budget.load(Relaxed), ring.directory_kept_bytes());
+    // No reader pins page 0 any more: it is made new, and starts empty.
+    assert_eq!(ring.acquire(3).unwrap().length(3, 1, false), None);
+    // A page of another ring is not read for this one; this ring's cell still gives its page.
+    let other_ring =
+        TranslationPages::ring(PAGE_COUNT, subjects, 1, false, XSubjectSide::KEEP_LIMIT);
+    let other = read(&other_ring, PAGE_SUBJECTS + 1);
+    assert_ne!(other, next, "another ring's page");
+    assert_eq!(read(&ring, PAGE_SUBJECTS + 2), next, "the cell's page");
+    x_leave_page();
+    drop(other_ring);
+    assert_eq!(budget.load(Relaxed), ring.directory_kept_bytes());
+    // The whole store has no pages: a reader reads it as `acquire` does.
+    let whole = TranslationPages::Whole(XSubjectSide::with_limit(4, 1, false, 1 << 20));
+    assert!(matches!(whole.read(3), Some(XPage::Whole(_))));
+    assert!(whole.read(4).is_none() && ring.read(subjects).is_none());
+    x_leave_page();
+    drop(ring);
+    assert_eq!(budget.load(Relaxed), 0, "every page gives its bytes back");
 }

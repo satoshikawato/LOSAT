@@ -12,16 +12,16 @@
 //! this module's tests as the reference).
 //!
 //! A packed subject (`LOSAT_X_TBNSTORE`, every `-db` sequence) is translated from its packed
-//! bytes (`x_packed_frames`), 32 codons of a phase at a time with AVX2 (`LOSAT_X_TBNXLATESIMD`,
+//! bytes (`x_packed_frames_with`), 32 codons of a phase at a time with AVX2 (`LOSAT_X_TBNXLATESIMD`,
 //! in the strict set: on unless it is `0`), 16 at a time with 128 bits where AVX2 does not run
 //! (`LOSAT_X_TBNXLATE128`: wasm32 simd128, and x86-64 with SSSE3 and SSE4.1; written in the form
 //! V8 compiles to the fewest instructions, `XW128`), elsewhere eight at a time from one word.
 //! With `LOSAT_X_STATS` set, `main` prints `[X_STATS] TBNXLATESIMD codons_vector= codons_scalar=`
 //! at exit, when a packed subject was translated.
 //!
-//! A long packed subject whose plan is made for its use alone (the search keeps no plan of it:
-//! fewer than four query batches, or a plan over the limit of kept plans, `XSubjectSide::keeps`)
-//! gets a plan without residues (`x_packed_lean_plan`;
+//! A long packed subject (a first frame of 1 MiB or more, `x_units_translate`) whose plan is made for its use
+//! alone (the search keeps no plan of it: fewer than four query batches, or a plan over the limit of
+//! kept plans, `XSubjectSide::keeps`) gets a plan without residues (`x_packed_lean_plan`;
 //! `LOSAT_X_TBNUNITXLATE`, in the strict set: on unless it is `0`): its frames have their lengths
 //! only, and each (frame, chunk) unit translates the residues it reads into a buffer the threads
 //! of a query batch share (`x_unit_residues`; `search_gapped::XUnitResiduesPool`, freed at the
@@ -30,13 +30,12 @@
 //! TBNXLATESIMD`). With `LOSAT_X_STATS` set, `main` prints `[X_STATS] TBNUNITXLATE plans= units=
 //! residues= buffers= freed=` when a plan without residues was made.
 
-use super::search_seed::XSubjectPlan;
+use super::search_seed::{XFrame, XFrames, XPlanBuffers, XSubjectPlan, XUnit};
 use crate::algorithm::common::translated_chunks::{
     translated_chunk_scan_ranges, translated_db_mask_chunks, TranslatedChunk,
 };
 use crate::algorithm::common::x_db_stream::x_frames_pooled;
 use crate::algorithm::tblastx::constants::SENTINEL_BYTE;
-use crate::algorithm::tblastx::translation::QueryFrame;
 use crate::core::blast_encoding::iupacna_to_ncbi4na;
 use crate::utils::genetic_code::GeneticCode;
 use crate::utils::matrix::aa_char_to_ncbistdaa;
@@ -252,59 +251,29 @@ fn x_codon_index(codon: &[u8]) -> usize {
 // subject and its reverse complement: frame `i + 1` holds the codons of `seq[i..]`, frame
 // `-(i + 1)` those of the reverse complement of `seq` from index `i`, which are the plus-strand triplets of
 // `seq[..len - i]` counted from its end.
-/// The frames `generate_frames` gives, made from ncbi2na values and the codon tables.
-fn x_generate_frames(ncbi2na: &[u8], tables: &XCodonTables) -> Vec<QueryFrame> {
-    let seq_len = ncbi2na.len();
-    let mut frames = Vec::with_capacity(6);
-    // Forward (Frames 1,2,3)
-    for i in 0..3 {
-        if i + 3 <= seq_len {
-            let codons = ncbi2na[i..].chunks_exact(3);
-            frames.push(x_frame(
-                (i as i8) + 1,
-                seq_len,
-                codons.len(),
-                codons.map(|codon| tables.forward[x_codon_index(codon)]),
-            ));
+/// The residues of the frames `generate_frames` gives, made from ncbi2na values and the codon
+/// tables into `parts`, the bytes of `frames` (`XPlanBuffers::parts`).
+fn x_generate_frames(
+    ncbi2na: &[u8],
+    tables: &XCodonTables,
+    frames: &XFrames,
+    parts: [&mut [u8]; 6],
+) {
+    for (frame, out) in frames.iter().zip(parts) {
+        let i = usize::from(frame.frame.unsigned_abs()) - 1;
+        out[0] = SENTINEL_BYTE;
+        out[frame.aa_len + 1] = SENTINEL_BYTE;
+        let out = &mut out[1..=frame.aa_len];
+        if frame.frame > 0 {
+            for (residue, codon) in out.iter_mut().zip(ncbi2na[i..].chunks_exact(3)) {
+                *residue = tables.forward[x_codon_index(codon)];
+            }
+        } else {
+            let codons = ncbi2na[..ncbi2na.len() - i].rchunks_exact(3);
+            for (residue, codon) in out.iter_mut().zip(codons) {
+                *residue = tables.reverse[x_codon_index(codon)];
+            }
         }
-    }
-    // Reverse (Frames -1,-2,-3)
-    for i in 0..3 {
-        if i + 3 <= seq_len {
-            let codons = ncbi2na[..seq_len - i].rchunks_exact(3);
-            frames.push(x_frame(
-                -((i as i8) + 1),
-                seq_len,
-                codons.len(),
-                codons.map(|codon| tables.reverse[x_codon_index(codon)]),
-            ));
-        }
-    }
-    frames
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:525-526,800-802
-// One translated frame: the sentinel, the residues, the sentinel, and the fields that
-// `generate_frames` gives a frame (`translate_sequence` for the bytes and the length).
-/// A frame of `aa_len` residues.
-#[inline(always)]
-fn x_frame(
-    frame: i8,
-    seq_len: usize,
-    aa_len: usize,
-    residues: impl Iterator<Item = u8>,
-) -> QueryFrame {
-    let mut aa_seq = Vec::with_capacity(aa_len + 2);
-    aa_seq.push(SENTINEL_BYTE);
-    aa_seq.extend(residues);
-    aa_seq.push(SENTINEL_BYTE);
-    QueryFrame {
-        frame,
-        aa_seq,
-        aa_seq_nomask: None,
-        aa_len,
-        orig_len: seq_len,
-        seg_masks: Vec::new(),
     }
 }
 
@@ -312,31 +281,40 @@ fn x_frame(
 // The subject plan as `x_scan_plan` makes it, with the frames from the tables. The chunks and
 // scan ranges of the frames come from the same function as there
 // (`translated_chunk_scan_ranges`), in the same order.
-/// The plan of one subject from the tables.
-fn x_table_plan(subject: &[u8], db_gencode: u8, mask_lowercase: bool) -> Result<XSubjectPlan> {
+/// The plan of one subject from the tables (`own`: made for one use, `x_plan_buffers`).
+fn x_table_plan(
+    subject: &[u8],
+    db_gencode: u8,
+    mask_lowercase: bool,
+    own: bool,
+) -> Result<XSubjectPlan> {
     let tables = x_codon_tables(db_gencode)?;
     let ncbi2na = x_subject_ncbi2na(subject)?;
-    let frames = x_generate_frames(&ncbi2na, tables);
-    let negative_first_length = frames
-        .iter()
-        .find(|frame| frame.frame == -1)
-        .map(|frame| frame.aa_len)
-        .unwrap_or(0);
-    let mut units = Vec::new();
-    for (index, frame) in frames.iter().enumerate() {
+    let frames = XFrames::of(subject.len());
+    // A long subject's frames have their own size, as every new one of this translation.
+    let mut buffers = x_plan_buffers(own, &frames, |length| vec![0; length]);
+    x_generate_frames(&ncbi2na, tables, &frames, buffers.parts(&frames));
+    if mask_lowercase && subject.iter().any(u8::is_ascii_lowercase) {
+        let negative_first_length = frames.negative_first_length();
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-500:
         // SUBJECT_SPLIT_NO_RANGE skips WordFinder for this chunk.
-        for (chunk, ranges) in translated_chunk_scan_ranges(
-            subject,
-            frame.frame,
-            frame.aa_len,
-            negative_first_length,
-            mask_lowercase,
-        )? {
-            units.push((index, chunk, ranges));
-        }
+        buffers.set_masked_units(&frames, |frame| {
+            translated_chunk_scan_ranges(
+                subject,
+                frame.frame,
+                frame.aa_len,
+                negative_first_length,
+                mask_lowercase,
+            )
+        })?;
+    } else {
+        buffers.set_unmasked_units(&frames);
     }
-    Ok(XSubjectPlan { frames, units })
+    Ok(XSubjectPlan {
+        frames,
+        buffers,
+        own,
+    })
 }
 
 // No NCBI counterpart: the comparison of two plans of one subject for the tests; it does not
@@ -347,60 +325,40 @@ pub(super) fn x_plan_fields_difference(
     tables: &XSubjectPlan,
     reference: &XSubjectPlan,
 ) -> Option<String> {
-    // Every field by name, so that a field added to a plan or to a frame has to be compared here.
-    let XSubjectPlan { frames, units } = tables;
+    // Every field by name, so that a field added to a plan has to be compared here. `own` says only
+    // where the buffers go.
     let XSubjectPlan {
-        frames: reference_frames,
-        units: reference_units,
-    } = reference;
-    if frames.len() != reference_frames.len() {
+        frames,
+        buffers:
+            XPlanBuffers {
+                residues: _,
+                long: _,
+                units,
+            },
+        own: _,
+    } = tables;
+    let theirs = &reference.buffers;
+    if **frames != *reference.frames {
         return Some(format!(
-            "{} frames for the reference's {}",
-            frames.len(),
-            reference_frames.len()
+            "frames {:?} for the reference's {:?}",
+            &**frames, &*reference.frames
         ));
     }
-    for (ours, theirs) in frames.iter().zip(reference_frames) {
-        let QueryFrame {
-            frame,
-            aa_seq,
-            aa_seq_nomask,
-            aa_len,
-            orig_len,
-            seg_masks,
-        } = ours;
-        let QueryFrame {
-            frame: reference_frame,
-            aa_seq: reference_aa_seq,
-            aa_seq_nomask: reference_aa_seq_nomask,
-            aa_len: reference_aa_len,
-            orig_len: reference_orig_len,
-            seg_masks: reference_seg_masks,
-        } = theirs;
-        if frame != reference_frame
-            || aa_len != reference_aa_len
-            || orig_len != reference_orig_len
-            || aa_seq_nomask != reference_aa_seq_nomask
-            || seg_masks != reference_seg_masks
-        {
-            return Some(format!(
-                "frame {frame} (length {aa_len}, subject length {orig_len}) for the reference's frame {reference_frame} (length {reference_aa_len}, subject length {reference_orig_len})"
-            ));
-        }
-        if aa_seq != reference_aa_seq {
-            let at = aa_seq
-                .iter()
-                .zip(reference_aa_seq)
+    for (index, frame) in frames.iter().enumerate() {
+        let (ours, theirs) = (tables.aa_seq(index), reference.aa_seq(index));
+        if ours != theirs {
+            let at = std::iter::zip(ours, theirs)
                 .position(|(ours, theirs)| ours != theirs)
-                .unwrap_or_else(|| aa_seq.len().min(reference_aa_seq.len()));
+                .unwrap_or_else(|| ours.len().min(theirs.len()));
             return Some(format!(
-                "frame {frame}: the translation differs at byte {at} (lengths {} and {})",
-                aa_seq.len(),
-                reference_aa_seq.len()
+                "the translation differs at byte {} (lengths {} and {}, {frame:?})",
+                frame.start + at,
+                ours.len(),
+                theirs.len(),
             ));
         }
     }
-    (units != reference_units).then(|| "the units of the frames differ".to_string())
+    (*units != theirs.units).then(|| "the units of the frames differ".to_string())
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775
@@ -410,14 +368,15 @@ pub(super) fn x_subject_plan(
     subject: &[u8],
     db_gencode: u8,
     mask_lowercase: bool,
+    own: bool,
 ) -> Result<Arc<XSubjectPlan>> {
-    x_table_plan(subject, db_gencode, mask_lowercase).map(Arc::new)
+    x_table_plan(subject, db_gencode, mask_lowercase, own).map(Arc::new)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1058,1063-1064
-// No NCBI counterpart for the size: NCBI holds the six frames of a subject in one buffer of
-// about two bytes per base, which glibc maps for a chromosome and unmaps when NCBI frees it.
-// Here each frame is an allocation of a third of a byte per base. glibc maps an allocation of
+// NCBI holds the six frames of a subject in one buffer of about two bytes per base, which glibc
+// maps for a chromosome and unmaps when NCBI frees it. Here a long subject's frames are an
+// allocation each, of a third of a byte per base (`X_JOINED_BYTES`). glibc maps an allocation of
 // at least its mmap threshold, but it raises the threshold to the size of each mapped block
 // that is freed (up to 32 MiB), so after the first chromosome the frames of the next ones
 // (13 to 26 MB each on the zebrafish genome) come from a thread's arena, and the freed frames
@@ -425,7 +384,7 @@ pub(super) fn x_subject_plan(
 // fixed threshold). A frame of at least `X_MAPPED_FRAME` bytes is given a capacity above that
 // ceiling, so that it is always mapped and returned when dropped; the pages beyond its length
 // are never touched and are not resident. Other allocators return large blocks on their own.
-/// EXPERIMENT (LOSAT_X_TBNSTORE): the frames from which a frame is mapped (Linux with glibc).
+/// EXPERIMENT (LOSAT_X_TBNSTORE): the bytes from which a frame is mapped (Linux with glibc).
 const X_MAPPED_FRAME: usize = 1 << 20;
 
 /// EXPERIMENT (LOSAT_X_TBNSTORE): the capacity of a frame of `length` bytes (see
@@ -440,96 +399,106 @@ fn x_frame_capacity(length: usize) -> usize {
     }
 }
 
-// No NCBI counterpart for the reuse (graduated 2026-10-27; the switch was
-// `LOSAT_X_TBNFRAMEREUSE`): a thread keeps the frames of a dropped subject plan (`x_reuse_frame`)
-// for the next plan it translates from a packed subject (`x_frame_buffer`).
-// No NCBI counterpart for the reuse: NCBI allocates a subject's translation buffer
-// (`BLAST_GetAllTranslations`) and frees it after the subject (blast_engine.c:627-631); here a
-// thread gives the frames of a dropped plan to its next plan. The residues written are the same.
-/// The largest frame capacity a thread keeps for its next
-/// plan, and how many frames it keeps (those of one plan). A thread holds at most 1.5 MiB so.
-const X_REUSED_FRAME: usize = 256 << 10;
-const X_REUSED_FRAMES: usize = 6;
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:627-631
+// NCBI allocates a subject's translation buffer (`BLAST_GetAllTranslations`) and frees it after
+// the subject. No NCBI counterpart for the reuse (graduated 2026-10-27; the switch was
+// `LOSAT_X_TBNFRAMEREUSE`): a thread gives the buffers of a dropped plan made for one use to its
+// next such plan. The values written are the same.
+/// The most bytes of residues that lie in one buffer (a subject of 786 kb), which a thread keeps
+/// for its next plan. A longer subject's frames have a buffer each, which fit the free space of the
+/// heap where one block of all six does not, and are freed with their plan.
+const X_JOINED_BYTES: usize = 1536 << 10;
 
 thread_local! {
-    /// The frames this thread keeps between subject plans.
-    static X_FRAMES: std::cell::RefCell<Vec<Vec<u8>>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The buffers this thread keeps between the subject plans it makes for one use.
+    static X_KEPT_BUFFERS: std::cell::Cell<XPlanBuffers> =
+        const { std::cell::Cell::new(XPlanBuffers::EMPTY) };
 }
 
-/// Frees the frames this thread keeps for its next plan, at the end of its loop over the chunks
+/// Frees the buffers this thread keeps for its next plan, at the end of its loop over the chunks
 /// of the subject flow (`x_oid_flow::x_loop_free`, LOSAT_X_TBNLOOPFREE).
 #[cfg(feature = "parallel")]
-pub(super) fn x_free_kept_frames() {
-    let _ = X_FRAMES.try_with(|frames| {
-        if let Ok(mut frames) = frames.try_borrow_mut() {
-            *frames = Vec::new();
-        }
-    });
+pub(super) fn x_free_kept_buffers() {
+    drop(X_KEPT_BUFFERS.try_with(std::cell::Cell::take));
 }
 
-/// The number of frames this thread keeps for its next plan.
+/// The capacity of the residue buffer this thread keeps for its next plan.
 #[cfg(test)]
-pub(super) fn x_kept_frames() -> usize {
-    X_FRAMES.with(|frames| frames.borrow().len())
+pub(super) fn x_kept_residues() -> usize {
+    let buffers = X_KEPT_BUFFERS.take();
+    let capacity = buffers.residues.capacity();
+    X_KEPT_BUFFERS.set(buffers);
+    capacity
 }
 
-/// A frame of `length` bytes with a sentinel at both ends,
-/// whose other bytes the caller writes, every one of them. A frame of at most
-/// `X_REUSED_FRAME` bytes is one this thread kept (`x_reuse_frame`), its bytes not cleared, which
-/// saves the allocation and the zero fill of a new one; otherwise a new zeroed frame of
-/// `x_frame_capacity`. While a `-db` stream is open, a frame of
-/// `X_MAPPED_FRAME` bytes or more is an idle buffer of `utils::x_mapped::X_BYTES` that touched at
-/// most twice its bytes, if it holds one (its pages resident), zeroed to `length`.
+/// The buffers of a plan of `frames`, whose bytes the caller writes, every one of them
+/// (`XPlanBuffers::parts`). A plan for one use (`own`) takes those this thread kept, their bytes not
+/// cleared; a plan a search keeps has new ones. Up to `X_JOINED_BYTES` the frames share one buffer,
+/// a new one of their own size as NCBI's `malloc` gives; beyond, each has its own, which
+/// `long_frame` gives for its length (`x_frame_buffer` for a packed subject's).
+fn x_plan_buffers(
+    own: bool,
+    frames: &XFrames,
+    long_frame: impl Fn(usize) -> Vec<u8>,
+) -> XPlanBuffers {
+    let mut buffers = if own {
+        X_KEPT_BUFFERS.take()
+    } else {
+        XPlanBuffers::EMPTY
+    };
+    let length = frames.residue_bytes();
+    let residues = &mut buffers.residues;
+    if length > X_JOINED_BYTES {
+        residues.clear();
+        let frames = frames.iter().map(|frame| long_frame(frame.aa_len + 2));
+        buffers.long.extend(frames);
+        return buffers;
+    }
+    if residues.capacity() < length {
+        // Grown in its place where the allocator can (glibc remaps a mapped block), to the length
+        // only. A block freed for a new one would raise glibc's threshold for mapped blocks and
+        // leave its room in the heap.
+        residues.clear();
+        residues.reserve_exact(length);
+    }
+    residues.resize(length, 0);
+    buffers
+}
+
+/// The buffer of a frame of `length` bytes of a long packed subject: a new one of `x_frame_capacity`.
+/// While a `-db` stream is open, a frame of `X_MAPPED_FRAME` bytes or more is an idle buffer of
+/// `utils::x_mapped::X_BYTES` that touched at most twice its bytes, if it holds one (its pages
+/// resident).
 fn x_frame_buffer(length: usize) -> Vec<u8> {
-    let kept = if length <= X_REUSED_FRAME {
-        X_FRAMES.with(|frames| frames.borrow_mut().pop())
-    } else if length >= X_MAPPED_FRAME && x_frames_pooled() {
+    let idle = if length >= X_MAPPED_FRAME && x_frames_pooled() {
         crate::utils::x_mapped::X_BYTES.x_take_near(length)
     } else {
         None
     };
-    let mut frame = match kept {
-        Some(mut frame) => {
-            if frame.len() >= length {
-                frame.truncate(length);
-            } else {
-                // Grown to the length only, so that it stays a frame the thread keeps.
-                frame.reserve_exact(length - frame.len());
-                frame.resize(length, 0);
-            }
-            frame
-        }
-        None => {
-            let mut frame = Vec::with_capacity(x_frame_capacity(length));
-            frame.resize(length, 0);
-            frame
-        }
-    };
-    frame[0] = SENTINEL_BYTE;
-    frame[length - 1] = SENTINEL_BYTE;
+    let mut frame = idle.unwrap_or_else(|| Vec::with_capacity(x_frame_capacity(length)));
+    frame.resize(length, 0);
     frame
 }
 
-/// Keeps `frame`, a frame of a dropped subject plan, for
-/// this thread's next `x_frame_buffer`, if its capacity is at most
-/// `X_REUSED_FRAME` and the thread keeps fewer than `X_REUSED_FRAMES`; drops it otherwise.
-/// While a `-db` stream is open, a frame of a capacity of
-/// `X_MAPPED_FRAME` bytes or more goes to `utils::x_mapped::X_BYTES` instead (which frees the idle
-/// buffers beyond its bound).
-pub(super) fn x_reuse_frame(mut frame: Vec<u8>) {
-    if frame.capacity() == 0 || frame.capacity() > X_REUSED_FRAME {
+/// Takes the buffers of a dropped plan: those of a plan for one use (`own`) stay with this thread
+/// for its next `x_plan_buffers`, but for a long subject's frames and a list of units of more than
+/// `X_JOINED_BYTES`. While a `-db` stream is open, frames of `X_MAPPED_FRAME` bytes or more go to
+/// `utils::x_mapped::X_BYTES` (which frees the idle buffers beyond its bound). The rest is freed.
+pub(super) fn x_drop_buffers(mut buffers: XPlanBuffers, own: bool) {
+    for mut frame in buffers.long.drain(..) {
         if frame.capacity() >= X_MAPPED_FRAME && x_frames_pooled() {
             crate::utils::x_mapped::X_BYTES.give(&mut frame);
         }
-        return;
     }
-    // A thread that is ending keeps nothing.
-    let _ = X_FRAMES.try_with(|frames| {
-        let mut frames = frames.borrow_mut();
-        if frames.len() < X_REUSED_FRAMES {
-            frames.push(frame);
+    if own {
+        // The scan ranges of masked units go now.
+        buffers.units.clear();
+        if buffers.units.capacity() * std::mem::size_of::<XUnit>() > X_JOINED_BYTES {
+            buffers.units = Vec::new();
         }
-    });
+        // A thread that is ending keeps nothing.
+        let _ = X_KEPT_BUFFERS.try_with(|kept| kept.set(buffers));
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1080-1090
@@ -540,25 +509,23 @@ pub(super) fn x_reuse_frame(mut frame: Vec<u8>) {
 // `seq[..length - i]` counted from its end). So the codons of one phase (`p % 3`) fill one plus
 // frame forward and one minus frame backward, and every residue is the one `x_generate_frames`
 // puts there.
-/// EXPERIMENT (LOSAT_X_TBNSTORE): `x_generate_frames` of a packed subject's codes, from its packed
-/// bytes (`PackedNucleotide::packed`) and its length `seq_len`.
-fn x_packed_frames(packed: &[u8], seq_len: usize, tables: &XCodonTables) -> Vec<QueryFrame> {
-    x_packed_frames_with(packed, seq_len, tables, x_xlate_simd())
-}
-
-/// EXPERIMENT (LOSAT_X_TBNSTORE / LOSAT_X_TBNXLATESIMD): [`x_packed_frames`], with the vector
-/// loop when `simd` (and the CPU has it).
+/// EXPERIMENT (LOSAT_X_TBNSTORE / LOSAT_X_TBNXLATESIMD): `x_generate_frames` of a packed subject's
+/// codes, from its packed bytes (`PackedNucleotide::packed`) and its length `seq_len`, with the
+/// vector loop when `simd` (and the CPU has it), into `parts`, the bytes of `frames`.
 fn x_packed_frames_with(
     packed: &[u8],
     seq_len: usize,
     tables: &XCodonTables,
     simd: bool,
-) -> Vec<QueryFrame> {
-    let frame_count = (0..3).filter(|&i| i + 3 <= seq_len).count();
+    frames: &XFrames,
+    mut parts: [&mut [u8]; 6],
+) {
+    for (frame, part) in frames.iter().zip(&mut parts) {
+        part[0] = SENTINEL_BYTE;
+        part[frame.aa_len + 1] = SENTINEL_BYTE;
+    }
     // x_phase_residues writes every residue (positions 1 to aa_len) of the frames.
-    let empty_frame = |i: usize| x_frame_buffer((seq_len - i) / 3 + 2);
-    let mut forward: Vec<Vec<u8>> = (0..frame_count).map(empty_frame).collect();
-    let mut reverse: Vec<Vec<u8>> = (0..frame_count).map(empty_frame).collect();
+    let (forward, reverse) = parts[..frames.len()].split_at_mut(frames.len() / 2);
     // codons read by the vector loop, and in all (for `[X_STATS] TBNXLATESIMD`)
     let (mut vector, mut all) = (0, 0);
     for (phase, plus) in forward.iter_mut().enumerate() {
@@ -573,18 +540,6 @@ fn x_packed_frames_with(
         PACKED_CODONS[0].fetch_add(vector as u64, Ordering::Relaxed);
         PACKED_CODONS[1].fetch_add((all - vector) as u64, Ordering::Relaxed);
     }
-    let frame = |frame: i8, aa_seq: Vec<u8>| QueryFrame {
-        frame,
-        aa_len: aa_seq.len() - 2,
-        aa_seq,
-        aa_seq_nomask: None,
-        orig_len: seq_len,
-        seg_masks: Vec::new(),
-    };
-    let mut frames = Vec::with_capacity(2 * frame_count);
-    frames.extend((1..).zip(forward).map(|(i, aa_seq)| frame(i, aa_seq)));
-    frames.extend((1..).zip(reverse).map(|(i, aa_seq)| frame(-i, aa_seq)));
-    frames
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:544-553
@@ -876,8 +831,9 @@ unsafe fn x_phase_residues_avx2(
 fn x_packed_plan(
     store: &crate::sequence::packed_subject::PackedNucleotide,
     db_gencode: u8,
+    own: bool,
 ) -> Result<XSubjectPlan> {
-    x_bytes_plan(store.packed(), store.len(), db_gencode, None)
+    x_bytes_plan(store.packed(), store.len(), db_gencode, None, own)
 }
 
 /// The database masking of a subject's plan (`-db_soft_mask`, `-db_hard_mask`; series NP, M4b
@@ -894,47 +850,50 @@ pub(super) struct XDbMaskRanges<'r> {
 // strand, and each frame's chunks and scan ranges follow from them as for a protein subject
 // (`translated_db_mask_chunks`).
 /// EXPERIMENT (LOSAT_X_TBNSTORE): [`x_packed_plan`] of a subject's packed bytes and length, with
-/// the units of its database masking `db_mask` (`None`: a search without the options).
+/// the units of its database masking `db_mask` (`None`: a search without the options); `own`: made
+/// for one use (`x_plan_buffers`).
 fn x_bytes_plan(
     packed: &[u8],
     length: usize,
     db_gencode: u8,
     db_mask: Option<XDbMaskRanges<'_>>,
+    own: bool,
 ) -> Result<XSubjectPlan> {
     let tables = x_codon_tables(db_gencode)?;
-    let frames = x_packed_frames(packed, length, tables);
-    let negative_first_length = frames
-        .iter()
-        .find(|frame| frame.frame == -1)
-        .map(|frame| frame.aa_len)
-        .unwrap_or(0);
-    let mut units = Vec::new();
-    let mut split = crate::core::subject_split::HardSplitState::default();
-    for (index, frame) in frames.iter().enumerate() {
-        // Without lowercase masking the ranges read no letter of the subject.
-        let calls = match db_mask {
-            None => translated_chunk_scan_ranges(
-                &[],
-                frame.frame,
-                frame.aa_len,
-                negative_first_length,
-                false,
-            )?,
-            Some(mask) => translated_db_mask_chunks(
-                mask.ranges,
-                mask.hard,
-                frame.frame,
-                frame.aa_len,
-                negative_first_length,
-                &mut split,
-            )?,
-        };
-        for (chunk, ranges) in calls {
-            units.push((index, chunk, ranges));
+    let frames = XFrames::of(length);
+    let mut buffers = x_plan_buffers(own, &frames, x_frame_buffer);
+    x_packed_frames_with(
+        packed,
+        length,
+        tables,
+        x_xlate_simd(),
+        &frames,
+        buffers.parts(&frames),
+    );
+    match db_mask {
+        // Without lowercase masking the units read no letter of the subject.
+        None => buffers.set_unmasked_units(&frames),
+        Some(mask) => {
+            let negative_first_length = frames.negative_first_length();
+            let mut split = crate::core::subject_split::HardSplitState::default();
+            buffers.set_masked_units(&frames, |frame| {
+                translated_db_mask_chunks(
+                    mask.ranges,
+                    mask.hard,
+                    frame.frame,
+                    frame.aa_len,
+                    negative_first_length,
+                    &mut split,
+                )
+            })?;
         }
     }
     super::x_subject_store::x_count_packed_plan();
-    Ok(XSubjectPlan { frames, units })
+    Ok(XSubjectPlan {
+        frames,
+        buffers,
+        own,
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775
@@ -943,8 +902,9 @@ fn x_bytes_plan(
 pub(super) fn x_packed_subject_plan(
     store: &crate::sequence::packed_subject::PackedNucleotide,
     db_gencode: u8,
+    own: bool,
 ) -> Result<Arc<XSubjectPlan>> {
-    x_packed_plan(store, db_gencode).map(Arc::new)
+    x_packed_plan(store, db_gencode, own).map(Arc::new)
 }
 
 /// [`x_packed_subject_plan`] of a database sequence's packed
@@ -955,8 +915,9 @@ pub(super) fn x_packed_bytes_plan(
     length: usize,
     db_gencode: u8,
     db_mask: Option<XDbMaskRanges<'_>>,
+    own: bool,
 ) -> Result<Arc<XSubjectPlan>> {
-    x_bytes_plan(packed, length, db_gencode, db_mask).map(Arc::new)
+    x_bytes_plan(packed, length, db_gencode, db_mask, own).map(Arc::new)
 }
 
 // No NCBI counterpart: reads LOSAT_X_TBNUNITXLATE once; it does not change any value NCBI
@@ -988,54 +949,29 @@ pub(super) fn x_units_translate(length: usize) -> bool {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775,805-812
 // The frames and units of `x_packed_plan`, without residues: a frame's length is that of the
-// frame `x_packed_frames` makes, `(length - i) / 3` for frames `i + 1` and `-(i + 1)`, and the
+// frame `x_packed_frames_with` makes, `(length - i) / 3` for frames `i + 1` and `-(i + 1)`, and the
 // units follow from the lengths alone (no lowercase masking).
 /// EXPERIMENT (LOSAT_X_TBNUNITXLATE): the plan of one packed subject whose frames have an empty
-/// `aa_seq`; each unit makes its residues with `x_unit_residues`.
+/// `XSubjectPlan::aa_seq`; each unit makes its residues with `x_unit_residues`.
 pub(super) fn x_packed_lean_plan(
     store: &crate::sequence::packed_subject::PackedNucleotide,
     db_gencode: u8,
 ) -> Result<Arc<XSubjectPlan>> {
     // An unknown genetic code is refused here, as by x_packed_plan.
     x_codon_tables(db_gencode)?;
-    let seq_len = store.len();
-    let mut frames = Vec::with_capacity(6);
-    for sign in [1i8, -1] {
-        for i in 0..3usize {
-            if i + 3 <= seq_len {
-                frames.push(QueryFrame {
-                    frame: sign * (i as i8 + 1),
-                    aa_seq: Vec::new(),
-                    aa_seq_nomask: None,
-                    aa_len: (seq_len - i) / 3,
-                    orig_len: seq_len,
-                    seg_masks: Vec::new(),
-                });
-            }
-        }
-    }
-    let negative_first_length = frames
-        .iter()
-        .find(|frame| frame.frame == -1)
-        .map(|frame| frame.aa_len)
-        .unwrap_or(0);
-    let mut units = Vec::new();
-    for (index, frame) in frames.iter().enumerate() {
-        for (chunk, ranges) in translated_chunk_scan_ranges(
-            &[],
-            frame.frame,
-            frame.aa_len,
-            negative_first_length,
-            false,
-        )? {
-            units.push((index, chunk, ranges));
-        }
-    }
+    let frames = XFrames::of(store.len());
+    // Made for one use always (`x_units_translate`): the thread's list, no residues.
+    let mut buffers = x_plan_buffers(true, &XFrames::default(), x_frame_buffer);
+    buffers.set_unmasked_units(&frames);
     super::x_subject_store::x_count_packed_plan();
     if x_stats() {
         UNIT_RESIDUES[0].fetch_add(1, Ordering::Relaxed);
     }
-    Ok(Arc::new(XSubjectPlan { frames, units }))
+    Ok(Arc::new(XSubjectPlan {
+        frames,
+        buffers,
+        own: true,
+    }))
 }
 
 // No NCBI counterpart for the margin: NCBI's scan reads the letters of its chunk
@@ -1074,7 +1010,7 @@ pub(super) fn x_count_unit_buffers(made: u64, freed: u64) {
 pub(super) fn x_unit_residues(
     store: &crate::sequence::packed_subject::PackedNucleotide,
     db_gencode: u8,
-    frame: &QueryFrame,
+    frame: &XFrame,
     chunk: TranslatedChunk,
     buffer: &mut Vec<u8>,
 ) -> Result<std::ops::Range<usize>> {
@@ -1100,8 +1036,8 @@ pub(super) fn x_unit_residues(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1080-1090 (see
-// `x_packed_frames`)
-// The residues at positions `from..to` of the `aa_seq` that `x_packed_frames` makes for frame
+// `x_packed_frames_with`)
+// The residues at positions `from..to` of the `aa_seq` that `x_packed_frames_with` makes for frame
 // `frame`: residue `i` of plus frame `r + 1` is the codon at base `r + 3 * i`; residue `i` of
 // minus frame `-(r + 1)` is codon `aa_len - 1 - i` of the phase `p` with `(length - p) % 3 == r`,
 // read from the reverse table. The codons are read from the packed bytes that start with the one

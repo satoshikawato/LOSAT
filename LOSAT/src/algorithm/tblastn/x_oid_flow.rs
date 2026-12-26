@@ -90,7 +90,7 @@ pub(super) fn x_loop_free_on() -> bool {
 /// when its loop over the subjects ends, and its caller then the gapped alignment memory; a
 /// subject's translation is freed after the subject (blast_engine.c:627-631). Here a thread's loop
 /// over the chunks of the flow (or the owner's reduction) ends: the buffers the thread kept from
-/// one subject to the next go then (`search_gapped::XUnitBuffers`, the frames kept for the next
+/// one subject to the next go then (`search_gapped::XUnitBuffers`, the buffers kept for the next
 /// plan of `x_subject_translate`, the letter buffer of `x_subject_store`). Kept, they stayed in
 /// the thread's heap through the query batch's redo or traceback, under its blocks, until the next
 /// batch's loop. A thread that searches a subject after it makes new ones, as for its first
@@ -106,7 +106,7 @@ pub(super) fn x_loop_free() {
         return;
     }
     super::search_gapped::x_free_unit_buffers();
-    super::x_subject_translate::x_free_kept_frames();
+    super::x_subject_translate::x_free_kept_buffers();
     super::x_subject_store::x_free_letters();
 }
 
@@ -324,6 +324,8 @@ impl<T: Send> XOidFlow<T> {
         loop {
             if state.closed || state.failed || state.next >= self.chunks.len() {
                 drop(state);
+                // LOSAT_X_TBNPAGES: the page this thread kept from its last subject.
+                super::search_seed::x_leave_page();
                 x_loop_free();
                 return;
             }

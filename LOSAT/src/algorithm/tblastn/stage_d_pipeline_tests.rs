@@ -3704,14 +3704,15 @@ fn a_panicking_redo_match_propagates_and_the_pool_stays_usable() {
 // LOSAT_X_TBNLOOPFREE on whole searches, the rule as it stands: the owner of the flow (two
 // threads, several subjects: the thread that calls the search inside the pool reduces the chunks
 // and is the owner) frees what it kept between subjects when its loop ends, and the serial loop
-// (one thread) keeps it (#2083 measured freeing there and kept the rule). A frame kept before the
-// search stands for what the thread keeps: after the flow it is gone (kept with `=0`), after the
-// serial loop the thread keeps frames whatever the switch says. 40 subjects of 300 bases: a chunk
+// (one thread) keeps it (#2083 measured freeing there and kept the rule). A buffer kept before
+// the search stands for what the thread keeps: after the flow it is gone (kept with `=0`), after the
+// serial loop the thread keeps buffers whatever the switch says. 40 subjects of 300 bases: a chunk
 // of the flow at two threads may hold 376 bases (one subject), so no subject runs its units on
-// the pool and each plan gives its frames back on the thread that made it.
+// the pool and each plan gives its buffers back on the thread that made it.
 #[test]
 fn the_flow_frees_what_its_loop_kept_and_the_serial_loop_keeps_it() {
-    use crate::algorithm::tblastn::x_subject_translate::{x_kept_frames, x_reuse_frame};
+    use crate::algorithm::tblastn::search_seed::XPlanBuffers;
+    use crate::algorithm::tblastn::x_subject_translate::{x_drop_buffers, x_kept_residues};
     let queries = vec![b"MKVLAAGIVGLLLAQWERTYHHNDCFPSMKTAYIAKQRQISFVKSHFSRQ".to_vec()];
     let subjects: Vec<Vec<u8>> = (0..40usize)
         .map(|n| {
@@ -3744,8 +3745,14 @@ fn the_flow_frees_what_its_loop_kept_and_the_serial_loop_keeps_it() {
     // The serial loop: one thread.
     std::thread::scope(|scope| {
         scope.spawn(|| {
-            x_reuse_frame(vec![0; 64]);
-            assert_eq!(x_kept_frames(), 1);
+            x_drop_buffers(
+                XPlanBuffers {
+                    residues: vec![0; 64],
+                    ..XPlanBuffers::EMPTY
+                },
+                true,
+            );
+            assert_eq!(x_kept_residues(), 64);
             run_local_for_report(
                 &queries,
                 &slices,
@@ -3755,15 +3762,21 @@ fn the_flow_frees_what_its_loop_kept_and_the_serial_loop_keeps_it() {
                 LocalStageDScoring::default(),
             )
             .unwrap();
-            assert!(x_kept_frames() > 0, "the serial loop keeps its frames");
+            assert!(x_kept_residues() > 0, "the serial loop keeps its buffers");
         });
     });
     // The owner of the flow: two threads.
     #[cfg(feature = "parallel")]
     crate::utils::threading::with_search_pool(2, "tblastn", |pool| {
         pool.install(|| {
-            x_reuse_frame(vec![0; 64]);
-            assert_eq!(x_kept_frames(), 1);
+            x_drop_buffers(
+                XPlanBuffers {
+                    residues: vec![0; 64],
+                    ..XPlanBuffers::EMPTY
+                },
+                true,
+            );
+            assert_eq!(x_kept_residues(), 64);
             x_run_local_for_report_in_pool(
                 &queries,
                 SubjectLetters::Records(&slices),
@@ -3774,7 +3787,7 @@ fn the_flow_frees_what_its_loop_kept_and_the_serial_loop_keeps_it() {
                 pool,
             )?;
             assert_eq!(
-                x_kept_frames() == 0,
+                x_kept_residues() == 0,
                 super::super::x_oid_flow::x_loop_free_on(),
                 "the flow's owner"
             );

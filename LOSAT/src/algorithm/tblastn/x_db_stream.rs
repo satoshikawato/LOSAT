@@ -35,7 +35,7 @@
 //!   `search_gapped::x_preliminary_protein_hsps_by_unit`).
 //! - While a stream is open (`x_frames_pooled`), the frames of 1 MiB or more of a dropped subject
 //!   plan go to `X_BYTES` and the next frames and long reads take them with their pages resident
-//!   (`x_subject_translate::x_frame_buffer`, `x_reuse_frame`), as BLASTN's database reads do. The
+//!   (`x_subject_translate::x_frame_buffer`, `x_drop_buffers`), as BLASTN's database reads do. The
 //!   frames go idle when their subject is searched, after the peak of the preliminary search, so
 //!   the composition redo and the reports read their sequences into them, and at one thread each
 //!   chromosome's frames are those of the one before (C. elegans genome: 6 chromosomes of 13.8 to

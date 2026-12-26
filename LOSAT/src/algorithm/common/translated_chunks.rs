@@ -68,20 +68,30 @@ impl TranslatedChunk {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:246-264:
 // Advance through overlapping subject chunks via `s_GetNextSubjectChunk` until the full range ends.
-pub(crate) fn unmasked_translated_chunks(frame_length: usize) -> Vec<TranslatedChunk> {
+/// The chunks of a frame of `frame_length` residues in NCBI's order: the one chunk schedule
+/// (`unmasked_translated_chunks` lists it).
+pub(crate) fn x_unmasked_chunks(
+    frame_length: usize,
+) -> impl Iterator<Item = TranslatedChunk> + Clone {
     use crate::core::subject_split::{DBSEQ_CHUNK_OVERLAP, MAX_DBSEQ_LEN};
-    let mut chunks = Vec::new();
-    let mut offset = 0;
-    while offset < frame_length {
-        if offset + MAX_DBSEQ_LEN < frame_length {
-            chunks.push(TranslatedChunk::new(offset, MAX_DBSEQ_LEN));
-            offset += MAX_DBSEQ_LEN - DBSEQ_CHUNK_OVERLAP;
+    let mut offset = Some(0usize);
+    std::iter::from_fn(move || {
+        let at = offset.filter(|&at| at < frame_length)?;
+        if at + MAX_DBSEQ_LEN < frame_length {
+            offset = Some(at + MAX_DBSEQ_LEN - DBSEQ_CHUNK_OVERLAP);
+            Some(TranslatedChunk::new(at, MAX_DBSEQ_LEN))
         } else {
-            chunks.push(TranslatedChunk::new(offset, frame_length - offset));
-            break;
+            offset = None;
+            Some(TranslatedChunk::new(at, frame_length - at))
         }
-    }
-    chunks
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:246-264 (cited at
+// `x_unmasked_chunks`)
+/// The chunks of `x_unmasked_chunks`, as a list.
+pub(crate) fn unmasked_translated_chunks(frame_length: usize) -> Vec<TranslatedChunk> {
+    x_unmasked_chunks(frame_length).collect()
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:813-826

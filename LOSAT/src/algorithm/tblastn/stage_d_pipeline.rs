@@ -708,7 +708,9 @@ fn x_own_pool_threads(threads: usize, pools: usize, index: usize) -> usize {
 /// them in the order of `ranges`. One search pool serves every
 /// batch instead of one pool per batch; with four or more batches the
 /// subject plans (translations, masks) are made once for the search and shared through the
-/// pool (a search of fewer batches keeps none, `XSubjectSide::KEEP_FROM_BATCHES`, and with
+/// pool (EXPERIMENT, LOSAT_X_TBNPAGES: kept in a ring of pages of consecutive subjects,
+/// `TranslationPages`, for the whole search only where every page has a cell; a search of fewer
+/// batches keeps none, `XSubjectSide::KEEP_FROM_BATCHES`, and with
 /// `LOSAT_X_TBNKEEPFEW` nor does one that searches its batches one after another and whose
 /// plans exceed what its threads have in flight, `XSubjectSide::kept_within_threads`,
 /// `x_searched_side_by_side`); with four or more batches, plans that would fit, and at least
@@ -743,16 +745,18 @@ pub(super) fn x_search_batches<'p>(
     // is decided by the number of batches, whether or not the plans are kept.
     #[cfg(feature = "parallel")]
     let x_ssided_layout = ranges.len() >= super::search_seed::XSubjectSide::KEEP_FROM_BATCHES;
+    // Whether the plans hold no more than the threads could have in flight (four or more batches).
+    let x_in_flight = ranges.len() >= super::search_seed::XSubjectSide::KEEP_FROM_BATCHES && {
+        let (longest, _) = subjects.longest_and_total();
+        super::search_seed::XSubjectSide::kept_within_threads(
+            longest,
+            subjects.total_bases(),
+            threads,
+        )
+    };
     let x_keep = ranges.len() < super::search_seed::XSubjectSide::KEEP_FROM_BATCHES
         || !super::search_seed::XSubjectSide::keep_few()
-        || {
-            let (longest, _) = subjects.longest_and_total();
-            super::search_seed::XSubjectSide::kept_within_threads(
-                longest,
-                subjects.total_bases(),
-                threads,
-            )
-        }
+        || x_in_flight
         || x_searched_side_by_side(subjects, ranges.len(), threads);
     // The plans are dropped (the switch's own path) or kept as before.
     if ranges.len() >= super::search_seed::XSubjectSide::KEEP_FROM_BATCHES
@@ -760,10 +764,14 @@ pub(super) fn x_search_batches<'p>(
     {
         crate::utils::xreach::x_reach!("LOSAT_X_TBNKEEPFEW", !x_keep);
     }
-    let x_subject_side = super::search_seed::XSubjectSide::for_batches(
+    // The store (EXPERIMENT, LOSAT_X_TBNPAGES: a ring of pages; `=0` the store of the whole
+    // search) exactly where XSubjectSide::for_batches gives one.
+    let x_subject_side = super::search_seed::TranslationPages::for_batches(
         x_keep,
+        x_in_flight,
         ranges.len(),
         subjects.count(),
+        subjects.total_bases(),
         first.genetic_code,
         first.mask_lowercase,
     );
@@ -1892,8 +1900,8 @@ fn run_local_search_with_redo<R: MatchRedo>(
     let log_k = gapped.k.glibc_ln();
     let scaled_by_context = vec![scaled; queries.len()];
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:411-427;
-    // core/blast_parameters.c:1245-1253: postredo link, when enabled, uses
-    // the updated zero small-gap cutoff; direct E-value uses raw subject length.
+    // core/blast_parameters.c:607-608,781-783: postredo link, when enabled, uses the zero small-gap
+    // cutoff of new parameters (calloc, not updated); direct E-value uses raw subject length.
     let mut post_link = link;
     if let Some(link) = post_link.as_mut() {
         link.cutoff_small_gap = 0;
@@ -3907,13 +3915,23 @@ fn run_preliminary_subjects_into(
     // attached to the pool; `subjects` is its subject list.
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775
     // The subject plans (translations) attached to the pool by the owner of the search
-    // (`XSubjectSide`); a reuse of the translation NCBI makes for each subject.
-    let x_subject_side = pool.and_then(|pool| pool.x_ext::<super::search_seed::XSubjectSide>());
+    // (`XSubjectSide`, or EXPERIMENT, LOSAT_X_TBNPAGES, a ring of its pages); a reuse of the
+    // translation NCBI makes for each subject.
+    let x_pages = pool.and_then(|pool| pool.x_ext::<super::search_seed::TranslationPages>());
+    // LOSAT_X_TBNPAGES: the page this thread kept from the last subject of the batch goes when the
+    // batch's loop over its subjects ends (a thread of the flow drops its own at the end of its
+    // loop, `XOidFlow::work`).
+    let _x_leave_page = super::search_seed::XLeavePage;
     // No NCBI counterpart: x_oid is only the index of the subject among the shared subject plans;
     // it does not change any value NCBI computes.
     let subject_core = |x_oid: usize,
                         subject: XSearchSubject<'_>|
      -> Result<(Vec<(usize, GappedHsp)>, LinkedHspList)> {
+        // The store of this subject, pinned through its length, plan decision, translation and
+        // scan (LOSAT_X_TBNPAGES: a page another batch evicts meanwhile stays valid for this one;
+        // the page of the thread's previous subject while this one is on it).
+        let x_page = x_pages.and_then(|pages| pages.read(x_oid));
+        let x_subject_side = x_page.as_deref();
         // A `-db` sequence's length (the linking's and the E-values' subject length below, and
         // the plan's): the one an earlier batch gave its kept plan (`XSubjectSide::length`, not
         // read again), else read where the sequence is read (`XDbStream::length`: a short one's
@@ -4194,7 +4212,10 @@ fn run_preliminary_subjects_into(
                 let _close = super::x_oid_flow::XCloseOnDrop(flow);
                 reduce_subjects()
             });
-            // LOSAT_X_TBNLOOPFREE: the owner's loop has ended too.
+            // LOSAT_X_TBNLOOPFREE: the owner's loop has ended too (LOSAT_X_TBNPAGES: first the
+            // page it kept from its last subject, on this thread, as `XOidFlow::work` does, not at
+            // the end of the search's traceback).
+            super::search_seed::x_leave_page();
             super::x_oid_flow::x_loop_free();
             reduced
         })?,

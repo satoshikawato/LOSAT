@@ -1046,10 +1046,10 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// Whether a `-db` stream is open in the process: then TBLASTN's large frames of a dropped subject
-/// plan go to `utils::x_mapped::X_BYTES`, from which the next frames and reads take them
-/// (`tblastn/x_db_stream.rs`). A `-subject` search that runs at the same time (library use) pools
-/// its frames too; a frame taken from the pool is zero-filled before it is written, so no report
+/// Whether a `-db` stream is open in the process: then the residues of a dropped TBLASTN subject
+/// plan, when large, go to `utils::x_mapped::X_BYTES`, from which the next plans and reads take
+/// them (`tblastn/x_db_stream.rs`). A `-subject` search that runs at the same time (library use)
+/// pools its residues too; every residue of a buffer taken from the pool is written, so no report
 /// changes. No NCBI counterpart: only where the buffers go.
 pub(crate) fn x_frames_pooled() -> bool {
     X_OPEN_STREAMS.load(Ordering::Relaxed) > 0

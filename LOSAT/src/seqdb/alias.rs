@@ -2095,10 +2095,11 @@ impl Resolver<'_, '_> {
                     let idx = self.index_path(&result);
                     if self.exists_recorded(&idx) {
                         let volume = self.normal_name(&result);
-                        match (aside, &mut self.noted) {
-                            (true, Some(listing)) => push_unique(&mut listing.restarted.0, volume),
-                            _ => push_unique(&mut node.vol_names, volume),
-                        }
+                        let volumes = match (aside, &mut self.noted) {
+                            (true, Some(listing)) => &mut listing.restarted.0,
+                            _ => &mut node.vol_names,
+                        };
+                        push_unique(volumes, volume);
                     }
                 }
                 continue;

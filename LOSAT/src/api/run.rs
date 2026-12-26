@@ -21,7 +21,7 @@ use super::input::{check_archive_inputs, check_subject_id_families, is_protein, 
 use super::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_held_blastn,
     run_local_database_held_blastp, run_local_database_held_blastx,
-    run_local_database_held_tblastn, run_local_database_tblastx, run_local_tblastn,
+    run_local_database_held_tblastn, run_local_database_held_tblastx, run_local_tblastn,
     run_local_tblastx, with_run_pool, FormatObserver, FormatOutput, FoundSubject, HspIndex,
     OutFile, OutputSink, PostsFirst, ReportOutputs, ReportedSubject,
 };
@@ -906,9 +906,14 @@ fn run_local_entry(
                     outputs,
                 )
             }
-            Commands::Tblastx(args) => {
-                run_local_database_tblastx(args, query, end, settings, outputs)
-            }
+            Commands::Tblastx(args) => run_local_database_held_tblastx(
+                args,
+                query,
+                end,
+                settings,
+                &mut start.databases().tblastx,
+                outputs,
+            ),
             Commands::Blastx(args) => run_local_database_held_blastx(
                 args,
                 query,

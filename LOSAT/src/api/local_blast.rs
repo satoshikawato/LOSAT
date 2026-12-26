@@ -30,6 +30,7 @@ pub(crate) const RUN_LOCAL_DB_REFUSAL: &str =
 pub use crate::algorithm::tblastx::blast_engine::run_local as run_local_tblastx;
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:113-119
 pub use crate::algorithm::tblastx::blast_engine::run_local_database as run_local_database_tblastx;
+pub(crate) use crate::algorithm::tblastx::blast_engine::run_local_database_held as run_local_database_held_tblastx;
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:128-133
 pub use crate::algorithm::blastn::blast_engine::run_local as run_local_blastn;

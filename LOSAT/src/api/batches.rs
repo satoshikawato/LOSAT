@@ -119,6 +119,7 @@ fn batch_sizes(inputs: Inputs<'_>, start: &mut CallStart) -> anyhow::Result<Batc
             args,
             inputs.subject,
             &settings,
+            &mut databases.tblastx,
         )?,
         Commands::Blastx(_) => BatchSizes::Fixed(query_batch_size(
             crate::algorithm::blastx::QUERY_BATCH_SIZE as u32,

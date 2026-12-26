@@ -1367,14 +1367,16 @@ pub fn check_options(args: &TblastxArgs) -> Result<()> {
 
 /// What `search_cli` and `run_local_database` do after the options are processed and before the
 /// query: the opening of the database of `-db` (`list`: its taxid or seqid list, `None` for a
-/// search without `-db`; `opened`: its opening made before, `library_batch_sizes_opened`, which
-/// the search takes, its error here too), and what the requested reports ask of it.
+/// search without `-db`; `held`: the run's database, `TblastxDatabase::open_held`, which an
+/// earlier search of the call opened, or the opening made for the mixer's size,
+/// `HeldTblastx::total_length`, which the search takes, its error here too), and what the
+/// requested reports ask of it.
 fn open_search_database(
     args: &mut TblastxArgs,
     list: Option<&crate::seqdb::DbList>,
     settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
-    opened: Option<crate::algorithm::common::database::OpenedDatabase>,
+    held: &mut HeldTblastx,
 ) -> Result<Option<super::super::database::TblastxDatabase>> {
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:113-119
     // `-db`: the database opens after the options are processed, before `Query is Empty!`
@@ -1384,17 +1386,18 @@ fn open_search_database(
             let (keeps_scope, separate_xml2) = crate::report::db_subject::FormatThrow::scope_flags(
                 outputs.formats.first().map(|format| format.outfmt),
             );
-            let database = super::super::database::TblastxDatabase::open_restricted(
+            // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:176-194
+            // One opening per run (a library call: `held`), which every search of the run reads
+            // as NCBI's batches read the run's one `CLocalDbAdapter` (`TblastxDatabase::open_held`).
+            let database = super::super::database::TblastxDatabase::open_held(
+                held,
                 &name,
                 settings,
                 list,
                 args.db_mask.option().as_ref(),
-                &mut crate::report::archive::RunDiagnostics::new(
-                    &mut *outputs.diagnostics,
-                    args.archive.as_ref(),
-                ),
+                &mut *outputs.diagnostics,
+                args.archive.as_ref(),
                 args.app(),
-                opened,
             )?
             .showing_gis(args.show_gis)
             .after_calls(args.first_query_ordinal > 0)
@@ -1511,7 +1514,14 @@ fn search_cli(
         check_ncbi_options(&args, &cli_outfmts(&args)?, outputs.diagnostics)?;
     args.report_counts = counts;
     args.html_links = html_links;
-    let database = open_search_database(&mut args, list.as_ref(), &settings, outputs, None)?;
+    // The command line's run opens its database once (its own `HeldTblastx`).
+    let database = open_search_database(
+        &mut args,
+        list.as_ref(),
+        &settings,
+        outputs,
+        &mut HeldTblastx::default(),
+    )?;
     let source = match &database {
         Some(database) => SubjectSource::Database(database),
         None => SubjectSource::Fasta {
@@ -1701,12 +1711,33 @@ pub fn run_local_database(
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
+    run_local_database_held(
+        args,
+        query_records,
+        query_end,
+        settings,
+        &mut HeldTblastx::default(),
+        outputs,
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:113-119,176-194
+/// [`run_local_database`] of a call whose searches share their database (`held`, the library
+/// call's: `api::held`): every search of the call reads the database that its first opened, or
+/// that the mixer's size of BLASTN's application running a TBLASTX strategy opened
+/// (`HeldTblastx::total_length`).
+pub(crate) fn run_local_database_held(
+    args: TblastxArgs,
+    query_records: &[FastaRecord],
+    query_end: &crate::api::QueryEnd,
+    settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    held: &mut HeldTblastx,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
     // Outfmt 5 and the formats of one batch's scope read the queries apart where a later batch
-    // meets an earlier batch's query (line RG-XT item X7-2h V1). The database that BLASTN's
-    // application running a TBLASTX strategy opened for its mixer's first size is the first
-    // search's, as BLASTN's own (`blastn::blast_engine::run_local_database`): the call opens it
-    // once more only for a later search.
-    let opened = std::cell::Cell::new(None);
+    // meets an earlier batch's query (line RG-XT item X7-2h V1). Every search reads the call's
+    // database (`held`), which the mixer's first size opened or the first search opens.
+    let held = std::cell::RefCell::new(held);
     outputs.search_spans_apart(
         (args, settings),
         |(args, settings)| {
@@ -1718,31 +1749,33 @@ pub fn run_local_database(
                     args.import.as_ref(),
                     args.query_loc.as_deref(),
                 ),
-                || {
-                    let (sizes, database) = library_batch_sizes_opened(args, &[], settings)?;
-                    opened.set(database);
-                    Ok(sizes)
-                },
+                || library_batch_sizes(args, &[], settings, &mut held.borrow_mut()),
             )
         },
         |(args, _)| {
             crate::report::archive::strategy::StrategyExport::later_search(&mut args.strategy)
         },
         |(args, settings), outputs| {
-            let database = opened.take();
-            search_formats_database(args, query_records, query_end, settings, database, outputs)
+            search_formats_database(
+                args,
+                query_records,
+                query_end,
+                settings,
+                &mut held.borrow_mut(),
+                outputs,
+            )
         },
     )
 }
 
-/// `run_local_database` of the formats of one search, which takes the database's opening made
-/// before (`opened`, `open_search_database`).
+/// `run_local_database` of the formats of one search, which reads the call's database (`held`,
+/// `open_search_database`).
 fn search_formats_database(
     mut args: TblastxArgs,
     query_records: &[FastaRecord],
     query_end: &crate::api::QueryEnd,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
-    opened: Option<crate::algorithm::common::database::OpenedDatabase>,
+    held: &mut HeldTblastx,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // The warnings of an imported strategy, as the command line's import posts them before its run.
@@ -1779,18 +1812,27 @@ fn search_formats_database(
         strategy.as_ref(),
         archive.as_ref(),
         no_query,
-        |args, outputs| search_database(args, query_records, query_end, settings, opened, outputs),
+        |args, outputs| {
+            search_database(
+                args,
+                query_records,
+                query_end,
+                settings,
+                &mut *held,
+                outputs,
+            )
+        },
     )
 }
 
-/// `run_local_database` from the taxid or seqid list on, with the database's opening made before
-/// (`opened`, `open_search_database`).
+/// `run_local_database` from the taxid or seqid list on, reading the call's database (`held`,
+/// `open_search_database`), to which the search gives it back.
 fn search_database(
     mut args: TblastxArgs,
     query_records: &[FastaRecord],
     query_end: &crate::api::QueryEnd,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
-    opened: Option<crate::algorithm::common::database::OpenedDatabase>,
+    held: &mut HeldTblastx,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // The handler of the database arguments reads the list before the other handlers (`run`).
@@ -1808,16 +1850,18 @@ fn search_database(
         check_ncbi_options(&args, &output_choices(outputs, &args)?, outputs.diagnostics)?;
     args.report_counts = counts;
     args.html_links = html_links;
-    let database = open_search_database(&mut args, list.as_ref(), &settings, outputs, opened)?
+    let database = open_search_database(&mut args, list.as_ref(), &settings, outputs, &mut *held)?
         .ok_or_else(crate::blastinput::app::missing_subject_error)?;
-    search(
+    let searched = search(
         args,
         query_records,
         query_end.reading(),
         query_range,
         SubjectSource::Database(&database),
         outputs,
-    )
+    );
+    database.give_back(held);
+    searched
 }
 
 /// Each requested format as NCBI parses `-outfmt` before its option handlers run, and LOSAT's
@@ -2443,53 +2487,29 @@ fn db_total_length(subjects: &ShownSubjects<'_>) -> i64 {
 /// loop takes them (`make_formatter`, `run_in_pool`): its fixed size, or BLASTN's application's
 /// (`blastn_app_batch_sizes`) over the database's total (a database's `Int8`; the subject
 /// records `subjects` through the `int` of the formatter's scan mode, `db_total_length`).
+/// The database's total is read from the call's database `held` (`HeldTblastx::total_length`;
+/// none for fixed sizes, which read none): the database that a search of the call opened, else an
+/// opening made for it, which the call's first search takes (`open_search_database`), so a call
+/// opens its database once, as BLASTN's (`blastn::blast_engine::QueryBatchSizes::of_database`).
 pub(crate) fn library_batch_sizes(
     args: &TblastxArgs,
     subjects: &[FastaRecord],
     settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
+    held: &mut HeldTblastx,
 ) -> Result<LoopBatchSizes> {
-    library_batch_sizes_opened(args, subjects, settings).map(|(sizes, _)| sizes)
-}
-
-/// `library_batch_sizes` and the opening of the database whose total BLASTN's application read
-/// for them (`common::database::open_for_total`, the reports' total, `names_total_length`, with
-/// the names' masks where the search has a database mask; `None` for fixed sizes and for the
-/// subject records, which open none), which the search takes (`open_search_database`): a call
-/// opens its database once, as BLASTN's (`blastn::blast_engine::QueryBatchSizes::
-/// of_opened_database`).
-fn library_batch_sizes_opened(
-    args: &TblastxArgs,
-    subjects: &[FastaRecord],
-    settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
-) -> Result<(
-    LoopBatchSizes,
-    Option<crate::algorithm::common::database::OpenedDatabase>,
-)> {
     if let Some(size) = args.app().fixed_query_batch_size() {
-        return Ok((
-            LoopBatchSizes::Fixed(crate::blastinput::app::query_batch_size(size)?),
-            None,
+        return Ok(LoopBatchSizes::Fixed(
+            crate::blastinput::app::query_batch_size(size)?,
         ));
     }
-    let (total_length, opened) = match args.database_name() {
-        Some(name) => {
-            let (total_length, opened) = crate::algorithm::common::database::open_for_total(
-                &name,
-                crate::seqdb::SeqType::Nucleotide,
-                settings,
-                args.db_mask.option().is_some(),
-            );
-            (total_length, Some(opened))
-        }
-        None => (
-            i64::from(crate::blastinput::seq_range::subject_letters(
-                args.subject_loc.as_deref(),
-                subjects,
-            )? as i32),
-            None,
-        ),
+    let total_length = match args.database_name() {
+        Some(name) => held.total_length(&name, settings, args.db_mask.option().is_some()),
+        None => i64::from(crate::blastinput::seq_range::subject_letters(
+            args.subject_loc.as_deref(),
+            subjects,
+        )? as i32),
     };
-    Ok((blastn_app_batch_sizes(total_length)?, opened))
+    blastn_app_batch_sizes(total_length)
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-273

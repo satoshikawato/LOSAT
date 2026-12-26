@@ -2392,7 +2392,7 @@ fn identify_row_sequences(
 /// read: those of the hits that it shows (`refuse_shown_titles`, `every_hit` as there) and the
 /// `-subject` Bioseqs shown in a hit that are not its first Seq-align's (`PlannedQuery::runs` past
 /// `hits`). NCBI makes no title of the others (`BioseqRecords::of`).
-fn displayed_subjects(planned: &[PlannedQuery<'_>], sources: usize, every_hit: bool) -> Vec<bool> {
+fn shown_subjects(planned: &[PlannedQuery<'_>], sources: usize, every_hit: bool) -> Vec<bool> {
     let mut shown = vec![false; sources];
     for pq in planned {
         let reported = if every_hit {
@@ -3388,7 +3388,9 @@ fn write_query_range(
 /// rows (its query-anchored display mixes only the Seq-aligns whose subject a sequence holds), so
 /// it is not counted as held. Under a sort, the writer reads the hits again by their Seq-align ids
 /// as NCBI does (`x_pairwise_par::hit_continues`), joining the hits of one id that the sort puts
-/// next to each other, whichever Bioseq or source they show.
+/// next to each other, whichever Bioseq or source they show. No query-anchored view shows a hit
+/// that `-sorthsps` splits (ids of it that do not match put next to each other): NCBI reads that
+/// option in outfmt 0 alone (`PairwiseView::report_sort`).
 fn hits_of_one_subject(
     (runs, joined): (&[u32], &JoinedBioseqs<'_>),
     sources: &[SubjectSource],

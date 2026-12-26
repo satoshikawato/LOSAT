@@ -197,3 +197,41 @@ d43q_u3_adj_0_nd2_s3	-archive in/d43q_u3_adj_def_line.asn -outfmt 0 -num_alignme
 d43q_u3_adj_0_na1	-archive in/d43q_u3_adj_def_line.asn -outfmt 0 -num_descriptions 0 -num_alignments 1
 d43q_u2_3dh_qq	-archive in/d43q_u2_qq_def_line.asn -num_descriptions 0 -outfmt 3 -html
 d43q_u2_3d_qq	-archive in/d43q_u2_qq_def_line.asn -num_descriptions 0 -outfmt 3
+# Rows d43_split_* (I-D43m30, ad-WQA-109, 2026-12-26): NCBI BLAST+ 2.17.0 (the official local build, two runs identical) by
+# web-qa-20261119/fix-d43q/a31/run.py. A hit whose Seq-aligns gb|X.1, gb|X, gb|X.2 (X = AAA00001) -sorthsps puts in an order
+# in which X.1 and X.2, which do not Match, are next to each other: outfmt 0 shows two hits; outfmt 1 to 4 do not read
+# -sorthsps (blast_args.cpp:2980-2989, a warning). Inputs by fix-d43q/a31/mk_a31.py from
+# in/bl2_bdl_def_line.asn: in/d43_split_{a,b,c}.asn, one Bioseq of the ids X.1 and X.2 (c: X.2 on the minus strand), then
+# Subject_2; g: X.1 and X.2 two Bioseqs; e: X.2 again after Subject_2, a second hit that -num_alignments cuts; x is in/rv_split.asn.
+d43_split_a_0	-archive in/d43_split_a.asn -outfmt 0
+d43_split_a_sp3_0	-archive in/d43_split_a.asn -sorthsps 3 -outfmt 0
+d43_split_a_sp1_0	-archive in/d43_split_a.asn -sorthsps 1 -outfmt 0
+d43_split_a_3	-archive in/d43_split_a.asn -outfmt 3
+d43_split_a_sp3_1	-archive in/d43_split_a.asn -sorthsps 3 -outfmt 1
+d43_split_a_sp3_2	-archive in/d43_split_a.asn -sorthsps 3 -outfmt 2
+d43_split_a_sp3_3	-archive in/d43_split_a.asn -sorthsps 3 -outfmt 3
+d43_split_a_sp3_4	-archive in/d43_split_a.asn -sorthsps 3 -outfmt 4
+d43_split_a_sp1_1	-archive in/d43_split_a.asn -sorthsps 1 -outfmt 1
+d43_split_a_sp1_3	-archive in/d43_split_a.asn -sorthsps 1 -outfmt 3
+d43_split_a_sp3_1_na1	-archive in/d43_split_a.asn -sorthsps 3 -outfmt 1 -num_alignments 1
+d43_split_a_sp3_3_na1	-archive in/d43_split_a.asn -sorthsps 3 -outfmt 3 -num_alignments 1
+d43_split_a_sh1_sp3_3	-archive in/d43_split_a.asn -sorthits 1 -sorthsps 3 -outfmt 3
+d43_split_a_sp3_3_html	-archive in/d43_split_a.asn -sorthsps 3 -outfmt 3 -html
+d43_split_b_sp2_0	-archive in/d43_split_b.asn -sorthsps 2 -outfmt 0
+d43_split_b_sp4_0	-archive in/d43_split_b.asn -sorthsps 4 -outfmt 0
+d43_split_b_sp2_3	-archive in/d43_split_b.asn -sorthsps 2 -outfmt 3
+d43_split_b_sp4_1	-archive in/d43_split_b.asn -sorthsps 4 -outfmt 1
+d43_split_c_sp2_0	-archive in/d43_split_c.asn -sorthsps 2 -outfmt 0
+d43_split_c_sp4_0	-archive in/d43_split_c.asn -sorthsps 4 -outfmt 0
+d43_split_c_sp2_3	-archive in/d43_split_c.asn -sorthsps 2 -outfmt 3
+d43_split_g_sp3_0	-archive in/d43_split_g.asn -sorthsps 3 -outfmt 0
+d43_split_g_sp1_0	-archive in/d43_split_g.asn -sorthsps 1 -outfmt 0
+d43_split_g_1	-archive in/d43_split_g.asn -outfmt 1
+d43_split_g_sp3_1	-archive in/d43_split_g.asn -sorthsps 3 -outfmt 1
+d43_split_g_sp3_3	-archive in/d43_split_g.asn -sorthsps 3 -outfmt 3
+d43_split_g_sp3_3_na1	-archive in/d43_split_g.asn -sorthsps 3 -outfmt 3 -num_alignments 1
+d43_split_x_sp3_0	-archive in/rv_split.asn -sorthsps 3 -outfmt 0
+d43_split_x_sp3_3	-archive in/rv_split.asn -sorthsps 3 -outfmt 3
+d43_split_e_sp3_1_na2	-archive in/d43_split_e.asn -sorthsps 3 -outfmt 1 -num_alignments 2
+d43_split_e_sp3_3_na1	-archive in/d43_split_e.asn -sorthsps 3 -outfmt 3 -num_alignments 1
+d43_split_e_sp3_3_na2	-archive in/d43_split_e.asn -sorthsps 3 -outfmt 3 -num_alignments 2

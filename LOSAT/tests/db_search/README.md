@@ -4198,6 +4198,21 @@ reported sequence found as a query by its own or weak id shows that query's whol
   letters, which `-query_loc 60-130` (`60-400`) skips, `l` a `long` one of the subject's letters, `1` and `2` the version
   of its ID; `rep` is `>lcl|rep reports`, of the subject's letters. NCBI's description line writes the title of version 2
   where both are there (rows `db.qlo.{bp,bn}.sub.sevd.*`).
+  `s1repl2`, `l2s3rep`, `reps1l2` and `repl0` (`l0`: the ID itself, without a version) are runs of several query batches,
+  psiblast's of one query each, the others' with `BATCH_SIZE=100` (`400` for BLASTN), a batch ending at a searched
+  query: NCBI's scope of a `-subject` search is the run's, so every description line writes what the first of them
+  that looked the display ID up found among the records read by then: version 1 of `s1repl2`, version 2 of `l2s3rep`, the
+  record's own title for `reps1l2`; of `repl0`, whose `l0` NCBI then searches and shows as the record, LOSAT refuses
+  the run (rows `db.qlo.{bp,bn}.sub.sevd.repl0.f0.reject`).
+- `qpp_dispskip.faa` (psiblast): `>lcl|kcd8 short disp` (5 letters, which `-query_loc 11-320` skips) then `>lcl|kcz2 long
+  rec` (the letters of `../x76/qpp_disp_2.faa`), against `../x76/kcp.fa`: the record `gi|91008|lcl|kcd8` that both rounds
+  report shows the skipped query's title (rows `db.qlo.ps.sub.dispskip.*`; `db.qlo.ps.sub.disp.it2.f0` takes
+  `../x76/qpp_disp_2.faa`, the searched query `lcl|kcd8`).
+- `qnn_ownrep.fna`, `qpn_ownrep.fna`: `>lcl|qa reports` (the letters of `../x76/qnn_own_lcl_1.fna`, `qpn_own_lcl_1.fna`),
+  then `>lcl|kco1 other one` and `>lcl|kco1 other two` (210 random bases, the same), a batch of their own with
+  `BATCH_SIZE=400`: the first batch reports the record `lcl|kco1` of `../x76/kcn.fa` (`kcp.fa`), so NCBI searches that
+  record in the place of both later queries (BLASTX ends with exit status 3); LOSAT refuses the run (rows
+  `db.qlo.{bn,tx,bx}.sub.ownrep.f6.reject`).
 - The rows `db.qlo.dl.thr.{ta,tb}.f0` (DELTABLAST) take `../dlz/qta.faa` and `../dlz/qtb.faa` against `../idlist/pw`,
   with `-query_loc 1-40`.
 - The rows `db.qlo.dl.dom.*` (DELTABLAST's domain section) take no file of this directory: `-db ../x7r/dommain -query

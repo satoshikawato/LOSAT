@@ -390,9 +390,9 @@ FOUND_QUERY_PROGRAMS = ("blastn", "blastp", "blastx", "tblastn", "tblastx", "psi
 # #2186 (line RG-XT qloc-ownid, 2026-12-23) BLASTP writes its located query found by a subject's id in all three
 # (`blastp.qloc`, out of `FOUND_QUERY_FAILS`); every other search's formats 0, 6 and 7 do at its head what they do at dev.
 FOUND_QUERY_OWN_6 = {
-    "blastn.disp_several", "blastp.disp_several", "blastx.disp.p1", "blastx.disp.p2", "blastx.qloc_nohit",
-    "blastx.qloc_skip", "blastx.weak_pir.p2.num_descriptions.2.num_alignments.1", "tblastn.disp.p1",
-    "tblastn.disp.p2", "tblastn.qloc_nohit", "tblastn.weak_pir.p2.num_descriptions.2.num_alignments.1",
+    "blastx.disp.p1", "blastx.disp.p2", "blastx.qloc_nohit", "blastx.qloc_skip",
+    "blastx.weak_pir.p2.num_descriptions.2.num_alignments.1", "tblastn.disp.p1", "tblastn.disp.p2",
+    "tblastn.qloc_nohit", "tblastn.weak_pir.p2.num_descriptions.2.num_alignments.1",
     "tblastx.disp.p1", "tblastx.gen", "tblastx.own_lcl.p1", "tblastx.own_lcl.p2",
     "tblastx.own_lcl.p2.num_descriptions.1", "tblastx.own_lcl.p2.num_descriptions.2.num_alignments.1",
     "tblastx.own_pdb.p1", "tblastx.own_ref.p2", "tblastx.qeqs", "tblastx.syn", "tblastx.weak_alone.p1",

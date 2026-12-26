@@ -1018,6 +1018,21 @@ pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
 pub(super) fn assert_all_failed_at_the_subject_finds_ends_there(
     program: &str,
     query: &str,
+    pad: (u8, usize),
+    format: (&str, &[&str]),
+) {
+    let subject = match program {
+        "blastp" | "blastx" => "tests/db_search/x76/kcp.fa",
+        _ => "tests/db_search/x76/kcn.fa",
+    };
+    assert_all_failed_at_the_subject_finds_ends_there_with(program, (query, subject), pad, format);
+}
+
+/// [`assert_all_failed_at_the_subject_finds_ends_there`] against the `-subject` file `subject` (of
+/// the crate) for the records of `query`.
+pub(super) fn assert_all_failed_at_the_subject_finds_ends_there_with(
+    program: &str,
+    (query, subject): (&str, &str),
     (letter, pad): (u8, usize),
     (outfmt, options): (&str, &[&str]),
 ) {
@@ -1051,10 +1066,6 @@ pub(super) fn assert_all_failed_at_the_subject_finds_ends_there(
     let query = fasta.0.display().to_string();
     let strategy = temp_path(&format!("{name}.asn"));
     let strategy_path = strategy.display().to_string();
-    let subject = match program {
-        "blastp" | "blastx" => "tests/db_search/x76/kcp.fa",
-        _ => "tests/db_search/x76/kcn.fa",
-    };
     let mut argv = vec![
         "losat",
         program,

@@ -14,8 +14,12 @@ env:
   NCBI_DONT_USE_NCBIRC: '1'
   NCBI_DONT_USE_LOCAL_CONFIG: '1'
 jobs:
-  base:
-    runs-on: ubuntu-24.04
+  compile:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [devbin, newbin, diagbin]
+    runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -27,17 +31,63 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
           toolchain: 1.92.0
-      - name: Compile pinned baseline
+      - name: Build isolated binaries
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
-          mkdir -p bin
-          rustc -vV | tee bin/build.txt
-          git rev-parse HEAD:LOSAT | tee -a bin/build.txt
+          rustc -vV
+          git rev-parse HEAD:LOSAT
+          if [[ "$TARGET" != devbin ]]; then python3 ram/plan_patch.py; fi
+          flags=()
+          if [[ "$TARGET" == diagbin ]]; then
+            python3 ram/diag_patch.py
+            flags+=(--features diagnostics)
+          fi
           cd LOSAT
-          cargo build --release --locked --bin losat
-          cp target/release/losat ../bin/devbin
-          sha256sum ../bin/devbin
+          cargo build --release --locked --bin losat "${flags[@]}"
+          cp target/release/losat "../$TARGET"
+          sha256sum "../$TARGET"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: devbin
-          path: bin/
+          name: ${{ matrix.target }}
+          path: ${{ matrix.target }}
           retention-days: 3
+  pilot:
+    needs: compile
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [calib, scan12, scan80, scan256, compat]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            LOSAT/tests/fasta
+            ram
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: '*bin'
+          merge-multiple: true
+      - name: NCBI BLAST+ 2.17.0
+        if: matrix.scenario == 'compat'
+        run: |
+          curl -fsSL --retry 3 'https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/2.17.0/ncbi-blast-2.17.0+-x64-linux.tar.gz' | tar -xz --strip-components=2 ncbi-blast-2.17.0+/bin/blastp ncbi-blast-2.17.0+/bin/makeblastdb
+          echo "$PWD" >> "$GITHUB_PATH"
+          ./blastp -version
+          sha256sum blastp makeblastdb
+      - name: Run
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+          BLAST_USAGE_REPORT: 'false'
+        run: |
+          chmod +x devbin newbin diagbin
+          python3 -u ram/bench.py "$SCENARIO"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: logs-${{ matrix.scenario }}
+          path: out/
+          retention-days: 10

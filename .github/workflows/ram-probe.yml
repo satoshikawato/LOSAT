@@ -7,81 +7,36 @@ permissions:
   actions: read
 env:
   CARGO_PROFILE_RELEASE_LTO: 'off'
-  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '256'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
   CARGO_PROFILE_RELEASE_DEBUG: '0'
   RUST_MIN_STACK: '8388608'
   MALLOC_ARENA_MAX: '2'
   NCBI_DONT_USE_NCBIRC: '1'
   NCBI_DONT_USE_LOCAL_CONFIG: '1'
 jobs:
-  compile:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
     strategy:
       fail-fast: false
       matrix:
-        target: [devbin, newbin, diagbin]
-    runs-on: ubuntu-slim
-    timeout-minutes: 15
+        scenario: [largest, many, large, small, short1t, random60, mixed, mixed1t, smallrand, sensitivity, calib2, scan12, scan80, scan256, compat]
     steps:
-      - name: Minimal Linux tools
-        run: |
-          if [ "$(id -u)" = 0 ]; then S=""; else S=sudo; fi
-          $S apt-get update -qq
-          $S apt-get install -y --no-install-recommends curl ca-certificates gcc libc6-dev python3 git procps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           sparse-checkout: |
-            LOSAT/src
-            LOSAT/build
-            LOSAT/examples
             LOSAT/tests/fasta
-            LOSAT/tests/fixtures/wording
             ram
-      - name: Build isolated binaries
+      - name: Check for a complete release set
+        id: binaries
         env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.92.0
-          . "$HOME/.cargo/env"
-          rustc -vV
-          git rev-parse HEAD:LOSAT
-          if [[ "$TARGET" != devbin ]]; then python3 ram/plan_patch.py; fi
-          flags=()
-          if [[ "$TARGET" == diagbin ]]; then
-            python3 ram/diag_patch.py
-            flags+=(--features diagnostics)
-          fi
-          cd LOSAT
-          cargo build --release --locked --bin losat "${flags[@]}"
-          cp target/release/losat "../$TARGET"
-          sha256sum "../$TARGET"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: ${{ matrix.target }}
-          path: ${{ matrix.target }}
-          retention-days: 3
-  pilot:
-    needs: compile
-    runs-on: ubuntu-slim
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        scenario: [calib1t, scan12, compat]
-    steps:
-      - name: Minimal Linux tools
-        run: |
-          if [ "$(id -u)" = 0 ]; then S=""; else S=sudo; fi
-          $S apt-get update -qq
-          $S apt-get install -y --no-install-recommends curl ca-certificates gcc libc6-dev python3 git procps
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            LOSAT/tests/fasta
-            ram
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ram/select_build.py
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.binaries.outputs.run }}
           pattern: '*bin'
           merge-multiple: true
       - name: NCBI BLAST+ 2.17.0
@@ -96,7 +51,10 @@ jobs:
           SCENARIO: ${{ matrix.scenario }}
           BLAST_USAGE_REPORT: 'false'
         run: |
+          cp ram/selection.json .
           chmod +x devbin newbin diagbin
+          sha256sum devbin newbin diagbin
+          echo "Binary source ${{ steps.binaries.outputs.run }}"
           python3 -u ram/bench.py "$SCENARIO"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

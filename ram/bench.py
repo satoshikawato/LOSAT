@@ -144,7 +144,7 @@ def diagnostic():
     copies={'scan12':12,'scan80':80,'scan256':256}[case]
     inp=data(copies,16)
     modes=['read','word','prelim']
-    for thr in ([1,t] if copies==12 else [t]):
+    for thr in ([1,t] if copies==12 and t>1 else [t]):
         for rep in range(4):
             for k in (modes if rep%2==0 else modes[::-1]):
                 count=8 if k=='prelim' else 16
@@ -152,7 +152,7 @@ def diagnostic():
                 info=[json.loads(x[8:]) for x in row['lines'] if x.startswith('RAMDIAG ')]
                 assert len(info)==count and len(set(x['checksum'] for x in info))==1,(len(info),row['lines'][:4])
                 print('SCAN',thr,rep,k,[round(x['ns']/1e6,3) for x in info],info[0]['checksum'],flush=True)
-    if copies==256:measure(inp,{'A':base,'off':('newbin',{}),'C50':cache(50)},trace=False)
+    if copies==256:measure(inp,{'A':base,'off':('newbin',{}),'C50':cache(50)},trace=True)
 def calib():
     inp=data(600 if case=="calib1t" else 2400,2000,'60',938222)
     modes={'A':base,'off':('newbin',{}),**{'B'+str(k):fixed(k*1000) for k in [0,10,20,40,50,60,80,100]},**{'C'+str(k):cache(k) for k in [25,50,75]}}

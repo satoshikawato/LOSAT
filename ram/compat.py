@@ -59,7 +59,7 @@ cases += [("seg",mix,ext,["-seg","yes"]),
           ("nohit",["W"*59],"6",["-seg","no"]),
           ("long",[aa(35611)+s[0]+aa(36374)],ext,[]),
           ("warn",[s[0],"X"*30,s[2]],"7",["-seg","yes"])]
-cases += [(f"border{n}",border(n),ext,[]) for n in [65534,65535,65536]]
+cases += [(f"border{n}",border(n),ext,[]) for n in [65534,65535,65536,65537]]
 cases += [("remainder", [aa(100) for _ in range(500)] + [s[0][:70]], "6", [])]
 runs = []
 comparisons = []
@@ -90,6 +90,7 @@ for case,seqs,fmt,extra in cases:
         "ncbi": (["blastp"],{}), "dev": (["./devbin","blastp"],{}),
         "off": (["./newbin","blastp"],{}),
         "fixed10": (["./devbin","blastp"],{"LOSAT_X_BPQBLOCK":"10000"}),
+        "cache12": (["./newbin","blastp"],{"LOSAT_X_BPCACHE":"12","LOSAT_X_BPCACHE_NARROW":"1"}),
         "cache50": (["./newbin","blastp"],{"LOSAT_X_BPCACHE":"50"}),
         "tiny": (["./newbin","blastp"],{"LOSAT_X_BPCACHE":"25","LOSAT_X_BPCACHE_L3":"4194304"}),
     }
@@ -143,7 +144,7 @@ def counts(ref, mode=None):
     rs = [r for r in comparisons if r["reference"]==ref and (not mode or r["test"]==mode)]
     return dict(n=len(rs), **{k:sum(r[k] for r in rs) for k in ("raw_ok","stdout_eq","banner_only_eq","stderr_eq","both_ok")})
 result = dict(n_cases=len(cases), ncbi_dev=counts("ncbi","dev"), dev_other=counts("dev"),
-              ncbi_cache=counts("ncbi","cache50"), ncbi_tiny=counts("ncbi","tiny"),
+              ncbi_improved=counts("ncbi","cache12"),ncbi_cache=counts("ncbi","cache50"), ncbi_tiny=counts("ncbi","tiny"),
               checked_controls=checks, logged_multiple=sum((r["cache_plan_lines"] or 0)>1 for r in runs),
               trace_changes=sum(not r["same_output"] for r in traces))
 (out/"result.json").write_text(json.dumps(result,indent=2))

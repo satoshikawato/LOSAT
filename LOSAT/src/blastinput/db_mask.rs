@@ -1040,7 +1040,10 @@ pub(crate) fn first_past_scan(
                 letters: length,
                 lead: if soft { lead as i64 } else { 0 },
                 past: if soft {
-                    usize::try_from(window).unwrap_or(0)
+                    // (a word that starts past the last letter: `ScanData::Packed`'s `past`)
+                    usize::try_from(window)
+                        .unwrap_or(0)
+                        .min(scanned_word.saturating_sub(1))
                 } else if ungapped {
                     1
                 } else {

@@ -64,7 +64,9 @@ pub enum ScanData {
         /// `-db_hard_mask`), which hold one sentinel past the last; the two-hit window with
         /// `-db_soft_mask` (0 in the one-hit search), because the diagonal table moves on by
         /// `letters` plus the window after the sequence, and a word that ends further would hide
-        /// hits of the next sequence that the thread searches; else 4.
+        /// hits of the next sequence that the thread searches, and less than a word, because a
+        /// word that starts past the last letter (`-word_size 4`) counts there as the first of
+        /// two hits; else 4.
         past: usize,
     },
     /// A protein sequence or a translated frame of `length` residues, with the sentinel (`NULLB`)

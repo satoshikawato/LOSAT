@@ -1594,19 +1594,22 @@ fn first_past_scan_of_an_ungapped_hard_search_ends_at_the_sentinel() {
 
 // The one-hit scan of BLASTN's soft ranges ends at the last letter: a word that ends further would
 // hide hits of the thread's next sequence (`na_ungapped.c`'s `last_hit` against the offset that
-// `Blast_ExtendWordExit` moves on by L plus the window). A window below 4 bounds it alike; hard
-// ranges, whose chunk is as long as the range, are not bounded.
+// `Blast_ExtendWordExit` moves on by L plus the window). A window below 4 bounds it alike, and with
+// `-word_size 4` a word that starts past the last letter is refused at every window (the two-hit
+// test takes the next sequence's first word for a second hit). Hard ranges, whose chunk is as long
+// as the range, are not bounded.
 #[test]
 fn first_past_scan_of_a_one_hit_search_ends_at_the_last_letter() {
-    let at = |right, window, soft| {
+    let word_at = |scanned_word, right, window, soft| {
         let scan = HardScan::Nucleotide {
-            scanned_word: 11,
+            scanned_word,
             lead: 0,
             ungapped: false,
             window,
         };
         first_past_scan(&[(500, 900), (right, 1100)], 1000, scan, soft).is_some()
     };
+    let at = |right, window, soft| word_at(11, right, window, soft);
     assert!(!at(1000, 0, true));
     assert!(at(1001, 0, true));
     assert!(at(1004, 0, true));
@@ -1616,6 +1619,10 @@ fn first_past_scan_of_a_one_hit_search_ends_at_the_last_letter() {
     assert!(!at(1004, 4, true));
     assert!(at(1005, 40, true));
     assert!(!at(1004, 0, false));
+    assert!(!word_at(4, 1003, 40, true));
+    assert!(word_at(4, 1004, 40, true));
+    assert!(!word_at(5, 1004, 40, true));
+    assert!(!word_at(4, 1004, 40, false));
     // A range without a word is not scanned.
     let scan = HardScan::Nucleotide {
         scanned_word: 28,

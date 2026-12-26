@@ -231,10 +231,11 @@ impl<'a> XPrelimSubject<'a> {
             self.enabled,
             "a score-only greedy call runs only in the preliminary stage of a greedy search"
         );
-        // Not reached: NCBI's seed is the middle of its ungapped hit, inside the chunk
-        // (blast_gapalign.c:4012-4017), where the scan stays in it; a soft range that ends past its
-        // chunk is refused (`blastinput::db_mask::first_past_scan`). The window below holds `s_off` only inside the chunk; a
-        // test build stops here rather than drop the hit without a word.
+        // Not reached: NCBI's seed is the middle of its ungapped hit (blast_gapalign.c:4012-4017),
+        // and every word that is scanned starts inside the chunk: a soft range ends less than a
+        // word past the last letter, or the search is refused
+        // (`blastinput::db_mask::first_past_scan`). The window below holds `s_off` only inside the
+        // chunk; a test build stops here rather than drop the hit without a word.
         debug_assert!(
             s_off < subject_len,
             "a greedy seed past the subject's end ({s_off} >= {subject_len})"

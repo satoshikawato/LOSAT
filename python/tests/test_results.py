@@ -522,6 +522,8 @@ def test_the_phi_blast_rounds_subjects_have_the_rows_of_their_occurrence():
         bits = [hsp.bit_score for hsp in hits.hsps]
         assert hits.row.max_score == functools.reduce(max, bits, 0.0)
         assert hits.row.total_score == functools.reduce(operator.add, bits, 0.0)
+        # The PHI-BLAST round's search counts no identities.
+        assert (hits.row.percent_identity == 0.0) == (occurrence is not None)
     assert {occurrence for _, occurrence, _ in found} == {1, 2, None}
     assert len(set(found)) == len(found)
 

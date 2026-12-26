@@ -6711,6 +6711,8 @@ fn a_phi_blast_rounds_subjects_have_the_rows_of_their_occurrence() {
             let bits = || subject.hsps.iter().map(|hsp| hsp.bit_score);
             assert_eq!(row.max_score, bits().fold(0.0, f64::max), "{context}");
             assert_eq!(row.total_score, bits().sum::<f64>(), "{context}");
+            // The round's search counts no identities.
+            assert_eq!(row.percent_identity, 0.0, "{context}");
             rows.push((subject.q_idx, subject.s_idx, occurrence, row));
         }
         // The tables of the report, one after the other.
@@ -6731,7 +6733,11 @@ fn a_phi_blast_rounds_subjects_have_the_rows_of_their_occurrence() {
         }
         let ours: Vec<[String; 2]> = rows
             .iter()
-            .map(|(_, _, _, row)| [row.text().max_score, row.text().e_value])
+            .map(|(_, _, _, row)| {
+                // A score below 10 has a space before it.
+                let text = row.text();
+                [text.max_score.trim_start().to_string(), text.e_value]
+            })
             .collect();
         assert_eq!(ours, written, "{query}");
         // What the case is for: a subject found by two occurrences with different values, or

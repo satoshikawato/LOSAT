@@ -254,7 +254,7 @@ class TableRowText:
     ) -> TableRowText: ...
     @property
     def max_score(self) -> str:
-        """Max Score, as the table writes a bit score."""
+        """Max Score, as the table writes a bit score (below 10 with a space before it)."""
     @property
     def total_score(self) -> str:
         """Total Score, as the table writes a total bit score."""

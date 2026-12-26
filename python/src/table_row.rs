@@ -123,7 +123,7 @@ impl TableRow {
 #[pyclass(frozen, eq, get_all, module = "pylosat._pylosat")]
 #[derive(Clone, PartialEq)]
 pub struct TableRowText {
-    /// Max Score, as the table writes a bit score.
+    /// Max Score, as the table writes a bit score (below 10 with a space before it).
     max_score: String,
     /// Total Score, as the table writes a total bit score.
     total_score: String,

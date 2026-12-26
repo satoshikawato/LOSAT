@@ -3913,7 +3913,8 @@ fn check_answer_reports(
     // written as NCBI writes it (a `giim` id in rounds with `6 qseqid`, line DBID pssmrows).
     let (reads, words, tables) = subject_reads(format_plans);
     // A call that hands over the description table's values joins as outfmt 0 does
-    // (`common::database::joins_hits`), also PHI-BLAST's, whose tables are one per occurrence.
+    // (`common::database::joins_hits`), also PHI-BLAST's: as for its outfmt 0, the check reads the
+    // query's one hit list, not each occurrence's.
     let handed = crate::api::local_blast::wants_subject_scores(
         prep.outputs.hits.is_some(),
         prep.outputs.observer.as_deref(),

@@ -50,7 +50,8 @@ pub struct TableRow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TableRowText {
-    /// Max Score, as the table writes a bit score (`GetScoreString`).
+    /// Max Score, as the table writes a bit score (`GetScoreString`): below 10 with a space
+    /// before it, as in outfmt 6.
     pub max_score: String,
     /// Total Score, as the table writes a total bit score.
     pub total_score: String,

@@ -6224,3 +6224,37 @@ fn an_other_answers_run_keeps_its_own_lookups_texts_of_opening_and_utf8_posts() 
         BlobRead::Fresh
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+#[test]
+fn an_other_answers_run_resets_its_scope_by_its_own_formatters_rule() {
+    // `TaxdbRun::as_answer_run`'s `keeps_scope` is that of the answer's formats, not of the call's
+    // first (BLAST XML keeps its scope, the others reset it after each batch), and the end of a
+    // batch (`TaxdbRun::reset_scope`) resets the parked runs too, each by that rule.
+    const L: i32 = 99990;
+    let cwd = empty_cwd("answer_scope");
+    let taxdb = variant("offset_last_past_end");
+    let db = db_search("tm_gi21", Some(&taxdb), &cwd);
+    for call_keeps in [true, false] {
+        let mut run = TaxdbRun::default();
+        run.set_keeps_scope(call_keeps);
+        assert_eq!(run.prefetch_texts(&db).offset_error_taxid, Some(L));
+        let load = || {
+            let mut lookups = run.volume_lookups.lock().unwrap();
+            lookups.offset_slot(0, 0, &by(0), &[L], L).unwrap();
+            lookups.keeps_scope
+        };
+        let in_scope = || run.volume_lookups.lock().unwrap().slot_blobs[&0][0].in_scope;
+        // The call's run, one that keeps its scope and one that resets it, each with a load.
+        assert_eq!(load(), call_keeps);
+        assert!(run.as_answer_run(&db, (1, true), load));
+        assert!(!run.as_answer_run(&db, (2, false), load));
+        assert!(in_scope());
+        assert!(run.as_answer_run(&db, (1, true), in_scope));
+        assert!(run.as_answer_run(&db, (2, false), in_scope));
+        run.reset_scope();
+        assert_eq!(in_scope(), call_keeps);
+        assert!(run.as_answer_run(&db, (1, true), in_scope));
+        assert!(!run.as_answer_run(&db, (2, false), in_scope));
+    }
+}

@@ -2,11 +2,12 @@
 //! command line writes. The tests that compare the entry's reports with the `losat` binary go
 //! through `losat::api` (`LOSAT/tests/run_local_blastn.rs`).
 
+use super::lib_child_support;
 use super::support::{
     assert_all_failed_call_ends_run, assert_formats_as_alone, assert_later_batch_find_as_alone,
-    assert_later_receivers_as_alone, assert_observer_ranges, assert_refused_beside_outfmt_5,
-    db_search_volumes, fixture_sequence, reader_records, run_formats, with_padded_first_record,
-    Run, TempFasta,
+    assert_later_receivers_as_alone, assert_observer_ranges, assert_refusals_as_alone,
+    assert_refused_beside_outfmt_5, db_search_volumes, fixture_sequence, reader_records,
+    run_formats, with_padded_first_record, Run, TempFasta,
 };
 use crate::algorithm::blastn::BlastnArgs;
 use crate::api::local_blast::{
@@ -15,6 +16,7 @@ use crate::api::local_blast::{
 use crate::api::{read_fasta, run_batches, validate, Inputs as ApiInputs, Program, Role};
 use crate::blastinput::fasta_reader::ReaderConfig;
 use crate::cli::{try_parse_from, Cli, Commands};
+use std::path::Path;
 
 const FORMATS: [&str; 12] = [
     "0", "6", "7", "8", "9", "12", "5", "15", "16", "11", "17", "17 SQ SR",
@@ -1345,6 +1347,132 @@ fn a_later_formats_receiver_holds_its_own_prefetch_texts_beside_a_first_format_w
     for formats in [["8", "6"], ["8", "0"]] {
         assert_later_receivers_as_alone(&argv, &formats);
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:734-736
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:819-838
+// The same where no batch prefetches (`PRE_FETCH_SEQS_LIMIT=0`, `s_PreFetchSeqs`): the later
+// format's reports load the subjects one by one, and its load of nds's `gb|DUP00001.1|` posts the
+// warning at the row or the description line that reads it (rows `db.t5d.blastn.dup.same.pf0.6`
+// and `.0`, NCBI BLAST+ 2.17.0; line WQA's walk F2, point 4 (a), 2026-12-26).
+#[test]
+fn a_later_formats_receiver_holds_the_texts_of_its_reports_loads_one_by_one() {
+    let test = "a_later_formats_receiver_holds_the_texts_of_its_reports_loads_one_by_one";
+    if !lib_child_support::in_child(module_path!(), test, &[("PRE_FETCH_SEQS_LIMIT", "0")]) {
+        return;
+    }
+    let database = db_search_volumes(&["t5/ndo_same", "t5/nds"]);
+    let argv = later_reads_argv(&database);
+    for formats in [["8", "6"], ["8", "0"], ["8", "7"]] {
+        let later = assert_later_receivers_as_alone(&argv, &formats);
+        let own = String::from_utf8_lossy(&later[1]);
+        assert!(
+            own.lines().count() == 1 && own.starts_with("Warning: (803.10) [blastn] "),
+            "outfmt {formats:?}: the later format's receiver: {own:?}"
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// The same where the later format's prefetch throws (`idlist/nw`, a database whose id lookup
+// throws): the prefetch's warning is the later format's own, and outfmt 6, which NCBI's run alone
+// ends at the throwing id's `saccver`, is refused as alone (rows `db.pfo.bn.thr.6s` and
+// `.6.reject`, NCBI BLAST+ 2.17.0).
+#[test]
+fn a_later_formats_receiver_holds_the_warning_of_its_failed_prefetch() {
+    let database = db_search_volumes(&["idlist/nw"]);
+    let argv = [
+        "losat",
+        "blastn",
+        "-query",
+        "tests/db_search/idlist/pwq.fna",
+        "-db",
+        &database,
+        "-task",
+        "blastn",
+        "-evalue",
+        "1e-10",
+    ];
+    let formats = ["8", "6 qseqid sseqid evalue bitscore"];
+    let later = assert_later_receivers_as_alone(&argv, &formats);
+    assert_eq!(
+        String::from_utf8_lossy(&later[1]),
+        "Warning: [blastn] Error pre-fetching sequence data\n"
+    );
+    let refusals = assert_refusals_as_alone(&argv, &["8", "6"]);
+    assert!(
+        refusals[0].is_none() && refusals[1].is_some(),
+        "{refusals:?}"
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+// blastp's test of this name, for BLASTN: the run alone of the later format resets its scope after
+// each batch as its own formatter does (never in outfmt 5), whatever the call's first format does:
+// at one query a batch, with an offset past the end of `taxdb.btd`, outfmt 5's receiver holds the
+// six offset errors of its run alone (row `db.tm.bn.cachengi.q2b1.5`, NCBI BLAST+ 2.17.0), and
+// outfmt 6, which LOSAT refuses alone (row `db.tm.bn.cachengi.q2b1.6.reject`), is refused.
+#[test]
+fn a_later_formats_own_run_resets_its_scope_after_each_batch() {
+    let test = "a_later_formats_own_run_resets_its_scope_after_each_batch";
+    let taxdb = taxdb_variant("offset_last_past_end");
+    let environment = [("BATCH_SIZE", "1"), ("BLASTDB", taxdb.as_str())];
+    if !lib_child_support::in_child(module_path!(), test, &environment) {
+        return;
+    }
+    let database = db_search_volumes(&["tm_cache_ngi"]);
+    let query = "tests/db_search/tm_cache_ngi_q2.fna";
+    let argv = ["losat", "blastn", "-query", query, "-db", &database];
+    let later = assert_later_receivers_as_alone(&argv, &["8", "5"]);
+    assert_eq!(offset_errors(&later[1]), 6, "outfmt 5's receiver");
+    let refusals = assert_refusals_as_alone(&argv, &["8", "6"]);
+    assert!(
+        refusals[0].is_none() && refusals[1].is_some(),
+        "{refusals:?}"
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// A database made without `-parse_seqids`, whose Seq-ids are ordinal numbers: outfmt 8, which reads
+// nothing of the subjects, writes no offset error of the taxonomy database, and the prefetch of
+// outfmt 6 or 0 after it writes one, to that format's receiver (rows `db.tm.bn.lastoff.6` and `.0`,
+// `db.tm.bp.lastoff.6` and `.0`, NCBI BLAST+ 2.17.0; line WQA's walk F2, probe O3, 2026-12-26).
+#[test]
+fn a_later_formats_receiver_holds_the_offset_error_without_parsed_seq_ids() {
+    let test = "a_later_formats_receiver_holds_the_offset_error_without_parsed_seq_ids";
+    let taxdb = taxdb_variant("offset_last_past_end");
+    if !lib_child_support::in_child(module_path!(), test, &[("BLASTDB", taxdb.as_str())]) {
+        return;
+    }
+    for (program, name, query) in [
+        ("blastn", "x16_ntaxid_99990", "x16_ntaxid_qwarn.fna"),
+        ("blastp", "x16_taxid_99990", "x16_taxid_qwarn.faa"),
+    ] {
+        let database = db_search_volumes(&[name]);
+        let query = format!("tests/db_search/{query}");
+        let argv = ["losat", program, "-query", &query, "-db", &database];
+        for later_format in ["6", "0"] {
+            let later = assert_later_receivers_as_alone(&argv, &["8", later_format]);
+            assert_eq!(
+                (offset_errors(&later[0]), offset_errors(&later[1])),
+                (0, 1),
+                "{program}: the receivers of outfmt 8 and {later_format}"
+            );
+        }
+    }
+}
+
+/// The directory of `name` below `tests/seqdb/taxdb`, a value of `BLASTDB`.
+fn taxdb_variant(name: &str) -> String {
+    let taxdb = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb");
+    taxdb.join(name).display().to_string()
+}
+
+/// The number of NCBI's errors of an offset past the end of `taxdb.btd` in `lines`.
+fn offset_errors(lines: &[u8]) -> usize {
+    String::from_utf8_lossy(lines)
+        .matches("Offset error at end of taxdb file")
+        .count()
 }
 
 /// blastn's command line of q0 (`t5/hd_q0.fna`) on `database` with NCBI's rows' `-evalue 1e-5

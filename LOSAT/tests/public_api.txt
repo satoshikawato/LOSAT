@@ -12,6 +12,8 @@ pub fn losat::api::Error::clone(&self) -> losat::api::Error
 impl core::cmp::Eq for losat::api::Error
 impl core::cmp::PartialEq for losat::api::Error
 pub fn losat::api::Error::eq(&self, &losat::api::Error) -> bool
+impl core::convert::From<losat::api::Failed> for losat::api::Error
+pub fn losat::api::Error::from(losat::api::Failed) -> Self
 impl core::error::Error for losat::api::Error
 impl core::fmt::Debug for losat::api::Error
 pub fn losat::api::Error::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -171,6 +173,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for losat::api::Batch
 impl core::panic::unwind_safe::UnwindSafe for losat::api::Batch
 pub struct losat::api::Batches<'a>
 impl losat::api::Batches<'_>
+pub fn losat::api::Batches<'_>::failed_diagnostics(&self) -> &[u8]
 pub fn losat::api::Batches<'_>::query_count(&self) -> usize
 impl core::iter::traits::iterator::Iterator for losat::api::Batches<'_>
 pub type losat::api::Batches<'_>::Item = core::result::Result<losat::api::Batch, losat::api::Error>
@@ -202,6 +205,31 @@ impl core::marker::Unpin for losat::api::Description
 impl core::marker::UnsafeUnpin for losat::api::Description
 impl core::panic::unwind_safe::RefUnwindSafe for losat::api::Description
 impl core::panic::unwind_safe::UnwindSafe for losat::api::Description
+#[non_exhaustive] pub struct losat::api::Failed
+pub losat::api::Failed::diagnostics: alloc::vec::Vec<u8>
+pub losat::api::Failed::error: losat::api::Error
+pub losat::api::Failed::reports: alloc::vec::Vec<losat::api::Report>
+impl core::clone::Clone for losat::api::Failed
+pub fn losat::api::Failed::clone(&self) -> losat::api::Failed
+impl core::cmp::Eq for losat::api::Failed
+impl core::cmp::PartialEq for losat::api::Failed
+pub fn losat::api::Failed::eq(&self, &losat::api::Failed) -> bool
+impl core::convert::From<losat::api::Failed> for losat::api::Error
+pub fn losat::api::Error::from(losat::api::Failed) -> Self
+impl core::error::Error for losat::api::Failed
+pub fn losat::api::Failed::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for losat::api::Failed
+pub fn losat::api::Failed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for losat::api::Failed
+pub fn losat::api::Failed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for losat::api::Failed
+impl core::marker::Freeze for losat::api::Failed
+impl core::marker::Send for losat::api::Failed
+impl core::marker::Sync for losat::api::Failed
+impl core::marker::Unpin for losat::api::Failed
+impl core::marker::UnsafeUnpin for losat::api::Failed
+impl core::panic::unwind_safe::RefUnwindSafe for losat::api::Failed
+impl core::panic::unwind_safe::UnwindSafe for losat::api::Failed
 #[non_exhaustive] pub struct losat::api::FastaRecord
 pub losat::api::FastaRecord::local_id: alloc::string::String
 pub losat::api::FastaRecord::sequence: alloc::vec::Vec<u8>
@@ -587,9 +615,11 @@ pub fn losat::api::read_input_records(&losat::api::Search, &[u8], &[u8]) -> core
 pub fn losat::api::read_inputs(&losat::api::Search, &[u8], &[u8]) -> core::result::Result<(alloc::vec::Vec<losat::api::FastaRecord>, alloc::vec::Vec<losat::api::FastaRecord>), losat::api::Error>
 pub fn losat::api::run(&losat::api::Search, losat::api::Inputs<'_>, &mut [(&str, &mut (dyn std::io::Write + core::marker::Send))], &mut (dyn std::io::Write + core::marker::Send)) -> core::result::Result<(), losat::api::Error>
 pub fn losat::api::run_batches<'a>(&'a losat::api::Search, losat::api::Inputs<'a>) -> core::result::Result<losat::api::Batches<'a>, losat::api::Error>
+pub fn losat::api::run_batches_written<'a>(&'a losat::api::Search, losat::api::Inputs<'a>) -> core::result::Result<losat::api::Batches<'a>, losat::api::Failed>
 pub fn losat::api::run_blast_formatter(&[&str], &mut dyn std::io::Read, &mut dyn std::io::Write, &mut dyn std::io::Write) -> core::result::Result<(), losat::api::Error>
 pub fn losat::api::run_blastdbcmd(&[&str], &mut dyn std::io::Read, &mut dyn std::io::Write, &mut dyn std::io::Write) -> core::result::Result<(), losat::api::Error>
 pub fn losat::api::run_collect(&losat::api::Search, losat::api::Inputs<'_>, &[&str]) -> core::result::Result<losat::api::Outcome, losat::api::Error>
+pub fn losat::api::run_collect_written(&losat::api::Search, losat::api::Inputs<'_>, &[&str]) -> core::result::Result<losat::api::Outcome, losat::api::Failed>
 pub fn losat::api::run_convert2blastmask(&[&str], &mut dyn std::io::Read, &mut dyn std::io::Write, &mut dyn std::io::Write) -> core::result::Result<(), losat::api::Error>
 pub fn losat::api::run_dustmasker(&[&str], &mut dyn std::io::Read, &mut dyn std::io::Write, &mut dyn std::io::Write) -> core::result::Result<(), losat::api::Error>
 pub fn losat::api::run_makeblastdb(&[&str], &mut dyn std::io::Read, &mut dyn std::io::Write, &mut dyn std::io::Write) -> core::result::Result<(), losat::api::Error>

@@ -86,11 +86,12 @@ fn titles(role: Role, protein: bool) -> [&'static [u8]; 4] {
 /// The FASTA of the input `role` of `program`: a record of each title, of the protein or of its
 /// coding nucleotides as the program reads that input.
 fn input(program: Program, role: Role) -> Vec<u8> {
-    let protein = match (program, role) {
-        (Program::Blastn | Program::Tblastx, _) => false,
-        (Program::Blastx, Role::Query) | (Program::Tblastn, Role::Subject) => false,
-        _ => true,
-    };
+    let protein = !matches!(
+        (program, role),
+        (Program::Blastn | Program::Tblastx, _)
+            | (Program::Blastx, Role::Query)
+            | (Program::Tblastn, Role::Subject)
+    );
     let letters = match protein {
         true => PROTEIN.to_vec(),
         false => coding(PROTEIN),

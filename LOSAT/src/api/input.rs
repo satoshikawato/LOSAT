@@ -622,9 +622,11 @@ impl QueryError {
     /// The reader's messages about the failing record, which it wrote before the error: the bytes
     /// that [`run`](super::run()) and [`run_to_file`](super::run_to_file) of the records write to
     /// their diagnostics (tblastx with `-logfile`: to that file) before the error
-    /// ([`search_error`](Self::search_error)), after the messages of the records of that batch, and
-    /// that [`run_collect`](super::run_collect) and [`run_batches`](super::run_batches) do not
-    /// return.
+    /// ([`search_error`](Self::search_error)), after the messages of the records of that batch.
+    /// The error of [`run_collect_written`](super::run_collect_written) holds them the same way
+    /// (`Failed::diagnostics`), and [`run_batches_written`](super::run_batches_written)'s batches
+    /// in `Batches::failed_diagnostics`; [`run_collect`](super::run_collect) and
+    /// [`run_batches`](super::run_batches) return the error alone.
     pub fn warnings(&self) -> &[u8] {
         &self.warnings
     }

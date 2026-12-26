@@ -5294,8 +5294,8 @@ pub(super) enum Located<'r> {
 /// taxids as a subject's load (`query_load_texts`). The `-subject` Bioseq that the scope finds for
 /// the Seq-id (`id_scope::ScopeIndex::finds`, in `subject_ids`, the scope index of `subjects` that
 /// the caller made for the scope's lookups too, `scope_index`) is the query itself. A Seq-id that
-/// neither holds is `Located::Elsewhere`. Refused in the formats `format`: a sequence with taxids where the
-/// taxonomy database's lookups throw (`TaxdbRun::load_throws`), with a title that the reader
+/// neither holds is `Located::Elsewhere`. Refused in the formats `format`: a sequence with taxids
+/// where the taxonomy database's lookups throw (`TaxdbRun::load_throws`), with a title that the reader
 /// repairs, a database sequence without a parsed definition line, and a Seq-id that names several
 /// `-subject` Bioseqs.
 pub(super) fn located_queries<'r>(

@@ -1277,7 +1277,8 @@ impl ScopeIndex {
     /// `app-number`). There one Bioseq of the key, with no other that a text id's weak keys find,
     /// is the one NCBI finds by the handle or weakly, but for a patent or a general tag
     /// below 0, whose forms NCBI does not link (`own_key_joins_unlinked`); `Several` there and
-    /// where the keys hold more, which [`AddedHandles::finds`] tells apart by the Bioseqs' ids (the one that holds the id's own handle, or none).
+    /// where the keys hold more, which [`AddedHandles::finds`] tells apart by the
+    /// Bioseqs' ids (the one that holds the id's own handle, or none).
     /// The weak finds take the trees that `blockers`, the handles' unpacked accessions at the
     /// lookup, leave open (`weak_keys_with`).
     fn finds_first_added_own(

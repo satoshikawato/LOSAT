@@ -1092,12 +1092,12 @@ impl Document {
                 };
                 if same {
                     if let Some(group) = groups.last_mut() {
-                        // A Seq-align whose id finds another `-subject` Bioseq than the hit's
-                        // first one's, or none, or one where that finds none (their ids match):
+                        // A Seq-align whose id matches the hit's first one's without being equal
+                        // to it can find another Bioseq, or none, or one where that finds none:
                         // the hit is the first one's, the HSP its own id's, as in the pairwise
                         // report (`PlannedQuery::subject_of`; NCBI BLAST+ 2.17.0, line DBID s7wk
-                        // S1, rows `d75_sra1_5`, `d75_sra1r_5`). A database's stay the hit's.
-                        if inputs.database.is_none() {
+                        // S1, rows `d75_sra1_5`, `d75_sra1r_5`).
+                        if prev_id != Some(sid) {
                             let first = match group.subject {
                                 HitSubject::Source(first) => Some(first),
                                 HitSubject::Unscoped(_) => None,
@@ -1105,7 +1105,8 @@ impl Document {
                             let own = if unheld(sid)? {
                                 None
                             } else {
-                                Some(subjects.index_of(&inputs, &scope, sid)?)
+                                let source = subjects.index_of(&inputs, &scope, sid)?;
+                                Some(source).filter(|&source| !no_bioseq(&subjects, source))
                             };
                             if own != first {
                                 group.own.push((group.aligns.len(), own));
@@ -1860,7 +1861,7 @@ impl HitSubject {
 /// object's Seq-aligns are grouped, then the index of its names), the query of each (`rows`:
 /// `ScopeBioseqs::row_query`'s index of `QueryLookups::entry`) and those of them whose id does
 /// not find what the first Seq-align's finds (`own`: index among `aligns`, in order, with the
-/// subject index of the `-subject` Bioseq that it finds, `None` where no Bioseq holds it).
+/// index of the subject that it finds, `None` where no Bioseq holds it).
 struct HitGroup<'a, S> {
     subject: S,
     aligns: Vec<ReadAlign<'a>>,
@@ -2423,8 +2424,8 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
 
     /// Writes all HSPs of one subject group to `hsp_sink`: each of the subject `subject` (where the
     /// sink reads its alignments) or its own in `own` (`hsp_subject_at`) and of the queries `rows`
-    /// of the Seq-aligns `aligns`, or the `catch`'s where no Bioseq holds the Seq-align's subject id
-    /// (`None`) or no place the query's location (`QueryEntry::found`).
+    /// of the Seq-aligns `aligns`, or the `catch`'s where no Bioseq holds the Seq-align's subject
+    /// id (`None`) or no place the query's location (`QueryEntry::found`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:107-339
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:95-339
     fn write_group_hsps(

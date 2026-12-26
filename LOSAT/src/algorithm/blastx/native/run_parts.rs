@@ -455,7 +455,7 @@ impl ArchiveBatch<'_> {
                                 queries_before,
                                 &crate::blastinput::query_batch::BatchQueries::Shown(scopes),
                             ),
-                            &crate::report::query_bioseq::SeenRun::REFUSED,
+                            &crate::report::query_bioseq::SeenRun::refused(),
                             options.app.name(),
                         )?;
                     }

@@ -757,6 +757,7 @@ fn found_writers_of(
             crate::report::query_bioseq::WrittenFinds::All
         },
         alone: false,
+        split: false,
     }
 }
 
@@ -1105,6 +1106,8 @@ fn write_pairwise(
             reported.stored_titles(),
             reported.parsed(),
             reported.sources(),
+            // The search skips no HSP (`BlastxDatabaseSubjects`).
+            None,
         )),
     };
     let records_parsed = match shown {
@@ -1292,6 +1295,9 @@ fn write_pairwise(
             sum_stats: options.sum_stats,
             num_descriptions: options.num_descriptions as usize,
             num_alignments: options.num_alignments as usize,
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1542
+            // `-subject`'s Seq-loc mapper rewrites the engine's Seq-aligns (`s_RemapToSubjectLoc`).
+            subject_mapper: database.is_none(),
         },
         database,
         records_parsed,
@@ -1530,7 +1536,7 @@ fn query_row_masks<R: Fn(usize) -> bool>(
     // 0, which NCBI's programs do not write) is a plus-strand row, as `IsPositiveStrand` reads it.
     let query_row = crate::report::query_anchored::LocRow::of_ends(
         letters,
-        |column: usize| letters[column] != b'-',
+        |column: usize| crate::report::query_anchored::holds_residue(letters[column]),
         ends,
         3,
     );
@@ -1581,7 +1587,10 @@ pub(crate) fn lower_row_masks(
             crate::report::query_anchored::LocRow::of_ends(
                 sseq,
                 // A stored `-` is a residue of the subject (in order).
-                move |column: usize| sseq[column] != b'-' || stored.contains(column as u32),
+                move |column: usize| {
+                    crate::report::query_anchored::holds_residue(sseq[column])
+                        || stored.contains(column as u32)
+                },
                 (hit.hit.s_start, hit.hit.s_end),
                 1,
             )
@@ -1792,6 +1801,7 @@ pub(crate) fn write_epilog(
                 sum_stats: options.sum_stats,
                 num_descriptions: options.num_descriptions as usize,
                 num_alignments: options.num_alignments as usize,
+                subject_mapper: shown.pairwise_database().is_none(),
             },
             shown.pairwise_database(),
             options.html.is_some(),

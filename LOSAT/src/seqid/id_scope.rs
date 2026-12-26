@@ -58,7 +58,7 @@ impl RecordMark {
     /// case: the mark takes them so, without a copy) with the gaps `gaps` (position in `letters`,
     /// length; in order) between them: each gap is the run of its length of the letter that the
     /// reader puts there (`fasta_reader::gap_letter`), so a record read with a gap line and one
-    /// whose letters hold that run (a record of the library's reading, `api::run::subject_find`)
+    /// whose letters hold that run (a record of the library's reading, `api::run::call_reading`)
     /// are one record, as NCBI's reader makes one raw Bioseq of both (line RG-XT item X7-6e).
     ///
     /// Used by [`IdScope`] for query-vs-subject sharing in `-subject` searches: a query and a

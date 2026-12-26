@@ -530,7 +530,7 @@ pub(super) fn search_called_to(
     let mut command = try_parse_from(&argv).expect("argv").command;
     if let Some(path) = crate::api::strategy::import_name(&command).map(Path::to_path_buf) {
         let bytes = std::fs::read(&path).expect("the imported strategy");
-        command = crate::api::strategy::apply(command, &bytes)
+        command = crate::api::strategy::apply(command, Some(&bytes))
             .expect("the strategy's import")
             .command;
     }
@@ -917,42 +917,51 @@ pub(super) fn assert_all_failed_at_the_sums_check_ends_there(program: &str) {
 /// A call whose formats all failed alone at a query batch's `-parse_deflines` check of its found
 /// queries (`query_batch::BatchQueries::held`) ends there, before that batch's prefetch and
 /// later checks, as each format's run alone ended with its refusal (line RG item X7-2h PR 1,
-/// review RV2H-2 N1): LOSAT Web's call of outfmt 0 alone (FailsAlone) of `program` for two
-/// queries of one id and the letters of `pdbchain/q_pdb1ab1` (`.faa`, or `.fna` where the query
-/// is nucleotide) read with `-parse_deflines`, whose find for a database sequence the check
-/// refuses, not shown (`common::database::refuse_id_of_a_query`: several queries hold the id).
-/// The run alone's refusal must be that check's (its words name the query read with
-/// `-parse_deflines`), so a change that lets the trigger through (one that shows such a find)
-/// fails here instead of passing on a later refusal or failure. Until line RG-XT item
-/// qloc-ownid one query under `-query_loc` was refused so; NCBI BLAST+'s scope holds a located
-/// query's whole record, which BLASTP and BLASTN now show for the find as it does. Against the
-/// protein database `pdbdualx` the query is `gb|AB600001.1|`, the Seq-id of
-/// its record `first`; its letters also find the dual record, whose load in the batch's prefetch
-/// fails (`oid headers do not contain target gi/seq_id`, rows `db.pdbchain.pf9.*`). Against the
-/// nucleotide databases `pdbn pdbndualx` it is `pdb|1AB1|A`, the Seq-id of `pdbn`'s first record
-/// and one of the dual record's, which a later check refuses (for its Seq-align id NCBI BLAST+
-/// writes `pdbn`'s record). Under `-export_search_strategy`, whose file holds what the run alone
+/// review RV2H-2 N1): LOSAT Web's call of outfmt 0 alone (FailsAlone) of `program` for the two
+/// queries `pir||KCPIR7` and `gb|KCPIR7.1|`, read with `-parse_deflines`, which the scope both
+/// finds weakly for the database sequence `pir|KCPIR7|` of `kb12c/kcp` (`kcn` where the subjects
+/// are nucleotide): two handles of two trees, whose order in NCBI's scope follows the addresses of
+/// their records (`QueryIndex::first_added`), so the check refuses the find
+/// (`common::database::refuse_id_of_a_query`). The run alone's refusal must be that check's (its
+/// words name the query read with `-parse_deflines`), so a change that lets the trigger through
+/// fails here instead of passing on a later refusal or failure. Until line RG-XT item qloc-ownid
+/// one query under `-query_loc` was refused so; NCBI BLAST+'s scope holds a located query's whole
+/// record, which LOSAT now shows for the find as it does. Each query's letters are those of that
+/// sequence and then those of `pdbchain/q_pdb1ab1` (`.faa`, or `.fna` where the query is
+/// nucleotide), which also find what the run past the refusal ends at: in the protein database
+/// `pdbdualx` the dual record, whose load in the batch's prefetch fails (`oid headers do not
+/// contain target gi/seq_id`, rows `db.pdbchain.pf9.*`); in the nucleotide databases `pdbn
+/// pdbndualx` the dual record, which a later check refuses (for its Seq-align id, also that of
+/// `pdbn`'s first record, NCBI BLAST+ writes `pdbn`'s record). Under `-export_search_strategy`,
+/// whose file holds what the run alone
 /// left in it. Until then BLASTX, BLASTN, TBLASTN and TBLASTX went on past the refusal to that
 /// failure or refusal, which no run alone reaches, and BLASTP, whose check of the call's reported
 /// sequences (`resolve_seen_queries`) left the call without a report, released the call's search
 /// strategy requests, which the run alone, ended by the refusal, does not write.
 pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
     let nucleotide_query = matches!(program, "blastn" | "blastx" | "tblastx");
-    let letters = fixture_letters(match nucleotide_query {
-        true => "tests/db_search/pdbchain/q_pdb1ab1.fna",
-        false => "tests/db_search/pdbchain/q_pdb1ab1.faa",
-    });
-    let (id, db) = match program {
-        "blastp" | "blastx" => ("gb|AB600001.1| q1", "tests/db_search/pdbchain/pdbdualx"),
-        _ => (
-            "pdb|1AB1|A q1",
-            "tests/db_search/pdbchain/pdbn tests/db_search/pdbchain/pdbndualx",
-        ),
+    let letters = match nucleotide_query {
+        true => [
+            "tests/db_search/x76/qnn_weak_pir_1.fna",
+            "tests/db_search/pdbchain/q_pdb1ab1.fna",
+        ],
+        false => [
+            "tests/db_search/kb12c/qpp_weak_pir_1.faa",
+            "tests/db_search/pdbchain/q_pdb1ab1.faa",
+        ],
+    }
+    .map(fixture_letters)
+    .concat();
+    let db = match program {
+        "blastp" | "blastx" => "tests/db_search/kb12c/kcp tests/db_search/pdbchain/pdbdualx",
+        _ => {
+            "tests/db_search/kb12c/kcn tests/db_search/pdbchain/pdbn \
+             tests/db_search/pdbchain/pdbndualx"
+        }
     };
-    let second = id.replace("q1", "q2");
     let fasta = TempFasta::new(
         &format!("found_all_failed_{program}.fa"),
-        &[(id, &letters), (&second, &letters)],
+        &[("pir||KCPIR7 q1", &letters), ("gb|KCPIR7.1| q2", &letters)],
     );
     let query = fasta.0.display().to_string();
     let strategy = temp_path(&format!("found_all_failed_{program}.asn"));

@@ -904,6 +904,59 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
     expect(serial.kept).not.toBeInstanceOf(SharedArrayBuffer);
   });
 
+  it("gives the run back a thread's bytes asked again when its worker ends; after a cancel the next run's store starts with none (line WPUB-COLTITLE, DECISIONS 80)", () => {
+    /** The store's words AGAIN_ALL and AGAIN_N (kept-store.ts): the bytes and the pieces asked again of the whole run. */
+    const againWords = (kept: ArrayBuffer | SharedArrayBuffer | undefined) => {
+      const ints = new Int32Array(kept!, 0, 12);
+      return [Atomics.load(ints, 10), Atomics.load(ints, 11)];
+    };
+    /** Through `g`: a read in the file's second block, one in its third, then the first again, which asks again for its block. */
+    const askAgain = (g: ReturnType<typeof guest>, fd: number, bytes: Uint8Array) => {
+      preadChecked(g, fd, bytes, BLOCK_BYTES + 100, 10);
+      preadChecked(g, fd, bytes, 2 * BLOCK_BYTES + 100, 10);
+      preadChecked(g, fd, bytes, BLOCK_BYTES + 100, 10);
+    };
+    const nsq = new Uint8Array(4 * BLOCK_BYTES).map((_, k) => (k * 13 + (k >> 9)) % 251);
+    const { table, list, main, thread, a, b, threadReader, contents } = threadsOf({ 'db.nsq': nsq });
+    const { fd } = a.open('db.nsq');
+    const firstKept = main.kept;
+    askAgain(b, fd, nsq);
+    expect(threadReader.reads).toEqual([
+      [BLOCK_BYTES, 2 * BLOCK_BYTES],
+      [2 * BLOCK_BYTES, 3 * BLOCK_BYTES],
+    ]);
+    expect(againWords(firstKept)).toEqual([BLOCK_BYTES, 1]);
+    // The thread returns (thread-worker.ts: `take([], undefined)`, also after a fault): its share goes back to the run.
+    thread.take([], undefined);
+    expect(againWords(firstKept)).toEqual([0, 0]);
+    expect(main.keptBytes).toBe(0);
+    // Another thread of the run starts and asks again; then the run is cancelled: its thread workers end without
+    // returning, and the Engine worker's next run opens a store of its own, with nothing asked again in it.
+    thread.take(list, firstKept);
+    askAgain(b, fd, nsq);
+    expect(againWords(firstKept)).toEqual([BLOCK_BYTES, 1]);
+    const other = new Uint8Array(4 * BLOCK_BYTES).map((_, k) => (k * 7 + 3) % 251);
+    const next = [{ name: 'db.nsq', file: new Blob([other as BlobPart]) }];
+    contents.set(next[0]!.file, other);
+    main.open(next, { threads: 2 });
+    const nextKept = main.kept;
+    expect(nextKept).not.toBe(firstKept);
+    expect(againWords(nextKept)).toEqual([0, 0]);
+    // The next run's thread (a new worker) asks again in the next run's store only, and gives it back as it returns.
+    const nextReader = syncReader(contents);
+    const fresh = new RunDirectory(table, nextReader.read);
+    fresh.take(next, nextKept);
+    askAgain(guest(fresh), a.open('db.nsq').fd, other);
+    expect(nextReader.reads).toEqual([
+      [BLOCK_BYTES, 2 * BLOCK_BYTES],
+      [2 * BLOCK_BYTES, 3 * BLOCK_BYTES],
+    ]);
+    expect(againWords(nextKept)).toEqual([BLOCK_BYTES, 1]);
+    main.open([]);
+    fresh.take([], undefined);
+    expect(againWords(nextKept)).toEqual([0, 0]);
+  });
+
   it("lets go of a removed user's file's bytes once no descriptor has it open", () => {
     const w = writableOf({ 'a.fa': '>a\nACGT\n', 'b.fa': '>b\nTTTT\n' });
     expect(w.contents('a.fa')).toBe('>a\nACGT\n');

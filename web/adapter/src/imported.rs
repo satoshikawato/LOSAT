@@ -10,10 +10,11 @@
 //! adapter holds them no longer than the reading of the records.
 //!
 //! The import is a function of the argv's arguments and the strategy file's bytes: an entry is
-//! the import of one argv and one registered file, and a reading of the same argv and file takes
-//! a copy of its arguments (they carry the import's warnings, which the engine's run writes
-//! first). The held import is the latest one (a run that starts replaces it), and the end of the
-//! run (`end_run`) drops it. It is the thread's: the host calls the ABI from one thread.
+//! the import of one argv and one registered file (or of a name that no file is registered under),
+//! and a reading of the same argv and file takes a copy of its arguments (they carry the import's
+//! warnings, which the engine's run writes first), or of its failure. The held import is the latest
+//! one (a run that starts replaces it), and the end of the run (`end_run`) drops it. It is the
+//! thread's: the host calls the ABI from one thread.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -31,18 +32,34 @@ pub struct Texts {
     pub subjects: Vec<u8>,
 }
 
+/// An import that failed: the engine's (`losat::web_adapter::ImportFailed`, one form for the
+/// library and LOSAT Web), which holds the warnings that the command line posts before the error
+/// and the error apart (`error`), the error archive that the command line's output holds for the
+/// argv's `-outfmt` (NCBI's `PrintErrorArchive`: none for a value other than 11; `has_output`), and
+/// NCBI's message of the error, which the command line posts where the run's messages go (the file
+/// of TBLASTX's `-logfile`; `None` for LOSAT's own refusals).
+pub use losat::web_adapter::ImportFailed as Failure;
+
+/// The command line's standard error of the failed import `failure`, the warnings and then the
+/// error (`ImportError::text`), for an entry that has no stream of messages: `validate`,
+/// `register_inputs` and the parse of an argv.
+pub fn failure_text(failure: &Failure) -> String {
+    String::from_utf8_lossy(&failure.error.text()).into_owned()
+}
+
 /// The import of one argv over one registered strategy file.
 struct Imported {
     words: Vec<String>,
-    /// The registered file that was imported: an entry is for that file alone (a released file
-    /// has no strong holder, and a file registered again is another one).
-    file: Weak<Vec<u8>>,
+    /// The registered file that was imported (`None`: no file is registered under the argv's name):
+    /// an entry is for that file alone (a released file has no strong holder, and a file
+    /// registered again is another one).
+    file: Option<Weak<Vec<u8>>>,
     /// The arguments as the parser made them, before the import: what the texts are made from
     /// again, for a second reading of the inputs (`Supplied::take`).
     unapplied: Commands,
     program: Program,
-    /// The arguments of the import, without the sequence texts.
-    command: Commands,
+    /// The arguments of the import, without the sequence texts, or the import's failure.
+    command: Result<Commands, Failure>,
     /// The texts of the import, until `register_inputs` takes them.
     texts: RefCell<Option<Texts>>,
 }
@@ -54,14 +71,13 @@ thread_local! {
     pub static IMPORTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The engine's import of `command` over the strategy file `file`: the arguments of the
-/// strategy's program, and the texts of its queries and subjects.
-fn import_once(command: Commands, file: &[u8]) -> Result<(Commands, Texts), String> {
+/// The engine's import of `command` over the strategy file `file` (`None`: no file is registered
+/// under its name): the arguments of the strategy's program, and the texts of its queries and
+/// subjects.
+fn import_once(command: Commands, file: Option<&[u8]>) -> Result<(Commands, Texts), Failure> {
     #[cfg(test)]
     IMPORTS.with(|count| count.set(count.get() + 1));
-    // The command line's standard error of the failed import, NCBI's message with its line end.
-    let applied = losat::web_adapter::import_strategy(command, file)
-        .map_err(|error| String::from_utf8_lossy(&error.text()).into_owned())?;
+    let applied = losat::web_adapter::import_strategy(command, file)?;
     Ok((
         applied.command,
         Texts {
@@ -72,21 +88,24 @@ fn import_once(command: Commands, file: &[u8]) -> Result<(Commands, Texts), Stri
 }
 
 /// The import of the argv `words`, whose arguments `command` (parsed, with the strategy named)
-/// name the registered strategy file `file`, over the program `program` of the argv: the held
-/// one where it is for the same argv and file, else made now (and the held one dropped before, so
-/// that the texts of two imports are never held together).
+/// name the registered strategy file `file` (`None`: none is registered under that name), over the
+/// program `program` of the argv: the held one where it is for the same argv and file, else made
+/// now (and the held one dropped before, so that the texts of two imports are never held
+/// together). An import that fails is held too: each reading of the argv until its run ends meets
+/// the same failure without a new import.
 fn imported(
     words: &[&str],
     program: Program,
     command: Commands,
-    file: &Arc<Vec<u8>>,
-) -> Result<Rc<Imported>, String> {
+    file: Option<&Arc<Vec<u8>>>,
+) -> Rc<Imported> {
     let held = HELD.with(|held| held.borrow().clone());
     if let Some(entry) = held {
-        let same_file = entry
-            .file
-            .upgrade()
-            .is_some_and(|held| Arc::ptr_eq(&held, file));
+        let same_file = match (&entry.file, file) {
+            (Some(held), Some(file)) => held.upgrade().is_some_and(|held| Arc::ptr_eq(&held, file)),
+            (None, None) => true,
+            _ => false,
+        };
         if same_file
             && entry
                 .words
@@ -94,27 +113,37 @@ fn imported(
                 .map(String::as_str)
                 .eq(words.iter().copied())
         {
-            return Ok(entry);
+            return entry;
         }
     }
     end_run();
     let unapplied = command.clone();
-    let (command, texts) = import_once(command, file)?;
-    // The strategy's program, which reads the inputs and runs (`losat::web_adapter::program_of`).
-    let program = match losat::web_adapter::program_of(&command) {
-        Some(applied) => Program::parse(applied.name())?,
-        None => program,
+    let (program, command, texts) = match import_once(command, file.map(|file| file.as_slice())) {
+        // The strategy's program, which reads the inputs and runs
+        // (`losat::web_adapter::program_of`).
+        Ok((command, texts)) => match losat::web_adapter::program_of(&command) {
+            Some(applied) => match Program::parse(applied.name()) {
+                Ok(program) => (program, Ok(command), Some(texts)),
+                Err(message) => (
+                    program,
+                    Err(Failure::losat_error(message.into_bytes())),
+                    None,
+                ),
+            },
+            None => (program, Ok(command), Some(texts)),
+        },
+        Err(failure) => (program, Err(failure), None),
     };
     let entry = Rc::new(Imported {
         words: words.iter().map(|word| word.to_string()).collect(),
-        file: Arc::downgrade(file),
+        file: file.map(Arc::downgrade),
         unapplied,
         program,
         command,
-        texts: RefCell::new(Some(texts)),
+        texts: RefCell::new(texts),
     });
     HELD.with(|held| *held.borrow_mut() = Some(entry.clone()));
-    Ok(entry)
+    entry
 }
 
 /// The run of the held import ended (or its argv failed): the import and the texts it still holds
@@ -131,14 +160,19 @@ pub struct Supplied {
 }
 
 impl Supplied {
-    /// The import of `words` over `file` (`imported`), once for the run.
+    /// The import of `words` over `file` (`imported`), once for the run; its failure, as often as
+    /// the argv is read.
     pub fn of(
         words: &[&str],
         program: Program,
         command: Commands,
-        file: &Arc<Vec<u8>>,
-    ) -> Result<Self, String> {
-        imported(words, program, command, file).map(|imported| Self { imported })
+        file: Option<&Arc<Vec<u8>>>,
+    ) -> Result<Self, Failure> {
+        let imported = imported(words, program, command, file);
+        match &imported.command {
+            Ok(_) => Ok(Self { imported }),
+            Err(failure) => Err(failure.clone()),
+        }
     }
 
     /// The program that the strategy's arguments are of.
@@ -149,7 +183,11 @@ impl Supplied {
     /// A copy of the arguments of the import, for one use: each use takes the import's warnings
     /// for itself.
     pub fn command(&self) -> Commands {
-        self.imported.command.clone()
+        match &self.imported.command {
+            Ok(command) => command.clone(),
+            // `of` gives an import that failed as its failure, never as a `Supplied`.
+            Err(failure) => unreachable!("a supplied import failed: {}", failure_text(failure)),
+        }
     }
 
     /// The texts of the strategy's queries and subjects, for the reading of the run's inputs
@@ -159,9 +197,17 @@ impl Supplied {
         if let Some(texts) = self.imported.texts.borrow_mut().take() {
             return Ok(texts);
         }
-        let file = self.imported.file.upgrade().ok_or_else(|| {
-            "the search strategy file was released before the run read its sequences".to_string()
-        })?;
-        import_once(self.imported.unapplied.clone(), &file).map(|(_, texts)| texts)
+        let file = self
+            .imported
+            .file
+            .as_ref()
+            .and_then(Weak::upgrade)
+            .ok_or_else(|| {
+                "the search strategy file was released before the run read its sequences"
+                    .to_string()
+            })?;
+        import_once(self.imported.unapplied.clone(), Some(&file))
+            .map(|(_, texts)| texts)
+            .map_err(|failure| failure_text(&failure))
     }
 }

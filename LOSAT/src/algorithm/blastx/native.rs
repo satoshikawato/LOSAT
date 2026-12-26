@@ -699,6 +699,7 @@ fn run_inner(
         let listing = crate::report::db_subject::ArchiveListing::of_run(
             subjects.iter().map(|record| record.believed()),
             i32::from(options.outfmt) == crate::blastinput::app::output_format::ARCHIVE_FORMAT,
+            crate::report::db_subject::ArchiveQueries::Unknown,
         );
         report::RecordsParsed::of(&subjects, args.show_gis, args.app().name(), |parsed| {
             if options.pairwise_view().is_some() {
@@ -1499,12 +1500,13 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
     // The walk of the formats `writers` (all of the run's, or one alone, `per_format`).
     let walk = |writers: &FoundWriters<'_>, _: FormatWalk| -> Result<()> {
         let run = SeenRun {
-            shows: writers.shows_shown(),
+            can_show: true,
             known: known.clone(),
             record: &record,
             skipped: Some(skipped),
             protein: false,
             writers: Some(writers),
+            shown: Default::default(),
             taxdb: false,
             // No record is loaded.
             loads_found: false,
@@ -1918,12 +1920,13 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
                     _: crate::report::query_bioseq::FormatWalk|
          -> Result<()> {
             let run = crate::report::query_bioseq::SeenRun {
-                shows: writers.shows_shown() && !database.loads_write_texts(),
+                can_show: !database.loads_write_texts(),
                 known: known.clone(),
                 record: &record,
                 skipped: Some(skipped),
                 protein: false,
                 writers: Some(writers),
+                shown: Default::default(),
                 taxdb: database.taxdb_found(),
                 // Its walk loads a found sequence (X7-4).
                 loads_found: true,
@@ -2621,23 +2624,24 @@ fn query_record_ref(
 fn batch_skipped(
     (first, read): (bool, std::ops::Range<usize>),
     queries: &[FastaRecord],
-) -> Vec<(usize, crate::report::query_bioseq::QueryRecordRef<'_>)> {
+) -> crate::report::query_bioseq::SpanSkipped<'_> {
     let skipped: &[super::input::SkippedRecord] = if first {
         batch_skipped_records(queries)
     } else {
         &[]
     };
-    skipped
+    let records = skipped
         .iter()
         .enumerate()
         .filter_map(|(at, record)| {
-            let n = record.kept_before + at;
-            if !read.contains(&n) {
+            let number = record.kept_before + at;
+            if !read.contains(&number) {
                 return None;
             }
-            Some((
-                n,
-                crate::report::query_bioseq::QueryRecordRef {
+            Some(crate::report::query_bioseq::SkippedRecord {
+                number,
+                after: record.kept_before,
+                record: crate::report::query_bioseq::QueryRecordRef {
                     believed: Some(record.believed.as_deref()?),
                     local_id: &record.internal_id,
                     title: record.held.as_deref().map_or(&[][..], |held| held.title()),
@@ -2645,9 +2649,13 @@ fn batch_skipped(
                     letters: &[],
                     source: None,
                 },
-            ))
+            })
         })
-        .collect()
+        .collect();
+    crate::report::query_bioseq::SpanSkipped {
+        records,
+        searched: queries.len(),
+    }
 }
 
 /// The records that the `-query_loc` range skipped in the reader batch `queries`
@@ -3521,32 +3529,13 @@ fn write_run_error_archive(
     archive: Option<&crate::report::archive::ArchiveHandle>,
     error: &anyhow::Error,
 ) {
-    let Some(handle) = archive else {
-        return;
-    };
-    // `-outfmt "11 qseqid"`: NCBI's `PrintErrorArchive` stops at the number before it opens `-out`.
-    if !handle.error_archive_enabled() {
-        return;
-    }
-    let Some(lines) = archive::error_lines(error, true) else {
-        return;
-    };
-    let out_file = match args.out.as_deref().filter(|p| *p != Path::new("-")) {
-        Some(path) => match crate::cli::create_out_file(path) {
-            Ok(file) => Some(file),
-            Err(_) => return,
-        },
-        None => None,
-    };
-    let mut report = crate::cli::ReportStream::of_cli(
-        out_file,
+    crate::report::archive::write_run_error_archive(
+        archive,
+        error,
+        args.out.as_deref(),
         args.program().app,
-        crate::utils::os_bytes::os_str_bytes(&args.outfmt),
-        None,
+        &args.outfmt,
     );
-    let _ =
-        crate::report::archive::write_error_archive_after_post(handle, error, &lines, &mut report);
-    let _ = report.finish(Ok(()));
 }
 /// NCBI searches a reader batch as a whole: it is not searched only when none of its contexts is
 /// valid. The units of a batch are searched on their own, so a unit without a valid context is

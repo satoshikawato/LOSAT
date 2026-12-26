@@ -45,6 +45,7 @@ import { vScrollFocus } from './scroll-focus';
 import SubjectTable from './SubjectTable.vue';
 import TabList from './TabList.vue';
 import ToolRunView from './ToolRunView.vue';
+import { holdFocus } from './useKeepFocus';
 
 export type ResultsView = 'hits' | 'outputs' | 'details';
 
@@ -70,6 +71,8 @@ const state = useStore(props.results.state);
 const heading = ref<HTMLElement>();
 const alignments = ref<InstanceType<typeof AlignmentsView>>();
 const filterForm = ref<InstanceType<typeof ResultFilters>>();
+/** The tabs of the views: the next control after the notices, which takes the focus from a notice that left with it (AppView's Dismiss). */
+const viewTabs = ref<{ focus: (options?: FocusOptions) => void }>();
 const dotPlotSection = ref<HTMLElement | null>(null);
 /**
  * DotPlot mounts only when the Dot Plot section comes near the window (DOT_PLOT_NEAR),
@@ -266,7 +269,11 @@ onUnmounted(() => {
  */
 function showHeading(): void {
   heading.value?.scrollIntoView({ block: 'start' });
-  heading.value?.focus({ preventScroll: true });
+  holdHeading();
+}
+/** Moves the focus to the panel's heading, which takes it only while it holds it (holdFocus): a click on it focuses nothing. */
+function holdHeading(): void {
+  if (heading.value !== undefined) holdFocus(heading.value);
 }
 defineExpose({ showHeading });
 
@@ -373,7 +380,7 @@ function clearFilters(): void {
 
 <template>
   <section class="results" data-testid="results-panel">
-    <h2 ref="heading" tabindex="-1" data-testid="results-heading">Results</h2>
+    <h2 ref="heading" data-testid="results-heading">Results</h2>
     <p v-if="runs.length === 0" data-testid="results-empty">
       <button type="button" class="primary-action" data-testid="results-run-a-search" @click="emit('search')">Run a search</button>
     </p>
@@ -425,7 +432,13 @@ function clearFilters(): void {
             <p v-if="state.phase === 'ready' && loaded && downloadsOpen && downloadsLost" class="results-message" data-testid="results-download-archive-lost">
               <PlaceWords :parts="downloadsLost" />
             </p>
-            <FormatProgress v-for="job in state.phase === 'ready' && loaded ? downloadJobs : []" :key="`${job.runId}:${job.value}`" :coordinator="coordinator" :job="job" />
+            <FormatProgress
+              v-for="job in state.phase === 'ready' && loaded ? downloadJobs : []"
+              :key="`${job.runId}:${job.value}`"
+              :coordinator="coordinator"
+              :job="job"
+              @focus-lost="downloadsButton?.focus()"
+            />
             <p v-if="state.phase === 'ready' && loaded && downloadProblem" class="results-message error" role="alert" data-testid="results-download-problem">
               {{ downloadProblem }}
             </p>
@@ -531,7 +544,7 @@ function clearFilters(): void {
         :coordinator="coordinator"
         :run="selected"
         :runs="runs"
-        @focus-lost="heading?.focus({ preventScroll: true })"
+        @focus-lost="holdHeading"
       />
       <p
         v-else-if="state.phase === 'unavailable' || state.phase === 'failed'"
@@ -598,9 +611,10 @@ function clearFilters(): void {
           @clear="clearFilters"
           @cancel="cancelMade"
           @retry="results.retryMade()"
+          @focus-lost="viewTabs?.focus({ preventScroll: true })"
         />
 
-        <TabList v-model="view" class="results-tabs" label="Results view" :tabs="TABS" />
+        <TabList ref="viewTabs" v-model="view" class="results-tabs" label="Results view" :tabs="TABS" />
 
         <!-- NCBI's classic results page: Graphic Summary, Descriptions, Alignments, and Dot Plot on one page. -->
         <div v-show="view === 'hits'" v-bind="panel('hits')" class="hits-view" data-testid="results-hits" :data-run="loaded.run.snapshot.number">

@@ -210,6 +210,12 @@ summary:focus-visible {
   outline-offset: 1px;
 }
 
+/* A place that holds the focus that its button left (holdFocus: a Range's label, the Results heading, a notice, an
+   input's card) keeps the browser's ring, off its letters and its border: with no offset it touched them (WA2-AX-04). */
+[data-held-focus]:focus-visible {
+  outline-offset: 2px;
+}
+
 button.link {
   display: inline-flex;
   align-items: center;
@@ -1982,9 +1988,10 @@ pre.output {
 }
 
 /* The Outputs view lays out a block of lines only near the view (src/domain/output-chunks.ts). A
-   block out of view has the height of its lines and the width of the view; a block near the view
-   has the width of its longest line (`max-content`), so the view scrolls sideways as far as the
-   lines near it reach. A browser without content-visibility lays them all out. */
+   block not laid out yet has the height of its lines and the width of the view; a block laid out
+   near the view has the width of its longest line (`max-content`), which Chromium keeps when the
+   block is far from the view again, so the view scrolls sideways as far as the lines laid out
+   reach. A browser without content-visibility lays them all out. */
 .output-chunk {
   display: block;
   width: max-content;

@@ -198,6 +198,15 @@ impl DomainSide {
     }
 }
 
+/// LOSAT's refusal of a query whose letters give no Karlin-Altschul parameters in a query batch
+/// of several queries, where NCBI's deltablast crashes as it makes the query's profile
+/// (`DeltaRun::cdd_pssm`).
+fn several_queries_invalid_refusal() -> anyhow::Error {
+    anyhow!(
+        "a query whose letters give no Karlin-Altschul parameters read together with other queries (with one round or -num_iterations 0 queries are read together up to 10000 letters; NCBI BLAST+'s deltablast crashes there) is not supported by LOSAT's DELTABLAST"
+    )
+}
+
 /// One query's PSSM of conserved domains: what `CDeltaBlast::Run` makes for it before round 1.
 pub(super) struct CddQuery<'a> {
     /// The searched query as the reader kept it (its lower case is `-lcase_masking`'s): the
@@ -297,7 +306,8 @@ impl DeltaRun {
     /// `-show_domain_hits`: NCBI opens `-rpsdb` as a sequence database after the query input and
     /// `-db`, before its formatter, which reads the database's report for the outfmt 0 prolog
     /// (`shown_database`); a database that does not open stops the run there (exit status 2,
-    /// nothing written). `search` calls this where NCBI makes its formatter, before the prolog.
+    /// nothing written). `make_formatter` calls this where NCBI makes its formatter, before the
+    /// prolog.
     /// The lines of the alias files' id lists go to `diagnostics` (`RunDiagnostics::cerr`): those
     /// of the open where it builds the OID list, then those of the formatter's opening of each name
     /// (before its error too); the open's others wait for the scope's first read
@@ -472,6 +482,28 @@ impl DeltaRun {
         Ok(())
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:83-90
+    /// The set-up of the domain search of a query batch whose PSSM engine fails
+    /// (`QueryBatches::stop_set_up`; `records`: the batch's searched queries, the first of them the
+    /// run's query `start`; `scopes`: the run's, as `rps_hooks::rps_volume_error`'s): its RPS files
+    /// and score block (`rps_hooks::rps_set_up`) with the reader's messages of the run's scopes
+    /// (no batch the scopes refuse comes here: its refusal comes first). The batch's domain search
+    /// and each query's steps up to the failing one follow (`psi_round::search_delta_batch` with
+    /// its stop).
+    pub(super) fn stop_set_up(
+        &self,
+        args: &ResolvedBlastpArgs,
+        (records, scopes, start): (
+            &[FastaRecord],
+            Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
+            usize,
+        ),
+        diagnostics: &mut (dyn std::io::Write + Send),
+    ) -> Result<()> {
+        let side = self.side(&mut *diagnostics, args.archive.as_ref())?;
+        super::rps_hooks::rps_set_up(&side.args, &side.database, records, scopes, start)
+    }
+
     /// The domain search's side, opened by the first query. The lines of the open that NCBI
     /// writes to its standard error stream are no messages of the run's BLAST archive
     /// (`archive`, whose handle saves what `diagnostics` writes).
@@ -554,9 +586,9 @@ impl DeltaRun {
     /// The domain search of a query batch's queries (`CDeltaBlast::x_FindDomainHits`: one
     /// `CLocalBlast` of the batch's query factory), before the first query's PSSM: each query's
     /// letters and final hit list, which its PSSM is made of (`cdd_pssm`). A query whose letters
-    /// give no Karlin-Altschul parameters is not searched (the RPS engine searches no invalid
-    /// query, and the redo reads the batch's first valid query: the others' hits do not depend on
-    /// it) and fails at its own place (`cdd_pssm`).
+    /// give no Karlin-Altschul parameters has no hit list (the RPS engine searches no invalid
+    /// query, and the redo reads the batch's first valid query) and fails at its own place
+    /// (`cdd_pssm`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:89-90
     #[allow(clippy::too_many_arguments)]
     pub(super) fn cdd_domains(
@@ -578,36 +610,33 @@ impl DeltaRun {
         // LOSAT's refusal of a domain database of several volumes (NCBI 2.17.0 searches one,
         // probes `delta2`, `delta2_0` of PS13a's fix round 2a), where NCBI's domain search starts
         // reading them: after the open and the options' check (`open_side`), so NCBI's errors of
-        // those come first (#1664's review of R6, S1: probe `d2_dih0`), and after the set-up whose
-        // error stops a first batch (`psi_round::search_rounds`).
+        // those come first (#1664's review of R6, S1: probe `d2_dih0`), and after the set-up that
+        // any batch its PSSM engine stops runs first (`psi_round::search_delta_batch`,
+        // `DeltaRun::stop_set_up`): with several volumes whose first `.aux` has no matrix name,
+        // that batch writes NCBI's error, as NCBI does.
         if side.database.seqdb().volumes().len() > 1 {
             bail!("a domain database of several volumes is not supported by LOSAT's DELTABLAST");
         }
-        let letters: Vec<Vec<u8>> = queries.iter().map(|query| self.letters(query)).collect();
+        let letters: Vec<Vec<u8>> = queries
+            .iter()
+            .map(|query| self.letters(query.record))
+            .collect();
         let valid: Vec<bool> = letters
             .iter()
             .map(|letters| query_ungapped_block(side.args.scoring.matrix, letters).is_some())
             .collect();
-        let searched: Vec<&CddQuery<'_>> = queries
-            .iter()
-            .zip(&valid)
-            .filter(|(_, valid)| **valid)
-            .map(|(query, _)| query)
-            .collect();
-        let (lists, gapped_ks) = if searched.is_empty() {
-            (Vec::new(), Vec::new())
-        } else {
-            side.search(&searched, range_length, pool, diagnostics)?
-        };
+        // Every query of the batch goes to the domain search, as NCBI's `CLocalBlast` of the
+        // batch's query factory: its set-up (the RPS files, the score block of the `.aux`'s
+        // matrix) fails for the batch whatever its queries' validity, an `.aux` without a matrix
+        // name with each query's error and reader messages (`rps_hooks::rps_search`), and the
+        // RPS engine searches no invalid query.
+        let (lists, gapped_ks) = side.search(queries, range_length, pool, diagnostics)?;
         let mut lists = lists.into_iter();
         let mut gapped_ks = gapped_ks.into_iter();
         let mut domains = Vec::with_capacity(queries.len());
         for (letters, valid) in letters.into_iter().zip(valid) {
-            let (list, gapped_k) = if valid {
-                (lists.next().flatten(), gapped_ks.next())
-            } else {
-                (None, None)
-            };
+            let list = lists.next().flatten().filter(|_| valid);
+            let gapped_k = gapped_ks.next().filter(|_| valid);
             domains.push(CddDomains {
                 side: Arc::clone(&side),
                 letters,
@@ -666,20 +695,71 @@ impl DeltaRun {
 
     /// The query's letters as the domain search's set-up leaves them in the query block that the
     /// PSSM engine reads: with `-lcase_masking` its lower case is hard-masked.
-    fn letters(&self, query: &CddQuery<'_>) -> Vec<u8> {
+    fn letters(&self, record: &FastaRecord) -> Vec<u8> {
         if self.lcase_masking {
             let frame = crate::algorithm::blastp::encoding::encode_protein_query_frame_lcase(
-                query.record.seq(),
+                record.seq(),
                 None,
                 false,
                 false,
             );
-            frame.aa_seq[1..=query.record.seq().len()].to_vec()
+            frame.aa_seq[1..=record.seq().len()].to_vec()
         } else {
-            let encoded =
-                crate::algorithm::blastp::encoding::encode_protein_sequence(query.record.seq());
+            let encoded = crate::algorithm::blastp::encoding::encode_protein_sequence(record.seq());
             encoded.aa_seq[1..=encoded.aa_len].to_vec()
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:151-165
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/pssm_engine.cpp:412-432
+    /// `CCddInputData::Process` of the query's domain hits (`domains`), which the PSSM engine runs
+    /// before it validates the query and makes the PSSM: the query's kept hits, the open of
+    /// `-rpsdb`, its profile files and the lookup of the hits' Seq-ids
+    /// (`DomainSide::fill_hits_data`), and the multiple alignment of the hits' profiles.
+    fn cdd_msa(
+        &self,
+        args: &ResolvedBlastpArgs,
+        query: &CddQuery<'_>,
+        domains: &CddDomains,
+        diagnostics: &mut (dyn std::io::Write + Send),
+    ) -> Result<crate::core::psi::PsiCdMsa> {
+        let CddDomains {
+            side,
+            letters,
+            list,
+            ..
+        } = domains;
+        let range_start = query.placement.map_or(0, |placement| placement.offset);
+        let hits = side.hits(list.as_ref(), range_start)?;
+        // A Seq-align without its E-value is NCBI's error (exit 3), before `-rpsdb` opens again.
+        let hits = cdd_input::included_hits(hits, self.options.domain_inclusion_ethresh)
+            .map_err(engine_error)?;
+        let hits = cdd_input::remove_multiple_cd_hits(hits)
+            .map_err(|refusal| anyhow!(refusal.message()))?;
+        // The files open after the domain search, also for a query without a hit.
+        let files = side.fill_hits_data(&hits, &mut *diagnostics, args.archive.as_ref())?;
+        cdd_input::build_msa(letters, &hits, &files, range_start)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/pssm_engine.cpp:412-432
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi.c:233-260
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:220-236
+    /// The query of a batch whose PSSM engine fails at it (`SetUpStop::at`: no letters, or a read
+    /// past the end of an earlier record): `CCddInputData::Process` runs first (`cdd_msa`,
+    /// `DomainSide::fill_hits_data`): the reopen of `-rpsdb`, whose lines come as that function
+    /// says (where the query keeps a hit in row `db.aff.dl.dtn.srep.6`), and the profile files,
+    /// whose failure is NCBI's error (NCBI 2.17.0 probes of review 1 of line RL4 item
+    /// deltablast-rpsdb-nomatrix-row, rows `db.dl.rpsonly.efirst.6`, `db.aff.dl.dtn.srep.6`), then
+    /// the lookup of the kept hits' Seq-ids (from the source: no row has a stopping query with a
+    /// kept hit); the engine's error that follows is the batch's (the caller's).
+    pub(super) fn cdd_stop(
+        &self,
+        args: &ResolvedBlastpArgs,
+        query: &CddQuery<'_>,
+        domains: &CddDomains,
+        diagnostics: &mut (dyn std::io::Write + Send),
+    ) -> Result<()> {
+        self.cdd_msa(args, query, domains, diagnostics).map(|_| ())
     }
 
     /// The PSSM of the query's conserved domains, from its domain search's results (`domains`,
@@ -699,7 +779,7 @@ impl DeltaRun {
             side,
             letters,
             valid,
-            list,
+            list: _,
             gapped_k: _,
         } = domains;
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:95-97
@@ -713,45 +793,16 @@ impl DeltaRun {
                 return Err(engine_error("NULL alignments"));
             }
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:220-236
-            // There NCBI's `x_FillHitsData` opens `-rpsdb` again before it crashes: the lines of
-            // that open where it builds the OID list (no hit to look up; probes `e2ax`, `e2xa` of
-            // O4-9 of line RG-F3), then LOSAT's refusal.
-            crate::report::diag_log::Posts::cerr(
-                side.database.seqdb().reopen_cerr().lines_if(false),
-            )
-            .write(&mut *diagnostics, args.archive.as_ref())?;
-            bail!(
-                "a query whose letters give no Karlin-Altschul parameters read together with other queries (with one round or -num_iterations 0 queries are read together up to 10000 letters; NCBI BLAST+'s deltablast crashes there) is not supported by LOSAT's DELTABLAST"
-            );
+            // There NCBI's `x_FillHitsData` runs before it crashes, without a hit: `-rpsdb`
+            // opened again, with the lines of that open where it builds the OID list (no hit to
+            // look up, so none at a first lookup; probes `e2ax`, `e2xa` of O4-9 of line RG-F3),
+            // then the profile files (`CBlastRPSInfo` of `fDeltaBlast`), whose failure is NCBI's
+            // error (an RPS-only `-rpsdb` without `.wcounts`: NCBI 2.17.0 probe `xs` of line RL4
+            // item deltablast-rpsdb-nomatrix-row, row `db.dl.rpsonly.xs.6`), then LOSAT's refusal.
+            side.fill_hits_data(&[], &mut *diagnostics, args.archive.as_ref())?;
+            return Err(several_queries_invalid_refusal());
         }
-        let range_start = query.placement.map_or(0, |placement| placement.offset);
-        let hits = side.hits(list.as_ref(), range_start)?;
-        // A Seq-align without its E-value is NCBI's error (exit 3), before `-rpsdb` opens again.
-        let hits = cdd_input::included_hits(hits, self.options.domain_inclusion_ethresh)
-            .map_err(engine_error)?;
-        let hits = cdd_input::remove_multiple_cd_hits(hits)
-            .map_err(|refusal| anyhow!(refusal.message()))?;
-        // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:220-236
-        // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:417-423
-        // `CCddInputData::x_FillHitsData` opens `-rpsdb` again, without a list, then the profile
-        // files, then looks each kept hit's Seq-id up (`SeqidToOid`, `fill_oids`). The lines of
-        // that open (`SeqDb::reopen_cerr`) come at the open where it builds the OID list (probe
-        // O4-6 of line RG-F3), else at the first lookup, after the files: without `.wcounts` NCBI
-        // writes the domain search's line, then the files' error (probe `dtn.nowc` of line DBID
-        // item dlzpig255).
-        let (at_open, at_first_use) = side
-            .database
-            .seqdb()
-            .reopen_cerr()
-            .at_open_and_first_use(!hits.is_empty());
-        crate::report::diag_log::Posts::cerr(at_open)
-            .write(&mut *diagnostics, args.archive.as_ref())?;
-        // The files open after the domain search, also for a query without a hit.
-        let files = side.profile_files()?;
-        crate::report::diag_log::Posts::cerr(at_first_use)
-            .write(&mut *diagnostics, args.archive.as_ref())?;
-        fill_oids(side.database.seqdb(), &hits)?;
-        let msa = cdd_input::build_msa(letters, &hits, &files, range_start)?;
+        let msa = self.cdd_msa(args, query, domains, diagnostics)?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/pssm_engine.cpp:412-445
         let (matrix, sbp) = engine_score_block(
             &args.matrix_name,
@@ -849,7 +900,7 @@ impl DomainSide {
     /// range read their records.
     fn search(
         &self,
-        queries: &[&CddQuery<'_>],
+        queries: &[CddQuery<'_>],
         range_length: Option<usize>,
         pool: &crate::utils::threading::SearchPool<'_>,
         diagnostics: &mut (dyn std::io::Write + Send),
@@ -984,6 +1035,30 @@ impl DomainSide {
                 tag: ObjectId::Id(oid as i32),
             }),
         })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:220-236
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:417-423
+    /// `CCddInputData::x_FillHitsData` of a query's kept hits (`hits`, empty where it keeps none):
+    /// `-rpsdb` opened again, without a list, then the profile files (`profile_files`), whose
+    /// failure is NCBI's error, then each kept hit's Seq-id looked up (`SeqidToOid`, `fill_oids`).
+    /// The lines of that open (`SeqDb::reopen_cerr`) come at the open where it builds the OID list
+    /// (probe O4-6 of line RG-F3), else at the first lookup, after the files (none there where no
+    /// hit is looked up; without `.wcounts` NCBI writes the domain search's line, then the files'
+    /// error: probe `dtn.nowc` of line DBID item dlzpig255).
+    fn fill_hits_data(
+        &self,
+        hits: &[Hit],
+        diagnostics: &mut (dyn std::io::Write + Send),
+        archive: Option<&crate::report::archive::ArchiveHandle>,
+    ) -> Result<Arc<CdProfileFiles>> {
+        let seqdb = self.database.seqdb();
+        let (at_open, at_first_use) = seqdb.reopen_cerr().at_open_and_first_use(!hits.is_empty());
+        crate::report::diag_log::Posts::cerr(at_open).write(&mut *diagnostics, archive)?;
+        let files = self.profile_files()?;
+        crate::report::diag_log::Posts::cerr(at_first_use).write(&mut *diagnostics, archive)?;
+        fill_oids(seqdb, hits)?;
+        Ok(files)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:576-592

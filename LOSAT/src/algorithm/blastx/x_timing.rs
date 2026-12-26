@@ -44,35 +44,39 @@
 //!   the tasks searched ahead of the loop (by a helper, or by the loop's thread while it waited
 //!   for a helper's task) and those of them the loop took (it searched the others itself at their
 //!   turn), the passes posted on the build board of the flow across chunks, per chunk the pass of
-//!   its contexts' Karlin blocks and the passes of its table's build (`LOSAT_X_BXCHUNKCROSS` with
+//!   its contexts' Karlin blocks and the passes of its table's build (`LOSAT_X_BXCHUNKFLOW` with
 //!   `LOSAT_X_BXBUILDPAR`; 0 for a flow over one chunk or a build in one part), and
 //!   the loops' wall time, the hand-over to the sink included (it is also the `scan_par` of the
 //!   batch line, whose `replay` is then 0).
-//! - `[TIMING] blastx_batch_<mode>: batches=N query_setup .. setup .. chunks_par .. lookup ..
-//!   scan_par .. scan_inline .. replay .. chunk_end .. batch_end .. sum ..`: the stages of
-//!   `search::search_core`, per query batch, in the order they run. Mode `side` is a batch
-//!   searched on one thread beside other batches (`runtime::x_search_internal_serial`): its times
-//!   are added over the threads. Mode `alone` is a batch searched by itself, with the pool if
-//!   there is one: its times are the wall times of the thread that runs it. `query_setup`
-//!   translates and masks the queries; `setup` is the batch's statistics and query chunks;
-//!   `chunks_par` the parallel chunk path of a long query (2+ threads); `lookup` builds a
-//!   chunk's lookup table and diagonal tables; `scan_par` is the wall time of the parallel
-//!   subject waves (scan, ungapped and preliminary gapped extension); `replay` is the loop that
-//!   hands the subjects to the batch's sink in subject order (linking, reaping, the HSP
-//!   stream), and `scan_inline` the part of it that computes subjects inline (one thread);
-//!   `batch_end` is the end of the batch (`runtime::Runtime::batch_end`); `sum` is the whole
-//!   batch, so `sum` minus the stages is what lies between them.
+//! - `[TIMING] blastx_batch_<mode>: batches=N ka_once=N query_setup .. setup .. chunks_par ..
+//!   lookup .. scan_par .. scan_inline .. replay .. chunk_end .. batch_end .. sum ..`: the stages
+//!   of `search::search_core`, per query batch, in the order they run. `ka_once` counts the batches
+//!   whose one chunk took the Karlin blocks of the batch's setup (`LOSAT_X_BXKAONCE`: every batch
+//!   that is not split; 0 with `=0`). Mode `side` is a batch searched on one thread beside other
+//!   batches (`runtime::x_search_internal_serial`): its times are added over the threads. Mode
+//!   `alone` is a batch searched by itself, with the pool if there is one: its times are the wall
+//!   times of the thread that runs it. `query_setup` translates and masks the queries; `setup` is
+//!   the batch's statistics and query chunks; `chunks_par` the parallel chunk path of a long query
+//!   (2+ threads); `lookup` builds a chunk's lookup table and diagonal tables; `scan_par` is the
+//!   wall time of the parallel subject waves (scan, ungapped and preliminary gapped extension);
+//!   `replay` is the loop that hands the subjects to the batch's sink in subject order (linking,
+//!   reaping, the HSP stream), and `scan_inline` the part of it that computes subjects inline (one
+//!   thread); `batch_end` is the end of the batch (`runtime::Runtime::batch_end`); `sum` is the
+//!   whole batch, so `sum` minus the stages is what lies between them.
 //! - `[TIMING] blastx_batch_end_<mode>: init .. read .. kappa_spec .. kappa_serial .. loop ..
-//!   finish .. (matches=N reused=N serial=N ahead=N)`: `init` and `finish` in `batch_end`, the
-//!   others in its composition-based redo (`runtime::kappa_batch`, `Runtime::kappa_redo_batch`).
-//!   `init` is up to the composition state, `read` takes the matches from the stream, `loop` is
-//!   the in-order loop over the matches, of which `kappa_spec` is the parallel redo made ahead
-//!   (2+ threads; with `LOSAT_X_BXREDOFLOW` the loop's wait for the results of the flow, during
-//!   which it redoes other matches ahead) and `kappa_serial` the redo of the matches done in the
-//!   loop itself; `finish` is from the heaps to the batch's results (hit lists, culling, sorting,
-//!   the copy of the batch). `matches` counts the matches, `reused` those whose redo was made
-//!   ahead, `serial` those redone in the loop and `ahead` those the flow redid ahead (0 without
-//!   it).
+//!   finish .. (matches=N reused=N serial=N ahead=N pool_ends=N workers=N)`: `init` and `finish` in
+//!   `batch_end`, the others in its composition-based redo (`runtime::kappa_batch`,
+//!   `Runtime::kappa_redo_batch`). `init` is up to the composition state, `read` takes the matches
+//!   from the stream, `loop` is the in-order loop over the matches, of which `kappa_spec` is the
+//!   parallel redo made ahead (2+ threads; with `LOSAT_X_BXREDOFLOW` the loop's wait for the
+//!   results of the flow, during which it redoes other matches ahead) and `kappa_serial` the redo
+//!   of the matches done in the loop itself; `finish` is from the heaps to the batch's results (hit
+//!   lists, culling, sorting, the copy of the batch). `matches` counts the matches, `reused` those
+//!   whose redo was made ahead, `serial` those redone in the loop and `ahead` those the flow redid
+//!   ahead (0 without it). `pool_ends` counts the batch ends whose redo is made ahead on the pool
+//!   and `workers` adds up the redo workers each of them has (`min(threads, matches)`,
+//!   `LOSAT_X_BXKAPPAFIT`; one per pool thread with `=0`): the workers made with
+//!   `LOSAT_X_BXREDOFLOW=0`, the flow's batch of 32 matches per worker with it.
 //! - `[TIMING] blastx_diag: mode=.. subjects=N cells=N batched_hits=N candidates=N`: with
 //!   `LOSAT_X_BXDIAG`, the fused seed loop's cell test and counts (`seed/x_seed_diag.rs`).
 
@@ -150,6 +154,8 @@ const RUN_LEN: usize = Run::FlowWall as usize + 1;
 #[derive(Clone, Copy)]
 pub(crate) enum Batch {
     Batches,
+    /// Batches whose one chunk took the Karlin blocks of the batch's setup (`LOSAT_X_BXKAONCE`).
+    KaOnce,
     QuerySetup,
     Setup,
     ChunksPar,
@@ -184,8 +190,12 @@ pub(crate) enum End {
     /// Matches the flow of `LOSAT_X_BXREDOFLOW` redid ahead (on a helper, or on the loop's thread
     /// while it waited for another).
     Ahead,
+    /// Batch ends whose redo is made ahead on the pool.
+    PoolEnds,
+    /// The redo workers of those batch ends, added up (`LOSAT_X_BXKAPPAFIT`).
+    Workers,
 }
-const END_LEN: usize = End::Ahead as usize + 1;
+const END_LEN: usize = End::Workers as usize + 1;
 
 // No NCBI counterpart: the counters (nanoseconds or counts); the batch counters per mode
 // (0 = side by side, 1 = alone).
@@ -336,8 +346,14 @@ pub(crate) fn batch(stage: Batch, start: Option<Instant>) {
 // No NCBI counterpart: counts one batch of this thread's mode.
 #[inline]
 pub(crate) fn batch_count() {
+    batch_add(Batch::Batches, 1);
+}
+
+// No NCBI counterpart: adds `n` to a count of this thread's batch mode.
+#[inline]
+pub(crate) fn batch_add(stage: Batch, n: u64) {
     if on() {
-        BATCH[mode()][Batch::Batches as usize].fetch_add(1, Ordering::Relaxed);
+        BATCH[mode()][stage as usize].fetch_add(n, Ordering::Relaxed);
     }
 }
 
@@ -458,8 +474,9 @@ pub(crate) fn write(out: &mut dyn Write, threads: usize) -> io::Result<()> {
         let b = |stage: Batch| &BATCH[m][stage as usize];
         writeln!(
             out,
-            "[TIMING] blastx_batch_{name}: batches={} query_setup {:.3}s setup {:.3}s chunks_par {:.3}s lookup {:.3}s scan_par {:.3}s scan_inline {:.3}s replay {:.3}s chunk_end {:.3}s batch_end {:.3}s sum {:.3}s",
+            "[TIMING] blastx_batch_{name}: batches={} ka_once={} query_setup {:.3}s setup {:.3}s chunks_par {:.3}s lookup {:.3}s scan_par {:.3}s scan_inline {:.3}s replay {:.3}s chunk_end {:.3}s batch_end {:.3}s sum {:.3}s",
             n(b(Batch::Batches)),
+            n(b(Batch::KaOnce)),
             s(b(Batch::QuerySetup)),
             s(b(Batch::Setup)),
             s(b(Batch::ChunksPar)),
@@ -474,7 +491,7 @@ pub(crate) fn write(out: &mut dyn Write, threads: usize) -> io::Result<()> {
         let e = |stage: End| &END[m][stage as usize];
         writeln!(
             out,
-            "[TIMING] blastx_batch_end_{name}: init {:.3}s read {:.3}s kappa_spec {:.3}s kappa_serial {:.3}s loop {:.3}s finish {:.3}s (matches={} reused={} serial={} ahead={})",
+            "[TIMING] blastx_batch_end_{name}: init {:.3}s read {:.3}s kappa_spec {:.3}s kappa_serial {:.3}s loop {:.3}s finish {:.3}s (matches={} reused={} serial={} ahead={} pool_ends={} workers={})",
             s(e(End::Init)),
             s(e(End::Read)),
             s(e(End::KappaSpec)),
@@ -485,6 +502,8 @@ pub(crate) fn write(out: &mut dyn Write, threads: usize) -> io::Result<()> {
             n(e(End::Reused)),
             n(e(End::Serial)),
             n(e(End::Ahead)),
+            n(e(End::PoolEnds)),
+            n(e(End::Workers)),
         )?;
     }
     super::seed::x_seed_diag::x_write_timing(out)?;

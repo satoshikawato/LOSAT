@@ -600,6 +600,50 @@ fn a_refused_batch_knows_the_records_that_ncbis_set_up_reads_as_their_own() {
     assert_eq!(setup_records("BLASTP", &[batch]), None);
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:450-453
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:153-155
+/// A repeat that a `-query_loc` range skips is no refusal (decision KB-B52-R1, item b5-2 of line
+/// RG-KB; row `db.x73.bp.sevd.sk2.ql.f0`, NCBI BLAST+ 2.17.0: a searched `lcl|kcd8`, then a
+/// skipped `lcl|kcd8` of 5 letters, rc 0 with the first record's title): NCBI's reader adds it to
+/// the scope and passes over it, so it joins the scope and no query repeats it, in a batch's scope
+/// and the run's (`-subject`, outfmt 5), beside the searched record or in a later batch, a repeat
+/// longer than its earlier record too (PSIBLAST refuses only a searched one). One that meets the
+/// scope otherwise (an id new beside a known one) stays refused, as a searched one.
+#[test]
+fn a_repeat_that_a_range_skips_is_no_refusal() {
+    use super::{QueryScopeSpan, QueryScopes};
+    use crate::seqid::relation::Found;
+    let records = parsed_records(b">a x\nMKVLAMKVLA\n>a y\nMKVLAMKVLAM\n>b x\nMKV\n");
+    let skipped = [false, true, false];
+    for program in ["BLASTP", "PSIBLAST"] {
+        let mut batch = QueryScopes::new(QueryScopeSpan::Batch, program);
+        batch.add_batch(&records, &skipped, 0).unwrap();
+        assert!(batch.of_query(0).found(&local_keys("a")).is_some());
+        let mut run = QueryScopes::new(QueryScopeSpan::Run, program);
+        run.add_batch(&records, &skipped, 0).unwrap();
+        let mut later = QueryScopes::new(QueryScopeSpan::Run, program);
+        later.add_batch(&records[..1], &skipped[..1], 0).unwrap();
+        later.add_batch(&records[1..], &skipped[1..], 1).unwrap();
+        for scopes in [&run, &later] {
+            assert_eq!(
+                scopes.of_query(1).found(&local_keys("a")),
+                Some(Found::Several { weak: false })
+            );
+            assert_eq!(QueryScopes::repeat(Some(scopes), 1), None);
+        }
+    }
+    let other = parsed_records(b">a x\nMKV\n>gi|5|lcl|a y\nMK\n");
+    let error = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP")
+        .add_batch(&other, &[false, true], 0)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("two query records have the Seq-id lcl|a"),
+        "{error}"
+    );
+}
+
 // NCBI BLAST+ 2.17.0 (`fix-reader-error/r6/probe` of line WQA, 2026-11-20): a repeat counts
 // the letters of its first record in the scope, which the formatter empties after each batch
 // but with `-subject` and outfmt 5; a record that `-query_loc` skips joins the scope and adds
@@ -795,7 +839,7 @@ fn xml_refusal(
 /// Probe 2 of line RG-KB item 7 and its review (NCBI BLAST+ 2.17.0, `-parse_deflines -matrix
 /// blosum62`): the refusal of a repeat gives way to the run's XML failure in every batch that
 /// NCBI formats before the failure or fails in (`HeldIds::reaches`), wherever the repeat stands
-/// in it, a repeat that a range skips too; a batch after the failing one keeps the refusal (never
+/// in it; a batch after the failing one keeps the refusal (never
 /// read by NCBI, whose failure comes first). The refusals are PSIBLAST's, of repeats one letter
 /// longer than their earlier records (read past their end), which stay refused; BLASTP searches
 /// such batches as NCBI searches them, the failure at the same query (line RG-KB item 7d).
@@ -872,14 +916,15 @@ fn the_xml_matrix_failure_takes_a_refusal_in_every_batch_up_to_the_failing_one()
         xml_refusal(psi, held, Run, &[(pair, two), (q1_long, one)]).0,
         Some(false)
     );
-    // A repeat that a range skips is never set up, searched or formatted (review F3).
+    // A repeat that a range skips is never set up, searched or formatted (review F3), and no
+    // refusal (decision KB-B52-R1): the held report fails at the end, as with `q1` alone.
     assert_eq!(
         xml_refusal(psi, held, Run, &[(dup, &[false, true])]),
-        (Some(true), at(None))
+        (None, at(None))
     );
     assert_eq!(
         xml_refusal(psi, first, Run, &[(dup, &[false, true])]).0,
-        Some(true)
+        None
     );
     assert_eq!(
         xml_refusal(psi, None, Run, &[(dup, two)]),
@@ -2512,7 +2557,6 @@ fn deltablast_fails_a_batch_at_its_first_query_without_a_profile() {
             QueryReading::Records,
             batch_size,
             Some(QueryScopes::new(QueryScopeSpan::Run, "DELTABLAST")),
-            false,
         )
     };
     let stop = |fasta: &[u8]| {
@@ -2545,7 +2589,6 @@ fn deltablast_fails_a_batch_at_its_first_query_without_a_profile() {
         QueryReading::Records,
         10_000,
         None,
-        false,
     );
     let (_, error) = batches.stop.expect("the PSSM engine's error");
     assert!(error
@@ -2562,17 +2605,34 @@ fn deltablast_fails_a_batch_at_its_first_query_without_a_profile() {
 // Line RG-KB item 7d, review finding A-F4 (probe `af4`, NCBI BLAST+ 2.17.0, deltablast
 // `-parse_deflines`, one batch of 60 letters `L`): `>gi|5|lcl|q1` meets `q1` in part
 // (`Meets::Other`), which the scopes refuse. NCBI's domain search passes, and its PSSM engine
-// fails the batch at `q5`, a query without letters, with `Bad argument to function detected`
-// wherever `q5` stands (`e1`, `eo`, `oe`); without `q5` (`o`) it searches, and LOSAT's refusal
-// stays (nothing LOSAT knows decides it). A record longer than the earlier record it meets may
-// be read past that record's end, which LOSAT cannot know: its refusal stays before `q5`.
+// fails the batch at `q5`, a query without letters, wherever `q5` stands (`e1`, `eo`, `oe`). Its
+// domain search of the whole batch writes lines from hits (an alias's id list, a title's reopen;
+// line RL4 deltablast-rpsdb-nomatrix-row, probe6 a1, a2, u1, u4-u6) of letters that NCBI's scope
+// picks for the record LOSAT cannot follow, so the refusal stays before every set-up error, as
+// rpsblast's.
 #[test]
-fn deltablast_fails_a_refused_batch_where_the_queries_before_the_unknown_decide() {
+fn deltablast_keeps_the_scopes_refusal_before_a_batch_set_up_error() {
     use super::{QueryReading, QueryScopeSpan, QueryScopes, ScopeRefusal};
     use crate::blastinput::seq_range::QueryInput;
     let letters = "MKVLAAGIVGLLLAQPLSKVLAAGIVGLLLAQPLSKVLAAGIVGLLLAQPLSKVLAAGIVG";
     let part = &letters[..40];
-    let stop = |fasta: String, strategy: bool| {
+    let (q5, q1, other) = (
+        ">q5 e\n".to_string(),
+        format!(">q1 a\n{letters}\n"),
+        format!(">gi|5|lcl|q1 b\n{part}\n"),
+    );
+    let longer = format!(">gi|5|lcl|q1 b\n{letters}A\n");
+    let past = format!(">q1 c\n{letters}A\n");
+    for fasta in [
+        format!("{q5}{q1}{other}"),
+        format!("{q1}{q5}{other}"),
+        format!("{q1}{other}{q5}"),
+        format!("{q1}{other}"),
+        format!("{q1}{longer}{q5}"),
+        format!("{q1}{q5}{longer}"),
+        format!("{q1}{past}{q5}{other}"),
+        format!(">q1 a\n{other}"),
+    ] {
         let records = parsed_records(fasta.as_bytes());
         let batches = super::read_deltablast_query_batches(
             &records,
@@ -2581,52 +2641,15 @@ fn deltablast_fails_a_refused_batch_where_the_queries_before_the_unknown_decide(
             QueryReading::Records,
             10_000,
             Some(QueryScopes::new(QueryScopeSpan::Run, "DELTABLAST")),
-            strategy,
+        );
+        assert!(batches.scope_refusal, "{fasta}");
+        assert!(
+            batches.stop_batch.is_none() && batches.stop_set_up.is_none(),
+            "{fasta}"
         );
         let (_, error) = batches.stop.expect("the batch stops");
-        (error, batches.scope_refusal, batches.stop_batch)
-    };
-    let bad = "LOSAT engine error: Bad argument to function detected\n";
-    let gap = "LOSAT engine error: Gap found in query sequence\n";
-    let (q5, q1, other) = (
-        ">q5 e\n".to_string(),
-        format!(">q1 a\n{letters}\n"),
-        format!(">gi|5|lcl|q1 b\n{part}\n"),
-    );
-    for fasta in [
-        format!("{q5}{q1}{other}"),
-        format!("{q1}{q5}{other}"),
-        format!("{q1}{other}{q5}"),
-    ] {
-        let (error, refusal, stop_batch) = stop(fasta.clone(), false);
-        expect_native_error(&error, bad);
-        assert!(!refusal);
-        assert_eq!(stop_batch, Some(0..3));
-        // Under `-export_search_strategy`, a partial-id refusal stays refused (no request written).
-        let (error, refusal, stop_batch) = stop(fasta, true);
-        assert!(refusal && stop_batch.is_none());
-        assert!(ScopeRefusal::of(&error).is_some(), "{error}");
+        assert!(ScopeRefusal::of(&error).is_some(), "{fasta}: {error}");
     }
-    let (error, refusal, stop_batch) = stop(format!("{q1}{other}"), false);
-    assert!(refusal && stop_batch.is_none());
-    assert!(ScopeRefusal::of(&error).is_some(), "{error}");
-    // An `Other` longer than the earlier record it meets, before the query without letters.
-    let longer = format!(">gi|5|lcl|q1 b\n{letters}A\n");
-    let (error, refusal, _) = stop(format!("{q1}{longer}{q5}"), false);
-    assert!(refusal && ScopeRefusal::of(&error).is_some(), "{error}");
-    // ... and after it, the empty query is known: the refusal gives way.
-    let (error, refusal, _) = stop(format!("{q1}{q5}{longer}"), false);
-    assert!(!refusal);
-    expect_native_error(&error, bad);
-    // A repeat read past its earlier record's end comes before the query without letters.
-    let past = format!(">q1 c\n{letters}A\n");
-    let (error, refusal, stop_batch) = stop(format!("{q1}{past}{q5}{other}"), false);
-    assert!(!refusal);
-    expect_native_error(&error, gap);
-    assert_eq!(stop_batch, Some(0..4));
-    // No valid context is known: the refusal stays.
-    let (error, refusal, _) = stop(format!(">q1 a\n{other}"), false);
-    assert!(refusal && ScopeRefusal::of(&error).is_some(), "{error}");
 }
 
 // Line RG-KB item 7d, FIX 4 (finding A-F6 of review rv1: the unit tests of the repeat views).
@@ -3034,39 +3057,32 @@ fn the_pssm_engine_fails_at_the_first_query_without_letters_or_read_past_its_ear
     let bad = "LOSAT engine error: Bad argument to function detected\n";
     let full = batch([b"MKV", b"MKV", b"MKV"]);
     let past = |query: usize| [repeat_of(query, Some(2), 0, 2)];
+    // The error comes with its query, counted from the batch's first (`SetUpStop::at`).
+    let at = |result: Option<(usize, anyhow::Error)>, query: usize| {
+        let (at, error) = result.expect("the batch's set-up error");
+        assert_eq!(at, query);
+        error
+    };
     // The batch starts at the run's query 5: its second query is the run's 6.
     expect_native_error(
-        &super::deltablast_pssm_error(&full, 5, &past(6), None).unwrap(),
+        &at(super::deltablast_pssm_error(&full, 5, &past(6)), 1),
         gap,
     );
     // A repeat of another batch, or one read within its earlier record's letters, is no failure.
-    assert!(super::deltablast_pssm_error(&full, 5, &past(1), None).is_none());
-    assert!(super::deltablast_pssm_error(&full, 5, &[repeat_of(6, None, 0, 5)], None).is_none());
-    assert!(super::deltablast_pssm_error(&full, 0, &past(6), None).is_none());
+    assert!(super::deltablast_pssm_error(&full, 5, &past(1)).is_none());
+    assert!(super::deltablast_pssm_error(&full, 5, &[repeat_of(6, None, 0, 5)]).is_none());
+    assert!(super::deltablast_pssm_error(&full, 0, &past(6)).is_none());
     // The first in batch order fails: the repeat before the empty record, or the reverse.
     let empty_after = batch([b"MKV", b"MKV", b""]);
     expect_native_error(
-        &super::deltablast_pssm_error(&empty_after, 5, &past(6), None).unwrap(),
+        &at(super::deltablast_pssm_error(&empty_after, 5, &past(6)), 1),
         gap,
     );
     let empty_before = batch([b"MKV", b"", b"MKV"]);
     expect_native_error(
-        &super::deltablast_pssm_error(&empty_before, 5, &past(7), None).unwrap(),
+        &at(super::deltablast_pssm_error(&empty_before, 5, &past(7)), 1),
         bad,
     );
-    // Where the scopes refused the batch, the known reads decide in the batch's order, up to the
-    // first query that is not known.
-    use super::PssmKnown::{Empty, Letters, PastEnd, Unknown};
-    let known = |reads: &[super::PssmKnown], batch: &[_]| {
-        super::deltablast_pssm_error(batch, 0, &[], Some(reads))
-    };
-    expect_native_error(
-        &known(&[Letters, Empty, Unknown], &empty_before).unwrap(),
-        bad,
-    );
-    expect_native_error(&known(&[Letters, PastEnd, Unknown], &full).unwrap(), gap);
-    assert!(known(&[Letters, Unknown, Empty], &empty_before).is_none());
-    assert!(known(&[Letters, Letters, Letters], &full).is_none());
 }
 
 /// `repeats_in` gives the repeats of the searched queries in a range of the run's numbers.
@@ -3171,6 +3187,7 @@ fn scoped_batches(fasta: &[u8], batch: usize) -> super::QueryBatches {
         stop_batch: None,
         query_scopes: Some(scopes),
         scope_refusal: false,
+        stop_set_up: None,
         xml_refusals: Vec::new(),
     }
 }

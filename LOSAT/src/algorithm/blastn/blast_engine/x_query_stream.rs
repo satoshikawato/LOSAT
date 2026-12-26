@@ -8,8 +8,9 @@
 //! NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:277-279
 //! NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-170
 //!
-//! Without the switch `search_cli` reads every record of the query file before the search
-//! (`read_queries`) and the loop cuts its batches from them. With the switch acting (where
+//! Without the switch the command line reads every record of the query file before the search,
+//! after the prolog (`CliQueries::read`, `read_queries`), and the loop cuts its batches from them.
+//! With the switch acting (where
 //! `LOSAT_X_RPTSTREAM` is not refused before the reading and `-parse_deflines` is off, on a regular
 //! file of the rule's size: below), the records are read in one of two ways (`Mode`):
 //! - in one pass (`Mode::Live`), wherever `x_query_scan_par` does not read the file in parts (one
@@ -1007,12 +1008,10 @@ impl State {
 /// the query file (`Store`).
 #[derive(Clone, Copy)]
 pub(super) enum Queries<'a> {
-    /// The input records and the searched ones (cut with `-query_loc`, else the input records),
-    /// and by input record whether the `-query_loc` range skips it (`QueryInput::skipped`).
+    /// The input records and the searched ones (cut with `-query_loc`, else the input records).
     Records {
         input: &'a [FastaRecord],
         searched: &'a [FastaRecord],
-        skipped: &'a [bool],
     },
     Streamed(&'a Store),
     /// EXPERIMENT (LOSAT_X_BNQPACK): the records read before the search, which the loop takes out
@@ -1104,6 +1103,12 @@ impl<'a> Queries<'a> {
     /// upfront scan pass (`Mode::Live`).
     pub(super) fn is_live(&self) -> bool {
         matches!(self, Queries::Streamed(store) if store.is_live())
+    }
+
+    /// The `-query_loc` flag of every record of the run (`QueryInput::skipped`) for the found
+    /// queries' check, held unless a live stream reads the records batch by batch (`Mode::Live`).
+    pub(super) fn run_skipped<'q>(&self, input: &'q QueryInput) -> Option<&'q [bool]> {
+        (!self.is_live()).then_some(input.skipped.as_slice())
     }
 
     /// Whether the input has 0 records and ends at normal EOF (the empty-report path before the
@@ -1223,7 +1228,6 @@ impl<'a> Queries<'a> {
             Queries::Records {
                 input: input_records,
                 searched: searched_records,
-                ..
             } => Ok(BatchRecords::Borrowed {
                 input: &input_records[input],
                 searched: &searched_records[searched],
@@ -1311,9 +1315,7 @@ impl<'a> Queries<'a> {
                     ..all
                 }
             }
-            Queries::Records {
-                input, searched, ..
-            } => ReportQueries {
+            Queries::Records { input, searched } => ReportQueries {
                 searched: &searched[..start],
                 input,
                 first: 0,
@@ -1342,12 +1344,7 @@ impl<'a> Queries<'a> {
                 input: &views.input,
                 first: 0,
             },
-            (
-                Queries::Records {
-                    input, searched, ..
-                },
-                None,
-            ) => ReportQueries {
+            (Queries::Records { input, searched }, None) => ReportQueries {
                 searched,
                 input,
                 first: 0,
@@ -1389,9 +1386,7 @@ impl<'a> Queries<'a> {
         let titles =
             self.earlier_records(batch.input(), repeats, query_input, input_start, start)?;
         match self {
-            Queries::Records {
-                input, searched, ..
-            } => {
+            Queries::Records { input, searched } => {
                 let views = kept.repeats.get_or_insert_with(|| RepeatRecords {
                     input: input.to_vec(),
                     searched: ranged.then(|| searched.to_vec()),

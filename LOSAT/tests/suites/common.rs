@@ -47,6 +47,8 @@ mod cleanup_blastdb_volumes_fixtures;
 mod cli_smoke;
 #[path = "../closed_pipe.rs"]
 mod closed_pipe;
+#[path = "../compressed_clut_block.rs"]
+mod compressed_clut_block;
 #[path = "../compressed_clut_pairs.rs"]
 mod compressed_clut_pairs;
 #[path = "../database_sequence_without_letters.rs"]
@@ -111,6 +113,8 @@ mod makeblastdb_closed_pipe;
 mod makeblastdb_failed_index;
 #[path = "../makeblastdb_gi_mask.rs"]
 mod makeblastdb_gi_mask;
+#[path = "../makeblastdb_kept_volumes.rs"]
+mod makeblastdb_kept_volumes;
 #[path = "../makeblastdb_long_cwd.rs"]
 mod makeblastdb_long_cwd;
 #[path = "../makeblastdb_ncbi_exceptions.rs"]
@@ -195,6 +199,8 @@ mod pairwise_par;
 mod parse_deflines_subject;
 #[path = "../prefetch_stop_title_posts.rs"]
 mod prefetch_stop_title_posts;
+#[path = "../prolog_before_query_read.rs"]
+mod prolog_before_query_read;
 #[path = "../protein_db_32bit_lengths.rs"]
 mod protein_db_32bit_lengths;
 #[path = "../protein_db_hard_long.rs"]
@@ -211,6 +217,10 @@ mod report_counts_cli;
 mod rps_pipeline;
 #[path = "../rpsbproc_fixtures.rs"]
 mod rpsbproc_fixtures;
+#[path = "../rpstblastn_long_query.rs"]
+mod rpstblastn_long_query;
+#[path = "../scan_byte_copy_hold.rs"]
+mod scan_byte_copy_hold;
 #[path = "../search_environment.rs"]
 mod search_environment;
 #[path = "../seq_id_first_line.rs"]

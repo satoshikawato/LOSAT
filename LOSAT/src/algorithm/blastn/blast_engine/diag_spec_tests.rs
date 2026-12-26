@@ -517,7 +517,7 @@ fn blocks_with_sequences_without_a_hit_give_one_thread_decisions() {
                     if let Some(found) = found {
                         kept.push((ordinal, found));
                     } else {
-                        assert!(worker.take_over(ordinal + 1).is_none(), "lengths wait");
+                        assert!(worker.take_over(ordinal + 1).is_none(), "not the next one");
                     }
                     searched.push((chunks, got));
                     ordinal += 1;

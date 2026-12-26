@@ -121,8 +121,9 @@
 //! decisions are the one-thread ones either way.
 //!
 //! The memory it takes, beside the chains (`Searched`): a sequence with a hit hands over one record
-//! of about 110 bytes, 8 bytes for each of its chunks (a hard range is one) and 12 for each bucket
-//! that a chunk's hits touched (at most 512, 6 KiB per chunk); nothing per hit. A chunk without a
+//! of about 150 bytes, 8 bytes for each of its chunks (a hard range is one) and 12 for each bucket
+//! that a chunk's hits touched (at most 512, 6 KiB per chunk), with the spare room of the two
+//! lists; nothing per hit. A chunk without a
 //! hit passes with any length and only moves the offset, so of the sequences without a hit only the
 //! chunks' lengths are kept, 4 bytes each, with the next record of the same worker's block or, after
 //! the last one, with the block (`Searched::before`, `end_of_block`). The blocks of a database count
@@ -853,9 +854,10 @@ impl HandedOver {
     }
 
     /// Sequence `ordinal` has been handed over, and with it every sequence before it: the hand-overs
-    /// come in ordinal order, and a sequence that hands nothing over (one without letters, or left
-    /// out by the database index) leaves the one-thread table as it is. Not called for a sequence
-    /// that could not be read again, nor for any after it.
+    /// come in ordinal order, and a sequence that hands nothing over leaves the one-thread table as it
+    /// is (one without letters, or left out by the database index) or has no hit, and its lengths come
+    /// with the next record (`Searched::before`). Not called for a sequence that could not be read
+    /// again, nor for any after it.
     pub(super) fn done(&self, ordinal: usize) {
         self.next.store(ordinal + 1, Ordering::Release);
     }
@@ -1146,7 +1148,8 @@ impl DiagHashTable {
 
     /// The end of a chunk that never reads the table and is never searched again (one that a
     /// megablast index covers, `mb_index_seeds.rs`), on a table searched without the history: what
-    /// it noted (`note_saved`, `note_gapped`) belongs to no chunk of `Searched`. Nothing on any other table.
+    /// it noted (`note_saved`, `note_gapped`) belongs to no chunk of `Searched`. Nothing on any
+    /// other table.
     #[inline]
     pub(super) fn drop_counts(&mut self) {
         if let Some(spec) = self.spec.as_deref_mut() {

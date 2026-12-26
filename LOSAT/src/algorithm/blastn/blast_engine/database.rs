@@ -117,16 +117,22 @@ pub(super) trait KeptResult<T>: XWaitingBytes + Sized {
         )),
         allow(dead_code)
     )]
-    fn end_of_block(_scratch: &mut T) -> Option<Self> {
+    fn end_of_block(scratch: &mut T) -> Option<Self>;
+}
+
+#[cfg(test)]
+impl<T> KeptResult<T> for u32 {
+    fn end_of_block(_: &mut T) -> Option<Self> {
         None
     }
 }
 
 #[cfg(test)]
-impl<T> KeptResult<T> for u32 {}
-
-#[cfg(test)]
-impl<T> KeptResult<T> for u64 {}
+impl<T> KeptResult<T> for u64 {
+    fn end_of_block(_: &mut T) -> Option<Self> {
+        None
+    }
+}
 
 impl<T> XWaitingBytes for Vec<T> {
     fn x_waiting_bytes(&self) -> usize {

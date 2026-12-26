@@ -9750,9 +9750,7 @@ fn check_batch_found_queries(
     // `-parse_deflines` check ends here, before the batch's prefetch (`BatchQueries::held`).
     let checked = crate::report::query_bioseq::per_format(&writers, &mut *refusals, walk);
     let held = batch_queries.held(checked, &*refusals);
-    if let Some(scopes) = kept_scopes {
-        scopes.keep_finds(query_bioseqs.take_finds_kept());
-    }
+    query_bioseqs.hand_finds_to(kept_scopes);
     held
 }
 

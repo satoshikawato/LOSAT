@@ -985,6 +985,18 @@ impl FoundShown {
         std::mem::take(&mut self.finds_kept)
     }
 
+    /// The run's scopes `scopes` (`None` without `-parse_deflines`) keep the finds noted since the
+    /// last take ([`Self::take_finds_kept`]), before a program that reads batch by batch (BLASTN,
+    /// TBLASTX) reads the next.
+    pub(crate) fn hand_finds_to(
+        &mut self,
+        scopes: Option<&mut crate::blastinput::query_batch::QueryScopes>,
+    ) {
+        if let Some(scopes) = scopes {
+            scopes.keep_finds(self.take_finds_kept());
+        }
+    }
+
     /// The run's first reports noted so far ([`FirstReports`]), which a caller whose calls each
     /// hold a [`FoundShown`] of their own carries to the next call ([`Self::with_first_reports`]).
     pub(crate) fn first_reports(&self) -> &FirstReports {

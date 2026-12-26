@@ -2119,8 +2119,9 @@ fn alias_filter_keys_open_or_refuse_as_ncbi() {
     copy_database("prot_v4", &["pin", "psq", "phr"], &dir);
     copy_database("prot_v5", &["pin", "psq", "phr", "pdb"], &dir);
     let name = dir.join("keyed").to_str().unwrap().to_string();
-    // The id lists are read: a missing file is NCBI's memory map error, and a version 4
-    // database reads no TAXIDLIST (it still makes NCBI scan the totals).
+    // The id lists are read: a missing file is NCBI's memory map error (its path has `/` on
+    // Windows too, `oid_list::not_a_file`), and a version 4 database reads no TAXIDLIST (it
+    // still makes NCBI scan the totals).
     for key in ["GILIST", "TILIST", "SEQIDLIST"] {
         std::fs::write(
             dir.join("keyed.pal"),
@@ -2130,8 +2131,7 @@ fn alias_filter_keys_open_or_refuse_as_ncbi() {
         let error = SeqDb::open(&name, SeqType::Protein).unwrap_err();
         assert!(
             matches!(&error, SeqDbError::MemoryMap(message)
-                if String::from_utf8_lossy(message)
-                    .ends_with(&format!("{}1'", std::path::MAIN_SEPARATOR))),
+                if String::from_utf8_lossy(message).ends_with("/1'")),
             "{key}: {error}"
         );
     }
@@ -2153,8 +2153,7 @@ fn alias_filter_keys_open_or_refuse_as_ncbi() {
         let error = SeqDb::open(&name_v5, SeqType::Protein).unwrap_err();
         assert!(
             matches!(&error, SeqDbError::MemoryMap(message)
-                if String::from_utf8_lossy(message)
-                    .ends_with(&format!("{}1'", std::path::MAIN_SEPARATOR))),
+                if String::from_utf8_lossy(message).ends_with("/1'")),
             "v5 {key}: {error}"
         );
     }
@@ -2166,10 +2165,7 @@ fn alias_filter_keys_open_or_refuse_as_ncbi() {
         .unwrap();
         let error = SeqDb::open(&name_v5, SeqType::Protein).unwrap_err();
         assert!(
-            matches!(&error, SeqDbError::Ncbi(_))
-                && error
-                    .to_string()
-                    .ends_with(&format!("{}1'", std::path::MAIN_SEPARATOR)),
+            matches!(&error, SeqDbError::Ncbi(_)) && error.to_string().ends_with("/1'"),
             "v5 {key}: {error}"
         );
     }

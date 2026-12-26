@@ -367,8 +367,8 @@ pub(crate) fn write_blastn_tabular(
                     }
                 }
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:877-1095
-                // After the subject block (when subject lookup fails, NCBI returns early at line
-                // 877), an HSP whose query row starts below 0 in record coordinates throws
+                // After the subject block (when subject lookup fails, NCBI returns early,
+                // :877), an HSP whose query row starts below 0 in record coordinates throws
                 // `eInvalidDenseg` whenever the field list inspects row 0 through `CAlnVec`.
                 if !table.fails(&subject) && hsp.starts_left_of_record(q_offset, tab.ungapped) {
                     if let Some(exception) =

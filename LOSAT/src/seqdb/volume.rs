@@ -1717,7 +1717,7 @@ impl Volume {
     // accession guide's warning about an id (`oid_mask::is_predicted`) is posted at each of NCBI's
     // header reads that is not served by its cache of filtered headers (seqdbvol.cpp:1977-1988, a
     // cache of the main thread): LOSAT does not count those reads and refuses such an id. NCBI
-    // decodes the whole header before it removes a line (seqdbvol.cpp:1993, then 2057), and its
+    // decodes the whole header before it removes a line (seqdbvol.cpp:1993, 2057), and its
     // decoder writes an error for each byte it reads as '#' in a line it then removes too (probe b1
     // of line RG D1b-2): refused as the bytes of a kept line are where they are read.
     /// Which definition lines of the sequence `oid` (volume-relative), decoded as `set`, the reads

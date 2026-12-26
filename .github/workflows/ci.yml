@@ -192,13 +192,20 @@ jobs:
         run: |
           python3 -m unittest discover -s LOSAT/tests -p 'test_check_crate_test_files.py'
           python3 -m unittest discover -s LOSAT/tests -p 'test_check_inline_test_modules.py'
-      # No NCBI counterpart: crates.io refuses a .crate file over 10 MiB, and publish-crate.yml uploads
-      # the release's crate there. `cargo package --no-verify` packs what `cargo publish` would,
-      # without the build.
+      # No NCBI counterpart: crates.io refuses a .crate file over 10 MiB. What it is sent is the crate
+      # of a release's source, which has no development comments (scripts/release_source.py), so that
+      # is what is measured. `cargo package --no-verify` packs what `cargo publish` would, without the
+      # build; outside a Git repository it leaves out the dot files (about 2 KB). (LOSAT/tests is no
+      # part of the crate.)
+      - name: Release source tests
+        run: python3 -m unittest discover -s LOSAT/tests -p 'test_release_source.py'
       - name: Crate size (crates.io takes 10 MiB)
-        working-directory: LOSAT
         run: |
           set -euo pipefail
+          source=$(python3 scripts/release_source.py commit)
+          mkdir "$RUNNER_TEMP/release-source"
+          git archive "$source" LOSAT ':(exclude)LOSAT/tests' | tar -x -C "$RUNNER_TEMP/release-source"
+          cd "$RUNNER_TEMP/release-source/LOSAT"
           cargo package --locked --no-verify
           crate=$(ls target/package/losat-*.crate)
           bytes=$(stat -c %s "$crate")

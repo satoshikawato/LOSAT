@@ -3219,7 +3219,7 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
     /// `CEnumeratedTypeInfo::ReadEnum` / `SkipEnum` over `ReadEnum` of the stream: an exception
     /// gets the line of the type's `NCBI_RETHROW_SAME` (an end of the input stays one).
     // NCBI reference (598d8ae6): c++/src/serial/enumerated.cpp:416-432
-    // (`SkipEnum`, 468-484, reads the value the same way and rethrows at 478.)
+    // (`SkipEnum`, 468-484, reads the value the same way and rethrows at :478.)
     pub(super) fn enum_number(
         &mut self,
         values: &'static [EnumValue],

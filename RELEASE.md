@@ -124,6 +124,38 @@ notarization remain explicitly unperformed.
 Record the workflow run URL and generated `RC-HANDOFF.json` with the release
 review. Do not edit an artifact or checksum after the workflow creates it.
 
+## Release source
+
+From v0.2.1 on, a release's tag is on a commit that `scripts/release_source.py` makes: a child of the
+commit of `main` that is released, without the development comments of the packages' Rust source
+(`SOURCE_DIRS` in the script) and with nothing else changed (the maintainer's decision of 2026-12-26,
+`docs/decisions/OWNER_DECISIONS.d/2412.md`). The binaries, the wheels, the crate on crates.io and
+the Bioconda package are all built from that tag. `main` and `dev` keep their comments, and the tag's
+parent is the commented source. Every line and column of the code stays where it was, so both commits
+build the same binaries.
+
+```bash
+git switch --detach <commit of main to release>
+source=$(python3 scripts/release_source.py commit)
+git push origin "$source:refs/heads/release-source/v<version>"
+```
+
+1. The checks that read comments or source text belong to the commented commit, the parent: the job
+   `rust lint` of `ci.yml`, the unit tests that scan sources, `cargo fmt --check` (a removed comment
+   leaves an empty line) and `check_pure_rust_runtime_boundary.py` (it knows `LOSAT/build.rs` by its
+   hash). The last two fail on a release source.
+2. The release-candidate workflow of v0.2.1 is still to be written; `release-readiness-v020.yml`
+   refuses a release source. It must run on the branch `release-source/v<version>`, whose head is its
+   candidate: first `python3 scripts/release_source.py verify HEAD`, then its source checks, the
+   certification lineage and `cargo test` on `HEAD^`, and it must build every artifact, the crate
+   included, from the candidate.
+3. The tag goes on that head: `git tag -a v<version> -m "LOSAT v<version>" "$source"`, then
+   `git push origin v<version>`. After that the branch can be deleted.
+
+The commit's id depends only on its parent and on the script as it is there, so anyone can make it
+again: `python3 scripts/release_source.py verify v<version>`, run on the tag, fails when the tag's
+commit is anything but its parent without those comments. The uploads below check the same.
+
 ## Publish
 
 Only after the release note, artifacts, checksums, and parity evidence agree:
@@ -147,8 +179,9 @@ so it passes only on that commit; a run started on the tag packages that commit 
 then but pull requests that change no runtime input (the paths the release's contract lists as
 runtime inputs; for v0.2.0, rule 3 of the
 [release test plan](docs/release/v0.2.0_certification_plan.md)), such as pull requests for the
-release documents or figures, so that the release-candidate workflow builds `main`'s head after the
-last of them and the tag goes on that commit, with the certified runtime inputs unchanged.
+release documents or figures, so that the release-candidate workflow builds the release source of
+`main`'s head after the last of them and the tag goes on that release source, with the certified
+runtime inputs unchanged.
 `.github/workflows/auto-merge.yml` arms auto-merge on every pull request into `main`
 from a branch of this repository that is not a draft, except Dependabot's and, on automatic runs,
 one that changes `.github/` or has 3,000 or more changed files, so during that time disable
@@ -161,8 +194,9 @@ found after the tag cannot be fixed by a run on the tag: the fixed file runs onl
 commit, whose crate names that commit and so differs from the release's. Publishing that version
 then needs a change of the byte comparison (for example leaving `.cargo_vcs_info.json` out of it),
 which is the maintainer's decision. A defect in `python-wheels.yml` can be fixed by a pull request
-into `main` that changes `.github/` only; the PyPI run then starts on `main`, which passes while
-`main`'s tree outside `.github/` is still the tag's.
+into `main` that changes `.github/` only: make the release source of `main`'s new head, tag it
+`v<version>-<n>`, and start the PyPI run on that tag. It passes while that source outside `.github/`
+is still that of the tag `v<version>`.
 
 1. PyPI: workflow `Python wheels` (`.github/workflows/python-wheels.yml`) with `publish` = `pypi`
    (`testpypi` rehearses the same upload on TestPyPI from any commit). It builds the five wheels and

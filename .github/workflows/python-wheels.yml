@@ -27,8 +27,8 @@ name: Python wheels
 # Publishing is the maintainer's act (job `publish`, RELEASE.md): a run started by hand with
 # `publish` uploads the five wheels and the sdist of that run to PyPI, or to TestPyPI as a rehearsal.
 # Every job builds the commit the run was started on; a run that uploads to PyPI is started on the
-# release's tag `v<version>` (or on main after a fix under `.github/` only; the environment `pypi`
-# accepts main and tags `v*`) and must be the source of that tag
+# release's tag `v<version>` (or, after a fix under `.github/` only, on a second tag `v<version>-<n>`;
+# the environment `pypi` accepts main and tags `v*`) and must be the source of the tag `v<version>`
 # (.github/scripts/release_tag_source.sh, first in job `sdist`: it fetches the tag and checks out
 # nothing; RELEASE.md, "Publish"). No token is stored: PyPI trusts this workflow file in the
 # environment `pypi` (Trusted Publishing, OpenID Connect), and the environment's required reviewer

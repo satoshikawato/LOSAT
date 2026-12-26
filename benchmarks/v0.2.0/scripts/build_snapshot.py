@@ -1975,7 +1975,7 @@ def build_memory_limit(rounds: list[list[MlRun]], label: str) -> list[dict[str, 
 # ---------------------------------------------------------------------------
 LADDER_GIB = (0.25, 0.375, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32)
 # the runner's verdict -> the table's word. A run counts as finished only with exit status 0, the final output of the
-# published run and no process killed: a tool can end normally with another result after one of its searches was killed.
+# published run and no process killed: a tool can end normally with another result after one of its processes was killed.
 TOOL_LIMIT_RESULTS = {
     "pass": "ok", "oom": "killed", "same_after_oom": "killed_same_output", "differs_after_oom": "killed_other_output",
     "nooutput_after_oom": "killed_no_output", "timeout_after_oom": "killed_timeout", "timeout_at_limit": "timeout",

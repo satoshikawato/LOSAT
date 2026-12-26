@@ -581,6 +581,15 @@ there and 7 since Git 2.48), and for a number outside C's int a result that C do
 (with glibc, `4294967306` is 10). Values that both read alike, such as `10`, `abc` or `0`, do
 not fail.
 
+## Review record of a change of `.github/`
+
+`check_review_record.py --repo <owner/name> --pr <number>` (tested by `test_check_review_record.py`)
+fails the job `review record` of `ci.yml`, and with it `rust`, when a pull request changes `.github/`
+and its description has no line
+`Review record: <full SHA of the reviewed commit>, 0 open findings`, or when its change of `.github/`
+is no longer the one at that commit. It reads GitHub through `gh api`, not the working tree; its
+docstring has the rules and the exceptions.
+
 ## Python tool tests
 
 The `test_*.py` files here test the Python tools beside them (regression drivers, certification
@@ -601,10 +610,3 @@ followed by a comment that reads as text cut from it: any comment after a plain 
 value, and after another plain value a comment whose `#` is glued to text (`#1459`) or that follows
 a double quote, a `${{` or (in `if:`) a single quote left open. CI installs PyYAML from
 `requirements-github-yaml.txt`, by version and wheel hash.
-
-`check_review_record.py --repo <owner/name> --pr <number>` (tested by `test_check_review_record.py`)
-fails the job `review record` of `ci.yml`, and with it `rust`, when a pull request changes `.github/`
-and its description has no line
-`Review record: <full SHA of the reviewed commit>, 0 open findings`, or when its change of `.github/`
-is no longer the one at that commit. It reads GitHub through `gh api`, not the working tree; its
-docstring has the rules and the exceptions.

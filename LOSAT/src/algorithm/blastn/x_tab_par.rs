@@ -106,9 +106,10 @@
 //! which carries the result set's rows from one to the next). For a field list: a subject whose
 //! lookups do not all find what they ask (`SubjectRows::of` gives `None`): its rows show the
 //! values of the last subject found before it, or stop (`report::tabular::TabularRows`), which a
-//! piece that starts after its query's first row does not have. The sizes `ROWS_PER_THREAD`,
-//! `ROW_BYTES`, `PIECE_BYTES`, `WINDOW_BYTES`, `PIECE_COST` and `HEADER_BYTES` and the estimates
-//! of `RowParts` only size pieces and windows.
+//! piece that starts after its query's first row does not have; and a run in which some subject's
+//! load throws (`TabularSubjects::any_throws`), whose values are of the query that shows it. The
+//! sizes `ROWS_PER_THREAD`, `ROW_BYTES`, `PIECE_BYTES`, `WINDOW_BYTES`, `PIECE_COST` and
+//! `HEADER_BYTES` and the estimates of `RowParts` only size pieces and windows.
 //!
 //! Memory: the formatted bytes of one window (`WINDOW_BYTES` x threads, less `PIECE_COST` and the
 //! posts at its queries' starts and ends for each of its pieces, plus one piece: about 4.4 MiB at
@@ -369,7 +370,8 @@ pub(crate) fn write_tabular(
     // The serial writer writes the reports that a format observer marks row by row, and those
     // with a subject whose lookups do not all find what they ask: such a subject's rows show the
     // values of the last subject found before it, or stop (`report::tabular::TabularRows`), which
-    // a piece that starts after its query's first row does not have.
+    // a piece that starts after its query's first row does not have. So it writes those of a run in
+    // which some subject's load throws, whose values are of the query that shows it.
     let warns = warnings.is_some();
     let pooled = pool
         .filter(|_| probe.is_none())

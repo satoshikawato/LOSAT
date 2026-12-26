@@ -215,6 +215,8 @@ mod redo_sw_inc;
 mod report_counts_cli;
 #[path = "../rps_pipeline.rs"]
 mod rps_pipeline;
+#[path = "../rpsblast_long_query.rs"]
+mod rpsblast_long_query;
 #[path = "../rpsbproc_fixtures.rs"]
 mod rpsbproc_fixtures;
 #[path = "../rpstblastn_long_query.rs"]

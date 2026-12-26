@@ -5261,7 +5261,7 @@ fn merge_adjusted_chunk_refuses_zero_length_sum_with_oid_and_frame() {
         17,
         -2,
     )
-    .expect_err("zero query-length sum must be refused");
+    .expect_err("zero length sum must be refused");
     assert!(
         error.is::<crate::algorithm::common::hard_chunk_scan::ShortChunkSeedRefusal>(),
         "expected ShortChunkSeedRefusal, got {error:?}"

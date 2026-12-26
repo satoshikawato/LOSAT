@@ -3343,9 +3343,14 @@ impl<'o> LineMask<'o> {
             .filter_map(|&format| {
                 let refusal = &mut outputs.formats[format].refusal;
                 (!refusal.refused()).then(|| {
-                    let other = FormatRefusal::Refused(anyhow::anyhow!(
-                        "LOSAT internal error: a format of another line of the query's rounds"
-                    ));
+                    // The first line's calls know a format that a line apart writes from one that
+                    // failed (`ReportOutputs::lead_apart`); a line apart writes no diagnostics.
+                    let other = match apart {
+                        false => FormatRefusal::other_line(),
+                        true => FormatRefusal::Refused(anyhow::anyhow!(
+                            "LOSAT internal error: a format of the query's first line of rounds"
+                        )),
+                    };
                     (format, std::mem::replace(refusal, other))
                 })
             })
@@ -3389,7 +3394,8 @@ impl<'o> LineMask<'o> {
 /// lines): lines of the runs that make that PSSM, so each format of the line that has not failed
 /// gives its own to its receiver (`ReportOutputs::later_warnings`), and on the first line
 /// (`first_line`) the first of them also writes its own to the diagnostics, whose copy its
-/// receiver holds (`local_blast::LaterReceivers::copy`).
+/// receiver holds (`local_blast::LaterReceivers::copy`); not where the caller has receivers and a
+/// line apart writes the call's first written format (`ReportOutputs::lead_apart`).
 fn write_pssm_messages(
     outputs: &mut ReportOutputs<'_>,
     masked: &[usize],
@@ -3399,7 +3405,9 @@ fn write_pssm_messages(
     if outputs.formats.is_empty() && first_line {
         return outputs.diagnostics.write_all(&messages[0]);
     }
-    let mut writes = first_line;
+    let lead = (outputs.formats.iter()).position(|format| !format.refusal.refused());
+    let lead_apart = lead.is_some_and(|lead| masked.contains(&lead));
+    let mut writes = first_line && !(lead_apart && outputs.later_warnings.is_some());
     for (index, format) in outputs.formats.iter().enumerate() {
         if masked.contains(&index) || format.refusal.refused() {
             continue;

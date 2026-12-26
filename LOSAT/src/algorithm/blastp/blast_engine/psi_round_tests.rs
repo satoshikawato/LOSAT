@@ -701,6 +701,92 @@ fn end_xml2_line_apart(
     (ended, refused, apart, goes_on_with_first)
 }
 
+// The first line of a query's rounds goes on with format 2 (outfmt 0) after format 0 (outfmt 6)
+// failed alone in a later round of it, while a line apart writes format 1 (outfmt 11): a caller with
+// receivers takes the copies of the diagnostics from the receivers up to the first written
+// format's, format 1's, so format 2's own lines, its reports' and its PSSM's, go to its receiver
+// alone; the search's posts go to the diagnostics. Where no line apart stands before it, and
+// without receivers, the diagnostics hold them too (review of PR #2426: LOSAT Web's stream 3 had
+// format 2's lines twice).
+#[test]
+fn the_first_lines_format_after_one_of_a_line_apart_writes_to_its_receiver_alone() {
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink};
+    use std::io::Write as _;
+    // Whether the first line runs with format 1 on a line apart, whether the caller has
+    // receivers; the diagnostics, format 2's receiver.
+    let written = |apart: bool, receives: bool| {
+        let mut diagnostics: Vec<u8> = Vec::new();
+        let mut later = vec![Vec::new(); 3];
+        let failed = || FormatRefusal::Refused(anyhow::anyhow!("failed alone"));
+        let refusals = match apart {
+            true => [
+                failed(),
+                FormatRefusal::FailsAlone,
+                FormatRefusal::FailsAlone,
+            ],
+            false => [failed(), failed(), FormatRefusal::FailsAlone],
+        };
+        let formats = [&b"6"[..], b"11", b"0"]
+            .into_iter()
+            .zip(refusals)
+            .map(|(outfmt, refusal)| FormatOutput {
+                outfmt,
+                sink: OutputSink::Stdout,
+                refusal,
+            })
+            .collect();
+        let mut outputs = ReportOutputs {
+            formats,
+            diagnostics: &mut diagnostics,
+            later_warnings: receives.then_some(&mut later[..]),
+            hits: None,
+            observer: None,
+            other_outfmts: &[],
+            html_posts: None,
+        };
+        let masked: &[usize] = if apart { &[1] } else { &[] };
+        let mask = LineMask::apply(&mut outputs, masked, false);
+        let first = (outputs.formats.iter()).position(|format| !format.refusal.refused());
+        assert_eq!(first, Some(2));
+        let later_search = outputs.later_search();
+        assert_eq!(later_search, apart && receives);
+        let shared_posts = std::cell::Cell::new(true);
+        let (mut stderr, _) = outputs.formats[2]
+            .later_receivers(&mut outputs.later_warnings, 2, later_search, true)
+            .stderr(
+                &mut *outputs.diagnostics,
+                (false, None),
+                &shared_posts,
+                None,
+            );
+        stderr.write_all(b"search\n").unwrap();
+        shared_posts.set(false);
+        stderr.write_all(b"report\n").unwrap();
+        drop(stderr);
+        mask.restore(&mut outputs);
+        assert!(!outputs.later_search());
+        let messages = [&b"no\n"[..], b"no\n", b"pssm\n"].map(<[u8]>::to_vec);
+        write_pssm_messages(&mut outputs, masked, true, &messages).unwrap();
+        drop(outputs);
+        assert!(later[..2].iter().all(Vec::is_empty));
+        let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+        (text(diagnostics), text(later.remove(2)))
+    };
+    let of = |posts: &str, own: &str| (posts.to_string(), own.to_string());
+    let (all, own) = ("search\nreport\npssm\n", "report\npssm\n");
+    assert_eq!(
+        written(true, true),
+        of("search\n", own),
+        "after a line apart"
+    );
+    assert_eq!(
+        written(false, true),
+        of(all, own),
+        "the first written format"
+    );
+    assert_eq!(written(true, false), of(all, ""), "no receivers");
+}
+
 // Line RG item X7-2h PR 2, lead item b2p (option B1); lead ruling of 2026-12-17 04:54 (known
 // difference K-6, for v0.2.1): the run hands one held report of the XML2 and JSON documents from
 // call to call (`HeldCarries::take_held_hits`), which the next call's walk loads, so an XML2 or

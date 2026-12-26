@@ -655,7 +655,33 @@ impl std::error::Error for OrderedRefusal {
     }
 }
 
+/// The refusal of a format of a call that a line apart of a psiblast query's rounds writes, for the
+/// calls of the first line (`FormatRefusal::other_line`): the format has not failed.
+#[derive(Debug)]
+struct OtherLine;
+
+impl std::fmt::Display for OtherLine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LOSAT internal error: a format of another line of the query's rounds")
+    }
+}
+
+impl std::error::Error for OtherLine {}
+
 impl FormatRefusal {
+    /// The refusal of a format that a line apart of a psiblast query's rounds writes, for the calls
+    /// of the first line (`psi_round::LineMask`, which gives the format its own back after each;
+    /// `ReportOutputs::lead_apart`).
+    pub(crate) fn other_line() -> Self {
+        FormatRefusal::Refused(anyhow::Error::new(OtherLine))
+    }
+
+    /// Whether this is `other_line`'s refusal.
+    fn is_other_line(&self) -> bool {
+        self.refused_error()
+            .is_some_and(|error| error.is::<OtherLine>())
+    }
+
     /// `checked`, a check of the format's report before its rows or the result of (a query batch
     /// of) its report (`Err`: the error that stops the format): `Ok(true)` where the report is
     /// written, `Ok(false)` where it is not (the format fails alone, now or earlier: `Refused`
@@ -1527,9 +1553,24 @@ impl<'a> ReportOutputs<'a> {
     /// format is an earlier search's, so every format here is a later format of the call, which
     /// writes the queries' warnings to its receiver (`later_warnings`) or nowhere, as the
     /// command line's run of a format after the first does, and none to the diagnostics, which
-    /// repeat the earlier search's.
+    /// repeat the earlier search's. So is a call of the first line of a psiblast query's rounds
+    /// whose first written format a line apart writes (`lead_apart`).
     pub(crate) fn later_search(&self) -> bool {
-        self.html_posts.is_some()
+        self.html_posts.is_some() || self.lead_apart()
+    }
+
+    /// Whether the caller has receivers and the first format that has not failed alone is written
+    /// by a line apart of a psiblast query's rounds (`FormatRefusal::other_line`: those before it
+    /// failed in a later round of the first line): the first line's formats then come after it,
+    /// and their own lines go to their receivers alone, as a later format's, since the caller
+    /// takes the copies of the diagnostics from the receivers up to that format's (LOSAT Web's
+    /// `Searched::copied`).
+    fn lead_apart(&self) -> bool {
+        self.later_warnings.is_some()
+            && (self.formats.iter())
+                .map(|format| &format.refusal)
+                .find(|refusal| !refusal.refused() || refusal.is_other_line())
+                .is_some_and(FormatRefusal::is_other_line)
     }
 
     /// Whether the queries' result warnings are kept for the formats after the first

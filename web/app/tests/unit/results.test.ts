@@ -13,6 +13,7 @@ import { commandWords, ncbiCommandWords, type CommandInputs } from '../../src/do
 import { recordName, subjectLength } from '../../src/domain/dataset';
 import { MadeOutfmt0Indexer } from '../../src/domain/made-outfmt0';
 import { headingTitle } from '../../src/domain/outfmt0';
+import { htmlShownText } from '../../src/domain/outfmt0-html';
 import { shownScores, splitOutfmt6Row } from '../../src/domain/outfmt6';
 import {
   buildResultIndex,
@@ -957,7 +958,7 @@ describe('ResultsBrowser: the headings and sections of the subjects past the sto
     await results.open('r1');
     await settle();
     results.requestHeadings([2]);
-    // `htmlShownText` is loaded as the range is read: its first load may take longer than a few ticks on a loaded machine.
+    // The range's read waits for the app's `import()` of `htmlShownText`.
     await expect.poll(() => results.state.get().headings.get(2), { timeout: 10_000 }).toBe('> s2 two & more\nLength=500\n\n');
   });
 
@@ -1034,9 +1035,7 @@ describe('ResultsBrowser: the headings and sections of the subjects past the sto
 
 /** Text of HTML as a user reads it: tags out, entities decoded, white space as one space. */
 function shownText(html: string): string {
-  return unescapeHtml(html.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]*>/g, ''))
-    .replace(/\s+/g, ' ')
-    .trim();
+  return htmlShownText(html).replace(/\s+/g, ' ').trim();
 }
 function unescapeHtml(text: string): string {
   return text.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
@@ -2206,7 +2205,7 @@ describe('ResultsBrowser', () => {
     it('shows the text that the HTML displays in the detail, the lists and the Range read, and keeps the stored bytes', async () => {
       const { results } = setup({ specs, argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-html'] });
       await results.open('r1');
-      // The first range read of such a run also loads the module that reads its HTML (domain/outfmt0-html.ts).
+      // The first range read of such a run also waits for the `import()` of the module that reads its HTML (domain/outfmt0-html.ts).
       await expect.poll(() => results.state.get().detail?.state, { timeout: 10_000 }).toBe('ready');
       const state = results.state.get();
       expect(state.detail).toMatchObject({ state: 'ready', heading: PLAIN_HEADING });

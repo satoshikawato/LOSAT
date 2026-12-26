@@ -34,6 +34,7 @@ use super::{
     IndexMethod, PrelimHit, QueryContext, SubjectChunk, TreeHsp, UngappedHit, XAheadScratch,
     COMPRESSION_RATIO,
 };
+use crate::algorithm::blastn::interval_tree::x_group_grid_cells;
 use std::sync::atomic::AtomicU64;
 
 /// The HSP list of one subject chunk of an ungapped (`-ungapped`) search, made from its initial
@@ -98,11 +99,12 @@ pub(super) fn ungapped_hsp_list(
 }
 
 /// The initial hits of one subject chunk of a gapped search, sorted by score for the gapped loop
-/// or grouped by query for its query group tasks, and counted: returns `(x_counts, x_order,
-/// total_ungapped)`, where `x_counts` (the hits of each query) is `Some` when the hits are grouped
-/// by query (LOSAT_X_QGROUPPAR on: the owner's serial call, and with LOSAT_X_BNQGANY a chunk task
-/// on the pool too), and `x_order` (the order of the tasks)
-/// is `Some` only when the loop then runs per query (`x_qgroup_par::plan`).
+/// or grouped by query for its query group tasks, and counted: returns `(x_census, x_order,
+/// total_ungapped)`, where `x_census` (the hits of each query with hits, `x_qgroup_par::Census`)
+/// is `Some` when the hits are counted by query (LOSAT_X_QGROUPPAR on: the owner's serial call,
+/// and with LOSAT_X_BNQGANY a chunk task on the pool too), and `x_order` (the order of the tasks,
+/// over the census's groups) is `Some` only when the loop then runs per query
+/// (`x_qgroup_par::plan`, which then lays the census out).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1688-1692
 /// The end of NCBI's word finder (`BlastNaWordFinder`): the hits counted, then sorted. No NCBI
@@ -114,7 +116,7 @@ pub(super) fn sort_ungapped_hits_for_gapped(
     reuse_prelim_hits: bool,
     queries: &[FastaRecord],
     good_init_extends: &AtomicU64,
-) -> (Option<Vec<u32>>, Option<Vec<u32>>, usize) {
+) -> (Option<x_qgroup_par::Census>, Option<Vec<u32>>, usize) {
     // ============================================================
     // NCBI ARCHITECTURE: Batch process ungapped hits in score order
     // ============================================================
@@ -138,26 +140,26 @@ pub(super) fn sort_ungapped_hits_for_gapped(
     if x_grouped && !reuse_prelim_hits {
         crate::utils::xreach::x_reach!("LOSAT_X_BNQGANY", true);
     }
-    let x_counts = x_grouped.then(|| {
-        x_qgroup_par::counts(
+    let mut x_census = x_grouped.then(|| {
+        x_qgroup_par::Census::of(
             ungapped_hits
                 .iter()
                 .map(|hit| hit.query_idx(query_contexts)),
             queries.len(),
         )
     });
-    let x_order = x_counts
-        .as_deref()
-        .and_then(|counts| x_qgroup_par::plan(counts, x_qgroup_par::Stage::Prelim));
-    match (&x_order, &x_counts) {
+    let x_order = x_census
+        .as_mut()
+        .and_then(|census| x_qgroup_par::plan(census, x_qgroup_par::Stage::Prelim));
+    match (&x_order, &x_census) {
         // EXPERIMENT (LOSAT_X_BNSORTINPLACE): the hits are numbered in the order the seed stage
         // saved them before they are grouped, so each query's in-place sort
         // (`gapped_hsp_list`) breaks ties as the stable sort of that order does.
-        (Some(_), Some(counts)) => {
+        (Some(_), Some(census)) => {
             if x_bn_sort_in_place() {
                 x_number_hits(ungapped_hits);
             }
-            x_qgroup_par::group_in_place(ungapped_hits, |hit| hit.query_idx(query_contexts), counts)
+            x_qgroup_par::group_in_place(ungapped_hits, |hit| hit.query_idx(query_contexts), census)
         }
         // EXPERIMENT (LOSAT_X_BNSORTINPLACE, LOSAT_X_BNMAPPED): the same order as `sort_by`'s
         // with the comparator (`x_sort_chunk_hits`).
@@ -168,7 +170,7 @@ pub(super) fn sort_ungapped_hits_for_gapped(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1688-1689
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_diagnostics.c:106-112
     good_init_extends.fetch_add(total_ungapped as u64, std::sync::atomic::Ordering::Relaxed);
-    (x_counts, x_order, total_ungapped)
+    (x_census, x_order, total_ungapped)
 }
 
 /// What the gapped preliminary loop of one subject chunk (`gapped_score_list`) and one hit's
@@ -801,19 +803,18 @@ pub(super) fn verbose_gapped_line(
 }
 
 /// What the gapped HSP list of one subject chunk (`gapped_hsp_list`) reads besides
-/// `GappedPrelim`: the query groups' counts and order (`sort_ungapped_hits_for_gapped`; the order
+/// `GappedPrelim`: the query groups' census and order (`sort_ungapped_hits_for_gapped`; the order
 /// is `None` unless the loop runs per query, LOSAT_X_QGROUPPAR) and the start of the gapped stage's
-/// clock (`None` unless LOSAT_TIMING or `-verbose` reads it). The batch's queries (their number),
-/// the length that bounds a query group task's interval tree (the concatenated queries; the
-/// chunk's is `GappedPrelim::s_len`), the pool and the LOSAT_TIMING counters are the batch's
-/// (`GappedPrelim::batch`).
+/// clock (`None` unless LOSAT_TIMING or `-verbose` reads it). The length that bounds a query group
+/// task's interval tree (the concatenated queries; the chunk's is `GappedPrelim::s_len`), the pool
+/// and the LOSAT_TIMING counters are the batch's (`GappedPrelim::batch`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3830-3831
 /// The bounds of each query group task's tree are those of the chunk's tree. No NCBI counterpart
 /// for the query groups themselves and the clock (scheduling and diagnostics only).
 pub(super) struct GappedDrive<'d> {
     /// Borrowed from the caller, which owns them (they are dropped where they were before).
-    pub(super) x_counts: &'d Option<Vec<u32>>,
+    pub(super) x_census: &'d Option<x_qgroup_par::Census>,
     pub(super) x_order: &'d Option<Vec<u32>>,
     pub(super) gapped_start_time: Option<std::time::Instant>,
 }
@@ -846,14 +847,13 @@ pub(super) fn gapped_hsp_list(
     } = gapped;
     let &PrelimBatch {
         verbose,
-        queries,
         query_concat_length,
         parallel_pool,
         timing_ref,
         ..
     } = batch;
     let &GappedDrive {
-        x_counts,
+        x_census,
         x_order,
         gapped_start_time,
     } = drive;
@@ -873,12 +873,13 @@ pub(super) fn gapped_hsp_list(
     // The query groups' list (LOSAT_X_QGROUPPAR), already purged by their tasks; `None` when the
     // loop ran over the chunk's list into `prelim_hits`.
     let mut x_grouped_hits: Option<Vec<PrelimHit>> = None;
-    if let Some(order) = x_order.as_ref() {
-        let x_starts = x_qgroup_par::starts(x_counts.as_deref().unwrap_or(&[]));
+    if let (Some(order), Some(census)) = (x_order.as_ref(), x_census.as_ref()) {
+        // One slice per group (query with hits), in query order: the hits as
+        // `sort_ungapped_hits_for_gapped` grouped them.
         let mut x_rest: &mut [UngappedHit] = ungapped_hits;
-        let mut x_slices = Vec::with_capacity(queries.len());
-        for query in 0..queries.len() {
-            let (head, tail) = x_rest.split_at_mut(x_starts[query + 1] - x_starts[query]);
+        let mut x_slices = Vec::with_capacity(census.len());
+        for group in 0..census.len() as u32 {
+            let (head, tail) = x_rest.split_at_mut(census.range(group).len());
             x_slices.push(std::sync::Mutex::new(head));
             x_rest = tail;
         }
@@ -889,7 +890,7 @@ pub(super) fn gapped_hsp_list(
             parallel_pool,
             x_qgroup_par::Stage::Prelim,
             order,
-            queries.len(),
+            census.len(),
             || {
                 (
                     BlastIntervalTree::new(0, x_tree_q_max, 0, x_tree_s_max),
@@ -897,14 +898,23 @@ pub(super) fn gapped_hsp_list(
                     GreedyAlignScratch::new(),
                 )
             },
-            |(tree, gap, greedy), query| {
-                let mut hits = x_slices[query as usize]
+            |(tree, gap, greedy), group| {
+                let mut hits = x_slices[group as usize]
                     .lock()
                     .expect("each query's hits are taken by one task");
                 // EXPERIMENT (LOSAT_X_BNSORTINPLACE): in place on the keys and the places that
                 // `sort_ungapped_hits_for_gapped` numbered before the grouping, else `sort_by`.
                 x_sort_ungapped_hits(&mut hits, x_in_place, None);
-                tree.reset();
+                // The tree's ranges as before; its grid the batch tree's once the query's hits
+                // need that many cells, else sized by them (the tree holds at most one HSP per
+                // hit; the grid's size changes no answer).
+                tree.reset_with_bounds_cells(
+                    0,
+                    x_tree_q_max,
+                    0,
+                    x_tree_s_max,
+                    x_group_grid_cells(hits.len()),
+                );
                 let mut out = Vec::new();
                 let dbg = gapped_score_list(
                     gapped,

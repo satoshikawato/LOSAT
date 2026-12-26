@@ -472,7 +472,8 @@ fn tblastn_drops_the_title_refusals_of_a_batch_after_a_load_that_ends_the_run() 
 /// (`common::database::check_reported_title`, `TitleReads::Reports`), and it refused A's subjects
 /// though the second batch's report ended the run: NCBI BLAST+ 2.17.0 writes the two rows and
 /// the stop error alone, exit status 2 (ws probe `rgxt76dev_u10/p4`, cell `kn_off_slen`). Where
-/// the run reaches A's report (A first, `kn_am_slen`), the refusal stands, before any byte.
+/// the run reaches A's report (A first), `slen` loads no subject, so LOSAT writes A's rows and the
+/// posts of its Seq-aligns' titles as NCBI does (NCBI run of 2026-12-27).
 #[test]
 fn tblastn_drops_the_reported_title_refusals_of_a_batch_after_a_load_that_ends_the_run() {
     let dir = temp_dir("tblastn-reported-after-load-end");
@@ -484,18 +485,25 @@ fn tblastn_drops_the_reported_title_refusals_of_a_batch_after_a_load_that_ends_t
         .collect();
     let env = [("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "0")];
     let db = ["multidb/na", "multidb/nnp", "tchar/tc_fam5_n"];
-    let refusal = b"Error: database sequence 17 has a stored title with a byte outside ' ' to '~' \
-        (NCBI BLAST+ shows it as '#' and writes an error message each time it reads the definition \
-        line); this is not supported by LOSAT's TBLASTN\n";
-    for (name, text, stderr, written, status) in [
+    let posts_then_stop = [family_a_posts(), STOP.to_vec()].concat();
+    let rows = [
+        b"qa\t180\n".repeat(6),
+        b"mix2_u\t1043\nP69905.2\t577\n".to_vec(),
+    ]
+    .concat();
+    for (name, text, stderr, written) in [
         (
             "ma.faa",
             format!("{mix}{a}"),
             STOP,
             &b"mix2_u\t1043\nP69905.2\t577\n"[..],
-            2,
         ),
-        ("am.faa", format!("{a}{mix}"), &refusal[..], &b""[..], 1),
+        (
+            "am.faa",
+            format!("{a}{mix}"),
+            &posts_then_stop[..],
+            &rows[..],
+        ),
     ] {
         let query = dir.join(name);
         std::fs::write(&query, text).unwrap();
@@ -507,7 +515,7 @@ fn tblastn_drops_the_reported_title_refusals_of_a_batch_after_a_load_that_ends_t
             &db,
             (&env, "6 qseqid slen"),
         );
-        check_cell(&format!("tblastn {name}"), output, stderr, written, status);
+        check_cell(&format!("tblastn {name}"), output, stderr, written, 2);
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }

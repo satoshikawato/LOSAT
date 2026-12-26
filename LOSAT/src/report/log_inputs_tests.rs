@@ -2580,28 +2580,68 @@ fn deltablast_s_domain_database_looks_for_no_taxonomy_names() {
     }
 }
 
-// Line WQA D35 (WQA DECISIONS 190 (d)): LOSAT's opening of BLASTN's `-filtering_db` looks for the
-// taxonomy name database's index alone (its repeat search looks no name up), so a `-subject` run
-// with it lists `taxdb.bti` and not the `taxdb.btd` beside it, unless its report reads the names.
+// Line WQA D35, item E2: BLASTN's repeat search of `-filtering_db` looks no name up (NCBI
+// 2.17.0's open trace of `-subject ... -filtering_db ... -outfmt 6` touches no taxonomy file), so
+// a `-subject` run with it reads of the taxonomy name database what its report reads.
 #[test]
-fn the_filtering_database_looks_for_the_taxonomy_index_alone() {
-    assert_eq!(DbUse::REPEATS.database_taxonomy(), TaxonomyRead::Index);
+fn the_filtering_database_looks_for_no_taxonomy_names() {
+    let database = DbUse::REPEATS.database_taxonomy();
+    assert_eq!(database, TaxonomyRead::None);
     for (fmt, read) in [
-        ("6", TaxonomyRead::Index),
+        ("6", TaxonomyRead::None),
         ("6 std sscinames", TaxonomyRead::Index),
         ("18", TaxonomyRead::Names),
     ] {
         let words = ["-subject", "s", "-filtering_db", "r", "-outfmt", fmt];
         let (run_use, lookups) = db_use("blastn", &words);
-        let database = DbUse::REPEATS.database_taxonomy();
         let run_use = lookups.noted(run_use, database);
         assert_eq!(run_use.taxonomy_names(database), read, "{fmt}");
     }
 }
 
+// Line WQA D35, item E2: the options of a `-db` search give the refusal the engines' rule
+// (`NameLookups::of_format`, whose table is `common::database`'s test; NCBI 2.17.0's traces
+// `bp-8`, `bp-11`, `psi-11-it1`, `psi-11-it0`, `psi-11-it2`, `psi-11-it1-save`, `psi-11-phi`,
+// `psi-8-phi`, `dl-11-it1` and `dl-11-it2`).
+#[test]
+fn a_search_looks_for_the_taxonomy_names_where_it_loads_its_subjects() {
+    for program in [
+        "blastn",
+        "blastp",
+        "blastx",
+        "tblastn",
+        "tblastx",
+        "psiblast",
+        "deltablast",
+        "rpsblast",
+        "rpstblastn",
+    ] {
+        for (fmt, looks_up) in [("0", true), ("6", true), ("8", false), ("11", false)] {
+            let (run_use, _) = db_use(program, &["-db", "d", "-outfmt", fmt]);
+            let read = run_use.database_taxonomy();
+            assert_eq!(read == TaxonomyRead::Names, looks_up, "{program} {fmt}");
+            assert_eq!(read == TaxonomyRead::None, !looks_up, "{program} {fmt}");
+        }
+    }
+    for (program, fmt, options, looks_up) in [
+        ("psiblast", "11", &["-num_iterations", "1"][..], false),
+        ("psiblast", "11", &["-num_iterations", "0"], true),
+        ("psiblast", "11", &["-num_iterations", "2"], true),
+        ("psiblast", "11", &["-save_pssm_after_last_round"], true),
+        ("psiblast", "11", &["-phi_pattern", "p"], true),
+        ("psiblast", "8", &["-phi_pattern", "p"], false),
+        ("deltablast", "11", &["-num_iterations", "1"], false),
+        ("deltablast", "11", &["-num_iterations", "2"], true),
+    ] {
+        let words = [&["-db", "d", "-outfmt", fmt][..], options].concat();
+        let read = db_use(program, &words).0.database_taxonomy();
+        assert_eq!(read == TaxonomyRead::Names, looks_up, "{program} {words:?}");
+    }
+}
+
 // Line WQA D35 (P4-CAUSE fix 1): a report's `-outfmt` is read for its taxonomy lookups only
 // where it decides, a run whose databases do not look for the taxonomy names; one whose databases
-// do looks for them whatever its report, and its use is left as the options made it.
+// do reads them already, and its use is left as the options made it.
 #[test]
 fn report_lookups_are_noted_only_where_no_database_looks_for_the_names() {
     use TaxonomyRead::{Index, Names};
@@ -2618,7 +2658,7 @@ fn report_lookups_are_noted_only_where_no_database_looks_for_the_names() {
             assert_eq!(run_use.taxonomy_names(none), none, "{program} {fmt}");
             let alone = lookups.noted(run_use, none);
             assert_eq!(alone.taxonomy_names(none), read, "{program} {fmt}");
-            // `-filtering_db` reads the index alone: the report still decides the names.
+            // Databases that read the index alone: the report still decides the names.
             let filtered = lookups.noted(run_use, Index);
             assert_eq!(filtered.taxonomy_names(Index), read, "{program} {fmt}");
             // A database that reads the names leaves nothing to the report.

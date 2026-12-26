@@ -1010,7 +1010,7 @@ fn read_paths_are_the_places_that_the_run_looks_at_up_to_the_one_found() {
     };
     let search_use = DbUse::of_program("blastp");
     // The organism report reads the names; the plural names of a `-subject` search the index
-    // alone, as LOSAT's opening of `-filtering_db` does (WQA DECISIONS 190).
+    // alone (WQA DECISIONS 190).
     let mut every_taxid = DbUse::of_program("blastp");
     every_taxid.note_report_taxonomy(TaxonomyRead::Names);
     let mut plural_names = DbUse::of_program("blastp");
@@ -1031,8 +1031,8 @@ fn read_paths_are_the_places_that_the_run_looks_at_up_to_the_one_found() {
     tool_taxids.note_option("db", Some(std::ffi::OsStr::new("protdb")));
     tool_taxids.note_option("taxids", Some(std::ffi::OsStr::new("9606")));
 
-    // No taxonomy file anywhere: a search of a database looks in every directory, whatever its
-    // report; a `-subject` search only for a report that looks every taxid up.
+    // No taxonomy file anywhere: a search that loads its database's subjects looks in every
+    // directory; a `-subject` search only for a report that looks every taxid up.
     let nowhere = vec![at(&cwd, "taxdb.bti"), at(&dir, "taxdb.bti")];
     assert_eq!(listed(search_use, TaxonomyRead::Names), nowhere);
     assert_eq!(listed(strategy, TaxonomyRead::Names), nowhere);

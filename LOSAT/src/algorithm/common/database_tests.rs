@@ -439,6 +439,81 @@ fn each_batch_prefetches_by_its_own_seq_aligns() {
     assert!(table.runs_at(None, usize::MAX) && seq_annot.runs_at(Some(i32::MAX), usize::MAX));
 }
 
+// Line WQA D35, item E2: NCBI BLAST+ 2.17.0 looks `taxdb.bti` up where its run loads a subject
+// (open traces of 2.17.0, named in each row; a row without a name is read from the source).
+#[test]
+fn names_are_looked_up_where_the_search_loads_its_subjects() {
+    const ALL: Option<i32> = Some(i32::MAX);
+    let none = NameLookups::NONE;
+    let psiblast = NameLookups {
+        archive_after_prefetch: true,
+        ..none
+    };
+    let rounds = |lookups| NameLookups {
+        one_round: false,
+        ..lookups
+    };
+    let save_last = NameLookups {
+        save_last: true,
+        ..psiblast
+    };
+    let phi = NameLookups {
+        phi: true,
+        ..psiblast
+    };
+    for (case, lookups, outfmts, limit, looks_up) in [
+        (
+            "bp-p5t-0, bp-6-noread",
+            none,
+            &[0, 5, 6, 7, 10, 15, 16, 17, 18, 20][..],
+            None,
+            true,
+        ),
+        ("bp-6-pf0-std", none, &[0, 6], Some(0), true),
+        (
+            "bp-8, bp-9, bp-11, bp-12",
+            none,
+            &[8, 9, 11, 12],
+            None,
+            false,
+        ),
+        (
+            "bp-8-max, bp-9-max, bp-12-max",
+            none,
+            &[8, 9, 12],
+            ALL,
+            true,
+        ),
+        ("bp-11-max", none, &[11], ALL, false),
+        ("psi-11-it1", psiblast, &[8, 9, 11, 12], None, false),
+        ("", psiblast, &[11], ALL, true),
+        (
+            "psi-11-it0, psi-11-it2",
+            rounds(psiblast),
+            &[8, 9, 11, 12],
+            None,
+            true,
+        ),
+        ("psi-11-it1-save", save_last, &[8, 9, 11, 12], None, true),
+        ("dl-11-it2", rounds(none), &[8, 9, 11, 12], None, true),
+        ("psi-11-phi", phi, &[0, 11], None, true),
+        ("psi-8-phi, psi-12-phi", phi, &[8, 9, 12], None, false),
+        ("", rounds(phi), &[8, 9, 12], None, false),
+    ] {
+        for &outfmt in outfmts {
+            assert_eq!(
+                lookups.of_format(outfmt, limit),
+                looks_up,
+                "{case}: {lookups:?} {outfmt} {limit:?}"
+            );
+        }
+    }
+    // The engines' question: any format of the call; a call without formats looks up.
+    assert!(!none.of_search([&b"11"[..], b"8"]));
+    assert!(none.of_search([&b"11"[..], b"6 qseqid"]));
+    assert!(none.of_search([]));
+}
+
 // Review 3 of line DBID loadord, H2 (kit cases `P.off.*`): NCBI's data loader holds what a
 // batch loaded, not what it reported. A batch whose prefetch is on loads every subject of its
 // Seq-aligns; one whose prefetch `PRE_FETCH_SEQS_LIMIT` turns off loads what its reports' rows

@@ -45,9 +45,8 @@
 //! `taxdb.bti` alone by a `-subject` search whose plural names look every taxid up
 //! ([`TaxonomyRead`]); and `taxonomy4blast.sqlite3` by a run that widens the taxonomy filter of
 //! its own options to the taxids below (a search's under `-db`, `blastdbcmd`'s retrieval),
-//! whatever it reads of the database (WQA DECISIONS 62, 187 and 190: the
-//! files that the native open trace shows the run checking or opening, as NCBI BLAST+ 2.17.0's
-//! trace does).
+//! whatever it reads of the database (WQA DECISIONS 62, 187 and 190: the files that the native
+//! open trace shows the run checking or opening, as NCBI BLAST+ 2.17.0's trace does).
 //!
 //! A search at `-outfmt` 13 or 14 without a file `-out` ends at NCBI's XInclude error
 //! (`UseXInclude`) and reads what its opening reads: the alias files, each volume's index file and
@@ -421,9 +420,8 @@ impl CmdRequest {
 /// How far a run reads NCBI's taxonomy name database (line WQA D35, the native open trace,
 /// WQA DECISIONS 190): not at all, its index alone (`taxdb.bti`, looked for along the search path:
 /// the plural names of a `-subject` search's tabular report, whose subjects carry no taxid to look
-/// up), or with the data file beside the index
-/// found (`taxdb.btd`, opened with it for the lookups of names: the subjects of a database whose
-/// report reaches them, the organism report). Ordered: each reads what the one before does.
+/// up), or with the data file beside the index found (`taxdb.btd`, opened with it for the lookups
+/// of names: the subjects of a database that the run loads, the organism report). Ordered: each reads what the one before does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum TaxonomyRead {
     #[default]

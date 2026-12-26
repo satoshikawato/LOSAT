@@ -18,9 +18,11 @@ blastn-alias	0	-	blastn -db na -query nq.fa -outfmt 6
 blastn-subject	0	-	blastn -query nq.fa -subject n.fa -outfmt 6
 blastn-wmdb	0	-	blastn -db n5 -query nq.fa -window_masker_db wm.counts -outfmt 6
 blastn-filtdb	0	over:taxdb.btd@D35,over:taxdb.bti@D35	blastn -db n5 -query nq.fa -filtering_db n4 -outfmt 6
+blastn-filtdb-sub	0	-	blastn -query nq.fa -subject n.fa -filtering_db n4 -outfmt 6
 blastn-strategy	0	over:n5.nos@D26,over:n5.not@D26,over:n5.ntf@D26,over:n5.nto@D26	blastn -import_search_strategy s.asn -outfmt 6
 blastp-db	0	-	blastp -db p5 -query pq.fa -outfmt 6
 blastp-tax	0	-	blastp -db p5 -query pq.fa -outfmt '6 sseqid staxids sscinames'
+blastp-fmt11	0	-	blastp -db p5 -query pq.fa -outfmt 11
 blastp-taxids	0	over:p5.pot@D26	blastp -db p5 -query pq.fa -outfmt 6 -taxids 9606
 blastx-db	0	-	blastx -db p5 -query nq.fa -outfmt 6
 tblastn-db	0	-	tblastn -db n5 -query pq.fa -outfmt 6

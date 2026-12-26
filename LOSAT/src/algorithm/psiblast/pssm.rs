@@ -269,9 +269,8 @@ impl PsiblastPssmOptions {
         })
     }
 
-    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-248 (cited at
-    // `in_pssm_files`: the loop writes the PSSM of each round at its start, the input PSSM of
-    // `-in_pssm` in round 1)
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-321 (cited at
+    // `NameLookups::of_format`)
     /// What decides whether the run looks its subjects' names up (`archive_after_prefetch`:
     /// `ResolvedBlastpArgs::archive_after_prefetch`).
     pub(crate) fn name_lookups(
@@ -286,6 +285,9 @@ impl PsiblastPssmOptions {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-248 (cited at
+    // `in_pssm_files`: the loop writes the PSSM of each round at its start, the input PSSM of
+    // `-in_pssm` in round 1)
     /// Whether the run can write a PSSM file: the PSSM after the last round (`request`), or one
     /// of the rounds' (`rounds`: at the start of each round after the first, and with `-in_pssm`
     /// before round 1).

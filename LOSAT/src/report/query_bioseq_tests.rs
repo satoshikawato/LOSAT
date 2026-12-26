@@ -7455,15 +7455,15 @@ fn the_first_lookup_of_a_subject_records_display_id_names_the_query_of_the_run()
 /// Of `the_first_lookup_of_a_subject_records_display_id_names_the_query_of_the_run`: the run of
 /// `batches` shows `wanted` ([`described_over_batches`]) in both kinds of program.
 fn assert_first_lookup(batches: &str, wanted: &str, lookup: DisplayLookup) {
-        let ahead = described_over_batches(batches, true, lookup);
-        let by_batch = described_over_batches(batches, false, lookup);
-        // A program that reads its queries ahead refuses such a record at its first report.
-        let refused = wanted.contains('!');
-        assert!(
-            ahead == wanted || refused && ahead.ends_with('!'),
-            "{batches}: {ahead}"
-        );
-        assert_eq!(by_batch, wanted, "{batches}");
+    let ahead = described_over_batches(batches, true, lookup);
+    let by_batch = described_over_batches(batches, false, lookup);
+    // A program that reads its queries ahead refuses such a record at its first report.
+    let refused = wanted.contains('!');
+    assert!(
+        ahead == wanted || refused && ahead.ends_with('!'),
+        "{batches}: {ahead}"
+    );
+    assert_eq!(by_batch, wanted, "{batches}");
 }
 
 // `Described::of`: the description lines of a query's final list as `-num_descriptions` cuts it.

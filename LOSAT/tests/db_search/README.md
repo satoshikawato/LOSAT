@@ -4204,15 +4204,32 @@ reported sequence found as a query by its own or weak id shows that query's whol
   that looked the display ID up found among the records read by then: version 1 of `s1repl2`, version 2 of `l2s3rep`, the
   record's own title for `reps1l2`; of `repl0`, whose `l0` NCBI then searches and shows as the record, LOSAT refuses
   the run (rows `db.qlo.{bp,bn}.sub.sevd.repl0.f0.reject`).
+  Two files hold a query that repeats the record: `qpp_sevd_l1own.faa` (`l1`, then the record of `sp_sevd.fa`
+  itself, one batch: the repeat is found) and `qpp_sevd_repown.faa` (`rep`, `l1`, the record; psiblast's batches of one
+  query: the first report looks the ID up before both, so the record's own title stays).
+- `sn_sevd.{nhr,nin,nnd,nni,nog,nsd,nsi,nsq}`: the database of `sn_sevd.fa` (rows `db.qlo.bn.sam.*`), made with NCBI BLAST+
+  2.17.0:
+
+      makeblastdb -in tests/db_search/qlo/sn_sevd.fa -dbtype nucl -parse_seqids -blastdb_version 4 \
+          -title sn_sevd.fa -out tests/db_search/qlo/sn_sevd
+      rm tests/db_search/qlo/sn_sevd.njs
+
+  SAM (`-outfmt 17`) names the sequence `gb|AAQ00004|` and looks its Bioseq up again by that ID, at each record: where a
+  query of the scope matches it, NCBI writes that query's length (the clips, `@SQ LN:`) and, with `SQ`, its letters
+  (rows `db.qlo.bn.sam.*`, `db.qlo.bn.sub.sam.*`: 50 for `s`, an empty SEQ past its end).
+- The rows `db.qlo.{ps,dl}.sub.sevd.s1rep.it2.nd0.f0` take `-num_descriptions 0`: the table of round 2 still has the
+  line of the first Seq-align (NCBI's `x_SplitSeqAlign` counts after it takes one).
 - `qpp_dispskip.faa` (psiblast): `>lcl|kcd8 short disp` (5 letters, which `-query_loc 11-320` skips) then `>lcl|kcz2 long
   rec` (the letters of `../x76/qpp_disp_2.faa`), against `../x76/kcp.fa`: the record `gi|91008|lcl|kcd8` that both rounds
   report shows the skipped query's title (rows `db.qlo.ps.sub.dispskip.*`; `db.qlo.ps.sub.disp.it2.f0` takes
-  `../x76/qpp_disp_2.faa`, the searched query `lcl|kcd8`).
+  `../x76/qpp_disp_2.faa`, the searched query `lcl|kcd8`; the `-db` rows `db.qlo.{ps,dl}.disp.it2.f0` search
+  `../kb12c/kcp`).
 - `qnn_ownrep.fna`, `qpn_ownrep.fna`: `>lcl|qa reports` (the letters of `../x76/qnn_own_lcl_1.fna`, `qpn_own_lcl_1.fna`),
   then `>lcl|kco1 other one` and `>lcl|kco1 other two` (210 random bases, the same), a batch of their own with
   `BATCH_SIZE=400`: the first batch reports the record `lcl|kco1` of `../x76/kcn.fa` (`kcp.fa`), so NCBI searches that
   record in the place of both later queries (BLASTX ends with exit status 3); LOSAT refuses the run (rows
-  `db.qlo.{bn,tx,bx}.sub.ownrep.f6.reject`).
+  `db.qlo.{bn,tx,bx}.sub.ownrep.f6.reject`), but in `-outfmt` 8, 9 and 12, which look no ID up: NCBI searches
+  the two queries themselves there (rows `db.qlo.bn.sub.ownrep.f8`, `db.qlo.bx.sub.ownrep.f12`).
 - The rows `db.qlo.dl.thr.{ta,tb}.f0` (DELTABLAST) take `../dlz/qta.faa` and `../dlz/qtb.faa` against `../idlist/pw`,
   with `-query_loc 1-40`.
 - The rows `db.qlo.dl.dom.*` (DELTABLAST's domain section) take no file of this directory: `-db ../x7r/dommain -query

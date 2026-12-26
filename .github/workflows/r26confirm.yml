@@ -1,0 +1,74 @@
+name: Independent proteome confirmation
+on:
+  push:
+    branches: ['codex/redo-exact-bc779711-r26']
+    paths:
+      - '.github/workflows/r26confirm.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  trial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [close, far, close-fast, far-fast]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            LOSAT/src
+            LOSAT/tests/fixtures/wording
+            LOSAT/tests/fasta
+            scripts/r26
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51941658401
+          github-token: ${{ github.token }}
+          pattern: r26-*
+          merge-multiple: true
+          path: bin
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51935485448
+          github-token: ${{ github.token }}
+          name: ncbi-linux
+      - name: Check binaries and run paired trials
+        run: |
+          set -euo pipefail
+          ln -s bin build
+          sha256sum -c bin/*.sha256
+          f=ncbi-blast-2.17.0+-x64-linux.tar.gz
+          echo "3888112d8207831aa47371d93583c601f058f88b5db22dc782438b039a3a411b  $f" | sha256sum -c -
+          tar xzf "$f" ncbi-blast-2.17.0+/bin
+          export BLAST_USAGE_REPORT=false NCBI_DONT_USE_NCBIRC=1 NCBI_DONT_USE_LOCAL_CONFIG=1 RUST_MIN_STACK=8388608 LC_ALL=C
+          export REPO=$PWD PATH="$PWD/ncbi-blast-2.17.0+/bin:$PATH"
+          cp -r scripts/r26/. ./
+          mkdir -p results work datasets
+          chmod +x bin/*
+          gcc -O2 -Wall meter.c -o bin/meter
+          lscpu >results/cpu.txt
+          sha256sum bin/* >results/bin.sha256
+          part=${{ matrix.part }}
+          q=${part%-fast}
+          python3 prepare.py "$q"
+          if [[ $q == "$part" ]];then
+            R26_TASK=blastp python3 oracles.py "$q"
+            python3 bench.py "$q" blastp 3 dev,off,A,B,AB,P,PA,APA,DPA,DPAA --suffix _confirm --opt release
+          else
+            R26_TASK=blastp-fast python3 oracles.py "$q"
+            python3 bench.py "$q" blastp-fast 10 dev,off,A,L,F,FA,P,PA,FAPA --suffix _confirm --opt release
+          fi
+          python3 aggregate.py results
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paired-confirm-${{ matrix.part }}
+          path: |
+            results/
+            work/*/*.json
+            work/*/make.log
+          retention-days: 5

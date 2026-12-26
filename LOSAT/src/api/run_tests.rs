@@ -998,6 +998,33 @@ fn blastp_outfmt_0_beside_5_names_a_later_batchs_query_where_the_range_skips_non
     each_report_is_its_formats_alone(&search, inputs, &[&["0", "5"]], "blastp -query_loc");
 }
 
+// NCBI's scope of a query batch holds the records that `-query_loc` skips
+// (`blast_fasta_input.cpp:395, 450-453`), so the description line of `gi|91008|lcl|kcd8`, whose
+// display id is the skipped record `lcl|kcd8`, takes that record's title in the translated
+// programs too (`SeenRun::skipped`; BLASTN's and BLASTP's: rows `db.x73.{bn,bp}.disp.skip.ql.f0`).
+#[test]
+fn translated_programs_describe_a_sequence_by_the_query_record_that_the_range_skips() {
+    for (program, range, query, database) in [
+        (Program::Blastx, "41-400", "qnn_skip_1.fna", "kcp"),
+        (Program::Tblastn, "11-120", "qpp_skip_1.faa", "kcn"),
+        (Program::Tblastx, "41-400", "qnn_skip_1.fna", "kcn"),
+    ] {
+        let options = ["-evalue", "1e-10", "-parse_deflines", "-query_loc", range];
+        let search = validate(program, &options).unwrap();
+        let query = format!("tests/db_search/kb12c/{query}");
+        let (queries, _) =
+            crate::api::read_inputs(&search, &std::fs::read(&query).unwrap(), b"").unwrap();
+        let database = format!("tests/db_search/kb12c/{database}");
+        let inputs = Inputs::database(&queries, &database).named(&query, "ignored");
+        let outcome = run_collect(&search, inputs, &["0"]).unwrap();
+        let pairwise = String::from_utf8_lossy(&outcome.reports[0].bytes);
+        assert!(
+            pairwise.contains("\nkcd8 SKIPPED short rec "),
+            "{program:?}: {pairwise}"
+        );
+    }
+}
+
 // Several queries searched by two threads, and a PHI-BLAST search (whose archive keeps its own
 // search, `BlastpArgs::archive_joins`): each report of a call with the archive is the one of its
 // format alone.

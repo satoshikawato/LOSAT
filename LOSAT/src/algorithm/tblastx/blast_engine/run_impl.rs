@@ -4255,7 +4255,8 @@ fn found_writers(
 /// The check of line RG item X7 (`common::database::refuse_reported_ids_of_queries`) of the
 /// reported sequences of the batch of the searched queries `start..end` (`query_records`, the
 /// run's searched query records; `input_records`, its input records, whole; `ranged`: a
-/// `-query_loc` range cuts the searched ones) whose hits are `ordered`,
+/// `-query_loc` range cuts the searched ones and skips those of `run_skipped`) whose hits are
+/// `ordered`,
 /// against the queries that NCBI's scope holds for the batch: under `-parse_deflines` the run's
 /// scopes (`BatchReports::query_scopes`), else the generated ids of the batch's input records
 /// (`generated`, with the number of the last that the scope at the batch's prefetch holds,
@@ -4269,11 +4270,11 @@ fn check_found_queries(
     database: &super::super::database::TblastxDatabase,
     outputs: &mut [crate::api::local_blast::FormatOutput<'_>],
     reports: &BatchReports<'_>,
-    (start, end, query_records, (input_records, scope_first), ranged): (
+    (start, end, query_records, (input_records, run_skipped, scope_first), ranged): (
         usize,
         usize,
         &[FastaRecord],
-        (&[FastaRecord], usize),
+        (&[FastaRecord], &[bool], usize),
         bool,
     ),
     (generated, batch): (
@@ -4357,6 +4358,29 @@ fn check_found_queries(
             input_records.get(scope_first + item)?,
         ))
     };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:450-453
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:153-155
+    // The batch's input records that the range skips, in the scope of the span that starts at
+    // the batch (`SeenRun::skipped`, as BLASTN's and BLASTP's).
+    let skipped_batch = batch.clone();
+    let skipped = |first: usize| {
+        if !ranged {
+            return crate::report::query_bioseq::no_skipped(first);
+        }
+        let batch = (first == start).then(|| {
+            skipped_batch
+                .clone()
+                .zip(&run_skipped[skipped_batch.clone()])
+                .zip(&input_records[skipped_batch.clone()])
+                .map(|((number, &skip), record)| (number, skip, record))
+        });
+        crate::report::query_bioseq::span_skipped(
+            Some(run_skipped),
+            batch,
+            end - start,
+            crate::report::query_bioseq::QueryRecordRef::of,
+        )
+    };
     let queries = crate::blastinput::query_batch::BatchQueries::of(scopes, generated, None, batch)
         .with_records(&found_record, false);
     // A query of another batch that outfmt 5's scope of the whole run finds (its numbers are the
@@ -4382,7 +4406,7 @@ fn check_found_queries(
             can_show: !ranged,
             known: known.clone(),
             record: &record,
-            skipped: &crate::report::query_bioseq::no_skipped,
+            skipped: &skipped,
             protein: false,
             writers: Some(writers),
             shown: Default::default(),
@@ -4567,6 +4591,8 @@ fn check_found_records(
             can_show: !ranged,
             known: known.clone(),
             record: &record,
+            // None needed: this program's reports write no found title for a `-subject`
+            // record (`FoundWriters::pairwise_reads_subject_finds`: such a find is refused).
             skipped: &crate::report::query_bioseq::no_skipped,
             protein: false,
             writers: Some(writers),
@@ -5540,6 +5566,7 @@ fn run_batch_loop(
                     query_records,
                     (
                         query_runs.input_records,
+                        &input.skipped,
                         if xml_scope { 0 } else { input_start },
                     ),
                     input.placements.ranged(),

@@ -140,8 +140,8 @@
 use super::*;
 use crate::algorithm::tblastx::scan::OffsetPair;
 use crate::utils::threading::SearchPool;
-use crate::utils::x_mapped::{x_mapped_growth, x_pool_idle_bytes, XPool, X_MAPPED_BYTES};
-use std::sync::atomic::{AtomicU64, Ordering};
+use crate::utils::x_mapped::{x_mapped_growth, x_pool_idle_bytes, X_MAPPED_BYTES};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 // EXPERIMENT (LOSAT_X_BPCLUT at more than one thread): the same table built by the search's pool
@@ -922,6 +922,18 @@ thread_local! {
 thread_local! {
     pub(crate) static X_TEST_UNMAPPED: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
+}
+
+// No NCBI counterpart: where set, the idle bound of `X_BX_ARENAS` for a test's builds on this thread
+// (0: the pool keeps no arena that holds a chunk).
+#[cfg(all(
+    test,
+    target_os = "linux",
+    target_env = "gnu",
+    target_pointer_width = "64"
+))]
+thread_local! {
+    static X_TEST_BX_IDLE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
 /// `XRefused` where a test refuses an allocation of `bytes` (`X_TEST_REFUSED_BYTES`).
@@ -2194,7 +2206,7 @@ fn x_for_each_offset(
 // - The bucket fills (`x_buckets_with`, which frees each block of its record once read, 4 bytes
 //   per append, and BLASTX's `x_bx_buckets_with`, 4 bytes of chunks and 2 of `u16` hits) take
 //   `X_BUCKET_APPENDS_LIMIT`, as many appends as the slices' `u32` offsets and the chunks' `u32`
-//   indices hold: the record plus one query offset's appends (`2 * backbone_size`,
+//   counts hold: the record plus one query offset's appends (`2 * backbone_size`,
 //   `x_max_bucket_appends`) and, in BLASTX's arenas of chunks (one per part, each tested on its
 //   own appends after each query offset), their unfilled ends (fewer than `X_BX_CHUNK` entries per
 //   bucket of 2^`X_BUCKET_SHIFT` cells, `x_max_bx_bucket_appends`). A
@@ -2225,7 +2237,7 @@ fn x_max_bucket_appends(backbone_size: usize) -> usize {
     X_BUCKET_APPENDS_LIMIT.saturating_sub(2 * backbone_size)
 }
 
-// BLASTX's arena of chunks also holds each bucket's unfilled chunk end.
+// BLASTX's chunks also hold each bucket's unfilled chunk end.
 fn x_max_bx_bucket_appends(backbone_size: usize) -> usize {
     let chunk_ends = backbone_size.div_ceil(1 << X_BUCKET_SHIFT) * (X_BX_CHUNK as usize - 1);
     x_max_bucket_appends(backbone_size).saturating_sub(chunk_ends)
@@ -2610,10 +2622,12 @@ fn x_release_raw<T>(base: usize, capacity: usize, from: usize, to: usize) -> usi
         if end > start {
             #[cfg(test)]
             X_PAGES_RETURNED.with(|log| log.borrow_mut().push((start, end)));
-            // SAFETY: the range lies inside `buffer`, an allocation of this process that nothing
-            // else reads or writes (the caller owns it and reads no entry at or after `from`
-            // again); MADV_DONTNEED on private anonymous memory only drops its pages, which read
-            // as zeros if they are touched again.
+            // SAFETY: the range lies inside `buffer`, an allocation of this process, and no entry
+            // in it is read or written again, by the caller or any other thread: other tasks may
+            // read other entries of the same allocation meanwhile (the blocks of BLASTX's bucket
+            // fill, `XBxChunkStore::release_group`), through references that cover only those
+            // entries (`XBxChunkStore::entries`); MADV_DONTNEED on private anonymous memory only
+            // drops its pages, which read as zeros if they are touched again.
             let _ = unsafe {
                 rustix::mm::madvise(
                     start as *mut std::ffi::c_void,
@@ -2651,9 +2665,11 @@ thread_local! {
 }
 
 // No NCBI counterpart: memory only (line RG item X-bxmem-r); it changes no value NCBI computes.
-/// Asks the system (`x_mapped::x_advise_no_huge_pages`) to fault the pages that lie whole inside
-/// `buffer`, a record block glibc maps (`x_is_mapped`), one by one and not as transparent huge
-/// pages of 2 MiB; elsewhere (another allocator, a smaller block) nothing is asked. A worker fills
+/// Asks the system (`x_mapped::x_advise_block_no_huge_pages`) to fault the pages of `buffer`, a
+/// record block or a slab of a bucket fill's arena glibc maps (`x_is_mapped`), one by one and not as
+/// transparent huge pages of 2 MiB; elsewhere (another allocator, a smaller block) nothing is
+/// asked. The advice covers the block's whole mapping, so that a growth of a block glibc maps alone
+/// (`XRecord::grow`) stays glibc's `mremap` and not a copy. A worker fills
 /// its last record block only in part and the partition returns a block's pages as it reads them
 /// (`x_release_pages`): with huge pages, each block would hold up to 2 MiB that no entry uses (at
 /// 16 threads some 50 worker records, up to ~90 MiB beside the table the records are written into)
@@ -2671,7 +2687,7 @@ fn x_no_huge_pages<T>(buffer: &Vec<T>) {
     });
     let bytes = buffer.capacity() * std::mem::size_of::<T>();
     if crate::utils::x_mapped::x_is_mapped(bytes) {
-        crate::utils::x_mapped::x_advise_no_huge_pages(buffer.as_ptr().cast(), bytes);
+        crate::utils::x_mapped::x_advise_block_no_huge_pages(buffer.as_ptr().cast(), bytes);
     }
 }
 
@@ -3452,10 +3468,11 @@ fn x_flat_pool<H: XPooledOffset>() -> std::sync::MutexGuard<'static, XFlatPool<H
 // whether a small allocation then kept the heap's top decided about 2 MiB of its maximum RSS. Other
 // allocators return large blocks on their own, and a wasm memory would keep the capacity (there the
 // record starts at the caller's count). BLASTX's `u16` fill keeps no record; the chunks of its
-// appends (`XBucketChunks`, at most 63 entries more per bucket) are cut from an arena of this
-// capacity for the same reason, kept between builds by a pool (`X_BX_ARENAS`) up to its bound.
+// appends (`XBucketChunks`, at most 63 entries more per bucket and a unit per group) are cut
+// from slabs of about this capacity for the same reason, kept between builds by a pool
+// (`X_BX_ARENAS`) up to its bound.
 /// The capacity, in entries, of the first block of a bucket fill's record (`XRecord`), pooled or
-/// not, and of BLASTX's arena of the chunks of its appends.
+/// not.
 fn x_mapped_record_entries() -> usize {
     x_mapped_entries::<u32>()
 }
@@ -5517,21 +5534,309 @@ fn x_set_pv_from_starts(
     Ok(pv)
 }
 
-// No NCBI counterpart: the entries of a chunk of `XBucketChunks` (256 bytes).
+// No NCBI counterpart: the entries of a chunk of `XBucketChunks`, and its bytes.
 const X_BX_CHUNK: u32 = 64;
+const X_BX_CHUNK_BYTES: usize = X_BX_CHUNK as usize * std::mem::size_of::<u32>();
+
+// No NCBI counterpart: memory only (line RG-X item M8-FIX-W6HSAP); it changes no value NCBI
+// computes.
+/// The groups of consecutive buckets of BLASTX's bucket fill (`XBucketChunks`) whose chunks are
+/// cut from units of their own, so that where the hits are made anew an arena the pool would not
+/// keep goes back to the system while the fill places its buckets (`XBxReturns`), not all of it at
+/// the fill's end: a layout size, the same for every input, thread count and part count (word size
+/// 5: 47 buckets a group, 6: 62, 7: 611). A part holds up to a partly filled page per group, about
+/// 1 MiB with pages of 64 KiB (some aarch64 kernels).
+const X_BX_GROUPS: usize = 16;
+
+// No NCBI counterpart: memory only (`X_BX_GROUPS`).
+/// The chunks of a slot of the block table (`XBxSlot`; 4 KiB), as a power of two.
+const X_BX_SLOT_SHIFT: u32 = 4;
+const X_BX_SLOT_CHUNKS: usize = 1 << X_BX_SLOT_SHIFT;
+const X_BX_SLOT: usize = X_BX_SLOT_CHUNKS * X_BX_CHUNK_BYTES;
+/// The least of an arena that goes back at once (`XBxReturns`): a group's runs of units end where
+/// such a block does, so that few blocks wait for two groups.
+const X_BX_BLOCK: usize = 1 << 20;
+/// The most blocks of a slab, and those of each whose pages can be returned: 32 MiB, which glibc
+/// maps unless a heap has the room free (`XBxArena::add_slab`).
+const X_BX_SLAB_BLOCKS: usize = 32;
+const X_BX_SLAB_SLOTS: usize = X_BX_SLAB_BLOCKS * X_BX_BLOCK / X_BX_SLOT;
+
+const _: () = assert!(X_BX_SLAB_BLOCKS * X_BX_BLOCK + 4096 == X_MAPPED_BYTES);
+
+// No NCBI counterpart: memory only (`XBxArena::units`).
+/// What a unit of an arena holds: no page; pages of an earlier build; from `X_BX_CUT` on, chunks of
+/// this build's group `state - X_BX_CUT`.
+const X_BX_HOLE: u8 = 0;
+const X_BX_RESIDENT: u8 = 1;
+const X_BX_CUT: u8 = 2;
+
+const _: () = assert!(X_BX_GROUPS + X_BX_CUT as usize <= u8::MAX as usize + 1);
+
+// No NCBI counterpart: memory only (`X_BX_GROUPS`).
+/// How BLASTX's bucket fill (`x_bx_buckets_with`) cuts its parts' chunks (`XBucketChunks`), decided
+/// once per build on the build's thread.
+#[derive(Clone, Copy)]
+struct XBxLayout {
+    /// The buckets of a group (the last group may have fewer) and the number of groups.
+    per_group: usize,
+    groups: usize,
+    /// The bytes of a page where a slab's pages can be returned, else 0.
+    page: usize,
+    /// The bytes of a unit, the least a group cuts: a page, so that a unit holds pages whole or
+    /// not at all, or a slot where no page can be returned.
+    unit: usize,
+}
+
+impl XBxLayout {
+    /// `X_BX_GROUPS` groups where a slab is a block glibc maps, whose pages can be returned.
+    /// Elsewhere (WebAssembly, musl, macOS, Windows, 32-bit glibc; a test's `X_TEST_UNMAPPED`) one
+    /// group, so that the chunks lie in the order they are opened: a WebAssembly memory keeps every
+    /// page it grows by.
+    fn new(buckets: usize) -> Self {
+        let buckets = buckets.max(1);
+        let page = if x_mapped_record_entries() == 0 {
+            0
+        } else {
+            x_bx_page()
+        };
+        let per_group = if page == 0 {
+            buckets
+        } else {
+            buckets.div_ceil(X_BX_GROUPS)
+        };
+        Self {
+            per_group,
+            groups: buckets.div_ceil(per_group),
+            page,
+            unit: if page == 0 { X_BX_SLOT } else { page },
+        }
+    }
+
+    /// Whether the pages of a unit can be returned, and an arena is kept between builds.
+    fn returns_pages(&self) -> bool {
+        self.page != 0
+    }
+
+    /// The first units of an arena, each one group's own (its home), which no other group cuts, so
+    /// that a kept arena's resident pages do not drift from one group's place to another's.
+    fn homes(&self) -> usize {
+        if self.returns_pages() {
+            X_BX_GROUPS
+        } else {
+            1
+        }
+    }
+
+    fn unit_chunks(&self) -> u32 {
+        (self.unit / X_BX_CHUNK_BYTES) as u32
+    }
+
+    fn block_units(&self) -> usize {
+        X_BX_BLOCK / self.unit
+    }
+
+    /// Per bucket: its group, so that a chunk's opening divides by no `per_group`.
+    fn group_of(&self, buckets: usize) -> Vec<u8> {
+        (0..buckets).map(|b| (b / self.per_group) as u8).collect()
+    }
+}
+
+// No NCBI counterpart: memory only (`XBxLayout::page`).
+/// The bytes of a page where glibc maps a slab and a page is whole slots, else 0.
+fn x_bx_page() -> usize {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        let page = rustix::param::page_size();
+        if crate::utils::x_mapped::x_is_mapped(X_MAPPED_BYTES)
+            && page.is_multiple_of(X_BX_SLOT)
+            && X_BX_BLOCK.is_multiple_of(page)
+        {
+            return page;
+        }
+    }
+    0
+}
+
+// A bucket's first cell starts a PV word (`x_bx_fill_run`).
+const _: () = assert!(X_BUCKET_SHIFT as usize >= PV_ARRAY_BTS);
+
+// No NCBI counterpart: memory only; the room of one part's chunks (`XBucketChunks`).
+/// The slabs a part's chunks are cut from, in units (`XBxLayout::unit`): it grows by a slab, and
+/// no unit moves. Where pages can be returned it is kept between builds (`X_BX_ARENAS`) with the
+/// units that hold pages.
+#[derive(Default)]
+struct XBxArena {
+    slabs: Vec<XBxSlab>,
+    /// Per unit that a group's home or run has covered, in any build: what it holds (`X_BX_HOLE`).
+    units: Vec<u8>,
+    /// The units of the slabs.
+    room: usize,
+    /// The most bytes of chunks that one build opened here: what the pool counts it as.
+    used: usize,
+}
+
+// No NCBI counterpart: memory only (`XBxArena`).
+/// A slab of an arena: its room (empty: its entries are written and read by address), the address
+/// of its first unit, exposed (`std::ptr::with_exposed_provenance`), and that unit's number.
+struct XBxSlab {
+    room: Vec<u32>,
+    at: usize,
+    first: usize,
+}
+
+impl XBxArena {
+    /// An arena of one slab, its homes covered.
+    fn new(layout: XBxLayout) -> Result<Self, XRefused> {
+        let mut arena = Self::default();
+        arena.add_slab(layout)?;
+        arena.units.resize(layout.homes(), X_BX_HOLE);
+        Ok(arena)
+    }
+
+    /// One more slab: of `X_BX_SLAB_BLOCKS` blocks off transparent huge pages (a unit's first entry
+    /// would fault 2 MiB), no page of them resident (glibc may serve the block from a heap's room
+    /// that earlier blocks wrote); where no page can be returned, as many units as the arena has, at
+    /// most that many blocks.
+    fn add_slab(&mut self, layout: XBxLayout) -> Result<(), XRefused> {
+        let (units, align) = if layout.returns_pages() {
+            (X_BX_SLAB_BLOCKS * layout.block_units(), layout.page)
+        } else {
+            let most = X_BX_SLAB_BLOCKS * layout.block_units();
+            (self.room.clamp(1, most), X_BX_CHUNK_BYTES)
+        };
+        x_try_reserve(&mut self.slabs, 1)?;
+        // The whole slab's at once: `grow` allocates nothing between two growths of the block
+        // table (`XBxChunkStore::slots`), which can then grow in place at a heap's end.
+        let more = self.room + units - self.units.len();
+        x_try_reserve(&mut self.units, more)?;
+        let mut room: Vec<u32> =
+            x_try_with_capacity((units * layout.unit + align) / std::mem::size_of::<u32>())?;
+        if layout.returns_pages() {
+            x_no_huge_pages(&room);
+            let bytes = room.capacity() * std::mem::size_of::<u32>();
+            crate::utils::x_mapped::x_return_pages(room.as_ptr().cast(), bytes);
+        }
+        let at = room
+            .as_mut_ptr()
+            .expose_provenance()
+            .next_multiple_of(align);
+        self.slabs.push(XBxSlab {
+            room,
+            at,
+            first: self.room,
+        });
+        self.room += units;
+        Ok(())
+    }
+
+    /// The place of unit `unit`'s first slot (`XBxSlot::place`).
+    fn place(&self, unit: usize, layout: XBxLayout) -> u32 {
+        let slab = self.slabs.partition_point(|slab| slab.first <= unit) - 1;
+        let slot = (unit - self.slabs[slab].first) * (layout.unit / X_BX_SLOT);
+        (slab * X_BX_SLAB_SLOTS + slot) as u32
+    }
+
+    #[inline(always)]
+    fn at(&self, place: u32) -> usize {
+        let place = place as usize;
+        self.slabs[place / X_BX_SLAB_SLOTS].at + place % X_BX_SLAB_SLOTS * X_BX_SLOT
+    }
+
+    /// Covers the units past the covered ones up to a block's end (fewer where a small slab ends).
+    fn grow(&mut self, layout: XBxLayout) -> Result<std::ops::Range<usize>, XRefused> {
+        if self.units.len() == self.room {
+            self.add_slab(layout)?;
+        }
+        let from = self.units.len();
+        let block = layout.block_units();
+        self.units
+            .resize(self.room.min((from / block + 1) * block), X_BX_HOLE);
+        Ok(from..self.units.len())
+    }
+
+    /// Returns to the system the pages of `blocks` (ascending), one call a run of adjacent blocks
+    /// of a slab. The caller reads none of their entries again.
+    fn release(&self, blocks: &[u32]) {
+        const ENTRIES: usize = X_BX_BLOCK / std::mem::size_of::<u32>();
+        let slab = |block: u32| block as usize / X_BX_SLAB_BLOCKS;
+        for run in blocks.chunk_by(|&a, &b| a + 1 == b && slab(a) == slab(b)) {
+            let XBxSlab { room, at, .. } = &self.slabs[slab(run[0])];
+            let base = room.as_ptr().addr();
+            let from = (at - base) / std::mem::size_of::<u32>()
+                + run[0] as usize % X_BX_SLAB_BLOCKS * ENTRIES;
+            x_release_raw::<u32>(base, room.capacity(), from, from + run.len() * ENTRIES);
+        }
+    }
+}
+
+// No NCBI counterpart: memory only (`X_BX_GROUPS`).
+/// What the fill still reads of an arena that the pool would not keep (`x_bx_pay`), whose pages go
+/// back as it places the buckets.
+struct XBxReturns {
+    /// Per block of `X_BX_BLOCK` bytes: its units whose group is not placed yet.
+    left: Vec<AtomicU32>,
+    /// Per group: the blocks that hold its units, ascending, with their number in each.
+    groups: Vec<Vec<(u32, u32)>>,
+}
+
+// No NCBI counterpart: the idle arenas of `XBucketChunks`, kept between builds.
+/// The idle arenas of BLASTX's bucket fill, shared by all threads (`utils/x_mapped.rs` module
+/// header, idle bound `x_pool_idle_bytes`): a run takes its arena from here and gives it back
+/// when it is dropped, after the fill (where the hits are made anew, one that this bound would free
+/// then returns its pages during the fill instead, `x_bx_pay`), so that a build maps, touches and
+/// unmaps no arena an earlier build left. Each mapped once per build (a run per thread, all threads
+/// on one table at K = 1), they cost BLASTX-fast of 800 cDNAs x 8 yeast proteins at 32 threads
+/// 1.46 s against 0.86 s with glibc's arenas reused (node 1, 2026-12-01): each map and unmap waits
+/// for every thread's page faults and stops them (sys 2.73 s against 1.89).
+static X_BX_ARENAS: Mutex<crate::utils::x_mapped::XIdle<XBxArena>> =
+    Mutex::new(crate::utils::x_mapped::XIdle::new());
+
+// No NCBI counterpart: memory only.
+/// The idle bound of `X_BX_ARENAS` (`x_pool_idle_bytes`; a test's `X_TEST_BX_IDLE`).
+fn x_bx_idle_bytes() -> usize {
+    #[cfg(all(
+        test,
+        target_os = "linux",
+        target_env = "gnu",
+        target_pointer_width = "64"
+    ))]
+    if let Some(bytes) = X_TEST_BX_IDLE.get() {
+        return bytes;
+    }
+    x_pool_idle_bytes()
+}
+
+// No NCBI counterpart: memory only (`X_BX_GROUPS`).
+/// A group of buckets of `XBucketChunks`, whose chunks fill its units in the order they are opened.
+struct XBxGroup {
+    /// Its next chunk; at a unit's start (0 at first) it cuts a unit instead.
+    next: u32,
+    /// The units it cuts next, reserved for it.
+    run: std::ops::Range<usize>,
+}
+
+// No NCBI counterpart: memory only (`XBxChunkStore::slots`).
+/// A slot of the block table: its place in the arena (slab `place / X_BX_SLAB_SLOTS`, that slab's
+/// slot `place % X_BX_SLAB_SLOTS`), and per chunk the next chunk of its bucket (`u32::MAX` after its
+/// last). One table, so that no second one that grows keeps it from growing in place.
+#[derive(Clone, Copy)]
+struct XBxSlot {
+    place: u32,
+    link: [u32; X_BX_SLOT_CHUNKS],
+}
 
 // No NCBI counterpart: BLASTX's bucket fill (`x_bx_buckets_on`) keeps no record of the appends.
 /// The appends of BLASTX's bucket fill, each written as it is made into the chunks of its bucket
-/// of 2^`X_BUCKET_SHIFT` cells, as `query offset << 16 | the cell's index in its bucket`. The
-/// chunks of all buckets are cut from one arena (`XBxChunkStore`); a bucket's chunks are linked in
-/// the order of their entries, which is the order of the appends.
+/// of 2^`X_BUCKET_SHIFT` cells, as `query offset << 16 | the cell's index in its bucket`. A
+/// bucket's chunks (`XBxChunkStore`) are linked in the order of their entries, which is the order
+/// of the appends.
 struct XBucketChunks {
-    /// Per bucket: the arena index its next entry takes. An index at a chunk's start (0 before
-    /// the bucket's first entry) opens a chunk: a bucket's next entry is never the first of the
-    /// chunk it fills.
-    next_entry: Vec<u32>,
-    /// The arena and the buckets' chunks, apart from `next_entry`: opening a chunk
-    /// (`XBxChunkStore::open`) reaches no `next_entry`.
+    /// Per bucket: the address its next entry takes, exposed. One at a chunk's start (0 before the
+    /// bucket's first entry; chunks are aligned to their size) opens a chunk: a bucket's next entry
+    /// is never the first of the chunk it fills.
+    next: Vec<usize>,
+    /// The buckets' chunks, apart from `next`: opening a chunk (`XBxChunkStore::open`) reaches no
+    /// `next`.
     store: XBxChunkStore,
     /// The query offset of the appends being made, above the cells' indices.
     high: u32,
@@ -5539,65 +5844,85 @@ struct XBucketChunks {
 }
 
 // No NCBI counterpart: the arena and the chunks of `XBucketChunks`.
-/// The arena of BLASTX's bucket fill and its buckets' chunks. The arena's length is a whole number
-/// of chunks (those of `link` until the allocator refuses a chunk's room, then at least one), and
-/// only `open` and `void_entry` change it: they add a chunk, or take back the one `open` added
-/// before any entry of it was written. So it never falls below an entry written, and an arena
-/// index past an entry written that is not at a chunk's start is in the arena
-/// (`XBucketChunks::append`).
+/// The buckets' chunks of BLASTX's bucket fill, those of a group of buckets (`X_BX_GROUPS`) cut
+/// from units of its own (`XBxLayout`). Chunk `slot << X_BX_SLOT_SHIFT | k` is the `k`th of the
+/// slot at `slots[slot].place`. An entry has no value until it is appended, so that only the pages
+/// the chunks use are touched.
 struct XBxChunkStore {
-    arena: Vec<u32>,
+    arena: XBxArena,
+    /// The block table.
+    slots: Vec<XBxSlot>,
     /// Per bucket: its first and last chunks (`u32::MAX` before the first) and its number of
     /// chunks.
     first: Vec<u32>,
     last: Vec<u32>,
     chunks: Vec<u32>,
-    /// Per chunk: the next chunk of its bucket.
-    link: Vec<u32>,
+    /// Per group of buckets: its units.
+    groups: Vec<XBxGroup>,
+    /// Per bucket: its group (`XBxLayout::group_of`).
+    group_of: Vec<u8>,
+    /// The arena's covered units when the build began: only these hold an earlier build's pages, or
+    /// are holes no group reserves.
+    kept: usize,
+    /// Of these, past the homes: the resident units from here on are in no group's run yet.
+    resident: usize,
+    /// The resident units before this one are all cut.
+    uncut: usize,
+    /// The holes from here on are in no group's run yet.
+    holes: usize,
+    /// What the fill still reads, where the arena's pages go back during it (`x_bx_pay`).
+    returns: Option<XBxReturns>,
+    layout: XBxLayout,
     /// The allocator refused the room of a chunk (`XRefused`): the appends that need one are
     /// written over the arena's first chunk (`void_entry`), and the build ends out of memory
     /// (`x_bx_buckets_with`, one check per query offset).
     refused: bool,
 }
 
-// No NCBI counterpart: the idle arenas of `XBucketChunks`, kept between builds.
-/// The idle arenas of BLASTX's bucket fill, shared by all threads (`utils/x_mapped.rs` module
-/// header, idle bound `x_pool_idle_bytes`): a run takes its arena from here and gives it back
-/// when it is dropped, after the fill, so that a build maps, touches and unmaps no arena an earlier
-/// build left. Each mapped once per build (a run per thread, all threads on one table at K = 1),
-/// they cost BLASTX-fast of 800 cDNAs x 8 yeast proteins at 32 threads 1.46 s against 0.86 s with
-/// glibc's arenas reused (node 1, 2026-12-01): each map and unmap waits for every thread's page
-/// faults and stops them (sys 2.73 s against 1.89).
-static X_BX_ARENAS: XPool<u32> = XPool::new(x_pool_idle_bytes);
-
 impl XBucketChunks {
     /// A cell's index in its bucket (`cell & MASK`).
     const MASK: u32 = (1 << X_BUCKET_SHIFT) - 1;
 
-    /// No buckets' chunks yet, cut from an idle arena of `X_BX_ARENAS`, else from one mapped
-    /// whichever thread fills it (`x_mapped_record_entries`; with another allocator, whose pool
-    /// lends none, one of a chunk's room, which `void_entry` writes over); `refused` where the
-    /// allocator refuses it (its part then makes no appends, `x_bx_buckets_with`).
-    fn new(buckets: usize) -> Self {
-        let first = x_mapped_record_entries();
-        let idle = if first == 0 {
-            None
+    /// No buckets' chunks yet, cut as `layout` says from an idle arena of `X_BX_ARENAS`, else from
+    /// a new one; `refused` where the allocator refuses it (its part then makes no appends,
+    /// `x_bx_buckets_with`).
+    fn new(buckets: usize, layout: XBxLayout) -> Self {
+        let idle = if layout.returns_pages() {
+            x_lock(&X_BX_ARENAS).take::<false>(X_BX_SLAB_BLOCKS * X_BX_BLOCK, |_, _| true)
         } else {
-            X_BX_ARENAS.take(first)
+            None
         };
         let arena = match idle {
-            Some(arena) => Ok(arena),
-            None => x_try_with_capacity(first.max(X_BX_CHUNK as usize)),
+            Some((arena, _)) => Ok(arena),
+            None => XBxArena::new(layout),
         };
+        Self::on(arena, buckets, layout)
+    }
+
+    /// No buckets' chunks yet, in `arena`; `refused` where the allocator refused it.
+    fn on(arena: Result<XBxArena, XRefused>, buckets: usize, layout: XBxLayout) -> Self {
         let refused = arena.is_err();
+        let arena = arena.unwrap_or_default();
+        let homes = layout.homes();
+        let groups = (0..layout.groups)
+            .map(|_| XBxGroup { next: 0, run: 0..0 })
+            .collect();
         Self {
-            next_entry: vec![0; buckets],
+            next: vec![0; buckets],
             store: XBxChunkStore {
-                arena: arena.unwrap_or_default(),
+                kept: arena.units.len(),
+                arena,
+                slots: Vec::new(),
                 first: vec![u32::MAX; buckets],
                 last: vec![u32::MAX; buckets],
                 chunks: vec![0; buckets],
-                link: Vec::new(),
+                groups,
+                group_of: layout.group_of(buckets),
+                resident: homes,
+                uncut: homes,
+                holes: homes,
+                returns: None,
+                layout,
                 refused,
             },
             high: 0,
@@ -5613,49 +5938,62 @@ impl XBucketChunks {
     #[inline(always)]
     fn append<T: Copy>(&mut self, items: &[T], cell_of: impl Fn(T) -> u32 + Copy) {
         self.total += items.len();
-        let high = self.high;
-        let next = &mut self.next_entry[..];
-        let arena: &mut [u32] = &mut self.store.arena;
-        for (i, &item) in items.iter().enumerate() {
-            let cell = cell_of(item);
-            let b = (cell >> X_BUCKET_SHIFT) as usize;
-            let at = next[b];
-            if at & (X_BX_CHUNK - 1) == 0 {
-                return self.append_opening(&items[i..], cell_of);
-            }
-            // SAFETY: `at` is not at a chunk's start, so the entry before it was written in the
-            // same chunk; the arena is whole chunks and never falls below an entry written
-            // (`XBxChunkStore`), so `at < arena.len()`.
-            unsafe { *arena.get_unchecked_mut(at as usize) = high | (cell & Self::MASK) };
-            next[b] = at + 1;
+        let rest = self.write::<false, T>(items, cell_of);
+        if !rest.is_empty() {
+            self.append_opening(rest, cell_of);
         }
     }
 
-    /// `append`'s appends from the first that opens a chunk: those of `cell_of(item)` for
-    /// `items`, each written after opening its bucket's next chunk where its entry starts one,
-    /// with `next_entry`, the arena and `high` read from `self` for each. Out of line, so that
-    /// `append`'s loop keeps no value across a call; a bucket's first append and every 64th after
-    /// it open a chunk.
+    /// `append`'s appends from the first that opens a chunk. Out of line, so that `append`'s loop
+    /// keeps no value across a call; a bucket's first append and every 64th after it open a chunk.
     #[cold]
     #[inline(never)]
     fn append_opening<T: Copy>(&mut self, items: &[T], cell_of: impl Fn(T) -> u32) {
-        for &item in items {
+        self.write::<true, T>(items, cell_of);
+    }
+
+    /// Writes the appends of `items` in order, up to the first that opens a chunk unless `OPENS`;
+    /// returns those left.
+    #[inline(always)]
+    fn write<'a, const OPENS: bool, T: Copy>(
+        &mut self,
+        items: &'a [T],
+        cell_of: impl Fn(T) -> u32,
+    ) -> &'a [T] {
+        let high = self.high;
+        let next = &mut self.next[..];
+        for (i, &item) in items.iter().enumerate() {
             let cell = cell_of(item);
             let b = (cell >> X_BUCKET_SHIFT) as usize;
-            let mut at = self.next_entry[b];
-            if at & (X_BX_CHUNK - 1) == 0 {
+            let mut at = next[b];
+            if at & (X_BX_CHUNK_BYTES - 1) == 0 {
+                if !OPENS {
+                    return &items[i..];
+                }
                 at = self.store.open(b);
             }
-            self.store.arena[at as usize] = self.high | (cell & Self::MASK);
-            self.next_entry[b] = at + 1;
+            // SAFETY: `at` is the entry `open` returned, or follows an entry written in the same
+            // chunk (it is not at a chunk's start). A chunk lies in a unit of a slab this part's
+            // arena owns, which neither moves nor is freed while the part is, at an address
+            // exposed when the slab was made; no reference covers the slab's room, and no other
+            // thread reaches it while the part appends (`&mut self`).
+            unsafe {
+                std::ptr::with_exposed_provenance_mut::<u32>(at).write(high | (cell & Self::MASK));
+            }
+            next[b] = at + std::mem::size_of::<u32>();
         }
+        &[]
     }
 
     /// The entries of bucket `b`.
     fn count(&self, b: usize) -> u32 {
+        const SIZE: usize = std::mem::size_of::<u32>();
         match self.store.chunks[b] {
             0 => 0,
-            n => (n - 1) * X_BX_CHUNK + ((self.next_entry[b] - 1) & (X_BX_CHUNK - 1)) + 1,
+            n => {
+                let last = (self.next[b] - SIZE) & (X_BX_CHUNK_BYTES - 1);
+                (n - 1) * X_BX_CHUNK + (last / SIZE) as u32 + 1
+            }
         }
     }
 
@@ -5667,19 +6005,16 @@ impl XBucketChunks {
         let mut chunk = store.first[b];
         while left != 0 {
             let n = left.min(X_BX_CHUNK);
-            let at = (chunk * X_BX_CHUNK) as usize;
-            for &entry in &store.arena[at..at + n as usize] {
-                visit(entry);
-            }
+            store.entries(chunk, 0, n, &mut visit);
             left -= n;
-            chunk = store.link[chunk as usize];
+            chunk = store.link(chunk);
         }
     }
 
     /// The entries of each bucket so far (`counts[b]`, in place).
     fn counts_into(&self, counts: &mut Vec<u32>) {
         counts.clear();
-        counts.extend((0..self.next_entry.len()).map(|b| self.count(b)));
+        counts.extend((0..self.next.len()).map(|b| self.count(b)));
     }
 
     /// `visit(entry)` for the next `n` entries of bucket `b` from `cursor` (its chunk and the index
@@ -5694,14 +6029,11 @@ impl XBucketChunks {
         }
         while n != 0 {
             if at == X_BX_CHUNK {
-                chunk = store.link[chunk as usize];
+                chunk = store.link(chunk);
                 at = 0;
             }
             let m = n.min(X_BX_CHUNK - at);
-            let from = (chunk * X_BX_CHUNK + at) as usize;
-            for &entry in &store.arena[from..from + m as usize] {
-                visit(entry);
-            }
+            store.entries(chunk, at, m, &mut visit);
             at += m;
             n -= m;
         }
@@ -5710,69 +6042,254 @@ impl XBucketChunks {
 }
 
 impl XBxChunkStore {
-    /// A new chunk for bucket `b`: the arena index of its first entry. Where the allocator refuses
-    /// its room (or refused one before), `refused` is set and the index is `void_entry`'s, the
-    /// chunks unchanged: `XBucketChunks::append_opening` writes on as into a chunk, so that the
-    /// neighbour loops test no refusal, and the part stops at its offset's end
-    /// (`x_bx_buckets_with`).
+    /// A new chunk for bucket `b`, the next of its group's last unit, else the first of a unit the
+    /// group cuts: the address of its first entry. Where the allocator refuses that unit its room,
+    /// or refused one before, `refused` is set and the address is `void_entry`'s, the chunks
+    /// unchanged: the caller writes on as into a chunk, so that the neighbour loops test no
+    /// refusal, and the part stops at its offset's end (`x_bx_buckets_with`).
     #[cold]
     #[inline(never)]
-    fn open(&mut self, b: usize) -> u32 {
-        if self.refused {
-            return self.void_entry();
-        }
-        let chunk = self.link.len() as u32;
-        let entries = self.arena.len() + X_BX_CHUNK as usize;
-        if entries > self.arena.capacity() {
-            // The arena moves: the pool forgets the address it lent it at (`XPool::take`), so that
-            // a buffer at that address later does not inherit its touched bytes.
-            X_BX_ARENAS.x_disown(&self.arena);
-            // `resize`'s growth.
-            if x_try_reserve(&mut self.arena, X_BX_CHUNK as usize).is_err() {
-                return self.void_entry();
+    fn open(&mut self, b: usize) -> usize {
+        let g = usize::from(self.group_of[b]);
+        let mut chunk = self.groups[g].next;
+        if chunk & (self.layout.unit_chunks() - 1) == 0 {
+            match self.cut(g) {
+                Ok(first) => chunk = first,
+                Err(XRefused) => return self.void_entry(),
             }
         }
-        self.arena.resize(entries, 0);
-        // No NCBI counterpart: map `link` once it reaches `X_MAPPED_FROM` bytes so large builds do
-        // not double and strand multi-MiB freed link tables in per-thread glibc arenas across units
-        // (`x_reserve_mapped`'s growth).
-        if self.link.len() == self.link.capacity() {
-            let growth = x_mapped_growth(&self.link, 4);
-            if x_try_reserve_exact(&mut self.link, growth).is_err() {
-                self.arena.truncate(entries - X_BX_CHUNK as usize);
-                return self.void_entry();
-            }
-        }
-        self.link.push(u32::MAX);
+        self.groups[g].next = chunk + 1;
         match self.last[b] {
             u32::MAX => self.first[b] = chunk,
-            last => self.link[last as usize] = chunk,
+            last => {
+                let k = last as usize % X_BX_SLOT_CHUNKS;
+                self.slots[(last >> X_BX_SLOT_SHIFT) as usize].link[k] = chunk;
+            }
         }
         self.last[b] = chunk;
         self.chunks[b] += 1;
-        chunk * X_BX_CHUNK
+        self.at(chunk)
     }
 
-    /// The arena index a refused part's appends are written to, without an allocation: the last
-    /// entry of the arena's first chunk, so that a bucket's next append opens a chunk again
-    /// (`XBucketChunks::append`) and its count (`XBucketChunks::count`) stays as it was. The
-    /// part's chunks are void: the build ends out of memory and reads none of them.
-    fn void_entry(&mut self) -> u32 {
-        self.refused = true;
-        if self.arena.len() < X_BX_CHUNK as usize {
-            // Within the chunk's room `new` reserved (a part refused it there makes no appends).
-            debug_assert!(self.arena.capacity() >= X_BX_CHUNK as usize);
-            self.arena.resize(X_BX_CHUNK as usize, 0);
+    #[inline(always)]
+    fn at(&self, chunk: u32) -> usize {
+        let k = chunk as usize % X_BX_SLOT_CHUNKS;
+        let place = self.slots[(chunk >> X_BX_SLOT_SHIFT) as usize].place;
+        self.arena.at(place) + k * X_BX_CHUNK_BYTES
+    }
+
+    /// The chunk after `chunk` of its bucket (`u32::MAX` after the last).
+    #[inline(always)]
+    fn link(&self, chunk: u32) -> u32 {
+        self.slots[(chunk >> X_BX_SLOT_SHIFT) as usize].link[chunk as usize % X_BX_SLOT_CHUNKS]
+    }
+
+    /// Group `g` cuts a unit, which takes the block table's next slots: its first chunk.
+    #[cold]
+    #[inline(never)]
+    fn cut(&mut self, g: usize) -> Result<u32, XRefused> {
+        if self.refused {
+            return Err(XRefused);
         }
-        X_BX_CHUNK - 1
+        let slots = self.layout.unit / X_BX_SLOT;
+        // `x_reserve_mapped`'s growth maps the table once it reaches `X_MAPPED_FROM` bytes, so that
+        // large builds strand no freed tables of some MiB in per-thread glibc arenas.
+        let growth = x_mapped_growth(&self.slots, slots);
+        x_try_reserve_exact(&mut self.slots, growth)?;
+        let unit = self.next_unit(g)?;
+        self.arena.units[unit] = X_BX_CUT + g as u8;
+        let chunk = (self.slots.len() << X_BX_SLOT_SHIFT) as u32;
+        let place = self.arena.place(unit, self.layout);
+        self.slots.extend((0..slots as u32).map(|slot| XBxSlot {
+            place: place + slot,
+            link: [u32::MAX; X_BX_SLOT_CHUNKS],
+        }));
+        Ok(chunk)
+    }
+
+    /// The unit group `g` cuts next, one that holds pages before one that would fault them: its
+    /// home if that holds pages, the next of its run of resident units, else of a new such run, a
+    /// resident unit of another group's run, its home, else the next of its run of holes (a kept
+    /// arena's units without a page), or, with no hole left, of new units.
+    fn next_unit(&mut self, g: usize) -> Result<usize, XRefused> {
+        let units = &self.arena.units[..];
+        if units[g] == X_BX_RESIDENT {
+            return Ok(g);
+        }
+        let run = &mut self.groups[g].run;
+        // Another group may have cut units of a resident run.
+        if let Some(unit) = run.find(|&unit| units[unit] < X_BX_CUT) {
+            return Ok(unit);
+        }
+        let block = self.layout.block_units();
+        let kept = &units[..self.kept];
+        *run = x_bx_run(kept, X_BX_RESIDENT, &mut self.resident, block);
+        if let Some(unit) = run.next() {
+            return Ok(unit);
+        }
+        while self.uncut < self.resident {
+            let unit = self.uncut;
+            self.uncut += 1;
+            if units[unit] == X_BX_RESIDENT {
+                return Ok(unit);
+            }
+        }
+        if units[g] == X_BX_HOLE {
+            return Ok(g);
+        }
+        *run = x_bx_run(kept, X_BX_HOLE, &mut self.holes, block);
+        if let Some(unit) = run.next() {
+            return Ok(unit);
+        }
+        *run = self.arena.grow(self.layout)?;
+        Ok(run.next().expect("a run of a unit or more"))
+    }
+
+    /// The address a refused part's appends are written to, without an allocation: the last entry
+    /// of the arena's first chunk, so that a bucket's next append opens a chunk again and its count
+    /// (`XBucketChunks::count`) stays as it was. The part's chunks are void: the build ends out of
+    /// memory and reads none of them. (A part refused its arena makes no appends.)
+    fn void_entry(&mut self) -> usize {
+        self.refused = true;
+        self.arena.units[0] = self.arena.units[0].max(X_BX_RESIDENT);
+        self.arena.slabs[0].at + X_BX_CHUNK_BYTES - std::mem::size_of::<u32>()
+    }
+
+    /// `visit(entry)` for the `n` entries of chunk `chunk` from its entry `from`, all appended (a
+    /// bucket's first `count`).
+    #[inline(always)]
+    fn entries(&self, chunk: u32, from: u32, n: u32, mut visit: impl FnMut(u32)) {
+        assert!(from + n <= X_BX_CHUNK, "entries of a chunk");
+        let at = self.at(chunk) + from as usize * std::mem::size_of::<u32>();
+        // SAFETY: the range lies in one chunk (above) of a unit of a slab the arena owns, at an
+        // address exposed when the slab was made; the caller reads only a bucket's appended
+        // entries, which `write` set. Nothing writes the arena while `self` is shared, and the
+        // slice covers these entries only: another task may return the pages of blocks whose
+        // groups are placed meanwhile (`release_group`).
+        let entries = unsafe {
+            std::slice::from_raw_parts(std::ptr::with_exposed_provenance::<u32>(at), n as usize)
+        };
+        for &entry in entries {
+            visit(entry);
+        }
+    }
+
+    /// The bytes the pool counts the arena as: the most that a build's chunks took of it, this one's
+    /// included.
+    fn used(&self) -> usize {
+        let chunks: usize = self.chunks.iter().map(|&n| n as usize).sum();
+        self.arena.used.max(chunks * X_BX_CHUNK_BYTES)
+    }
+
+    /// Takes the arena as this build leaves it to the next.
+    fn end_build(&mut self) -> XBxArena {
+        let used = self.used();
+        let mut arena = std::mem::take(&mut self.arena);
+        arena.used = used;
+        for unit in &mut arena.units {
+            *unit = (*unit).min(X_BX_RESIDENT);
+        }
+        arena
+    }
+
+    /// The arena's pages go back as the fill places the groups (`release_group`): at once those of
+    /// the blocks that hold only an earlier build's. Called once every append is made.
+    fn return_as_placed(&mut self) {
+        let mut returns = XBxReturns {
+            left: Vec::new(),
+            groups: vec![Vec::new(); self.layout.groups],
+        };
+        let mut unread = Vec::new();
+        let blocks = self.arena.units.chunks(self.layout.block_units());
+        for (block, units) in (0u32..).zip(blocks) {
+            let mut cut = [0u32; X_BX_GROUPS];
+            for &unit in units.iter().filter(|&&unit| unit >= X_BX_CUT) {
+                cut[usize::from(unit - X_BX_CUT)] += 1;
+            }
+            for (group, &n) in returns.groups.iter_mut().zip(&cut) {
+                if n != 0 {
+                    group.push((block, n));
+                }
+            }
+            let left = cut.iter().sum();
+            returns.left.push(AtomicU32::new(left));
+            if left == 0 && units.contains(&X_BX_RESIDENT) {
+                unread.push(block);
+            }
+        }
+        self.arena.release(&unread);
+        self.returns = Some(returns);
+    }
+
+    /// Returns to the system the blocks whose last units are group `g`'s, where the arena's pages go
+    /// back during the fill (`return_as_placed`). Called once a group and build, after the last
+    /// read of its entries.
+    fn release_group(&self, g: usize) {
+        let Some(returns) = &self.returns else {
+            return;
+        };
+        // Each group's reads of a block come before its units leave the count (release), and the
+        // block's return after the last of them left (acquire).
+        let read: Vec<u32> = returns.groups[g]
+            .iter()
+            .filter(|&&(block, n)| returns.left[block as usize].fetch_sub(n, Ordering::AcqRel) == n)
+            .map(|&(block, _)| block)
+            .collect();
+        self.arena.release(&read);
+    }
+}
+
+// No NCBI counterpart: memory only (`XBxChunkStore::next_unit`).
+/// The first unit of `units` from `from` on that is in state `state` and those that follow it in
+/// it, up to the end of its block of `block` units; `from` then starts past them (empty where there
+/// is none).
+fn x_bx_run(units: &[u8], state: u8, from: &mut usize, block: usize) -> std::ops::Range<usize> {
+    let rest = &units[*from..];
+    let start = *from + rest.iter().position(|&u| u == state).unwrap_or(rest.len());
+    let end = units.len().min((start / block + 1) * block);
+    let run = &units[start..end];
+    *from = start + run.iter().position(|&u| u != state).unwrap_or(run.len());
+    start..*from
+}
+
+// No NCBI counterpart: memory only (`X_BX_GROUPS`).
+/// Before pass 2 of a build whose hits are made anew: the arenas that `X_BX_ARENAS` would free when
+/// they are given back after it return their pages while it fills the hits, so that the build's
+/// peak is not all the chunks and all the hits; the idle ones that those gives would free are freed
+/// now, before it. The pool's own rule decides, on the gives in their order (`XBucketChunks`' drop,
+/// in task order), so that the arenas it lends the next build are those it would keep anyway.
+/// Another build's give or take in between can change what the pool keeps: memory only.
+fn x_bx_pay(workers: &mut [Option<XBxWorker>]) {
+    let mut stores: Vec<&mut XBxChunkStore> = workers
+        .iter_mut()
+        .flatten()
+        .map(|worker| &mut worker.appends.store)
+        .filter(|store| store.layout.returns_pages())
+        .collect();
+    let used: Vec<usize> = stores.iter().map(|store| store.used()).collect();
+    let (kept, freed) = x_lock(&X_BX_ARENAS).make_room(&used, x_bx_idle_bytes());
+    drop(freed);
+    for (store, kept) in stores.iter_mut().zip(kept) {
+        if !kept {
+            store.return_as_placed();
+        }
     }
 }
 
 // No NCBI counterpart: the arena goes back to its pool.
 impl Drop for XBucketChunks {
-    /// The arena goes to `X_BX_ARENAS`, which frees it beyond its idle bound.
+    /// The arena goes to `X_BX_ARENAS`, which frees it beyond its idle bound; one whose pages went
+    /// back during the fill (`x_bx_pay`), or cannot be returned, is freed.
     fn drop(&mut self) {
-        X_BX_ARENAS.give(&mut self.store.arena);
+        let store = &mut self.store;
+        if !store.layout.returns_pages() || store.arena.slabs.is_empty() || store.returns.is_some()
+        {
+            return;
+        }
+        let arena = store.end_build();
+        let used = arena.used;
+        let freed = x_lock(&X_BX_ARENAS).give(arena, used, x_bx_idle_bytes());
+        drop(freed);
     }
 }
 
@@ -6071,7 +6588,7 @@ where
     let words = XWords::new(&header, scaled_threshold, &matrix, &info);
     let max_appends = max_appends.unwrap_or_else(|| x_max_bx_bucket_appends(backbone_size));
     let buckets = backbone_size.div_ceil(1 << X_BUCKET_SHIFT);
-    let mask = (1u32 << X_BUCKET_SHIFT) - 1;
+    let layout = XBxLayout::new(buckets);
 
     // Appends, over the segments in order, in the count-and-fill builder's order, into their
     // buckets' chunks; not counted. The query offsets in order are cut into `x_bucket_pieces`
@@ -6084,7 +6601,7 @@ where
     // chunks their room (one check per query offset); a part whose chunks passed it, or were
     // refused, makes no more appends (its later pieces stop at once). So each part's chunks hold at
     // most `max_appends` and one query offset's appends, on one part or more
-    // (`x_max_bx_bucket_appends` keeps their `u32` indices). The parts' chunks and the pieces in
+    // (`x_max_bx_bucket_appends` keeps their `u32` counts). The parts' chunks and the pieces in
     // order, or `XFlatStop::TooLarge` where the build's appends pass `max_appends`,
     // `XFlatStop::OutOfMemory` where the allocator refused a part's chunks.
     let fill = |parts: usize| -> Result<(Vec<Option<XBxWorker>>, Vec<XBucketPiece>), XFlatStop> {
@@ -6102,7 +6619,7 @@ where
             || XBxChainCollector {
                 worker: Some(XBxWorker {
                     task: tasks.fetch_add(1, Ordering::Relaxed),
-                    appends: XBucketChunks::new(buckets),
+                    appends: XBucketChunks::new(buckets, layout),
                     piece_counts: Vec::new(),
                 }),
                 before: Vec::new(),
@@ -6190,7 +6707,7 @@ where
         }
         Ok((workers, pieces))
     };
-    let (workers, pieces) = match fill(parts) {
+    let (mut workers, pieces) = match fill(parts) {
         Ok(filled) => filled,
         Err(stop) => return XBucketBuild::Built(Some(stop.x_built())),
     };
@@ -6214,6 +6731,10 @@ where
         x_buckets_give_back(pooled, Vec::new(), kept.hits, kept.pv);
         return XBucketBuild::Built(Some(XFlatBuild::OutOfMemory));
     };
+    // Whether the fill faults the hits' pages. Lent hits with the room hold theirs before it (what
+    // lies past their length `x_sized_on` zeroes): a page of the chunks returned meanwhile would
+    // lower no peak.
+    let hits_anew = kept.hits.capacity() < total;
     let Ok(mut hits) = x_sized_on::<S, _>(kept.hits, total, pooled) else {
         x_buckets_give_back(pooled, starts, Vec::<H>::new(), kept.pv);
         return XBucketBuild::Built(Some(XFlatBuild::OutOfMemory));
@@ -6231,6 +6752,19 @@ where
         &mut hits[..],
         &mut pv[..],
     );
+
+    // Per group of buckets (`X_BX_GROUPS`): its buckets not yet placed. The range that places the
+    // last of them returns the blocks that no other group still reads, in the arenas that
+    // `x_bx_pay` chose (`release_group`), so that the chunks shrink as `hits` fills.
+    if hits_anew {
+        x_bx_pay(&mut workers);
+    }
+    let unplaced: Vec<AtomicU32> = (0..layout.groups)
+        .map(|g| {
+            let from = g * layout.per_group;
+            AtomicU32::new(buckets.min(from + layout.per_group).saturating_sub(from) as u32)
+        })
+        .collect();
 
     // Per bucket, as `x_buckets_on`: the counts of its cells (its parts' chunks), their starts,
     // the PV bits and `finalize`'s statistics, the fill from the chunks (the pieces in order), then
@@ -6257,7 +6791,8 @@ where
             let first_cell = piece_buckets.start << X_BUCKET_SHIFT;
             let first_slot = bucket_starts[piece_buckets.start];
             let range_start = piece_buckets.start;
-            let range_len = piece_buckets.end - range_start;
+            let range_end = piece_buckets.end;
+            let range_len = range_end - range_start;
             if multi_piece && range_len > 0 {
                 if by_bucket.len() < range_len {
                     by_bucket.resize_with(range_len, Vec::new);
@@ -6276,73 +6811,45 @@ where
                     }
                 }
             }
+            let fill = XBxRangeFill {
+                workers: &workers,
+                by_bucket,
+                bucket_starts: &bucket_starts,
+                backbone_size,
+                multi_piece,
+                first_cell,
+                first_slot,
+                range_start,
+            };
             let mut nonempty_count = 0usize;
             let mut longest_chain = 0i32;
-            for b in piece_buckets {
-                let first = (b << X_BUCKET_SHIFT) - first_cell;
-                let cells = (backbone_size - (b << X_BUCKET_SHIFT)).min(X_BUCKET_CELLS);
-                // Each cell's count, then its cursor (in the range's slots; the bucket's `cells`
-                // cells, the slots past them, of the last bucket, are never indexed).
-                let slots: &mut XCellSlots = cell_slots;
-                slots.fill(0);
-                for worker in workers.iter().flatten() {
-                    worker
-                        .appends
-                        .for_each(b, |entry| slots[(entry & mask) as usize] += 1);
-                }
-                overflowed.clear();
-                let mut slot = bucket_starts[b];
-                for (cell, (start, count)) in starts[first..first + cells]
-                    .iter_mut()
-                    .zip(slots[..cells].iter_mut())
-                    .enumerate()
-                {
-                    let n = *count;
-                    *start = slot;
-                    if n > 0 {
-                        nonempty_count += 1;
-                        longest_chain = longest_chain.max(n as i32);
-                        compressed_pv_set(pv, first + cell, PV_ARRAY_BTS);
-                        if n > COMPRESSED_HITS_PER_BACKBONE_CELL as u32 + 1 {
-                            overflowed.push(cell as u32);
-                        }
-                    }
-                    *count = slot - first_slot;
-                    slot += n;
-                }
-                let mut place = |entry: u32| {
-                    let at = &mut slots[(entry & mask) as usize];
-                    hits[*at as usize] = H::from_offset(entry >> 16);
-                    *at += 1;
-                };
-                if multi_piece {
-                    // The pieces' appends in piece order: each from its worker's chunks, after
-                    // those of the worker's pieces before.
-                    cursors.clear();
-                    cursors.resize(workers.len(), (u32::MAX, 0));
-                    for &(task, n) in &by_bucket[b - range_start] {
-                        let chain = &workers[task].as_ref().expect("a piece's worker").appends;
-                        chain.take(b, &mut cursors[task], n, &mut place);
-                    }
-                } else {
+            let mut b = range_start;
+            while b < range_end {
+                // The range's buckets of one group, then the group's release.
+                let group = b / layout.per_group;
+                let segment = b..range_end.min((group + 1) * layout.per_group);
+                let scratch = (&mut **cell_slots, &mut *overflowed, &mut *cursors);
+                let (nonempty, longest) =
+                    x_bx_fill_run(&fill, segment.clone(), scratch, starts, hits, pv);
+                nonempty_count += nonempty;
+                longest_chain = longest_chain.max(longest);
+                // The group's buckets of this range are placed. Each range's reads of the group's
+                // chunks come before its count falls (release), and the release after the count's
+                // last fall (acquire).
+                let placed = segment.len() as u32;
+                if unplaced[group].fetch_sub(placed, Ordering::AcqRel) == placed {
                     for worker in workers.iter().flatten() {
-                        worker.appends.for_each(b, &mut place);
+                        worker.appends.store.release_group(group);
                     }
                 }
-                // A cursor ends at the cell's end.
-                for &cell in overflowed.iter() {
-                    let cell = cell as usize;
-                    let begin = (starts[first + cell] - first_slot) as usize;
-                    let end = slots[cell] as usize;
-                    x_to_scan_order(&mut hits[begin..end]);
-                }
+                b = segment.end;
             }
             (nonempty_count, longest_chain)
         },
     );
     drop(slices);
     starts[backbone_size] = total as u32;
-    // The workers' arenas go back to `X_BX_ARENAS`.
+    // The workers' arenas go back to `X_BX_ARENAS`, in task order, or are freed (`x_bx_pay`).
     drop(workers);
     drop(pieces);
     let nonempty_count: usize = statistics.iter().map(|&(count, _)| count).sum();
@@ -6368,6 +6875,119 @@ where
         starts,
         hits,
     })))
+}
+
+// No NCBI counterpart: what pass 2 of `x_bx_buckets_with` reads in the fill of a bucket range.
+/// The build's and one bucket range's values that `x_bx_fill_run` reads: the workers' chunks,
+/// per bucket of the range its pieces' appends (`multi_piece`), the buckets' first slots, and the
+/// range's first cell and slot.
+struct XBxRangeFill<'a> {
+    workers: &'a [Option<XBxWorker>],
+    by_bucket: &'a [Vec<(usize, u32)>],
+    bucket_starts: &'a [u32],
+    backbone_size: usize,
+    multi_piece: bool,
+    first_cell: usize,
+    first_slot: u32,
+    range_start: usize,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1182-1242 (`finalize`: pass 2
+// of `x_bx_buckets_with`, whose loop over a range's buckets this is)
+/// Pass 2 of `x_bx_buckets_with` over the buckets `run` of a range (`fill`), into the range's
+/// slices `starts`, `hits` and `pv`, with the range's scratch (`scratch`: the cells' slots, the
+/// cells of more than 5 offsets, the workers' cursors): the number of cells with an offset and the
+/// most offsets of a cell. A function of its own, called once per group of the range's buckets:
+/// the group's release after it (`XBxChunkStore::release_group`) keeps no value of the caller's
+/// in the registers of the per-cell loop (inlined, that loop stored and loaded a register for
+/// each cell with an offset: 16 instructions there instead of 14).
+#[inline(never)]
+fn x_bx_fill_run<H: XQueryOffset>(
+    fill: &XBxRangeFill<'_>,
+    run: std::ops::Range<usize>,
+    scratch: (&mut XCellSlots, &mut Vec<u32>, &mut Vec<(u32, u32)>),
+    starts: &mut [u32],
+    hits: &mut [H],
+    pv: &mut [u32],
+) -> (usize, i32) {
+    // A cell's index in its bucket, which `XCellSlots`' length bounds (a constant, as in the other
+    // bucket fills: a value read from the caller kept a bound test in each append's loop).
+    const MASK: u32 = (1 << X_BUCKET_SHIFT) - 1;
+    let XBxRangeFill {
+        workers,
+        by_bucket,
+        bucket_starts,
+        backbone_size,
+        multi_piece,
+        first_cell,
+        first_slot,
+        range_start,
+    } = *fill;
+    let (slots, overflowed, cursors) = scratch;
+    let mut nonempty_count = 0usize;
+    let mut longest_chain = 0i32;
+    for b in run {
+        let first = (b << X_BUCKET_SHIFT) - first_cell;
+        let cells = (backbone_size - (b << X_BUCKET_SHIFT)).min(X_BUCKET_CELLS);
+        // Each cell's count, then its cursor (in the range's slots; the bucket's `cells` cells,
+        // the slots past them, of the last bucket, are never indexed).
+        slots.fill(0);
+        for worker in workers.iter().flatten() {
+            worker
+                .appends
+                .for_each(b, |entry| slots[(entry & MASK) as usize] += 1);
+        }
+        overflowed.clear();
+        // The bucket's PV words: its first cell starts one (`X_BUCKET_SHIFT` >= `PV_ARRAY_BTS`), so
+        // that a cell's bit is found from its index in the bucket.
+        let bucket_pv = &mut pv[first >> PV_ARRAY_BTS..];
+        let mut slot = bucket_starts[b];
+        for (cell, (start, count)) in starts[first..first + cells]
+            .iter_mut()
+            .zip(slots[..cells].iter_mut())
+            .enumerate()
+        {
+            let n = *count;
+            *start = slot;
+            if n > 0 {
+                nonempty_count += 1;
+                longest_chain = longest_chain.max(n as i32);
+                compressed_pv_set(bucket_pv, cell, PV_ARRAY_BTS);
+                if n > COMPRESSED_HITS_PER_BACKBONE_CELL as u32 + 1 {
+                    overflowed.push(cell as u32);
+                }
+            }
+            *count = slot - first_slot;
+            slot += n;
+        }
+        let mut place = |entry: u32| {
+            let at = &mut slots[(entry & MASK) as usize];
+            hits[*at as usize] = H::from_offset(entry >> 16);
+            *at += 1;
+        };
+        if multi_piece {
+            // The pieces' appends in piece order: each from its worker's chunks, after those of
+            // the worker's pieces before.
+            cursors.clear();
+            cursors.resize(workers.len(), (u32::MAX, 0));
+            for &(task, n) in &by_bucket[b - range_start] {
+                let chain = &workers[task].as_ref().expect("a piece's worker").appends;
+                chain.take(b, &mut cursors[task], n, &mut place);
+            }
+        } else {
+            for worker in workers.iter().flatten() {
+                worker.appends.for_each(b, &mut place);
+            }
+        }
+        // A cursor ends at the cell's end.
+        for &cell in overflowed.iter() {
+            let cell = cell as usize;
+            let begin = (starts[first + cell] - first_slot) as usize;
+            let end = slots[cell] as usize;
+            x_to_scan_order(&mut hits[begin..end]);
+        }
+    }
+    (nonempty_count, longest_chain)
 }
 
 // No NCBI counterpart: the count-and-fill builder's table (where the bucket fill declines at one

@@ -235,7 +235,7 @@ fn pool_lends_near_buffers_forgets_kept_ones_and_clears() {
     pool.give(&mut w);
     pool.x_clear_idle();
     assert!(pool.take(1).is_none());
-    assert_eq!(pool.state.lock().unwrap().idle_touched, 0);
+    assert_eq!(pool.state.lock().unwrap().idle.touched, 0);
 }
 
 // `x_take_largest` (a full table's overflow for the next build, `x_pair_lut_wide.rs`
@@ -260,7 +260,7 @@ fn pool_lends_its_largest_idle_buffer_resized_with_its_resident_bytes() {
         return;
     }
     assert!(small_capacity < 2 * X_MAPPED_BYTES);
-    assert_eq!(pool.state.lock().unwrap().idle_touched, 4 * X_MAPPED_FROM);
+    assert_eq!(pool.state.lock().unwrap().idle.touched, 4 * X_MAPPED_FROM);
     // The larger one, shrunk to 1 MiB: 1 MiB of its 3 touched stays resident.
     let mut shrunk = pool
         .x_take_largest(X_MAPPED_FROM)
@@ -269,7 +269,7 @@ fn pool_lends_its_largest_idle_buffer_resized_with_its_resident_bytes() {
     assert_eq!((shrunk.len(), shrunk.capacity()), (0, X_MAPPED_FROM));
     {
         let st = pool.state.lock().unwrap();
-        assert_eq!(st.idle_touched, X_MAPPED_FROM);
+        assert_eq!(st.idle.touched, X_MAPPED_FROM);
         assert_eq!(st.lent, [(shrunk_addr, X_MAPPED_FROM)]);
     }
     // Given back with one element, it counts its resident 1 MiB, not its one byte.
@@ -296,7 +296,7 @@ fn pool_lends_its_largest_idle_buffer_resized_with_its_resident_bytes() {
     ];
     idle.sort_unstable();
     assert_eq!(pool.x_idle(), idle);
-    assert_eq!(pool.state.lock().unwrap().idle_touched, 2 * X_MAPPED_FROM);
+    assert_eq!(pool.state.lock().unwrap().idle.touched, 2 * X_MAPPED_FROM);
     pool.x_clear_idle();
     assert!(pool.x_take_largest(X_MAPPED_FROM).is_none());
 }
@@ -320,4 +320,76 @@ fn give_says_whether_the_pool_kept_the_buffer() {
     assert_eq!(pool.give(&mut within), X_MAPPED_ALLOCATOR);
     assert_eq!(pool.x_idle_count(), usize::from(X_MAPPED_ALLOCATOR));
     assert_eq!(over.capacity() == 0, X_MAPPED_ALLOCATOR);
+}
+
+// Line RG-X item M8-FIX-W6HSAP: `XIdle` keeps a buffer by the bytes it is told it may hold resident,
+// not its room (BLASTX's arenas: slabs of 32 MiB, most of them untouched): one past the bound is
+// freed, one within it is kept and frees the oldest; a take lends the one with the fewest bytes
+// that has enough, else the one with the most.
+#[test]
+fn idle_buffers_are_kept_and_lent_by_the_bytes_they_are_told() {
+    let mut idle = XIdle::new();
+    let give = |idle: &mut XIdle<&'static str>, v, touched| idle.give(v, touched, 10);
+    assert_eq!(give(&mut idle, "over", 11), (false, vec!["over"]));
+    for (v, touched) in [("a", 4), ("b", 1), ("c", 5)] {
+        assert_eq!(give(&mut idle, v, touched), (true, vec![]));
+    }
+    assert_eq!(give(&mut idle, "d", 3), (true, vec!["a"]));
+    assert_eq!(idle.take::<false>(2, |_, _| true), Some(("d", 3)));
+    assert_eq!(idle.take::<true>(6, |_, _| true), None);
+    assert_eq!(idle.take::<false>(6, |_, _| true), Some(("c", 5)));
+    assert_eq!(idle.take::<false>(0, |v, _| *v != "b"), None);
+    assert_eq!(idle.touched, 1);
+}
+
+// Line RG-X item M8-FIX-W6HSAP: `XIdle::make_room` tells which buffers the gives after it leave in
+// the pool, beside other owners' idle ones; with the idle ones it takes out freed and only the kept
+// ones given, the pool ends as after every give. Mutations caught: an order or a bound of its own
+// (a buffer that alone passes the bound, the newest freed first, the idle ones not counted), an
+// idle buffer that the gives free left in the pool, one that they keep taken out.
+#[test]
+fn make_room_and_the_kept_gives_end_as_every_give() {
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut rand = |below: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % below) as usize
+    };
+    let cap = 100;
+    let mut seen = [0usize; 2];
+    let mut taken_out = 0;
+    for case in 0..2_000 {
+        let mut every = XIdle::new();
+        let mut idle = XIdle::new();
+        for i in 0..rand(5) {
+            let bytes = rand(60);
+            every.give(i, bytes, cap);
+            idle.give(i, bytes, cap);
+        }
+        let touched: Vec<usize> = (0..rand(9)).map(|_| rand(120)).collect();
+        let what = format!("case {case}: {touched:?} given to {:?}", idle.buffers);
+        let mut left: Vec<usize> = Vec::new();
+        for (i, &bytes) in touched.iter().enumerate() {
+            left.extend(every.give(10 + i, bytes, cap).1);
+        }
+        let (kept, freed) = idle.make_room(&touched, cap);
+        taken_out += freed.len();
+        let mut gone = freed;
+        for (i, (&bytes, &kept)) in touched.iter().zip(&kept).enumerate() {
+            seen[usize::from(kept)] += 1;
+            if kept {
+                assert_eq!(idle.give(10 + i, bytes, cap), (true, vec![]), "{what}");
+            } else {
+                gone.push(10 + i);
+            }
+        }
+        assert_eq!(idle.buffers, every.buffers, "{what}: the pool's end");
+        assert_eq!(idle.touched, every.touched, "{what}: its bytes");
+        left.sort_unstable();
+        gone.sort_unstable();
+        assert_eq!(gone, left, "{what}: what is freed");
+    }
+    assert!(seen.iter().all(|&n| n > 1_000), "both outcomes: {seen:?}");
+    assert!(taken_out > 1_000, "idle buffers taken out: {taken_out}");
 }

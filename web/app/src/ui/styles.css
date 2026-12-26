@@ -210,6 +210,12 @@ summary:focus-visible {
   outline-offset: 1px;
 }
 
+/* A place that holds the focus that its button left (holdFocus: a Range's label, the Results heading, a notice, an
+   input's card) keeps the browser's ring, off its letters and its border: with no offset it touched them (WA2-AX-04). */
+[data-held-focus]:focus-visible {
+  outline-offset: 2px;
+}
+
 button.link {
   display: inline-flex;
   align-items: center;
@@ -1982,9 +1988,10 @@ pre.output {
 }
 
 /* The Outputs view lays out a block of lines only near the view (src/domain/output-chunks.ts). A
-   block out of view has the height of its lines and the width of the view; a block near the view
-   has the width of its longest line (`max-content`), so the view scrolls sideways as far as the
-   lines near it reach. A browser without content-visibility lays them all out. */
+   block not laid out yet has the height of its lines and the width of the view; a block laid out
+   near the view has the width of its longest line (`max-content`), which Chromium keeps when the
+   block is far from the view again, so the view scrolls sideways as far as the lines laid out
+   reach. A browser without content-visibility lays them all out. */
 .output-chunk {
   display: block;
   width: max-content;
@@ -2410,7 +2417,7 @@ label.inline {
 }
 
 /* #, Bit score, E value, Identity, Length, Mismatches, Gap opens, Query, Subject, [Frames],
-   Orientation, outfmt 0. The columns are 5 px apart (W4b). The columns of numbers keep their
+   Orientation. The columns are 5 px apart (W4b). The columns of numbers keep their
    former widths in ch as minimums (they hold 3-digit HSP numbers, the E value 1.02e-129 and
    "100.000") and grow to the widest of the HSPs listed and of their header's words (--w-<column>,
    measured by useColumnWidths): fixed, # at 3.5ch cut HSP 1000 to "1…", Bit score at 9ch the bit
@@ -2418,20 +2425,20 @@ label.inline {
    ranges take the room left, at least 11ch.
    Orientation holds "Not in the record" (13.3ch in Inter's italic) whole (WA2-OP-01: it was cut to
    "Not in the …"); a table with frames has no "Not in the record", so its Orientation stays 9.5ch.
-   Orientation and outfmt 0 keep fixed widths: their texts are a fixed set that fits. */
+   Orientation keeps a fixed width: its texts are a fixed set that fits. */
 .hsp-grid {
   column-gap: 5px;
   grid-template-columns:
     max(var(--w-rank, 0px), 3.5ch) max(var(--w-bitscore, 0px), 9ch) max(var(--w-evalue, 0px), 9.5ch) max(var(--w-pident, 0px), 8ch)
     max(var(--w-length, 0px), 6ch) max(var(--w-mismatch, 0px), 9.75ch) max(var(--w-gapopen, 0px), 5.25ch)
-    minmax(max(var(--w-query, 0px), 11ch), 1fr) minmax(max(var(--w-subject, 0px), 11ch), 1fr) 14ch 8.25ch;
+    minmax(max(var(--w-query, 0px), 11ch), 1fr) minmax(max(var(--w-subject, 0px), 11ch), 1fr) 14ch;
 }
 
 .hsp-grid.framed {
   grid-template-columns:
     max(var(--w-rank, 0px), 3.5ch) max(var(--w-bitscore, 0px), 9ch) max(var(--w-evalue, 0px), 9.5ch) max(var(--w-pident, 0px), 8ch)
     max(var(--w-length, 0px), 6ch) max(var(--w-mismatch, 0px), 9.75ch) max(var(--w-gapopen, 0px), 5.25ch)
-    minmax(max(var(--w-query, 0px), 11ch), 1fr) minmax(max(var(--w-subject, 0px), 11ch), 1fr) max(var(--w-frames, 0px), 6ch) 9.5ch 8.25ch;
+    minmax(max(var(--w-query, 0px), 11ch), 1fr) minmax(max(var(--w-subject, 0px), 11ch), 1fr) max(var(--w-frames, 0px), 6ch) 9.5ch;
 }
 
 /* The header's columns are the rows' columns: the same borders, and room for the rows'
@@ -2832,20 +2839,20 @@ pre.range-text > .output-chunk {
   }
 
   /* HSPs: #, Bit score, E value, [Frames], Query, Subject, Orientation, Identity, Length,
-     Mismatches, Gap opens, outfmt 0. The frames come before the ranges, so that a phone shows
+     Mismatches, Gap opens. The frames come before the ranges, so that a phone shows
      them (W4 screen review middle 2: the screen ended inside the subject range). The columns of
      numbers are as wide as the HSPs listed and their header's words, without the wide screen's
      widths in ch; a value is never cut, so the table scrolls sideways. */
   .hsp-grid {
     grid-template-columns:
       var(--w-rank, 3.5ch) var(--w-bitscore, 9ch) var(--w-evalue, 9.5ch) var(--w-query, 11ch) var(--w-subject, 11ch) 14ch
-      var(--w-pident, 8ch) var(--w-length, 6ch) var(--w-mismatch, 9.75ch) var(--w-gapopen, 5.25ch) 8.25ch;
+      var(--w-pident, 8ch) var(--w-length, 6ch) var(--w-mismatch, 9.75ch) var(--w-gapopen, 5.25ch);
   }
 
   .hsp-grid.framed {
     grid-template-columns:
       var(--w-rank, 3.5ch) var(--w-bitscore, 9ch) var(--w-evalue, 9.5ch) var(--w-frames, 6ch) var(--w-query, 11ch)
-      var(--w-subject, 11ch) 9.5ch var(--w-pident, 8ch) var(--w-length, 6ch) var(--w-mismatch, 9.75ch) var(--w-gapopen, 5.25ch) 8.25ch;
+      var(--w-subject, 11ch) 9.5ch var(--w-pident, 8ch) var(--w-length, 6ch) var(--w-mismatch, 9.75ch) var(--w-gapopen, 5.25ch);
   }
 
   .hsp-grid > [data-col='frames'],
@@ -2886,11 +2893,6 @@ pre.range-text > .output-chunk {
   .hsp-grid > [data-col='gapopen'],
   .hsp-grid > [data-field='gapopen'] {
     order: 10;
-  }
-
-  .hsp-grid > [data-col='outfmt0'],
-  .hsp-grid > [data-field='outfmt0'] {
-    order: 11;
   }
 }
 

@@ -846,6 +846,7 @@ describe('Coordinator single queue and DataService tool storage', () => {
     const { coordinator, data } = makeCoordinator(engine);
     const results = new ResultsBrowser({
       data,
+      alignments: (runId, alignments) => coordinator.alignments(runId, alignments),
       describe: (p) => engine.describe(p),
       describeTool: (t) => engine.describeTool(t),
       runs: coordinator.state,

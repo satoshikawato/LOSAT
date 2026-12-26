@@ -203,7 +203,8 @@ use std::ops::RangeInclusive;
 /// `LOSAT_X_BXCHUNKFLOW` (BLASTX's chunks of a split query searched one after another, each chunk's
 /// subjects as the subject flow on the whole pool, where each chunk has enough tasks for the pool,
 /// `blastx/x_subject_flow.rs`) joined the set in the pull request that added it, after it was
-/// verified and timed with it on and off.
+/// verified and timed with it on and off; since #2077 its chunks run as one flow of tasks
+/// across the chunks (`LOSAT_X_BXCHUNKCROSS` folded into it).
 /// `LOSAT_X_BXDIAGKEEP`, `LOSAT_X_BXLUTPOOL` and `LOSAT_X_BXUNITCAP` (BLASTX's memory at many
 /// threads: the workers' diagonal tables kept one per thread, the lookup tables' neighbour lists
 /// shared and their vectors kept between builds, at most K query batches or chunks searched at a
@@ -253,7 +254,8 @@ use std::ops::RangeInclusive;
 /// thread when it reaches the chunk, one alive at a time, its lookup table built in parts on a
 /// build board by that thread and the helpers waiting for the setup, `blastx/x_subject_flow.rs`)
 /// joined the set in the pull request that added it, after it was verified and timed with it on
-/// and off.
+/// and off; it left the set with #2077, folded into `LOSAT_X_BXCHUNKFLOW` (line SPD-S3: the flow
+/// across chunks is that switch's own path; the chunks' flows one after another are gone).
 /// `LOSAT_X_BXTASKRES` (BLASTX's subject flow cutting its tasks by residues as well as by subjects,
 /// `blastx/x_subject_flow.rs`) joined the set in the pull request that added it, after it was
 /// verified and timed with it on and off.
@@ -368,7 +370,6 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BPUNGAPSENT",
     "LOSAT_X_BXBUILDPAR",
     "LOSAT_X_BXCAPFILL",
-    "LOSAT_X_BXCHUNKCROSS",
     "LOSAT_X_BXCHUNKFLOW",
     "LOSAT_X_BXCHUNKSLICE",
     "LOSAT_X_BXCLUTPOOL",
@@ -392,7 +393,9 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BXUNITCAP",
     "LOSAT_X_BXW4CAP",
     "LOSAT_X_CHAINRUN",
+    "LOSAT_X_CLUTBLOCK",
     "LOSAT_X_CLUTPAIRS",
+    "LOSAT_X_COPYHOLD",
     "LOSAT_X_CSRQSKEEP",
     "LOSAT_X_DBIDXREAD",
     "LOSAT_X_DCCSR",
@@ -453,7 +456,6 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_TBNLUTLEAN",
     "LOSAT_X_TBNOWNPOOLS",
     "LOSAT_X_TBNPAIRCAP",
-    "LOSAT_X_TBNPLANCUT",
     "LOSAT_X_TBNREAPIDX",
     "LOSAT_X_TBNREDOLPT",
     "LOSAT_X_TBNSCANBYTE",

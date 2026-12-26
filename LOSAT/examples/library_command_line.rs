@@ -384,7 +384,8 @@ fn error_bytes(error: &anyhow::Error) -> Vec<u8> {
 /// A call of LOSAT Web's form (`-outfmt_alone`), made as LOSAT Web's adapter makes it: the
 /// application start in the process's environment and file system (`web_adapter::start_run`) and
 /// the argv `words` parsed after it (`try_parse_cli`); psiblast's search as BLASTP's arguments,
-/// BLASTN's repeat filter looked up with the start's settings, the ids of the records' reading
+/// BLASTN's repeat filter and a `-subject` search's taxonomy database looked up with the start's
+/// settings (`give_subject_taxdb`), the ids of the records' reading
 /// (`set_id_scope`) of the records `inputs`, read as the adapter reads them (`read_search_inputs`,
 /// the reader of the argv's own format `own`: the archive where it is 11, the search strategy of
 /// `-export_search_strategy`); then one call, in the run's pool, of the program's entry that the
@@ -479,6 +480,9 @@ fn web_call(
     if let Commands::Blastn(args) = &mut command {
         losat::web_adapter::resolve_blastn_repeat_filter(args, &settings);
     }
+    // The start's settings for the taxonomy database of a `-subject` search's reports, as the
+    // adapter's `run::give_run_resources` gives them.
+    losat::web_adapter::give_subject_taxdb(&mut command, &settings);
     let scope = losat::web_adapter::input_id_scope(&records);
     losat::web_adapter::set_id_scope(&mut command, scope.as_ref());
     // The archive that the argv does not ask for (`-outfmt_alone 11`): LOSAT's refusal of its

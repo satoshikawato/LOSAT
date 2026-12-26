@@ -114,8 +114,10 @@ pub(crate) fn option_inputs(args: &BlastnArgs, dust: Option<&std::ffi::OsStr>) -
     inputs.window_size = args.window_size;
     inputs.no_greedy = args.no_greedy;
     inputs.mb_index_name = args.megablast_index_name().map(|(name, _)| name);
-    inputs.imported = args.import.as_ref().map(|run| run.recorded.clone());
-    inputs.application = args.import.as_ref().map(|run| run.app.ncbi_name());
+    crate::report::archive::read::import::ImportRun::fill_archive_inputs(
+        args.import.as_ref(),
+        &mut inputs,
+    );
     inputs.hitlist_size = args
         .max_target_seqs
         .or(args.num_alignments)

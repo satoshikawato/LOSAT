@@ -6,7 +6,7 @@
 // Delete. Nothing is sent before "Download" is pressed. The rest waits behind "?"
 // (stop-describing-ui). A download that ends or fails is told to a screen reader, and a button that
 // leaves with the focus on it hands the focus to the taxonomy ID box (WA2-AX-04).
-import { computed, onBeforeUnmount, onBeforeUpdate, onUpdated, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { CountsLoader } from '../application/counts';
 import { COUNTS_FILE, COUNTS_HOST } from '../domain/counts';
 import { dateOf } from '../domain/download-sentences';
@@ -15,6 +15,7 @@ import { announce } from './announcer';
 import { formatBytes } from './format';
 import HelpTip from './HelpTip.vue';
 import LosatLoader from './LosatLoader.vue';
+import { useKeepFocus } from './useKeepFocus';
 import { useStore } from './useStore';
 
 const props = defineProps<{ counts: CountsLoader; taxid: number; focusId: string }>();
@@ -165,15 +166,7 @@ watch(busy, (now, before) => {
 });
 
 /** Cancel, Download / Continue and Delete come and go with the state: a focused one that leaves hands the focus to the box. */
-let focusedInside = false;
-onBeforeUpdate(() => {
-  focusedInside = root.value !== null && root.value.contains(document.activeElement);
-});
-onUpdated(() => {
-  const active = document.activeElement;
-  if (focusedInside && (active === null || active === document.body)) document.getElementById(props.focusId)?.focus();
-  focusedInside = false;
-});
+useKeepFocus(root, () => document.getElementById(props.focusId)?.focus());
 </script>
 
 <template>

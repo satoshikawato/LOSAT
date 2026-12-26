@@ -820,8 +820,7 @@ const LIST_THROWS: &str =
     "a use_this_seqid string that NCBI BLAST+ cannot convert to a GI, where it throws";
 
 /// LOSAT's reason for a list of a database sequence without parsed Seq-ids.
-const LISTED_ORDINAL: &str =
-    "a Seq-align with a use_this_seqid list (or use_this_gi scores) of a \
+const LISTED_ORDINAL: &str = "a Seq-align with a use_this_seqid list (or use_this_gi scores) of a \
      database sequence without parsed Seq-ids";
 
 /// LOSAT's reason where the two lists of a hit differ, or the Seq-aligns that a sort may put

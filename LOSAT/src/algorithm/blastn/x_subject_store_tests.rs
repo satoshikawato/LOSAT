@@ -100,10 +100,15 @@ fn the_pieces_are_the_set_cut_by_its_bytes() {
     sets.extend([with_long(0), with_long(500), with_long(1000)]);
     let bytes = |record: &FastaRecord| subject_ncbi2na_packed_len(record.seq().len());
     for set in &sets {
-        let total: usize = set.iter().map(bytes).sum();
+        let mut starts = vec![0];
+        starts.extend(set.iter().scan(0, |end, record| {
+            *end += bytes(record);
+            Some(*end)
+        }));
+        let total = starts[set.len()];
         for threads in [1, 2, 3, 8, 16, 500] {
             let mut buffer = vec![MaybeUninit::uninit(); total];
-            let pieces = pieces(set, &mut buffer, threads);
+            let pieces = pieces(set, &starts, &mut buffer, threads);
             assert!(pieces.len() <= 8 * threads + 1, "{threads} threads");
             let names = pieces.iter().flat_map(|(records, _)| records.iter());
             assert!(names
@@ -169,7 +174,7 @@ fn pool_packing_equals_the_serial_loop() {
 }
 
 /// With the switch on, the records are packed on the threads of the search pool, and on more
-/// than one of them: the probe the parallel map calls once per record sees a rayon worker of a
+/// than one of them: the probe called once per record sees a rayon worker of a
 /// pool of three threads, and the records are spread over at least two workers. (Each probe call
 /// waits until a second worker has called it; the first call that waits 10 s in vain ends all
 /// waiting, so that the spread does not depend on the scheduler; a serial loop has no second
@@ -235,25 +240,22 @@ fn packing_runs_on_the_pool_threads() {
     .unwrap();
 }
 
-/// A genome's file: seven chromosomes first, then 1,800 short sequences. The chromosomes are packed
-/// by more than one worker of a pool of three: each probe call of a chromosome waits until a second
-/// worker packs one (the first call that waits 10 s in vain ends all waiting). Pieces cut by the
-/// number of records give the seven to the one worker that takes the first piece, and fail.
+/// A genome's file: seven chromosomes first, then 1,800 short sequences. Its first two chromosomes
+/// are packed at the same time by two threads of a pool of three: the thread that packs the first
+/// waits, 10 s at most, until the second is being packed. Pieces cut by the number of records, or
+/// jobs of more than one piece, give both to one thread, and fail.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 #[test]
 fn a_genomes_first_records_are_packed_on_several_threads() {
-    use std::collections::BTreeSet;
     use std::sync::atomic::AtomicBool;
-    use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
-    const CHROMOSOME: usize = 20_000;
     let mut rng = Rng(0x5eed_2026_1226_0423);
     let mut seqs: Vec<Vec<u8>> = (0..7)
-        .map(|index| letters(&mut rng, CHROMOSOME + index, index % 2 == 0))
+        .map(|index| letters(&mut rng, 20_000 + index, index % 2 == 0))
         .collect();
     for _ in 0..1800 {
         let len = 1 + rng.below(60) as usize;
@@ -261,22 +263,19 @@ fn a_genomes_first_records_are_packed_on_several_threads() {
     }
     let set = records_of(&seqs);
     let want = serial(&set);
-    let workers = Mutex::new(BTreeSet::new());
-    let gave_up = AtomicBool::new(false);
+    let second_began = AtomicBool::new(false);
+    let together = AtomicBool::new(false);
     let probe = |record: &FastaRecord| {
-        if record.seq().len() < CHROMOSOME {
-            return;
+        if std::ptr::eq(record, &set[1]) {
+            second_began.store(true, Ordering::SeqCst);
         }
-        workers
-            .lock()
-            .unwrap()
-            .insert(rayon::current_thread_index());
-        let start = Instant::now();
-        while !gave_up.load(Ordering::SeqCst) && workers.lock().unwrap().len() < 2 {
-            if start.elapsed() > Duration::from_secs(10) {
-                gave_up.store(true, Ordering::SeqCst);
+        if std::ptr::eq(record, &set[0]) {
+            let start = Instant::now();
+            while !second_began.load(Ordering::SeqCst) && start.elapsed() < Duration::from_secs(10)
+            {
+                std::thread::yield_now();
             }
-            std::thread::yield_now();
+            together.store(second_began.load(Ordering::SeqCst), Ordering::SeqCst);
         }
     };
     with_search_pool(3, "blastn", |pool| {
@@ -284,6 +283,35 @@ fn a_genomes_first_records_are_packed_on_several_threads() {
         Ok(())
     })
     .unwrap();
-    let workers = workers.into_inner().unwrap();
-    assert!(workers.len() >= 2, "chromosomes packed by {workers:?}");
+    assert!(together.into_inner(), "one thread packed both");
+}
+
+/// The database word counts of `limit_lookup` (library only) from the packed records are those from
+/// the records' letters.
+#[test]
+fn the_word_counts_read_the_packed_records() {
+    let sets = sets();
+    let set = &sets[3];
+    let query: Vec<u8> = set
+        .iter()
+        .flat_map(|record| record.seq())
+        .copied()
+        .collect();
+    let query = crate::core::blast_encoding::encode_iupac_to_blastna(&query);
+    let packed = with_search_pool(1, "blastn", |pool| Ok(x_pack_records(set, pool))).unwrap();
+    let counts = |packed| {
+        crate::algorithm::blastn::lookup::build_db_word_counts(
+            &[&query],
+            &[Vec::new()],
+            set,
+            11,
+            28,
+            30,
+            query.len(),
+            packed,
+        )
+    };
+    let want = counts(None);
+    assert!(want.iter().any(|&count| count != 0));
+    assert!(counts(Some(&packed)) == want);
 }

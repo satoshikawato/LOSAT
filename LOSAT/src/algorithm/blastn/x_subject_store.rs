@@ -97,7 +97,7 @@ fn pack_records<P: Fn(&FastaRecord) + Sync>(
     let buffer = &mut letters.spare_capacity_mut()[..total];
     if on && pool.enabled() {
         POOL_PACKED.fetch_add(records.len() as u64, Ordering::Relaxed);
-        pack_on_pool(records, buffer, pool, probe);
+        pack_on_pool(records, &starts, buffer, pool, probe);
     } else {
         SERIAL_PACKED.fetch_add(records.len() as u64, Ordering::Relaxed);
         pack_piece(records, buffer, &|_| {});
@@ -109,14 +109,15 @@ fn pack_records<P: Fn(&FastaRecord) + Sync>(
 }
 
 // No NCBI counterpart: the threads of the packing; it does not change any value NCBI computes.
-/// Packs `records` into `buffer` on the threads of `pool`, one piece (`pieces`) at a time.
+/// Packs `records` into `buffer` on the threads of `pool`, each piece (`pieces`) a job of its own.
 fn pack_on_pool<P: Fn(&FastaRecord) + Sync>(
     records: &[FastaRecord],
+    starts: &[usize],
     buffer: &mut [MaybeUninit<u8>],
     pool: &SearchPool<'_>,
     probe: &P,
 ) {
-    let pieces = pieces(records, buffer, pool.threads());
+    let pieces = pieces(records, starts, buffer, pool.threads());
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -140,25 +141,26 @@ fn pack_on_pool<P: Fn(&FastaRecord) + Sync>(
 }
 
 // No NCBI counterpart: the shares of the threads; it does not change any value NCBI computes.
-/// `records` and `buffer` (as long as their packed bytes) cut into pieces of consecutive records,
-/// each with its part of the buffer: a piece ends with the record that brings it to an eighth of a
-/// thread's share of the bytes, so there are at most `8 * threads + 1`. A chromosome ends its
-/// piece, so those at the head of a genome's file go to different threads, and short records
-/// travel together.
+/// `records` and `buffer` (their packed bytes, which begin at `starts`) cut into pieces of
+/// consecutive records, each with its part of the buffer: a piece ends with the record that brings
+/// it to an eighth of a thread's share of the bytes, so there are at most `8 * threads + 1`. A
+/// record that long ends its piece, so different threads can take the long records at the head of a
+/// genome's file, and short records travel together.
 fn pieces<'a>(
     records: &'a [FastaRecord],
+    starts: &[usize],
     buffer: &'a mut [MaybeUninit<u8>],
     threads: usize,
 ) -> Vec<(&'a [FastaRecord], &'a mut [MaybeUninit<u8>])> {
     let enough = buffer.len().div_ceil(8 * threads).max(1);
     let mut pieces = Vec::new();
-    let (mut rest, mut from, mut bytes) = (buffer, 0, 0);
-    for (index, record) in records.iter().enumerate() {
-        bytes += subject_ncbi2na_packed_len(record.seq().len());
-        if bytes >= enough || index + 1 == records.len() {
+    let (mut rest, mut from) = (buffer, 0);
+    for to in 1..=records.len() {
+        let bytes = starts[to] - starts[from];
+        if bytes >= enough || to == records.len() {
             let (part, after) = rest.split_at_mut(bytes);
-            pieces.push((&records[from..=index], part));
-            (rest, from, bytes) = (after, index + 1, 0);
+            pieces.push((&records[from..to], part));
+            (rest, from) = (after, to);
         }
     }
     assert!(rest.is_empty(), "the pieces are the whole buffer");

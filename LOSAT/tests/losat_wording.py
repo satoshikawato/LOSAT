@@ -38,7 +38,7 @@ def _versions() -> tuple[str, str]:
     return cargo.group(1), release.group(1)
 
 
-_PREFIX_NAMES = ("QUERY_OPTIONS", "ENGINE", "DATABASE", "DATABASE_CREATION", "OPTIONS", "QUERY")
+_PREFIX_NAMES = ("QUERY_OPTIONS", "ENGINE", "DATABASE", "DATABASE_CREATION", "OPTIONS", "QUERY", "INDEXED_DATABASE")
 
 
 def _constants() -> dict[str, str]:

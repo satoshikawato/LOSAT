@@ -165,9 +165,12 @@ use std::ops::RangeInclusive;
 /// searched ahead by the pool's other threads, `blastx/x_subject_flow.rs`) joined the set in the
 /// pull request that added it (Owner 2026-10-17: speed-ups land default ON), after it was
 /// verified and timed with it on and off.
-/// `LOSAT_X_BNTABPAR` (BLASTN's outfmt 6 / 7 rows of a report formatted per query on the search's
-/// pool, `blastn/x_tab_par.rs`) joined the set in the pull request that added it, after it was
-/// verified and timed with it on and off.
+/// `LOSAT_X_BNTABPAR` (the rows of BLASTN's tabular reports formatted in pieces on the search's
+/// pool, `blastn/x_tab_par.rs`) joined the set in the pull request that added it, after it
+/// was verified and timed with it on and off. It reached outfmt 6 / 7 with the default fields; the
+/// pull request that folded the field-list writer into it (PAUD-D1B, one pool writer, one cut by
+/// estimated bytes) widened it to every BLASTN field list, delimiter, outfmt 10 and 20 (`=0` runs
+/// the serial writer for all of them), with no new entry: the set keeps one name for it.
 /// `LOSAT_X_BNCSR` (the chains of BLASTN's contiguous lookup tables of word sizes 9 to 11 laid out
 /// as CSR and scanned through a prefetch ring, `blastn/x_bn_csr.rs`) joined the set in the pull
 /// request that added it, after it was verified and timed with it on and off.
@@ -308,6 +311,12 @@ use std::ops::RangeInclusive;
 /// `blastp/x_query_slots.rs`) was removed on 2026-10-28 (Owner): at 16 threads it saved 7.0 % of
 /// the time and raised the max RSS by 9.1 %. It left `STRICT_SET` and its code was deleted; a run
 /// ignores the variable and searches the blocks one at a time, as it did with `=0`.
+/// `LOSAT_X_BNRANKONCE` (the scans of a contiguous table laid out as CSR take each word's run from
+/// the head's element their ring hands over, `blastn/x_dc_csr.rs` `XHead::run_at`) merged into
+/// `LOSAT_X_BNCSR` with #2294: it had no rule of its own (a table with chains has no run to
+/// rank), so it left `STRICT_SET`, its form is the CSR scans' only form and the run read again
+/// from the cell at the ring's exit was deleted; a run ignores the variable, and
+/// `LOSAT_X_BNCSR=0` (the chains) is the other side.
 pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_ARCHDUST",
     "LOSAT_X_ARCHPACK",
@@ -329,7 +338,6 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BNQGANY",
     "LOSAT_X_BNQPACK",
     "LOSAT_X_BNQPARTS",
-    "LOSAT_X_BNRANKONCE",
     "LOSAT_X_BNSEEDLISTS",
     "LOSAT_X_BNSORTINPLACE",
     "LOSAT_X_BNSTORE",
@@ -393,7 +401,9 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BXUNITCAP",
     "LOSAT_X_BXW4CAP",
     "LOSAT_X_CHAINRUN",
+    "LOSAT_X_CLUTBLOCK",
     "LOSAT_X_CLUTPAIRS",
+    "LOSAT_X_COPYHOLD",
     "LOSAT_X_CSRQSKEEP",
     "LOSAT_X_DBIDXREAD",
     "LOSAT_X_DCCSR",
@@ -454,7 +464,6 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_TBNLUTLEAN",
     "LOSAT_X_TBNOWNPOOLS",
     "LOSAT_X_TBNPAIRCAP",
-    "LOSAT_X_TBNPLANCUT",
     "LOSAT_X_TBNREAPIDX",
     "LOSAT_X_TBNREDOLPT",
     "LOSAT_X_TBNSCANBYTE",

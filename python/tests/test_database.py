@@ -373,6 +373,41 @@ def test_an_error_holds_the_bytes_that_the_command_line_writes(losat_fails):
     assert refused.value.message_bytes == str(refused.value).encode()
 
 
+def test_a_tool_that_fails_carries_what_it_wrote(losat_exit, tmp_path):
+    # NCBI's blastdbcmd writes the records of the ids of a batch that it finds, `Skipped` for one
+    # that it does not find, and ends with exit status 1 (NCBI BLAST+ 2.17.0); pylosat raises
+    # `SearchError` for the exit status, with both streams.
+    batch = tmp_path / "batch.txt"
+    batch.write_bytes(b"XP_000001.1\nnosuchid\nP99999.2\n")
+    database = engine_file("blastdbcmd/db/p5")
+    words = ("-db", database, "-entry_batch", str(batch), "-outfmt", "%a")
+    status, stdout, stderr = losat_exit("blastdbcmd", *words)
+    assert (status, stderr) == (1, b"Error: [blastdbcmd] Skipped NOSUCHID\n")
+    assert stdout.startswith(b"XP_000001.1\n")
+    with pytest.raises(pylosat.SearchError) as raised:
+        pylosat.blastdbcmd(*words)
+    error = raised.value
+    assert (error.output_bytes, error.diagnostics_bytes) == (stdout, stderr)
+    assert error.message_bytes == stderr.rstrip(b"\n")
+    assert error.reports == []
+    # The batch as standard input.
+    with pytest.raises(pylosat.SearchError) as piped:
+        pylosat.blastdbcmd(
+            "-db", database, "-entry_batch", "-", "-outfmt", "%a", input=batch.read_bytes()
+        )
+    assert (piped.value.output_bytes, piped.value.diagnostics_bytes) == (stdout, stderr)
+    # An argument that NCBI's reader refuses: the tool writes the refusal to its standard error,
+    # which is the message without its last newlines.
+    words = ("-dbtype", "neither")
+    status, stdout, stderr = losat_exit("makeblastdb", *words)
+    assert status == 1
+    with pytest.raises(pylosat.ArgumentError) as refused:
+        pylosat.makeblastdb(*words)
+    error = refused.value
+    assert (error.output_bytes, error.diagnostics_bytes, error.reports) == (stdout, stderr, [])
+    assert error.message_bytes == stderr.rstrip(b"\n")
+
+
 def test_psiblast_is_a_program():
     assert "psiblast" in pylosat.PROGRAMS
     flags = {parameter.flag for parameter in pylosat.describe("psiblast").parameters}

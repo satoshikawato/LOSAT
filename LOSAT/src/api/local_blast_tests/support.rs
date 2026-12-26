@@ -585,6 +585,57 @@ pub(super) fn assert_once_per_process_warning_as_alone(argv: &[&str], later_batc
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
+/// The prefetch of a format after one that makes none (outfmt 8), against `database`, whose lookup
+/// of `gnl|PIG|x001` throws on the id (`-parse_deflines`, one query a batch: `BATCH_SIZE=1`): it
+/// does not fail in a batch whose scope finds that subject as its query, the last record of the
+/// file `queries` (the second batch, after a query without hits), so the format's receiver holds
+/// nothing and its report is its run's alone; it fails in a later batch of another query, whose
+/// warning the receiver holds, and the format stops as its run alone.
+pub(super) fn assert_later_prefetch_leaves_found_queries_out(
+    program: &str,
+    database: &str,
+    queries: &str,
+) {
+    let records = read_records(&Path::new(env!("CARGO_MANIFEST_DIR")).join(queries));
+    let hit = records.last().expect("a query").seq().to_vec();
+    let unlike: Vec<u8> = hit.iter().rev().copied().collect();
+    let own = ("gnl|PIG|x001", hit.as_slice());
+    for (name, records, fails) in [
+        ("found_second", [("lcl|qr", unlike.as_slice()), own], false),
+        ("found_first", [own, ("lcl|qb", hit.as_slice())], true),
+    ] {
+        let query = TempFasta::new(&format!("{program}_{name}.fa"), &records);
+        let path = query.0.to_str().expect("a UTF-8 path");
+        let argv = [
+            "losat",
+            program,
+            "-query",
+            path,
+            "-db",
+            database,
+            "-parse_deflines",
+            "-evalue",
+            "1e-5",
+        ];
+        for outfmt in ["0", "1"] {
+            let (refused, later) = assert_receivers_as_alone(&argv, &["8", outfmt]);
+            let what = format!("{program}, {name}, outfmt {outfmt}: {refused:?}");
+            assert!(
+                refused[0].is_none() && refused[1].is_some() == fails,
+                "{what}"
+            );
+            let warning = format!("Warning: [{program}] Error pre-fetching sequence data\n");
+            assert_eq!(
+                String::from_utf8_lossy(&later[1]),
+                if fails { warning.as_str() } else { "" },
+                "{what}"
+            );
+            assert_formats_as_alone(&argv, &[("8", false), (outfmt, fails)]);
+        }
+    }
+}
+
 /// The call of `argv` with `formats` as LOSAT Web's (the later formats' warnings to their
 /// receivers, a later format's refusal its own) refuses each format as the format's run alone
 /// refuses it (`None`: writes it); the call's refusals. The run alone is the command line's, whose

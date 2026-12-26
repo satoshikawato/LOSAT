@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use super::lib_child_support;
 use super::support::{
     assert_all_failed_call_ends_run, assert_failed_alone_as_alone, assert_formats_as_alone,
-    assert_later_batch_find_as_alone, assert_later_receivers_as_alone,
-    assert_marked_receivers_as_alone, assert_observer_ranges,
+    assert_later_batch_find_as_alone, assert_later_prefetch_leaves_found_queries_out,
+    assert_later_receivers_as_alone, assert_marked_receivers_as_alone, assert_observer_ranges,
     assert_once_per_process_warning_as_alone, assert_receivers_as_alone, assert_refusals_as_alone,
     assert_refused_beside_outfmt_5, assert_tabular_ranges, db_search_volumes, field,
     fixture_letters, pdbnorm_1ab8_letters, read_records, reader_records, run_formats,
@@ -2163,6 +2163,24 @@ fn a_later_formats_load_of_a_utf8_holder_before_a_later_batchs_read_is_refused_a
         );
         assert_refusals_as_alone(&argv, &["8", "0"]);
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
+// The found query in BLASTP's prefetch of a later format's own answer (`other_call_reads`; rows
+// `db.thr.blastp.py.f0`, `.f1` and, for the batch after, `db.thr.blastp.pyr.b1.f0` and `.b1.f1`,
+// NCBI BLAST+ 2.17.0).
+#[test]
+fn a_later_formats_prefetch_does_not_fail_at_a_subject_found_as_a_query() {
+    let test = "a_later_formats_prefetch_does_not_fail_at_a_subject_found_as_a_query";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let database = db_search_volumes(&["t5/ppig1"]);
+    assert_later_prefetch_leaves_found_queries_out(
+        "blastp",
+        &database,
+        "tests/db_search/t5/thr_qx.faa",
+    );
 }
 
 // NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622

@@ -8,8 +8,9 @@
 // the focus in it, with the list, its canvas or its rows on the screen), or else at the control that their last key was pressed on (while it has the
 // focus and is on the screen); else the place the change's caller gives (the
 // Alignments: the Range being read, which is the place the last keeping kept while nothing moved it since); else, where
-// neither gives any (a key such as Shift was pressed with the focus on nothing on the screen), the part of the page that
-// the pointer rests over, as a click without a move goes there, but not after the page's own jump. So the plot
+// neither gives any and the focus is on nothing on the screen (a key such as Shift was pressed there), the part of the
+// page that the pointer rests over, as a click without a move goes there, but not what the page's own jump or a key's
+// scroll brought under the pointer (readsNowhere). So the plot
 // does not move from under the pointer as a Range above it is read, nor as a subject chosen in it brings its heading,
 // and a jump to the Alignments (the focus leaves the plot) keeps the Range jumped to, not the plot (2026-12-05); and a
 // key press of "Show earlier matches" or "Show later matches" leaves the button, its ring and its Tab where they were,
@@ -46,6 +47,8 @@ const preferred = new Set<{ place: PreferredPlace }>();
 let act: { x?: number; y?: number; over?: Element | null; focus: Element | null; scroll?: number; jumped?: true } | undefined;
 /** Where the pointer was at its last event, acts or not, and whether it rests there since: a finger leaves none behind. */
 let pointer: { x: number; y: number; rests: boolean } | undefined;
+/** Whether the page's own jump (jumpTo) came since the pointer's last act: it brought what is under the pointer now. */
+let brought = false;
 function pointerOf(event: Event): NonNullable<typeof pointer> {
   const { clientX, clientY, pointerType } = event as PointerEvent;
   return { x: clientX, y: clientY, rests: pointerType !== 'touch' };
@@ -54,6 +57,7 @@ function pointerOf(event: Event): NonNullable<typeof pointer> {
 function pointerAct(event: Event, over?: Element | null): void {
   const focus = document.activeElement;
   pointer = pointerOf(event);
+  brought = false;
   const { x, y } = pointer;
   act = over === undefined ? { x, y, focus } : { x, y, over, focus };
 }
@@ -140,6 +144,7 @@ export function listenToReader(): () => void {
     listen(false);
     act = undefined;
     pointer = undefined;
+    brought = false;
     last = undefined;
   };
 }
@@ -212,6 +217,18 @@ function restingAnchor(): Element | undefined {
   if (pointer?.rests !== true) return undefined;
   const { x, y } = pointer;
   return anchorAt((region) => isIn(region, x, y));
+}
+/**
+ * Whether the reader is at nothing on the screen but, maybe, the pointer: the focus is on nothing there, and neither the
+ * page's own jump nor the scroll of the last key brought what is under the pointer. After a jump to an alignment, or
+ * Page Down, the reader reads what came into the window, and the plot that came under a pointer left there is not it
+ * (2026-12-26: after "Show alignment" and a Tab, the Dot Plot under the pointer kept its place as the alignment's text
+ * came, and the alignment went 516 px up, out of the window).
+ */
+function readsNowhere(): boolean {
+  if (brought || (act?.scroll !== undefined && act.scroll !== scrollingElement().scrollTop)) return false;
+  const focus = document.activeElement;
+  return focus === null || focus === document.body || !onScreen(focus);
 }
 /** The first preferred anchor in the page and on the screen for whose region `at` holds. */
 function anchorAt(at: (region: Element) => boolean): Element | undefined {
@@ -340,8 +357,8 @@ export function placeKept(): Place | undefined {
 }
 
 /**
- * Applies `change` and keeps the reader's place (readerAnchor), else what `place` measures, else the place that the
- * pointer rests over (restingAnchor; not after a jump, until the reader's next act), where it was: once Vue has
+ * Applies `change` and keeps the reader's place (readerAnchor), else what `place` measures, else, where the reader is at
+ * nothing else on the screen (readsNowhere), the place that the pointer rests over (restingAnchor), where it was: once Vue has
  * updated the page, the page scrolls by as much as it moved, to where it is drawn where it was (scrollToDraw). Where it
  * was is where the last keeping kept the same place, while it is where that keeping left it (nothing moved it since: no
  * scroll, no change kept by no keeping) and less than a step (scrollUnit) from there: so a fraction of a px that a
@@ -364,7 +381,7 @@ export function keepInPlace(place: Place, change: () => void): Promise<void> {
   }
   const reader = readerAnchor();
   const given = reader === undefined ? place() : undefined;
-  const anchor = reader ?? (given === undefined && act?.jumped !== true ? restingAnchor() : undefined);
+  const anchor = reader ?? (given === undefined && readsNowhere() ? restingAnchor() : undefined);
   const kept: Place = anchor === undefined ? place : () => topOf(anchor);
   const before = given ?? topOf(anchor);
   holdAbove(anchor);
@@ -410,7 +427,10 @@ export function keepInPlace(place: Place, change: () => void): Promise<void> {
  * HSP's alignment had been read before (its state came between the click and the jump; 2026-12-26).
  */
 export function jumpTo(element: Element): void {
-  if (listenings > 0) act = { focus: document.activeElement, jumped: true };
+  if (listenings > 0) {
+    act = { focus: document.activeElement, jumped: true };
+    brought = true;
+  }
   element.scrollIntoView({ block: 'start' });
   const top = topOf(element);
   if (waiting !== undefined && top !== undefined) Object.assign(waiting, { anchor: undefined, place: () => topOf(element), before: top, aim: top });

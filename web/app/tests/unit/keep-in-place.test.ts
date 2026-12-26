@@ -971,8 +971,8 @@ describe('holdHeight', () => {
 });
 
 describe('the place under the resting pointer, where neither the reader nor the caller gives one', () => {
-  /** The plot `laid` px from the page's top, with the pointer moved onto it. */
-  function plotUnderPointer(laid: number, scrollY: number, pointerType = 'mouse') {
+  /** The plot `laid` px from the page's top, with the pointer moved onto it (`move`: the rest of its event). */
+  function plotUnderPointer(laid: number, scrollY: number, move: object = {}) {
     win.scrollY = scrollY;
     const at = { laid };
     const { canvas } = plot({
@@ -983,7 +983,7 @@ describe('the place under the resting pointer, where neither the reader nor the 
         throw new Error('laid out by the page');
       },
     });
-    act('pointermove', { clientX: 300, clientY: 400, pointerType });
+    act('pointermove', { clientX: 300, clientY: 400, pointerType: 'mouse', ...move });
     return { at, canvas };
   }
   const offScreen = () => element(() => ({ top: 5000 - win.scrollY, bottom: 5030 - win.scrollY }));
@@ -1026,25 +1026,80 @@ describe('the place under the resting pointer, where neither the reader nor the 
     expect(win.scrollY).toBe(90);
   });
 
-  it('is nothing after a jump, also once the focus moved to what it jumped to, until the next act', async () => {
-    const { at, canvas } = plotUnderPointer(1200, 1000);
-    page.activeElement = body;
+  /** An alignment that the page jumps to, `plotUnderPointer(1200, 1000)`'s plot coming under the resting pointer with it. */
+  function jumpToAlignment() {
     const label = element(() => ({ top: 1100 - win.scrollY, bottom: 1120 - win.scrollY }));
     jumpTo(Object.assign(label, { scrollIntoView: () => void (win.scrollY = 1100) }));
-    for (const focus of [body, label]) {
-      page.activeElement = focus;
+    return label;
+  }
+
+  it('is nothing after a jump, whatever keys come, until the pointer’s next act', async () => {
+    const { at, canvas } = plotUnderPointer(1200, 1000);
+    page.activeElement = body;
+    const label = jumpToAlignment();
+    const next = element(() => ({ top: 1100 - win.scrollY, bottom: 1120 - win.scrollY }));
+    const states: [string, () => void][] = [
+      ['the jump', () => undefined],
+      ['Shift', () => act('keydown')],
+      ['the focus on the alignment', () => (page.activeElement = label)],
+      ['Tab to "Next Match"', () => (act('keydown'), (page.activeElement = next))],
+      ['ArrowDown', () => (act('keydown'), (win.scrollY += 40))],
+      ['a click on nothing took the focus', () => (page.activeElement = body)],
+    ];
+    for (const [state, enter] of states) {
+      enter();
+      const before = win.scrollY;
       await keepInPlace(NOWHERE, () => (at.laid += 22));
-      expect(win.scrollY).toBe(1100);
+      expect(win.scrollY, state).toBe(before);
     }
+    act('pointermove', { clientX: 300, clientY: 401 });
+    act('keydown');
+    const [top, scrolled] = [topOf(canvas), win.scrollY];
+    await keepInPlace(NOWHERE, () => (at.laid += 22));
+    expect([topOf(canvas), win.scrollY]).toEqual([top, scrolled + 22]);
+  });
+
+  it('is nothing after a jump, also with the focus off the screen', async () => {
+    const { at } = plotUnderPointer(1200, 1000);
+    page.activeElement = offScreen();
+    jumpToAlignment();
+    act('keydown');
+    await keepInPlace(NOWHERE, () => (at.laid += 22));
+    expect(win.scrollY).toBe(1100);
+  });
+
+  it('is not lost by a jump in views that have left the page', async () => {
+    plotUnderPointer(1200, 1000);
+    page.activeElement = body;
+    jumpToAlignment();
+    for (const stop of stops.splice(0)) stop();
+    // The first move that the next plot hears is a still pointer's.
+    const { at } = plotUnderPointer(160, 90, { movementX: 0, movementY: 0 });
+    act('keydown');
+    await keepInPlace(NOWHERE, () => (at.laid += 22));
+    expect(win.scrollY).toBe(112);
+  });
+
+  it('is nothing after a key that scrolled the page: the reader reads what came', async () => {
+    const { at } = plotUnderPointer(1200, 1000);
     page.activeElement = body;
     act('keydown');
-    const before = topOf(canvas);
+    win.scrollY = 1100;
     await keepInPlace(NOWHERE, () => (at.laid += 22));
-    expect([topOf(canvas), win.scrollY]).toEqual([before, 1122]);
+    expect(win.scrollY).toBe(1100);
+  });
+
+  it('is nothing after a Tab to a control on the screen', async () => {
+    const { at } = plotUnderPointer(160, 90);
+    page.activeElement = body;
+    act('keydown');
+    page.activeElement = element(() => ({ top: 120 - win.scrollY, bottom: 150 - win.scrollY }));
+    await keepInPlace(NOWHERE, () => (at.laid += 22));
+    expect(win.scrollY).toBe(90);
   });
 
   it('is nothing after a finger, which leaves no pointer behind', async () => {
-    const { at } = plotUnderPointer(160, 90, 'touch');
+    const { at } = plotUnderPointer(160, 90, { pointerType: 'touch' });
     page.activeElement = body;
     act('keydown');
     await keepInPlace(NOWHERE, () => (at.laid += 22));

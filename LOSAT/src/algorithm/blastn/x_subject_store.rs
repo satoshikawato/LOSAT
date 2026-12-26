@@ -4,11 +4,10 @@
 //! that keep their letters, made on the threads of the run's search pool (EXPERIMENT,
 //! `LOSAT_X_BNPACKPAR`).
 
-use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::blastinput::fasta_reader::{FastaInputSource, FastaRecord};
-use crate::core::blast_encoding::{encode_subject_ncbi2na_packed_into, subject_ncbi2na_packed_len};
+use crate::core::blast_encoding::{append_subject_ncbi2na_packed, subject_ncbi2na_packed_len};
 use crate::sequence::packed_subject::PackedNucleotide;
 use crate::utils::dust::MaskedInterval;
 use crate::utils::threading::SearchPool;
@@ -33,21 +32,27 @@ fn x_bnpackpar() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNPACKPAR"))
 }
 
-/// The packed letters of the records of a subject set, by record index: the packed bytes of every
-/// record in one buffer, in record order, and where each record's start. `Default`: no records.
+/// The packed letters of the records of a subject set, by record index: the packed bytes of the
+/// records in the buffers of `pieces`, in record order, and where each record's start. `Default`:
+/// no records.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:836-847
 #[derive(Default)]
 pub(crate) struct PackedRecords {
-    letters: Vec<u8>,
-    /// The start of each record's bytes in `letters`, then the end of the last record's.
-    starts: Vec<usize>,
+    pieces: Vec<Vec<u8>>,
+    /// The piece of each record and the start of its bytes there.
+    places: Vec<(usize, usize)>,
 }
 
 impl PackedRecords {
     /// The packed letters of record `index` (`encode_subject_ncbi2na_packed` of its letters).
     pub(crate) fn get(&self, index: usize) -> &[u8] {
-        &self.letters[self.starts[index]..self.starts[index + 1]]
+        let (piece, start) = self.places[index];
+        let letters = &self.pieces[piece];
+        match self.places.get(index + 1) {
+            Some(&(next, end)) if next == piece => &letters[start..end],
+            _ => &letters[start..],
+        }
     }
 }
 
@@ -68,15 +73,14 @@ pub(crate) fn x_pack_records(records: &[FastaRecord], pool: &SearchPool<'_>) -> 
     pack_records(records, pool, x_bnpackpar(), &|_| {})
 }
 
-/// `x_pack_records` with the switch's value `on`. The buffer and the starts are allocated here,
-/// once for the set, whatever the switch. With `on` and a pool that has threads, the records are
-/// packed on the threads of `pool`, in the pieces of `pieces`; a piece writes into its own part of
-/// the buffer and allocates nothing, so the threads do not meet in the allocator (threaded
-/// WebAssembly has one lock for it). Without threads (a search of one thread, whose pool is its
-/// caller; a build without the `parallel` feature; WebAssembly without `wasm-threads`) and with
-/// the switch at `0`, this thread packs them one after another. Every set of records takes the
-/// pool when it has threads: no size, count or option chooses the form. Only which thread packs a
-/// record changes; no byte does.
+/// `x_pack_records` with the switch's value `on`. The buffers of the pieces (`pieces`) and the
+/// records' places are allocated here, whatever the switch. With `on` and a pool that has threads,
+/// each piece is packed on a thread of `pool`, into its own buffer, and allocates nothing, so the
+/// threads do not meet in the allocator (threaded WebAssembly has one lock for it). Without threads
+/// (a search of one thread, whose pool is its caller; a build without the `parallel` feature;
+/// WebAssembly without `wasm-threads`) and with the switch at `0`, this thread packs them one after
+/// another. Every set of records takes the pool when it has threads: no size, count or option
+/// chooses the form. Only which thread packs a record changes; no byte does.
 /// `probe` is called with each record packed on the pool, on the thread that packs it;
 /// production passes `|_| {}`, which the compiler removes (the unit tests pass a closure that
 /// looks at the thread).
@@ -86,38 +90,27 @@ fn pack_records<P: Fn(&FastaRecord) + Sync>(
     on: bool,
     probe: &P,
 ) -> PackedRecords {
-    let mut starts = Vec::with_capacity(records.len() + 1);
-    let mut total = 0;
-    starts.push(total);
-    for record in records {
-        total += subject_ncbi2na_packed_len(record.seq().len());
-        starts.push(total);
-    }
-    let mut letters = Vec::with_capacity(total);
-    let buffer = &mut letters.spare_capacity_mut()[..total];
-    if on && pool.enabled() {
+    let (pieces, places) = pieces(records, pool.threads());
+    let pieces = if on && pool.enabled() {
         POOL_PACKED.fetch_add(records.len() as u64, Ordering::Relaxed);
-        pack_on_pool(records, &starts, buffer, pool, probe);
+        pack_on_pool(pieces, pool, probe)
     } else {
         SERIAL_PACKED.fetch_add(records.len() as u64, Ordering::Relaxed);
-        pack_piece(records, buffer, &|_| {});
-    }
-    // SAFETY: `pack_piece` wrote every byte of the buffer it was given: the whole, or on the pool
-    // the pieces', which are the whole (`pieces`).
-    unsafe { letters.set_len(total) };
-    PackedRecords { letters, starts }
+        pieces
+            .into_iter()
+            .map(|piece| piece.pack(&|_| {}))
+            .collect()
+    };
+    PackedRecords { pieces, places }
 }
 
 // No NCBI counterpart: the threads of the packing; it does not change any value NCBI computes.
-/// Packs `records` into `buffer` on the threads of `pool`, each piece (`pieces`) a job of its own.
+/// The packed letters of each of `pieces`, each packed by a job of its own on the threads of `pool`.
 fn pack_on_pool<P: Fn(&FastaRecord) + Sync>(
-    records: &[FastaRecord],
-    starts: &[usize],
-    buffer: &mut [MaybeUninit<u8>],
+    pieces: Vec<Piece<'_>>,
     pool: &SearchPool<'_>,
     probe: &P,
-) {
-    let pieces = pieces(records, starts, buffer, pool.threads());
+) -> Vec<Vec<u8>> {
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -128,63 +121,65 @@ fn pack_on_pool<P: Fn(&FastaRecord) + Sync>(
             pieces
                 .into_par_iter()
                 .with_max_len(1)
-                .for_each(|(records, part)| pack_piece(records, part, probe));
-        });
+                .map(|piece| piece.pack(probe))
+                .collect()
+        })
     }
     #[cfg(not(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     )))]
-    for (records, part) in pieces {
-        pack_piece(records, part, probe);
+    {
+        pieces.into_iter().map(|piece| piece.pack(probe)).collect()
+    }
+}
+
+/// Consecutive records of a subject set and an empty buffer with the room for their packed bytes.
+struct Piece<'a> {
+    records: &'a [FastaRecord],
+    letters: Vec<u8>,
+}
+
+impl Piece<'_> {
+    /// The packed letters of the piece's records, one after another.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:513-520
+    fn pack<P: Fn(&FastaRecord)>(self, probe: &P) -> Vec<u8> {
+        let mut letters = self.letters;
+        for record in self.records {
+            probe(record);
+            append_subject_ncbi2na_packed(record.seq(), &mut letters);
+        }
+        letters
     }
 }
 
 // No NCBI counterpart: the shares of the threads; it does not change any value NCBI computes.
-/// `records` and `buffer` (their packed bytes, which begin at `starts`) cut into pieces of
-/// consecutive records, each with its part of the buffer: a piece ends with the record that brings
-/// it to an eighth of a thread's share of the bytes, so there are at most `8 * threads + 1`. A
-/// record that long ends its piece, so different threads can take the long records at the head of a
-/// genome's file, and short records travel together.
-fn pieces<'a>(
-    records: &'a [FastaRecord],
-    starts: &[usize],
-    buffer: &'a mut [MaybeUninit<u8>],
-    threads: usize,
-) -> Vec<(&'a [FastaRecord], &'a mut [MaybeUninit<u8>])> {
-    let enough = buffer.len().div_ceil(8 * threads).max(1);
+/// `records` cut into pieces of consecutive records, and each record's place (`PackedRecords`): a
+/// piece ends with the record that brings its packed bytes to an eighth of a thread's share of the
+/// set's, so there are at most `8 * threads + 1`. A record that long ends its piece, so different
+/// threads can take the long records at the head of a genome's file, and short records travel
+/// together. Each piece has a buffer of its own: one for the set would be longer than the parts of
+/// the heap that reading the records left free.
+fn pieces(records: &[FastaRecord], threads: usize) -> (Vec<Piece<'_>>, Vec<(usize, usize)>) {
+    let packed_len = |record: &FastaRecord| subject_ncbi2na_packed_len(record.seq().len());
+    let total: usize = records.iter().map(packed_len).sum();
+    let enough = total.div_ceil(8 * threads).max(1);
     let mut pieces = Vec::new();
-    let (mut rest, mut from) = (buffer, 0);
-    for to in 1..=records.len() {
-        let bytes = starts[to] - starts[from];
-        if bytes >= enough || to == records.len() {
-            let (part, after) = rest.split_at_mut(bytes);
-            pieces.push((&records[from..to], part));
-            (rest, from) = (after, to);
+    let mut places = Vec::with_capacity(records.len());
+    let (mut from, mut bytes) = (0, 0);
+    for (index, record) in records.iter().enumerate() {
+        places.push((pieces.len(), bytes));
+        bytes += packed_len(record);
+        if bytes >= enough || index + 1 == records.len() {
+            pieces.push(Piece {
+                records: &records[from..=index],
+                letters: Vec::with_capacity(bytes),
+            });
+            (from, bytes) = (index + 1, 0);
         }
     }
-    assert!(rest.is_empty(), "the pieces are the whole buffer");
-    pieces
-}
-
-/// Packs `records` one after another into `packed`, which is as long as their packed bytes (it
-/// panics otherwise): every byte of `packed` is written.
-///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:513-520
-fn pack_piece<P: Fn(&FastaRecord)>(
-    records: &[FastaRecord],
-    packed: &mut [MaybeUninit<u8>],
-    probe: &P,
-) {
-    let mut rest = packed;
-    for record in records {
-        probe(record);
-        let letters = record.seq();
-        let (own, after) = rest.split_at_mut(subject_ncbi2na_packed_len(letters.len()));
-        encode_subject_ncbi2na_packed_into(letters, own);
-        rest = after;
-    }
-    assert!(rest.is_empty(), "the records' bytes are the whole part");
+    (pieces, places)
 }
 
 /// The records of a FASTA subject set and their letters, by subject index: the records' own, or

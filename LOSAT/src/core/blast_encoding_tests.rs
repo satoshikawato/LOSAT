@@ -40,7 +40,9 @@ fn subject_packing_equals_the_two_pass_form() {
         state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         state >> 8
     };
-    let lengths = (0..=64).chain([1_000, 4_097, 100_003]);
+    // The last ones end around the blocks of `append_subject_ncbi2na_packed`.
+    let around = (PACK_BLOCK - 5..=PACK_BLOCK + 5).chain([2 * PACK_BLOCK, 3 * PACK_BLOCK + 2]);
+    let lengths = (0..=64).chain([1_000, 4_097, 100_003]).chain(around);
     for length in lengths {
         for _ in 0..4 {
             let seq: Vec<u8> = (0..length)

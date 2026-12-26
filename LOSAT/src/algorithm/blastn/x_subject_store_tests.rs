@@ -77,9 +77,10 @@ fn sets() -> Vec<Vec<FastaRecord>> {
     sets
 }
 
-/// The pieces are all the records once and in order, each with a part of the buffer as long as its
-/// records' packed bytes; they are at most `8 * threads + 1`, and each but the last holds an eighth
-/// of a thread's share of the bytes, which only its last record reaches.
+/// The pieces are all the records once and in order, each with a buffer of its records' packed bytes,
+/// which is not reallocated, and each record's place is where its bytes begin; they are at most
+/// `8 * threads + 1`, and each but the last holds an eighth of a thread's share of the bytes, which
+/// only its last record reaches.
 #[test]
 fn the_pieces_are_the_set_cut_by_its_bytes() {
     let of_lengths = |lengths: &[usize]| {
@@ -100,27 +101,34 @@ fn the_pieces_are_the_set_cut_by_its_bytes() {
     sets.extend([with_long(0), with_long(500), with_long(1000)]);
     let bytes = |record: &FastaRecord| subject_ncbi2na_packed_len(record.seq().len());
     for set in &sets {
-        let mut starts = vec![0];
-        starts.extend(set.iter().scan(0, |end, record| {
-            *end += bytes(record);
-            Some(*end)
-        }));
-        let total = starts[set.len()];
+        let total: usize = set.iter().map(bytes).sum();
         for threads in [1, 2, 3, 8, 16, 500] {
-            let mut buffer = vec![MaybeUninit::uninit(); total];
-            let pieces = pieces(set, &starts, &mut buffer, threads);
+            let (pieces, places) = pieces(set, threads);
             assert!(pieces.len() <= 8 * threads + 1, "{threads} threads");
-            let names = pieces.iter().flat_map(|(records, _)| records.iter());
+            let names = pieces.iter().flat_map(|piece| piece.records);
             assert!(names
                 .map(std::ptr::from_ref)
                 .eq(set.iter().map(std::ptr::from_ref)));
-            for (index, (records, part)) in pieces.iter().enumerate() {
-                let (last, before) = records.split_last().expect("a piece has a record");
+            assert_eq!(places.len(), set.len());
+            let mut places = places.into_iter();
+            let count = pieces.len();
+            for (index, piece) in pieces.into_iter().enumerate() {
+                let (last, before) = piece.records.split_last().expect("a piece has a record");
                 let before: usize = before.iter().map(bytes).sum();
-                assert_eq!(part.len(), before + bytes(last));
+                let want = before + bytes(last);
+                let mut start = 0;
+                for record in piece.records {
+                    assert_eq!(places.next(), Some((index, start)));
+                    start += bytes(record);
+                }
                 let reaches = |bytes: usize| bytes > 0 && bytes * 8 * threads >= total;
                 assert!(!reaches(before));
-                assert!(reaches(part.len()) || index + 1 == pieces.len());
+                assert!(reaches(want) || index + 1 == count);
+                let (room, buffer) = (piece.letters.capacity(), piece.letters.as_ptr());
+                assert!(room >= want);
+                let letters = piece.pack(&|_| {});
+                assert_eq!((letters.len(), letters.capacity()), (want, room));
+                assert_eq!(letters.as_ptr(), buffer);
             }
         }
     }
@@ -136,7 +144,7 @@ fn serial(records: &[FastaRecord]) -> Vec<Vec<u8>> {
 
 /// The packed letters of each record of `packed`.
 fn vectors(packed: &PackedRecords) -> Vec<Vec<u8>> {
-    (0..packed.starts.len() - 1)
+    (0..packed.places.len())
         .map(|index| packed.get(index).to_vec())
         .collect()
 }

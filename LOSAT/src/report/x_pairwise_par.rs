@@ -597,34 +597,32 @@ impl<'h> QueryGroup<'h> {
                 |previous, s_idx| sections.rejoins(previous, s_idx),
             ),
             sort,
-            (tblastx, sections.seq_scores(), sections.seq_align_ids()),
+            (tblastx, sections.given_scores(), sections.seq_align_ids()),
         )
     }
 
     /// The group of `query_hits` grouped by `joins` (`new`), sorted by `sort` (`sort`) and its
     /// hits read again after the sort (`read_sorted_hits`, `regroup`, by the Seq-align ids
     /// `seq_align_ids` where given, else by `rejoins`, `QuerySections::rejoins`): the one place
-    /// where the writer's grouping
-    /// and order of one
-    /// query's subjects are built, for the report itself (`for_sections`) and for what is decided
+    /// where the writer's grouping and order of one query's subjects are built, for the report itself (`for_sections`) and for what is decided
     /// before it is written (the described subjects of every program's refusals,
     /// `pairwise::blastp_described_subjects`), so that the refusal model cannot drift from the
     /// report.
-    /// `seq_scores`: the `seq_` scores of the HSPs that `-sorthits 3` compares
-    /// (`QuerySections::seq_scores`); `seq_align_ids`: those of `QuerySections::seq_align_ids`.
+    /// `given`: what an archive gives of the HSPs that the sorts read
+    /// (`QuerySections::given_scores`); `seq_align_ids`: those of `QuerySections::seq_align_ids`.
     pub(crate) fn sorted(
         query_hits: &[(HspIndex, &'h PairwiseHit)],
         subject_titles: &[Arc<[u8]>],
         (joins, rejoins): (impl Fn(u32, u32) -> bool, impl Fn(u32, u32) -> bool),
         sort: super::hit_sort::ReportSort,
-        (tblastx, seq_scores, seq_align_ids): (
+        (tblastx, given, seq_align_ids): (
             bool,
-            &[(u32, [f64; 2])],
+            super::hit_sort::GivenScores<'_>,
             &[(u32, crate::seqid::ParsedSeqId)],
         ),
     ) -> Option<Self> {
         let mut group = Self::new(query_hits, subject_titles, &joins)?;
-        if group.sort(sort, tblastx, seq_scores) {
+        if group.sort(sort, tblastx, given) {
             let (hits, indices) = (&group.subject_hits, &group.subject_hit_indices);
             // HSP `k` of hit `key`: its own subject and its index in the query's hits.
             let hsp = |key: HitKey, k: usize| (hits[&key][k].hit.s_idx, indices[&key][k]);
@@ -657,13 +655,13 @@ impl<'h> QueryGroup<'h> {
     /// `Match`). NCBI's sort then flattens its hits into one Seq-align set, whose hits the
     /// description table and the alignments read again (`read_sorted_hits`, which `sorted` asks).
     /// Nothing is done (or allocated) when `sort` sorts nothing; returns whether it sorted. Each
-    /// HSP's values are its row's with the `seq_` scores of `seq_scores` by its index
-    /// (`PairwiseConfig::seq_scores`).
+    /// HSP's values are its row's with what an archive gives of it (`given`, by its index:
+    /// `GivenScores::scores`).
     pub(crate) fn sort(
         &mut self,
         sort: super::hit_sort::ReportSort,
         tblastx: bool,
-        seq_scores: &[(u32, [f64; 2])],
+        given: super::hit_sort::GivenScores<'_>,
     ) -> bool {
         if !sort.sorts() {
             return false;
@@ -673,17 +671,8 @@ impl<'h> QueryGroup<'h> {
             &self.subject_order,
             &self.subject_hits,
             |key, k, hit| {
-                let scores = super::hit_sort::HspScores::of(hit);
-                // No `seq_` scores (all but `-sorthits 3` of an archive that carries them): no
-                // lookup per HSP.
-                if seq_scores.is_empty() {
-                    return scores;
-                }
-                let seq = indices
-                    .get(&key)
-                    .and_then(|indices| indices.get(k))
-                    .and_then(|&index| super::hit_sort::given_seq_scores(seq_scores, index));
-                scores.with_seq_scores(seq)
+                // Nothing given (every search's, most archives'): no lookup per HSP.
+                given.scores(hit, || indices.get(&key)?.get(k).copied())
             },
             sort,
             tblastx,
@@ -977,7 +966,7 @@ pub(crate) fn writer_reads(
         &titles,
         joins,
         reading.sort,
-        (tblastx, &[], &[]),
+        (tblastx, super::hit_sort::GivenScores::NONE, &[]),
     ) else {
         return Default::default();
     };
@@ -1275,10 +1264,11 @@ pub(crate) trait QuerySections: Sync {
     /// DBID pfoff-3, L-1).
     fn sort(&self) -> (super::hit_sort::ReportSort, bool);
 
-    /// The `seq_evalue` and `seq_percent_identity` of the HSPs of an archive's Seq-aligns that
-    /// carry them, which `-sorthits 3` compares (`PairwiseConfig::seq_scores`); none by default.
-    fn seq_scores(&self) -> &[(u32, [f64; 2])] {
-        &[]
+    /// What an archive's Seq-aligns give of the HSPs that their rows do not hold
+    /// (`PairwiseConfig::given_scores`: the `seq_` scores that `-sorthits 3` compares, the rows'
+    /// ranges as stored); none by default.
+    fn given_scores(&self) -> super::hit_sort::GivenScores<'_> {
+        super::hit_sort::GivenScores::NONE
     }
 
     /// The Seq-align ids of the query's HSPs (`PairwiseConfig::seq_align_ids`), by which the

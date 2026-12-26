@@ -6619,12 +6619,12 @@ fn a_later_round_whose_ids_the_scope_resolved_leaves_the_loaders_registrants_alo
     assert_eq!(walk.read(&s), HitLoad::Loaded);
 }
 
-// Line DBID hr-2 (design `R/hr/DESIGN_hr.md` 3.3; NCBI's `CSeqDBVol::GetBioseq`, seqdbvol.cpp
-// 1305-1470): where the loads of a subject's Seq-align id give another database sequence, the
-// record writers write that sequence's Bioseq, loaded by one of its definition lines (the
-// B-line): the loader's `m_Ids` gives the first of its lines that holds the handle. LOSAT writes
-// it only where every load of the subject gives that sequence by that line, and no load throws or
-// gives the subject itself (`HitLoads::writes_shown_records`).
+// Line DBID hr-2 (design `R/hr/DESIGN_hr.md` 3.3; NCBI's `CSeqDBVol::GetBioseq`,
+// seqdbvol.cpp:1305-1470): where the loads of a subject's Seq-align id give another database
+// sequence, the record writers write that sequence's Bioseq, loaded by one of its definition lines
+// (the B-line): the loader's `m_Ids` gives the first of its lines that holds the handle. LOSAT
+// writes it only where every load of the subject gives that sequence by that line, and no load
+// throws or gives the subject itself (`HitLoads::writes_shown_records`).
 #[test]
 fn the_writers_take_the_holder_where_every_load_gives_it_by_one_line() {
     let failure = || {
@@ -7420,6 +7420,104 @@ fn a_load_by_another_lines_id_makes_that_lines_bioseq() {
         Some(&b"s1 again"[..])
     );
     assert!(!second.unfetchable() && !second.scope_finds_none() && !second.bioseq_load_throws());
+}
+
+// Line RG-KB item 12i-d2 (rows kb12id2_al3_0): NCBI BLAST+ 2.17.0 shows `pir|AB12| other loc`
+// and `AB12 other loc` for the hits `pir|AB12|` and `lcl|AB12` of the sequence
+// `lcl|AB12|gb||AB12 other loc` ^A `pir|AB12 other acc`: each hit's description line is the
+// one of its own Seq-align id, which the subject of the other id does not show. Two ids of one
+// line show the same line (`gb||LOCN` and `gb|AB000001.1|LOCN`, review 3 S1 of line DBID
+// s7wk-a11).
+#[test]
+fn a_hit_of_another_id_is_described_by_the_subject_where_the_line_is_the_same() {
+    let id = |text: &str| {
+        crate::seqid::parse::seq_id_from_text(
+            text.as_bytes(),
+            crate::seqid::accguide::parse_flags::ANY_RAW,
+            &mut |_| {},
+        )
+        .expect("a Seq-id")
+    };
+    let set = DeflineSet {
+        deflines: vec![
+            BlastDefline {
+                title: Some(b"other loc".to_vec()),
+                ids: vec![id("lcl|AB12"), id("gb||AB12")],
+                ..BlastDefline::default()
+            },
+            BlastDefline {
+                title: Some(b"other acc".to_vec()),
+                ids: vec![id("pir|AB12|")],
+                ..BlastDefline::default()
+            },
+        ],
+        utf8: false,
+    };
+    let by_pir = ParsedSubject::of_seq_align_id(set.clone(), Some(&id("pir|AB12|"))).unwrap();
+    assert!(by_pir.describes_hit_of(&id("pir|AB12|"), false));
+    assert!(!by_pir.describes_hit_of(&id("lcl|AB12"), false));
+    let by_local = ParsedSubject::of_seq_align_id(set, Some(&id("lcl|AB12"))).unwrap();
+    assert!(!by_local.describes_hit_of(&id("pir|AB12|"), false));
+    assert!(by_local.describes_hit_of(&id("gb||AB12"), false));
+    let one_line =
+        ParsedSubject::new(one_defline(vec![id("gb||LOCN"), id("gb|AB000001.1|LOCN")])).unwrap();
+    assert!(one_line.describes_hit_of(&id("gb|AB000001.1|LOCN"), false));
+}
+
+// Review 9 (R9-1) of line RG-KB item 12i-d2: blast_formatter reads a query's hits for another
+// description line (`pairwise::refuse_hit_of_another_line`) only where an id found a subject made
+// for another id (`Subjects::found_by_other_ids`, by `is_alignment_id`): that skip holds only
+// where the subject describes every hit of its own id, also where its description is the
+// `catch`'s (an unfetchable id, an empty handle or a throwing load), with or without the GI.
+#[test]
+fn a_subject_describes_each_hit_of_its_own_id_whatever_its_lookup_gives() {
+    let found = ParsedSubject::new(one_defline(vec![gb("AB000011", 1)])).unwrap();
+    // The Seq-align id gi|777, whose line a local id alone decides.
+    let unfetchable = lines(vec![
+        vec![ParsedSeqId::Local(ObjectId::Id(777))],
+        vec![ParsedSeqId::Gi(777)],
+    ]);
+    assert!(unfetchable.unfetchable());
+    // A pdb chain that the handle changes (`a_pdb_chain_that_the_handle_changes_finds_no_bioseq`)
+    // and the subject that blast_formatter makes of an id that no Bioseq holds (`run_parsed`).
+    let unserved = lines(vec![vec![pdb_id("1AB1", Some(321), None)]]);
+    assert!(unserved.scope_finds_none());
+    let no_bioseq =
+        ParsedSubject::no_bioseq(ParsedSeqId::Local(ObjectId::Str(b"nowhere".to_vec())));
+    assert!(no_bioseq.scope_finds_none());
+    // One line that holds both chains: the Bioseq's build throws (line DBID pfoff-9).
+    let throwing = lines(vec![vec![
+        pdb_id("1AB1", Some(321), None),
+        pdb_id("1AB1", Some(65), None),
+    ]]);
+    assert!(throwing.bioseq_load_throws());
+    let another = ParsedSeqId::Local(ObjectId::Str(b"another".to_vec()));
+    for (state, subject, thrown) in [
+        ("found", &found, false),
+        ("unfetchable", &unfetchable, true),
+        ("scope_finds_none", &unserved, true),
+        ("no_bioseq", &no_bioseq, true),
+        ("load_throws", &throwing, true),
+    ] {
+        // An equal id, not the subject's own value.
+        let own = subject.alignment_id().clone();
+        assert!(subject.is_alignment_id(&own), "{state}");
+        assert!(!subject.is_alignment_id(&another), "{state}");
+        for gi_shown in [false, true] {
+            assert!(
+                subject.describes_hit_of(&own, gi_shown),
+                "{state} {gi_shown}"
+            );
+            // Where the description is the `catch`'s, no other id is described: the state is
+            // the one the compare of the lines reads.
+            if thrown {
+                assert!(
+                    !subject.describes_hit_of(&another, gi_shown),
+                    "{state} {gi_shown}"
+                );
+            }
+        }
+    }
 }
 
 // Review of line RG series D's D-SO-5, H1 and L6: the run's record notes each query batch alone

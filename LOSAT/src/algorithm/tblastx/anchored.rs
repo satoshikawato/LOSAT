@@ -116,6 +116,12 @@ impl ReportSequences for AnchoredSequences<'_> {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1273
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2501-2503
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqdb.cpp:118-130
+    // NCBI draws no subject database mask on a translated row, so there is none to give: a mask
+    // of the database has frame 0 (`eFrameNotSet`), the row a frame of +-1 to +-3, and
+    // `x_OutputSeq` applies a mask only where the two are equal.
     fn subject_masks(&self, _q_idx: usize, _s_idx: u32, _out: &mut Vec<Mask>) {}
 
     fn query_genetic_code(&self) -> Option<DisplayCode> {

@@ -1803,7 +1803,11 @@ fn start_of(program: &str, config: ConfigLoad) -> ApplicationStart {
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:669-674 (cited at
 // `ApplicationStart`) and c++/src/algo/blast/api/blast_aux.cpp:1181-1187 (cited at
 // `replays_to_stderr`). tblastx, rpsblast, makeblastdb and blastdbcmd replay the failed
-// configuration report to the target; blastn, blastp, blastx, tblastn and psiblast to stderr.
+// configuration report to the target; blastn, blastp, blastx, tblastn, psiblast and deltablast
+// to stderr. The configuration is loaded before the arguments are read (ncbiapp.cpp:413-424,
+// cited at `ApplicationStart`), so deltablast's report is that of its configuration file (its
+// `.ini` or the file of `-conffile`), before it reads `-rpsdb` or a database: the start below is
+// what NCBI's deltablast has there.
 #[test]
 fn the_start_writes_where_ncbi_writes() {
     let (a, p) = ("A\n", "P\n");
@@ -1818,7 +1822,14 @@ fn the_start_writes_where_ncbi_writes() {
     assert_eq!(writes_of(&failed, "nowhere"), (s(""), s(""), Some(2)));
     // The programs with a `CBlastAppDiagHandler`: the report to the target, the replay to
     // stderr.
-    for program in ["blastn", "blastp", "blastx", "tblastn", "psiblast"] {
+    for program in [
+        "blastn",
+        "blastp",
+        "blastx",
+        "tblastn",
+        "psiblast",
+        "deltablast",
+    ] {
         let failed = start_of(program, ConfigLoad::Failed(s(p).into_bytes()));
         assert_eq!(writes_of(&failed, "stderr"), (s("P\nP\n"), s(""), Some(2)));
         assert_eq!(writes_of(&failed, "file"), (s(p), s(p), Some(2)));

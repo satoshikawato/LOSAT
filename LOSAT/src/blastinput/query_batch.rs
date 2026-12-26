@@ -827,7 +827,7 @@ pub(crate) struct KeptFind {
     /// The handle of the reported Seq-id (`seqid::relation::query_handle_into`).
     handle: Vec<u8>,
     /// The query found for it: its number in the run's scope.
-    query: usize,
+    pub(crate) query: usize,
 }
 
 /// The records of a query scope before the part that a count adds to (`QueryScope::first`): the

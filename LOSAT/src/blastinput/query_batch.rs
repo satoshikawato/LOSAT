@@ -1728,11 +1728,17 @@ impl RepeatQuery {
         );
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:619-645
     /// `set_up_source` of an earlier record held as its source's `defline` and `believed` ids
     /// (`first`; `None`: it has none), whose whole letters `first_letters` makes, only where they
     /// are read (a record with a defline). The query keeps the Seq-ids of its own record
-    /// (`RecordSource::set_own_ids`), whose best is the id of its Seq-loc
-    /// whatever the scope holds (`FastaRecord::seq_loc_believed`).
+    /// (`RecordSource::set_own_ids`), whose best is the id of its Seq-loc whatever the scope holds
+    /// (`FastaRecord::seq_loc_believed`). The earlier record's ids bring their mark of the Seq-hist
+    /// alignment (`BelievedIds::hist`): the archive writes the earlier record's Bioseq for the
+    /// query, with the alignment of a first word with a range that `-parse_deflines` read as its
+    /// ids (NCBI BLAST+ 2.17.0 `blastn -parse_deflines -outfmt 11` of `>rq:10-40 t` and a later
+    /// `>lcl|Query_1 x`: both Bioseqs of the archive are the first, Seq-hist included; row
+    /// `db.pd.blastn.range.rep.11`, line RG-XT unit U11).
     #[cold]
     #[inline(never)]
     pub(crate) fn set_up_source_of<'l>(
@@ -3421,7 +3427,7 @@ fn query_messages_in_cold(
     seq: &[u8],
     query: usize,
     valid: bool,
-    identity_cbs_reset: bool,
+    identity: Option<crate::report::query_warnings::IdentityReset>,
     empty_database: bool,
 ) -> Vec<String> {
     crate::report::query_warnings::messages_of(
@@ -3429,7 +3435,7 @@ fn query_messages_in_cold(
         crate::report::query_warnings::QueryRead::Protein,
         QueryScopes::repeat(Some(scopes), query),
         valid,
-        identity_cbs_reset,
+        identity,
         empty_database,
     )
 }
@@ -3515,7 +3521,7 @@ impl<'a> QueryScopesFrom<'a> {
         seq: &[u8],
         query: usize,
         valid: bool,
-        identity_cbs_reset: bool,
+        identity: Option<crate::report::query_warnings::IdentityReset>,
         empty_database: bool,
     ) -> Vec<String> {
         if !self.scopes.repeats.is_empty() {
@@ -3524,14 +3530,14 @@ impl<'a> QueryScopesFrom<'a> {
                 seq,
                 self.first + query,
                 valid,
-                identity_cbs_reset,
+                identity,
                 empty_database,
             )
         } else {
             crate::report::query_warnings::query_messages(
                 seq,
                 valid,
-                identity_cbs_reset,
+                identity.is_some(),
                 empty_database,
             )
         }

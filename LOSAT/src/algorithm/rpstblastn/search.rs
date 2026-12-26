@@ -616,8 +616,9 @@ impl TranslatedRpsSearch {
                     .map(|traced| {
                         let mut list = traced.hit_list;
                         if let Some(list) = list.as_mut() {
+                            // (The volume's search left the list with exactly its count,
+                            // `RpsTraceScratch::keep_exact`.)
                             shift_ordinal_ids(list, volumes.starts[index]);
-                            list.hsplist_array.truncate(list.hsplist_count);
                         }
                         list
                     })

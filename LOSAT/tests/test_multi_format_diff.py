@@ -232,9 +232,10 @@ class WebCallTests(unittest.TestCase):
         self.assertEqual(self.classes(alone, self.web(0, [b"a", b"b", b"c", b"d"]))[3], "MULTI-ONLY-WRITE")
 
     def test_one_mode_the_archive_failing_alone_under_parse_deflines_is_a_stop_row(self):
-        # dev has PR #2072's adapter and the example its archive path (RecordFiles::unasked_archive,
-        # archive_records_refusal): the archive 11 is judged as every format, with no note and no count apart
-        # (the pre-#2072 mode of lead ruling G1 is gone, X7-2h-GATE-1MODE).
+        # dev has PR #2072's adapter and the example its archive path (RecordFiles::unasked_archive; its
+        # archive_records_refusal is gone since line RG-XT unit U11 writes a ranged record): the archive 11 is
+        # judged as every format, with no note and no count apart (the pre-#2072 mode of lead ruling G1 is gone,
+        # X7-2h-GATE-1MODE).
         alone = {"6": result(0, b"a"), "7": result(0, b"b"), "11": result(1, b"", stderr=b"range\n"), "0": result(0, b"d")}
         rows = diff.web_rows(self.CASE, "[6*,7,11,0]", self.CALL, alone, self.web(0, [b"a", b"b", b"c", b"d"]))
         self.assertEqual(rows[2][3], "MULTI-ONLY-WRITE")

@@ -456,8 +456,8 @@ fn x_plan_buffers(
     }
     if residues.capacity() < length {
         // Grown in its place where the allocator can (glibc remaps a mapped block), to the length
-        // only. A block freed for a new one would raise glibc's threshold for mapped blocks and
-        // leave its room in the heap.
+        // only. Freeing a mapped block for a new one would raise glibc's threshold, and later
+        // blocks of that size would lie in the heap.
         residues.clear();
         residues.reserve_exact(length);
     }

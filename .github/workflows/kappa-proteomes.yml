@@ -1,4 +1,4 @@
-name: Kappa pilot release
+name: Kappa exact log and single-context builds
 on:
   push:
     branches: ['codex/kappa-proteomes-bc779711']
@@ -13,7 +13,11 @@ env:
 jobs:
   release:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [trial, diag]
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -25,40 +29,27 @@ jobs:
             LOSAT/build
             scripts/kprof
       - run: |
+          set -eu
           mkdir -p out
-          git apply scripts/kprof/pilot.patch
+          git apply --check scripts/kprof/trial.patch
+          git apply scripts/kprof/trial.patch
+          opts=()
+          if [[ "${{ matrix.kind }}" == diag ]]; then
+            git apply scripts/kprof/probe.patch
+            opts+=(--features diagnostics)
+          fi
           rustup toolchain install 1.92.0 --profile minimal --no-self-update
           rustc +1.92.0 -Vv | tee out/rust
-          cargo +1.92.0 build --locked --manifest-path LOSAT/Cargo.toml --release --bin losat
-          cp LOSAT/target/release/losat out/trial
-          find LOSAT/src -type f -exec sha256sum {} + | sort -k2 >out/source.sha256
-          sha256sum out/trial
+          cargo +1.92.0 build --locked --manifest-path LOSAT/Cargo.toml --release --bin losat "${opts[@]}"
+          cp LOSAT/target/release/losat out/${{ matrix.kind }}
+          find LOSAT/src -type f -exec sha256sum {} + | sort -k2 >out/${{ matrix.kind }}.sha256
+          sha256sum out/${{ matrix.kind }}
       - uses: actions/upload-artifact@v4
         with:
-          name: pilot
+          name: k-${{ matrix.kind }}
           path: out
-      - run: |
+      - if: matrix.kind == 'trial'
+        run: |
           echo 'mod glibc_fma_libm;' > LOSAT/src/utils/k_test.rs
           rustc +1.92.0 --edition=2021 -Awarnings -O --test LOSAT/src/utils/k_test.rs -o unit
           ./unit logarithms_preserve_bits
-          python3 scripts/kprof/proteomes.py --out inputs --download --fasta LOSAT/tests/fasta
-          mkdir -p tune
-          out/trial makeblastdb -dbtype prot -in LOSAT/tests/fasta/AP027131.faa -out db
-          gcc -shared -fPIC -O2 scripts/kprof/pc.c -o pc.so -ldl
-          for mode in off A B C AB ABC; do
-            unset LOSAT_X_KPREF LOSAT_X_KLOG LOSAT_X_KMEM
-            if [[ $mode == *A* ]]; then export LOSAT_X_KPREF=1; fi
-            if [[ $mode == *B* ]]; then export LOSAT_X_KLOG=1; fi
-            if [[ $mode == *C* ]]; then export LOSAT_X_KMEM=1; fi
-            args=(-query LOSAT/tests/fasta/AP027078.faa -db db -num_threads 4 -outfmt 6)
-            LOSAT_TIMING=1 out/trial blastp "${args[@]}" -out tune/$mode.tsv 2>tune/$mode.log
-            LD_PRELOAD=$PWD/pc.so out/trial blastp "${args[@]}" -out test
-            python3 scripts/kprof/sym.py out/trial >tune/$mode.pc
-            head -10 tune/$mode.pc
-            cmp test tune/off.tsv
-            cmp test tune/$mode.tsv
-          done
-      - uses: actions/upload-artifact@v4
-        with:
-          name: pilot-profile
-          path: tune

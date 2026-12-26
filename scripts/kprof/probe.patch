@@ -1,0 +1,1033 @@
+diff --git a/LOSAT/src/algorithm/blastp/blast_engine.rs b/LOSAT/src/algorithm/blastp/blast_engine.rs
+index e54cf169f8878f486a683debb9e294357827dd8b..ed53e26cabeffac243c15ef061d4e57a886b03bb 100644
+--- a/LOSAT/src/algorithm/blastp/blast_engine.rs
++++ b/LOSAT/src/algorithm/blastp/blast_engine.rs
+@@ -13339,6 +13339,9 @@ fn search_call<'a>(
+         _ => 0,
+     };
+     let timing_enabled = blastp_timing_env_enabled();
++    if timing_enabled && prelim.is_none() {
++        crate::utils::kdiag::start();
++    }
+     let kappa_range_counters_enabled = blastp_kappa_range_counters_env_enabled();
+     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1633-1705
+     reset_blastp_kappa_range_counters(kappa_range_counters_enabled);
+@@ -13437,6 +13440,7 @@ fn search_call<'a>(
+     // Diagnostic (LOSAT_TIMING): the same interval for the common line (utils/xtiming.rs): the
+     // lookup table and the query contexts. No NCBI counterpart.
+     crate::utils::xtiming::add(crate::utils::xtiming::Phase::BuildLookup, lookup_start);
++    crate::utils::kdiag::phase("after_lookup");
+     // Diagnostic (LOSAT_TIMING): the search, from here to the end of the final traceback, for the
+     // common line (utils/xtiming.rs); a query chunk's search (`search_split_query_batches`)
+     // marks its own. No NCBI counterpart.
+@@ -13733,6 +13737,7 @@ fn search_call<'a>(
+         };
+         eprintln!("[TABLE] q={} span={span} bits={bits} lut_bytes={bytes} diag={} prebuilt={deadline_prebuilt} next={} threshold={} window={} word={} kind={kind}",query_ids.len(),diag_mask+1,x_ahead.x_starts_next(),args.threshold,window,word_size);
+     }
++    crate::utils::kdiag::phase("before_prelim");
+     let prelim_run::PrelimOutcome {
+         rps_gapped_k,
+         rps_multi_volume,
+@@ -13783,6 +13788,7 @@ fn search_call<'a>(
+     if let Some(filter) = prelim_filter.take() {
+         filter.finish(&mut x_compact_hit_lists);
+     }
++    crate::utils::kdiag::phase("after_prelim");
+     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:268-271
+     // A query chunk's preliminary stage ends here, before its stream is closed: its hit
+     // lists merge into the batch's (`search_split_query_batches`).
+@@ -13850,6 +13856,28 @@ fn search_call<'a>(
+         &mut x_compact_hit_lists,
+         timing.as_deref(),
+     );
++    fn k_snapshot<H>(name: &str, lists: &[Option<BlastpHitList<H>>]) {
++        let (mut pairs, mut hsps, mut cap, mut bytes) =
++            (0usize, 0usize, 0usize, std::mem::size_of_val(lists));
++        for list in lists.iter().flatten() {
++            pairs += list.hsplist_array.len();
++            bytes += crate::utils::kdiag::bytes(&list.hsplist_array);
++            for h in &list.hsplist_array {
++                hsps += h.hsps.len();
++                cap += h.hsps.capacity();
++                bytes += crate::utils::kdiag::bytes(&h.hsps);
++            }
++        }
++        eprintln!(
++            "[KLIST] stage={name} queries={} pairs={pairs} hsp={hsps} hsp_cap={cap} vec_B={bytes}",
++            lists.len()
++        );
++    }
++    if timing_enabled {
++        k_snapshot("pre_full", &preliminary_hit_lists);
++        k_snapshot("pre_compact", &x_compact_hit_lists);
++        crate::utils::kdiag::phase("before_drop");
++    }
+ 
+     // A database: the sequences of the preliminary hit lists are read now, by ordinal id,
+     // and stand for the subject set in the redo; the hit lists name them by their rank
+@@ -13930,6 +13958,7 @@ fn search_call<'a>(
+     // split, the call's table went before the chunks and the last chunk's goes to that build).
+     let lookup =
+         lookup.and_then(|lookup| x_lookup_after_prelim(lookup, blastp_parallel_pool, &x_ahead));
++    crate::utils::kdiag::phase("redo_start");
+     let kappa_redo_start = blastp_timing_start(timing_enabled);
+     let fetch_notes = database::FetchNotes::new(
+         listed_subjects.as_ref(),
+@@ -14021,6 +14050,7 @@ fn search_call<'a>(
+     };
+     // The plan chooses the redo's path (`redo_run::RedoPath`), expands the compact lists that
+     // the path reads expanded, and redoes the matches (`redo_run::run_redo`).
++    crate::utils::kdiag::phase("run_redo");
+     redo_run::run_redo(
+         &redo,
+         &mut preliminary_hit_lists,
+@@ -14029,6 +14059,7 @@ fn search_call<'a>(
+         &mut x_prelim_freed,
+     )?;
+ 
++    crate::utils::kdiag::phase("redo_workers_end");
+     if timing_enabled {
+         crate::report::ostream::diag_line!("[TIMING] x_bppfree: freed_lists={x_prelim_freed}");
+         crate::report::ostream::diag_line!(
+@@ -14040,6 +14071,20 @@ fn search_call<'a>(
+             x_ih_pool::x_pooled() - x_pooled_at_start
+         );
+     }
++    if timing_enabled {
++        let mut records = 0usize;
++        let mut cap = 0usize;
++        for h in &redone_matches {
++            records += h.n;
++            for a in [h.array.as_ref(), h.heap_array.as_ref()]
++                .into_iter()
++                .flatten()
++            {
++                cap += crate::utils::kdiag::bytes(a);
++            }
++        }
++        eprintln!("[KHEAP] records={} vec_B={}", records, cap);
++    }
+     fetch_notes.after(&redone_matches, &ordinary_hit_lists, &kappa_query_batches)?;
+     let mut hit_lists =
+         fill_results_from_compo_heaps(args.traceback_hitlist_size(), &mut redone_matches);
+@@ -14054,6 +14099,7 @@ fn search_call<'a>(
+         );
+     }
+ 
++    crate::utils::kdiag::phase("redo_end");
+     let final_traceback_start = blastp_timing_start(timing_enabled);
+     traceback::finish_hit_lists(
+         &args,
+@@ -14062,6 +14108,9 @@ fn search_call<'a>(
+         rps_multi_volume,
+         sorts_results,
+     );
++    if timing_enabled {
++        k_snapshot("post_finish", &hit_lists);
++    }
+     // NCBI's Seq-aligns of the hit lists (`LocalBlastResults2SeqAlign` below): none for a subject
+     // that the seqid list keeps without a definition line (line DBID item lineless; `-ungapped`:
+     // also under a negative list). psiblast's lists are cut to the preliminary size here; the
+@@ -14666,6 +14715,7 @@ fn prefetch_call<'a>(
+     }
+ 
+     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1553-1554
++    crate::utils::kdiag::phase("output_start");
+     let output_format_start = blastp_timing_start(timing_enabled);
+     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:429-467
+     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1450-1452
+@@ -16009,6 +16059,7 @@ fn report_call(
+     // Diagnostic (LOSAT_TIMING): the same interval for the common line (utils/xtiming.rs): the
+     // formatting and writing of every report, after the search. No NCBI counterpart.
+     crate::utils::xtiming::add(crate::utils::xtiming::Phase::Output, output_format_start);
++    crate::utils::kdiag::phase("output_end");
+     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-276
+     // NCBI read the batch (its reader messages) and wrote its search strategy request (NCBI's
+     // posts of the bytes replaced in it, `write_request_posts`) before the search that throws.
+@@ -16048,6 +16099,7 @@ fn report_call(
+     }
+ 
+     if let Some(timing) = timing.as_ref() {
++        crate::utils::kdiag::finish();
+         print_blastp_timing(timing, t_total);
+     }
+     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1633-1705
+diff --git a/LOSAT/src/algorithm/blastp/blast_engine/prelim_kernel.rs b/LOSAT/src/algorithm/blastp/blast_engine/prelim_kernel.rs
+index de6db066e1dc239eae8c22b162830acad69557bd..80b7517c9fbb0c6b2bcbe40c5c046d7816460eba 100644
+--- a/LOSAT/src/algorithm/blastp/blast_engine/prelim_kernel.rs
++++ b/LOSAT/src/algorithm/blastp/blast_engine/prelim_kernel.rs
+@@ -895,6 +895,8 @@ impl BlastpPrelimKernel<'_> {
+                 scan_ungapped_start,
+             );
+         }
++        crate::utils::kdiag::put(30, init_hsps.len());
++        crate::utils::kdiag::put(57, crate::utils::kdiag::bytes(&init_hsps));
+         // The gapped half (`gapped_subject`): from the order of the ungapped hits to the subject's HSP
+         // lists in `subject_result`, with the subject's letters and word cutoffs made above. An
+         // ungapped search (`-ungapped`) takes `ungapped_subject` instead: its HSPs are the ungapped
+diff --git a/LOSAT/src/algorithm/blastp/blast_engine/redo_run.rs b/LOSAT/src/algorithm/blastp/blast_engine/redo_run.rs
+index 6c99aef071e7c5e3a81e95e155c104a16294eb3b..1f1929306d685655f6da8122ea2e95430a928afe 100644
+--- a/LOSAT/src/algorithm/blastp/blast_engine/redo_run.rs
++++ b/LOSAT/src/algorithm/blastp/blast_engine/redo_run.rs
+@@ -275,6 +275,7 @@ pub(super) struct RedoInputs<'a, P> {
+ /// with matches) or the one-thread loop (`one_thread_redo`), the only path of a build without
+ /// threads. NCBI has one loop over the matches, which its threads split
+ /// (`plan_redo_and_expand_lists`).
++#[derive(Debug)]
+ pub(super) enum RedoPath {
+     #[cfg(all(
+         feature = "parallel",
+@@ -543,7 +544,14 @@ pub(super) fn run_redo<P>(
+ where
+     P: Fn(usize) -> Result<BlastRedoAlignParams> + Sync,
+ {
+-    match plan_redo_and_expand_lists(redo, preliminary_hit_lists, x_compact_hit_lists) {
++    let plan = plan_redo_and_expand_lists(redo, preliminary_hit_lists, x_compact_hit_lists);
++    if crate::utils::xtiming::on() {
++        eprintln!(
++            "[KPATH] {:?} win_expand={} ordinary_traceback={}",
++            plan, redo.x_win_expand, redo.ordinary_traceback
++        );
++    }
++    match plan {
+         #[cfg(all(
+             feature = "parallel",
+             any(not(target_arch = "wasm32"), feature = "wasm-threads")
+diff --git a/LOSAT/src/algorithm/blastp/gapalign.rs b/LOSAT/src/algorithm/blastp/gapalign.rs
+index 84589b8177ca277f9e9d697851cf2c400d149978..40af9334fbb848090c2f569664a4b7e24438d8bb 100644
+--- a/LOSAT/src/algorithm/blastp/gapalign.rs
++++ b/LOSAT/src/algorithm/blastp/gapalign.rs
+@@ -227,6 +227,14 @@ pub(crate) struct GapAlignScratch {
+ }
+ 
+ impl GapAlignScratch {
++    pub(crate) fn kd_mem(&self) -> usize {
++        crate::utils::kdiag::bytes(&self.dp_mem)
++            + crate::utils::kdiag::bytes(&self.trace_rows)
++            + self.trace_rows.iter().map(Vec::capacity).sum::<usize>()
++            + crate::utils::kdiag::bytes(&self.trace_ops_reversed)
++            + crate::utils::kdiag::bytes(&self.trace_offsets)
++            + self.fast.kd_mem()
++    }
+     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:313-319
+     pub(crate) fn new() -> Self {
+         let dp_mem_alloc = 1000usize;
+@@ -1546,6 +1554,7 @@ fn align_ex_protein(
+         });
+         // the chunks of the traceback rows past the scratch's own go back to the pool (`ops` holds
+         // the script; `XTrace`)
++        crate::utils::kdiag::put(50, scratch.kd_mem() + std::mem::size_of_val(scratch));
+         scratch.fast.x_trace_release();
+         if let Some(r) = fast {
+             let ops: Vec<GapEditOp> = scratch
+diff --git a/LOSAT/src/algorithm/blastp/hsp.rs b/LOSAT/src/algorithm/blastp/hsp.rs
+index 49565c415776e04f3530741aa4295b043b278906..c59c4cd7f584444a9ccc44769c270cc1a4ff537d 100644
+--- a/LOSAT/src/algorithm/blastp/hsp.rs
++++ b/LOSAT/src/algorithm/blastp/hsp.rs
+@@ -980,6 +980,7 @@ impl BlastCompoHeap {
+         score: i32,
+         subject_index: u32,
+     ) {
++        let _kt22 = crate::utils::kdiag::t(22);
+         if self.array.is_some() && self.n >= self.heap_threshold {
+             self.convert_to_heap();
+         }
+@@ -1115,6 +1116,7 @@ pub(crate) fn fill_results_from_compo_heaps(
+     hitlist_size: usize,
+     heaps: &mut [BlastCompoHeap],
+ ) -> Vec<Option<BlastpHitList>> {
++    let _kt23 = crate::utils::kdiag::t(23);
+     let mut hit_lists: Vec<Option<BlastpHitList>> = heaps
+         .iter()
+         .map(|_| Some(BlastpHitList::new(hitlist_size)))
+diff --git a/LOSAT/src/algorithm/blastp/kappa.rs b/LOSAT/src/algorithm/blastp/kappa.rs
+index b35ef45019cde16bcedbce2b3068b626298ce73a..001c0713e606100a3c2c4b40d1895fb0959deb34 100644
+--- a/LOSAT/src/algorithm/blastp/kappa.rs
++++ b/LOSAT/src/algorithm/blastp/kappa.rs
+@@ -398,18 +398,46 @@ impl XSharedSubjectRanges {
+         &self,
+         key: &(i32, i32, i32),
+     ) -> std::sync::MutexGuard<'_, HashMap<(i32, i32, i32), CachedSubjectRangeData>> {
++        let _kt10 = crate::utils::kdiag::t(10);
+         let shard = &self.shards[key.0 as u32 as usize % self.shards.len()];
+         // Nothing but the map operation runs under the lock.
++        match shard.try_lock() {
++            Ok(guard) => return guard,
++            Err(std::sync::TryLockError::Poisoned(e)) => return e.into_inner(),
++            Err(std::sync::TryLockError::WouldBlock) => crate::utils::kdiag::put(48, 1),
++        }
+         shard
+             .lock()
+             .unwrap_or_else(|poisoned| poisoned.into_inner())
+     }
+ 
++    pub(crate) fn kd_capacity(&self) {
++        let (mut n, mut cap, mut b) = (0usize, 0usize, 0usize);
++        for map in &self.shards {
++            let map = map.lock().unwrap_or_else(|p| p.into_inner());
++            n += map.len();
++            cap += map.capacity();
++            b += map.capacity() * std::mem::size_of::<((i32, i32, i32), CachedSubjectRangeData)>();
++            b += map
++                .values()
++                .map(|v| {
++                    std::mem::size_of_val(&*v.masked)
++                        + v.x_composition
++                            .as_ref()
++                            .map_or(0, |x| std::mem::size_of_val(&**x))
++                })
++                .sum::<usize>();
++        }
++        crate::utils::kdiag::put(54, n);
++        crate::utils::kdiag::put(55, cap);
++        crate::utils::kdiag::put(61, b);
++    }
+     // No NCBI counterpart: memory only (LOSAT_X_BPSEGWIN, `x_bp_seg_win`); it changes
+     // no value NCBI computes.
+     /// Drops every entry and the maps' room. A range looked up afterwards is masked again, into the
+     /// value it had: an entry depends on its key only.
+     pub(crate) fn x_clear(&self) {
++        let _kt41 = crate::utils::kdiag::t(41);
+         for shard in &self.shards {
+             *shard
+                 .lock()
+@@ -472,6 +500,7 @@ impl BlastpKappaSubjectRangeCache {
+         matching_seq: &BlastCompoMatchingSequence<'_>,
+         subject_range: &BlastCompoSequenceRange,
+     ) -> Option<CachedSubjectRangeData> {
++        let _kt8 = crate::utils::kdiag::t(8);
+         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1635-1636
+         // Dispatch point: with a shared store, a cached SEG result is read from it
+         // instead of the per-query map. The stored value is what s_DoSegSequenceData left in the
+@@ -493,6 +522,7 @@ impl BlastpKappaSubjectRangeCache {
+         subject_maybe_biased: bool,
+         x_composition: Option<std::sync::Arc<XSubjectComposition>>,
+     ) {
++        let _kt9 = crate::utils::kdiag::t(9);
+         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1635-1636
+         // Dispatch point: with the switch on, the SEG-masked range is stored in the shared store
+         // instead of the per-query map (same key, same value).
+@@ -557,6 +587,7 @@ fn build_incoming_alignment_list(
+     score_divisor: f64,
+     local: bool,
+ ) -> Option<Box<BlastCompoAlignment>> {
++    let _kt27 = crate::utils::kdiag::t(27);
+     let mut head: Option<Box<BlastCompoAlignment>> = None;
+     let mut tail = &mut head;
+     for (prelim_index, preliminary_hsp) in preliminary_hits.iter().enumerate() {
+@@ -627,6 +658,7 @@ fn redo_preliminary_blastp_hit(
+     }
+ 
+     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1914-1944
++    let _kt18 = crate::utils::kdiag::t(18);
+     let aligned = blast_gapped_alignment_with_traceback_with_scratch(
+         query_data.data(),
+         subject_data.data(),
+@@ -640,6 +672,7 @@ fn redo_preliminary_blastp_hit(
+         gap_scratch,
+         None,
+     )?;
++    drop(_kt18);
+ 
+     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1760-1764,1943-1946
+     // Neither an empty edit script nor fence=true overrides successful status.
+@@ -894,8 +927,10 @@ fn build_query_range_data(
+     orig_query: &BlastCompoSequenceData,
+     query_range: &BlastCompoSequenceRange,
+ ) -> BlastCompoSequenceData {
++    let _kt5 = crate::utils::kdiag::t(5);
+     let query =
+         BlastCompoSequenceData::copy_query_range_with_selenocysteine_fix(orig_query, query_range);
++    crate::utils::kdiag::put(39, query.length.max(0) as usize);
+     record_blastp_kappa_range_counter(
+         &BLASTP_KAPPA_QUERY_RANGE_BYTES_COPIED,
+         query.length.max(0) as usize,
+@@ -908,6 +943,7 @@ fn build_subject_range_data_direct(
+     matching_seq: &BlastCompoMatchingSequence<'_>,
+     subject_range: &BlastCompoSequenceRange,
+ ) -> BlastCompoSequenceData {
++    let _kt6 = crate::utils::kdiag::t(6);
+     let begin = usize::try_from(subject_range.begin)
+         .expect("NCBI blast_kappa.c requires non-negative subject_range.begin");
+     let end = usize::try_from(subject_range.end)
+@@ -919,6 +955,7 @@ fn build_subject_range_data_direct(
+     buffer.push(0u8);
+     buffer.extend_from_slice(&matching_seq.data[begin..end]);
+     buffer.push(0u8);
++    crate::utils::kdiag::put(40, subject_len);
+     record_blastp_kappa_range_counter(&BLASTP_KAPPA_SUBJECT_RANGE_BYTES_COPIED, subject_len);
+     BlastCompoSequenceData {
+         buffer,
+@@ -937,6 +974,7 @@ fn range_offset(offset: usize) -> u32 {
+ /// Writes X over the letters `start..end` of the range in `subject` (offsets in the range), as
+ /// `s_DoSegSequenceData` does for a masked interval.
+ fn x_mask_range(subject: &mut BlastCompoSequenceData, start: usize, end: usize) {
++    let _kt46 = crate::utils::kdiag::t(46);
+     let offset = subject.data_offset;
+     subject.buffer[offset + start..offset + end].fill(ncbistdaa::X);
+ }
+@@ -953,6 +991,7 @@ fn build_subject_range_data(
+     params: &BlastRedoAlignParams,
+     mut subject_range_cache: Option<&mut BlastpKappaSubjectRangeCache>,
+ ) -> BlastRedoRangeResult {
++    let _kt7 = crate::utils::kdiag::t(7);
+     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1677-1709
+     let query = build_query_range_data(orig_query, query_range);
+     let mut subject_for_near_identical: Option<BlastCompoSequenceData> = None;
+@@ -1013,7 +1052,9 @@ fn build_subject_range_data(
+             &BLASTP_KAPPA_SUBJECT_SEG_RANGE_BYTES,
+             subject.length.max(0) as usize,
+         );
++        let _kt11 = crate::utils::kdiag::t(11);
+         let intervals = masker.mask_sequence(subject.data());
++        drop(_kt11);
+         subject_maybe_biased = !intervals.is_empty();
+         for interval in &intervals {
+             record_blastp_kappa_range_counter(
+@@ -1153,6 +1194,7 @@ pub(crate) fn build_query_workspace(
+     effective_space: f64,
+     evalue_adjust_context: EvalueAdjustContext,
+ ) -> BlastpKappaQueryWorkspace {
++    let _kt28 = crate::utils::kdiag::t(28);
+     let redo_query_info = BlastCompoQueryInfo {
+         origin: 0,
+         seq: BlastCompoSequenceData::from_ncbistdaa(query),
+@@ -1679,6 +1721,8 @@ where
+         });
+     }
+ 
++    let _kt26 = crate::utils::kdiag::t(26);
++    crate::utils::kdiag::put(31, preliminary_hits.len());
+     let local = local_slot(preliminary_hits, redo_align_params);
+     let incoming_aligns =
+         build_incoming_alignment_list(preliminary_hits, redo_align_params.score_divisor, local);
+@@ -1745,6 +1789,7 @@ where
+     })
+     .expect("blastp query context is non-negative");
+     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3658-3667
++    let _kt21 = crate::utils::kdiag::t(21);
+     let mut hsp_list = distinct_alignments
+         .alignments_by_query
+         .get_mut(query_index)
+@@ -1763,6 +1808,7 @@ where
+             hsps: Vec::new(),
+             best_evalue: i32::MAX as f64,
+         });
++    drop(_kt21);
+ 
+     if let Some(target) = blastp_trace_hsp_target() {
+         if blastp_trace_matches_pair(target, preliminary_hits[0].q_idx, preliminary_hits[0].s_idx) {
+@@ -1792,6 +1838,7 @@ where
+     }
+     let pvalue_for_this_pair = distinct_alignments.pvalue_for_this_pair;
+     let lambda_ratio = distinct_alignments.lambda_ratio;
++    let _kt20 = crate::utils::kdiag::t(20);
+     let (best_score, best_evalue) = evaluate_and_purge(
+         &mut hsp_list,
+         karlin_params,
+@@ -1804,6 +1851,7 @@ where
+         redo_align_params.score_divisor,
+         redo_align_params.do_link_hsps,
+     );
++    drop(_kt20);
+     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3687
+     // The best alignment is kept when its e-value is at most `-evalue`: an `-evalue` that is NaN
+     // (NCBI's option check lets it pass) keeps none here, though the reaping above keeps them all.
+@@ -1892,6 +1940,7 @@ pub(crate) fn x_newton_lanes_prefetch_matches(
+     {
+         return;
+     }
++    let _kt3 = crate::utils::kdiag::t(3);
+     let query_info = &query_workspace.redo_query_info;
+     let mut inputs = Vec::new();
+     let mut shared_q = None;
+@@ -1957,6 +2006,7 @@ pub(crate) fn x_newton_lanes_prefetch_matches(
+             None
+         };
+         let (subject_composition, query_len, subject_len) = if let Some(comp) = cached {
++            crate::utils::kdiag::put(64, 1);
+             record_blastp_kappa_range_event(&BLASTP_KAPPA_SUBJECT_SEG_CACHE_HITS);
+             (comp.0.clone(), query_info.seq.length, matching_seq.length)
+         } else {
+@@ -1972,6 +2022,9 @@ pub(crate) fn x_newton_lanes_prefetch_matches(
+                 redo_align_params,
+                 Some(&mut *subject_range_cache),
+             );
++            let _k_live = crate::utils::kdiag::live(
++                range.query.buffer.capacity() + range.subject.buffer.capacity(),
++            );
+             let subject_composition = x_whole_subject_composition(&range);
+             (
+                 subject_composition,
+diff --git a/LOSAT/src/algorithm/blastp/x_prelim_compact.rs b/LOSAT/src/algorithm/blastp/x_prelim_compact.rs
+index 1f38848a5f9dbdd689c9029ab0bf0a7e5f9dfe02..f7cec713d4dff0d9b2f3f02579444c57074494b7 100644
+--- a/LOSAT/src/algorithm/blastp/x_prelim_compact.rs
++++ b/LOSAT/src/algorithm/blastp/x_prelim_compact.rs
+@@ -148,6 +148,7 @@ impl HitListHsp for XPrelimHsp {
+ // list order, the HSPs `blastp_hsp_from_preliminary` makes).
+ /// The `BlastpHitList` of full HSPs the redo reads for this list.
+ pub(crate) fn x_expand_hit_list(list: BlastpHitList<XPrelimHsp>) -> BlastpHitList {
++    let _kt43 = crate::utils::kdiag::t(43);
+     X_EXPANDED_LISTS.fetch_add(1, Ordering::Relaxed);
+     let BlastpHitList {
+         hsplist_count,
+diff --git a/LOSAT/src/algorithm/blastp/x_redo_par.rs b/LOSAT/src/algorithm/blastp/x_redo_par.rs
+index 7e99fa96d0f8e21c9639baffe937402d97a656ca..cf830765e204be14951fdcae3c4fa28dbea822c7 100644
+--- a/LOSAT/src/algorithm/blastp/x_redo_par.rs
++++ b/LOSAT/src/algorithm/blastp/x_redo_par.rs
+@@ -331,6 +331,8 @@ struct XScratch {
+ impl XScratch {
+     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3329-3334
+     fn new(range_cache: BlastpKappaSubjectRangeCache, matrix: ScoringMatrix) -> Self {
++        let _kt29 = crate::utils::kdiag::t(29);
++        crate::utils::kdiag::put(47, std::mem::size_of::<XScratch>());
+         let mut scratch = Self {
+             composition_workspace: BlastCompositionWorkspace::new_blosum62(),
+             gap_scratch: GapAlignScratch::new(),
+@@ -1283,16 +1285,21 @@ where
+     // One job's results in match order, with one set of scratch; both ways of running the jobs
+     // below call it.
+     let run_job = |scratch: &mut XScratch, job: &Range<usize>| -> XWindowResults {
++        let _kt0 = crate::utils::kdiag::t(0);
+         let job_matches = &window.matches[job.clone()];
+         let job_ended = &window.ended[job.clone()];
+         if job_ended.iter().all(|&ended| ended) {
+             return job_ended.iter().map(|_| None).collect();
+         }
++        crate::utils::kdiag::put(42, 1);
+         let q_idx = job_matches[0].q_idx;
++        let _kt1 = crate::utils::kdiag::t(1);
+         let query_workspace =
+             workspaces[q_idx - queries.start].get_or_init(|| x_query_workspace(search, q_idx));
++        drop(_kt1);
+         // The parameters of the one-thread loop for this query, used for the job's matches one
+         // after another as that loop uses them for all of the query's.
++        let _kt2 = crate::utils::kdiag::t(2);
+         let redo_align_params = match (search.build_redo_align_params)(q_idx) {
+             Ok(params) => params,
+             Err(error) => {
+@@ -1302,6 +1309,7 @@ where
+                     .collect();
+             }
+         };
++        drop(_kt2);
+         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3525-3529
+         // No NCBI counterpart: the Newton lanes solve the first Newton problems of the job's
+         // matches, four per vector (kappa::x_newton_lanes_prefetch_matches); a result is used
+@@ -1335,7 +1343,7 @@ where
+         } else {
+             0
+         };
+-        job_matches
++        let kd_results: XWindowResults = job_matches
+             .iter()
+             .zip(job_ended)
+             .enumerate()
+@@ -1373,7 +1381,14 @@ where
+                     )
+                 })
+             })
+-            .collect()
++            .collect();
++        crate::utils::kdiag::put(
++            62,
++            std::mem::size_of_val(scratch)
++                + scratch.gap_scratch.kd_mem()
++                + crate::utils::kdiag::bytes(&scratch.hits),
++        );
++        kd_results
+     };
+     let new_scratch = || {
+         XScratch::new(
+@@ -1387,7 +1402,9 @@ where
+         acts
+     };
+     let per_job: Vec<XWindowResults> = if lpt {
++        let _kt24 = crate::utils::kdiag::t(24);
+         let order = x_lpt_order(&x_job_costs(search, lists, window));
++        drop(_kt24);
+         x_compute_window_lpt(
+             search.pool,
+             search.threads.min(window.jobs.len()),
+@@ -1406,6 +1423,16 @@ where
+                 .collect()
+         })
+     };
++    let mut qb = crate::utils::kdiag::bytes(&workspaces);
++    for w in workspaces.iter().filter_map(|w| w.get()) {
++        let q = &w.redo_query_info;
++        let mb = crate::utils::kdiag::bytes(&q.seq.buffer)
++            + q.words.as_ref().map_or(0, crate::utils::kdiag::bytes);
++        crate::utils::kdiag::put(59, mb);
++        qb += mb;
++    }
++    crate::utils::kdiag::put(63, qb);
++    let _kt25 = crate::utils::kdiag::t(25);
+     (per_job.into_iter().flatten().collect(), lpt)
+ }
+ 
+@@ -1852,7 +1879,9 @@ fn x_redo_windows<const SW: bool>(
+             let par_start = timing.then(Instant::now);
+             // The carried results hold the states that the continuations resume from.
+             let carried = carry.as_ref().map_or(&[][..], |carry| &carry.results[..]);
++            let _kt44 = crate::utils::kdiag::t(44);
+             let mut results = compute(lists, heaps, &window, carried);
++            drop(_kt44);
+             if let Some(par_start) = par_start {
+                 counts.par_s += par_start.elapsed().as_secs_f64();
+             }
+@@ -1873,7 +1902,25 @@ fn x_redo_windows<const SW: bool>(
+                     }
+                 }
+             }
++            let mut pending = crate::utils::kdiag::bytes(&results);
++            let mut num = 0usize;
++            for res in results.iter().flatten() {
++                if let Ok(p) = &res.result {
++                    if let Some(list) = &p.hsp_list {
++                        pending += crate::utils::kdiag::bytes(&list.hsps);
++                        num += list.hsps.len();
++                        for h in &list.hsps {
++                            pending += h.gap_info.as_ref().map_or(0, crate::utils::kdiag::bytes);
++                        }
++                    }
++                }
++            }
++            crate::utils::kdiag::put(52, pending);
++            crate::utils::kdiag::put(53, results.len());
++            crate::utils::kdiag::put(58, num);
++            crate::utils::kdiag::at_window();
+             let replay_start = timing.then(Instant::now);
++            let _kt45 = crate::utils::kdiag::t(45);
+             let replayed = match x_replay::<SW>(
+                 &window.matches,
+                 results,
+@@ -1887,6 +1934,7 @@ fn x_redo_windows<const SW: bool>(
+                 Ok(replayed) => replayed,
+                 Err(error) => return Err(x_timing_at_error(timing, &counts, error)),
+             };
++            drop(_kt45);
+             counts.skipped += replayed.skipped;
+             counts.wasted += replayed.wasted;
+             if SW {
+@@ -2018,6 +2066,7 @@ where
+         &mut |lists, heaps, window, carried| {
+             let (results, lpt_ran) =
+                 x_compute_window::<P, SW>(search, lists, heaps, window, carried, &shared, lpt);
++            shared.kd_capacity();
+             if seg_win.is_some_and(|min| shared.x_len() >= min) {
+                 shared.x_clear();
+                 seg_emptied = true;
+diff --git a/LOSAT/src/algorithm/blastp/x_redo_subjects.rs b/LOSAT/src/algorithm/blastp/x_redo_subjects.rs
+index 87cd43f61c60de32ffafb98e6571aa6a83e82778..772591b27f9ae1267fdc88a2a4bc1b3bc35e065d 100644
+--- a/LOSAT/src/algorithm/blastp/x_redo_subjects.rs
++++ b/LOSAT/src/algorithm/blastp/x_redo_subjects.rs
+@@ -150,6 +150,7 @@ impl<'a> XRedoSubjects<'a> {
+     /// The subject `s_idx` (which the subjects hold).
+     #[inline]
+     pub(crate) fn read(&self, s_idx: u32) -> Result<XRedoSubject<'a>> {
++        let _kt4 = crate::utils::kdiag::t(4);
+         match self {
+             Self::Encoded(subjects) => {
+                 let subject = &subjects[s_idx as usize];
+diff --git a/LOSAT/src/core/composition_adjustment/adjust_scores.rs b/LOSAT/src/core/composition_adjustment/adjust_scores.rs
+index 76eea08819975f13947b33747c2c035143fba908..c6cbf64fc39369e511cbd535c4539437711d8b36 100644
+--- a/LOSAT/src/core/composition_adjustment/adjust_scores.rs
++++ b/LOSAT/src/core/composition_adjustment/adjust_scores.rs
+@@ -818,6 +818,7 @@ pub(crate) fn blast_get_composition_range(
+ 
+ // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1161-1199
+ pub fn read_aa_composition(sequence: &[u8]) -> BlastAminoAcidComposition {
++    let _kt12 = crate::utils::kdiag::t(12);
+     let mut composition = BlastAminoAcidComposition::empty();
+     for &residue in sequence {
+         let residue_index = residue as usize;
+@@ -2242,6 +2243,7 @@ pub(crate) fn blast_adjust_scores(
+     workspace: &mut BlastCompositionWorkspace,
+     calc_lambda: fn(&[f64], i32, i32, f64) -> Result<f64>,
+ ) -> Result<Option<BlastAdjustScoresResult>> {
++    let _kt15 = crate::utils::kdiag::t(15);
+     // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1433-1444
+     if query_composition.num_true_amino_acids == 0 || subject_composition.num_true_amino_acids == 0
+     {
+@@ -2352,6 +2354,7 @@ pub(crate) fn x_newton_input(
+     workspace: &BlastCompositionWorkspace,
+     shared_q: &mut Option<super::x_newton_lanes::NewtonQ>,
+ ) -> Option<super::x_newton_lanes::NewtonInput> {
++    let _kt13 = crate::utils::kdiag::t(13);
+     if query_composition.num_true_amino_acids == 0 || subject_composition.num_true_amino_acids == 0
+     {
+         return None;
+diff --git a/LOSAT/src/core/composition_adjustment/redo_alignment.rs b/LOSAT/src/core/composition_adjustment/redo_alignment.rs
+index d03d654e745957d81bbc9fb69a224902b523a021..a3f84a14e02ba035285068ef1d5271173607e723 100644
+--- a/LOSAT/src/core/composition_adjustment/redo_alignment.rs
++++ b/LOSAT/src/core/composition_adjustment/redo_alignment.rs
+@@ -1077,6 +1077,7 @@ pub(crate) fn windows_from_protein_aligns(
+     query_info: &BlastCompoQueryInfo,
+     sequence_length: i32,
+ ) -> Result<Vec<WindowInfo>> {
++    let _kt16 = crate::utils::kdiag::t(16);
+     let hspcnt = distinct_alignments_length(alignments);
+     if hspcnt == 0 {
+         return Ok(Vec::new());
+@@ -1096,6 +1097,7 @@ pub(crate) fn windows_from_protein_aligns(
+         .unwrap_or_default();
+ 
+     let mut windows: Vec<Option<WindowInfo>> = vec![None; query_count as usize];
++    crate::utils::kdiag::put(32, windows.len());
+     let mut align = alignments.as_deref();
+     while let Some(current) = align {
+         let query_index = usize::try_from(current.query_index).unwrap_or_default();
+@@ -1126,6 +1128,10 @@ pub(crate) fn windows_from_protein_aligns(
+     }
+ 
+     let mut packed = Vec::with_capacity(query_count as usize);
++    let kb = crate::utils::kdiag::bytes(&windows)
++        + query_count as usize * std::mem::size_of::<WindowInfo>();
++    crate::utils::kdiag::put(33, kb);
++    crate::utils::kdiag::put(56, kb);
+     for mut window in windows.into_iter().flatten() {
+         // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:815-820
+         alignments_rev(&mut window.align);
+@@ -1138,6 +1144,7 @@ pub(crate) fn windows_from_protein_aligns(
+     }
+ 
+     packed.sort_unstable_by(subject_compare_windows);
++    crate::utils::kdiag::put(34, packed.len());
+     Ok(packed)
+ }
+ 
+@@ -2126,12 +2133,15 @@ pub(crate) fn blast_redo_one_match_with_workspace_queries_and_matrix<'seq>(
+             &query_infos[0]
+         };
+         if alignments_by_query.len() <= query_index {
++            let _kt17 = crate::utils::kdiag::t(17);
+             alignments_by_query.resize_with(query_index + 1, || None);
++            crate::utils::kdiag::put(35, alignments_by_query.len());
+         }
+         let Some(window_align_head) = window.align.as_deref() else {
+             continue;
+         };
+         let mut range_result: Option<BlastRedoRangeResult> = None;
++        let mut _k_live: Option<crate::utils::kdiag::Live> = None;
+         let mut old_near_identical = false;
+         let mut subject_maybe_biased = true;
+         let mut hsp_index = 0usize;
+@@ -2155,6 +2165,7 @@ pub(crate) fn blast_redo_one_match_with_workspace_queries_and_matrix<'seq>(
+                 // The previous range of this window is released before the next one is read, so
+                 // the two copies of the window's sequences are never held together.
+                 drop(range_result.take());
++                drop(_k_live.take());
+                 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1188-1210
+                 // No NCBI counterpart: the result of this call made ahead (same window, HSP index,
+                 // near-identical status and bias flag) is used. It does not change any value NCBI
+@@ -2187,6 +2198,9 @@ pub(crate) fn blast_redo_one_match_with_workspace_queries_and_matrix<'seq>(
+                         params,
+                     )?
+                 };
++                _k_live = Some(crate::utils::kdiag::live(
++                    next_range.query.buffer.capacity() + next_range.subject.buffer.capacity(),
++                ));
+                 subject_maybe_biased = next_range.subject_maybe_biased;
+                 range_result = Some(next_range);
+             }
+diff --git a/LOSAT/src/core/composition_adjustment/x_newton_lanes.rs b/LOSAT/src/core/composition_adjustment/x_newton_lanes.rs
+index a5a969b178cc4f794ecb80b4653083d9fe3c6646..609213f359152f5c024a8fb29cef732d67ec0137 100644
+--- a/LOSAT/src/core/composition_adjustment/x_newton_lanes.rs
++++ b/LOSAT/src/core/composition_adjustment/x_newton_lanes.rs
+@@ -1230,6 +1230,8 @@ thread_local! {
+ // for `take`; it does not change any value NCBI computes.
+ /// Solves `inputs` and keeps the results for this thread's calls.
+ pub(crate) fn prefetch(inputs: Vec<NewtonInput>) {
++    let _kt14 = crate::utils::kdiag::t(14);
++    crate::utils::kdiag::put(36, inputs.len());
+     // Dispatch point (LOSAT_X_NEWTONDROP, in the strict set; `=0` keeps the results not taken;
+     // LOSAT_X_NEWTONBATCH, in the strict set; `=0` stores the results one by one).
+     x_prefetch(inputs, x_newton_drop(), x_newton_batch());
+@@ -1391,6 +1393,7 @@ pub(crate) fn take(
+     relative_entropy: f64,
+ ) -> Option<i32> {
+     if let Some(status) = x_take_batch(x, q, row, col, relative_entropy) {
++        crate::utils::kdiag::put(37, 1);
+         HITS.fetch_add(1, Ordering::Relaxed);
+         return Some(status);
+     }
+@@ -1406,10 +1409,12 @@ pub(crate) fn take(
+             Some(position) => {
+                 let entry = store.remove(position).expect("stored entry");
+                 x.copy_from_slice(&entry.x);
++                crate::utils::kdiag::put(37, 1);
+                 HITS.fetch_add(1, Ordering::Relaxed);
+                 Some(entry.status)
+             }
+             None => {
++                crate::utils::kdiag::put(38, 1);
+                 MISSES.fetch_add(1, Ordering::Relaxed);
+                 None
+             }
+diff --git a/LOSAT/src/utils/kdiag.rs b/LOSAT/src/utils/kdiag.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..06027091bfbf1659a2de01eb49951155a105bd56
+--- /dev/null
++++ b/LOSAT/src/utils/kdiag.rs
+@@ -0,0 +1,197 @@
++//! No NCBI counterpart. Diagnostic binary only, one serial CLI, Linux.
++//! Measurements are inclusive and nested. This module changes no search decision.
++use std::sync::atomic::{AtomicU64 as A, AtomicUsize, Ordering::Relaxed};
++use std::time::{Instant, SystemTime, UNIX_EPOCH};
++const N: usize = 66;
++const W: usize = 64;
++static WORKERS: AtomicUsize = AtomicUsize::new(0);
++thread_local! {static IDX:usize=WORKERS.fetch_add(1,Relaxed).min(W-1);}
++static TIMES: [[A; N]; W] = [const { [const { A::new(0) }; N] }; W];
++static CALLS: [[A; N]; W] = [const { [const { A::new(0) }; N] }; W];
++static BATCH: A = A::new(0);
++static WINDOW: A = A::new(0);
++static LIVE: A = A::new(0);
++static PEAK: A = A::new(0);
++static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
++const KEYS: &[&str] = &[
++    "job",
++    "query_once_incl_wait",
++    "params",
++    "prefetch",
++    "read",
++    "copy_q",
++    "copy_s",
++    "get_range",
++    "cache_get",
++    "cache_insert",
++    "lock",
++    "seg",
++    "composition",
++    "newton_input",
++    "newton_prefetch",
++    "matrix",
++    "windows",
++    "result_slots",
++    "dp_trace",
++    "simd_walk",
++    "eval_purge",
++    "make_hsp_sort",
++    "heap_insert",
++    "drain_sort",
++    "job_order",
++    "collect_order",
++    "redo_match",
++    "incoming",
++    "make_query",
++    "scratch_init",
++    "init_hsp",
++    "in_hsp",
++    "win_slots",
++    "win_slots_bytes",
++    "packed_windows",
++    "align_slots",
++    "newton_inputs",
++    "newton_hit",
++    "newton_miss",
++    "query_bytes",
++    "subject_bytes",
++    "cache_clear",
++    "jobs_not_ended",
++    "expanded",
++    "parallel",
++    "replay",
++    "mask_write",
++    "scratch_struct_bytes",
++    "lock_busy",
++    "log_slice",
++    "max_scratch_B",
++    "max_trace_B",
++    "max_pending_B",
++    "max_pending_n",
++    "max_seg_n",
++    "max_seg_cap",
++    "max_wins_B",
++    "max_init_B",
++    "max_queue_hsp",
++    "max_query_B",
++    "max_active_range_B",
++    "max_seg_B",
++    "max_scratch_keep_B",
++    "max_query_array_B",
++    "kpref_hit",
++    "klog_values",
++];
++#[inline]
++fn metric(i: usize, v: u64) {
++    IDX.with(|&j| {
++        let a = &TIMES[j][i];
++        let b = &CALLS[j][i];
++        let old = a.load(Relaxed);
++        a.store(
++            if (50..64).contains(&i) {
++                old.max(v)
++            } else {
++                old + v
++            },
++            Relaxed,
++        );
++        b.store(b.load(Relaxed) + 1, Relaxed);
++    });
++}
++#[inline]
++pub(crate) fn put(i: usize, n: usize) {
++    metric(i, n as u64)
++}
++pub(crate) struct Timer(usize, Instant);
++#[inline]
++pub(crate) fn t(i: usize) -> Timer {
++    Timer(i, Instant::now())
++}
++impl Drop for Timer {
++    fn drop(&mut self) {
++        metric(self.0, self.1.elapsed().as_nanos() as u64);
++    }
++}
++pub(crate) struct Live(u64);
++pub(crate) fn live(n: usize) -> Live {
++    let b = n as u64;
++    let total = LIVE.fetch_add(b, Relaxed) + b;
++    PEAK.fetch_max(total, Relaxed);
++    put(60, n);
++    Live(b)
++}
++impl Drop for Live {
++    fn drop(&mut self) {
++        LIVE.fetch_sub(self.0, Relaxed);
++    }
++}
++pub(crate) fn bytes<T>(v: &Vec<T>) -> usize {
++    v.capacity() * std::mem::size_of::<T>()
++}
++pub(crate) fn phase(label: &str) {
++    if !super::xtiming::on() {
++        return;
++    }
++    let elapsed = START.get_or_init(Instant::now).elapsed().as_nanos();
++    let stamp = SystemTime::now()
++        .duration_since(UNIX_EPOCH)
++        .unwrap_or_default()
++        .as_nanos();
++    let data = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
++    let kib = |k: &str| {
++        data.lines()
++            .find_map(|s| s.strip_prefix(k))
++            .and_then(|s| s.split_whitespace().next())
++            .unwrap_or("NA")
++    };
++    eprintln!("[KPH] batch={} phase={} win={} ns={} unix_ns={} rss_kib={} anon_kib={} hwm_kib={} file_kib={}", BATCH.load(Relaxed),label,WINDOW.load(Relaxed),elapsed,stamp,kib("VmRSS:"),kib("RssAnon:"),kib("VmHWM:"),kib("RssFile:"));
++}
++pub(crate) fn at_window() {
++    let w = WINDOW.fetch_add(1, Relaxed) + 1;
++    if w <= 3 || w.is_multiple_of(8) {
++        phase("before_replay");
++    }
++}
++pub(crate) fn start() {
++    BATCH.fetch_add(1, Relaxed);
++    WINDOW.store(0, Relaxed);
++    PEAK.store(0, Relaxed);
++    for j in 0..WORKERS.load(Relaxed).min(W) {
++        for i in 0..N {
++            TIMES[j][i].store(0, Relaxed);
++            CALLS[j][i].store(0, Relaxed);
++        }
++    }
++    phase("begin");
++}
++pub(crate) fn finish() {
++    if !super::xtiming::on() {
++        return;
++    }
++    phase("end");
++    let w = WORKERS.load(Relaxed).min(W);
++    let b = BATCH.load(Relaxed);
++    eprintln!(
++        "[KLIVE] batch={b} peak_range_B={} left_B={}",
++        PEAK.load(Relaxed),
++        LIVE.load(Relaxed)
++    );
++    for (i, k) in KEYS.iter().enumerate() {
++        let vals = (0..w).map(|j| TIMES[j][i].load(Relaxed));
++        let val = if (50..64).contains(&i) {
++            vals.max().unwrap_or_default()
++        } else {
++            vals.sum()
++        };
++        let calls: u64 = (0..w).map(|j| CALLS[j][i].load(Relaxed)).sum();
++        if calls > 0 {
++            eprintln!("[KD] batch={b} metric={k} value={val} calls={calls}");
++        }
++    }
++    for j in 0..w {
++        let a = |i: usize| TIMES[j][i].load(Relaxed);
++        if a(0) + a(18) + a(26) > 0 {
++            eprintln!("[KWORK] batch={b} worker={j} job_ns={} jobs={} dp_trace_ns={} matrix_ns={} prefetch_ns={} scratch_B={} trace_B={} kept_B={} lock_ns={} setup_ns={}",a(0),CALLS[j][0].load(Relaxed),a(18),a(15),a(3),a(50),a(51),a(62),a(10),a(29));
++        }
++    }
++}
+diff --git a/LOSAT/src/utils/mod.rs b/LOSAT/src/utils/mod.rs
+index ab45e79f1f61ed618c2dc1591fc7e641b8849ada..343fa6e4809bf9534938abf531a2369d30472aa0 100644
+--- a/LOSAT/src/utils/mod.rs
++++ b/LOSAT/src/utils/mod.rs
+@@ -1,3 +1,5 @@
++// No NCBI counterpart. Diagnostic binary only.
++pub(crate) mod kdiag;
+ // No NCBI counterpart: the searches of a byte string that the ports share (cited in the module).
+ pub(crate) mod byte_search;
+ // No NCBI counterpart: a call boundary that keeps a closure's code out of its caller.
+diff --git a/LOSAT/src/utils/x_logclone.rs b/LOSAT/src/utils/x_logclone.rs
+index 3a43abfef4f4c8a1b9717e0b80a2cfadadc9e3da..d44398b4c6fc6dfa4fdbc02f132d8ded6fbff682 100644
+--- a/LOSAT/src/utils/x_logclone.rs
++++ b/LOSAT/src/utils/x_logclone.rs
+@@ -20,6 +20,7 @@ pub fn print_shadow_stats() {}
+ /// Each `out[k]` is the `ln` of `src[k]`.
+ #[inline]
+ pub(crate) fn log_slice(src: &[f64], out: &mut [f64]) {
++    let _kt49 = crate::utils::kdiag::t(49);
+     debug_assert_eq!(src.len(), out.len());
+     // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/optimize_target_freq.c:636,679
+     #[cfg(target_arch = "x86_64")]
+@@ -27,6 +28,7 @@ pub(crate) fn log_slice(src: &[f64], out: &mut [f64]) {
+         && src.len() == out.len()
+         && crate::utils::glibc_fma_libm::klog::apply(src, out)
+     {
++        crate::utils::kdiag::put(65, src.len());
+         return;
+     }
+     for (o, &x) in out.iter_mut().zip(src) {
+diff --git a/LOSAT/src/utils/xdrop_simd.rs b/LOSAT/src/utils/xdrop_simd.rs
+index 35ea4bbd937a6f190862935f2911557b75e20f82..d5cbbb61d2fcacb0403d83c1dd70d506990426ab 100644
+--- a/LOSAT/src/utils/xdrop_simd.rs
++++ b/LOSAT/src/utils/xdrop_simd.rs
+@@ -1384,6 +1384,20 @@ impl Drop for XdropScratch {
+ }
+ 
+ impl XdropScratch {
++    pub(crate) fn kd_mem(&self) -> usize {
++        let trace = self.trace.t.iter().map(Vec::capacity).sum::<usize>();
++        crate::utils::kdiag::put(51, trace);
++        trace
++            + crate::utils::kdiag::bytes(&self.trace.t)
++            + crate::utils::kdiag::bytes(&self.tabs)
++            + crate::utils::kdiag::bytes(&self.surv)
++            + crate::utils::kdiag::bytes(&self.ops)
++            + (self.ha.len() + self.hb.len() + self.e.len()) * 2
++            + self.h8a.len()
++            + self.h8b.len()
++            + self.e8.len()
++            + self.sb.len()
++    }
+     /// No NCBI counterpart: the end of a traceback call (`X_CHUNK`): the trace chunks after the
+     /// scratch's own go back to the pool (the walk has written `ops`).
+     #[inline]
+@@ -4114,6 +4128,7 @@ mod kernel {
+     /// its own: one call per traceback, so the vector kernels do not hold its state.
+     #[inline(never)]
+     unsafe fn walk<const NIB: bool>(sc: &mut XdropScratch, a_off: usize, b_off: usize) {
++        let _kt19 = crate::utils::kdiag::t(19);
+         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:689-726
+         // the script bits of the rows: NCBI bytes, or four-bit codes (`NIB`, `LOSAT_X_DPNIBBLE`); the
+         // walk below runs on the codes themselves, so a step reads its cell with no table between

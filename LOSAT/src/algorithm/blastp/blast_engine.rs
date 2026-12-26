@@ -14571,18 +14571,6 @@ fn prefetch_call<'a>(
     // format is written (`report_prep`), of the formats as their writers read the subjects
     // (`BlastpReport::read_plans`).
     let read_plans = BlastpReport::read_plans(format_plans, &args);
-    // The records of a subject set whose ids `-parse_deflines` read, by subject index, whose hits
-    // the reports join (`db_subject::rank_joins_in_hit`) and the refusals before them too.
-    let records_parsed = if args.parse_deflines && listed_titles.is_none() {
-        crate::report::db_subject::parsed_records(
-            subject_records
-                .iter()
-                .map(|record| (record.believed(), record.title.as_slice())),
-            args.show_gis,
-        )
-    } else {
-        Vec::new()
-    };
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2049-2056 (cited at
     // `PhiCall::lookup_results`)
     // The reads of the `-subject` records by the reports of each query whose batch reads one by

@@ -5942,9 +5942,9 @@ fn seq_align_subjects(hit_list: &Option<BlastpHitList>) -> Vec<usize> {
 /// pattern occurrence's description lines before the alignments, and nothing where occurrence 1
 /// has no hits; with `-sorthits`, in the sorted order: line DBID item s7sort), every other format
 /// by the rows that read the subject, in the Seq-aligns' order of the results that it looks up in
-/// turn (`ListedTitles::fetched_ranks` of `PhiCall::lookup_results`). The reads are a function of it alone, so the formats of a library call that
-/// read alike share one list, and those that read otherwise (outfmt 0 and 6 of one PHI-BLAST call)
-/// keep their own (review rvb3 B1's note).
+/// turn (`ListedTitles::fetched_ranks` of `PhiCall::lookup_results`). The reads are a function of
+/// it alone, so the formats of a library call that read alike share one list, and those that read
+/// otherwise (outfmt 0 and 6 of one PHI-BLAST call) keep their own (review rvb3 B1's note).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ReportReading {
     /// The rows that read the subject (`BlastpReport::report_rows`).
@@ -6011,9 +6011,9 @@ impl RecordReads {
     /// the record found before it), with the engine's counts `engine_counts` (PHI-BLAST's are 0,
     /// so a row of `nident` alone reads none of its subjects), by each of the readings `readings`
     /// of the call's formats (the first format's first), each once: a table's rows
-    /// (`ListedTitles::fetched_ranks`), a pairwise report's order (`pairwise_read_order`, of the hits joined as the pairwise
-    /// writer joins the records `parsed`, `db_subject::rank_joins_in_hit`, and psiblast's later
-    /// round's previous set `found_before`).
+    /// (`ListedTitles::fetched_ranks`), a pairwise report's order (`pairwise_read_order`, of the
+    /// hits joined as the pairwise writer joins the records `parsed`,
+    /// `db_subject::rank_joins_in_hit`, and psiblast's later round's previous set `found_before`).
     pub(super) fn add_report_reads(
         &mut self,
         (hit_lists, phi, engine_counts): (

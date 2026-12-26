@@ -139,7 +139,7 @@ pub(super) fn subject_frame_bases(s_frames_listed: &[QueryFrame]) -> Vec<i32> {
 /// frame bases, and whether the calls may use the pool.
 pub(super) struct SubjectLinkArgs<'a> {
     pub(super) linking_params_for_cutoff: &'a KarlinParams,
-    pub(super) linking_params: Option<&'a LinkingParams>,
+    pub(super) linking_params: Option<&'a LinkingParams<'a>>,
     pub(super) contexts_ref: &'a [QueryContext],
     pub(super) subject_frame_bases: &'a [i32],
     /// NCBI Parity: Pass pre-computed length_adjustment and eff_searchsp per context.

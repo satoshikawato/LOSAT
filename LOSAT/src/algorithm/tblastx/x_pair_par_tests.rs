@@ -2001,7 +2001,7 @@ struct CompactCase {
     s_frames: Vec<QueryFrame>,
     cutoff_scores: Vec<i32>,
     x_dropoff_per_context: Vec<i32>,
-    failure: crate::algorithm::tblastx::subjects::XReadFailure<'a>,
+    failure: crate::algorithm::tblastx::subjects::XReadFailure<'static>,
 }
 
 impl CompactCase {

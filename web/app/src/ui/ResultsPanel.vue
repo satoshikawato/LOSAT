@@ -290,9 +290,10 @@ const loaded = computed(() => state.value.loaded);
 // is above it was updated, and measure the plot where that had moved it.
 const keepReadersPlace = (): void => void keepInPlace(NOWHERE, () => undefined);
 onUnmounted(props.results.state.subscribe(keepReadersPlace));
-// The notice and the Alignments also say what the job of the made text (`madeJob`) waits for, and have its Cancel. Only
-// the coordinator tells these changes; the watch runs before Vue updates the panel and what it holds.
-watch([madeWaiting, () => madeJob.value !== undefined], keepReadersPlace);
+// The notice and the Alignments also say what the job of the made text (`madeJob`) waits for, and have its Cancel; the lines
+// under "Download All" come and go with their jobs, and say why a download failed. Only the coordinator and the saver tell
+// these changes; the watch runs before Vue updates the panel and what it holds.
+watch([madeWaiting, () => madeJob.value !== undefined, () => downloadJobs.value.length, downloadProblem], keepReadersPlace);
 /** The selected run waits or searches: its status is shown in place of its results. */
 const active = computed(() => selected.value !== undefined && !isTerminal(selected.value.status));
 

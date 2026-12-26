@@ -1,12 +1,12 @@
 // What is read keeps its place in the window (ui/keep-in-place.ts): the page scrolls by as much as the change moved it,
 // once per update, to where it is drawn where it was (press-hold.ts's scrollToDraw), and not while a press keeps the
-// pressed control in its place. The reader's place (the Dot Plot under the pointer or with the focus, its canvas on the
-// screen; else the control that the last key was pressed on, while it has the focus and is on the screen) is kept before
+// pressed control in its place. The reader's place (a plot or a table under the pointer or with the focus, its canvas or
+// its rows on the screen; else the control that the last key was pressed on, while it has the focus and is on the screen) is kept before
 // the caller's.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRenderer, defineComponent, h, nextTick } from 'vue';
 import { Store } from '../../src/application/store';
-import { keepInPlace, listenToReader, NOWHERE, placeKept, preferPlace, readerAnchor, topOf } from '../../src/ui/keep-in-place';
+import { holdHeight, jumpTo, keepInPlace, listenToReader, NOWHERE, placeKept, preferPlace, readerAnchor, topOf } from '../../src/ui/keep-in-place';
 import { useStore } from '../../src/ui/useStore';
 
 // vi.mock and vi.hoisted run before the imports.
@@ -38,6 +38,10 @@ const win = {
   scrollTo: vi.fn((options: ScrollToOptions) => {
     win.scrollY = Math.min(win.end, Math.max(0, win.lands(options.top!)));
   }),
+  innerWidth: 1000,
+  resized: undefined as (() => void) | undefined,
+  addEventListener: (_type: string, listener: () => void) => (win.resized = listener),
+  removeEventListener: () => (win.resized = undefined),
 };
 /** Where a box whose top is `top` in the window is drawn: the device px nearest it. */
 const drawn = (top: number) => Math.round(top * win.devicePixelRatio) / win.devicePixelRatio;
@@ -59,6 +63,7 @@ const stops: (() => void)[] = [];
 beforeEach(() => {
   press.held = false;
   win.scrollY = 1000;
+  win.innerWidth = 1000;
   win.devicePixelRatio = 1;
   win.end = Infinity;
   win.lands = CHROMIUM;
@@ -653,10 +658,136 @@ describe('the reader’s place', () => {
     const top = { at: 200 };
     plot(top);
     act('pointermove', { clientX: 300, clientY: 400 });
-    expect([...listeners.keys()].sort()).toEqual(['keydown', 'pointerdown', 'pointermove', 'pointerup', 'wheel']);
+    expect([...listeners.keys()].sort()).toEqual(['focusin', 'keydown', 'pointerdown', 'pointermove', 'pointerup', 'wheel']);
     for (const stop of stops.splice(0)) stop();
     expect(listeners.size).toBe(0);
     expect(readerAnchor()).toBeUndefined();
+  });
+});
+
+describe('jumpTo', () => {
+  /** What the page jumps to, `laid` px from the page's top: the jump scrolls the page to it. */
+  function target(at: { laid: number }) {
+    const self = element(() => ({ top: at.laid - win.scrollY, bottom: at.laid - win.scrollY + 20 }));
+    return Object.assign(self, { scrollIntoView: () => void (win.scrollY = at.laid) });
+  }
+  /** The plot `laid` px from the page's top, which a scroll moves. */
+  const plotAt = (at: { laid: number }) =>
+    plot({
+      get at() {
+        return at.laid - win.scrollY;
+      },
+      set at(_y: number) {
+        throw new Error('laid out by the page');
+      },
+    });
+
+  for (const [when, before] of [['after', true], ['before', false]] as const) {
+    it(`wins over a keeping that waits, where the page is updated ${when} it: the page stays at what it jumped to`, async () => {
+      plotAt({ laid: 1200 });
+      act('pointermove', { clientX: 300, clientY: 400 });
+      const range = { laid: 2700 };
+      const label = target(range);
+      const kept = keepInPlace(NOWHERE, () => undefined);
+      // The notice above both is a line longer.
+      if (!before) range.laid += 22;
+      jumpTo(label);
+      if (before) range.laid += 22;
+      await kept;
+      expect(topOf(label)).toBe(0);
+      expect(win.scrollY).toBe(2722);
+    });
+  }
+
+  it('takes the reader from where they were, also where the focus stays there, until their next act', async () => {
+    const at = { laid: 1200 };
+    const { canvas, focusable } = plotAt(at);
+    page.activeElement = focusable;
+    act('keydown');
+    expect(readerAnchor()).toBe(canvas);
+    const range = { laid: 1500 };
+    jumpTo(target(range));
+    // The end of the page kept the plot on the screen: it is not the reader's place.
+    win.scrollY = 1300;
+    expect(readerAnchor()).toBeUndefined();
+    act('keydown');
+    expect(readerAnchor()).toBe(canvas);
+  });
+});
+
+describe('holdHeight', () => {
+  /** A notice at the page's top whose words are `words` px high, and the plot under it. */
+  function noticeAndPlot() {
+    win.scrollY = 0;
+    const text = { words: 60, style: { minHeight: '' } };
+    const height = () => Math.max(text.words, parseFloat(text.style.minHeight) || 0);
+    const notice = Object.assign(
+      element(() => ({ top: 100 - win.scrollY, bottom: 100 - win.scrollY + height(), height: height() })),
+      { style: text.style },
+    ) as unknown as HTMLElement;
+    const { canvas, focusable } = plot({
+      get at() {
+        return 100 - win.scrollY + height();
+      },
+      set at(_y: number) {
+        throw new Error('laid out by the page');
+      },
+    });
+    stops.push(holdHeight(() => notice));
+    return { text, height, canvas, focusable };
+  }
+
+  it('keeps the plot where it is at the page’s top as the notice above it gets shorter, until the pointer leaves it', async () => {
+    const { text, height, canvas } = noticeAndPlot();
+    act('pointermove', { clientX: 300, clientY: 400 });
+    const before = topOf(canvas);
+    await keepInPlace(NOWHERE, () => (text.words = 38));
+    expect([height(), topOf(canvas), win.scrollY]).toEqual([60, before, 0]);
+    act('pointermove', { clientX: 310, clientY: 400 });
+    expect(height()).toBe(60);
+    // A press on what is above the plot waits for its click.
+    press.held = true;
+    act('pointermove', { clientX: 310, clientY: 20 });
+    expect(height()).toBe(60);
+    press.held = false;
+    act('pointermove', { clientX: 311, clientY: 20 });
+    expect(height()).toBe(38);
+  });
+
+  it('lets a longer notice grow, and holds it at that height; a window of another width ends the hold, one of another height does not', async () => {
+    const { text, height, canvas } = noticeAndPlot();
+    act('pointermove', { clientX: 300, clientY: 400 });
+    const before = topOf(canvas);
+    await keepInPlace(NOWHERE, () => (text.words = 82));
+    expect([height(), topOf(canvas), win.scrollY]).toEqual([82, before, 22]);
+    await keepInPlace(NOWHERE, () => (text.words = 38));
+    expect([height(), topOf(canvas)]).toEqual([82, before]);
+    win.resized!();
+    expect(height()).toBe(82);
+    win.innerWidth = 600;
+    win.resized!();
+    expect(height()).toBe(38);
+  });
+
+  it('holds while the focus is in the plot, and ends as it leaves; what is below stays where the page scrolls that far', async () => {
+    const { text, height, canvas, focusable } = noticeAndPlot();
+    win.scrollY = 50;
+    page.activeElement = focusable;
+    act('keydown');
+    const before = topOf(canvas);
+    await keepInPlace(NOWHERE, () => (text.words = 38));
+    act('pointermove', { clientX: 311, clientY: 20 });
+    expect(height()).toBe(60);
+    page.activeElement = body;
+    act('focusin');
+    expect([height(), topOf(canvas), win.scrollY]).toEqual([38, before, 28]);
+  });
+
+  it('does not hold while the reader is at no place', async () => {
+    const { text, height } = noticeAndPlot();
+    act('pointermove', { clientX: 300, clientY: 20 });
+    await keepInPlace(NOWHERE, () => (text.words = 38));
+    expect(height()).toBe(38);
   });
 });
 
@@ -682,7 +813,7 @@ describe('the control that the last key was pressed on', () => {
 
   it('is heard with no place preferred: the page listens while a view that keeps places asks it', async () => {
     stops.push(listenToReader());
-    expect([...listeners.keys()].sort()).toEqual(['keydown', 'pointerdown', 'pointermove', 'pointerup', 'wheel']);
+    expect([...listeners.keys()].sort()).toEqual(['focusin', 'keydown', 'pointerdown', 'pointermove', 'pointerup', 'wheel']);
     const top = { at: 342 };
     const pressed = button(top);
     page.activeElement = pressed;
@@ -806,7 +937,7 @@ describe('the control that the last key was pressed on', () => {
     act('keydown');
     first();
     first();
-    expect(listeners.size).toBe(5);
+    expect(listeners.size).toBe(6);
     expect(readerAnchor()).toBe(pressed);
     second();
     expect(listeners.size).toBe(0);

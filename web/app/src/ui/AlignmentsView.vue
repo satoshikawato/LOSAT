@@ -86,7 +86,7 @@ const shown = computed(() => ranges.value.slice(win.value.start, win.value.end))
 
 /**
  * Applies a change of the blocks (Ranges added above, a section read) and keeps in its place what is
- * read (keep-in-place.ts): the reader's place first (the Dot Plot under the pointer or with the
+ * read (keep-in-place.ts): the reader's place first (a plot or a table under the pointer or with the
  * focus, or the control that the last key was pressed on, "Show earlier matches"); else the Range
  * being read: the place that the last keeping kept, while nothing moved it since (placeKept: the
  * reader did not scroll, and a click of "Show earlier matches" brought Ranges onto the screen above

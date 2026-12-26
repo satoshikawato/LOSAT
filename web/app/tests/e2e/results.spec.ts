@@ -3104,6 +3104,29 @@ test('the dot plot stays where it is as a subject chosen in it brings its headin
   expect(await drawnTop(canvas)).toBe(before);
 });
 
+test("the table of the HSPs stays under the pointer as its subject's heading is read above it", async ({ page }) => {
+  test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine writes one HSP');
+  const reads = await holdReads(page);
+  await openRepeats(page, 3);
+  await show(page, 'hits');
+  await reads.hold();
+  await subjectRows(page).last().click();
+  const rows = page.getByTestId('hsp-list');
+  await expect(rows).toBeVisible();
+  await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'loading');
+  await expect(page.getByTestId('detail-heading')).toHaveCount(0);
+  await scrollTopTo(rows, 300);
+  const box = (await rows.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + 10);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const before = await drawnTop(rows);
+  expect(await reads.release()).toBeGreaterThan(0);
+  await expect(page.getByTestId('detail-heading')).toBeVisible();
+  await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'ready');
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(await drawnTop(rows)).toBe(before);
+});
+
 test('the dot plot: "Show alignment" while the HSP is read keeps the Range jumped to at the top', async ({ page }) => {
   test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine writes one HSP');
   const reads = await holdReads(page);
@@ -3447,6 +3470,20 @@ test('the query list: one Tab stop; the keys move the focus beyond the drawn row
   expect(await page.evaluate(() => window.scrollY)).toBe(pageY);
   await page.keyboard.press('ArrowUp');
   await expect(item(148)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(item(148)).toHaveAttribute('aria-pressed', 'true');
+  // Chosen while the list is scrolled away from it, a row comes back into view in the list, and the page stays.
+  await page.keyboard.press('ArrowUp');
+  await expect(item(147)).toBeFocused();
+  await list.evaluate((element) => (element.scrollTop -= 90));
+  await expect(item(147)).not.toBeInViewport();
+  // The queries without hits have a short page, which ends above where it was.
+  const shortY = await page.evaluate(() => window.scrollY);
+  await page.keyboard.press('Enter');
+  await expect(item(147)).toHaveAttribute('aria-pressed', 'true');
+  await expect(item(147)).toBeInViewport();
+  expect(await page.evaluate(() => window.scrollY)).toBe(shortY);
+  await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   await expect(item(148)).toHaveAttribute('aria-pressed', 'true');
   await tabForward(page);

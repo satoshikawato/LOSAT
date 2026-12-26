@@ -17,8 +17,8 @@
 // of them on the screen, and the Range being read went 942 px down, out of the view). A later keeping of what grows
 // above the place by itself (a size change, with no change of the store) would keep the same place.
 
-import { nextTick, onMounted, onUnmounted } from 'vue';
-import { pressHeld, scrollToDraw, scrollUnit } from './press-hold';
+import { nextTick, onMounted, onUnmounted, watch } from 'vue';
+import { pressHeld, scrollToDraw, scrollUnit, type DrawScroll } from './press-hold';
 
 /** Where something is in the window (the top or the end of an element); nothing while there is nothing to keep. */
 export type Place = () => number | undefined;
@@ -67,6 +67,7 @@ function onPointerMove(event: Event): void {
   }
   if (pointer?.x === clientX && pointer.y === clientY) return;
   onPointer(event);
+  endHoldOnceLeft();
 }
 /**
  * The wheel scrolls the page under the pointer: what the pointer was over before that scroll is not what it is over
@@ -74,6 +75,7 @@ function onPointerMove(event: Event): void {
  */
 function onWheel(event: Event): void {
   pointerAct(event);
+  endHoldOnceLeft();
 }
 /** The page's scrolling element. */
 const scrollingElement = () => document.scrollingElement ?? document.documentElement;
@@ -86,6 +88,8 @@ const ACTS = [
   ['pointerup', onPointer],
   ['wheel', onWheel],
   ['keydown', onKey],
+  // No act, but it may take the reader from where they were.
+  ['focusin', endHoldOnceLeft],
 ] as const;
 const LISTENING = { capture: true, passive: true } as const;
 function listen(on: boolean): void {
@@ -168,6 +172,15 @@ function readerAt(region: Element): boolean {
  */
 export function readerAnchor(): Element | undefined {
   if (act?.jumped === true && act.focus === document.activeElement) return undefined;
+  const preferredAnchor = placeAnchor();
+  if (preferredAnchor !== undefined) return preferredAnchor;
+  const focus = document.activeElement;
+  if (act === undefined || act.x !== undefined || act.focus !== focus || focus === null || focus === document.body) return undefined;
+  if (act.scroll !== scrollingElement().scrollTop) return undefined;
+  return focus.isConnected && onScreen(focus) ? focus : undefined;
+}
+/** The first preferred anchor on the screen at whose region the reader is. */
+function placeAnchor(): Element | undefined {
   for (const { place } of preferred) {
     const anchor = place.anchor();
     if (anchor?.isConnected !== true) continue;
@@ -175,15 +188,79 @@ export function readerAnchor(): Element | undefined {
     if (region === undefined || !readerAt(region)) continue;
     if (onScreen(anchor)) return anchor;
   }
-  const focus = document.activeElement;
-  if (act === undefined || act.x !== undefined || act.focus !== focus || focus === null || focus === document.body) return undefined;
-  if (act.scroll !== scrollingElement().scrollTop) return undefined;
-  return focus.isConnected && onScreen(focus) ? focus : undefined;
+  return undefined;
 }
 /** Whether some of `element` is in the window. */
 function onScreen(element: Element): boolean {
   const box = element.getBoundingClientRect();
   return box.top < window.innerHeight && box.bottom > 0;
+}
+
+// --- the text above the places ----------------------------------------------------------------------
+
+/**
+ * The text above the places that may become shorter (the notice of the results), and the height that it is held at. A
+ * page scrolled by less than what goes cannot keep the place: at its top, the plot went a line up from under the pointer
+ * as the notice lost its Cancel. So the text keeps the height it had while the reader is at a place below it.
+ */
+let above: (() => HTMLElement | undefined) | undefined;
+let held: { element: HTMLElement; width: number } | undefined;
+const isBelow = (anchor: Element | undefined, element: Element): boolean => (topOf(anchor) ?? -Infinity) > topOf(element)!;
+/** Before a change: the text does not become shorter than it is now, while the reader is at `anchor` below it. */
+function holdAbove(anchor: Element | undefined): void {
+  const element = above?.();
+  if (element === undefined || anchor === undefined || !isBelow(anchor, element) || placeAnchor() !== anchor) return;
+  element.style.minHeight = `${element.getBoundingClientRect().height}px`;
+  held = { element, width: window.innerWidth };
+}
+/** The text takes the height of its words again; what is below it stays where it is, as far as the page scrolls. */
+function endHold(): void {
+  if (held === undefined) return;
+  const { element } = held;
+  held = undefined;
+  const bottom = () => element.getBoundingClientRect().bottom;
+  const before = bottom();
+  element.style.minHeight = '';
+  // A keeping that waits measures its place after this.
+  if (waiting === undefined && element.isConnected) scrollKeeping(bottom(), before);
+}
+/** Once neither the pointer nor the focus is at a place below the text, and no press waits for its click. */
+function endHoldOnceLeft(): void {
+  if (held === undefined || pressHeld()) return;
+  const { element } = held;
+  const focused = [...preferred].some(({ place }) => isBelow(place.anchor(), element) && place.region()?.contains(document.activeElement));
+  if (!focused && !isBelow(placeAnchor(), element)) endHold();
+}
+/**
+ * Holds the height of `element`, a text above the places, while the reader is at one of them, from now until the returned
+ * stop: until the pointer and the focus left them, or the window has another width.
+ */
+export function holdHeight(element: () => HTMLElement | undefined): () => void {
+  const onResize = () => held !== undefined && held.width !== window.innerWidth && endHold();
+  above = element;
+  window.addEventListener('resize', onResize);
+  return () => {
+    window.removeEventListener('resize', onResize);
+    endHold();
+    if (above === element) above = undefined;
+  };
+}
+/** `holdHeight` for a component, from when it comes into the page until it leaves; another `of` (what the text is of) ends the hold. */
+export function useHeldHeight(element: () => HTMLElement | undefined, of: () => unknown): void {
+  let stop: (() => void) | undefined;
+  onMounted(() => (stop = holdHeight(element)));
+  onUnmounted(() => stop?.());
+  watch(of, endHold);
+}
+
+/** Scrolls the page so that what is at `from` in the window is drawn at `to` (scrollToDraw). */
+function scrollKeeping(from: number, to: number, how: DrawScroll = {}): boolean {
+  const page = scrollingElement();
+  const scrolled = page.scrollTop;
+  const reached = scrollToDraw(window, page, from, to, how);
+  // The page's own scroll is not the reader's: a key's act stays where it was pressed, as the page left it.
+  if (act?.scroll === scrolled) act.scroll = page.scrollTop;
+  return reached;
 }
 
 /** The keeping that waits for the page's update: one at a time, as two would scroll the page twice for one change. */
@@ -236,6 +313,7 @@ export function keepInPlace(place: Place, change: () => void): Promise<void> {
   const anchor = readerAnchor();
   const kept: Place = anchor === undefined ? place : () => topOf(anchor);
   const before = kept();
+  holdAbove(anchor);
   change();
   if (before === undefined) return Promise.resolve();
   const page = scrollingElement();
@@ -258,10 +336,7 @@ export function keepInPlace(place: Place, change: () => void): Promise<void> {
     const after = kept();
     if (after === undefined || pressHeld()) return;
     // Nothing moved (a change of nothing above it): the page stays where the last keeping left it.
-    const from = page.scrollTop;
-    const reached = after === before || scrollToDraw(window, page, after, aim, { canvas: anchor?.localName === 'canvas', was: before });
-    // The page's own scroll is not the reader's: a key's act stays where it was pressed, as the page left it.
-    if (act?.scroll === from) act.scroll = page.scrollTop;
+    const reached = after === before || scrollKeeping(after, aim, { canvas: anchor?.localName === 'canvas', was: before });
     const left = kept();
     if (left !== undefined && reached) last = { anchor, place: kept, aim, left, scroll: page.scrollTop };
   })();

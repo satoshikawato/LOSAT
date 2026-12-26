@@ -320,7 +320,8 @@ test.describe('a phone', () => {
     },
     'the Descriptions': (page) => tableRow(page.getByTestId('subject-list'), page.getByTestId('subject-list').getByRole('row').nth(2)),
     'the table of the HSPs': async (page) => {
-      // The third subject of the second query has two HSPs from the FakeEngine, and the heading of its text comes above them.
+      // The third subject of the second query has two HSPs from the FakeEngine. Its blast_formatter writes no outfmt 0: the
+      // notice says so, and no heading comes above the table (with the engine it does: results.spec.ts).
       await page.getByTestId('query-row-1').click();
       await page.getByTestId('subject-list').getByRole('row').nth(2).click();
       const rows = page.getByTestId('hsp-list');
@@ -330,7 +331,12 @@ test.describe('a phone', () => {
   };
   /** What changes in the notice above them while the third subject's text is made from the run's archive. */
   const CHANGES = ['its Cancel leaves', 'its last words come'] as const;
-  for (const [what, change] of Object.keys(AIMED).flatMap((name) => CHANGES.map((one) => [name, one] as const))) {
+  /** The page at its top cannot scroll up by the line that goes with the Cancel. */
+  const AT_TOP = 'its Cancel leaves, the page at its top';
+  for (const [what, change] of [
+    ...Object.keys(AIMED).flatMap((name) => CHANGES.map((one) => [name, one] as const)),
+    ['the Graphic Summary', AT_TOP] as const,
+  ]) {
     test(`a click in ${what} chooses the row that the pointer rests on while the notice above changes (${change})`, async ({ page }) => {
       test.skip(BUILD_HAS_ENGINE, "the engine build's outfmt 0 holds every subject of so small a run: no text is made from its archive");
       // The third subject's text is made from the run's archive (the FakeEngine's outfmt 0 holds two). Its job and the reads
@@ -372,7 +378,7 @@ test.describe('a phone', () => {
         await expect(notice).toHaveAttribute('data-made', 'making');
         await expect.poll(() => waits('readToolOutputRange')).toBeGreaterThan(0);
       };
-      if (change === 'its Cancel leaves') {
+      if (change !== 'its last words come') {
         // The notice as wide as leaves its Cancel alone on its last line, whatever the fonts here.
         const alone = await notice.evaluate((element: HTMLElement) => {
           const button = element.querySelector<HTMLElement>('[data-testid="made-cancel"]')!;
@@ -398,19 +404,37 @@ test.describe('a phone', () => {
 
       const { rows, at, chosen } = await AIMED[what]!(page);
       await chosen(false);
-      const box = await aimAt(rows);
+      let box: { x: number; y: number };
+      if (change === AT_TOP) {
+        // A window so tall that the plot is in it with the page at its top.
+        await page.setViewportSize({ width: 412, height: 2000 });
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        box = (await rows.boundingBox())!;
+      } else box = await aimAt(rows);
       await page.mouse.move(box.x + at.x, box.y + at.y);
-      const height = (await notice.boundingBox())!.height;
-      if (change === 'its Cancel leaves') await endJob();
-      else {
+      const noticeHeight = async () => (await notice.boundingBox())!.height;
+      const height = await noticeHeight();
+      if (change === 'its last words come') {
         await release('readToolOutputRange');
         await expect(notice).toHaveAttribute('data-made', 'ready');
+        expect((await noticeHeight()) - height, 'the notice is a line longer').toBeGreaterThan(12);
+      } else {
+        await endJob();
+        expect(await noticeHeight(), 'the notice keeps its height while the pointer is there').toBeCloseTo(height, 1);
+        if (change === AT_TOP) expect(await scrollY(page)).toBe(0);
       }
-      expect(Math.abs((await notice.boundingBox())!.height - height), 'a line of the notice came or went').toBeGreaterThan(12);
       // Pressed where the pointer rests: no move, and no new reading of the row's place.
       await page.mouse.down();
       await page.mouse.up();
       await chosen(true);
+      if (change !== 'its last words come') {
+        // The pointer and the focus elsewhere: the notice is as high as its words.
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+        await page.mouse.move(1, 1);
+        await page.mouse.move(2, 2);
+        await expect.poll(async () => height - (await noticeHeight()), 'a line of the notice went').toBeGreaterThan(12);
+      }
     });
   }
 

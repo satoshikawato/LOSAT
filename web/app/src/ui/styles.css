@@ -2237,6 +2237,8 @@ label.inline {
 }
 
 .result-notices .notice {
+  /* Its height is held as its box's (keep-in-place.ts). */
+  box-sizing: border-box;
   margin: 6px 0;
 }
 

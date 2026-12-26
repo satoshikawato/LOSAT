@@ -140,6 +140,36 @@ fn the_workers_of_a_call_s_pool_have_its_diagnostic_stream() {
     assert!(!main_diag_failbit());
 }
 
+// The same for the pool that a call holds for its batches (`CallStart::pool`): it starts, and each
+// batch is handed to it, on a thread that has not entered the call. With 1 thread the batch runs
+// in place, on the call's stream too.
+#[test]
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+fn the_workers_of_a_call_s_held_pool_have_its_diagnostic_stream() {
+    use crate::ncbi_exception::main_diag_failbit;
+    for threads in [1, 3] {
+        let mut diagnostics = Vec::<u8>::new();
+        let search = validate(Program::Blastp, &["-num_threads", &threads.to_string()]).unwrap();
+        let inputs = Inputs::new(&[], &[]);
+        let mut call = CallStart::new(&search, inputs, &mut diagnostics).unwrap();
+        let failed = |call: &mut CallStart| {
+            let run = call.pool().run(|| {
+                crate::utils::threading::with_search_pool(threads, "test", |search| {
+                    if !search.enabled() {
+                        return Ok(vec![main_diag_failbit()]);
+                    }
+                    Ok(search.install(|| rayon::broadcast(|_| main_diag_failbit())))
+                })
+            });
+            run.unwrap().unwrap()
+        };
+        assert_eq!(failed(&mut call), vec![false; threads]);
+        call.diag.fail();
+        assert_eq!(failed(&mut call), vec![true; threads]);
+        assert!(!main_diag_failbit());
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:413-424 (cited at
 // `ncbi_environment::ApplicationStart`: the application loads its configuration before its
 // arguments, whatever they are)

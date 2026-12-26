@@ -274,6 +274,99 @@ pub(super) struct BlastnDatabase {
     pub(super) overruns: Overruns,
 }
 
+/// The BLASTN database of a call (line LIB-SESSION `Held`, `api::held::HeldDatabases`): opened
+/// by the call's first search and read by each later one (`BlastnDatabase::open_held`), and the
+/// total length that the mixer of BLASTN's application reads for its first batch size
+/// (`QueryBatchSizes::of_held_database`), read once per call.
+///
+/// Reuse proof (`seqdb::held` for the opened `SeqDb`): of a `BlastnDatabase`'s fields, `db` gets
+/// its search state back before each later search; `name` and `program` are the opening's (one
+/// call searches one `-db` with one application); `formatter_reads` holds the answers of the
+/// Seq-id check and the statistics (`FormatterReads::read`), database data that every read gives
+/// again, its errors read again (an error is not kept); `taxdb` (the run's taxonomy reads, their
+/// records and posts: `TaxdbRun::running` of the application), `written_batch` (the batch the loop
+/// writes next), `overruns` (the subjects that the search traced past their ambiguity data, which
+/// its reports read) and `mt_threads` (each search's `with_mt_mode`) are made again for each
+/// search, as a fresh opening makes them. The total (`total`) is the name records' sum
+/// (`shared::names_total_length`: each name opened alone, without the list), the same for every
+/// search of the call.
+#[derive(Default)]
+pub(crate) struct HeldBlastn {
+    opened: Option<OpenedBlastn>,
+    /// The opening made for the mixer's size before the call's first search
+    /// (`shared::open_for_total`), which that search takes (`open_held`), its error too.
+    sized: Option<OpenedDatabase>,
+    /// The total length of the mixer's first size (`of_held_database`), once read.
+    total: Option<i64>,
+}
+
+/// The held database and what a later search starts from (`HeldBlastn`).
+struct OpenedBlastn {
+    /// `None` while a search reads it (`BlastnDatabase::open_held`, `give_back`), and after a
+    /// search whose opening failed after the open (the next search opens the database again).
+    database: Option<BlastnDatabase>,
+    /// The database's search state right after its opening (`SeqDb::search_state`).
+    state: crate::seqdb::held::SearchState,
+    /// The opening's writes, which each later search writes again where it would open it.
+    writes: crate::report::archive::DiagnosticWrites,
+}
+
+impl HeldBlastn {
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-272
+    /// The total length of the database `name` that the mixer of BLASTN's application reads for
+    /// its first batch size (`shared::names_total_length`; `masks`: the search has a database
+    /// mask), once per call: from the held database where a search opened it, else from the
+    /// opening handed to the next search (`hand_opening`), else from an opening made for it
+    /// (`shared::open_for_total`), which the call's first search takes
+    /// (`BlastnDatabase::open_held`).
+    pub(crate) fn total_length(
+        &mut self,
+        name: &[u8],
+        settings: &ApplicationSettings,
+        masks: bool,
+    ) -> i64 {
+        if let Some(total) = self.total {
+            return total;
+        }
+        let held = self
+            .opened
+            .as_ref()
+            .and_then(|opened| opened.database.as_ref());
+        let total = match (held, &self.sized) {
+            (Some(database), _) => shared::names_total_length(&database.db, name, masks),
+            // An opening handed to the next search (`hand_opening`): its total, as
+            // `shared::open_for_total` reads it of its own opening (0 where it failed).
+            (None, Some(opened)) => opened
+                .as_ref()
+                .map_or(0, |db| shared::names_total_length(db, name, masks)),
+            (None, None) => {
+                let (total, opened) =
+                    shared::open_for_total(name, SeqType::Nucleotide, settings, masks);
+                self.sized = Some(opened);
+                total
+            }
+        };
+        self.total = Some(total);
+        total
+    }
+
+    /// Whether a search of the call opened the database and gave it back (`open_held`,
+    /// `BlastnDatabase::give_back`), so the next search reads it.
+    pub(super) fn holds_database(&self) -> bool {
+        self.opened
+            .as_ref()
+            .is_some_and(|opened| opened.database.is_some())
+    }
+
+    /// Hands `opened`, an opening of the database made before the search (`-filtering_db`'s
+    /// check of the alias files' counts, `repeat_search_hits`), to the next search, which takes
+    /// it as it takes the opening of the mixer's size (`open_held`).
+    pub(super) fn hand_opening(&mut self, opened: OpenedDatabase) {
+        debug_assert!(!self.holds_database(), "a held database opened again");
+        self.sized = Some(opened);
+    }
+}
+
 /// The sequences of `BlastnDatabase::overruns`, by ordinal id: where NCBI's rebuild reads past
 /// their ambiguity data (`seqdb::AmbiguityReach`) and the error of such a read.
 #[derive(Debug, Default)]
@@ -632,6 +725,68 @@ impl BlastnDatabase {
             mt_threads: 1,
             overruns: Default::default(),
         })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:213-219
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_db_adapter.cpp:125-148
+    /// The database of the search in `held` (line LIB-SESSION `Held`): the one opened by an
+    /// earlier search of the call, as the search state that the opening left (`seqdb::held`),
+    /// with what a fresh opening makes for its search made again and the opening's writes written
+    /// again to `stream` (as messages of the archive `archive`) where this search opens it; else
+    /// `open_restricted` (of the opening made for the mixer's size, `HeldBlastn::total_length`,
+    /// where there is one), kept in `held` for the later searches. NCBI's application makes one
+    /// `CLocalDbAdapter` of one `CSeqDB` for its run, which every query batch's search reads.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn open_held(
+        held: &mut HeldBlastn,
+        name: &[u8],
+        settings: &ApplicationSettings,
+        list: Option<&crate::seqdb::DbList>,
+        mask: Option<&DbMaskOption>,
+        stream: &mut dyn std::io::Write,
+        archive: Option<&crate::report::archive::ArchiveHandle>,
+        app: crate::blastinput::app::Program,
+    ) -> Result<Self> {
+        use crate::report::archive::RunDiagnostics;
+        if let Some(opened) = held.opened.as_mut() {
+            if let Some(mut database) = opened.database.take() {
+                // One call searches one `-db` (`api::held`).
+                debug_assert!(database.name == name, "a held database of another -db");
+                database.db.begin_search(&opened.state);
+                database.taxdb = shared::TaxdbRun::running(app.ncbi_name());
+                database.written_batch = Default::default();
+                database.overruns = Default::default();
+                database.mt_threads = 1;
+                opened
+                    .writes
+                    .write_again(&mut RunDiagnostics::new(stream, archive))?;
+                return Ok(database);
+            }
+        }
+        let mut writes = crate::report::archive::DiagnosticWrites::default();
+        let database = Self::open_restricted(
+            name,
+            settings,
+            list,
+            mask,
+            &mut RunDiagnostics::keeping(stream, archive, &mut writes),
+            app,
+            held.sized.take(),
+        )?;
+        held.opened = Some(OpenedBlastn {
+            state: database.db.search_state(),
+            writes,
+            database: None,
+        });
+        Ok(database)
+    }
+
+    /// Gives the database back to `held` after its search (`open_held`), for the call's later
+    /// searches.
+    pub(super) fn give_back(self, held: &mut HeldBlastn) {
+        if let Some(opened) = held.opened.as_mut() {
+            opened.database = Some(self);
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:643-651

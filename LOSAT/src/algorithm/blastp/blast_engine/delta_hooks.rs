@@ -557,11 +557,16 @@ impl DeltaRun {
             other_outfmts: &[],
             html_posts: None,
         };
-        let database =
-            open_search_database(&args, &mut resolved, None, settings, &mut outputs, archive)?
-                .ok_or_else(|| {
-                    anyhow!("LOSAT internal error: deltablast opened no domain database")
-                })?;
+        let database = open_search_database(
+            &args,
+            &mut resolved,
+            None,
+            settings,
+            &mut outputs,
+            archive,
+            &mut super::HeldBlastp::default(),
+        )?
+        .ok_or_else(|| anyhow!("LOSAT internal error: deltablast opened no domain database"))?;
         // The domain search makes no formatter and is opened after the prolog (its first round):
         // its names are opened again at its opening, without their lines
         // (`BlastpDatabase::open_names_without_formatter`), and its database's headers are read

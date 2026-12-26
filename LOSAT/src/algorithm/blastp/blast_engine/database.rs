@@ -88,6 +88,33 @@ const BLOCK_BYTES: u64 = 1 << 20;
 /// round). No NCBI counterpart (as `BLOCK_BYTES`).
 const BLOCKS_PER_THREAD: usize = 8;
 
+/// The BLASTP (and psiblast) database of a call (line LIB-SESSION `Held`,
+/// `api::held::HeldDatabases`): opened by the call's first search and read by each later
+/// one (`BlastpDatabase::open_held`).
+///
+/// Reuse proof (`seqdb::held` for the opened `SeqDb`): of a `BlastpDatabase`'s fields, `db` gets
+/// its search state back before each later search; `name`, `program` and `rps_units` (none: the
+/// library runs no RPS-BLAST) are the opening's; `formatter_reads` holds the answers of the first
+/// headers and the statistics (`FormatterReads::read`), database data that every read gives
+/// again, its errors read again (an error is not kept); `taxdb` (the run's taxonomy reads, their
+/// records and posts) and `rps_state` are made again for each search, as a fresh opening makes
+/// them.
+#[derive(Default)]
+pub(crate) struct HeldBlastp {
+    opened: Option<OpenedBlastp>,
+}
+
+/// The held database and what a later search starts from (`HeldBlastp`).
+struct OpenedBlastp {
+    /// `None` while a search reads it (`BlastpDatabase::open_held`, `give_back`), and after a
+    /// search whose opening failed after the open (the next search opens the database again).
+    database: Option<BlastpDatabase>,
+    /// The database's search state right after its opening (`SeqDb::search_state`).
+    state: crate::seqdb::held::SearchState,
+    /// The opening's writes, which each later search writes again where it would open it.
+    writes: crate::report::archive::DiagnosticWrites,
+}
+
 /// The database of a `-db` search: the opened database and its name as NCBI keeps it
 /// (`ResolvedBlastpArgs::db`: the `-db` value without white space at its ends).
 pub(super) struct BlastpDatabase {
@@ -582,6 +609,64 @@ impl BlastpDatabase {
             rps_units: None,
             rps_state: Default::default(),
         })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:213-219
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_db_adapter.cpp:125-148
+    /// The database of the search in `held` (line LIB-SESSION `Held`): the one opened by an
+    /// earlier search of the call, as the search state that the opening left
+    /// (`seqdb::held`), with the opening's writes written again to `stream` (as messages of the
+    /// archive `archive`) where this
+    /// search opens it; else `open_restricted`, kept in `held` for the later searches. NCBI's
+    /// application makes one `CLocalDbAdapter` of one `CSeqDB` for its run, which every query
+    /// batch's search reads (its sequence source, `m_SeqSrc`, made once).
+    pub(super) fn open_held(
+        held: &mut HeldBlastp,
+        name: &[u8],
+        settings: &ApplicationSettings,
+        program: &'static str,
+        list: Option<&crate::seqdb::DbList>,
+        mask: Option<&crate::blastinput::db_mask::DbMaskOption>,
+        stream: &mut dyn std::io::Write,
+        archive: Option<&crate::report::archive::ArchiveHandle>,
+    ) -> Result<Self> {
+        use crate::report::archive::RunDiagnostics;
+        if let Some(opened) = held.opened.as_mut() {
+            if let Some(mut database) = opened.database.take() {
+                // One call searches one `-db` (`api::held`).
+                debug_assert!(database.name == name, "a held database of another -db");
+                database.db.begin_search(&opened.state);
+                database.taxdb = shared::TaxdbRun::default();
+                database.rps_state = Default::default();
+                opened
+                    .writes
+                    .write_again(&mut RunDiagnostics::new(stream, archive))?;
+                return Ok(database);
+            }
+        }
+        let mut writes = crate::report::archive::DiagnosticWrites::default();
+        let database = Self::open_restricted(
+            name,
+            settings,
+            program,
+            list,
+            mask,
+            &mut RunDiagnostics::keeping(stream, archive, &mut writes),
+        )?;
+        held.opened = Some(OpenedBlastp {
+            state: database.db.search_state(),
+            writes,
+            database: None,
+        });
+        Ok(database)
+    }
+
+    /// Gives the database back to `held` after its search (`open_held`), for the call's later
+    /// searches.
+    pub(super) fn give_back(self, held: &mut HeldBlastp) {
+        if let Some(opened) = held.opened.as_mut() {
+            opened.database = Some(self);
+        }
     }
 
     /// The formatter's opening of each name of the database, with the database masking `option`

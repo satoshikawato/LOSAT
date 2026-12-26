@@ -36,12 +36,10 @@ use std::{
 pub use crate::cli::{exit_on_native_error, NativeError};
 
 // Parts of `run_inner` (the handlers of the query and formatting options, the set-up of the
-// options, the read of the `-subject` file, the open of `-db`, the archive of a query batch): a
-// child module, so that it calls the private functions of this file.
+// options, the read of the `-subject` file, the archive of a query batch): a child module, so that
+// it calls the private functions of this file.
 mod run_parts;
-use run_parts::{
-    open_database, read_subjects, ArchiveBatch, OptionHandlers, RunSetup, SubjectRead,
-};
+use run_parts::{read_subjects, ArchiveBatch, OptionHandlers, RunSetup, SubjectRead};
 // The delivery of the reader batches to the loop (`BatchTake::deliver_views`): a child module, for
 // the parts of `BatchTake` it shares with the loop's take.
 mod batch_views;
@@ -371,15 +369,20 @@ fn run_inner(
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:195-200
     // The database of `-db` opens after the arguments (the query and output files) and the
     // options are processed and before the query is read, as NCBI's `InitializeSubject`.
-    let database = open_database(
-        args,
-        &settings,
-        list.as_ref(),
-        (&mut *stderr, archive.as_ref(), strategy.as_ref()),
-        program,
-        &options,
-        &outfmt_bytes,
-    )?;
+    // The library's opening too (`local::open_search_database`), here in a slot of the run's own:
+    // the run is one search.
+    let database = match args.database_name() {
+        Some(name) => Some(super::local::open_search_database(
+            &mut super::database::HeldBlastx::default(),
+            (args, &name),
+            &settings,
+            list.as_ref(),
+            (&mut *stderr, archive.as_ref(), strategy.as_ref()),
+            options.num_threads,
+            std::iter::once(&*outfmt_bytes),
+        )?),
+        None => None,
+    };
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135
     options.filtered_empty = database
         .as_ref()

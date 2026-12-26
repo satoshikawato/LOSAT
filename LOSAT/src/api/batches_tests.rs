@@ -183,3 +183,64 @@ fn the_batches_end_with_one_error_of_the_pssm_stream_or_the_logfile() {
     assert_eq!(ended(&[], true), failure, "the log");
     assert!(ended(&[], false).is_empty(), "no failure");
 }
+
+// No NCBI counterpart: NCBI makes its search threads for each query batch
+// (c++/src/algo/blast/api/prelim_stage.cpp:142-188); the batches of one call share one pool
+// (`utils::threading::HeldPool`, line LIB-SESSION PR A).
+/// The batches of one call at 2 threads build one pool, on one pool thread, which ends with the
+/// iterator, also where the caller drops it before its last batch; at 1 thread they build no
+/// pool and start no thread. Each call's records are `run_collect`'s. In a child process of its
+/// own (`BATCH_SIZE=1`: a batch per query), which counts the process's pools and pool threads.
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+#[test]
+fn the_batches_of_a_call_share_one_pool_on_a_thread_that_ends_with_them() {
+    // In a child of the test binary (`BATCH_SIZE`), which counts the process's pools.
+    use crate::api::local_blast::local_blast_tests::lib_child_support;
+    use crate::utils::threading::{POOLS_BUILT, POOL_THREADS};
+    use std::sync::atomic::Ordering::SeqCst;
+    let test = "the_batches_of_a_call_share_one_pool_on_a_thread_that_ends_with_them";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let query: Vec<FastaRecord> = (0..4)
+        .map(|index| FastaRecord::new(format!("Query_{}", index + 1), b"q", PROTEIN))
+        .collect();
+    let subject = vec![FastaRecord::new("Subject_1", b"s", PROTEIN)];
+    let counts = || {
+        [
+            POOLS_BUILT.load(SeqCst),
+            POOL_THREADS[0].load(SeqCst),
+            POOL_THREADS[1].load(SeqCst),
+        ]
+    };
+    for (threads, built) in [("1", 0), ("2", 1)] {
+        let search = validate(Program::Blastp, &["-num_threads", threads]).unwrap();
+        let before = counts();
+        let batches = run_batches(&search, Inputs::new(&query, &subject)).unwrap();
+        let batches: Vec<Batch> = batches.map(Result::unwrap).collect();
+        assert_eq!(batches.len(), 4, "{threads} threads: a batch per query");
+        let after = counts();
+        assert_eq!(
+            after[0] - before[0],
+            built,
+            "{threads} threads: pools built"
+        );
+        assert_eq!(
+            after[1] - before[1],
+            built,
+            "{threads} threads: pool threads"
+        );
+        assert_eq!(after[2], 0, "{threads} threads: the pool thread ended");
+        let outcome = run_collect(&search, Inputs::new(&query, &subject), &["6"]).unwrap();
+        let hsps: Vec<_> = batches.into_iter().flat_map(|batch| batch.hsps).collect();
+        assert_eq!(hsps, outcome.hsps, "{threads} threads: the records");
+    }
+    // Dropped after its first batch: the pool thread ends and is joined with the iterator.
+    let search = validate(Program::Blastp, &["-num_threads", "2"]).unwrap();
+    let mut batches = run_batches(&search, Inputs::new(&query, &subject)).unwrap();
+    assert_eq!(counts()[2], 0, "no thread before the first batch");
+    batches.next().unwrap().unwrap();
+    assert_eq!(counts()[2], 1, "the pool thread runs between batches");
+    drop(batches);
+    assert_eq!(counts()[2], 0, "the pool thread ended with the iterator");
+}

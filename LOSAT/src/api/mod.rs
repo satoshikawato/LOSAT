@@ -85,9 +85,13 @@
 //!   `?` takes it into a `Box<dyn std::error::Error>`), and a batch that fails leaves its own in
 //!   [`Batches::failed_diagnostics`]; [`run_collect`] and [`run_batches`] return the error alone.
 //! - `-num_threads` is an option like any other, checked as on the command line. A search of
-//!   two or more threads builds its own thread pool for the call and cannot start from inside
-//!   a Rayon worker; one of one thread can. Searches may run on several threads of a process at
-//!   once; each has its own pool and its own outputs.
+//!   two or more threads builds its own thread pool for the call (`run_batches`: one for all the
+//!   batches of the call, on a thread of its own that ends with the iterator) and cannot start
+//!   from inside a Rayon worker; one of one thread can. Searches may run on several threads of a
+//!   process at once; each has its own pool and its own outputs.
+//! - A call that searches a database opens it once: the searches of its formats, of an archive
+//!   alone and its query batches ([`run_batches`]) read that one opening, as the command line's run
+//!   reads one opening for all its query batches.
 //! - The environment variables that the command line reads (`LOSAT_X_*` performance switches,
 //!   which change no output; the diagnostic variables of `docs/agents/diagnostics.md`) are read
 //!   here too. Each search call runs NCBI's application start at its beginning, as the command
@@ -198,6 +202,7 @@ pub(crate) mod input;
 mod parts;
 // The shared local search entry of the command line and the web ABIs: each program's `run_local`
 // and the routing of its outputs. It speaks the engine's types, so it stays outside the API.
+pub(crate) mod held;
 pub(crate) mod local_blast;
 mod program;
 mod run;

@@ -172,6 +172,21 @@ pub(crate) struct CallStart {
     /// The diagnostic stream of NCBI's main thread of the call's run (`ncbi_exception::MainDiag`),
     /// which the call's code reads where it runs (`CallStart::enter`).
     diag: std::sync::Arc<crate::ncbi_exception::MainDiag>,
+    /// The call's databases (line LIB-SESSION `Held`, `api::held`): opened by the call's first
+    /// search of a `-db` and read by its later ones (`run`'s groups and reruns, the batches of
+    /// `run_batches`), as the command line's run opens its database once for all its batches.
+    /// `AssertUnwindSafe`: a search takes its database out of its slot and gives it back after it
+    /// (`BlastpDatabase::open_held`, `give_back`), so a search that panics drops the database it
+    /// read and the slot holds only a database that no search was reading.
+    databases: std::panic::AssertUnwindSafe<super::held::HeldDatabases>,
+    /// The call's thread pool of `-num_threads` threads (`utils::threading::HeldPool`), which
+    /// every batch of `run_batches` searches on: its pool thread starts at the first batch (none
+    /// with 1 thread) and ends with the call. `run`, `run_collect` and `run_to_file` do not use
+    /// it: their one `with_run_pool` on the caller's thread is the call's one pool.
+    /// `AssertUnwindSafe`: a call that panics on the pool thread gives its panic back to its
+    /// caller (`PoolHandle::run`) after the pool's work has ended, and the pool serves the next
+    /// call as before.
+    pool: std::panic::AssertUnwindSafe<crate::utils::threading::HeldPool>,
     /// Whether a post of the start (the configuration load's) to the file of `-logfile` failed
     /// (`DiagTarget::write_failed`), which the run's end reads (`RunLog::end`) where the run does
     /// not keep the target (`log`).
@@ -285,8 +300,13 @@ impl CallStart {
                 .then_some(started.target)
                 .filter(|target| !matches!(target, DiagTarget::Stderr)),
             dry_run: search.dry_run(),
+            pool: std::panic::AssertUnwindSafe(crate::utils::threading::HeldPool::new(
+                super::run::num_threads(&command),
+                program,
+            )),
             command: std::panic::AssertUnwindSafe(command),
             diag,
+            databases: Default::default(),
         })
     }
 
@@ -321,6 +341,23 @@ impl CallStart {
     /// without them.
     pub(crate) fn settings(&self) -> ApplicationSettings {
         self.settings.clone()
+    }
+
+    /// Where the call's next batch runs (`HeldPool::handle`): on the call's pool thread, or in
+    /// place with 1 thread; its threads post to the call's diagnostic stream, as `with_pool`'s do.
+    pub(super) fn pool(&mut self) -> crate::utils::threading::PoolHandle {
+        self.pool.handle(Some(self.diag.clone()))
+    }
+
+    /// The call's databases, which every search of the call reads (`api::held`).
+    pub(crate) fn databases(&mut self) -> &mut super::held::HeldDatabases {
+        &mut self.databases
+    }
+
+    /// The call's parsed argv (`command_ref`) with its databases (`databases`), for a reading of
+    /// the command that reads the call's database (`batches::batch_sizes`).
+    pub(super) fn command_and_databases(&mut self) -> (&Commands, &mut super::held::HeldDatabases) {
+        (&self.command.0, &mut self.databases)
     }
 
     /// Gives the search of records `command` the call's settings for the file of its `-matrix`

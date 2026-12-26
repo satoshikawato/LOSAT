@@ -101,17 +101,15 @@ type BatchSizes = LoopBatchSizes;
 
 /// The batch sizes of `command`, as its running application reads them (`GetQueryBatchSize`,
 /// `Program::fixed_query_batch_size`), also where it runs another program's strategy; BLASTN's
-/// application's over a database reads the call's settings (`start`).
-fn batch_sizes(
-    command: &Commands,
-    inputs: Inputs<'_>,
-    start: &CallStart,
-) -> anyhow::Result<BatchSizes> {
+/// application's over a database reads the call's settings and its database (`start`,
+/// `api::held`: the opening that the first batch's search takes).
+fn batch_sizes(inputs: Inputs<'_>, start: &mut CallStart) -> anyhow::Result<BatchSizes> {
+    let settings = start.settings();
+    let (command, databases) = start.command_and_databases();
     Ok(match command {
         Commands::Blastn(args) => match args.database_name() {
             Some(name) => {
-                let settings = start.settings();
-                QueryBatchSizes::of_database(args, &name, &settings)?
+                QueryBatchSizes::of_database(args, &name, &settings, &mut databases.blastn)?
             }
             None => QueryBatchSizes::of_subjects(args, inputs.subject)?,
         },
@@ -120,7 +118,8 @@ fn batch_sizes(
         Commands::Tblastx(args) => crate::algorithm::tblastx::blast_engine::library_batch_sizes(
             args,
             inputs.subject,
-            &start.settings(),
+            &settings,
+            &mut databases.tblastx,
         )?,
         Commands::Blastx(_) => BatchSizes::Fixed(query_batch_size(
             crate::algorithm::blastx::QUERY_BATCH_SIZE as u32,
@@ -256,9 +255,14 @@ pub struct Batches<'a> {
 /// ends such a run with exit status 6 after its reports. A batch in which the run ends with exit status 0 and no message (a database header
 /// record that ends before NCBI's read enters its elements, which NCBI's search programs take as
 /// the end of the run) is the last: it has no HSPs and carries its diagnostics (with the first
-/// batch, the run's own), what the command line writes to its standard error up to that end. A batch is searched by one `run_local` call, each with its own thread pool of
-/// `-num_threads` threads; of a database, each opens the database again, so what NCBI writes once
-/// per run about a taxonomy database comes with every batch that reads one.
+/// batch, the run's own), what the command line writes to its standard error up to that end. A
+/// batch is searched by one `run_local` call; the batches of one call share one thread pool of
+/// `-num_threads` threads, which the call holds from its first batch to its end (on a thread of
+/// its own; none with 1 thread), as the formats of one `run` share theirs. Of a database, the
+/// batches read the one that the call opened (`api::held`; for its first batch, or for the size
+/// of that batch where BLASTN's application reads the database for it), as the command line's
+/// batches read its run's one opening. Each batch reads the taxonomy database again, so what NCBI
+/// writes once per run about it comes with every batch that reads one.
 ///
 /// What a batch that fails wrote before its error is [`Batches::failed_diagnostics`];
 /// [`run_batches_written`] gives what the call wrote before an error of its start.
@@ -340,11 +344,12 @@ pub fn run_batches_written<'a>(
     // 208-221 reads it for a FASTA query only).
     let sizes = match inputs.query_file {
         Some(_) => BatchSizes::Fixed(1),
-        None => match batch_sizes(command, inputs, &start) {
+        None => match batch_sizes(inputs, &mut start) {
             Ok(sizes) => sizes,
             Err(error) => return Err(failed(Error::search(&error), start_messages)),
         },
     };
+    let command = start.command_ref();
     let query_range = query_range_of(command);
     let skipped = lengths
         .iter()
@@ -847,7 +852,12 @@ impl Iterator for Batches<'_> {
         }
         let (range, reached) = self.next_range();
         self.next_query = range.end;
-        let batch = self.search_batch(range, !reached);
+        // Every batch of the call runs on the call's one pool (`CallStart::pool`).
+        let batch = self
+            .start
+            .pool()
+            .run(|| self.search_batch(range, !reached))
+            .unwrap_or_else(|error| Err(Error::search(&error)));
         if batch.is_err() {
             // The run's own messages of a first batch that failed before its search
             // (`failed_diagnostics`); a batch that searched has taken them.

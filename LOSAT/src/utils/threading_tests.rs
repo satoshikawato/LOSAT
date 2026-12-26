@@ -159,3 +159,159 @@ fn flow_wait_ends_at_a_wakeup_or_a_ready_result() {
     x_flow_wait(x_flow_seq(), || false);
     assert!(t0.elapsed() < SOON, "no wakeup: the fallback timeout");
 }
+
+/// The pool (its address) that a search of `requested` threads gets on this thread, and this
+/// thread.
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+fn search_pool_here(requested: usize) -> (usize, std::thread::ThreadId) {
+    let pool = with_search_pool(requested, "test", |search| {
+        Ok(search
+            .pool
+            .map_or(0, |pool| std::ptr::from_ref(pool) as usize))
+    })
+    .unwrap();
+    (pool, std::thread::current().id())
+}
+
+// No NCBI counterpart (scheduling only; `HeldPool`): NCBI makes its search threads for each query
+// batch (c++/src/algo/blast/api/prelim_stage.cpp:142-188).
+/// The calls of a held pool of 2 threads run on its one pool thread, not the caller's, and their
+/// searches find its one pool; dropping it joins the pool thread.
+#[test]
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+fn the_calls_of_a_held_pool_search_on_its_one_pool_thread() {
+    thread_local! {
+        static KEEP: std::cell::RefCell<Option<std::sync::mpsc::Sender<()>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    let mut held = HeldPool::new(2, "test");
+    assert!(held.thread.is_none(), "no thread before the first call");
+    let calls: Vec<_> = (0..3)
+        .map(|_| held.handle(None).run(|| search_pool_here(2)).unwrap())
+        .collect();
+    assert_ne!(calls[0].0, 0, "the call searches on a pool");
+    assert_ne!(
+        calls[0].1,
+        std::thread::current().id(),
+        "on the pool thread"
+    );
+    assert!(calls.iter().all(|call| *call == calls[0]), "{calls:?}");
+    // The pool thread keeps a sender until it ends.
+    let (keep, kept) = std::sync::mpsc::channel();
+    held.handle(None)
+        .run(|| KEEP.with(|slot| *slot.borrow_mut() = Some(keep)))
+        .unwrap();
+    assert_eq!(kept.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
+    drop(held);
+    assert_eq!(
+        kept.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Disconnected),
+        "the pool thread ended and was joined"
+    );
+}
+
+// No NCBI counterpart (scheduling only; `HeldPool`): NCBI runs a search of one thread without
+// its thread launch (c++/src/algo/blast/api/prelim_stage.cpp:253-261).
+/// A held pool of 1 thread starts no thread and builds no pool: its calls run on the caller.
+#[test]
+fn a_held_pool_of_one_thread_runs_its_calls_in_place() {
+    let mut held = HeldPool::new(1, "test");
+    let caller = std::thread::current().id();
+    let ran = held
+        .handle(None)
+        .run(|| {
+            with_search_pool(1, "test", |search| {
+                assert!(!search.enabled());
+                Ok(std::thread::current().id())
+            })
+            .unwrap()
+        })
+        .unwrap();
+    assert_eq!(ran, caller);
+    #[cfg(feature = "parallel")]
+    assert!(held.thread.is_none());
+}
+
+// No NCBI counterpart (scheduling only; `HeldPool`, `MainDiag`): each run has its own diagnostic
+// stream (cited at `ncbi_exception::COMMAND_LINE`).
+/// Two calls of one held pool, each with the stream of a run of its own: what a worker of the pool posts
+/// goes to its call's stream, not the other's.
+#[test]
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+fn the_workers_of_a_held_pool_post_to_each_calls_stream() {
+    use crate::ncbi_exception::{main_diag_failbit, set_main_diag_failbit, MainDiag};
+    let mut held = HeldPool::new(2, "test");
+    let first: std::sync::Arc<MainDiag> = Default::default();
+    let second: std::sync::Arc<MainDiag> = Default::default();
+    {
+        held.handle(Some(first.clone()))
+            .run(|| {
+                rayon::broadcast(|context| {
+                    if context.index() != 0 {
+                        set_main_diag_failbit();
+                    }
+                })
+            })
+            .unwrap();
+    }
+    assert!(
+        first.failed(),
+        "the worker posted to the first call's stream"
+    );
+    {
+        let failed = held
+            .handle(Some(second.clone()))
+            .run(|| rayon::broadcast(|_| main_diag_failbit()))
+            .unwrap();
+        assert_eq!(
+            failed,
+            [false, false],
+            "the second call's stream on every thread"
+        );
+    }
+    assert!(!second.failed());
+}
+
+// No NCBI counterpart (scheduling only; `HeldPool`): the panic of a call's work comes back to its
+// caller, as `with_search_pool`'s does (`caller_registration_is_cleared_after_panic`).
+/// A call that panics resumes its panic in its caller; the pool thread then serves the next call
+/// on the same pool.
+#[test]
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+fn a_panic_of_a_held_pools_call_resumes_in_the_caller_and_the_next_call_works() {
+    let mut held = HeldPool::new(2, "test");
+    let before = held.handle(None).run(|| search_pool_here(2)).unwrap();
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        held.handle(None)
+            .run::<_, ()>(|| panic!("batch panic"))
+            .unwrap()
+    }))
+    .unwrap_err();
+    assert_eq!(failed.downcast_ref::<&str>(), Some(&"batch panic"));
+    assert_eq!(
+        held.handle(None).run(|| search_pool_here(2)).unwrap(),
+        before
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-188
+/// A call of a held pool from inside a Rayon worker fails as a search does there.
+#[test]
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+fn a_held_pools_call_from_a_rayon_worker_fails_as_a_search() {
+    let mut held = HeldPool::new(2, "test");
+    let outer = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap();
+    let (call, search) = outer.install(|| {
+        (
+            held.handle(None).run(|| ()).unwrap_err().to_string(),
+            with_search_pool(2, "test", |_| Ok(()))
+                .unwrap_err()
+                .to_string(),
+        )
+    });
+    assert_eq!(call, search);
+    assert!(call.contains("already registered Rayon worker"), "{call}");
+}

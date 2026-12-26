@@ -64,6 +64,7 @@ use crate::utils::matrix::standard_score;
 mod besthit;
 mod culling;
 mod database;
+pub(crate) use database::HeldBlastp;
 // `-db_soft_mask` and `-db_hard_mask` (series NP, M4b): the kernels of a masked database search,
 // chosen once per call in place of the kernel (`prelim_run::run_preliminary_with`).
 mod db_masked;
@@ -5494,6 +5495,7 @@ fn open_search_database(
     settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
     diagnostics_archive: Option<&crate::report::archive::ArchiveHandle>,
+    held: &mut HeldBlastp,
 ) -> Result<Option<database::BlastpDatabase>> {
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:194-199
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:213-219
@@ -5508,16 +5510,19 @@ fn open_search_database(
                 .rps_search
                 .as_deref()
                 .map_or_else(|| args.app.name(), |rps| rps.program());
-            let database = database::BlastpDatabase::open_restricted(
+            // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:193-277
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/uniform_search.cpp:242-296
+            // One opening per run (a library call: `held`), which every search of the run reads
+            // as NCBI's batches read the run's one `CSeqDB` (`BlastpDatabase::open_held`).
+            let database = database::BlastpDatabase::open_held(
+                held,
                 name,
                 settings,
                 program,
                 list,
                 resolved.db_mask.as_ref(),
-                &mut crate::report::archive::RunDiagnostics::new(
-                    &mut *outputs.diagnostics,
-                    diagnostics_archive,
-                ),
+                &mut *outputs.diagnostics,
+                diagnostics_archive,
             )?
             .showing_gis(args.show_gis)
             .after_calls(args.first_query_ordinal > 0)
@@ -5712,6 +5717,7 @@ fn search_cli(
     if resolved.rps_search.is_some() {
         rps_hooks::check_freq_ratio_file(&mut resolved, &settings, outputs.diagnostics)?;
     }
+    // The command line's run opens its database once (its own `HeldBlastp`).
     let database = open_search_database(
         &args,
         &mut resolved,
@@ -5719,6 +5725,7 @@ fn search_cli(
         &settings,
         outputs,
         args.archive.as_ref(),
+        &mut HeldBlastp::default(),
     )?;
     // rpsblast `-num_threads 0`: one thread for each volume of the database.
     if let (Some(rps), Some(database)) = (resolved.rps_search.as_deref(), database.as_ref()) {
@@ -6261,6 +6268,26 @@ pub fn run_local_database(
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
+    run_local_database_held(
+        args,
+        query_records,
+        query_end,
+        settings,
+        &mut HeldBlastp::default(),
+        outputs,
+    )
+}
+
+/// [`run_local_database`] of a call whose searches share their database (`held`, the library
+/// call's: `api::held`): every search of the call reads the database that its first opened.
+pub(crate) fn run_local_database_held(
+    args: BlastpArgs,
+    query_records: &[FastaRecord],
+    query_end: &QueryEnd,
+    settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    held: &mut HeldBlastp,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
     // Outfmt 5 and the formats of one batch's scope read the queries apart where a later batch
     // meets an earlier batch's query (line RG-XT item X7-2h V1).
     outputs.search_spans_apart(
@@ -6284,7 +6311,7 @@ pub fn run_local_database(
         },
         |(args, _)| args.later_search(),
         |(args, settings), outputs| {
-            run_local_database_call(args, query_records, query_end, settings, outputs)
+            run_local_database_call(args, query_records, query_end, settings, held, outputs)
         },
     )
 }
@@ -6302,6 +6329,7 @@ fn run_local_database_call(
     query_records: &[FastaRecord],
     query_end: &QueryEnd,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    held: &mut HeldBlastp,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // The warnings of an imported strategy, as the command line's import posts them before its run.
@@ -6335,13 +6363,27 @@ fn run_local_database_call(
         archive.as_ref(),
         no_query,
         |mut args, outputs| {
-            let called = search_database(&mut args, query_records, query_end, &settings, outputs);
+            let called = search_database(
+                &mut args,
+                query_records,
+                query_end,
+                &settings,
+                &mut *held,
+                outputs,
+            );
             // The search alone of such a format makes no strategy file: the call's is the call's
-            // (`run_records`).
+            // (`run_records`). It reads the call's database (`held`).
             outputs.alone_stop_errors(called, &mut |alone: &mut ReportOutputs<'_>| {
                 let mut own = args.clone();
                 own.strategy = None;
-                run_local_database_call(own, query_records, query_end, settings.clone(), alone)
+                run_local_database_call(
+                    own,
+                    query_records,
+                    query_end,
+                    settings.clone(),
+                    &mut *held,
+                    alone,
+                )
             })
         },
     )
@@ -6378,6 +6420,7 @@ fn search_database(
     query_records: &[FastaRecord],
     query_end: &QueryEnd,
     settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
+    held: &mut HeldBlastp,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // The handler of the database arguments reads the list before the other handlers (`run`).
@@ -6394,8 +6437,26 @@ fn search_database(
         settings,
         outputs,
         args.archive.as_ref(),
+        &mut *held,
     )?
     .ok_or_else(crate::blastinput::app::missing_subject_error)?;
+    let searched =
+        search_opened_database(args, resolved, &database, query_records, query_end, outputs);
+    // The call's later searches read the database (`api::held`), after an error too: what the
+    // search changed in it is given back before the next (`BlastpDatabase::open_held`).
+    database.give_back(held);
+    searched
+}
+
+/// `search_database` from the opened database `database` on.
+fn search_opened_database(
+    args: &BlastpArgs,
+    resolved: ResolvedBlastpArgs,
+    database: &database::BlastpDatabase,
+    query_records: &[FastaRecord],
+    query_end: &QueryEnd,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
     let xinclude = xinclude_format(args, outputs)?;
     let no_subjects = SubjectSet {
         records: std::borrow::Cow::Borrowed(&[]),
@@ -6410,7 +6471,7 @@ fn search_database(
             &psi,
             None,
             &no_subjects,
-            Some(&database),
+            Some(database),
             "",
             outputs,
             xinclude.as_ref(),
@@ -6426,7 +6487,7 @@ fn search_database(
         query_records,
         query_end.reading(),
         &no_subjects,
-        Some(&database),
+        Some(database),
         "",
         outputs,
         xinclude.as_ref(),

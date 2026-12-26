@@ -153,6 +153,7 @@ mod x_rpt_stream;
 // types).
 #[path = "database.rs"]
 mod database;
+pub(crate) use database::HeldBlastn;
 // `-use_index true`: NCBI's loader of the MegaBLAST database index, its error lines and its
 // warning, the index that the search uses, and LOSAT's refusals of the indexed searches it does
 // not run (line RG item D5b).
@@ -6972,15 +6973,17 @@ fn read_cli_subjects(
 
 /// What `search_cli` and `run_local_database` do after the processing of the options and before
 /// the query: the opening of the database of `-db` (`list`: its taxid or seqid list, `None` for a
-/// search without `-db`; `opened`: its opening made before, `QueryBatchSizes::of_opened_database`,
-/// which the search takes, its error here too), and the two questions that its reports ask of it.
+/// search without `-db`; `held`: the run's database, `BlastnDatabase::open_held`, which an
+/// earlier search of the call opened, or the opening made for the mixer's size,
+/// `HeldBlastn::total_length`, which the search takes, its error here too), and the two
+/// questions that its reports ask of it.
 fn open_search_database(
     args: &mut BlastnArgs,
     list: Option<&crate::seqdb::DbList>,
     output_formats: &[BlastnOutputFormat],
     settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
-    opened: Option<database::OpenedDatabase>,
+    held: &mut HeldBlastn,
 ) -> Result<Option<database::BlastnDatabase>> {
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:191-197
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:213-219
@@ -6991,17 +6994,19 @@ fn open_search_database(
             let (keeps_scope, separate_xml2) = crate::report::db_subject::FormatThrow::scope_flags(
                 outputs.formats.first().map(|format| format.outfmt),
             );
-            let database = database::BlastnDatabase::open_restricted(
+            // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:276-298
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/uniform_search.cpp:242-296
+            // One opening per run (a library call: `held`), which every search of the run reads
+            // as NCBI's batches read the run's one `CSeqDB` (`BlastnDatabase::open_held`).
+            let database = database::BlastnDatabase::open_held(
+                held,
                 &name,
                 settings,
                 list,
                 args.db_mask.option().as_ref(),
-                &mut crate::report::archive::RunDiagnostics::new(
-                    &mut *outputs.diagnostics,
-                    args.archive.as_ref(),
-                ),
+                &mut *outputs.diagnostics,
+                args.archive.as_ref(),
                 args.app(),
-                opened,
             )?
             .showing_gis(args.show_gis)
             .after_calls(args.first_query_ordinal > 0)
@@ -7118,13 +7123,14 @@ fn search_cli(
     args.resolve_repeat_filter(&settings);
     let query_range = parse_query_range(&args)?;
     process_options(&mut args, outputs)?;
+    // The command line's run opens its database once (its own `HeldBlastn`).
     let database = open_search_database(
         &mut args,
         list.as_ref(),
         &output_formats,
         &settings,
         outputs,
-        None,
+        &mut HeldBlastn::default(),
     )?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:201-214
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:856-860
@@ -7654,11 +7660,7 @@ fn run_local_formats(
     // them, `api::run`; the WebAssembly adapter, `web_adapter::resolve_blastn_repeat_filter`);
     // a caller of `run_local` that has not resolved it (`BlastnArgs::resolve_repeat_filter`) has
     // no repeat search; ABI v1 refuses the option earlier (`parse_blastn_args` in `web_api.rs`).
-    if args.filtering_db.is_some() && args.repeat_filter.is_none() {
-        anyhow::bail!(
-            "-filtering_db (a BLAST database of repeats) needs its repeat filter resolved with the run's settings (BlastnArgs::resolve_repeat_filter)"
-        );
-    }
+    repeat_filter_resolved(&args)?;
     // The command line has checked `-strand` when it read it (NCBI's argument reader); a caller of
     // `run_local` has not.
     QueryStrand::parse(&args.strand)?;
@@ -7722,17 +7724,51 @@ fn run_local_formats(
 /// Outfmt 5 and the formats whose scope holds one query batch are searched apart where a later
 /// batch reads a record that meets an earlier batch's (`ReportOutputs::search_spans_apart`).
 pub fn run_local_database(
-    args: BlastnArgs,
+    mut args: BlastnArgs,
     query_records: &[FastaRecord],
     query_end: &crate::api::QueryEnd,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
+    // `-filtering_db`'s repeat search, looked up with the caller's settings, one for this call's
+    // searches (a library call keeps its own, `api::held`).
+    args.resolve_repeat_filter(&settings);
+    run_local_database_held(
+        args,
+        query_records,
+        query_end,
+        settings,
+        &mut HeldBlastn::default(),
+        outputs,
+    )
+}
+
+/// The refusal of a search with `-filtering_db` whose caller has not resolved its repeat search
+/// (`BlastnArgs::resolve_repeat_filter`), which would else search without the repeats' masks.
+fn repeat_filter_resolved(args: &BlastnArgs) -> Result<()> {
+    if args.filtering_db.is_some() && args.repeat_filter.is_none() {
+        anyhow::bail!(
+            "-filtering_db (a BLAST database of repeats) needs its repeat filter resolved with the run's settings (BlastnArgs::resolve_repeat_filter)"
+        );
+    }
+    Ok(())
+}
+
+/// [`run_local_database`] of a call whose searches share their database (`held`, the library
+/// call's: `api::held`): every search of the call reads the database that its first opened, or
+/// that the mixer's size opened (`HeldBlastn::total_length`).
+pub(crate) fn run_local_database_held(
+    args: BlastnArgs,
+    query_records: &[FastaRecord],
+    query_end: &crate::api::QueryEnd,
+    settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    held: &mut HeldBlastn,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
     // Outfmt 5 and the formats of one batch's scope read the queries apart where a later batch
-    // meets an earlier batch's query (line RG-XT item X7-2h V1). The database opened for the
-    // mixer's first size is the first search's: the call opens it once more only for a later
-    // search.
-    let opened = std::cell::Cell::new(None);
+    // meets an earlier batch's query (line RG-XT item X7-2h V1). Every search reads the call's
+    // database (`held`), which the mixer's first size opened or the first search opens.
+    let held = std::cell::RefCell::new(held);
     outputs.search_spans_apart(
         (args, settings),
         |(args, settings)| {
@@ -7746,10 +7782,7 @@ pub fn run_local_database(
                 ),
                 || {
                     let name = args.database_name().unwrap_or_default();
-                    let (sizes, database) =
-                        QueryBatchSizes::of_opened_database(args, &name, settings)?;
-                    opened.set(database);
-                    Ok(sizes)
+                    QueryBatchSizes::of_database(args, &name, settings, &mut held.borrow_mut())
                 },
             )
         },
@@ -7757,20 +7790,26 @@ pub fn run_local_database(
             crate::report::archive::strategy::StrategyExport::later_search(&mut args.strategy)
         },
         |(args, settings), outputs| {
-            let database = opened.take();
-            search_formats_database(args, query_records, query_end, settings, database, outputs)
+            search_formats_database(
+                args,
+                query_records,
+                query_end,
+                settings,
+                &mut held.borrow_mut(),
+                outputs,
+            )
         },
     )
 }
 
-/// `run_local_database` of the formats of one search, which takes the database's opening made
-/// before (`opened`, `open_search_database`).
+/// `run_local_database` of the formats of one search, which reads the call's database (`held`,
+/// `open_search_database`).
 fn search_formats_database(
     mut args: BlastnArgs,
     query_records: &[FastaRecord],
     query_end: &crate::api::QueryEnd,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
-    opened: Option<database::OpenedDatabase>,
+    held: &mut HeldBlastn,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // The warnings of an imported strategy, as the command line's import posts them before its run.
@@ -7818,7 +7857,7 @@ fn search_formats_database(
                 settings,
                 outputs,
                 None,
-                opened,
+                &mut *held,
             )
         },
     )
@@ -7842,24 +7881,41 @@ pub(crate) fn repeat_search_hits(
     pool: &crate::utils::threading::SearchPool<'_>,
 ) -> std::result::Result<Vec<Arc<Vec<PairwiseHit>>>, super::super::repeat_filter::RepeatError> {
     use super::super::repeat_filter::RepeatError;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
+    // NCBI makes a `CLocalBlast` of the repeats database for each batch's search and drops its
+    // messages; the run's repeat searches read one opening (`RepeatFilter`, line LIB-SESSION
+    // `Held`), which gives each search the database as a fresh opening (`BlastnDatabase::open_held`).
+    let mut held = filter.held();
     // The search's `CSeqDB`, without a list, meets the errors of the alias files' counts where it
-    // opens the database (`common::database::restrict_database`).
-    let opened = crate::algorithm::common::database::open_search_database(
-        &crate::utils::os_bytes::os_str_bytes(filter.database()),
-        crate::seqdb::SeqType::Nucleotide,
-        filter.settings(),
-    );
-    let failed = match opened {
-        Ok(database) => database.check_alias_values().err(),
-        Err(error) => Some(error),
-    };
-    if let Some(error) = failed {
-        // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:632-639
-        // The set-up of each query posts the exception's `GetMsg()`.
-        match (error.ncbi_exception(), error.ncbi_message()) {
-            (Some(exception), _) => return Err(RepeatError::Posted(exception.get_msg().to_vec())),
-            (None, Some(text)) => return Err(RepeatError::Posted(text)),
-            (None, None) => {}
+    // opens the database (`common::database::restrict_database`). A held database passed them
+    // where it was opened (the counts are the alias files', the same at each opening); else the
+    // search takes the opening that passed (`HeldBlastn::hand_opening`).
+    if !held.holds_database() {
+        let opened = crate::algorithm::common::database::open_search_database(
+            &crate::utils::os_bytes::os_str_bytes(filter.database()),
+            crate::seqdb::SeqType::Nucleotide,
+            filter.settings(),
+        );
+        let failed = match opened {
+            Ok(database) => match database.check_alias_values() {
+                Ok(()) => {
+                    held.hand_opening(Ok(database));
+                    None
+                }
+                Err(error) => Some(error),
+            },
+            Err(error) => Some(error),
+        };
+        if let Some(error) = failed {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:632-639
+            // The set-up of each query posts the exception's `GetMsg()`.
+            match (error.ncbi_exception(), error.ncbi_message()) {
+                (Some(exception), _) => {
+                    return Err(RepeatError::Posted(exception.get_msg().to_vec()))
+                }
+                (None, Some(text)) => return Err(RepeatError::Posted(text)),
+                (None, None) => {}
+            }
         }
     }
     // The search writes a tabular report, which nothing reads (as the library's batches do,
@@ -7892,7 +7948,7 @@ pub(crate) fn repeat_search_hits(
                 filter.settings().clone(),
                 &mut outputs,
                 Some(pool),
-                None,
+                &mut held,
             )
         })
     };
@@ -7925,8 +7981,9 @@ pub(crate) fn repeat_search_hits(
 }
 
 /// `run_local_database` from the taxid or seqid list on, in the pool `within` when one is given
-/// (`repeat_search_hits`), with the database's opening made before (`opened`,
-/// `open_search_database`).
+/// (`repeat_search_hits`), reading the database of the run `held` (`open_search_database`), to
+/// which it gives the database back after the search, after an error too: what the search
+/// changed in it is given back before the next (`BlastnDatabase::open_held`).
 #[allow(clippy::too_many_arguments)]
 fn search_database(
     mut args: BlastnArgs,
@@ -7936,7 +7993,7 @@ fn search_database(
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
     within: Option<&crate::utils::threading::SearchPool<'_>>,
-    opened: Option<database::OpenedDatabase>,
+    held: &mut HeldBlastn,
 ) -> Result<()> {
     // The handler of the database arguments reads the list before the other handlers (`run`).
     let list = args.db_filter.resolve(
@@ -7952,7 +8009,9 @@ fn search_database(
     args.resolve_dust()?;
     args.window_masker_registry = Some(settings.window_masker_registry.clone());
     args.resolve_window_masker()?;
-    args.resolve_repeat_filter(&settings);
+    // The caller resolved `-filtering_db` (`run_local_database`, the library call's held filter:
+    // `api::held`); the repeat search's own arguments have none.
+    repeat_filter_resolved(&args)?;
     let query_range = parse_query_range(&args)?;
     process_options(&mut args, outputs)?;
     let database = open_search_database(
@@ -7961,11 +8020,11 @@ fn search_database(
         &output_formats,
         &settings,
         outputs,
-        opened,
+        &mut *held,
     )?
     .ok_or_else(app::missing_subject_error)?;
     let no_placements = Placements::default();
-    search(
+    let searched = search(
         args,
         SearchQueries::Records(query_records),
         query_end.reading(),
@@ -7980,7 +8039,9 @@ fn search_database(
         outputs,
         output_formats,
         within,
-    )
+    );
+    database.give_back(held);
+    searched
 }
 
 /// The queries of a search: records read before it, or EXPERIMENT (LOSAT_X_QSTREAM) a query file
@@ -8542,37 +8603,22 @@ impl QueryBatchSizes {
     /// files (`GetDbTotalLength` sums `m_DbInfo`, `GetBlastDbInfo`: the whole database's, also with
     /// a list, as `run_in_pool` reads it: `shared::names_total_length`). A database that does not
     /// open has no total here: the search fails there with NCBI's error.
+    ///
+    /// The total is read from the call's database `held` (`HeldBlastn::total_length`; none for
+    /// fixed sizes, which read none): the database that a search of the call opened, else an
+    /// opening made for it, which the call's first search takes (`open_search_database`), so a
+    /// call opens its database once, and each name of its `-db` list once (the records of the
+    /// names, read as the search reads them, with their masks where it has a database mask). The
+    /// total is the one its search's reports read (`shared::names_total_length`).
     pub(crate) fn of_database(
         args: &BlastnArgs,
         name: &[u8],
         settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
+        held: &mut HeldBlastn,
     ) -> Result<LoopBatchSizes> {
-        Self::of_opened_database(args, name, settings).map(|(sizes, _)| sizes)
-    }
-
-    /// `of_database` and the opening of the database whose total its mixer read
-    /// (`common::database::open_for_total`; `None` for fixed sizes, which read none), which the
-    /// search takes (`open_search_database`): a call opens its database once, and each name of
-    /// its `-db` list once (the records of the names, read as the search reads them, with their
-    /// masks where it has a database mask). The total is the one its search's reports read
-    /// (`shared::names_total_length`).
-    pub(crate) fn of_opened_database(
-        args: &BlastnArgs,
-        name: &[u8],
-        settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
-    ) -> Result<(LoopBatchSizes, Option<database::OpenedDatabase>)> {
-        let mut opened = None;
-        let sizes = Self::of_total_length(args, || {
-            let (total_length, database) = crate::algorithm::common::database::open_for_total(
-                name,
-                crate::seqdb::SeqType::Nucleotide,
-                settings,
-                args.db_mask.option().is_some(),
-            );
-            opened = Some(database);
-            total_length
-        })?;
-        Ok((sizes, opened))
+        Self::of_total_length(args, || {
+            held.total_length(name, settings, args.db_mask.option().is_some())
+        })
     }
 
     /// The sizes over a database or subjects of `total_length()` letters (read only for the

@@ -19,10 +19,11 @@ use super::error::Error;
 use super::id::Id;
 use super::input::{check_subject_id_families, is_protein, Inputs, Role};
 use super::local_blast::{
-    run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
-    run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
-    run_local_database_tblastx, run_local_tblastn, run_local_tblastx, FormatObserver, FormatOutput,
-    FoundSubject, HspIndex, OutFile, OutputSink, PostsFirst, ReportOutputs, ReportedSubject,
+    run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_held_blastn,
+    run_local_database_held_blastp, run_local_database_held_blastx,
+    run_local_database_held_tblastn, run_local_database_held_tblastx, run_local_tblastn,
+    run_local_tblastx, FormatObserver, FormatOutput, FoundSubject, HspIndex, OutFile, OutputSink,
+    PostsFirst, ReportOutputs, ReportedSubject,
 };
 use super::parts::Parts;
 use super::program::Program;
@@ -546,7 +547,7 @@ pub(super) fn query_range_of(command: &Commands) -> Option<SequenceRange> {
 }
 
 /// `-num_threads` of the program's arguments.
-fn num_threads(command: &Commands) -> usize {
+pub(super) fn num_threads(command: &Commands) -> usize {
     match command {
         Commands::Blastp(a) => a.num_threads,
         Commands::Tblastn(a) => a.num_threads,
@@ -643,8 +644,9 @@ fn cuts_of(
 
 /// The searches of a run: the output formats `numbers` (in the caller's order) grouped by hit
 /// list size and by the cut of the hit lists, each group the positions in `numbers` of its formats
-/// in the order in which its search writes them. One group is one search (`run_local` call), and
-/// every format of it is written from that search, as the command line writes it alone: the
+/// in the order in which its search writes them. One group is one search (`run_local` call; the
+/// searches of a database read the one that the call opened, `CallStart::databases`), and every
+/// format of it is written from that search, as the command line writes it alone: the
 /// command line's search depends on the hit list size, which `-num_descriptions` and
 /// `-num_alignments` (without `-max_target_seqs`) can make differ between the pairwise formats (0
 /// to 4) and the tabular ones, and on how the format's formatter cuts the hit lists (`cuts_of`):
@@ -908,24 +910,63 @@ fn run_local_entry(
     if inputs.database {
         let settings = start.settings();
         return match command {
-            Commands::Blastp(args) => {
-                run_local_database_blastp(args, query, end, settings, outputs)
+            Commands::Blastp(args) => run_local_database_held_blastp(
+                args,
+                query,
+                end,
+                settings,
+                &mut start.databases().blastp,
+                outputs,
+            ),
+            Commands::Tblastn(args) => run_local_database_held_tblastn(
+                args,
+                query,
+                end,
+                settings,
+                &mut start.databases().tblastn,
+                outputs,
+            ),
+            Commands::Blastn(mut args) => {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:368-372
+                // The database of `-filtering_db` is looked up as the database of `-db` (the
+                // call's settings); the call's searches read one opening of it (`api::held`).
+                let databases = start.databases();
+                args.resolve_held_repeat_filter(&settings, &mut databases.repeats);
+                run_local_database_held_blastn(
+                    args,
+                    query,
+                    end,
+                    settings,
+                    &mut databases.blastn,
+                    outputs,
+                )
             }
-            Commands::Tblastn(args) => {
-                run_local_database_tblastn(args, query, end, settings, outputs)
-            }
-            Commands::Blastn(args) => {
-                run_local_database_blastn(args, query, end, settings, outputs)
-            }
-            Commands::Tblastx(args) => {
-                run_local_database_tblastx(args, query, end, settings, outputs)
-            }
-            Commands::Blastx(args) => {
-                run_local_database_blastx(args, query, end, settings, outputs)
-            }
+            Commands::Tblastx(args) => run_local_database_held_tblastx(
+                args,
+                query,
+                end,
+                settings,
+                &mut start.databases().tblastx,
+                outputs,
+            ),
+            Commands::Blastx(args) => run_local_database_held_blastx(
+                args,
+                query,
+                end,
+                settings,
+                &mut start.databases().blastx,
+                outputs,
+            ),
             Commands::Psiblast(args) => {
                 let args = psiblast_args(args, outputs)?;
-                run_local_database_blastp(args, query, end, settings, outputs)
+                run_local_database_held_blastp(
+                    args,
+                    query,
+                    end,
+                    settings,
+                    &mut start.databases().blastp,
+                    outputs,
+                )
             }
             Commands::Rpsblast(_)
             | Commands::Deltablast(_)
@@ -964,10 +1005,11 @@ fn run_local_entry(
             }
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:368-372
             // The database of `-filtering_db` is looked up as the database of `-db` (the call's
-            // settings), by the repeat search of each query batch.
+            // settings), by the repeat search of each query batch; the call's searches read one
+            // opening of it (`api::held`).
             if args.filtering_db.is_some() {
                 let settings = start.settings();
-                args.resolve_repeat_filter(&settings);
+                args.resolve_held_repeat_filter(&settings, &mut start.databases().repeats);
             }
             run_local_blastn(args, query, end, subject, outputs)
         }

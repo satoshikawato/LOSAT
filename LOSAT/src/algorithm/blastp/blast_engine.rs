@@ -8232,8 +8232,14 @@ fn search_after_formatter(
     };
     // Only a database search under `-parse_deflines` keeps finds (`QueryScopes::with_finds_kept`).
     if database.is_some() && args.parse_deflines {
-        while search(args.clone(), &mut part)? {}
-        return Ok(());
+        let searched = loop {
+            match search(args.clone(), &mut part) {
+                Ok(true) => {}
+                done => break done.map(|_| ()),
+            }
+        };
+        std::mem::take(&mut part.joined).hand_over(outputs);
+        return searched;
     }
     search(args, &mut part).map(|_| ())
 }
@@ -8248,6 +8254,8 @@ struct RunPart {
     finds: Vec<crate::blastinput::query_batch::KeptFind>,
     /// The run's records across its calls, made with its first part.
     records: Option<RunRecords>,
+    /// The hit lists of a run of several parts, for the caller's receivers.
+    joined: crate::api::joined_records::JoinedRecords,
 }
 
 impl RunPart {
@@ -8352,6 +8360,8 @@ fn search_batches_read(
     let start = part.start;
     let part_end = part.end(&batches, query_records, database);
     let goes_on = part_end < batches.searched_done;
+    // The records of a run of several parts (`JoinedRecords`).
+    let joined = std::sync::Mutex::new((start > 0 || goes_on).then_some(&mut part.joined));
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:294-295
     // A run that stops at a query batch writes the reports of the batches before it
     // without the epilog.
@@ -8443,19 +8453,28 @@ fn search_batches_read(
             pass_made: false,
             batch_others: BatchOthers::default(),
         };
-        run_resolved_in_pool(
-            args,
-            &searched_queries[start..searched_done],
-            subject_source,
-            "",
-            subject_label,
-            outputs,
-            pool,
-            None,
-            &ranges,
-            &reports,
-            x_lookup_ahead::XAheadBlock::from_initial(&x_initial_lookup),
-        )
+        let call = |outputs: &mut ReportOutputs<'_>| {
+            run_resolved_in_pool(
+                args,
+                &searched_queries[start..searched_done],
+                subject_source,
+                "",
+                subject_label,
+                outputs,
+                pool,
+                None,
+                &ranges,
+                &reports,
+                x_lookup_ahead::XAheadBlock::from_initial(&x_initial_lookup),
+            )
+        };
+        match &mut *joined
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        {
+            Some(joined) => joined.call(outputs, start, call),
+            None => call(outputs),
+        }
     };
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513-523
     // psiblast makes each query's PSSM after its report: a PSSM that fails, or that LOSAT refuses

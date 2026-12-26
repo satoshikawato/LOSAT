@@ -1029,6 +1029,45 @@ fn blastp_outfmt_0_beside_5_names_a_later_batchs_query_where_the_range_skips_non
     each_report_is_its_formats_alone(&search, inputs, &[&["0", "5"]], "blastp -query_loc");
 }
 
+// A search of outfmt 5 alone that its program makes in parts (`blastp::blast_engine::RunPart`):
+// psiblast reads one query a batch, and the report of the first tells how NCBI reads the second
+// (rows `db.ppn.ps.dbnameoff.db.*f5`: as the first query, which its scope found for the database
+// sequence `gb|KCW91010.1|`). The records are one search's: the second query's HSPs, the first's
+// again, count on in the queries, the HSPs and the statistics.
+#[test]
+fn psiblast_outfmt_5_searched_in_parts_gives_one_list_of_records() {
+    let search = validate(Program::Psiblast, &["-parse_deflines", "-evalue", "1e-10"]).unwrap();
+    let query_name = "tests/db_search/ppn/qp_dbnameoff.faa";
+    let (queries, _) =
+        crate::api::read_inputs(&search, &std::fs::read(query_name).unwrap(), b"").unwrap();
+    let inputs =
+        Inputs::database(&queries, "tests/db_search/kb12c/kcp").named(query_name, "ignored");
+    let outcome = run_collect(&search, inputs, &["5"]).unwrap();
+    let report = String::from_utf8_lossy(&outcome.reports[0].bytes);
+    assert_eq!(
+        report
+            .matches("<Iteration_query-def>ppn nameoff 1<")
+            .count(),
+        2,
+        "both queries are read as the first: {report}"
+    );
+    let of_query = |query: usize| {
+        let hsps = outcome.hsps.iter().filter(|hsp| hsp.q_idx == query);
+        let read = |hsp: &HspRecord| {
+            let ids = (hsp.s_idx, hsp.subject_id.clone(), hsp.subject_length);
+            (ids, hsp.rank, hsp.raw_score, hsp.s_start, hsp.s_end)
+        };
+        hsps.map(read).collect::<Vec<_>>()
+    };
+    assert!(of_query(0).len() > 1, "{:?}", outcome.hsps);
+    assert_eq!(of_query(0), of_query(1));
+    let indices: Vec<usize> = outcome.hsps.iter().map(|hsp| hsp.index).collect();
+    assert_eq!(indices, (0..outcome.hsps.len()).collect::<Vec<_>>());
+    assert_eq!(outcome.query_stats.len(), 2);
+    assert!(outcome.query_stats[0].is_some());
+    assert_eq!(outcome.query_stats[0], outcome.query_stats[1]);
+}
+
 // Several queries searched by two threads, and a PHI-BLAST search (whose archive keeps its own
 // search, `BlastpArgs::archive_joins`): each report of a call with the archive is the one of its
 // format alone.

@@ -195,6 +195,7 @@ mod describe;
 pub(crate) mod error;
 mod id;
 pub(crate) mod input;
+pub(crate) mod joined_records;
 mod parts;
 // The shared local search entry of the command line and the web ABIs: each program's `run_local`
 // and the routing of its outputs. It speaks the engine's types, so it stays outside the API.

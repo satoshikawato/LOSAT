@@ -462,8 +462,8 @@ fn query_handles_find_an_earlier_record_by_its_handle_alone() {
 }
 
 // The handles that a record which holds an own key first is asked beside (`held_beside`): its own,
-// every id's, then those of the table of other handles; a record that is first with none has the
-// table's alone, as has every record once the store's reader has ended.
+// every id's, then those of the table of other handles of the accession; a record that is first
+// with none has the table's alone, as has every record once the store's reader has ended.
 #[test]
 fn query_handles_list_the_handles_beside_a_first_record() {
     for key_of in FORM_KEYS {
@@ -481,8 +481,18 @@ fn query_handles_list_the_handles_beside_a_first_record() {
             handles.add(HandlesBefore::NONE, item, form(&added).as_deref(), earlier);
         }
         let held = |handles: &QueryHandles, first: usize| -> Vec<(usize, Vec<u8>)> {
-            handles
-                .held_beside(first)
+            let accession = |version: &str| {
+                let form = form(&id(&format!("gb|{version}|"))).expect("a handle");
+                let form = crate::seqid::mask_handle::AccessionForm::of(&form);
+                form.expect("an accession").accession_key()
+            };
+            // Of the two accessions that other handles hold; another accession's are not given.
+            let both = [accession("KCW99999.1"), accession("KCW99998.1")];
+            let own = handles.held_beside(first, &accession("KCW99997.1"));
+            let beside = both
+                .iter()
+                .flat_map(|accession| handles.held_beside(usize::MAX, accession));
+            (own.filter(|&(record, _)| record == first).chain(beside))
                 .map(|(record, form)| (record, form.to_vec()))
                 .collect()
         };

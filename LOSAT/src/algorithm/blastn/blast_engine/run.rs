@@ -9488,7 +9488,8 @@ fn add_batch_to_scopes<'a>(
     // The queries that DUST binds to another of their scope are repeats of that one too.
     if let (Some(counted), Some(dust)) = (counted.as_mut(), dust) {
         let masks = |letters: &[u8]| dust.masks(letters);
-        scopes.bind_dusted(counted, batch.input(), skipped, searched.start, &masks);
+        let read = (&masks as &dyn Fn(&[u8]) -> bool, request);
+        scopes.bind_dusted(counted, batch.input(), skipped, searched.start, read);
     }
     if let Err(refusal) = scopes.add_counted_batch(batch.input(), skipped, searched.start, counted)
     {

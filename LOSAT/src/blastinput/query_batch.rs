@@ -804,6 +804,8 @@ pub(crate) struct QueryScope {
     /// keeps for the run (`QueryScopes::keep_finds`, `QueryScopes::bind_dusted`), which a count's
     /// part asks of `earlier`; no other scope has any.
     kept: rustc_hash::FxHashMap<Vec<u8>, usize>,
+    /// The handles of `kept` by their accession in its tree (`AccessionForm::accession_key`).
+    kept_accessions: rustc_hash::FxHashMap<(u8, Vec<u8>), Vec<Vec<u8>>>,
     /// Of BLASTN's run's scope: the records that DUST masked, for the later batches' queries that
     /// they are read as (`QueryScopes::note_dusted`).
     masked_named: dust_binds::MaskedNamed,
@@ -984,6 +986,21 @@ impl QueryScope {
             first,
             ..Self::default()
         }
+    }
+
+    /// Keeps the query `query` for the handle `handle` (`kept`); a handle keeps its first.
+    fn keep(&mut self, handle: Vec<u8>, query: usize) {
+        let std::collections::hash_map::Entry::Vacant(entry) = self.kept.entry(handle) else {
+            return;
+        };
+        if let Some(form) = crate::seqid::mask_handle::AccessionForm::of(entry.key()) {
+            let same = self
+                .kept_accessions
+                .entry(form.accession_key())
+                .or_default();
+            same.push(entry.key().clone());
+        }
+        entry.insert(query);
     }
 
     /// The number of the record after the scope's last.
@@ -1909,6 +1926,7 @@ impl SubjectFinds {
     /// earlier query holds its own key by another handle (`QueryScopes::later_own_handle`; `gb|X.1|KCNA`, then `gb|X.1|` in a later batch, for the
     /// record `gb|X.1|`): NCBI reads that query as the earlier one where a batch before looked the
     /// record's id up, else as itself (`KeptFind`, which LOSAT follows against a database alone).
+    /// That refusal is the earlier query's, whose batch's report may show the record as it.
     /// A call that holds none of the run's first batch (`read.start` 0, `QueryScopes::after_calls`)
     /// does not see the queries of the calls before it either: there a record that the scope
     /// finds as another (`IdScope::collision`) is refused also where no query of the call finds
@@ -1969,13 +1987,17 @@ impl SubjectFinds {
                 continue;
             };
             let own = found.is_some_and(|find| find.own);
-            let later = scopes.and_then(|scopes| scopes.later_own_handle(subject.alignment_id()));
-            if let Some(later) = later {
+            // The first query of the record's own key: a report of its batch may show the record.
+            let shown = scopes.and_then(|scopes| {
+                scopes.later_own_handle(subject.alignment_id())?;
+                scopes.first_with_own_key(subject.alignment_id())
+            });
+            if let Some(first) = shown {
                 if refusal
                     .as_ref()
-                    .is_none_or(|&(kept, _)| later < kept.unwrap_or(0))
+                    .is_none_or(|&(kept, _)| first < kept.unwrap_or(0))
                 {
-                    refusal = Some((Some(later), subject.alignment_id().clone()));
+                    refusal = Some((Some(first), subject.alignment_id().clone()));
                 }
                 continue;
             }
@@ -3389,7 +3411,7 @@ impl QueryScopes {
     /// repeat of the query found (`Meets::Repeat`). A handle keeps its first find.
     pub(crate) fn keep_finds(&mut self, finds: Vec<KeptFind>) {
         for find in finds {
-            self.adding.kept.entry(find.handle).or_insert(find.query);
+            self.adding.keep(find.handle, find.query);
         }
     }
 
@@ -4087,6 +4109,13 @@ impl QueryScopes {
             .handles
             .first_past_another_handle(id)
             .filter(|&item| item >= self.first_end && !self.keeps(id))
+    }
+
+    /// The first query with an own key of the Seq-id `id` (its number in the run's scope).
+    fn first_with_own_key(&self, id: &crate::seqid::ParsedSeqId) -> Option<usize> {
+        (crate::seqid::relation::OwnKeys::of(id).keys().iter())
+            .filter_map(|&key| self.adding.index.first_holder(key))
+            .min()
     }
 
     /// What the resolution of a batch's `-subject` finds asks of the queries read

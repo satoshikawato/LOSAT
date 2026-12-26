@@ -679,7 +679,9 @@ impl Batches<'_> {
                 (self.run_scopes.as_mut(), counted.as_mut(), self.dust)
             {
                 let masks = |letters: &[u8]| dust.masks(letters);
-                scopes.bind_dusted(counted, batch, skipped, first_searched, &masks);
+                // A call of the library's batches writes no request (`-export_search_strategy`).
+                let read = (&masks as &dyn Fn(&[u8]) -> bool, false);
+                scopes.bind_dusted(counted, batch, skipped, first_searched, read);
             }
             let refusal = match self.run_scopes.as_mut().map(|scopes| {
                 scopes.add_batch_records(

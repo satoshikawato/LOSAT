@@ -74,9 +74,10 @@ pub(super) fn bound_before(scope: &QueryScope, handle: &[u8], own_keys: &[u64]) 
     let first = own_keys
         .iter()
         .find_map(|&key| scope.index.first_holder(key))?;
+    let accession = AccessionForm::of(handle)?.accession_key();
     scope
         .handles
-        .held_beside(first)
+        .held_beside(first, &accession)
         .filter(|&(record, _)| scope.masked_named.has(record))
         .find(|(_, held)| {
             AccessionForm::of(held)
@@ -153,14 +154,16 @@ impl QueryScopes {
     /// `add_counted_batch`'s) that DUST binds to another query of their scope as repeats of that
     /// one, in what the batch's count read of them (`counted`), before the scopes take it.
     /// `masks`: whether DUST masks a letter of a query's searched interval. No letter is read in a
-    /// batch whose records share no accession under two handles.
+    /// batch whose records share no accession under two handles. `requested`: NCBI wrote the
+    /// batch's request (`-export_search_strategy`) before its set-up, whose Bioseqs look each
+    /// searched query's own id up: DUST then finds each resolved to its own record.
     pub(crate) fn bind_dusted(
         &mut self,
         counted: &mut CountedBatch,
         records: &[FastaRecord],
         skipped: &[bool],
         first_searched: usize,
-        masks: &dyn Fn(&[u8]) -> bool,
+        (masks, requested): (&dyn Fn(&[u8]) -> bool, bool),
     ) {
         if self.read_ahead
             || counted.unexplained
@@ -181,14 +184,38 @@ impl QueryScopes {
                 }
             }
         }
+        let own_record = |counted: &CountedBatch, place: usize| match counted.read_of(place).meets {
+            Meets::New => Some(before + place),
+            Meets::Repeat { first } => first.map(|(record, _)| record),
+            Meets::Other => None,
+        };
+        if requested {
+            for peer in peers.iter().filter(|peer| !skipped[peer.place]) {
+                if let Some((best, record)) =
+                    peer.best.as_ref().zip(own_record(counted, peer.place))
+                {
+                    walk.resolved.entry(best.clone()).or_insert(record);
+                }
+            }
+        }
+        let mut same_accession: FxHashMap<(u8, Vec<u8>), Vec<&[u8]>> = FxHashMap::default();
+        for held in peers.iter().flat_map(|peer| &peer.forms) {
+            if let Some(form) = AccessionForm::of(held) {
+                let forms = same_accession.entry(form.accession_key()).or_default();
+                forms.push(held);
+            }
+        }
+        // The handles of the batch's record at `place` (`peers`: ascending places).
+        let forms_at = |place: usize| {
+            peers
+                .binary_search_by_key(&place, |peer| peer.place)
+                .map_or(&[][..], |at| peers[at].forms.as_slice())
+        };
         let mut changed = Vec::new();
         for peer in peers.iter().filter(|peer| !skipped[peer.place]) {
-            let own = before + peer.place;
             let length = records[peer.place].seq().len();
-            let default = match counted.read_of(peer.place).meets {
-                Meets::New => own,
-                Meets::Repeat { first: Some(first) } => first.0,
-                Meets::Repeat { first: None } | Meets::Other => return,
+            let Some(default) = own_record(counted, peer.place) else {
+                return;
             };
             let record = match &peer.best {
                 Some(handle) => *walk.resolved.entry(handle.clone()).or_insert(default),
@@ -215,12 +242,15 @@ impl QueryScopes {
                 continue;
             }
             walk.asked.insert(record);
-            let forms = peers
+            for id in forms_at(place)
                 .iter()
-                .find(|peer| peer.place == place)
-                .map_or(&[][..], |peer| peer.forms.as_slice());
-            for id in forms.iter().filter_map(|form| AccessionForm::of(form)) {
-                for held in peers.iter().flat_map(|peer| &peer.forms) {
+                .filter_map(|form| AccessionForm::of(form))
+            {
+                for &held in same_accession
+                    .get(&id.accession_key())
+                    .into_iter()
+                    .flatten()
+                {
                     if AccessionForm::of(held).is_some_and(|held| id.reverse_matches(&held)) {
                         walk.bind(held, record);
                     }
@@ -252,13 +282,11 @@ impl QueryScopes {
         for (handle, record) in walk.resolved {
             // Each later batch's query of a handle that its Bioseq does not hold itself is read as
             // that Bioseq too; of one that it holds, as its repeat.
-            let holds = record.checked_sub(before).is_none_or(|place| {
-                (peers.iter())
-                    .find(|peer| peer.place == place)
-                    .is_some_and(|peer| peer.forms.contains(&handle))
-            });
+            let holds = record
+                .checked_sub(before)
+                .is_none_or(|place| forms_at(place).contains(&handle));
             if self.span == QueryScopeSpan::Run && !holds {
-                self.adding.kept.entry(handle.clone()).or_insert(record);
+                self.adding.keep(handle.clone(), record);
             }
             self.dust_bound.entry(handle).or_default().push(Bound {
                 scope,
@@ -285,8 +313,14 @@ impl QueryScopes {
             let matches = |held: &[u8]| {
                 AccessionForm::of(held).is_some_and(|held| id_form.reverse_matches(&held))
             };
-            let kept = (self.adding.kept.iter())
-                .any(|(handle, &query)| query != record && matches(handle));
+            let accession = id_form.accession_key();
+            let kept = (self
+                .adding
+                .kept_accessions
+                .get(&accession)
+                .into_iter()
+                .flatten())
+            .any(|handle| self.adding.kept[handle] != record && matches(handle));
             kept || crate::seqid::relation::OwnKeys::of(id)
                 .keys()
                 .iter()
@@ -294,7 +328,7 @@ impl QueryScopes {
                 .any(|first| {
                     self.adding
                         .handles
-                        .held_beside(first)
+                        .held_beside(first, &accession)
                         .any(|(_, held)| matches(held))
                 })
         })

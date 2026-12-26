@@ -2689,6 +2689,9 @@ pub(crate) struct QueryHandles {
     /// The entries of `others`, in the order added: the record and where its handle's form lies in
     /// `other_forms`.
     other_records: Vec<OtherHandle>,
+    /// The entries of `others` by the tree and accession of their handles
+    /// (`AccessionForm::accession_key`), in the order added ([`Self::held_beside`]).
+    others_of: FxHashMap<(u8, Vec<u8>), Vec<usize>>,
     other_forms: Vec<u8>,
     /// The entries whose key an earlier entry has in `others` (two forms of one key), with the
     /// key, in the order added; empty but for such a pair.
@@ -2889,6 +2892,7 @@ impl QueryHandles {
             first_forms: FormBlocks::default(),
             marks: Vec::new(),
             others: FxHashMap::default(),
+            others_of: FxHashMap::default(),
             other_records: Vec::new(),
             other_forms: Vec::new(),
             collided: Vec::new(),
@@ -2961,6 +2965,10 @@ impl QueryHandles {
             start,
             end: self.other_forms.len(),
         });
+        if let Some(form) = super::mask_handle::AccessionForm::of(form) {
+            let same = self.others_of.entry(form.accession_key()).or_default();
+            same.push(at);
+        }
         match self.others.entry(key) {
             std::collections::hash_map::Entry::Vacant(entry) => {
                 entry.insert(at);
@@ -3096,9 +3104,12 @@ impl QueryHandles {
 
     /// The handles kept of the records that may share the own key which the record `first` holds
     /// first, with their records in order: those of `first`, then those of the table of other
-    /// handles (each of an own key that an earlier record holds by another handle, not of that
-    /// key alone).
-    pub(crate) fn held_beside(&self, first: usize) -> impl Iterator<Item = (usize, &[u8])> {
+    /// handles with the tree and accession `accession` (`AccessionForm::accession_key`).
+    pub(crate) fn held_beside(
+        &self,
+        first: usize,
+        accession: &(u8, Vec<u8>),
+    ) -> impl Iterator<Item = (usize, &[u8])> {
         let number = u32::try_from(first).ok();
         let at = number.map_or(self.first_records.len(), |number| {
             self.first_records
@@ -3117,9 +3128,10 @@ impl QueryHandles {
             (first, form)
         });
         of_first.chain(
-            self.other_records
-                .iter()
-                .map(|other| (other.record, &self.other_forms[other.start..other.end])),
+            (self.others_of.get(accession).into_iter().flatten()).map(|&at| {
+                let other = &self.other_records[at];
+                (other.record, &self.other_forms[other.start..other.end])
+            }),
         )
     }
 

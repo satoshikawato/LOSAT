@@ -16,6 +16,15 @@ fn masks(letters: &[u8]) -> bool {
 /// Reads the batches `batches` as BLASTN's loop does: the letters that its reader counts of each
 /// record, and the refusal of a batch.
 fn read(scopes: &mut QueryScopes, batches: &[Vec<FastaRecord>]) -> (Vec<usize>, Option<String>) {
+    read_batches(scopes, batches, false)
+}
+
+/// `read`, with `requested` in a run that writes each batch's request before its set-up.
+fn read_batches(
+    scopes: &mut QueryScopes,
+    batches: &[Vec<FastaRecord>],
+    requested: bool,
+) -> (Vec<usize>, Option<String>) {
     let mut count = BatchCount::of(Some(&*scopes)).unwrap();
     let mut letters = Vec::new();
     let mut first = 0;
@@ -31,7 +40,7 @@ fn read(scopes: &mut QueryScopes, batches: &[Vec<FastaRecord>]) -> (Vec<usize>, 
         let mut counted = count.take_counted();
         count.end_batch();
         let skipped = vec![false; batch.len()];
-        scopes.bind_dusted(&mut counted, batch, &skipped, first, &masks);
+        scopes.bind_dusted(&mut counted, batch, &skipped, first, (&masks, requested));
         if let Err(refusal) = scopes.add_counted_batch(batch, &skipped, first, Some(counted)) {
             return (letters, Some(refusal.to_string()));
         }
@@ -145,6 +154,19 @@ fn a_query_of_one_accession_is_a_repeat_of_the_one_before_that_dust_masks() {
             assert_eq!(scopes.dust_bound((1, 1), &id(second)), bound, "{second}");
         }
     }
+}
+
+// Review RVPPNY H1: the request of `-export_search_strategy` looks each query's id up before DUST
+// does, so a query that DUST would bind is its own record, and NCBI writes the warning.
+#[test]
+fn a_request_resolves_the_queries_before_dust_binds_them() {
+    let batch = nucleotides(
+        b">gb|ZZZ91010.1|KCNA a\nACGTAAAACG\n>gb|ZZZ91010.1| b\nACGTACGTC\n>lcl|o\nACGT\n",
+    );
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTN");
+    let (_, refusal) = read_batches(&mut scopes, std::slice::from_ref(&batch), true);
+    assert!(refusal.is_some_and(|refusal| refusal.contains("writes a warning of its scope")));
+    assert!(QueryScopes::repeats_in(Some(&scopes), 0..3).is_empty());
 }
 
 // The same scope in a later batch, which only outfmt 5 and `-subject` keep: the reader finds the

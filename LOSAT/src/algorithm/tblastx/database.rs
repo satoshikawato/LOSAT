@@ -107,12 +107,12 @@ impl TblastxDatabase {
         mut self,
         keeps: bool,
         separate_xml2: bool,
-        record_keeps: Vec<Option<bool>>,
+        record_keeps: Option<bool>,
     ) -> Self {
         self.taxdb.set_keeps_scope(keeps);
         self.db.set_formatter_keeps_scope(keeps);
         self.taxdb.set_separate_xml2(separate_xml2);
-        self.taxdb.set_record_keeps_scope(record_keeps);
+        self.taxdb.set_record_keeps_scope([record_keeps]);
         self.taxdb.set_single_round_scope(true);
         self
     }
@@ -1056,7 +1056,7 @@ fn hit_loads(
 
 /// The walks of the loads of a call's reports ([`hit_loads`], with its arguments), as the call's
 /// formats keep their scopes (`walks`, `db_subject::CallWalks`): the call's one, each with the finds
-/// of its own scope, and beside it outfmt 5's own, whose reports are the call's first loads after
+/// of its own scope, and where `beside` (`CallWalks::walks_beside`) outfmt 5's own, whose reports are the call's first loads after
 /// `before` too: outfmt 5's reports are one call (`report_stream::Off::Format`).
 #[inline(never)]
 fn call_loads(
@@ -1066,8 +1066,9 @@ fn call_loads(
         &shared::BatchPrefetch,
         crate::report::query_bioseq::FoundFrom<'_>,
     ),
-    (walks, pairwise, before, base): (
+    (walks, beside, pairwise, before, base): (
         crate::report::db_subject::CallWalks,
+        bool,
         Option<crate::report::pairwise::PairwiseReading>,
         crate::report::db_subject::LoadsBefore,
         usize,
@@ -1080,7 +1081,7 @@ fn call_loads(
     Option<HitLoads>,
 ) {
     use crate::blastinput::query_batch::QueryScopeSpan;
-    let run_loads = walks.beside.then(|| {
+    let run_loads = beside.then(|| {
         let throw = crate::report::db_subject::CallWalks::beside_throw();
         let seen = seen.in_scope(QueryScopeSpan::Run);
         let after = (throw, None, before.clone(), base);
@@ -1113,6 +1114,17 @@ fn found_keys(
         }
     }
     found
+}
+
+/// The reports of the hits `ordered` (each a query's, in report order, as [`hit_loads`] numbers
+/// them) that list the sequence `ordinal`, each with its query (`shared::ShownHolders::settled`).
+#[cold]
+fn reports_listing(ordered: &[TblastxHsp], ordinal: usize) -> Vec<(usize, usize)> {
+    (ordered.chunk_by(|a, b| a.hit.q_idx == b.hit.q_idx))
+        .enumerate()
+        .filter(|(_, hits)| hits.iter().any(|hsp| hsp.hit.s_idx as usize == ordinal))
+        .map(|(report, hits)| (report, hits[0].hit.q_idx as usize))
+        .collect()
 }
 
 /// The subject with parsed Seq-ids of the ordinal id `ordinal` in `titles`.
@@ -1526,11 +1538,13 @@ pub(crate) fn reported_subjects(
             .map(|hsp| (hsp.hit.q_idx as usize, hsp.hit.s_idx)),
     );
     // What the reports do at each subject's `Hit`, by ordinal id (the one answer, `hit_loads`).
+    let batches = spans.len() > 1 || database.taxdb.unrecorded_calls();
+    let beside = walks.walks_beside(database.parsed_seqids(), batches);
     let (loads, walk, run_loads) = call_loads(
         &database.db,
         ordered,
         (&prefetch, seen),
-        (walks, pairwise, before.loads, base),
+        (walks, beside, pairwise, before.loads, base),
         titles,
         identities,
     );
@@ -1547,6 +1561,24 @@ pub(crate) fn reported_subjects(
     } else {
         drop(walk);
     }
+    // The lookups that the batches' loads meet (`shared::PrefetchLookups`).
+    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
+    // The holders whose records the writers write for subjects (`shared::ShownHolders`).
+    let holders = shared::ShownHolders::new(
+        &database.db,
+        (crate::blastinput::app::Program::Tblastx, Some(writers)),
+        database.program,
+        lookups,
+    );
+    let loads = match run_loads {
+        None => loads,
+        Some(run) => holders.settled(
+            (loads, run),
+            &|ordinal| titled_parsed(titles, ordinal),
+            &|ordinal| reports_listing(ordered, ordinal),
+            seen,
+        ),
+    };
     // How the scopes of the queries that report each subject find a query for it (by ordinal id;
     // `FoundFrom::scope_finds`).
     let seen_all: std::collections::HashMap<u32, crate::report::query_bioseq::ScopeFinds> =
@@ -1584,16 +1616,6 @@ pub(crate) fn reported_subjects(
     let mut reaches = None;
     let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
     let mut sources = Vec::new();
-    // The holders whose records the writers write for subjects (`shared::ShownHolders`).
-    // The lookups that the batches' loads meet (`shared::PrefetchLookups`).
-    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
-    let holders = shared::ShownHolders::new(
-        &database.db,
-        (crate::blastinput::app::Program::Tblastx, Some(writers)),
-        database.program,
-        lookups,
-    )
-    .beside(run_loads.as_ref());
     // Whether a report reads the aligned strings (`shared::LoadedParts`), and the parts of the
     // subjects, by rank, that the reports read of their holders.
     let strings = writers.reads_aligned_rows();

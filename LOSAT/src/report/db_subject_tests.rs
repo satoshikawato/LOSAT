@@ -11157,6 +11157,66 @@ fn a_subject_shown_in_one_scope_and_its_own_in_the_next_keeps_each_scopes_answer
     assert!(!built.loaded(0) && built.loaded_at(1, 0));
 }
 
+// Line RG-XT item X7-2g-R3, review RV_R3FM M1, M3: outfmt 5's own walk settled with that of the
+// formats beside it. The subject 0 is shown as sequence 1 in the first scope and itself in the
+// second, and outfmt 5 shows it itself: its record is taken where no other format writes another
+// value for that scope's record, else the subject is apart. One whose lookup throws in one of the
+// two walks alone is apart whatever the records show.
+#[test]
+fn outfmt_5s_own_walk_is_taken_where_no_other_format_shows_a_difference() {
+    let h = DbSequence::of_unrestricted(1);
+    let batch = || HitLoads::writing_holder_then_own(0, h, 1, &own_subject());
+    let reports = |_: usize| vec![0, 1];
+    let asked = std::cell::RefCell::new(Vec::new());
+    let settled = |loads: HitLoads, run, differs: bool| {
+        asked.borrow_mut().clear();
+        loads.settled(run, &reports, &|key, run, own| {
+            asked.borrow_mut().push((key, run, own));
+            differs
+        })
+    };
+    let loads = settled(batch(), HitLoads::default(), false);
+    assert_eq!(*asked.borrow(), [(0, None, Some((h, 1)))]);
+    assert_eq!((loads.apart(0), loads.load(0)), (None, HitLoad::Loaded));
+    assert!(loads.loaded(0) && loads.loaded_at(0, 0));
+    let loads = settled(batch(), HitLoads::default(), true);
+    assert_eq!(loads.apart(0), Some(Some(h)));
+    // Outfmt 5's holder in place of the subject itself.
+    let loads = settled(HitLoads::default(), HitLoads::writing_holder(0, h, 1), true);
+    assert_eq!(loads.apart(0), Some(Some(h)));
+    let own = HitLoads {
+        writes_shown: true,
+        ..HitLoads::default()
+    };
+    let loads = settled(own, HitLoads::writing_holder(0, h, 1), false);
+    assert_eq!(
+        (loads.apart(0), loads.written_holder(0)),
+        (None, Some((h, 1)))
+    );
+    // One answer in both: nothing is asked.
+    let both = || HitLoads::writing_holder(0, h, 1);
+    let loads = settled(both(), both(), true);
+    assert!(asked.borrow().is_empty());
+    assert_eq!(
+        (loads.apart(0), loads.written_holder(0)),
+        (None, Some((h, 1)))
+    );
+    let throws = || {
+        HitLoads::default().throwing(
+            0,
+            crate::ncbi_exception::NcbiException::new(crate::seqdb::GET_BIOSEQ_SITE, "no lookup"),
+        )
+    };
+    for (loads, run) in [
+        (throws(), HitLoads::default()),
+        (HitLoads::default(), throws()),
+    ] {
+        assert_eq!(settled(loads, run, false).apart(0), Some(None));
+    }
+    let loads = settled(throws(), throws(), true);
+    assert_eq!((loads.apart(0), loads.load(0)), (None, HitLoad::Throws));
+}
+
 // (b) O3: the description line of subject 5 is NCBI's `catch` line in the first scope (its
 // display lookup threw) and sequence 1's line 2 in the second; the call's record knows neither.
 #[test]

@@ -2434,6 +2434,32 @@ fn a_holder_is_written_where_every_report_writes_it_as_the_subject() {
     for fields in [&stitle, &sallseqid, &sallacc] {
         assert!(effect(Program::Blastn, table(fields), &held, alike).is_some());
     }
+    // Titles that are the sequence's own (review RV_R3FM M1), but for `salltitles` of more lines;
+    // a query's record writes `N/A`.
+    let titled = |titles: &[(&str, &str)]| {
+        let lines: Vec<_> = titles
+            .iter()
+            .map(|&(id, title)| (id, title, None))
+            .collect();
+        db_record(&lines)
+    };
+    let one = titled(&[("lcl|a", "same")]);
+    let two = titled(&[("lcl|b", "same"), ("lcl|a", "same")]);
+    let two = ParsedSubject::shown_by(&two, 1, &one).unwrap();
+    let title_effect = |fields: &crate::report::tabular::TabularSpec, held| {
+        FoundWriters {
+            program: Program::Blastn,
+            writers: vec![table(fields)],
+            search_reads: SearchReads::None,
+            finds: WrittenFinds::All,
+            alone: false,
+            split: false,
+        }
+        .held_effect((&one, held), (false, false, false, false), &|| alike)
+    };
+    assert_eq!(title_effect(&stitle, &two), None);
+    assert!(title_effect(&spec("6 qseqid salltitles"), &two).is_some());
+    assert_eq!(title_effect(&spec("6 qseqid staxids"), &two), None);
     // Of a record of one line of the same accession (`pir||AB12` for `pir|AB12|`: `AB12` for both)
     // `sallacc` is the same and `sallseqid` not; SAM lists it as another subject with `SR`.
     let sam = |reference| FoundWriter::Sam {

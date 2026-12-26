@@ -2227,8 +2227,9 @@ impl FoundWriters<'_> {
     /// generated id and that of another does not (`ScopeFinds`: NCBI writes the found query's
     /// record, which `check` lets through only where it writes as the subject's own, in the
     /// first's batch and the holder's in the other's; LOSAT writes one record per subject and
-    /// call, `common::database::ShownHolders::shown`). The holder's titles and the
-    /// pairwise, query-anchored and structured reports count as apart; its tabular ids
+    /// call, `common::database::ShownHolders::shown`). The pairwise, query-anchored and structured
+    /// reports count as apart; the holder's titles, the taxids of its lines, its lines in the
+    /// organism report and its tabular ids
     /// (`tabular_ids`, each of the three where a table shows it, and `all_tabular_ids`,
     /// `sallseqid` and `sallacc`), with SAM's `SR` its Seq-id, its GIs (`sgi`, `sallgi`) and taxid
     /// as they compare with the subject's; `nident` counts as read, and TBLASTN's and TBLASTX's
@@ -2267,6 +2268,16 @@ impl FoundWriters<'_> {
                 if held.len() == own.len() && held.iter().zip(own).all(|(held, own)| same(held, own)))
         };
         let own_ids = tabular_ids(subject);
+        let titles = |record: &ParsedSubject| -> Vec<Option<Vec<u8>>> {
+            (record.deflines().iter())
+                .map(|defline| defline.title.as_deref().map(<[u8]>::to_vec))
+                .collect()
+        };
+        // A record that is not a database sequence's has no taxid (`staxids` `N/A`).
+        let taxids = |record: &ParsedSubject| match record.is_record() {
+            true => Vec::new(),
+            false => crate::report::tabular::TabularTaxonomy::of_deflines(record.deflines()).taxids,
+        };
         let spelled = |ids: [Vec<u8>; 3]| {
             let own_ids = own_ids.as_ref();
             std::array::from_fn(|id| own_ids.is_some_and(|own| own[id] == ids[id]))
@@ -2286,6 +2297,18 @@ impl FoundWriters<'_> {
             other_id: held.alignment_id() != subject.alignment_id(),
             gi: held.tabular_gi() != subject.tabular_gi(),
             all_gis: !all_same(|held, own| held.gi == own.gi),
+            titles: [
+                held.is_record()
+                    || subject.is_record()
+                    || held.first_title() != subject.first_title(),
+                held.is_record() || subject.is_record() || titles(held) != titles(subject),
+            ],
+            all_taxids: taxids(held) != taxids(subject),
+            all_names: taxids(held) != taxids(subject),
+            tax_lines: [held, subject]
+                .iter()
+                .any(|record| taxids(record).iter().any(|&id| id != 0))
+                && held.tax_deflines(protein) != subject.tax_deflines(protein),
         };
         self.found_effect(shows, 1, (taxdb, minus), found)
     }
@@ -2314,7 +2337,9 @@ impl FoundWriters<'_> {
                 found,
             )
             .then_some(TABLE_EFFECT),
-            FoundWriter::TaxReport => (shows.taxid && taxdb).then_some(TABLE_EFFECT),
+            FoundWriter::TaxReport => {
+                ((shows.taxid || shows.tax_lines) && taxdb).then_some(TABLE_EFFECT)
+            }
             FoundWriter::Sam {
                 target_letters,
                 reference,
@@ -2364,7 +2389,7 @@ impl<'s> FoundWriters<'s> {
     /// whose per-writer predicates tell where they show a find of an earlier batch's query apart
     /// from the sequence itself (`check`, line RG item X7-2h, lead answer L18): a copy made on the
     /// cold path only ([`Self::view`]).
-    fn batch_view(&self) -> FoundWriters<'s> {
+    pub(crate) fn batch_view(&self) -> FoundWriters<'s> {
         self.view(|format| self.keeps_one_batch(format))
     }
 
@@ -2969,6 +2994,17 @@ pub(crate) struct FoundShows {
     pub gi: bool,
     /// The record's `sallgi` (the GIs of its lines) is not the sequence's.
     pub all_gis: bool,
+    /// The record's `stitle` is not the sequence's (a found query's is `N/A`), and its
+    /// `salltitles`.
+    pub titles: [bool; 2],
+    /// The record's `staxids` is not the sequence's (a found query's is `N/A`).
+    pub all_taxids: bool,
+    /// The taxids of the record's lines, whose names the plural fields write, are not the
+    /// sequence's (for a found query, `taxid` tells).
+    pub all_names: bool,
+    /// The record's lines in the organism report are not the sequence's, where one of the two has
+    /// a taxid (for a found query, `taxid` tells).
+    pub tax_lines: bool,
 }
 
 impl FoundShows {
@@ -2983,6 +3019,10 @@ impl FoundShows {
             other_id: false,
             gi: false,
             all_gis: false,
+            titles: [true; 2],
+            all_taxids: true,
+            all_names: false,
+            tax_lines: false,
         }
     }
 }
@@ -2991,9 +3031,11 @@ impl FoundShows {
 /// query (one field rule for both kinds of ids, `tabular_shows` and
 /// `tabular_differs_for_generated_id`).
 struct FoundFields {
-    /// Fields that show what the scope finds beyond its ids: its titles (`stitle`, `salltitles`)
-    /// and `staxids` (`N/A` for a query).
-    names: bool,
+    /// Fields of the found Bioseq's titles (`stitle`, `salltitles`, in the order of
+    /// `FoundShows::titles`; `N/A` for a query).
+    titles: [bool; 2],
+    /// `staxids` (`N/A` for a query).
+    all_taxids: bool,
     /// Fields of the ids of the found Bioseq's lines (`sallseqid`, `sallacc`, in the order of
     /// `FoundShows::all_spelled`).
     all_ids: [bool; 2],
@@ -3023,6 +3065,8 @@ struct FoundFields {
     /// `N/A` for a query, and without a taxonomy database for the sequence too; probe
     /// `x71/fix2/rps18`).
     taxonomy: bool,
+    /// Those of them of every taxid of the lines (`FoundShows::all_names`).
+    all_names: bool,
     /// In BLASTX (and RPSTBLASTN, whose driver is BLASTX's) a field that enters the alignment
     /// block, which throws (`TabularSpec::opens_counts`).
     throws: bool,
@@ -3038,7 +3082,8 @@ fn found_fields(
     use crate::report::tabular::TabularField::*;
     let frames = spec.has_any(&[SubjectFrame, Frames]) && spec.opens_counts(&num_ident);
     FoundFields {
-        names: spec.has_any(&[SubjectTitle, SubjectAllTitles, SubjectTaxIds]),
+        titles: [SubjectTitle, SubjectAllTitles].map(|titles| spec.has(titles)),
+        all_taxids: spec.has(SubjectTaxIds),
         all_ids: [SubjectAllSeqIds, SubjectAllAccessions].map(|ids| spec.has(ids)),
         ids: [SubjectSeqId, SubjectAccession, SubjectAccessionVersion].map(|id| spec.has(id)),
         gi: spec.has(SubjectGi),
@@ -3060,6 +3105,12 @@ fn found_fields(
             SubjectCommonName,
             SubjectBlastName,
             SubjectSuperKingdom,
+            SubjectSciNames,
+            SubjectCommonNames,
+            SubjectBlastNames,
+            SubjectSuperKingdoms,
+        ]),
+        all_names: spec.has_any(&[
             SubjectSciNames,
             SubjectCommonNames,
             SubjectBlastNames,
@@ -3116,7 +3167,7 @@ pub(crate) fn tabular_shows(
 /// Seq-align id is a generated id (`lcl|Query_N`, or a PSSM query's local id) of a query of its
 /// batch (`program` is the driver's: BLASTP for RPSBLAST and PSIBLAST, BLASTX for RPSTBLASTN).
 /// NCBI's formatter finds that query by the id, so its row differs where it shows what it found
-/// beyond the id (`FoundFields::names`, and `all_ids` unless `shows.all_spelled`: a holder's,
+/// beyond the id (`FoundFields::titles` and `all_taxids`, and `all_ids` unless `shows.all_spelled`: a holder's,
 /// `FoundWriters::held_effect`), the found query's id (`ids`, and the default fields'
 /// `saccver`) unless the query spells it as the Seq-align id (`shows.spelled`: NCBI's scope finds a
 /// local id in any case, `lcl|query_1` shows as `Query_1`; review 2 of X7-1, B1), TBLASTN's
@@ -3155,12 +3206,14 @@ pub(crate) fn tabular_differs_for_generated_id(
             || (default_tabular_reads_letters(program) && !found().aligned);
     };
     if spec.kind == crate::report::tabular::TabularKind::TaxReport {
-        return shows.taxid && taxdb;
+        return (shows.taxid || shows.tax_lines) && taxdb;
     }
     let fields = found_fields(spec, program, num_ident);
     let tblastx_qseq =
         program == Program::Tblastx && spec.has(crate::report::tabular::TabularField::QuerySeq);
-    fields.names
+    (0..2).any(|titles| fields.titles[titles] && shows.titles[titles])
+        || (fields.all_taxids && shows.all_taxids)
+        || (taxdb && fields.all_names && shows.all_names)
         || (0..3).any(|id| fields.ids[id] && !shows.spelled[id])
         || (0..2).any(|ids| fields.all_ids[ids] && !shows.all_spelled[ids])
         || (fields.gi && shows.gi)

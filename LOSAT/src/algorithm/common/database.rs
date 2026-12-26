@@ -6520,8 +6520,6 @@ pub(crate) struct ShownHolders<'d> {
     texts: std::sync::OnceLock<LookupTexts>,
     /// The run's lookups that the loads of the holders meet ([`PrefetchLookups`]).
     lookups: PrefetchLookups<'d>,
-    /// Outfmt 5's own walk beside the call's (`report::db_subject::CallWalks`).
-    run_loads: Option<&'d crate::report::db_subject::HitLoads>,
 }
 
 impl<'d> ShownHolders<'d> {
@@ -6544,25 +6542,68 @@ impl<'d> ShownHolders<'d> {
             writers,
             texts: std::sync::OnceLock::new(),
             lookups,
-            run_loads: None,
         }
     }
 
-    /// These holders where outfmt 5's own walk goes beside the call's (`run_loads`): a subject for
-    /// which the two walks show other records is refused.
-    pub(crate) fn beside(
-        mut self,
-        run_loads: Option<&'d crate::report::db_subject::HitLoads>,
-    ) -> Self {
-        self.run_loads = run_loads;
-        self
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+    /// The loads that the call's reports write where outfmt 5's own walk `run` goes beside that of
+    /// the other formats `loads`, both by ordinal id (`HitLoads::settled`): outfmt 5's record of a
+    /// subject for which the two differ, where none of the other formats writes another value for
+    /// it (`records_apart`), as their writers read one record for a subject and call; a subject
+    /// for which one does is refused (`check_run_walk`). `parsed` gives the subject of a key,
+    /// `reports` the reports that list it, each with its query as `seen` numbers it.
+    pub(crate) fn settled<'p>(
+        &self,
+        (loads, run): (
+            crate::report::db_subject::HitLoads,
+            crate::report::db_subject::HitLoads,
+        ),
+        parsed: &dyn Fn(usize) -> Option<&'p crate::report::db_subject::ParsedSubject>,
+        reports: &dyn Fn(usize) -> Vec<(usize, usize)>,
+        seen: crate::report::query_bioseq::FoundFrom<'_>,
+    ) -> crate::report::db_subject::HitLoads {
+        use crate::report::shown_bioseq::ShownBioseq;
+        let writers = self.writers.map(|writers| writers.batch_view());
+        let apart = |key: usize, run, own| -> Option<bool> {
+            let (ordinal, subject) = (u32::try_from(key).ok()?, parsed(key)?);
+            let record = |held: crate::report::db_subject::WrittenHolder| match held {
+                None => Some((std::borrow::Cow::Borrowed(subject), ordinal)),
+                Some((holder, line)) => {
+                    let record = self.holder_record(holder).ok()?;
+                    let shown = ShownBioseq::new(&record, holder, line, subject).ok()?;
+                    let record = std::sync::Arc::unwrap_or_clone(shown.record);
+                    Some((std::borrow::Cow::Owned(record), holder.ordinal()))
+                }
+            };
+            let (run, own) = (record(run)?, record(own)?);
+            let queries = reports(key).into_iter().map(|(_, query)| query);
+            let generated = seen.any() && seen.scope_finds(queries, ordinal).generated;
+            self.records_apart(
+                writers.as_ref()?,
+                (&*run.0, run.1),
+                (&*own.0, own.1),
+                generated,
+            )
+            .ok()
+        };
+        loads.settled(
+            run,
+            &|key| {
+                (reports(key).into_iter())
+                    .map(|(report, _)| report)
+                    .collect()
+            },
+            // A record that LOSAT cannot read is taken as apart.
+            &|key, run, own| apart(key, run, own).unwrap_or(true),
+        )
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1769-1785
     /// The refusals of the subject `key` (`ordinal`, `subject`) that outfmt 5's own walk asks for
-    /// (`loads`, or the one beside them, `run_loads`): NCBI keeps another sequence for its Seq-align
+    /// (`loads`, with the one beside them `settled`): NCBI keeps another sequence for its Seq-align
     /// id where LOSAT shows a query (`HitLoads::kept_instead`), and the two walks of a call show
-    /// other records (`HitLoads::shown_apart`), of which LOSAT writes one for the call.
+    /// records that a report writes apart (`HitLoads::apart`), of which LOSAT writes one for the
+    /// call.
     fn check_run_walk(
         &self,
         loads: &crate::report::db_subject::HitLoads,
@@ -6570,7 +6611,7 @@ impl<'d> ShownHolders<'d> {
         (ordinal, subject): (u32, &crate::report::db_subject::ParsedSubject),
     ) -> Result<()> {
         let oid = || self.db.oid(ordinal);
-        if let Some(holder) = self.run_loads.unwrap_or(loads).kept_instead(key) {
+        if let Some(holder) = loads.kept_instead(key) {
             return Err(shown_holder_refusal(
                 oid(),
                 subject,
@@ -6579,7 +6620,7 @@ impl<'d> ShownHolders<'d> {
                 self.program,
             ));
         }
-        let reason = match self.run_loads.and_then(|run| loads.shown_apart(run, key)) {
+        let reason = match loads.apart(key) {
             None => return Ok(()),
             Some(Some(holder)) => shown_holder_reason(subject, holder, HOLDER_OF_ONE_SCOPE),
             Some(None) => format!(
@@ -6800,24 +6841,38 @@ impl<'d> ShownHolders<'d> {
         bioseq: &crate::report::shown_bioseq::ShownBioseq,
         ordinal: u32,
     ) -> Result<bool> {
-        use crate::report::query_bioseq::{found_length, FoundMatch};
         let Some(writers) = self.writers else {
             return Ok(true);
         };
-        let held = bioseq.ordinal();
-        let length = found_length(self.db, held).is_some_and(|held_length| {
+        let held = (&*bioseq.record, bioseq.ordinal());
+        self.records_apart(writers, (subject, ordinal), held, true)
+    }
+
+    /// Whether a report of `writers` writes a value that differs between the records `own` and
+    /// `held`, each with the ordinal id of the sequence whose letters it reads, in one database
+    /// sequence's place (`FoundWriters::held_effect`, with its `generated`).
+    fn records_apart(
+        &self,
+        writers: &crate::report::query_bioseq::FoundWriters<'_>,
+        (own, ordinal): (&crate::report::db_subject::ParsedSubject, u32),
+        (held, holder): (&crate::report::db_subject::ParsedSubject, u32),
+        generated: bool,
+    ) -> Result<bool> {
+        use crate::report::query_bioseq::{found_length, FoundMatch};
+        let length = found_length(self.db, holder).is_some_and(|held_length| {
             found_length(self.db, ordinal).is_some_and(|length| length == held_length)
         });
+        let letters = writers.needs_found_letters(1);
         let found = FoundMatch {
             length,
-            aligned: length && self.same_letters(ordinal, held)?,
+            aligned: length && letters && self.same_letters(ordinal, holder)?,
             unstraddled: length,
         };
         let taxdb = self.db.taxdb_found();
         Ok(writers
             .held_effect(
-                (subject, &bioseq.record),
-                (self.protein(), taxdb, true, true),
+                (own, held),
+                (self.protein(), taxdb, true, generated),
                 &|| found,
             )
             .is_some())
@@ -7033,7 +7088,7 @@ pub(crate) const HOLDER_BEFORE_OWN_QUERY: &str = "in outfmt 5 where a later quer
 
 /// The reason of the interim refusal (`interim_refusal`) of a subject for which outfmt 5's own
 /// walk and that of the formats beside it show other records
-/// (`report::db_subject::HitLoads::shown_apart`): each format alone writes its own scope's loads,
+/// that one of those writes apart (`report::db_subject::HitLoads::apart`): each format alone writes its own scope's loads,
 /// and these programs write one record for a call's formats.
 pub(crate) const HOLDER_OF_ONE_SCOPE: &str = "in outfmt 5 beside a format whose scope holds one query batch, where only one of the two shows that sequence (NCBI's scope of outfmt 5 keeps the queries and the sequences of the whole run)";
 
@@ -10199,16 +10254,6 @@ impl TaxdbRun {
         batch: Option<usize>,
     ) -> crate::report::db_subject::LoadsBefore {
         self.loads_of(&self.loaded.of(answer), batch)
-    }
-
-    /// [`TaxdbRun::loads_before`] of outfmt 5's own walk beside the call's
-    /// (`report::db_subject::CallWalks::BESIDE`): `None` where the run keeps one record.
-    pub(crate) fn loads_before_beside(
-        &self,
-        batch: usize,
-    ) -> Option<crate::report::db_subject::LoadsBefore> {
-        let beside = crate::report::db_subject::CallWalks::BESIDE;
-        (self.loaded.len() > beside).then(|| self.loads_before(beside, Some(batch)))
     }
 
     /// The number of the run's throw answers that it has records of

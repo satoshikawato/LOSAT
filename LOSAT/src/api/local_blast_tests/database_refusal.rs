@@ -1320,6 +1320,89 @@ fn a_record_of_an_earlier_batch_is_kept_in_outfmt_5s_scope_alone() {
     }
 }
 
+// Line RG-XT item X7-2g-R3, review RV_R3FM M1 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`, `m1.py` of
+// `h/lead138/RVR3FM/probe`): the same search beside formats that write nothing of the difference (the
+// Seq-align's id, the scores, the length and the letters, which both records have): the call writes
+// each format's bytes. Where a field shows the other record (`stitle`: `nine`; `sallseqid`), it is
+// refused. `-parse_deflines` changes nothing: no query has an id of a sequence.
+#[test]
+fn a_record_that_no_other_format_shows_apart_is_written_beside_outfmt_5() {
+    let test = "a_record_that_no_other_format_shows_apart_is_written_beside_outfmt_5";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let titles = [
+        "gb|AAQ00007.1| seven",
+        "gb|AAQ00009.1| nine\x01gb|AAQ00007.1| seven",
+    ];
+    let one_title = [
+        "gb|AAQ00007.1| same",
+        "gb|AAQ00009.1| same\x01gb|AAQ00007.1| same",
+    ];
+    for program in ["blastn", "tblastx"] {
+        let whole = drawn(true, 11);
+        for titles in [titles, one_title] {
+            let records = titles.map(|title| [(title, whole.clone())]);
+            let databases = records.each_ref().map(|record| (&record[..], &[][..]));
+            let queries = [
+                ("lcl|q1 plain", whole.clone()),
+                ("lcl|q2 plain", whole.clone()),
+            ];
+            one_query_batches(program, &queries, &databases, &[], |argv| {
+                let (alone, xml, _) = search_refusing(argv, &[("5", false)]);
+                assert_eq!(alone, Ok(()), "{program}: outfmt 5 alone");
+                let mut written = vec![
+                    "6",
+                    "7",
+                    "10",
+                    "18",
+                    "6 qseqid sseqid",
+                    "6 qseqid saccver evalue",
+                    "6 qseqid sseqid slen",
+                ];
+                let mut refused = vec!["6 qseqid sallseqid"];
+                if titles == one_title {
+                    written.push("6 qseqid sseqid stitle");
+                } else {
+                    refused.push("6 qseqid sseqid stitle");
+                }
+                for outfmt in written {
+                    let (alone, bytes, _) = search_refusing(argv, &[(outfmt, false)]);
+                    for formats in [["5", outfmt], [outfmt, "5"]] {
+                        let of_xml = usize::from(formats[1] == "5");
+                        let formats = formats.map(|outfmt| (outfmt, false));
+                        let (both, sinks, _) = search_refusing(argv, &formats);
+                        assert_eq!(both, Ok(()), "{program}: 5 and {outfmt}");
+                        assert_eq!(sinks[of_xml], xml[0], "{program}: outfmt 5");
+                        let table = String::from_utf8_lossy(&sinks[1 - of_xml]);
+                        if alone.is_ok() {
+                            assert_eq!(table, String::from_utf8_lossy(&bytes[0]), "{program}");
+                        }
+                        // The two queries have the same letters, so the same rows.
+                        if outfmt != "18" {
+                            let rows = |query: &str| -> Vec<&str> {
+                                (table.lines())
+                                    .filter_map(|row| row.strip_prefix(query))
+                                    .collect()
+                            };
+                            assert!(!rows("q1").is_empty(), "{program}: {outfmt}: {table}");
+                            assert_eq!(rows("q1"), rows("q2"), "{program}: {outfmt}");
+                        }
+                    }
+                }
+                for outfmt in refused {
+                    for formats in [["5", outfmt], [outfmt, "5"]] {
+                        let formats = formats.map(|outfmt| (outfmt, false));
+                        let refusal = search_refusing(argv, &formats).0.expect_err(program);
+                        let why = "in outfmt 5 beside a format whose scope holds one query batch";
+                        assert!(refusal.contains(why), "{program}: {outfmt}: {refusal}");
+                    }
+                }
+            });
+        }
+    }
+}
+
 // The same in ONE database (`wk0.py` of `h/lead137/R3FL/probe`): `sp|P00001.1|NAME_B` and
 // `sp||NAME_B`, which NCBI's scope takes for one another weakly where it reads the subjects one by
 // one (`PRE_FETCH_SEQS_LIMIT=0`).

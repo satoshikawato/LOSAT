@@ -144,8 +144,8 @@ const MORE_TITLES = 'title="Other sequence titles"';
 
 /**
  * `html` without its tags (each `<` to the next `>`; a `<` without one stays), only to compare text with; not for
- * text that goes into a page as HTML. A scan and not `replace(/<[^>]*>/g, '')`, which gives the same text but is an
- * open alert of the nightly CodeQL run (js/incomplete-multi-character-sanitization).
+ * text that goes into a page as HTML. A scan and not `replace(/<[^>]*>/g, '')`, which gives the same text but which
+ * CodeQL reports (js/incomplete-multi-character-sanitization), and an open alert fails the nightly run.
  */
 export function withoutTags(html: string): string {
   let text = '';

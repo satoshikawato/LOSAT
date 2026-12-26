@@ -958,7 +958,7 @@ describe('ResultsBrowser: the headings and sections of the subjects past the sto
     await results.open('r1');
     await settle();
     results.requestHeadings([2]);
-    // `htmlShownText` is loaded as the range is read: its first load may take longer than a few ticks on a loaded machine.
+    // The range's read waits for the app's `import()` of `htmlShownText`.
     await expect.poll(() => results.state.get().headings.get(2), { timeout: 10_000 }).toBe('> s2 two & more\nLength=500\n\n');
   });
 
@@ -2205,7 +2205,7 @@ describe('ResultsBrowser', () => {
     it('shows the text that the HTML displays in the detail, the lists and the Range read, and keeps the stored bytes', async () => {
       const { results } = setup({ specs, argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-html'] });
       await results.open('r1');
-      // The first range read of such a run also loads the module that reads its HTML (domain/outfmt0-html.ts).
+      // The first range read of such a run also waits for the `import()` of the module that reads its HTML (domain/outfmt0-html.ts).
       await expect.poll(() => results.state.get().detail?.state, { timeout: 10_000 }).toBe('ready');
       const state = results.state.get();
       expect(state.detail).toMatchObject({ state: 'ready', heading: PLAIN_HEADING });

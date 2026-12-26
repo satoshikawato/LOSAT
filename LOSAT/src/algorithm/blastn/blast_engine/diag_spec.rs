@@ -1046,8 +1046,9 @@ impl DiagHashTable {
 
     /// The level that decides a hit on `diag` at `s_off_pos`, which read `level` (0 for no cell): the
     /// hit is rejected when `s_off_pos` is before it. On a table searched without the history a
-    /// rejected hit is noted for the check (`at_rejected_hit`); in the second scan (module doc) the largest level rejects the
-    /// hits that are not looked at. `level` itself on any other table, after one test.
+    /// rejected hit is noted for the check (`at_rejected_hit`); in the second scan (module doc) the
+    /// largest level rejects the hits that are not looked at. `level` itself on any other table,
+    /// after one test.
     #[inline(always)]
     pub(super) fn decided(&mut self, diag: i32, s_off_pos: i32, level: i32) -> i32 {
         if let Some(spec) = self.spec.as_deref_mut() {

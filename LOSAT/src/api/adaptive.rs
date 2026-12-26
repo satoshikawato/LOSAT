@@ -553,7 +553,10 @@ mod tests {
         let q = &input[..1];
         let limits = super::super::Limits {
             max_queries: 16,
-            estimated_bytes: 128 * M,
+            // The full debug test host shares its RSS with thousands of other
+            // tests. Exercise delivery here, independently of the admission
+            // error checked by too_small_before_db_access.
+            estimated_bytes: usize::MAX,
         };
         super::super::with_search_session(&s, db, None, limits, |sess| {
             for fmt in ["0", "7", "6 qseqid sseqid qseq sseq evalue score"] {
@@ -563,6 +566,7 @@ mod tests {
             }
             let (tx, rx, _) = channel(Config {
                 slots: 8,
+                budget: resident()[0].saturating_add(256 * M),
                 caps: Caps {
                     residues: 36000,
                     ..cfg().caps
@@ -578,11 +582,14 @@ mod tests {
                 rx,
                 |_, _| {
                     seen += 1;
-                    Err(closed())
+                    Err(Error::Search(b"test sink stopped".to_vec()))
                 },
                 |_| Ok(()),
             );
-            assert!(r.is_err());
+            assert!(
+                matches!(&r, Err(Error::Search(msg)) if msg == b"test sink stopped"),
+                "expected the sink error, got {r:?}"
+            );
             assert_eq!(seen, 1);
             Ok(())
         })

@@ -1483,12 +1483,14 @@ fn one_word_hits(
 // Diagnostic-only host clock/worker identity; never read by search or reporting.
 #[cfg(feature = "blastx-worker-probe")]
 fn worker_probe(event: &str, oid: usize) {
-    let ns = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("host clock after epoch")
-        .as_nanos();
-    crate::utils::threading::probe_write(format!(
-        "[blastx-worker-probe] event={event} oid={oid} thread={:?} ns={ns}\n",
-        std::thread::current().id()
-    ));
+    crate::utils::threading::probe_write(|| {
+        // 0 for a host clock before the epoch: the probe never ends a run.
+        let ns = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |time| time.as_nanos());
+        format!(
+            "[blastx-worker-probe] event={event} oid={oid} thread={:?} ns={ns}\n",
+            std::thread::current().id()
+        )
+    });
 }

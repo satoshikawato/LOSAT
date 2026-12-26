@@ -97,8 +97,9 @@ authoritative, current guidance for agent behavior in LOSAT.
      method or class (or another name of NCBI's C++ Toolkit) reads in LOSAT's own words, one
      table in `LOSAT/src/wording.rs` (exception 12); the error prefixes read
      `LOSAT query/options error:`, `LOSAT engine error:`, `LOSAT database error:`,
-     `LOSAT database creation error:`, `LOSAT options error:` and `LOSAT query error:`
-     (NCBI's `BLAST ... error:`, same length), and wherever LOSAT states the running
+     `LOSAT database creation error:`, `LOSAT options error:`, `LOSAT query error:` and
+     `LOSAT indexed database error:` (NCBI's `BLAST ... error:` and `Indexed BLAST database
+     error:`, same length), and wherever LOSAT states the running
      program's version it states LOSAT's: `BLASTP (LOSAT 0.2.0)` in a search output's
      header (outfmt 0 line 1, outfmt 7 `# BLASTP (LOSAT 0.2.0)`, `BlastOutput_version`,
      the XML2 and JSON `version`), `LOSAT 0.2.0` where NCBI writes `2.17.0+` alone (an
@@ -648,6 +649,11 @@ remains subject to all the requirements above.
 - Prefer explicit types over inference in public APIs.
 - Explain every deviation from the NCBI implementation, and every performance
   optimization and why it is safe, in a code comment.
+- Beyond citations (rule 4), safety comments and the public API's documentation, say in a new
+  comment only why the code is as it is, briefly (Owner 2026-12-26); existing comments stay. The
+  Rust source of a release's packages, their examples aside, has no other comments than those and
+  license notices (`scripts/release_source.py`): the reasons are read in the repository, on the
+  tag's parent.
 - A line or stage ID (`DI-8f`, `SF S3`) or an Owner decision that the repository cites for the
   first time gets its row in the same pull request, in that pull request's own file next to the
   registry: `docs/decisions/LINE_IDS.d/<PR number>.md` or `docs/decisions/OWNER_DECISIONS.d/<PR number>.md`

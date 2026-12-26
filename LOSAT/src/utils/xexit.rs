@@ -72,6 +72,7 @@ pub(crate) fn write() {
     crate::algorithm::blastn::blast_engine::x_query_prep_par_print_summary();
     crate::algorithm::blastn::blast_engine::x_qgroup_par_print_summary();
     crate::algorithm::blastn::blast_engine::x_bn_sort_print_summary();
+    crate::algorithm::blastn::blast_engine::x_diag_lv_print_summary();
     crate::algorithm::blastn::blast_engine::x_tb_range_print_summary();
     crate::algorithm::blastn::blast_engine::x_lut_drop_print_summary();
     crate::algorithm::blastn::blast_engine::x_query_drop_print_summary();
@@ -79,6 +80,7 @@ pub(crate) fn write() {
     crate::algorithm::blastp::x_bp_flat_print_summary();
     crate::algorithm::tblastx::lookup::compressed::x_clut_direct::x_bplkpflat_print_summary();
     crate::algorithm::tblastx::lookup::compressed::x_clut_direct::x_clutpairs_print_summary();
+    crate::algorithm::tblastx::lookup::compressed::x_clut_direct::x_clutblock_print_summary();
     crate::algorithm::tblastx::lookup::x_pair_lut::x_pair_lut_wide::x_wide_pool_print_summary();
     crate::algorithm::blastp::x_bp_lkp_ahead_print_summary();
     crate::algorithm::blastp::x_restricted_gap_print_summary();

@@ -126,14 +126,6 @@ impl BlastxDatabase {
         self
     }
 
-    /// The database of a call of the run after other calls whose loads its record does not hold
-    /// where `unrecorded` (`shared::TaxdbRun::note_calls_before`: the call's first query is not the
-    /// run's first, `first_query_ordinal` above 0).
-    pub(crate) fn after_calls(mut self, unrecorded: bool) -> Self {
-        self.taxdb.note_calls_before(unrecorded);
-        self
-    }
-
     /// Whether NCBI's formatter keeps its scope across query batches (`shared::TaxdbRun::
     /// set_keeps_scope`, `SeqDb::set_formatter_keeps_scope`: BLAST XML, outfmt 5), and whether
     /// XML2/JSON taxonomy reads belong to a secondary format
@@ -205,10 +197,13 @@ impl BlastxDatabase {
 
     /// The database of the search in `held` (line LIB-SESSION `Held`, [`HeldDatabase::open`]): the
     /// one opened by an earlier search of the call, as a fresh opening, else `open_restricted`,
-    /// kept in `held` for the later searches. `stream` and `archive` take the opening's writes.
+    /// kept in `held` for the later searches. `stream` and `archive` take the opening's writes;
+    /// `first_query_ordinal` is the run's place of the search's first query.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn open_held(
         held: &mut HeldBlastx,
         name: &[u8],
+        first_query_ordinal: usize,
         settings: &ApplicationSettings,
         list: Option<&crate::seqdb::DbList>,
         mask: Option<&crate::blastinput::db_mask::DbMaskOption>,
@@ -219,9 +214,15 @@ impl BlastxDatabase {
         program: super::args::ProgramName,
     ) -> Result<Self> {
         // No opening is made before the search: BLASTN's mixer sizes no batch of this program.
-        held.open(name, stream, archive, |diagnostics, _| {
-            Self::open_restricted(name, settings, list, mask, diagnostics, program)
-        })
+        held.open(
+            name,
+            first_query_ordinal,
+            stream,
+            archive,
+            |diagnostics, _| {
+                Self::open_restricted(name, settings, list, mask, diagnostics, program)
+            },
+        )
     }
 
     /// The reads of the database where NCBI makes its formatter (`shared::FormatterReads::read`:

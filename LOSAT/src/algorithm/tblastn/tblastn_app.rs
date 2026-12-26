@@ -830,6 +830,7 @@ fn open_search_database(
             let database = super::database::TblastnDatabase::open_held(
                 held,
                 &name,
+                args.first_query_ordinal,
                 settings,
                 list,
                 args.db_mask.option().as_ref(),
@@ -837,7 +838,6 @@ fn open_search_database(
                 args.archive.as_ref(),
             )?
             .showing_gis(args.show_gis)
-            .after_calls(args.first_query_ordinal > 0)
             .keeping_scope(
                 keeps_scope,
                 separate_xml2,

@@ -296,6 +296,8 @@ impl TaxDb {
     /// opens (NCBI maps it as a null pointer): lookups that need no record
     /// work, one that reads a record is refused by [`Self::names`].
     pub fn open(search: &SearchPath) -> Result<Self, SeqDbError> {
+        #[cfg(test)]
+        TAXDB_OPENINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let missing = |messages: Vec<String>| {
             Ok(Self {
                 files: None,
@@ -680,6 +682,12 @@ enum OpenFailure {
     Refused(PathBuf, String),
 }
 
+/// The openings of a taxonomy database in this process ([`TaxDb::open`]), which a test of a call's
+/// openings counts in a child process of its own (line LIB-SESSION).
+#[cfg(test)]
+pub(crate) static TAXDB_OPENINGS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 /// The taxonomy database of one run, opened at the first name asked for and
 /// not before (NCBI: the `static CTaxDBFileInfo` of `GetTaxNames`). A run that
 /// never asks for names touches no file.
@@ -704,9 +712,12 @@ impl LazyTaxDb {
     /// Back to a handle that has handed over nothing: the next call hands over the texts of
     /// opening, as a new handle's first would (a run that searches the batches before a failed
     /// one again, `algorithm::common::database::TaxdbRun::restart`). The database read is kept:
-    /// a new handle opens the same files to the same answers.
+    /// a new handle opens the same files to the same answers. A handle that no call has opened
+    /// has its texts still to give, once: by the call that opens it.
     pub fn restart(&self) {
-        self.again.store(true, std::sync::atomic::Ordering::Relaxed);
+        let opened = self.db.get().is_some();
+        self.again
+            .store(opened, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Opens the database if no call has (`CTaxDBFileInfo`, at the first `GetTaxNames`) and returns

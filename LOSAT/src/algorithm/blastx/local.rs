@@ -1621,6 +1621,7 @@ pub(super) fn open_search_database<'o>(
     let database = BlastxDatabase::open_held(
         held,
         name,
+        args.first_query_ordinal,
         settings,
         list,
         args.db_mask.option().as_ref(),
@@ -1628,7 +1629,6 @@ pub(super) fn open_search_database<'o>(
         program,
     )?
     .showing_gis(args.show_gis)
-    .after_calls(args.first_query_ordinal > 0)
     .keeping_scope(
         keeps_scope,
         separate_xml2,

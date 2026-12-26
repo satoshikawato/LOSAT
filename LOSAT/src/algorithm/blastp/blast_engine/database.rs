@@ -499,14 +499,6 @@ impl BlastpDatabase {
         self
     }
 
-    /// The database of a call of the run after other calls whose loads its record does not hold
-    /// where `unrecorded` (`shared::TaxdbRun::note_calls_before`: the call's first query is not the
-    /// run's first, `first_query_ordinal` above 0).
-    pub(super) fn after_calls(mut self, unrecorded: bool) -> Self {
-        self.taxdb.note_calls_before(unrecorded);
-        self
-    }
-
     /// Whether NCBI's formatter keeps its scope across query batches (`shared::TaxdbRun::
     /// set_keeps_scope`, `SeqDb::set_formatter_keeps_scope`: BLAST XML, outfmt 5), and whether
     /// XML2/JSON taxonomy reads belong to a secondary format
@@ -626,10 +618,12 @@ impl BlastpDatabase {
 
     /// The database of the search in `held` (line LIB-SESSION `Held`, [`HeldDatabase::open`]): the
     /// one opened by an earlier search of the call, as a fresh opening, else `open_restricted`,
-    /// kept in `held` for the later searches. `stream` and `archive` take the opening's writes.
+    /// kept in `held` for the later searches. `stream` and `archive` take the opening's writes;
+    /// `first_query_ordinal` is the run's place of the search's first query.
     pub(super) fn open_held(
         held: &mut HeldBlastp,
         name: &[u8],
+        first_query_ordinal: usize,
         settings: &ApplicationSettings,
         program: &'static str,
         list: Option<&crate::seqdb::DbList>,
@@ -638,9 +632,15 @@ impl BlastpDatabase {
         archive: Option<&crate::report::archive::ArchiveHandle>,
     ) -> Result<Self> {
         // No opening is made before the search: BLASTN's mixer sizes no batch of this program.
-        held.open(name, stream, archive, |diagnostics, _| {
-            Self::open_restricted(name, settings, program, list, mask, diagnostics)
-        })
+        held.open(
+            name,
+            first_query_ordinal,
+            stream,
+            archive,
+            |diagnostics, _| {
+                Self::open_restricted(name, settings, program, list, mask, diagnostics)
+            },
+        )
     }
 
     /// The formatter's opening of each name of the database, with the database masking `option`

@@ -262,8 +262,12 @@ pub struct Batches<'a> {
 /// of one `run` share theirs. Of a database, the
 /// batches read the one that the call opened (`api::held`; for its first batch, or for the size
 /// of that batch where BLASTN's application reads the database for it), as the command line's
-/// batches read its run's one opening. Each batch reads the taxonomy database again, so what NCBI
-/// writes once per run about it comes with every batch that reads one.
+/// batches read its run's one opening. They read one taxonomy database too: what NCBI writes once
+/// per run about its files (a wrong magic number, a count that does not fit the size) comes with
+/// the first batch that looks a taxid up. The error of its last entry (`Offset error at end of
+/// taxdb file.`), which NCBI writes where a volume of the database looks that entry up and does
+/// not hold it from a lookup before, comes with every batch that looks it up: a batch does not
+/// know the lookups of the batches before.
 ///
 /// What a batch that fails wrote before its error is [`Batches::failed_diagnostics`];
 /// [`run_batches_written`] gives what the call wrote before an error of its start.
@@ -545,9 +549,8 @@ impl Batches<'_> {
     /// `Batch::diagnostics` holds them for a batch that ends; empty while no step failed, and for
     /// the error after the last batch (a PSSM save's, a post's to the file of `-logfile`), which
     /// writes nothing before it. With the `diagnostics` of the batches before, it is what
-    /// [`run`](super::run()) writes to its diagnostics before the same error, but for what NCBI
-    /// writes once per run about a taxonomy database, which comes with every batch that reads one
-    /// ([`run_batches`]).
+    /// [`run`](super::run()) writes to its diagnostics before the same error, but for the error of
+    /// a taxonomy database's last entry, which can come with more batches ([`run_batches`]).
     pub fn failed_diagnostics(&self) -> &[u8] {
         &self.failed_diagnostics
     }

@@ -5517,6 +5517,7 @@ fn open_search_database(
             let database = database::BlastpDatabase::open_held(
                 held,
                 name,
+                args.first_query_ordinal,
                 settings,
                 program,
                 list,
@@ -5525,7 +5526,6 @@ fn open_search_database(
                 diagnostics_archive,
             )?
             .showing_gis(args.show_gis)
-            .after_calls(args.first_query_ordinal > 0)
             .keeping_scope(
                 keeps_scope,
                 separate_xml2,

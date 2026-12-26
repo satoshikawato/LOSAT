@@ -8368,6 +8368,12 @@ enum RunPrefix {
 /// of one `-db` search shares it: the open and the volume-lookup messages are written for the
 /// first of the two only (the CLI writes one format). NCBI, which runs each format alone, writes
 /// them for both; the ABI callers that ask for both do not see them twice.
+///
+/// A later search of a held database ([`TaxdbRun::begin_search`]) keeps what the searches before
+/// read of the taxonomy database's files, so a run opens them once, and makes the records of its
+/// own lookups and loads again. The texts of opening come once per run: a later query batch of the
+/// run goes on where the batches before left them ([`OpeningBefore`]); a search that stands for a
+/// run of its own (another format's) gets them again.
 #[derive(Default)]
 pub(crate) struct TaxdbRun {
     lazy: std::sync::OnceLock<std::sync::Arc<crate::seqdb::taxdb::LazyTaxDb>>,
@@ -8404,6 +8410,9 @@ pub(crate) struct TaxdbRun {
     /// The prefix that every text of the run's lookups names (`SetDiagPostPrefix`, set once per
     /// process by the application, [`TaxdbRun::prefix`]).
     app: RunPrefix,
+    /// Where the query batches of the run before this search left the texts of opening
+    /// ([`TaxdbRun::begin_search`]); [`TaxdbRun::restart`] goes back to it.
+    opening_before: OpeningBefore,
     /// Whether calls of the run before this one loaded sequences that no record here holds
     /// ([`TaxdbRun::note_calls_before`]).
     calls_before: bool,
@@ -8413,6 +8422,18 @@ pub(crate) struct TaxdbRun {
     /// (`TaxdbRun::refuse_cache_collision`); non-collision runs still share the run's taxonomy
     /// handle, open state, volume lookups, and `calls_before`.
     separate_xml2: bool,
+}
+
+/// Where the query batches of a run left the texts of opening its taxonomy database, for the
+/// search of a later batch ([`TaxdbRun::begin_search`]); the default for the run's first search.
+#[derive(Default)]
+struct OpeningBefore {
+    /// Whether a call handed the texts over (`LazyTaxDb::opened`), so that none does again.
+    handed_over: bool,
+    /// [`VolumeLookups::looked_up`] of the batches before: a load of theirs opened the database.
+    looked_up: bool,
+    /// The texts that no row has written yet ([`TaxdbRun::rows_open`]), for the next that asks.
+    for_rows: Vec<String>,
 }
 
 /// The run's records of its loads ([`TaxdbRun`]'s), one per throw answer of its formats
@@ -9794,13 +9815,63 @@ impl TaxdbRun {
         }
     }
 
-    /// Starts a later search of a held database ([`super::held_database::HeldDatabase::open`]):
-    /// the run made again as the opening made it, with its prefix of the posts.
-    pub(crate) fn begin_search(&mut self) {
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:218-221
+    /// Starts a later search of a held database ([`super::held_database::HeldDatabase::open`]).
+    /// NCBI's process reads the taxonomy database's files once (the static `CTaxDBFileInfo` of
+    /// `GetTaxNames`), so what the searches before found of the files, and of the database's taxids
+    /// with them, is kept: the opened handle, `found`, `texts`, `load_throws`, `apart` and
+    /// `collision`. The records of the lookups and the loads, and what the program sets where it
+    /// opens its database, are the search's own, made again as the opening made them.
+    ///
+    /// The texts of opening are the run's. `later_batch`: the search is a later query batch of the
+    /// run of the searches before, which goes on where they left the texts ([`OpeningBefore`]).
+    /// Else it stands for a run of its own (another format's, whose archive holds the texts as the
+    /// command line's run of that format alone), and its first lookup gives them again.
+    pub(crate) fn begin_search(&mut self, later_batch: bool) {
+        // Every field, so that a new one is decided here.
+        let TaxdbRun {
+            lazy,
+            volume_lookups,
+            found,
+            texts,
+            apart,
+            collision,
+            rows_open,
+            loaded: _,
+            can_stop: _,
+            load_throws,
+            load_texts: _,
+            app,
+            opening_before: _,
+            calls_before: _,
+            separate_xml2: _,
+        } = std::mem::take(self);
+        let opening_before = if later_batch {
+            OpeningBefore {
+                handed_over: lazy.get().is_some_and(|lazy| lazy.opened()),
+                looked_up: volume_lookups
+                    .into_inner()
+                    .expect("the volume lookups")
+                    .looked_up,
+                for_rows: rows_open.get().map_or_else(Vec::new, |rows| {
+                    std::mem::take(&mut *rows.lock().expect("the rows' texts"))
+                }),
+            }
+        } else {
+            OpeningBefore::default()
+        };
         *self = TaxdbRun {
-            app: self.app,
+            lazy,
+            found,
+            texts,
+            apart,
+            collision,
+            load_throws,
+            app,
+            opening_before,
             ..TaxdbRun::default()
         };
+        self.restart();
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:112-147
@@ -9825,28 +9896,29 @@ impl TaxdbRun {
         }
     }
 
-    /// Back to the state of a run that has looked nothing up, for a search of the batches before
+    /// Back to the state in which the search began, a run that has looked nothing up or a later
+    /// batch's ([`OpeningBefore`]), for a search of the batches before
     /// again (BLASTP's `ErrorAfterBatchReports`: a later batch failed, and the batches before it are
     /// searched again alone): their prefetch and reports write the texts of opening the database
     /// and of each volume's first lookups again, as the first pass made them, before the error.
     /// What does not depend on the lookups (`found`, the texts the database can write, the
     /// refusal of its cache) is kept.
     /// The run's handle stays and writes the texts of opening again at its next lookup
-    /// (`LazyTaxDb::restart`), as a new handle would.
+    /// (`LazyTaxDb::restart`), as a new handle would, unless batches before this search wrote them.
     pub(crate) fn restart(&self) {
-        if let Some(lazy) = self.lazy.get() {
+        let before = &self.opening_before;
+        if let Some(lazy) = self.lazy.get().filter(|_| !before.handed_over) {
             lazy.restart();
         }
         let mut record = self.volume_lookups.lock().expect("the volume lookups");
         *record = VolumeLookups {
             sequential: record.sequential,
             keeps_scope: record.keeps_scope,
+            looked_up: before.looked_up,
             ..VolumeLookups::default()
         };
         drop(record);
-        if let Some(rows_open) = self.rows_open.get() {
-            rows_open.lock().expect("the rows' texts").clear();
-        }
+        *self.rows_open().lock().expect("the rows' texts") = before.for_rows.clone();
         self.load_texts.clear();
     }
 
@@ -10133,12 +10205,13 @@ impl TaxdbRun {
     }
 
     /// Records that calls of the run before this one loaded sequences that no record here holds
-    /// where `unrecorded` (`api::run_batches`' calls after the first, each a query batch searched
-    /// with a database handle of its own: the call's first query is not the run's first,
+    /// where `unrecorded` (`api::run_batches`' calls after the first, each a query batch whose
+    /// loads are recorded apart: the call's first query is not the run's first,
     /// `first_query_ordinal` above 0), so that every sequence of the database may have been loaded
     /// before the call: the one owner of that fact for the walks of the reports' loads
     /// ([`TaxdbRun::loads_before`], [`TaxdbRun::calls_before`]) and the stops of the prefetch
-    /// ([`stop_lookup_unsure`]). Each program's database sets it where it opens.
+    /// ([`stop_lookup_unsure`]). Set where the search takes its database
+    /// ([`super::held_database::HeldDatabase::open`]).
     pub(crate) fn note_calls_before(&mut self, unrecorded: bool) {
         self.calls_before = unrecorded;
     }

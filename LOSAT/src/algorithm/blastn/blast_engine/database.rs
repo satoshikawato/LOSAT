@@ -582,14 +582,6 @@ impl BlastnDatabase {
         self
     }
 
-    /// The database of a call of the run after other calls whose loads its record does not hold
-    /// where `unrecorded` (`shared::TaxdbRun::note_calls_before`: the call's first query is not the
-    /// run's first, `first_query_ordinal` above 0).
-    pub(super) fn after_calls(mut self, unrecorded: bool) -> Self {
-        self.taxdb.note_calls_before(unrecorded);
-        self
-    }
-
     /// Whether NCBI's formatter keeps its scope across query batches (`shared::TaxdbRun::
     /// set_keeps_scope`, `SeqDb::set_formatter_keeps_scope`: BLAST XML, outfmt 5), and whether
     /// XML2/JSON taxonomy reads belong to a secondary format
@@ -683,11 +675,12 @@ impl BlastnDatabase {
     /// one opened by an earlier search of the call, as a fresh opening, else `open_restricted`
     /// (of the opening made before the search, for the mixer's size or a check, where there is
     /// one), kept in `held` for the later searches. `stream` and `archive` take the opening's
-    /// writes.
+    /// writes; `first_query_ordinal` is the run's place of the search's first query.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn open_held(
         held: &mut HeldBlastn,
         name: &[u8],
+        first_query_ordinal: usize,
         settings: &ApplicationSettings,
         list: Option<&crate::seqdb::DbList>,
         mask: Option<&DbMaskOption>,
@@ -695,9 +688,15 @@ impl BlastnDatabase {
         archive: Option<&crate::report::archive::ArchiveHandle>,
         app: crate::blastinput::app::Program,
     ) -> Result<Self> {
-        held.open(name, stream, archive, |diagnostics, opened| {
-            Self::open_restricted(name, settings, list, mask, diagnostics, app, opened)
-        })
+        held.open(
+            name,
+            first_query_ordinal,
+            stream,
+            archive,
+            |diagnostics, opened| {
+                Self::open_restricted(name, settings, list, mask, diagnostics, app, opened)
+            },
+        )
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:643-651

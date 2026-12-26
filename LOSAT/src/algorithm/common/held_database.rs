@@ -13,9 +13,13 @@
 //!
 //! - its opened [`SeqDb`] gets the search state of its opening back ([`SeqDb::begin_search`]; the
 //!   proof of its fields is `seqdb::held`'s);
-//! - its taxonomy run (the run's taxonomy reads, their records and posts, what `after_calls` and
-//!   `keeping_scope` set) is made again as a fresh opening makes it, with the opening's prefix of
-//!   the posts ([`TaxdbRun::begin_search`]);
+//! - its taxonomy run keeps what the searches before read of the taxonomy database's files, which
+//!   a new run would read again to the same answers (the files are not read again: NCBI's process
+//!   opens them once), and the prefix of the posts; the records of its lookups and loads, and what
+//!   `keeping_scope` sets, are made again as a fresh opening makes them. The texts of opening the
+//!   files come again where the search stands for a run of its own, as with a fresh opening. In a
+//!   later query batch of the run they do not: there the held database differs from a fresh
+//!   opening on purpose, as the command line writes them once ([`TaxdbRun::begin_search`]);
 //! - its name is the opening's: one run searches one `-db` with one application;
 //! - its answers of the reads at the formatter (`common::database::FormatterReads`) are database
 //!   data that every read gives again: the check of the Seq-ids and the statistics. An error is
@@ -49,7 +53,7 @@ pub(crate) trait SearchDatabase {
     /// The `-db` value as NCBI keeps it.
     fn db_name(&self) -> &[u8];
 
-    /// The taxonomy database of the run, which a later search starts again.
+    /// The taxonomy run of the database, which [`HeldDatabase::open`] starts for each search.
     fn taxdb_mut(&mut self) -> &mut TaxdbRun;
 
     /// Makes the fields of the program's own that a search writes again, as a fresh opening makes
@@ -103,23 +107,31 @@ impl<D: SearchDatabase> HeldDatabase<D> {
     /// The database `name` of a search: the one opened by an earlier search of the run, as a fresh
     /// opening (module doc), with the opening's writes written again to `stream` (as messages of
     /// the archive `archive`) where this search opens it; else the one that `fresh` opens, the
-    /// program's opening, kept for the later searches. `fresh` gets the diagnostics of the opening
+    /// program's opening, kept for the later searches. `first_query_ordinal` is the place of the
+    /// search's first query in the run: above 0, the search is a later query batch of the run of
+    /// the searches before (`api::run_batches`), whose loads no record of this search holds
+    /// ([`TaxdbRun::note_calls_before`]) and whose texts of opening the taxonomy database this
+    /// search does not write again ([`TaxdbRun::begin_search`]). `fresh` gets the diagnostics of the opening
     /// and the opening made before the search, where there is one. NCBI's application makes one
     /// `CLocalDbAdapter` of one `CSeqDB` for its run, which every query batch's search reads (its
     /// sequence source, `m_SeqSrc`, made once).
     pub(crate) fn open(
         &mut self,
         name: &[u8],
+        first_query_ordinal: usize,
         stream: &mut dyn std::io::Write,
         archive: Option<&ArchiveHandle>,
         fresh: impl FnOnce(&mut RunDiagnostics<'_>, Option<OpenedDatabase>) -> Result<D>,
     ) -> Result<D> {
+        let later_batch = first_query_ordinal > 0;
         if let Some(opened) = self.opened.as_mut() {
             if let Some(mut database) = opened.database.take() {
                 // One run searches one `-db` (`api::held`).
                 debug_assert!(database.db_name() == name, "a held database of another -db");
                 database.db_mut().begin_search(&opened.state);
-                database.taxdb_mut().begin_search();
+                let taxdb = database.taxdb_mut();
+                taxdb.begin_search(later_batch);
+                taxdb.note_calls_before(later_batch);
                 database.begin_own_fields();
                 opened
                     .writes
@@ -128,10 +140,11 @@ impl<D: SearchDatabase> HeldDatabase<D> {
             }
         }
         let mut writes = DiagnosticWrites::default();
-        let database = fresh(
+        let mut database = fresh(
             &mut RunDiagnostics::keeping(stream, archive, &mut writes),
             self.sized.take(),
         )?;
+        database.taxdb_mut().note_calls_before(later_batch);
         self.opened = Some(Opened {
             state: database.db().search_state(),
             writes,

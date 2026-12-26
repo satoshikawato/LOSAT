@@ -597,6 +597,44 @@ fn a_seq_align_id_of_several_queries_beside_outfmt_5() {
     }
 }
 
+// A database sequence whose Seq-align id matches the first batch's query by its name alone and the
+// next batch's query, which has its accession, by that (line RG-XT item pp-names-distinct-bioseq,
+// ws run 23; row `db.ppn.bp.besidelate.db.b1.f5`): the run's scope (outfmt 5) keeps what the first
+// batch's report found, the query of the name, also at the second batch, whose own query the scope
+// of that batch alone (the other formats) finds. So outfmt 5's find is one of a query outside the
+// reporting batch, and the formats of a call note theirs apart.
+#[test]
+fn a_seq_align_id_of_the_reporting_batchs_query_and_an_earlier_ones_name() {
+    for search in DISPLAY_ID_SEARCHES.iter().chain([&PSIBLAST]) {
+        eprintln!("{}", search.program);
+        let others: [&str; 2] = match search.program {
+            "psiblast" => ["15", "16"],
+            _ => ["6", "0"],
+        };
+        search.judged_with(
+            "sp|Q9ZZZ1|QZ1_HUMAN",
+            &[
+                ("sp||QZ1_HUMAN name", true, true),
+                ("sp|Q9ZZZ1|QZ2_HUMAN accession", true, false),
+            ],
+            &["-parse_deflines"],
+            |argv| {
+                let refuses = |outfmt| search_refusing(argv, &[(outfmt, false)]).0.is_err();
+                let xml = ("5", refuses("5"));
+                if search.program == "blastp" {
+                    assert!(!xml.1 && !refuses("6"), "each writes its scope's find");
+                }
+                for other in others {
+                    let other = (other, refuses(other));
+                    for formats in [[other, xml], [xml, other]] {
+                        assert_formats_as_alone(argv, &formats);
+                    }
+                }
+            },
+        );
+    }
+}
+
 // The third case above in PSIBLAST (one query a batch), beside outfmt 15, which shares a search
 // with outfmt 5: the run's scope finds `gb|AAQ00001.2|`, whose letters are not the sequence's, and
 // the batch's scope none. NCBI BLAST+ makes each format's next PSSM of its own scope's find and

@@ -498,9 +498,10 @@ fn not_in_the_browser(path: &Path, what: &str) -> String {
 /// refuses, at the same point, a name whose command line run writes where the run has no file: the
 /// standard error, a device whose writes fail or wait for a reader, a file of the system (procfs, a
 /// message queue), the file of an option whose file the search reads (`others`: `-query`,
-/// `-subject`, the PSSM inputs `-in_pssm` and `-in_msa`, `-window_masker_db`, the files that the
-/// search reads from the run's folder, `web_adapter::open_strategy_file`), which the command line's
-/// strategy file empties before the search reads it, and any other file of the run's files or file
+/// `-subject`, the PSSM inputs `-in_pssm` and `-in_msa`, psiblast's `-phi_pattern`,
+/// `-window_masker_db`, the files that the search reads from the run's folder,
+/// `web_adapter::open_strategy_file`), which the command line's strategy file empties before the
+/// search reads it, and any other file of the run's files or file
 /// that the search reads, which LOSAT Web does not write. The file of `-logfile`, `-out_pssm` or
 /// `-out_ascii_pssm` of the same name is the strategy file's: one file of the run's table, as on
 /// the command line (`RunFiles::open_file`; line WQA D37).

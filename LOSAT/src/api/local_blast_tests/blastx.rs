@@ -1069,9 +1069,10 @@ fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_forma
 // fails outfmt 1 and 3 alone, and outfmt 0 and 8 write it. A second query found for a database
 // sequence whose lookup by its id throws (row db.x73.bx.thr.f0.reject) refuses outfmt 0 alone, and
 // outfmt 8 writes it; a call of both is refused whole, as every library call of such formats whose
-// prefetch meets that lookup (`db_subject::ThrowRefusal::Mixed`), since BLASTX's walk does not know
-// the finds (line RG-KB's item x73-finds). (The tables refuse both queries.) The query lcl|kcz2
-// hits gi|91008|lcl|kcd8, whose display id NCBI's scope finds as the record lcl|kcd8 that
+// prefetch meets that lookup (`db_subject::ThrowRefusal::Mixed`), since BLASTX asks the call's
+// answer (`ReportedSubjects::for_batch`) before its found check judges each format, where TBLASTN's
+// check comes first (line RG-KB's item x73-finds). (The tables refuse both queries.) The query
+// lcl|kcz2 hits gi|91008|lcl|kcd8, whose display id NCBI's scope finds as the record lcl|kcd8 that
 // `-query_loc` skips: outfmt 0 writes that record's title (rows db.x73.bx.disp.skip.ql.*), so no
 // format refuses. The other formats of a call write as their command lines alone (LOSAT Web's
 // outfmt 0 beside the argv's 6).

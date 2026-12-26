@@ -3938,7 +3938,8 @@ impl BatchPrefetch {
     /// whose lookup throws is refused before a report that would read its load
     /// (`FoundWriters::reads_found_loads`, X7-3 PR-D).
     /// Open case (reviews 1 S2 and 2 S4 of line DBID item dlz-thr-f0): where the reports do not
-    /// read them (outfmt 18 with the prefetch on), NCBI's scope finds the query, so its prefetch
+    /// read them (outfmt 18, and tables of fields that read no letters, with the prefetch on),
+    /// NCBI's scope finds the query, so its prefetch
     /// neither throws nor warns, where these programs write `Error pre-fetching sequence data`;
     /// and TBLASTN's readers of a throw read the call's record (`HitLoads::thrown`,
     /// `stops_report`, `describes_thrown`, `HitLoads::merged`), not the report's

@@ -5630,8 +5630,8 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 /// the searches' too, with the found molecules of the block's query `query_protein`,
 /// `QueryEntry::found_protein`, as the writer's `ReportSequences::query_protein`), else BLASTN's
 /// and BLASTP's (`pairwise::archive_section_hsps`, with the query rows `query_of` and those of the
-/// other molecule `other_rows`, or its query that NCBI's display cannot read in the report of
-/// `unreadable`), the subjects that are the query's own record `is_query`, the
+/// other molecule `other_rows`; `unreadable` is the program that a refusal of a query NCBI's
+/// display cannot read names), the subjects that are the query's own record `is_query`, the
 /// subjects' rows of their found molecules `found`, the HSPs whose translated query row has
 /// neither strand listed in `strandless` (`PairwiseConfig::strandless_query_rows`). One producer of
 /// the section's HSPs for the checks before the object's first byte: NCBI's aborts of the

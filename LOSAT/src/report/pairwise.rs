@@ -2276,8 +2276,9 @@ impl<'a> DatabaseHeading<'a> {
 /// load where it throws (`ScopeLoads::thrown`), and whether its Seq-align id is local
 /// (`ParsedSubject::alignment_id_is_local`). `loads` is the call's record (`HitLoads::merged`),
 /// each report's answer in a call of one query batch (BLASTN's, TBLASTX's and BLASTX's) and in
-/// TBLASTN's, whose reports find no subject as a query; in `group_thrown_load`, the call's record
-/// asked first and then the query's report's (`HitLoads::in_report`).
+/// TBLASTN's, whose reports that read loads refuse a found subject whose lookup throws
+/// (`FoundWriters::reads_found_loads`); in `group_thrown_load`, the call's record asked first and
+/// then the query's report's (`HitLoads::in_report`).
 fn thrown_load<'l>(
     loads: crate::report::db_subject::ScopeLoads<'l>,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],

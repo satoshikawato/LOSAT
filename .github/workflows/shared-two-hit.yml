@@ -17,6 +17,7 @@ env:
   BLAST_USAGE_REPORT: 'false'
 jobs:
   build:
+    if: "!contains(github.event.head_commit.message, '[isolated]')"
     runs-on: ubuntu-22.04
     timeout-minutes: 35
     steps:
@@ -104,3 +105,57 @@ jobs:
             results.log
             traces/
           retention-days: 7
+
+  isolated:
+    if: contains(github.event.head_commit.message, '[isolated]')
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {label: pilot, ref: f72e3cf1cad7044d3c224d75d13d6c799e556520}
+          - {label: reference, ref: f99197f51284984ddf2a02e3b1b6c914ca8bd052}
+          - {label: optimized, ref: 1144bdee130f44e41cca163b0c57dc1564454a2f}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.ref }}
+          sparse-checkout: |
+            LOSAT/src
+            LOSAT/build
+            LOSAT/tests/fixtures/wording
+            LOSAT/examples
+            LOSAT/tests/fasta
+            LOSAT/tests/db_search/delta
+      - name: Install Rust 1.92
+        shell: bash
+        run: |
+          set -eu
+          if ! command -v gcc >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y gcc libc6-dev
+          fi
+          prefix="$RUNNER_TEMP/offline"
+          for component in cargo rust-std rustc; do
+            file="$component-1.92.0-x86_64-unknown-linux-gnu.tar.xz"
+            url=https://static.rust-lang.org/dist/$file
+            curl --retry 2 -fsSL "$url" -o "$file"
+            curl --retry 2 -fsSL "$url.sha256" | awk '{print $1 "  " file}' file="$file" | sha256sum -c -
+            tar xf "$file"
+            bash "${file%.tar.xz}/install.sh" --prefix="$prefix" --disable-ldconfig
+          done
+          echo "$prefix/bin" >> "$GITHUB_PATH"
+      - run: |
+          cd LOSAT
+          git rev-parse HEAD
+          rustc -Vv
+          cargo build --locked --release -j1 --bin losat
+          cp target/release/losat ../${{ matrix.label }}
+          sha256sum ../${{ matrix.label }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.label }}
+          path: ${{ matrix.label }}
+          retention-days: 3

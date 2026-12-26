@@ -6640,7 +6640,7 @@ impl<'d> ShownHolders<'d> {
     /// where the writers are not given; line DBID hr-2a, review 3 of phase B, M1: rows
     /// `db.hr2.*.gmi3.*`), a holder that the scope
     /// of a query of `queries` finds (NCBI's data
-    /// loader may not load it), in the loads of outfmt 5 (`HitLoads::keeps_run_scope`) a holder of
+    /// loader may not load it), in the loads of outfmt 5 (`HitLoads::kept_for_run`) a holder of
     /// an id for which the run's scope alone finds a query (`FoundFrom::run_scope_alone_finds`),
     /// where that scope finds none for the subject in some report (`finds.run_unfound`) and its own
     /// lookup does not surely give the holder (`ShownHolders::given_by_own_lookup`), and a holder of
@@ -6674,7 +6674,7 @@ impl<'d> ShownHolders<'d> {
             shown_holder_refusal(self.db.oid(ordinal), subject, holder, why, self.program)
         };
         let record = self.holder_record(holder)?;
-        let keeps_run_scope = loads.loads().keeps_run_scope();
+        let keeps_run_scope = loads.loads().kept_for_run();
         // NCBI's scope keeps its first answer for an id (`x_InitBioseq_Info`): the holder, also
         // where a later batch's query has that id (line RG-XT item X7-2g-R3, review RV_R3FI J2).
         if keeps_run_scope && finds.before_own_query {

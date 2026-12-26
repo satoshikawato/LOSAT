@@ -10542,7 +10542,7 @@ impl FoundSubjects {
 #[derive(Debug, Default)]
 pub struct HitLoads {
     /// Whether the walk of these loads keeps one scope over the run's batches, as NCBI's formatter
-    /// does for outfmt 5, or may ([`HitLoads::keeps_run_scope`]).
+    /// does for outfmt 5, or may ([`HitLoads::kept_for_run`]).
     keeps_run_scope: bool,
     throws: std::collections::HashMap<usize, crate::ncbi_exception::NcbiException>,
     /// Keys whose throw ended a report or the run (`AfterThrow::EndsReport` / `EndsRun`,
@@ -13116,7 +13116,7 @@ impl HitLoads {
     /// Whether these loads are those of outfmt 5, whose scope NCBI keeps for the run (where the
     /// call walks each throw answer's loads apart, [`FormatAnswers`], those of outfmt 5's answer
     /// alone), or LOSAT does not know that they are not.
-    pub fn keeps_run_scope(&self) -> bool {
+    pub fn kept_for_run(&self) -> bool {
         self.keeps_run_scope
     }
 

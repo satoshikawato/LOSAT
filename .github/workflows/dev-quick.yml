@@ -58,6 +58,7 @@ jobs:
           python3 LOSAT/tests/check_lint_allow_ratchet.py --root .
           python3 LOSAT/tests/check_foreign_quotes.py --root .
           python3 LOSAT/tests/check_program_edges.py --root .
+          python3 LOSAT/tests/check_module_edges.py --root .
           python3 LOSAT/tests/check_manifest_sizes.py --root .
           python3 LOSAT/tests/check_crate_test_files.py --root .
           python3 LOSAT/tests/check_inline_test_modules.py --root .

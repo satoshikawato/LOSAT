@@ -120,6 +120,31 @@ jobs:
         run: python3 LOSAT/tests/check_program_edges.py --root .
       - name: Program-edge ratchet tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_program_edges.py'
+      # The dev that GitHub merged this pull request with, for the checks below that compare with it:
+      # the first parent of the merge commit checked out. The event's base sha can be older (run
+      # 47262321417), and an older base leaves the room that fixes merged since have freed. The
+      # shallow checkout hides the parents, so they are read from the commit itself. Empty outside
+      # a pull request into dev: a promotion into main was compared when each change merged into dev.
+      - name: Base of a pull request into dev
+        id: base
+        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'dev' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          mapfile -t parents < <(git cat-file -p HEAD | sed -n 's/^parent //p')
+          if [[ ${#parents[@]} -eq 2 ]]; then
+            BASE_SHA="${parents[0]}"
+          fi
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          echo "sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
+      # No NCBI counterpart: most top-level modules of LOSAT/src/ are in one dependency cycle (SWEBOK
+      # 2026-12-22 audit), so no two of them start to name each other.
+      - name: Module-edge ratchet
+        env:
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+        run: python3 LOSAT/tests/check_module_edges.py --root . ${BASE_SHA:+--base "$BASE_SHA"}
+      - name: Module-edge ratchet tests
+        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_module_edges.py'
       # No new site that goes around a concept's one owner. NCBI environment variables, OS names as
       # text, direct output, 32-bit database lengths and fixed waits in the Web tests have no NCBI
       # counterpart. The batch driver: NCBI reads, searches and reports the query batches in one
@@ -151,23 +176,8 @@ jobs:
       # it merged into dev).
       - name: Owner-site ratchet
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          if [[ "${GITHUB_ACTIONS:-}" == true && -n "$BASE_SHA" && "$BASE_REF" == dev ]]; then
-            # Compare with the dev that GitHub merged this pull request with: the first parent of
-            # the merge commit checked out. The event's base sha can be older (run 47262321417),
-            # and an older base leaves the room that fixes merged since have freed. The shallow
-            # checkout hides the parents, so they are read from the commit itself.
-            mapfile -t parents < <(git cat-file -p HEAD | sed -n 's/^parent //p')
-            if [[ ${#parents[@]} -eq 2 ]]; then
-              BASE_SHA="${parents[0]}"
-            fi
-            git fetch --no-tags --depth=1 origin "$BASE_SHA"
-            python3 LOSAT/tests/check_owner_sites.py --root . --base "$BASE_SHA"
-          else
-            python3 LOSAT/tests/check_owner_sites.py --root .
-          fi
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+        run: python3 LOSAT/tests/check_owner_sites.py --root . ${BASE_SHA:+--base "$BASE_SHA"}
       - name: Owner-site ratchet tests
         run: |
           python3 -m unittest discover -s LOSAT/tests -p 'test_check_owner_sites.py'
@@ -354,21 +364,11 @@ jobs:
       # list item or table row.
       - name: Decision fragments
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ steps.base.outputs.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          if [[ "${GITHUB_ACTIONS:-}" == true && -n "$BASE_SHA" && "$BASE_REF" == dev ]]; then
-            # The shallow checkout hides the parents, so they are read from the commit itself.
-            mapfile -t parents < <(git cat-file -p HEAD | sed -n 's/^parent //p')
-            if [[ ${#parents[@]} -eq 2 ]]; then
-              BASE_SHA="${parents[0]}"
-            fi
-            git fetch --no-tags --depth=1 origin "$BASE_SHA"
-            python3 -I LOSAT/tests/check_decision_fragments.py --root . --base "$BASE_SHA" --pr "$PR_NUMBER"
-          else
-            python3 -I LOSAT/tests/check_decision_fragments.py --root .
-          fi
+          python3 -I LOSAT/tests/check_decision_fragments.py --root . \
+            ${BASE_SHA:+--base "$BASE_SHA" --pr "$PR_NUMBER"}
       - name: Decision fragment check tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_decision_fragments.py'
       # No NCBI counterpart: maintainer bookkeeping. Line and stage IDs cited in CHANGELOG.md,
@@ -689,8 +689,8 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           if [[ -n "$BASE_SHA" ]]; then
-            # The base branch that GitHub merged this pull request with, as in `Owner-site ratchet`: the
-            # event's base sha can be older, and the diff then holds what others merged since (#2227
+            # The base branch that GitHub merged this pull request with, as in job rust-lint's step
+            # `base`: the event's sha can be older, and the diff then holds what others merged since (#2227
             # changed 2 files, was seen to change 12 and ran every program for 36 minutes).
             if git rev-parse --quiet --verify 'HEAD^2' > /dev/null; then
               BASE_SHA=$(git rev-parse 'HEAD^1')

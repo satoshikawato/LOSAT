@@ -793,9 +793,14 @@ def scan(root: Path) -> Graph:
 
 
 def load_listed(path: Path) -> dict[tuple[str, str], str]:
-    """The rows of the edge list: (src, dst) -> scope."""
+    """The rows of the edge list `path`."""
+    return parse_listed(read_utf8(path), str(path))
+
+
+def parse_listed(text: str, path: str) -> dict[tuple[str, str], str]:
+    """The rows of an edge list (`path` names it in an error): (src, dst) -> scope."""
     rows: list[tuple[int, list[str]]] = []
-    for number, line in enumerate(read_utf8(path).splitlines(), start=1):
+    for number, line in enumerate(text.splitlines(), start=1):
         if not line.strip() or line.startswith("#"):
             continue
         rows.append((number, line.split("\t")))

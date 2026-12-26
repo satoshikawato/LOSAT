@@ -1511,7 +1511,8 @@ fn keep_end_of_block<T, R: KeptResult<T>>(
     searched: usize,
 ) {
     if let Some(result) = R::end_of_block(scratch) {
-        let last = range.first_ordinal + (searched as u32).saturating_sub(1);
+        let searched = u32::try_from(searched).expect("a block's sequences are ordinal ids");
+        let last = range.first_ordinal + searched.saturating_sub(1);
         kept.push((last, result));
     }
 }

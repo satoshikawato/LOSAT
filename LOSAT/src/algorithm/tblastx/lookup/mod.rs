@@ -227,7 +227,7 @@ pub(crate) use x_pair_lut::x_pair_lut_wide::x_wide_give_back;
 
 // EXPERIMENT (LOSAT_X_TBXLUT): TBLASTX's full table built in place
 // (lookup/x_lut_direct.rs); no NCBI counterpart for the re-export itself.
-pub(crate) use backbone::{x_tbx_build_ncbi_lookup, x_tbxlut_reach_stub};
+pub(crate) use backbone::x_tbx_build_ncbi_lookup;
 
 // EXPERIMENT (PAIRLUT): the direct builder of the TBLASTX unit
 // path's group tables (lookup/x_pair_lut.rs); no NCBI counterpart for the re-export itself.

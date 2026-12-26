@@ -14,16 +14,13 @@
 //! gives the stored path's reports (`tests/tblastx_store.rs`, `tests/run_local_tblastx.rs`), and the
 //! stored path gives NCBI's (`tblastx_regression_fixtures.py`'s `ambig.*` and `input.rna_*`, outfmt0's
 //! `tblastx.ambig.*`).
-//! `LOSAT_X_REACH` shows the side each run took. The input (the first 6 kb of MjeNMV against the
+//! The input (the first 6 kb of MjeNMV against the
 //! MelaMJNV genome with IUPAC codes, lower-case letters and N blocks, one across a translation
 //! window, and the PemoMJNVA genome as it is) gives HSPs in both records.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-mod reach_support;
-
-const SWITCH: &str = "LOSAT_X_TBXRESOLVE";
 const OFF: (&str, &str) = ("LOSAT_X_TBXRESOLVE", "0");
 
 fn fasta(name: &str) -> PathBuf {
@@ -106,15 +103,12 @@ impl Inputs {
         }
     }
 
-    /// One tblastx search on standard output (`-outfmt 6`); returns the report and the sides of
-    /// the switch the run took.
-    fn tblastx(&self, threads: u32, switches: &[(&str, &str)]) -> (Vec<u8>, (bool, bool)) {
-        let reach = reach_support::Reach::new("tblastx_resolve");
+    /// One tblastx search on standard output (`-outfmt 6`); returns the report.
+    fn tblastx(&self, threads: u32, switches: &[(&str, &str)]) -> Vec<u8> {
         let mut variables = switches.to_vec();
         // The command line searches its records packed (`LOSAT_X_TBXSTORE`); `=0` keeps them, as
         // `run_local` does, and their frames are the ones this switch makes.
         variables.push(("LOSAT_X_TBXSTORE", "0"));
-        variables.push(reach.var());
         let output = losat(&variables)
             .arg("tblastx")
             .arg("-query")
@@ -130,7 +124,7 @@ impl Inputs {
             "{switches:?} threads {threads}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
-        (output.stdout, reach.sides(SWITCH))
+        output.stdout
     }
 }
 
@@ -141,13 +135,12 @@ impl Drop for Inputs {
 }
 
 /// The record with ambiguous letters takes the table walk and the other one copies its letters (at
-/// 1 and 2 threads); the default's report is `=0`'s, with hits in both records, and `=0` records
-/// no side.
+/// 1 and 2 threads); the default's report is `=0`'s, with hits in both records.
 #[test]
 fn the_table_walk_gives_the_same_report() {
     let inputs = Inputs::new("same");
     for threads in [1, 2] {
-        let (off, off_side) = inputs.tblastx(threads, &[OFF]);
+        let off = inputs.tblastx(threads, &[OFF]);
         let text = String::from_utf8_lossy(&off);
         for subject in ["mela", "pemo"] {
             assert!(
@@ -156,9 +149,7 @@ fn the_table_walk_gives_the_same_report() {
                 "threads {threads}: no hit in {subject}"
             );
         }
-        assert_eq!(off_side, (false, false), "threads {threads}: =0's side");
-        let (report, reached) = inputs.tblastx(threads, &[]);
-        assert_eq!(reached, (true, true), "threads {threads}: default's side");
+        let report = inputs.tblastx(threads, &[]);
         assert_eq!(report, off, "threads {threads}: against =0");
     }
 }

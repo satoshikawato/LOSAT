@@ -31,6 +31,8 @@ def run(case,parsed,surface,version=4,diag=False):
         if case in hashes: assert [info["db_fasta_sha"],info["query_sha"]]==hashes[case]
         mode=surface if surface in ("run","collect","batches","typed") else "cli"
         arms=[(k,mode,'base') for k in "ABCD"]
+        if surface=="sparse":
+            arms=[(k,"cli","base") for k in "ABCDE"]+[("C","cli","10000"),("C","cli","repeat")]
         if surface in ("bal","balapi"):
             m="run" if surface=="balapi" else "cli"
             arms=[("C",m,n) for n in ("base","repeat")]+[("E",m,n) for n in ("mid","wide")]
@@ -67,11 +69,14 @@ def run(case,parsed,surface,version=4,diag=False):
             arms=[(k,'cli',n) for k,n in [('A','base'),('A','32000'),('C','base'),('C','20000'),('C','32000'),('D','wide'),('D','base'),('D','adapt')]]
         if diag:
             arms=[(sys.argv[2],m,n) for m,n in [('cli','base'),('run','base'),('collect','base'),('batches','base'),('cli','20000'),('cli','32000'),('cli','0'),('cli','wide'),('cli','adapt')]]
+        if diag and surface=="exact":
+            arms=[(sys.argv[2],m,n) for m in ("cli","run") for n in ("base","10000","20000","30000","32000")]
         if diag and surface=="main": arms=[(sys.argv[2],m,"base") for m in ("cli","run")]
         out=root/"out"
         err=root/"err"
         stdout=Path('child.stdout')
         args=['-db',str(db),'-query',str(query),'-num_threads','4','-outfmt','6','-out',str(out)]
+        if surface=="sparse": args+=["-evalue","1e-10"]
         if fast: args+=['-task',task]
         info["command"]=["blastp",*args]
         if not diag:
@@ -125,7 +130,13 @@ if __name__=="__main__":
     os.sched_setaffinity(0,cpus)
     print("CPUs",len(cpus))
     assert len(cpus)==4
-    if sys.argv[1]=="diag":
+    if sys.argv[1]=="exact":
+        CASES['tenK']=(50000,10000,(30,))
+        CASES['f4k']=(50000,4096,(30,))
+        CASES['longer']=(50000,1000,(240,))
+        for c in ['tenK','f4k','longer']:
+            for parsed in [0,1]: run(c,parsed,'exact',4,True)
+    elif sys.argv[1]=="diag":
         CASES["fast"]=(150000,1100,(140,))
         CASES["compare"]=(150000,4096,(30,))
         for c in ["compare","high","fast","proteinSmall","tiny"]:

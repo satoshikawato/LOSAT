@@ -1832,87 +1832,38 @@ fn num_threads(command: &Commands) -> usize {
     }
 }
 
-/// The hit list size that the CLI derives for the output format `format` from the options
-/// of `command`, from an imported strategy's `HitlistSize` where it has one, as the engine counts
-/// the format (`losat::web_adapter::report_counts_of`, NCBI `blast_args.cpp:2894-2973`).
-pub fn hit_list_size(command: &Commands, format: u32) -> usize {
-    losat::web_adapter::report_counts_of(command, format as i32).hitlist_size
-}
-
-/// The searches of a run: the output formats grouped by hit list size (and, for `psiblast`, by
-/// `losat::web_adapter::psiblast_search_cuts` so formats with different preliminary list cuts stay
-/// separate, the archive after a format that cuts after the round's PSSM sharing its search
-/// where the options allow it, LOSAT_X_PSIARCH), the group of the tabular formats first. One
-/// group is one `run_local` call, and every format of it is written from that search, as the CLI
-/// writes it alone: the CLI's search depends on the hit list size, which the engine counts for each
-/// format as the CLI's run of it alone (`hit_list_size`): `-num_descriptions` and
-/// `-num_alignments` (without `-max_target_seqs`) can make it differ between the pairwise format 0
-/// and the tabular formats, and so can an imported strategy's `HitlistSize` above 500, which
-/// format 0 keeps without those two options where `-max_target_seqs` sets the tabular formats'
-/// (WUX-3 W1 review A Low-3).
-/// Without those options and such a strategy (and with the same `ListCut` for `psiblast`) the keys
-/// are equal and the run is one search of every format. The output of the argv's `-outfmt` has the
-/// hit list size of its number's formats (that of the tabular formats above 4, that of format 0 for
-/// 1 to 4), so it joins their group: it adds no search.
+/// The searches of a run: its output formats grouped by the library's one producer
+/// (`losat::web_adapter::search_groups`: by hit list size, which the engine counts for each format
+/// as the CLI's run of it alone from an imported strategy's `HitlistSize` where it has one,
+/// `losat::web_adapter::report_counts_of`, NCBI `blast_args.cpp:2894-2973`, and for `psiblast` by
+/// the cut of the hit lists), one `run_local` call per group, every format of which is written
+/// from that search as the CLI writes it alone. The output of the argv's `-outfmt` has the hit
+/// list size of its number's formats (that of the tabular formats above 4, that of format 0 for 1
+/// to 4), so it joins their group: it adds no search of another hit list size; for `psiblast` a
+/// format of another cut has a search of its own.
 ///
-/// In each group the argv's own format (`Output::requested`) comes first, then the tabular
-/// formats: the first format of a search writes the warnings that its formats share (the
-/// formatting handler's, the queries'), and the argv's are the ones that the CLI writes for the
-/// argv (the handler warns of `-num_descriptions`, `-line_length` and `-sorthits` for formats
-/// above 4 only and of `-sorthsps` for formats other than 0, blast_args.cpp:2947-2989), whatever
-/// the outcome of the run (line WQA's sweep, D3 review r2 M1, 2026-11-19: with the tabular
-/// formats first, a failed run whose argv asks for format 0 to 4 gave their lines). `search_all`
-/// adds the lines that the other formats' handler writes where the run completes.
+/// The formats go to the producer tabular first, so the group of the tabular formats comes first,
+/// and the argv's own format (`Output::requested`) leads its group, then the tabular formats: the
+/// first format of a search writes the warnings that its formats share (the formatting handler's,
+/// the queries'), and the argv's are the ones that the CLI writes for the argv (the handler warns
+/// of `-num_descriptions`, `-line_length` and `-sorthits` for formats above 4 only and of
+/// `-sorthsps` for formats other than 0, blast_args.cpp:2947-2989), whatever the outcome of the run
+/// (line WQA's sweep, D3 review r2 M1, 2026-11-19: with the tabular formats first, a failed run
+/// whose argv asks for format 0 to 4 gave their lines). `search_all` adds the lines that the other
+/// formats' handler writes where the run completes. The producer takes `psiblast`'s cuts in that
+/// order of writing, as the engine checks the cuts of a search's formats.
 pub fn search_groups(formats: &[Output], command: &Commands) -> Vec<Vec<Output>> {
-    type GroupKey = (usize, Option<losat::web_adapter::ListCut>);
     let mut ordered: Vec<Output> = formats.to_vec();
     ordered.sort_by_key(|format| format.number <= 4);
-    let sizes: Vec<usize> = ordered
-        .iter()
-        .map(|format| hit_list_size(command, format.number))
-        .collect();
-    // `psiblast`'s cuts, of the formats of each hit list size in the order in which their
-    // searches write them (the argv's own first, below), so that the archive joins a search only
-    // after a format of that search that cuts the lists after the round's PSSM (the engine
-    // checks the cuts of a search's formats in that order).
-    let mut cuts: Vec<Option<losat::web_adapter::ListCut>> = vec![None; ordered.len()];
-    if matches!(command, Commands::Psiblast(_)) {
-        let mut written: Vec<usize> = (0..ordered.len()).collect();
-        written.sort_by_key(|&position| !ordered[position].requested);
-        let mut seen: Vec<usize> = Vec::new();
-        for &size in &sizes {
-            if seen.contains(&size) {
-                continue;
-            }
-            seen.push(size);
-            let searched: Vec<usize> = written
-                .iter()
-                .copied()
-                .filter(|&position| sizes[position] == size)
-                .collect();
-            let numbers: Vec<i32> = searched
-                .iter()
-                .map(|&position| ordered[position].number as i32)
-                .collect();
-            let searched_cuts = losat::web_adapter::psiblast_search_cuts(command, &numbers);
-            for (position, cut) in searched.into_iter().zip(searched_cuts) {
-                cuts[position] = Some(cut);
-            }
-        }
-    }
-    let mut groups: Vec<(GroupKey, Vec<Output>)> = Vec::new();
-    for ((format, cut), size) in ordered.into_iter().zip(cuts).zip(sizes) {
-        let key = (size, cut);
-        match groups.iter_mut().find(|(group, _)| *group == key) {
-            Some((_, group)) => group.push(format),
-            None => groups.push((key, vec![format])),
-        }
-    }
-    groups
+    let numbers: Vec<i32> = ordered.iter().map(|format| format.number as i32).collect();
+    let lead = ordered.iter().position(|format| format.requested);
+    losat::web_adapter::search_groups(command, &numbers, lead)
         .into_iter()
-        .map(|(_, mut group)| {
-            group.sort_by_key(|format| !format.requested);
+        .map(|group| {
             group
+                .into_iter()
+                .map(|position| ordered[position].clone())
+                .collect()
         })
         .collect()
 }
@@ -1920,10 +1871,10 @@ pub fn search_groups(formats: &[Output], command: &Commands) -> Vec<Vec<Output>>
 /// The formatting handler's warnings that the CLI writes for the output format `number` with
 /// the options of `command` (`ReportCounts::warnings_with`, which each program's option handler
 /// writes for the first format of a search), of the counts that the engine takes for the format
-/// (`hit_list_size`: a strategy's kept hit list size has no few-matches line): `search_all` adds
-/// those of the formats after the first where the run completes. Public for the gate of line
-/// RG-XT (`examples/web_calls`), which compares what a run adds for each format with that
-/// format's run alone.
+/// (`losat::web_adapter::report_counts_of`: a strategy's kept hit list size has no few-matches
+/// line): `search_all` adds those of the formats after the first where the run completes. Public
+/// for the gate of line RG-XT (`examples/web_calls`), which compares what a run adds for each
+/// format with that format's run alone.
 pub fn handler_warnings(program: Program, command: &Commands, number: u32) -> Vec<u8> {
     let [_, descriptions, _] = count_options(command);
     let counts = losat::web_adapter::report_counts_of(command, number as i32);

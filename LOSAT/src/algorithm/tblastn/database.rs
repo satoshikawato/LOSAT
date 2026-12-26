@@ -1203,7 +1203,7 @@ pub(super) fn prefetch_stop(
         list.hsps
             .hsps
             .iter()
-            .filter(|linked| linked.hsp.score != 0)
+            .filter(|linked| crate::core::blast_hits::has_seqalign(linked.hsp.score))
             .count()
     };
     let prefetch = shared::BatchPrefetch::at(

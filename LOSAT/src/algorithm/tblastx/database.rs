@@ -477,7 +477,7 @@ pub(crate) fn read_titles(
 ) -> Result<Option<shared::Utf8Read>> {
     let headers = shared::HeaderReader::new(&database.db, database.taxdb.unrecorded_calls());
     headers.note_earlier(earlier);
-    // A subject's HSPs follow each other: one look-up per run of them (`first_read`).
+    // A subject's HSPs follow each other: one look-up per run of them (`unlisted_read`).
     for hsp in ordered {
         let ordinal = hsp.hit.s_idx;
         // Every HSP of this ungapped search has a Seq-align (`has_seqalign`).

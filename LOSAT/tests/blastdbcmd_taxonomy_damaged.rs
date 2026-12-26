@@ -487,6 +487,11 @@ const INDEX_CASES: &[(&str, Ncbi)] = &[
     ("w_ponly_page", Ncbi::T2),
     ("w_ponly_desc_page", Ncbi::T2),
     ("w_ponly_onway", Ncbi::Malformed),
+    // a key on `taxid` and `parent COLLATE NOCASE` or `RTRIM`: neither the key nor the index (NCBI's,
+    // or on `taxid DESC, parent`) can be sought, and the index is read whole, not the table, whose
+    // root page is damaged (T47)
+    ("w_nocase_page", Ncbi::Intact),
+    ("w_rtrim_desc_page", Ncbi::Intact),
     // `foo2` with 9606 under 9605 and 7776, 7955 under 7954 and 7776: a taxid met twice is no
     // cycle (T44)
     ("w_foo2_diamond", Ncbi::Intact),

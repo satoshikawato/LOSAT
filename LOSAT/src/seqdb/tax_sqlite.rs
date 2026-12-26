@@ -85,10 +85,11 @@
 //!   whose first column is `parent`);
 //! * a table `TaxidInfo` made `WITHOUT ROWID` is the b-tree of its primary key, whose records hold
 //!   the key's columns first ([`KeyHead`]); the query seeks it by the parent, or reads it whole for
-//!   each taxid ([`Plan::Scan`]). Where the key has a collation that SQLite does not have, no plan
-//!   can open the table, and SQLite's cost estimates say which index is read alone or that the
-//!   prepare fails ([`Schema::foreign_plan`]). A virtual table fails the prepare by its module's
-//!   name ("\[1\] no such module: ..."), and a view is refused in LOSAT's words;
+//!   each taxid ([`Plan::Scan`]). Where neither the key nor an index can be sought by the parent, or
+//!   the key has a collation that SQLite does not have, so that no plan can open the table, SQLite's
+//!   cost estimates say which index is read alone, or that the prepare fails
+//!   ([`Schema::keyed_plan`]). A virtual table fails the prepare by its module's name ("\[1\] no
+//!   such module: ..."), and a view is refused in LOSAT's words;
 //! * a column past the end of a row's header reads as the column's default, as SQLite's
 //!   `OP_Column` reads it: the value that `sqlite3ValueFromExpr` makes of the last `DEFAULT` of the
 //!   column in the table's statement, under the column's affinity ([`column_default`]), NULL
@@ -159,13 +160,12 @@
 //! * A database in WAL mode (header bytes 18/19 equal 2) is refused: the
 //!   write-ahead log is a second file this reader does not see.
 //! * SQLite's planner can also take an index of another form on `TaxidInfo` for the join (such as
-//!   one on the column `parent` alone), or read an index whole that holds both columns (NCBI's,
-//!   where `parent` is `COLLATE NOCASE` or `RTRIM`), where this reader takes the table plan. Of a
-//!   table of a [`ForeignKey`] this reader takes the index SQLite takes, but reads one that is not
-//!   of NCBI's form whole and once. Both read the same
-//!   children unless the contents of that index differ from the table, which SQLite's `PRAGMA
-//!   integrity_check` reports as a damaged file: line RL4 probe p_parent_t2 (an index on the
-//!   column `parent` alone that holds the entries of another table) gives 2 sequences for
+//!   one on the column `parent` alone), where this reader takes the table plan. Where the costs
+//!   decide ([`Schema::keyed_plan`]) this reader takes the index SQLite takes, but reads one that
+//!   is not of NCBI's form whole and once, and the table alone where SQLite reads an index and the
+//!   table. Both read the same children unless the contents of that index differ from the table,
+//!   which SQLite's `PRAGMA integrity_check` reports as a damaged file: line RL4 probe p_parent_t2
+//!   (an index on the column `parent` alone that holds the entries of another table) gives 2 sequences for
 //!   `blastdbcmd -taxids` in NCBI and 3 in LOSAT. Of several indexes the query can seek by the
 //!   parent at a root page of 0 or below, SQLite's planner compares their costs, where this reader
 //!   takes the one loaded last. An approved difference: `PD-LOSAT-NCBI-DEFECTS #2346` (Owner
@@ -259,7 +259,7 @@ const NO_SUCH_PARENT: &str = "[1] no such column: T.parent";
 const NO_SUCH_MODULE: &str = "[1] no such module: ";
 // SQLite 3.26.0: src/callback.c:91-113 (sqlite3GetCollSeq), src/where.c:3560 (wherePathSolver)
 /// SQLite's errors of the prepare of NCBI's query on a table `TaxidInfo` made `WITHOUT ROWID` whose
-/// primary key has a collation SQLite does not have ([`Schema::foreign_plan`]): the start of the one
+/// primary key has a collation SQLite does not have ([`Schema::keyed_plan`]): the start of the one
 /// of a plan that opens the table, before the name of the collation, and the one of no plan at all.
 const NO_SUCH_COLLATION: &str = "[257] no such collation sequence: ";
 const NO_SOLUTION: &str = "[1] no query solution";
@@ -2823,16 +2823,19 @@ enum KeyHead {
     /// Another column first, or `parent` under another collation: not sought by the parent.
     Other,
     /// A key with a collation SQLite does not have, so that no plan can open the table
-    /// ([`Schema::foreign_plan`]).
+    /// ([`Schema::keyed_plan`]).
     Foreign,
+    /// Not the table's key: an index is read in its place ([`Schema::layout`]).
+    Index,
 }
 
-/// The primary key of a table `TaxidInfo` made `WITHOUT ROWID` that has a collation SQLite does not
-/// have ([`KeyHead::Foreign`]).
+/// A table `TaxidInfo` made `WITHOUT ROWID` whose primary key the query cannot seek by the parent
+/// ([`KeyHead::Other`], [`KeyHead::Foreign`]).
 #[derive(Clone, Debug, PartialEq)]
-struct ForeignKey {
-    /// The name of the last such collation of the key, as written: the one SQLite's error names.
-    coll: String,
+struct KeyedTable {
+    /// The name of the key's last collation that SQLite does not have, as written: the one SQLite's
+    /// error names. `None` where SQLite has them all.
+    coll: Option<String>,
     /// The key's columns: the place of each among the table's, and its collation.
     key: Vec<(usize, Coll)>,
     /// The table's columns: the name of each, the collation of its definition and the estimate of
@@ -2840,7 +2843,7 @@ struct ForeignKey {
     columns: Vec<(Vec<u8>, Coll, u32)>,
 }
 
-/// An index on a table of a [`ForeignKey`], as NCBI's query can read it alone.
+/// An index on a [`KeyedTable`], as NCBI's query can read it alone.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct IndexRead {
     /// The places of `taxid` and `parent` in the index's records, where it is read without the
@@ -2862,7 +2865,7 @@ struct IndexRead {
     width: i32,
 }
 
-impl ForeignKey {
+impl KeyedTable {
     // SQLite 3.26.0: src/build.c:3440-3465 (sqlite3CreateIndex: the columns of the primary key that
     // the index does not name follow its own, with the key's collations), :3395-3410 and :2060-2075
     // (an index holds the columns from the 64th on only where it holds all), :1711-1721
@@ -3764,22 +3767,23 @@ impl CreateWords {
         key.into_iter().zip(colls).collect()
     }
 
-    /// Of the statement of the table `TaxidInfo`: its primary key where that has a collation SQLite
-    /// does not have ([`KeyHead::Foreign`]).
-    fn foreign_key(&self) -> Option<ForeignKey> {
-        if self.layout().key != Some(KeyHead::Foreign) {
+    /// Of the statement of the table `TaxidInfo`: its columns and its primary key, where the query
+    /// cannot seek that ([`KeyedTable`]).
+    fn keyed_table(&self) -> Option<KeyedTable> {
+        let (Some(KeyHead::Foreign | KeyHead::Other), key) =
+            (self.layout().key, self.key_columns())
+        else {
             return None;
-        }
+        };
         let of = |coll: &[u8]| Coll::of(&coll.to_ascii_lowercase());
-        let key = self.key_columns();
-        let last = key.iter().rev().find(|(_, coll)| of(coll) == Coll::Other)?;
+        let last = key.iter().rev().find(|(_, coll)| of(coll) == Coll::Other);
         let own = |at: usize| match self.own_colls.get(at) {
             Some(Some(coll)) => of(coll),
             _ => Coll::Binary,
         };
         let size = |at: usize| self.sizes.get(at).copied().unwrap_or(1);
-        Some(ForeignKey {
-            coll: String::from_utf8_lossy(&last.1).into_owned(),
+        Some(KeyedTable {
+            coll: last.map(|(_, coll)| String::from_utf8_lossy(coll).into_owned()),
             key: key.iter().map(|(at, coll)| (*at, of(coll))).collect(),
             columns: self
                 .names
@@ -4873,7 +4877,7 @@ struct Index {
     parent_first: bool,
     /// The collations of the `COLLATE`s of the first two columns ([`CreateWords::index_form`]).
     coll: [Option<Coll>; 2],
-    /// Of an index of a `TaxidInfo` of a [`ForeignKey`], that the list of columns ends.
+    /// Of an index of a [`KeyedTable`], that the list of columns ends.
     read: Option<IndexRead>,
 }
 
@@ -4892,8 +4896,8 @@ struct Schema {
     index_names: HashMap<Vec<u8>, usize>,
     /// The indexes in load order.
     indexes: Vec<Index>,
-    /// Of the table `TaxidInfo` of the main schema ([`CreateWords::foreign_key`]).
-    foreign: Option<ForeignKey>,
+    /// Of the table `TaxidInfo` of the main schema ([`CreateWords::keyed_table`]).
+    keyed: Option<KeyedTable>,
 }
 
 impl Schema {
@@ -4907,7 +4911,7 @@ impl Schema {
             temp: HashMap::new(),
             index_names: HashMap::new(),
             indexes: Vec::new(),
-            foreign: None,
+            keyed: None,
         }
     }
 
@@ -4979,7 +4983,7 @@ impl Schema {
                     return failed(what);
                 }
                 if words.is_taxid_info() {
-                    self.foreign = words.foreign_key();
+                    self.keyed = words.keyed_table();
                 }
                 let named = match object {
                     Object::Table => Named::Table(
@@ -5015,7 +5019,7 @@ impl Schema {
                     return twice("an index made twice");
                 }
                 let whole = words.tail == Tail::Done(Some(true));
-                let read = (self.foreign.as_ref())
+                let read = (self.keyed.as_ref())
                     .filter(|_| whole && words.on.as_deref() == Some(b"taxidinfo"))
                     .map(|key| key.index(&words));
                 self.index_names.insert(words.name, self.indexes.len());
@@ -5052,9 +5056,10 @@ impl Schema {
     /// primary key of a table made `WITHOUT ROWID` that starts with `parent`, but not where that
     /// key is `parent` alone, or `parent` is the rowid (one row at most, src/where.c:2487-2497),
     /// nor where `taxid` or `parent` is at the 64th place or later, which no index is taken to
-    /// hold (src/build.c:2060-2075), so that the query reads the rows. Where neither the key nor
-    /// an index can be sought by the parent, the query reads the table once for each taxid
-    /// (src/where.c:2882: no automatic index of such a table).
+    /// hold (src/build.c:2060-2075), so that the query reads the rows. Of a table made `WITHOUT
+    /// ROWID`, which gets no automatic index (src/where.c:2882), where neither the key nor an index
+    /// can be sought by the parent, the query reads the cheapest whole for each taxid
+    /// ([`Self::keyed_plan`]).
     fn plan(&self) -> Plan {
         let name: &[u8] = b"taxidinfo";
         if let Some(&view) = self.temp.get(name) {
@@ -5072,8 +5077,8 @@ impl Schema {
             Some(&Named::Table(_, layout, ..)) if layout.parent == Col::Missing => {
                 Plan::NoColumn(NO_SUCH_PARENT)
             }
-            Some(&Named::Table(table, layout, ..)) if layout.key == Some(KeyHead::Foreign) => {
-                self.foreign_plan(table).0
+            Some(&Named::Table(table, layout, ..)) if self.weighs(&layout) => {
+                self.keyed_plan(table).0
             }
             Some(&Named::Table(table, layout, ..)) => {
                 // the index has the query's parent first and can be sought by it
@@ -5098,12 +5103,21 @@ impl Schema {
                             table,
                         }
                     }
-                    (None, Some(KeyHead::Other)) if !self.indexes.iter().any(seeks) => {
-                        Plan::Scan(table)
-                    }
                     _ => Plan::Table(table),
                 }
             }
+        }
+    }
+
+    /// Whether SQLite's costs decide here what the query reads of the table ([`Self::keyed_plan`]):
+    /// it cannot open the key, or can seek neither the key nor an index by the parent.
+    fn weighs(&self, layout: &Layout) -> bool {
+        let seeks =
+            |ix: &Index| (ix.read).is_some_and(|r| r.seeks > 0 && (r.opens || ix.root <= 0));
+        match layout.key {
+            Some(KeyHead::Foreign) => true,
+            Some(KeyHead::Other) => !self.indexes.iter().any(seeks),
+            _ => false,
         }
     }
 
@@ -5112,30 +5126,34 @@ impl Schema {
     // it, then fails for good), src/where.c:2955 (an index left out), :2970-2972 (an index of root
     // page 0 or below is taken for the table), :2990-3055 (every index of such a table is a plan;
     // one that holds the query's columns is read alone)
-    /// The plan of NCBI's query on a `TaxidInfo` of a [`ForeignKey`], and the places of `taxid` and
-    /// `parent` in the records it reads: the [`cheapest`] of the indexes and the key. One that the
-    /// plan opens under a collation SQLite does not have (the key too, where the plan opens the
-    /// table) goes, and the rest are weighed again. A plan that opens the table without the key
-    /// fails the prepare by the key's collation; without an index there is no plan. The same as
-    /// SQLite 3.26.0 on 40,000 random schemas. An index of NCBI's form that the query seeks is
-    /// sought here too; of another form, or read whole, every entry is read once. `table` is the
-    /// root page of `TaxidInfo`.
-    fn foreign_plan(&self, table: i32) -> (Plan, Option<(u32, u32)>) {
+    /// The plan of NCBI's query on a [`KeyedTable`], and the places of `taxid` and `parent` in the
+    /// records of the index it reads alone, if it does: the [`cheapest`] of the indexes and the
+    /// key. An index that the plan opens under a collation SQLite does not have goes, and the rest
+    /// are weighed again; so does a key of such a collation where the plan opens the table, and the
+    /// next such plan fails the prepare by that collation; without an index there is no plan. A
+    /// plan that opens the table under a key SQLite can open reads the table whole here, also where
+    /// SQLite reads an index beside it. The same as SQLite 3.26.0 on 40,000 random schemas of keys
+    /// it cannot open and 30,000 of any key. An index of NCBI's form that the query seeks is sought here too; of another
+    /// form, or read whole, every entry is read once. `table` is the root page of `TaxidInfo`.
+    fn keyed_plan(&self, table: i32) -> (Plan, Option<(u32, u32)>) {
         let none = (Plan::NoColumn(NO_SOLUTION), None);
-        let Some(foreign) = self.foreign.as_ref() else {
+        let Some(keyed) = self.keyed.as_ref() else {
             return none;
         };
-        let (width, key) = foreign.table();
+        let (width, key) = keyed.table();
         let indexes = self.indexes.iter().rev();
         let mut left: Vec<(i32, IndexRead)> =
             indexes.filter_map(|ix| Some((ix.root, ix.read?))).collect();
         // the key is made first, so it comes last
         left.push((1, key));
-        let mut keyed = true;
+        let mut has_key = true;
         while let Some((at, seek)) = cheapest(&left, width) {
             let (root, read) = left[at];
-            match read.places.filter(|_| root > 0) {
-                Some(places) if read.opens => {
+            let is_key = has_key && at + 1 == left.len();
+            match (read.places.filter(|_| root > 0), &keyed.coll) {
+                (_, None) if is_key => return (Plan::Scan(table), None),
+                (None, None) if root <= 0 || read.opens => return (Plan::Scan(table), None),
+                (Some(places), _) if read.opens => {
                     let plan = if !seek {
                         Plan::Scan(root)
                     } else if read.ncbi {
@@ -5145,29 +5163,30 @@ impl Schema {
                     };
                     return (plan, Some(places));
                 }
-                Some(_) => {
-                    keyed &= at + 1 < left.len();
+                (Some(_), _) | (None, None) => {
+                    has_key &= !is_key;
                     left.remove(at);
                 }
-                None if keyed => {
-                    keyed = false;
+                (None, Some(_)) if has_key => {
+                    has_key = false;
                     left.pop();
                 }
-                None => return (Plan::NoCollation(foreign.coll.clone()), None),
+                (None, Some(coll)) => return (Plan::NoCollation(coll.clone()), None),
             }
         }
         none
     }
 
     /// Where NCBI's query finds `taxid` and `parent` of the table `TaxidInfo` of the main schema,
-    /// or of the index it reads for it ([`Self::foreign_plan`]).
+    /// or of the index it reads for it ([`Self::keyed_plan`]).
     fn layout(&self) -> Layout {
         match self.main.get(b"taxidinfo".as_slice()) {
-            Some(&Named::Table(table, layout, ..)) if layout.key == Some(KeyHead::Foreign) => {
-                match self.foreign_plan(table).1 {
+            Some(&Named::Table(table, layout, ..)) if self.weighs(&layout) => {
+                match self.keyed_plan(table).1 {
                     Some((taxid, parent)) => Layout {
                         taxid: Col::At(taxid),
                         parent: Col::At(parent),
+                        key: Some(KeyHead::Index),
                         ..layout
                     },
                     None => layout,
@@ -5207,13 +5226,13 @@ enum Plan {
     Index { index: i32, table: i32 },
     /// No index of NCBI's form that the query reads: SQLite's automatic index on the table
     /// `TaxidInfo` at this root page, made once per query ([`TaxonomySqlite::table_plan`]); of a
-    /// [`ForeignKey`]'s table, an index of another form at this root page that the query seeks.
+    /// [`KeyedTable`], an index of another form at this root page that the query seeks.
     Table(i32),
     // SQLite 3.26.0: src/vdbe.c:2055-2075 (OP_Eq under NUMERIC affinity converts a text on either
     // side; the seek of an index, only the key it seeks)
-    /// A table `TaxidInfo` made `WITHOUT ROWID`, at this root page, that the query reads whole for
-    /// each taxid: [`Plan::Table`], but for a text in a numeric column `parent` that reads as a
-    /// number, which equals that number here.
+    /// A table `TaxidInfo` made `WITHOUT ROWID`, or an index that holds both columns of it, at this
+    /// root page, that the query reads whole for each taxid: [`Plan::Table`], but for a text in a
+    /// numeric column `parent` that reads as a number, which equals that number here.
     Scan(i32),
     /// The primary key `parent` alone of a table made `WITHOUT ROWID` ([`KeyHead::Parent`]) at this
     /// root page, sought by each taxid: one row at most.
@@ -5230,10 +5249,10 @@ enum Plan {
     /// fails as on a damaged file.
     Temp,
     /// `TaxidInfo` has no column `taxid` or `parent`, or the query has no plan
-    /// ([`Schema::foreign_plan`]): the query fails when it is prepared, with this error.
+    /// ([`Schema::keyed_plan`]): the query fails when it is prepared, with this error.
     NoColumn(&'static str),
-    /// The query opens the table of a [`ForeignKey`] of this collation: it fails when it is
-    /// prepared ([`NO_SUCH_COLLATION`]).
+    /// The query opens a [`KeyedTable`] whose key has this collation: it fails when it is prepared
+    /// ([`NO_SUCH_COLLATION`]).
     NoCollation(String),
 }
 
@@ -5265,7 +5284,7 @@ struct Child {
 impl AutoIndex {
     /// Whether `taxid` has a child and every entry's taxid is its own child, so that NCBI's query
     /// does not end: a later SQLite writes the key's column of another collation into an index of a
-    /// [`ForeignKey`]'s table a second time, where NCBI's SQLite reads `parent`.
+    /// [`KeyedTable`] a second time, where NCBI's SQLite reads `parent`.
     fn never_ends(&self, taxid: i32) -> bool {
         let own = |e: &(SeekKey, Child)| e.1.key.as_ref() == Some(&e.0);
         let key = SeekKey::Int(i64::from(taxid));
@@ -7080,11 +7099,8 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             }
             Plan::Table(table) | Plan::Scan(table) => {
                 let index = self.table_plan(table, matches!(self.plan, Plan::Scan(_)))?;
-                if self.layout.key == Some(KeyHead::Foreign) && index.never_ends(taxid) {
-                    return Err(corrupt(
-                        "index of a table of an unknown collation (every taxid is its own child)",
-                    )
-                    .into());
+                if self.layout.key == Some(KeyHead::Index) && index.never_ends(taxid) {
+                    return Err(corrupt("index of the table (every taxid is its own child)").into());
                 }
                 self.key_walk(taxid, |key, ints, others| index.children(key, ints, others))
             }

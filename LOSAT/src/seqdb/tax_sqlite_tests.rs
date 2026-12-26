@@ -3070,6 +3070,12 @@ fn a_table_without_rowid_is_read_by_its_primary_key() {
             &key,
         ),
     ] {
+        // the index on `taxid` holds the key's `parent` too
+        let on_taxid = if columns.contains("COLLATE NOCASE, taxid") {
+            Plan::Scan(3)
+        } else {
+            by_taxid.clone()
+        };
         let table = format!("CREATE TABLE TaxidInfo ({columns}) WITHOUT ROWID");
         let mut words = CreateWords::new(Enc::Utf8);
         table.bytes().for_each(|c| words.unit(u32::from(c)));
@@ -3088,7 +3094,7 @@ fn a_table_without_rowid_is_read_by_its_primary_key() {
         );
         assert_eq!(
             plan_of(&[table, index(3, taxid)]),
-            Ok(by_taxid),
+            Ok(on_taxid),
             "{table:?}"
         );
         assert_eq!(
@@ -3106,7 +3112,7 @@ fn a_table_without_rowid_is_read_by_its_primary_key() {
 }
 
 /// The plans of a table made `WITHOUT ROWID` whose primary key has a collation SQLite does not have
-/// ([`Schema::foreign_plan`]), each as SQLite 3.26.0 plans the same statements (line RL4,
+/// ([`Schema::keyed_plan`]), each as SQLite 3.26.0 plans the same statements (line RL4,
 /// tax-sqlite-index-defs/fix1w/rules.py; NCBI BLAST+ 2.17.0 on the forms of its probe p5): the
 /// places of `taxid` and `parent` in the records of the index read alone, or the prepare's error.
 #[test]
@@ -3118,8 +3124,7 @@ fn a_primary_key_of_an_unknown_collation_is_never_opened() {
     // of NCBI's form: sought by each taxid
     let ncbi = |index| Plan::Index { index, table: 2 };
     let ti = "taxid INTEGER, parent INTEGER";
-    type Case<'a> = (String, &'a [(i32, &'a str)], (Plan, Option<(u32, u32)>));
-    let cases: Vec<Case> = vec![
+    let cases: Vec<KeyedCase> = vec![
         // probe p5: foop and foo2
         (
             format!("{ti}, PRIMARY KEY(parent COLLATE foo, taxid)"),
@@ -3238,6 +3243,85 @@ fn a_primary_key_of_an_unknown_collation_is_never_opened() {
             no("foo"),
         ),
     ];
+    check_keyed_plans(cases);
+}
+
+/// The plans of a table made `WITHOUT ROWID` whose key SQLite can open but the query cannot seek by
+/// the parent, nor any index, as `EXPLAIN QUERY PLAN` of SQLite 3.26.0 gives them (line RL4,
+/// tax-sqlite-index-defs/t47): the cheapest of the key and the indexes that hold both columns is
+/// read whole; one that needs the table for `taxid` is the table here. A table with a rowid is read
+/// by the automatic index instead.
+#[test]
+fn a_table_whose_key_and_indexes_cannot_be_sought_is_read_by_the_cheapest() {
+    let scan = |root, taxid, parent| (Plan::Scan(root), Some((taxid, parent)));
+    let table = |taxid, parent| (Plan::Scan(2), Some((taxid, parent)));
+    let ti = "taxid INTEGER PRIMARY KEY, parent INTEGER";
+    let ncbi: &[(i32, &str)] = &[(3, "parent,taxid")];
+    check_keyed_plans(vec![
+        (format!("{ti} COLLATE NOCASE"), ncbi, scan(3, 1, 0)),
+        (format!("{ti} COLLATE RTRIM"), ncbi, scan(3, 1, 0)),
+        // no plan opens an index of a collation SQLite does not have
+        (format!("{ti} COLLATE foo"), ncbi, table(0, 1)),
+        (ti.into(), &[(3, "parent,taxid COLLATE foo")], table(0, 1)),
+        (
+            ti.into(),
+            &[(3, "parent COLLATE NOCASE,taxid")],
+            scan(3, 1, 0),
+        ),
+        (ti.into(), &[(3, "taxid,parent")], scan(3, 0, 1)),
+        (
+            format!("{ti} COLLATE NOCASE"),
+            &[(3, "parent DESC,taxid DESC")],
+            scan(3, 1, 0),
+        ),
+        // the `COLLATE` of an INTEGER PRIMARY KEY's one term does not count
+        (
+            "taxid INTEGER, parent INTEGER COLLATE NOCASE, PRIMARY KEY(parent COLLATE BINARY)"
+                .into(),
+            ncbi,
+            scan(3, 1, 0),
+        ),
+        (
+            "taxid INTEGER, parent INTEGER COLLATE NOCASE, x TEXT, PRIMARY KEY(x)".into(),
+            &[(3, "parent")],
+            table(1, 2),
+        ),
+        // of equal costs the index loaded last; the key's columns follow the index's own
+        (
+            format!("{ti} COLLATE NOCASE, x TEXT"),
+            &[(3, "parent,taxid"), (4, "parent")],
+            scan(4, 1, 0),
+        ),
+        (
+            format!("{ti} COLLATE NOCASE, x TEXT"),
+            &[(3, "parent,taxid"), (4, "x,parent")],
+            scan(3, 1, 0),
+        ),
+        // a smaller index loaded first
+        (
+            format!("{ti} COLLATE NOCASE, x VARCHAR(300)"),
+            &[(3, "parent,taxid"), (4, "parent,taxid,x")],
+            scan(3, 1, 0),
+        ),
+        (
+            format!("{ti} COLLATE NOCASE, x TEXT"),
+            &[(3, "parent,taxid"), (4, "parent COLLATE foo")],
+            scan(3, 1, 0),
+        ),
+        // the collation SQLite does not have is of a later column
+        (
+            format!("{ti}, x TEXT COLLATE foo"),
+            &[(3, "parent,taxid,x")],
+            table(0, 1),
+        ),
+    ]);
+}
+
+/// The statements of a table's columns, its indexes (root page, columns) and the expected plan with
+/// the places of `taxid` and `parent` in the records it reads.
+type KeyedCase<'a> = (String, &'a [(i32, &'a str)], (Plan, Option<(u32, u32)>));
+
+fn check_keyed_plans(cases: Vec<KeyedCase>) {
     for (columns, indexes, want) in cases {
         let mut schema = Schema::new();
         let mut load = |name: &str, root, text: &str| {

@@ -40,7 +40,7 @@ CASES = {
 GROUPS = {"tune": ["tune800", "tune2000"],
           "final": ["main", "large", "mixed", "real", "previous"]}
 LONG = {"large", "mixed", "previous"}
-PATHS = ("b","c","cf","d")
+PATHS = ("b","c","cf","d","e")
 # Previously recorded db.fa and q.fa SHA-256, independently verified before use.
 HASHES = {
     "tune800": ("3f301856e2a974f6960321e6d10f4d0a19971260301ff16e3d36449310b409cc",

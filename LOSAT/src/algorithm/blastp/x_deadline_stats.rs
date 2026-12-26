@@ -26,6 +26,11 @@ fn mix(h:u64,x:u64)->u64 {h.rotate_left(9).wrapping_add(x).wrapping_mul(0x9e3779
 pub(crate) fn route(mode:&'static str,r:&'static str,sent:bool,other:u64){
     LOCAL.with(|p|{let mut a=p.borrow_mut(); a.key=Some((mode,r,sent));a.other=other;});
 }
+static RESETS:std::sync::Mutex<(u64,u64)> = std::sync::Mutex::new((0,0));
+pub(crate) fn extra(hits:u64,cleared:u64){
+    LOCAL.with(|p|p.borrow_mut().other+=hits);
+    if cleared!=0 {let mut v=RESETS.lock().unwrap();v.0+=1;v.1+=cleared;}
+}
 pub(crate) fn range_hit(){
     LOCAL.with(|p|p.borrow_mut().other+=1);
 }
@@ -43,6 +48,9 @@ pub(crate) fn finish(){
 }
 pub(crate) fn flush(){
     let Some(t)=TOTAL.lock().unwrap().take() else{return};
+    let mut resets=RESETS.lock().unwrap();
+    eprintln!("[COMPACT] resets={} bytes={}",resets.0,resets.1);
+    *resets=(0,0);
     for ((mode,r,sent),(subjects,hits)) in t.routes{
         eprintln!("[ROUTE] mode={mode} reason={r} sent={sent} subjects={subjects} hits={hits}");
     }

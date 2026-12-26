@@ -14,6 +14,9 @@ use super::*;
 #[cfg(feature="deadmetrics")]
 #[path="x_deadline_stats.rs"]
 pub(crate) mod stats;
+#[cfg(target_arch="x86_64")]
+#[path="x_deadline_compact.rs"]
+mod compact;
 #[cfg(all(feature="deadparts",not(feature="deadmetrics")))]
 #[path="x_deadline_parts.rs"]
 pub(crate) mod parts;
@@ -22,7 +25,7 @@ pub(crate) mod parts;
 fn selected() -> u8 {
     static M: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
     *M.get_or_init(|| match std::env::var("LOSAT_X_DEADLINE").as_deref() {
-        Ok("b")=>1,Ok("c")=>2,Ok("cf")=>3,Ok("d")=>4,
+        Ok("b")=>1,Ok("c")=>2,Ok("cf")=>3,Ok("d")=>4,Ok("e")=>5,
         _=>0,
     })
 }
@@ -54,12 +57,13 @@ pub(crate) fn scan<K:XCell,F>(
         #[cfg(not(target_arch="x86_64"))]
         let masked=false;
         #[cfg(target_arch="x86_64")]
-        let available=masked && (m!=4 || x_cross_available());
+        let available=masked && (m<4 || x_cross_available());
         #[cfg(not(target_arch="x86_64"))]
         let available=false;
         let reason=if reason!="eligible" { reason }
             else if window!=40 || word!=3 {"shape"}
             else if !eligible(offset,n,window,word) {"range"}
+            else if m==5 && n>32727 {"compact-range"}
             else if !available {"cpu-or-dispatch"}
             else if m==0 {"off"} else {"active"};
         #[cfg(feature="deadmetrics")]
@@ -74,6 +78,16 @@ pub(crate) fn scan<K:XCell,F>(
         let _=sentinel;
         #[cfg(target_arch="x86_64")]
         if reason=="active" {
+            if m==5 {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:162-173
+                // Whole independent subjects only, with a reserved terminal
+                // window. The original scratch stays valid for a later fallback.
+                // SAFETY: shape and AVX2+POPCNT were checked before dispatch.
+                unsafe {compact::run(lookup,subject,n,mask,offset,&mut candidate);}
+                #[cfg(feature="deadmetrics")]
+                stats::finish();
+                return;
+            }
             let table=&mut XDiagTable::new(entries,mask);
             let test=XDiagTest{diag_offset:offset,window,word_size:word,prefetch:X_PREFETCH_DISTANCE};
             // SAFETY: Avx2DeferMasked requires run-time AVX2 detection.

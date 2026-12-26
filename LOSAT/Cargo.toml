@@ -48,6 +48,11 @@ name = "session_probe"
 path = "examples/session_probe.rs"
 required-features = ["experimental-session"]
 
+[[example]]
+name = "bounded_probe"
+path = "examples/bounded_probe.rs"
+required-features = ["experimental-session"]
+
 [[bin]]
 name = "losat"
 path = "src/main.rs"

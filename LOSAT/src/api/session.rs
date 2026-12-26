@@ -210,3 +210,8 @@ impl SearchSession<'_> {
 #[cfg(test)]
 #[path = "session_tests.rs"]
 mod tests;
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:215-219,257-288
+// Optional client scheduling around the same BLASTP search and formatter.
+#[path = "session_stream.rs"]
+pub mod stream;

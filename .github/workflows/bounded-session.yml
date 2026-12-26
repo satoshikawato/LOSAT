@@ -1,0 +1,63 @@
+name: BLASTP bounded persistent session
+on:
+  push:
+    branches: ['codex/bounded-session-f8d74cfc']
+permissions:
+  contents: read
+concurrency:
+  group: bounded-session-f8d74cfc
+  cancel-in-progress: true
+env:
+  MALLOC_ARENA_MAX: '2'
+  RUST_MIN_STACK: '8388608'
+  NCBI_DONT_USE_NCBIRC: '1'
+  NCBI_DONT_USE_LOCAL_CONFIG: '1'
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+      - name: Compile the engine and all comparison paths once
+        working-directory: LOSAT
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'off'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
+          CARGO_PROFILE_RELEASE_DEBUG: '0'
+        run: |
+          rustc --version --verbose
+          cargo build --release --locked --features experimental-session --bin losat --example bounded_probe
+          mkdir ../queue-tools
+          cp target/release/losat target/release/examples/bounded_probe ../queue-tools/
+          sha256sum ../queue-tools/*
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: queue-tools
+          path: queue-tools/
+          retention-days: 1
+  bench:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [short, mixed, dense, large]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: queue-tools
+          path: queue-tools/
+      - name: Compare all outcomes and measure isolated processes
+        working-directory: LOSAT
+        run: |
+          chmod +x ../queue-tools/losat ../queue-tools/bounded_probe
+          python3 ../scripts/queue_probe/measure.py ../queue-tools/losat ../queue-tools/bounded_probe ${{ matrix.scenario }}

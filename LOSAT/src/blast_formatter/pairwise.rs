@@ -3185,6 +3185,12 @@ fn refuse_writer_groups(planned: &[PlannedQuery<'_>], shown: &[SourceShown]) -> 
 /// program's writer stays for TBLASTX and psiblast (`keep`). Rows of a translated subject whose
 /// genetic code is 0 (a TBLASTN object under BLASTX, BLASTP or BLASTN) get TBLASTN's writer, whose
 /// display of each HSP stops at that code (`untranslatable`).
+///
+/// Untranslated rows are nucleotide rows where the query's Bioseq is no protein
+/// (`QueryEntry::found_protein`, `CAlnMixSeq::m_IsAA`), so a minus-strand HSP of a blastn query of
+/// the molecule `other` is written (rows `6i_bnf_oth_*`). Only a query of `other` whose every read
+/// throws keeps its protein rows under a protein program: psiblast's and blastp's letters of such
+/// a query are a protein's, and NCBI shows its alignments without them (`protein_rows`).
 fn object_rows(
     planned: &[PlannedQuery<'_>],
     queries: &[QueryEntry<'_>],
@@ -3203,7 +3209,17 @@ fn object_rows(
                 let ds = align.dense_seg(false).ok()?;
                 match ds.widths {
                     [1, 1] if ds.translated => None,
-                    [1, 1] => Some((None, queries[q].nucleotide())),
+                    [1, 1] => {
+                        let query = &queries[q];
+                        let unreadable = || {
+                            query.bioseq().is_some_and(|bioseq| {
+                                matches!(read_query_bioseq(bioseq, true), Ok(None))
+                            })
+                        };
+                        let rows_nucleotide = !query.found_protein()
+                            && (nucleotide || query.nucleotide() || !unreadable());
+                        Some((None, rows_nucleotide))
+                    }
                     [3, 1] => Some((Some(Translated::Blastx), false)),
                     [1, 3] => Some((Some(Translated::Tblastn), false)),
                     _ => None,
@@ -3887,7 +3903,7 @@ fn validate_object_hits<'r>(
             // (blast_formatter row `psotherd10_1`: NCBI crashes after its stream's first bytes), so
             // the checks below ask the same merge before the object's first byte. `other_rows`
             // can have its rows (`other_query_rows`: such a Bioseq is no protein), but the mark of
-            // the unreadable query goes before them (`pairwise::archive_section_hsps`), and the
+            // the unreadable query goes before them (`archive_hsps`), and the
             // writer reads none of them. The refusal names the program run, blast_formatter, as
             // the writer's (`UnreadableQuery::program`) and its other refusals do, not the
             // archive's program.
@@ -3958,25 +3974,31 @@ fn validate_object_hits<'r>(
                 has_self_hit,
                 &q_found,
             )?;
-            refuse_other_row_section(
-                view,
-                report_sort,
-                num_alignments,
-                q,
-                (&q_hits, &q_seq),
-                &q_strandless,
-                &q_subject_titles,
-                &q_run_parsed,
-                (
-                    nucleotide,
-                    rows_nucleotide,
-                    translated == Some(Translated::Blastx),
-                ),
-                |s_idx| pq.self_runs.get(s_idx as usize).copied().unwrap_or(false),
-                |hsp| pq.hsp_queries.get(hsp).copied().unwrap_or(SeqKey::Query),
-                (&other_rows, unreadable),
-                &q_found,
-            )?;
+            let is_query = |s_idx: u32| pq.self_runs.get(s_idx as usize).copied().unwrap_or(false);
+            let query_of = |hsp: usize| pq.hsp_queries.get(hsp).copied().unwrap_or(SeqKey::Query);
+            let section_hsps = |group: &crate::report::x_pairwise_par::QueryGroup<'_>| {
+                archive_hsps(
+                    num_alignments,
+                    group,
+                    &q_run_parsed,
+                    (translated, nucleotide, rows_nucleotide),
+                    (is_query, query_of),
+                    usize::try_from(block_query.length).unwrap_or(0),
+                    &q_strandless,
+                    ((&other_rows, unreadable), &q_found),
+                )
+            };
+            if !other_rows.is_empty() || unreadable.is_some() {
+                refuse_other_row_section(
+                    view,
+                    report_sort,
+                    q,
+                    (&q_hits, &q_seq),
+                    &q_subject_titles,
+                    &q_run_parsed,
+                    section_hsps,
+                )?;
+            }
             if unread_sections[q] {
                 // Each row's Bioseq of the request (`BioseqKey`, as `row_keys`): the block's
                 // query, a query row of another sequence (`SeqKey::Row`), a subject's.
@@ -3991,10 +4013,6 @@ fn validate_object_hits<'r>(
                         .get(s_idx as usize)
                         .and_then(|&at| BioseqKey::of_subject(&sources[at as usize])),
                 };
-                let is_query =
-                    |s_idx: u32| pq.self_runs.get(s_idx as usize).copied().unwrap_or(false);
-                let query_of =
-                    |hsp: usize| pq.hsp_queries.get(hsp).copied().unwrap_or(SeqKey::Query);
                 let groups = crate::report::pairwise::section_unread_groups(
                     view,
                     report_sort,
@@ -4002,18 +4020,7 @@ fn validate_object_hits<'r>(
                     (&q_hits, &q_seq),
                     &q_subject_titles,
                     &q_run_parsed,
-                    |group| {
-                        archive_hsps(
-                            num_alignments,
-                            group,
-                            &q_run_parsed,
-                            (translated, nucleotide, rows_nucleotide),
-                            (is_query, query_of),
-                            usize::try_from(block_query.length).unwrap_or(0),
-                            &q_strandless,
-                            ((&other_rows, unreadable), &q_found),
-                        )
-                    },
+                    section_hsps,
                     |aln| -> Result<bool> {
                         // A group whose every Bioseq reads whole reads; else its display
                         // throws, or is refused (`rows_unread`).
@@ -4806,12 +4813,12 @@ struct QueryArchiveSequences<'a, 'r> {
 /// the writer (`OtherRows`). A Bioseq's molecule is `IsProtein`'s, a query's
 /// `QueryEntry::found_protein` and a subject's `SubjectSource::found_protein`, so one of the
 /// molecule `other` or none is no protein (blast_formatter rows `6i_bnoth_*`, `6i_bpnoth_*`). A
-/// translated section's one query row is marked only where it is BLASTX's (`Translated::Blastx`)
-/// and NCBI's scope finds a protein for it (a query location read from the archive's protein
-/// database, whose record carries the nucleotide query's Seq-id; rows `6i_bxoth_*` for `other`):
-/// the merge then reads it as a protein (`aln_mix::merge`; width 1 where the merge sets the widths,
-/// the Dense-segs' widths in the display's no-width Dense-seg otherwise) and its rows read the
-/// protein's letters (`query_anchored::Sequences::is_protein`).
+/// translated section's one query row is marked by the same question, where the answer is not the
+/// program's molecule: a protein under BLASTX and TBLASTX, no protein under TBLASTN (a query
+/// location read from the archive's database, whose record carries the query's Seq-id, or a query
+/// Bioseq of the molecule `other`). The merge then reads the row as NCBI's (`aln_mix::merge`: the
+/// widths where the mix holds both kinds, no merge of a TBLASTX HSP of both kinds), and a
+/// protein's rows read its letters (`query_anchored::Sequences::is_protein`).
 fn other_query_rows<'r>(
     query: &QueryEntry<'r>,
     hsp_queries: &[SeqKey],
@@ -4826,13 +4833,13 @@ fn other_query_rows<'r>(
 ) -> Vec<(SeqKey, bool)> {
     let mut other_rows = Vec::new();
     match translated {
-        Some(Translated::Blastx) => {
-            if query.found_protein() {
-                other_rows.push((SeqKey::Query, true));
+        Some(program) => {
+            let protein = query.found_protein();
+            if protein != (program == Translated::Tblastn) {
+                other_rows.push((SeqKey::Query, protein));
             }
             return other_rows;
         }
-        Some(_) => return other_rows,
         None => {}
     }
     let subjects_of = |protein: bool| {
@@ -5273,14 +5280,16 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 /// The HSPs of the query-anchored section `group` of a query of the object as its writer makes
 /// them (`object_rows`: `translated`, `nucleotide`, `rows_nucleotide`): TBLASTX's of the block's
 /// query of `query_length` letters, TBLASTN's, else BLASTX's, BLASTN's and BLASTP's
-/// (`pairwise::archive_section_hsps`, with the query rows `query_of` and those of the other
-/// molecule `other_rows` (a BLASTX query whose Bioseq NCBI's scope finds a protein among them, as
-/// `other_query_rows` marks it), or its query that NCBI's display cannot read in the report of
-/// `unreadable`), the subjects that are the query's own record `is_query`, the
-/// subjects' rows of their found molecules `found`, the HSPs whose translated query row has
-/// neither strand listed in `strandless` (`PairwiseConfig::strandless_query_rows`). One producer of the section's HSPs for the
-/// checks before the object's first byte: NCBI's aborts (`refuse_anchored_aborts`) and the
-/// groups whose display throws (`section_unread_groups`).
+/// (`pairwise::archive_section_hsps`, with the query rows `query_of`), the subjects that are the
+/// query's own record `is_query`, the HSPs whose translated query row has neither strand listed in
+/// `strandless` (`PairwiseConfig::strandless_query_rows`). The rows' molecules are marked for every
+/// program as `write_anchored_section` marks them: the subjects' found ones `found`
+/// (`Hsps::set_subject_proteins`), then the query that NCBI's display cannot read, with the program
+/// `unreadable` that the refusal of its failed merge names (`Hsps::set_query_unreadable`), else the
+/// query rows `other_rows` of the other molecule (`other_query_rows`, `Hsps::set_other_query_rows`).
+/// One producer of the section's HSPs for the checks before the object's first byte: NCBI's aborts
+/// (`refuse_anchored_aborts`), the merges without a checkable result (`refuse_other_row_section`)
+/// and the groups whose display throws (`section_unread_groups`).
 #[allow(clippy::too_many_arguments)]
 fn archive_hsps(
     num_alignments: usize,
@@ -5305,7 +5314,7 @@ fn archive_hsps(
             tblastn_section_hsps(num_alignments, group, (parsed, None), is_query)
         }
         Some(Translated::Blastx) | None => {
-            return crate::report::pairwise::archive_section_hsps(
+            crate::report::pairwise::archive_section_hsps(
                 num_alignments,
                 group,
                 parsed,
@@ -5316,11 +5325,19 @@ fn archive_hsps(
                 ),
                 strandless,
                 (is_query, query_of),
-                ((other_rows, unreadable), found),
             )
         }
     };
     hsps.set_subject_proteins(found);
+    match unreadable {
+        Some(program) => hsps.set_query_unreadable(program),
+        None => hsps.set_other_query_rows(|query| {
+            other_rows
+                .iter()
+                .find(|&&(key, _)| key == query)
+                .map(|&(_, protein)| protein)
+        }),
+    }
     hsps
 }
 
@@ -5394,7 +5411,7 @@ fn refuse_anchored_aborts(
         // A database sequence whose Seq-id names the query's own record (`-parse_seqids`,
         // `-parse_deflines`): the merge throws (`write_section` writes NCBI's exception) or
         // aborts as the report's section tells, its query row a protein where NCBI's scope finds
-        // one for it (`other_rows`, as the writer marks it: `archive_section_hsps`).
+        // one for it (`other_rows`, as the writer marks it: `archive_hsps`).
         Some(Translated::Blastx) if db_subjects => {
             section_merge_stop(
                 view,
@@ -5831,13 +5848,14 @@ fn source_shown(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:729-730, 4095
 /// The database sequence `subject` as the description table shows it: where the second lookup of
 /// its display id finds a query of the request (`ScopeBioseqs::display_holding`: the scope holds
 /// the queries before the database), the line has the sequence's display id and that query's
 /// title (`GenerateDefline` of the whole query Bioseq, `tabular::bioseq_titles`, as a record
-/// subject's), made by the rules of the query's molecule (`QueryEntry::nucleotide`; every program
-/// that this format writes searches a database of its query's molecule, a tblastn or blastx query
-/// is not of the database's; `ParsedSubject::set_described_as`), and the heading, `Length=` and rows
+/// subject's), made by the rules of a protein where the query's Bioseq is one
+/// (`CDeflineGenerator::m_IsAA`, `IsAa` of its molecule, so not of `other`:
+/// `QueryEntry::found_protein`; `ParsedSubject::set_described_as`), and the heading, `Length=` and rows
 /// stay the sequence's.
 fn described_by_query(
     subject: &mut Arc<ParsedSubject>,
@@ -5858,7 +5876,7 @@ fn described_by_query(
             );
             let record = ParsedSubject::of_record(&ids, bioseq.title().unwrap_or_default())
                 .with_bioseq_titles(titles);
-            Arc::make_mut(subject).set_described_as(Arc::new(record), !query.nucleotide);
+            Arc::make_mut(subject).set_described_as(Arc::new(record), query.found_protein());
             Ok(())
         }
         Some(Finds::Several) => Err(refused(

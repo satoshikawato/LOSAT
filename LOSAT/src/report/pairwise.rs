@@ -5183,37 +5183,23 @@ pub(crate) fn section_merge_stop(
 }
 
 /// The refusal of the query-anchored section (`view`) of query `q_idx` of a blast_formatter
-/// archive whose query rows `other_rows` (each with whether its Bioseq is a protein) are of the
-/// other molecule than the subjects' or the section's rows', where NCBI's merge of the section
-/// fails without a checkable result (`query_anchored::refuse_other_row_merge`). The section is
-/// the report's, as for `section_aborts`: `rows` the rows of its hits in the final order, sorted
-/// by `sort`, the first `num_alignments` subjects aligned, joined by `parsed`; its HSPs are those
-/// of the writer's sections (`blastx_section_hsps` where `blastx`, with the HSPs `strandless` of
-/// `rows` whose translated query row has neither strand, `PairwiseConfig::strandless_query_rows`;
-/// `blastn_section_hsps` where `nucleotide`, else `blastp_section_hsps` with `rows_nucleotide`),
-/// the subjects that are the query's own record `is_query` and each HSP's query row `query_of`,
-/// its subjects' rows of the molecule of the Bioseq that NCBI's scope finds for each (`found`,
-/// `Hsps::set_subject_proteins`). The same for a query whose letters NCBI's display cannot read in
-/// the report of `unreadable` (its program in LOSAT's words; `UnreadableQuery`), whose section the
-/// writer merges with the query as not a protein (`archive_section_hsps`). Asked before the
-/// object's first byte.
-#[allow(clippy::too_many_arguments)]
+/// archive that has a query row of the other molecule than the subjects' or the section's rows',
+/// or a query whose letters NCBI's display cannot read (`UnreadableQuery`), where NCBI's merge of
+/// the section fails without a checkable result (`query_anchored::refuse_other_row_merge`). The
+/// section is the report's, as for `section_aborts`: `rows` the rows of its hits in the final
+/// order, sorted by `sort`, joined by `parsed`; its HSPs are those of the writer's section with its
+/// rows' molecules marked (`hsps_of`: blast_formatter's `archive_hsps`). Asked before the object's
+/// first byte, of such a section only.
 pub(crate) fn refuse_other_row_section(
     view: PairwiseView,
     sort: super::hit_sort::ReportSort,
-    num_alignments: usize,
     q_idx: usize,
     rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
-    strandless: &[u32],
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    (nucleotide, rows_nucleotide, blastx): (bool, bool, bool),
-    is_query: impl Fn(u32) -> bool,
-    query_of: impl Fn(HspIndex) -> super::query_anchored::SeqKey,
-    (other_rows, unreadable): (&[(super::query_anchored::SeqKey, bool)], Option<&str>),
-    found: &[bool],
+    hsps_of: impl FnOnce(&super::x_pairwise_par::QueryGroup<'_>) -> super::query_anchored::Hsps,
 ) -> io::Result<()> {
-    if view == PairwiseView::Pairwise || (other_rows.is_empty() && unreadable.is_none()) {
+    if view == PairwiseView::Pairwise {
         return Ok(());
     }
     let Some(group) = blastp_report_group(
@@ -5225,29 +5211,15 @@ pub(crate) fn refuse_other_row_section(
     ) else {
         return Ok(());
     };
-    super::query_anchored::refuse_other_row_merge(&archive_section_hsps(
-        num_alignments,
-        &group,
-        parsed,
-        (nucleotide, rows_nucleotide, blastx),
-        strandless,
-        (is_query, query_of),
-        ((other_rows, unreadable), found),
-    ))
+    super::query_anchored::refuse_other_row_merge(&hsps_of(&group))
 }
 
 /// The HSPs of the query-anchored section `group` of a blast_formatter archive as its writer
 /// makes them (`blastx_section_hsps` where `blastx`, with its HSPs `strandless` whose translated
 /// query row has neither strand, `PairwiseConfig::strandless_query_rows`; `blastn_section_hsps`
-/// where `nucleotide`, else `blastp_section_hsps` with `rows_nucleotide`), with the subjects' rows
-/// of their found molecules `found` (`Hsps::set_subject_proteins`), then the query that NCBI's
-/// display cannot read marked so, with the program `unreadable` that the refusal of its failed
-/// merge names (`Hsps::set_query_unreadable`, `UnreadableQuery::program`), else the query rows
-/// `other_rows` of the other molecule than the subjects' or the section's rows'
-/// (`Hsps::set_other_query_rows`; a BLASTX query whose Bioseq NCBI's scope finds a protein among
-/// them), as `write_anchored_section` marks them: one producer for the checks before the object's
-/// first byte (blast_formatter's `archive_hsps`, whose BLASTX, BLASTN and BLASTP sections these
-/// are, and `refuse_other_row_section`).
+/// where `nucleotide`, else `blastp_section_hsps` with `rows_nucleotide`), with the subjects that
+/// are the query's own record `is_query` and each HSP's query row `query_of`: the BLASTX, BLASTN
+/// and BLASTP sections of blast_formatter's `archive_hsps`, which marks the rows' molecules.
 pub(crate) fn archive_section_hsps(
     num_alignments: usize,
     group: &super::x_pairwise_par::QueryGroup<'_>,
@@ -5258,12 +5230,8 @@ pub(crate) fn archive_section_hsps(
         impl Fn(u32) -> bool,
         impl Fn(HspIndex) -> super::query_anchored::SeqKey,
     ),
-    ((other_rows, unreadable), found): (
-        (&[(super::query_anchored::SeqKey, bool)], Option<&str>),
-        &[bool],
-    ),
 ) -> super::query_anchored::Hsps {
-    let mut hsps = if blastx {
+    if blastx {
         blastx_section_hsps(num_alignments, group, (parsed, None), is_query, strandless)
     } else if nucleotide {
         blastn_section_hsps(
@@ -5282,18 +5250,7 @@ pub(crate) fn archive_section_hsps(
             query_of,
             rows_nucleotide,
         )
-    };
-    hsps.set_subject_proteins(found);
-    match unreadable {
-        Some(program) => hsps.set_query_unreadable(program),
-        None => hsps.set_other_query_rows(|query| {
-            other_rows
-                .iter()
-                .find(|&&(key, _)| key == query)
-                .map(|&(_, protein)| protein)
-        }),
     }
-    hsps
 }
 
 /// The group of query `q_idx` of a report (`QueryGroup::sorted`, which `for_sections` also

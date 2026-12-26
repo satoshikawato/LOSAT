@@ -98,8 +98,7 @@
 //! from then on every array below that size, the linking kernels' included, came from the arenas
 //! of the threads, which keep freed space for their own thread (`utils/x_mapped.rs`;
 //! `sum_stats_linking/x_link_scratch.rs`). The call holds `x_link_call`'s value while its groups
-//! are linked, so that the kernels' scratch arrays have the room of its largest group and their
-//! idle sets are freed when no linking call is in flight.
+//! are linked, so that the kernels' idle scratch sets are freed when no linking call is in flight.
 //!
 //! Measured once on 2026-10-13 (one binary; a loaded machine). massif, AP027131 x AP027133
 //! (genetic code 4, one thread), heap requested: with the cut the peak is 107.3 MiB in the
@@ -466,11 +465,10 @@ fn link_groups_as(
     let total_hits = hits.len(); // Total HSP count (NCBI `hsp_list->hspcnt`)
     let starts = group_starts(&hits);
     let groups = group_slices(&mut hits, &starts);
-    // No NCBI counterpart: the call is in flight while its groups are linked; the kernels' scratch
-    // arrays get the room of its largest group, and the last call in flight frees their idle sets
-    // when its value is dropped, here after the kernels or in an unwind
-    // (`linking_incr::x_link_call`, "Memory" above).
-    let in_flight = x_link_call(groups.iter().map(|group| group.len()).max().unwrap_or(0));
+    // No NCBI counterpart: the call is in flight while its groups are linked; the last call in
+    // flight frees the kernels' idle scratch sets when its value is dropped, here after the kernels
+    // or in an unwind (`linking_incr::x_link_call`, "Memory" above).
+    let in_flight = x_link_call();
     lap.lap(LinkStage::Groups);
     lap.sizes(total_hits, groups.iter().map(|group| group.len()));
     let kernel_times = lap.kernels();

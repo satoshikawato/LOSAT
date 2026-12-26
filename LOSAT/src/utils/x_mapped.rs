@@ -38,8 +38,9 @@
 //! (`tblastx/lookup/x_pair_lut_wide.rs` `X_WIDE_LISTS`, that bound; `LOSAT_X_WIDEPOOL`), and
 //! TBLASTX's scratch arrays of one group's linking, done after each group (whole sets of them,
 //! `tblastx/sum_stats_linking/x_link_scratch.rs` `XLinkPool`, one pool per key with the bound of
-//! `X_BYTES`, its idle sets freed when no linking call is in flight, `XLinkCall`); a
-//! buffer that its thread keeps from one subject to the next (the ungapped hits) is mapped but
+//! `X_BYTES`, its idle sets freed when no linking call is in flight, `XLinkCall`; those of the
+//! diagnostic runs of the reference body, which hold no such call, stay within the bound until one
+//! ends); a buffer that its thread keeps from one subject to the next (the ungapped hits) is mapped but
 //! not pooled, since idle copies of it would only add to those in use. A worker that keeps its
 //! own buffer below `X_MAPPED_FROM` from one read to the next (the database blocks of BLASTN and
 //! BLASTP, `x_filled_kept`) takes a buffer of the pool for a longer read only and gives it back

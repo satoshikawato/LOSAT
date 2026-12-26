@@ -20,10 +20,14 @@
 //! bounded by `x_pool_idle_bytes` (the bound of `X_BYTES`; the oldest beyond it are freed). An
 //! array that needs `X_MAPPED_FROM` bytes or more gets the capacity of `x_reserve_mapped`, above
 //! glibc's largest mmap threshold, so that it is mapped and its free never raises the threshold
-//! (an array below that size comes from an arena, as before). An array is made with the room of
-//! the largest group of the call (`XLinkPools::room`), so that no later group of the call has to
-//! replace it; the room past a group's elements is not written. The grid's hash map of index 0 is
-//! made per group, as before (hashbrown's table, whose capacity `x_reserve_mapped` cannot choose).
+//! (an array below that size comes from an arena, as before). A set is made and freed whole: all
+//! its arrays are made with the room of one group (`XLinkScratch::x_new`), and a group larger than
+//! every idle set was made for frees one of them before it makes its own (`XLinkPool::take`), so
+//! that the freed arrays' space is whole again when the new ones are made, as it was when each
+//! group freed its arrays before the next group made its own. Replaced one array at a time, each
+//! new array would find only the space of single smaller ones, too small for it, which would stay
+//! resident in the arena. The grid's hash map of index 0 is made per group, as before (hashbrown's
+//! table, whose capacity `x_reserve_mapped` cannot choose).
 //!
 //! A search's idle sets live only while a linking call is in flight: each call holds an `XLinkCall`
 //! while its groups are linked (`x_link_slices::link_groups_as`), and when the last call in
@@ -33,24 +37,23 @@
 //! (TBLASTX `-subject`, one thread, ws on 2026-12-25, medians of three: max RSS 161.4 MiB with
 //! dev's arrays, 180.1 with the idle sets kept, 153.6 with them freed between calls).
 //! The diagnostic runs of the reference body (`linking.rs`; `LOSAT_DIAGNOSTICS`,
-//! `LOSAT_DEBUG_CUTOFFS`) hold no `XLinkCall`: their groups' arrays have the room of the group,
-//! and their idle sets stay, within the bound, to the end of the next linking call that holds one
-//! or of the process. The form is the same for every group size, thread count and input: the idle
-//! sets stay within their bound, and a set is taken and given once per group. Elsewhere than
-//! 64-bit glibc (`X_MAPPED_ALLOCATOR` false) the pools keep nothing: every group gets a new set,
-//! as before.
+//! `LOSAT_DEBUG_CUTOFFS`) hold no `XLinkCall`: their idle sets stay, within the bound, to the end
+//! of the next linking call that holds one or of the process. The form is the same for every group
+//! size, thread count and input: the idle sets stay within their bound, and a set is taken and
+//! given once per group. Elsewhere than 64-bit glibc (`X_MAPPED_ALLOCATOR` false) the pools keep
+//! nothing: every group gets a new set, as before.
 
 use std::cmp::Reverse;
 use std::sync::Mutex;
 
 use super::Children;
-use crate::utils::x_mapped::{x_reserve_mapped, X_MAPPED_ALLOCATOR};
+use crate::utils::x_mapped::{x_reserve_mapped, X_MAPPED_ALLOCATOR, X_MAPPED_FROM};
 
 /// No NCBI counterpart: one set of `link_group`'s arrays, under the names of its locals (`heap`:
 /// the elements of its `BinaryHeap`, `nodes`: those of its `MaxTree`), and what its pool knows of
-/// it: the largest group it was taken for (`most`) and the bytes it may have touched
+/// it: the group size every array has room for (`most`) and the bytes it may have touched
 /// (`touched`, `held`).
-#[derive(Default)]
+#[cfg_attr(test, derive(Default))]
 pub(super) struct XLinkScratch<K> {
     pub(super) score: Vec<i32>,
     pub(super) qo: Vec<i32>,
@@ -92,6 +95,57 @@ pub(super) struct XLinkScratch<K> {
 }
 
 impl<K> XLinkScratch<K> {
+    /// A set whose arrays are all empty, each with room for what a group of `n` HSPs can put in it:
+    /// `n` elements, but `2n` in the list of changed sums (one of each method per HSP), `n + 1` in
+    /// the Fenwick tree and the `2n` nodes of the key tree (2 for no HSP; every field is named, so
+    /// that a new array cannot be left out).
+    pub(super) fn x_new(n: usize) -> Self {
+        let children = || Children {
+            first: x_room(n),
+            next: x_room(n),
+            prev: x_room(n),
+        };
+        Self {
+            score: x_room(n),
+            qo: x_room(n),
+            so: x_room(n),
+            qe: x_room(n),
+            se: x_room(n),
+            sl: x_room(n),
+            lk: x_room(n),
+            sum: [x_room(n), x_room(n)],
+            xsum: [x_room(n), x_room(n)],
+            num: [x_room(n), x_room(n)],
+            link: [x_room(n), x_room(n)],
+            indeg: x_room(n),
+            alive: x_room(n),
+            next_active: x_room(n),
+            prev_active: x_room(n),
+            children: [children(), children()],
+            queued: [x_room(n), x_room(n)],
+            sum_changed: [x_room(n), x_room(n)],
+            sum_changed_list: x_room(2 * n),
+            leaf_dirty: x_room(n),
+            leaf_list: x_room(n),
+            seeds: [x_room(n), x_room(n)],
+            addback_hsps: x_room(n),
+            removed: x_room(n),
+            heap: x_room(n),
+            cells: x_room(n),
+            grid_items: x_room(n),
+            elig1: x_room(n),
+            qorder: x_room(n),
+            iorder: x_room(n),
+            so_vals: x_room(n),
+            rr: x_room(n),
+            kq: x_room(n),
+            fen: x_room(n + 1),
+            nodes: x_room(2 * n.max(1)),
+            most: n,
+            touched: 0,
+        }
+    }
+
     /// The bytes the arrays of the set may hold resident after a group of `n` HSPs (`x_held` of
     /// each; every field is named, so that a new array cannot be left out).
     pub(super) fn held(&self, n: usize) -> usize {
@@ -165,39 +219,41 @@ impl<K> XLinkScratch<K> {
             + x_held(sl, n)
             + x_held(lk, n)
             + x_held(alive, n)
-            + x_held(sum_changed_list, n)
+            + x_held(sum_changed_list, 2 * n)
             + x_held(leaf_dirty, n)
             + x_held(heap, n)
             + x_held(cells, n)
-            + x_held(fen, n)
-            + x_held(nodes, n)
+            + x_held(fen, n + 1)
+            + x_held(nodes, 2 * n)
     }
 }
 
-/// No NCBI counterpart: the bytes `v` may have touched for a group of `n` HSPs: those of the
-/// elements it held, its length or `n` if that is more, within its capacity. The room past them
-/// (`x_room`) is that of a larger group, whose pages are resident only once it is touched.
+/// No NCBI counterpart: the bytes `v` may hold resident after a group that put up to `n` elements
+/// in it. Below `X_MAPPED_FROM` bytes that is its whole capacity: an arena hands out space whose
+/// pages an earlier block may have touched. From there on it is mapped, and only the pages of
+/// the elements it held are resident.
 fn x_held<T>(v: &Vec<T>, n: usize) -> usize {
-    v.capacity().min(v.len().max(n)) * std::mem::size_of::<T>()
-}
-
-/// No NCBI counterpart: empties `v`, which is to hold `n` elements. One with less room is replaced
-/// by a new one with room for `room` elements, those of the call's largest group
-/// (`XLinkPools::room`; `n` if that is more), of `x_reserve_mapped`'s capacity (exactly that room
-/// below `X_MAPPED_FROM` bytes, above glibc's largest mmap threshold from there on); the old one
-/// is freed, not copied.
-pub(super) fn x_room<T>(v: &mut Vec<T>, n: usize, room: usize) {
-    v.clear();
-    if v.capacity() < n {
-        *v = Vec::new();
-        x_reserve_mapped(v, room.max(n));
+    let size = std::mem::size_of::<T>();
+    if v.capacity() * size < X_MAPPED_FROM {
+        v.capacity() * size
+    } else {
+        v.capacity().min(v.len().max(n)) * size
     }
 }
 
-/// No NCBI counterpart: `x_room(v, n, room)`, then `n` copies of `value` (the `vec![value; n]` of
-/// the kernel's arrays).
-pub(super) fn x_set<T: Clone>(v: &mut Vec<T>, n: usize, room: usize, value: T) {
-    x_room(v, n, room);
+/// No NCBI counterpart: an empty array with room for `n` elements, of `x_reserve_mapped`'s
+/// capacity (exactly `n` below `X_MAPPED_FROM` bytes, above glibc's largest mmap threshold from
+/// there on).
+fn x_room<T>(n: usize) -> Vec<T> {
+    let mut v = Vec::new();
+    x_reserve_mapped(&mut v, n);
+    v
+}
+
+/// No NCBI counterpart: empties `v` and fills it with `n` copies of `value` (the `vec![value; n]`
+/// of the kernel's arrays).
+pub(super) fn x_set<T: Clone>(v: &mut Vec<T>, n: usize, value: T) {
+    v.clear();
     v.resize(n, value);
 }
 
@@ -217,32 +273,31 @@ impl<K> XLinkPool<K> {
         }
     }
 
-    /// A set for a group of `n` HSPs: of the idle sets taken before for a group of `n` or more,
-    /// the one that touched the fewest bytes, else the one that touched the most; a new empty set
-    /// where none is idle. Its arrays hold what its last group left in them (`link_group` empties
-    /// each before it fills it).
-    pub(super) fn take(&self, n: usize) -> XLinkScratch<K>
-    where
-        K: Default,
-    {
-        if !X_MAPPED_ALLOCATOR {
-            return XLinkScratch::default();
-        }
-        let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
-        let (sets, touched) = &mut *idle;
-        let pick = (0..sets.len())
-            .filter(|&i| sets[i].most >= n)
-            .min_by_key(|&i| sets[i].touched)
-            .or_else(|| (0..sets.len()).max_by_key(|&i| sets[i].touched));
-        match pick {
+    /// A set for a group of `n` HSPs, every array with room for it: of the idle sets with that room
+    /// (`most`), the one that touched the fewest bytes, its arrays holding what its last group left
+    /// in them (`link_group` empties each before it fills it). Where no idle set has the room, a new
+    /// one, made after the idle set that touched the most, if there is one, was freed whole
+    /// (outside the lock; module documentation, "Memory").
+    pub(super) fn take(&self, n: usize) -> XLinkScratch<K> {
+        let freed = if X_MAPPED_ALLOCATOR {
+            let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
+            let (sets, touched) = &mut *idle;
+            let fits = (0..sets.len())
+                .filter(|&i| sets[i].most >= n)
+                .min_by_key(|&i| sets[i].touched);
+            let pick = fits.or_else(|| (0..sets.len()).max_by_key(|&i| sets[i].touched));
             // `remove`, not `swap_remove`: `give` frees the oldest idle sets first.
-            Some(i) => {
-                let set = sets.remove(i);
-                *touched -= set.touched;
-                set
+            let set = pick.map(|i| sets.remove(i));
+            *touched -= set.as_ref().map_or(0, |set| set.touched);
+            match set {
+                Some(set) if fits.is_some() => return set,
+                set => set,
             }
-            None => XLinkScratch::default(),
-        }
+        } else {
+            None
+        };
+        drop(freed);
+        XLinkScratch::x_new(n)
     }
 
     /// Gives back `set`, taken for a group of `n` HSPs, as an idle set; the idle sets beyond the
@@ -252,7 +307,6 @@ impl<K> XLinkPool<K> {
         if !X_MAPPED_ALLOCATOR {
             return;
         }
-        set.most = set.most.max(n);
         set.touched = set.touched.max(set.held(n));
         let bound = (self.bound)();
         let mut freed = Vec::new();
@@ -291,13 +345,12 @@ impl<K> XLinkPool<K> {
 }
 
 /// No NCBI counterpart: the pools of both keys (`narrow`: the u64 key's sets, `wide`: the u128
-/// key's), and the number of linking calls in flight, whose last one frees the idle sets of both,
-/// with the number of HSPs of their largest group (module documentation, "Memory").
+/// key's), and the number of linking calls in flight, whose last one frees the idle sets of both
+/// (module documentation, "Memory").
 pub(super) struct XLinkPools {
     pub(super) narrow: XLinkPool<u64>,
     pub(super) wide: XLinkPool<u128>,
-    // (calls in flight, HSPs of their largest group)
-    calls: Mutex<(usize, usize)>,
+    calls: Mutex<usize>,
 }
 
 impl XLinkPools {
@@ -306,36 +359,20 @@ impl XLinkPools {
         Self {
             narrow: XLinkPool::new(bound),
             wide: XLinkPool::new(bound),
-            calls: Mutex::new((0, 0)),
+            calls: Mutex::new(0),
         }
     }
 
-    /// One more linking call in flight, whose largest group has `largest` HSPs, until the
-    /// `XLinkCall` is dropped.
-    pub(super) fn call(&self, largest: usize) -> XLinkCall<'_> {
-        let mut calls = self.calls.lock().unwrap_or_else(|e| e.into_inner());
-        *calls = (calls.0 + 1, calls.1.max(largest));
+    /// One more linking call in flight, until the `XLinkCall` is dropped.
+    pub(super) fn call(&self) -> XLinkCall<'_> {
+        *self.calls.lock().unwrap_or_else(|e| e.into_inner()) += 1;
         XLinkCall(self)
-    }
-
-    /// The room, in HSPs, that a group of `n` HSPs gives an array it makes (`x_room`): that of the
-    /// largest group of the calls in flight, so that no later group of its call replaces the
-    /// array. `n` where the pools keep no set for a later group.
-    pub(super) fn room(&self, n: usize) -> usize {
-        if !X_MAPPED_ALLOCATOR {
-            return n;
-        }
-        self.calls
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .1
-            .max(n)
     }
 
     /// The number of linking calls in flight (the unit tests).
     #[cfg(test)]
     pub(super) fn calls(&self) -> usize {
-        self.calls.lock().unwrap_or_else(|e| e.into_inner()).0
+        *self.calls.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -351,11 +388,8 @@ impl Drop for XLinkCall<'_> {
         let pools = self.0;
         let freed = {
             let mut calls = pools.calls.lock().unwrap_or_else(|e| e.into_inner());
-            calls.0 -= 1;
-            (calls.0 == 0).then(|| {
-                calls.1 = 0;
-                (pools.narrow.take_idle(), pools.wide.take_idle())
-            })
+            *calls -= 1;
+            (*calls == 0).then(|| (pools.narrow.take_idle(), pools.wide.take_idle()))
         };
         drop(freed);
     }
@@ -363,20 +397,20 @@ impl Drop for XLinkCall<'_> {
 
 #[cfg(test)]
 impl<K: super::LinkKey> XLinkPool<K> {
-    /// The unit tests: fills the arrays of every idle set, and of one new idle set, with `n`
-    /// stale values each (those of no group) and makes each set one that any group may take
-    /// (`most`), so that the next groups take sets whose arrays `link_group` must empty and fill
-    /// before it reads them. Where `take` lends no set, nothing is kept.
+    /// The unit tests: frees the idle sets without room for a group of `n` HSPs and fills every
+    /// array of the others, and of one new idle set, with `n` stale values (those of no group), so
+    /// that the next groups of up to `n` HSPs take sets whose arrays `link_group` must empty and
+    /// fill before it reads them. Where `take` lends no set, nothing is kept.
     pub(super) fn x_poison_idle(&self, n: usize) {
         if !X_MAPPED_ALLOCATOR {
             return;
         }
         let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
         let (sets, touched) = &mut *idle;
-        sets.push(XLinkScratch::default());
+        sets.retain(|set| set.most >= n);
+        sets.push(XLinkScratch::x_new(n));
         for set in sets.iter_mut() {
             x_poison(set, n);
-            set.most = usize::MAX;
             set.touched = set.touched.max(set.held(n));
         }
         *touched = sets.iter().map(|set| set.touched).sum();

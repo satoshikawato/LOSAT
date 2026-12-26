@@ -11,8 +11,8 @@ fn plain<K: LinkKey>(entries: &[[K; 2]]) -> [K; 2] {
 /// buffer with stale values.
 fn check<K: LinkKey + std::fmt::Debug>(n: usize) {
     let stale = || vec![[K::new(1 << 30, 5); 2]; 3 * n + 7];
-    let mut both = MaxTree::<K>::x_with_nodes(stale(), n, n);
-    let mut by_channel = MaxTree::<K>::x_with_nodes(stale(), n, n);
+    let mut both = MaxTree::<K>::x_with_nodes(stale(), n);
+    let mut by_channel = MaxTree::<K>::x_with_nodes(stale(), n);
     assert_eq!(both.nodes.len(), 2 * n.max(1), "n = {n}");
     assert_eq!(both.root(), [K::default(); 2], "n = {n}: no entry yet");
     let mut entries = vec![[K::default(); 2]; n];

@@ -15656,11 +15656,11 @@ fn report_call(
             .filter(|_| subject_start_batch.is_none())
             .map_or_else(Vec::new, CallRequests::take_posts)
             .into_iter()
-            .chain(prefetched.search_posts)
+            .chain(std::mem::take(&mut prefetched.search_posts))
             .collect(),
         // NCBI's posts of the titles that the batches' Seq-aligns read: the archive's too.
-        prefetched.title_posts,
-        prefetched.posts,
+        std::mem::take(&mut prefetched.title_posts),
+        std::mem::take(&mut prefetched.posts),
         prefetched.archive_prefetches,
         |query| reports.reader_warnings.get(query).map_or(0, Vec::len),
         // The query's result warnings where the first format writes them: the kept text

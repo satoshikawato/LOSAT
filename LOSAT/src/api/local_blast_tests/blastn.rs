@@ -1417,9 +1417,9 @@ fn a_later_format_holds_a_once_per_process_warning_once() {
         return;
     }
     let database = db_search_volumes(&["t5/ndo5_same", "t5/nds5", "t5/ndo_none"]);
-    let mut argv = later_reads_argv(&database);
     for (query, later_batch) in [("hd_q.fna", true), ("hd_q10.fna", false)] {
         let query = format!("tests/db_search/t5/{query}");
+        let mut argv = later_reads_argv(&database);
         argv[3] = &query;
         assert_once_per_process_warning_as_alone(&argv, later_batch);
     }

@@ -3104,27 +3104,56 @@ test('the dot plot stays where it is as a subject chosen in it brings its headin
   expect(await drawnTop(canvas)).toBe(before);
 });
 
-test("the table of the HSPs stays under the pointer as its subject's heading is read above it", async ({ page }) => {
-  test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine writes one HSP');
-  const reads = await holdReads(page);
-  await openRepeats(page, 3);
-  await show(page, 'hits');
-  await reads.hold();
+test("the table of the HSPs stays under the pointer as its subject's heading comes above it from the run's archive", async ({ page }) => {
+  test.skip(!BUILD_HAS_ENGINE, "the FakeEngine's blast_formatter writes no outfmt 0");
+  // The run of "-num_alignments 3" above: the third subject's text is blast_formatter's. Its job is held until the pointer
+  // is on the table.
+  await page.evaluate(() => {
+    const w = window as unknown as { __jobs: (() => void)[] | null };
+    w.__jobs = [];
+    const post = Worker.prototype.postMessage as (this: Worker, message: unknown, transfer: Transferable[]) => void;
+    Worker.prototype.postMessage = function (this: Worker, message: unknown, transfer: Transferable[]) {
+      const send = () => post.call(this, message, transfer);
+      if (w.__jobs !== null && (message as { method?: unknown } | null)?.method === 'openToolRun') w.__jobs.push(send);
+      else send();
+    } as typeof Worker.prototype.postMessage;
+  });
+  await program(page, 'blastn');
+  await task(page, 'blastn');
+  await openParameters(page);
+  await page.getByTestId('param-num_alignments').fill('3');
+  await openFiles(page, 'query', [{ name: 'split_q.fna', text: fasta('outfmt0/numdesc_split_q.fna') }]);
+  await openFiles(page, 'subject', [{ name: 'split_s.fna', text: fasta('outfmt0/numdesc_split_s.fna') }]);
+  await run(page, 1);
+  await openRun(page, 1);
   await subjectRows(page).last().click();
-  const rows = page.getByTestId('hsp-list');
-  await expect(rows).toBeVisible();
-  await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'loading');
+  await expect(page.getByTestId('alignments-making')).toBeVisible();
   await expect(page.getByTestId('detail-heading')).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __jobs: unknown[] }).__jobs.length)).toBeGreaterThan(0);
+  const rows = page.getByTestId('hsp-list');
+  // The table with its heading is what is kept (HspTable.vue). Its rows are at another fraction of a px: a scroll by whole px
+  // draws the table where it was, and leaves the rows less than a px from where they were.
+  const table = page.getByTestId('hsp-table').getByRole('grid');
   await scrollTopTo(rows, 300);
   const box = (await rows.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + 10);
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  const before = await drawnTop(rows);
-  expect(await reads.release()).toBeGreaterThan(0);
-  await expect(page.getByTestId('detail-heading')).toBeVisible();
+  const before = await drawnTop(table);
+  const rowsBefore = await topIn(rows);
+  const above = async () => (await rows.boundingBox())!.y - (await page.getByTestId('section-alignments').boundingBox())!.y;
+  const height = await above();
+  await page.evaluate(() => {
+    const w = window as unknown as { __jobs: (() => void)[] | null };
+    const jobs = w.__jobs!;
+    w.__jobs = null;
+    for (const send of jobs) send();
+  });
+  await expect(page.getByTestId('detail-heading')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'ready');
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  expect(await drawnTop(rows)).toBe(before);
+  expect((await above()) - height, 'the heading is higher than the line in its place').toBeGreaterThan(12);
+  expect(await drawnTop(table)).toBe(before);
+  expect(Math.abs((await topIn(rows)) - rowsBefore)).toBeLessThan(1);
 });
 
 test('the dot plot: "Show alignment" while the HSP is read keeps the Range jumped to at the top', async ({ page }) => {

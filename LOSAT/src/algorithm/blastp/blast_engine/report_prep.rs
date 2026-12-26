@@ -1256,6 +1256,13 @@ impl DomainRecords {
         records.chain(ordinals)
     }
 
+    /// A domain section's records of `-db`'s sequences, by rank (ascending): the Bioseqs that
+    /// the scope's prefetch of the section's batch loads from `-db` by their Seq-align ids, with
+    /// one round (`psi_round::section_db_loads`).
+    pub(super) fn records(&self) -> &[(usize, crate::report::shown_bioseq::ShownBioseq)] {
+        &self.records
+    }
+
     /// The main report's subjects without parsed Seq-ids whose places show a domain sequence
     /// without them (`database::ListedTitles::show_ordinals`).
     pub(super) fn ordinals(&self) -> &[(usize, database::OrdinalShown)] {
@@ -1388,24 +1395,9 @@ pub(super) fn prefetch_reported_subjects(
     // queries `span` (`shared::PrefetchQueries`, made only where the batch stops):
     // `ReportPrep::batch_scope`.
     let batch_scope = |span: &std::ops::Range<usize>| prep.batch_scope(span, false);
-    let prefetch_stop = listed_titles
-        .as_ref()
-        .filter(|_| batches_prefetch)
-        .and_then(|titles| {
-            titles.prefetch_stop(
-                database?,
-                batch_ranges,
-                (batch_prefetch, ranges.batch_base()),
-                prefetched_ranks,
-                &batch_scope,
-            )
-        });
     // The batch whose read of the titles LOSAT refused (`held_title_end`) ends the reports too.
-    let refused_batch = listed_titles
-        .as_ref()
-        .and_then(database::ListedTitles::refused_batch);
-    let (prefetch_stop, reported_end) =
-        held_title_end(refused_batch, prefetch_stop, hit_lists.len());
+    let (refused_batch, prefetch_stop, reported_end) =
+        call_prefetch_stop(prep, &prefetched_ranks, &batch_scope)?;
     let reported_lists = &hit_lists[..reported_end];
     // psiblast's XML2 and JSON documents hold each query's report until the next query's first
     // result (`Xml2Run::holds_back`; a database search, so not a `-subject` one).
@@ -1638,6 +1630,17 @@ pub(super) fn prefetch_reported_subjects(
         (prefetch_stop.as_ref(), other_reads.as_ref()),
     )?;
     let prefetch_stop = prefetch_stop.filter(|span| hit_loads.prefetches(span.start));
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-423,489-490
+    // The reports that the walk made before the stop of a batch's prefetch, with their records, go
+    // to the round driver ahead of the stop's error (`PsiRoundIo::stop_walk`): a domain section of
+    // deltablast's rounds, which NCBI formats before round 1's prefetch, makes its held report's
+    // `-db` `Hit`s from them as from a call that returns (`psi_round::section_db_walk`).
+    // The walk's made reports, also for the makings that the batch loop leaves (below).
+    let walk_made = hit_loads.made();
+    if let Some(io) = reports.psi_round.filter(|_| prefetch_stop.is_some()) {
+        *io.stop_walk.lock().expect("the stopped call's walk") =
+            Some((walk_made.to_vec(), made_records.clone()));
+    }
     let title_reads = call_title_reads(args, live, batch_prefetch.limit());
     // The walks' `m_Ids` (`HitLoads::of_noted`), kept only for the records of psiblast's and
     // deltablast's call, below.
@@ -2194,7 +2197,7 @@ pub(super) fn prefetch_reported_subjects(
     }
     // The held reports that the batch loop did not make: at the call's epilog (after the last
     // PSSM's reads), and those of a call without listed subjects or whose loads write no text.
-    for made in hit_loads.made() {
+    for made in walk_made {
         arrive(made, made.at >= reported_lists.len())?;
     }
     // The run's records of the call's loads, on psiblast's and deltablast's calls, each answer's
@@ -2501,6 +2504,48 @@ pub(super) fn run_answers(
             by_other: by_other(format),
         }
     }))
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:284-288
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-770
+/// The searched queries of the first batch of the call whose prefetch stops the run
+/// (`ListedTitles::prefetch_stop`), of the ranks that the prefetch of a batch reads
+/// (`prefetched_ranks`) and the queries of its scope (`batch_scope`), both by the batch's searched
+/// queries; `None` where no batch's prefetch does, or LOSAT refused a read of the titles of that
+/// batch or an earlier one. Returned after the first query of the batch so refused
+/// (`ListedTitles::refused_batch`), and with the end of the reported lists (`held_title_end`).
+/// LOSAT's refusal where deltablast's domain database posts a warning before that stop
+/// (`ListedTitles::refuse_unposted_stop`).
+fn call_prefetch_stop(
+    prep: &ReportPrep<'_, '_>,
+    prefetched_ranks: &dyn Fn(Range<usize>) -> Vec<usize>,
+    batch_scope: &dyn Fn(&Range<usize>) -> crate::seqid::relation::QueryIndex,
+) -> Result<(Option<usize>, Option<Range<usize>>, usize)> {
+    let lists = prep.hit_lists.len();
+    let Some(titles) = prep.listed_titles else {
+        return Ok((None, None, lists));
+    };
+    let refused_batch = titles.refused_batch();
+    let database = prep.database.filter(|_| prep.batches_prefetch);
+    let stop = database.and_then(|database| {
+        titles.prefetch_stop(
+            database,
+            prep.batch_ranges,
+            (prep.batch_prefetch, prep.ranges.batch_base()),
+            prefetched_ranks,
+            batch_scope,
+        )
+    });
+    let (stop, reported_end) = held_title_end(refused_batch, stop, lists);
+    let domain_side = prep
+        .args
+        .delta
+        .as_deref()
+        .and_then(super::DeltaRun::scope_domain);
+    if let (Some(span), Some(database), Some(side)) = (&stop, database, domain_side.as_deref()) {
+        titles.refuse_unposted_stop(prefetched_ranks(span.clone()), (side.database(), database))?;
+    }
+    Ok((refused_batch, stop, reported_end))
 }
 
 /// The posts of the scope's alias id lists of each batch of `prefetch_reported_subjects`, by
@@ -3036,8 +3081,8 @@ fn held_made_records(
         return Ok(Vec::new());
     };
     // A domain section's walk (`held_of`): the `-db` `Hit`s of its report were made before.
-    let others_made =
-        (held_of == crate::algorithm::blastp::held_report::HeldOf::Domain).then(|| args.app.name());
+    let others_made = (held_of == crate::algorithm::blastp::held_report::HeldOf::Domain)
+        .then(|| args.program_name());
     let making = database::HeldMaking { arrival };
     database.check_held_in(&call_reads.held_in, hit_loads, others_made, Some(&making))
 }
@@ -3942,10 +3987,10 @@ fn check_answer_reports(
             bioseq.ordinal(),
             bioseq.record.replaced_title_bytes(),
             title_reads,
-            args.app.name(),
+            args.program_name(),
         )?;
     }
-    refuse_scoped_records(titles, &shown_records, format_plans, args.app.name())?;
+    refuse_scoped_records(titles, &shown_records, format_plans, args.program_name())?;
     Ok((shown_records, rank_reads))
 }
 
@@ -4850,7 +4895,7 @@ impl HeldLetters {
     where
         F: Fn(usize, usize) -> Option<(&'f crate::report::shown_bioseq::FoundBioseq, bool)>,
     {
-        let program = args.app.name();
+        let program = args.program_name();
         let (mut found, mut found_records, own) = found.map_or_else(Default::default, |found| {
             Self::found_pairs(hit_lists, found, args.show_gis)
         });

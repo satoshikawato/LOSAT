@@ -630,7 +630,7 @@ impl<'t, 'a> TabularLines<'t, 'a> {
             let seen = tab.subjects.seen_at(q_idx, s_idx);
             let values = tab
                 .subjects
-                .values_seen(seen, s_idx, spec, tab.app.name())?;
+                .values_seen(seen, q_idx, s_idx, spec, tab.app.name())?;
             // The coverages of the group that this list starts (`SubjectCoverage::Group`).
             let starts = match coverage.get(list_index) {
                 Some(SubjectCoverage::Group(range)) => {

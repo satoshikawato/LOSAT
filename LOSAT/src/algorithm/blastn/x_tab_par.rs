@@ -106,9 +106,10 @@
 //! which carries the result set's rows from one to the next). For a field list: a subject whose
 //! lookups do not all find what they ask (`SubjectRows::of` gives `None`): its rows show the
 //! values of the last subject found before it, or stop (`report::tabular::TabularRows`), which a
-//! piece that starts after its query's first row does not have. The sizes `ROWS_PER_THREAD`,
-//! `ROW_BYTES`, `PIECE_BYTES`, `WINDOW_BYTES`, `PIECE_COST` and `HEADER_BYTES` and the estimates
-//! of `RowParts` only size pieces and windows.
+//! piece that starts after its query's first row does not have; and a run in which some subject's
+//! load throws (`TabularSubjects::any_throws`), whose values are of the query that shows it. The
+//! sizes `ROWS_PER_THREAD`, `ROW_BYTES`, `PIECE_BYTES`, `WINDOW_BYTES`, `PIECE_COST` and
+//! `HEADER_BYTES` and the estimates of `RowParts` only size pieces and windows.
 //!
 //! Memory: the formatted bytes of one window (`WINDOW_BYTES` x threads, less `PIECE_COST` and the
 //! posts at its queries' starts and ends for each of its pieces, plus one piece: about 4.4 MiB at
@@ -369,7 +370,8 @@ pub(crate) fn write_tabular(
     // The serial writer writes the reports that a format observer marks row by row, and those
     // with a subject whose lookups do not all find what they ask: such a subject's rows show the
     // values of the last subject found before it, or stop (`report::tabular::TabularRows`), which
-    // a piece that starts after its query's first row does not have.
+    // a piece that starts after its query's first row does not have. So it writes those of a run in
+    // which some subject's load throws, whose values are of the query that shows it.
     let warns = warnings.is_some();
     let pooled = pool
         .filter(|_| probe.is_none())
@@ -408,7 +410,8 @@ impl SubjectRows {
     /// whose report shows instead the query Bioseq that NCBI's scope finds for the subject
     /// (`TabularSubjects::seen_at`, `values_for`); `None` where a lookup of the rows of one of
     /// them does not find what it asks (`SubjectValues::finds_every_lookup`; a subject whose
-    /// values are refused does not). These are the values that each list's rows show
+    /// values are refused does not), or where some subject's load throws
+    /// (`TabularSubjects::any_throws`). These are the values that each list's rows show
     /// (`values_for` of the list's query and subject, `TabularLines::write_query_lines`), each
     /// the same for every query whose report shows a subject's own values, so the answer is
     /// that of every list's. Where `warns` (the report has warnings, `PieceSink::warns`) and the
@@ -422,6 +425,9 @@ impl SubjectRows {
         hit_lists: &[Option<BlastnHitList>],
         warns: bool,
     ) -> Option<SubjectRows> {
+        if tab.subjects.any_throws() {
+            return None;
+        }
         // The subjects whose rows show their own values, and the (subject, query) pairs whose
         // rows show a query's Bioseq (none where no scope finds one, `seen_at`).
         let (mut own, mut seen) = (Vec::new(), Vec::new());
@@ -454,7 +460,8 @@ impl SubjectRows {
                 Some(q_idx) => tab
                     .subjects
                     .values_for(q_idx, s_idx as usize, spec, program),
-                None => tab.subjects.values(s_idx as usize, spec, program),
+                // No load throws (above), so these are the same for every query.
+                None => tab.subjects.values(0, s_idx as usize, spec, program),
             };
             values
                 .ok()

@@ -1,0 +1,89 @@
+PSIBLAST 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+Reference for composition-based statistics starting in round 2:
+Alejandro A. Schaffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: pdbdual
+           4 sequences; 880 total letters
+
+Results from round 1
+
+
+Query= 1AB1_A query title
+
+Length=220
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB600003.1 after                                                      464     1e-173
+AB600001.1 first                                                      462     7e-173
+1AB1_A query title                                                    462     8e-173
+AB600004.1 alt                                                        14.2    7.7   
+
+
+
+1AB1_A      1    MNQDKEFGQDAYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWH  60
+AB600003.1  1    ..............................Y.............................  60
+AB600001.1  1    ..........W.................................................  60
+1AB1_A      1    ............................................................  60
+
+1AB1_A      61   TLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYC  120
+AB600003.1  61   ............................................................  120
+AB600001.1  61   ............................................................  120
+1AB1_A      61   ............................................................  120
+
+1AB1_A      121  HWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSM  180
+AB600003.1  121  ............................................................  180
+AB600001.1  121  ............................................................  180
+1AB1_A      121  ............................................................  180
+AB600004.1  12   Y.I.KQ...N                                                    21
+
+1AB1_A      181  CHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM  220
+AB600003.1  181  ........................................  220
+AB600001.1  181  ........................................  220
+1AB1_A      181  ........................................  220
+
+
+Lambda      K        H        a         alpha
+   0.327    0.139    0.522    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 142884
+Results from round 1
+
+
+Query= qn0 the letters of pdbnorm's first record
+
+Length=220
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB600001.1 first                                                      466     4e-174
+AB600003.1 after                                                      461     3e-172
+1AB1_A Unknown                                                        459     3e-171
+AB600004.1 alt                                                        14.2    7.7   
+
+

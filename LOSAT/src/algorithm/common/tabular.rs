@@ -180,7 +180,7 @@ impl<'a> FailedValues<'a> {
             thrown: Some((
                 subject.alignment_gi(),
                 exception,
-                subject.bioseq_load_throws(),
+                subject.throw_keeps_length(),
             )),
             empty_handle: false,
         }
@@ -235,7 +235,8 @@ impl<'a> SubjectValues<'a> {
             gi: 0,
             all_ids: Vec::new(),
             titles: None,
-            length: subject.thrown_length(length),
+            // No domain database in these programs' scopes.
+            length: subject.thrown_length(length, None),
             taxonomy: Cow::Owned(TabularTaxonomy::default()),
             failed: Some(FailedValues::thrown(subject, exception)),
             index,
@@ -616,6 +617,15 @@ impl<'a> TabularSubjects<'a> {
         seen.of(q_idx, ordinal)
     }
 
+    /// Whether the load of some subject throws (`HitLoads::any_throws`): the values of such a
+    /// subject are of the query whose report shows it (`values`).
+    pub(crate) fn any_throws(&self) -> bool {
+        match self {
+            TabularSubjects::Records { .. } => false,
+            TabularSubjects::Database { loads, .. } => loads.any_throws(),
+        }
+    }
+
     /// `values` of subject `s_idx` in the report of the call's query `q_idx`: the values of the
     /// query Bioseq that NCBI's scope finds for it there (`seen_at`,
     /// `SubjectValues::of_query_bioseq`), else its own.
@@ -626,7 +636,7 @@ impl<'a> TabularSubjects<'a> {
         spec: &TabularSpec,
         program: &str,
     ) -> Result<SubjectValues<'a>> {
-        self.values_seen(self.seen_at(q_idx, s_idx), s_idx, spec, program)
+        self.values_seen(self.seen_at(q_idx, s_idx), q_idx, s_idx, spec, program)
     }
 
     /// [`values_for`](Self::values_for) of subject `s_idx` whose `seen_at` in the query's report
@@ -634,6 +644,7 @@ impl<'a> TabularSubjects<'a> {
     pub(crate) fn values_seen(
         &self,
         seen: Option<&'a crate::report::shown_bioseq::FoundBioseq>,
+        q_idx: usize,
         s_idx: usize,
         spec: &TabularSpec,
         program: &str,
@@ -644,14 +655,17 @@ impl<'a> TabularSubjects<'a> {
                 spec.needs().all_deflines,
                 s_idx,
             )),
-            None => self.values(s_idx, spec, program),
+            None => self.values(q_idx, s_idx, spec, program),
         }
     }
 
-    /// The values of subject `s_idx` that the fields of `spec` show; `program` names the program
+    /// The values of subject `s_idx` that the fields of `spec` show in the report of the call's
+    /// query `q_idx` (a load that throws there, `HitLoads::thrown_in`: none where that query's
+    /// scope finds the subject as a query, by a generated id too); `program` names the program
     /// in LOSAT's refusal of a sequence with parsed Seq-ids whose ids it does not write as NCBI.
     pub(crate) fn values(
         &self,
+        q_idx: usize,
         s_idx: usize,
         spec: &TabularSpec,
         program: &str,
@@ -744,7 +758,7 @@ impl<'a> TabularSubjects<'a> {
                 seen: _,
             } => {
                 if let (Some(exception), Some(subject)) = (
-                    loads.thrown(s_idx),
+                    loads.thrown_in(q_idx, s_idx),
                     parsed.get(s_idx).and_then(Option::as_deref),
                 ) {
                     let length = lengths.get(s_idx).copied().unwrap_or_default();

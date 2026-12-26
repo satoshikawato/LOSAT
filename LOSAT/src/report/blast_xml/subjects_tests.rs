@@ -74,12 +74,12 @@ fn the_hit_of_a_subject_whose_lookup_throws_has_the_catch_names_and_the_exceptio
     // A refusal of the names of a loaded subject passes through; nothing is made for one that
     // no report loads; a `Hit` that throws without parsed Seq-ids is LOSAT's internal error.
     let refused = || Err(anyhow::anyhow!("refused"));
-    assert!(HitNames::of(&loads, 1, parsed[1].as_deref(), refused).is_err());
+    assert!(HitNames::of(&loads, 1, parsed[1].as_deref(), None, "BLASTP", refused).is_err());
     assert!(matches!(
-        HitNames::of(&loads, 2, parsed[2].as_deref(), refused),
+        HitNames::of(&loads, 2, parsed[2].as_deref(), None, "BLASTP", refused),
         Ok(HitNames::Unread)
     ));
-    assert!(HitNames::of(&loads, 0, None, refused).is_err());
+    assert!(HitNames::of(&loads, 0, None, None, "BLASTP", refused).is_err());
     // Where the run writes another format, every subject is loaded and named.
     let every = HitLoads::of(
         crate::report::db_subject::LoadsBefore::none(),
@@ -89,7 +89,9 @@ fn the_hit_of_a_subject_whose_lookup_throws_has_the_catch_names_and_the_exceptio
         |_, _| 0,
     );
     assert!(matches!(
-        HitNames::of(&every, 0, parsed[0].as_deref(), || subjects.names(0, "BLASTP")),
+        HitNames::of(&every, 0, parsed[0].as_deref(), None, "BLASTP", || {
+            subjects.names(0, "BLASTP")
+        }),
         Ok(HitNames::Names(names)) if names.lookup_throws.is_none()
     ));
     // Line DBID pfoff-9: a `bioseq_load_throws` subject (`GetBioseqNoData` throws while
@@ -113,7 +115,8 @@ fn the_hit_of_a_subject_whose_lookup_throws_has_the_catch_names_and_the_exceptio
         utf8: false,
     })
     .unwrap();
-    let dual_names = SubjectNames::of_thrown(&dual, dual.lookup_throws().unwrap());
+    let dual_names =
+        SubjectNames::of_thrown(&dual, dual.lookup_throws().unwrap(), None, "BLASTP").unwrap();
     assert!(dual_names.unloaded);
     assert!(dual_names.lookup_throws.is_none());
     assert_eq!(dual_names.id, b"pdb|1AB1|A");
@@ -719,4 +722,154 @@ fn the_hit_of_a_found_subject_record_has_the_query_bioseqs_names() {
         (&names.id, &names.title, length),
         (&own_two.0, &own_two.1, own_two.2)
     );
+}
+
+/// The protein database `name` of `tests/db_search/pdbchain` (`make_pdbchain.py`).
+fn pdbchain(name: &str) -> crate::seqdb::SeqDb {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/db_search/pdbchain")
+        .join(name);
+    crate::seqdb::SeqDb::open(path.to_str().unwrap(), crate::seqdb::SeqType::Protein).unwrap()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:412-417
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+// Line PS item PS-FQB-O3, rows `db.fqb.o3.dl.dom.it1.15` and `db.fqb.o3.dl.doms.it1.15` (NCBI
+// BLAST+ 2.17.0, deltablast `-show_domain_hits -db pdbdual`): in the report of the dropped query
+// `pdb|1AB1|A`, the `Hit` of `pdbdual`'s dual record (OID 1, 220 long, whose load throws) is the
+// catch form with `len` 220 with the domain database `pdbdualdom` and 200 with `pdbdualdoms`,
+// whose dual record is cut to 200 letters: `sequence::GetLength` asks the domain loader first.
+// The catch's names that `make_dropped` makes carry the length of the domain database's sequence
+// that its lookup gives for the Seq-align id (`given_length`, which the `Hit` writes in place of
+// the record's own, `XmlHit::of`); without a domain database, none (the record's own 220).
+#[test]
+fn a_dropped_querys_caught_hit_has_the_length_that_the_domain_database_gives() {
+    use crate::report::db_subject::HitLoads;
+    use crate::report::query_bioseq::DroppedQuery;
+    let dual_db = pdbchain("pdbdual");
+    let set = crate::algorithm::common::database::bioseq_lines(&dual_db, 1).unwrap();
+    let parsed = vec![Some(Arc::new(ParsedSubject::new(set).unwrap()))];
+    let loads = HitLoads::default();
+    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"dual"[..])];
+    let subjects = XmlSubjects::Database {
+        ordinals: &[1],
+        oids: crate::seqdb::OidMap::unrestricted(),
+        titles: XmlTitles::Shared(&titles),
+        taxids: &[],
+        taxonomy: &[],
+        length: &|_| 220,
+        parsed: &parsed,
+        parsed_taxonomy: &[],
+        loads: &loads,
+        found: Default::default(),
+    };
+    let query_id = crate::seqid::parse::parse_ids(b"pdb|1AB1|A", 0, &mut |_| {})
+        .unwrap()
+        .into_iter()
+        .flatten()
+        .next()
+        .unwrap();
+    let query = DroppedQuery::new(&query_id, None, None);
+    for (domain, given_length) in [
+        (Some("pdbdualdom"), Some(220)),
+        (Some("pdbdualdoms"), Some(200)),
+        (None, None),
+    ] {
+        let domain_db = domain.map(pdbchain);
+        let mut cache = SubjectNameCache::new(&subjects)
+            .with_caught_domain(domain_db.as_ref().map(|domain_db| (domain_db, &dual_db)));
+        cache.make_dropped(Some(&query), 0, "DELTABLAST").unwrap();
+        let (names, length) = cache.held(None, Some(&query), 0).unwrap();
+        let names = names.names().unwrap();
+        assert!(names.unloaded, "{domain:?}");
+        assert_eq!(names.id, b"pdb|1AB1|A", "{domain:?}");
+        assert_eq!(names.given_length, given_length, "{domain:?}");
+        assert_eq!(length, 220, "{domain:?}");
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:412-417
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+// Line PS item PS-FQB-O3, rows `db.fqb.o3.dl.domn.pf0.it1.15` and `.16` (NCBI BLAST+ 2.17.0,
+// deltablast `-show_domain_hits -db pdbdual -rpsdb pdbdualdomn` with the prefetch off): the `Hit`
+// of `pdbdual`'s dual record (OID 1, 220 long), whose own load throws, is the catch form with
+// `len` 200, that of the domain database's sequence that its lookup gives for `pdb|1AB1|A`
+// (`sequence::GetLength` asks the domain loader first, whether that loader keeps the sequence or
+// not). The catch's names of such a `Hit` (`SubjectNames::of_thrown`, and those that the cache
+// makes for a subject whose load throws, `HitNames::of`) carry the length of the domain
+// database's sequence, which the `Hit` writes in place of the record's own (`XmlHit::of`): 220
+// with `pdbdualdom`, 200 with `pdbdualdoms` (whose dual record is cut to 200 letters); without a
+// domain database, none (the record's own 220).
+#[test]
+fn a_hit_whose_own_load_throws_has_the_length_that_the_domain_database_gives() {
+    use crate::report::db_subject::{AfterThrow, HitLoad, HitLoads, LoadsBefore, RunThrow};
+    let dual_db = pdbchain("pdbdual");
+    let set = crate::algorithm::common::database::bioseq_lines(&dual_db, 1).unwrap();
+    let parsed = vec![Some(Arc::new(ParsedSubject::new(set).unwrap()))];
+    let dual = parsed[0].as_deref().unwrap();
+    assert!(dual.bioseq_load_throws());
+    // The report of outfmt 15 or 16 (`FormatThrow::of_outfmt`): the `Hit` throws, and the report
+    // goes on.
+    let loads = HitLoads::of(
+        LoadsBefore::none(),
+        Some(RunThrow {
+            bioseq_after: AfterThrow::WritesHit,
+            ..RunThrow::every_row(AfterThrow::EndsReport)
+        }),
+        [(true, vec![Some(0)])],
+        |rank: usize| parsed[rank].as_deref(),
+        |_, _| 0,
+    );
+    assert_eq!(loads.load(0), HitLoad::Throws);
+    assert!(loads.thrown(0).is_some() && !loads.stops_report(0));
+    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"dual"[..])];
+    let subjects = XmlSubjects::Database {
+        ordinals: &[1],
+        oids: crate::seqdb::OidMap::unrestricted(),
+        titles: XmlTitles::Shared(&titles),
+        taxids: &[],
+        taxonomy: &[],
+        length: &|_| 220,
+        parsed: &parsed,
+        parsed_taxonomy: &[],
+        loads: &loads,
+        found: Default::default(),
+    };
+    for (domain, given_length) in [
+        (Some("pdbdualdom"), Some(220)),
+        (Some("pdbdualdoms"), Some(200)),
+        (None, None),
+    ] {
+        let domain_db = domain.map(pdbchain);
+        let caught = domain_db.as_ref().map(|domain_db| (domain_db, &dual_db));
+        // The names that the `catch` makes.
+        let caught_length = crate::report::query_bioseq::CaughtLength::of(caught);
+        let names = SubjectNames::of_thrown(
+            dual,
+            dual.lookup_throws().unwrap(),
+            Some(&caught_length),
+            "DELTABLAST",
+        )
+        .unwrap();
+        assert!(
+            names.unloaded && names.lookup_throws.is_none(),
+            "{domain:?}"
+        );
+        assert_eq!(names.given_length, given_length, "{domain:?}");
+        // The `Hit` that the report writes, by the cache's domain database.
+        let mut cache = SubjectNameCache::new(&subjects).with_caught_domain(caught);
+        let (names, length) = cache.hit(None, 0, "DELTABLAST").unwrap();
+        assert!(
+            names.unloaded && names.lookup_throws.is_none(),
+            "{domain:?}"
+        );
+        assert_eq!(names.id, b"pdb|1AB1|A", "{domain:?}");
+        assert_eq!(names.given_length, given_length, "{domain:?}");
+        assert_eq!(length, 220, "{domain:?}");
+        assert_eq!(
+            crate::report::blast_xml::XmlHit::of(names, length).len as usize,
+            given_length.unwrap_or(220),
+            "{domain:?}"
+        );
+    }
 }

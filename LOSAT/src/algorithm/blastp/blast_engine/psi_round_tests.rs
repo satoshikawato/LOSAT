@@ -284,7 +284,7 @@ fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
         dropped: None,
         next: None,
     };
-    let reports = section.reports(&batches, &[], scope_records, None);
+    let reports = section.reports(&batches, &[], scope_records, (None, None));
     assert!(reports.psi_round.is_none());
     assert!(reports.xml2_carries.is_some());
     assert_eq!(

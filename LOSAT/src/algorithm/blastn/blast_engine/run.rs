@@ -9005,6 +9005,11 @@ struct BlastnSubjectRef<'a> {
     /// not: on the ranges of NCBI's own partial fetch, whose fence stops NCBI's extension too
     /// (NCBI keeps that result), and without ranges.
     x_walk_fenced: Option<&'a std::sync::atomic::AtomicBool>,
+    /// EXPERIMENT (LOSAT_X_BNTBRANGE): the ranges of NCBI's own partial fetch where the sequence of
+    /// several query lists is traced again on wider ones: an HSP that the re-evaluation's extension
+    /// carries over an end of one of them sets `x_walk_fenced` too
+    /// (`alignment::x_fence::x_walk_crosses`). Empty otherwise.
+    x_walk_ends: &'a [(usize, usize)],
     /// The block of the preliminary stage that a database sequence was read in
     /// (`database::block_subject`), whose masks a search with `-db_soft_mask` reads once for all
     /// its sequences (`database::BlastnDatabase::seq_ranges_into`). `None` otherwise.
@@ -9022,6 +9027,7 @@ impl<'a> BlastnSubjectRef<'a> {
             store: None,
             x_fenced: None,
             x_walk_fenced: None,
+            x_walk_ends: &[],
             block: None,
         }
     }
@@ -9037,6 +9043,7 @@ impl<'a> BlastnSubjectRef<'a> {
             store: Some(store),
             x_fenced: None,
             x_walk_fenced: None,
+            x_walk_ends: &[],
             block: None,
         }
     }

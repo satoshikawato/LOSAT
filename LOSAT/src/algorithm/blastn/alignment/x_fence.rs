@@ -14,6 +14,9 @@
 //! After a fence the sequence is traced again on second ranges. The alignments meet no fence
 //! there; only the extension over identical letters can leave them, and then the sequence is
 //! decoded whole.
+//! NCBI traces the query lists of a sequence in turn, those before the first fenced one on its
+//! partial fetch alone: with several lists, an extension on the second ranges over an end of that
+//! fetch's ranges (`x_walk_crosses`) counts as a fence too.
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -44,6 +47,24 @@ pub(crate) fn x_fence_note(fenced: Option<&AtomicBool>, mark: Option<u64>) {
             fenced.store(true, Ordering::Relaxed);
         }
     }
+}
+
+/// No NCBI counterpart: whether the re-evaluation's extension of an HSP from the subject span
+/// `before` to `after` (`[from, to)`) passed an end of one of `ranges` (sorted and disjoint:
+/// `database::x_partial_ranges`), where a sequence decoded in them has a fence that would have
+/// stopped it: the letter before a range, or the one after it, is in `after` and outside `before`.
+pub(crate) fn x_walk_crosses(
+    ranges: &[(usize, usize)],
+    before: (usize, usize),
+    after: (usize, usize),
+) -> bool {
+    if ranges.is_empty() || (after.0 >= before.0 && after.1 <= before.1) {
+        return false;
+    }
+    let start = ranges.partition_point(|range| range.0 <= after.0);
+    let end = ranges.partition_point(|range| range.1 < before.1);
+    ranges.get(start).is_some_and(|range| range.0 <= before.0)
+        || ranges.get(end).is_some_and(|range| range.1 < after.1)
 }
 
 /// Whether the sequence of `fenced` met a fence: its traceback stops (`x_fence_note`).

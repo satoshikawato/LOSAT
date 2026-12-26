@@ -536,6 +536,102 @@ fn an_extension_past_the_ranges_gives_the_row_of_the_whole_decode() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
+// LOSAT_X_BNTBRANGE (`database::traceback_listed`): NCBI traces the query lists of a sequence in
+// turn, from the last query to the first, on its partial fetch until an alignment meets a fence,
+// then on the whole sequence. Only the last 3,000 letters of query `A` are not in lower case; its
+// alignment ends inside its range, and the re-evaluation's extension over identical letters passes
+// the range's start by 991 letters. The alignment of query `B` meets a fence. So `A` keeps the row
+// that NCBI's fence cut short where it is traced first (file order B, A), and has the longer one
+// where it is traced after `B`. With `BATCH_SIZE` both queries are in one batch. `B` scores below
+// `A` or above it, so that either comes first in the sequence's kept HSPs. The rows are NCBI
+// BLAST+ 2.17.0's at 1 and 4 threads.
+#[test]
+fn a_query_before_the_first_fenced_one_keeps_the_row_of_ncbis_partial_fetch() {
+    let dir = temp_dir("lists");
+    for (name, half) in [("low", 3_000), ("high", 20_000)] {
+        let mut state = 0x5EED_0F2A_1226_0002u64;
+        let head = random_letters(2_000, &mut state);
+        let seeded = random_letters(3_000, &mut state);
+        let mut masked = head.clone();
+        let mut near_a = head + &random_letters(15, &mut state);
+        for _ in 0..1_495 {
+            let block = random_letters(24, &mut state);
+            masked.push_str(&block);
+            near_a.push_str(&block);
+            near_a.push_str(&random_letters(3, &mut state));
+        }
+        near_a.push_str(&seeded);
+        let a = format!(">A\n{}{seeded}\n", masked.to_ascii_lowercase());
+        let masked = random_letters(half, &mut state);
+        let seeded = random_letters(half, &mut state);
+        let near_b = format!("{masked}{}{seeded}", random_letters(15, &mut state));
+        let b = format!(">B\n{}{seeded}\n", masked.to_ascii_lowercase());
+        let mut subject = random_letters(400_000, &mut state);
+        subject.push_str(&near_a);
+        subject.push_str(&random_letters(300_000, &mut state));
+        subject.push_str(&near_b);
+        subject.push_str(&random_letters(350_000, &mut state));
+        let set = dir.join(format!("{name}.fna"));
+        std::fs::write(&set, format!(">s\n{subject}\n")).unwrap();
+        let db = dir.join(name).to_str().unwrap().to_string();
+        let output = losat()
+            .arg("makeblastdb")
+            .arg("-in")
+            .arg(&set)
+            .args(["-dbtype", "nucl", "-out", &db])
+            .output()
+            .expect("run losat makeblastdb");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let row_b = if name == "low" {
+            "B\t1\t6000\t745381\t751395\t5962\n"
+        } else {
+            "B\t1\t40000\t745381\t785395\t39962\n"
+        };
+        let cut = "A\t992\t40880\t400992\t445380\t28639\n";
+        let full = "A\t1\t40880\t400001\t445380\t29630\n";
+        for (order, queries, rows) in [
+            ("B, A", format!("{b}{a}"), format!("{row_b}{cut}")),
+            ("A, B", format!("{a}{b}"), format!("{full}{row_b}")),
+        ] {
+            let query = dir.join("q.fna");
+            std::fs::write(&query, queries).unwrap();
+            for threads in ["1", "4"] {
+                let output = losat()
+                    .arg("blastn")
+                    .arg("-query")
+                    .arg(&query)
+                    .args(["-db", &db, "-task", "megablast", "-lcase_masking"])
+                    .args(["-outfmt", "6 qseqid qstart qend sstart send score"])
+                    .args(["-num_threads", threads])
+                    .env("BATCH_SIZE", "1000000")
+                    .env("LOSAT_X_BNTBRANGELOG", "1")
+                    .output()
+                    .expect("run LOSAT");
+                let case = format!("{name}, {order}, {threads} threads");
+                let stderr = String::from_utf8(output.stderr).unwrap();
+                assert!(output.status.success(), "{case}: {stderr}");
+                assert_eq!(String::from_utf8(output.stdout).unwrap(), rows, "{case}");
+                // One sequence of one batch, whose lists were traced in turn.
+                let counts = stderr
+                    .lines()
+                    .find(|line| line.starts_with("[X_BNTBRANGE] "))
+                    .unwrap_or_else(|| panic!("{case}: no line of counts: {stderr}"));
+                assert!(
+                    counts.contains(" sequences in ranges 1, traced again 1, ")
+                        && counts.ends_with(", traced again whole 1"),
+                    "{case}: {counts}"
+                );
+            }
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 // blast_args.cpp:2364-2381: `-db` excludes `-subject` and `-subject_loc` (NCBI's argument
 // reader reports it, exit status 1); blast_app_util.hpp:185-203: a database that is not found is NCBI's
 // `LOSAT database error` (NCBI's `BLAST Database error`), exit status 2.

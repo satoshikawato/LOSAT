@@ -172,6 +172,7 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
     // extension where that counts, met a fence.
     let x_fenced = subject.x_fenced;
     let x_walk_fenced = subject.x_walk_fenced;
+    let x_walk_ends = subject.x_walk_ends;
     // A subject that the preliminary stage did not search kept nothing; returning here keeps its
     // debug line off, as before.
     if s_len_full < shortest_subject {
@@ -218,6 +219,7 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
         s_seq_blastna,
         x_fenced,
         x_walk_fenced,
+        x_walk_ends,
         encoded_queries_blastna,
         encoded_queries_nomask,
         encoded_query_concat_blastna,

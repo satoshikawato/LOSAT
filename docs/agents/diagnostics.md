@@ -1904,7 +1904,12 @@ Rebuilding less:
   letters (`reevaluate_hsp_with_ambiguities_gapped`, blast_hits.c:617-638) can leave them; a fence that stops it is
   counted too (`BlastnSubjectRef::x_walk_fenced`), and the sequence is then decoded whole and traced once more, which
   `LOSAT_X_BNTBRANGELOG` counts. On the first ranges such a stop counts only where NCBI does not fetch in parts: where
-  it does, its extension stops at the same fence and it keeps that result. (NCBI has no wider ranges: it refetches the whole sequence and
+  it does, its extension stops at the same fence and it keeps that result. NCBI traces the query lists of a sequence in
+  turn, though, from the last query to the first, and only the first list that meets a fence and the later ones on
+  the whole sequence: the lists before keep what its partial fetch gave. So where NCBI fetches in parts and the sequence has several
+  lists, an extension on the second ranges that passes an end of the first ones is counted too
+  (`BlastnSubjectRef::x_walk_ends`, `x_fence::x_walk_crosses`), and after such a count the lists are traced in turn as
+  NCBI traces them, on the first ranges and then on the whole sequence. (NCBI has no wider ranges: it refetches the whole sequence and
   traces the list again from its copy, blast_traceback.c:307-310, 516-520, 1651-1688; LOSAT did so too before the
   second ranges.) An alignment or extension that met no fence read only decoded bytes, which are the
   whole decode's (the ambiguity runs applied in stored order, each to the ranges it overlaps), so it is the one of the
@@ -1925,11 +1930,12 @@ Rebuilding less:
   gapped alignment reads up to 11 bases on each side of the seed outside the kernels' fence tests), so that the tests
   meet fences; `LOSAT_X_BNTBRANGELOG=1` prints one line at exit: `sequences in ranges`, those `traced again` after a
   fence, the `bases` of the first and the bases `in ranges`, the `bases traced again` (the lengths of the second) and
-  those `in retrace ranges`, and the sequences `traced again whole`. Tests: the unit tests of `database.rs` (NCBI's
+  those `in retrace ranges`, and the sequences `traced again whole`: those whose second trace did not stand, traced once more
+  on the whole sequence, or list by list, where only the first fenced list and the later ones are. Tests: the unit tests of `database.rs` (NCBI's
   ranges; the decode in ranges against the whole decode on the `nucl_mv` fixture; a fenced sequence traced again on its
-  reads) and `traceback_hsp.rs` (the span holds every window), `purge_endpoints.rs` (an extension that a fence stops),
+  reads; several lists in turn) and `traceback_hsp.rs` (the span holds every window), `purge_endpoints.rs` (an extension that a fence stops),
   `tests/blastn_db_search.rs` (four tasks on EDL933 with `LOSAT_X_BNTBRANGEPAD=16` against `LOSAT_X_BNTBRANGE=0`, and
-  an extension past the second ranges and past the first) and `seqdb/volume.rs` (the runs over ranges against the
+  an extension past the second ranges and past the first, and two queries in one batch in both orders) and `seqdb/volume.rs` (the runs over ranges against the
   whole decode with shuffled runs, offsets of 2^31 and more and runs past the end); the gate runs every BLASTN fixture, the `-db` fixtures
   at 1 and 4 threads, `check_losat` and the capture with `LOSAT_X_BNTBRANGEMIN=0` (all sequences in ranges, no
   sequence traced again) and with `LOSAT_X_BNTBRANGEPAD=16` too (279 of the 371 sequences of the `-db` fixtures met a

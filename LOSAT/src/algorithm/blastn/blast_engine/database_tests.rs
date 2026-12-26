@@ -1,4 +1,5 @@
 use super::*;
+use crate::algorithm::blastn::alignment::x_fence;
 use crate::algorithm::blastn::hsp::{BlastnHsp, BlastnHspList};
 #[cfg(unix)]
 use crate::cli::NativeError;
@@ -438,7 +439,7 @@ fn a_fenced_sequence_is_traced_again_on_its_read_spans_not_whole() {
                     assert_eq!(length, LENGTH);
                     kept.iter().map(|item| item.claimed).collect()
                 },
-                // The lists of a damaged sequence, which this one is not.
+                // The lists: with none, or one, they are not traced in turn.
                 &|_: &Vec<FenceItem>| Vec::new(),
                 &|_: &Vec<FenceItem>| 1,
                 false,
@@ -455,9 +456,10 @@ fn a_fenced_sequence_is_traced_again_on_its_read_spans_not_whole() {
     }
 }
 
-/// The traceback in `a_fence_that_stops_an_extension_counts_where_ncbi_has_none` of the one kept
-/// HSP: its span, the letters its alignment reads, those its extension reads, and what `reads`
-/// says.
+/// The traceback in `a_fence_that_stops_an_extension_counts_where_ncbi_has_none` and
+/// `lists_before_the_first_fenced_one_keep_ncbis_partial_fetch` of a kept HSP: its span, the
+/// letters its alignment reads, those its extension reads, and what `reads` says.
+#[derive(Clone)]
 struct WalkItem {
     span: (usize, usize),
     aligned: (usize, usize),
@@ -529,6 +531,7 @@ fn a_fence_that_stops_an_extension_counts_where_ncbi_has_none() {
                     &|_: &mut (), _: u32, subject: BlastnSubjectRef<'_>, kept: &WalkItem| {
                         let flags = (subject.x_fenced.is_some(), subject.x_walk_fenced.is_some());
                         calls.lock().unwrap().push(flags);
+                        assert!(subject.x_walk_ends.is_empty(), "one list has no such ends");
                         let blastna = subject.blastna.expect("the traceback's letters");
                         let fence = |read: (usize, usize)| {
                             blastna[read.0..read.1].contains(&crate::seqdb::FENCE_SENTRY)
@@ -546,7 +549,7 @@ fn a_fence_that_stops_an_extension_counts_where_ncbi_has_none() {
                     },
                     &|kept: &WalkItem| vec![kept.span],
                     &|kept: &WalkItem, _: usize| vec![kept.claimed],
-                    // The lists of a damaged sequence, which this one is not.
+                    // The lists: with none, or one, they are not traced in turn.
                     &|_: &WalkItem| Vec::new(),
                     &|_: &WalkItem| 1,
                     false,
@@ -566,6 +569,166 @@ fn a_fence_that_stops_an_extension_counts_where_ncbi_has_none() {
             assert_eq!(found, [ncbis], "{case}");
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
+// NCBI traces the lists of a sequence in turn on its partial fetch; from the first list whose
+// alignment meets a fence on, it traces them on the whole sequence, and a list before keeps an
+// extension that the fence stopped. The kept HSPs are one per list, in NCBI's order; each result
+// says whether a fence stopped its extension.
+#[test]
+fn lists_before_the_first_fenced_one_keep_ncbis_partial_fetch() {
+    const LENGTH: usize = 1_100_000;
+    let mut fasta = b">long\n".to_vec();
+    fasta.extend((0..LENGTH).map(|at| b"ACGT"[(at / 5 + at / 7 + at) % 4]));
+    fasta.push(b'\n');
+    let dir = temp_dir("walk-lists");
+    let database = made_database(&dir, &fasta);
+    assert!(database.db.supports_partial_fetching().unwrap());
+    let ranged = super::super::x_bn_tb_range() && LENGTH >= super::super::x_tb_range_min();
+    // An HSP at `at`, and the bases that its alignment and its extension pass its span by; `reads`
+    // says `claimed`.
+    let item = |at: usize, aligned: usize, walked: usize, claimed: usize| {
+        let around = |bases: usize| (at - bases, at + 2_000 + bases);
+        WalkItem {
+            span: around(0),
+            aligned: around(aligned),
+            walked: around(walked),
+            claimed: around(claimed),
+        }
+    };
+    // Its extension passes the first ranges, on the second ones only, or on neither.
+    let walks = item(300_000, 10, 10_000, 10_000);
+    let walks_far = item(300_000, 10, 20_000, 10_000);
+    let stays = item(300_000, 10, 10, 10_000);
+    // Its alignment passes the first ranges.
+    let fenced = item(700_000, 10_000, 10_000, 10_000);
+    // A traceback: the HSPs, and whether the subject has the flag of the alignments, that of the
+    // extension, and the first ranges' ends.
+    let first = |hsps: usize| (hsps, true, false, false);
+    let second = |hsps: usize| (hsps, true, true, true);
+    let whole = |hsps: usize| (hsps, false, false, false);
+    let cases = [
+        // The first list keeps NCBI's stop at the fence.
+        (
+            "walks, fenced",
+            vec![walks.clone(), fenced.clone()],
+            vec![first(2), second(2), first(1), first(1), whole(1)],
+            vec![true, false],
+        ),
+        // So it does where a fence of the second ranges stops the extension there.
+        (
+            "walks far, fenced",
+            vec![walks_far, fenced.clone()],
+            vec![first(2), second(2), first(1), first(1), whole(1)],
+            vec![true, false],
+        ),
+        // The list after the fenced one is traced on the whole sequence.
+        (
+            "fenced, walks",
+            vec![fenced.clone(), walks.clone()],
+            vec![first(2), second(2), first(1), whole(1), whole(1)],
+            vec![false, false],
+        ),
+        // No extension passes the first ranges: the second trace stands.
+        (
+            "stays, stays, fenced",
+            vec![stays.clone(), stays, item(700_000, 10_000, 10, 10_000)],
+            vec![first(3), second(3)],
+            vec![false, false, false],
+        ),
+        // No alignment meets a fence: NCBI's partial fetch stands for every list.
+        (
+            "walks, walks",
+            vec![walks.clone(), walks],
+            vec![first(2)],
+            vec![true, true],
+        ),
+    ];
+    for (case, kept, calls_wanted, stops) in cases {
+        let hsps = kept.len();
+        let calls = std::sync::Mutex::new(Vec::new());
+        let found = crate::utils::threading::with_search_pool(1, "blastn", |pool| {
+            traceback_listed(
+                &database,
+                true,
+                None,
+                pool,
+                false,
+                &[(0u32, kept)],
+                &|| (),
+                &|_: &mut (), _: u32, subject: BlastnSubjectRef<'_>, kept: &Vec<WalkItem>| {
+                    calls.lock().unwrap().push((
+                        kept.len(),
+                        subject.x_fenced.is_some(),
+                        subject.x_walk_fenced.is_some(),
+                        !subject.x_walk_ends.is_empty(),
+                    ));
+                    let blastna = subject.blastna.expect("the traceback's letters");
+                    let fence = |read: (usize, usize)| {
+                        blastna[read.0..read.1].contains(&crate::seqdb::FENCE_SENTRY)
+                    };
+                    if kept.iter().any(|item| fence(item.aligned)) {
+                        let fenced = subject.x_fenced.expect("a fence on ranges only");
+                        fenced.store(true, Relaxed);
+                        return None;
+                    }
+                    let stopped = |item: &WalkItem| fence(item.walked);
+                    // An extension that a fence stopped did not pass it.
+                    let crosses = |item: &WalkItem| {
+                        !stopped(item)
+                            && x_fence::x_walk_crosses(
+                                subject.x_walk_ends,
+                                item.aligned,
+                                item.walked,
+                            )
+                    };
+                    if let Some(fenced) = subject.x_walk_fenced {
+                        if kept.iter().any(|item| stopped(item) || crosses(item)) {
+                            fenced.store(true, Relaxed);
+                        }
+                    }
+                    Some(kept.iter().map(stopped).collect::<Vec<bool>>())
+                },
+                &|kept: &Vec<WalkItem>| kept.iter().map(|item| item.span).collect(),
+                &|kept: &Vec<WalkItem>, _: usize| kept.iter().map(|item| item.claimed).collect(),
+                &|kept: &Vec<WalkItem>| kept.iter().map(|item| vec![item.clone()]).collect(),
+                &|_: &Vec<WalkItem>| 1,
+                false,
+            )
+        })
+        .unwrap();
+        let (calls_wanted, stops) = if ranged {
+            (calls_wanted, stops)
+        } else {
+            (vec![whole(hsps)], vec![false; hsps])
+        };
+        assert_eq!(*calls.lock().unwrap(), calls_wanted, "{case}");
+        assert_eq!(found.concat(), stops, "{case}");
+    }
+}
+
+// No NCBI counterpart: the letter before a range or after it is the fence that an extension on the
+// range alone stops at.
+#[test]
+fn an_extension_crosses_the_ends_of_ranges_that_hold_a_fence() {
+    let ranges = [(100, 200), (300, 400), (500, 600)];
+    let crosses = |before, after| x_fence::x_walk_crosses(&ranges, before, after);
+    // Up to the end of its range on both sides, and no extension.
+    assert!(!crosses((320, 380), (300, 400)));
+    assert!(!crosses((300, 400), (300, 400)));
+    // One letter past the start, and one past the end, also from the end itself.
+    assert!(crosses((320, 380), (299, 380)));
+    assert!(crosses((300, 380), (299, 380)));
+    assert!(crosses((320, 380), (320, 401)));
+    assert!(crosses((320, 400), (320, 401)));
+    // The first and the last range, and a trimmed HSP that is extended on its other side.
+    assert!(crosses((150, 160), (99, 160)));
+    assert!(crosses((550, 560), (550, 601)));
+    assert!(crosses((320, 380), (330, 401)));
+    assert!(!crosses((320, 380), (330, 370)));
+    // No ranges, no fence.
+    assert!(!x_fence::x_walk_crosses(&[], (320, 380), (0, 1_000)));
 }
 
 #[test]

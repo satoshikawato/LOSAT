@@ -1346,6 +1346,7 @@ fn block_subject<'a>(
         store: None,
         x_fenced: None,
         x_walk_fenced: None,
+        x_walk_ends: &[],
         block: Some(range),
     })
 }
@@ -1674,13 +1675,19 @@ where
 /// `x_partial_ranges` too) and traced again once from `kept`. Those alignments meet no fence
 /// (`traceback_hsp::x_trace_read_span`). Only the re-evaluation's extension of an HSP over identical
 /// letters can leave the second ranges; the sequence is then decoded whole and traced from `kept`
-/// once more, which LOSAT_X_BNTBRANGELOG counts.
+/// once more, which LOSAT_X_BNTBRANGELOG counts. With `partial` and more than one list, NCBI keeps
+/// what the lists before the first fenced one gave on its partial fetch, whose fence can have
+/// stopped such an extension. So there an extension over an end of the first ranges on the second
+/// ones (`BlastnSubjectRef::x_walk_ends`), or one that a fence of the second stops, has the lists
+/// traced in turn as those of a damaged sequence are, in NCBI's order: on the first ranges until
+/// one meets a fence, that one and the later ones on the whole sequence (counted likewise).
 /// A fence that stops that extension counts on the second ranges, and on the first ones without
 /// `partial` (NCBI then has the whole sequence). With `partial` NCBI's own fetch has the same fence
 /// as the first ranges and NCBI's extension stops there without a new fetch, so there it does not
 /// count (`BlastnSubjectRef::x_walk_fenced`), nor on the slices of a damaged sequence.
 /// The slices have the whole sequence's letters, so the alignments that meet no fence are those of
-/// the whole sequence, whether the lists are traced at once or in turn. A shorter sequence, or with
+/// the whole sequence, and unless an extension passed an end of the first ranges it is the same
+/// whether the lists are traced at once or in turn. A shorter sequence, or with
 /// `=0` every sequence that is not damaged, is decoded whole.
 ///
 /// EXPERIMENT (LOSAT_X_BNQGANY): with `parallel` and `by_weight` (the batch's
@@ -1769,15 +1776,20 @@ where
             Ok(blastna)
         };
         // The traceback of `list` on the letters of the partial fetch, or `None` when an
-        // alignment met a fence: NCBI then fetches the whole sequence and traces again. `walk`:
-        // `None` also when a fence stopped the re-evaluation's extension.
-        let on_slices = |scratch: &mut T, blastna: &[u8], list: &P, walk: bool| {
-            let fenced = std::sync::atomic::AtomicBool::new(false);
-            let walk_fenced = walk.then_some(&fenced);
-            let subject = x_listed_subject(&stored, length, blastna, Some(&fenced), walk_fenced);
-            let result = traceback(scratch, ordinal, subject, list);
-            (!fenced.into_inner()).then_some(result)
-        };
+        // alignment met a fence: NCBI then fetches the whole sequence and traces again. With
+        // `walk` `None` also when a fence stopped the re-evaluation's extension, or when the
+        // extension passed an end of the ranges `walk`.
+        let on_slices =
+            |scratch: &mut T, blastna: &[u8], list: &P, walk: Option<&[(usize, usize)]>| {
+                let fenced = std::sync::atomic::AtomicBool::new(false);
+                let mut subject = x_listed_subject(&stored, length, blastna, Some(&fenced));
+                if let Some(ends) = walk {
+                    subject.x_walk_fenced = Some(&fenced);
+                    subject.x_walk_ends = ends;
+                }
+                let result = traceback(scratch, ordinal, subject, list);
+                (!fenced.into_inner()).then_some(result)
+            };
         let (_, runs, reach) = stored.nucleotide_stored_reach(0).map_err(fetch_error)?;
         // A fetch of the whole sequence whose ambiguity data NCBI's rebuild reads past.
         let overrun = || Err(fetch_error(stored.overrun_error(0)));
@@ -1790,26 +1802,37 @@ where
         if x_ranged && !damaged {
             crate::utils::xreach::x_reach!("LOSAT_X_BNTBRANGE", x_in_ranges);
         }
+        // Whether the lists are traced in turn, on the slices of NCBI's partial fetch first.
+        let mut in_turn = partial && damaged;
         if x_in_ranges {
             let ranges = shared::x_partial_ranges(spans(kept), length);
             let blastna = slices(&ranges, Some(&runs))?;
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:617-638
             // With `partial` NCBI's extension stops at the same fence, and its result stands.
-            let mut traced = on_slices(scratch, &blastna, kept, !partial);
+            let walk: Option<&[(usize, usize)]> = if partial { None } else { Some(&[]) };
+            let mut traced = on_slices(scratch, &blastna, kept, walk);
             drop(blastna);
             // No NCBI counterpart (NCBI fetches the whole sequence again after a fence,
             // blast_traceback.c:1640-1688): the ranges of every letter that the alignments of
             // `kept` can read have the whole sequence's letters, so the alignments are those of the
             // whole sequence and meet no fence. The re-evaluation's extension over identical
             // letters can leave the ranges; it gives what it gives on the whole sequence unless a
-            // fence stops it, and then the sequence is decoded whole below.
+            // fence stops it, and then the sequence is traced again below.
             let again = traced.is_none().then(|| {
                 let kept_reads = reads(kept, length);
                 shared::x_partial_ranges(kept_reads, length)
             });
             if let Some(again) = &again {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
+                // NCBI keeps the lists that it traced on its partial fetch before the first fenced
+                // one, where the fence of `ranges` silently stopped an extension. So with
+                // several lists an extension over an end of `ranges` does not stand, whichever list
+                // it is of, and the lists are traced in turn below. With one list NCBI traces all
+                // of it on the whole sequence.
+                in_turn = partial && lists(kept).len() > 1;
+                let ends: &[(usize, usize)] = if in_turn { &ranges } else { &[] };
                 let blastna = slices(again, Some(&runs))?;
-                traced = on_slices(scratch, &blastna, kept, true);
+                traced = on_slices(scratch, &blastna, kept, Some(ends));
             }
             if x_tb_range_log() {
                 x_tb_range_count(length, &ranges, again.as_deref(), traced.is_none());
@@ -1819,38 +1842,43 @@ where
                 return Ok(result.map(Traced::One));
             }
         }
-        // Only where the slices may not be the whole sequence's (`damaged`) are the traceback's
-        // lists traced on the slices in turn, whose alignments are those of the whole sequence
-        // when they meet no fence. NCBI's slices read ambiguity data that its rebuild of the
+        // The traceback's lists are traced on the slices in turn only where the slices may not be
+        // the whole sequence's (`damaged`), or where an extension of one of several lists passed an
+        // end of NCBI's slices (above). Elsewhere the results are those of the whole sequence.
+        // A damaged sequence: NCBI's slices read ambiguity data that its rebuild of the
         // whole sequence reads past up to their own end (`reach`), so the slices are traced where
         // they end before the reach (`slices` fails where they do not,
         // `x_nucleotide_blastna_ranges`), and the reports' reads of the subject are checked in
         // turn (`BlastnDatabase::overruns`).
-        if partial && damaged {
+        if in_turn {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
             // NCBI's batch of the sequence, its lists in turn: on the slices until a list meets a
             // fence; NCBI then fetches the whole sequence once, for that list and the later ones.
-            let blastna = slices(&shared::x_partial_ranges(spans(kept), length), None)?;
-            let mut whole: Option<Vec<u8>> = None;
+            let ranges = shared::x_partial_ranges(spans(kept), length);
+            let mut blastna = slices(&ranges, (!damaged).then_some(&runs[..]))?;
+            let mut whole = false;
             let mut traced = Vec::new();
             for list in lists(kept) {
-                if whole.is_none() {
-                    if let Some(result) = on_slices(scratch, &blastna, &list, false) {
+                if !whole {
+                    if let Some(result) = on_slices(scratch, &blastna, &list, None) {
                         traced.extend(result);
                         continue;
                     }
                     if reach.is_some() {
                         return overrun();
                     }
-                    whole = Some(x_blastna_whole(&stored, length, &runs, masks.as_deref()));
+                    // The slices are dropped before the whole sequence is decoded.
+                    drop(std::mem::take(&mut blastna));
+                    blastna = x_blastna_whole(&stored, length, &runs, masks.as_deref());
+                    whole = true;
                 }
-                let whole = whole.as_deref().expect("decoded at the first fenced list");
-                let subject = x_listed_subject(&stored, length, whole, None, None);
+                let subject = x_listed_subject(&stored, length, &blastna, None);
                 traced.extend(traceback(scratch, ordinal, subject, &list));
             }
-            drop(blastna);
-            if let Some(whole) = whole {
-                x_done_bytes(whole);
+            if whole {
+                x_done_bytes(blastna);
+            } else {
+                drop(blastna);
             }
             if let Some(reach) = reach {
                 let error = Arc::new(stored.overrun_error(0));
@@ -1868,7 +1896,7 @@ where
             return overrun();
         }
         let blastna = x_blastna_whole(&stored, length, &runs, masks.as_deref());
-        let subject = x_listed_subject(&stored, length, &blastna, None, None);
+        let subject = x_listed_subject(&stored, length, &blastna, None);
         let result = traceback(scratch, ordinal, subject, kept);
         x_done_bytes(blastna);
         x_done_block(stored);
@@ -1940,7 +1968,8 @@ where
 }
 
 /// What `traceback_listed` traced of a listed sequence: the result of its kept HSPs, or of each
-/// of its lists where they are traced in turn (a damaged sequence's traceback on slices).
+/// of its lists where they are traced in turn (`traceback_listed`: a damaged sequence, or one of
+/// several lists whose extension passed an end of NCBI's partial fetch).
 enum Traced<R> {
     One(R),
     Lists(Vec<R>),
@@ -1977,14 +2006,12 @@ fn put_in_order<R>(found: impl IntoIterator<Item = Result<Option<Traced<R>>>>) -
 
 /// The traceback's subject of the sequence `stored` of `length` bases, its BLASTNA letters
 /// `blastna` (with the sentinel bytes) decoded whole or in slices (`fenced`: the flag that an
-/// alignment on slices sets when it meets a fence; `walk_fenced`: the same flag where a fence that
-/// stops the re-evaluation's extension sets it too).
+/// alignment on slices sets when it meets a fence). The re-evaluation's extension sets no flag.
 fn x_listed_subject<'a>(
     stored: &'a SequenceBlock,
     length: usize,
     blastna: &'a [u8],
     fenced: Option<&'a std::sync::atomic::AtomicBool>,
-    walk_fenced: Option<&'a std::sync::atomic::AtomicBool>,
 ) -> BlastnSubjectRef<'a> {
     BlastnSubjectRef {
         length,
@@ -1994,7 +2021,8 @@ fn x_listed_subject<'a>(
         blastna: Some(&blastna[1..=length]),
         store: None,
         x_fenced: fenced,
-        x_walk_fenced: walk_fenced,
+        x_walk_fenced: None,
+        x_walk_ends: &[],
         block: None,
     }
 }
@@ -2017,9 +2045,12 @@ fn x_blastna_whole(
 
 /// EXPERIMENT (LOSAT_X_BNTBRANGE): sequences decoded in ranges, those traced again after a fence,
 /// the bases of the first and the bases of their ranges, the bases of the second and the bases of
-/// the ranges they were traced again on, and the sequences whose second trace met a fence too, so
-/// that they were decoded whole (`x_tb_range_print_summary`), counted only where
-/// LOSAT_X_BNTBRANGELOG is `1` (`x_tb_range_log`).
+/// the ranges they were traced again on, and the sequences whose second trace did not stand: its
+/// extension met a fence, or passed an end of the first ranges where NCBI traces several lists in
+/// turn. Those are traced once more, all at once on the whole sequence or list by list, on the
+/// first ranges until one meets a fence, that one and the later ones on the whole sequence
+/// (`x_tb_range_print_summary`). Counted only where LOSAT_X_BNTBRANGELOG is `1`
+/// (`x_tb_range_log`).
 static X_TB_RANGE_COUNTS: [std::sync::atomic::AtomicU64; 7] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 7];
 
@@ -2030,8 +2061,9 @@ fn x_tb_range_log() -> bool {
     *ON.get_or_init(|| std::env::var_os("LOSAT_X_BNTBRANGELOG").is_some_and(|v| v == "1"))
 }
 
-/// Counts a sequence of `length` bases traced on `ranges`, after a fence on `again`, and after a
-/// fence there on the whole sequence (`whole`).
+/// Counts a sequence of `length` bases traced on `ranges`, after a fence on `again`, and where that
+/// trace did not stand on the whole sequence (`whole`; with several lists perhaps only the later
+/// ones).
 fn x_tb_range_count(
     length: usize,
     ranges: &[(usize, usize)],

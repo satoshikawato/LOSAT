@@ -46,6 +46,9 @@ pub(super) struct TracebackCtx<'a> {
     /// The same flag for a fence that stops the re-evaluation's extension
     /// (`BlastnSubjectRef::x_walk_fenced`), `None` where such a fence does not count.
     pub(super) x_walk_fenced: Option<&'a std::sync::atomic::AtomicBool>,
+    /// The ranges whose ends the extension must not pass without setting that flag
+    /// (`BlastnSubjectRef::x_walk_ends`), empty where they do not count.
+    pub(super) x_walk_ends: &'a [(usize, usize)],
     /// The queries' contexts: their letters, their lengths and frames (`QueryContext`, which the
     /// traceback loop reads), the cutoffs, the effective search spaces and the Karlin blocks, by
     /// context.
@@ -100,6 +103,7 @@ pub(super) fn traceback_post_purge(
         s_id,
         s_seq_blastna,
         x_walk_fenced,
+        x_walk_ends,
         encoded_query_concat_blastna,
         encoded_query_concat_nomask,
         query_contexts,
@@ -177,9 +181,12 @@ pub(super) fn traceback_post_purge(
             None
         };
         // EXPERIMENT (LOSAT_X_BNTBRANGE): a fence that stops the extension marks the sequence,
-        // where it counts (`x_walk_fenced`); this list is then dropped
-        // (`database::traceback_listed`).
+        // where it counts (`x_walk_fenced`), and so does an extension over an end of the ranges of
+        // NCBI's partial fetch (`x_walk_ends`); this list is then dropped
+        // (`database::traceback_listed`). A deleted HSP keeps its offsets: its score is below the
+        // cutoff with the extension, and so it is without.
         let x_mark = x_fence::x_fence_mark(x_walk_fenced);
+        let x_before = (hit.internal_s_offset_0, hit.internal_s_end_0);
         let delete = reevaluate_hsp_with_ambiguities_gapped(
             hit,
             query,
@@ -191,6 +198,10 @@ pub(super) fn traceback_post_purge(
             cutoff,
             score_matrix,
         );
+        let x_after = (hit.internal_s_offset_0, hit.internal_s_end_0);
+        if x_fence::x_walk_crosses(x_walk_ends, x_before, x_after) {
+            x_fence::x_fence_met();
+        }
         x_fence::x_fence_note(x_walk_fenced, x_mark);
         if let (Some(timing), Some(reeval_start)) = (timing_ref, reeval_start) {
             BlastnTiming::record_duration(&timing.reevaluate_ambiguities_ns, reeval_start);

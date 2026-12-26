@@ -1351,6 +1351,9 @@ impl FoundShown {
         let Some(display) = subject.display_other_id() else {
             return Ok(());
         };
+        if self.finds_repeat_apart(keys, (scopes, query), run)? {
+            return Err(NotNoted::NoHolder);
+        }
         let lookups = [first.possible, first.sure.min(query)];
         // The query of another Bioseq that DUST bound the id to at each of the two.
         let mut bound = [None; 2];
@@ -1396,6 +1399,50 @@ impl FoundShown {
             run.protein,
             (lookup, to),
         )
+    }
+
+    /// Whether a searched query that the scope holds at the report of the searched query `query`
+    /// matches the display id of a `-subject` record (reported keys `keys`) and repeats an earlier
+    /// record that NCBI keeps apart from it (`BelievedIds::is_apart_from`): LOSAT's reports of that
+    /// query show the earlier record's title and letters, whichever of the two the lookup takes.
+    /// Told by the record's own mark (`BelievedIds::apart`), or, where the caller gives the run's
+    /// records as they were read, by the earlier record (`RepeatQuery::first_input`, its place among
+    /// the span's holders).
+    fn finds_repeat_apart(
+        &mut self,
+        keys: &crate::seqid::relation::ReportedKeys,
+        (scopes, query): (&crate::blastinput::query_batch::QueryScopes, usize),
+        run: &SeenRun<'_, '_>,
+    ) -> Result<bool, NotNoted> {
+        use crate::blastinput::query_batch::QueryScopes;
+        let span = scopes.read_span_of(query);
+        for &(at, repeat) in QueryScopes::repeats_in(Some(scopes), span.clone()) {
+            let Some(found) = (run.record)(at).filter(|_| run.known.contains(&at)) else {
+                continue;
+            };
+            let mut index = crate::seqid::relation::QueryIndex::default();
+            for id in found.bioseq_ids() {
+                index.add(0, id);
+            }
+            if index.display_found(keys).is_none() {
+                continue;
+            }
+            if found.is_apart() {
+                return Ok(true);
+            }
+            if run.known.start > span.start {
+                continue;
+            }
+            self.read_on(&span);
+            let held = (&run.record, run.skipped);
+            let holders = self.span_holders(span.clone(), run.known.clone(), held)?;
+            let first = (holders.holders.get(repeat.first_input))
+                .and_then(|&holder| holder_record(holder, span.start, &run.record, run.skipped));
+            if first.is_none_or(|first| is_another_bioseq(found, first)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Notes, before the checks of a batch of BLASTN's from the searched query `first`, which of its

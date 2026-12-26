@@ -7555,6 +7555,24 @@ fn sam_references_are_the_queries_that_dust_bound_the_ids_to() {
     assert_eq!(dusted_sam_references(&[own], &queries, true), "!");
 }
 
+// Line RG-XT item qloc-ownid, review RVQLQ S1: a query that repeats an earlier one's accession and
+// version under another handle is a sequence of its own to NCBI, and shows the first's title and
+// letters in LOSAT. A record whose display id it matches is refused, also where the lookup takes the
+// first, told from the records as they were read; a repeat of the same handle is written.
+#[test]
+fn a_display_id_that_a_repeat_kept_apart_matches_is_refused() {
+    let own = "gi|91011|gb|KCW91004|";
+    for (first, second, wanted) in [
+        ("gb|KCW91004.1|NMX", "gb|KCW91004.1|", "!"),
+        ("gb|KCW91004.1|", "gb|KCW91004.1|NMX", "!"),
+        ("gb|KCW91004.1|", "ref|KCW91004.1|", "!"),
+        ("gb|KCW91004.1|", "gb|KCW91004.1|", "0"),
+    ] {
+        let shown = dusted_sam_references(&[own], &[first, second, "lcl|r"], false);
+        assert_eq!(shown, wanted, "{first} then {second}");
+    }
+}
+
 // Line RG-XT item qloc-ownid, reviews RVQLK Q4 and RVQLQ R3: NCBI warns in the archive of a second
 // masked query that asks for an id bound to the first, not of a repeat of the first with some of its
 // ids alone (NCBI BLAST+ 2.17.0, probe `s3.py` of h/lead138/QLS), whose record a batch after the

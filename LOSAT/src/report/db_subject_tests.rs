@@ -3963,11 +3963,11 @@ fn the_report_that_ends_the_run_shows_the_joins_of_its_written_lines() {
             aligned: hits.len(),
         })
     };
-    let loads = |after, ending, several_results| {
+    let loads_of = |after, reports: [ReportKeys; 3], several_results| {
         HitLoads::of_call(
             LoadsBefore::none(),
             Some(RunThrow::every_row(after)),
-            [report(&[0], &[0]), ending, report(&[3], &[0])].map(|keys| (true, keys)),
+            reports.map(|keys| (true, keys)),
             |key| parsed.get(key),
             |_, _| 0,
             (
@@ -3978,6 +3978,10 @@ fn the_report_that_ends_the_run_shows_the_joins_of_its_written_lines() {
                 NO_HOLDER_LINES,
             ),
         )
+    };
+    let loads = |after, ending, several_results| {
+        let reports = [report(&[0], &[0]), ending, report(&[3], &[0])];
+        loads_of(after, reports, several_results)
     };
     let every = usize::MAX;
     let joining = |loads: &HitLoads| [0, 1, 2].map(|report| loads.joining_hits(report));
@@ -4007,10 +4011,9 @@ fn the_report_that_ends_the_run_shows_the_joins_of_its_written_lines() {
     // A run that goes on, and the end in another writer's report.
     let goes_on = loads(pairwise(false), report(&[0, 2], &[0, 1]), false);
     assert_eq!(joining(&goes_on), [every; 3]);
-    let entries = ReportKeys::Entries(vec![Some(2), Some(0)]);
-    let ended = loads(AfterThrow::EndsRun, entries, false);
-    assert_eq!(ended.joining_hits(1), every);
-    assert_eq!(ended.joining_hits(2), 0);
+    let entries = [vec![Some(0)], vec![Some(2), Some(0)], vec![Some(3)]].map(ReportKeys::Entries);
+    let ended = loads_of(AfterThrow::EndsRun, entries, false);
+    assert_eq!(joining(&ended), [every, every, 0]);
 }
 
 // DBID pfoff-3: the description lines load each shown subject in order (one that throws

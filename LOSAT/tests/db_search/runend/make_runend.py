@@ -20,7 +20,8 @@ reads a database of `tchar/` (README.md, section "Titles with bytes outside the 
 - `q_txsrc.fna` (the twin of `ids/ndupg_q.faa`, row `db.runend.tx.src.0`): `ids/ndup_q.fna`'s ndq (the letters of
   `ids/ndupe`'s accession, whose lookup throws in a list with `multidb/nnp`), then one query `nb3` of `ids/ndupg.fna`'s
   letters (the copies of `gi|9006|`, which only its report shows);
-- `q_nhma.fna`: `ids/nsort_q4.fna`'s q0, which hits nothing at `-evalue 1e-10`, then `q_ma.fna`'s three queries;
+- `q_nhpa.fna`: `ids/nsort_q4.fna`'s q0, which hits nothing at `-evalue 1e-10`, then one query `pa` of FAM A's
+  letters followed by the first 90 of mix2_q's second query (its load throws after the rows of FAM A);
 - `q_ejp.faa` / `q_ejn.fna`: `t5/thr_qy.faa`'s (`t5/thr_nqy.fna`'s) two queries, then `ids/psort_q.faa`'s
   (`ids/nsort_q.fna`'s);
 - `q_ejx.fna` / `q_ejt.faa`: `ids/ndup_q.fna`'s ndq (`ids/pdup_q.faa`'s pdq), then `ids/nsort_q.fna`'s
@@ -64,7 +65,13 @@ def main():
         "q_mw.fna": records(q, 0, 2) + records("tchar/tc_qv5.fna", 0, 1),
         "q_txsrc.fna": records("ids/ndup_q.fna", 0, 1)
         + [b">nb3 the letters of ndupg\n" + letters(records("ids/ndupg.fna", 0, 1)[0]) + b"\n"],
-        "q_nhma.fna": records("ids/nsort_q4.fna", 0, 1) + records(q, 0, 2) + records("tchar/tc_qaba.fna", 0, 1),
+        "q_nhpa.fna": records("ids/nsort_q4.fna", 0, 1)
+        + [
+            b">pa famA then mix2_u2\n"
+            + letters(records("tchar/tc_qaba.fna", 0, 1)[0])
+            + letters(records(q, 1, 2)[0])[:90]
+            + b"\n"
+        ],
         "q_ejp.faa": records("t5/thr_qy.faa", 0, 2) + pair_p,
         "q_ejn.fna": records("t5/thr_nqy.fna", 0, 2) + pair_n,
         "q_ejx.fna": ndq + pair_n,

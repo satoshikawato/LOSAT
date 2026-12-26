@@ -817,8 +817,85 @@ fn the_own_keys_looked_up_once_give_the_old_forms_answers() {
     }
 }
 
-// Fix 18 of PR #1936 (line DBID): `blast_formatter::tabular::repeated_bioseq` asks an earlier
-// Bioseq equal to an added one by the own keys of its first id alone (`ScopeIndex::finds_itself`),
+// Review 3 of PR #2182 (line WQA-AR item D75), M1: the Bioseqs that hold an id's own keys
+// (`ScopeIndex::own_holders`) are those of the Bioseq adds, in their order, kept where a key turns
+// several, so that a lookup of an id whose own key several `-subject` Bioseqs hold
+// (`subject_holding_own_handle`) reads those Bioseqs alone; a repeated Bioseq's add notes none, and
+// a query reader's records (`add_keys`) note none.
+#[test]
+fn the_holders_of_an_own_key_are_kept_where_it_turns_several() {
+    let mut index = ScopeIndex::default();
+    let adds: [(&[&str], bool); 6] = [
+        (&["lcl|A"], false),
+        (&["lcl|B"], false),
+        (&["lcl|A"], false),
+        (&["lcl|A"], false),
+        (&["lcl|C", "lcl|A"], false),
+        (&["lcl|B"], true),
+    ];
+    for (item, (ids, repeated)) in adds.iter().enumerate() {
+        let ids: Vec<ParsedSeqId> = ids.iter().map(|text| id(text)).collect();
+        let own = OwnKeys::of(&ids[0]);
+        if index
+            .add_first_unless_repeated(item, &own, &ids[0], |_| *repeated)
+            .is_none()
+        {
+            for other in &ids[1..] {
+                index.add_bioseq_keys(item, OwnKeys::of(other).keys(), other);
+            }
+        }
+    }
+    let holders = |text: &str| {
+        let mut holders: Vec<usize> = index.own_holders(&OwnKeys::of(&id(text))).collect();
+        holders.sort_unstable();
+        holders.dedup();
+        holders
+    };
+    assert_eq!(holders("lcl|A"), [0, 2, 3, 4]);
+    assert_eq!(holders("lcl|B"), [1]);
+    assert_eq!(holders("lcl|C"), [4]);
+    assert!(holders("lcl|Z").is_empty());
+    assert_eq!(index.shared_own.len(), 1);
+    let mut records = ScopeIndex::default();
+    for item in 0..3 {
+        let each = id("lcl|A");
+        records.add_keys(item, OwnKeys::of(&each).keys(), &each);
+    }
+    assert!(records.shared_own.is_empty());
+}
+
+// Review 3 of PR #2182 (line WQA-AR item D75), M2 (i) and (ii): an index of ids that are not text
+// Seq-ids holds no kind key (their adds make none), so a text Seq-id's weak lookup there makes no
+// key and finds nothing, as a lookup of its weak keys does; a text Seq-id's add opens it again.
+#[test]
+fn an_index_without_kind_keys_finds_nothing_weakly() {
+    let mut index = ScopeIndex::default();
+    for (item, text) in ["lcl|AB000001", "gnl|db|AB000001", "gi|5"]
+        .iter()
+        .enumerate()
+    {
+        let each = id(text);
+        index.add_keys(item, OwnKeys::of(&each).keys(), &each);
+    }
+    assert!(!index.kind_keys);
+    let sought = id("gb|AB000001");
+    let mut weak = Vec::new();
+    weak_keys(&sought, &mut weak);
+    assert!(!weak.is_empty());
+    assert_eq!(index.found_weakly(&sought, NameBlockers::Unknown), None);
+    assert_eq!(index.found(&weak), None);
+    let text = id("gb|AB000001.1");
+    index.add_keys(3, OwnKeys::of(&text).keys(), &text);
+    assert!(index.kind_keys);
+    assert_eq!(
+        index.found_weakly(&sought, NameBlockers::Unknown),
+        Some(Finds::One(3))
+    );
+}
+
+// Fix 18 of PR #1936 (line DBID): the test of a repeated Bioseq (now
+// `ScopeIndex::add_first_unless_repeated`) asks an earlier Bioseq equal to an added one by the own
+// keys of its first id alone (`ScopeIndex::finds_itself`),
 // which is `finds` there: an id with no own key (`OwnKeys::of`: a text Seq-id with neither
 // accession nor name) has no weak key either, so `finds` gives nothing for it.
 #[test]
@@ -864,6 +941,125 @@ fn an_id_without_own_keys_has_no_weak_keys() {
         }
     }
     assert_eq!(bare_ids, 4);
+}
+
+// Cut (b) of the P4 round of PR #2182 (line WQA-AR item D75): `add_first_unless_repeated` looks
+// each own key of a Bioseq's first id up once (its add notes what the key held), where the test of
+// a repeated Bioseq and the add (`finds_itself`, then `add_keys`) looked it up twice. It gives what
+// they give and leaves the index as they do, in the open part and in the sorted part (`settle`):
+// for a repeated Bioseq as it was, also where one of two own keys was new; for a Bioseq whose
+// first id an earlier other Bioseq holds, that key holding several.
+#[test]
+fn an_add_unless_repeated_is_the_test_then_the_add() {
+    let texts = [
+        "gb|AB000011.1|NAMEQ",
+        "emb|AB000011.1|",
+        "gb|AB000011|",
+        "gb|AB000011.2|",
+        "gb||NAMEQ",
+        "sp|P12345.1|NAME_HUMAN",
+        "lcl|Query_1",
+        "lcl|123",
+        "gnl|db|123",
+        "pdb|1ABC|A",
+        "pdb|1ABC|B",
+        "pir|AB12|",
+        "gi|5",
+    ];
+    let mut ids: Vec<ParsedSeqId> = texts.into_iter().map(id).collect();
+    // A text Seq-id with neither accession nor name: no own key.
+    ids.push(ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+        name: None,
+        accession: None,
+        release: None,
+        version: Some(1),
+    }));
+    // Own keys of two keys, as no Seq-id makes today (`OwnKeys` has room for two): `shared` is the
+    // own key of `ids[5]` (once in the steps before), the others are new.
+    let shared = OwnKeys::of(&ids[5]).keys()[0];
+    let two = |first: u64, second: u64| OwnKeys {
+        keys: [first, second],
+        len: 2,
+    };
+    // Each Bioseq: its first id (an index of `ids`), its own keys (`None`: `OwnKeys::of`) and its
+    // value (equal Bioseqs have equal values and first ids).
+    let steps: Vec<(usize, Option<OwnKeys>, u32)> = vec![
+        (0, None, 0),
+        (1, None, 0),
+        (0, None, 0),
+        (0, None, 1),
+        (2, None, 2),
+        (3, None, 3),
+        (2, None, 2),
+        (4, None, 4),
+        (5, None, 5),
+        (6, None, 6),
+        (7, None, 7),
+        (8, None, 8),
+        (7, None, 7),
+        (9, None, 9),
+        (10, None, 10),
+        (9, None, 9),
+        (11, None, 11),
+        (12, None, 12),
+        (13, None, 13),
+        (13, None, 13),
+        // One key new, one held by Bioseq 8 alone: repeated, the new key goes again.
+        (5, Some(two(1, shared)), 5),
+        (13, Some(two(1, 2)), 40),
+        (13, Some(two(1, 2)), 40),
+        (13, Some(two(1, 3)), 40),
+        (13, Some(two(2, 1)), 41),
+        (5, Some(two(4, shared)), 50),
+        (5, Some(two(4, shared)), 5),
+        (6, None, 6),
+    ];
+    let sorted_entries = |index: &ScopeIndex| {
+        let mut entries: Vec<(u64, Held)> = index.entries().collect();
+        entries.sort_unstable();
+        entries
+    };
+    for settle_at in [None, Some(5), Some(12), Some(21), Some(23)] {
+        let (mut old, mut new) = (ScopeIndex::default(), ScopeIndex::default());
+        for (item, &(at, own, value)) in steps.iter().enumerate() {
+            if settle_at == Some(item) {
+                old.settle();
+                new.settle();
+            }
+            let each = &ids[at];
+            let own = own.unwrap_or_else(|| OwnKeys::of(each));
+            let equal = |earlier: usize| steps[earlier].2 == value;
+            let before = sorted_entries(&new);
+            let was = match old.finds_itself(&own) {
+                Some(Finds::One(earlier)) if equal(earlier) => Some(earlier),
+                _ => {
+                    old.add_keys(item, own.keys(), each);
+                    None
+                }
+            };
+            let is = new.add_first_unless_repeated(item, &own, each, equal);
+            assert_eq!(is, was, "{settle_at:?} {item}");
+            assert_eq!(
+                sorted_entries(&new),
+                sorted_entries(&old),
+                "{settle_at:?} {item}"
+            );
+            assert_eq!(
+                (new.name_kinds, new.only_name_trees),
+                (old.name_kinds, old.only_name_trees),
+                "{settle_at:?} {item}"
+            );
+            if is.is_some() {
+                assert_eq!(sorted_entries(&new), before, "{settle_at:?} {item}");
+            }
+        }
+    }
+    // A key that an id makes twice is one own key.
+    for each in &ids {
+        let own = OwnKeys::of(each);
+        let keys = own.keys();
+        assert!(keys.len() < 2 || keys[0] != keys[1], "{each:?}");
+    }
 }
 
 // Fix round 6 of item L2Q of line RG-F3 (review R-L2Q-5 N-1): a handle key is a hash

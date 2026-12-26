@@ -544,13 +544,68 @@ pub fn match_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
 }
 
 /// Calls `emit` for each key of [`match_keys`] without allocating a `Vec`.
-fn match_keys_with(id: &ParsedSeqId, emit: impl FnMut(u64)) {
-    match_keys_hashed::<std::hash::DefaultHasher>(id, emit);
+fn match_keys_with(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
+    match_key_values(id, |parts, _| emit(parts_key(parts)));
+}
+
+/// The bytes of a key's hashed stream that [`parts_key`] gathers on the stack: room for a key of
+/// its label and one part that fits in [`KEY_PART`], with a version where it has one (a local
+/// id's, an accession's). A longer stream (a `general` or patent key whose two parts are near
+/// [`KEY_PART`] each, up to 306 bytes) is written in more calls.
+const KEY_STREAM: usize = 256;
+
+// No NCBI counterpart: the hash of a key's values with one call of the hasher.
+/// The key of the values `parts` ([`match_keys`], [`scope_keys`]): the `std::hash::DefaultHasher`
+/// hash of the stream that `parts.hash` writes (the number of parts, then each part's length and
+/// bytes), gathered on the stack and written with one call, without the work of a call for each
+/// piece. A piece that does not fit is written after the bytes gathered before it. On the pinned
+/// toolchain (1.92.0) `DefaultHasher` (SipHasher13, whose `write` streams and which has no
+/// integer writes of its own) gives the hash that a call for each piece gives; std does not
+/// promise it (adjacent `write` calls need not merge, and the algorithm may change between
+/// releases), so a key is taken for equal only to one that `parts_key` made (`ScopeIndex`'s weak
+/// keys, kept in the same store, hash other streams), and `parts_key_is_the_hash_of_its_parts`
+/// fails on a toolchain where the two differ.
+fn parts_key(parts: &[&[u8]]) -> u64 {
+    use std::hash::Hasher;
+    struct Stream {
+        hasher: std::hash::DefaultHasher,
+        buf: [u8; KEY_STREAM],
+        len: usize,
+    }
+    impl Stream {
+        fn put(&mut self, bytes: &[u8]) {
+            if let Some(room) = self.buf.get_mut(self.len..self.len + bytes.len()) {
+                room.copy_from_slice(bytes);
+                self.len += bytes.len();
+                return;
+            }
+            self.hasher.write(&self.buf[..self.len]);
+            self.len = 0;
+            if bytes.len() > KEY_STREAM {
+                self.hasher.write(bytes);
+            } else {
+                self.buf[..bytes.len()].copy_from_slice(bytes);
+                self.len = bytes.len();
+            }
+        }
+    }
+    let mut stream = Stream {
+        hasher: std::hash::DefaultHasher::new(),
+        buf: [0; KEY_STREAM],
+        len: 0,
+    };
+    stream.put(&parts.len().to_ne_bytes());
+    for part in parts {
+        stream.put(&part.len().to_ne_bytes());
+        stream.put(part);
+    }
+    stream.hasher.write(&stream.buf[..stream.len]);
+    stream.hasher.finish()
 }
 
 /// Calls `emit` for each key of [`match_keys`] as the hasher `H` hashes its values: keys that a
 /// caller compares with keys of the same `H` alone can take a hasher faster than
-/// [`match_keys`]'s, which other key sets share (`scope_keys`).
+/// [`match_keys`]'s ([`parts_key`]), which other key sets share (`scope_keys`).
 pub(crate) fn match_keys_hashed<H: std::hash::Hasher + Default>(
     id: &ParsedSeqId,
     mut emit: impl FnMut(u64),
@@ -1218,12 +1273,7 @@ pub fn scope_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1502
 /// Calls `emit` for each key of [`scope_keys`] without allocating a `Vec` (at most one key).
 pub(crate) fn scope_keys_with(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
-    use std::hash::{Hash, Hasher};
-    let mut key = |parts: &[&[u8]]| {
-        let mut hasher = std::hash::DefaultHasher::new();
-        parts.hash(&mut hasher);
-        emit(hasher.finish());
-    };
+    let mut key = |parts: &[&[u8]]| emit(parts_key(parts));
     if let ParsedSeqId::Pdb(_) = id {
         crate::seqid::mask_handle::with_handle_key(id, |handle| key(&[b"pdb", handle]));
     } else if let Some(text) = id.textseq() {

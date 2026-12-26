@@ -42,6 +42,7 @@
 //!
 //! The probes are in `tests/seqdb/mask_ids/` (`README.md` says how they were made).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Bound;
 
@@ -326,6 +327,89 @@ pub(crate) fn packed_genbank_family(id: &ParsedSeqId) -> Option<PackedGenbankFam
         digits: digits as u8,
         version: text.version,
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:810-816, 825-880, 1161-1185
+/// The alternative (GenBank, EMBL or DDBJ) that NCBI BLAST+ prints for each packed family
+/// ([`packed_genbank_family`]) whose ids a run meets under two of the three where it is not the
+/// printed id's own: the family's one record of the shared tree keeps the alternative of the first
+/// id that made it, and an id printed from a handle of the family (`CSeq_id_Handle::GetSeqId`)
+/// takes that alternative (blast_formatter's `qseqid`, `sseqid` and the `sallseqid` of a subject
+/// without definition lines, `tabular::check_mixed_alternatives`). Empty where every printed id
+/// keeps its own.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PrintedAlternatives(HashMap<PackedGenbankFamily, u8>);
+
+impl PrintedAlternatives {
+    /// Records that the ids of `family` print under the alternative `alternative` (4 GenBank,
+    /// 5 EMBL, 12 DDBJ: `ParsedSeqId::alternative`).
+    pub(crate) fn insert(&mut self, family: PackedGenbankFamily, alternative: u8) {
+        self.0.insert(family, alternative);
+    }
+
+    /// Whether every printed id keeps its own alternative.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// `ids` as NCBI prints them from their handles: each id of a recorded family under the
+    /// family's alternative; `None` where none changes.
+    pub(crate) fn printed(&self, ids: &[ParsedSeqId]) -> Option<Vec<ParsedSeqId>> {
+        let retyped = |id: &ParsedSeqId| {
+            let alternative = *self.0.get(&packed_genbank_family(id)?)?;
+            let text = match id {
+                ParsedSeqId::Genbank(text) | ParsedSeqId::Embl(text) | ParsedSeqId::Ddbj(text) => {
+                    text.clone()
+                }
+                _ => return None,
+            };
+            match alternative {
+                4 => Some(ParsedSeqId::Genbank(text)),
+                5 => Some(ParsedSeqId::Embl(text)),
+                12 => Some(ParsedSeqId::Ddbj(text)),
+                _ => None,
+            }
+            .filter(|printed| printed.alternative() != id.alternative())
+        };
+        if self.0.is_empty() || !ids.iter().any(|id| retyped(id).is_some()) {
+            return None;
+        }
+        Some(
+            ids.iter()
+                .map(|id| retyped(id).unwrap_or_else(|| id.clone()))
+                .collect(),
+        )
+    }
+}
+
+/// How a subject's tabular ids print its Seq-ids (`ParsedSubject::tabular_ids_printed` and
+/// `all_tabular_ids_printed` of `report::db_subject`): as they are ([`AsRead`], every run of the
+/// search programs) or as blast_formatter's run prints them from their handles
+/// (`&PrintedAlternatives`). A type rather than a value, so that the search programs' ids take no
+/// step of blast_formatter's.
+pub(crate) trait IdsPrinted: Copy {
+    /// `ids` as this prints them.
+    fn ids<'a>(self, ids: Cow<'a, [ParsedSeqId]>) -> Cow<'a, [ParsedSeqId]>;
+}
+
+/// Every Seq-id prints as it is ([`IdsPrinted`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AsRead;
+
+impl IdsPrinted for AsRead {
+    #[inline]
+    fn ids<'a>(self, ids: Cow<'a, [ParsedSeqId]>) -> Cow<'a, [ParsedSeqId]> {
+        ids
+    }
+}
+
+impl IdsPrinted for &PrintedAlternatives {
+    fn ids<'a>(self, ids: Cow<'a, [ParsedSeqId]>) -> Cow<'a, [ParsedSeqId]> {
+        match self.printed(&ids) {
+            Some(retyped) => Cow::Owned(retyped),
+            None => ids,
+        }
+    }
 }
 
 /// The key of a Textseq-id written to `key` (which holds its tree): `false` for one with neither

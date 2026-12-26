@@ -15,8 +15,8 @@ use super::pairwise::{covered_program, PostOut, SinkCell, StreamOut, UNCOVERED_P
 use super::refusals::{Refusal, ORGANISM_FORMAT};
 use super::tabular::{
     first_read_texts, load_texts_of, object_queries, prefetch_object, prefetches, refused_in,
-    BioseqRecords, LoadsAt, ObjectInputs, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs,
-    SubjectRead, SubjectSource, Subjects, TitlesRead, LOCAL_ELSEWHERE,
+    scope_index, BioseqRecords, LoadsAt, ObjectInputs, QueryLookups, ReportSink, ScopeBioseqs,
+    ScopeInputs, SubjectRead, SubjectSource, Subjects, TitlesRead, LOCAL_ELSEWHERE,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -178,11 +178,25 @@ pub(super) fn print_object(
     // The queries' sequences: the request's Bioseqs, or what NCBI's scope gives for the locations
     // of a `seq-loc-list` (`object_queries`, the one lookup of every format).
     let subject_bioseqs = request.subject.bioseqs();
-    let queries = object_queries(inputs, &request.queries, &subject_bioseqs, ORGANISM_FORMAT)?;
+    let subject_ids = scope_index(&subject_bioseqs, |_, _, _| {});
+    let queries = object_queries(
+        inputs,
+        &request.queries,
+        &subject_bioseqs,
+        &subject_ids,
+        ORGANISM_FORMAT,
+    )?;
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
     }
-    let scope = ScopeBioseqs::of_object(inputs, &queries, &subject_bioseqs, sets, alignments);
+    let scope = ScopeBioseqs::of_object(
+        inputs,
+        &queries,
+        &subject_bioseqs,
+        subject_ids,
+        sets,
+        alignments,
+    );
     let mut subjects = Subjects::default();
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690, 725-786
@@ -446,7 +460,7 @@ pub(super) fn print_object(
         .map(|(q, hsps)| {
             let block = lookups.entry(&queries, blocks[q]);
             TaxQuery {
-                title: &block.title,
+                title: block.title(),
                 length: usize::try_from(block.length).unwrap_or(0),
                 hsps: Some(hsps),
             }

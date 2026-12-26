@@ -21,6 +21,7 @@ use crate::report::tabular::{
     TabularTaxonomy,
 };
 use crate::seqdb::SeqDb;
+use crate::seqid::mask_handle::{AsRead, IdsPrinted};
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
 /// The fields that enter `SetFields`' block of the coordinates, the rows and the counts
@@ -264,9 +265,42 @@ impl<'a> SubjectValues<'a> {
         index: usize,
         refused: impl Fn(&str) -> anyhow::Error,
     ) -> Result<Self> {
-        let ids = subject.tabular_ids(protein).map_err(&refused)?;
+        Self::of_parsed_printed(
+            subject,
+            spec,
+            length,
+            taxonomy,
+            protein,
+            titles,
+            index,
+            (AsRead, AsRead),
+            refused,
+        )
+    }
+
+    /// `of_parsed` with the ids that `sseqid` and the `sall` fields print as `printed` says, of
+    /// each (`ParsedSubject::tabular_ids_printed`, `all_tabular_ids_printed`; `AsRead` keeps every
+    /// id): blast_formatter's subject of a run that prints a family under another alternative
+    /// (`blast_formatter::tabular::check_mixed_alternatives`).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn of_parsed_printed<P: IdsPrinted, A: IdsPrinted>(
+        subject: &'a ParsedSubject,
+        spec: &TabularSpec,
+        length: usize,
+        taxonomy: Cow<'a, TabularTaxonomy>,
+        protein: bool,
+        titles: bool,
+        index: usize,
+        printed: (P, A),
+        refused: impl Fn(&str) -> anyhow::Error,
+    ) -> Result<Self> {
+        let ids = subject
+            .tabular_ids_printed(protein, printed.0)
+            .map_err(&refused)?;
         let all = if spec.needs().all_deflines {
-            subject.all_tabular_ids(protein).map_err(&refused)?
+            subject
+                .all_tabular_ids_printed(protein, printed.1)
+                .map_err(&refused)?
         } else {
             Default::default()
         };

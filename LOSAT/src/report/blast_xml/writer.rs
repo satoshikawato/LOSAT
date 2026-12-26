@@ -932,18 +932,17 @@ impl<'a> HspSink<'a> {
         Self { inner }
     }
 
-    /// Writes one `Hsp` (s_SeqAlignSetToXMLHsps, blastxml_format.cpp:107-339).
+    /// Writes one `Hsp` with its alignment (s_SeqAlignSetToXMLHsps, blastxml_format.cpp:107-339).
     pub fn hsp(&mut self, hsp: &XmlHsp<'_>) -> Result<()> {
         self.inner.hsp(hsp)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:114-165
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:130-153
-    /// Writes one `Hsp` of a Seq-align whose query NCBI's scope does not get (a query location
-    /// that no place holds): the `try` that reads the query's and the subject's Bioseq handles
-    /// throws at the query's, so its `catch` writes the Seq-align scores alone
-    /// (`write_caught_hsp`; `hsp` an `XmlHsp::unaligned`), under a `Hit` that is written as
-    /// usual (its subject's reads are not in that `try`).
+    /// Writes one `Hsp` of a Seq-align of whose query or subject NCBI's scope gets no Bioseq or
+    /// no length: the `try` that reads both throws, so its `catch` writes the Seq-align scores
+    /// alone (`write_caught_hsp`; `hsp` an `XmlHsp::unaligned`). Each Seq-align's ids are asked
+    /// for it: the other HSPs of the `Hit`, and the `Hit`'s own reads, may find theirs.
     pub fn caught_hsp(&mut self, hsp: &XmlHsp<'_>) -> Result<()> {
         self.inner.caught_hsp(hsp)
     }
@@ -972,7 +971,7 @@ impl<'a> HspSink<'a> {
             return Ok(false);
         }
         for hsp in unaligned {
-            self.hsp(&hsp)?;
+            self.caught_hsp(&hsp)?;
         }
         Ok(true)
     }
@@ -1280,10 +1279,6 @@ impl HspWrite for Xml5Hsps<'_, '_> {
 
     fn hsp(&mut self, hsp: &XmlHsp<'_>) -> Result<()> {
         self.hsps += 1;
-        if self.thrown {
-            write_caught_hsp(&mut *self.hit, self.hsps, hsp, false);
-            return Ok(());
-        }
         let run = self.run;
         let scratch = &mut *self.scratch;
         let counts = count_hsp(

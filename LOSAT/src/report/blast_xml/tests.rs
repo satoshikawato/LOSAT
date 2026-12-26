@@ -727,8 +727,8 @@ fn a_hit_whose_lookup_throws_is_ncbis_catch() {
         .query(&run, &query, &mut out, |sink| {
             sink.hit(&thrown, |hsps| {
                 assert!(!hsps.reads_alignment());
-                hsps.hsp(&XmlHsp::unaligned(351, 139.8134567, 1.145634e-47, 66))?;
-                hsps.hsp(&XmlHsp::unaligned(26, 14.62344, 2.880961, -1))
+                hsps.caught_hsp(&XmlHsp::unaligned(351, 139.8134567, 1.145634e-47, 66))?;
+                hsps.caught_hsp(&XmlHsp::unaligned(26, 14.62344, 2.880961, -1))
             })
         })
         .unwrap();

@@ -1,0 +1,5 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:q1	LN:120
+@PG	ID:0	VN:2.17.0+	CL:/home/kawato/micromamba/bin/blast_formatter -archive in/d75_sra1r.asn -outfmt 17 	PN:blastn
+SRA:-5	0	q1	1	255	140H120M	*	0	0	*	*	AS:i:120	EV:f:7.73771e-63	NM:i:0	PI:f:100.00	BS:f:222.718
+SRA:-5	0	q1	1	255	120H120M160H	*	0	0	*	*	AS:i:117	EV:f:3.60001e-61	NM:i:0	PI:f:99.17	BS:f:217.178

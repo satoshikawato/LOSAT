@@ -910,7 +910,7 @@ fn request(queries: &str, subject: &str, options: &str) -> Request {
         "Blast4-request ::= {{ ident \"x\", body queue-search {{ program \"blastn\", \
          service \"plain\", queries {queries}, subject {subject}{options} }} }}"
     );
-    Request::from_value(value(named::BLAST4_REQUEST, &text))
+    Request::from_value(value(named::BLAST4_REQUEST, &text), true)
         .expect("a search")
         .expect("not an error request")
 }
@@ -922,7 +922,8 @@ fn a_search_request_has_an_ident() {
     let text = "Blast4-request ::= { body queue-search { program \"blastn\", service \"plain\", \
                 queries seq-loc-list { whole local str \"q\" }, subject database \"db\" } }";
     assert_eq!(
-        Request::from_value(value(named::BLAST4_REQUEST, text)).map(|request| request.is_some()),
+        Request::from_value(value(named::BLAST4_REQUEST, text), true)
+            .map(|request| request.is_some()),
         Err(Stop::Unassigned {
             type_name: "Blast4-request",
             member: "ident",
@@ -930,7 +931,7 @@ fn a_search_request_has_an_ident() {
     );
     let error = "Blast4-request ::= { body get-request-info { request-id \"Error\" } }";
     assert!(matches!(
-        Request::from_value(value(named::BLAST4_REQUEST, error)),
+        Request::from_value(value(named::BLAST4_REQUEST, error), true),
         Ok(None)
     ));
 }
@@ -1057,7 +1058,7 @@ fn the_hitlist_size_is_the_last_one_stored() {
             "Blast4-request ::= {{ ident \"x\", body queue-search {{ program \"blastp\", \
              service \"{service}\", queries {locs}, subject {db}{phi} }} }}"
         );
-        Request::from_value(value(named::BLAST4_REQUEST, &text))
+        Request::from_value(value(named::BLAST4_REQUEST, &text), true)
             .expect("a search")
             .expect("not an error request")
     };

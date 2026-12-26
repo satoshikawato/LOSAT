@@ -24,6 +24,7 @@ use crate::seqid::defline_set::{
     alignment_line_id, compare, description_id, replaces_an_id, seq_id_list, tabular_id, Sic,
     TabularId,
 };
+use crate::seqid::mask_handle::{AsRead, IdsPrinted};
 use crate::seqid::model::PatentNumber;
 use crate::seqid::rank::{find_best, text_score};
 use crate::seqid::{label, BlastDefline, DeflineSet, ParsedSeqId};
@@ -6711,10 +6712,21 @@ impl ParsedSubject {
     /// The tabular `sseqid`, `sacc` and `saccver` (`tabular_id` of the subject Bioseq's ids after
     /// `seq_id_list`); `Ok(None)` where `SetSubjectId`'s `GetSeqIdList` throws.
     pub fn tabular_ids(&self, protein: bool) -> Result<Option<[Vec<u8>; 3]>, &'static str> {
+        self.tabular_ids_printed(protein, AsRead)
+    }
+
+    /// `tabular_ids` of the ids as `printed` prints them (`IdsPrinted`: `AsRead` keeps every id;
+    /// blast_formatter's run prints a family under the alternative it gives,
+    /// `PrintedAlternatives`).
+    pub(crate) fn tabular_ids_printed(
+        &self,
+        protein: bool,
+        printed: impl IdsPrinted,
+    ) -> Result<Option<[Vec<u8>; 3]>, &'static str> {
         let Some(word) = self.title_word(protein)? else {
             return Ok(None);
         };
-        let ids = seq_id_list(&self.target().ids, &word);
+        let ids = printed.ids(seq_id_list(&self.target().ids, &word));
         let field = |kind| {
             let mut out = Vec::new();
             tabular_id(&ids, kind, &mut out);
@@ -6788,6 +6800,15 @@ impl ParsedSubject {
     /// the ids of the lines before the first line with an id to replace, which `x_SetSubjectIds`
     /// pushed before it threw (`AllTabularIds::failed`). `Err` as `tabular_ids`'.
     pub fn all_tabular_ids(&self, protein: bool) -> Result<AllTabularIds, &'static str> {
+        self.all_tabular_ids_printed(protein, AsRead)
+    }
+
+    /// `all_tabular_ids` of the ids as `printed` prints them (as `tabular_ids_printed`'s).
+    pub(crate) fn all_tabular_ids_printed(
+        &self,
+        protein: bool,
+        printed: impl IdsPrinted,
+    ) -> Result<AllTabularIds, &'static str> {
         // `GetSeqIdList` replaces the ids of each definition line, so the word is made when any
         // line has an id to replace, not only the target's.
         let replaced = !self.record && self.has_replaced_id();
@@ -6802,7 +6823,7 @@ impl ParsedSubject {
                 .deflines
                 .iter()
                 .take_while(|defline| !replaces_an_id(&defline.ids))
-                .map(|defline| defline_tabular_ids(defline, b""))
+                .map(|defline| defline_tabular_ids(defline, b"", printed))
                 .collect();
             return Ok(AllTabularIds {
                 ids: before,
@@ -6814,7 +6835,7 @@ impl ParsedSubject {
                 .set
                 .deflines
                 .iter()
-                .map(|defline| defline_tabular_ids(defline, &word))
+                .map(|defline| defline_tabular_ids(defline, &word, printed))
                 .collect(),
             failed: false,
         })
@@ -7575,9 +7596,14 @@ pub struct AllTabularIds {
     pub failed: bool,
 }
 
-/// The tabular ids of one definition line after `seq_id_list` with `word`.
-fn defline_tabular_ids(defline: &BlastDefline, word: &[u8]) -> super::tabular::DeflineIds {
-    let ids = seq_id_list(&defline.ids, word);
+/// The tabular ids of one definition line after `seq_id_list` with `word`, as `printed` prints
+/// them (`IdsPrinted`).
+fn defline_tabular_ids(
+    defline: &BlastDefline,
+    word: &[u8],
+    printed: impl IdsPrinted,
+) -> super::tabular::DeflineIds {
+    let ids = printed.ids(seq_id_list(&defline.ids, word));
     let field = |kind| {
         let mut out = Vec::new();
         tabular_id(&ids, kind, &mut out);

@@ -263,7 +263,9 @@ fn next_request_from<I: Input, C: Classes>(
             if messages_null {
                 return Err(Stop::NullElement);
             }
-            Request::from_value(request).and_then(|request| match request {
+            // The kept members are walked for an element stated as `NULL` as they are (`true`);
+            // the discarded ones told it as they were read (`search_null`, `results_null`).
+            Request::from_value(request, true).and_then(|request| match request {
                 Some(_) if search_null || results_null => Err(Stop::NullElement),
                 request => Ok(request),
             })
@@ -359,10 +361,10 @@ impl Archive {
     /// reads of the results. An element stated as `NULL` in a list of the messages, of the
     /// search or of the results of a search is refused where LOSAT would first read that list
     /// (`Stop::NullElement`): the messages before any is posted, the search after the checks of
-    /// its body and `ident`, the results after the request. The messages and the results are
-    /// walked for such an element only when the reader kept one in the object (`null_element`,
-    /// `ObjectStream::null_element_read`). The search keeps what the reader saw of the object's
-    /// Seq-ids (`seq_ids`, `ObjectStream::seq_ids_read`).
+    /// its body and `ident`, the results after the request. The messages, the search and the
+    /// results are walked for such an element only when the reader kept one in the object
+    /// (`null_element`, `ObjectStream::null_element_read`). The search keeps what the
+    /// reader saw of the object's Seq-ids (`seq_ids`, `ObjectStream::seq_ids_read`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1700-1705
     pub(crate) fn from_value(mut value: Value, null_element: bool, seq_ids: SeqIdsRead) -> Archive {
         use member::blast4_archive::{MESSAGES, REQUEST, RESULTS};
@@ -382,7 +384,7 @@ impl Archive {
         let results = value
             .take_member(RESULTS.index())
             .expect("the mandatory results");
-        let search = Request::from_value(request).and_then(|request| match request {
+        let search = Request::from_value(request, null_element).and_then(|request| match request {
             Some(_) if null_element && V::new(RESULTS.ty, &results).holds_null_element() => {
                 Err(Stop::NullElement)
             }

@@ -1901,3 +1901,32 @@ fn the_classes_after_a_pssm_s_object_follow_the_options_and_the_results() {
         );
     }
 }
+
+/// The hits and HSPs of an id that no `-subject` Bioseq holds and that NCBI asks its servers for:
+/// its HSP has no letters, also in the hit of an id that matches it, and a hit of its own `len` 0
+/// (NCBI BLAST+ 2.17.0 without a network; its standard error is its failed connection, so these
+/// are no rows).
+#[test]
+fn an_id_that_no_bioseq_holds_gives_its_hsp_no_letters() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter/");
+    for (name, format) in [
+        ("d75_app1", "15"),
+        ("d75_app1", "16"),
+        ("d75_neg1", "5"),
+        ("d75_neg1", "15"),
+        ("d75_neg1", "16"),
+        ("d75_acc1", "5"),
+        ("d75_acc1", "15"),
+        ("d75_acc1", "16"),
+    ] {
+        let archive = std::fs::read(format!("{dir}in/{name}.asn")).unwrap();
+        let ncbi = std::fs::read(format!("{dir}ncbi/{name}_{format}.out")).unwrap();
+        let (status, out, err) = run_on(&archive, &["-outfmt", format]);
+        assert_eq!((status, err.as_str()), (0, ""), "{name} {format}");
+        assert_eq!(
+            String::from_utf8_lossy(&out),
+            String::from_utf8_lossy(&crate::wording::losat_output_bytes(&ncbi)),
+            "{name} {format}"
+        );
+    }
+}

@@ -6,6 +6,7 @@ use super::*;
 use crate::algorithm::common::database::StoredTitle;
 use crate::blast_formatter::tabular::LoaderRun;
 use crate::report::serial::seqalign::Strand;
+use crate::seqid::id_scope::ScopeIndex;
 use crate::seqid::model::ObjectId;
 
 /// The refusal of a Bioseq declaring 4294967295 letters, as the run reports it.
@@ -86,7 +87,13 @@ fn a_subject_reference_of_2_32_letters_or_more_writes_its_true_length() {
     let mut subjects = Subjects::default();
     subjects.sources.push(database_subject());
     subjects.facts.push((true, (1 << 32) + 5));
-    let scope = ScopeBioseqs::new(&[], &[], &LoaderRun::default(), false);
+    let scope = ScopeBioseqs::new(
+        &[],
+        &[],
+        ScopeIndex::default(),
+        &LoaderRun::default(),
+        false,
+    );
     let id = ParsedSeqId::Local(ObjectId::Str(b"big".to_vec()));
     let query_id = ParsedSeqId::Local(ObjectId::Str(b"Query_1".to_vec()));
     let dense_seg = PairDenseg::new(&[0, 100], [120], [Strand::Plus, Strand::Plus], [1, 1]);

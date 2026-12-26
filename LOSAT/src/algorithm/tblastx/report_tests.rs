@@ -198,6 +198,7 @@ fn engine_counts_read_the_hard_masked_letters() {
     let lengths = [subject.len() as u32];
     let subjects = SubjectLetters::Database {
         lengths: &lengths,
+        own_lengths: &[],
         stores: &stores,
         bioseqs: &[],
     };

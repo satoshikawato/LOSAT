@@ -6221,6 +6221,7 @@ impl BatchReports<'_> {
                     reported_subjects.records.as_slice(),
                     report::SubjectLetters::Database {
                         lengths: &reported_subjects.lengths,
+                        own_lengths: &reported_subjects.own_lengths,
                         stores: &reported_subjects.stores,
                         bioseqs: &reported_subjects.bioseqs,
                     },

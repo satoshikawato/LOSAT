@@ -1998,11 +1998,11 @@ pub(super) fn records(
 /// hold it) end the search at once. A format that the search takes before the one that failed so,
 /// and that it was writing without an error, is not searched again, so an error that it would
 /// alone meet only later (in a later query batch, for example) does not come before that format's
-/// (`PD-LOSAT-DATABASE-SEARCH #2285`). In rare cases a format is written, and fails no call,
-/// where its command line stops at a database lookup or a damaged taxonomy database
-/// (`PD-LOSAT-NCBI-DEFECTS #2285`, "What stays"). A `-outfmt` value that the command line rejects,
-/// and a call without formats, fail before any search (`Error::Argv`). [`run_collect_written`]
-/// gives, with the error, what the call wrote before it.
+/// (`PD-LOSAT-DATABASE-SEARCH #2285`). In rare cases a format of a call of several is written, and
+/// fails no call, where its command line stops, or with other bytes than its command line's
+/// (`PD-LOSAT-NCBI-DEFECTS #2285`, "What stays"); that format's command line is sure. A `-outfmt`
+/// value that the command line rejects, and a call without formats, fail before any search
+/// (`Error::Argv`). [`run_collect_written`] gives, with the error, what the call wrote before it.
 pub fn run_collect(
     search: &Search,
     inputs: Inputs<'_>,

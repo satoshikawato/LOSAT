@@ -1700,6 +1700,67 @@ fn a_blastp_call_of_several_formats_decides_a_find_as_each_format_alone() {
     assert_eq!(error.to_string(), refusal.to_string(), "qid [6, 0, 7]");
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1606-1626
+/// TBLASTX over two assemblies that hold one id (`contig_1`, 600 letters and 750 or 752, with the
+/// match on either strand): the reports that look the second one up show the first one's record,
+/// whose length NCBI's minus frames are numbered by there, and the Seq-aligns (outfmt 8, 9, 11 and
+/// 12), which look nothing up, keep the second one's own length. Each format of a call of both
+/// kinds, in either order, writes its command line's bytes (until 2026-12-27 the Seq-aligns of
+/// such a call took the first one's length: `from 0, to 299` for `from 150, to 449`).
+#[test]
+fn a_tblastx_call_places_the_seq_aligns_of_a_shared_id_by_the_subjects_own_length() {
+    for names in [
+        ["nctg_a", "nctg_g"],
+        ["nctg_g", "nctg_a"],
+        ["nctg_m", "nctg_mg"],
+    ] {
+        let db = names
+            .map(|name| engine_tests(&format!("db_search/ids/{name}")))
+            .join(" ");
+        let query = engine_tests("db_search/ids/nctg_q.fna");
+        let options = ["-evalue", "1e-5"];
+        let search = validate(Program::Tblastx, &options).unwrap();
+        let (records, _) = read_inputs(&search, &std::fs::read(&query).unwrap(), b"").unwrap();
+        let inputs = Inputs::database(&records, &db).named(&query, "ignored");
+        let cli = |outfmt: &str| {
+            let output = command(env!("CARGO_BIN_EXE_losat"))
+                .args(["tblastx", "-query", &query, "-db", &db, "-outfmt", outfmt])
+                .args(options)
+                .output()
+                .expect("run the command line");
+            assert!(output.status.success(), "{names:?} -outfmt {outfmt}");
+            output.stdout
+        };
+        let alone: std::collections::BTreeMap<&str, Vec<u8>> =
+            ["0", "5", "6", "7", "8", "9", "11", "12"]
+                .map(|outfmt| (outfmt, cli(outfmt)))
+                .into();
+        for formats in [
+            ["11", "6"],
+            ["6", "11"],
+            ["8", "6"],
+            ["6", "8"],
+            ["5", "11"],
+            ["7", "11"],
+            ["9", "6"],
+            ["12", "5"],
+            ["0", "8"],
+            ["11", "0"],
+        ] {
+            let outcome = run_collect(&search, inputs, &formats)
+                .unwrap_or_else(|error| panic!("{names:?} {formats:?}: {error}"));
+            for (report, outfmt) in outcome.reports.iter().zip(formats) {
+                assert!(
+                    report.bytes == alone[outfmt],
+                    "{names:?} {formats:?}: -outfmt {outfmt}\n--- api\n{}\n--- cli\n{}",
+                    String::from_utf8_lossy(&report.bytes),
+                    String::from_utf8_lossy(&alone[outfmt])
+                );
+            }
+        }
+    }
+}
+
 /// Line RG-XT item X7-2h step 4: BLASTN's and TBLASTX's calls of several formats decide a
 /// database record found as a query (by its own id, `lcl|kco1`, or weakly, `pir||KCPIR7`) format
 /// by format (`query_bioseq::per_format`), as the call of each format alone does: each format of

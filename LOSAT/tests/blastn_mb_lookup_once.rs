@@ -26,9 +26,10 @@
 //! (12,290 where it starts inside a page); `LOSAT_X_MB24=0` gives the 4-byte table.
 //!
 //! The round's advice (`prefault_advised=`, the 2 MiB regions advised against huge pages) goes to
-//! the fresh table of the batch loop's last build only: a query of 300 kb of one 60 bp unit writes
-//! far fewer than half of the pages of every region, so its table is advised when it is the only
-//! batch, and is not when a second batch may take the table (`LOSAT_X_MBLUTKEEP`). The count is of
+//! every fresh table: a query of 300 kb of one 60 bp unit writes far fewer than half of the pages of
+//! every region, so its table is advised, whether or not another batch follows. The batch loop's
+//! keep (`LOSAT_X_MBLUTKEEP`) then gives that table to a later build of fewer cells and frees it for
+//! a build of as many, whose fresh table gets the round (`[TIMING] x_mb_lut_keep`). The count is of
 //! the regions LOSAT asks for, whatever the host's huge page mode, and 0 where the allocator is not
 //! 64-bit glibc's.
 //!
@@ -218,20 +219,25 @@ fn megablast_prefaults_the_pages_the_fill_writes() {
     );
 }
 
-// The advice of the prefault round and the batch loop (`BatchStage::x_last_tables` in `run.rs`,
-// `Kept` in `lookup.rs`): 5,000 copies of one 60 bp unit and then 300 letters of LC738868 (one
-// alignment, so the reports are not empty). The unit has at most 120 distinct words on both strands
-// and the 300 letters 578, so they mark some 700 of the 12,289 pages of the 4^12 table (1,396 at
-// most), scattered over its 24 regions or more, about 30 a region where half is 256. One record:
-// the table is the loop's last, and its regions are advised. Two records in two batches
-// (`BATCH_SIZE=4000`; a batch holds whole records): the first build's table may be taken by the
-// second, so it is not advised, and the second build takes it and runs no round. With
-// `LOSAT_X_MBLUTKEEP=0` no build takes another's table: both are advised.
+// The advice of the prefault round and the batch loop's keep (`Kept::serves` in
+// `x_mb_lut_keep.rs`). The records: `repeat`, 5,000 copies of one 60 bp unit and then 300 letters of
+// LC738868 (one alignment, so the reports are not empty): the unit has at most 120 distinct words on
+// both strands and the 300 letters 578, so they mark some 700 of the 12,289 pages of the 4^12 table
+// (1,396 at most), scattered over its 24 regions or more, about 30 a region where half is 256, and
+// its regions are advised; `genome`, LC738868, which writes nearly every page of a table of 4^12
+// cells, so none is advised; `piece`, 100 kb of LC738869, a table of 4^11 cells. Each record is a
+// batch of its own (`BATCH_SIZE=4000`; a batch holds whole records). The repeat's table is advised
+// alone and before another batch; the piece's build takes it, and the genome's, of as many cells,
+// finds it freed (also after the piece gave it back) and runs the round on a fresh one; the genome's
+// table, not advised, serves the repeat's build. Without the advice (`LOSAT_X_MBLUTPREFAULT=0`, or
+// another allocator than 64-bit glibc's) every build after the first is on the kept table, and with
+// `LOSAT_X_MBLUTKEEP=0` none is. The report is the same with the round and without it.
 #[test]
-fn megablast_advises_the_last_builds_table_only() {
+fn megablast_advises_every_fresh_table_and_frees_an_advised_one_for_a_full_build() {
     const UNIT: &str = "GATTCAGCCATGCTAACGTGGACTTACGCATAGGTCCTGAATCGCTGTACCAAGTGCTCG";
     const BATCH: (&str, &str) = ("BATCH_SIZE", "4000");
     const KEEP_OFF: (&str, &str) = ("LOSAT_X_MBLUTKEEP", "0");
+    const KEEP: &str = "[TIMING] x_mb_lut_keep: ";
     // `utils::x_mapped::X_MAPPED_ALLOCATOR`.
     let mapped = cfg!(all(
         target_os = "linux",
@@ -239,46 +245,67 @@ fn megablast_advises_the_last_builds_table_only() {
         target_pointer_width = "64"
     ));
     let subject = "LC738868.fasta";
-    let genome: String = std::fs::read_to_string(fasta(subject))
-        .expect("read LC738868")
-        .lines()
-        .filter(|line| !line.starts_with('>'))
-        .collect();
-    let letters = UNIT.repeat(5_000) + &genome[150_000..150_300];
-    let write = |records: usize| {
+    let letters = |name: &str| -> String {
+        std::fs::read_to_string(fasta(name))
+            .expect("read a genome")
+            .lines()
+            .filter(|line| !line.starts_with('>'))
+            .collect()
+    };
+    let genome = letters(subject);
+    let repeat = UNIT.repeat(5_000) + &genome[150_000..150_300];
+    let piece = letters("LC738869.fasta")[..100_000].to_string();
+    let (repeat, genome, piece) = (repeat.as_str(), genome.as_str(), piece.as_str());
+    // The records, the variables, the fresh tables where the round advises, and whether it advises
+    // the repeat's.
+    for (records, switches, fresh, advised) in [
+        (&[repeat][..], &[][..], 1u64, true),
+        (&[repeat][..], &[BATCH][..], 1, true),
+        (&[repeat, piece][..], &[BATCH][..], 1, true),
+        (&[repeat, genome][..], &[BATCH][..], 2, true),
+        (&[repeat, piece, genome][..], &[BATCH][..], 2, true),
+        (&[genome, repeat][..], &[BATCH][..], 1, false),
+        (&[repeat, genome][..], &[BATCH, KEEP_OFF][..], 2, true),
+    ] {
+        let builds = records.len() as u64;
+        let keeps = !switches.contains(&KEEP_OFF);
+        let what = format!("{builds} records {switches:?} fresh {fresh}");
         let file = TempFile::new("blastn_mb_lookup_once_repeat", "query.fasta");
-        let text: String = (0..records)
-            .map(|i| format!(">repeat{i}\n{letters}\n"))
+        let text: String = (records.iter().enumerate())
+            .map(|(i, letters)| format!(">record{i}\n{letters}\n"))
             .collect();
         std::fs::write(&*file, text).expect("write the query");
-        file
-    };
-    let (one, two) = (write(1), write(2));
-    // The query file, the variables, the fills, the rounds and whether tables are advised.
-    for (query, switches, fills, rounds, advised) in [
-        (&one, &[][..], 1u64, 1u64, true),
-        (&one, &[BATCH][..], 1, 1, true),
-        (&two, &[BATCH][..], 2, 1, false),
-        (&two, &[BATCH, KEEP_OFF][..], 2, 2, true),
-    ] {
-        let query = query.to_str().expect("a UTF-8 path");
-        let off = [switches, &[PREFAULT_OFF]].concat();
-        let (reference, _, _log) = blastn("megablast", query, subject, 4, &off);
-        assert!(!reference.is_empty(), "{switches:?}: no hits");
+        let query = file.to_str().expect("a UTF-8 path");
+        // The builds, all by the read-once fill, and of them the fresh ones.
+        let check_tables = |stderr: &str, fresh: u64| {
+            assert_eq!(field(stderr, ONCE, "fills="), builds, "{what}: {stderr}");
+            if keeps {
+                assert_eq!(field(stderr, KEEP, "fresh="), fresh, "{what}: {stderr}");
+                let kept = field(stderr, KEEP, "kept=");
+                assert_eq!(kept, builds - fresh, "{what}: {stderr}");
+            } else {
+                assert!(!stderr.contains(KEEP), "{what}: {stderr}");
+            }
+        };
+        let unadvised = if keeps { 1 } else { builds };
+        let off = [switches, &[PREFAULT_OFF, TIMING]].concat();
+        let (reference, stderr, _log) = blastn("megablast", query, subject, 4, &off);
+        assert!(!reference.is_empty(), "{what}: no hits");
+        check_tables(&stderr, unadvised);
         let timed = [switches, &[TIMING]].concat();
         let (report, stderr, _log) = blastn("megablast", query, subject, 4, &timed);
-        assert!(report == reference, "{switches:?}: the report differs");
-        assert_eq!(field(&stderr, ONCE, "fills="), fills, "{stderr}");
-        assert_eq!(field(&stderr, ONCE, "prefault_rounds="), rounds, "{stderr}");
+        assert!(report == reference, "{what}: the report differs");
+        let fresh = if mapped { fresh } else { unadvised };
+        check_tables(&stderr, fresh);
+        // The round runs on every fresh table (each of 4^12 cells) and on no kept one.
+        let rounds = field(&stderr, ONCE, "prefault_rounds=");
+        assert_eq!(rounds, fresh, "{what}: {stderr}");
         let regions = field(&stderr, ONCE, "prefault_advised=");
         if advised && mapped {
             // At most the regions a table of 12,290 pages reaches into.
-            assert!(
-                regions > 0 && regions <= 26 * rounds,
-                "{switches:?}: {stderr}"
-            );
+            assert!(regions > 0 && regions <= 26, "{what}: {stderr}");
         } else {
-            assert_eq!(regions, 0, "{switches:?}: {stderr}");
+            assert_eq!(regions, 0, "{what}: {stderr}");
         }
     }
 }

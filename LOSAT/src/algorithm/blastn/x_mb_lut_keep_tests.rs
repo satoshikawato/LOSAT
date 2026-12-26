@@ -10,7 +10,16 @@ use super::*;
 /// The kept table's length and the number of its first elements that may be dirty.
 fn kept(keep: &Keep) -> Option<(usize, usize)> {
     let kept = keep.kept.lock().unwrap();
-    kept.as_ref().map(|kept| (kept.table.len(), kept.dirty))
+    kept.as_ref()
+        .map(|kept| (kept.table.len(), kept.pages.dirty))
+}
+
+/// The pages of a table whose first `dirty` elements may hold values, none of them advised.
+fn dirty(dirty: usize) -> Pages {
+    Pages {
+        dirty,
+        advised: false,
+    }
 }
 
 /// EXPERIMENT (LOSAT_X_CSRQSKEEP): the capacity of the kept `qs` (0 when none is kept).
@@ -44,16 +53,17 @@ fn assert_same(
 #[test]
 fn the_keep_holds_the_longest_table_and_gives_it_out_zeroed() {
     let keep = Keep::default();
-    let (table, from_keep, dirty) = keep.take(8, false);
-    assert_eq!((from_keep, dirty), (false, 8));
+    let (table, from_keep, pages) = keep.take(8, false);
+    assert_eq!((from_keep, pages), (false, dirty(8)));
     assert_eq!(table, vec![0; 8]);
-    keep.give_back(vec![7; 8], 8);
-    keep.give_back(vec![5; 4], 4);
+    keep.give_back(vec![7; 8], dirty(8));
+    keep.give_back(vec![5; 4], dirty(4));
     assert_eq!(kept(&keep), Some((8, 8)), "a shorter table is freed");
-    let (mut table, from_keep, dirty) = keep.take(4, false);
+    let (mut table, from_keep, pages) = keep.take(4, false);
     assert!(from_keep, "a shorter build takes the kept table");
     assert_eq!(
-        dirty, 8,
+        pages,
+        dirty(8),
         "the written elements past the build's cells stay counted"
     );
     assert_eq!(
@@ -63,22 +73,22 @@ fn the_keep_holds_the_longest_table_and_gives_it_out_zeroed() {
     );
     assert_eq!(kept(&keep), None);
     table[..2].fill(3);
-    keep.give_back(table, dirty);
+    keep.give_back(table, pages);
     assert_eq!(kept(&keep), Some((8, 8)));
-    let (table, from_keep, dirty) = keep.take(8, false);
-    assert_eq!((from_keep, dirty), (true, 8));
+    let (table, from_keep, pages) = keep.take(8, false);
+    assert_eq!((from_keep, pages), (true, dirty(8)));
     assert_eq!(table, vec![0; 8]);
-    keep.give_back(table, 4);
+    keep.give_back(table, dirty(4));
     assert_eq!(kept(&keep), Some((8, 4)));
-    let (table, from_keep, dirty) = keep.take(2, false);
-    assert_eq!((from_keep, dirty), (true, 4));
-    keep.give_back(table, dirty);
+    let (table, from_keep, pages) = keep.take(2, false);
+    assert_eq!((from_keep, pages), (true, dirty(4)));
+    keep.give_back(table, pages);
     let (table, from_keep, _) = keep.take(16, false);
     assert!(!from_keep, "a longer build allocates");
     assert_eq!(table, vec![0; 16]);
     assert!(table.capacity() >= 18, "room for a CSR's offsets");
     assert_eq!(kept(&keep), None, "the shorter kept table is freed first");
-    keep.give_back(vec![9; 1 << 20], 1 << 20);
+    keep.give_back(vec![9; 1 << 20], dirty(1 << 20));
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -88,8 +98,8 @@ fn the_keep_holds_the_longest_table_and_gives_it_out_zeroed() {
             .num_threads(4)
             .build()
             .unwrap();
-        let (table, from_keep, dirty) = pool.install(|| keep.take(1 << 12, true));
-        assert_eq!((from_keep, dirty), (true, 1 << 20));
+        let (table, from_keep, pages) = pool.install(|| keep.take(1 << 12, true));
+        assert_eq!((from_keep, pages), (true, dirty(1 << 20)));
         assert!(
             table[..1 << 12].iter().all(|&cell| cell == 0),
             "zeroed on the pool"
@@ -107,16 +117,16 @@ fn the_keep_holds_the_longest_table_and_gives_it_out_zeroed() {
 fn a_release_frees_the_kept_table() {
     let keep = Keep::default();
     assert!(!keep.release(), "nothing kept");
-    let (table, from_keep, dirty) = keep.take(8, false);
+    let (table, from_keep, pages) = keep.take(8, false);
     assert!(!from_keep);
-    keep.give_back(table, dirty);
+    keep.give_back(table, pages);
     assert_eq!(kept(&keep), Some((8, 8)));
     assert!(keep.release(), "the kept table is freed");
     assert_eq!(kept(&keep), None);
-    let (table, from_keep, dirty) = keep.take(8, false);
+    let (table, from_keep, pages) = keep.take(8, false);
     assert_eq!(
-        (from_keep, dirty),
-        (false, 8),
+        (from_keep, pages),
+        (false, dirty(8)),
         "a fresh table after a release"
     );
     assert_eq!(table, vec![0; 8]);
@@ -135,33 +145,93 @@ fn a_csr_build_takes_the_kept_table_where_it_has_room() {
     assert_eq!(keep.take_buffer(4).1, 0, "nothing kept");
     let table = vec![3u32, 3, 3, 3, 3, 0, 0, 0];
     let ptr = table.as_ptr();
-    keep.give_back(table, 5);
-    let (table, length, dirty) = keep.take_buffer(8);
+    keep.give_back(table, dirty(5));
+    let (table, length, pages) = keep.take_buffer(8);
     assert_eq!(
-        (table.as_ptr(), length, dirty),
-        (ptr, 8, 5),
+        (table.as_ptr(), length, pages),
+        (ptr, 8, dirty(5)),
         "room for the build: the kept table"
     );
     let mut offsets = super::super::x_dc_csr::x_offsets_buffer(table, 4);
     assert_eq!(offsets.as_ptr(), ptr, "the kept allocation");
     offsets.extend([1, 2, 0, 4]);
-    keep.give_back_buffer(offsets, length, dirty);
+    keep.give_back_buffer(offsets, length, pages);
     assert_eq!(kept(&keep), Some((8, 5)), "given back at its length");
-    let (table, length, dirty) = keep.take_buffer(8);
+    let (table, length, pages) = keep.take_buffer(8);
     assert_eq!(
         table,
         [1, 2, 0, 4, 3, 0, 0, 0],
         "the build's elements, then the kept ones"
     );
-    keep.give_back_buffer(table, length, dirty);
+    keep.give_back_buffer(table, length, pages);
     assert_eq!(kept(&keep), Some((8, 8)), "given back");
-    let (table, length, dirty) = keep.take_buffer(9);
+    let (table, length, pages) = keep.take_buffer(9);
     assert_eq!(
-        (table.capacity(), length, dirty),
-        (0, 0, 0),
+        (table.capacity(), length, pages),
+        (0, 0, dirty(0)),
         "less room: an empty vector"
     );
     assert_eq!(kept(&keep), None, "the kept table is freed first");
+}
+
+// A table whose prefault round advised a region (`Pages::advised`) goes to a build of fewer cells
+// only, which gives it back advised; a build of as many cells (or of a CSR whose `offsets` need as
+// many elements) finds it freed and allocates its own, not advised, with nothing kept beside it. A
+// table not advised serves both (the tests above).
+#[test]
+fn an_advised_table_serves_smaller_builds_only() {
+    let advised = |dirty| Pages {
+        dirty,
+        advised: true,
+    };
+    let keep = Keep::default();
+    keep.give_back(vec![7; 8], advised(8));
+    let (table, from_keep, pages) = keep.take(8, false);
+    assert_eq!((from_keep, pages), (false, dirty(8)), "as many cells");
+    assert_eq!(table, vec![0; 8]);
+    assert_eq!(kept(&keep), None, "the advised table is freed first");
+
+    keep.give_back(vec![7; 8], advised(8));
+    let (table, from_keep, pages) = keep.take(4, false);
+    assert_eq!((from_keep, pages), (true, advised(8)), "fewer cells");
+    assert_eq!(table, [0, 0, 0, 0, 7, 7, 7, 7]);
+    keep.give_back(table, pages);
+    let (table, from_keep, pages) = keep.take(8, false);
+    assert_eq!(
+        (from_keep, pages),
+        (false, dirty(8)),
+        "still advised when given back"
+    );
+    assert_eq!(table, vec![0; 8]);
+    assert_eq!(kept(&keep), None);
+
+    // With room for the two elements more of a CSR's `offsets`, as `take` allocates it.
+    let with_room = || {
+        let mut table = vec![7u32; 10];
+        table.truncate(8);
+        table
+    };
+    for len in [8, 9, 10] {
+        keep.give_back(with_room(), dirty(8));
+        assert_eq!(keep.take_buffer(len).1, 8, "not advised, {len} elements");
+        keep.give_back(with_room(), advised(8));
+        let (table, length, pages) = keep.take_buffer(len);
+        assert_eq!(
+            (table.capacity(), length, pages),
+            (0, 0, dirty(0)),
+            "advised, {len} elements"
+        );
+        assert_eq!(kept(&keep), None, "the advised table is freed first");
+    }
+    keep.give_back(with_room(), advised(3));
+    let (table, length, pages) = keep.take_buffer(6);
+    assert_eq!((length, pages), (8, advised(3)), "a smaller CSR");
+    let mut offsets = super::super::x_dc_csr::x_offsets_buffer(table, 6);
+    offsets.extend([1; 6]);
+    keep.give_back_buffer(offsets, length, pages);
+    assert_eq!(kept(&keep), Some((8, 6)), "given back");
+    assert_eq!(keep.take_buffer(8).1, 0, "still advised when given back");
+    assert_eq!(kept(&keep), None);
 }
 
 // EXPERIMENT (LOSAT_X_CSRQSKEEP): the keep holds the given-back `qs` with the most room (one with
@@ -216,7 +286,7 @@ fn a_kept_qs_goes_to_a_build_it_has_room_for() {
 #[test]
 fn a_release_frees_the_table_and_leaves_the_qs_to_the_close() {
     let keep = Keep::default();
-    keep.give_back(vec![1; 8], 8);
+    keep.give_back(vec![1; 8], dirty(8));
     let mut qs = vec![2u32; 64];
     keep.give_back_qs_when(&mut qs, true);
     assert_eq!((kept(&keep), kept_qs(&keep)), (Some((8, 8)), 64));
@@ -239,7 +309,7 @@ fn a_release_frees_the_table_and_leaves_the_qs_to_the_close() {
 #[test]
 fn a_closed_keep_frees_its_qs_and_takes_none_back() {
     let keep = Keep::default();
-    keep.give_back(vec![1; 8], 8);
+    keep.give_back(vec![1; 8], dirty(8));
     let mut qs = vec![2u32; 64];
     keep.give_back_qs_when(&mut qs, true);
     keep.close_qs_when(true);
@@ -322,10 +392,11 @@ fn chains_after_a_csr_of_4_12_cells_are_the_fresh_build() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1262
 // Random queries (ambiguity codes, masks, both cell orders) of tables of 4^4 to 4^12 cells in
 // a row through one keep, one after another and on pools of 2 and 5 threads (the pool fill
-// with the `resident` flag; these queries are too short for the prefault round, which the
-// whole-search tests cover): every build equals the same build on a fresh table, every build
-// of no more cells than the kept table takes it (filled by earlier builds), and the elements
-// past the start that builds wrote stay 0. With LOSAT_X_MB24 the newest-first tables of 4^12
+// with the `resident` flag): every build equals the same build on a fresh table, every build of no
+// more cells than the kept table takes it (filled by earlier builds), except a build of as many
+// cells as a table whose prefault round advised a region (a pool's fresh table of 4^12 cells where
+// `advice_reaches`: these queries write few of its pages), which is freed for a fresh one, and the
+// elements past the start that builds wrote stay 0. With LOSAT_X_MB24 the newest-first tables of 4^12
 // cells take the words of their 3-byte heads, fewer than 4^12. With LOSAT_X_BNCSRPACK a
 // newest-first table of 4^8 to 4^11 cells is CSR at any size, so those tables are built in
 // reading order here, which keeps their chains (the switch off builds them newest first too).
@@ -344,7 +415,7 @@ fn builds_on_a_kept_table_are_the_fresh_builds() {
             .unwrap();
         pool.install(|| {
             let keep = Arc::new(Keep::default());
-            let (mut reused, mut reused_dirty) = (0, 0);
+            let (mut reused, mut refused, mut reused_dirty) = (0, 0, 0);
             for case in 0..LUTS.len() * 2 {
                 let (queries, offsets, masks, word_length, _) = random_case(&mut rng);
                 let lut = LUTS[case % LUTS.len()];
@@ -379,13 +450,15 @@ fn builds_on_a_kept_table_are_the_fresh_builds() {
                 };
                 let before = keep.kept.lock().unwrap().as_ref().map(|kept| {
                     assert!(
-                        kept.table[kept.dirty..].iter().all(|&cell| cell == 0),
+                        kept.table[kept.pages.dirty..].iter().all(|&cell| cell == 0),
                         "case {case}: an element past the dirty cells is not 0"
                     );
                     (
                         kept.table.len(),
-                        kept.dirty,
-                        kept.table[..kept.dirty.min(cells)].iter().any(|&c| c != 0),
+                        kept.pages,
+                        kept.table[..kept.pages.dirty.min(cells)]
+                            .iter()
+                            .any(|&c| c != 0),
                     )
                 });
                 let built = build_mb_lookup(
@@ -402,12 +475,16 @@ fn builds_on_a_kept_table_are_the_fresh_builds() {
                     None,
                 );
                 let dirty = match before {
-                    Some((len, dirty, written)) if len >= cells => {
+                    Some((len, pages, written)) if len >= cells => {
                         assert_eq!(kept(&keep), None, "case {case}: the kept table taken");
                         assert_eq!(built.x_table().len(), len, "case {case}");
-                        reused += 1;
+                        if pages.advised && len == cells {
+                            refused += 1;
+                        } else {
+                            reused += 1;
+                        }
                         reused_dirty += usize::from(written);
-                        dirty.max(cells)
+                        pages.dirty.max(cells)
                     }
                     _ => {
                         assert_eq!(built.x_table().len(), cells, "case {case}: fresh");
@@ -428,12 +505,15 @@ fn builds_on_a_kept_table_are_the_fresh_builds() {
             // Every build but the first (4^11) and the first 4^12, which is longer than the
             // kept table: 14 of 16. With LOSAT_X_MB24 the first 4^12 (case 5) is a 3-byte
             // table, shorter than a 4-byte one, so the next 4^12 (case 7, ascending: 4-byte)
-            // is longer than the kept table too: 13.
+            // is longer than the kept table too: 13. An advised table of as many cells is freed
+            // for a fresh one of its length instead (`refused`), on a pool only.
             let expected = if x_mb_narrow::on() { 13 } else { 14 };
             assert_eq!(
-                reused, expected,
-                "threads {threads}: builds on a kept table"
+                reused + refused,
+                expected,
+                "threads {threads}: builds no longer than the kept table"
             );
+            assert!(threads > 1 || refused == 0, "one thread runs no round");
             assert!(
                 reused_dirty >= 7,
                 "threads {threads}: {reused_dirty} filled tables kept"

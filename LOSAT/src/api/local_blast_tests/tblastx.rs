@@ -962,6 +962,58 @@ fn a_web_call_whose_formats_all_failed_alone_ends_the_run() {
     super::support::assert_all_failed_web_call_ends_run("tblastx", (b'N', 10_002));
 }
 
+// TBLASTX: a call whose format fails alone at the load that ends NCBI's run in the reports of the
+// batches before a refused batch (`BatchReports::write_before_refusal` of the one call after the
+// loop, `report_stream::Writes::Whole`) ends there, as the format's run alone, not with the later
+// batch's refusal (`assert_failed_alone_as_alone`; line RG-XT item X7-2h-U12, review RVU12C N9).
+// The cell `tblastx mz.fna` of `tests/run_end_batch_refusals.rs` (NCBI BLAST+ 2.17.0's rows and
+// error, exit status 2): `BATCH_SIZE=1` and `PRE_FETCH_SEQS_LIMIT=0`, `-outfmt "6 qseqid slen"`,
+// queries mix2_u, ENST00000320868.9 and z1's `qz` on `multidb/na multidb/nnp tchar/tc_v5z_n`; the
+// second query's report loads `na`'s subject, whose lookup walks `nnp` (no accession table) and
+// throws, so z1's batch, which LOSAT refuses, is never reached. The call returned z1's refusal.
+#[test]
+fn a_format_that_fails_alone_where_the_run_ends_before_a_refused_batch_ends_the_call_there() {
+    let test =
+        "a_format_that_fails_alone_where_the_run_ends_before_a_refused_batch_ends_the_call_there";
+    let vars = [("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "0")];
+    if !super::lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let mut text = std::fs::read_to_string(fixtures.join("multidb/mix2_q.fna")).expect("mix2_q");
+    let qv5z = std::fs::read_to_string(fixtures.join("tchar/tc_qv5z.fna")).expect("tc_qv5z");
+    text.push_str(&qv5z[qv5z.find(">qz ").expect("z1's query")..]);
+    let file = TempFasta(super::support::temp_path("run_end_refused_batch.fna"));
+    std::fs::write(&file.0, text).expect("the query file");
+    let query = file.0.display().to_string();
+    let database = ["multidb/na", "multidb/nnp", "tchar/tc_v5z_n"]
+        .map(|name| fixtures.join(name).display().to_string())
+        .join(" ");
+    let argv = [
+        "losat",
+        "tblastx",
+        "-query",
+        query.as_str(),
+        "-db",
+        database.as_str(),
+        "-num_threads",
+        "1",
+        "-evalue",
+        "1e-10",
+        "-max_hsps",
+        "1",
+    ];
+    let outfmt = "6 qseqid slen";
+    let alone = super::support::search_refusing(&argv, &[(outfmt, false)])
+        .0
+        .expect_err("the run alone ends at the load");
+    assert!(
+        alone.contains("DB contains no accession info."),
+        "the run alone: {alone}"
+    );
+    super::support::assert_failed_alone_as_alone(&argv, outfmt, &[]);
+}
+
 // TBLASTX under `-subject_loc 13-300`: `-subject`'s record `gb|KCW91004|`, which NCBI's scope finds
 // weakly as the query `gb|KCW91004.1|`, keeps its Seq-align at the searched coordinates (the
 // remap's mapper names the query on that row, `seqid::relation::subject_remap_kept`), so its rows

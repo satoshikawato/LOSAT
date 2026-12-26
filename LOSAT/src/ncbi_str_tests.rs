@@ -498,6 +498,32 @@ fn parse_escapes_reads_ncbis_escapes() {
     assert!(parse_escapes(b"\\x100000000").is_err());
 }
 
+/// `parse_escapes_borrowed` is `parse_escapes`, borrowing the string where it holds no backslash.
+#[test]
+fn parse_escapes_borrowed_borrows_a_string_without_a_backslash() {
+    for text in [
+        &b""[..],
+        b">sn1 a->b x",
+        b"a\"b?? 'c'\x01\xff",
+        b"a\\tb",
+        b"\\101",
+        b"a\\",
+        b"\\x",
+    ] {
+        let read = parse_escapes_borrowed(text);
+        assert_eq!(
+            read.clone().map(Cow::into_owned),
+            parse_escapes(text),
+            "{text:?}"
+        );
+        assert_eq!(
+            matches!(read, Ok(Cow::Borrowed(_))),
+            !text.contains(&b'\\'),
+            "{text:?}"
+        );
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp:3145-3180 (cited at
 // `truncate_spaces`).
 #[test]

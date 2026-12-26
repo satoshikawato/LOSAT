@@ -5585,36 +5585,7 @@ fn open_search_database(
         }
         None => None,
     };
-    // psiblast `-phi_pattern`: what psiblast sets in the options handle after each batch
-    // (`phi_hooks::note_handle_sets`), with `-db` and with `-subject`.
-    if let (Some(_), Some(handle)) = (
-        resolved.phi.as_deref(),
-        args.archive
-            .as_ref()
-            .map(crate::report::archive::ArchiveHandle::options)
-            .or_else(|| args.strategy.as_ref().map(|strategy| strategy.options())),
-    ) {
-        phi_hooks::note_handle_sets(handle)?;
-    }
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:196-205
-    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:297-326
-    // deltablast: a PSSM search resets composition-based statistics 2 and 3 to 1 in the shared
-    // options handle (`delta_hooks::note_handle_sets`), with `-db` and with `-subject`.
-    if let (Some(_), Some(handle)) = (
-        resolved.delta.as_deref(),
-        args.archive
-            .as_ref()
-            .map(crate::report::archive::ArchiveHandle::options)
-            .or_else(|| args.strategy.as_ref().map(|strategy| strategy.options())),
-    ) {
-        if matches!(
-            resolved.comp_based_stats.mode,
-            BlastpCompositionMode::CompositionMatrixAdjust
-                | BlastpCompositionMode::ForceFullMatrixAdjust
-        ) {
-            delta_hooks::note_handle_sets(handle)?;
-        }
-    }
+    note_program_handle_sets(args, resolved)?;
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-133
     // A custom tabular field list that looks every taxid up (the plural names of the taxonomy
     // database, the organism report) asks whether `taxdb.bti` is on the search path: the plural
@@ -5648,6 +5619,41 @@ fn open_search_database(
         }
     }
     Ok(database)
+}
+
+/// What psiblast's PHI-BLAST and deltablast set in the options handle that the BLAST archive's
+/// and the search strategy's requests hold, with `-db` and with `-subject`: the command line's
+/// search and the database's (`open_search_database`) and the search of the subject records
+/// (`run_local_formats`, LOSAT Web's and the library's `-subject`), so that the three write the
+/// same requests.
+fn note_program_handle_sets(args: &BlastpArgs, resolved: &ResolvedBlastpArgs) -> Result<()> {
+    let Some(handle) = args
+        .archive
+        .as_ref()
+        .map(crate::report::archive::ArchiveHandle::options)
+        .or_else(|| args.strategy.as_ref().map(|strategy| strategy.options()))
+    else {
+        return Ok(());
+    };
+    // psiblast `-phi_pattern`: what psiblast sets in the options handle after each batch
+    // (`phi_hooks::note_handle_sets`).
+    if resolved.phi.is_some() {
+        phi_hooks::note_handle_sets(handle)?;
+    }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:196-205
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:297-326
+    // deltablast: a PSSM search resets composition-based statistics 2 and 3 to 1 in the shared
+    // options handle (`delta_hooks::note_handle_sets`).
+    if resolved.delta.is_some()
+        && matches!(
+            resolved.comp_based_stats.mode,
+            BlastpCompositionMode::CompositionMatrixAdjust
+                | BlastpCompositionMode::ForceFullMatrixAdjust
+        )
+    {
+        delta_hooks::note_handle_sets(handle)?;
+    }
+    Ok(())
 }
 
 /// What the reports of `outputs` of a `-subject` search ask of the taxonomy database, through
@@ -6186,6 +6192,8 @@ fn run_local_formats(
     // `-out` (`run_to_file`) is made where the command line opens it (`run`).
     outputs.open_out()?;
     let mut resolved = resolve_for_formats(&args, outputs)?;
+    // What the command line's search sets in the options handle (`open_search_database`).
+    note_program_handle_sets(&args, &resolved)?;
     // The taxonomy database of the reports, where the command line asks (`open_search_database`).
     subject_taxonomy(&args, &mut resolved, args.taxdb_setting.as_ref(), outputs);
     let xinclude = xinclude_format(&args, outputs)?;
@@ -6488,9 +6496,17 @@ fn check_pairwise_shown_titles(
     );
     match view.listed_titles {
         Some(titles) => {
+            // The subjects that a report of the run shows (`RankReads::shows` of the format's
+            // throw answer, `ReportView::rank_reads`; line RG-XT item X7-2h-U12, U10G's KNOWN 1 in
+            // BLASTP and psiblast, rows `db.runend.bp.src.0`, `db.runend.ps.src.0`): not one that
+            // only its batch's Seq-aligns read, nor one of a batch that the run does not reach.
+            let reads = view.rank_reads;
+            let shows = |rank: &usize| {
+                reads.is_none_or(|reads| reads.get(*rank).is_none_or(|read| read.shows()))
+            };
             titles.check_shown_titles(
                 view.database.expect("listed titles are a database's"),
-                shown,
+                shown.iter().copied().filter(shows),
                 view.hit_loads,
             )?;
             titles.refuse_described_lines(view.hit_lists, view.hit_loads, described)
@@ -6608,7 +6624,12 @@ impl<'a> BlastpSubjectSource<'a> {
 
 /// One subject as the search kernel reads it: the residues in NCBIstdaa with the
 /// sentinel byte before and after them (`EncodedProtein::aa_seq`, or the bytes of a
-/// database block), and their number.
+/// database block), and their number. Every byte is an NCBIstdaa code (below 28), as its
+/// producer made sure: the encoder of a FASTA subject (`encode_protein_sequence`, through
+/// `prepare_blastp_subjects_preserving_order`), the check of a database block
+/// (`database::prepare_search_block`, which refuses a block with another byte), or a copy of
+/// the letters of either; the kernel does not check them again
+/// (`x_ungapped_sent::XSentSubject::of_residues`).
 #[derive(Clone, Copy)]
 struct BlastpSubjectRef<'a> {
     aa_seq: &'a [u8],
@@ -7872,13 +7893,7 @@ fn blastp_subject_source<'a>(
 ) -> BlastpSubjectSource<'a> {
     match database {
         Some(database) => BlastpSubjectSource::Database(database),
-        None => {
-            // LOSAT_X_BPDBKEEP acts on the preliminary stage of `-db` (`database/x_db_keep.rs`).
-            if crate::seqdb::x_bp_db_keep() {
-                crate::utils::xreach::x_reach!("LOSAT_X_BPDBKEEP", false);
-            }
-            BlastpSubjectSource::Fasta(&subjects.records)
-        }
+        None => BlastpSubjectSource::Fasta(&subjects.records),
     }
 }
 
@@ -11291,6 +11306,12 @@ impl RunRecords {
 }
 
 impl BlastpReports<'_> {
+    /// The call's first queries that IDENTITY's reset warns (`identity_warned` in the call's
+    /// numbers).
+    fn identity_warned_in_call(&self) -> usize {
+        self.identity_warned.saturating_sub(self.x_queries_before)
+    }
+
     /// `x_queries_before` of the format at `format`, with its rounds apart (`x_queries_apart`).
     fn x_queries_before_of(&self, format: usize) -> usize {
         let apart = self.x_queries_apart.get(format).copied().unwrap_or(0);
@@ -13202,7 +13223,7 @@ where
                         let rows_of_lists = |lists: &[Option<BlastpHitList>], first: usize| {
                             row_inputs.build(lists, first, &set.engine_counts)
                         };
-                        phi.library_rows(&rows_of_lists, None)?
+                        phi.library_rows(&rows_of_lists, None)?.0
                     }
                     None => row_inputs.rows(
                         &set.hit_lists,
@@ -13573,7 +13594,7 @@ fn search_call<'a>(
     // The kernel takes the subject from its caller: a record of the encoded FASTA set,
     // or a sequence of a database block (`BlastpSubjectRef`); `s_idx` is the subject's
     // index in the set, or its ordinal id in the database.
-    // The kernel runs no rayon work: with `-db` the window of `database/x_db_keep.rs` makes the
+    // The kernel runs no rayon work: with `-db` the window of `database/x_db_window.rs` makes the
     // workers wait for the one that runs it (header: why the waits end).
     let batch_values = BlastpPrelimValues {
         word_cutoff_scores: &word_cutoff_scores,
@@ -13587,6 +13608,9 @@ fn search_call<'a>(
     // calls it with the subject's preliminary statistics `values` (`prelim_run::
     // run_preliminary_with`), alone or inside the masked kernels (`db_masked.rs`).
     let tree_without_end = std::sync::atomic::AtomicBool::new(false);
+    // Whether this run records its switches' sides (`LOSAT_X_REACH`): read once here, so that the
+    // kernel's marks of each subject test a value (`BlastpPrelimKernel::x_reach_recording`).
+    let x_reach_recording = crate::utils::xreach::recording();
     let kernel = prelim_kernel::BlastpPrelimKernel {
         args: &args,
         query_ids: &query_ids,
@@ -13599,6 +13623,7 @@ fn search_call<'a>(
         window,
         word_size,
         x_ungap_sent: &x_ungap_sent,
+        x_reach_recording,
         diag_mask,
         total_query_span,
         x_soft_subjects,
@@ -14575,9 +14600,15 @@ fn prefetch_call<'a>(
             && format_plans
                 .iter()
                 .any(|report| matches!(report, BlastpReport::Pairwise(_))));
-    // PHI-BLAST's rows by occurrence (`PhiCall::library_rows`).
+    // PHI-BLAST's rows by occurrence (`PhiCall::library_rows`), and the occurrence of each.
+    let mut phi_occurrences = None;
     let pairwise_hits = match phi_call.as_ref().filter(|_| rows_up_front) {
-        Some(phi) => Some(phi.library_rows(&rows_of_lists, outputs.observer.as_deref_mut())?),
+        Some(phi) => {
+            let (rows, occurrences) =
+                phi.library_rows(&rows_of_lists, outputs.observer.as_deref_mut())?;
+            phi_occurrences = Some(occurrences);
+            Some(rows)
+        }
         None if rows_up_front => Some(rows_of(0..hit_lists.len())?),
         None => None,
     };
@@ -14906,7 +14937,7 @@ fn prefetch_call<'a>(
                 let rows_of_lists = |lists: &[Option<BlastpHitList>], first: usize| {
                     row_inputs.build(lists, first, &engine_counts)
                 };
-                phi.library_rows(&rows_of_lists, None)?
+                phi.library_rows(&rows_of_lists, None)?.0
             }
             None => row_inputs.rows(&hit_lists, 0..hit_lists.len(), &engine_counts)?,
         })),
@@ -14952,29 +14983,17 @@ fn prefetch_call<'a>(
                 observer.found_subjects(subjects);
             }
         }
-        if let (Some(observer), None) = (outputs.observer.as_deref_mut(), phi_call.as_ref()) {
-            if observer.wants_subject_scores() {
-                let placements = &ranges.query_input.placements;
-                let records: Vec<usize> = query_lengths
-                    .iter()
-                    .enumerate()
-                    .map(|(q_idx, &length)| placements.length(q_idx, length))
-                    .collect();
-                let lengths =
-                    crate::blastinput::query_batch::shown_lengths(reports.query_scopes, &records);
-                observer.subject_scores(crate::report::subject_scores::SubjectScores::of_hits(
-                    pairwise_hits,
-                    &crate::report::subject_scores::TableReport {
-                        sort: args.sort,
-                        tblastx: false,
-                        reads: crate::report::subject_scores::RowReads::All,
-                        parsed: listed_titles
-                            .as_ref()
-                            .map_or(records_parsed.as_slice(), |titles| titles.parsed.as_slice()),
-                    },
-                    |q_idx| lengths[q_idx],
-                ));
-            }
+        if let Some(observer) = outputs.observer.as_deref_mut() {
+            let parsed = listed_titles
+                .as_ref()
+                .map_or(records_parsed.as_slice(), |titles| titles.parsed.as_slice());
+            let hits = (&pairwise_hits[..], phi_occurrences.as_deref());
+            post_subject_scores(
+                observer,
+                hits,
+                (&query_lengths, ranges, reports),
+                (args.sort, parsed),
+            );
         }
     }
     // The subject IDs of the tabular formats, checked for the subjects with rows before any
@@ -15279,6 +15298,48 @@ fn prefetch_call<'a>(
         set_writes,
     };
     Ok(Some((searched, prefetched)))
+}
+
+/// The caller's values of each subject of the call's final hits (`FormatObserver::subject_scores`),
+/// when it wants them: a table per query of `hits.0`, as the reports print them, or in psiblast's
+/// PHI-BLAST round a table per pattern occurrence, `hits.1` holding the occurrence of each HSP
+/// (`report::phi_round`). `queries`: the queries' searched lengths, their placements and scopes,
+/// which give the length of each query's `Length=` line; `table`: the report's sort and the
+/// subjects with parsed Seq-ids.
+fn post_subject_scores(
+    observer: &mut (dyn FormatObserver + Send),
+    hits: (&[PairwiseHit], Option<&[u32]>),
+    queries: (&[usize], &BlastpRanges<'_>, &BlastpReports<'_>),
+    table: (
+        crate::report::hit_sort::ReportSort,
+        &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    ),
+) {
+    use crate::report::subject_scores::{RowReads, SubjectScores, TableReport};
+    if !observer.wants_subject_scores() {
+        return;
+    }
+    let ((pairwise_hits, occurrences), (query_lengths, ranges, reports)) = (hits, queries);
+    let placements = &ranges.query_input.placements;
+    let records: Vec<usize> = query_lengths
+        .iter()
+        .enumerate()
+        .map(|(q_idx, &length)| placements.length(q_idx, length))
+        .collect();
+    let lengths = crate::blastinput::query_batch::shown_lengths(reports.query_scopes, &records);
+    let report = TableReport {
+        sort: table.0,
+        tblastx: false,
+        reads: RowReads::All,
+        parsed: table.1,
+    };
+    let length = |q_idx: usize| lengths[q_idx];
+    observer.subject_scores(match occurrences {
+        Some(occurrences) => {
+            SubjectScores::of_occurrences(pairwise_hits, occurrences, &report, length)
+        }
+        None => SubjectScores::of_hits(pairwise_hits, &report, length),
+    });
 }
 
 /// The pairs of the call's queries (`query_records`, by the hits' query index) and `-subject`'s
@@ -15717,6 +15778,9 @@ fn report_call(
         subject_stitles: &subject_stitles,
         hit_lists: &hit_lists,
         hit_loads: &prefetched.walks[crate::report::db_subject::FormatAnswers::FIRST],
+        rank_reads: prefetched
+            .answer_records
+            .reads_of(crate::report::db_subject::FormatAnswers::FIRST),
         made_records: &prefetched.made_records,
         held_reads: prefetched.held_reads,
         engine_counts: &engine_counts,
@@ -15777,6 +15841,7 @@ fn report_call(
         // walks`, line RG item X7-2h, lead answer L14).
         let answer = prefetched.answers.answer_of(format_index);
         report_view.hit_loads = &prefetched.walks[answer];
+        report_view.rank_reads = prefetched.answer_records.reads_of(answer);
         // With the records of its reports of some query batches (its answer's, which those of its
         // set equal: `ReportedPrefetch::record_sets`, whose reader a set of outfmt 5 apart keeps,
         // `report_prep::format_record_sets`; line DBID hlb 2c), which the tables' taxonomy reads
@@ -16019,7 +16084,7 @@ fn unknown_matrix_message(
                 QueryRead::Protein,
                 scopes.and_then(|scopes| scopes.repeat(start + query)),
                 true,
-                false,
+                None,
                 false,
             )
         }),

@@ -161,11 +161,6 @@ impl<'a> Subjects<'a> {
             Self::Fasta(records) => {
                 let letters = records[oid].seq();
                 let unambiguous = is_unambiguous(letters);
-                let by_table = x_resolve_by_table();
-                // A record of A, C, G and T only copies its letters with either side.
-                if by_table {
-                    crate::utils::xreach::x_reach!("LOSAT_X_TBXRESOLVE", !unambiguous);
-                }
                 if unambiguous {
                     let frames = x_generate_frames_in_windows(
                         letters.len(),
@@ -176,7 +171,7 @@ impl<'a> Subjects<'a> {
                 }
                 Ok(Some((
                     letters.len(),
-                    x_resolved_record_frames(letters, table, by_table),
+                    x_resolved_record_frames(letters, table, x_resolve_by_table()),
                     false,
                     None,
                 )))

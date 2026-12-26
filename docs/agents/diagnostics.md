@@ -1868,8 +1868,8 @@ Rebuilding less:
   found), whether its exact ungapped extension can reach its context's cutoff (`blastn/x_ungap_count.rs` `SeedBound`):
   the seed's word is a run of matches (the table's key is the whole word, its letters canonical), and the eight cells on
   each side, read as one bit each (a canonical letter against another base or a sentinel, or not) through a table of 256
-  entries built once from the search's matrix (the largest prefix gain and the largest loss from a peak at each class's
-  largest score, any reward and penalty), bound the walk's score; a seed below the cutoff gets the diagonal's insert of
+  entries built once per query batch or chunk from the matrix (the largest prefix gain and the largest loss from a peak at
+  each class's largest score, any reward and penalty), bound the walk's score; a seed below the cutoff gets the diagonal's insert of
   a failed extension without the walk. The question and the extension are calls (`seed_rejected` and `extend_seed` of
   `na_scan.rs` and of `x_pair_seed_na.rs`, not inlined) that read the bound and the buffers through the scan's inputs,
   so that the loop keeps no value for them: in two-hit mode few seeds reach them. The other seeds' walks add the word's

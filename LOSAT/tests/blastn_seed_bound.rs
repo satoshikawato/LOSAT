@@ -2,8 +2,8 @@
 //! `SeedBound` in `src/algorithm/blastn/x_ungap_count.rs`) on whole searches.
 //!
 //! The switch is in the strict set (on unless it is `0`). With it on, a seed whose score cannot
-//! reach the ungapped cutoff even if the eight letters on each side of its word all matched (an
-//! upper bound from the score matrix) is not extended: it gets the failed extension's record, as
+//! reach the ungapped cutoff, by an upper bound from the matches and mismatches among the eight
+//! letters on each side of its word, is not extended: it gets the failed extension's record, as
 //! the extension would have given it. With it at `0` every seed is extended, as in the reference
 //! code. So the property under test is that the search does not depend on it: the report, the
 //! standard error and the exit status of each search equal those at `0`, at one and two threads,

@@ -21,11 +21,12 @@
 
 use std::borrow::{Borrow, Cow};
 use std::cell::{OnceCell, RefCell};
+use std::hash::{Hash, Hasher};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use anyhow::Result;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
 use super::formatter_options::FormatterOptions;
 use super::refusals::{FormatsName, Refusal};
@@ -1339,20 +1340,24 @@ pub(super) fn load_names(
 /// of an earlier record that NCBI's archive lists in the place of a record whose id finds it
 /// (`report::db_subject::archive_listed`, line DBID item s7wk-a11); any other two Bioseqs of one
 /// id stay several.
-/// Each id's own keys are made once, for the test and the add.
-pub(super) fn scope_index(subjects: &[Bioseq<'_>]) -> ScopeIndex {
+/// Each id's own keys are asked once (`own`: of the object's table, [`Handles`]), for the test and
+/// the add.
+pub(super) fn scope_index(
+    subjects: &[Bioseq<'_>],
+    mut own: impl FnMut(&ParsedSeqId) -> OwnKeys,
+) -> ScopeIndex {
     let mut index = ScopeIndex::default();
     for (at, &bioseq) in subjects.iter().enumerate() {
         let mut ids = bioseq.ids();
         let Some(first) = ids.next() else {
             continue;
         };
-        let first_own = OwnKeys::of(first);
+        let first_own = own(first);
         let equal = |earlier: usize| subjects[earlier].value().value == bioseq.value().value;
         if repeated_bioseq(&index, &first_own, equal).is_none() {
             index.add_keys(at, first_own.keys(), first);
             for id in ids {
-                index.add(at, id);
+                index.add_keys(at, own(id).keys(), id);
             }
         }
     }
@@ -1460,6 +1465,9 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     /// database (`QueryEntry::subject_scope`) or of query Bioseqs ([`Self::replay_subjects`]),
     /// which answers its lookups of the `-subject` Bioseqs.
     subject_scope: Option<Arc<SubjectScope>>,
+    /// The object's table of Seq-ids and handles ([`Handles`]) before its replay, which takes it
+    /// into the `-subject` Bioseqs' scope (`SubjectScope::ids`); that of an object without one.
+    table: Handles,
     /// What XML2/JSON's one scope binds the query data sources' Seq-ids to across objects
     /// ([`Self::bind_queries`]); empty elsewhere.
     query_binds: QueryBinds,
@@ -1628,7 +1636,8 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// item U1d: `query_batch::QueryScope::add`) adds no ids, so the scope finds the earlier Bioseq
     /// for both, whose names and letters are its own; of any other two Bioseqs of one id the scope
     /// finds the first added (`queries_holding`).
-    /// Each id's own keys are made once, for the lookup and the add. Returns the query's ids in
+    /// Each id's own keys are asked once (`own`: of the object's table, [`Handles`]), for the
+    /// lookup and the add. Returns the query's ids in
     /// NCBI's query vector and its result's (`ids`, `QueryEntry::seq_ids`; none for a query
     /// location) with their own keys, for their lookups after the adds (`with_query_ids`): the keys that
     /// the add made, or made here for an id that a repeated Bioseq does not add (64 bytes per
@@ -1639,6 +1648,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         at: usize,
         bioseq: Bioseq<'r>,
         ids: QueryIds<'q>,
+        mut own: impl FnMut(&ParsedSeqId) -> OwnKeys,
     ) -> AskedIds<'q> {
         let asked = if queries[at].location.is_none() {
             ids
@@ -1646,16 +1656,16 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             [None; 2]
         };
         let mut made: [Option<OwnKeys>; 2] = [None; 2];
-        let mut keep = |id: &ParsedSeqId, own: OwnKeys| {
+        let mut keep = |id: &ParsedSeqId, keys: OwnKeys| {
             for (asked, made) in asked.iter().zip(&mut made) {
                 if asked.is_some_and(|asked| std::ptr::eq(asked, id)) {
-                    *made = Some(own);
+                    *made = Some(keys);
                 }
             }
         };
         let mut ids = bioseq.ids();
         if let Some(first) = ids.next() {
-            let first_own = OwnKeys::of(first);
+            let first_own = own(first);
             keep(first, first_own);
             let equal = |earlier: usize| {
                 queries[earlier]
@@ -1665,9 +1675,9 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             if repeated_bioseq(query_ids, &first_own, equal).is_none() {
                 query_ids.add_keys(at, first_own.keys(), first);
                 for id in ids {
-                    let own = OwnKeys::of(id);
-                    keep(id, own);
-                    query_ids.add_keys(at, own.keys(), id);
+                    let keys = own(id);
+                    keep(id, keys);
+                    query_ids.add_keys(at, keys.keys(), id);
                 }
             }
         }
@@ -1675,8 +1685,8 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         let [query_id, result_id] = asked;
         let [query_own, result_own] = made;
         [
-            query_id.map(|id| (id, query_own.unwrap_or_else(|| OwnKeys::of(id)))),
-            result_id.map(|id| (id, result_own.unwrap_or_else(|| OwnKeys::of(id)))),
+            query_id.map(|id| (id, query_own.unwrap_or_else(|| own(id)))),
+            result_id.map(|id| (id, result_own.unwrap_or_else(|| own(id)))),
         ]
     }
 
@@ -1694,7 +1704,8 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         loaders: &LoaderRun,
         load_names: bool,
     ) -> ScopeBioseqs<'b, 'r> {
-        Self::with_query_ids(queries, subjects, loaders, load_names, |at| {
+        let table = Handles::default();
+        Self::with_query_ids(queries, subjects, loaders, load_names, table, |at| {
             queries[at].seq_ids()
         })
     }
@@ -1728,13 +1739,26 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// [`new`](Self::new), where `ids` gives each query's `QueryEntry::seq_ids` (asked here once
     /// for each query, in order): a caller that asked them already hands those in, and one that
     /// reads them again (the XML, XML2 and JSON reports' `shown_of`) keeps them as they are asked.
+    /// `table` is the object's table as its lookups before made it ([`Handles`]). The ids of the
+    /// adds join it where the object's replay reads them (`-subject` Bioseqs without a scope of
+    /// query locations, [`Self::replay_subjects`]); elsewhere the adds read it alone.
     pub(super) fn with_query_ids<'b>(
         queries: &'b [QueryEntry<'r>],
         subjects: &'b [Bioseq<'r>],
         loaders: &LoaderRun,
         load_names: bool,
+        mut table: Handles,
         mut ids: impl FnMut(usize) -> QueryIds<'b>,
     ) -> ScopeBioseqs<'b, 'r> {
+        let subject_scope = queries.iter().find_map(|query| query.subject_scope.clone());
+        let replays = subject_scope.is_none() && !subjects.is_empty();
+        let mut own = |id: &ParsedSeqId| {
+            if replays {
+                table.entry(id).own
+            } else {
+                table.own_keys(id)
+            }
+        };
         let mut query_ids = ScopeIndex::default();
         let mut obj1_ids: Option<ScopeIndex> = None;
         let mut location_ids = ScopeIndex::default();
@@ -1763,7 +1787,8 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                     } else {
                         &mut query_ids
                     };
-                    asked[at] = Self::add_query_bioseq(index, queries, at, bioseq, query_seq_ids);
+                    asked[at] =
+                        Self::add_query_bioseq(index, queries, at, bioseq, query_seq_ids, &mut own);
                 }
                 None => {
                     for id in &query.located_ids {
@@ -1772,7 +1797,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                 }
             }
         }
-        let subject_ids = scope_index(subjects);
+        let subject_ids = scope_index(subjects, &mut own);
         // A database load can hold a name alone in any text tree: where a lookup can take one
         // (`load_names`), every text tree's handles are kept from the start, as each lookup's
         // answer is that of the handles at its moment.
@@ -1800,7 +1825,13 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             handles: handles.map(RefCell::new),
             untitled_ties: RefCell::new(Vec::new()),
             bioseqs_found: Vec::new(),
-            subject_scope: queries.iter().find_map(|query| query.subject_scope.clone()),
+            // A scope of query locations holds the table that its replay made.
+            table: if subject_scope.is_some() {
+                Handles::default()
+            } else {
+                table
+            },
+            subject_scope,
             query_binds: QueryBinds::default(),
             deflines_held: OnceCell::new(),
         };
@@ -1933,7 +1964,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:956-1050, 1769-1786
     /// `queries_holding` of `id`, whose own keys the caller made for its lookups of `id` in both
-    /// data sources (`own`, [`OwnKeys::of`] of `id`: `subjects_holding` next), with the miss of a
+    /// data sources (in its entry `entry`, [`Self::entry`]: `subjects_holding` next), with the miss of a
     /// query location's `-subject` lookup (`locations_holding`), whose words the subject
     /// lookups give; two copies of `-subject` Bioseqs that hold `id` find none of the queries
     /// ([`subject_side`]). Of the queries given as Bioseqs, none where the object's scope keeps
@@ -1948,10 +1979,11 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// query Bioseq's that also holds it).
     fn queries_holding_own(
         &self,
-        own: &OwnKeys,
+        entry: &IdEntry,
         id: &ParsedSeqId,
     ) -> std::result::Result<Option<Finds>, SubjectMiss> {
-        let kept = (self.subject_scope.as_ref()).is_some_and(|scope| scope.keeps(id));
+        let own = &entry.own;
+        let kept = (self.subject_scope.as_ref()).is_some_and(|scope| scope.keeps(entry));
         subject_side(self.with_blockers(|blockers| {
             if kept {
                 self.locations_holding(own, id, blockers)
@@ -2281,7 +2313,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
 
     /// The `-subject` Bioseq or Bioseqs that NCBI's scope finds for `id` at the handles of now
     /// (`with_blockers`), whose own keys the caller made for its lookups of `id` in both data
-    /// sources (`own`, [`OwnKeys::of`] of `id`: `queries_holding_own` first), with its refusal's
+    /// sources (in its entry `entry`: `queries_holding_own` first), with its refusal's
     /// words (`subjects_holding_with`): the lookup of a row's subject id
     /// ([`Self::row_subjects_holding`]) and of an outfmt 7 header's (`subject_header_texts`),
     /// which give NCBI's first added Bioseq of a Seq-id whose later holders have no title
@@ -2291,14 +2323,14 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// BLAST+ 2.17.0 rc 0, stderr empty).
     fn subjects_holding(
         &self,
-        own: &OwnKeys,
+        entry: &IdEntry,
         id: &ParsedSeqId,
     ) -> std::result::Result<Option<Finds>, SubjectMiss> {
         self.with_blockers(
-            |blockers| match self.subjects_holding_with(own, id, blockers) {
+            |blockers| match self.subjects_holding_with(entry, id, blockers) {
                 Err(miss @ SubjectMiss::UntitledTie { .. })
                     if matches!(
-                        self.location_bioseqs_holding(own, id, blockers),
+                        self.location_bioseqs_holding(&entry.own, id, blockers),
                         Some(Finds::One(_))
                     ) =>
                 {
@@ -2349,10 +2381,10 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// 2.17.0 rc 0 and stderr without the warning: line RG-F3 item WKF-L3 review 3, L-f).
     fn row_subjects_holding(
         &self,
-        own: &OwnKeys,
+        entry: &IdEntry,
         id: &ParsedSeqId,
     ) -> std::result::Result<Option<Finds>, SubjectMiss> {
-        match self.subjects_holding(own, id) {
+        match self.subjects_holding(entry, id) {
             Err(SubjectMiss::UntitledTie { first, untitled }) => {
                 self.carry_untitled_ties(&untitled);
                 Ok(Some(Finds::One(first)))
@@ -2412,7 +2444,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// Bioseqs, [`Self::replay_subjects`]); a scope without the replay, by the data source.
     fn subjects_holding_with(
         &self,
-        own: &OwnKeys,
+        entry: &IdEntry,
         id: &ParsedSeqId,
         blockers: NameBlockers<'_>,
     ) -> std::result::Result<Option<Finds>, SubjectMiss> {
@@ -2422,13 +2454,13 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                 queries: self.queries,
                 queries_hold: None,
             };
-            return scope.lookup(held, own, id, blockers);
+            return scope.lookup(held, entry, id, blockers);
         }
         subject_finds(
             &self.subject_ids,
             None,
             self.subjects,
-            own,
+            &entry.own,
             id,
             blockers,
             || self.handle_ranks(),
@@ -2454,16 +2486,32 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             Err(SubjectMiss::Conflict { .. }) => Ok(false),
             Err(miss) => Err(refused_in(formats, &miss.words())),
         };
-        let own = self.own_keys(id);
-        Ok(!held(self.queries_holding_own(&own, id))? && !held(self.subjects_holding(&own, id))?)
+        let entry = self.entry(id);
+        Ok(!held(self.queries_holding_own(&entry, id))?
+            && !held(self.subjects_holding(&entry, id))?)
     }
 
-    /// The own keys of `id`: those that the object's lookups made ([`SubjectScope::own_keys`]),
-    /// else made now ([`OwnKeys::of`]).
+    /// The object's table: its `-subject` Bioseqs' scope's, else the one before the replay.
+    fn table(&self) -> &Handles {
+        (self.subject_scope.as_ref()).map_or(&self.table, |scope| &scope.ids)
+    }
+
+    /// The own keys of `id`: those that the object made ([`Handles`]), else made now.
     pub(super) fn own_keys(&self, id: &ParsedSeqId) -> OwnKeys {
-        (self.subject_scope.as_ref())
-            .and_then(|scope| scope.own_keys(id))
-            .unwrap_or_else(|| OwnKeys::of(id))
+        self.table().own_keys(id)
+    }
+
+    /// The entry of `id` for its lookups in both data sources (`queries_holding_own`,
+    /// `subjects_holding`): that of the object's table, else made now; its handle only where a
+    /// scope of `-subject` Bioseqs keeps answers by it.
+    fn entry(&self, id: &ParsedSeqId) -> IdEntry {
+        match &self.subject_scope {
+            Some(scope) => scope.entry(id),
+            None => IdEntry {
+                own: self.own_keys(id),
+                handle: None,
+            },
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1857-1880, 3280-3369
@@ -2492,9 +2540,10 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             return Ok(());
         }
         let handles = self.handles.as_ref().map(|held| held.borrow().clone());
+        let table = std::mem::take(&mut self.table);
         let mut scope = SubjectScope::with_handles(
             self.ranks.get().cloned(),
-            self.subject_ids.clone(),
+            (self.subject_ids.clone(), table),
             self.subjects.len(),
             handles,
         );
@@ -2551,7 +2600,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// lookup bound it ([`QueryBinds`]); `None` where the scope keeps an answer for its handle
     /// (`queries_holding_own`) or for any other id.
     pub(super) fn query_conflict(&self, id: &ParsedSeqId) -> Option<usize> {
-        if (self.subject_scope.as_ref()).is_some_and(|scope| scope.keeps(id)) {
+        if (self.subject_scope.as_ref()).is_some_and(|scope| scope.keeps(&scope.entry(id))) {
             return None;
         }
         self.query_binds.conflict(id)
@@ -2581,7 +2630,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         if !self.readded() {
             return None;
         }
-        match self.subjects_holding(&self.own_keys(id), id) {
+        match self.subjects_holding(&self.entry(id), id) {
             Err(SubjectMiss::Conflict { source, by_address }) => Some((source, by_address)),
             _ => None,
         }
@@ -2597,11 +2646,11 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// `None` where a query Bioseq holds it and the scope keeps no answer for its handle
     /// (`queries_holding_own`), else the `-subject` Bioseqs' answer (`subjects_holding`).
     pub(super) fn subject_answer(&self, id: &ParsedSeqId) -> Option<ScopeAnswer> {
-        let own = self.own_keys(id);
-        if !matches!(self.queries_holding_own(&own, id), Ok(None)) {
+        let entry = self.entry(id);
+        if !matches!(self.queries_holding_own(&entry, id), Ok(None)) {
             return None;
         }
-        Some(self.subjects_holding(&own, id))
+        Some(self.subjects_holding(&entry, id))
     }
 }
 
@@ -2737,6 +2786,254 @@ fn write_local_handle_key(tag: &ObjectId, out: &mut Vec<u8>) {
             out.push(b's');
             out.extend(text.iter().map(u8::to_ascii_uppercase));
         }
+    }
+}
+
+/// Byte keys kept once each in one block, numbered in the order in which they came
+/// ([`Handles`]): `ends` gives the end of each key in `bytes`, `slots` the number of the key at
+/// its hash (at the next free value where another key has the same hash; no key is taken out).
+#[derive(Default)]
+struct KeyArena {
+    bytes: Vec<u8>,
+    ends: Vec<usize>,
+    slots: FxHashMap<u64, u32>,
+}
+
+impl KeyArena {
+    /// Room for `count` more keys.
+    fn reserve(&mut self, count: usize) {
+        self.ends.reserve(count);
+        self.slots.reserve(count);
+    }
+
+    /// The key `number`.
+    fn key(&self, number: u32) -> &[u8] {
+        let at = number as usize;
+        let start = at.checked_sub(1).map_or(0, |before| self.ends[before]);
+        &self.bytes[start..self.ends[at]]
+    }
+
+    /// The number of the key of the hash `hash` that `same` takes, else the free slot for it.
+    fn find(&self, hash: u64, same: impl Fn(&[u8]) -> bool) -> std::result::Result<u32, u64> {
+        let mut slot = hash;
+        while let Some(&number) = self.slots.get(&slot) {
+            if same(self.key(number)) {
+                return Ok(number);
+            }
+            slot = slot.wrapping_add(1);
+        }
+        Err(slot)
+    }
+
+    /// Keeps the bytes written after the last key as a key at the free slot `slot`
+    /// ([`Self::find`]); its number.
+    fn keep(&mut self, slot: u64) -> u32 {
+        let number = u32::try_from(self.ends.len()).expect("a key's number fits in u32");
+        self.ends.push(self.bytes.len());
+        self.slots.insert(slot, number);
+        number
+    }
+
+    /// The number of the key whose bytes are written after the last key: kept where it is new,
+    /// taken back where it is held.
+    fn number_written(&mut self) -> u32 {
+        let start = self.ends.last().copied().unwrap_or(0);
+        let written = &self.bytes[start..];
+        match self.find(key_hash(written), |key| key == written) {
+            Ok(number) => {
+                self.bytes.truncate(start);
+                number
+            }
+            Err(slot) => self.keep(slot),
+        }
+    }
+}
+
+/// The hash of the handle key `key` in a [`KeyArena`].
+fn key_hash(key: &[u8]) -> u64 {
+    let mut hasher = FxHasher::default();
+    hasher.write(key);
+    hasher.finish()
+}
+
+/// Writes what the derived `Hash` of a Seq-id feeds to a hasher after the last key of a
+/// [`KeyArena`]: its alternative, whether each optional member is there, and each string after
+/// its length, so that two Seq-ids give the same bytes where they are equal alone. A length or an
+/// alternative takes one byte where it fits.
+struct IdBytes<'a>(&'a mut Vec<u8>);
+
+/// Compares what [`IdBytes`] writes of a Seq-id with the bytes kept of another, without
+/// writing it.
+struct IdMatch<'k> {
+    rest: &'k [u8],
+    same: bool,
+}
+
+/// The bytes of a length or an alternative in [`IdBytes`] (the first `usize` of them).
+fn small_bytes(n: usize) -> ([u8; 9], usize) {
+    let mut bytes = [u8::MAX; 9];
+    match u8::try_from(n) {
+        Ok(small) if small < u8::MAX => {
+            bytes[0] = small;
+            (bytes, 1)
+        }
+        _ => {
+            bytes[1..].copy_from_slice(&(n as u64).to_le_bytes());
+            (bytes, 9)
+        }
+    }
+}
+
+impl Hasher for IdBytes<'_> {
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.extend_from_slice(bytes);
+    }
+
+    fn write_usize(&mut self, n: usize) {
+        let (bytes, len) = small_bytes(n);
+        self.write(&bytes[..len]);
+    }
+
+    fn write_isize(&mut self, n: isize) {
+        self.write_usize(n as usize);
+    }
+
+    fn finish(&self) -> u64 {
+        0
+    }
+}
+
+impl Hasher for IdMatch<'_> {
+    fn write(&mut self, bytes: &[u8]) {
+        match self.rest.strip_prefix(bytes) {
+            Some(rest) => self.rest = rest,
+            None => self.same = false,
+        }
+    }
+
+    fn write_usize(&mut self, n: usize) {
+        let (bytes, len) = small_bytes(n);
+        self.write(&bytes[..len]);
+    }
+
+    fn write_isize(&mut self, n: isize) {
+        self.write_usize(n as usize);
+    }
+
+    fn finish(&self) -> u64 {
+        0
+    }
+}
+
+/// The Seq-ids and handles of one archive object, each made once (line RG-F3 item WKF-L3,
+/// PERF-P2): every distinct Seq-id that the object's lookups or adds ask, with its own keys and
+/// the number of its handle ([`IdEntry`]), so that no later lookup makes them again, and the
+/// handles by their [`ScopeHandle`] bytes (NCBI's `CSeq_id_Handle`), never by the own keys: a
+/// local `id 5` and `str "5"`, or `gb|X.1|` and `gb|X.1|NAME`, share an own key and are two
+/// handles, whose states NCBI keeps apart (rows `wkfl3_K1IIS_15p0`, `wkfl3_K2ISS_15` and
+/// `wkfl3_K3IIS_15`, NCBI BLAST+ 2.17.0 rc 0, twice). The Seq-ids are kept as bytes
+/// ([`IdBytes`]), so the table holds no Seq-id and borrows none.
+#[derive(Default)]
+pub(super) struct Handles {
+    ids: KeyArena,
+    entries: Vec<IdEntry>,
+    by_key: KeyArena,
+}
+
+/// What [`Handles`] keeps of a Seq-id: its own keys ([`OwnKeys::of`]) and the number of its
+/// handle (`None` for an id without a [`ScopeHandle`], whose each lookup is made again).
+#[derive(Clone, Copy)]
+pub(super) struct IdEntry {
+    pub(super) own: OwnKeys,
+    pub(super) handle: Option<u32>,
+}
+
+impl Handles {
+    /// Room for `count` more Seq-ids and handles.
+    fn reserve(&mut self, count: usize) {
+        self.ids.reserve(count);
+        self.entries.reserve(count);
+        self.by_key.reserve(count);
+    }
+
+    /// The number of `id`'s entry, else the free slot for it.
+    fn find(&self, id: &ParsedSeqId) -> std::result::Result<u32, u64> {
+        let mut hasher = FxHasher::default();
+        id.hash(&mut hasher);
+        self.ids.find(hasher.finish(), |key| {
+            let mut held = IdMatch {
+                rest: key,
+                same: true,
+            };
+            id.hash(&mut held);
+            held.same && held.rest.is_empty()
+        })
+    }
+
+    /// The entry of `id`, made and kept at its first ask, with whether this is that ask.
+    pub(super) fn note(&mut self, id: &ParsedSeqId) -> (IdEntry, bool) {
+        let slot = match self.find(id) {
+            Ok(number) => return (self.entries[number as usize], false),
+            Err(slot) => slot,
+        };
+        id.hash(&mut IdBytes(&mut self.ids.bytes));
+        self.ids.keep(slot);
+        let entry = IdEntry {
+            own: OwnKeys::of(id),
+            handle: self.handle_number(id),
+        };
+        self.entries.push(entry);
+        (entry, true)
+    }
+
+    /// The entry of `id`, made and kept at its first ask.
+    pub(super) fn entry(&mut self, id: &ParsedSeqId) -> IdEntry {
+        self.note(id).0
+    }
+
+    /// The entry kept of `id`.
+    fn kept(&self, id: &ParsedSeqId) -> Option<IdEntry> {
+        if self.entries.is_empty() {
+            return None;
+        }
+        (self.find(id).ok()).map(|number| self.entries[number as usize])
+    }
+
+    /// The own keys of `id`: those kept, else made now and not kept.
+    pub(super) fn own_keys(&self, id: &ParsedSeqId) -> OwnKeys {
+        self.kept(id)
+            .map_or_else(|| OwnKeys::of(id), |entry| entry.own)
+    }
+
+    /// The entry of `id` for a reader: the one kept, else one made now and not kept, whose
+    /// handle is that of another Seq-id where one has it.
+    fn read(&self, id: &ParsedSeqId) -> IdEntry {
+        self.kept(id).unwrap_or_else(|| IdEntry {
+            own: OwnKeys::of(id),
+            handle: ScopeHandle::of(id)
+                .and_then(|key| (self.by_key.find(key_hash(&key.0), |held| held == key.0)).ok()),
+        })
+    }
+
+    /// The number of the handle of `id`, kept where it is new.
+    fn handle_number(&mut self, id: &ParsedSeqId) -> Option<u32> {
+        let start = self.by_key.bytes.len();
+        if !write_handle_key(id, &mut self.by_key.bytes) {
+            self.by_key.bytes.truncate(start);
+            return None;
+        }
+        Some(self.by_key.number_written())
+    }
+
+    /// The number of the handle whose [`ScopeHandle`] bytes are `key`, kept where it is new.
+    fn number_of_key(&mut self, key: &ScopeHandle) -> u32 {
+        self.by_key.bytes.extend_from_slice(&key.0);
+        self.by_key.number_written()
+    }
+
+    /// The [`ScopeHandle`] bytes of the handle `handle`.
+    pub(super) fn handle_key(&self, handle: u32) -> &[u8] {
+        self.by_key.key(handle)
     }
 }
 
@@ -4217,10 +4514,10 @@ impl<'db> Subjects<'db> {
         scope: &ScopeBioseqs<'_, '_>,
         id: &ParsedSeqId,
     ) -> Result<(SubjectSource, bool)> {
-        // The id's own keys, made once for both data sources.
-        let own = scope.own_keys(id);
+        // The id's entry, asked once for both data sources.
+        let entry = scope.entry(id);
         let refuse = |miss: SubjectMiss| refused_in(inputs.formats(), &miss.words());
-        let source = match scope.queries_holding_own(&own, id).map_err(refuse)? {
+        let source = match scope.queries_holding_own(&entry, id).map_err(refuse)? {
             Some(Finds::One(query)) => SubjectSource::Query(query),
             Some(Finds::Several) => {
                 return Err(refused_in(
@@ -4233,7 +4530,7 @@ impl<'db> Subjects<'db> {
             }
             None => match inputs.database {
                 None => {
-                    match scope.row_subjects_holding(&own, id).map_err(refuse)? {
+                    match scope.row_subjects_holding(&entry, id).map_err(refuse)? {
                         Some(Finds::One(at)) => SubjectSource::Bioseq(at),
                         // Built on the miss path alone.
                         None => SubjectSource::no_bioseq(id).ok_or_else(|| {
@@ -6291,9 +6588,9 @@ impl KeptAnswers {
     /// an object's held tail are looked up at its flush, after the next object's re-add and
     /// prefetch ([`PrefetchAligns::held`]).
     pub(super) fn keep_from(&mut self, scope: &SubjectScope, set: usize) {
-        for (key, (answer, turn)) in scope.looked.resolved() {
-            if *turn as usize <= set {
-                self.keep(key, answer);
+        for (key, (answer, turn)) in scope.resolved() {
+            if *turn as usize <= set && !self.answers.contains_key(key) {
+                self.keep(&ScopeHandle(key.to_vec()), answer);
             }
         }
     }
@@ -6308,8 +6605,8 @@ impl KeptAnswers {
 /// `ScopeBioseqs::replay_subjects`); blast_formatter makes the scope again for each object: the
 /// data source (`index`, their [`scope_index`]),
 /// the Bioseqs found before (`found`, their ids in `before`), what the scope keeps for each
-/// Seq-id and handle looked up (`looked`, [`LookedUp`]: the answer kept for a handle with the turn
-/// whose lookup made it, `turn`: 0 the prefetch's, `n + 1` result set `n`'s; an id that it does not
+/// handle looked up (`states`, by its number in the object's one table `ids`, [`Handles`]: the
+/// answer kept for a handle with the turn whose lookup made it, `turn`: 0 the prefetch's, `n + 1` result set `n`'s; an id that it does not
 /// key is looked up each time), the unpacked accessions of the handles made so far (`handles`, kept
 /// where a `-subject` Bioseq has a name alone, of those names' trees: the `-subject` Bioseqs'
 /// ids and the query locations' at the start, `start_handles`, then the prefetch's Seq-align
@@ -6327,9 +6624,8 @@ pub(super) struct SubjectScope {
     index: ScopeIndex,
     before: ScopeIndex,
     found: Vec<bool>,
-    looked: LookedUp,
-    /// The bytes of the last [`FoundKey`] made (`write_found_key`), reused by each new Seq-id.
-    key: Vec<u8>,
+    ids: Handles,
+    states: Vec<HandleState>,
     /// Whether the object is an XML2/JSON object 2..N, before which NCBI added the `-subject`
     /// Bioseqs again ([`Self::seed`]).
     readded: bool,
@@ -6339,92 +6635,15 @@ pub(super) struct SubjectScope {
     headers: Vec<ScopeAnswer>,
 }
 
-/// What [`SubjectScope`] keeps of the Seq-ids that the object's lookups made, in one table (line
-/// RG-F3 item WKF-L3, PERF-2b2: S1 (b) and S3): each distinct Seq-id with its keys, made at its
-/// first lookup (`ids`, [`IdKeys`]), so that no later lookup or reader of it makes them again,
-/// and the state of each handle (`states`, by its [`ScopeHandle`] in `by_key`, NCBI's
-/// `CSeq_id_Handle`, [`HandleState`]: a local `id N` and `str "N"` are two handles, whose
-/// states NCBI keeps apart; line RG-F3 item WKF-L3, WKFL3-17k: rows `wkfl3_K1IIS_15p0`,
-/// `wkfl3_K2ISS_15` and `wkfl3_K3IIS_15`, NCBI BLAST+ 2.17.0 rc 0, twice). A handle's state, once
-/// set, does not change.
-#[derive(Default)]
-struct LookedUp {
-    ids: FxHashMap<ParsedSeqId, IdKeys>,
-    by_key: FxHashMap<ScopeHandle, usize>,
-    states: Vec<HandleState>,
-}
-
-/// The keys of a Seq-id looked up ([`LookedUp`]), made once: its own keys (`own`, [`OwnKeys::of`])
-/// and its handle's state (`handle`, in `LookedUp::states`; `None` for an id without a
-/// [`ScopeHandle`], whose each lookup is made again).
-#[derive(Clone, Copy)]
-struct IdKeys {
-    own: OwnKeys,
-    handle: Option<usize>,
-}
-
-/// What the scope keeps for a handle ([`LookedUp`]): the `-subject` Bioseqs' answer
+/// What [`SubjectScope`] keeps for a handle: the `-subject` Bioseqs' answer
 /// (`resolved`, with the turn whose lookup made it; [`SubjectScope::keep`],
 /// [`SubjectScope::seed`]), the query Bioseqs that the query data source gave
 /// (`queries`, [`SubjectScope::queries_found`]): the binding of that handle for the rest of the
-/// object, as `resolved` is of a `-subject` Bioseq's.
+/// object, as `resolved` is of a `-subject` Bioseq's. A handle's state, once set, does not change.
 #[derive(Default)]
 struct HandleState {
     resolved: Option<(ScopeAnswer, u32)>,
     queries: Option<Finds>,
-}
-
-impl LookedUp {
-    /// Room for `count` more Seq-ids and handles, made once where the replay knows the object's
-    /// count ([`SubjectScope::replay`]).
-    fn reserve(&mut self, count: usize) {
-        self.ids.reserve(count);
-        self.by_key.reserve(count);
-        self.states.reserve(count);
-    }
-
-    /// The keys of `id`, made and kept at its first lookup (its [`ScopeHandle`] bytes written
-    /// into `buf`, which the scope reuses).
-    fn keys(&mut self, id: &ParsedSeqId, buf: &mut Vec<u8>) -> IdKeys {
-        if let Some(&keys) = self.ids.get(id) {
-            return keys;
-        }
-        buf.clear();
-        let handle = write_handle_key(id, buf).then(|| self.handle_of_key(buf));
-        let keys = IdKeys {
-            own: OwnKeys::of(id),
-            handle,
-        };
-        self.ids.insert(id.clone(), keys);
-        keys
-    }
-
-    /// The state of the handle whose [`ScopeHandle`] bytes are `key`, made where it has none yet.
-    fn handle_of_key(&mut self, key: &[u8]) -> usize {
-        if let Some(&at) = self.by_key.get(key) {
-            return at;
-        }
-        let at = self.states.len();
-        self.states.push(HandleState::default());
-        self.by_key.insert(ScopeHandle(key.to_vec()), at);
-        at
-    }
-
-    /// The state of the handle of `id`, without a key made where a lookup made it (else its
-    /// [`ScopeHandle`] now: a Seq-id that no lookup of the object made, of a handle that one may).
-    fn state(&self, id: &ParsedSeqId) -> Option<&HandleState> {
-        let at = match self.ids.get(id) {
-            Some(keys) => keys.handle?,
-            None => *self.by_key.get(ScopeHandle::of(id)?.0.as_slice())?,
-        };
-        Some(&self.states[at])
-    }
-
-    /// The answer kept for each handle, by its key.
-    fn resolved(&self) -> impl Iterator<Item = (&ScopeHandle, &(ScopeAnswer, u32))> {
-        (self.by_key.iter())
-            .filter_map(|(key, &at)| Some((key, self.states[at].resolved.as_ref()?)))
-    }
 }
 
 /// The binding of a handle in [`SubjectScope`]: the query Bioseqs that the query data source gave
@@ -6700,7 +6919,8 @@ impl SubjectScope {
         subjects: &[Bioseq<'_>],
         locations: &[&ParsedSeqId],
     ) -> Self {
-        let index = scope_index(subjects);
+        let mut ids = Handles::default();
+        let index = scope_index(subjects, |id| ids.entry(id).own);
         let trees = index.only_name_trees();
         let handles = (trees != 0).then(|| {
             let mut held = UnpackedAccessions::in_trees(
@@ -6713,16 +6933,17 @@ impl SubjectScope {
             held.add_ids(locations.iter().copied());
             held
         });
-        Self::with_handles(ranks, index, subjects.len(), handles)
+        Self::with_handles(ranks, (index, ids), subjects.len(), handles)
     }
 
-    /// [`Self::new`] of `count` `-subject` Bioseqs whose data source is `index` ([`scope_index`])
+    /// [`Self::new`] of `count` `-subject` Bioseqs whose data source is `index` ([`scope_index`]),
+    /// with the object's table `ids` ([`Handles`])
     /// and whose handles' unpacked accessions at the start are `handles` (of a run of query
     /// Bioseqs `ScopeBioseqs::handles`: also of the query Bioseqs' ids and the earlier objects'
     /// loads; `None` where no data source holds a name alone).
     fn with_handles(
         ranks: Option<Arc<HandleRanks>>,
-        index: ScopeIndex,
+        (index, ids): (ScopeIndex, Handles),
         count: usize,
         handles: Option<UnpackedAccessions>,
     ) -> Self {
@@ -6730,8 +6951,8 @@ impl SubjectScope {
             index,
             before: ScopeIndex::default(),
             found: vec![false; count],
-            looked: LookedUp::default(),
-            key: Vec::new(),
+            ids,
+            states: Vec::new(),
             readded: false,
             turn: 0,
             handles,
@@ -6756,9 +6977,30 @@ impl SubjectScope {
             let KeptAnswer::Subjects(answer) = answer else {
                 continue;
             };
-            let at = self.looked.handle_of_key(&key.0);
-            self.looked.states[at].resolved = Some((answer.clone(), 0));
+            let at = self.ids.number_of_key(key);
+            self.state_mut(at).resolved = Some((answer.clone(), 0));
         }
+    }
+
+    /// The state of the handle `handle`, if a lookup made one.
+    fn state(&self, handle: Option<u32>) -> Option<&HandleState> {
+        self.states.get(handle? as usize)
+    }
+
+    /// The state of the handle `handle`, made with those of the handles before it.
+    fn state_mut(&mut self, handle: u32) -> &mut HandleState {
+        let at = handle as usize;
+        if at >= self.states.len() {
+            self.states.resize_with(at + 1, HandleState::default);
+        }
+        &mut self.states[at]
+    }
+
+    /// The answer kept for each handle, with the handle's [`ScopeHandle`] bytes.
+    fn resolved(&self) -> impl Iterator<Item = (&[u8], &(ScopeAnswer, u32))> {
+        (0..)
+            .zip(&self.states)
+            .filter_map(|(at, state)| Some((self.ids.handle_key(at), state.resolved.as_ref()?)))
     }
 
     /// The answer of the lookup of the `n`-th outfmt 7 header's subject ([`Self::replay`]).
@@ -6814,20 +7056,20 @@ impl SubjectScope {
         }
     }
 
-    /// Keeps `answer` for the handle `handle` ([`LookedUp`]) and notes the Bioseq that it binds as found before
-    /// (the first added of an [`SubjectMiss::UntitledTie`]). Several (a walk that NCBI orders by
+    /// Keeps `answer` for the handle `handle` and notes the Bioseq that it binds as found
+    /// before (the first added of an [`SubjectMiss::UntitledTie`]). Several (a walk that NCBI orders by
     /// memory addresses) adds none: what NCBI's later lookups find past it does not follow from
     /// the input alone. A tie is kept with its untitled holders, so that a row's reader of the
     /// handle notes them as the lookup of a row does (`ScopeBioseqs::row_subjects_holding`; line
     /// RG-F3 item WKF-L3, design check C6); the binding itself notes none, at the prefetch, at a
     /// location or at a row of the replay, where NCBI can warn as it makes such a holder's title
     /// (not followed: noting there would refuse runs that the build before wrote, D88-3).
-    fn keep(&mut self, subjects: &[Bioseq<'_>], handle: Option<usize>, answer: &ScopeAnswer) {
+    fn keep(&mut self, subjects: &[Bioseq<'_>], handle: Option<u32>, answer: &ScopeAnswer) {
         if let Ok(Some(Finds::One(at))) | Err(SubjectMiss::UntitledTie { first: at, .. }) = answer {
             self.found_now(subjects, *at);
         }
         if let Some(at) = handle {
-            self.looked.states[at].resolved = Some((answer.clone(), self.turn));
+            self.state_mut(at).resolved = Some((answer.clone(), self.turn));
         }
     }
 
@@ -6893,10 +7135,8 @@ impl SubjectScope {
         held: ScopeHeld<'_, '_>,
         id: &ParsedSeqId,
     ) -> std::result::Result<ScopeAnswer, Finds> {
-        // The keys of a Seq-id looked up before are its first lookup's (`LookedUp::keys`).
-        let keys = self.looked.keys(id, &mut self.key);
-        if let Some(at) = keys.handle {
-            let state = &self.looked.states[at];
+        let entry = self.ids.entry(id);
+        if let Some(state) = self.state(entry.handle) {
             let bound = match &state.resolved {
                 Some((answer, _)) => Some(Bound::Subjects(answer.clone())),
                 None => state.queries.map(Bound::Queries),
@@ -6908,31 +7148,31 @@ impl SubjectScope {
         if let Some(handles) = &mut self.handles {
             handles.add_ids([id]);
         }
-        if let Some(queries) = self.queries_found(held, keys, id) {
+        if let Some(queries) = self.queries_found(held, entry, id) {
             return Err(queries);
         }
-        let answer = self.unresolved(held, &keys.own, id, self.blockers());
-        self.keep(held.subjects, keys.handle, &answer);
+        let answer = self.unresolved(held, &entry.own, id, self.blockers());
+        self.keep(held.subjects, entry.handle, &answer);
         Ok(answer)
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1857-1880, 2195-2240
     /// The query Bioseqs that the query data source, which the scope asks first, finds for `id`
-    /// (its keys `keys`; `held.queries_hold`, none in a run of query locations), kept as the
-    /// binding of its handle where it has one (`IdKeys::handle`): NCBI's scope binds
+    /// (its entry `entry`; `held.queries_hold`, none in a run of query locations), kept as the
+    /// binding of its handle where it has one (`IdEntry::handle`): NCBI's scope binds
     /// a handle at its first resolution (`x_GetBioseq_Info` keeps the `CBioseq_ScopeInfo` found),
     /// so a later lookup of the handle reads the binding ([`Self::find_after_queries`]), as it
     /// reads a `-subject` Bioseq's (`HandleState::resolved`).
     fn queries_found(
         &mut self,
         held: ScopeHeld<'_, '_>,
-        keys: IdKeys,
+        entry: IdEntry,
         id: &ParsedSeqId,
     ) -> Option<Finds> {
         let queries =
-            (held.queries_hold).and_then(|holds| holds(&keys.own, id, self.blockers()))?;
-        if let Some(at) = keys.handle {
-            self.looked.states[at].queries = Some(queries);
+            (held.queries_hold).and_then(|holds| holds(&entry.own, id, self.blockers()))?;
+        if let Some(at) = entry.handle {
+            self.state_mut(at).queries = Some(queries);
         }
         Some(queries)
     }
@@ -6950,17 +7190,18 @@ impl SubjectScope {
     /// the match of the data source, whatever was found before). Returns whether no `-subject`
     /// Bioseq holds it.
     fn find_by_source(&mut self, held: ScopeHeld<'_, '_>, id: &ParsedSeqId) -> bool {
-        let keys = self.looked.keys(id, &mut self.key);
-        let state = keys.handle.map(|at| &self.looked.states[at]);
-        if let Some((answer, _)) = state.and_then(|state| state.resolved.as_ref()) {
+        let entry = self.ids.entry(id);
+        if let Some((answer, _)) =
+            (self.state(entry.handle)).and_then(|state| state.resolved.as_ref())
+        {
             return matches!(answer, Ok(None));
         }
-        let answer = self.finds_in(held, false, &keys.own, id, self.blockers());
-        self.keep(held.subjects, keys.handle, &answer);
+        let answer = self.finds_in(held, false, &entry.own, id, self.blockers());
+        self.keep(held.subjects, entry.handle, &answer);
         matches!(answer, Ok(None))
     }
 
-    /// What the scope gives a reader for `id` (own keys `own`) after the object's lookups
+    /// What the scope gives a reader for `id` (its entry `entry`, [`Self::entry`]) after the object's lookups
     /// ([`Self::replay`]): the answer kept for its handle, else the lookup among the Bioseqs
     /// found before, then by the data source ([`Self::unresolved`]), with the handles' unpacked
     /// accessions `blockers`
@@ -6968,32 +7209,27 @@ impl SubjectScope {
     fn lookup(
         &self,
         held: ScopeHeld<'_, '_>,
-        own: &OwnKeys,
+        entry: &IdEntry,
         id: &ParsedSeqId,
         blockers: NameBlockers<'_>,
     ) -> ScopeAnswer {
-        match self
-            .looked
-            .state(id)
-            .and_then(|state| state.resolved.as_ref())
-        {
+        match (self.state(entry.handle)).and_then(|state| state.resolved.as_ref()) {
             Some((answer, _)) => answer.clone(),
-            None => self.unresolved(held, own, id, blockers),
+            None => self.unresolved(held, &entry.own, id, blockers),
         }
     }
 
-    /// Whether the scope keeps an answer for the handle of `id` (`HandleState::resolved`: of the object's
+    /// Whether the scope keeps an answer for the handle of the entry `entry` (`HandleState::resolved`: of the object's
     /// lookups, of an XML2/JSON object 2..N also an earlier object's, [`Self::seed`]), which its
     /// lookup gives before the query data source asks ([`Self::find_after_queries`]); the rows'
     /// readers take it first too (`ScopeBioseqs::queries_holding_own`).
-    fn keeps(&self, id: &ParsedSeqId) -> bool {
-        (self.looked.state(id)).is_some_and(|state| state.resolved.is_some())
+    fn keeps(&self, entry: &IdEntry) -> bool {
+        (self.state(entry.handle)).is_some_and(|state| state.resolved.is_some())
     }
 
-    /// The own keys of `id` that a lookup of the object made ([`LookedUp`]), which its readers
-    /// take instead of making them again (`ScopeBioseqs::own_keys`).
-    fn own_keys(&self, id: &ParsedSeqId) -> Option<OwnKeys> {
-        self.looked.ids.get(id).map(|keys| keys.own)
+    /// The entry of `id` in the object's table, which its readers take ([`Handles::read`]).
+    fn entry(&self, id: &ParsedSeqId) -> IdEntry {
+        self.ids.read(id)
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:659-698, 716-788
@@ -7040,16 +7276,16 @@ impl SubjectScope {
                 handles.add_ids(firsts.iter().copied());
             }
             // The object's Seq-ids: its subjects' families and its result sets' queries.
-            self.looked.reserve(firsts.len() + plan.sets.len());
+            self.ids.reserve(firsts.len() + plan.sets.len());
             for &id in firsts {
                 // `GetBlobs` asks the data sources by priority: the query data source's ids are
                 // not asked of the `-subject` Bioseqs' (and their handles are bound).
-                let keys = self.looked.keys(id, &mut self.key);
-                let state = keys.handle.map(|at| &self.looked.states[at]);
+                let entry = self.ids.entry(id);
+                let state = self.state(entry.handle);
                 if state.is_some_and(|state| state.queries.is_some()) {
                     continue;
                 }
-                if self.queries_found(held, keys, id).is_some() {
+                if self.queries_found(held, entry, id).is_some() {
                     continue;
                 }
                 // NCBI's servers are asked for an unheld id ([`PREFETCH_ELSEWHERE`]).
@@ -7106,10 +7342,7 @@ impl SubjectScope {
         }
         if !plan.locations {
             answers = (locations.iter())
-                .map(|id| {
-                    let own = self.own_keys(id).unwrap_or_else(|| OwnKeys::of(id));
-                    self.lookup(held, &own, id, self.blockers())
-                })
+                .map(|id| self.lookup(held, &self.entry(id), id, self.blockers()))
                 .collect();
         }
         Ok(answers)
@@ -7418,7 +7651,7 @@ fn subject_header_texts(
         let Some(id) = subjects[at].best_id() else {
             return Err(refused("a subject Bioseq without an id that names it"));
         };
-        let own = scope.own_keys(id);
+        let entry = scope.entry(id);
         let refuse = |miss: SubjectMiss| refused(&miss.words());
         // A run of query locations (`query_of`): the answer that the locations' replay kept for
         // the header.
@@ -7429,7 +7662,7 @@ fn subject_header_texts(
                 .expect("the replay looks up the subject of each header")
                 .clone();
             let shown = match scope
-                .located_header_finds(answer, &own, id)
+                .located_header_finds(answer, &entry.own, id)
                 .map_err(refuse)?
             {
                 Some(Finds::One(at)) => subjects[at],
@@ -7447,9 +7680,9 @@ fn subject_header_texts(
             texts.push(acknowledged_title(shown, inputs.believe));
             continue;
         }
-        let shown = match scope.queries_holding_own(&own, id).map_err(refuse)? {
+        let shown = match scope.queries_holding_own(&entry, id).map_err(refuse)? {
             Some(Finds::One(at)) => scope.queries[at].bioseq().expect("a query Bioseq"),
-            None => match scope.subjects_holding(&own, id).map_err(refuse)? {
+            None => match scope.subjects_holding(&entry, id).map_err(refuse)? {
                 Some(Finds::One(at)) => scope.subjects[at],
                 None => {
                     return Err(refused(

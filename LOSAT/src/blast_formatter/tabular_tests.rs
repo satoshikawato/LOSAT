@@ -601,7 +601,7 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
         assert_eq!(place(&entries[1]), Some(subjects[1].place()), "{order:?}");
         let scope = ScopeBioseqs::new(&entries, &subjects, &loaders, false);
         assert_eq!(
-            scope.subjects_holding(&OwnKeys::of(pir), pir),
+            scope.subjects_holding(&scope.entry(pir), pir),
             Ok(Some(Finds::One(1))),
             "{order:?}"
         );
@@ -670,7 +670,7 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
     assert_eq!(place(&entries[1]), Some(subjects[0].place()));
     let rows = ScopeBioseqs::new(&entries, &subjects, &loaders, false);
     assert_eq!(
-        rows.subjects_holding(&OwnKeys::of(pir), pir),
+        rows.subjects_holding(&rows.entry(pir), pir),
         Ok(Some(Finds::One(0)))
     );
     assert_eq!(rows.queries_holding(pir), Ok(Some(Finds::One(0))));
@@ -691,7 +691,7 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
     assert_eq!(place(&entries[0]), Some(subjects[1].place()));
     let rows = ScopeBioseqs::new(&entries, &subjects, &loaders, false);
     assert_eq!(
-        rows.subjects_holding(&OwnKeys::of(pir), pir),
+        rows.subjects_holding(&rows.entry(pir), pir),
         Ok(Some(Finds::One(1)))
     );
     assert_eq!(rows.queries_holding(pir), Ok(Some(Finds::One(0))));
@@ -785,7 +785,7 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
             queries: &[],
             queries_hold: None,
         };
-        let kept_at = |id: &ParsedSeqId| scope.lookup(held, &OwnKeys::of(id), id, scope.blockers());
+        let kept_at = |id: &ParsedSeqId| scope.lookup(held, &scope.entry(id), id, scope.blockers());
         assert_eq!(
             kept_at(align_ids.seq_id(0).unwrap()),
             Ok(Some(Finds::One(1)))
@@ -794,7 +794,7 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
             kept_at(align_ids.seq_id(1).unwrap()),
             Ok(Some(Finds::One(1)))
         );
-        assert_eq!(scope.looked.resolved().count(), 2);
+        assert_eq!(scope.resolved().count(), 2);
         // A Seq-align whose query is not its location's handle (`gb|AB000001.1|NAMEX`): its
         // row's lookup comes after the location's, which takes S1 as above (the build before
         // refused it).
@@ -848,7 +848,7 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
                 queries_hold: None,
             };
             let kept_at =
-                |id: &ParsedSeqId| scope.lookup(held, &OwnKeys::of(id), id, scope.blockers());
+                |id: &ParsedSeqId| scope.lookup(held, &scope.entry(id), id, scope.blockers());
             assert_eq!(kept_at(row_ids[0]), Ok(Some(Finds::One(1))), "{first}");
             assert_eq!(
                 kept_at(row_ids[1]),
@@ -916,11 +916,11 @@ fn subject_scope_keeps_a_resolved_handle() {
     let best = subjects[1].best_id().unwrap();
     assert_eq!(scope.find(held, best), one(0));
     assert_eq!(
-        scope.lookup(held, &OwnKeys::of(prf), prf, scope.blockers()),
+        scope.lookup(held, &scope.entry(prf), prf, scope.blockers()),
         one(0)
     );
     assert_eq!(
-        scope.lookup(held, &OwnKeys::of(ref9), ref9, scope.blockers()),
+        scope.lookup(held, &scope.entry(ref9), ref9, scope.blockers()),
         one(1)
     );
 }
@@ -1396,7 +1396,7 @@ fn a_subject_id_without_a_version_finds_the_highest_version() {
     let finds = |subjects: &[Bioseq<'_>], text: &str| {
         let id = id(text);
         subject_finds(
-            &scope_index(subjects),
+            &scope_index(subjects, OwnKeys::of),
             None,
             subjects,
             &OwnKeys::of(&id),
@@ -1486,7 +1486,7 @@ fn two_subjects_of_one_id_give_the_first_added() {
                 }
                 (index, Some(among))
             }
-            None => (scope_index(subjects), None),
+            None => (scope_index(subjects, OwnKeys::of), None),
         };
         let among = among.as_deref();
         let own = OwnKeys::of(&id);
@@ -1591,7 +1591,7 @@ fn a_later_handle_of_a_family_finds_the_bioseq_found_before() {
         let bioseqs: Vec<Bioseq<'_>> = subjects.iter().map(|&at| item(at)).collect();
         let id = item(of).ids().next().unwrap().clone();
         subject_finds(
-            &scope_index(&bioseqs),
+            &scope_index(&bioseqs, OwnKeys::of),
             None,
             &bioseqs,
             &OwnKeys::of(&id),
@@ -1663,7 +1663,10 @@ fn a_later_handle_of_a_family_finds_the_bioseq_found_before() {
         queries: &[],
         queries_hold: None,
     };
-    let scope = || SubjectScope::with_handles(None, scope_index(&subjects), subjects.len(), None);
+    let scope = || {
+        let index = scope_index(&subjects, OwnKeys::of);
+        SubjectScope::with_handles(None, (index, Handles::default()), subjects.len(), None)
+    };
     // Without the prefetch (`Pa_6p0`, `Pa_6p1`): the later row finds the Bioseq found before.
     let mut rows = scope();
     assert_eq!(rows.find(held, s2), one(1));
@@ -1745,16 +1748,16 @@ fn a_later_untitled_holder_is_refused_where_its_title_is_made() {
         first: 0,
         untitled: vec![1],
     });
-    assert_eq!(scope.subjects_holding(&OwnKeys::of(&shared), &shared), tie);
+    assert_eq!(scope.subjects_holding(&scope.entry(&shared), &shared), tie);
     assert_eq!(made(1, Some(1)), as_made);
     assert_eq!(
-        scope.row_subjects_holding(&OwnKeys::of(&own_two), &own_two),
+        scope.row_subjects_holding(&scope.entry(&own_two), &own_two),
         Ok(Some(Finds::One(1)))
     );
     assert_eq!(made(1, Some(1)), as_made);
     // A row's lookup takes the first added and notes the later one.
     assert_eq!(
-        scope.row_subjects_holding(&OwnKeys::of(&shared), &shared),
+        scope.row_subjects_holding(&scope.entry(&shared), &shared),
         Ok(Some(Finds::One(0)))
     );
     assert_eq!(made(1, Some(1)), Some(UNTITLED_TIE_TITLE));
@@ -1841,7 +1844,7 @@ fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
         let subjects: Vec<Bioseq<'_>> = at.iter().map(|&at| bioseqs[at]).collect();
         let id = id(text);
         subject_finds(
-            &scope_index(&subjects),
+            &scope_index(&subjects, OwnKeys::of),
             None,
             &subjects,
             &OwnKeys::of(&id),
@@ -3284,4 +3287,105 @@ fn a_tabular_row_looks_up_its_ids_then_its_letters_then_its_frames() {
         walk("qframe sframe", false, &std_seg, &[true, false]),
         (vec![0, 1], true)
     );
+}
+
+/// The object's one table ([`Handles`]): a handle's number is by its [`ScopeHandle`], never by
+/// the own keys, which Seq-ids of two handles share (`id 5` and `str "5"`, `gb|X.1|` and
+/// `gb|X.1|NAME`); a Seq-id's entry is made at its first ask alone.
+#[test]
+fn a_table_numbers_handles_by_their_key_and_makes_each_entry_once() {
+    let text = |accession: &[u8], name: Option<&[u8]>, version| TextseqId {
+        accession: Some(accession.to_vec()),
+        name: name.map(<[u8]>::to_vec),
+        release: None,
+        version,
+    };
+    let genbank = |accession: &[u8], name, version| {
+        ParsedSeqId::Genbank(text(accession, name, Some(version)))
+    };
+    let named = |text: &[u8]| ParsedSeqId::Local(ObjectId::Str(text.to_vec()));
+    let ids = [
+        ParsedSeqId::Local(ObjectId::Id(5)),
+        named(b"5"),
+        named(b"Query_a"),
+        named(b"QUERY_A"),
+        genbank(b"AB000001", None, 1),
+        genbank(b"AB000001", Some(b"NAME"), 1),
+        genbank(b"ab000001", None, 1),
+        genbank(b"AB000001", None, 2),
+        ParsedSeqId::Embl(text(b"AB000001", None, Some(1))),
+        ParsedSeqId::Gi(5),
+        ParsedSeqId::Gi(i64::from(u32::MAX) + 5),
+        named(&[b'L'; 300]),
+        // Without a handle: each lookup is made again.
+        ParsedSeqId::Giim(crate::seqid::GiimportId {
+            id: 5,
+            db: None,
+            release: None,
+        }),
+    ];
+    let keys: Vec<_> = ids.iter().map(ScopeHandle::of).collect();
+    let own = |id: &ParsedSeqId| OwnKeys::of(id).keys().to_vec();
+    assert_eq!(own(&ids[0]), own(&ids[1]));
+    assert_eq!(own(&ids[4]), own(&ids[5]));
+    let mut table = Handles::default();
+    let mut numbers = Vec::new();
+    for (at, id) in ids.iter().enumerate() {
+        assert!(table.kept(id).is_none(), "{id:?}");
+        // A reader finds the handle that another Seq-id made.
+        let earlier = (0..at).find(|&other| keys[other].is_some() && keys[other] == keys[at]);
+        let read = table.read(id);
+        assert_eq!(
+            read.handle,
+            earlier.and_then(|other| numbers[other]),
+            "{id:?}"
+        );
+        assert_eq!(read.own.keys(), own(id), "{id:?}");
+        let (entry, made) = table.note(id);
+        assert!(made, "{id:?}");
+        assert_eq!(entry.own.keys(), own(id), "{id:?}");
+        assert_eq!(entry.handle.is_some(), keys[at].is_some(), "{id:?}");
+        if let (Some(handle), Some(key)) = (entry.handle, &keys[at]) {
+            assert_eq!(table.handle_key(handle), key.0.as_slice(), "{id:?}");
+        }
+        numbers.push(entry.handle);
+    }
+    for (a, key) in keys.iter().enumerate() {
+        for (b, other) in keys.iter().enumerate().filter(|_| key.is_some()) {
+            assert_eq!(
+                numbers[a] == numbers[b],
+                key == other,
+                "{:?} {:?}",
+                ids[a],
+                ids[b]
+            );
+        }
+    }
+    assert_ne!(numbers[0], numbers[1]);
+    assert_eq!(numbers[2], numbers[3]);
+    assert_ne!(numbers[4], numbers[5]);
+    assert_eq!(numbers[4], numbers[6]);
+    // Asked again, also by a copy: nothing is made.
+    for (id, &number) in ids.iter().zip(&numbers) {
+        let (entry, made) = table.note(&id.clone());
+        assert_eq!((entry.handle, made), (number, false), "{id:?}");
+        assert_eq!(table.read(id).own.keys(), own(id), "{id:?}");
+    }
+    assert_eq!(table.entries.len(), ids.len());
+}
+
+/// Two keys of one hash in a [`KeyArena`] keep their own numbers.
+#[test]
+fn keys_of_one_hash_keep_their_numbers() {
+    let mut arena = KeyArena::default();
+    for (number, key) in [b"one".as_slice(), b"two", b""].into_iter().enumerate() {
+        let slot = arena.find(7, |held| held == key).unwrap_err();
+        arena.bytes.extend_from_slice(key);
+        assert_eq!(arena.keep(slot), number as u32);
+    }
+    for (number, key) in [b"one".as_slice(), b"two", b""].into_iter().enumerate() {
+        assert_eq!(arena.find(7, |held| held == key), Ok(number as u32));
+        assert_eq!(arena.key(number as u32), key);
+    }
+    assert!(arena.find(8, |held| held == b"one").is_err());
 }

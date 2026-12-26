@@ -28,10 +28,10 @@ use super::pairwise::{covered_program, UNCOVERED_PROGRAM};
 use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
-    object_queries, prefetch_object, row_keys, shown_of, start_handles_of, BioseqKey, KeptAnswers,
-    LetterCache, LetterEnd, LoaderRun, MadeMaps, ObjectInputs, PrefetchAligns, PrefetchRead,
-    QueryBinds, QueryEntry, QueryIds, QueryLookups, RowIds, ScopeBioseqs, ScopeHandle, ScopeInputs,
-    SubjectRead, SubjectSource, Subjects,
+    object_queries, prefetch_object, row_keys, shown_of, start_handles_of, BioseqKey, Handles,
+    KeptAnswers, LetterCache, LetterEnd, LoaderRun, MadeMaps, ObjectInputs, PrefetchAligns,
+    PrefetchRead, QueryBinds, QueryEntry, QueryIds, QueryLookups, RowIds, ScopeBioseqs,
+    ScopeHandle, ScopeInputs, SubjectRead, SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -1351,6 +1351,7 @@ impl Document {
                     &subject_bioseqs,
                     inputs.loaders,
                     load_names,
+                    Handles::default(),
                     |at| ids[at],
                 ),
                 ids,
@@ -1363,6 +1364,7 @@ impl Document {
                     &subject_bioseqs,
                     inputs.loaders,
                     load_names,
+                    Handles::default(),
                     |at| {
                         if at >= own_queries {
                             return queries[at].seq_ids();

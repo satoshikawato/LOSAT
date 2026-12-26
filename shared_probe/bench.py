@@ -168,6 +168,10 @@ def cases(s):
         for n,d in ([(128,12),(128,80),(1024,12)] if s=='large' else [(1024,80)]):
             for p in pair:
                 yield c(p,n,d,r=1)
+    elif s=='bound':
+        for n,d in [(128,1),(128,12),(1024,1),(1024,12),(1024,80)]:
+            for p in pair:
+                yield c(p,n,d,r=5 if n*d<=1536 else 0)
     elif s=='limits':
         for p in pair:
             for m in [128,64,32,16]:
@@ -189,6 +193,7 @@ def measure(opts,ds,tmp,i,case):
         pieces.append(chunk)
     test=opts.suite=='test'
     heavy=opts.suite in ('large','giant','limits')
+    if opts.suite=='bound' and d*n>1536: heavy=True
     modes=DEFAULT.copy()
     if n>32 and not test and not case['mib']:
         modes+=['split']
@@ -206,8 +211,13 @@ def measure(opts,ds,tmp,i,case):
             shift=rep%len(modes)
             schedule=modes[shift:]+modes[:shift]
             for order,mode in enumerate(schedule):
-                argv=['blastp'] if mode=='ncbi' else ['./devbin' if mode in ('dev','split') else './newbin','blastp']
+                argv=['blastp'] if mode=='ncbi' else ['./devbin' if mode in ('dev','split','b32','b64') else './newbin','blastp']
                 env=dict(os.environ,LOSAT_SHARE=mode if mode in ('force','auto') else 'off')
+                if mode in ('b32','b64','u32','u64'):
+                    # At length 300 a batch of 9600 letters is exactly 32 records.
+                    # Keep the native CLI and one process with multiple engine blocks.
+                    env.update(BATCH_SIZE='9600',LOSAT_X_BPQBLOCK=str(300*int(mode[1:])),
+                               LOSAT_SHARE='auto' if mode[0]=='u' else 'off')
                 env.pop('LOSAT_PROBE',None)
                 env.pop('LOSAT_TIMING',None)
                 if rep==0 and fmt=='6' and not heavy:
@@ -215,7 +225,7 @@ def measure(opts,ds,tmp,i,case):
                 trace=test and p=='boundary' and fmt=='6' and mode in ('off','force','auto')
                 if trace:
                     env['LOSAT_PROBE']='trace'
-                elif rep==0 and fmt=='6' and not heavy and mode in ('off','force','auto'):
+                elif rep==0 and fmt=='6' and not heavy and mode in ('off','force','auto','u32','u64'):
                     env['LOSAT_PROBE']='1'
                 qs=pieces if mode=='split' else [q]
                 totals=[0]*11

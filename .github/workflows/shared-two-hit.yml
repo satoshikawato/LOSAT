@@ -16,42 +16,44 @@ env:
   CARGO_TERM_COLOR: never
   BLAST_USAGE_REPORT: 'false'
 jobs:
-  paired:
-    if: contains(github.event.head_commit.message, '[paired-arm]')
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 115
+  inside:
+    if: contains(github.event.head_commit.message, '[bounded-cli]')
+    name: ${{ matrix.label }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 105
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {label: near, part: 0}
+          - {label: diverse, part: 1}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 12
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+          sparse-checkout: |
+            shared_probe
+            LOSAT/tests/fasta
+      - uses: actions/download-artifact@v4
         with:
-          toolchain: 1.92.0
+          github-token: ${{ github.token }}
+          run-id: 51893441819
+          pattern: '*bin'
+          merge-multiple: true
       - run: |
           set -euo pipefail
+          chmod +x devbin newbin
+          echo "93c2cdaebd31d66d0cba9e398650fd0b3725e5fab01ec3b7de93805792db62af  devbin" | sha256sum -c -
+          echo "38aa83799cc62d2a385a2441b9c3cb7ea9c4fa450bb87f4c97df8d8eb60c072f  newbin" | sha256sum -c -
           lscpu | head -26
-          rustc -Vv
-          cd LOSAT
-          cargo build --release --locked --bin losat
-          cp target/release/losat ../newbin
-          git restore --source=f99197f51284984ddf2a02e3b1b6c914ca8bd052 -- src
-          touch src/algorithm/blastp/blast_engine.rs
-          cargo build --release --locked --bin losat
-          cp target/release/losat ../devbin
-          sha256sum ../devbin ../newbin
       - run: |
           set -euo pipefail
-          python3 -u shared_probe/bench.py --suite scale --only 0,1,2,3,4,5,6,7,14,15,16,17 --reps 5 | tee results.log
-          python3 -u shared_probe/bench.py --suite test --trace-dir traces | tee -a results.log
-          python3 -u shared_probe/bench.py --suite panels --reps 5 | tee -a results.log
-          python3 -u shared_probe/bench.py --suite scale --only 18,19,20,21,22,23,24,25,26,27,28,29 --reps 2 --budget 2600 | tee -a results.log
-          python3 -u shared_probe/bench.py --suite extra --reps 2 --budget 900 | tee -a results.log
+          python3 -u shared_probe/bench.py --suite test --only 19,20,21,22,23,24,25,26 --modes dev,b32,u32,u64 | tee results.log
+          python3 -u shared_probe/bench.py --suite bound --only 0,1,2,3,4,5 --shards 2 --shard ${{ matrix.part }} --modes dev,auto,b32,u32,b64,u64 | tee -a results.log
+          python3 -u shared_probe/bench.py --suite bound --only 6,7,8,9 --shards 2 --shard ${{ matrix.part }} --modes dev,b32,u32,u64 | tee -a results.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: arm-measurements
-          path: |
-            results.log
-            traces/
+          name: results-${{ matrix.label }}
+          path: results.log
           retention-days: 7

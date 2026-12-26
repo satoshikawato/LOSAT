@@ -33,16 +33,41 @@ pub fn in_child(module: &str, test: &str, vars: &[(&str, &str)]) -> bool {
 /// `in_child` without variables, for a test of the size of the table of open files (`table_size`):
 /// the child starts with Linux's smallest table, 64 descriptors, whatever this process holds. Linux
 /// sizes the table of a new process by the highest descriptor open in the process that starts it
-/// (the kernel's `dup_fd`), and the tests that run beside this one can hold 64 or more: so a
-/// process between the two, which has closed this one's files at its start and holds only the
-/// standard streams and the pipes of the child's output, starts the child.
+/// (the kernel's `dup_fd`), and the tests that run beside this one can hold 64 or more, as can the
+/// program that started them all (a CI runner's steps get descriptors of 128 or more): so a process
+/// between the two, which holds only the standard streams (`close_inherited_files`) and the pipes
+/// of the child's output, starts the child.
 #[cfg(target_os = "linux")]
 pub fn in_child_of_small_process(module: &str, test: &str) -> bool {
-    if std::env::var_os(CHILD).is_some() || std::env::var_os(STARTER).is_some() {
-        return in_child(module, test, &[]);
+    if std::env::var_os(CHILD).is_none() {
+        if std::env::var_os(STARTER).is_none() {
+            run_test(module, test, &[], STARTER);
+            return false;
+        }
+        close_inherited_files();
     }
-    run_test(module, test, &[], STARTER);
-    false
+    in_child(module, test, &[])
+}
+
+/// Closes every descriptor of this process past the standard streams. A test process's own files
+/// are closed at the start of a process that it starts (close-on-exec), but those that it got from
+/// its parent without that mark pass on through every process.
+#[cfg(target_os = "linux")]
+fn close_inherited_files() {
+    let open: Vec<i32> = std::fs::read_dir("/proc/self/fd")
+        .expect("/proc/self/fd")
+        .map(|entry| entry.expect("a descriptor").file_name())
+        .map(|name| {
+            name.to_str()
+                .and_then(|n| n.parse().ok())
+                .expect("a number")
+        })
+        .collect();
+    for descriptor in open.into_iter().filter(|&descriptor| descriptor > 2) {
+        // SAFETY: this process runs one test, which has opened nothing yet, so nothing in it owns
+        // the descriptor. The listing's own, closed above, gives an error, which is no matter.
+        let _ = unsafe { rustix::io::try_close(descriptor) };
+    }
 }
 
 /// Runs the test `test` of `module` in a process of this test binary with the variables `vars` and

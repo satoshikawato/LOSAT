@@ -20,7 +20,8 @@
   `-html` a link of `[LOCAL_ID] TOOL_URL` with a taxid, or a set with a line without a Seq-id; the `-outfmt 0`
   alignment heading of several lines (those that its `use_this_seqid` list keeps), of one that shows another title,
   id or, as in a description line, GI or link, or of an id `lcl|Subject_N` (also `gnl|BL_ORD_ID|N` without `-html`
-  unless `-show_gis` shows a GI, and a versioned accession without a GI under `-html`); and either of a Bioseq whose
+  unless `-show_gis` shows a GI, and a versioned accession without a GI under `-html`), or of a set with a line
+  without a Seq-id; and either of a Bioseq whose
   title LOSAT does not make. Every hit of a PSI-BLAST archive counts as shown in each of the two that the report
   prints (no heading with `-num_alignments 0`, no description line with `-num_descriptions 0`). Also refused: the organism report of
   definition lines NCBI's reader cannot read, or of a line without a title whose Bioseq has a title that LOSAT does
@@ -33,7 +34,8 @@
   organism report (`-outfmt 18`) show by the `use_this_seqid` list of the hit's own Seq-align, as NCBI BLAST+ 2.17.0
   does. From the archive of any `-seqidlist` search, the `-outfmt 0` heading of a sequence with several definition
   lines shows the listed ones, where LOSAT wrote all of them; a hit of several HSPs of an ungapped search shows them
-  all, as NCBI's does. A description line that such a list chooses has the id and the title of the listed line (the
+  all, as NCBI's does. The heading of a `-subject` Bioseq with definition lines of its own of which the list names none
+  is `Length=` alone, as NCBI's, where LOSAT wrote the Bioseq's title. A description line that such a list chooses has the id and the title of the listed line (the
   title of a query that has the listed id, as NCBI BLAST+ does).
   Archives with `use_this_gi` scores are written too, where LOSAT refused them, and `gi:N` scores choose lines, where
   LOSAT ignored them. Refused, in archives edited by hand: such a list that does not name

@@ -259,3 +259,13 @@ d74_s1_1	-archive in/d74_s1.asn -outfmt 1
 d74_s2_0	-archive in/d74_s2.asn -outfmt 0
 d74_ti_0	-archive in/d74_ti.asn -outfmt 0
 d74_nm_1	-archive in/d74_nm.asn -outfmt 1
+# Rows d74_w1_0nd to d74_j2q_0 (2026-12-27): NCBI BLAST+ 2.17.0 blast_formatter as above (two runs, identical, under unshare -cnu with the host name localhost). A use_this_seqid list that names none of the own lines of a Bioseq lcl|Subject_N: outfmt 0's heading is Length= alone (in/d74_w1.asn, d74_ltx.asn, d74_s1f.asn of the rows above; in/d74_sx.asn, in/bl2_bdl_def_line.asn's archive with such a list on each Seq-align). d74_n2_0nd (refused): the Bioseq's line, which the list keeps, beside one without a Seq-id, at which NCBI throws. in/d74_ca.asn and in/d74_cb.asn: the lines AB000001.2 and AB000001.1 of the Bioseq AB000001.1, whose three Seq-aligns name it with the version but for the first (ca) or the last (cb): -sorthsps 3 puts the last first, whose id chooses the description line (refused where it has no version). in/d74_j2q.asn: one hit of two Bioseqs of one accession, the second with own lines, which no part of the report reads.
+d74_w1_0nd	-archive in/d74_w1.asn -outfmt 0 -num_descriptions 0
+d74_w1_0hnd	-archive in/d74_w1.asn -outfmt 0 -html -num_descriptions 0
+d74_ltx_0nd	-archive in/d74_ltx.asn -outfmt 0 -num_descriptions 0
+d74_s1f_0nd	-archive in/d74_s1f.asn -outfmt 0 -num_descriptions 0
+d74_sx_0	-archive in/d74_sx.asn -outfmt 0
+d74_n2_0nd	-archive in/d74_n2.asn -outfmt 0 -num_descriptions 0
+d74_ca_0s3na	-archive in/d74_ca.asn -outfmt 0 -sorthsps 3 -num_alignments 0
+d74_cb_0s3na	-archive in/d74_cb.asn -outfmt 0 -sorthsps 3 -num_alignments 0
+d74_j2q_0	-archive in/d74_j2q.asn -outfmt 0

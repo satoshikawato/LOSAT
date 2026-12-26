@@ -3046,6 +3046,25 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "with definition lines of its own",
     },
+    // A line without a Seq-id beside the one that the heading's list keeps, and the description
+    // line of the Seq-align that -sorthsps puts first, whose id has no version (NCBI asks its
+    // servers there).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_n2_0nd",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "with definition lines of its own",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_cb_0s3na",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "with definition lines of its own",
+    },
     RefusedRow {
         program: "blast_formatter",
         name: "d74_d1_1",

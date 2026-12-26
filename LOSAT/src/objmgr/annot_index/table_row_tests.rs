@@ -165,8 +165,8 @@ fn row_of(columns: &[String], row: u64) -> Row {
     rows.feature(row)
 }
 
-/// Row 1 of `table` with a region `r` and `columns` against `r` and the text of `members`, the
-/// members of a Seq-feat between `data` and `location`, and of `after`, those after it.
+/// Row 1 of `table` with a region `r` and `columns` against the Seq-feat of `r`, `members` (those
+/// between `data` and `location`) and `after`.
 fn check_region(columns: &[String], members: &str, after: &str) {
     let columns = [&[by_id(31, ", default string \"r\"")][..], columns].concat();
     check(
@@ -193,7 +193,7 @@ fn throws(row: Row, message: &str, line: u32, kind: &str) {
     };
     assert_eq!(
         (
-            String::from_utf8_lossy(e.get_msg()).as_ref(),
+            &*String::from_utf8_lossy(e.get_msg()),
             e.site().line,
             e.kind()
         ),

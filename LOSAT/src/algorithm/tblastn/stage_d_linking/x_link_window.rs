@@ -4,7 +4,7 @@
 //! NCBI's loop (c++/src/algo/blast/core/link_hsps.c:1602-1757, `s_BlastUnevenGapLinkHSPs`) tests
 //! every HSP whose query offsets fall in the window of the head set (1697-1711,
 //! `s_HSPOffsetEndBinarySearch` .. `s_HSPOffsetBinarySearch`; an HSP whose predecessor in its set
-//! ends at `left_offset` or later is skipped, 1719) with `s_LinkedHSPSetsAdmissible` (1407-1491),
+//! ends at `left_offset` or later is skipped, :1719) with `s_LinkedHSPSetsAdmissible` (1407-1491),
 //! which merges the two sets and checks each pair of neighbours. A short query puts nearly every
 //! HSP of the subject list in that window, so a genome searched with one protein (thousands of
 //! HSPs per list, a handful of links) costs a number of admissibility tests that grows with the
@@ -24,7 +24,7 @@
 //! which takes every HSP that meets R); an HSP alone in its set is a candidate if it lies in the
 //! query-offset window, and an HSP of a set of two or more brings every HSP of its set that lies
 //! in the window, wherever the one met lies. The candidates are tested in NCBI's order (query
-//! offset order) with NCBI's tests, including the skip at 1719; every HSP of a set has the set's
+//! offset order) with NCBI's tests, including the skip at :1719; every HSP of a set has the set's
 //! sum score, number and E-value, so the HSPs of a set left in give the results that all of them
 //! give. When the query-offset window has no more HSPs than the subject starts looked up, the
 //! whole window is tested, as NCBI does. Only candidates that cannot be admissible are left out,

@@ -165,9 +165,12 @@ use std::ops::RangeInclusive;
 /// searched ahead by the pool's other threads, `blastx/x_subject_flow.rs`) joined the set in the
 /// pull request that added it (Owner 2026-10-17: speed-ups land default ON), after it was
 /// verified and timed with it on and off.
-/// `LOSAT_X_BNTABPAR` (BLASTN's outfmt 6 / 7 rows of a report formatted per query on the search's
-/// pool, `blastn/x_tab_par.rs`) joined the set in the pull request that added it, after it was
-/// verified and timed with it on and off.
+/// `LOSAT_X_BNTABPAR` (the rows of BLASTN's tabular reports formatted in pieces on the search's
+/// pool, `blastn/x_tab_par.rs`) joined the set in the pull request that added it, after it
+/// was verified and timed with it on and off. It reached outfmt 6 / 7 with the default fields; the
+/// pull request that folded the field-list writer into it (PAUD-D1B, one pool writer, one cut by
+/// estimated bytes) widened it to every BLASTN field list, delimiter, outfmt 10 and 20 (`=0` runs
+/// the serial writer for all of them), with no new entry: the set keeps one name for it.
 /// `LOSAT_X_BNCSR` (the chains of BLASTN's contiguous lookup tables of word sizes 9 to 11 laid out
 /// as CSR and scanned through a prefetch ring, `blastn/x_bn_csr.rs`) joined the set in the pull
 /// request that added it, after it was verified and timed with it on and off.

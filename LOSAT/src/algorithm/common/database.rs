@@ -6644,7 +6644,8 @@ impl<'d> ShownHolders<'d> {
     /// an id for which the run's scope alone finds a query (`FoundFrom::run_scope_alone_finds`),
     /// where that scope finds none for the subject in some report (`finds.run_unfound`) and its own
     /// lookup does not surely give the holder (`ShownHolders::given_by_own_lookup`), and a holder of
-    /// a subject reported before the batch of its own query (`finds.before_own_query`), the lines of `holder_lines`, the light `slen` that a report
+    /// a subject reported before the batch of its own query (`finds.before_own_query`), the lines
+    /// of `holder_lines`, the light `slen` that a report
     /// of a batch without the prefetch reads where the sequences that may hold the Seq-align id
     /// differ in length (`one_length_for_id`), a holder of a length that the program's rows do not
     /// write as NCBI (`HolderLength`), a holder whose own Seq-align id is the subject's in other

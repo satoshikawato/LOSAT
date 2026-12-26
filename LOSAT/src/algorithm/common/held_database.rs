@@ -111,10 +111,10 @@ impl<D: SearchDatabase> HeldDatabase<D> {
     /// search's first query in the run: above 0, the search is a later query batch of the run of
     /// the searches before (`api::run_batches`), whose loads no record of this search holds
     /// ([`TaxdbRun::note_calls_before`]) and whose texts of opening the taxonomy database this
-    /// search does not write again ([`TaxdbRun::begin_search`]). `fresh` gets the diagnostics of the opening
-    /// and the opening made before the search, where there is one. NCBI's application makes one
-    /// `CLocalDbAdapter` of one `CSeqDB` for its run, which every query batch's search reads (its
-    /// sequence source, `m_SeqSrc`, made once).
+    /// search does not write again ([`TaxdbRun::begin_search`]). `fresh` gets the diagnostics of
+    /// the opening and the opening made before the search, where there is one. NCBI's application
+    /// makes one `CLocalDbAdapter` of one `CSeqDB` for its run, which every query batch's search
+    /// reads (its sequence source, `m_SeqSrc`, made once).
     pub(crate) fn open(
         &mut self,
         name: &[u8],

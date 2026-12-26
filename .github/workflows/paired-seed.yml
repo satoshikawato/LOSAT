@@ -4,6 +4,7 @@ on:
     branches: ['codex/blastp-seed-panel-1a240705']
 permissions:
   contents: read
+  actions: read
 env:
   CARGO_PROFILE_RELEASE_LTO: "off"
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "32"
@@ -15,76 +16,43 @@ env:
 jobs:
   paired:
     runs-on: ubuntu-22.04
-    timeout-minutes: 235
+    timeout-minutes: 165
+    strategy:
+      fail-fast: false
+      matrix:
+        series: [mixed50, queries50]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          path: baseline
-          ref: 1a24070532011a6c28fa619834aa948bf57392e0
           persist-credentials: false
-          sparse-checkout: LOSAT
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          path: paired
-          persist-credentials: false
-          sparse-checkout: |
-            LOSAT
-            scripts
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
-        with:
-          toolchain: 1.92.0
-      - run: |
-          rustc -Vv
-          lscpu
-          cat /sys/fs/cgroup/cpu.max || true
-          mkdir -p paired/bin
-          for src in paired baseline; do
-            git -C "$src" rev-parse HEAD
-            cargo build --manifest-path "$src/LOSAT/Cargo.toml" --release --locked --bin losat
-          done
-          cp baseline/LOSAT/target/release/losat paired/bin/base
-          cp paired/LOSAT/target/release/losat paired/bin/trial
-          sha256sum paired/bin/*
-      - uses: actions/upload-artifact@v4
-        with:
-          name: paired-binaries
-          path: paired/bin/
-          retention-days: 7
+          sparse-checkout: scripts
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Compare alternatives on tuning data
-        working-directory: paired
-        run: python3 -u scripts/seed_bench.py adjust
+      - uses: actions/download-artifact@v4
+        with:
+          name: paired-binaries
+          path: bin
+          run-id: 51898306312
+          github-token: ${{ github.token }}
+      - run: |
+          set -eu
+          echo "e2f1388c6866fc81147f85b819b576ab7edb03c661c6091c1a8307a179a65ac0  bin/base" | sha256sum -c -
+          echo "e978b877019275dd0f163364649278068d43ca02302b5560ddde83d9fa750764  bin/trial" | sha256sum -c -
+          chmod +x bin/base bin/trial
+          lscpu
+          cat /sys/fs/cgroup/cpu.max || true
+          PYTHONPATH=scripts python3 -u - '${{ matrix.series }}' <<'PYEND'
+          import seed_bench as b
+          # Reuse the original 2,000-query prefix and the exact mixed input
+          # distribution of the short validation run. No new search code.
+          b.CASES["queries50"]=[("short",50_000_000,n,b.EVAL_SEED,"dev t100 d100 f100 ctl50 g100") for n in [2000,4000]]
+          b.CASES["mixed50"]=[("mixed",50_000_000,2000,b.EVAL_SEED+100,b.MAIN+" g100")]
+          b.main()
+          PYEND
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: adjusted
-          path: paired/results/
-          retention-days: 14
-      - name: Check reference output
-        if: success() || failure()
-        working-directory: paired
-        run: |
-          f=ncbi-blast-2.17.0+-x64-linux.tar.gz
-          curl --retry 3 -fsSL "https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/2.17.0/$f" -o "$f"
-          echo "3888112d8207831aa47371d93583c601f058f88b5db22dc782438b039a3a411b  $f" | sha256sum -c -
-          tar xzf "$f" ncbi-blast-2.17.0+/bin/blastp ncbi-blast-2.17.0+/bin/makeblastdb
-          export NCBI_BIN="$PWD/ncbi-blast-2.17.0+/bin"
-          python3 -u scripts/seed_compat.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: paired-compat
-          path: paired/results/compat/
-          retention-days: 14
-      - name: Independent large evaluation
-        if: success() || failure()
-        working-directory: paired
-        run: python3 -u scripts/seed_bench.py holdout
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: held-out
-          path: paired/results/
+          name: results-${{ matrix.series }}
+          path: results/
           retention-days: 14

@@ -2227,7 +2227,6 @@ pub(super) fn prefetch_reported_subjects(
         .filter(|(_, posts)| !posts.is_empty())
         .chain(prefetch_posts)
         .collect();
-    let prefetched = title_reads == crate::algorithm::common::database::TitleReads::Prefetched;
     let (title_posts, title_decodes) = match (listed_titles.as_ref(), database) {
         (Some(titles), Some(database)) => (
             titles.title_posts(
@@ -2241,7 +2240,7 @@ pub(super) fn prefetch_reported_subjects(
                             .batch,
                     )
                 }),
-                prefetched,
+                title_reads,
             )?,
             // Made where the database has a title that posts (`shared::title_decodes`); each row
             // asks whether its read posts (`TabularWriter::title_posts`).

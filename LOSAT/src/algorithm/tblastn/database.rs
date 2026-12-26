@@ -656,9 +656,8 @@ pub(super) struct CallReads<'a> {
     /// their posts (`titles`), held as `titled` holds a batch's: raised where the run reaches
     /// the batch (`take_title_posts`).
     failed_titled: std::sync::Mutex<Option<(usize, Result<crate::report::diag_log::Posts>)>>,
-    /// Whether each batch's prefetch loads its subjects where LOSAT writes the call's reads of
-    /// their titles (`shared::TitleReads::Prefetched`; `titles`).
-    title_prefetch: bool,
+    /// What the call's reports read of the subjects' titles (`titles`).
+    title_reads: shared::TitleReads,
     /// The check of each batch's prefetch loads among the posts of its titles, by the batch's
     /// first query (`shared::TitleLoads`, `titles`), asked as the batch's prefetch begins
     /// (`ask_title_loads`).
@@ -689,7 +688,7 @@ impl<'a> CallReads<'a> {
             utf8: shared::CallUtf8::default(),
             titled: Default::default(),
             failed_titled: Default::default(),
-            title_prefetch: prefetch.shown.titles == shared::TitleReads::Prefetched,
+            title_reads: prefetch.shown.titles,
             title_loads: Default::default(),
         }
     }
@@ -847,7 +846,7 @@ impl<'a> CallReads<'a> {
                     &database.db,
                     aligned,
                     utf8,
-                    self.title_prefetch.then(|| subjects.listed()),
+                    (self.title_reads, subjects.listed()),
                     PROGRAM,
                 ) {
                     Ok((posts, loads)) => (Ok(posts), loads),

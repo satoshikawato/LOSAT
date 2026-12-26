@@ -1453,12 +1453,7 @@ pub(super) fn batch_titles(
         }
     };
     database
-        .batch_title_posts(
-            aligned,
-            utf8_posted,
-            (asks.titles == crate::algorithm::common::database::TitleReads::Prefetched)
-                .then_some(titles.subjects.as_slice()),
-        )?
+        .batch_title_posts(aligned, utf8_posted, (asks.titles, &titles.subjects))?
         .write(diagnostics, archive)?;
     Ok(Some(titles))
 }

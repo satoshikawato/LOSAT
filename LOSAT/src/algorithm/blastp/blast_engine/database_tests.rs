@@ -2344,7 +2344,12 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
         .check_reported_titles(&database, &hit_lists, shared::TitleReads::SeqAligns)
         .unwrap();
     let posts = titles
-        .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], false)
+        .title_posts(
+            &database,
+            &hit_lists,
+            [(&(0..1), Some(0))],
+            shared::TitleReads::SeqAligns,
+        )
         .unwrap();
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0].0, 0);
@@ -2352,7 +2357,12 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
           string at byte 24\np10 l\xe9st protein\n";
     assert_eq!(posts[0].1.text(), post);
     assert!(titles
-        .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], false)
+        .title_posts(
+            &database,
+            &hit_lists,
+            [(&(0..1), Some(0))],
+            shared::TitleReads::SeqAligns
+        )
         .unwrap()
         .is_empty());
     // RG-KB 9b-2: with the prefetch (a table, `TitleReads::Prefetched`), the batch's prefetch
@@ -2364,12 +2374,22 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
         .unwrap();
     database.seqdb().restart_header_reads();
     let posts = titles
-        .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], true)
+        .title_posts(
+            &database,
+            &hit_lists,
+            [(&(0..1), Some(0))],
+            shared::TitleReads::Prefetched,
+        )
         .unwrap();
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0].1.text(), [post, post].concat());
     assert!(titles
-        .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], true)
+        .title_posts(
+            &database,
+            &hit_lists,
+            [(&(0..1), Some(0))],
+            shared::TitleReads::Prefetched
+        )
         .unwrap()
         .is_empty());
     let decodes = titles.title_decodes(&database);
@@ -3474,7 +3494,9 @@ fn the_title_readers_list_each_batchs_distinct_subjects() {
     ] {
         assert_eq!(titles.seq_aligns.subjects, expected);
         let batches = batches.iter().map(|batch| (batch, None));
-        let posts = titles.title_posts(&db, &hit_lists, batches, true).unwrap();
+        let posts = titles
+            .title_posts(&db, &hit_lists, batches, shared::TitleReads::Prefetched)
+            .unwrap();
         assert!(posts.is_empty());
     }
 }
@@ -3522,7 +3544,9 @@ fn check_seq_aligns(
     for titles in both {
         assert_eq!(titles.seq_aligns.subjects, subjects);
         let spans = batches.iter().map(|batch| (batch, None));
-        let posts = titles.title_posts(&db, &hit_lists, spans, true).unwrap();
+        let posts = titles
+            .title_posts(&db, &hit_lists, spans, shared::TitleReads::Prefetched)
+            .unwrap();
         assert!(posts.is_empty());
         for (batch, reads) in batches.iter().zip(reads) {
             assert_eq!(titles.seq_align_reads(&hit_lists, batch.clone()), *reads);

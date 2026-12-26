@@ -10369,10 +10369,13 @@ fn run_in_pool(
     } else {
         database::parsed_shown(&output_formats)
     };
-    // Whether each batch's prefetch loads its subjects where LOSAT writes the run's reads of
-    // their titles (`shared::TitleReads::Prefetched`; `DatabaseTitles::batch_titles`).
-    let title_prefetch =
-        parsed_shown.titles == crate::algorithm::common::database::TitleReads::Prefetched;
+    // What the run reads of the subjects' titles after a batch's Seq-aligns
+    // (`BlastnDatabase::batch_titles`): the search of the repeats loads none.
+    let title_reads = if args.hits_only {
+        crate::algorithm::common::database::TitleReads::SeqAligns
+    } else {
+        parsed_shown.titles
+    };
     // Under `-parse_deflines`, the scopes of the batches' queries (`QueryScopes`), added as the
     // loop cuts the batches.
     // With outfmt 5 against a database, every query's ids from the start (`with_whole_run_of`):
@@ -11116,7 +11119,7 @@ fn run_in_pool(
                 &mut batch_hit_lists,
                 read,
                 &mut title_loads,
-                title_prefetch,
+                title_reads,
                 args.hits_only,
             ) {
                 let error = match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>()

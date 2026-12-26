@@ -2037,8 +2037,8 @@ impl BlastnDatabase {
     /// (`shared::Utf8Read::of_read`), then NCBI's posts of the titles that its Seq-aligns read
     /// (`shared::batch_title_parts`, or those before a failed read,
     /// `blastinput::app::ErrorAfterBatchReports::title_posts`); into `loads`: where its prefetch
-    /// loads the subjects (`prefetch`: `shared::TitleReads::Prefetched`), the posts of those loads,
-    /// or LOSAT's refusal of them, which follow those posts where the prefetch does not stop
+    /// loads the subjects (`title_reads`: `shared::TitleReads::Prefetched`), the posts of those
+    /// loads, or LOSAT's refusal of them, which follow those posts where the prefetch does not stop
     /// (`shared::TitlePosts`). The error is `read_titles`'.
     pub(super) fn batch_titles(
         &self,
@@ -2046,7 +2046,7 @@ impl BlastnDatabase {
         hit_lists: &mut [Option<BlastnHitList>],
         (titles, posts): (&mut DatabaseTitles, &mut crate::report::diag_log::Posts),
         loads: &mut Result<crate::report::diag_log::Posts>,
-        prefetch: bool,
+        title_reads: shared::TitleReads,
         hits_only: bool,
     ) -> Result<()> {
         let aligned = drop_unaligned(self, hit_lists);
@@ -2087,7 +2087,8 @@ impl BlastnDatabase {
             &self.db,
             aligned,
             utf8_posted,
-            prefetch.then(|| (shared::PrefetchLookups::now(&self.taxdb), subjects.listed())),
+            Some(shared::PrefetchLookups::now(&self.taxdb)),
+            (title_reads, subjects.listed()),
             self.program,
         )?;
         posts.append(&parts.seq_aligns);

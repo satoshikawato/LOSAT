@@ -4765,7 +4765,7 @@ impl ListedTitles<'_> {
     /// batch's number in the run's record of its loads, `shared::BatchPrefetch::report_read`)
     /// reads where it makes the Seq-aligns of its final hit lists `hit_lists` (`read_titles`' order;
     /// `shared::batch_title_posts`), and where each batch's prefetch loads its subjects
-    /// (`prefetch`: `shared::TitleReads::Prefetched`) the posts of those loads, each with the
+    /// (`title_reads`: `shared::TitleReads::Prefetched`) the posts of those loads, each with the
     /// batch's first query; none where no reader met a title with a byte outside ' ' ..= '~'
     /// (`SeqDb::replaced_titles`).
     pub(super) fn title_posts<'b>(
@@ -4773,7 +4773,7 @@ impl ListedTitles<'_> {
         database: &BlastpDatabase,
         hit_lists: &[Option<BlastpHitList>],
         batches: impl IntoIterator<Item = (&'b std::ops::Range<usize>, Option<usize>)>,
-        prefetch: bool,
+        title_reads: shared::TitleReads,
     ) -> Result<Vec<(usize, crate::report::diag_log::Posts)>> {
         let db = database.seqdb();
         let replaced = db.replaced_titles();
@@ -4782,7 +4782,7 @@ impl ListedTitles<'_> {
             // No load posts, but the batches' prefetches meet NCBI's cache of released blobs, as
             // `shared::batch_title_posts` models it where no title was met: a later call's batches
             // (the block search's) may meet a title that posts and find what it holds.
-            if prefetch {
+            if title_reads == shared::TitleReads::Prefetched {
                 #[cfg(debug_assertions)]
                 self.assert_seq_aligns(db, hit_lists, batches.into_iter().map(|(at, _)| at));
                 for subjects in &self.seq_aligns.subjects {
@@ -4804,16 +4804,14 @@ impl ListedTitles<'_> {
             // Asked after the batches' prefetches: the run's record as the prefetch of the batch
             // (by its number in that record) began; none where the walk does not number it.
             let aligned = hit_lists.get(batch.clone()).unwrap_or_default();
-            let subjects =
-                prefetch.then(|| shared::BatchSubjects::of(self.listed.header_reads(aligned)));
+            let subjects = shared::BatchSubjects::of(self.listed.header_reads(aligned));
+            let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
             let batch_posts = shared::batch_title_posts(
                 db,
                 reads.iter().copied(),
                 utf8,
-                subjects.as_ref().map(|subjects| {
-                    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
-                    (lookups.of_batch(number), subjects.listed())
-                }),
+                Some(lookups.of_batch(number)),
+                (title_reads, subjects.listed()),
                 self.program,
             )?;
             if !batch_posts.is_empty() {

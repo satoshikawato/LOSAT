@@ -1895,7 +1895,9 @@ pub(crate) fn failed_batch_title_posts(
             }
         }
     }
-    batch_title_posts(db, title_reads.iter().copied(), utf8_posted, None, program)
+    let no_loads = (TitleReads::SeqAligns, &[][..]);
+    let reads = title_reads.iter().copied();
+    batch_title_posts(db, reads, utf8_posted, None, no_loads, program)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:385-391
@@ -7331,22 +7333,26 @@ fn seq_align_title_posts(
 }
 
 /// [`seq_align_title_posts`] of a batch whose reads posted NCBI's warning of its first read of a
-/// UTF8String header or not (`utf8_posted`), followed where the batch's prefetch loads its subjects
-/// (`prefetch`, the run's taxonomy database with the record of its lookups that the batch's
-/// prefetch meets, [`PrefetchLookups::now`] before that prefetch or [`PrefetchLookups::of_batch`]
-/// after it, and the distinct subjects with a Seq-align of `reads`, [`BatchSubjects`]: the run's
-/// reads are [`TitleReads::Prefetched`]) by the posts of those loads
-/// ([`prefetch_title_posts`]): with that warning, LOSAT's refusal, which names the first of
-/// `reads` whose title posts (the order of that warning among the Seq-aligns' or the loads' posts
-/// is not modelled, [`utf8_title_order_refusal`]).
+/// UTF8String header or not (`utf8_posted`), followed by those of the batch's loads (`loads`: what
+/// the run's reports read, and the distinct subjects with a Seq-align of `reads`,
+/// [`BatchSubjects`], which [`TitleReads::SeqAligns`] does not ask): where the batch's prefetch
+/// loads them ([`TitleReads::Prefetched`]), the posts of those loads ([`prefetch_title_posts`]),
+/// with the run's taxonomy database and the record of its lookups that the batch's prefetch meets
+/// (`lookups`: [`PrefetchLookups::now`] before that prefetch or [`PrefetchLookups::of_batch`]
+/// after it); [`TitleReads::Reports`]: LOSAT does not model whether they are loaded
+/// (`SeqDb::header_load_unsure`), and refused their titles that post ([`check_reported_title`]).
+/// With that warning, LOSAT's refusal, which names the first of `reads` whose title posts (the
+/// order of that warning among the Seq-aligns' or the loads' posts is not modelled,
+/// [`utf8_title_order_refusal`]).
 pub(crate) fn batch_title_posts(
     db: &SeqDb,
     reads: impl IntoIterator<Item = u32> + Clone,
     utf8_posted: bool,
-    prefetch: Option<(PrefetchLookups<'_>, &[u32])>,
+    lookups: Option<PrefetchLookups<'_>>,
+    loads: (TitleReads, &[u32]),
     program: &str,
 ) -> Result<crate::report::diag_log::Posts> {
-    batch_title_parts(db, reads, utf8_posted, prefetch, program)?.joined()
+    batch_title_parts(db, reads, utf8_posted, lookups, loads, program)?.joined()
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:673-678
@@ -7426,11 +7432,11 @@ pub(crate) fn batch_title_parts(
     db: &SeqDb,
     reads: impl IntoIterator<Item = u32> + Clone,
     utf8_posted: bool,
-    prefetch: Option<(PrefetchLookups<'_>, &[u32])>,
+    lookups: Option<PrefetchLookups<'_>>,
+    loads: (TitleReads, &[u32]),
     program: &str,
 ) -> Result<TitlePosts> {
-    let prefetch = prefetch.map(|(lookups, subjects)| (Some(lookups), subjects));
-    let (posts, unasked) = batch_title_loads(db, reads, utf8_posted, prefetch, program)?;
+    let (posts, unasked) = batch_title_loads(db, reads, utf8_posted, lookups, loads, program)?;
     debug_assert!(unasked.is_none());
     Ok(posts)
 }
@@ -7443,22 +7449,20 @@ pub(crate) fn batch_title_posts_before_loads(
     db: &SeqDb,
     reads: impl IntoIterator<Item = u32> + Clone,
     utf8_posted: bool,
-    prefetch: Option<&[u32]>,
+    loads: (TitleReads, &[u32]),
     program: &str,
 ) -> Result<(TitlePosts, Option<TitleLoads>)> {
-    let prefetch = prefetch.map(|subjects| (None, subjects));
-    batch_title_loads(db, reads, utf8_posted, prefetch, program)
+    batch_title_loads(db, reads, utf8_posted, None, loads, program)
 }
 
-/// [`batch_title_posts`] and [`batch_title_posts_before_loads`]: `prefetch` where the batch's
-/// prefetch loads its subjects, with the record that the check of those loads asks (`None`: the
-/// check is returned unasked) and the distinct subjects with a Seq-align of the batch's `reads`
-/// ([`BatchSubjects`]).
+/// [`batch_title_posts`] and [`batch_title_posts_before_loads`]: `lookups` is the record that the
+/// check of the prefetch's loads asks (`None`: the check is returned unasked).
 fn batch_title_loads(
     db: &SeqDb,
     reads: impl IntoIterator<Item = u32> + Clone,
     utf8_posted: bool,
-    prefetch: Option<(Option<PrefetchLookups<'_>>, &[u32])>,
+    lookups: Option<PrefetchLookups<'_>>,
+    (titles, subjects): (TitleReads, &[u32]),
     program: &str,
 ) -> Result<(TitlePosts, Option<TitleLoads>)> {
     // Asked once: the loads' model takes the slots that the Seq-aligns' reads left.
@@ -7475,16 +7479,16 @@ fn batch_title_loads(
     if utf8_posted && !posts.seq_aligns.is_empty() {
         return Err(utf8_title_order_refusal(db, reads, program));
     }
+    // Distinct, and each one is a read; a read whose HSPs all have score 0 is not listed. Not in
+    // the reads' order: of [x (score 0), y], [x] the list is y, x, NCBI's walk of the Seq-aligns.
+    #[cfg(debug_assertions)]
+    {
+        let mut unread = BatchSubjects::of(reads.clone()).seen;
+        assert!(subjects.iter().all(|ordinal| unread.remove(ordinal)));
+    }
     let mut unasked = None;
-    if let Some((lookups, subjects)) = prefetch {
-        // Distinct, and each one is a read; a read whose HSPs all have score 0 is not listed. Not in
-        // the reads' order: of [x (score 0), y], [x] the list is y, x, NCBI's walk of the Seq-aligns.
-        #[cfg(debug_assertions)]
-        {
-            let mut unread = BatchSubjects::of(reads.clone()).seen;
-            assert!(subjects.iter().all(|ordinal| unread.remove(ordinal)));
-        }
-        if replaced {
+    match titles {
+        TitleReads::Prefetched if replaced => {
             let mut loads = crate::report::diag_log::Posts::default();
             // The refusal of the loads is theirs, asked here (`lookups`) or not ([`TitlePosts`]).
             posts.loads =
@@ -7492,9 +7496,17 @@ fn batch_title_loads(
                     unasked = check;
                     loads
                 });
-        } else {
-            db.prefetch_blobs(subjects);
         }
+        TitleReads::Prefetched => db.prefetch_blobs(subjects),
+        TitleReads::Reports if replaced => {
+            for at in subjects
+                .iter()
+                .filter_map(|&ordinal| db.location_of(ordinal))
+            {
+                db.header_load_unsure(at, false);
+            }
+        }
+        TitleReads::Reports | TitleReads::SeqAligns => {}
     }
     // The loads' posts with that warning: their refusal, which a stop of the prefetch drops.
     if utf8_posted && posts.loads.as_ref().is_ok_and(|loads| !loads.is_empty()) {

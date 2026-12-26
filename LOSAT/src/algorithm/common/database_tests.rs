@@ -1280,7 +1280,8 @@ fn a_batch_holds_the_refusals_of_its_loads_posts_with_them() {
     let (a, b) = (0..=5u32, 6..=10u32);
     let parts = |reads: std::ops::RangeInclusive<u32>, utf8| {
         let subjects = BatchSubjects::of(reads.clone());
-        batch_title_posts_before_loads(&db, reads, utf8, Some(subjects.listed()), "TBLASTN")
+        let loads = (TitleReads::Prefetched, subjects.listed());
+        batch_title_posts_before_loads(&db, reads, utf8, loads, "TBLASTN")
     };
     const ORDER: &str = "also post NCBI BLAST+'s warning of a UTF8String header (803.10)";
     const HELD: &str = "NCBI's data source may still hold its sequence from a batch before";

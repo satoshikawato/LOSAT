@@ -207,22 +207,23 @@ impl TblastxDatabase {
         self.taxdb.found(&self.db)
     }
 
-    /// NCBI's posts of the titles that a batch's Seq-aligns of the subjects `aligned` read and,
-    /// where its prefetch loads them (`prefetch`: the batch's distinct ones,
-    /// `shared::BatchSubjects`), of those loads, apart: a batch whose prefetch
+    /// NCBI's posts of the titles that a batch's Seq-aligns of the subjects `aligned` read and of
+    /// its loads (`loads`: what the run's reports read, and the batch's distinct subjects,
+    /// `shared::BatchSubjects`), apart: a batch whose prefetch
     /// stops writes the Seq-aligns' alone (`shared::batch_title_parts`, asked before the batch's
     /// prefetch: the run's record as it is, `shared::PrefetchLookups::now`).
     pub(crate) fn batch_title_parts(
         &self,
         aligned: impl IntoIterator<Item = u32> + Clone,
         utf8_posted: bool,
-        prefetch: Option<&[u32]>,
+        loads: (shared::TitleReads, &[u32]),
     ) -> Result<shared::TitlePosts> {
         shared::batch_title_parts(
             &self.db,
             aligned,
             utf8_posted,
-            prefetch.map(|subjects| (shared::PrefetchLookups::now(&self.taxdb), subjects)),
+            Some(shared::PrefetchLookups::now(&self.taxdb)),
+            loads,
             self.program,
         )
     }
@@ -1249,18 +1250,17 @@ pub(crate) fn prefetch_format(
     )
 }
 
-/// Whether each batch's prefetch loads its subjects where LOSAT writes the run's reads of their
-/// titles (`common::database::TitleReads::Prefetched`, `batch_title_parts`), for the reports
-/// `formats` at the run's `PRE_FETCH_SEQS_LIMIT` `limit` ([`parsed_shown`]).
-pub(crate) fn titles_prefetched(
+/// What the reports `formats` read of the subjects' titles at the run's `PRE_FETCH_SEQS_LIMIT`
+/// `limit` ([`parsed_shown`]), for `batch_title_parts`.
+pub(crate) fn title_reads(
     formats: &[crate::api::local_blast::FormatOutput<'_>],
     limit: Option<i32>,
-) -> bool {
+) -> shared::TitleReads {
     let shown: Vec<_> = formats
         .iter()
         .map(|format| super::report::output_format(format.outfmt))
         .collect();
-    parsed_shown(&shown, prefetch_format(formats), limit).titles == shared::TitleReads::Prefetched
+    parsed_shown(&shown, prefetch_format(formats), limit).titles
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753 (cited at

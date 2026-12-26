@@ -190,7 +190,7 @@
 //!   depth limit) stops after as many page visits as the file has pages plus 64; SQLite walks
 //!   every path.
 
-use std::borrow::Cow;
+use std::borrow::{Borrow, Cow};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -965,7 +965,6 @@ fn pow10_x87(mut e: u64) -> X87 {
 /// trailing zeros, and an exponent past 307 goes through `1e308` in double arithmetic.
 fn sqlite_atof(z: &[u8]) -> (f64, bool) {
     const LARGEST: i64 = i64::MAX;
-    let space = |c: u8| matches!(c, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r');
     let digit = |i: usize| {
         z.get(i)
             .filter(|c| c.is_ascii_digit())
@@ -973,7 +972,7 @@ fn sqlite_atof(z: &[u8]) -> (f64, bool) {
     };
     let n = z.len();
     let mut i = 0;
-    while i < n && space(z[i]) {
+    while i < n && sqlite_space(z[i]) {
         i += 1;
     }
     if i >= n {
@@ -1032,7 +1031,7 @@ fn sqlite_atof(z: &[u8]) -> (f64, bool) {
                 e_valid = true;
             }
         }
-        while i < n && space(z[i]) {
+        while i < n && sqlite_space(z[i]) {
             i += 1;
         }
     }
@@ -1231,25 +1230,11 @@ fn declared_type(z: &[u8]) -> (Aff, u32) {
         _ if aff >= Aff::Numeric => 0,
         None => 16,
         Some(text) => match text.iter().position(u8::is_ascii_digit) {
-            Some(at) => int32(&text[at..]),
+            Some(at) => get_int32(&text[at..]).map_or(0, i32::unsigned_abs),
             None => 0,
         },
     };
     (aff, (size / 4 + 1).min(255))
-}
-
-/// The number at the start of `z`, which starts with a digit, as `sqlite3GetInt32` reads it: 0 for
-/// one above 2^31 - 1.
-fn int32(z: &[u8]) -> u32 {
-    let (digits, radix) = match z {
-        [b'0', b'x' | b'X', hex @ ..] if hex.first().is_some_and(u8::is_ascii_hexdigit) => {
-            (hex, 16)
-        }
-        _ => (z, 10),
-    };
-    let digits = digits.iter().map_while(|&c| char::from(c).to_digit(radix));
-    let value = digits.fold(0u32, |v, d| v.saturating_mul(radix).saturating_add(d));
-    i32::try_from(value).map_or(0, |_| value)
 }
 
 // SQLite 3.26.0: src/build.c:1086-1130 (sqlite3AddColumn: 1 without a type)
@@ -1373,42 +1358,11 @@ fn atoi64(z: &[u8]) -> (i64, u8) {
 /// SQLite's `sqlite3GetInt32` of the token `z` (an integer literal; its end reads as a NUL): the
 /// value when it is a decimal or hexadecimal integer of 32 bits.
 fn get_int32(z: &[u8]) -> Option<i32> {
-    let at = |i: usize| z.get(i).copied().unwrap_or(0);
-    let mut p = 0;
-    let neg = at(0) == b'-';
-    if neg || at(0) == b'+' {
-        p = 1;
-    } else if at(0) == b'0' && matches!(at(1), b'x' | b'X') && at(2).is_ascii_hexdigit() {
-        p = 2;
-        while at(p) == b'0' {
-            p += 1;
-        }
-        let mut u = 0u32;
-        let mut i = 0;
-        while at(p + i).is_ascii_hexdigit() && i < 8 {
-            u = u * 16 + (at(p + i) as char).to_digit(16).unwrap_or(0);
-            i += 1;
-        }
-        return i32::try_from(u)
-            .ok()
-            .filter(|_| !at(p + i).is_ascii_hexdigit());
+    let mut text = Int32Text::Start;
+    for &c in z {
+        text.char(c);
     }
-    if !at(p).is_ascii_digit() {
-        return None;
-    }
-    while at(p) == b'0' {
-        p += 1;
-    }
-    let mut v = 0i64;
-    let mut i = 0;
-    while i < 11 && at(p + i).is_ascii_digit() {
-        v = v * 10 + i64::from(at(p + i) - b'0');
-        i += 1;
-    }
-    if i > 10 || v - i64::from(neg) > 2_147_483_647 {
-        return None;
-    }
-    i32::try_from(if neg { -v } else { v }).ok()
+    text.value()
 }
 
 // SQLite 3.26.0: src/vdbemem.c:579-594 (doubleToInt64; NaN as x86-64 converts it)
@@ -1572,6 +1526,99 @@ enum SeekKey {
     Real(u64),
     Text(Box<[u8]>),
     Blob(Box<[u8]>),
+}
+
+/// What the query seeks in an index of NCBI's form ([`TaxonomySqlite::scan`]): the order of an
+/// index key's first column against it in the seek and in the end test, `None` for a record that
+/// SQLite finds corrupt.
+trait Sought {
+    fn seek_order<R: ReadAt + ?Sized>(
+        &self,
+        db: &TaxonomySqlite<'_, R>,
+        pl: &Payload,
+        key: &Key,
+    ) -> Result<Option<Ordering>, ReadError>;
+    fn end_order<R: ReadAt + ?Sized>(
+        &self,
+        db: &TaxonomySqlite<'_, R>,
+        pl: &Payload,
+        key: &Key,
+    ) -> Result<Option<Ordering>, ReadError>;
+}
+
+impl Sought for i64 {
+    #[inline(always)]
+    fn seek_order<R: ReadAt + ?Sized>(
+        &self,
+        _: &TaxonomySqlite<'_, R>,
+        _: &Payload,
+        key: &Key,
+    ) -> Result<Option<Ordering>, ReadError> {
+        Ok(key.seek_order(*self))
+    }
+
+    #[inline(always)]
+    fn end_order<R: ReadAt + ?Sized>(
+        &self,
+        _: &TaxonomySqlite<'_, R>,
+        _: &Payload,
+        key: &Key,
+    ) -> Result<Option<Ordering>, ReadError> {
+        Ok(key.record_order(*self))
+    }
+}
+
+/// A key that is no integer (a `taxid` of a table where it is not the rowid): the first column is
+/// read whole.
+impl Sought for SeekKey {
+    fn seek_order<R: ReadAt + ?Sized>(
+        &self,
+        db: &TaxonomySqlite<'_, R>,
+        pl: &Payload,
+        _: &Key,
+    ) -> Result<Option<Ordering>, ReadError> {
+        let mut row = db.row(pl.clone())?;
+        let (value, _) = db.full_value(&mut row, Col::At(0), None, 0)?;
+        Ok(Some(value.map_or(Ordering::Less, |v| self.order_of(&v))))
+    }
+
+    fn end_order<R: ReadAt + ?Sized>(
+        &self,
+        db: &TaxonomySqlite<'_, R>,
+        pl: &Payload,
+        key: &Key,
+    ) -> Result<Option<Ordering>, ReadError> {
+        self.seek_order(db, pl, key)
+    }
+}
+
+impl SeekKey {
+    // SQLite 3.26.0: src/vdbeaux.c:4180-4260 (sqlite3VdbeRecordCompareWithSkip: numbers by value,
+    // before texts, before blobs, each of these by its bytes)
+    /// The order of `v` against the key.
+    fn order_of(&self, v: &Value) -> Ordering {
+        let class = |text: bool, blob: bool| u8::from(text) + 2 * u8::from(blob);
+        let of_key = class(
+            matches!(self, SeekKey::Text(_)),
+            matches!(self, SeekKey::Blob(_)),
+        );
+        let of_v = class(matches!(v, Value::Text(_)), matches!(v, Value::Blob(_)));
+        match (v, self) {
+            (Value::Text(v), SeekKey::Text(k)) | (Value::Blob(v), SeekKey::Blob(k)) => {
+                v.as_slice().cmp(k)
+            }
+            (Value::Int(v), SeekKey::Int(k)) => v.cmp(k),
+            (Value::Real(v), SeekKey::Int(k)) => First::Real(*v).cmp_int(*k),
+            (Value::Int(v), SeekKey::Real(k)) => {
+                First::Real(f64::from_bits(*k)).cmp_int(*v).reverse()
+            }
+            // no NaN: it reads as NULL
+            (Value::Real(v), SeekKey::Real(k)) => v
+                .partial_cmp(&f64::from_bits(*k))
+                .unwrap_or(Ordering::Equal),
+            _ => of_v.cmp(&of_key),
+        }
+    }
 }
 
 impl Value {
@@ -1781,13 +1828,13 @@ enum Dflt {
 
 impl Dflt {
     /// The default of value `v` (`None`: no value, which reads as NULL).
-    fn of(v: Option<Val>) -> Dflt {
+    fn of(v: Option<&Val>) -> Dflt {
         match v {
             None | Some(Val::Null) => Dflt::Null,
-            Some(Val::Int(i)) => Dflt::Int(i),
-            Some(Val::Real(r)) => Dflt::Real(r),
-            Some(Val::Text(z, utf8)) => Dflt::Text(mem_len(&z, utf8)),
-            Some(Val::Blob(z, utf8)) => Dflt::Blob(mem_len(&z, utf8)),
+            Some(Val::Int(i)) => Dflt::Int(*i),
+            Some(Val::Real(r)) => Dflt::Real(*r),
+            Some(Val::Text(z, utf8)) => Dflt::Text(mem_len(z, *utf8)),
+            Some(Val::Blob(z, utf8)) => Dflt::Blob(mem_len(z, *utf8)),
         }
     }
 
@@ -2008,13 +2055,29 @@ fn def_collations(def: &[u8], key: bool) -> Vec<Option<Vec<u8>>> {
     out
 }
 
+/// A statement that SQLite's parser stack does not hold ("parser stack overflow").
+#[derive(Debug)]
+struct TooDeep;
+
 /// A reader of the expression of a `DEFAULT` over the tokens of its definition
 /// ([`column_default`]).
 struct DefaultReader<'a> {
     z: &'a [u8],
     toks: &'a [(Tk, usize, usize)],
     at: usize,
+    /// The entries of SQLite's parser stack that the open `(`, signs and `CAST(` hold
+    /// ([`DEFAULT_STACK`]).
+    open: u32,
+    /// An expression needed more than that stack has: it is read no further.
+    deep: bool,
 }
+
+// SQLite 3.26.0: tool/lempar.c (YYSTACKDEPTH 100: "parser stack overflow"); measured with the
+// 3.26.0 amalgamation on 18 nesting forms (t42/h/par.c of RL4's tax-sqlite-index-defs)
+/// The entries of SQLite's parser stack left for the `DEFAULT` of a table's first column; one of
+/// a later column has 2 less. A `(` or a sign holds 1, a `CAST(` 2; on top of them the words read
+/// last push 1, a `)` 2, the end of a `CAST` 4 (its type's lengths more), a function 5.
+const DEFAULT_STACK: u32 = 94;
 
 impl DefaultReader<'_> {
     fn peek(&self, k: usize) -> Option<(Tk, &[u8])> {
@@ -2027,6 +2090,27 @@ impl DefaultReader<'_> {
         let t = self.peek(0).map(|(tk, s)| (tk, s.to_vec()));
         self.at += 1;
         t
+    }
+
+    /// Whether SQLite's parser stack holds `push` more entries; past it the reader is at its end.
+    fn fits(&mut self, push: u32) -> bool {
+        if self.open + push > DEFAULT_STACK {
+            self.deep = true;
+            self.at = self.toks.len();
+        }
+        !self.deep
+    }
+
+    /// [`Self::unary`] inside `n` more entries of the stack.
+    fn inside(&mut self, n: u32) -> Expr {
+        self.open += n;
+        let e = if self.fits(1) {
+            self.unary()
+        } else {
+            Expr::Other
+        };
+        self.open -= n;
+        e
     }
 
     fn word(t: &Option<(Tk, &[u8])>, w: &[u8]) -> bool {
@@ -2090,8 +2174,9 @@ impl DefaultReader<'_> {
     /// The rest of `( expr )` after its `(`: the expression when `)` follows it, else no value
     /// (an operator), read to the matching `)`.
     fn paren(&mut self) -> Expr {
-        let e = self.unary();
+        let e = self.inside(1);
         if matches!(self.peek(0), Some((Tk::Punct(b')'), _))) {
+            self.fits(3);
             self.at += 1;
             return e;
         }
@@ -2121,12 +2206,12 @@ impl DefaultReader<'_> {
             return Expr::Other;
         };
         match t {
-            (Tk::Punct(b'+'), _) => Expr::Plus(Box::new(self.unary())),
-            (Tk::Punct(b'-'), _) => Expr::Minus(Box::new(self.unary())),
+            (Tk::Punct(b'+'), _) => Expr::Plus(Box::new(self.inside(1))),
+            (Tk::Punct(b'-'), _) => Expr::Minus(Box::new(self.inside(1))),
             (Tk::Punct(b'('), _) => self.paren(),
             _ if cast => {
                 self.at += 1;
-                let e = self.unary();
+                let e = self.inside(2);
                 if !Self::word(&self.peek(0), b"as") {
                     self.close(1);
                     return Expr::Other;
@@ -2135,11 +2220,17 @@ impl DefaultReader<'_> {
                 let from = self.toks.get(self.at).map(|t| t.1);
                 let mut to = None;
                 let mut depth = 1;
+                // `CAST LP expr AS typename RP`, or `LP signed COMMA signed RP` after the name
+                let mut push = 6;
                 while let Some(&(tk, _, end)) = self.toks.get(self.at) {
                     self.at += 1;
                     match tk {
-                        Tk::Punct(b'(') => depth += 1,
+                        Tk::Punct(b'(') => {
+                            depth += 1;
+                            push = push.max(8);
+                        }
                         Tk::Punct(b')') => depth -= 1,
+                        Tk::Punct(b',') => push = 10,
                         _ => {}
                     }
                     if depth == 0 {
@@ -2147,6 +2238,7 @@ impl DefaultReader<'_> {
                     }
                     to = Some(end);
                 }
+                self.fits(push);
                 let ty = match (from, to) {
                     (Some(f), Some(t)) => self.z[f..t].to_vec(),
                     _ => Vec::new(),
@@ -2154,6 +2246,7 @@ impl DefaultReader<'_> {
                 Expr::Cast(Box::new(e), ty)
             }
             (Tk::Word, _) if open => {
+                self.fits(5);
                 self.at += 1;
                 self.close(1);
                 Expr::Other
@@ -2193,8 +2286,9 @@ fn type_end(def: &[u8], toks: &[(Tk, usize, usize)]) -> (usize, Option<usize>) {
 /// (its name to the end of its constraints), in a database in UTF-8 (`utf8`) or UTF-16. A
 /// `DEFAULT` of words that SQLite's parser refuses, or of an expression that its load refuses as
 /// not constant (a column's name, a subquery), is read as far as it goes (module docs, "Not
-/// reproduced").
-fn column_default(def: &[u8], utf8: bool) -> (Aff, Option<Val>) {
+/// reproduced"). `Err` for one that SQLite's parser stack does not hold ([`DEFAULT_STACK`]), where
+/// `first` tells the table's first column.
+fn column_default(def: &[u8], utf8: bool, first: bool) -> Result<(Aff, Option<Val>), TooDeep> {
     let toks = def_tokens(def);
     let (k, ty_end) = type_end(def, &toks);
     let word = |k: usize, w: &[u8]| {
@@ -2216,14 +2310,20 @@ fn column_default(def: &[u8], utf8: bool) -> (Aff, Option<Val>) {
         }
     }
     let Some(j) = last else {
-        return (aff, None);
+        return Ok((aff, None));
     };
     let mut reader = DefaultReader {
         z: def,
         toks: &toks,
         at: j + 1,
+        open: if first { 0 } else { 2 },
+        deep: false,
     };
-    (aff, value_from_expr(&reader.default(), utf8, aff))
+    let e = reader.default();
+    if reader.deep {
+        return Err(TooDeep);
+    }
+    Ok((aff, value_from_expr(&e, utf8, aff)))
 }
 
 /// SQLite file format, section 1.8 "Variable-Length Integers": big-endian, 7 bits
@@ -2428,8 +2528,6 @@ struct CreateWords {
     /// The text of the table's definition being read (UTF-8, [`SchemaText::text_byte`]), from
     /// after the `(` or `,` before it to the unit read last.
     def: Vec<u8>,
-    /// The default of each column read so far, by place ([`column_default`]).
-    defaults: Vec<Dflt>,
     /// The affinity and the default value of each column read so far, by place
     /// ([`column_default`]).
     values: Vec<(Aff, Option<Val>)>,
@@ -2447,6 +2545,8 @@ struct CreateWords {
     sizes: Vec<u32>,
     /// The table is made `WITHOUT ROWID`.
     without_rowid: bool,
+    /// A `DEFAULT` of the table's list is deeper than SQLite's parser stack ([`DEFAULT_STACK`]).
+    deep: bool,
     /// Of an index's column read as a name: what is open around it ([`Column`]), at most
     /// [`INDEX_STACK`] entries.
     frames: Vec<Frame>,
@@ -2611,10 +2711,6 @@ struct Layout {
     /// place [`WIDE_FROM`] or later: SQLite's automatic index then holds every column from that
     /// place on ([`TaxonomySqlite::table_plan`]).
     wide: Option<u32>,
-    /// The defaults of `taxid` and `parent` where each is a column of the record
-    /// ([`column_default`]), which a record whose header ends before it reads.
-    taxid_default: Dflt,
-    parent_default: Dflt,
     /// The collations of `taxid` and `parent` their definitions declare ([`TableCols`]), which an
     /// index's column takes without a `COLLATE` of its own ([`Schema::plan`]).
     taxid_coll: Coll,
@@ -2907,8 +3003,6 @@ const NCBI_LAYOUT: Layout = Layout {
     taxid: Col::Rowid,
     parent: Col::At(1),
     wide: None,
-    taxid_default: Dflt::Null,
-    parent_default: Dflt::Null,
     taxid_coll: Coll::Binary,
     parent_coll: Coll::Binary,
     key: None,
@@ -3039,8 +3133,6 @@ impl TableCols {
             taxid,
             parent,
             wide,
-            taxid_default: Dflt::Null,
-            parent_default: Dflt::Null,
             taxid_coll: self.taxid_coll,
             parent_coll: self.parent_coll,
             key: None,
@@ -3431,7 +3523,6 @@ impl CreateWords {
                 parent_coll: Coll::Binary,
             },
             def: Vec::new(),
-            defaults: Vec::new(),
             values: Vec::new(),
             names: Vec::new(),
             pk_terms: Vec::new(),
@@ -3439,6 +3530,7 @@ impl CreateWords {
             own_colls: Vec::new(),
             sizes: Vec::new(),
             without_rowid: false,
+            deep: false,
             frames: Vec::new(),
             gap: false,
         }
@@ -3601,14 +3693,7 @@ impl CreateWords {
         if self.table != TableTail::Done(true) {
             return NCBI_LAYOUT;
         }
-        let mut layout = self.cols.layout(self.ipk());
-        let default = |col: Col| match col {
-            Col::At(i) => self.defaults.get(i as usize).copied().unwrap_or(Dflt::Null),
-            _ => Dflt::Null,
-        };
-        layout.taxid_default = default(layout.taxid);
-        layout.parent_default = default(layout.parent);
-        layout
+        self.cols.layout(self.ipk())
     }
 
     // SQLite 3.26.0: src/build.c:1334-1395 (sqlite3AddPrimaryKey: the column of a table
@@ -3661,11 +3746,9 @@ impl CreateWords {
             return WideCols::default();
         }
         WideCols {
-            defaults: self
-                .defaults
-                .get(WIDE_FROM as usize..)
-                .unwrap_or(&[])
-                .into(),
+            defaults: (self.values.iter().skip(WIDE_FROM as usize))
+                .map(|(_, default)| Dflt::of(default.as_ref()))
+                .collect(),
             ipk: self.ipk(),
         }
     }
@@ -3675,6 +3758,8 @@ impl CreateWords {
     fn table_fails(&self) -> Option<&'static str> {
         if !self.is_taxid_info() {
             None
+        } else if self.deep {
+            Some("parser stack overflow")
         } else if self.table == TableTail::AsSelect {
             Some("a table made AS SELECT")
         } else if self.cols.n > MAX_COLUMNS {
@@ -4193,13 +4278,15 @@ impl CreateWords {
     /// (`integer`), up to [`MAX_COLUMNS`] columns (more fail the load).
     fn end_column_def(&mut self, integer: bool) {
         let n = self.cols.n as usize;
-        if self.defaults.len() < n && n <= MAX_COLUMNS as usize {
+        if self.values.len() < n && n <= MAX_COLUMNS as usize {
             let def = &self.def[..self.def.len().saturating_sub(1)];
-            let (aff, default) = column_default(def, self.enc == Enc::Utf8);
+            let value = column_default(def, self.enc == Enc::Utf8, n == 1).unwrap_or_else(|_| {
+                self.deep = true;
+                (Aff::Blob, None)
+            });
             self.own_colls.push(def_collations(def, false).remove(0));
             self.sizes.push(column_size(def));
-            self.defaults.push(Dflt::of(default.clone()));
-            self.values.push((aff, default));
+            self.values.push(value);
             if let Some(c) = self.names.get_mut(n - 1) {
                 c.1 = integer;
             }
@@ -4857,11 +4944,11 @@ impl Schema {
     /// none. The query seeks an index by the parent where its first column's collation (its own
     /// `COLLATE`, else that of the column `parent`) is `BINARY` or `parent` is the rowid; an index
     /// at a root page above 0, which the plan opens, also needs collations SQLite has on both
-    /// columns (an index with another is left out). An index of NCBI's form on a table whose
-    /// `taxid` is not the rowid gives the children that the table gives: its entries hold the
-    /// rows' `taxid` (the table plan reads them from the rows). So does the primary key of a table
-    /// made `WITHOUT ROWID` that starts with `parent`; where it is `parent` alone, the query seeks
-    /// it before any other index (one row at most, src/where.c:2487-2497), and where neither it nor
+    /// columns (an index with another is left out). An index of NCBI's form is read before the
+    /// primary key of a table made `WITHOUT ROWID` that starts with `parent`, but not where that
+    /// key is `parent` alone, or `parent` is the rowid (one row at most, src/where.c:2487-2497),
+    /// nor where `taxid` or `parent` is at the 64th place or later, which no index is taken to
+    /// hold (src/build.c:2060-2075), so that the query reads the rows. Where neither the key nor
     /// an index can be sought by the parent, the query reads the table once for each taxid
     /// (src/where.c:2882: no automatic index of such a table).
     fn plan(&self) -> Plan {
@@ -4898,10 +4985,15 @@ impl Schema {
                 let index = indexes.find(|ix| seeks(ix) && (ix.ncbi || ix.root <= 0));
                 match (index, layout.key) {
                     (_, Some(KeyHead::Parent)) => Plan::Table(table),
-                    (Some(ix), _) if layout.taxid == Col::Rowid || ix.root <= 0 => Plan::Index {
-                        index: ix.root,
-                        table,
-                    },
+                    (Some(ix), _)
+                        if ix.root <= 0
+                            || (layout.parent != Col::Rowid && layout.wide.is_none()) =>
+                    {
+                        Plan::Index {
+                            index: ix.root,
+                            table,
+                        }
+                    }
                     (None, Some(KeyHead::Other)) if !self.indexes.iter().any(seeks) => {
                         Plan::Scan(table)
                     }
@@ -4996,12 +5088,13 @@ impl Schema {
 /// How NCBI's query finds the children of a taxid ([`TaxonomySqlite::descendants`]).
 #[derive(Clone, Debug, PartialEq)]
 enum Plan {
-    /// The index of NCBI's form at root page `index`, or one the query seeks by the parent at root
+    /// The index of NCBI's form at root page `index`, read alone (`taxid` is the rowid of its
+    /// entries, or, where the table's `taxid` is not its rowid, their second column), or one the query seeks by the parent at root
     /// page `index` of 0 or below; `table` is the root page of `TaxidInfo`, which the plan of an
     /// index root page of 0 or below reads.
     Index { index: i32, table: i32 },
-    /// No index of NCBI's form: SQLite's automatic index on the table `TaxidInfo` at this root
-    /// page, made once per query ([`TaxonomySqlite::table_plan`]).
+    /// No index of NCBI's form that the query reads: SQLite's automatic index on the table
+    /// `TaxidInfo` at this root page, made once per query ([`TaxonomySqlite::table_plan`]).
     Table(i32),
     // SQLite 3.26.0: src/vdbe.c:2055-2075 (OP_Eq under NUMERIC affinity converts a text on either
     // side; the seek of an index, only the key it seeks)
@@ -5054,6 +5147,21 @@ struct Child {
 }
 
 impl AutoIndex {
+    /// Whether `taxid` has a child and every entry's taxid is its own child, so that NCBI's query
+    /// does not end: a later SQLite writes the key's column of another collation into an index of a [`ForeignKey`]'s
+    /// table a second time, where NCBI's SQLite reads `parent`.
+    fn never_ends(&self, taxid: i32) -> bool {
+        let own = |e: &(SeekKey, Child)| e.1.key.as_ref() == Some(&e.0);
+        let key = SeekKey::Int(i64::from(taxid));
+        let has_child = self.narrow.binary_search_by_key(&taxid, |e| e.0).is_ok()
+            || self.other.binary_search_by(|e| e.0.cmp(&key)).is_ok();
+        has_child
+            && self.narrow.iter().all(|e| e.0 == e.1)
+            && self.wide.iter().all(|e| e.0 == e.1)
+            && self.other.iter().all(own)
+            && self.narrow.len() + self.wide.len() + self.other.len() > 1
+    }
+
     // SQLite 3.26.0: src/vdbe.c:2526-2527 (OP_Column: a record over the length limit is too
     // big), :7565 (too_big)
     /// Appends the children of the key `x` (the entries whose parent equals it): those of
@@ -6238,7 +6346,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     /// taken as above `(x)` by the caller, the seek of the entries not below `(x)`). A cell whose
     /// size varint takes at most 2 bytes and whose payload is all on the page is compared there;
     /// any other is read whole first (a size below 2 or past `i32::MAX` is corrupt).
-    fn seek_cmp(&self, p: &Page, i: usize, x: i64) -> Result<Ordering, ReadError> {
+    fn seek_cmp(&self, p: &Page, i: usize, x: &impl Sought) -> Result<Ordering, ReadError> {
         let (mut pl, n) = self.index_payload(p, i)?;
         let key = if n <= 2 && pl.size <= self.max_local_index() {
             Key::on_page(&pl.page, pl.start, pl.size)
@@ -6252,7 +6360,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             self.whole_key(&mut pl)?
         };
         // A corrupt record gives 0 in SQLite, which ends the seek as corrupt.
-        key.seek_order(x)
+        x.seek_order(self, &pl, &key)?
             .ok_or_else(|| corrupt("index record header past the record").into())
     }
 
@@ -6343,12 +6451,16 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     // for each later entry it reads the whole key for that test (src/vdbeaux.c:4626,
     // sqlite3VdbeIdxKeyCompare: a size of 0 or past `i32::MAX` is corrupt; src/vdbe.c:5533-5560,
     // OP_IdxGT: a first column that does not decode compares as 0, which ends the scan). For each
-    // entry it reads the whole key again for the rowid, which is the taxid, and the first column
-    // (OP_Column); the equality is not tested again. The second and third reads take the bytes of
-    // the first, which walked the same pages.
-    /// The rowids of the index entries of parent `x` in the index whose root page is `index_root`
-    /// (2 or more: `open_named`, `descendants`), appended to `out` in index order.
-    fn scan(&self, index_root: u32, x: i64, out: &mut Vec<i64>) -> Result<(), ReadError> {
+    // entry the query then reads the taxid and the first column; the equality is not tested again.
+    /// Gives `entry` the payload and the key of each index entry of parent `x`, in index order, in
+    /// the index whose root page is `index_root` (2 or more: `open_named`, `descendants`).
+    #[inline(always)]
+    fn scan(
+        &self,
+        index_root: u32,
+        x: &impl Sought,
+        mut entry: impl FnMut(Payload, &Key) -> Result<(), ReadError>,
+    ) -> Result<(), ReadError> {
         let mut cur = Cursor {
             levels: Vec::with_capacity(MAX_DEPTH),
             budget: self.page_count + 64,
@@ -6408,21 +6520,77 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             }
             let key = self.whole_key(&mut pl)?;
             // The end test (`IdxGT`): a corrupt record compares as 0, which ends the scan too.
-            if !first && matches!(key.record_order(x), Some(Ordering::Greater) | None) {
+            if !first
+                && matches!(
+                    x.end_order(self, &pl, &key)?,
+                    Some(Ordering::Greater) | None
+                )
+            {
                 break;
             }
             first = false;
+            entry(pl, &key)?;
+            if !self.next(&mut cur)? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    // The reads of the rowid, which is the taxid, and of the first column (OP_Column) take the
+    // bytes of the scan's read, which walked the same pages.
+    /// Appends the rowids of the index entries of parent `x` to `out` ([`Self::scan`]).
+    #[inline(never)]
+    fn rowid_children(&self, root: u32, x: i64, out: &mut Vec<i64>) -> Result<(), ReadError> {
+        self.scan(root, &x, |pl, key| {
             let rowid = key.rowid()?;
             let mut header = Header::start(&key.head, key.size, self.on_page(&pl))?;
             if header.needs(0) {
                 header.parse(0, &key.head)?;
             }
             out.push(rowid);
-            if !self.next(&mut cur)? {
-                break;
-            }
+            Ok(())
+        })
+    }
+
+    // SQLite 3.26.0: src/where.c:5273-5317 (sqlite3WhereEnd: the query's reads of `T.taxid` and
+    // `T.parent` become reads of the index's columns, with the table's defaults and
+    // OP_RealAffinity)
+    /// Appends the `taxid`, the second column, of the index entries of parent `x` to `out`, where
+    /// `taxid` is not the table's rowid ([`Self::scan`]).
+    fn column_children(
+        &self,
+        root: u32,
+        x: &SeekKey,
+        out: &mut Vec<Child>,
+    ) -> Result<(), ReadError> {
+        let entry = |pl: Payload, _: &Key| {
+            let mut row = self.row(pl)?;
+            let default = self.key_cols.taxid_default.as_ref();
+            let (taxid, _) = self.full_value(&mut row, Col::At(1), default, 0)?;
+            self.column(&mut row, 0, &mut |_| {})?;
+            out.push(self.taxid_child(taxid));
+            Ok(())
+        };
+        match x {
+            SeekKey::Int(x) => self.scan(root, x, entry),
+            x => self.scan(root, x, entry),
         }
-        Ok(())
+    }
+
+    // SQLite 3.26.0: src/expr.c:3229-3253 and src/update.c:61-80 (a column read is OP_Column and,
+    // for a REAL column, OP_RealAffinity), src/vdbe.c:1766-1772 (OP_RealAffinity: an integer
+    // becomes a real)
+    /// What the query makes of the value `taxid` of an index entry.
+    fn taxid_child(&self, taxid: Option<Value>) -> Child {
+        let (cols, enc) = (&self.key_cols, self.enc);
+        let taxid = match taxid {
+            Some(Value::Int(i)) if cols.taxid_aff == Aff::Real => Some(Value::Real(i as f64)),
+            taxid => taxid,
+        };
+        let out = taxid.as_ref().map_or(0, |v| column_int(v, enc));
+        let key = taxid.map(|v| seek_key(v, cols.parent_aff, enc));
+        Child { key, out }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/tax4blastsqlite.cpp:40-48
@@ -6447,9 +6615,10 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         let mut at = x;
         while let Some(pl) = self.seek_rowid(table_root, at)? {
             let mut row = self.row(pl)?;
-            let (default, value) = (layout.taxid_default, &cols.taxid_default);
-            let (taxid, _) = self.full_value(&mut row, layout.taxid, default, value, at)?;
-            self.int_key(&mut row, layout.parent, layout.parent_default, at)?;
+            let (taxid, _) =
+                self.full_value(&mut row, layout.taxid, cols.taxid_default.as_ref(), at)?;
+            let default = Dflt::of(cols.parent_default.as_ref());
+            self.int_key(&mut row, layout.parent, default, at)?;
             out.push(taxid.as_ref().map_or(0, |v| column_int(v, self.enc)));
             let Some(SeekKey::Int(next)) = taxid.map(|v| seek_key(v, Aff::Numeric, self.enc))
             else {
@@ -6532,14 +6701,13 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
 
     // SQLite 3.26.0: src/vdbeaux.c:3339-3386 (sqlite3VdbeSerialType), :3577 (a NaN reads as NULL)
     /// Column `col` of `row` whole, as the automatic index's `OP_Column` reads it (`None`: NULL;
-    /// `default`, of [`Dflt`] `dflt`, for a record whose header ends before the column), and the
+    /// `default` for a record whose header ends before the column), and the
     /// serial type and the length of the value in the index's record ([`Self::key_value`]).
     fn full_value(
         &self,
         row: &mut Row,
         col: Col,
-        dflt: Dflt,
-        default: &Option<Val>,
+        default: Option<&Val>,
         rowid: i64,
     ) -> Result<(Option<Value>, (u64, u64)), ReadError> {
         let p2 = match col {
@@ -6552,10 +6720,8 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         Ok(
             match self.column(row, p2, &mut |b| v.extend_from_slice(b))? {
                 None => (
-                    default
-                        .as_ref()
-                        .and_then(|d| Value::of_default(d, self.enc)),
-                    dflt.serial(),
+                    default.and_then(|d| Value::of_default(d, self.enc)),
+                    Dflt::of(default).serial(),
                 ),
                 Some(7) => match f64::from_bits(be_uint(&v)) {
                     r if r.is_nan() => (None, (0, 0)),
@@ -6613,16 +6779,11 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         let mut each = |rowid: i64, pl: Payload| {
             let mut row = self.row(pl)?;
             record.clear();
-            let (parent, s) = self.full_value(
-                &mut row,
-                layout.parent,
-                layout.parent_default,
-                &cols.parent_default,
-                rowid,
-            )?;
+            let (parent, s) =
+                self.full_value(&mut row, layout.parent, cols.parent_default.as_ref(), rowid)?;
             record.push(s);
             let taxid_value = |row: &mut Row, col: Col| {
-                self.full_value(row, col, layout.taxid_default, &cols.taxid_default, rowid)
+                self.full_value(row, col, cols.taxid_default.as_ref(), rowid)
             };
             let mut failed = None;
             let mut taxid = match layout.taxid {
@@ -6680,17 +6841,10 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                 index.failing.push((parent, TOO_BIG.to_string()));
                 return Ok(());
             }
-            // SQLite 3.26.0: src/expr.c:3229-3253 and src/update.c:61-80 (a column read is
-            // OP_Column and, for a REAL column, OP_RealAffinity), src/vdbe.c:1766-1772
-            // (OP_RealAffinity: an integer becomes a real), src/delete.c:936-942 (the entry
-            // keeps the integer, record size as the table's), src/where.c:5273-5317 (the query
-            // reads the entry, OP_RealAffinity kept)
-            let taxid = match taxid {
-                Some(Value::Int(i)) if cols.taxid_aff == Aff::Real => Some(Value::Real(i as f64)),
-                taxid => taxid,
-            };
-            let out = taxid.as_ref().map_or(0, |v| column_int(v, enc));
-            let key = taxid.map(|v| seek_key(v, cols.parent_aff, enc));
+            // SQLite 3.26.0: src/delete.c:936-942 (the entry keeps the integer of a REAL column,
+            // record size as the table's), src/where.c:5273-5317 (the query reads the entry,
+            // OP_RealAffinity kept)
+            let Child { key, out } = self.taxid_child(taxid);
             let int_pair = match (&parent, &key) {
                 (&SeekKey::Int(k), &Some(SeekKey::Int(c))) if out == low_32(c) => Some((k, c)),
                 _ => None,
@@ -6774,14 +6928,23 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                 Err(corrupt("root page of the index").into())
             }
             Plan::Index { index, table } => match u32::try_from(index) {
-                Ok(index_root @ 1..) => {
-                    self.breadth_first(taxid, |cur, kids| self.scan(index_root, cur, kids))
+                Ok(root @ 1..) if self.layout.taxid == Col::Rowid => {
+                    self.breadth_first(taxid, |cur, kids| self.rowid_children(root, cur, kids))
                 }
+                Ok(root @ 1..) => self.key_walk(taxid, |key, _, kids: &mut Vec<Child>| {
+                    self.column_children(root, key, kids)
+                }),
                 _ => self.rowid_plan(table, x),
             },
             Plan::Table(table) | Plan::Scan(table) => {
                 let index = self.table_plan(table, matches!(self.plan, Plan::Scan(_)))?;
-                self.table_walk(taxid, index)
+                if self.layout.key == Some(KeyHead::Foreign) && index.never_ends(taxid) {
+                    return Err(corrupt(
+                        "index of a table of an unknown collation (every taxid is its own child)",
+                    )
+                    .into());
+                }
+                self.key_walk(taxid, |key, ints, others| index.children(key, ints, others))
             }
         }
     }
@@ -6789,7 +6952,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     /// The recursive query of `taxid` breadth first, `children` appending the children of a
     /// taxid in the plan's order ([`Self::descendants`]). Generic, not `dyn`: the plan's call of
     /// the children is made directly, as the index plan's loop was before the table plan, whose
-    /// query has a loop of its own ([`Self::table_walk`]). Not inlined: the index plan's seek
+    /// query has a loop of its own ([`Self::key_walk`]). Not inlined: the index plan's seek
     /// compiles as it did alone in `descendants` before the table plan (inlined there beside the
     /// table plan's loop, the seek's binary search took 3 more instructions a step, from the
     /// registers kept across it: +0.22 % instructions for `-taxids 7742` on the full-size file).
@@ -6832,18 +6995,18 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             .collect())
     }
 
-    /// The recursive query of `taxid` through the table plan's automatic index `index`, breadth
-    /// first as [`Self::breadth_first`]: each child an expansion finds gives its result
-    /// ([`Child::out`]); a child is expanded by its key when no child of that key was before (DI-8
-    /// DECISIONS 10, as a taxid there), a NULL not at all (its seek finds nothing). In an index read
-    /// for a table of a [`ForeignKey`] a taxid that comes twice fails the query, as in
-    /// [`Self::rowid_plan`]: a later SQLite writes the key's column of another collation
-    /// into the index a second time, where NCBI's SQLite reads `parent`, so that every taxid is its own
-    /// child and NCBI never finishes. A result equal
-    /// to `taxid` is dropped, as in NCBI, and each other result is given once (NCBI's caller keeps
-    /// the results in a set).
+    /// The recursive query of `taxid` by keys, breadth first as [`Self::breadth_first`]: `children`
+    /// appends the children of a key, integers to its first list, others to its second. Each child
+    /// gives its result ([`Child::out`]) and is expanded by its key when no child of that key was
+    /// before (DI-8 DECISIONS 10, as a taxid there), a NULL not at all (its seek finds nothing). A
+    /// result equal to `taxid` is dropped, as in NCBI, and each other result is given once (NCBI's
+    /// caller keeps the results in a set).
     #[inline(never)]
-    fn table_walk(&self, taxid: i32, index: &AutoIndex) -> Result<Vec<i32>, ReadError> {
+    fn key_walk<C: Borrow<Child>>(
+        &self,
+        taxid: i32,
+        mut children: impl FnMut(&SeekKey, &mut Vec<i64>, &mut Vec<C>) -> Result<(), ReadError>,
+    ) -> Result<Vec<i32>, ReadError> {
         let start = SeekKey::Int(i64::from(taxid));
         // The queue of keys: `queue[head..]` still to expand.
         let mut queue = vec![start.clone()];
@@ -6858,21 +7021,21 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         while head < queue.len() {
             kids.clear();
             others.clear();
-            index.children(&queue[head], &mut kids, &mut others)?;
+            children(&queue[head], &mut kids, &mut others)?;
             head += 1;
             let ints = kids.iter().map(|&k| (Some(SeekKey::Int(k)), low_32(k)));
-            for (key, result) in ints.chain(others.iter().map(|c| (c.key.clone(), c.out))) {
+            for (key, result) in ints.chain(
+                others
+                    .iter()
+                    .map(|c| -> &Child { c.borrow() })
+                    .map(|c| (c.key.clone(), c.out)),
+            ) {
                 if given.insert(result) {
                     out.push(result);
                 }
                 if let Some(key) = key {
                     if seen.insert(key.clone()) {
                         queue.push(key);
-                    } else if self.layout.key == Some(KeyHead::Foreign) {
-                        return Err(corrupt(
-                            "index of a table of an unknown collation (a taxid is its own descendant without end)",
-                        )
-                        .into());
                     }
                 }
             }

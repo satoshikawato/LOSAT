@@ -1972,8 +1972,6 @@ fn the_table_primary_key_is_its_name_inside_parentheses() {
         taxid,
         parent,
         wide: None,
-        taxid_default: Dflt::Null,
-        parent_default: Dflt::Null,
         taxid_coll: Coll::Binary,
         parent_coll: Coll::Binary,
         key: None,
@@ -2353,8 +2351,6 @@ fn the_table_statement_says_where_taxid_and_parent_are() {
         taxid,
         parent,
         wide: None,
-        taxid_default: Dflt::Null,
-        parent_default: Dflt::Null,
         taxid_coll: Coll::Binary,
         parent_coll: Coll::Binary,
         key: None,
@@ -2835,7 +2831,10 @@ fn column_defaults_are_sqlites() {
         ("parent INTEGER DEFAULT (abc)", Null, Null),
         ("parent INTEGER", Null, Null),
     ] {
-        let dflt = |utf8| Dflt::of(column_default(def.as_bytes(), utf8).1);
+        let dflt = |utf8| {
+            let (_, v) = column_default(def.as_bytes(), utf8, false).expect("not deep");
+            Dflt::of(v.as_ref())
+        };
         assert_eq!(dflt(true), utf8, "{def} UTF-8");
         assert_eq!(dflt(false), utf16, "{def} UTF-16");
     }

@@ -1,0 +1,1 @@
+- Share the SIMD X-drop row logic and the 8-bit and 16-bit block calculations within each backend. The scoring, tie-breaking and traceback rules are unchanged.

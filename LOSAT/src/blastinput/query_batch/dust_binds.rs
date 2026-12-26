@@ -58,7 +58,7 @@ impl MaskedNamed {
         self.0.is_empty()
     }
 
-    fn holds(&self, record: usize) -> bool {
+    fn has(&self, record: usize) -> bool {
         self.0
             .get(record / 64)
             .is_some_and(|word| (word >> (record % 64)) & 1 == 1)
@@ -77,7 +77,7 @@ pub(super) fn bound_before(scope: &QueryScope, handle: &[u8], own_keys: &[u64]) 
     scope
         .handles
         .held_beside(first)
-        .filter(|&(record, _)| scope.masked_named.holds(record))
+        .filter(|&(record, _)| scope.masked_named.has(record))
         .find(|(_, held)| {
             AccessionForm::of(held)
                 .and_then(|held| held.nameless())
@@ -122,32 +122,31 @@ impl QueryScopes {
     /// Whether the scopes follow the queries that DUST binds in a later batch, for which the
     /// caller tells the masked records of each batch (`note_dusted`): a scope of the run that no
     /// read before the search filled.
-    pub(crate) fn follows_dust_of_batches(&self) -> bool {
+    fn follows_dust_of_batches(&self) -> bool {
         self.span == QueryScopeSpan::Run && !self.read_ahead
     }
 
     /// Notes the searched record `query`, whose number in the run's scope is `record` (its input
-    /// record), of a batch that the scopes hold, where DUST masks one of its letters (`masked`,
-    /// asked only of a record whose ids may bind a later batch's query): not of a query that the
-    /// scope reads as another record, whose synonyms it has.
+    /// record), of a batch that the scopes hold, where DUST masks a letter of its searched interval
+    /// (`masked` of that interval, asked only of a record whose ids may bind a later batch's
+    /// query, in scopes that follow it): not of a query that the scope reads as another record,
+    /// whose synonyms it has.
     pub(crate) fn note_dusted(
         &mut self,
         record: usize,
         query: &FastaRecord,
-        masked: impl FnOnce() -> bool,
+        masked: impl FnOnce(std::ops::Range<usize>) -> bool,
     ) {
+        if !self.follows_dust_of_batches() {
+            return;
+        }
         let binds = query
             .believed()
             .is_some_and(|believed| believed.ids.iter().any(binds_nameless));
-        if binds && masked() {
+        let (from, to) = self.reading.interval(query.seq().len());
+        if binds && masked(from..to) {
             self.adding.masked_named.note(record);
         }
-    }
-
-    /// The searched interval of a record of `length` letters (`SetUpReading::interval`).
-    pub(crate) fn searched_interval(&self, length: usize) -> std::ops::Range<usize> {
-        let (from, to) = self.reading.interval(length);
-        from..to
     }
 
     /// Reads the queries of the batch `records` (`skipped`, `first_searched` as

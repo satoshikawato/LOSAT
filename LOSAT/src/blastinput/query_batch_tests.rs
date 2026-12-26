@@ -3033,6 +3033,16 @@ fn the_run_s_scope_reads_a_later_query_as_the_query_that_it_keeps_for_its_id() {
     read(&mut unfollowed, 0, 5);
     assert!(!unfollowed.may_keep_finds());
     assert_eq!(unfollowed.find_to_keep(0, id, 0), None);
+    // As the `-subject` records ask (`SubjectFinds::resolve`): the later query of the handle, not a
+    // query of the first batch, nor an id whose handle the first query of its own key holds.
+    assert_eq!(none.later_own_handle(id), Some(2));
+    let held_first = &records[0][0].believed().expect("a parsed id").best;
+    assert_eq!(none.later_own_handle(held_first), None);
+    let mut together = scopes(true);
+    together
+        .add_batch(&records[..3].concat(), &[false; 3], 0)
+        .unwrap();
+    assert_eq!(together.later_own_handle(id), None);
     // Kept from the first batch (a run read again) and after two batches (as the search goes).
     let of_a = |past_end| RepeatQuery {
         past_end,
@@ -3045,6 +3055,7 @@ fn the_run_s_scope_reads_a_later_query_as_the_query_that_it_keeps_for_its_id() {
     assert_eq!(read(&mut again, 0, 5), [4, 2, 2, 4, 5, 4]);
     assert_eq!(repeats(&again), expected);
     assert!(!again.later_batch_holds(0, id), "the find is kept");
+    assert_eq!(again.later_own_handle(id), None, "the find is kept");
     let mut searching = scopes(true).with_whole_run_of(&records.concat());
     assert_eq!(read(&mut searching, 0, 2), [4, 2]);
     assert!(searching.later_batch_holds(0, id));
@@ -3064,9 +3075,8 @@ fn the_run_s_scope_reads_a_later_query_as_the_query_that_it_keeps_for_its_id() {
     assert!(!again.reads_by(&[second, find]) && !again.reads_by(&[]));
     // Such a run's reports tell a find kept before again (`keep_finds_ahead`).
     let mut ahead = scopes(true);
-    ahead.keep_finds_ahead(vec![none
-        .find_to_keep(0, id, 0)
-        .expect("the find of query 0")]);
+    let find = none.find_to_keep(0, id, 0).expect("the find of query 0");
+    ahead.keep_finds_ahead(vec![find], true);
     read(&mut ahead, 0, 5);
     assert!(ahead.later_batch_holds(0, id));
     // A scope of one batch keeps none.

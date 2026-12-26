@@ -7128,10 +7128,7 @@ impl<'r> RunReader<'r> {
         };
         let mut query_scopes = blastp_query_scopes(args, query_records, outputs, database);
         if let Some(scopes) = query_scopes.as_mut() {
-            match self.finds_ahead {
-                true => scopes.keep_finds_ahead(finds.to_vec()),
-                false => scopes.keep_finds(finds.to_vec()),
-            }
+            scopes.keep_finds_ahead(finds.to_vec(), self.finds_ahead);
         }
         let batches = match args.app {
             // NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:158-159

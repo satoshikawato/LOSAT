@@ -1854,6 +1854,19 @@ pub(crate) fn believed_queries(
     parse_deflines || (pssm_query && records.iter().any(|record| record.believed().is_some()))
 }
 
+/// What the resolution of a batch's `-subject` finds asks of the queries read
+/// ([`SubjectFinds::resolve`], [`QueryScopes::read_finds`]).
+#[derive(Clone)]
+pub(crate) struct ReadFinds<'q> {
+    /// The scope in which the records are looked up.
+    pub(crate) queries: crate::seqid::relation::QueryFinds<'q>,
+    /// `QueryScopes::read_items`.
+    pub(crate) read: std::ops::Range<usize>,
+    /// The scopes that tell a later batch's query of a record's own handle
+    /// (`QueryScopes::later_own_handle`); `None` in a test whose queries are of one batch.
+    pub(crate) scopes: Option<&'q QueryScopes>,
+}
+
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
 // `IdScope::add_record`: the scope finds a subject's id among the queries)
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:466-492 (cited at
@@ -1910,8 +1923,7 @@ impl SubjectFinds {
     /// reads the query's letters in the record's and fails (review R-b of #1991, FINDING 1), and
     /// LOSAT does not follow which batch looked the id up (line RG-XT item X7-6, fix round F1).
     /// So is a record whose own handle a query past the first batch is the first to hold, while an
-    /// earlier query holds its own key by another handle (`later_handle`,
-    /// `QueryScopes::later_own_handle`; `gb|X.1|KCNA`, then `gb|X.1|` in a later batch, for the
+    /// earlier query holds its own key by another handle (`QueryScopes::later_own_handle`; `gb|X.1|KCNA`, then `gb|X.1|` in a later batch, for the
     /// record `gb|X.1|`): NCBI reads that query as the earlier one where a batch before looked the
     /// record's id up, else as itself (`KeptFind`, which LOSAT follows against a database alone).
     /// A call that holds none of the run's first batch (`read.start` 0, `QueryScopes::after_calls`)
@@ -1930,11 +1942,11 @@ impl SubjectFinds {
     /// record's id.
     pub(crate) fn resolve<'s, 'r>(
         scope: &crate::seqid::id_scope::IdScope,
-        (queries, read, later_handle): (
-            crate::seqid::relation::QueryFinds<'_>,
-            std::ops::Range<usize>,
-            &dyn Fn(&crate::seqid::ParsedSeqId) -> Option<usize>,
-        ),
+        ReadFinds {
+            queries,
+            read,
+            scopes,
+        }: ReadFinds<'_>,
         subjects: impl IntoIterator<Item = (u32, &'s crate::report::db_subject::ParsedSubject)>,
         record: &dyn Fn(usize) -> Option<crate::report::query_bioseq::QueryRecordRef<'r>>,
         writers: &crate::report::query_bioseq::FoundWriters<'_>,
@@ -1974,7 +1986,8 @@ impl SubjectFinds {
                 continue;
             };
             let own = found.is_some_and(|find| find.own);
-            if let Some(later) = later_handle(subject.alignment_id()) {
+            let later = scopes.and_then(|scopes| scopes.later_own_handle(subject.alignment_id()));
+            if let Some(later) = later {
                 if refusal
                     .as_ref()
                     .is_none_or(|&(kept, _)| later < kept.unwrap_or(0))
@@ -3401,11 +3414,11 @@ impl QueryScopes {
         }
     }
 
-    /// `keep_finds` of the finds that a search of every batch told, for a search of every batch
-    /// again: its reports tell the finds of its own (`later_batch_holds`), those kept too, so that
+    /// `keep_finds`; with `ahead` of the finds that a search of every batch told, for a search of
+    /// every batch again: its reports tell the finds of its own (`later_batch_holds`), those kept too, so that
     /// the program knows whether the batches were read by them (`reads_by`).
-    pub(crate) fn keep_finds_ahead(&mut self, finds: Vec<KeptFind>) {
-        self.finds_ahead = true;
+    pub(crate) fn keep_finds_ahead(&mut self, finds: Vec<KeptFind>, ahead: bool) {
+        self.finds_ahead |= ahead;
         self.keep_finds(finds);
     }
 
@@ -4080,6 +4093,16 @@ impl QueryScopes {
             .filter(|&item| item >= self.first_end && !self.keeps(id))
     }
 
+    /// What the resolution of a batch's `-subject` finds asks of the queries read
+    /// (`SubjectFinds::resolve`), in the scope of the searched query `query` (`of_query`).
+    pub(crate) fn read_finds(&self, query: usize) -> ReadFinds<'_> {
+        ReadFinds {
+            queries: self.of_query(query),
+            read: self.read_items(),
+            scopes: Some(self),
+        }
+    }
+
     /// The scope of the searched query `query` (of the batches added; `whole_run` if set), as
     /// NCBI's scope finds its queries for a reported sequence.
     pub(crate) fn of_query(&self, query: usize) -> crate::seqid::relation::QueryFinds<'_> {
@@ -4710,9 +4733,7 @@ impl QueryBatches {
          -> anyhow::Result<(SubjectFinds, Option<(usize, anyhow::Error)>)> {
             match SubjectFinds::resolve(
                 scope,
-                (scopes.of_query(first.1), scopes.read_items(), &|id| {
-                    scopes.later_own_handle(id)
-                }),
+                scopes.read_finds(first.1),
                 parsed.iter().enumerate().filter_map(|(index, subject)| {
                     Some((u32::try_from(index).ok()?, subject.as_deref()?))
                 }),

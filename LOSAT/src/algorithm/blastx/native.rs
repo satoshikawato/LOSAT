@@ -2506,11 +2506,7 @@ impl<'a> SubjectRecords<'a> {
                     _: crate::report::query_bioseq::FormatWalk| {
             crate::blastinput::query_batch::SubjectFinds::resolve(
                 ids,
-                (
-                    scopes.of_query(queries_before),
-                    scopes.read_items(),
-                    &|id| scopes.later_own_handle(id),
-                ),
+                scopes.read_finds(queries_before),
                 parsed.iter().enumerate().filter_map(|(index, subject)| {
                     Some((u32::try_from(index).ok()?, subject.as_deref()?))
                 }),

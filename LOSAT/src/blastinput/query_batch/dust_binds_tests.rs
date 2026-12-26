@@ -35,11 +35,9 @@ fn read(scopes: &mut QueryScopes, batches: &[Vec<FastaRecord>]) -> (Vec<usize>, 
         if let Err(refusal) = scopes.add_counted_batch(batch, &skipped, first, Some(counted)) {
             return (letters, Some(refusal.to_string()));
         }
-        if scopes.follows_dust_of_batches() {
-            for (at, record) in batch.iter().enumerate() {
-                if QueryScopes::repeat(Some(&*scopes), first + at).is_none() {
-                    scopes.note_dusted(first + at, record, || masks(record.seq()));
-                }
+        for (at, record) in batch.iter().enumerate() {
+            if QueryScopes::repeat(Some(&*scopes), first + at).is_none() {
+                scopes.note_dusted(first + at, record, |_| masks(record.seq()));
             }
         }
         first += batch.len();

@@ -461,6 +461,46 @@ fn query_handles_find_an_earlier_record_by_its_handle_alone() {
     }
 }
 
+// The handles that a record which holds an own key first is asked beside (`held_beside`): its own,
+// every id's, then those of the table of other handles; a record that is first with none has the
+// table's alone, as has every record once the store's reader has ended.
+#[test]
+fn query_handles_list_the_handles_beside_a_first_record() {
+    for key_of in FORM_KEYS {
+        let mut index = QueryIndex::default();
+        let mut handles = QueryHandles::keyed(key_of);
+        for (item, text) in [
+            (0, "gb|KCW99999.1|KCNA"),
+            (1, "gb|KCW99999.1|KCNB"),
+            (2, "gb|KCW99998.1|KCNC"),
+            (2, "gb|KCW99997.1|"),
+            (3, "gb|KCW99998.1|"),
+        ] {
+            let added = id(text);
+            let earlier = index.add_keys(item, OwnKeys::of(&added).keys(), &added);
+            handles.add(HandlesBefore::NONE, item, form(&added).as_deref(), earlier);
+        }
+        let held = |handles: &QueryHandles, first: usize| -> Vec<(usize, Vec<u8>)> {
+            handles
+                .held_beside(first)
+                .map(|(record, form)| (record, form.to_vec()))
+                .collect()
+        };
+        let of = |record: usize, text: &str| (record, form(&id(text)).expect("a handle"));
+        let others = [of(1, "gb|KCW99999.1|KCNB"), of(3, "gb|KCW99998.1|")];
+        let of_first = |first: &[(usize, Vec<u8>)]| [first, &others[..]].concat();
+        assert_eq!(held(&handles, 0), of_first(&[of(0, "gb|KCW99999.1|KCNA")]));
+        assert_eq!(held(&handles, 1), others);
+        assert_eq!(
+            held(&handles, 2),
+            of_first(&[of(2, "gb|KCW99998.1|KCNC"), of(2, "gb|KCW99997.1|")])
+        );
+        assert_eq!(held(&handles, 9), others, "no record of the store");
+        handles.end_reading();
+        assert_eq!(held(&handles, 0), others);
+    }
+}
+
 // The same store where the records' numbers do not fit the 32 bits of its list of first records:
 // their handles go to its table, which answers alike.
 #[cfg(target_pointer_width = "64")]
@@ -1623,6 +1663,52 @@ fn a_name_with_an_accession_and_a_display_id_find_weakly() {
         index.display_found(&reported("gi|5", Some("ref|NP_000002.2|"))),
         None
     );
+}
+
+// Line RG-XT item pp-names-distinct-bioseq: a query found by the own key of the id is one of several
+// where another query holds the id's name alone, or its accession with a version where it has none
+// (`QueryIndex::found_beside_weak`); not where the own key finds none or several, whose reader
+// (`Found`) asks the walk already.
+#[test]
+fn an_own_find_beside_a_weak_one_of_another_query_is_told() {
+    let queries = [
+        id("gb|AAA00001.1|NAMEA"),
+        id("gb||NAMEB"),
+        id("gb|AAA00002|"),
+        id("gb|AAA00002.3|"),
+        id("gb|AAA00003.1|NAMEC"),
+        id("gb|AAA00003.1|NAMED"),
+        id("gb||NAMEF"),
+        id("emb||NAMEF"),
+    ];
+    let index = QueryIndex::of_shown(queries.iter().enumerate());
+    let own = |item| Some(Found::Query { item, weak: false });
+    for (text, found, beside) in [
+        ("gb|AAA00001.1|NAMEA", own(0), false),
+        ("gb|AAA00001.1|", own(0), false),
+        ("gb|AAA00001.1|NAMEB", own(0), true),
+        ("gb|AAA00001.1|NAMEF", own(0), true),
+        ("gb|AAA00002|", own(2), true),
+        ("gb|AAA00002.3|", own(3), false),
+        (
+            "gb|AAA00003.1|NAMEB",
+            Some(Found::Several { weak: false }),
+            false,
+        ),
+        (
+            "gb|AAA00009.1|NAMEB",
+            Some(Found::Query {
+                item: 1,
+                weak: true,
+            }),
+            false,
+        ),
+        ("gb|AAA00009.1|", None, false),
+    ] {
+        let keys = reported(text, None);
+        assert_eq!(index.found(&keys), found, "{text}");
+        assert_eq!(index.found_beside_weak(&keys), beside, "{text}");
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1356-1394

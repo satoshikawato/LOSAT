@@ -760,6 +760,22 @@ impl FoundShown {
         Ok(holder)
     }
 
+    /// Notes the query `holder` of the run for the database sequence `ordinal` with the Seq-id
+    /// `reported` in the report of `query`: a find that the scope keeps by a bind of its own
+    /// (`QueryScopes::dust_bound`), not by the keys of its queries ([`Self::note_found`]).
+    fn note_bound<'r>(
+        &mut self,
+        (query, ordinal, reported): (usize, u32, &crate::seqid::model::ParsedSeqId),
+        holder: usize,
+        record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+        protein: bool,
+        to: NoteTo,
+    ) -> Result<(), NotNoted> {
+        let made = self.holder_bioseq((holder, false), reported, record, protein)?;
+        self.note_in(to, made, |notes, made| notes.add_pair(query, ordinal, made));
+        Ok(())
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
     /// Notes the query of `span` whose Bioseq NCBI's scope finds by the display id of the reported
     /// sequence `subject` (`ordinal`, reported by the searched query `query`; its scope keys
@@ -3804,9 +3820,11 @@ pub(crate) fn check(
     };
     if let Some(holder) = bound {
         let record = |holder| (run.record)(holder).map(|held| held.titles_read(titles_read()));
-        let reported = subject.alignment_id();
-        if let Ok(made) = seen.holder_bioseq((holder, false), reported, &record, run.protein) {
-            seen.note_in(to, made, |notes, made| notes.add_pair(query, ordinal, made));
+        let pair = (query, ordinal, subject.alignment_id());
+        if seen
+            .note_bound(pair, holder, &record, run.protein, to)
+            .is_ok()
+        {
             return Ok(());
         }
     }

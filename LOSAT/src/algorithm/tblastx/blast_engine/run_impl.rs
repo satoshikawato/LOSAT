@@ -4388,9 +4388,7 @@ fn resolve_subject_finds(
                 _: crate::report::query_bioseq::FormatWalk| {
         crate::blastinput::query_batch::SubjectFinds::resolve(
             scope,
-            (scopes.of_query(start), scopes.read_items(), &|id| {
-                scopes.later_own_handle(id)
-            }),
+            scopes.read_finds(start),
             parsed.iter().enumerate().filter_map(|(index, subject)| {
                 Some((u32::try_from(index).ok()?, subject.as_deref()?))
             }),

@@ -477,8 +477,9 @@ fn note_dusted(
     let mut query = first_searched;
     for (at, record) in batch.iter().enumerate().filter(|&(at, _)| !skipped[at]) {
         if QueryScopes::repeat(Some(&*scopes), query).is_none() {
-            let interval = scopes.searched_interval(record.seq().len());
-            scopes.note_dusted(start + at, record, || dust.masks(&record.seq()[interval]));
+            scopes.note_dusted(start + at, record, |searched| {
+                dust.masks(&record.seq()[searched])
+            });
         }
         query += 1;
     }

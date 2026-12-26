@@ -9556,9 +9556,6 @@ fn note_dusted_queries(
     let (Some(scopes), Some(dust)) = (scopes, dust) else {
         return;
     };
-    if !scopes.follows_dust_of_batches() {
-        return;
-    }
     let of_dust = query_masks.len() == queries.len()
         && !args.lcase_masking
         && args.window_masker.is_none()
@@ -9567,7 +9564,7 @@ fn note_dusted_queries(
         if repeats.get(index).is_some_and(Option::is_some) {
             continue;
         }
-        scopes.note_dusted(ordinals[index], query, || match of_dust {
+        scopes.note_dusted(ordinals[index], query, |_| match of_dust {
             true => !query_masks[index].is_empty(),
             false => dust.masks(query.seq()),
         });
@@ -9932,9 +9929,7 @@ fn resolve_subject_finds<'r>(
                 _: crate::report::query_bioseq::FormatWalk| {
         crate::blastinput::query_batch::SubjectFinds::resolve(
             scope,
-            (scopes.of_query(start), scopes.read_items(), &|id| {
-                scopes.later_own_handle(id)
-            }),
+            scopes.read_finds(start),
             parsed.iter().enumerate().filter_map(|(index, subject)| {
                 Some((u32::try_from(index).ok()?, subject.as_deref()?))
             }),

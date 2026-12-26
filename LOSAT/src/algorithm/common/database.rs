@@ -3871,16 +3871,16 @@ impl BatchPrefetch {
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
     // `prefetched_subjects`)
     /// [`BatchPrefetch::prefetch_fails_among`] of the subjects that no query of the batch's scope
-    /// (`scope`, made where a subject's lookup throws) takes the place of
-    /// (`ParsedSubject::hidden_by_query`): NCBI's prefetch does not look the others up, so it does
+    /// (`queries`, made where a subject's lookup throws) takes the place of
+    /// ([`PrefetchQueries::hides`]), each with its ordinal id: NCBI's prefetch does not look the others up, so it does
     /// not fail at them and the reports do not load the batch's subjects one by one.
     pub(crate) fn prefetch_fails_in_scope<'s>(
-        subjects: impl IntoIterator<Item = &'s crate::report::db_subject::ParsedSubject>,
-        scope: &dyn Fn() -> crate::seqid::relation::QueryIndex,
+        subjects: impl IntoIterator<Item = (u32, &'s crate::report::db_subject::ParsedSubject)>,
+        queries: &PrefetchQueries<'_>,
     ) -> bool {
         let held = std::cell::OnceCell::new();
-        subjects.into_iter().any(|subject| {
-            subject.prefetch_fails() && !subject.hidden_by_query(|| held.get_or_init(scope))
+        subjects.into_iter().any(|(ordinal, subject)| {
+            subject.prefetch_fails() && !queries.hides(ordinal, Some(subject), &held)
         })
     }
 

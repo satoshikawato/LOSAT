@@ -4084,7 +4084,18 @@ and `dpa`, whose third is `lcl|AB12|pir||AB12 ^A pir|AB12.1`: NCBI BLAST+ 2.17.0
 the same bytes (frozen rows `db.kb12ic.deltablast.pa1.*`); why NCBI does is not established, so these rows test no rule of
 the `pir` tree. Alias databases: `al1` (`aA`: `lcl|AB12|gb||AB12 ^A pir|AB12`; `aB`:
 `pir|AB12`), `al2` (`aA`, `aBx`: `gb|AB34|NAMEX` best, `pir|AB12`), `al3` and `al4` (`aAh`, the same lines as `aA` with
-letters that hit too, then `aB` or `aBx`). The query is `zq.faa` (`lcl|zzq`). Where `gb|AB34|NAMEX` is reported, NCBI
+letters that hit too, then `aB` or `aBx`), `al5` (`aN`: `lcl|ABCDE12|gb||ABCDE12 ^A pir|ABCDE12`; `aM`:
+`pir|ABCDE12`, a name of 5 letters that NCBI does not pack), `al6` (`aN`, then `aZ`: `pir|ABCDE12`), `al7` (`aP`:
+`gb|AB000001.1| ^A gb|AB000002.1|`; `aQ`: `gb|AB000002.1|`), `al8` (`aAo`: `lcl|AB12|gb||AB12`, `aA`'s first line alone
+with its letters; then `aB`), `al9` (`aNo`: `lcl|ABCDE12|gb||ABCDE12`, `aN`'s first line alone with its letters; then
+`aZ`), `al10` (`aNb`: `aNo`'s line with `zq`'s own letters; then `aZ`), `al11` (`aAb`: `aAo`'s line with `zq`'s own
+letters; then `aB`); NCBI orders an alias's volumes by name. The archives of `blastp -db al1`, `al2`, `al3`, `al5`,
+`al6`, `al7` and `al8` are blast_formatter's rows `kb12id2_al*` (`tests/blast_formatter/cases.tsv`, line RG-KB item 12i-d2),
+those of `al9`, `al10`, `al11` and `al12` its rows in `tests/blast_formatter/cases.d/feature-rg-kb-12id2.tsv`. `al12` is `aNb`, `aXb` (`lcl|XBEST`) and `aZq` (`pir|ABCDE12`), with the two queries of `q12.faa`.
+In `al8` and `al9` the lookup of the hit `pir|AB12|` (`aB`'s letters; `pir|ABCDE12|`, `aZ`'s) gives `aAo` (`aNo`) first,
+which NCBI's data loader does not keep for it (`x_GetOid`: none of its ids is the hit's), so NCBI asks its servers; LOSAT
+refuses those rows. In `al10` and `al11` the first hit is `aNb` (`aAb`) by its local id: without the prefetch NCBI's scope
+then finds the second hit's Bioseq among its own by the name and writes `aNb` (`aAb`) for both hits, and so does LOSAT. The query is `zq.faa` (`lcl|zzq`). Where `gb|AB34|NAMEX` is reported, NCBI
 writes `-db`'s `pir|AB12`, Unknown or warns `Failed to retrieve sequence pir|AB12|`; where no handle blocks the name it
 writes the line's sequence; LOSAT refuses both (DECISIONS KB-12ic-1).
 The outfmt 0 rows `db.kb12ic.blastp.al4.f0` and `db.kb12ic.deltablast.g2.f0` refuse where LOSAT reads the

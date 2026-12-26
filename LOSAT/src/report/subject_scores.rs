@@ -116,7 +116,11 @@ impl SubjectScores {
                 &[],
                 (joins, rejoins),
                 report.sort,
-                (report.tblastx, &[], &[]),
+                (
+                    report.tblastx,
+                    crate::report::hit_sort::GivenScores::NONE,
+                    &[],
+                ),
             ) else {
                 continue;
             };
@@ -159,7 +163,11 @@ impl SubjectScores {
 fn table_row(hsps: &[&PairwiseHit], columns: SortColumns) -> TableRow {
     let shown = pairwise::shown_hsp(hsps);
     let (max_score, e_value) = pairwise::table_scores(shown);
-    let values = SortColumnValues::of(hsps, shown, columns);
+    let values = SortColumnValues::of(
+        hsps,
+        columns,
+        (crate::report::hit_sort::GivenScores::NONE, None),
+    );
     TableRow {
         max_score,
         total_score: pairwise::total_bits(hsps),

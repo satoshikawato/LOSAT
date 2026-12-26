@@ -891,14 +891,17 @@ fn sorthits_refuses_a_given_cover_or_identity_wider_than_its_column() {
     let first: std::collections::HashMap<u32, Vec<usize>> =
         [(0, vec![0]), (1, vec![1])].into_iter().collect();
     let table = |values: TableValues, columns: bool| {
-        let given = [(1, values)];
+        let config = PairwiseConfig {
+            table_values: vec![(1, values)],
+            ..PairwiseConfig::default()
+        };
         let mut out = Vec::new();
         write_blastn_description_table(
             &mut out,
             (&keys(&[0, 1]), &own),
             true,
             &by_key(&hits),
-            GivenRows::of(&given, &by_key(&first)),
+            GivenRows::of(&config, &by_key(&first)),
             &by_key(&titles),
             &[],
             &[],
@@ -965,8 +968,8 @@ fn sorthits_refuses_a_given_cover_or_identity_wider_than_its_column() {
             refused(row(50, identity)),
             format!(
                 "-sorthits: the max identity of a subject of the description table is wider than \
-                 its column (seq_percent_identity {identity} of the BLAST archive: more than 9 \
-                 characters as an int){tail}"
+                 its column (seq_percent_identity {identity} of the BLAST archive: more characters \
+                 as an int than the column has, or no int){tail}"
             )
         );
     }
@@ -977,6 +980,141 @@ fn sorthits_refuses_a_given_cover_or_identity_wider_than_its_column() {
     assert_eq!(refused(wide), SortColumnRefusal::Total.to_string());
     // Without -sorthits no column of either is written.
     assert!(table(row(10000, 3e9), false).is_ok());
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:966-973,1110-1113,1143-1146
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3171
+// A computed row's identity (its best HSP's identities over its alignment length) widens the
+// identity column (`m_MaxPercentIdentityLen`, from `GetPercentMatch`), and a given row is then
+// wider than its column only past that width; an identity whose value plus one half lies outside
+// `int` (identities other than 0 over a length of 0: infinite) has no defined `int`, which NCBI
+// shows and pads with (x86-64 `-2147483648%`, nbs probe rows bp1_h0, bn3_h4): refused before the
+// header. Identities 0 over a length of 0 are 100 % (`GetPercentIdentity`'s equal arguments).
+#[test]
+fn sorthits_widens_the_identity_column_and_refuses_an_identity_outside_int() {
+    use crate::report::serial::seqalign_read::TableValues;
+    let computed = |num_ident: i64, length: usize| {
+        let mut hit = tblastx_hit(1);
+        hit.seqalign_num_ident = num_ident;
+        hit.hit.length = length;
+        hit
+    };
+    let titles: std::collections::HashMap<u32, Vec<u8>> =
+        [(0, b"s0".to_vec()), (1, b"s1".to_vec())]
+            .into_iter()
+            .collect();
+    // Subject 0's row is computed from `a`; subject 1's from `b`, or given by its first HSP's
+    // `seq_` scores (index 1) where `given` holds them.
+    let table = |a: &PairwiseHit, b: &PairwiseHit, given: Option<f64>| {
+        let mut b = b.clone();
+        b.hit.s_idx = 1;
+        let hits: std::collections::HashMap<u32, Vec<&PairwiseHit>> =
+            [(0, vec![a]), (1, vec![&b])].into_iter().collect();
+        let first: std::collections::HashMap<u32, Vec<usize>> =
+            [(0, vec![0]), (1, vec![1])].into_iter().collect();
+        let config = PairwiseConfig {
+            table_values: given
+                .map(|percent_identity| TableValues {
+                    hsp_num: 1,
+                    evalue: 1e-5,
+                    bit_score: 50.0,
+                    total_bit_score: 50.0,
+                    percent_coverage: 20,
+                    percent_identity,
+                    sum_n: -1,
+                })
+                .into_iter()
+                .map(|values| (1, values))
+                .collect(),
+            ..PairwiseConfig::default()
+        };
+        let mut out = Vec::new();
+        write_blastn_description_table(
+            &mut out,
+            (&keys(&[0, 1]), &own),
+            true,
+            &by_key(&hits),
+            GivenRows::of(&config, &by_key(&first)),
+            &by_key(&titles),
+            &[],
+            &[],
+            false,
+            true,
+            Some(SortColumns {
+                query_length: 300,
+                tblastx: false,
+            }),
+            &mut crate::report::query_warnings::ReportHooks::new(
+                &mut crate::report::query_warnings::no_places,
+                false,
+            ),
+            None,
+            &crate::report::db_subject::HitLoads::default(),
+            None,
+        )
+        .map(|()| String::from_utf8(out).unwrap())
+    };
+    // The text after a subject's shown identity on its line.
+    let after = |text: &str, subject: &str, shown: &str| -> String {
+        let line = text
+            .lines()
+            .find(|line| line.split_whitespace().next() == Some(subject))
+            .unwrap_or_else(|| panic!("{text}"));
+        let at = line
+            .rfind(&format!("  {shown}%"))
+            .unwrap_or_else(|| panic!("{text}"));
+        line[at + 2 + shown.len() + 1..].to_string()
+    };
+    let half = computed(30, 60);
+    // Without a wide row, "Max ident" (9) pads each identity.
+    let text = table(&half, &half, None).unwrap();
+    assert_eq!(after(&text, "s0", "50"), " ".repeat(7), "{text}");
+    // 0 identities over a length of 0: 100 %.
+    let text = table(&computed(0, 0), &half, None).unwrap();
+    assert_eq!(after(&text, "s0", "100"), " ".repeat(6), "{text}");
+    // -2000000 identities over 1 column: -199999999 (10 characters) widens the column to 10.
+    let wide = computed(-2_000_000, 1);
+    let text = table(&wide, &half, None).unwrap();
+    assert_eq!(after(&text, "s0", "-199999999"), "", "{text}");
+    assert_eq!(after(&text, "s1", "50"), " ".repeat(8), "{text}");
+    // A given row of 9 or 10 characters fits that column; without the wide row one of 10 is
+    // refused.
+    let text = table(&wide, &half, Some(-100_000_000.0)).unwrap();
+    assert_eq!(after(&text, "s1", "-99999999"), " ".to_string(), "{text}");
+    let text = table(&wide, &half, Some(-100_000_001.0)).unwrap();
+    assert_eq!(after(&text, "s1", "-100000000"), "", "{text}");
+    let error = table(&half, &half, Some(-100_000_001.0)).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        SortColumnRefusal::MaxIdent(-100_000_001.0).to_string()
+    );
+    // Identities other than 0 over a length of 0, or past `int`: refused, the first row first.
+    for (hit, identity) in [
+        (computed(100, 0), f64::INFINITY),
+        (computed(-1, 0), f64::NEG_INFINITY),
+        (
+            computed(i64::from(i32::MAX), 1),
+            100.0 * f64::from(i32::MAX),
+        ),
+    ] {
+        let error = table(&hit, &computed(7, 0), None).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+        let text = error.to_string();
+        assert!(is_sort_column_refusal(&error.into()));
+        assert_eq!(text, SortColumnRefusal::Identity(identity).to_string());
+        if identity.is_infinite() {
+            let shown = if identity > 0.0 { "inf" } else { "-inf" };
+            assert!(
+                text.contains(&format!("({shown}%, the identities")),
+                "{text}"
+            );
+        }
+    }
+    // Values inside `int` near its ends: -2147483599 (11 characters) and 2147483600 (shown as 99).
+    let text = table(&computed(-21_474_836, 1), &half, None).unwrap();
+    assert_eq!(after(&text, "s0", "-2147483599"), "", "{text}");
+    let text = table(&computed(21_474_836, 1), &half, None).unwrap();
+    assert_eq!(after(&text, "s0", "99"), " ".repeat(7), "{text}");
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4259,4299-4302: BLASTX's row
@@ -1727,6 +1865,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
         global: false,
         table_values: Vec::new(),
         seq_scores: Vec::new(),
+        row_ranges: Vec::new(),
         strandless_query_rows: Vec::new(),
         unlettered_segments: Vec::new(),
         seq_align_ids: Vec::new(),

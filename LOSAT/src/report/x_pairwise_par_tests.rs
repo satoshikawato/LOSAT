@@ -1385,7 +1385,14 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
         hsps: None,
     };
     let group_of = |ids: &[(u32, crate::seqid::ParsedSeqId)], joins: fn(u32, u32) -> bool| {
-        QueryGroup::sorted(&query_hits, &[], (joins, joins), sort, (false, &[], ids)).unwrap()
+        QueryGroup::sorted(
+            &query_hits,
+            &[],
+            (joins, joins),
+            sort,
+            (false, crate::report::hit_sort::GivenScores::NONE, ids),
+        )
+        .unwrap()
     };
     let same = [(0, id(b"A")), (1, id(b"B")), (2, id(b"A"))];
     let group = group_of(&same, |_, _| false);
@@ -1454,7 +1461,7 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
         &[],
         (|_, _| false, joins_0_2),
         sort,
-        (false, &[], &[]),
+        (false, crate::report::hit_sort::GivenScores::NONE, &[]),
     );
     assert_eq!(rejoined.unwrap().subject_hit_indices[&0], vec![0, 2]);
     // Without a sort nothing is read again.
@@ -1463,7 +1470,7 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
         &[],
         (joins_0_2, joins_0_2),
         Default::default(),
-        (false, &[], &same),
+        (false, crate::report::hit_sort::GivenScores::NONE, &same),
     );
     assert_eq!(unsorted.unwrap().subject_order, vec![0, 1, 2]);
 }
@@ -1505,8 +1512,14 @@ fn a_sort_that_puts_an_hsp_after_one_whose_id_it_does_not_match_splits_the_hit()
         (2, versioned(Some(2))),
     ];
     let none = |_: u32, _: u32| false;
-    let group =
-        QueryGroup::sorted(&query_hits, &[], (none, none), sort, (false, &[], &ids)).unwrap();
+    let group = QueryGroup::sorted(
+        &query_hits,
+        &[],
+        (none, none),
+        sort,
+        (false, crate::report::hit_sort::GivenScores::NONE, &ids),
+    )
+    .unwrap();
     let order = group.subject_order.clone();
     assert_eq!(order.len(), 2);
     assert_eq!(order[0], 0);
@@ -1545,7 +1558,13 @@ fn a_sort_that_puts_an_hsp_after_one_whose_id_it_does_not_match_splits_the_hit()
     assert_eq!(reads.hits, vec![vec![0], vec![0]]);
     assert_eq!((reads.described, reads.aligned), (vec![0, 1], 1));
     // No ids (a search): one hit.
-    let search = QueryGroup::sorted(&query_hits, &[], (none, none), sort, (false, &[], &[]));
+    let search = QueryGroup::sorted(
+        &query_hits,
+        &[],
+        (none, none),
+        sort,
+        (false, crate::report::hit_sort::GivenScores::NONE, &[]),
+    );
     assert_eq!(search.unwrap().subject_order, vec![0]);
     assert_eq!(reads_of(&[]).hits, vec![vec![0]]);
 }

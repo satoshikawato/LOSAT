@@ -591,8 +591,10 @@ pub(crate) fn better_handle(better: &ParsedSeqId, other: &ParsedSeqId) -> bool {
 /// in each of their orders, and `None` where two orders end at two holders (`gb|X.1|` and
 /// `tpg|X.2|`, two trees). The one owner of this choice: the archive's listed record
 /// (`report::db_subject::archive_listed`), blast_formatter's `-subject` Bioseqs and loaded
-/// database sequences (line DBID item s7wk-a11), and the query Bioseqs added one by one
-/// ([`AddedHandles::finds`], through [`weak_match_choice_of`]; decision KB-60-FOLD of line RG-KB).
+/// database sequences (line DBID item s7wk-a11), the query Bioseqs added one by one
+/// ([`AddedHandles::finds`], through [`weak_match_choice_of`]; decision KB-60-FOLD of line RG-KB),
+/// and the Bioseqs makeblastdb's feature lookups find (`writedb::asn_defline`, through
+/// [`weak_match_ends`]; item wm-wdb of line RG-KB).
 pub(crate) fn weak_match_choice<T: Copy + PartialEq>(held: &[(&ParsedSeqId, T)]) -> Option<T> {
     weak_match_choice_of(held, |_| true)
 }
@@ -605,6 +607,34 @@ pub(crate) fn weak_match_choice_of<T: Copy + PartialEq>(
     held: &[(&ParsedSeqId, T)],
     sure: impl Fn(usize) -> bool,
 ) -> Option<T> {
+    let mut holders = weak_match_ends_at(held, sure)
+        .into_iter()
+        .map(|at| at.map(|at| held[at].1));
+    let first = holders.next()??;
+    holders.all(|holder| holder == Some(first)).then_some(first)
+}
+
+/// Every holder at which NCBI's walk of [`weak_match_choice`] may end among `held` (every handle
+/// sure), each once, in the order of `held`; `None` where the walk takes no handle (`held` is
+/// empty). For makeblastdb's feature lookups (`writedb::asn_defline`), which keep every pick of a
+/// tie rather than one holder.
+pub(crate) fn weak_match_ends<T: Copy + PartialEq>(held: &[(&ParsedSeqId, T)]) -> Vec<Option<T>> {
+    let mut ends = Vec::new();
+    for at in weak_match_ends_at(held, |_| true) {
+        let holder = at.map(|at| held[at].1);
+        if !ends.contains(&holder) {
+            ends.push(holder);
+        }
+    }
+    ends
+}
+
+/// The handles (positions in `held`, ascending) at which the walk of [`weak_match_choice_of`] may
+/// end, `None` first where it may take none.
+fn weak_match_ends_at<T>(
+    held: &[(&ParsedSeqId, T)],
+    sure: impl Fn(usize) -> bool,
+) -> Vec<Option<usize>> {
     use super::mask_handle::{handle_tree, mask_handle_order, mask_handle_packed};
     let better = |a: usize, b: usize| better_handle(held[a].0, held[b].0);
     // `better_handle` holds only within one text tree.
@@ -646,9 +676,7 @@ pub(crate) fn weak_match_choice_of<T: Copy + PartialEq>(
         next.dedup();
         taken = next;
     }
-    let mut holders = taken.into_iter().map(|at| at.map(|at| held[at].1));
-    let first = holders.next()??;
-    holders.all(|holder| holder == Some(first)).then_some(first)
+    taken
 }
 
 /// Adds to `keys` the keys of `id` that `weak_keys` gives for the ids that find it.

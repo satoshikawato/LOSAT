@@ -88,12 +88,14 @@ def test_a_weak_id_family_of_subjects_is_read_by_each_search():
 def test_ctrl_c_stops_between_two_batches(many_batches):
     batches = Search("blastp").batches(*inputs(many_batches))
     seen = 0
-    with pytest.raises(KeyboardInterrupt):
+    with pytest.raises(KeyboardInterrupt) as raised:
         for _ in batches:
             seen += 1
             _thread.interrupt_main()
             # The next line runs or not: the interrupt comes at the latest with the next batch.
     assert seen == 1
+    # A signal carries nothing; the batch before holds its diagnostics.
+    assert not hasattr(raised.value, "diagnostics_bytes")
 
 
 def test_ctrl_c_stops_a_search_without_reports(many_batches):

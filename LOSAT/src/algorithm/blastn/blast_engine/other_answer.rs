@@ -143,9 +143,16 @@ impl AnswerBatch<'_> {
         let prefetch_format = format.prefetch_format();
         let rows = database::format_rows(Some(format));
         let seq_aligns = database::seq_aligns_of(hit_lists, gapped);
-        let read =
-            database::batches_prefetch(prefetch_format, (hit_lists, Some(titles)), 0, &[], gapped)
-                .report_read(0, start);
+        // The batch's finds, numbered as `hit_lists`.
+        let seen = self.seen.narrow(self.span.clone());
+        let read = database::batches_prefetch(
+            prefetch_format,
+            (hit_lists, Some(titles)),
+            (0, seen),
+            &[],
+            gapped,
+        )
+        .report_read(0, start);
         if seq_aligns > 0 && !shared::prefetch_off(prefetch_format, seq_aligns) {
             let queries = shared::PrefetchQueries::new(start, read.batch, self.scope)
                 .where_reports_unchanged_by_load_throws(database::reports_unchanged_by_load_throws(

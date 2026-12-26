@@ -495,18 +495,19 @@ impl PlannedQuery<'_> {
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
     /// Whether the first Seq-align id of a run is another text than the parsed id of the run's
-    /// subject (`parsed`, by run: `subjects_parsed`): a database sequence with parsed Seq-ids
-    /// found by another of its ids (`gi|900011` of one parsed as `gb|AB000011.1|`), a `-subject`
-    /// or query Bioseq found by another id than its best one (`ref|NM_000001.1|` of a Bioseq
-    /// parsed as `gb|AB000001.1|`), whose lines in place of the alignments NCBI names by each
-    /// Seq-align's own id, not by the subject's. A database sequence without parsed Seq-ids has
-    /// no parsed subject here: its only id is `gnl|BL_ORD_ID|<oid>`, which the line already
-    /// names. One compare per run; the later Seq-aligns of a run are `ids_differ`'s.
+    /// subject (`parsed`, by run: `subjects_parsed`; `ParsedSubject::is_alignment_id`): a
+    /// database sequence with parsed Seq-ids found by another of its ids (`gi|900011` of one
+    /// parsed as `gb|AB000011.1|`), a `-subject` or query Bioseq found by another id than its
+    /// best one (`ref|NM_000001.1|` of a Bioseq parsed as `gb|AB000001.1|`), whose lines in place
+    /// of the alignments NCBI names by each Seq-align's own id, not by the subject's. A database
+    /// sequence without parsed Seq-ids has no parsed subject here: its only id is
+    /// `gnl|BL_ORD_ID|<oid>`, which the line already names. One compare per run; the later
+    /// Seq-aligns of a run are `ids_differ`'s.
     fn runs_differ(&self, parsed: &[Option<Arc<ParsedSubject>>]) -> bool {
         self.run_ids.iter().zip(parsed).any(|(&id, subject)| {
             subject
                 .as_deref()
-                .is_some_and(|subject| subject.alignment_id() != id)
+                .is_some_and(|subject| !subject.is_alignment_id(id))
         })
     }
 
@@ -1297,7 +1298,7 @@ pub(super) fn print_object(
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
     }
-    let scope = ScopeBioseqs::new(&queries, &subject_bioseqs, inputs.loaders);
+    let scope = ScopeBioseqs::of_object(inputs, &queries, &subject_bioseqs, sets, alignments);
     let mut subjects = Subjects::default();
     let mut matching = MatchingRuns::default();
 
@@ -1706,6 +1707,8 @@ pub(super) fn print_object(
             hits_of_one_subject((&runs, &joined), &subjects.sources, (view, sort), || {
                 sorted_hits_join(sort_inputs)
             });
+        let refusal = refusal
+            .and_then(|()| refuse_another_line_in_hits(&subjects, &runs, &run_ids, formatting));
         // As every error of the plan: the deferred tables before it first (NCBI's table of
         // this query and of the earlier ones comes before the rows or the sort's joins).
         if held_in_hits || refusal.is_err() {
@@ -2924,7 +2927,7 @@ fn plan_std_align(
 #[inline]
 fn run_parsed(shown: &SourceShown, id: &ParsedSeqId) -> Option<Arc<ParsedSubject>> {
     match &shown.parsed {
-        Some(parsed) if parsed.scope_finds_none() && parsed.alignment_id() != id => Some(Arc::new(
+        Some(parsed) if parsed.scope_finds_none() && !parsed.is_alignment_id(id) => Some(Arc::new(
             ParsedSubject::no_bioseq(id.clone()).showing_gis(parsed.shows_gis()),
         )),
         parsed => parsed.clone(),
@@ -3457,6 +3460,63 @@ fn hits_of_one_subject(
         );
     }
     (false, Ok(()))
+}
+
+/// The refusal of a query's report by `refuse_hit_of_another_line` (of the hits `runs` and their
+/// own Seq-align ids `run_ids`), which `print_object` asks after `hits_of_one_subject` refused
+/// nothing. It reads the hits only where an id found a subject made for another id
+/// (`Subjects::found_by_other_ids`, which it asks first: a query makes no call where none did);
+/// else each hit's id is its subject's own, whose line is the subject's. `-html` and `-show_gis`
+/// show the line's GI.
+fn refuse_another_line_in_hits(
+    subjects: &Subjects<'_>,
+    runs: &[u32],
+    run_ids: &[&ParsedSeqId],
+    formatting: &super::formatting::Formatting,
+) -> Result<()> {
+    if !subjects.found_by_other_ids() {
+        return Ok(());
+    }
+    let gi_shown = formatting.html || formatting.show_gis;
+    refuse_hit_of_another_line(runs, run_ids, &subjects.sources, gi_shown)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1586-1589
+/// Refuses a query's report where a hit's own Seq-align id (`run_ids`, of each hit's source in
+/// `runs`) is another id of its database sequence than the one of the subject kept for that
+/// sequence (`Subjects` keeps one per sequence, of the first id that found it, for every query of
+/// the object) and NCBI's description line of that id is another
+/// (`ParsedSubject::describes_hit_of`; `gi_shown`: `-show_gis` or `-html`, which show the line's
+/// GI): `CShowBlastDefline` takes each hit's line by its own Seq-align id, the line that LOSAT's
+/// description of the subject does not show (NCBI BLAST+ 2.17.0 on the hits `pir|AB12|` and
+/// `lcl|AB12` of one sequence, line RG-KB item 12i-d2). The `-subject` Bioseqs and the queries
+/// have no definition lines whose choice the id makes: only a hit whose source in `sources`
+/// (`Subjects::sources`) is a database subject is read. `refuse_another_line_in_hits` calls this
+/// only where an id found a subject made for another id (`Subjects::found_by_other_ids`).
+#[cold]
+fn refuse_hit_of_another_line(
+    runs: &[u32],
+    run_ids: &[&ParsedSeqId],
+    sources: &[SubjectSource],
+    gi_shown: bool,
+) -> Result<()> {
+    let other_line = runs.iter().zip(run_ids).any(|(&source, id)| {
+        matches!(
+            sources.get(source as usize),
+            Some(SubjectSource::Database {
+                header: ReportedHeader::Parsed(subject),
+                ..
+            }) if !subject.describes_hit_of(id, gi_shown)
+        )
+    });
+    if other_line {
+        return Err(refused(
+            "a hit whose Seq-align id is another id of a database sequence found by an earlier \
+             Seq-align, whose description line NCBI BLAST+ takes from that hit's own id",
+        ));
+    }
+    Ok(())
 }
 
 /// Whether one subject is in several of a query's hits: `hit_sources` gives (hit, source) pairs,

@@ -147,3 +147,27 @@ sh1_ids_cut_late_1sh1na1	-archive in/sh1_ids_cut_late.asn -outfmt 1 -sorthits 1 
 sh1_ids_cut_other_sh1na1	-archive in/sh1_ids_cut_other.asn -outfmt 0 -sorthits 1 -num_alignments 1
 sh1_ids_cut_other_sh1na2	-archive in/sh1_ids_cut_other.asn -outfmt 0 -sorthits 1 -num_alignments 2
 sh1_ids_cut_far_sh1na1	-archive in/sh1_ids_cut_far.asn -outfmt 0 -sorthits 1 -num_alignments 1
+# More rows sh1_ids_* (#2271, review r6, I-2271r6fix3c of ad-WQA-115, 2026-12-27): NCBI BLAST+ 2.17.0, local (two runs identical, unshare -cn); databases e, f and archives by web-qa-20261119/wqa115/I-2271r6fix3c/mk_freeze.sh. Without the prefetch (PRE_FETCH_SEQS_LIMIT=0) an id that a loaded Bioseq holds gives that Bioseq; with it each id that is a key of its own is a load of its own. namey, namer, namel, namem (database e: gb||NAMEA line L1, gb|AAA00005.1|NAMEA line L2): the title of a description line is that of the Bioseq that the shown id finds. pair (database f): a line whose first id is another accession.
+sh1_ids_apart_1sh1	-archive in/sh1_ids_apart.asn -outfmt 1 -sorthits 1
+sh1_ids_apart_3sh1	-archive in/sh1_ids_apart.asn -outfmt 3 -sorthits 1
+sh1_ids_apart_4sh3h	-archive in/sh1_ids_apart.asn -outfmt 4 -sorthits 3 -html
+sh1_ids_apart_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_apart.asn -outfmt 0
+sh1_ids_two_3	-archive in/sh1_ids_two.asn -outfmt 3
+sh1_ids_chain_3	-archive in/sh1_ids_chain.asn -outfmt 3
+sh1_ids_one_np3	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_one.asn -outfmt 3
+sh1_ids_far_np5	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_far.asn -outfmt 5
+sh1_ids_far_nphs2nd1	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_far.asn -outfmt 0 -sorthsps 2 -num_descriptions 1 -num_alignments 1
+sh1_ids_far_nphs3	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_far.asn -outfmt 0 -sorthsps 3
+sh1_ids_namey_1	-archive in/sh1_ids_namey.asn -outfmt 1
+sh1_ids_namey_3	-archive in/sh1_ids_namey.asn -outfmt 3
+sh1_ids_namer	-archive in/sh1_ids_namer.asn -outfmt 0
+sh1_ids_namer_hs1	-archive in/sh1_ids_namer.asn -outfmt 0 -sorthsps 1
+sh1_ids_namer_hs2nd0	-archive in/sh1_ids_namer.asn -outfmt 0 -sorthsps 2 -num_descriptions 0
+sh1_ids_namel_sh1	-archive in/sh1_ids_namel.asn -outfmt 0 -sorthits 1
+sh1_ids_namel_3sh1	-archive in/sh1_ids_namel.asn -outfmt 3 -sorthits 1
+sh1_ids_namel_nphs3	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_namel.asn -outfmt 0 -sorthsps 3
+sh1_ids_namem	-archive in/sh1_ids_namem.asn -outfmt 0
+sh1_ids_namem_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_namem.asn -outfmt 0
+sh1_ids_pair_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_pair.asn -outfmt 0
+sh1_ids_pair_np5	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_pair.asn -outfmt 5
+sh1_ids_pair_np15	PRE_FETCH_SEQS_LIMIT=0 -archive in/sh1_ids_pair.asn -outfmt 15

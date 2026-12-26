@@ -117,6 +117,29 @@ fn a_call_begins_a_diagnostic_stream_of_its_own() {
     assert!(crate::ncbi_exception::main_diag_failbit());
 }
 
+// The workers of the pool that a call's searches share post to the call's stream, as its own
+// thread does: its failed stream mutes their posts, and no other run's.
+#[test]
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+fn the_workers_of_a_call_s_pool_have_its_diagnostic_stream() {
+    use crate::ncbi_exception::main_diag_failbit;
+    let mut diagnostics = Vec::<u8>::new();
+    let search = validate(Program::Blastp, &["-evalue", "1"]).unwrap();
+    let call = CallStart::new(&search, Inputs::new(&[], &[]), &mut diagnostics).unwrap();
+    let failed = || {
+        CallStart::with_pool(call.enter(), 3, "test", || {
+            crate::utils::threading::with_search_pool(3, "test", |search| {
+                Ok(search.install(|| rayon::broadcast(|_| main_diag_failbit())))
+            })
+            .unwrap()
+        })
+    };
+    assert_eq!(failed(), [false; 3]);
+    call.diag.fail();
+    assert_eq!(failed(), [true; 3]);
+    assert!(!main_diag_failbit());
+}
+
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:413-424 (cited at
 // `ncbi_environment::ApplicationStart`: the application loads its configuration before its
 // arguments, whatever they are)

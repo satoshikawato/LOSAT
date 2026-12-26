@@ -29,7 +29,9 @@
 //!
 //! `LOSAT_X_BPLISTEDLEAN` is a switch of the strict set: on unless it is `0`.
 //! It acts for every task of BLASTP with `-db`, in the
-//! search of all queries and in the blocks of `LOSAT_X_BPQBLOCK`.
+//! search of all queries and in the blocks of `LOSAT_X_BPQBLOCK`. With `LOSAT_TIMING`,
+//! `[TIMING] x_bplistedlean: titles=lean` (`=0`: `titles=records`), one line per search, says how
+//! the search holds the titles of its listed subjects.
 
 use std::sync::{Arc, OnceLock};
 
@@ -70,7 +72,8 @@ impl ListedSubjects {
         let mut read = vec![false; ranks];
         let mut parsed = ParsedSubjects::default();
         let headers = self.header_reader(database, batch_starts);
-        for (query, hit_list) in hit_lists.iter().enumerate() {
+        // LOSAT's refusal of a read ends the reads, held with its batch (`ParsedSubjects::hold`).
+        'reads: for (query, hit_list) in hit_lists.iter().enumerate() {
             let Some(hit_list) = hit_list else {
                 continue;
             };
@@ -80,8 +83,14 @@ impl ListedSubjects {
                 if std::mem::replace(&mut read[rank], true) {
                     continue;
                 }
-                let stored =
-                    parsed.read(database, &headers, rank, self.ordinals[rank], query, ranks)?;
+                let ordinal = self.ordinals[rank];
+                let stored = match parsed.read(database, &headers, rank, ordinal, query, ranks) {
+                    Ok(stored) => stored,
+                    Err(error) => {
+                        parsed.hold(error, headers.batch_start(query))?;
+                        break 'reads;
+                    }
+                };
                 titles[rank] = Arc::from(stored.title);
                 replaced_title_bytes[rank] = stored.replaced_bytes;
                 crate::algorithm::common::database::keep_source(
@@ -99,6 +108,7 @@ impl ListedSubjects {
             replaced_title_bytes,
             sources,
             parsed: parsed.by_rank,
+            title_refusal: parsed.refused,
             program: database.program,
             utf8: headers.first_utf8(),
             seen: Default::default(),
@@ -106,6 +116,19 @@ impl ListedSubjects {
             ordinal_taxonomy: Vec::new(),
             prefetch_warning: Default::default(),
         })
+    }
+}
+
+impl ListedTitles<'_> {
+    // No NCBI counterpart: a line of LOSAT_TIMING; it changes no value NCBI computes.
+    /// How the titles are held, for `LOSAT_TIMING` (one line per search).
+    #[cold]
+    pub(in crate::algorithm::blastp::blast_engine) fn x_print_shown(&self) {
+        let titles = match self.shown {
+            ListedShown::Lean(_) => "lean",
+            ListedShown::Records(_) => "records",
+        };
+        crate::report::ostream::diag_line!("[TIMING] x_bplistedlean: titles={titles}");
     }
 }
 

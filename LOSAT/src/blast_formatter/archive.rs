@@ -1042,6 +1042,7 @@ impl<'r, 'o> Run<'r, 'o> {
             loaders: &self.loaders,
             iteration,
             subject_index: &self.subject_index,
+            seq_ids: search.seq_ids,
         };
         document.object(&args, None, &mut self.output, diag)?;
         Ok(Formatted {
@@ -1307,6 +1308,7 @@ impl<'r, 'o> Run<'r, 'o> {
                 loaders: &self.loaders,
                 iteration,
                 subject_index: &self.subject_index,
+                seq_ids: search.seq_ids,
             };
             let outcome = doc.object(&obj_args, obj1, &mut self.output, diag);
             doc.remember_obj1_queries(queries);
@@ -1331,6 +1333,8 @@ impl<'r, 'o> Run<'r, 'o> {
                 loaders: &self.loaders,
                 iteration,
                 subject_index: &self.subject_index,
+                seq_ids: search.seq_ids,
+                seq_loc_list: matches!(request.queries, Queries::SeqLocList(_)),
             };
             // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:877-885
             // The `@PG` line's command line, the run's (`OpenFiles::cmdline_args`): the process's

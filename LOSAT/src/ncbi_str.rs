@@ -268,10 +268,10 @@ fn convert_error(
 // NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp:798-873
 // NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp:740-759
 // `CTempString::operator[]` gives NUL past the end (tempstr.hpp:341-347): the loop ends there and
-// at an embedded NUL, whose end check (a test of `str[pos]`, lines 603-606) then passes, so
+// at an embedded NUL, whose end check (`str[pos]`, ncbistr.cpp:603-606) then passes, so
 // "12\0x" is 12. A decimal point stops the skipping of trailing spaces, and the end check then
-// fails on it, as on any other byte that is not a space. The errors are thrown at lines 852
-// (overflow), 861 (no digit) and 870 (`CHECK_ENDPTR`).
+// fails on it, as on any other byte that is not a space. The errors are thrown at
+// ncbistr.cpp:852 (overflow), 861 (no digit) and 870 (`CHECK_ENDPTR`).
 const STRING_TO_INT8_OVERFLOW: ThrowSite = convert_site(852, "ncbi::NStr::StringToInt8");
 const STRING_TO_INT8_INVAL: ThrowSite = convert_site(861, "ncbi::NStr::StringToInt8");
 const STRING_TO_INT8_ENDPTR: ThrowSite = convert_site(870, "ncbi::NStr::StringToInt8");

@@ -14,6 +14,8 @@
 //! prefetch of LOSAT_X_TBXPREFETCH (`PF`) reads the entry `X_PREFETCH_AHEAD` ahead without a bound
 //! test (the offset-pair vector has that many entries more; `scan_unit_hits`).
 //!
+//! # Safety
+//!
 //! Why the result is that of the reference loop. Let L be a cell's `last_hit` (the 31-bit field,
 //! sign-extended) and s the hit's subject offset. A unit's table starts at raw 0 with
 //! `diag_offset == window` (x_pair_par.rs module doc, item 1), so in the flag-0 branch

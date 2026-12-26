@@ -1682,11 +1682,13 @@ impl BatchPrefetch {
     /// lookup throws on the id (`ReportRead::prefetch_fails`: after the subjects that it may have
     /// loaded); the answer of `common::database::BatchPrefetch` (the one producer, of the batch
     /// alone; review 1 of line DBID pf7, M2), in the scope of the batch numbered `batch` (its first
-    /// query in the run).
+    /// query in the run), whose queries `scope` gives: a subject that it finds as a query is not
+    /// looked up.
     pub(super) fn report_read(
         &self,
         titles: &super::database::BatchTitles,
         batch: usize,
+        scope: &dyn Fn() -> crate::seqid::relation::QueryIndex,
     ) -> crate::report::db_subject::ReportRead {
         if self.fails {
             return crate::report::db_subject::ReportRead {
@@ -1702,8 +1704,9 @@ impl BatchPrefetch {
             &[],
             |_| self.seq_aligns,
             |_| {
-                crate::algorithm::common::database::BatchPrefetch::prefetch_fails_among(
-                    titles.parsed_subjects().map(Some),
+                crate::algorithm::common::database::BatchPrefetch::prefetch_fails_in_scope(
+                    titles.parsed_subjects(),
+                    scope,
                 )
             },
         )
@@ -1853,7 +1856,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
     let prefetch = batch_prefetch(results, options, super::empty_rows::SubjectLoc::Whole);
     // The prefetch reads nothing where it is off or throws at an unranged row first.
     let unfetched = prefetch.loads_one_by_one();
-    let read = prefetch.report_read(&titles, queries_before);
+    let read = prefetch.report_read(&titles, queries_before, batch_scope);
     let prefetch_queries =
         &crate::algorithm::common::database::PrefetchQueries::new(0, read.batch, batch_scope);
     let x_t = super::x_timing::lap();

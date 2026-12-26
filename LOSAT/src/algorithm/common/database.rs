@@ -3868,6 +3868,22 @@ impl BatchPrefetch {
             .any(crate::report::db_subject::ParsedSubject::prefetch_fails)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
+    // `prefetched_subjects`)
+    /// [`BatchPrefetch::prefetch_fails_among`] of the subjects that no query of the batch's scope
+    /// (`scope`, made where a subject's lookup throws) takes the place of
+    /// (`ParsedSubject::hidden_by_query`): NCBI's prefetch does not look the others up, so it does
+    /// not fail at them and the reports do not load the batch's subjects one by one.
+    pub(crate) fn prefetch_fails_in_scope<'s>(
+        subjects: impl IntoIterator<Item = &'s crate::report::db_subject::ParsedSubject>,
+        scope: &dyn Fn() -> crate::seqid::relation::QueryIndex,
+    ) -> bool {
+        let held = std::cell::OnceCell::new();
+        subjects.into_iter().any(|subject| {
+            subject.prefetch_fails() && !subject.hidden_by_query(|| held.get_or_init(scope))
+        })
+    }
+
     /// Whether the prefetch of a batch whose reported subjects have the parsed Seq-ids `subjects`
     /// (of `db`) can fail at all, before the scope's finds and the prefetch's selection
     /// ([`BatchPrefetch::warns_among`]): where a subject's lookup throws on its id
@@ -12773,9 +12789,10 @@ fn prefetch_selection<'s>(
     // nothing of the sequence (for a generated id such a sequence is refused at its batch's
     // reports, after this prefetch's texts: line RG item X7-1r). The key of a name-only text Seq-id
     // holds neither its alternative nor its release (line RG item X7-1w).
-    // A subject whose lookup stops the batch or throws on its id stays: `stops` is the answer of
-    // those of the list, and a stopping one that a query may take is refused
-    // (`stop_lookup_unsure`; review 1 of line RG item X7-1r, D1). The scope is made only where
+    // A subject whose lookup stops the batch stays: `stops` is the answer of those of the list,
+    // and a stopping one that a query may take is refused (`stop_lookup_unsure`; review 1 of line
+    // RG item X7-1r, D1). One whose lookup throws on its id and that the scope surely finds is not
+    // in the list (`PrefetchQueries::hides`). The scope is made only where
     // such a subject asks. Not one predicate with `PrefetchQueries::hides` (line RG item X7-2a-2):
     // that one leaves out, before `stops` is decided, every find noted for the batch and the
     // subjects of `ParsedSubject::hidden_by_query`, whose lookups then neither stop nor fail it;
@@ -12787,7 +12804,6 @@ fn prefetch_selection<'s>(
     let taken_by_query = |subject: &PrefetchSubject<'_>| {
         subject.parsed.is_some_and(|parsed| {
             !subject.stops()
-                && !parsed.prefetch_fails()
                 && parsed.load_writes_text(*load_texts.get_or_init(|| run.loads_write_texts(db)))
                 && query_scope
                     .get_or_init(|| (queries.scope)())

@@ -13,24 +13,25 @@
 //! That the bytes equal NCBI's is the business of the blastn fixtures.
 //!
 //! The prefault round of the read-once fill (`LOSAT_X_MBLUTPREFAULT`, in the strict set since
-//! 2026-10-19) touches every page of each 2 MiB region (512 pages) of the table that the fill
-//! writes in full and, in the other regions (after the advice to keep them off huge pages where
-//! glibc maps the table), the pages it writes: here megablast of LC738868 (306 kb, a table of 4^12
-//! cells on 16,384 pages, 16,385 where the table starts inside a page; the query's words leave a
-//! few pages unwritten, so some regions are written in part and the marks take every chunk) at 8
-//! and 2 threads, counted by `prefault_rounds=` / `prefault_touches=` of `[TIMING]
-//! x_mb_lookup_once`: a round in every fill, and nearly every page of the table touched, more than
-//! the whole regions written in full hold (17 of them, 8,704 pages of the 3-byte table on the
-//! workstation); none with `LOSAT_X_MBLUTPREFAULT=0`; the report is the same either way. With
-//! `LOSAT_X_MB24` (the strict set, since 2026-10-26) the table's cells have 3 bytes: 12,289 pages
-//! (12,290 where it starts inside a page); `LOSAT_X_MB24=0` gives the 4-byte table.
+//! 2026-10-19) touches pages of the table that the fill writes before the fill does: those that the
+//! words of the first chunk mark, and of the later chunks until every 2 MiB region (512 pages) whole
+//! inside the table has half of its pages marked. A region that stays below the half is advised
+//! against huge pages first, where glibc maps the table. Here megablast of LC738868 (306 kb, a table
+//! of 4^12 cells of 3 bytes on 12,289 pages, `LOSAT_X_MB24` in the strict set since 2026-10-26;
+//! 16,385 pages with 4 bytes, `LOSAT_X_MB24=0`) at 8 and 2 threads, counted by `prefault_rounds=` /
+//! `prefault_touches=` of `[TIMING] x_mb_lookup_once`: a round in every fill; at 8 threads the first
+//! chunk marks nearly every page; at 2 it marks more than half of every region but fewer pages, and
+//! no later chunk adds to them; no round with `LOSAT_X_MBLUTPREFAULT=0`; the report is the same
+//! either way.
 //!
 //! The round's advice (`prefault_advised=`, the 2 MiB regions advised against huge pages) goes to
 //! the fresh table of the batch loop's last build only: a query of 300 kb of one 60 bp unit writes
 //! far fewer than half of the pages of every region, so its table is advised when it is the only
-//! batch, and is not when a second batch may take the table (`LOSAT_X_MBLUTKEEP`). The count is of
-//! the regions LOSAT asks for, whatever the host's huge page mode, and 0 where the allocator is not
-//! 64-bit glibc's.
+//! batch, and is not when a later batch may take the table (`LOSAT_X_MBLUTKEEP`), whatever that
+//! batch's table. In a table not advised for that reason the round touches in the regions below the
+//! half only the first chunk's pages, and at 2 threads, whose chunk is too small, none. The count is
+//! of the regions LOSAT asks for, whatever the host's huge page mode, and 0 where the allocator is
+//! not 64-bit glibc's.
 //!
 //! The fill as one broadcast (`LOSAT_X_MBONCEBAR`, in the strict set: on unless it is `0`) runs the
 //! read-once fill's phases as one `rayon::broadcast` whose threads pass a barrier between phases,
@@ -204,8 +205,9 @@ fn megablast_prefaults_the_pages_the_fill_writes() {
     assert_eq!(field(&stderr, ONCE, "fills="), fills, "{stderr}");
     assert_eq!(field(&stderr, ONCE, "prefault_rounds="), 0, "{stderr}");
     assert_eq!(field(&stderr, ONCE, "prefault_touches="), 0, "{stderr}");
-    // 2 threads: chunks of 65,536 positions; the marks of the later chunks take the pages the
-    // first leaves unmarked, so the round again touches nearly every page of the table.
+    // 2 threads: the first chunk of 65,536 positions marks some 10,600 pages, more than half of
+    // every region, so the marks stop there (every chunk's would be some 12,270). At least 23
+    // regions of 512 pages lie whole inside the table, and half of their pages are 5,888.
     let (report, stderr, _log) = blastn(task, query, query, 2, &[TIMING]);
     assert!(report == reference, "the report differs at 2 threads");
     let fills = field(&stderr, ONCE, "fills=");
@@ -213,20 +215,26 @@ fn megablast_prefaults_the_pages_the_fill_writes() {
     assert_eq!(field(&stderr, ONCE, "prefault_rounds="), fills, "{stderr}");
     let touches = field(&stderr, ONCE, "prefault_touches=");
     assert!(
-        touches > 12_000 && touches <= 12_290,
-        "nearly every page of the 4^12 table of 3-byte cells at 2 threads: {stderr}"
+        (5_888..12_000).contains(&touches),
+        "half of the table's pages or more, not every chunk's, at 2 threads: {stderr}"
     );
 }
 
 // The advice of the prefault round and the batch loop (`BatchStage::x_last_tables` in `run.rs`,
-// `Kept` in `lookup.rs`): 5,000 copies of one 60 bp unit and then 300 letters of LC738868 (one
-// alignment, so the reports are not empty). The unit has at most 120 distinct words on both strands
-// and the 300 letters 578, so they mark some 700 of the 12,289 pages of the 4^12 table (1,396 at
-// most), scattered over its 24 regions or more, about 30 a region where half is 256. One record:
-// the table is the loop's last, and its regions are advised. Two records in two batches
-// (`BATCH_SIZE=4000`; a batch holds whole records): the first build's table may be taken by the
-// second, so it is not advised, and the second build takes it and runs no round. With
-// `LOSAT_X_MBLUTKEEP=0` no build takes another's table: both are advised.
+// `Kept` in `x_mb_lookup_once.rs`). The records: `repeat`, 5,000 copies of one 60 bp unit and then
+// 300 letters of LC738868 (one alignment, so the reports are not empty): its words mark 409 of the
+// 12,289 pages of the 4^12 table (588 without DUST), scattered over its 24 regions or more, about 20
+// a region where half is 256; `genome`, LC738868, a table of as many cells; `small`, 100 kb of
+// LC738869, a table of 4^11 cells. Each record is a batch of its own (`BATCH_SIZE=4000`; a batch
+// holds whole records). One record: the table is the loop's last, and its regions are advised. Two:
+// the first build's table may be taken by the second, so it is not advised, and the second build
+// takes it, also for a smaller table, and runs no round. With `LOSAT_X_MBLUTKEEP=0` no build takes
+// another's table: both are advised.
+//
+// The touches of the table not advised: at 4 threads the pages of the first chunk's words (131,072
+// positions of the unit, 60 words), at 2 threads, whose first chunk of 65,536 positions is below the
+// gate of 98,304, none, but for a page or a few in a region of a few pages at the table's end that
+// reaches the half. The repeat alone is touched on every page it writes.
 #[test]
 fn megablast_advises_the_last_builds_table_only() {
     const UNIT: &str = "GATTCAGCCATGCTAACGTGGACTTACGCATAGGTCCTGAATCGCTGTACCAAGTGCTCG";
@@ -239,48 +247,65 @@ fn megablast_advises_the_last_builds_table_only() {
         target_pointer_width = "64"
     ));
     let subject = "LC738868.fasta";
-    let genome: String = std::fs::read_to_string(fasta(subject))
-        .expect("read LC738868")
-        .lines()
-        .filter(|line| !line.starts_with('>'))
-        .collect();
-    let letters = UNIT.repeat(5_000) + &genome[150_000..150_300];
-    let write = |records: usize| {
+    let letters = |name: &str| -> String {
+        std::fs::read_to_string(fasta(name))
+            .expect("read a genome")
+            .lines()
+            .filter(|line| !line.starts_with('>'))
+            .collect()
+    };
+    let genome = letters(subject);
+    let repeat = UNIT.repeat(5_000) + &genome[150_000..150_300];
+    let small = letters("LC738869.fasta")[..100_000].to_string();
+    let (repeat, genome, small) = (repeat.as_str(), genome.as_str(), small.as_str());
+    let write = |records: &[&str]| {
         let file = TempFile::new("blastn_mb_lookup_once_repeat", "query.fasta");
-        let text: String = (0..records)
-            .map(|i| format!(">repeat{i}\n{letters}\n"))
+        let text: String = (records.iter().enumerate())
+            .map(|(i, letters)| format!(">record{i}\n{letters}\n"))
             .collect();
         std::fs::write(&*file, text).expect("write the query");
         file
     };
-    let (one, two) = (write(1), write(2));
-    // The query file, the variables, the fills, the rounds and whether tables are advised.
-    for (query, switches, fills, rounds, advised) in [
-        (&one, &[][..], 1u64, 1u64, true),
-        (&one, &[BATCH][..], 1, 1, true),
-        (&two, &[BATCH][..], 2, 1, false),
-        (&two, &[BATCH, KEEP_OFF][..], 2, 2, true),
+    // The records, the variables, the fills, the rounds and whether tables are advised.
+    for (records, switches, fills, rounds, advised) in [
+        (&[repeat][..], &[][..], 1u64, 1u64, true),
+        (&[repeat][..], &[BATCH][..], 1, 1, true),
+        (&[repeat, repeat][..], &[BATCH][..], 2, 1, false),
+        (&[repeat, small][..], &[BATCH][..], 2, 1, false),
+        (&[repeat, genome][..], &[BATCH][..], 2, 1, false),
+        (&[repeat, repeat][..], &[BATCH, KEEP_OFF][..], 2, 2, true),
     ] {
-        let query = query.to_str().expect("a UTF-8 path");
+        let lengths: Vec<usize> = records.iter().map(|letters| letters.len()).collect();
+        let what = format!("records of {lengths:?} letters, {switches:?}");
+        let file = write(records);
+        let query = file.to_str().expect("a UTF-8 path");
         let off = [switches, &[PREFAULT_OFF]].concat();
         let (reference, _, _log) = blastn("megablast", query, subject, 4, &off);
-        assert!(!reference.is_empty(), "{switches:?}: no hits");
+        assert!(!reference.is_empty(), "{what}: no hits");
         let timed = [switches, &[TIMING]].concat();
         let (report, stderr, _log) = blastn("megablast", query, subject, 4, &timed);
-        assert!(report == reference, "{switches:?}: the report differs");
-        assert_eq!(field(&stderr, ONCE, "fills="), fills, "{stderr}");
-        assert_eq!(field(&stderr, ONCE, "prefault_rounds="), rounds, "{stderr}");
+        assert!(report == reference, "{what}: the report differs");
+        assert_eq!(field(&stderr, ONCE, "fills="), fills, "{what}: {stderr}");
+        let ran = field(&stderr, ONCE, "prefault_rounds=");
+        assert_eq!(ran, rounds, "{what}: {stderr}");
         let regions = field(&stderr, ONCE, "prefault_advised=");
         if advised && mapped {
             // At most the regions a table of 12,290 pages reaches into.
-            assert!(
-                regions > 0 && regions <= 26 * rounds,
-                "{switches:?}: {stderr}"
-            );
+            assert!(regions > 0 && regions <= 26 * rounds, "{what}: {stderr}");
         } else {
-            assert_eq!(regions, 0, "{switches:?}: {stderr}");
+            assert_eq!(regions, 0, "{what}: {stderr}");
         }
     }
+
+    let touches = |records: &[&str], threads: u32| {
+        let file = write(records);
+        let query = file.to_str().expect("a UTF-8 path");
+        let (_, stderr, _log) = blastn("megablast", query, subject, threads, &[BATCH, TIMING]);
+        field(&stderr, ONCE, "prefault_touches=")
+    };
+    let alone = touches(&[repeat], 4);
+    let (two, four) = (touches(&[repeat, repeat], 2), touches(&[repeat, repeat], 4));
+    assert!(two < four && four < alone, "{two} {four} {alone}");
 }
 
 /// LOSAT_X_MBONCEBAR for one search: the report of `=0` at 4 threads, the same by default and with

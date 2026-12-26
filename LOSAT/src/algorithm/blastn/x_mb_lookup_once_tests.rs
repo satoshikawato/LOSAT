@@ -470,12 +470,14 @@ impl Case {
 /// - The round ran once where the switch is on, the fill has a position and `v` holds a whole
 ///   region (2 MiB by address), and nowhere else.
 /// - Where the marks took every chunk, the round touched exactly the pages the fill wrote. Where
-///   they stopped sooner, it touched half of the pages of every region or more.
+///   they stopped sooner, it touched half of the pages or more of every region whole inside `v`
+///   (a region at `v`'s ends may be below the half on the marks so far).
 /// - The advised ranges are whole pages inside `v`, rising, no two adjacent (coalesced). Where the
 ///   round advises (`advice_reaches`) they are the pages whole inside `v` of the regions in which
-///   the whole fill writes a page, but fewer than half of them: the marks' early stop changes no
-///   advice. Elsewhere nothing is advised. On Linux with glibc, where the kernel has transparent
-///   huge pages, the first advised page is in a mapping with the `nh` flag.
+///   it touched a page, but fewer than half of them. So a region whole inside `v` is advised where
+///   the whole fill writes it below the half: the marks' early stop changes nothing there.
+///   Elsewhere nothing is advised. On Linux with glibc, where the kernel has transparent huge
+///   pages, the first advised page is in a mapping with the `nh` flag.
 ///
 /// Returns the pages touched in the regions within `v` touched whole, in the regions at its ends
 /// touched whole and in the regions touched in part.
@@ -490,9 +492,9 @@ fn check_prefault(
 }
 
 /// `check_prefault`; with `later`, of a fill whose table a later build may take (`fill_chunked`'s
-/// `kept_later`, `Kept::Later`): nothing is advised, and in a region the fill writes below the half
-/// the round touched the pages (by address) of `later` instead: the first chunk's where the gate
-/// holds, else none.
+/// `kept_later`, `Kept::Later`): nothing is advised, and in a region marked below the half the
+/// round touched the pages (by address) of `later` instead: the first chunk's where the gate holds,
+/// else none.
 fn check_prefault_later(
     v: &[u32],
     cells3: Option<usize>,
@@ -571,29 +573,33 @@ fn check_prefault_later(
     let mut expected = BTreeSet::new();
     for r in (b >> 9)..e.div_ceil(512) {
         let region = (r << 9).max(b)..((r + 1) << 9).min(e);
-        let here: BTreeSet<usize> = touched.range(region.clone()).copied().collect();
-        let half = at_half(&written, &region);
+        let inside = r << 9 >= b && (r + 1) << 9 <= e;
+        let of = |pages: &BTreeSet<usize>| -> BTreeSet<usize> {
+            pages.range(region.clone()).copied().collect()
+        };
+        let here = of(&touched);
+        let half = at_half(&touched, &region);
         if round && all_marks {
-            let pages = match later {
-                Some(first) if !half => first,
-                _ => &written,
+            let want = match later {
+                Some(first) if !at_half(&written, &region) => of(first),
+                _ => of(&written),
             };
-            let want: BTreeSet<usize> = pages.range(region.clone()).copied().collect();
             assert_eq!(here, want, "region {r}: touched / expected");
-        } else if round {
-            assert!(
-                at_half(&touched, &region),
-                "region {r}: the marks stopped below the half"
-            );
+        } else if round && !half {
+            assert!(!inside, "region {r}: the marks stopped below the half");
+            if let Some(first) = later {
+                assert_eq!(here, of(first), "region {r}: touched / the first chunk's");
+            }
         }
-        if advise && !half && written.range(region.clone()).next().is_some() {
+        // (With the advice the round touches every marked page.)
+        if advise && !half && !here.is_empty() {
             let inner = region.start.max(whole.start)..region.end.min(whole.end);
             assert!(!inner.is_empty(), "region {r}: no advice reaches it");
             expected.extend(inner);
         }
         if here.len() < region.len() {
             part += here.len();
-        } else if r << 9 >= b && (r + 1) << 9 <= e {
+        } else if inside {
             full += here.len();
         } else {
             ends += here.len();
@@ -601,7 +607,7 @@ fn check_prefault_later(
     }
     assert_eq!(
         advised, expected,
-        "advised / the regions written below the half"
+        "advised / the regions marked below the half"
     );
     let regions: BTreeSet<usize> = advised.iter().map(|page| page >> 9).collect();
     assert_eq!(stats.advised_regions, regions.len(), "the advised count");
@@ -626,6 +632,12 @@ fn regions_by_hand(pages: usize, base: usize) -> Vec<Range<usize>> {
         }
     }
     regions
+}
+
+/// The whole ones of `regions_by_hand`: all 512 pages are the table's.
+fn whole_regions(regions: &[Range<usize>]) -> Vec<Range<usize>> {
+    let whole = regions.iter().filter(|region| region.len() == 512);
+    whole.cloned().collect()
 }
 
 /// Whether `marks` holds half of the pages `region` or more: `marked_share`'s test.
@@ -1383,22 +1395,26 @@ fn prefault_pages_do_not_depend_on_the_tables_offset() {
     assert_eq!(fills, 36);
 }
 
-// LOSAT_X_MBLUTPREFAULT's marks stop once every region is at the half, and the round then does what
-// the marks of the whole fill would have it do. The rule is worked out by hand from the words of the
-// query (`regions_by_hand`, `at_half`, `later_by_hand`), for tables at three places in a 2 MiB region
-// (`table_at`): random letters that write every page in the first chunk (`lut_word_length` 11) or
-// three quarters of them (12), a 2 kb tandem repeat whose changed copies reach the half after some
-// chunks, and a 60 bp one that never does. The advice (`select_advice`) from the marks at the stop
-// is that from every chunk's. The fill, on a pool of 5 threads (the broadcast) and with 5 parts off
-// the pool (the scopes), builds the loop's tables, marks as many chunks, touches the marks at the
-// stop and advises those ranges (where `advice_reaches`); a table for a later build (`kept_later`)
-// is touched as `later_by_hand` says and not advised.
+// LOSAT_X_MBLUTPREFAULT's marks stop once every region whole inside the table is at the half, and
+// the round then does in those regions what the marks of the whole fill would have it do. The rule is
+// worked out by hand from the words of the query (`regions_by_hand`, `whole_regions`, `at_half`,
+// `later_by_hand`), for tables at four places in a 2 MiB region (`table_at`; the second ends in a
+// region of one page of 4 cells, which no word here writes): random letters that write every page in
+// the first chunk (`lut_word_length` 11) or three quarters of them (12), a 2 kb tandem repeat whose
+// changed copies reach the half after some chunks, and a 60 bp one that never does. The advice
+// (`select_advice`) from the marks at the stop is that from every chunk's in the whole regions; the
+// region at the table's start is advised once on the marks so far though the whole fill brings it to
+// the half (random letters at 12, 5 of its 12 pages marked at the stop). The fill, on a pool of 5
+// threads (the broadcast) and with 5 parts off the pool (the scopes), builds the loop's tables, marks
+// as many chunks, touches the marks at the stop and advises the ranges they give (where
+// `advice_reaches`); a table for a later build (`kept_later`) is touched as `later_by_hand` says and
+// not advised.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 #[test]
-fn prefault_marks_stop_once_every_region_is_at_the_half() {
+fn prefault_marks_stop_once_every_whole_region_is_at_the_half() {
     let mut rng = Lcg(0x9F_A017_0005);
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(5)
@@ -1410,6 +1426,8 @@ fn prefault_marks_stop_once_every_region_is_at_the_half() {
     // The cases that stop after the first chunk with pages left for the later ones, after some
     // chunks, and with every chunk marked.
     let (mut first_only, mut some, mut every) = (0usize, 0usize, 0usize);
+    // The tables whose end regions the marks at the stop advise otherwise than every chunk's.
+    let mut ends = 0usize;
     for (name, q, lut, chunk) in [
         ("random", random.clone(), 11usize, 70_000usize),
         ("random", random, 12, 24_000),
@@ -1430,10 +1448,11 @@ fn prefault_marks_stop_once_every_region_is_at_the_half() {
         let (positions, cells) = (c.positions(), reference.hashtable.len());
         assert_eq!(positions, q.len());
         let chunks = positions.div_ceil(chunk);
-        for (page, offset) in [(0usize, 0usize), (100, 4), (500, 1023)] {
+        for (page, offset) in [(0usize, 0usize), (0, 4), (100, 4), (500, 1023)] {
             let what = format!("{name} lut {lut} page {page} offset {offset}");
             let pages = pages_of(offset, cells);
             let regions = regions_by_hand(pages, page);
+            let inside = whole_regions(&regions);
             let of_chunk = |k: usize| -> BTreeSet<usize> {
                 (k * chunk..positions.min((k + 1) * chunk))
                     .filter_map(word)
@@ -1442,7 +1461,7 @@ fn prefault_marks_stop_once_every_region_is_at_the_half() {
             };
             let first = of_chunk(0);
             let (mut marks, mut stop) = (first.clone(), 1usize);
-            while stop < chunks && !regions.iter().all(|region| at_half(&marks, region)) {
+            while stop < chunks && !inside.iter().all(|region| at_half(&marks, region)) {
                 marks.extend(of_chunk(stop));
                 stop += 1;
             }
@@ -1453,7 +1472,17 @@ fn prefault_marks_stop_once_every_region_is_at_the_half() {
             let advice = |marks: &BTreeSet<usize>, base: usize| {
                 select_advice(&row_of(marks, pages), offset, cells, base)
             };
-            assert_eq!(advice(&marks, page), advice(&whole, page), "{what}");
+            // Of the marks, those in the whole regions.
+            let within = |marks: &BTreeSet<usize>| -> BTreeSet<usize> {
+                let kept = inside.iter().flat_map(|region| marks.range(region.clone()));
+                kept.copied().collect()
+            };
+            assert_eq!(
+                advice(&within(&marks), page),
+                advice(&within(&whole), page),
+                "{what}"
+            );
+            ends += usize::from(advice(&marks, page) != advice(&whole, page));
             // Dev's gate: 8 positions of the first chunk per 1,024 elements.
             let gate = chunk >= 8 * (cells >> 10);
             let later = later_by_hand(&marks, &first, gate, &regions);
@@ -1487,7 +1516,7 @@ fn prefault_marks_stop_once_every_region_is_at_the_half() {
                     want.len()
                 );
                 let ranges = if !kept_later && advice_reaches(cells) {
-                    advice(&whole, base)
+                    advice(&marks, base)
                 } else {
                     Vec::new()
                 };
@@ -1496,8 +1525,8 @@ fn prefault_marks_stop_once_every_region_is_at_the_half() {
         }
     }
     assert!(
-        first_only > 0 && some > 0 && every > 0,
-        "{first_only} {some} {every}"
+        first_only > 0 && some > 0 && every > 0 && ends > 0,
+        "{first_only} {some} {every} {ends}"
     );
 }
 
@@ -1693,8 +1722,10 @@ fn prefault_gate_needs_eight_positions_a_page() {
 // pages 0..512 marked (half: all kept), 255 of 512..1,024 (below: the first chunk's 10), none of
 // 1,024..1,536, 64 of 1,536..2,048 (all the first chunk's), all of 2,048..2,560, and 19 of the 40
 // pages of the region at the end (below: the first chunk's 5), then 20 (half). Then random marks,
-// of a share from none to all in each region, for tables at several places: as `at_half` and
-// `later_by_hand` say.
+// of a share from none to all in each region, for tables at several places: as `at_half` (of the
+// regions whole inside the table, `whole_regions`) and `later_by_hand` say. The stop test
+// (`every_region_at_half`) does not count the region at the table's end: it holds with no page of it
+// marked, also where that region is one page (a table of 2,049 pages).
 #[test]
 fn later_pages_keeps_the_first_chunks_pages_below_the_half() {
     let set = |ranges: &[Range<usize>]| -> BTreeSet<usize> {
@@ -1723,7 +1754,13 @@ fn later_pages_keeps_the_first_chunks_pages_below_the_half() {
         2580..2600,
     ]);
     assert!(every_region_at_half(&row_of(&halves, 2_600), 2_600, base));
-    for page in [0usize, 700, 1024, 1792, 2048, 2580] {
+    let mut marks = halves.clone();
+    marks.retain(|&page| page < 2560);
+    assert!(every_region_at_half(&row_of(&marks, 2_600), 2_600, base));
+    // A lone last page, not marked.
+    marks.retain(|&page| page < 2048);
+    assert!(every_region_at_half(&row_of(&marks, 2_049), 2_049, base));
+    for page in [0usize, 700, 1024, 1792, 2048] {
         let mut marks = halves.clone();
         marks.remove(&page);
         assert!(
@@ -1741,6 +1778,7 @@ fn later_pages_keeps_the_first_chunks_pages_below_the_half() {
     ] {
         let (base, pages) = (512 * 1000 + page, pages_of(offset, len));
         let regions = regions_by_hand(pages, base);
+        let inside = whole_regions(&regions);
         for round in 0..40 {
             let (mut marks, mut first) = (BTreeSet::new(), BTreeSet::new());
             for region in &regions {
@@ -1759,7 +1797,7 @@ fn later_pages_keeps_the_first_chunks_pages_below_the_half() {
             let (row, first_row) = (row_of(&marks, pages), row_of(&first, pages));
             assert_eq!(
                 every_region_at_half(&row, pages, base),
-                regions.iter().all(|region| at_half(&marks, region)),
+                inside.iter().all(|region| at_half(&marks, region)),
                 "{what}"
             );
             for gate in [true, false] {

@@ -4,7 +4,8 @@
 No NCBI counterpart: this checks the files that users install, not ported behavior. No NCBI program is run.
 
 The repository's CI builds LOSAT with one compiler (rust-toolchain.toml). A channel may build the same source with
-another: Bioconda's v0.2.0 comes from conda-forge's rustc 1.100.0, and its recipe tests only `--version` and `-help`;
+another: Bioconda's v0.2.0 files come from conda-forge's rustc (1.95.0 for osx-64, 1.100.0 for the other three), and its
+recipe tests only `--version` and `-help`;
 `cargo install losat` uses whatever rustc the user has. rustc 1.97.0 miscompiled a comparison that LOSAT uses
 (rust-lang/rust#159035), so each channel's own file is compared here with the frozen bytes.
 
@@ -13,7 +14,8 @@ A binary is named CHANNEL:PLATFORM:
   bioconda:SUBDIR     the newest version and build of the Bioconda package for SUBDIR (linux-64, osx-arm64, ...)
   crates:TOOLCHAIN    the newest version on crates.io, built by `cargo install --locked` with that rustup toolchain
 Not here: the PyPI wheel (pylosat) carries no command line (python.yml and python-wheels.yml test it), and the two WASI
-modules of the GitHub release are not native programs (wasm-threading.yml tests them).
+modules of the GitHub release are not native programs (wasm-threading.yml tests modules it builds from the source; no
+workflow checks the released files).
 
 Each file is compared with the SHA-256 its channel publishes. Its version X.Y.Z must be a tag vX.Y.Z of this
 repository (fetched from `origin`; no caller names a ref to check out unless it gives --tag), LOSAT/Cargo.toml of
@@ -21,8 +23,10 @@ that tag must say X.Y.Z, and so must the binary's `-version`. The checkers and t
   Linux               LOSAT/tests/ci_fast_regressions.py --programs all, the gate of ci.yml
   macOS and Windows   its two largest parts, which run outside Linux: check_losat.py (-subject rows) and
                       db_search_fixtures.py check (-db rows) at 1 and 4 threads. The rows of 7 GiB (`mem:` in their covers
-                      cell) are left out, as these runners have 7 to 16 GB.
-A channel whose newest version is older than the newest GitHub release is checked at its own version, with a warning.
+                      cell) are left out, as these runners have 7 to 16 GB; the checkers skip what a platform or its number
+                      of CPUs cannot run (statuses that end in `-skip`), and a run of skips alone is a failure.
+A channel whose newest version is older than the newest GitHub release (in a workflow run that a release started: than
+that release) is checked at its own version, with a warning.
 
 Usage: check_published_binary.py --work DIR [--tag vX.Y.Z] [--jobs N] CHANNEL:PLATFORM [CHANNEL:PLATFORM ...]
 Exit status: 0 when every binary passed, 1 on any difference or failed fetch.
@@ -33,6 +37,7 @@ import argparse
 import concurrent.futures
 import dataclasses
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -56,9 +61,12 @@ VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
 # The programs of the two checkers (check_losat.py --programs, db_search_fixtures.py --program).
 SUBJECT_PROGRAMS = ("blastn", "blastp", "tblastn", "tblastx", "blastx", "psiblast")
 DB_PROGRAMS = ("blastp", "blastn", "tblastn", "blastx", "tblastx", "psiblast", "deltablast", "rpsblast", "rpstblastn")
-# The statuses that are no difference: check_losat.py's, then db_search_fixtures.py's.
-PASSING = frozenset({"same", "exception", "rejection", "threads-skip", "device-skip"})
-SKIPPED = frozenset({"threads-skip", "device-skip"})
+# The statuses of a compared row that is no difference (check_losat.py's and db_search_fixtures.py's). The checkers are the
+# tag's, which may skip rows for a reason this script does not know: every status that ends in `-skip` is a skip.
+PASSING = frozenset({"same", "exception", "rejection"})
+SKIP = "-skip"
+# GitHub's token, for `download` alone: `main` takes it out of the environment, so that no downloaded program gets it.
+api_token = ""
 
 
 class CheckError(RuntimeError):
@@ -78,15 +86,15 @@ def download(url: str) -> bytes:
     """The bytes at `url`, tried three times."""
     headers = {"User-Agent": "losat-published-binary-check"}
     # GitHub's API allows few requests without a token from one address (the runners share theirs).
-    if url.startswith("https://api.github.com/") and os.environ.get("GH_TOKEN"):
-        headers["Authorization"] = f"Bearer {os.environ['GH_TOKEN']}"
+    if url.startswith("https://api.github.com/") and api_token:
+        headers["Authorization"] = f"Bearer {api_token}"
     for attempt in range(3):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=120) as reply:
                 return reply.read()
-        except OSError as error:
+        except (OSError, http.client.HTTPException) as error:  # The second: a reply that was cut off.
             if attempt == 2:
-                raise CheckError(f"{url}: {error}") from error
+                raise CheckError(f"{url}: {error!r}") from error
             time.sleep(10 * (attempt + 1))
     raise AssertionError("unreachable")
 
@@ -193,7 +201,9 @@ def export_tag(version: str, work: Path) -> Path:
     tag = f"refs/tags/v{version}"
     if subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--quiet", "--verify", f"{tag}^{{commit}}"],
                       capture_output=True).returncode:
-        git("fetch", "--quiet", "--depth=1", "origin", f"{tag}:{tag}")
+        # `--depth` would cut the history of a full clone.
+        depth = ["--depth=1"] if git("rev-parse", "--is-shallow-repository").strip() == b"true" else []
+        git("fetch", "--quiet", *depth, "origin", f"{tag}:{tag}")
     archive = work / "tree.tar"
     # The frozen bytes as they are: Git for Windows would write CRLF.
     git("-c", "core.autocrlf=false", "-c", "core.eol=lf", "archive", f"--output={archive}", tag)
@@ -262,13 +272,13 @@ def read_rows(text: str) -> tuple[dict[str, int], list[str]]:
         if len(cells) < 2 or line.startswith("#"):
             continue
         counts[cells[1]] = counts.get(cells[1], 0) + 1
-        if cells[1] not in PASSING:
+        if cells[1] not in PASSING and not cells[1].endswith(SKIP):
             bad.append(line)
     return counts, bad
 
 
 def run_fixtures(tree: Path, binary: Path, out: Path, jobs: int) -> tuple[str, list[str]]:
-    """The two checkers, `jobs` runs at once: a line of counts and the failures. A run without rows is a failure."""
+    """The two checkers, `jobs` runs at once: a line of counts and the failures. A run that compared no row is a failure."""
     def run(name: str, command: list[str]) -> tuple[str, int, str]:
         done = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         text = done.stdout.decode(errors="replace")
@@ -284,7 +294,7 @@ def run_fixtures(tree: Path, binary: Path, out: Path, jobs: int) -> tuple[str, l
             for key, count in counts.items():
                 totals[key] = totals.get(key, 0) + count
             failures += [f"{name}: {line}" for line in bad]
-            if not counts or bool(bad) != bool(status):
+            if all(key.endswith(SKIP) for key in counts) or bool(bad) != bool(status):
                 failures.append(f"{name}: status {status} with {sum(counts.values())} rows and {len(bad)} differences: "
                                 + " ".join(text.split()[-30:]))
     return ", ".join(f"{count} {key}" for key, count in sorted(totals.items())), failures
@@ -306,6 +316,18 @@ def run_ci_regressions(tree: Path, binary: Path, out: Path, jobs: int) -> tuple[
     return lines[-1].split(" -> ")[0], failures
 
 
+def says_version(shown: str, version: str) -> bool:
+    """Whether the text of `-version` names LOSAT `version`, and not a longer one (0.2.10 for 0.2.1)."""
+    return re.search(rf"\bLOSAT {re.escape(version)}(?![\w.-])", shown) is not None
+
+
+def newest_release() -> str:
+    """The version of the release that started this workflow run, else of the newest GitHub release."""
+    if os.environ.get("GITHUB_EVENT_NAME") == "release":
+        return version_of_tag(os.environ["GITHUB_REF_NAME"])
+    return version_of_tag(json.loads(download(f"{RELEASES}/latest"))["tag_name"])
+
+
 def check(name: str, tag: str | None, newest: str, work: Path, jobs: int) -> tuple[list[str], list[str]]:
     """One binary: the cells of its row in the summary, and its failures."""
     channel, _, platform = name.partition(":")
@@ -323,7 +345,7 @@ def check(name: str, tag: str | None, newest: str, work: Path, jobs: int) -> tup
     started = time.monotonic()
     runner = run_ci_regressions if sys.platform.startswith("linux") else run_fixtures
     counts, failures = runner(tree, binary, out, jobs)
-    if f"(LOSAT {published.version})" not in shown and f"LOSAT {published.version}" not in shown:
+    if not says_version(shown, published.version):
         failures.append(f"`losat blastn -version` does not say LOSAT {published.version}: {shown!r}")
     return [published.version, published.name, built, counts, f"{(time.monotonic() - started) / 60:.0f} min"], failures
 
@@ -338,16 +360,18 @@ def main() -> int:
     for name in args.binaries:
         if not re.fullmatch(r"(github|bioconda|crates):[a-z0-9._-]+", name):
             parser.error(f"not CHANNEL:PLATFORM: {name!r}")
+    global api_token
+    api_token = os.environ.pop("GH_TOKEN", "")
     work = args.work.resolve()
     work.mkdir(parents=True)
-    newest = version_of_tag(json.loads(download(f"{RELEASES}/latest"))["tag_name"])
+    newest = newest_release()
     table = ["| binary | version | file | compiler | rows | time | result |", "| --- | --- | --- | --- | --- | --- | --- |"]
     failed = False
     for name in args.binaries:
         try:
             cells, failures = check(name, args.tag, newest, work, args.jobs)
-        except CheckError as error:
-            cells, failures = [""] * 5, [str(error)]
+        except Exception as error:  # A file that cannot be read or started: this one's failure, and the others are checked.
+            cells, failures = [""] * 5, [str(error) if isinstance(error, CheckError) else repr(error)]
         for line in failures[:40]:
             print(f"::error::{name}: {line}", flush=True)
         if len(failures) > 40:

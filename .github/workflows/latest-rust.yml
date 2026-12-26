@@ -1,14 +1,16 @@
 name: Latest stable Rust
 
 # dev built with the newest stable rustc (SWEBOK audit of 2026-12-22, area 5; line SW, stage SW14).
-# Every other workflow uses the pinned toolchain of rust-toolchain.toml, and the tests run at
-# opt-level 3; a user builds with the rustc they have (`rust-version` in LOSAT/Cargo.toml is a
-# minimum), and Bioconda with conda-forge's. rustc 1.97.0 miscompiled `x == Some(None)` at opt-level
-# 1 (rust-lang/rust#159035), the level of LOSAT's own test profile, and no job saw it.
-#  - outputs: the release profile, compared with the frozen outputs (the gate of ci.yml,
-#    ci_fast_regressions.py, all programs);
+# The workflows that test a change (ci.yml, dev-quick.yml, platform-checks.yml, web.yml) build LOSAT
+# with the pinned toolchain of rust-toolchain.toml, and ci.yml's tests at opt-level 3; a user builds
+# with the rustc they have (`rust-version` in LOSAT/Cargo.toml is a minimum), and Bioconda with
+# conda-forge's. rustc 1.97.0 miscompiled `x == Some(None)` at opt-level 1 (rust-lang/rust#159035),
+# the level of LOSAT's own test profile, and no job saw it.
+#  - outputs: the release profile, compared with the frozen outputs (ci_fast_regressions.py with all
+#    programs, as ci.yml runs it but without the library example);
 #  - tests: cargo test's profile as LOSAT/Cargo.toml has it (opt-level 1, debug assertions).
-# A difference is a finding about LOSAT or about rustc: no row and no test is skipped here.
+# A difference is a finding about LOSAT or about rustc: nothing that ci.yml compares or tests is
+# taken out here to make a run pass.
 #
 # Weekly, from main (GitHub starts schedules only there), on dev's head: the checkout names dev, a
 # constant. A workflow_dispatch run tests the ref it was started on, and so does a pull request that
@@ -44,6 +46,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}
+          persist-credentials: false
       - name: Install the latest stable Rust
         run: |
           rustup toolchain install stable --profile minimal --no-self-update
@@ -83,6 +86,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}
+          persist-credentials: false
       - name: Install the latest stable Rust
         run: |
           mkdir -p .tmp

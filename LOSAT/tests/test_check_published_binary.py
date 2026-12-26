@@ -7,16 +7,22 @@ No NCBI counterpart: the checker reads LOSAT's own releases.
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import http.client
 import importlib.util
 import io
 import json
+import os
 import re
+import stat
+import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 
 CHECKER_PATH = Path(__file__).with_name("check_published_binary.py")
@@ -100,6 +106,80 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(checker.compiler(b"../rustc/" + b"0123456789" * 4 + b"/library/std"), "rustc commit 0123456789")
         self.assertEqual(checker.compiler(b"stripped"), "unknown")
 
+    def test_a_package_without_its_one_inner_archive_is_refused(self) -> None:
+        package = io.BytesIO()
+        with zipfile.ZipFile(package, "w") as outer:
+            outer.writestr("info-losat.tar.zst", b"")
+        with self.assertRaises(checker.CheckError):
+            checker.conda_member(package.getvalue(), "bin/losat", Path("."))
+
+
+class FetchTests(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.work = Path(directory.name)
+
+    def test_a_reply_that_is_cut_off_is_asked_for_three_times(self) -> None:
+        with (mock.patch.object(checker.time, "sleep"),
+              mock.patch.object(checker.urllib.request, "urlopen", side_effect=http.client.IncompleteRead(b"x")) as ask):
+            with self.assertRaises(checker.CheckError):
+                checker.download("https://x/")
+        self.assertEqual(ask.call_count, 3)
+
+    def test_only_the_published_bytes_are_taken(self) -> None:
+        name = f"LOSAT-0.2.0-{LINUX}.tar.gz"
+        archive = io.BytesIO()
+        with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+            info = tarfile.TarInfo(f"LOSAT-0.2.0-{LINUX}/losat")
+            info.size = 3
+            tar.addfile(info, io.BytesIO(b"elf"))
+        replies = {f"{checker.RELEASES}/tags/v0.2.0": json.dumps(release("v0.2.0", name, "SHA256SUMS")).encode(),
+                   "https://x/SHA256SUMS": f"{hashlib.sha256(archive.getvalue()).hexdigest()}  {name}\n".encode(),
+                   f"https://x/{name}": archive.getvalue()}
+        # github_file's default argument is the real `download`, so `urlopen` is replaced.
+        with mock.patch.object(checker.urllib.request, "urlopen", lambda request, timeout: io.BytesIO(replies[request.full_url])):
+            self.assertEqual(checker.obtain("github", LINUX, "0.2.0", self.work)[1].read_bytes(), b"elf")
+            replies[f"https://x/{name}"] += b"\0"
+            with self.assertRaisesRegex(checker.CheckError, "SHA-256"):
+                checker.obtain("github", LINUX, "0.2.0", self.work)
+
+    def repository(self, manifest_version: str) -> tuple[Path, Path]:
+        """An `origin` with the tag v0.2.0 on its third commit, and a full clone that has not fetched the tag."""
+        origin, clone = self.work / "origin", self.work / "clone"
+        environment = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        for name in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):
+            environment[name] = "x"
+
+        def git(*words: str) -> None:
+            subprocess.run(["git", *words], check=True, capture_output=True, env=environment)
+        git("init", "-q", str(origin))
+        (origin / "LOSAT").mkdir()
+        (origin / "LOSAT/Cargo.toml").write_text(f'[package]\nversion = "{manifest_version}"\n')
+        git("-C", str(origin), "add", ".")
+        for message in ("1", "2", "3"):
+            git("-C", str(origin), "commit", "-q", "--allow-empty", "-m", message)
+        git("clone", "-q", str(origin), str(clone))
+        git("-C", str(origin), "tag", "v0.2.0")
+        return origin, clone
+
+    def test_the_tag_is_fetched_and_a_full_clone_keeps_its_history(self) -> None:
+        with mock.patch.object(checker, "ROOT", self.repository("0.2.0")[1]):
+            self.assertTrue((checker.export_tag("0.2.0", self.work) / "LOSAT/Cargo.toml").is_file())
+            self.assertEqual(checker.git("rev-list", "--count", "HEAD").strip(), b"3")
+
+    def test_a_tag_whose_manifest_has_another_version_is_refused(self) -> None:
+        with mock.patch.object(checker, "ROOT", self.repository("0.1.0")[1]):
+            with self.assertRaisesRegex(checker.CheckError, "does not say version 0.2.0"):
+                checker.export_tag("0.2.0", self.work)
+
+    def test_a_release_run_checks_the_release_that_started_it(self) -> None:
+        with mock.patch.dict(os.environ, GITHUB_EVENT_NAME="release", GITHUB_REF_NAME="v0.3.0"):
+            self.assertEqual(checker.newest_release(), "0.3.0")
+        with (mock.patch.dict(os.environ, GITHUB_EVENT_NAME="schedule", GITHUB_REF_NAME="main"),
+              mock.patch.object(checker, "download", lambda url: b'{"tag_name": "v0.2.0"}')):
+            self.assertEqual(checker.newest_release(), "0.2.0")
+
 
 class RunTests(unittest.TestCase):
     """The runs, with small programs in the place of the tag's checkers."""
@@ -123,8 +203,9 @@ class RunTests(unittest.TestCase):
 
     def test_rows_that_are_no_difference(self) -> None:
         counts, bad = checker.read_rows("a\tsame\t\nb\texception\tequal\nc\trejection\t\nd\tDIFF\tstdout\ne\tdiffers\tx\n"
-                                        "f\tdevice-skip\t\n# rows=6 differing=2\n")
-        self.assertEqual(counts, {"same": 1, "exception": 1, "rejection": 1, "DIFF": 1, "differs": 1, "device-skip": 1})
+                                        "f\tdevice-skip\t\ng\tother-skip\t\n# rows=7 differing=2\n")
+        self.assertEqual(counts, {"same": 1, "exception": 1, "rejection": 1, "DIFF": 1, "differs": 1, "device-skip": 1,
+                                  "other-skip": 1})
         self.assertEqual(bad, ["d\tDIFF\tstdout", "e\tdiffers\tx"])
 
     def test_all_the_same(self) -> None:
@@ -137,7 +218,8 @@ class RunTests(unittest.TestCase):
     def test_a_difference_a_crash_and_an_empty_run_fail(self) -> None:
         self.write("print('s\\tDIFF\\tline 1'); raise SystemExit(1)", "print('d\\tsame\\t')")
         self.assertEqual(self.fixtures()[1].count("subject-blastn-n1: s\tDIFF\tline 1"), 1)
-        for program in ("raise SystemExit('no such file')", "pass", "print('d\\tsame\\t'); raise SystemExit(1)"):
+        for program in ("raise SystemExit('no such file')", "pass", "print('d\\tsame\\t'); raise SystemExit(1)",
+                        "print('d\\tdevice-skip\\t\\ne\\tthreads-skip\\t')"):
             with self.subTest(program=program):
                 self.write("print('s\\tsame\\t')", program)
                 self.assertEqual(len(self.fixtures()[1]), 2 * len(checker.DB_PROGRAMS))
@@ -153,6 +235,34 @@ class RunTests(unittest.TestCase):
         self.assertEqual(program(5, "FAILED: case a", 1), ["FAILED: case a"])
         self.assertEqual(len(program(5, "Traceback", 1)), 1)
         self.assertEqual(len(program(0, "selected programs: none", 0)), 1)
+
+
+    @unittest.skipIf(os.name == "nt", "the binary's place is taken by a shell script")
+    def test_the_binary_must_say_the_version_and_one_failure_stops_no_other_file(self) -> None:
+        binary = self.tree / "losat"
+        binary.write_text("#!/bin/sh\nprintf 'blastn: 2.17.0+ (LOSAT 0.2.10)\\n'\ntest -z \"$GH_TOKEN\" || echo token\n")
+        binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
+
+        def obtain(channel: str, platform: str, version: str | None, work: Path) -> tuple[object, Path]:
+            if channel == "bioconda":
+                raise zipfile.BadZipFile("not a zip")
+            return checker.Published(str(version), "file", "", ""), binary
+        text = io.StringIO()
+        with (mock.patch.object(checker, "obtain", obtain), mock.patch.object(checker, "export_tag", lambda *_: self.tree),
+              mock.patch.object(checker, "run_ci_regressions", lambda *_: ("1 cases", [])),
+              mock.patch.object(checker, "run_fixtures", lambda *_: ("1 cases", [])),
+              mock.patch.object(checker, "download", lambda url: b'{"tag_name": "v0.2.10"}'),
+              mock.patch.dict(os.environ, GH_TOKEN="secret", GITHUB_EVENT_NAME="schedule"),
+              contextlib.redirect_stdout(text)):
+            os.environ.pop("GITHUB_STEP_SUMMARY", None)
+            for tag, failed in (("v0.2.10", 1), ("v0.2.1", 2)):
+                with self.subTest(tag=tag), mock.patch.object(sys, "argv", [
+                        "x", "--work", str(self.tree / tag), "--tag", tag, "bioconda:linux-64", "github:other"]):
+                    self.assertEqual(checker.main(), 1)
+                    self.assertEqual(text.getvalue().count("**1 failures**"), failed + (tag == "v0.2.1"))
+        self.assertIn("BadZipFile", text.getvalue())
+        self.assertIn("does not say LOSAT 0.2.1:", text.getvalue())
+        self.assertNotIn("token", text.getvalue())
 
 
 class WorkflowTests(unittest.TestCase):

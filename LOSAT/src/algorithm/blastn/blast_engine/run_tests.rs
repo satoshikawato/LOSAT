@@ -2788,7 +2788,7 @@ fn each_querys_hits_sorted_in_its_group_are_the_chunks_sorted_hits_of_that_query
 
         let mut grouped = hits.clone();
         let good_init_extends = std::sync::atomic::AtomicU64::new(0);
-        let (counts, order, total) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
+        let (census, order, total) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
             &mut grouped,
             &contexts,
             true,
@@ -2796,12 +2796,15 @@ fn each_querys_hits_sorted_in_its_group_are_the_chunks_sorted_hits_of_that_query
             &queries,
             &good_init_extends,
         );
-        let counts = counts.expect("grouped by query");
-        assert!(order.is_some(), "the plan runs the query tasks: {counts:?}");
+        let census = census.expect("grouped by query");
+        assert!(order.is_some(), "the plan runs the query tasks: {census:?}");
         assert_eq!(total, n);
-        let starts = x_qgroup_par::starts(&counts);
+        // Every query has hits, so group `g` is query `g`; the slices cover the list.
+        assert_eq!(census.len(), 5);
+        assert_eq!(census.range(4).end, n);
         for query in 0..5u32 {
-            let slice = &mut grouped[starts[query as usize]..starts[query as usize + 1]];
+            assert_eq!(census.query(query), query);
+            let slice = &mut grouped[census.range(query)];
             x_sort_ungapped_hits(slice, x_bn_sort_in_place(), None);
             let expected: Vec<UngappedHit> = whole
                 .iter()
@@ -2867,7 +2870,7 @@ fn a_list_of_initial_hits_stops_full_at_the_bound() {
         .collect();
     let mut grouped = hits[..999].to_vec();
     let good_init_extends = std::sync::atomic::AtomicU64::new(0);
-    let (counts, order, total) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
+    let (census, order, total) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
         &mut grouped,
         &contexts,
         true,
@@ -2875,8 +2878,8 @@ fn a_list_of_initial_hits_stops_full_at_the_bound() {
         &queries,
         &good_init_extends,
     );
-    assert!(order.is_some(), "the plan runs the query tasks: {counts:?}");
-    assert_eq!(counts.expect("grouped by query").iter().sum::<u32>(), 999);
+    assert!(order.is_some(), "the plan runs the query tasks: {census:?}");
+    assert_eq!(census.expect("grouped by query").total(), 999);
     assert_eq!(total, 999);
 }
 

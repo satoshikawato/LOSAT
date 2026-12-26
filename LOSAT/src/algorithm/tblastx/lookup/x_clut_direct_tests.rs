@@ -4313,7 +4313,7 @@ fn a_kept_arenas_units_are_cut_resident_first_in_runs_of_a_block() {
     let store = &mut chunks.store;
     let mut cut = |g: usize, want: &[usize]| {
         for &want in want {
-            let chunk = store.cut(g).ok().expect("a unit");
+            let chunk = store.cut(g).expect("a unit");
             let at = store.arena.at(store.arena.place(want, layout));
             assert_eq!(store.at(chunk), at, "group {g}, unit {want}");
         }
@@ -4393,14 +4393,14 @@ fn a_bucket_fill_maps_its_block_table_once_it_reaches_the_mapped_size() {
     let layout = XBxLayout::new(32);
     let mut chunks = XBucketChunks::new(32, layout);
     let store = &mut chunks.store;
-    let _ = store.cut(0).ok().expect("a unit");
+    let _ = store.cut(0).expect("a unit");
     let first = store.slots.capacity() * size;
     assert!(
         !x_is_mapped(first),
         "the first table in the heap ({first} bytes)"
     );
     while store.slots.len() * size < X_MAPPED_FROM {
-        let _ = store.cut(0).ok().expect("a unit");
+        let _ = store.cut(0).expect("a unit");
     }
     let last = store.slots.capacity() * size;
     assert!(

@@ -8655,10 +8655,6 @@ fn reads_may_load_again(db: &SeqDb) -> bool {
     db.num_oids() as usize > 2 * RELEASED_KEPT
 }
 
-/// The volume lookups of a run ([`TaxdbRun`]), in the order in which LOSAT records them
-/// ([`TaxdbRun::load`]): only what decides the texts of opening and of the offset error, which
-/// only a taxonomy database that writes such texts records ([`TaxdbRun::records_lookups`]).
-/// Nothing grows with the taxids looked up.
 /// The lookups of a run at a query block's start ([`TaxdbRun::mark`]).
 pub(crate) struct TaxdbMark {
     /// Whether the run's handle had handed over the texts of opening; `None`: no handle yet.
@@ -8672,6 +8668,10 @@ pub(crate) struct TaxdbMark {
     loaded: Vec<crate::report::db_subject::ScopeRecordMark>,
 }
 
+/// The volume lookups of a run ([`TaxdbRun`]), in the order in which LOSAT records them
+/// ([`TaxdbRun::load`]): only what decides the texts of opening and of the offset error, which
+/// only a taxonomy database that writes such texts records ([`TaxdbRun::records_lookups`]).
+/// Nothing grows with the taxids looked up.
 #[derive(Clone, Default)]
 struct VolumeLookups {
     /// By volume, what the slot of the offset error's taxid holds ([`OffsetSlot`]); only where

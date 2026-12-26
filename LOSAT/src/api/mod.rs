@@ -223,7 +223,7 @@ pub use input::{
     QueryError, Role,
 };
 pub use program::Program;
-pub(crate) use run::{report_counts_of, search_groups};
+pub(crate) use run::{report_counts_of, search_database, search_groups};
 pub use run::{
     run, run_collect, run_collect_written, run_to_file, Failed, HspRecord, Outcome, QueryRounds,
     QueryStats, Report, Strand,

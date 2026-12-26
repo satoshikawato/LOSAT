@@ -1078,8 +1078,8 @@ fn outfmt_0_of_a_query_that_is_also_a_subject_with_masks_is_written() {
 // calls alone and outfmt 0 holds the error of its call alone.
 #[test]
 fn a_format_that_refuses_a_generated_id_alone_leaves_the_others_as_alone() {
-    use crate::api::local_blast::{run_local_database_blastp, FormatRefusal};
-    use crate::blastinput::ncbi_environment::ApplicationSettings;
+    use super::support::search_database_alone;
+    use crate::api::local_blast::FormatRefusal;
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let query = manifest.join("tests/db_search/of1/qid_q1.fa");
     let records = reader_records(&query, ReaderConfig::query("BLASTP", true, true));
@@ -1089,9 +1089,7 @@ fn a_format_that_refuses_a_generated_id_alone_leaves_the_others_as_alone() {
     // and the error of each format that failed alone.
     let search = |formats: &[(&str, bool)]| {
         let argv = ["losat", "blastp", "-query", &query_name, "-db", &database];
-        let Commands::Blastp(args) = try_parse_from(argv).expect("argv").command else {
-            unreachable!("blastp's arguments")
-        };
+        let command = try_parse_from(argv).expect("argv").command;
         let mut sinks: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
         let mut diagnostics = Vec::new();
         let mut outputs = ReportOutputs {
@@ -1115,11 +1113,10 @@ fn a_format_that_refuses_a_generated_id_alone_leaves_the_others_as_alone() {
             hits: None,
             observer: None,
         };
-        let result = run_local_database_blastp(
-            args,
+        let result = search_database_alone(
+            command,
             &records,
             &crate::api::QueryEnd::Input,
-            ApplicationSettings::default(),
             &mut outputs,
         );
         let refused: Vec<Option<String>> = outputs

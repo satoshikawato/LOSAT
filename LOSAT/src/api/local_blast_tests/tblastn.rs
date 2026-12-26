@@ -16,11 +16,9 @@ use super::support::{
 };
 use crate::algorithm::tblastn::TblastnArgs;
 use crate::api::local_blast::{
-    run_local_database_tblastn, run_local_tblastn, FormatOutput, FormatRefusal, OutputSink,
-    ReportOutputs,
+    run_local_tblastn, FormatOutput, FormatRefusal, OutputSink, ReportOutputs,
 };
 use crate::blastinput::fasta_reader::{FastaRecord, ReaderConfig};
-use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::cli::{try_parse_from, Cli, Commands};
 
 /// The last three are the custom tabular reports of the shared writer (line CLI C2, PR 2).
@@ -90,7 +88,7 @@ fn run(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:662-673 (`ThrowIfInvalidTask`,
 // cited at `TaskParser::check`). The command line's parser refuses a task that is not TBLASTN's;
-// a caller of `run_local` (or `run_local_database`, before it opens the database) that sets one
+// a caller of `run_local` (or `search_database`, before it opens the database) that sets one
 // itself gets NCBI's error for a name NCBI does not know, LOSAT's for another program's task,
 // instead of a search with the default task.
 #[test]
@@ -125,11 +123,10 @@ fn a_task_that_is_not_tblastns_is_refused() {
             };
             if database {
                 args.db = Some("no_such_database".into());
-                run_local_database_tblastn(
-                    args,
+                super::support::search_database_alone(
+                    crate::cli::Commands::Tblastn(args),
                     &queries(&query),
                     &crate::api::QueryEnd::Input,
-                    ApplicationSettings::default(),
                     &mut outputs,
                 )
             } else {

@@ -21,8 +21,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 8
       - run: rustup toolchain install 1.92.0 --profile minimal && rustup default 1.92.0
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry
@@ -31,12 +32,55 @@ jobs:
       - run: |
           cd LOSAT
           rustc -Vv
+          touch src/algorithm/blastp/blast_engine.rs
+          cargo build --release --locked --bin losat
+          cp target/release/losat ../newbin
+          cd ..
+          git restore --source=f99197f51284984ddf2a02e3b1b6c914ca8bd052 -- LOSAT/src
+          cd LOSAT
+          touch src/algorithm/blastp/blast_engine.rs
           cargo build --release --locked --bin losat
           cp target/release/losat ../devbin
           cd ..
-          sha256sum devbin
+          sha256sum devbin newbin
       - uses: actions/upload-artifact@v4
         with:
-          name: baseline
-          path: devbin
-          retention-days: 3
+          name: engines
+          path: |
+            devbin
+            newbin
+          retention-days: 5
+  experiments:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"label": "pilot-0-0", "args": "--suite pilot --shards 1 --shard 0 --reps 2"}, {"label": "test-0-0", "args": "--suite test --shards 1 --shard 0 "}, {"label": "scale-0-0", "args": "--suite scale --shards 2 --shard 0 --only 0,1,2,3 --reps 2"}, {"label": "scale-1-0", "args": "--suite scale --shards 2 --shard 1 --only 0,1,2,3 --reps 2"}]
+    name: ${{ matrix.label }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            shared_probe
+            LOSAT/tests/fasta
+      - uses: actions/download-artifact@v4
+        with:
+          name: engines
+      - run: |
+          chmod +x devbin newbin
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ncbi-blast+
+          blastp -version
+          lscpu | head -26
+          cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max
+      - run: python3 -u shared_probe/bench.py ${{ matrix.args }} | tee results.log
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-${{ matrix.label }}
+          path: results.log
+          retention-days: 7

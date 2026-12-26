@@ -70,6 +70,7 @@ use crate::utils::call_boundary::out_of_line;
 /// did in the closure. `run_call` makes it once, before the kernel's callers `process_subject` and
 /// `process_own_subject`.
 pub(super) struct BlastpPrelimKernel<'a> {
+    pub(super) share: &'a super::shared::Plan,
     // The call's options and its queries.
     pub(super) args: &'a ResolvedBlastpArgs,
     pub(super) query_ids: &'a Vec<Arc<[u8]>>,
@@ -270,6 +271,7 @@ impl BlastpPrelimKernel<'_> {
             None => scratch.diag_offset,
         };
 
+        let share_clock = self.share.probe.then(std::time::Instant::now);
         let scan_ungapped_start = blastp_timing_start(timing_enabled);
         // The scan ranges (`-lcase_masking`, `-db_soft_mask`), and those of a search on `tables`
         // (the whole subject where the caller gives none).
@@ -335,6 +337,12 @@ impl BlastpPrelimKernel<'_> {
                         return;
                     };
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:588-591,596-606
+                    if self.share.trace {
+                        eprintln!("TRACE {} {} {} {} {} {} {} {} {} {} {}", s_idx, subject_offset, query_offset,
+                            last_hit, diff, ungapped_hit.ungapped_data.q_start, ungapped_hit.ungapped_data.s_start,
+                            ungapped_hit.ungapped_data.length, ungapped_hit.ungapped_data.score,
+                            ungapped_hit.right_extend as u8, ungapped_hit.s_last_off);
+                    }
                     if ungapped_hit.ungapped_data.score >= cutoff {
                         blastp_save_init_hsp(
                             &mut init_hsps,
@@ -511,6 +519,12 @@ impl BlastpPrelimKernel<'_> {
                     };
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:588-591,596-606
                     // (as in the closure above)
+                    if self.share.trace {
+                        eprintln!("TRACE {} {} {} {} {} {} {} {} {} {} {}", s_idx, subject_offset, query_offset,
+                            last_hit, diff, ungapped_hit.ungapped_data.q_start, ungapped_hit.ungapped_data.s_start,
+                            ungapped_hit.ungapped_data.length, ungapped_hit.ungapped_data.score,
+                            ungapped_hit.right_extend as u8, ungapped_hit.s_last_off);
+                    }
                     if ungapped_hit.ungapped_data.score >= cutoff {
                         blastp_save_init_hsp(
                             &mut init_hsps,
@@ -742,6 +756,93 @@ impl BlastpPrelimKernel<'_> {
                     word_size,
                     x_candidate,
                 );
+            } else if self.share.active() {
+                if let Some((sent_query, sent_subject, _)) = x_sent {
+                    self.share.scan(subject_raw, subject_diag_offset, &mut scratch.shared_ws,
+                        x_candidate_sent!(sent_query, sent_subject));
+                } else {
+                    self.share.scan(subject_raw, subject_diag_offset, &mut scratch.shared_ws, x_candidate);
+                }
+            } else if self.share.probe {
+                if let Some((sent_query, sent_subject, aa_lookup)) = x_sent16 {
+                blastp::x_seed_fused::x_scan_two_hit(
+                    aa_lookup,
+                    subject_sequence,
+                    subject.aa_len,
+                    &mut scratch.diag_array,
+                    diag_mask,
+                    subject_diag_offset,
+                    window,
+                    word_size,
+                    self.share.timed(x_candidate_sent!(sent_query, sent_subject)),
+                );
+            } else if let Some((sent_query, sent_subject, aa_lookup)) = x_sent {
+                blastp::x_seed_fused::x_scan_two_hit(
+                    aa_lookup,
+                    subject_sequence,
+                    subject.aa_len,
+                    &mut scratch.diag_array,
+                    diag_mask,
+                    subject_diag_offset,
+                    window,
+                    word_size,
+                    self.share.timed(x_candidate_sent!(sent_query, sent_subject)),
+                );
+            } else {
+                match &lookup {
+                    BlastpRuntimeLookup::Aa(aa_lookup) => blastp::x_seed_fused::x_scan_two_hit(
+                        aa_lookup,
+                        subject_sequence,
+                        subject.aa_len,
+                        &mut scratch.diag_array,
+                        diag_mask,
+                        subject_diag_offset,
+                        window,
+                        word_size,
+                        self.share.timed(x_candidate),
+                    ),
+                    // EXPERIMENT (LOSAT_X_BPLK16): the same loop on the table of 16-bit hits.
+                    BlastpRuntimeLookup::Aa16(aa_lookup) => blastp::x_seed_fused::x_scan_two_hit(
+                        aa_lookup,
+                        subject_sequence,
+                        subject.aa_len,
+                        &mut scratch.diag_array,
+                        diag_mask,
+                        subject_diag_offset,
+                        window,
+                        word_size,
+                        self.share.timed(x_candidate),
+                    ),
+                    BlastpRuntimeLookup::Compressed(compressed_lookup) => {
+                        blastp::x_seed_fused_compressed::x_scan_two_hit_compressed(
+                            compressed_lookup,
+                            subject_sequence,
+                            subject.aa_len,
+                            &mut scratch.diag_array,
+                            diag_mask,
+                            subject_diag_offset,
+                            window,
+                            word_size,
+                            self.share.timed(x_candidate),
+                        )
+                    }
+                    // EXPERIMENT (LOSAT_X_BPCLUT): the same loop on the flat table, each cell read as one
+                    // slice (`x_seed_fused_clut.rs`).
+                    BlastpRuntimeLookup::CompressedFlat(flat_lookup) => {
+                        blastp::x_seed_fused_clut::x_scan_two_hit_compressed_flat::<X_BLASTP, _>(
+                            flat_lookup,
+                            subject_sequence,
+                            subject.aa_len,
+                            &mut scratch.diag_array,
+                            diag_mask,
+                            subject_diag_offset,
+                            window,
+                            word_size,
+                            self.share.timed(x_candidate),
+                        )
+                    }
+                }
+            }
             } else if let Some((sent_query, sent_subject, aa_lookup)) = x_sent16 {
                 blastp::x_seed_fused::x_scan_two_hit(
                     aa_lookup,
@@ -854,6 +955,7 @@ impl BlastpPrelimKernel<'_> {
         }
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:168-173
+        self.share.record(subject.aa_len,share_clock,self.share.active());
         match tables {
             Some(tables) => tables.finish_chunk(subject.aa_len as i32, window),
             None => scratch.finish_subject(subject.aa_len, window),

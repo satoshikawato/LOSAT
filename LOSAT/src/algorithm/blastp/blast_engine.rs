@@ -90,6 +90,7 @@ pub(super) use redo_run::{sw_batch_failed, sw_endless, SwErrorText};
 // The kernel of one subject (`BlastpPrelimKernel::search_subject`): its scan and ungapped
 // extensions, then its gapped half, from the subject's letters to its HSP lists.
 mod prelim_kernel;
+mod shared;
 // The preliminary stage of a call after its kernel (`run_call`): the choice of the pool and the
 // call's branch (RPS-BLAST, PSSM, query blocks, a database's blocks, a subject set); the close of
 // its stream and the sort of its preliminary lists.
@@ -295,6 +296,7 @@ struct BlastpPrelimValues<'a> {
 }
 
 struct BlastpSubjectScratch {
+    shared_ws: shared::Workspace,
     offset_pairs: Vec<OffsetPair>,
     diag_array: Vec<DiagStruct>,
     diag_offset: i32,
@@ -547,6 +549,7 @@ impl BlastpSubjectScratch {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3830-3831
             preliminary_interval_tree: BlastIntervalTree::new(0, query_span, 0, 1),
             db_mask: None,
+            shared_ws: shared::Workspace::default(),
         }
     }
 
@@ -13601,7 +13604,19 @@ fn search_call<'a>(
     // calls it with the subject's preliminary statistics `values` (`prelim_run::
     // run_preliminary_with`), alone or inside the masked kernels (`db_masked.rs`).
     let tree_without_end = std::sync::atomic::AtomicBool::new(false);
+    let share = shared::Plan::new(&args, &contexts, &lookup, database,
+        reads && database.is_some() && args.app == BlastpApp::Blastp
+        && args.db_mask_resolved.is_none() && x_soft_subjects.is_none()
+        && !query_chunk && x_blocks.is_none() && phi_call.is_none()
+        && contexts.iter().all(|c| c.is_valid));
+    // Once selected, every subject uses this plan. Only the standard kernel
+    // can enter, so there are no other readers of the old table or diagonals.
+    let (lookup,offset_array_size,diag_array_size) = if share.active() {
+        drop(lookup);
+        (empty_aa_lookup(3),0,0)
+    } else {(lookup,offset_array_size,diag_array_size)};
     let kernel = prelim_kernel::BlastpPrelimKernel {
+        share: &share,
         args: &args,
         query_ids: &query_ids,
         contexts: &contexts,
@@ -13722,6 +13737,7 @@ fn search_call<'a>(
             outputs,
         )?,
     };
+    drop(share);
     if tree_without_end.load(std::sync::atomic::Ordering::Relaxed) {
         anyhow::bail!("BLASTP: an interval tree insertion of a whole subject never ends");
     }

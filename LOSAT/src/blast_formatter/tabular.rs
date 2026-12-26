@@ -48,7 +48,8 @@ use crate::report::archive::read::queries::RenderError;
 use crate::report::archive::read::request::{Bioseq, Queries, Request};
 use crate::report::archive::read::{seq_align_id, Stop};
 use crate::report::db_subject::{
-    handle_key, pass_pieces, HandleKey, HitLoad, LoadsBefore, ParsedSubject, ScopeWalk, NO_LINE,
+    handle_key, pass_pieces, DisplayFound, HandleKey, HitLoad, IdKeys, LoadsBefore, ParsedSubject,
+    ScopeWalk, NO_LINE,
 };
 use crate::report::defline::BioseqTitles;
 use crate::report::query_anchored::aln_vec::{letter_range, translation, AlnMap};
@@ -2904,6 +2905,38 @@ enum Note {
     Unread,
 }
 
+/// Whose title the description line of a hit writes (`Subjects::hit_title`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TitleOf {
+    /// The hit's subject's, as its record has it.
+    Own,
+    /// That of the subject's sequence by this definition line.
+    Line(usize),
+    /// Another subject's, by its index.
+    Subject(usize),
+    /// A query Bioseq's of the request.
+    Query(usize),
+}
+
+/// The second lookup of a hit's description line (`Subjects::hit_title`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct HitTitle {
+    pub(super) of: TitleOf,
+    /// The subject whose Bioseq the scope held for the display id, where one is.
+    pub(super) held: Option<usize>,
+    /// The display id where the lookup loaded a Bioseq by it.
+    pub(super) loaded: Option<ParsedSeqId>,
+}
+
+impl HitTitle {
+    /// The title of the subject's own record, by no lookup that a load can answer otherwise.
+    const OWN: Self = HitTitle {
+        of: TitleOf::Own,
+        held: None,
+        loaded: None,
+    };
+}
+
 /// What a read of a hit's Seq-align id finds (`Subjects::loaded_source`).
 enum Loaded {
     /// The subject whose Bioseq the scope held for the id.
@@ -2949,12 +2982,9 @@ pub(super) struct Subjects<'db> {
     /// The subjects that `index_unread` admitted, whose load neither the loaders nor the handles
     /// have noted: their first read notes it (`subject_index`).
     unnoted: FxHashSet<usize>,
-    /// Whether a Seq-align subject id found a database subject made for another id
-    /// (`ParsedSubject::is_alignment_id`, `subject_index`): only then can a hit's description line
-    /// be another than the one of the subject kept for its sequence
-    /// (`ParsedSubject::describes_hit_of`, true for the subject's own id), which the pairwise
-    /// report refuses (`pairwise::refuse_hit_of_another_line`).
-    other_ids: bool,
+    /// The Bioseqs that the second lookup of a description line loaded (`hit_title`), which are
+    /// no subject's: a later id that finds one is that Bioseq's (`loaded_source`).
+    display_loads: FxHashSet<ScopeSequence>,
 }
 
 impl<'db> Subjects<'db> {
@@ -2964,10 +2994,135 @@ impl<'db> Subjects<'db> {
         self.facts[s_idx].0
     }
 
-    /// Whether a Seq-align subject id found a database subject made for another id: when not,
-    /// every hit's id is its subject's own (`other_ids`).
-    pub(super) fn found_by_other_ids(&self) -> bool {
-        self.other_ids
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
+    /// Whether the description line of a hit whose Seq-align id is `id` and whose subject is
+    /// `index` can be another than the subject's own record has it: a database sequence with
+    /// parsed Seq-ids found by another id, or whose display id for `id` has another handle, by
+    /// which NCBI looks the title up again (`hit_title`).
+    pub(super) fn describes_apart(&self, index: usize, id: &ParsedSeqId) -> bool {
+        match &self.sources[index] {
+            SubjectSource::Database {
+                header: ReportedHeader::Parsed(subject),
+                ..
+            } => !subject.is_alignment_id(id) || subject.display_other_id_for(id).is_some(),
+            _ => false,
+        }
+    }
+
+    /// Whether the description line of a hit whose Seq-align id is `id` shows the id of its
+    /// subject's record, `index`'s: not where `id` found a database sequence with parsed Seq-ids
+    /// that is a subject of another id.
+    pub(super) fn describes_by_own_id(&self, index: usize, id: &ParsedSeqId) -> bool {
+        match &self.sources[index] {
+            SubjectSource::Database {
+                header: ReportedHeader::Parsed(subject),
+                ..
+            } => subject.is_alignment_id(id),
+            _ => true,
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4727-4785
+    /// The title of the description line of a hit whose Seq-align id is `id` and whose subject is
+    /// `index`, by the scope's state now: `GetDisplayIds` gives the display id of the line of the
+    /// subject's Bioseq that holds `id`, and the title is `GenerateDefline` of the Bioseq that a
+    /// second lookup finds for that id: a query of the request, else the Bioseq that the scope
+    /// holds (its cache, then its index), else a load by the display id. The second lookup is
+    /// `id`'s own where both have one handle. Refused where LOSAT does not know that Bioseq or
+    /// has no subject of it.
+    pub(super) fn hit_title(
+        &mut self,
+        inputs: &ObjectInputs<'db>,
+        scope: &ScopeBioseqs<'_, '_>,
+        index: usize,
+        id: &ParsedSeqId,
+    ) -> Result<HitTitle> {
+        let (
+            SubjectSource::Database {
+                ordinal,
+                header: ReportedHeader::Parsed(subject),
+                ..
+            },
+            Some((_, db)),
+        ) = (&self.sources[index], inputs.database)
+        else {
+            return Ok(HitTitle::OWN);
+        };
+        let (ordinal, own_line) = (*ordinal, subject.bioseq_line());
+        let own_id = subject.is_alignment_id(id);
+        // No Bioseq is found by the subject's own id, or its build throws: its record has the line
+        // of the `catch` for that id; what another id of it finds is not known.
+        if subject.scope_finds_none() || subject.bioseq_load_throws() || subject.unfetchable() {
+            return if own_id {
+                Ok(HitTitle::OWN)
+            } else {
+                Err(refused_in(inputs.formats(), DISPLAY_ELSEWHERE))
+            };
+        }
+        let Some(display) = subject.display_other_id_for(id) else {
+            return Ok(HitTitle::OWN);
+        };
+        // The moment of the subject's own first lookup, which its record's title is made at too
+        // (`pairwise::described_by_query`); another id of it is looked up later.
+        let query = scope.queries_holding_at(display, self.looked_at(index));
+        if !own_id && query != scope.queries_holding_at(display, None) {
+            return Err(refused_in(inputs.formats(), DISPLAY_ELSEWHERE));
+        }
+        match query {
+            // (The subject's record has that query's title.)
+            Some(_) if own_id => return Ok(HitTitle::OWN),
+            Some(Finds::One(at)) => {
+                return Ok(HitTitle {
+                    of: TitleOf::Query(at),
+                    ..HitTitle::OWN
+                })
+            }
+            Some(Finds::Several) => {
+                return Err(refused_in(
+                    inputs.formats(),
+                    "a display id that names several query Bioseqs of the request",
+                ))
+            }
+            None => {}
+        }
+        let (keys, handle, display) = (IdKeys::of(display), handle_key(display), display.clone());
+        let (_, _, walk) = self.readers(db)?;
+        let (sequence, line, loaded) = match walk.report_display(&keys) {
+            DisplayFound::Bioseq {
+                sequence,
+                line,
+                loaded,
+            } => (sequence.ordinal(), line, loaded),
+            // The loader is asked for an id of the subject's own line: its title.
+            DisplayFound::Nowhere if own_id => return Ok(HitTitle::OWN),
+            DisplayFound::Nowhere | DisplayFound::Unknown => {
+                return Err(refused_in(inputs.formats(), DISPLAY_ELSEWHERE))
+            }
+        };
+        let place = ScopeSequence::Database {
+            ordinal: sequence,
+            line,
+        };
+        let held = handle
+            .and_then(|handle| self.by_handle.get(&handle))
+            .or_else(|| self.by_sequence.get(&place))
+            .copied()
+            .filter(|held| !loaded && !self.unnoted.contains(held));
+        let of = match held {
+            _ if sequence == ordinal && line == own_line => TitleOf::Own,
+            _ if sequence == ordinal => TitleOf::Line(line),
+            Some(held) => TitleOf::Subject(held),
+            None => return Err(refused_in(inputs.formats(), DISPLAY_ELSEWHERE)),
+        };
+        if loaded {
+            self.display_loads.insert(place);
+        }
+        Ok(HitTitle {
+            of,
+            held,
+            loaded: loaded.then_some(display),
+        })
     }
 
     /// The subject index of the Seq-align subject id `id` where an id equal to it was found
@@ -2996,10 +3151,7 @@ impl<'db> Subjects<'db> {
             None => {
                 scope.note_handles([id]);
                 match self.loaded_source(inputs, scope, id)? {
-                    Loaded::Held(index) => {
-                        let index = self.note_found_id(index, id);
-                        self.found(id, index)
-                    }
+                    Loaded::Held(index) => self.found(id, index),
                     Loaded::Admit(source, held) => {
                         let index = self.admit(inputs, scope, id, source, false)?;
                         if let Some(held) = held {
@@ -3101,7 +3253,12 @@ impl<'db> Subjects<'db> {
                     }
                 }
             }
-            if !matches!(load, Some(HitLoad::Loaded | HitLoad::Placed)) {
+            // A Bioseq that a description line's second lookup loaded, by another line than the
+            // id's own lookup gives.
+            let by_display = place.as_ref().is_some_and(|place| {
+                self.display_loads.contains(place) && source.sequence(scope) != *place
+            });
+            if by_display || !matches!(load, Some(HitLoad::Loaded | HitLoad::Placed)) {
                 return Err(refused_in(inputs.formats(), SCOPE_ELSEWHERE));
             }
         }
@@ -3367,8 +3524,7 @@ impl<'db> Subjects<'db> {
     /// of a database sequence with parsed Seq-ids is a subject of its own, also by the line of a
     /// subject before (`gb|A.1|` and `gb|A|`, both asked by the prefetch): the loader's blob id
     /// holds the handle asked, and the scope makes a Bioseq of each blob. An id of a handle asked
-    /// before is that load's. The Seq-align subject id `id` that found `source` is noted where it
-    /// is not the subject's own (`other_ids`).
+    /// before is that load's.
     fn subject_index(
         &mut self,
         inputs: &ObjectInputs<'db>,
@@ -3385,11 +3541,11 @@ impl<'db> Subjects<'db> {
                 Self::note(inputs, scope, &self.sources[index], note);
             }
             if first_read || note == Note::Unread || !source.is_own_load() {
-                return Ok(self.note_found_id(index, id));
+                return Ok(index);
             }
             let asked = handle_key(id).and_then(|handle| self.by_handle.get(&handle).copied());
             if let Some(index) = asked {
-                return Ok(self.note_found_id(index, id));
+                return Ok(index);
             }
         }
         let facts = source_facts(inputs, scope, &source)?;
@@ -3407,20 +3563,7 @@ impl<'db> Subjects<'db> {
             .or_insert(self.sources.len());
         self.sources.push(source);
         self.facts.push(facts);
-        Ok(self.note_found_id(self.sources.len() - 1, id))
-    }
-
-    /// The subject index `index`, which the Seq-align subject id `id` found: noted in
-    /// `other_ids` where it is a database subject made for another id.
-    fn note_found_id(&mut self, index: usize, id: &ParsedSeqId) -> usize {
-        if let SubjectSource::Database {
-            header: ReportedHeader::Parsed(subject),
-            ..
-        } = &self.sources[index]
-        {
-            self.other_ids |= !subject.is_alignment_id(id);
-        }
-        index
+        Ok(self.sources.len() - 1)
     }
 
     /// The load of the subject `source` in the loaders and, as `note` says, its ids in the
@@ -3574,6 +3717,11 @@ fn failed_no_bioseq(subject: &ParsedSubject) -> String {
 /// with another sequence, or with none.
 const SCOPE_ELSEWHERE: &str =
     "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is";
+
+/// The refusal of a description line whose second lookup, by the display id, finds a Bioseq that
+/// LOSAT does not know (`Subjects::hit_title`).
+pub(super) const DISPLAY_ELSEWHERE: &str = "a hit whose description line has the title of the \
+     sequence that NCBI BLAST+'s scope finds for its display id, which LOSAT does not know";
 
 /// The refusal of a Seq-id whose lookup in the database throws (`resolve_database_oid`).
 const LOOKUP_THROWS: &str = "an id whose lookup in the database throws, where NCBI BLAST+'s \

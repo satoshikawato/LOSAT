@@ -7660,14 +7660,12 @@ fn a_load_by_another_lines_id_makes_that_lines_bioseq() {
     assert!(!second.unfetchable() && !second.scope_finds_none() && !second.bioseq_load_throws());
 }
 
-// Line RG-KB item 12i-d2 (rows kb12id2_al3_0): NCBI BLAST+ 2.17.0 shows `pir|AB12| other loc`
-// and `AB12 other loc` for the hits `pir|AB12|` and `lcl|AB12` of the sequence
-// `lcl|AB12|gb||AB12 other loc` ^A `pir|AB12 other acc`: each hit's description line is the
-// one of its own Seq-align id, which the subject of the other id does not show. Two ids of one
-// line show the same line (`gb||LOCN` and `gb|AB000001.1|LOCN`, review 3 S1 of line DBID
-// s7wk-a11).
+// Line RG-KB item 12i-d2 and line WQA item D63 (rows bp_pn_m, pn_r3): the description line of a hit
+// that shows a Bioseq by another id than the one that loaded it has the display id of that id's
+// line and the title that the second lookup gives, while every other reader keeps the subject's own
+// id.
 #[test]
-fn a_hit_of_another_id_is_described_by_the_subject_where_the_line_is_the_same() {
+fn a_record_describes_a_hit_by_the_hits_own_id() {
     let id = |text: &str| {
         crate::seqid::parse::seq_id_from_text(
             text.as_bytes(),
@@ -7676,86 +7674,53 @@ fn a_hit_of_another_id_is_described_by_the_subject_where_the_line_is_the_same() 
         )
         .expect("a Seq-id")
     };
+    let line = |title: &[u8], ids: Vec<ParsedSeqId>| BlastDefline {
+        title: Some(title.to_vec()),
+        ids,
+        ..BlastDefline::default()
+    };
     let set = DeflineSet {
         deflines: vec![
-            BlastDefline {
-                title: Some(b"other loc".to_vec()),
-                ids: vec![id("lcl|AB12"), id("gb||AB12")],
-                ..BlastDefline::default()
-            },
-            BlastDefline {
-                title: Some(b"other acc".to_vec()),
-                ids: vec![id("pir|AB12|")],
-                ..BlastDefline::default()
-            },
+            line(b"other loc", vec![id("lcl|AB12"), id("gb||AB12")]),
+            line(b"other acc", vec![id("pir|AB12|")]),
         ],
         utf8: false,
     };
-    let by_pir = ParsedSubject::of_seq_align_id(set.clone(), Some(&id("pir|AB12|"))).unwrap();
-    assert!(by_pir.describes_hit_of(&id("pir|AB12|"), false));
-    assert!(!by_pir.describes_hit_of(&id("lcl|AB12"), false));
-    let by_local = ParsedSubject::of_seq_align_id(set, Some(&id("lcl|AB12"))).unwrap();
-    assert!(!by_local.describes_hit_of(&id("pir|AB12|"), false));
-    assert!(by_local.describes_hit_of(&id("gb||AB12"), false));
-    let one_line =
-        ParsedSubject::new(one_defline(vec![id("gb||LOCN"), id("gb|AB000001.1|LOCN")])).unwrap();
-    assert!(one_line.describes_hit_of(&id("gb|AB000001.1|LOCN"), false));
-}
-
-// Review 9 (R9-1) of line RG-KB item 12i-d2: blast_formatter reads a query's hits for another
-// description line (`pairwise::refuse_hit_of_another_line`) only where an id found a subject made
-// for another id (`Subjects::found_by_other_ids`, by `is_alignment_id`): that skip holds only
-// where the subject describes every hit of its own id, also where its description is the
-// `catch`'s (an unfetchable id, an empty handle or a throwing load), with or without the GI.
-#[test]
-fn a_subject_describes_each_hit_of_its_own_id_whatever_its_lookup_gives() {
-    let found = ParsedSubject::new(one_defline(vec![gb("AB000011", 1)])).unwrap();
-    // The Seq-align id gi|777, whose line a local id alone decides.
-    let unfetchable = lines(vec![
-        vec![ParsedSeqId::Local(ObjectId::Id(777))],
-        vec![ParsedSeqId::Gi(777)],
-    ]);
-    assert!(unfetchable.unfetchable());
-    // A pdb chain that the handle changes (`a_pdb_chain_that_the_handle_changes_finds_no_bioseq`)
-    // and the subject that blast_formatter makes of an id that no Bioseq holds (`run_parsed`).
-    let unserved = lines(vec![vec![pdb_id("1AB1", Some(321), None)]]);
-    assert!(unserved.scope_finds_none());
-    let no_bioseq =
-        ParsedSubject::no_bioseq(ParsedSeqId::Local(ObjectId::Str(b"nowhere".to_vec())));
-    assert!(no_bioseq.scope_finds_none());
-    // One line that holds both chains: the Bioseq's build throws (line DBID pfoff-9).
-    let throwing = lines(vec![vec![
-        pdb_id("1AB1", Some(321), None),
-        pdb_id("1AB1", Some(65), None),
-    ]]);
-    assert!(throwing.bioseq_load_throws());
-    let another = ParsedSeqId::Local(ObjectId::Str(b"another".to_vec()));
-    for (state, subject, thrown) in [
-        ("found", &found, false),
-        ("unfetchable", &unfetchable, true),
-        ("scope_finds_none", &unserved, true),
-        ("no_bioseq", &no_bioseq, true),
-        ("load_throws", &throwing, true),
-    ] {
-        // An equal id, not the subject's own value.
-        let own = subject.alignment_id().clone();
-        assert!(subject.is_alignment_id(&own), "{state}");
-        assert!(!subject.is_alignment_id(&another), "{state}");
-        for gi_shown in [false, true] {
-            assert!(
-                subject.describes_hit_of(&own, gi_shown),
-                "{state} {gi_shown}"
-            );
-            // Where the description is the `catch`'s, no other id is described: the state is
-            // the one the compare of the lines reads.
-            if thrown {
-                assert!(
-                    !subject.describes_hit_of(&another, gi_shown),
-                    "{state} {gi_shown}"
-                );
-            }
-        }
-    }
+    let (pir, local) = (id("pir|AB12|"), id("lcl|AB12"));
+    let subject = ParsedSubject::of_seq_align_id(set, Some(&pir)).unwrap();
+    let text = |record: &ParsedSubject| record.description(true).1.text;
+    assert_eq!(text(&subject), b"other acc");
+    // Its own id with its own title is its own record.
+    let own = subject.describing(&pir, DescribedTitle::Own).unwrap();
+    assert_eq!(own, subject);
+    let by_local = subject.describing(&local, DescribedTitle::Line(0)).unwrap();
+    assert_eq!(text(&by_local), b"other loc");
+    assert_eq!(by_local.described_id(), &local);
+    assert_ne!(
+        by_local.description_ids().unwrap().0,
+        subject.description_ids().unwrap().0
+    );
+    assert_eq!(by_local.alignment_id(), &pir);
+    assert_eq!(by_local.display_id(), subject.display_id());
+    assert_eq!(by_local.bioseq_ids(), subject.bioseq_ids());
+    // The `catch`'s line names the hit's id.
+    assert_ne!(
+        by_local.thrown_description().0,
+        subject.thrown_description().0
+    );
+    // The title of the Bioseq that the id found, and of another Bioseq.
+    let held = subject.describing(&local, DescribedTitle::Own).unwrap();
+    assert_eq!(text(&held), b"other acc");
+    let other = ParsedSubject::new(DeflineSet {
+        deflines: vec![line(b"a held one", vec![id("gb|AAA00001.1|")])],
+        utf8: false,
+    })
+    .unwrap();
+    let titled = DescribedTitle::Of(std::sync::Arc::new(other), true);
+    let titled = subject.describing(&local, titled).unwrap();
+    assert_eq!(text(&titled), b"a held one");
+    assert_eq!(titled.description_ids(), by_local.description_ids());
+    assert!(subject.describing(&local, DescribedTitle::Line(2)).is_err());
 }
 
 // Review of line RG series D's D-SO-5, H1 and L6: the run's record notes each query batch alone

@@ -749,6 +749,7 @@ fn plan_of(
         sources_before: 0,
         row_ids: std::collections::HashMap::new(),
         mask_mismatch: false,
+        described_hits: Vec::new(),
     }
 }
 
@@ -1311,11 +1312,10 @@ fn one_bioseq_in_two_hits_is_refused_where_ncbi_joins_its_rows() {
 
 // Line RG-KB item 12i-d2 (rows kb12id2_al3_0, 0h, np0): the hits `pir|AB12|` and `lcl|AB12` of one
 // database sequence share the subject of the first id; NCBI BLAST+ 2.17.0 describes the second by
-// its own id (`AB12 other loc`), which that subject does not show: refused, in any hit and any
-// query of the object. A hit of the subject's own id, of another id of the same line, or of a
-// source without definition lines (here a Seq-align id that no sequence holds) is not.
+// its own id (`AB12 other loc`): the record of its subject (`PlannedQuery::described`) has that id
+// and title, and no other subject's record changes.
 #[test]
-fn a_hit_described_by_another_line_than_its_subjects_is_refused() {
+fn a_hit_is_described_by_its_own_id_on_its_subjects_record() {
     use crate::seqid::{BlastDefline, DeflineSet};
     let id = |text: &str| {
         crate::seqid::parse::seq_id_from_text(
@@ -1337,65 +1337,93 @@ fn a_hit_described_by_another_line_than_its_subjects_is_refused() {
         ],
         utf8: false,
     };
-    let (pir, local, name) = (id("pir|AB12|"), id("lcl|AB12"), id("gb||AB12"));
-    let subject = ParsedSubject::of_seq_align_id(set, Some(&pir)).unwrap();
-    let sources = [
-        SubjectSource::Database {
-            oid: 0,
-            ordinal: 0,
-            header: ReportedHeader::Parsed(Arc::new(subject)),
+    let subject = Arc::new(ParsedSubject::of_seq_align_id(set, Some(&id("pir|AB12|"))).unwrap());
+    let titled = Arc::new(
+        ParsedSubject::new(DeflineSet {
+            deflines: vec![line(b"a held one", vec![id("gb|AAA00001.1|")])],
+            utf8: false,
+        })
+        .unwrap(),
+    );
+    let shown = [&subject, &titled].map(|parsed| SourceShown {
+        title: Arc::from(&b""[..]),
+        parsed: Some(Arc::clone(parsed)),
+        source: SourceTaxname::default(),
+        length: 1,
+        oid: None,
+    });
+    let mut pq = plan_of(vec![0, 1, 2], vec![0, 0, 0], 3, Vec::new());
+    pq.described_hits = vec![
+        DescribedHit {
+            subject: 1,
+            id: id("lcl|AB12"),
+            title: HitDescription::Title(DescribedTitle::Line(0)),
         },
-        SubjectSource::NoBioseq(kcd8_gi_subject()),
+        DescribedHit {
+            subject: 2,
+            id: id("pir|AB12|"),
+            title: HitDescription::Source(1, true),
+        },
     ];
-    assert!(refuse_hit_of_another_line([(0, &pir), (0, &local)], &sources, false).is_err());
-    assert!(refuse_hit_of_another_line([(0, &local)], &sources, false).is_err());
-    assert!(refuse_hit_of_another_line([(0, &pir), (1, &local)], &sources, false).is_ok());
-    assert!(refuse_hit_of_another_line([(1, &local), (0, &pir)], &sources, false).is_ok());
-    let by_local = ParsedSubject::of_seq_align_id(
-        DeflineSet {
-            deflines: vec![
-                line(b"other loc", vec![id("lcl|AB12"), id("gb||AB12")]),
-                line(b"other acc", vec![id("pir|AB12|")]),
-            ],
-            utf8: false,
-        },
-        Some(&local),
-    )
-    .unwrap();
-    let of_local = [SubjectSource::Database {
-        oid: 0,
-        ordinal: 0,
-        header: ReportedHeader::Parsed(Arc::new(by_local)),
-    }];
-    assert!(refuse_hit_of_another_line([(0, &local), (0, &name)], &of_local, false).is_ok());
-    assert!(refuse_hit_of_another_line([(0, &local), (0, &pir)], &of_local, false).is_err());
-    // Rows kb12id2_al10_np0: one line, which does not hold the second id `pir|ABCDE12|`: NCBI's
-    // `GetDisplayIds` takes that last line for it too, with the GI 0, so both hits show the line
-    // `ABCDE12 other loc`; a GI of the line, which `-show_gis` and `-html` show, is the first
-    // hit's alone.
-    let (local, other) = (id("lcl|ABCDE12"), id("pir|ABCDE12|"));
-    let of_one_line = |ids: Vec<ParsedSeqId>| {
-        let set = DeflineSet {
-            deflines: vec![line(b"other loc", ids)],
-            utf8: false,
-        };
-        [SubjectSource::Database {
-            oid: 0,
-            ordinal: 0,
-            header: ReportedHeader::Parsed(Arc::new(
-                ParsedSubject::of_seq_align_id(set, Some(&local)).unwrap(),
-            )),
-        }]
+    let lines: Vec<_> = pq
+        .subjects_parsed(&shown)
+        .map(|parsed| {
+            let (start, title) = parsed.unwrap().description(true);
+            (start, title.text)
+        })
+        .collect();
+    let own = subject.description(true);
+    assert_eq!(lines[0], (own.0.clone(), own.1.text));
+    assert_eq!(lines[1].1, b"other loc");
+    assert_ne!(lines[1].0, own.0);
+    assert_eq!(lines[2], (own.0, b"a held one".to_vec()));
+}
+
+// Without the prefetch NCBI's report looks up the first Seq-align of each hit of its table, then
+// every Seq-align of the display's hits, both in the sorted order (rows i_far .0hs2npnd1 and
+// .0sh1hs2npnd2): `-sorthsps 3` puts `X` before `X.1`. No order where no two ids differ and `Match`.
+#[test]
+fn the_lookups_without_the_prefetch_follow_the_sorted_hits() {
+    use crate::report::serial::asn_types::{table::named, view::V};
+    let genbank = |accession: &str, version: &str| {
+        format!("genbank {{ accession \"{accession}\"{version} }}")
     };
-    let without_gi = of_one_line(vec![local.clone(), id("gb||ABCDE12")]);
-    for gi_shown in [false, true] {
-        assert!(
-            refuse_hit_of_another_line([(0, &local), (0, &other)], &without_gi, gi_shown).is_ok()
-        );
+    let (x1, x) = (genbank("X", ", version 1"), genbank("X", ""));
+    let y = genbank("Y", ", version 1");
+    let sort = crate::report::hit_sort::ReportSort {
+        hits: None,
+        hsps: Some(3),
+    };
+    for (ids, sorted, table, display) in [
+        ([&x1, &x, &y], true, vec![1, 2], vec![1, 0]),
+        ([&x1, &x, &y], false, vec![0, 2], vec![0, 1]),
+        ([&x1, &x1, &y], true, vec![], vec![]),
+        ([&x1, &x1, &y], false, vec![], vec![]),
+    ] {
+        let values: Vec<_> = ids
+            .iter()
+            .zip([2, 10, 9])
+            .map(|(id, num_ident)| identity_align_of(id, num_ident, (None, false)))
+            .collect();
+        let set: Vec<_> = values
+            .iter()
+            .map(|value| V::new(named::SEQ_ALIGN, value))
+            .collect();
+        let aligns = crate::report::serial::seqalign_read::read_set(&set, false);
+        let id = |i: usize| aligns[i].seq_id(1).ok().unwrap();
+        // The table of two hits, the alignments of one.
+        let order = if sorted {
+            sorted_read_hits(aligns.iter().copied(), sort, false, 2, (2, 1))
+                .and_then(|(_, order)| order)
+        } else {
+            LookupOrder::unsorted(aligns.iter().copied(), (2, 1))
+        };
+        let expected = (!table.is_empty()).then(|| LookupOrder {
+            table: table.iter().map(|&i| (i, id(i))).collect(),
+            display: display.iter().map(|&i| id(i)).collect(),
+        });
+        assert_eq!(order, expected, "{ids:?} {sorted}");
     }
-    let with_gi = of_one_line(vec![id("gi|7"), local.clone(), id("gb||ABCDE12")]);
-    assert!(refuse_hit_of_another_line([(0, &local), (0, &other)], &with_gi, false).is_ok());
-    assert!(refuse_hit_of_another_line([(0, &local), (0, &other)], &with_gi, true).is_err());
 }
 
 fn kcd8_gi_subject() -> Arc<ParsedSubject> {
@@ -1988,7 +2016,7 @@ fn sorted_read_hits_compare_the_seq_scores_that_the_sort_compares() {
             .collect();
         let aligns = crate::report::serial::seqalign_read::read_set(&set, false);
         assert_eq!(
-            sorted_read_hits(aligns.into_iter(), sort, false, 1),
+            sorted_read_hits(aligns.into_iter(), sort, false, 1, (1, 1)).map(|(read, _)| read),
             Some(read),
             "seq_percent_identity {seq:?}"
         );
@@ -2032,7 +2060,8 @@ fn sorted_read_hits_reads_every_hit_where_no_more_than_shown_stand() {
             .collect();
         let aligns = crate::report::serial::seqalign_read::read_set(&set, false);
         assert_eq!(
-            sorted_read_hits(aligns.into_iter(), sort, false, shown),
+            sorted_read_hits(aligns.into_iter(), sort, false, shown, (shown, shown))
+                .map(|(read, _)| read),
             read,
             "{ids:?} {shown}"
         );
@@ -2075,7 +2104,7 @@ fn sorted_read_hits_skip_a_hit_whose_values_only_unread_parts_hold() {
         ),
     ] {
         assert_eq!(
-            sorted_read_hits(aligns.iter().copied(), sort, false, 1),
+            sorted_read_hits(aligns.iter().copied(), sort, false, 1, (1, 1)).map(|(read, _)| read),
             read,
             "{sort:?}"
         );

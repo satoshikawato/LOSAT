@@ -781,7 +781,7 @@ pub struct IdKeys {
 
 impl IdKeys {
     /// The keys of the Seq-id `id`.
-    fn of(id: &ParsedSeqId) -> Self {
+    pub(crate) fn of(id: &ParsedSeqId) -> Self {
         let mut scope = Vec::new();
         crate::seqid::defline_set::scope_keys(id, &mut scope);
         let mut weak = Vec::new();
@@ -6567,10 +6567,8 @@ impl ParsedSubject {
     /// for): the one owner of that compare. blast_formatter keeps one subject per sequence (per
     /// lookup key of a sequence that no Bioseq holds), of the first Seq-align id that found it,
     /// where NCBI's description line and its line in place of an alignment are those of each
-    /// hit's own id: for the subject's own id they are the subject's (`describes_hit_of`); for
-    /// another, `describes_hit_of` compares the lines, blast_formatter's subjects note it
-    /// (`Subjects::found_by_other_ids`, asked before `refuse_hit_of_another_line`) and its pairwise
-    /// report names each Seq-align by its own id (`PlannedQuery::runs_differ`) or gives it a
+    /// hit's own id: its pairwise report describes each hit by its own id
+    /// ([`ParsedSubject::describing`]) and names each Seq-align by its own id (`PlannedQuery::runs_differ`) or gives it a
     /// subject of its own where no Bioseq holds the sequence (`run_parsed`).
     #[inline]
     pub fn is_alignment_id(&self, id: &ParsedSeqId) -> bool {
@@ -7226,39 +7224,6 @@ impl ParsedSubject {
     fn display_defline(&self) -> Option<&BlastDefline> {
         let shown = self.set.display_defline(&self.alignment_id)?;
         Some(&self.set.deflines[shown.index])
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4741-4785
-    /// Whether this subject's description line is the one of a hit whose own Seq-align id is
-    /// `aln_id`, an id by which the subject's sequence was found too (blast_formatter keeps one
-    /// subject per sequence, of the first Seq-align id that found it; NCBI's
-    /// `x_FillDeflineAndId` reads each hit's own id): the same id, or one for which
-    /// `GetDisplayIds` gives the same line (`DeflineSet::display_defline`: the same display id and
-    /// title) and, where the report shows it (`gi_shown`: `-show_gis` or `-html`), the same GI (the
-    /// line's where it holds the id, else 0), where the description is not the `catch`'s of the id
-    /// itself (`thrown_description`: an unfetchable id, an empty handle or a throwing load).
-    /// NCBI BLAST+ 2.17.0 shows `pir|AB12| other loc` and `AB12 other loc` for the hits
-    /// `pir|AB12|` and `lcl|AB12` of one sequence (line RG-KB item 12i-d2, rows
-    /// `kb12id2_al3_0`), and `ABCDE12 other loc` for both hits `lcl|ABCDE12` and `pir|ABCDE12|` of
-    /// the sequence of the one line `lcl|ABCDE12|gb||ABCDE12 other loc`, which does not hold the
-    /// second id (its last line, without a GI; rows `kb12id2_al10_np0`).
-    pub fn describes_hit_of(&self, aln_id: &ParsedSeqId, gi_shown: bool) -> bool {
-        if self.is_alignment_id(aln_id) {
-            return true;
-        }
-        let shown = |id: &ParsedSeqId| {
-            self.set.display_defline(id).map(|shown| {
-                let gi = if shown.found && gi_shown {
-                    self.set.deflines[shown.index].gi()
-                } else {
-                    0
-                };
-                (shown.index, gi)
-            })
-        };
-        !(self.unfetchable || self.scope_finds_none || self.load_throws)
-            && shown(aln_id) == shown(&self.alignment_id)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498

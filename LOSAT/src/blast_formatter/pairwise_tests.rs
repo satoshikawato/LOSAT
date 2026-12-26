@@ -2238,6 +2238,9 @@ fn a_hits_lines_are_those_of_its_seq_aligns_list() {
         let merged = listed_headings(&hit, view, &[]).unwrap();
         assert_eq!(merged[0].1, id, "{n}");
     }
+    // A list that names no line: no heading, the last line described.
+    let none = [vec![listed_align(&hsp_num(1), "A00009.1")]];
+    assert_eq!(pairwise(&none, &[]), [row("", "A00002.1")]);
     let differ = [vec![
         listed_align(&hsp_num(1), "A00002.1"),
         listed_align("", "A00001.1"),

@@ -170,12 +170,13 @@ pub(crate) struct AlnScores {
     /// The "sum_n" score: the size of the HSP's linked set (the number in parentheses after
     /// "Expect" in outfmt 0).
     pub(crate) sum_n: i64,
-    /// The "comp_adjustment_method" score (outfmt 0's `Method:`).
-    pub(crate) comp_adjustment_method: i64,
+    /// The "comp_adjustment_method" score (outfmt 0's `Method:`; -1 for one past `i32`).
+    pub(crate) comp_adjustment_method: i32,
     /// Whether the Seq-align may have a "use this seqid" list ([`ReadAlign::use_this_seq`]): a
     /// score that names a GI, or an `ext`.
     pub(crate) listed: bool,
 }
+const _: () = assert!(std::mem::size_of::<AlnScores>() == 48);
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4470-4525
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1546
@@ -1566,7 +1567,9 @@ fn read_scores_of<const TABLE: bool>(
                     table.sum_n = scores.sum_n;
                 }
             }
-            b"comp_adjustment_method" => scores.comp_adjustment_method = int()?,
+            b"comp_adjustment_method" => {
+                scores.comp_adjustment_method = i32::try_from(int()?).unwrap_or(-1);
+            }
             b"num_ident" => scores.num_ident = int()?,
             text if text.starts_with(b"gi:") => {
                 if gi_of_name(text).is_none() {

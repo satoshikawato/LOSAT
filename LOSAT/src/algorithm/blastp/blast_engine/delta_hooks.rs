@@ -183,6 +183,9 @@ pub(super) struct DomainSide {
     /// (`DeltaRun::scope_domain`): the sequences shown for the Seq-align ids asked through the
     /// run, by handle (`database::LoaderAnswers`).
     answers: Mutex<database::LoaderAnswers>,
+    /// The room for the files that the domain search opens while the threads run, made once,
+    /// after LOSAT's refusal of several volumes (`DeltaRun::cdd_domains`).
+    room: std::sync::Once,
 }
 
 impl DomainSide {
@@ -580,6 +583,7 @@ impl DeltaRun {
             database,
             files: Mutex::new(None),
             answers: Mutex::default(),
+            room: std::sync::Once::new(),
         })
     }
 
@@ -617,6 +621,15 @@ impl DeltaRun {
         if side.database.seqdb().volumes().len() > 1 {
             bail!("a domain database of several volumes is not supported by LOSAT's DELTABLAST");
         }
+        // Its preparation made no room (`SearchProfiles::DomainDatabase`), so that a database of
+        // several volumes is refused above before its room grows the table of open files while
+        // the threads run; that of one volume finds the room of `-db` (`seqdb::DOMAIN_FILES`).
+        // DELTABLAST has no database mask.
+        side.room.call_once(|| {
+            side.database
+                .seqdb()
+                .reserve_on_demand_files(None, crate::seqdb::SearchProfiles::DomainDatabase);
+        });
         let letters: Vec<Vec<u8>> = queries
             .iter()
             .map(|query| self.letters(query.record))

@@ -44,6 +44,31 @@ fn caller_registration_is_cleared_after_panic() {
     assert_eq!(rayon::current_thread_index(), None);
 }
 
+// The log of the probe opens once, before a thread of the pool starts, and stays open: a thread
+// that starts while a search holds as many files as the process may open cannot open it.
+#[test]
+#[cfg(all(
+    feature = "blastx-worker-probe",
+    feature = "parallel",
+    target_os = "linux"
+))]
+fn the_log_of_the_probe_stays_open() {
+    // Without the variable the probe has no log.
+    let Some(log) = std::env::var_os("LOSAT_BLASTX_WORKER_LOG") else {
+        return;
+    };
+    with_search_pool(2, "test", |_| {
+        let log = std::fs::canonicalize(&log)?;
+        let open = std::fs::read_dir("/proc/self/fd")?
+            .filter_map(|entry| std::fs::read_link(entry.ok()?.path()).ok())
+            .filter(|path| *path == log)
+            .count();
+        assert_eq!(open, 1, "{}", log.display());
+        Ok(())
+    })
+    .unwrap();
+}
+
 // The searches of a run share its pool: the same worker threads, no pool of their own; a
 // search of another size cannot start inside it, and after the run a search builds its pool.
 #[test]

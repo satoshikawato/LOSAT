@@ -5511,12 +5511,21 @@ fn open_search_database(
                 .rps_search
                 .as_deref()
                 .map_or_else(|| args.app.name(), |rps| rps.program());
+            // rpsblast's database (and deltablast's domain database, opened here too) is an RPS
+            // database; deltablast's `-db` has its domain database beside it.
+            let profiles = match resolved.rps_search.as_deref() {
+                Some(rps) if rps.domain_search => crate::seqdb::SearchProfiles::DomainDatabase,
+                Some(_) => crate::seqdb::SearchProfiles::Rps,
+                None if resolved.delta.is_some() => crate::seqdb::SearchProfiles::Domain,
+                None => crate::seqdb::SearchProfiles::None,
+            };
             let database = database::BlastpDatabase::open_restricted(
                 name,
                 settings,
                 program,
                 list,
                 resolved.db_mask.as_ref(),
+                profiles,
                 &mut crate::report::archive::RunDiagnostics::new(
                     &mut *outputs.diagnostics,
                     diagnostics_archive,

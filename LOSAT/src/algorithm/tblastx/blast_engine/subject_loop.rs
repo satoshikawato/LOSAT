@@ -196,7 +196,8 @@ impl SubjectEmit<'_> {
 // LOSAT's refusal comes there too (`ErrorAfterBatchReports`; drop-in survey DECISIONS 44, the
 // Owner's 2026-11-03 (b): no check before the search, extended to TBLASTX, Owner-delegated, by
 // line RG series D's D-SO-5; the form the Owner chose for TBLASTX's X2c refusal, Q-X2c,
-// 2026-11-16). The run passes on the refusal itself (`FetchRefusal`).
+// 2026-11-16). The run passes on the refusal itself (`FetchRefusal`). A header file that does not
+// open is NCBI's engine error (`FetchExcluded::preliminary_refusal`).
 /// The check of `reevaluation_fetch_keeps` under a negative seqid list: whether the fetch
 /// of subject `ordinal` keeps it; a header that cannot be read is the batch's failure, after the
 /// reports of the batches before.
@@ -211,10 +212,9 @@ fn x_fetch_keeps(
         Err(error) => {
             x_read_failure.fail(
                 ordinal as usize,
-                anyhow::Error::new(super::ErrorAfterBatchReports::new(FetchExcluded::refusal(
-                    (ordinal, error),
-                    x_read_failure.program(),
-                ))),
+                anyhow::Error::new(super::ErrorAfterBatchReports::new(
+                    FetchExcluded::preliminary_refusal((ordinal, error), x_read_failure.program()),
+                )),
             );
             false
         }

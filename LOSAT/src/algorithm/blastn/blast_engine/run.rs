@@ -7820,12 +7820,15 @@ pub(crate) fn repeat_search_hits(
 ) -> std::result::Result<Vec<Arc<Vec<PairwiseHit>>>, super::super::repeat_filter::RepeatError> {
     use super::super::repeat_filter::RepeatError;
     // The search's `CSeqDB`, without a list, meets the errors of the alias files' counts where it
-    // opens the database (`common::database::restrict_database`).
-    let opened = crate::algorithm::common::database::open_search_database(
-        &crate::utils::os_bytes::os_str_bytes(filter.database()),
-        crate::seqdb::SeqType::Nucleotide,
-        filter.settings(),
-    );
+    // opens the database (`common::database::restrict_database`). The first repeat search takes the
+    // opening made before the threads started, its error too (`RepeatFilter::open_before_threads`).
+    let opened = filter.take_opening().unwrap_or_else(|| {
+        crate::algorithm::common::database::open_search_database(
+            &crate::utils::os_bytes::os_str_bytes(filter.database()),
+            crate::seqdb::SeqType::Nucleotide,
+            filter.settings(),
+        )
+    });
     let failed = match opened {
         Ok(database) => database.check_alias_values().err(),
         Err(error) => Some(error),
@@ -8295,6 +8298,19 @@ fn search_after_formatter(
     } else {
         args.num_threads
     };
+    // The database of `-filtering_db` opens here, where the threads of the search are about to
+    // start, and the table holds the larger of its room and the room of the search's own database,
+    // whose files are never open with its own in the first query batch
+    // (`RepeatFilter::open_before_threads`); its first repeat search takes the opening. A run
+    // without a search (no prolog, below) opens none.
+    if let (Some(filter), Some(_)) = (args.repeat_filter.as_deref(), prolog.as_ref()) {
+        let mask = args.db_mask.option();
+        let mask = mask.as_ref().map(|mask| mask.algorithm.choice());
+        filter.open_before_threads(match subjects {
+            Subjects::Database(database) => Some((&database.db, mask)),
+            Subjects::Records(_) => None,
+        });
+    }
     let run = |pool: &crate::utils::threading::SearchPool<'_>| match prolog {
         Some(prolog) => run_in_pool(
             args,

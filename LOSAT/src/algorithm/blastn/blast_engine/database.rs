@@ -618,6 +618,7 @@ impl BlastnDatabase {
             name,
             list,
             mask,
+            crate::seqdb::SearchProfiles::None,
             diagnostics,
             app.name(),
             app.ncbi_name(),
@@ -2029,16 +2030,24 @@ pub(super) fn fetch_excluded(database: &BlastnDatabase) -> Option<shared::FetchE
     shared::FetchExcluded::of(&database.db)
 }
 
-/// LOSAT's refusal of a search whose fetch with `check_oid_exclusion` cannot read the header
-/// of a subject (`shared::FetchExcluded::refusal`), where NCBI's search of the batch fails: after the
-/// reports of the batches before, which NCBI's batch loop has printed (`super::after_batch_reports`;
-/// for the first batch, the prologs), as TBLASTN's and TBLASTX's (line RG item X-short-bat-2),
-/// naming the running application (`BlastnDatabase::program`).
+/// The error of a search whose fetch with `check_oid_exclusion` cannot read the header of a
+/// subject, where NCBI's search of the batch fails: the traceback's
+/// (`shared::FetchExcluded::refusal`), or with `preliminary` that of an `-ungapped` search's
+/// re-evaluation, in the preliminary stage (`shared::FetchExcluded::preliminary_refusal`). It
+/// comes after the reports of the batches before, which NCBI's batch loop has printed
+/// (`super::after_batch_reports`; for the first batch, the prologs), as TBLASTN's and TBLASTX's
+/// (line RG item X-short-bat-2), naming the running application (`BlastnDatabase::program`).
 pub(super) fn fetch_refusal(
     database: &BlastnDatabase,
     failed: (u32, crate::seqdb::SeqDbError),
+    preliminary: bool,
 ) -> anyhow::Error {
-    super::after_batch_reports(shared::FetchExcluded::refusal(failed, database.program))
+    let error = if preliminary {
+        shared::FetchExcluded::preliminary_refusal(failed, database.program)
+    } else {
+        shared::FetchExcluded::refusal(failed, database.program)
+    };
+    super::after_batch_reports(error)
 }
 
 impl BlastnDatabase {

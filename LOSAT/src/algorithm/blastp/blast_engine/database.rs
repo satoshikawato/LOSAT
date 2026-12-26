@@ -558,6 +558,7 @@ impl BlastpDatabase {
             program,
             None,
             None,
+            crate::seqdb::SearchProfiles::None,
             &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
         )?;
         database.open_at_formatter(None, program, None, None, &mut std::io::sink())?;
@@ -570,16 +571,28 @@ impl BlastpDatabase {
     /// `-db_hard_mask`; series NP, M4b) (`shared::restrict_database`, whose warnings go to
     /// `diagnostics`). No name is opened again (`open_at_formatter`) and no header is read: the
     /// search reads the first headers where NCBI makes its formatter (`read_at_formatter`).
+    /// `profiles` says what else the search opens (rpsblast's RPS volumes, deltablast's domain
+    /// database), for the room made for its files (`SeqDb::on_demand_files`).
     pub(super) fn open_restricted(
         name: &[u8],
         settings: &ApplicationSettings,
         program: &'static str,
         list: Option<&crate::seqdb::DbList>,
         mask: Option<&crate::blastinput::db_mask::DbMaskOption>,
+        profiles: crate::seqdb::SearchProfiles,
         diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
     ) -> Result<Self> {
         let mut db = shared::open_database(name, SeqType::Protein, settings, program)?;
-        shared::restrict_database(&mut db, name, list, mask, diagnostics, program, program)?;
+        shared::restrict_database(
+            &mut db,
+            name,
+            list,
+            mask,
+            profiles,
+            diagnostics,
+            program,
+            program,
+        )?;
         Ok(Self {
             db,
             name: name.to_vec(),
@@ -676,13 +689,13 @@ impl BlastpDatabase {
         self.taxdb.found(&self.db)
     }
 
-    /// Takes `main`'s taxonomy database handle for this database's lookups
-    /// (`shared::TaxdbRun::share_taxdb_of`): deltablast's domain database shares `-db`'s, as
-    /// NCBI's process has one.
+    /// Takes `main`'s taxonomy database for this database's lookups and other reads of it:
+    /// deltablast's domain database shares `-db`'s, as NCBI's process has one: its readers read
+    /// the files of `-db` (`SeqDb::share_taxdb_of`), and its run's lookups go through the handle
+    /// of `-db`'s run, so the texts of opening come once (`shared::TaxdbRun::share_taxdb_of`).
     pub(super) fn share_taxdb_of(&self, main: &BlastpDatabase) {
-        if let Some(search_path) = main.db.search_path() {
-            self.taxdb.share_taxdb_of(&main.taxdb, search_path);
-        }
+        self.db.share_taxdb_of(&main.db);
+        self.taxdb.share_taxdb_of(&main.taxdb, &main.db);
     }
 
     /// Whether a fetch of the run may be refused for NCBI's taxonomy cache

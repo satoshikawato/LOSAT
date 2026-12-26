@@ -8,12 +8,15 @@
 //! (`IndexFile::entries_at`). Both forms give the same values and the same errors.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
 use super::file::{mapped_length, DbFile};
 use super::{SeqDbError, SeqType, VOLUMES_NOT_CONSTRUCTED};
 
-/// Parsed index file: the volume's summary values and its offset arrays.
-#[derive(Debug)]
+/// Parsed index file: the volume's summary values and its offset arrays. A clone shares the held
+/// arrays with the original; one whose arrays are read from the file opens the file again at its
+/// first read of them (`Volume::open_again`).
+#[derive(Debug, Clone)]
 pub struct IndexFile {
     /// Format version, 4 or 5.
     #[cfg(test)]
@@ -44,7 +47,7 @@ pub struct IndexFile {
 }
 
 /// Where the offset arrays of an index file start, and the mapping NCBI reads them through.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct ArrayLayout {
     path: PathBuf,
     hdr_at: u64,
@@ -57,12 +60,13 @@ struct ArrayLayout {
 }
 
 /// The three offset arrays (`num_oids + 1` entries each; the ambiguity array is empty for
-/// protein), each cut where it passes the mapping of the file (`IndexFile::parse`).
-#[derive(Debug)]
+/// protein), each cut where it passes the mapping of the file (`IndexFile::parse`); shared by the
+/// clones of the index file.
+#[derive(Debug, Clone)]
 struct HeldOffsets {
-    hdr: Vec<u32>,
-    seq: Vec<u32>,
-    amb: Vec<u32>,
+    hdr: Arc<[u32]>,
+    seq: Arc<[u32]>,
+    amb: Arc<[u32]>,
 }
 
 /// EXPERIMENT (LOSAT_X_DBIDXREAD): where the offset arrays are read from.
@@ -70,14 +74,68 @@ struct HeldOffsets {
 enum Offsets {
     /// Read with the file and held (`IndexFile::parse`).
     Held(HeldOffsets),
-    /// Read from the open index file by position (`IndexFile::open`).
+    /// Read by position from the index file the volume opened (`IndexFile::open`).
     Read(ReadOffsets),
+    /// Read by position from the index file of a clone (`Volume::open_again`), which the clone
+    /// opens again at its first read of the arrays.
+    ReadAgain(ReadAgainOffsets),
 }
 
-/// EXPERIMENT (LOSAT_X_DBIDXREAD): the index file the arrays are read from.
+impl Clone for Offsets {
+    /// A clone shares held arrays with the original. One whose arrays are read from the file
+    /// opens the file again at its first read of them, as NCBI's opening of the volume again
+    /// opens it (`IndexFile::open_file`): a clone that reads none, as the record of a name of a
+    /// `-db` list whose alias files make no scan of its totals, opens none.
+    fn clone(&self) -> Self {
+        match self {
+            Offsets::Held(held) => Offsets::Held(held.clone()),
+            Offsets::Read(_) | Offsets::ReadAgain(_) => Offsets::ReadAgain(ReadAgainOffsets {
+                file: OnceLock::new(),
+            }),
+        }
+    }
+}
+
+/// EXPERIMENT (LOSAT_X_DBIDXREAD): the index file the arrays are read from, opened with the
+/// volume ([`IndexFile::open`]).
 #[derive(Debug)]
 struct ReadOffsets {
     file: DbFile,
+}
+
+/// EXPERIMENT (LOSAT_X_DBIDXREAD): the index file of a clone of the volume's index file
+/// (`Volume::open_again`), opened at the first read of its arrays.
+#[derive(Debug)]
+struct ReadAgainOffsets {
+    file: OnceLock<DbFile>,
+}
+
+impl ReadAgainOffsets {
+    /// [`IndexFile::read_words_apart`] of a clone: fills `out` with the words at `at` of the
+    /// index file at `path`, which the first read opens.
+    fn read_words(
+        &self,
+        path: &Path,
+        at: u64,
+        out: &mut [u32],
+        scratch: &mut Vec<u8>,
+    ) -> Result<(), SeqDbError> {
+        let file = match self.file.get() {
+            Some(file) => file,
+            None => self.open_again(path)?,
+        };
+        read_file_words(file, at, out, scratch)
+    }
+
+    /// The first opening of a clone's file ([`ReadAgainOffsets::read_words`]). The clone of a
+    /// volume is read on one thread (the reports' opening of a name alone); were two to read it
+    /// first at once, each would open the file, and the first one stored is used.
+    #[cold]
+    #[inline(never)]
+    fn open_again(&self, path: &Path) -> Result<&DbFile, SeqDbError> {
+        let file = IndexFile::open_file(path)?;
+        Ok(self.file.get_or_init(|| file))
+    }
 }
 
 /// One of the three offset arrays.
@@ -144,7 +202,7 @@ pub(crate) enum HeaderField {
 /// reads there, and every field after it, comes from the memory that follows its mapping (or it
 /// faults). A field before it is known; the field itself is known when it is a string NCBI cuts
 /// at its first NUL and the bytes inside the mapping hold one (`cut`: the value ends after it).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct HeaderPast {
     field: HeaderField,
     cut: bool,
@@ -392,6 +450,60 @@ impl Source for MappedSlice<'_> {
     }
 }
 
+/// The bytes at the start of an index file that one read takes where the file is opened
+/// ([`Front`]): the header that `makeblastdb` writes takes about a hundred bytes, most of them its
+/// title and its date.
+const FRONT_BYTES: usize = 1024;
+
+// No NCBI counterpart: NCBI reads the header through its mapping of the file.
+/// The source `S` of an index file with its first bytes ([`FRONT_BYTES`], all of them in a
+/// shorter file) read at once: a read that lies inside them is copied from them, any other is
+/// `S`'s. Where that first read fails, every read is `S`'s, so that each field of the header
+/// meets the error that it meets read alone.
+struct Front<S> {
+    source: S,
+    bytes: [u8; FRONT_BYTES],
+    /// The first bytes of `bytes` that hold the file's: none where the read failed.
+    held: usize,
+}
+
+impl<S: Source> Front<S> {
+    /// `source` with its first bytes read.
+    fn read(source: S) -> Self {
+        let mut bytes = [0u8; FRONT_BYTES];
+        let wanted = source.file_len().min(FRONT_BYTES as u64) as usize;
+        let held = match source.read_at(&mut bytes[..wanted], 0) {
+            Ok(()) => wanted,
+            Err(_) => 0,
+        };
+        Self {
+            source,
+            bytes,
+            held,
+        }
+    }
+}
+
+impl<S: Source> Source for Front<S> {
+    fn len(&self) -> u64 {
+        self.source.len()
+    }
+
+    fn file_len(&self) -> u64 {
+        self.source.file_len()
+    }
+
+    fn read_at(&self, buf: &mut [u8], offset: u64) -> Result<(), SeqDbError> {
+        let end = offset.checked_add(buf.len() as u64);
+        if end.is_some_and(|end| end <= self.held as u64) {
+            let at = offset as usize;
+            buf.copy_from_slice(&self.bytes[at..at + buf.len()]);
+            return Ok(());
+        }
+        self.source.read_at(buf, offset)
+    }
+}
+
 /// What a volume's index file holds before its offset arrays, as NCBI reads it when it opens
 /// the database (`CSeqDBIdxFile::CSeqDBIdxFile`).
 #[derive(Debug)]
@@ -438,6 +550,27 @@ fn decode_words(bytes: &[u8], out: &mut [u32]) {
     }
 }
 
+/// Fills `out` with the big-endian words at `at` of `file` (`IndexFile::read_words`), read into
+/// a buffer on the stack when they fit in it, else into `scratch`.
+#[inline]
+fn read_file_words(
+    file: &DbFile,
+    at: u64,
+    out: &mut [u32],
+    scratch: &mut Vec<u8>,
+) -> Result<(), SeqDbError> {
+    let mut stack = [0u8; 64];
+    let bytes = if out.len() * 4 <= stack.len() {
+        &mut stack[..out.len() * 4]
+    } else {
+        scratch.resize(out.len() * 4, 0);
+        &mut scratch[..]
+    };
+    file.read_exact_at(bytes, at)?;
+    decode_words(bytes, out);
+    Ok(())
+}
+
 impl IndexFile {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbfile.cpp:134-236
     // The constructor reads the values through the mapped file and checks nothing but the
@@ -458,7 +591,7 @@ impl IndexFile {
     ) -> Result<VolumeHeader, SeqDbError> {
         let path = file.path();
         let mut cursor = Cursor {
-            source: &Mapped(file),
+            source: &Front::read(Mapped(file)),
             pos: 0,
             path,
         };
@@ -724,20 +857,21 @@ impl IndexFile {
         let mapped = MappedSlice(bytes);
         let fixed = Self::parse_fixed(&mapped, seqtype, path)?;
         let region = u64::from(fixed.num_oids) + 1;
-        let array = |at: u64| -> Result<Vec<u32>, SeqDbError> {
+        let array = |at: u64| -> Result<Arc<[u32]>, SeqDbError> {
             let held = (mapped.len().saturating_sub(at) / 4).min(region) as usize;
             let mut raw = vec![0u8; 4 * held];
             mapped.read_at(&mut raw, at)?;
-            let mut words = vec![0u32; held];
-            decode_words(&raw, &mut words);
-            Ok(words)
+            Ok(raw
+                .chunks_exact(4)
+                .map(|raw| u32::from_be_bytes([raw[0], raw[1], raw[2], raw[3]]))
+                .collect())
         };
         let held = HeldOffsets {
             hdr: array(fixed.layout.hdr_at)?,
             seq: array(fixed.layout.seq_at)?,
             amb: match seqtype {
                 SeqType::Nucleotide => array(fixed.layout.amb_at)?,
-                SeqType::Protein => Vec::new(),
+                SeqType::Protein => Arc::new([]),
             },
         };
         Ok(Self::with_offsets(fixed, seqtype, Offsets::Held(held)))
@@ -748,16 +882,23 @@ impl IndexFile {
     // at `header_range`). LOSAT reads the fixed part when it opens the file (zero-filling the
     // last 4 KiB mapped page) and then the ranges of the arrays it needs with positioned reads.
     /// EXPERIMENT (LOSAT_X_DBIDXREAD): opens the index file `file` as `seqtype`, the arrays left
-    /// in the file. The errors are those of `parse`.
+    /// in the file. The errors are those of `parse`. The header is read from the first bytes of
+    /// the file, which one read takes (`Front`).
     pub fn open(file: DbFile, seqtype: SeqType) -> Result<Self, SeqDbError> {
         let file = file.zero_pad_last_page();
-        let path = file.path().to_path_buf();
-        let fixed = Self::parse_fixed(&Mapped(&file), seqtype, &path)?;
+        let fixed = Self::parse_fixed(&Front::read(Mapped(&file)), seqtype, file.path())?;
         Ok(Self::with_offsets(
             fixed,
             seqtype,
             Offsets::Read(ReadOffsets { file }),
         ))
+    }
+
+    /// Opens the index file at `path` as a volume opens it (`Volume::open`, and the clone of
+    /// its index file at its first read of the arrays): read in OID order, its last 4 KiB page
+    /// read as zeros past the end of the file.
+    pub(super) fn open_file(path: &Path) -> Result<DbFile, SeqDbError> {
+        Ok(DbFile::open(path)?.read_in_order().zero_pad_last_page())
     }
 
     #[cfg(test)]
@@ -808,6 +949,7 @@ impl IndexFile {
     }
 
     /// Fills `out` with the entries `first..first + out.len()` of `region` (`entries_at`).
+    #[inline]
     fn read_words(
         &self,
         region: Region,
@@ -819,28 +961,46 @@ impl IndexFile {
         if out.is_empty() {
             return Ok(());
         }
+        // The volume's own file (the search's reads, `Volume::x_read_block_end`) is read here;
+        // the held arrays and a clone's file in one call out of line. With a third arm here (the
+        // clone's call, 8 arguments) the release build left this function out of line; with one
+        // call in place of the held arm LLVM inlines it into `word`, `pair` and `words`. `word`
+        // and `pair` themselves stay calls from the search's loop.
         match &self.offsets {
-            Offsets::Held(held) => out.copy_from_slice(&held.get(region)[first..first + out.len()]),
-            Offsets::Read(read) => {
-                let mut stack = [0u8; 64];
-                let bytes = if out.len() * 4 <= stack.len() {
-                    &mut stack[..out.len() * 4]
-                } else {
-                    scratch.resize(out.len() * 4, 0);
-                    &mut scratch[..]
-                };
-                read.file.read_exact_at(bytes, at)?;
-                decode_words(bytes, out);
+            Offsets::Read(read) => read_file_words(&read.file, at, out, scratch),
+            Offsets::Held(_) | Offsets::ReadAgain(_) => {
+                self.read_words_apart(region, first, at, out, scratch)
             }
         }
-        Ok(())
+    }
+
+    /// [`IndexFile::read_words`] out of line, for the entries at `at` (`entries_at`): from the
+    /// held arrays (`LOSAT_X_DBIDXREAD=0`), from a clone's file, which its first read opens,
+    /// or from the volume's own file.
+    #[inline(never)]
+    fn read_words_apart(
+        &self,
+        region: Region,
+        first: usize,
+        at: u64,
+        out: &mut [u32],
+        scratch: &mut Vec<u8>,
+    ) -> Result<(), SeqDbError> {
+        match &self.offsets {
+            Offsets::Held(held) => {
+                out.copy_from_slice(&held.get(region)[first..first + out.len()]);
+                Ok(())
+            }
+            Offsets::Read(read) => read_file_words(&read.file, at, out, scratch),
+            Offsets::ReadAgain(again) => again.read_words(&self.layout.path, at, out, scratch),
+        }
     }
 
     /// The error of an index offset range that cannot be read as ascending sequence or ambiguity
     /// bounds (`Volume::block_bytes`, `Volume::x_read_block_end`, `Volume::read_block`).
     fn changed(&self, region: Region, first: usize, count: usize) -> SeqDbError {
         let path = match &self.offsets {
-            Offsets::Read(read) => read.file.path().to_path_buf(),
+            Offsets::Read(_) | Offsets::ReadAgain(_) => self.layout.path.clone(),
             Offsets::Held(_) => std::path::PathBuf::new(),
         };
         SeqDbError::Format {
@@ -962,9 +1122,9 @@ impl IndexFile {
     pub(super) fn held_sequence_offsets(&self) -> Option<&[u32]> {
         match &self.offsets {
             Offsets::Held(held) if held.seq.len() as u64 == u64::from(self.num_oids) + 1 => {
-                Some(&held.seq)
+                Some(&held.seq[..])
             }
-            Offsets::Held(_) | Offsets::Read(_) => None,
+            Offsets::Held(_) | Offsets::Read(_) | Offsets::ReadAgain(_) => None,
         }
     }
 
@@ -1018,3 +1178,7 @@ impl IndexFile {
 fn ncbi_num_oids(stored: u32) -> i32 {
     stored as i32
 }
+
+#[cfg(test)]
+#[path = "index_tests.rs"]
+mod tests;

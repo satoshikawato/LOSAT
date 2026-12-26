@@ -223,6 +223,7 @@ fn a_total_of_0_reads_oid_0_where_blastp_makes_its_formatter() {
         "BLASTP",
         None,
         None,
+        crate::seqdb::SearchProfiles::None,
         &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
     )
     .expect("the opening reads no length of OID 0");
@@ -333,6 +334,7 @@ fn a_seq_id_variable_refuses_a_database_with_parsed_seqids_only() {
             program,
             None,
             None,
+            crate::seqdb::SearchProfiles::None,
             &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
         )
     };
@@ -1494,6 +1496,7 @@ fn excluded_lists_leave_marks_of_their_places() {
         "BLASTP",
         Some(&negative),
         None,
+        crate::seqdb::SearchProfiles::None,
         &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
     )
     .unwrap();
@@ -1574,6 +1577,7 @@ fn x4excl_with_utf8_and_failed_headers(tag: &str) -> (BlastpDatabase, std::path:
         "BLASTP",
         Some(&negative),
         None,
+        crate::seqdb::SearchProfiles::None,
         &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
     )
     .unwrap();

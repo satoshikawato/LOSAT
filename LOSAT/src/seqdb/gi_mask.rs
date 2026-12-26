@@ -754,6 +754,25 @@ impl GiIndex {
     }
 }
 
+/// The place in a `MASKLIST` of `names` names of the algorithm `id`, `None` for an id that it does
+/// not have: the one lookup of the opening (`GiMasks::open`) and of the count of its files
+/// (`SeqDb::on_demand_files`).
+pub(super) fn mask_place(id: i32, names: usize) -> Option<usize> {
+    usize::try_from(id).ok().filter(|&at| at < names)
+}
+
+/// The files that the opening of the GI mask `name` keeps (`GiMaskFiles::open`), whose files are
+/// looked for along `search`: its index and offset files and the data files that its index names
+/// (`read_num_vols`; none where the index is not found or not of version 1, whose opening fails).
+/// Only the first 8 bytes of the index are read; no file is kept.
+pub(super) fn mask_files(name: &[u8], search: &SearchPath) -> usize {
+    let index = [name, b".", EXTENSIONS[0].as_bytes()].concat();
+    search
+        .resolve_file(&index)
+        .and_then(|path| read_num_vols(&path_of_bytes(&path)))
+        .map_or(0, |vols| 2 + usize::try_from(vols).unwrap_or(0))
+}
+
 /// The GI masks of a database whose alias file names them (`CSeqDBGiMask`): one algorithm per
 /// name of `MASKLIST`, with ids 0 to N-1 in its order.
 #[derive(Debug)]
@@ -785,6 +804,22 @@ impl GiMasks {
             seqtype,
             opened,
             gi_indexes,
+        }
+    }
+
+    /// Whether the database has the algorithm `id` (`mask_place`).
+    pub(super) fn has(&self, id: i32) -> bool {
+        mask_place(id, self.names.len()).is_some()
+    }
+
+    /// The files that the opening of the mask of the algorithm `id` keeps (`GiMasks::open`,
+    /// counted by `mask_files`): 0 where it is open already or the database does not have it.
+    pub(super) fn unopened_files(&self, id: i32) -> usize {
+        match mask_place(id, self.names.len()) {
+            Some(at) if self.opened[at].get().is_none() => {
+                mask_files(&self.names[at], &self.search)
+            }
+            Some(_) | None => 0,
         }
     }
 
@@ -835,7 +870,7 @@ impl GiMasks {
     /// [`SeqDbError::Range`] (a search reports it as a database error,
     /// [`SeqDbError::ncbi_message`]).
     fn open(&self, id: i32) -> Result<&GiMaskFiles, SeqDbError> {
-        let Some(at) = usize::try_from(id).ok().filter(|&at| at < self.names.len()) else {
+        let Some(at) = mask_place(id, self.names.len()) else {
             // The text of `Range` is a `String`, so a name that is not UTF-8 reads as U+FFFD here.
             // No program shows it: blastdbcmd, the search programs and makembindex check the id
             // against `ids` before they ask for its masks.
@@ -874,13 +909,24 @@ impl GiMasks {
         if let Some(index) = self.gi_indexes[at].get() {
             return Ok(index.as_ref());
         }
-        let path = with_extension(volume.base(), self.seqtype, "og");
-        let index = if super::alias::exists(&path) && volume.num_oids() != 0 {
-            Some(GiIndex::open(&path)?)
-        } else {
-            None
+        let index = match self.gi_index_path(volume) {
+            Some(path) => Some(GiIndex::open(&path)?),
+            None => None,
         };
         Ok(self.gi_indexes[at].get_or_init(|| index).as_ref())
+    }
+
+    /// The `.nog` file of `volume` that `gi_index` opens, `None` where it opens none (no such
+    /// file, or a volume without sequences). No file is opened.
+    fn gi_index_path(&self, volume: &Volume) -> Option<PathBuf> {
+        let path = with_extension(volume.base(), self.seqtype, "og");
+        (super::alias::exists(&path) && volume.num_oids() != 0).then_some(path)
+    }
+
+    /// 1 where `gi_index` of the volume `at` (`volume`) would open its `.nog` file and has not
+    /// opened it yet, else 0 (`SeqDb::on_demand_files`). No file is opened.
+    pub(super) fn unopened_gi_index_file(&self, at: usize, volume: &Volume) -> usize {
+        usize::from(self.gi_indexes[at].get().is_none() && self.gi_index_path(volume).is_some())
     }
 
     /// A [`GiMaskReader`] of the masks of the algorithm `algo_id` for sequences of the volume

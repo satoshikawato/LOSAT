@@ -74,6 +74,10 @@ mod blob_cache_tests;
 mod damaged_files_tests;
 #[cfg(test)]
 mod mask_tests;
+// The count of the files that a search opens whatever its hits against those that the reads of a
+// database open, on Linux, in a child process of its own.
+#[cfg(all(test, target_os = "linux"))]
+mod on_demand_files_tests;
 #[cfg(test)]
 mod seqid_taxid_damaged_tests;
 #[cfg(test)]
@@ -93,6 +97,7 @@ use crate::utils::os_bytes::{path_from_bytes, path_of_bytes};
 pub use alias::SearchPath;
 pub use column::ColumnBlock;
 pub use header::Defline;
+pub(crate) use mask::MaskChoice;
 pub use mask::{BlockMasks, MaskAlgorithm, MaskAlgorithms, MaskBlock, MaskRanges, NameMaskError};
 pub use volume::{loader_end, loader_slices, na8_runs_descend, na8_slice_codes};
 pub(crate) use volume::{
@@ -1509,6 +1514,64 @@ struct NamesRead {
     cerr: Vec<Vec<u8>>,
 }
 
+/// What a search opens beside its database's own files, for the room made before its threads
+/// start (`SeqDb::on_demand_files`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SearchProfiles {
+    /// Nothing more: blastn, blastp, psiblast, blastx, tblastn, tblastx.
+    #[default]
+    None,
+    /// rpsblast and rpstblastn: the volumes are RPS volumes, whose search reads the profiles of the
+    /// mapped `.rps`, not the sequence file, and holds the profile files of one volume at a time
+    /// (`rps::PROFILE_FILES`).
+    Rps,
+    /// deltablast's domain database itself: an RPS volume as `Rps`, with the profile files that
+    /// deltablast reads (`rps::DOMAIN_PROFILE_FILES`), whose room its domain search
+    /// makes after LOSAT's refusal of several volumes (`DeltaRun::cdd_domains`), not its
+    /// preparation (`restrict_database`).
+    DomainDatabase,
+    /// deltablast: its domain database (`-rpsdb`), which opens at the first round, while the
+    /// threads run (`DOMAIN_FILES`).
+    Domain,
+}
+
+/// The most files that deltablast's domain database holds open at one time in the first batch of
+/// queries of those that its search opens whatever its hits, for its one volume (LOSAT refuses
+/// several: `blast_engine::delta_hooks`), 4: its opening's (`volume::OPEN_FILES`), its header file
+/// (`volume::RPS_SEARCH_FILES`), and its `.wcounts` and `.obsr` (`rps::DOMAIN_PROFILE_FILES`),
+/// which open after its `.freq` has closed. Counted in the room of the main database, so that the
+/// domain database's own room (`SearchProfiles::DomainDatabase`), made while the threads run, ends
+/// inside this one. The lookups of its reported Seq-ids and the taxonomy database, whose files it
+/// shares with `-db` (`SeqDb::share_taxdb_of`), open at their first use, as those of `-db` do.
+pub(crate) const DOMAIN_FILES: usize =
+    volume::OPEN_FILES + volume::RPS_SEARCH_FILES + rps::DOMAIN_PROFILE_FILES;
+
+/// The volume of `open` (volumes in the database's order) whose path without extension is
+/// `volume_name`, which a name of a `-db` list opened alone opens again (`SeqDb::open_tree`).
+fn held_volume<'v>(open: &'v [Volume], volume_name: &[u8]) -> Option<&'v Volume> {
+    open.binary_search_by(|volume| {
+        alias::volume_order(
+            &crate::utils::os_bytes::path_bytes(volume.base()),
+            volume_name,
+        )
+    })
+    .ok()
+    .map(|at| &open[at])
+}
+
+// No NCBI counterpart: NCBI's formatter reads the files of each name again.
+/// What the opening of a `-db` list has read that the opening of each of its names alone reads
+/// too, beside the index files of its volumes: the alias files, and the volumes that the LMDB
+/// files list.
+#[derive(Debug, Default)]
+struct OpenedNames {
+    trees: alias::NameTrees,
+    lmdb: filter::LmdbLists,
+    /// The names that the reports open alone (`alias::report_names`), a name given twice twice:
+    /// what the room for the search's files counts of their openings (`SeqDb::name_files`).
+    names: Vec<Vec<u8>>,
+}
+
 impl NamesRead {
     /// The `-db` value of the read, whose records are `records` (`SeqDb::name_records`).
     fn name<'a>(&'a self, records: &'a [NameRecord]) -> &'a [u8] {
@@ -1759,6 +1822,8 @@ pub struct SeqDb {
     /// schedules of the parallel searches read it (`SeqDb::set_included_length`).
     #[cfg(any(test, feature = "parallel"))]
     included_length: OnceLock<u64>,
+    /// The answer of [`SeqDb::has_parsed_seqids`], once given.
+    parsed_seqids: OnceLock<bool>,
     /// The walks of the alias tree, with the exception of each one whose value does not
     /// convert (`check_alias_values`).
     alias_totals: alias::AliasTotals,
@@ -1815,6 +1880,8 @@ pub struct SeqDb {
     /// The search path the database was found on (`open_in`), for files NCBI looks for
     /// beside it (`taxdb.bti`).
     search_path: Option<SearchPath>,
+    /// The taxonomy database of `search_path` (`SeqDb::taxdb`), made at its first use.
+    taxdb: OnceLock<std::sync::Arc<taxdb::TaxDbFiles>>,
     /// `-show_gis` of the search that reads the headers for its reports.
     reports_show_gis: bool,
     /// Whether the database was opened with a positive list (`SeqDb::restrict`).
@@ -1827,6 +1894,9 @@ pub struct SeqDb {
     name_records: OnceLock<Vec<NameRecord>>,
     /// That read (`NamesRead`), set with `name_records`.
     names_read: OnceLock<NamesRead>,
+    /// What the opening of a `-db` list of several names has read of each name, for the first
+    /// read of their records (`SeqDb::read_name_records`, which takes it through `&self`).
+    opened_names: std::sync::Mutex<Option<Box<OpenedNames>>>,
     /// The LMDB files of a version 5 database for `SeqDb::seqid_lookup`, opened at its first use.
     lookup_files: OnceLock<lookup::LookupFiles>,
     /// The ISAMs of the volumes for `SeqDb::seqid_lookup`, each opened at its first use.
@@ -2358,8 +2428,33 @@ impl SeqDb {
         uses: Option<index::HeaderField>,
     ) -> Result<Self, SeqDbError> {
         let mut tree = alias::resolve_in(name, seqtype, path)?;
+        let trees = std::mem::take(&mut tree.names);
+        // The volumes that the LMDB files list are kept only where the reports open names of
+        // the list alone (`read_name_records`); a database of one name reads its files as NCBI.
+        let mut lmdb = (!trees.is_empty()).then(filter::LmdbLists::default);
+        let mut db = Self::open_resolved(tree, name, seqtype, path, uses, &[], lmdb.as_mut())?;
+        if let Some(lmdb) = lmdb {
+            db.opened_names = std::sync::Mutex::new(Some(Box::new(OpenedNames {
+                trees,
+                lmdb,
+                names: alias::report_names(name),
+            })));
+        }
+        Ok(db)
+    }
+
+    /// Opens the database that `path` resolved to `tree` (`open_tree`).
+    fn open_resolved(
+        mut tree: alias::AliasTree,
+        name: &[u8],
+        seqtype: SeqType,
+        path: &SearchPath,
+        uses: Option<index::HeaderField>,
+        open: &[Volume],
+        lmdb: Option<&mut filter::LmdbLists>,
+    ) -> Result<Self, SeqDbError> {
         let gi_masks = tree.gi_masks.take();
-        let mut db = Self::open_tree(tree, name, seqtype, uses)?;
+        let mut db = Self::open_tree(tree, name, seqtype, uses, open, lmdb)?;
         db.search_path = Some(path.clone());
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:81-91
         // (`m_UseGiMask` from the alias file's mask list): a database whose alias file names GI
@@ -2377,7 +2472,9 @@ impl SeqDb {
     // database with its lists and after `Query is Empty!`; `blastdbcmd` makes none.
     /// Reads what the reports show of each name of the `-db` value `name` (`NameRecord`,
     /// `name_records`): each name of the list is opened again, alone, along the search path
-    /// the database was opened with; a database of one name is this one, before any list. With
+    /// the database was opened with, from the files that the opening of the list read
+    /// (`OpenedNames`, the index files of the volumes); a database of one name is this one,
+    /// before any list. With
     /// `masks` (a search with `-db_soft_mask` or `-db_hard_mask`) each record also keeps its
     /// database's filtering algorithms (`NameRecord::mask_algorithms`): the one opening of each
     /// name of the formatter (`GetBlastDbInfo`).
@@ -2447,11 +2544,33 @@ impl SeqDb {
                     Some(path) => path.clone(),
                     None => SearchPath::current_dir(),
                 };
+                let mut opened = self
+                    .opened_names
+                    .lock()
+                    .expect("the files that the opening of the list read")
+                    .take()
+                    .unwrap_or_default();
                 let mut records = Vec::with_capacity(names.len());
                 for one in &names {
                     #[cfg(test)]
                     NAME_OPENINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let mut alone = Self::open_in(one, self.seqtype, &path)?;
+                    let volume = |at: usize| {
+                        crate::utils::os_bytes::path_bytes(self.volumes[at].base()).into_owned()
+                    };
+                    let tree = match opened.trees.tree(one, volume) {
+                        Some(tree) => tree,
+                        None => alias::resolve_in(one, self.seqtype, &path)?,
+                    };
+                    let mut alone = Self::open_resolved(
+                        tree,
+                        one,
+                        self.seqtype,
+                        &path,
+                        OPEN_USES,
+                        &self.volumes,
+                        Some(&mut opened.lmdb),
+                    )?;
+                    alone.check_alias_values()?;
                     let read = alone.read_name_records(one, masks);
                     cerr.append(&mut alone.take_name_cerr());
                     read?;
@@ -2627,6 +2746,36 @@ impl SeqDb {
     /// by another way.
     pub fn search_path(&self) -> Option<&SearchPath> {
         self.search_path.as_ref()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:218-221
+    /// The taxonomy database of the search path (NCBI's one `CTaxDBFileInfo` of the process,
+    /// `static`, made at the first `GetTaxNames`): its files, opened once at the first name asked
+    /// for, for the lookups of each run that searches the database (the run's handle over them,
+    /// `LazyTaxDb::over`, which hands the texts of opening to the run's first lookup:
+    /// `algorithm::common::database::TaxdbRun`) and every other read of it while the search runs
+    /// (its readers of titles, its checks), which open nothing of their own and take no text of
+    /// opening (`TaxDbFiles::database`). Its two files open at the first name asked for, for a
+    /// reported subject, which the room made before the threads start cannot know: they are not
+    /// counted there (`SeqDb::on_demand_files`). `None` without a search path.
+    pub(crate) fn taxdb(&self) -> Option<&std::sync::Arc<taxdb::TaxDbFiles>> {
+        let search = self.search_path.as_ref()?;
+        Some(
+            self.taxdb
+                .get_or_init(|| std::sync::Arc::new(taxdb::TaxDbFiles::new(search.clone()))),
+        )
+    }
+
+    /// Takes the taxonomy database of `other` for this database's ([`SeqDb::taxdb`]): deltablast's
+    /// domain database (`-rpsdb`) reads the files of `-db`, as NCBI's process has one database, so
+    /// the domain search opens no taxonomy file of its own; the domain run shares `-db`'s run
+    /// handle too, so the texts of opening come once, at the first lookup of either
+    /// (`algorithm::common::database::TaxdbRun::share_taxdb_of`). A database that has used its own
+    /// already keeps it; nothing where `other` has no search path.
+    pub(crate) fn share_taxdb_of(&self, other: &SeqDb) {
+        if let Some(taxdb) = other.taxdb() {
+            let _ = self.taxdb.set(std::sync::Arc::clone(taxdb));
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:566-572
@@ -3031,7 +3180,7 @@ impl SeqDb {
             alias::LocalCopy::CurrentDir,
             &SearchPath::current_dir,
         )?;
-        Self::open_tree(tree, name.as_bytes(), seqtype, OPEN_USES)
+        Self::open_tree(tree, name.as_bytes(), seqtype, OPEN_USES, &[], None)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1612-1616
@@ -3126,7 +3275,7 @@ impl SeqDb {
                 })
                 .collect();
             // The opened entries are those of the runs, one each in their order.
-            match filter::lmdb_set(&set_volumes) {
+            match filter::lmdb_set(&set_volumes, None) {
                 Ok(entries) => entries
                     .into_iter()
                     .map(filter::LmdbEntry::into_lmdb)
@@ -3185,12 +3334,16 @@ impl SeqDb {
     // when their values equal the sums below their nodes (`alias::check_sums`,
     // which rejects every other value).
     /// Opens the volumes of a resolved database (`name` is for messages), whose readers use the
-    /// fields `uses` of the volumes' index headers ([`SeqDb::open_in_using`]).
+    /// fields `uses` of the volumes' index headers ([`SeqDb::open_in_using`]). The index file of a
+    /// volume of `open` (the volumes of an open database, in its order) is not read again, nor,
+    /// with `lmdb`, an LMDB file whose volumes it holds; the LMDB files read here are added to it.
     fn open_tree(
         tree: alias::AliasTree,
         name: &[u8],
         seqtype: SeqType,
         uses: Option<index::HeaderField>,
+        open: &[Volume],
+        lmdb: Option<&mut filter::LmdbLists>,
     ) -> Result<Self, SeqDbError> {
         let mut volumes = Vec::with_capacity(tree.volumes.len());
         let mut counts = Vec::with_capacity(tree.volumes.len());
@@ -3207,7 +3360,10 @@ impl SeqDb {
             uses.max(OPEN_USES)
         };
         for volume_name in &tree.volumes {
-            let volume = Volume::open(&path_of_bytes(volume_name), seqtype)?;
+            let volume = match held_volume(open, volume_name) {
+                Some(held) => held.open_again(),
+                None => Volume::open(&path_of_bytes(volume_name), seqtype)?,
+            };
             volume.index().require_open(uses)?;
             counts.push(volume.ncbi_num_oids());
             // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.cpp:101-116
@@ -3315,6 +3471,7 @@ impl SeqDb {
             volume_set_length: total_length,
             #[cfg(any(test, feature = "parallel"))]
             included_length: OnceLock::new(),
+            parsed_seqids: OnceLock::new(),
             alias_totals: alias::AliasTotals::default(),
             all_bits_shape: alias::BitSetShape::new(
                 0,
@@ -3335,12 +3492,14 @@ impl SeqDb {
             name_cerr: std::sync::Mutex::new(Vec::new()),
             filter: None,
             search_path: None,
+            taxdb: OnceLock::new(),
             reports_show_gis: false,
             positive_list: false,
             list_taxids: Vec::new(),
             list_gis: Vec::new(),
             name_records: OnceLock::new(),
             names_read: OnceLock::new(),
+            opened_names: std::sync::Mutex::new(None),
             lookup_files: OnceLock::new(),
             lookup_isams: OnceLock::new(),
             mask_algorithms: OnceLock::new(),
@@ -3359,7 +3518,7 @@ impl SeqDb {
         // A volume list that NCBI opens and whose OIDs it then gets wrong
         // (`SeqDbError::Unsupported`) is refused by the lookups that need them, not here.
         if db.is_version5() {
-            match db.lmdb_entries() {
+            match db.lmdb_entries_of(lmdb) {
                 Ok(_) | Err(SeqDbError::Unsupported { .. } | SeqDbError::NcbiCrashes { .. }) => {}
                 Err(error) => return Err(error),
             }
@@ -3630,7 +3789,13 @@ impl SeqDb {
     /// reads no header when it opens a database: a header that its read fails on
     /// (`SeqDbError::Ncbi`) fails where a report reads it, so the volume is classified by its next
     /// header (`first_deflines`).
+    /// The check leaves no header file open: NCBI opens the header file of a volume only where a
+    /// report reads a header of it, so that a search holds one of them for each volume with a hit,
+    /// not for each volume. The answer is kept, so that a second question reads nothing.
     pub fn has_parsed_seqids(&self) -> Result<bool, SeqDbError> {
+        if let Some(&parsed) = self.parsed_seqids.get() {
+            return Ok(parsed);
+        }
         let mut parsed = false;
         for (at, range) in self.volume_ranges.iter().enumerate() {
             if !range.is_empty() {
@@ -3647,7 +3812,7 @@ impl SeqDb {
                 }
             }
         }
-        Ok(parsed)
+        Ok(*self.parsed_seqids.get_or_init(|| parsed))
     }
 
     /// `deflines` of the first sequence of volume `at` (non-empty) whose header NCBI's read does
@@ -3659,9 +3824,11 @@ impl SeqDb {
     fn first_deflines(&self, at: usize) -> Result<Vec<OrdinalDefline>, SeqDbError> {
         let volume = &self.volumes[at];
         let range = self.volume_ranges[at];
+        // The check's own opening of the volume's header file, closed on return.
+        let header_file = OnceLock::new();
         for vol_oid in range.locals() {
             let oid = range.oid(vol_oid);
-            match self.ordinal_deflines(at, oid, volume.stored_deflines(vol_oid)) {
+            match self.ordinal_deflines(at, oid, volume.stored_deflines(vol_oid, &header_file)) {
                 Err(SeqDbError::Ncbi(_)) => {}
                 other => return other,
             }
@@ -4000,6 +4167,241 @@ impl SeqDb {
     /// The volumes, in the order of their ordinal ids.
     pub fn volumes(&self) -> &[Volume] {
         &self.volumes
+    }
+
+    // No NCBI counterpart: the process's room for the files that a search opens whatever its hits,
+    // at their first use while its threads run (`SeqDb::on_demand_files`), made before the threads
+    // start (`file::reserve_descriptors`); no file is opened.
+    /// Makes room, before a search's threads start (those of a library call's run pool start at
+    /// its first search too: `utils::threading::with_run_pool`), for the files that the search
+    /// opens after this whatever its hits (`on_demand_files`, `mask` and `profiles` as there).
+    /// The last step of a search's preparation of its database (`restrict_database` of the search
+    /// programs), after its list and its mask.
+    /// Deltablast's domain database is prepared while the pool of the search runs, the CLI's too:
+    /// the room of `-db` holds its files (`DOMAIN_FILES`), and its own room comes after LOSAT's
+    /// refusal of several volumes (`SearchProfiles::DomainDatabase`).
+    /// Blastn's `-filtering_db` repeat database opens after this and before the threads start; its
+    /// files and the search's own database's are never open at the same time in the first query
+    /// batch, so the table holds the larger of their two rooms, not their sum
+    /// (`RepeatFilter::open_before_threads`).
+    /// Elsewhere than on Unix nothing is reserved, and nothing is counted (the count looks for the
+    /// masks' files).
+    pub(crate) fn reserve_on_demand_files(
+        &self,
+        mask: Option<MaskChoice<'_>>,
+        profiles: SearchProfiles,
+    ) {
+        if cfg!(unix) {
+            file::reserve_descriptors(self.on_demand_files(mask, profiles));
+        }
+    }
+
+    /// The count of the files that a search of this database opens after its preparation whatever
+    /// its hits (`reserve_on_demand_files`), where they are not open yet (they are then below the
+    /// room's first descriptor), the one sum of its parts:
+    /// - for each volume its header file, and where the volume holds a sequence of the search
+    ///   (the alias files' ranges and the list applied: `OidMap::any_in`) its sequence file, each
+    ///   only where it is on disk (`Volume::unopened_search_files`), but no sequence file of an RPS
+    ///   volume, whose search reads the mapped `.rps` (`profiles` `SearchProfiles::Rps`,
+    ///   `SearchProfiles::DomainDatabase`); there too, with a database mask by one of the GI masks
+    ///   that the alias file names, the volume's `.nog` (`GiMasks::unopened_gi_index_file`), which
+    ///   the reads of the masks of its sequences open;
+    /// - with a database mask (`mask`: `-db_soft_mask`, `-db_hard_mask`) the files of the masks
+    ///   that are not open yet (`unopened_mask_files`), which a name of an algorithm opens where
+    ///   the search makes its formatter; none for the id -1 of a `-db` list, which no search looks
+    ///   up (the record of a database of one name opens its columns whatever the id);
+    /// - the files that the reports' opening of each name of a `-db` list alone opens there
+    ///   (`name_files`): the GI masks that the names' records keep, and the most files that the
+    ///   opening of one name holds until the next name's, which close before the search reads its
+    ///   first header or sequence: the larger of those and of the volumes' files with the next
+    ///   part's;
+    /// - the profile files that an RPS search keeps open, for the database, not for each
+    ///   volume (`rps::PROFILE_FILES`), or the files of deltablast's domain database
+    ///   (`DOMAIN_FILES`), by `profiles`.
+    ///
+    /// A search whose queries are all invalid opens no sequence file, and the count holds them all
+    /// the same: whether a query is valid is known where the search is set up, after the room.
+    ///
+    /// Not counted, as they open at their first use for a reported subject, which the room cannot
+    /// know before the search: the lookups of the subjects' Seq-ids (each volume's ISAMs,
+    /// `lookup::VolumeIsams`, and a version 5 database's LMDB file, `lookup::LookupFiles`, which
+    /// the batches' prefetch keeps too) and the two files of the taxonomy database (`taxdb.bti`,
+    /// `taxdb.btd`, opened once for the database: `SeqDb::taxdb`). A search of many volumes with
+    /// threads can wait at the first of those openings as it would without the room. A list's
+    /// lookups (`-seqidlist`, `-negative_seqidlist`, `-gilist`, `-negative_gilist`, `-ipglist`,
+    /// `-negative_ipglist`, `-taxids`, `-negative_taxids`) open and close where the preparation
+    /// applies the list, before the room (`SeqDb::restrict`).
+    /// The room costs kernel memory only, not the process's resident memory: for 1,000 volumes
+    /// without a mask a table of 4,096 descriptors, 32 KiB for its array of files and 512 bytes for
+    /// each of its two bitmaps; never past the limit of open files (by default 1,024: a table of
+    /// 1,024 descriptors, 8 KiB).
+    pub(crate) fn on_demand_files(
+        &self,
+        mask: Option<MaskChoice<'_>>,
+        profiles: SearchProfiles,
+    ) -> usize {
+        let table = self.mask_algorithms.get();
+        // The algorithm that the search uses; a name's is not known before the table is read.
+        let algorithm = mask.and_then(|mask| mask.id_in(table));
+        let masks = match mask {
+            None => 0,
+            Some(MaskChoice::Id(-1)) if self.is_name_list() => 0,
+            Some(_) => self.unopened_mask_files(algorithm),
+        };
+        let rps = matches!(
+            profiles,
+            SearchProfiles::Rps | SearchProfiles::DomainDatabase
+        );
+        let gi_masks = table
+            .and_then(MaskAlgorithms::gi_masks)
+            .filter(|masks| algorithm.is_some_and(|id| masks.has(id)));
+        let included = self.oid_map();
+        let volumes = self
+            .volumes
+            .iter()
+            .enumerate()
+            .map(|(at, volume)| {
+                let range = self.volume_ranges[at];
+                let searched = included.any_in(range.first(), range.end());
+                let gi_index = match gi_masks {
+                    Some(masks) if searched => masks.unopened_gi_index_file(at, volume),
+                    _ => 0,
+                };
+                volume
+                    .unopened_search_files(searched && !rps)
+                    .saturating_add(gi_index)
+            })
+            .fold(0, usize::saturating_add);
+        let beside = match profiles {
+            SearchProfiles::None => 0,
+            SearchProfiles::Rps => rps::PROFILE_FILES,
+            SearchProfiles::DomainDatabase => rps::DOMAIN_PROFILE_FILES,
+            SearchProfiles::Domain => DOMAIN_FILES,
+        };
+        let (kept, one_name) = self.name_files(mask.is_some(), algorithm);
+        masks
+            .saturating_add(kept)
+            .saturating_add(one_name.max(volumes.saturating_add(beside)))
+    }
+
+    /// The files that the reports' opening of each name of a `-db` list alone opens where the
+    /// search makes its formatter (`read_name_records`), counted from what the opening of the list
+    /// read (`OpenedNames`; a name whose nodes it does not hold is looked for again, as that
+    /// opening does), with `masked` for a search with a database mask and the database-wide id
+    /// `algorithm` of its algorithm, where it is known, as two parts:
+    /// - kept: the GI mask of that id of each name whose alias file names GI masks (`MASKLIST`,
+    ///   `gi_mask::mask_place`, `gi_mask::mask_files`), once for each time the list gives the
+    ///   name: its record keeps it, and the formatter opens it (`name_mask_details`); none for an
+    ///   algorithm given by its name while the table of the list's mask columns, which gives its
+    ///   id, is not read (reading it opens the columns);
+    /// - one name's: the most files that the opening of one name holds until the next name's (the
+    ///   last name's close before the search reads its first header or sequence): the index file
+    ///   of each of its volumes where the volume opened again reads its arrays from that file
+    ///   (`Volume::open_again`, `IndexFile::holds_offsets`) or where the database does not hold
+    ///   the volume, and with `masked`, where the name has no GI masks, the files of its volumes'
+    ///   mask columns, which the name's table of algorithms opens (`Volume::column_files`).
+    ///
+    /// Once the records are read, that GI mask of their tables where it is not open yet, and no
+    /// name's; none for a database of one name, which is its own record.
+    fn name_files(&self, masked: bool, algorithm: Option<i32>) -> (usize, usize) {
+        if let Some(read) = self.names_read.get() {
+            if read.list.is_none() {
+                return (0, 0);
+            }
+            let kept = self
+                .name_records()
+                .iter()
+                .filter_map(|record| match &record.mask_algorithms {
+                    Some(Ok(table)) => table.gi_masks(),
+                    Some(Err(_)) | None => None,
+                })
+                .map(|masks| algorithm.map_or(0, |id| masks.unopened_files(id)))
+                .fold(0, usize::saturating_add);
+            return (kept, 0);
+        }
+        let opened = self
+            .opened_names
+            .lock()
+            .expect("the files that the opening of the list read");
+        let Some(opened) = opened.as_deref() else {
+            return (0, 0);
+        };
+        let path = match &self.search_path {
+            Some(path) => path.clone(),
+            None => SearchPath::current_dir(),
+        };
+        let volume =
+            |at: usize| crate::utils::os_bytes::path_bytes(self.volumes[at].base()).into_owned();
+        let mut kept = 0usize;
+        let mut one_name = 0usize;
+        for one in &opened.names {
+            let Some(tree) = opened
+                .trees
+                .tree(one, volume)
+                .or_else(|| alias::resolve_in(one, self.seqtype, &path).ok())
+            else {
+                continue;
+            };
+            if let (Some(id), Some(masks)) = (algorithm, &tree.gi_masks) {
+                kept = kept.saturating_add(
+                    gi_mask::mask_place(id, masks.len())
+                        .map_or(0, |at| gi_mask::mask_files(&masks[at], &path)),
+                );
+            }
+            let columns = masked && tree.gi_masks.is_none();
+            let mut held = 0usize;
+            for volume_name in &tree.volumes {
+                let (index, column_files) = match held_volume(&self.volumes, volume_name) {
+                    Some(volume) => (
+                        !volume.index().holds_offsets(),
+                        columns.then(|| volume.column_files()),
+                    ),
+                    None => (
+                        true,
+                        columns.then(|| {
+                            2 * column::found_columns(&path_of_bytes(volume_name), self.seqtype)
+                        }),
+                    ),
+                };
+                held = held
+                    .saturating_add(usize::from(index))
+                    .saturating_add(column_files.unwrap_or(0));
+            }
+            one_name = one_name.max(held);
+        }
+        (kept, one_name)
+    }
+
+    /// Whether the database is a `-db` list of several names (`read_name_records`).
+    fn is_name_list(&self) -> bool {
+        match self.names_read.get() {
+            Some(read) => read.list.is_some(),
+            None => self
+                .opened_names
+                .lock()
+                .expect("the files that the opening of the list read")
+                .is_some(),
+        }
+    }
+
+    /// The files that the masks of the database keep once open and that are not open yet: those of
+    /// the GI mask of the id `algorithm` (`GiMasks::unopened_files`; none without an id) where the
+    /// alias file names GI masks, else 2 for each column of each volume
+    /// (`Volume::unopened_column_files`; 0 once the table of the algorithms is built, which opens
+    /// them: `mask_algorithms`). The file names are looked for as their openings look for them;
+    /// none is opened.
+    fn unopened_mask_files(&self, algorithm: Option<i32>) -> usize {
+        match self.mask_algorithms.get() {
+            Some(table) => match (table.gi_masks(), algorithm) {
+                (Some(masks), Some(id)) => masks.unopened_files(id),
+                (_, _) => 0,
+            },
+            None => self
+                .volumes
+                .iter()
+                .map(Volume::unopened_column_files)
+                .fold(0, usize::saturating_add),
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.hpp:245-275

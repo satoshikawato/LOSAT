@@ -62,6 +62,9 @@ fn run_main_entry() -> Result<()> {
     if let Some(cwd) = std::env::var_os("PWD") {
         std::env::set_current_dir(&cwd)?;
     }
+    // Diagnostic: the log of the `blastx-worker-probe` feature opens before any file of the run.
+    #[cfg(feature = "blastx-worker-probe")]
+    crate::utils::threading::probe_open();
     // No NCBI counterpart: one stderr line per diagnostic variable that a build without the
     // diagnostics feature ignores (utils/xdiag.rs), a line of LOSAT's own (`diag_line!`: a line
     // that cannot be written is dropped and the run goes on; NCBI's `cerr` is not marked bad, so

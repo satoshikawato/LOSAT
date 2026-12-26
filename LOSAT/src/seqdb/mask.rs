@@ -360,6 +360,31 @@ impl ColumnAlgorithms {
     }
 }
 
+/// The filtering algorithm that a search's database mask names (`-db_soft_mask`,
+/// `-db_hard_mask`; `blastinput::db_mask::FilteringAlgorithm::choice`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MaskChoice<'a> {
+    /// By its database-wide id.
+    Id(i32),
+    /// By its name, which the database looks up (`MaskAlgorithms::id_of`).
+    Name(&'a [u8]),
+}
+
+impl MaskChoice<'_> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/uniform_search.cpp:195-231
+    /// The database-wide id of the algorithm (`GetFilteringAlgorithm`), a name's from the
+    /// database's table `table`: `None`, a search without masks, for a name that the table does
+    /// not have (or without a table) and for the id -1. The one lookup of the search
+    /// (`DbMaskOption::resolve_id`) and of the count of its files (`SeqDb::on_demand_files`).
+    pub(crate) fn id_in(self, table: Option<&MaskAlgorithms>) -> Option<i32> {
+        let id = match self {
+            MaskChoice::Id(id) => Some(id),
+            MaskChoice::Name(name) => table.and_then(|table| table.id_of(name).ok()),
+        };
+        id.filter(|&id| id != -1)
+    }
+}
+
 impl MaskAlgorithms {
     /// The table of the mask columns of `volumes` (`x_BuildMaskAlgorithmList`,
     /// `ColumnAlgorithms::build`).

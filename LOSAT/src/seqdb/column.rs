@@ -657,6 +657,18 @@ pub(super) fn read_paths(
     }
 }
 
+/// The number of columns that [`open_all`] opens for the volume `base`: the letters whose index
+/// file and one of whose data files exist. No file is opened.
+pub(super) fn found_columns(base: &Path, seqtype: SeqType) -> usize {
+    (b'a'..=b'z')
+        .filter(|&letter| {
+            let [index, big, small] = column_files(base, seqtype, char::from(letter));
+            super::alias::exists(&index)
+                && (super::alias::exists(&big) || super::alias::exists(&small))
+        })
+        .count()
+}
+
 /// Opens every column of the volume `base` (`CSeqDBVol::x_OpenAllColumns`): for the letters
 /// `a` to `z`, the columns whose index file exists, in letter order. `volume_oids` is the
 /// number of sequences of the volume.

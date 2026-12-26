@@ -4430,7 +4430,10 @@ fn ungapped_subject_steps(
     if let Some(fetches) = steps.fetch_excluded {
         let ordinal = u32::try_from(oid)?;
         let excludes = fetches.excludes(ordinal).map_err(|error| {
-            crate::algorithm::common::database::FetchExcluded::refusal((ordinal, error), "TBLASTN")
+            crate::algorithm::common::database::FetchExcluded::preliminary_refusal(
+                (ordinal, error),
+                "TBLASTN",
+            )
         })?;
         if excludes {
             return Ok(LinkedHspList {

@@ -7,9 +7,8 @@
 
 use super::support::{search_called, search_refusing, search_refusing_posts, TempFasta};
 use crate::api::local_blast::{FormatObserver, HspIndex};
+use crate::lib_child_support;
 use crate::report::blast_xml::XmlStats;
-
-use super::lib_child_support;
 
 /// The formats of LOSAT Web's call of an argv of `-outfmt 5` (the argv's own first, failing the
 /// call; the outfmt 0, 6 and 7 and the archive that LOSAT Web writes for every run failing alone),

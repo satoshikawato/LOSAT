@@ -55,6 +55,8 @@ mod compressed_clut_pairs;
 mod database_sequence_without_letters;
 #[path = "../db_empty_title.rs"]
 mod db_empty_title;
+#[path = "../db_open_file_limit.rs"]
+mod db_open_file_limit;
 #[path = "../db_seqidlist.rs"]
 mod db_seqidlist;
 #[path = "../db_statistics_first_oid.rs"]

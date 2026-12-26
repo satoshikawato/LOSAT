@@ -2,7 +2,7 @@
 //! sequences read by position.
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use super::column::{self, Column, MASK_DATA_TITLE};
 use super::file::DbFile;
@@ -17,9 +17,13 @@ use super::{SeqBlockResult, SeqDbError, SeqType, XDbIdxRead};
 #[derive(Debug)]
 pub struct Volume {
     base: PathBuf,
+    /// The index file, whose header and held offset arrays the volume's openings for the records
+    /// of the names of a `-db` list share ([`Volume::open_again`]).
     index: IndexFile,
     seq: OnceLock<DbFile>,
     hdr: OnceLock<DbFile>,
+    /// Held while one of the two files is opened (`lazy_file`).
+    opening: Mutex<()>,
     /// The definition lines a taxid or seqid list keeps (`SeqDb::restrict_taxids`,
     /// `restrict_seqids`), none without one.
     defline_rule: Option<LineRule>,
@@ -43,6 +47,18 @@ pub struct Volume {
     /// (`Volume::set_sequence_read_failure`), none when the list can be built.
     read_failure: Option<super::oid_list::OidListError>,
 }
+
+/// The most files that the opening of a database keeps open for one volume: its index file
+/// (`.nin` or `.pin`), from which the offset arrays are read by position (`IndexFile::open`); the
+/// alias files are read and closed. Counted where a database opens after the room is made
+/// (deltablast's domain database: `seqdb::DOMAIN_FILES`).
+pub(super) const OPEN_FILES: usize = 1;
+
+/// The files of one volume of an RPS database that `Volume::unopened_search_files` counts before
+/// any of them is open: its header file; the search reads the profiles of the mapped `.rps`, not
+/// the sequence file. Counted where an RPS database opens after the room is made (deltablast's
+/// domain database: `seqdb::DOMAIN_FILES`).
+pub(super) const RPS_SEARCH_FILES: usize = 1;
 
 /// A list's rule for the definition lines of a volume's sequences, with the volume's `OIDStart` in
 /// the database (`m_VolStart`), which NCBI adds to the tag of each `BL_ORD_ID` before the rule
@@ -198,18 +214,29 @@ impl Volume {
         mode: XDbIdxRead,
     ) -> Result<Self, SeqDbError> {
         let index_path = with_extension(base, seqtype, "in");
-        let index_file = DbFile::open(&index_path)?
-            .read_in_order()
-            .zero_pad_last_page();
+        let index_file = IndexFile::open_file(&index_path)?;
         let index = match mode {
             XDbIdxRead::Off => IndexFile::parse(&index_file.read_all()?, seqtype, &index_path)?,
             XDbIdxRead::On => IndexFile::open(index_file, seqtype)?,
         };
-        Ok(Self {
+        Ok(Self::of_index(base, index))
+    }
+
+    /// The volume opened again without reading the header of its index file again: as
+    /// [`Volume::open`] leaves it, with no list and no file of its own open; an index file whose
+    /// arrays are read from it is opened again at the first read of them, as NCBI opens it again.
+    pub(super) fn open_again(&self) -> Self {
+        Self::of_index(&self.base, self.index.clone())
+    }
+
+    /// The volume `base` of the index file `index`, whose other files are opened on first use.
+    fn of_index(base: &Path, index: IndexFile) -> Self {
+        Self {
             base: base.to_path_buf(),
             index,
             seq: OnceLock::new(),
             hdr: OnceLock::new(),
+            opening: Mutex::new(()),
             defline_rule: None,
             exclude_model: false,
             alias_lines: None,
@@ -217,7 +244,7 @@ impl Volume {
             memb_bit: 0,
             columns: OnceLock::new(),
             read_failure: None,
-        })
+        }
     }
 
     /// The columns of the volume, opened on first use (`CSeqDBVol::x_OpenAllColumns`); none
@@ -228,6 +255,51 @@ impl Volume {
         }
         let columns = column::open_all(&self.base, self.index.seqtype, self.index.num_oids)?;
         Ok(self.columns.get_or_init(|| columns))
+    }
+
+    /// The files that the opening of the volume's columns keeps open (`columns`: the index file and
+    /// one data file of each). It looks for the files as the opening does and opens none.
+    pub(super) fn column_files(&self) -> usize {
+        2 * column::found_columns(&self.base, self.index.seqtype)
+    }
+
+    /// `column_files`, 0 once the columns are open (they are then below the room's first
+    /// descriptor).
+    pub(super) fn unopened_column_files(&self) -> usize {
+        if self.columns.get().is_some() {
+            return 0;
+        }
+        self.column_files()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:117-134
+    /// The files of the volume that a search opens after its preparation whatever its hits, where
+    /// they are not open yet (they are then below the room's first descriptor:
+    /// `SeqDb::on_demand_files`); it opens none. The names are those of a nucleotide database (`p`
+    /// in place of `n` for a protein one), each opened at its first use (`Volume::lazy_file`), as
+    /// NCBI's `x_OpenSeqFile` and `x_OpenHdrFile` open them:
+    /// - the header file `.nhr` (`hdr`) where the volume has sequences: the check of the first
+    ///   headers where the search makes its formatter opens it whatever the hits, reads it and
+    ///   closes it again (`SeqDb::has_parsed_seqids`), and the reports open it again at their
+    ///   first read of a header of the volume and keep it to the search's end (for each volume
+    ///   with a reported subject);
+    /// - with `sequences`, the sequence file `.nsq` (`seq`), which the search's scan opens at its
+    ///   first read of a sequence of the volume (`SeqDb::search_scan_open_error`): the caller
+    ///   gives it for a volume that holds a sequence of the search.
+    ///
+    /// Each only where it is on disk (`unopened_file`): a file that is not there opens nowhere
+    /// (the check of the first headers skips a header file that it does not find).
+    pub(super) fn unopened_search_files(&self, sequences: bool) -> usize {
+        let header = self.num_oids() != 0 && self.unopened_file(&self.hdr, "hr");
+        let sequence = sequences && self.unopened_file(&self.seq, "sq");
+        usize::from(header).saturating_add(usize::from(sequence))
+    }
+
+    /// Whether the volume's file `ext` of `slot` (`lazy_file`) is not open yet and is on disk, as
+    /// the count of the masks' files looks for their files (`alias::exists`); it opens none.
+    fn unopened_file(&self, slot: &OnceLock<DbFile>, ext: &str) -> bool {
+        slot.get().is_none()
+            && super::alias::exists(&with_extension(&self.base, self.index.seqtype, ext))
     }
 
     /// The column titled `BlastDb/MaskData` (`CSeqDBVol::GetColumnId`), if the volume has one.
@@ -265,18 +337,43 @@ impl Volume {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:117-134
+    /// The volume's file `ext`, opened in `slot` at its first read. The threads of a search that
+    /// read a volume first at the same time open the file once, as NCBI's do (`m_MtxSeq`,
+    /// `m_MtxHdr`): a second descriptor of it, held for a moment, would fail the search at a limit
+    /// of open files that holds each file once. Inlined: every read of a block or a header comes
+    /// here, and a file already open costs its caller one load and one test; the opening is out
+    /// of line ([`Volume::open_lazy_file`]).
+    #[inline]
     fn lazy_file<'a>(
         &self,
         slot: &'a OnceLock<DbFile>,
         ext: &str,
     ) -> Result<&'a DbFile, SeqDbError> {
+        match slot.get() {
+            Some(file) => Ok(file),
+            None => self.open_lazy_file(slot, ext),
+        }
+    }
+
+    /// The first opening of the file `ext` of [`Volume::lazy_file`], under the volume's lock, so
+    /// that the threads that come at once open it once.
+    #[cold]
+    #[inline(never)]
+    fn open_lazy_file<'a>(
+        &self,
+        slot: &'a OnceLock<DbFile>,
+        ext: &str,
+    ) -> Result<&'a DbFile, SeqDbError> {
+        let _opening = self
+            .opening
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(file) = slot.get() {
             return Ok(file);
         }
         let file = DbFile::open(&with_extension(&self.base, self.index.seqtype, ext))?
             .read_in_order()
             .zero_pad_last_page();
-        // Two threads may both open the file; the first one stored is used.
         Ok(slot.get_or_init(|| file))
     }
 
@@ -1441,18 +1538,21 @@ impl Volume {
         oid: u32,
         read: impl FnOnce(&[u8], &Path) -> Result<T, SeqDbError>,
     ) -> Result<T, SeqDbError> {
-        self.read_header_record(oid, read)
+        self.read_header_record(oid, &self.hdr, read)
     }
 
-    /// `with_header_record`'s read of the record.
+    /// `with_header_record`'s read of the record from the header file of `slot`, opened there at
+    /// its first read: the volume's own (`hdr`), which stays open as NCBI's does, or that of a
+    /// check that closes it again (`stored_deflines`).
     fn read_header_record<T>(
         &self,
         oid: u32,
+        slot: &OnceLock<DbFile>,
         read: impl FnOnce(&[u8], &Path) -> Result<T, SeqDbError>,
     ) -> Result<T, SeqDbError> {
         self.check_range(oid, oid.saturating_add(1))?;
         let (start, end) = self.index.header_range(oid)?;
-        let file = self.hdr_file()?;
+        let file = self.lazy_file(slot, "hr")?;
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2208-2220
         // When `end < start`, `raw_data.size()` is non-zero (negative length cast to size), so
         // `CObjectIStreamAsnBinary` runs and immediately hits EOF in `Blast-def-line-set`.
@@ -1958,9 +2058,14 @@ impl Volume {
 
     /// `deflines` with every definition line of the stored header: the volume's `DeflineRule` is
     /// not applied (`SeqDb::has_parsed_seqids`, which checks the stored first header of each
-    /// volume).
-    pub(super) fn stored_deflines(&self, oid: u32) -> Result<Vec<Defline>, SeqDbError> {
-        self.with_header_record(oid, |record, path| {
+    /// volume). The header file is opened in `slot`, the caller's, and closed with it: the volume
+    /// itself opens none.
+    pub(super) fn stored_deflines(
+        &self,
+        oid: u32,
+        slot: &OnceLock<DbFile>,
+    ) -> Result<Vec<Defline>, SeqDbError> {
+        self.read_header_record(oid, slot, |record, path| {
             decode_deflines_as(record, path, oid, false)
         })
     }

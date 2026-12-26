@@ -1109,7 +1109,8 @@ impl Volume {
     /// No NCBI counterpart (only where the bytes are kept): [`Self::read_nucleotide_search_block_mt`]
     /// as blastn's preliminary stage reads a block (`SeqDb::x_read_nucleotide_stage_block`): the
     /// block's bytes up to `held` bytes past its last sequence's start; a last sequence whose
-    /// stored bytes pass them is deferred (`XStageBlock`); `None`: the whole block. Into `kept`
+    /// stored bytes pass them is deferred (`XStageBlock`), if the function given with `held`, called
+    /// for a block with such a sequence only, returns true; `None`: the whole block. Into `kept`
     /// (`x_read_range_into`) or a new buffer.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn x_read_nucleotide_stage_block_mt(
@@ -1118,7 +1119,7 @@ impl Volume {
         end: u32,
         first_ordinal: u32,
         first_oid: u32,
-        held: Option<u64>,
+        held: Option<(u64, fn() -> bool)>,
         kept: Option<&mut Vec<u8>>,
         stop_at_negative: bool,
     ) -> Result<XStageBlock, SeqDbError> {
@@ -1149,7 +1150,7 @@ impl Volume {
         first_oid: u32,
         buffer: BlockBuffer<'_>,
         stop_at_negative: bool,
-        held: Option<u64>,
+        held: Option<(u64, fn() -> bool)>,
     ) -> Result<XStageBlock, SeqDbError> {
         let (seq_offsets, amb_offsets, contiguous) = self.x_nucleotide_offsets(first, end)?;
         if contiguous {
@@ -1202,7 +1203,8 @@ impl Volume {
     // bases they decode only.
     /// The nucleotide `oid` for the traceback (`XListedLetters`), with the checks and errors of
     /// [`Self::read_nucleotide_search_block_mt`] in its order. Where its stored whole bytes hold
-    /// `min_bases` bases or more, its packed bytes stay in the file; else, with `None`, for a
+    /// `min_bases` bases or more and the function given with it, called for such a sequence only,
+    /// returns true, its packed bytes stay in the file; else, with `None`, for a
     /// damaged database's irregular offsets and with `LOSAT_X_BNDECODE=0` (whose decode takes the
     /// packed bytes) it is read whole, with `mapped` into a mapped buffer.
     pub(super) fn x_read_listed_letters(
@@ -1210,7 +1212,7 @@ impl Volume {
         oid: u32,
         ordinal: u32,
         named: u32,
-        min_bases: Option<u64>,
+        min_bases: Option<(u64, fn() -> bool)>,
         mapped: bool,
     ) -> Result<XListedLetters<'_>, SeqDbError> {
         let (seq_offsets, amb_offsets, contiguous) = self.x_nucleotide_offsets(oid, oid + 1)?;
@@ -1222,7 +1224,8 @@ impl Volume {
         let start = u64::from(seq_offsets[0]);
         let amb = u64::from(amb_offsets[0]);
         let next = u64::from(seq_offsets[1]);
-        let in_file = min_bases.is_some_and(|min| (amb - start - 1) * 4 >= min) && x_bn_decode();
+        let in_file = min_bases.is_some_and(|(min, on)| (amb - start - 1) * 4 >= min && on())
+            && x_bn_decode();
         if !in_file {
             let buffer = match mapped {
                 true => BlockBuffer::Mapped,
@@ -1445,7 +1448,7 @@ impl Volume {
         seq_offsets: Vec<u32>,
         amb_offsets: Vec<u32>,
         buffer: BlockBuffer<'_>,
-        held: Option<u64>,
+        held: Option<(u64, fn() -> bool)>,
     ) -> Result<XStageBlock, SeqDbError> {
         let seqtype = self.index.seqtype;
         let data_start = self.block_start(u64::from(seq_offsets[0]));
@@ -1453,16 +1456,18 @@ impl Volume {
         let file = self.seq_file()?;
         // The last sequence's start and the end of its stored bytes (a block holds one sequence
         // or more, `contiguous_offsets`: `start < amb <= next`).
-        let last = held.map(|held| {
+        // Only where that sequence's data pass `held` bytes: the caller's switch is not read for
+        // other blocks.
+        let last = held.and_then(|(held, on)| {
             let count = seq_offsets.len() - 1;
             let start = u64::from(seq_offsets[count - 1]);
-            (
-                start,
-                u64::from(amb_offsets[count - 1]),
-                start.saturating_add(held),
-            )
+            let held_end = start.saturating_add(held);
+            (data_end > held_end && on()).then(|| {
+                let amb = u64::from(amb_offsets[count - 1]);
+                (start, amb, held_end)
+            })
         });
-        let read_end = last.map_or(data_end, |(_, _, held_end)| data_end.min(held_end));
+        let read_end = last.map_or(data_end, |(_, _, held_end)| held_end);
         if read_end < data_end {
             // The whole range's checks, with the errors of a read of it (`read_range`).
             file.x_check_range(data_start, data_end)?;

@@ -158,7 +158,8 @@ fn x_read_block<'db>(
     /// The next `StageBlock::id`.
     static X_NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let kept = super::x_bn_mapped().then_some(kept);
-    let held = super::x_bn_read().then_some(FIRST_JOB_BYTES);
+    // The switch is read only for a block with a longer sequence.
+    let held = Some((FIRST_JOB_BYTES, super::x_bn_read as fn() -> bool));
     let read = db.x_read_nucleotide_stage_block(range, held, kept)?;
     let id = match read.deferred() {
         Some(_) => X_NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
@@ -508,8 +509,10 @@ fn x_read_sequence(db: &SeqDb, ordinal: u32) -> Result<SequenceBlock, SeqDbError
 /// the file; else, and in WebAssembly (whose reads cost more), the sequence is read whole as
 /// `x_read_sequence` reads it.
 fn x_read_listed(db: &SeqDb, ordinal: u32) -> Result<XListedLetters<'_>, SeqDbError> {
-    let in_file = super::x_bn_read() && !cfg!(target_arch = "wasm32");
-    let min_bases = in_file.then(|| super::x_tb_range_min() as u64);
+    let min_bases = (!cfg!(target_arch = "wasm32")).then(|| {
+        let min = super::x_tb_range_min() as u64;
+        (min, super::x_bn_read as fn() -> bool)
+    });
     db.x_read_listed_letters(ordinal, min_bases, super::x_bn_mapped())
 }
 

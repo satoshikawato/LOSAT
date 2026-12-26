@@ -1256,7 +1256,7 @@ fn mt_scan_reads_the_excluded_oids_after_the_last_included_one() {
     assert!(past_end(&err, "10001..10002", 4), "1: {err:?}");
     let mut kept = Vec::new();
     let err = db
-        .x_read_nucleotide_stage_block(range, Some(1_250_001), Some(&mut kept))
+        .x_read_nucleotide_stage_block(range, Some((1_250_001, || true)), Some(&mut kept))
         .unwrap_err();
     assert!(past_end(&err, "10001..10002", 4), "1 (into): {err:?}");
     // The list includes OID 0, so the block holds the check, not the scan without blocks.
@@ -2019,7 +2019,8 @@ fn the_stage_reads_irregular_and_empty_blocks_whole() {
                 let whole = db.read_nucleotide_search_block(range);
                 let mut kept = Vec::new();
                 for kept in [None, Some(&mut kept)] {
-                    let stage = db.x_read_nucleotide_stage_block(range, Some(1_250_001), kept);
+                    let stage =
+                        db.x_read_nucleotide_stage_block(range, Some((1_250_001, || true)), kept);
                     match (&whole, stage) {
                         (Ok(whole), Ok(stage)) => {
                             assert_eq!(stage.len(), whole.len(), "{name} {first}..{end}");
@@ -2139,10 +2140,10 @@ fn letters_decoded_from_the_file_are_those_of_the_sequence_read_whole() {
     let db = SeqDb::open_search_in(b"ll", SeqType::Nucleotide, &path).unwrap();
     for (ordinal, &length) in (0u32..).zip(&lengths) {
         let whole_bases = (length / 4 * 4) as u64;
-        let whole = db.x_read_listed_letters(ordinal, Some(whole_bases + 1), true);
+        let whole = db.x_read_listed_letters(ordinal, Some((whole_bases + 1, || true)), true);
         let whole = whole.unwrap();
         assert!(!whole.x_in_file(), "{length}");
-        let listed = db.x_read_listed_letters(ordinal, Some(whole_bases), true);
+        let listed = db.x_read_listed_letters(ordinal, Some((whole_bases, || true)), true);
         let listed = listed.unwrap();
         assert_eq!(listed.x_in_file(), super::x_bn_decode(), "{length}");
         let stored = listed.block().nucleotide_stored(0).unwrap();
@@ -2240,10 +2241,14 @@ fn a_damaged_nucleotide_in_the_file_fails_as_one_read_whole() {
         std::fs::write(root.join("ld.nsq"), file).unwrap();
         let db = SeqDb::open_search_in(b"ld", SeqType::Nucleotide, &path).unwrap();
         for (ordinal, (name, ..)) in (0u32..).zip(&forms) {
-            let read = |min_bases| -> Result<_, String> {
+            let read = |min_bases: Option<u64>| -> Result<_, String> {
                 let text = |error: SeqDbError| error.to_string();
                 let stored = db
-                    .x_read_listed_letters(ordinal, min_bases, false)
+                    .x_read_listed_letters(
+                        ordinal,
+                        min_bases.map(|min| (min, (|| true) as fn() -> bool)),
+                        false,
+                    )
                     .map_err(text)?;
                 let read = stored.block().nucleotide_stored_reach(0).map_err(text)?;
                 let (length, runs, _) = &read;

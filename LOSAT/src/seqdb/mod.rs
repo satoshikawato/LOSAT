@@ -4864,13 +4864,14 @@ impl SeqDb {
     /// `XStageBlock`): [`Self::read_nucleotide_search_block`] as blastn's preliminary stage reads
     /// a block: its bytes up to `held` bytes past its last sequence's start, a last sequence whose
     /// stored bytes pass them deferred (`Volume::x_read_nucleotide_stage_block_mt`, with the
-    /// checks and errors of that read in its order); `None` (LOSAT_X_BNREAD at `0`): the whole
-    /// block. With LOSAT_X_BNMAPPED, into the worker's buffer `kept`
+    /// checks and errors of that read in its order); `None`, or a
+    /// function given with `held` that returns false (LOSAT_X_BNREAD at `0`; called only for a block
+    /// with such a sequence): the whole block. With LOSAT_X_BNMAPPED, into the worker's buffer `kept`
     /// (`DbFile::x_read_range_into`), else into a new buffer.
     pub fn x_read_nucleotide_stage_block(
         &self,
         range: BlockRange,
-        held: Option<u64>,
+        held: Option<(u64, fn() -> bool)>,
         kept: Option<&mut Vec<u8>>,
     ) -> Result<XStageBlock, SeqDbError> {
         self.mt_scan(
@@ -4920,14 +4921,15 @@ impl SeqDb {
     }
 
     /// No NCBI counterpart (only where the bytes are kept): the nucleotide `ordinal` for the
-    /// traceback, its packed bytes left in the file where it has `min_bases` bases or more
+    /// traceback, its packed bytes left in the file where it has `min_bases` bases or more and the
+    /// function given with it (called for such a sequence only) returns true
     /// (`Volume::x_read_listed_letters`), else read whole as
     /// [`Self::read_nucleotide_search_sequence`] does, or with `mapped` as
     /// [`Self::x_read_nucleotide_search_sequence_mapped`] does. Its checks and errors are theirs.
     pub fn x_read_listed_letters(
         &self,
         ordinal: u32,
-        min_bases: Option<u64>,
+        min_bases: Option<(u64, fn() -> bool)>,
         mapped: bool,
     ) -> Result<XListedLetters<'_>, SeqDbError> {
         let at = self.find_volume(ordinal)?;

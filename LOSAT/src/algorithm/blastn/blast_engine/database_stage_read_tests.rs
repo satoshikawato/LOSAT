@@ -300,7 +300,7 @@ fn stored_at(database: &BlastnDatabase, name: &str, ordinal: u32) -> (PathBuf, u
     let db = &database.db;
     let range = block_of(db, ordinal);
     let read = db
-        .x_read_nucleotide_stage_block(range, Some(FIRST_JOB_BYTES), None)
+        .x_read_nucleotide_stage_block(range, Some((FIRST_JOB_BYTES, || true)), None)
         .unwrap();
     let deferred = read.deferred().expect("a deferred sequence");
     // A database of one volume has no volume number in its files' names.
@@ -339,7 +339,7 @@ fn a_block_holds_a_sequence_whole_up_to_its_first_jobs_bytes() {
         let whole = db.read_nucleotide_search_block(range).unwrap();
         failing_ranges::watch(&path);
         let read = db
-            .x_read_nucleotide_stage_block(range, Some(FIRST_JOB_BYTES), None)
+            .x_read_nucleotide_stage_block(range, Some((FIRST_JOB_BYTES, || true)), None)
             .unwrap();
         let deferred = len > 5_000_003;
         assert_eq!(read.is_deferred(0), deferred, "{len} letters");
@@ -371,7 +371,7 @@ fn a_block_holds_a_sequence_whole_up_to_its_first_jobs_bytes() {
     let whole_reads = failing_ranges::reads(&path);
     failing_ranges::watch(&path);
     let read = db
-        .x_read_nucleotide_stage_block(range, Some(FIRST_JOB_BYTES), None)
+        .x_read_nucleotide_stage_block(range, Some((FIRST_JOB_BYTES, || true)), None)
         .unwrap();
     assert_eq!(failing_ranges::reads(&path), whole_reads);
     assert_eq!(read.len(), whole.len());

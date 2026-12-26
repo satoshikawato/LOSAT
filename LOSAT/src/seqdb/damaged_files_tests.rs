@@ -367,10 +367,14 @@ fn exercise(dir: &Path, name: &str, seqtype: SeqType, masks: bool, tally: &mut T
 /// The traceback's read of nucleotide `ordinal` with its packed bytes in the file
 /// (`SeqDb::x_read_listed_letters`) gives the letters and errors of the sequence read whole.
 fn listed_as_whole(db: &SeqDb, ordinal: u32) {
-    let read = |min_bases| -> Result<_, String> {
+    let read = |min_bases: Option<u64>| -> Result<_, String> {
         let text = |error: SeqDbError| error.to_string();
         let stored = db
-            .x_read_listed_letters(ordinal, min_bases, false)
+            .x_read_listed_letters(
+                ordinal,
+                min_bases.map(|min| (min, (|| true) as fn() -> bool)),
+                false,
+            )
             .map_err(text)?;
         let length = stored.block().nucleotide_len(0).map_err(text)?;
         let (_, runs, reach) = stored.block().nucleotide_stored_reach(0).map_err(text)?;

@@ -3852,7 +3852,10 @@ fn a_later_batchs_parsed_query_is_not_noted_for_the_first_batch() {
 // refusal stands (`common::database::refuse_id_of_a_query`). XML2 and JSON
 // (`FoundWriter::Structured`) keep one batch's scope, which holds no later batch's query
 // (`QueryScopes::batch_of_seq_align_find`): `check` lets either sequence through before any note,
-// and the later batch's call checks its own find.
+// and the later batch's call checks its own find. A deltablast domain section's `Hit` whose load by
+// `-db` throws, though its own record does not (`OtherBatches::load_throws`), passes in outfmt 5
+// too (NCBI BLAST+ 2.17.0, `q_dn_pdb1ab1.faa` against `pdbdual` with `pdbdualdomn` and
+// `BATCH_SIZE=1`: the first query's domain `Hit` is `Unknown`, `Hit_len` 0).
 #[test]
 fn a_later_batchs_query_is_no_find_of_a_sequence_whose_load_throws() {
     use crate::blastinput::app::Program;
@@ -3881,7 +3884,12 @@ fn a_later_batchs_query_is_no_find_of_a_sequence_whose_load_throws() {
     assert!(dual.lookup_throws().is_some());
     let loaded = db_record(&[("pdb|1AB1|A", "other", None)]);
     assert!(loaded.lookup_throws().is_none());
-    for writer in [FoundWriter::Xml, FoundWriter::Structured] {
+    let letters = |_: u32| Some(b"MKV".to_vec());
+    for (writer, section_throws) in [
+        (FoundWriter::Xml, false),
+        (FoundWriter::Xml, true),
+        (FoundWriter::Structured, false),
+    ] {
         let writers = FoundWriters {
             program: Program::Blastp,
             writers: vec![writer],
@@ -3892,6 +3900,12 @@ fn a_later_batchs_query_is_no_find_of_a_sequence_whose_load_throws() {
         };
         let outfmt5 = matches!(writer, FoundWriter::Xml);
         assert_eq!(writers.keeps_run_scope(), outfmt5);
+        let load_throws = |_: &ParsedSubject, _: u32| section_throws;
+        let other_batches = OtherBatches {
+            record: &record,
+            letters: &letters,
+            load_throws: &load_throws,
+        };
         let run = SeenRun {
             can_show: true,
             known: 0..usize::MAX,
@@ -3904,7 +3918,7 @@ fn a_later_batchs_query_is_no_find_of_a_sequence_whose_load_throws() {
             loads_found: false,
             load_texts: false,
             found: NOT_COMPARED,
-            other_batches: None,
+            other_batches: Some(other_batches),
         };
         for (subject, throws) in [(&dual, true), (&loaded, false)] {
             // The run's scope finds the later batch's query by the Seq-align id.
@@ -3929,11 +3943,15 @@ fn a_later_batchs_query_is_no_find_of_a_sequence_whose_load_throws() {
                 "PSIBLAST",
             )
             .map_err(|refusal| refusal.to_string());
-            if outfmt5 && !throws {
+            if outfmt5 && !throws && !section_throws {
                 let refusal = checked.unwrap_err();
                 assert!(refusal.contains("has the Seq-id of"), "{refusal}");
             } else {
-                assert_eq!(checked, Ok(()), "{writer:?} throws: {throws}");
+                assert_eq!(
+                    checked,
+                    Ok(()),
+                    "{writer:?} throws: {throws} {section_throws}"
+                );
             }
             assert!(seen.is_empty(), "{writer:?} throws: {throws}");
         }

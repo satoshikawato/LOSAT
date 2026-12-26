@@ -12,12 +12,12 @@ use super::refusals::{Refusal, SAM_FORMAT};
 use super::tabular::{
     load_texts_of, object_queries, prefetch_object, prefetches, read_bioseq, refused_in, BioseqKey,
     LetterEnd, LoadsAt, ObjectInputs, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs,
-    SubjectSource, Subjects, LOCAL_ELSEWHERE,
+    SubjectRead, SubjectSource, Subjects, LOCAL_ELSEWHERE,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{database_error, prefetch_warning_of, ReportedHeader};
 use crate::core::subject_pos::{SubjectLengths, SubjectPos};
-use crate::report::archive::read::request::{Bioseq, Queries, Request};
+use crate::report::archive::read::request::{Bioseq, Request};
 use crate::report::archive::read::Stop;
 use crate::report::db_subject::{forced_accession, is_acc_ver};
 use crate::report::record::{QueryRecord, SubjectRecord, NO_USE_THIS_SEQID};
@@ -103,11 +103,10 @@ pub(super) fn print_object(
     // of a `seq-loc-list` (`object_queries`, the one lookup of every format).
     let subject_bioseqs = request.subject.bioseqs();
     let queries = object_queries(inputs, &request.queries, &subject_bioseqs, SAM_FORMAT)?;
-    let located = matches!(request.queries, Queries::SeqLocList(_));
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
     }
-    let scope = ScopeBioseqs::new(&queries, &subject_bioseqs, inputs.loaders);
+    let scope = ScopeBioseqs::of_object(inputs, &queries, &subject_bioseqs, sets, alignments);
     let mut subjects = Subjects::default();
 
     // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`).
@@ -183,7 +182,7 @@ pub(super) fn print_object(
                     let block_sequence = lookups
                         .entry(&queries, row)
                         .is_sequence_of(lookups.entry(&queries, block));
-                    if located && !block_sequence {
+                    if inputs.seq_loc_list && !block_sequence {
                         return Err(refused(
                             "a query id that names another query Bioseq of the request, or \
                              none, or several",
@@ -201,6 +200,10 @@ pub(super) fn print_object(
             }
             let subject_id = align.seq_id(1).map_err(|stop| read_stop(stop.into()))?;
             let source = subjects.index_of(inputs, &scope, subject_id)?;
+            // `@SQ` and the record read the subject's Bioseq.
+            inputs
+                .loaders
+                .note_subject_read(&subjects.sources[source], SubjectRead::Loads);
             let slot = slots.slot_of(subject_id, source, &subjects, &scope, spec)?;
             records.push(ReadRecord {
                 slot,

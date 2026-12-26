@@ -19,6 +19,7 @@ use super::super::{
 use super::{ReportRound, RoundSections, RoundWriter};
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::report::ostream::{DisplaySeqalign, ReportWrite};
+use crate::report::query_anchored::{SeqKey, Sequences as _};
 use crate::report::query_warnings::ReportPlace;
 use crate::report::x_pairwise_par::{QueryGroup, QuerySections};
 use std::io::{self, Write};
@@ -52,13 +53,20 @@ pub(crate) enum PhiFooter {
 
 /// The `pattern` row of an occurrence's alignments: `*` over the alignment columns of the query's
 /// positions `from..=to` (the occurrence's offsets, which NCBI's feature takes as positions of the
-/// query's record also under `-query_loc`).
+/// query's record also under `-query_loc`), on the query's row and, in outfmt 0, on the subject's
+/// where its Seq-id matches the query's (`subject_matches`; `x_GetQueryFeatureList` takes the
+/// feature to every row of the query's Seq-id; the query-anchored sections test each row
+/// themselves, `query_anchored::prepare_rows`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2142-2150
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4349-4352
 #[derive(Clone, Copy)]
 pub(crate) struct PatternRow {
     pub(crate) from: u32,
     pub(crate) to: u32,
+    /// Whether the subject's Seq-id matches the query's (`query_anchored::Sequences::rows_match`
+    /// of the query and the subject), which the HSPs' outfmt 0 rows read.
+    pub(crate) subject_matches: bool,
 }
 
 impl RowDecoration for PatternRow {
@@ -66,7 +74,17 @@ impl RowDecoration for PatternRow {
     const FEATURE_CHAR: u8 = b'*';
 
     fn feature(&self, rows: &crate::report::query_anchored::HspAlnVec) -> Option<(usize, usize)> {
-        rows.query_columns(self.from, self.to)
+        rows.feature_columns(0, self.from, self.to)
+    }
+
+    fn subject_feature(
+        &self,
+        rows: &crate::report::query_anchored::HspAlnVec,
+    ) -> Option<(usize, usize)> {
+        if !self.subject_matches {
+            return None;
+        }
+        rows.feature_columns(1, self.from, self.to)
     }
 
     fn query_positions(&self) -> Option<(u32, u32)> {
@@ -79,9 +97,11 @@ impl RowDecoration for PatternRow {
 /// `result_warning` of the results (`query_warnings::phi_result_warning`), and the footer
 /// `footer`; the caller wrote the posts of the batch's queries (`warnings` are the batch's,
 /// `QueryWarnings::phi_batch`). No prolog, no epilog. `info` is `None` where NCBI's table had no
-/// Karlin block and nothing was searched: no pattern block, no hits. `anchored`: the sequences of outfmt 1 to 4, whose occurrences'
-/// alignments are each one query-anchored section with the pattern's row (`config.view`; `None`
-/// for outfmt 0). With `-html` the tables' and alignments' links are the psiblast round's.
+/// Karlin block and nothing was searched: no pattern block, no hits. `sequences`: the report's
+/// sequences, which give outfmt 1 to 4 (`config.view`) the occurrences' alignments, each one
+/// query-anchored section with the pattern's row, and outfmt 0 whether a subject's Seq-id
+/// matches the query's (`PatternRow::subject_matches`). With `-html` the tables' and alignments'
+/// links are the psiblast round's.
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2039-2047
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2068-2199
 #[allow(clippy::too_many_arguments)]
@@ -103,7 +123,7 @@ pub(crate) fn write_phi_round_report(
     database: Option<&PairwiseDatabase>,
     mut probe: Option<&mut FormatProbe<'_>>,
     mut warnings: Option<&mut crate::report::query_warnings::QueryWarnings<'_>>,
-    anchored: Option<&dyn crate::report::query_anchored::ReportSequences>,
+    sequences: &dyn crate::report::query_anchored::ReportSequences,
     // The found queries' records in their subjects' places (`pairwise::FoundRecords`), as
     // psiblast's other rounds (`psiblast_round::write_psiblast_round_report`).
     found: super::super::FoundRecords<'_>,
@@ -119,13 +139,15 @@ pub(crate) fn write_phi_round_report(
         database,
         parsed_subjects,
         subject_sources,
+        // PHI-BLAST's search, whose HSPs skip none (`BlastpSections::subject_oids`).
+        subject_oids: None,
         loads,
         found,
         round: ReportRound {
             number: 1,
             found_before: None,
         },
-        anchored,
+        anchored: (config.view != super::super::PairwiseView::Pairwise).then_some(sequences),
     };
     // Each occurrence's group, its HSPs numbered over the query's report.
     let mut first_index: HspIndex = 0;
@@ -223,6 +245,7 @@ pub(crate) fn write_phi_round_report(
             let pattern = PatternRow {
                 from: offset,
                 to: (offset + length).saturating_sub(1),
+                subject_matches: false,
             };
             let aligned = group.aligned(report.num_alignments);
             let end = crate::report::x_pairwise_par::alignment_end(&sections, group);
@@ -254,6 +277,15 @@ pub(crate) fn write_phi_round_report(
                 }
                 if !merges {
                     display.enter(writer)?;
+                    // The subject's rows show the pattern too where its Seq-id matches the
+                    // query's, by the query-anchored rows' test (`query_anchored::prepare_rows`).
+                    let pattern = PatternRow {
+                        subject_matches: crate::report::query_anchored::OfQuery::new(
+                            sequences, q_idx,
+                        )
+                        .rows_match(SeqKey::Query, SeqKey::Subject(s_idx)),
+                        ..pattern
+                    };
                     sections.phi_subject(
                         writer,
                         probe.as_deref_mut(),

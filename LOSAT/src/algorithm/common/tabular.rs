@@ -418,7 +418,7 @@ impl<'a> SubjectValues<'a> {
             },
             titles: None,
             length: bioseq.length(),
-            taxonomy: Cow::Owned(bioseq.taxonomy()),
+            taxonomy: Cow::Borrowed(bioseq.taxonomy()),
             failed: None,
             index,
         }

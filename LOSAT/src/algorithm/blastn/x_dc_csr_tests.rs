@@ -424,7 +424,7 @@ fn a_packed_head_gives_the_same_runs_and_the_ring_skips_empty_cells() {
     for n in [0usize, 1, 15, 16, 17, 31, 32, 33, 100] {
         let mut ring: XRingPacked<'_, (u32, usize)> = packed.ring();
         let mut out = Vec::new();
-        // LOSAT_X_BNRANKONCE: the element handed over with a word is its run's.
+        // The element handed over with a word is its run's (`XHead::run_at`).
         let mut emit = |w: (u32, usize), e: usize| {
             assert_eq!(packed.run_at(e), packed.run(w.1), "word {}", w.0);
             out.push(w.0);
@@ -446,7 +446,7 @@ fn a_packed_head_gives_the_same_runs_and_the_ring_skips_empty_cells() {
     };
     assert!(dense.x_packed().is_none());
     assert_eq!(dense.x_run_any(2), dense.run(2));
-    // LOSAT_X_BNRANKONCE: the ring of a head of one element per cell emits every word, with
+    // The ring of a head of one element per cell emits every word, with
     // its cell as the element.
     for n in [0usize, 1, 31, 32, 33, 100] {
         let mut ring = XHead::ring::<(u32, usize)>(&dense);
@@ -486,14 +486,45 @@ fn arrive_and_sleep(bar: &SpinBarrier) -> usize {
 }
 
 /// Returns once the other thread of `bar` has arrived and sleeps (it counts itself under the
-/// lock, so a `wake` from now on finds it waiting).
+/// lock, so a `wake` from now on finds it waiting): `wait_for`, which fails the test after a
+/// minute (the test's `XWakeOnPanic` then ends the other thread, so that its scope ends).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 fn until_the_other_sleeps(bar: &SpinBarrier) {
-    while bar.count.load(Ordering::SeqCst) != 1 || bar.sleepers.load(Ordering::SeqCst) != 1 {
-        std::thread::yield_now();
+    crate::utils::thread_wait_tests::wait_for(
+        || bar.count.load(Ordering::SeqCst) == 1 && bar.sleepers.load(Ordering::SeqCst) == 1,
+        "the other thread to sleep at the barrier",
+    );
+}
+
+/// Held by a barrier test's thread inside its `std::thread::scope`, which joins the other thread
+/// before a panic of this one ends the test: on that panic (a failed wait,
+/// `until_the_other_sleeps`) it poisons `bar` and notifies `woken` under `sleeping` without
+/// reading `sleepers` (`wake` reads it), so that the other thread, asleep on the barrier even
+/// without counting itself, wakes and ends, and the failure ends the test.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+struct XWakeOnPanic<'a>(&'a SpinBarrier);
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl Drop for XWakeOnPanic<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.poisoned.store(true, Ordering::SeqCst);
+            let _sleeping = self
+                .0
+                .sleeping
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            self.0.woken.notify_all();
+        }
     }
 }
 
@@ -513,6 +544,7 @@ fn a_sleeping_waiter_wakes_when_the_last_thread_arrives() {
                 assert_eq!(bar.generation.load(Ordering::Acquire), g.wrapping_add(1));
             }
         });
+        let _wake = XWakeOnPanic(&bar);
         for _ in 0..200 {
             until_the_other_sleeps(&bar);
             bar.wait();
@@ -536,6 +568,7 @@ fn a_sleeping_waiter_wakes_when_a_thread_of_the_build_panics() {
     let bar = SpinBarrier::new(2);
     std::thread::scope(|s| {
         let sleeper = s.spawn(|| arrive_and_sleep(&bar));
+        let _wake = XWakeOnPanic(&bar);
         until_the_other_sleeps(&bar);
         let panicked = s
             .spawn(|| {

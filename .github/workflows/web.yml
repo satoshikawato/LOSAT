@@ -150,7 +150,8 @@ jobs:
           #   LOSAT/tests/wasi_*.js
           #   .github/workflows/web.yml
           #   .github/workflows/web-walk.yml (job `walk`)
-          deploy_tools_inputs='^(web/.*|LOSAT/tests/wasi_[^/]*\.js|\.github/workflows/web\.yml|\.github/workflows/web-walk\.yml)$'
+          #   .github/workflows/dev-head.yml (web/tools/test_web_deploy_build.js reads its job `engine`)
+          deploy_tools_inputs='^(web/.*|LOSAT/tests/wasi_[^/]*\.js|\.github/workflows/(web|web-walk|dev-head)\.yml)$'
           files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" -q '.[].filename')
           echo "Changed files:"
           printf '%s\n' "$files"
@@ -435,7 +436,7 @@ jobs:
   # The engine for Cloudflare Workers Builds, which builds https://losat.app and has no time to compile
   # it (web/deploy/README.md on the branch dev): one archive in the release `web-engine` for each version
   # of the engine's source files. Never in a pull_request run: this job alone may write to the repository.
-  # A branch that goes into main with an engine that dev never had gets its archive from a run by hand
+  # A branch that goes into main with an engine that has no archive yet gets it from a run by hand
   # (`gh workflow run web.yml --ref <branch> -f engine_archive=true`).
   # No `concurrency` group: GitHub would cancel the older of two waiting runs and lose its archive;
   # `publish` bears two runs at once. `result` does not need this job: that gate stands for the tests of

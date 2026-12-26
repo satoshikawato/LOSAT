@@ -1,0 +1,23 @@
+# DELTABLAST 2.17.0+
+# Iteration: 1
+# Query: AB999999.1 query title
+# Database: tests/db_search/pdbchain/pdbdual
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 4 hits found
+AB999999.1	AB600003.1	99.545	220	1	0	1	220	1	220	1.08e-169	454
+AB999999.1	AB600001.1	99.545	220	1	0	1	220	1	220	4.74e-168	450
+AB999999.1	AB999999.1	100.000	220	0	0	1	220	1	220	9.78e-168	449
+AB999999.1	AB600004.1	55.556	9	4	0	121	129	12	20	2.2	16.1
+# DELTABLAST 2.17.0+
+# Iteration: 2
+# Query: AB999999.1 query title
+# Database: tests/db_search/pdbchain/pdbdual
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 4 hits found
+AB999999.1	AB600003.1	99.545	220	1	0	1	220	1	220	1.35e-164	442
+AB999999.1	AB600001.1	99.545	220	1	0	1	220	1	220	1.78e-162	436
+AB999999.1	AB999999.1	100.000	220	0	0	1	220	1	220	3.91e-162	435
+AB999999.1	AB600004.1	55.556	9	4	0	121	129	12	20	2.9	15.7
+
+Search has CONVERGED!
+# BLAST processed 2 queries

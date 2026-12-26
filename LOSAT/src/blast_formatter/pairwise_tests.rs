@@ -1,8 +1,88 @@
 use super::*;
 use crate::blast_formatter::tabular::LoaderRun;
+use crate::core::subject_pos::SubjectPos;
+
+/// `stored_gap_columns` of the row `letters` of `row` on the map that `hsp_core` makes of `ds`
+/// (reversed where its first strand is minus).
+fn stored_gaps_on_map(ds: &PairDenseg, letters: &[u8], row: usize) -> Vec<u32> {
+    let mut scratch = HspScratch::new();
+    scratch.denseg.set_pair(
+        ds.stored_starts(),
+        ds.lens().iter().copied(),
+        ds.strands,
+        ds.widths,
+        ds.first_minus,
+    );
+    let aln = AlnMap::new_in(&scratch.denseg, &mut scratch.map).expect("a map");
+    stored_gap_columns(&aln, letters, row).columns().collect()
+}
+
+/// What `validate_object_hits` runs on the HSP of `align` (its Dense-seg `ds`) before the
+/// object's first byte, in its order: `hsp_core`, then the roundtrip of its edit script
+/// (`HspCore::check_edit_script`), with the rows and lengths that `pairwise_hit` reads of
+/// `context`.
+fn validate_hsp(
+    align: &ReadAlign<'_>,
+    ds: &PairDenseg,
+    context: &HitContext<'_>,
+    scratch: &mut HspScratch,
+) -> std::result::Result<(), ReadStop> {
+    let rows = (context.rows_nucleotide, context.translated);
+    let lengths = [context.query_length, context.subject_length];
+    hsp_core(align, ds, rows, lengths, context.table, None, scratch)?
+        .check_edit_script(ds, rows, lengths)
+}
+
+/// The HSP that the writers read of `align` (`pairwise_hit`) once `validate_object_hits` has
+/// checked it (`validate_hsp`): `pairwise_hit` does not check its edit script itself.
+fn checked_pairwise_hit(
+    align: &ReadAlign<'_>,
+    ds: &PairDenseg,
+    context: &HitContext<'_>,
+    letters: Option<&RowLetters<'_>>,
+    scratch: &mut HspScratch,
+) -> std::result::Result<PairwiseHit, ReadStop> {
+    validate_hsp(align, ds, context, scratch)?;
+    pairwise_hit(align, ds, 0, 0, context, letters, scratch)
+}
+
+/// `ds` with the starts `starts` (two a segment) and the lengths `lens`, its strands, widths,
+/// kind and order kept.
+fn with_segments(ds: &PairDenseg, starts: &[SubjectPos], lens: &[u32]) -> PairDenseg {
+    let mut other = PairDenseg::new(starts, lens.iter().copied(), ds.strands, ds.widths);
+    other.translated = ds.translated;
+    other.first_minus = ds.first_minus;
+    other.wrapped = ds.wrapped;
+    other
+}
+
+/// Asserts that `validate_object_hits` refuses the HSP of `align` read with the Dense-seg `ds` by
+/// the roundtrip of its edit script alone (`HspCore::check_edit_script`; `hsp_core` reads it):
+/// the segments that the writers would make of it are not `ds`'s.
+fn assert_edit_script_refused(
+    align: &ReadAlign<'_>,
+    ds: &PairDenseg,
+    context: &HitContext<'_>,
+    case: &str,
+) {
+    let rows = (context.rows_nucleotide, context.translated);
+    let lengths = [context.query_length, context.subject_length];
+    let mut scratch = HspScratch::new();
+    let mut core = hsp_core(align, ds, rows, lengths, context.table, None, &mut scratch)
+        .unwrap_or_else(|stop| panic!("{case}: {stop:?}"));
+    let checked = core.check_edit_script(ds, rows, lengths);
+    assert!(
+        matches!(
+            checked,
+            Err(ReadStop::Unsupported(text)) if text.contains("not those of an edit script")
+        ),
+        "{case}: {checked:?}"
+    );
+}
 
 // A stored gap residue is a `-` at a column where the row has letters; a gap column's `-` is
-// not one.
+// not one. The columns are the map's: a Dense-seg whose first strand is minus (a minus-strand
+// BLASTN HSP) shows its segments in the other order.
 #[test]
 fn stored_gap_columns_are_letters_shown_as_gaps() {
     let ds = PairDenseg::new(
@@ -12,10 +92,251 @@ fn stored_gap_columns_are_letters_shown_as_gaps() {
         [1, 1],
     );
     // Query row: letters, then a gap of 2, then letters; its `-` at column 1 is a residue.
-    assert_eq!(stored_gap_columns(&ds, b"A-C--DE", 0), vec![1]);
+    assert_eq!(stored_gaps_on_map(&ds, b"A-C--DE", 0), vec![1]);
     // Subject row: letters everywhere; its `-` at columns 3 and 6 are residues.
-    assert_eq!(stored_gap_columns(&ds, b"ACD-EF-", 1), vec![3, 6]);
-    assert!(stored_gap_columns(&ds, b"ACDEFGH", 1).is_empty());
+    assert_eq!(stored_gaps_on_map(&ds, b"ACD-EF-", 1), vec![3, 6]);
+    assert!(stored_gaps_on_map(&ds, b"ACDEFGH", 1).is_empty());
+
+    // Segments of 3, 2 (a gap of the query) and 5 columns, shown as 5, 2 and 3: the query row's
+    // `-` at columns 5 and 6 is the gap, at column 9 a residue (in the Dense-seg's order the
+    // segment of 5 would hold columns 5..=9, all three).
+    let mut ds = PairDenseg::new(
+        &[5, 0, -1, 3, 0, 5],
+        [3, 2, 5],
+        [Strand::Minus, Strand::Plus],
+        [1, 1],
+    );
+    ds.first_minus = true;
+    assert_eq!(stored_gaps_on_map(&ds, b"ACGTA--CG-", 0), vec![9]);
+    assert!(stored_gaps_on_map(&ds, b"TTTTTTTTTT", 1).is_empty());
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:278-299
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4299-4326
+// A BLASTN query row that runs past the end of the record that the formatter reads for its
+// Seq-id (8 positions aligned, 7 held: a found database record shorter than the searched query)
+// shows `-` at its last column, a residue of the row's Dense-seg. A mask of that position goes to
+// that column (`x_FillLocList` by the map), not to the row's last letter: on the plus strand and
+// on the minus strand (the Dense-seg reversed for the display). Before the fix, `pairwise_hit`
+// gave a nucleotide row no stored gaps, so `set_row_masks` counted 7 residues and put the mask of
+// position 7 on the last one (column 8, `g`); a walk in the Dense-seg's order would also take the
+// minus HSP's gap columns 5 and 6 for residues. The HSP passes the roundtrip of its edit script
+// (`validate_object_hits`), which refuses the same rows with the last subject start one on.
+#[test]
+fn a_blastn_row_past_its_record_keeps_the_mask_on_its_dense_seg_column() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::read_document;
+    use crate::report::serial::asn_types::table::named;
+    use crate::report::serial::asn_types::view::V;
+    use crate::report::serial::seqalign_read::read_set;
+    use crate::report::tabular_seqalign::{RowSequence, RowSource};
+    const QUERY: &[u8] = b"ACGTACG";
+    const SUBJECT: &[u8] = b"ACGTAAACGT";
+    let codes = GeneticCodes::new(1, 1);
+    // Plus: segments of 5, 2 (a gap of the query) and 3. Minus: BLAST's order of the same HSP on
+    // the query's minus strand (`nucleotide_row_segments`), shown reversed. Each with the starts
+    // of the same Dense-seg whose last subject start is one on (not those of an edit script).
+    let cases = [
+        (
+            "plus",
+            "{ 0, 0, -1, 5, 5, 7 }",
+            "{ 5, 2, 3 }",
+            "plus, plus",
+            [0, 0, -1, 5, 5, 8],
+        ),
+        (
+            "minus",
+            "{ 5, 0, -1, 3, 0, 5 }",
+            "{ 3, 2, 5 }",
+            "minus, plus",
+            [5, 0, -1, 3, 0, 6],
+        ),
+    ];
+    for (case, starts, lens, strands, moved) in cases {
+        let text = format!(
+            "Seq-align ::= {{ type partial, dim 2, score {{ {{ id str \"score\", value int 7 }}, \
+             {{ id str \"e_value\", value real {{ 15, 10, -20 }} }}, {{ id str \"bit_score\", \
+             value real {{ 1105, 10, -1 }} }}, {{ id str \"num_ident\", value int 5 }} }}, segs \
+             denseg {{ dim 2, numseg 3, ids {{ local str \"q1\", local str \"s1\" }}, starts \
+             {starts}, lens {lens}, strands {{ {strands}, {strands}, {strands} }} }} }}"
+        );
+        let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+        assert!(posts.is_empty(), "{case}: {posts:?}");
+        let value = value.expect("a Seq-align");
+        let read = read_set(&[V::new(named::SEQ_ALIGN, &value)], false);
+        let ds = read[0].dense_seg(false).expect("a Dense-seg");
+        assert_eq!(ds.first_minus, case == "minus", "{case}");
+        let context = HitContext {
+            nucleotide: true,
+            rows_nucleotide: true,
+            matrix: ScoringMatrix::Blosum62,
+            query_length: QUERY.len(),
+            subject_length: SUBJECT.len(),
+            title: b"",
+            translated: None,
+            global: false,
+            table: None,
+        };
+        let letters = RowLetters {
+            query: RowSequence {
+                letters: RowSource::Held(QUERY, 0),
+                size: QUERY.len() as u64,
+                protein: false,
+                gap_letters: false,
+            },
+            subject: RowSequence {
+                letters: RowSource::Held(SUBJECT, 0),
+                size: SUBJECT.len() as u64,
+                protein: false,
+                gap_letters: false,
+            },
+            codes: codes.display_for_widths(ds.widths),
+        };
+        let moved = with_segments(&ds, &moved, ds.lens());
+        assert_edit_script_refused(&read[0], &moved, &context, case);
+        let mut scratch = HspScratch::new();
+        let hit = checked_pairwise_hit(&read[0], &ds, &context, Some(&letters), &mut scratch)
+            .unwrap_or_else(|stop| panic!("{case}: {stop:?}"));
+        assert_eq!((hit.hit.q_start, hit.hit.q_end), (1, 8), "{case}");
+        assert_eq!(hit.query_seq.as_deref(), Some("ACGTA--CG-"), "{case}");
+        assert_eq!(
+            hit.query_stored_gaps.columns().collect::<Vec<_>>(),
+            [9],
+            "{case}"
+        );
+        assert!(hit.subject_stored_gaps.is_empty(), "{case}");
+
+        let mut hits = vec![hit];
+        let no_subject_masks = HashMap::new();
+        let mut html = Vec::new();
+        crate::algorithm::blastp::blast_engine::set_row_masks(
+            &mut hits,
+            Some(&[vec![(7, 7)]][..]),
+            [&no_subject_masks, &no_subject_masks],
+            &crate::seqid::relation::RowPairs::default(),
+            Some(&mut html),
+        );
+        // The `-` stays `-` in lower case; under `-html` the mask's span is its column.
+        assert_eq!(hits[0].query_seq.as_deref(), Some("ACGTA--CG-"), "{case}");
+        let columns = html[0].row(0).map(|(list, _)| {
+            list.iter()
+                .map(|&(from, to, _)| (from, to))
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(columns, Some(vec![(9, 9)]), "{case}");
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:278-299
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4299-4326
+// A BLASTN subject row past the end of the record read for it (8 positions aligned, 7 held)
+// shows `-` at its last column, a residue of the row's Dense-seg: a subject mask of that position
+// goes to that column (`x_FillLocList` by the map), not to the row's last letter. The row's
+// residue `-` columns come from the fills of its map alone (one run, `AlnMap::whole_aln_row`):
+// its record's letters cannot hold `-` (`RowSequence::gap_letters` unset). A record whose
+// letters can hold `-` (a database nucleotide with an ambiguity run of NCBI4na 0) has its letters
+// read for them too: its `-` at position 2 is a residue. The HSP passes the roundtrip of its edit
+// script (`validate_object_hits`), which refuses the same rows with the last subject start one on.
+#[test]
+fn a_blastn_subject_row_past_its_record_keeps_the_mask_on_its_dense_seg_column() {
+    use crate::report::row_letters::ColumnRuns;
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::read_document;
+    use crate::report::serial::asn_types::table::named;
+    use crate::report::serial::asn_types::view::V;
+    use crate::report::serial::seqalign_read::read_set;
+    use crate::report::tabular_seqalign::{RowSequence, RowSource};
+    const QUERY: &[u8] = b"ACGTAAACGT";
+    let codes = GeneticCodes::new(1, 1);
+    // Segments of 5, 2 (a gap of the subject) and 3: the subject's positions 0..=7, of which its
+    // record holds 0..=6.
+    let text = "Seq-align ::= { type partial, dim 2, score { { id str \"score\", value int 7 }, \
+                { id str \"e_value\", value real { 15, 10, -20 } }, { id str \"bit_score\", \
+                value real { 1105, 10, -1 } }, { id str \"num_ident\", value int 5 } }, segs \
+                denseg { dim 2, numseg 3, ids { local str \"q1\", local str \"s1\" }, starts \
+                { 0, 0, 5, -1, 7, 5 }, lens { 5, 2, 3 }, strands { plus, plus, plus, plus, \
+                plus, plus } } }";
+    let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.expect("a Seq-align");
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &value)], false);
+    let ds = read[0].dense_seg(false).expect("a Dense-seg");
+    let context = HitContext {
+        nucleotide: true,
+        rows_nucleotide: true,
+        matrix: ScoringMatrix::Blosum62,
+        query_length: QUERY.len(),
+        subject_length: 7,
+        title: b"",
+        translated: None,
+        global: false,
+        table: None,
+    };
+    let moved = with_segments(&ds, &[0, 0, 5, -1, 7, 6], ds.lens());
+    assert_edit_script_refused(&read[0], &moved, &context, "subject start one on");
+    let cases: [(&[u8], bool, &str, &[u32]); 2] = [
+        (b"ACGTACG", false, "ACGTA--CG-", &[9]),
+        (b"AC-TACG", true, "AC-TA--CG-", &[2, 9]),
+    ];
+    for (subject, gap_letters, row, stored) in cases {
+        let letters = RowLetters {
+            query: RowSequence {
+                letters: RowSource::Held(QUERY, 0),
+                size: QUERY.len() as u64,
+                protein: false,
+                gap_letters: false,
+            },
+            subject: RowSequence {
+                letters: RowSource::Held(subject, 0),
+                size: subject.len() as u64,
+                protein: false,
+                gap_letters,
+            },
+            codes: codes.display_for_widths(ds.widths),
+        };
+        let mut scratch = HspScratch::new();
+        let hit = checked_pairwise_hit(&read[0], &ds, &context, Some(&letters), &mut scratch)
+            .unwrap_or_else(|stop| panic!("{row}: {stop:?}"));
+        assert_eq!((hit.hit.s_start, hit.hit.s_end), (1, 8), "{row}");
+        assert_eq!(hit.subject_seq.as_deref(), Some(row));
+        assert_eq!(
+            hit.subject_stored_gaps,
+            stored.iter().copied().collect::<ColumnRuns>(),
+            "{row}"
+        );
+        assert!(hit.query_stored_gaps.is_empty(), "{row}");
+
+        let mut hits = vec![hit];
+        let subject_masks = HashMap::from([((0, 0), vec![(7, 7)])]);
+        let no_masks = HashMap::new();
+        let mut html = Vec::new();
+        crate::algorithm::blastp::blast_engine::set_row_masks(
+            &mut hits,
+            None,
+            [&subject_masks, &no_masks],
+            &crate::seqid::relation::RowPairs::default(),
+            Some(&mut html),
+        );
+        // The `-` stays `-` in lower case; under `-html` the mask's span is its column (dev:
+        // column 8, the row's last letter, `g`).
+        assert_eq!(hits[0].subject_seq.as_deref(), Some(row));
+        let columns = html[0].row(1).map(|(list, _)| {
+            list.iter()
+                .map(|&(from, to, _)| (from, to))
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(columns, Some(vec![(9, 9)]), "{row}");
+    }
+}
+
+// The columns of one segment of length 0 (`alignment_length`): its `GetAlnStop` is 0 + 0 - 1,
+// which wraps in NCBI's `TSeqPos`, and that stop plus 1 wraps back to 0 (not 2^32 on 64 bits,
+// nor an overflow on 32).
+#[test]
+fn alignment_length_of_a_segment_of_length_0_wraps_to_0() {
+    let ds = PairDenseg::new(&[0, 0], [0], [Strand::Unknown, Strand::Unknown], [1, 1]);
+    let columns = HspScratch::new().columns(&ds).unwrap();
+    assert_eq!(columns, 0);
 }
 
 // `CheckedExtents` holds each subject source's checked letters in 4 bytes a position, 12 bytes a
@@ -207,8 +528,8 @@ fn translated_query_hit(row: &str, ends: (usize, usize), frame: i8) -> PairwiseH
         subject_title: None,
         comp_adjust_method: None,
         sum_n: None,
-        subject_stored_gaps: Vec::new(),
-        query_stored_gaps: Vec::new(),
+        subject_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
+        query_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
         query_case: Default::default(),
         seqalign_num_ident: 0,
         edge: crate::report::pairwise::PairwiseEdge::Normal,
@@ -251,14 +572,153 @@ fn translated_rows_show_the_masks_of_their_frame() {
     assert_eq!(hits[1].query_seq.as_deref(), Some("ACDEFGHIKL"));
 }
 
+// The subject row of a minus-strand BLASTN HSP runs down from its high end (`query_rows`'s
+// `set_row_masks`, `LocRow::of_ends`): a query mask that misses its own row goes through the
+// subject row of the same Seq-id at the columns of its positions counted down from that end,
+// past the row's gap columns; a mask past the row's high end starts at its first column, one past
+// its low end stops at its last (`x_FillLocList`; NCBI BLAST+ 2.17.0's rows bfml_* of
+// tests/blast_formatter). Until RG-KB item bf-minus-loc the row was a plus-strand row of the range
+// high..low, which no mask meets, and the query row stayed in upper case.
+#[test]
+fn blastn_minus_subject_row_takes_the_query_masks_of_its_record() {
+    // The query row holds positions 11..=31, the subject row (a gap at column 5) positions 70 down
+    // to 51 of the same record; the masks (0-based) miss the query row's 10..=30.
+    let (query, subject) = ("ACGTACGTACGTACGTACGTA", "TACGT-ACGTACGTACGTACG");
+    let mut hit = translated_query_hit(query, (11, 31), 1);
+    hit.hit.query_frame = -1;
+    (hit.hit.s_start, hit.hit.s_end) = (70, 51);
+    (hit.query_frame, hit.subject_frame) = (None, None);
+    hit.subject_seq = Some(subject.to_string());
+    let masks = vec![vec![(45, 52), (55, 59), (66, 75)]];
+    let pairs = crate::seqid::relation::RowPairs::of(
+        [(0, 0)],
+        |_| crate::report::seqid::SeqId::Local("Query_1"),
+        |_| crate::report::seqid::SeqId::Local("Query_1"),
+    );
+    let no_masks = HashMap::new();
+    let mut hits = vec![hit];
+    let mut html = Vec::new();
+    crate::algorithm::blastp::blast_engine::set_row_masks(
+        &mut hits,
+        Some(&masks),
+        [&no_masks, &no_masks],
+        &pairs,
+        Some(&mut html),
+    );
+    // 75..=66: columns 0..=3; 59..=55: residues 10..=14, columns 11..=15; 52..=45: residues 17
+    // and the last two, columns 18..=20.
+    assert_eq!(hits[0].query_seq.as_deref(), Some("acgtACGTACGtacgtACgta"));
+    assert_eq!(hits[0].subject_seq.as_deref(), Some(subject));
+    assert_eq!(html.len(), 1);
+}
+
+/// The query row of a BLASTN hit of the rows `query` (positions `q_ends`) and `subject`
+/// (positions `s_ends`, high to low on the minus strand, where `minus`) of the same Seq-id after
+/// `set_row_masks` with the query's masks `masks` (0-based), as `query_rows` sets it.
+fn blastn_query_row_with_masks(
+    (query, q_ends): (&str, (usize, usize)),
+    (subject, s_ends): (&str, (usize, usize)),
+    minus: bool,
+    masks: &[(i32, i32)],
+) -> String {
+    let mut hit = translated_query_hit(query, q_ends, 1);
+    hit.hit.query_frame = if minus { -1 } else { 1 };
+    (hit.hit.s_start, hit.hit.s_end) = s_ends;
+    (hit.query_frame, hit.subject_frame) = (None, None);
+    hit.subject_seq = Some(subject.to_string());
+    let masks = vec![masks.to_vec()];
+    let pairs = crate::seqid::relation::RowPairs::of(
+        [(0, 0)],
+        |_| crate::report::seqid::SeqId::Local("Query_1"),
+        |_| crate::report::seqid::SeqId::Local("Query_1"),
+    );
+    let no_masks = HashMap::new();
+    let mut hits = vec![hit];
+    crate::algorithm::blastp::blast_engine::set_row_masks(
+        &mut hits,
+        Some(&masks),
+        [&no_masks, &no_masks],
+        &pairs,
+        None,
+    );
+    assert_eq!(hits[0].subject_seq.as_deref(), Some(subject));
+    hits.swap_remove(0).query_seq.expect("query row")
+}
+
+// A row built from its ends (`LocRow::of_ends`) meets a mask that ends exactly at its low end or
+// starts exactly at its high end (`IntersectingWith` is inclusive) and no mask one past either
+// end. On the minus strand the high end is the row's first column and the low end its last; on
+// the plus strand the other way round. A row of one residue (`s_start` equal to `s_end`, which
+// `of_ends` calls plus) holds every position that meets it in its one column; the minus strand of
+// such a row, which its ends cannot say, is pinned on `HspMasks::set_row`
+// (`query_anchored::tests::a_one_residue_row_holds_the_same_masks_on_either_strand`; line RG-KB
+// item bf-minus-loc, review rounds 1 LOW-3 and 2 LOW-B).
+#[test]
+fn masks_at_a_subject_rows_ends_meet_it_on_either_strand() {
+    // The query row holds positions 11..=31 (0-based 10..=30), the subject row of the same Seq-id
+    // 51..=71 (0-based 50..=70), down from 71 on the minus strand. The masks miss the query row:
+    // 45..=50 ends at the subject row's low end, 70..=80 starts at its high end, 60..=61 lies
+    // inside it, and 40..=49 and 71..=80 lie one past its ends.
+    let query = ("ACGTACGTACGTACGTACGTA", (11, 31));
+    let subject = "TACGTAACGTACGTACGTACG";
+    let masks = [(45, 50), (70, 80), (60, 61), (40, 49), (71, 80)];
+    // Minus: 80..=70 column 0, 61..=60 columns 9 and 10, 50..=45 column 20.
+    assert_eq!(
+        blastn_query_row_with_masks(query, (subject, (71, 51)), true, &masks),
+        "aCGTACGTAcgTACGTACGTa"
+    );
+    // Plus: 45..=50 column 0, 60..=61 columns 10 and 11, 70..=80 column 20.
+    assert_eq!(
+        blastn_query_row_with_masks(query, (subject, (51, 71)), false, &masks),
+        "aCGTACGTACgtACGTACGTa"
+    );
+    // One residue at position 60 (0-based 59), the query's at 11: only a mask that holds 59 meets
+    // the subject row.
+    let one = |masks: &[(i32, i32)]| {
+        blastn_query_row_with_masks(("A", (11, 11)), ("T", (60, 60)), false, masks)
+    };
+    assert_eq!(one(&[(59, 59)]), "a");
+    assert_eq!(one(&[(55, 70)]), "a");
+    assert_eq!(one(&[(58, 58), (60, 60)]), "A");
+}
+
+// A BLASTX query row of a minus frame, whose ends blast_formatter writes down from the high end
+// (`hsp_core`), counts a mask's positions down from that end, three a residue
+// (`blastx::report::query_row_masks`, `LocRow::of_ends`; the same columns as from the frame's
+// sign). A row that the archive gives no strand (frame 0, ends ascending, which NCBI's programs
+// do not write) counts them up from its low end: NCBI's `IsPositiveStrand` is true for any strand
+// but minus (alnmap.hpp:600-603; it was a minus-strand row before line RG-KB item bf-minus-loc).
+#[test]
+fn a_minus_frame_query_row_counts_its_masks_from_its_high_end() {
+    let masks = [(3, 8, -1), (27, 29, -1), (3, 8, 0)];
+    let mut hits = vec![
+        translated_query_hit("ACDEFGHIKL", (30, 1), -1),
+        translated_query_hit("ACDEFGHIKL", (1, 30), 0),
+    ];
+    blastx_row_masks(
+        &mut hits,
+        &masks,
+        &crate::seqid::relation::RowPairs::default(),
+        None,
+    );
+    // Frame -1, 0-based 0..=29 from 29 down: 8..=3 are nucleotides 21..=26 of the row, residues 7
+    // and 8; 29..=27 residue 0.
+    assert_eq!(hits[0].query_seq.as_deref(), Some("aCDEFGHikL"));
+    // Frame 0, from 0 up: 3..=8, residues 1 and 2.
+    assert_eq!(hits[1].query_seq.as_deref(), Some("AcdEFGHIKL"));
+}
+
 /// A plan of one query whose Seq-aligns are in the runs `align_s_idx`, the sources of `runs` (the
-/// first `hits` the runs'), and the `joined_aligns`.
+/// first `hits` the runs'), and the `joined_aligns`; each run's first Seq-align id is `RUN_ID`
+/// (the run's source's parsed subject, `run_parsed`).
 fn plan_of(
     align_s_idx: Vec<u32>,
     runs: Vec<u32>,
     hits: usize,
     joined_aligns: Vec<(usize, usize)>,
 ) -> PlannedQuery<'static> {
+    static RUN_ID: ParsedSeqId = ParsedSeqId::Gi(1);
+    let run_ids = vec![&RUN_ID; runs.len()];
     let hits_by_runs =
         !joined_aligns.is_empty() || bioseq_in_hits(runs[..hits].iter().copied().enumerate());
     PlannedQuery {
@@ -277,8 +737,9 @@ fn plan_of(
         unread_from: usize::MAX,
         placeholders: Vec::new(),
         query_id: None,
-        run_ids: Vec::new(),
+        run_ids,
         ids_shared: false,
+        ids_differ: false,
         table_unchecked: false,
         sort_unchecked: false,
         table_rows: 0,
@@ -525,6 +986,95 @@ fn one_bioseq_in_two_hits_is_refused_where_ncbi_joins_its_rows_or_hits() {
     assert!(!held && refusal.is_ok());
 }
 
+// Line RG-KB item 12i-d2 (rows kb12id2_al3_0, 0h, np0): the hits `pir|AB12|` and `lcl|AB12` of one
+// database sequence share the subject of the first id; NCBI BLAST+ 2.17.0 describes the second by
+// its own id (`AB12 other loc`), which that subject does not show: refused, in any hit and any
+// query of the object. A hit of the subject's own id, of another id of the same line, or of a
+// source without definition lines (here a Seq-align id that no sequence holds) is not.
+#[test]
+fn a_hit_described_by_another_line_than_its_subjects_is_refused() {
+    use crate::seqid::{BlastDefline, DeflineSet};
+    let id = |text: &str| {
+        crate::seqid::parse::seq_id_from_text(
+            text.as_bytes(),
+            crate::seqid::accguide::parse_flags::ANY_RAW,
+            &mut |_| {},
+        )
+        .expect("a Seq-id")
+    };
+    let line = |title: &[u8], ids: Vec<ParsedSeqId>| BlastDefline {
+        title: Some(title.to_vec()),
+        ids,
+        ..BlastDefline::default()
+    };
+    let set = DeflineSet {
+        deflines: vec![
+            line(b"other loc", vec![id("lcl|AB12"), id("gb||AB12")]),
+            line(b"other acc", vec![id("pir|AB12|")]),
+        ],
+        utf8: false,
+    };
+    let (pir, local, name) = (id("pir|AB12|"), id("lcl|AB12"), id("gb||AB12"));
+    let subject = ParsedSubject::of_seq_align_id(set, Some(&pir)).unwrap();
+    let sources = [
+        SubjectSource::Database {
+            oid: 0,
+            ordinal: 0,
+            header: ReportedHeader::Parsed(Arc::new(subject)),
+        },
+        SubjectSource::NoBioseq(kcd8_gi_subject()),
+    ];
+    assert!(refuse_hit_of_another_line(&[0, 0], &[&pir, &local], &sources, false).is_err());
+    assert!(refuse_hit_of_another_line(&[0], &[&local], &sources, false).is_err());
+    assert!(refuse_hit_of_another_line(&[0, 1], &[&pir, &local], &sources, false).is_ok());
+    assert!(refuse_hit_of_another_line(&[1, 0], &[&local, &pir], &sources, false).is_ok());
+    let by_local = ParsedSubject::of_seq_align_id(
+        DeflineSet {
+            deflines: vec![
+                line(b"other loc", vec![id("lcl|AB12"), id("gb||AB12")]),
+                line(b"other acc", vec![id("pir|AB12|")]),
+            ],
+            utf8: false,
+        },
+        Some(&local),
+    )
+    .unwrap();
+    let of_local = [SubjectSource::Database {
+        oid: 0,
+        ordinal: 0,
+        header: ReportedHeader::Parsed(Arc::new(by_local)),
+    }];
+    assert!(refuse_hit_of_another_line(&[0, 0], &[&local, &name], &of_local, false).is_ok());
+    assert!(refuse_hit_of_another_line(&[0, 0], &[&local, &pir], &of_local, false).is_err());
+    // Rows kb12id2_al10_np0: one line, which does not hold the second id `pir|ABCDE12|`: NCBI's
+    // `GetDisplayIds` takes that last line for it too, with the GI 0, so both hits show the line
+    // `ABCDE12 other loc`; a GI of the line, which `-show_gis` and `-html` show, is the first
+    // hit's alone.
+    let (local, other) = (id("lcl|ABCDE12"), id("pir|ABCDE12|"));
+    let of_one_line = |ids: Vec<ParsedSeqId>| {
+        let set = DeflineSet {
+            deflines: vec![line(b"other loc", ids)],
+            utf8: false,
+        };
+        [SubjectSource::Database {
+            oid: 0,
+            ordinal: 0,
+            header: ReportedHeader::Parsed(Arc::new(
+                ParsedSubject::of_seq_align_id(set, Some(&local)).unwrap(),
+            )),
+        }]
+    };
+    let without_gi = of_one_line(vec![local.clone(), id("gb||ABCDE12")]);
+    for gi_shown in [false, true] {
+        assert!(
+            refuse_hit_of_another_line(&[0, 0], &[&local, &other], &without_gi, gi_shown).is_ok()
+        );
+    }
+    let with_gi = of_one_line(vec![id("gi|7"), local.clone(), id("gb||ABCDE12")]);
+    assert!(refuse_hit_of_another_line(&[0, 0], &[&local, &other], &with_gi, false).is_ok());
+    assert!(refuse_hit_of_another_line(&[0, 0], &[&local, &other], &with_gi, true).is_err());
+}
+
 fn kcd8_gi_subject() -> Arc<ParsedSubject> {
     use crate::seqid::{model::ObjectId, BlastDefline, DeflineSet};
     let set = DeflineSet {
@@ -591,7 +1141,7 @@ fn blastn_described_punctuation_query_title_stops_at_end_without_refusal() {
     let oid = || crate::seqdb::Oid::of_unrestricted(0);
     let (nucl_value, nucl_count) = parse_query_bioseqs(&[query_seq("kcd8", ", ,", false)]);
     let nucl_queries = query_entries_of(&nucl_value, nucl_count);
-    let nucl_scope = ScopeBioseqs::new(&nucl_queries, &[], &LoaderRun::default());
+    let nucl_scope = ScopeBioseqs::new(&nucl_queries, &[], &LoaderRun::default(), false);
     let mut nucl_subject = kcd8_gi_subject();
     described_by_query(&mut nucl_subject, &nucl_scope, None).unwrap();
     assert!(nucl_subject.described_by_other());
@@ -603,7 +1153,7 @@ fn blastn_described_punctuation_query_title_stops_at_end_without_refusal() {
 
     let (prot_value, prot_count) = parse_query_bioseqs(&[query_seq("kcd8", ", ,", true)]);
     let prot_queries = query_entries_of(&prot_value, prot_count);
-    let prot_scope = ScopeBioseqs::new(&prot_queries, &[], &LoaderRun::default());
+    let prot_scope = ScopeBioseqs::new(&prot_queries, &[], &LoaderRun::default(), false);
     let mut prot_subject = kcd8_gi_subject();
     described_by_query(&mut prot_subject, &prot_scope, None).unwrap();
     let err = check_pairwise_parsed(&prot_subject, HitLoad::Loaded, true, false, oid, PROGRAM)
@@ -628,7 +1178,7 @@ fn described_by_query_takes_the_first_query_bioseq_of_a_display_id() {
         query_seq("KCD8", "second", true),
     ]);
     let queries = query_entries_of(&value, count);
-    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default());
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
     let mut subject = kcd8_gi_subject();
     described_by_query(&mut subject, &scope, None).unwrap();
     assert!(subject.described_by_other());
@@ -637,7 +1187,8 @@ fn described_by_query_takes_the_first_query_bioseq_of_a_display_id() {
 }
 
 // The writer reads the other rows that the pre-pass kept (`OtherRows`, by query index, in the
-// queries' order): a query that has some reads its own, every other query none.
+// queries' order; `of_query`, which also reads `UnreadRows`): a query that has some reads its
+// own, every other query none.
 #[test]
 fn the_writer_reads_the_other_rows_kept_for_its_query() {
     let other_rows: OtherRows = vec![
@@ -645,19 +1196,19 @@ fn the_writer_reads_the_other_rows_kept_for_its_query() {
         (4, vec![(SeqKey::Row(2), false), (SeqKey::Row(7), true)]),
     ];
     for q in [0, 2, 3, 5, 9] {
-        assert!(other_rows_of(&other_rows, q).is_empty(), "query {q}");
+        assert!(of_query(&other_rows, q).is_empty(), "query {q}");
     }
-    assert_eq!(other_rows_of(&other_rows, 1), &[(SeqKey::Query, true)]);
+    assert_eq!(of_query(&other_rows, 1), &[(SeqKey::Query, true)]);
     assert_eq!(
-        other_rows_of(&other_rows, 4),
+        of_query(&other_rows, 4),
         &[(SeqKey::Row(2), false), (SeqKey::Row(7), true)]
     );
-    assert!(other_rows_of(&Vec::new(), 0).is_empty());
+    assert!(of_query::<(SeqKey, bool)>(&[], 0).is_empty());
 }
 
 /// The query rows of the other molecule than the subjects' or the section's rows' that the
 /// pre-pass keeps for a query (`validate_object_hits`) reach its section's writer
-/// (`other_rows_of`): the query-anchored report of a BLASTP archive whose Seq-align's query id
+/// (`of_query`): the query-anchored report of a BLASTP archive whose Seq-align's query id
 /// names a nucleotide query sequence, and of a BLASTN archive whose names a protein one, gives
 /// NCBI's bytes (the rows `l2q_bpng2_1` and `l2q_bnpg1_1` of tests/blast_formatter/cases.tsv, with
 /// LOSAT's version statement; NCBI BLAST+ 2.17.0).
@@ -706,7 +1257,7 @@ fn described_by_query_takes_the_title_of_the_whole_query_bioseq() {
         );
         let (value, count) = parse_query_bioseqs(&[seq]);
         let queries = query_entries_of(&value, count);
-        let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default());
+        let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
         let mut subject = kcd8_gi_subject();
         described_by_query(&mut subject, &scope, None).unwrap();
         assert_eq!(subject.description_protein(!protein), protein);
@@ -759,7 +1310,7 @@ fn a_subject_title_is_judged_only_where_the_report_shows_the_subject() {
     assert!(posts.is_empty(), "{posts:?}");
     let value = value.expect("a Bioseq");
     let subjects = [Bioseq::of(V::new(named::BIOSEQ, &value))];
-    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default());
+    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
     let mut sources = [SubjectSource::Bioseq(0)];
     let mut shown = |titled: bool| {
         let mut records = BioseqRecords::of(
@@ -872,11 +1423,13 @@ fn mask_check_refuses_only_masks_whose_rows_differ_from_the_query_ids() {
 /// rows' letters, and the query-anchored reports', without) whose subject row starts at 2^31 or
 /// ends at 2^32 - 2: its subject's ends are their true 1-based positions (from the high end on the
 /// minus strand), its frame is that of its first nucleotide in the subject's true length, and the
-/// subject's codons past 2^31 are read; the query's row keeps its positions. A TBLASTN Std-seg (a protein query) and a
-/// TBLASTX one (a nucleotide query of frame +1).
+/// subject's codons past 2^31 are read; the query's row keeps its positions. A TBLASTN Std-seg (a
+/// protein query) and a TBLASTX one (a nucleotide query of frame +1). Each passes the roundtrip of
+/// its edit script that `validate_object_hits` makes first (`HspCore::check_edit_script`: the
+/// segments rebuilt in the frame of the row's true length are its Dense-seg's), which refuses the
+/// same HSP in two segments whose subject rows leave a codon between them.
 #[test]
 fn translated_archive_hits_keep_subject_positions_past_int4() {
-    use crate::core::subject_pos::SubjectPos;
     use crate::report::serial::asn_input::Names;
     use crate::report::serial::asn_types::read_document;
     use crate::report::serial::asn_types::table::named;
@@ -923,6 +1476,7 @@ fn translated_archive_hits_keep_subject_positions_past_int4() {
                     subject_length,
                     title: b"",
                     translated: Some(translated),
+                    global: false,
                     table: None,
                 };
                 let letters = RowLetters {
@@ -930,20 +1484,32 @@ fn translated_archive_hits_keep_subject_positions_past_int4() {
                         letters: RowSource::Held(query_letters, 0),
                         size: query_letters.len() as u64,
                         protein: !tblastx,
+                        gap_letters: !tblastx,
                     },
                     subject: RowSequence {
                         letters: RowSource::Held(if minus { MINUS } else { CODONS }, s0),
                         size: s0 + 15,
                         protein: false,
+                        gap_letters: false,
                     },
                     codes: codes.display_for_widths(ds.widths),
                 };
                 let (first, last) = (s0 as usize + 1, s0 as usize + 15);
                 let subject_ends = if minus { (last, first) } else { (first, last) };
                 let case = format!("{translated:?} {s0} minus {minus}");
+                // Segments of 2 and 3 residues, the subject's of the first a codon above its own
+                // (minus) or the second's a codon past its own (plus).
+                let (s, width) = (s0 as SubjectPos, SubjectPos::from(ds.widths[0]));
+                let split = if minus {
+                    [0, s + 12, 2 * width, s]
+                } else {
+                    [0, s, 2 * width, s + 9]
+                };
+                let split = with_segments(&ds, &split, &[2, 3]);
+                assert_edit_script_refused(&read[0], &split, &context, &case);
                 for letters in [Some(&letters), None] {
                     let mut scratch = HspScratch::new();
-                    let hit = pairwise_hit(&read[0], &ds, 0, 0, &context, letters, &mut scratch)
+                    let hit = checked_pairwise_hit(&read[0], &ds, &context, letters, &mut scratch)
                         .unwrap_or_else(|stop| panic!("{case}: {stop:?}"));
                     assert_eq!((hit.hit.s_start, hit.hit.s_end), subject_ends, "{case}");
                     assert_eq!(
@@ -1154,4 +1720,285 @@ fn a_read_error_of_a_query_named_database_subject_keeps_the_reader_s_refusal() {
         );
         assert_eq!(got, other, "outfmt {outfmt}");
     }
+}
+
+// Item bf-nobioseq-shape of line RG-KB (agents nbs2-nbs3 of ad-RG-KB-80, 2026-12-23): NCBI's HSP
+// sorts and its query coverage read the ranges of a Seq-align as stored (`row_ranges`,
+// `GetSeqRange`); of a Std-seg, the least and greatest position of its intervals, not the ends
+// of the Dense-seg that it converts to, whose columns alone they read (`HspScratch::columns`).
+// The shapes of tests/blast_formatter/in/nbs_bx1.asn to nbs_bx4.asn, whose subject no Bioseq
+// holds, so that no rebuild of the row's segments refuses them.
+#[test]
+fn sorts_read_the_ranges_of_a_seq_align_as_stored() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::read_document;
+    use crate::report::serial::asn_types::table::named;
+    use crate::report::serial::asn_types::view::V;
+    use crate::report::serial::seqalign_read::read_set;
+    type Segs = [(Option<(u32, u32)>, Option<(u32, u32)>)];
+    let value = |text: &str| {
+        let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+        assert!(posts.is_empty(), "{posts:?}");
+        value.expect("a Seq-align")
+    };
+    let std_align = |strand: &str, segs: &Segs| {
+        let loc = |range: Option<(u32, u32)>, strand: &str, id: &str| match range {
+            Some((from, to)) => {
+                format!("int {{ from {from}, to {to}, {strand}id local str \"{id}\" }}")
+            }
+            None => format!("empty local str \"{id}\""),
+        };
+        let segs: Vec<String> = segs
+            .iter()
+            .map(|&(q, s)| {
+                format!(
+                    "{{ dim 2, loc {{ {}, {} }} }}",
+                    loc(q, strand, "q1"),
+                    loc(s, "", "s1")
+                )
+            })
+            .collect();
+        value(&format!(
+            "Seq-align ::= {{ type partial, dim 2, segs std {{ {} }} }}",
+            segs.join(", ")
+        ))
+    };
+    let jump: &Segs = &[
+        (Some((41, 91)), Some((758, 774))),
+        (None, Some((775, 776))),
+        (Some((2, 10)), Some((777, 779))),
+    ];
+    // (strand, segments, the rows' ranges, the Dense-seg's columns, whether the Dense-seg does
+    // not cover a row's intervals: `PairDenseg::truncated`)
+    let cases: [(&str, &Segs, [(usize, usize); 2], usize, bool); 6] = [
+        // A row of strand unknown (nbs_bx1) or plus (nbs_bx1p) whose segments descend with a
+        // jump: the ends of its Dense-seg's `AlnMap` (42 and 11) gave (33, 92) before.
+        ("strand unknown, ", jump, [(3, 92), (759, 780)], 22, false),
+        ("strand plus, ", jump, [(3, 92), (759, 780)], 22, false),
+        // A minus row whose segments ascend (nbs_bx2): (11, 42) before.
+        (
+            "strand minus, ",
+            &[
+                (Some((2, 10)), Some((758, 760))),
+                (None, Some((761, 762))),
+                (Some((41, 91)), Some((763, 779))),
+            ],
+            [(3, 92), (759, 780)],
+            22,
+            false,
+        ),
+        // A last segment with letters that faces a gap and whose 17 letters are not whole codons
+        // (nbs_bx3): its Dense-seg keeps 5 codons of them, (1, 96) before.
+        (
+            "strand plus, ",
+            &[(Some((0, 80)), Some((758, 784))), (Some((81, 97)), None)],
+            [(1, 98), (759, 785)],
+            32,
+            true,
+        ),
+        // The same of 15 letters, whole codons: the Dense-seg covers them.
+        (
+            "strand plus, ",
+            &[(Some((0, 80)), Some((758, 784))), (Some((81, 95)), None)],
+            [(1, 96), (759, 785)],
+            32,
+            false,
+        ),
+        // A protein row that descends with a jump (nbs_bx4): (1372, 1401) before.
+        (
+            "strand plus, ",
+            &[
+                (Some((2, 61)), Some((1400, 1419))),
+                (Some((62, 91)), Some((1362, 1371))),
+            ],
+            [(3, 92), (1363, 1420)],
+            30,
+            false,
+        ),
+    ];
+    let mut scratch = HspScratch::new();
+    for (strand, segs, ranges, columns, truncated) in cases {
+        let align = std_align(strand, segs);
+        let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
+        assert_eq!(row_ranges(&read[0], None), ranges, "{strand}{segs:?}");
+        let ds = read[0].dense_seg(false).expect("a Dense-seg");
+        // (The Dense-seg that a Std-seg converts to is not read for its ranges.)
+        assert_eq!(row_ranges(&read[0], Some(&ds)), ranges, "{strand}{segs:?}");
+        assert_eq!(scratch.columns(&ds), Ok(columns), "{strand}{segs:?}");
+        assert_eq!(ds.truncated, truncated, "{strand}{segs:?}");
+    }
+    // A Dense-seg's rows: from its first segment with letters to its last (a minus row from its
+    // last segment's start), as its `AlnMap`'s ends.
+    let align = value(
+        "Seq-align ::= { type partial, dim 2, segs denseg { dim 2, numseg 3, ids { local str \
+         \"q1\", local str \"s1\" }, starts { 0, 15, 5, -1, 7, 10 }, lens { 5, 2, 3 }, strands { \
+         plus, minus, plus, minus, plus, minus } } }",
+    );
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
+    assert_eq!(row_ranges(&read[0], None), [(1, 10), (11, 20)]);
+    let ds = read[0].dense_seg(false).expect("a Dense-seg");
+    assert_eq!(row_ranges(&read[0], Some(&ds)), [(1, 10), (11, 20)]);
+    assert!(!ds.truncated);
+}
+
+// Merge of origin/dev into item nbs of line RG-KB (agent nbs6 of ad-RG-KB-94, 2026-12-25), and
+// the query cover of review rvnbs4 F1 (agent fxnbs8): the rows of a Dense-seg of one segment of
+// length 0 at 0 stop at start + 0 - 1, the subject's at 2^64 - 1 (`seqalign_read::denseg_range`),
+// whose end plus 1 (`one_based`) wraps to 0 instead of overflowing, the query's at its `TSeqPos`
+// 2^32 - 1, plus 1 in `usize` (2^32 on 64-bit targets, 0 on wasm32). `HspScores::of_values` takes
+// the 1 off each end again, wrapping: the sorts read the lesser end of each row, 0, as NCBI's
+// sorts read the lesser of `GetSeqStart` and `GetSeqStop`, and the query cover NCBI's
+// `CRange<TSeqPos>(0, 2^32 - 1)`, whose `ToOpen` wraps to 0: empty, 0 letters (NCBI's Query
+// cover 0 %). Its columns wrap back to 0 (`alignment_length`), NCBI's `GetAlignmentLength`.
+#[test]
+fn a_dense_seg_row_of_length_0_at_0_reads_without_an_overflow() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::read_document;
+    use crate::report::serial::asn_types::table::named;
+    use crate::report::serial::asn_types::view::V;
+    use crate::report::serial::seqalign_read::read_set;
+    let text =
+        "Seq-align ::= { type partial, dim 2, segs denseg { dim 2, numseg 1, ids { local str \
+         \"q1\", local str \"s1\" }, starts { 0, 0 }, lens { 0 } } }";
+    let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+    assert!(posts.is_empty(), "{posts:?}");
+    let align = value.expect("a Seq-align");
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
+    let ds = read[0].dense_seg(false).expect("a Dense-seg");
+    assert_eq!(read[0].row_range_of(1, Some(&ds)).ok(), Some((0, u64::MAX)));
+    assert_eq!(one_based((0, u64::MAX)), (1, 0));
+    for ds in [None, Some(&ds)] {
+        let [query, subject] = row_ranges(&read[0], ds);
+        assert_eq!(subject, (1, 0));
+        // (The query row's end is its `TSeqPos` 2^32 - 1, plus 1 in `usize`.)
+        assert_eq!(query, (1, (u32::MAX as usize).wrapping_add(1)));
+    }
+    let values = sort_values(
+        &read,
+        &SortFailures::default(),
+        (crate::report::hit_sort::ReportSort::default(), false),
+    )
+    .expect("the sorts' values");
+    assert_eq!(values[0].length, 0);
+    let scores = values[0].scores();
+    assert_eq!(
+        (
+            scores.query_from,
+            scores.query_to_open,
+            scores.query_sort_start
+        ),
+        (0, 0, 0)
+    );
+    assert_eq!(scores.subject_sort_start, 0);
+    assert_eq!(crate::report::hit_sort::query_coverage(&[scores]), 0);
+}
+
+#[test]
+fn run_parsed_gives_another_text_of_a_no_bioseq_id_its_own_subject() {
+    // A source that no Bioseq holds (`lcl|nowhere`) whose run's first Seq-align id is another
+    // text of it (`lcl|NOWHERE`): the run's subject is that id's alone; the source's own text
+    // keeps the source's subject.
+    use crate::seqid::model::ObjectId;
+    let local = |text: &[u8]| ParsedSeqId::Local(ObjectId::Str(text.to_vec()));
+    let source = Arc::new(ParsedSubject::no_bioseq(local(b"nowhere")));
+    let shown = SourceShown {
+        title: Arc::from(&b""[..]),
+        parsed: Some(Arc::clone(&source)),
+        source: SourceTaxname::default(),
+        length: 0,
+        oid: None,
+    };
+    let own = run_parsed(&shown, &local(b"NOWHERE")).unwrap();
+    assert!(!Arc::ptr_eq(&own, &source));
+    assert!(own.scope_finds_none());
+    assert_eq!(own.alignment_id(), &local(b"NOWHERE"));
+    assert_eq!(own.skipped_id(), b"NOWHERE");
+    let same = run_parsed(&shown, &local(b"nowhere")).unwrap();
+    assert!(Arc::ptr_eq(&same, &source));
+    // A source without a parsed subject stays without one.
+    let unparsed = SourceShown {
+        parsed: None,
+        ..shown
+    };
+    assert!(run_parsed(&unparsed, &local(b"NOWHERE")).is_none());
+}
+
+#[test]
+fn runs_differ_finds_a_run_whose_first_id_is_another_than_its_subject_s() {
+    // A Bioseq (a `-subject` record or a query) with the ids `ref|NM_000001.1|` and
+    // `gb|AB000001.1|` is parsed as its best id, `gb|AB000001.1|`; a run whose first Seq-align id
+    // is `ref|NM_000001.1|` has NCBI's line in place of each alignment name `NM_000001`
+    // (showalign.cpp:1976-1981): the report holds the Seq-align ids. Row 6hd_la_b_0h.
+    use crate::blastinput::fasta_reader::believed::BelievedIds;
+    use crate::report::archive::bioseq::SeqLocStrand;
+    use std::sync::LazyLock;
+    fn text(accession: &[u8]) -> crate::seqid::model::TextseqId {
+        crate::seqid::model::TextseqId {
+            accession: Some(accession.to_vec()),
+            version: Some(1),
+            ..Default::default()
+        }
+    }
+    static NM: LazyLock<ParsedSeqId> = LazyLock::new(|| ParsedSeqId::Other(text(b"NM_000001")));
+    static AB: LazyLock<ParsedSeqId> = LazyLock::new(|| ParsedSeqId::Genbank(text(b"AB000001")));
+    let ids = BelievedIds::new(vec![NM.clone(), AB.clone()], SeqLocStrand::Unknown);
+    let record = Some(Arc::new(ParsedSubject::of_record(&ids, b"t")));
+    assert_eq!(
+        record.as_deref().map(ParsedSubject::alignment_id),
+        Some(&*AB)
+    );
+    let gi = Some(Arc::new(ParsedSubject::no_bioseq(ParsedSeqId::Gi(1))));
+    let mut plan = plan_of(vec![0, 1], vec![0, 1], 2, Vec::new());
+    // Each run's first id (`RUN_ID`, gi 1) is its subject's, or the subject has no parsed id.
+    assert!(!plan.runs_differ(&[gi.clone(), gi.clone()]));
+    assert!(!plan.runs_differ(&[gi.clone(), None]));
+    // The run 1 of the record found by its best id: the same text.
+    plan.run_ids[1] = &AB;
+    assert!(!plan.runs_differ(&[gi.clone(), record.clone()]));
+    // Found by its other id.
+    plan.run_ids[1] = &NM;
+    assert!(plan.runs_differ(&[gi, record]));
+}
+
+// Review r3 L3 of D64-x5 (line WQA, agent I-D64x5w2, 2026-12-23): `rows_unread` is true where a
+// row's read throws (a Bioseq whose data holds 400 of its 1,500 letters, read at 100..219: the
+// exception of NCBI's sequence vector, which the display's `catch` takes) and false where every
+// row reads, which its caller refuses (`letters_refusal`, the refusal's one owner); a row of no
+// Bioseq of the request is not read.
+#[test]
+fn rows_unread_is_false_where_every_row_reads() {
+    use crate::report::serial::seqalign::Strand;
+    let nucleotide = |id: &str, length: usize, held: usize| {
+        format!(
+            "seq {{ id {{ local str \"{id}\" }}, inst {{ repr raw, mol na, length {length}, \
+             seq-data iupacna \"{}\" }} }}",
+            "ACGT".repeat(held / 4)
+        )
+    };
+    let (value, count) =
+        parse_query_bioseqs(&[nucleotide("whole", 240, 240), nucleotide("cut", 1500, 400)]);
+    let queries = query_entries_of(&value, count);
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
+    let letters = LetterCache::new(PAIRWISE_FORMATS);
+    let pair = PairDenseg::new(&[100, 100], [120], [Strand::Plus, Strand::Plus], [1, 1]);
+    let denseg = Denseg::pair(
+        [SeqKey::Query, SeqKey::Subject(0)],
+        pair.stored_starts(),
+        pair.lens(),
+        pair.strands,
+        pair.widths,
+        pair.first_minus,
+    );
+    let mut buffers = MapBuffers::default();
+    let aln = AlnMap::new_in(&denseg, &mut buffers).expect("a two-row Dense-seg");
+    let unread = |keys: [Option<usize>; 2]| {
+        rows_unread(&letters, &aln, &scope, |row| {
+            keys[row].map(BioseqKey::Query)
+        })
+        .expect("no refusal")
+    };
+    assert!(!unread([Some(0), Some(0)]));
+    assert!(unread([Some(0), Some(1)]));
+    assert!(unread([Some(1), None]));
+    assert!(!unread([Some(0), None]));
 }

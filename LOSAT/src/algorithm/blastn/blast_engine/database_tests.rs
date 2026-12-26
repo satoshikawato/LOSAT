@@ -2,6 +2,7 @@ use super::*;
 use crate::algorithm::blastn::hsp::{BlastnHsp, BlastnHspList};
 #[cfg(unix)]
 use crate::cli::NativeError;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 /// No report as line RG item X7 sorts them (`reported_subjects`' `writers`).
 fn no_writers() -> crate::report::query_bioseq::FoundWriters<'static> {
@@ -11,6 +12,7 @@ fn no_writers() -> crate::report::query_bioseq::FoundWriters<'static> {
         search_reads: crate::report::query_bioseq::SearchReads::None,
         finds: crate::report::query_bioseq::WrittenFinds::All,
         alone: false,
+        split: false,
     }
 }
 
@@ -74,7 +76,8 @@ fn soft_ranges_are_the_complement_of_the_masks_in_stored_order() {
 // NCBI4na 14 before `SeqDB_ncbina8_to_blastna8`, on the whole sequence and on each slice of
 // the partial decode; the other letters (and the fences, the sentinel bytes) stay. Against a
 // model of the C loop per slice, for random sorted masks and slices, then on a5's s1 (masks
-// 1000-1100 and 2000-2024) through `traceback_listed` (whole) and the ranged decode.
+// 1000-1100 and 2000-2024) through `traceback_listed` (on the ranges of a span over the whole
+// sequence, and whole after a fence) and the ranged decode.
 #[test]
 fn hard_masked_letters_are_b_in_each_decoded_part() {
     let model = |letters: &[u8], masks: &[(u32, u32)], slices: &[(usize, usize)]| {
@@ -138,34 +141,61 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
     let whole = stored.nucleotide_blastna(0).unwrap();
     let masked =
         |position: usize| (1000..1100).contains(&position) || (2000..2024).contains(&position);
-    let found = crate::utils::threading::with_search_pool(1, "blastn", |pool| {
-        traceback_listed(
-            &database,
-            true,
-            Some(11),
-            pool,
-            false,
-            &[(0u32, ())],
-            &|| (),
-            &|_: &mut (), _: u32, subject: BlastnSubjectRef<'_>, _: &()| {
-                Some(subject.blastna.expect("the traceback's letters").to_vec())
-            },
-            &|_: &()| Vec::new(),
-            &|kept: &()| vec![*kept],
-            &|_: &()| 1,
-            false,
-        )
-    })
-    .unwrap();
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0].len(), length);
-    for (position, &code) in found[0].iter().enumerate() {
-        let want = if masked(position) {
-            10
-        } else {
-            whole[1 + position]
+    // The traceback's letters (EXPERIMENT LOSAT_X_BNTBRANGE: a sequence of at least
+    // `x_tb_range_min` bases that is not damaged is decoded in the ranges of its kept HSPs first;
+    // this one is shorter than the default 1 Mi, so its ranges run with `LOSAT_X_BNTBRANGEMIN=0`):
+    // on the ranges of a span over the whole sequence, and on the whole sequence decoded again
+    // after the traceback on the ranges of no span met a fence. `calls` counts the tracebacks on
+    // the whole sequence and on the ranges.
+    for fence in [false, true] {
+        let calls = [AtomicUsize::new(0), AtomicUsize::new(0)];
+        let found = crate::utils::threading::with_search_pool(1, "blastn", |pool| {
+            traceback_listed(
+                &database,
+                true,
+                Some(11),
+                pool,
+                false,
+                &[(0u32, ())],
+                &|| (),
+                &|_: &mut (), _: u32, subject: BlastnSubjectRef<'_>, _: &()| {
+                    calls[usize::from(subject.x_fenced.is_some())].fetch_add(1, Relaxed);
+                    if let (true, Some(fenced)) = (fence, subject.x_fenced) {
+                        fenced.store(true, std::sync::atomic::Ordering::Relaxed);
+                        return None;
+                    }
+                    Some(subject.blastna.expect("the traceback's letters").to_vec())
+                },
+                &|_: &()| if fence { Vec::new() } else { vec![(0, length)] },
+                &|kept: &()| vec![*kept],
+                &|_: &()| 1,
+                false,
+            )
+        })
+        .unwrap();
+        // The paths taken: the ranges (and the whole sequence after the fence), or below the
+        // minimum or with `LOSAT_X_BNTBRANGE=0` the whole sequence only.
+        let ranged = super::super::x_bn_tb_range() && length >= super::super::x_tb_range_min();
+        let want = match (ranged, fence) {
+            (true, false) => [0, 1],
+            (true, true) => [1, 1],
+            (false, _) => [1, 0],
         };
-        assert_eq!(code, want, "position {position}");
+        assert_eq!(
+            calls.each_ref().map(|c| c.load(Relaxed)),
+            want,
+            "fence {fence}"
+        );
+        assert_eq!(found.len(), 1, "fence {fence}");
+        assert_eq!(found[0].len(), length, "fence {fence}");
+        for (position, &code) in found[0].iter().enumerate() {
+            let want = if masked(position) {
+                10
+            } else {
+                whole[1 + position]
+            };
+            assert_eq!(code, want, "fence {fence}, position {position}");
+        }
     }
     // The ranged decode: slices across both masks and between them, fences kept.
     let ranges = [(900usize, 1050usize), (1080, 1500), (1990, 2010)];
@@ -224,7 +254,8 @@ fn a_masked_search_reads_each_sequence_s_masks() {
 }
 
 // DECISIONS 3 Q8 of line DBID: NCBI's choice of the Seq-ids of a database with parsed
-// Seq-ids depends on SEQ_ID_PREFER_ACCESSION_OVER_GI and SEQ_ID_AVOID_GI.
+// Seq-ids depends on SEQ_ID_PREFER_ACCESSION_OVER_GI and SEQ_ID_AVOID_GI. The refusal comes where
+// NCBI makes its formatter (`read_at_formatter`, line D35-E1): the opening reads no header.
 #[test]
 fn a_seq_id_variable_refuses_a_database_with_parsed_seqids_only() {
     let path = |name: &str| {
@@ -234,22 +265,42 @@ fn a_seq_id_variable_refuses_a_database_with_parsed_seqids_only() {
             .expect("fixture path is UTF-8")
             .to_string()
     };
+    let open_restricted = |name: &str, settings: &ApplicationSettings| {
+        BlastnDatabase::open_restricted(
+            name,
+            settings,
+            None,
+            None,
+            &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
+            crate::blastinput::app::Program::Blastn,
+            None,
+        )
+    };
     let settings = ApplicationSettings {
         seq_id_rank_variable: Some("SEQ_ID_PREFER_ACCESSION_OVER_GI"),
         ..ApplicationSettings::default()
     };
     let parsed = path("tests/db_search/ids/nucl_v5");
-    BlastnDatabase::open(&parsed, &ApplicationSettings::default())
-        .expect("a database with parsed Seq-ids opens");
-    let Err(error) = BlastnDatabase::open(&parsed, &settings) else {
-        panic!("a database with parsed Seq-ids opened with SEQ_ID_PREFER_ACCESSION_OVER_GI")
+    assert!(
+        BlastnDatabase::open(&parsed, &ApplicationSettings::default())
+            .expect("a database with parsed Seq-ids opens")
+            .parsed_seqids()
+    );
+    let database = open_restricted(&parsed, &settings)
+        .expect("the opening of a database with parsed Seq-ids reads no header");
+    let Err(error) = database.read_at_formatter() else {
+        panic!("a database with parsed Seq-ids was read with SEQ_ID_PREFER_ACCESSION_OVER_GI")
     };
     assert_eq!(
         format!("{error:#}"),
         "the environment variable SEQ_ID_PREFER_ACCESSION_OVER_GI, which changes the Seq-ids that NCBI BLAST+ chooses for a database with parsed Seq-ids, is not supported by LOSAT's BLASTN"
     );
-    BlastnDatabase::open(path("tests/seqdb/db/nucl_v4"), &settings)
+    let unparsed = open_restricted(&path("tests/seqdb/db/nucl_v4"), &settings)
         .expect("a database without parsed Seq-ids opens with SEQ_ID_PREFER_ACCESSION_OVER_GI");
+    unparsed
+        .read_at_formatter()
+        .expect("a database without parsed Seq-ids is read with SEQ_ID_PREFER_ACCESSION_OVER_GI");
+    assert!(!unparsed.parsed_seqids());
 }
 
 /// LOSAT/tests/seqdb/expected/nucl_mv.entries.tsv (blastdbcmd): the lengths, letters and
@@ -782,8 +833,8 @@ fn blocks_give_every_sequence_once_and_merge_in_ordinal_order() {
 }
 
 // blast_traceback.c:819-828 and 1567-1573: the traceback reads each listed sequence
-// again by ordinal id, in BLASTNA with its ambiguity codes; the results come in the
-// order of the listed ordinal ids at every thread count.
+// again by ordinal id, in BLASTNA with its ambiguity codes (on its ranges and whole after a
+// fence); the results come in the order of the listed ordinal ids at every thread count.
 #[test]
 #[cfg_attr(
     not(feature = "parallel"),
@@ -794,7 +845,17 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
     let entries = entries();
     // n02, n06 (every ambiguity code), n08 (all N), n12 (ambiguity at both ends).
     let listed: Vec<(u32, u32)> = vec![(1, 10), (5, 50), (7, 70), (11, 110)];
-    for threads in [1usize, 2, 4] {
+    // EXPERIMENT LOSAT_X_BNTBRANGE (a sequence of at least `x_tb_range_min` bases that is not
+    // damaged is decoded in the ranges of its kept HSPs first; these are shorter than the default
+    // 1 Mi, so their ranges run with `LOSAT_X_BNTBRANGEMIN=0`): on the ranges of a span over the
+    // whole sequence, and on the whole sequence decoded again after the traceback on the ranges of
+    // no span met a fence. `calls` counts the tracebacks on whole sequences and on ranges.
+    let span = |kept: &u32| vec![(0, entries[(*kept / 10) as usize].1.len())];
+    for (threads, fence) in [1usize, 2, 4]
+        .into_iter()
+        .flat_map(|t| [(t, false), (t, true)])
+    {
+        let calls = [AtomicUsize::new(0), AtomicUsize::new(0)];
         let found = crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
             traceback_listed(
                 &database,
@@ -806,6 +867,11 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
                 &|| (),
                 &|_: &mut (), ordinal: u32, subject: BlastnSubjectRef<'_>, kept: &u32| {
                     assert_eq!(*kept, ordinal * 10);
+                    calls[usize::from(subject.x_fenced.is_some())].fetch_add(1, Relaxed);
+                    if let (true, Some(fenced)) = (fence, subject.x_fenced) {
+                        fenced.store(true, std::sync::atomic::Ordering::Relaxed);
+                        return None;
+                    }
                     let blastna = subject.blastna.expect("the traceback's letters");
                     assert_eq!(blastna.len(), subject.length);
                     assert_eq!(subject.packed.len(), subject.length / 4 + 1);
@@ -815,7 +881,7 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
                         .collect();
                     (ordinal != 7).then_some((ordinal, letters))
                 },
-                &|_: &u32| Vec::new(),
+                &|kept: &u32| if fence { Vec::new() } else { span(kept) },
                 &|kept: &u32| vec![*kept],
                 &|kept: &u32| *kept as usize,
                 true,
@@ -826,7 +892,26 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
             .iter()
             .map(|&ordinal| (ordinal, entries[ordinal as usize].1.clone()))
             .collect();
-        assert_eq!(found, expected, "{threads} threads");
+        assert_eq!(found, expected, "{threads} threads, fence {fence}");
+        // None of the four is damaged: each of at least the minimum takes the ranges (and the
+        // whole sequence after the fence), a shorter one or each with `LOSAT_X_BNTBRANGE=0` the
+        // whole sequence only.
+        let n = listed.len();
+        let ranged = if super::super::x_bn_tb_range() {
+            let min = super::super::x_tb_range_min();
+            listed
+                .iter()
+                .filter(|&&(ordinal, _)| entries[ordinal as usize].1.len() >= min)
+                .count()
+        } else {
+            0
+        };
+        let want = [n - ranged + if fence { ranged } else { 0 }, ranged];
+        assert_eq!(
+            calls.each_ref().map(|c| c.load(Relaxed)),
+            want,
+            "{threads} threads, fence {fence}"
+        );
     }
 }
 
@@ -1400,7 +1485,7 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Bl
     let taxdb = taxdb.map(|variant| tests.join("seqdb/taxdb").join(variant));
     let search = SearchPath::new(cwd, taxdb.as_deref().map(std::path::Path::as_os_str), None);
     let path = tests.join("db_search").join(name);
-    let mut db = SeqDb::open_in(
+    let db = SeqDb::open_in(
         path.to_str().unwrap().as_bytes(),
         SeqType::Nucleotide,
         &search,
@@ -1410,16 +1495,11 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Bl
         .unwrap();
     let parsed_seqids = db.has_parsed_seqids().unwrap();
     BlastnDatabase {
-        metadata: SubjectMetadata {
-            db_len_total: db.total_length() as i64,
-            db_num_seqs: db.num_seqs() as i32,
-        },
-        statistics: db.statistics().unwrap(),
+        formatter_reads: shared::FormatterReads::filled(parsed_seqids, db.statistics().unwrap()),
         db,
         name: name.as_bytes().to_vec(),
         taxdb: shared::TaxdbRun::default(),
         written_batch: Default::default(),
-        parsed_seqids,
         program: "BLASTN",
         mt_threads: 1,
         overruns: Default::default(),

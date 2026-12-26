@@ -94,20 +94,19 @@ fn no_item_is_searched_before_every_thread_has_started_its_loop() {
     use std::sync::Arc;
     use std::time::Duration;
     let pool = pool(4);
-    let busy = Arc::new(AtomicBool::new(false));
+    let busy = Arc::new(Signal::<bool>::default());
     let release = Arc::new(AtomicBool::new(false));
     {
         let (busy, release) = (Arc::clone(&busy), Arc::clone(&release));
         pool.spawn(move || {
-            busy.store(true, Ordering::SeqCst);
+            busy.update(|busy| *busy = true);
             while !release.load(Ordering::SeqCst) {
                 std::hint::spin_loop();
             }
         });
     }
-    while !busy.load(Ordering::SeqCst) {
-        std::thread::yield_now();
-    }
+    busy.wait_until(|&busy| busy);
+    assert!(!busy.gave_up(), "no thread of the pool took the busy job");
     let releaser = {
         let release = Arc::clone(&release);
         std::thread::spawn(move || {

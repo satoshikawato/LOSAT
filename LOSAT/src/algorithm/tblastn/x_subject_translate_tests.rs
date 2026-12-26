@@ -80,6 +80,8 @@ fn reference_plan(
             mask_lowercase,
         )
     })?;
+    assert_eq!(buffers.units.capacity(), buffers.units.len());
+    assert_eq!(buffers.ranges.capacity(), buffers.ranges.len());
     Ok(Arc::new(XSubjectPlan {
         frames: laid_out,
         buffers,
@@ -786,6 +788,7 @@ fn x_buffers_of_a_dropped_plan_make_the_next_plan_for_one_use() {
         assert_eq!(x_plan_difference(&kept, &reference), None, "{length} bases");
         let kept = kept.unwrap();
         let XPlanBuffers {
+            touched: _,
             residues,
             units,
             ranges,
@@ -814,16 +817,52 @@ fn x_buffers_of_a_dropped_plan_make_the_next_plan_for_one_use() {
             before.max(XFrames::of(length).residue_bytes())
         );
     }
-    // A plan longer than the bound leaves nothing: the thread's set stays as it was.
+}
+
+// No NCBI counterpart: test of the bounds of the buffers' capacity; it does not change any value
+// NCBI computes.
+// What a thread keeps between two plans for one use: the buffers of the longest plan that is made
+// with residues (dev kept frames of 256 KiB, a subject of 786 kb), not those of a longer one, not
+// lists above the bound, and not a long subject's through a short one. A plan a search keeps has
+// its own size, also where its residues are mapped.
+#[test]
+fn c5_the_kept_buffers_are_bounded_and_follow_the_next_plan() {
+    let bytes = |length| XFrames::of(length).residue_bytes();
+    // The plan of a subject of `length` bases made and dropped: where its residues were, and the
+    // most bytes that buffer has held.
+    let next = |length| {
+        let buffers = x_plan_buffers(true, bytes(length));
+        assert_eq!(buffers.residues.len(), bytes(length));
+        assert_eq!(x_kept_residues(), 0, "the thread's one set is in use");
+        let held = (buffers.residues.as_ptr(), buffers.touched);
+        x_drop_buffers(buffers, true);
+        assert!(x_kept_residues() >= held.1);
+        held
+    };
+    let longest = 3 * (X_MAPPED_FRAME - 2) - 1;
+    assert!(!x_units_translate(longest) && bytes(longest) < X_KEPT_BYTES);
+    let first = next(longest);
+    assert_eq!(first.1, bytes(longest));
+    assert_eq!(next(longest), first);
+    assert_eq!(next(longest / 2 + 1), first, "half of the kept bytes");
+    assert_eq!(next(longest / 3).1, bytes(longest / 3), "a third of them");
+    let short = next(300_000);
+    assert_eq!(short.1, bytes(300_000));
+    assert_eq!(next(300), short, "within X_KEPT_ANYWAY");
+    // Beyond the bounds: residues, then lists.
     let before = x_kept_residues();
-    x_drop_buffers(
-        XPlanBuffers {
-            residues: Vec::with_capacity(X_KEPT_RESIDUES + 1),
-            ..XPlanBuffers::EMPTY
-        },
-        true,
-    );
+    x_drop_buffers(x_plan_buffers(false, X_KEPT_BYTES), true);
     assert_eq!(x_kept_residues(), before);
+    let mut listed = x_plan_buffers(true, bytes(300));
+    listed.ranges.reserve_exact(X_KEPT_ANYWAY / 8 + 1);
+    x_drop_buffers(listed, true);
+    assert_eq!(x_kept_residues(), 0);
+    for length in [300, 500_000, 600_000, longest] {
+        let own_size = x_plan_buffers(false, bytes(length));
+        assert_eq!(own_size.residues.capacity(), bytes(length));
+        x_drop_buffers(own_size, false);
+        assert_eq!(x_kept_residues(), 0, "a kept plan's buffers are freed");
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:584-596 (see

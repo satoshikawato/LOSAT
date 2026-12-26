@@ -22,7 +22,9 @@ fn x_with_units(
         residues: plan.buffers.residues.clone(),
         ..XPlanBuffers::EMPTY
     };
-    buffers.set_units(calls.iter().copied());
+    for &(frame, chunk, ranges) in calls {
+        buffers.push_unit(frame, chunk, ranges);
+    }
     std::sync::Arc::new(XSubjectPlan {
         frames: XFrames::of(plan.frames[0].orig_len),
         buffers,
@@ -2115,6 +2117,7 @@ fn c5_ring_plans_equal_the_plans_without_a_store_with_four_batches_side_by_side(
                         let slot = page.slot(oid, 1, false).unwrap();
                         if page.keeps(slot, letters[oid].len()) {
                             let XPlanBuffers {
+                                touched: _,
                                 residues,
                                 units,
                                 ranges,

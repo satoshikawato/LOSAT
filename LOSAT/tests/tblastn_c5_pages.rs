@@ -61,8 +61,8 @@ fn pieces(count: usize, bases: usize, step: usize) -> Vec<u8> {
     fasta
 }
 
-/// `fasta` as the file `<label>.fna` and as the nucleotide database `label` in `dir`.
-fn database(dir: &Path, label: &str, fasta: &[u8]) -> (PathBuf, PathBuf) {
+/// `fasta` as the nucleotide database `label` in `dir`.
+fn database(dir: &Path, label: &str, fasta: &[u8]) -> PathBuf {
     let input = dir.join(format!("{label}.fna"));
     std::fs::write(&input, fasta).unwrap();
     let name = dir.join(label);
@@ -79,7 +79,7 @@ fn database(dir: &Path, label: &str, fasta: &[u8]) -> (PathBuf, PathBuf) {
         "makeblastdb: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    (input, name)
+    name
 }
 
 /// One TBLASTN run of PemoMJNVA (`-outfmt 6`) against `-db` or `-subject` `target` with the
@@ -162,51 +162,58 @@ fn reach_dir(dir: &Path, label: &str) -> (PathBuf, String) {
 // `LOSAT_X_TBNKEEPFEW=0` at 16 threads the four batches are searched one after another with the
 // plans kept between them, so a later batch finds the first pages gone and makes their plans again.
 #[test]
-fn reports_with_evicted_plans_are_the_one_thread_report() {
+fn reports_with_evicted_plans_of_a_database_are_the_one_thread_report() {
     let dir = temp_dir("db");
-    let (fasta, db) = database(&dir, "pieces", &pieces(SHORT_PIECES, 120, 28));
-    for target in [("-db", db.as_path()), ("-subject", fasta.as_path())] {
-        let expected = tblastn(&dir, target, 1, &[]);
-        assert!(
-            !expected.is_empty(),
-            "{target:?}: the search must report hits"
-        );
-        let (reach, reach_text) = reach_dir(&dir, target.0);
-        let report = tblastn(&dir, target, 4, &[("LOSAT_X_REACH", &reach_text)]);
-        assert_eq!(report, expected, "{target:?}: 4 threads");
-        assert!(
-            reached(&reach, "LOSAT_X_TBNSSIDE"),
-            "{target:?}: the store was reached"
-        );
-        assert!(
-            reached(&reach, "LOSAT_X_TBNPAGES"),
-            "{target:?}: the ring was reached"
-        );
-        let report = tblastn(&dir, target, 4, &[("LOSAT_X_TBNPAGES", "0")]);
-        assert_eq!(
-            report, expected,
-            "{target:?}: LOSAT_X_TBNPAGES=0, 4 threads"
-        );
-        if target.0 == "-db" {
-            assert_eq!(tblastn(&dir, target, 2, &[]), expected, "2 threads");
-            let variables = [
-                ("LOSAT_X_TBNKEEPFEW", "0"),
-                ("LOSAT_X_STATS", "1"),
-                ("LOSAT_X_TBNPAGES", "0"),
-            ];
-            let (report, ring) = run_tblastn(&dir, target, 16, &variables[..2]);
-            assert_eq!(report, expected, "LOSAT_X_TBNKEEPFEW=0, 16 threads");
-            let (report, whole) = run_tblastn(&dir, target, 16, &variables);
-            assert_eq!(report, expected, "the whole store, 16 threads");
-            assert_eq!(plans_made(&whole), SHORT_PIECES as u64, "the whole store");
-            let made = plans_made(&ring);
-            assert!(
-                made > SHORT_PIECES as u64,
-                "the ring evicts pages: {made} plans made"
-            );
-        }
-    }
+    let db = database(&dir, "pieces", &pieces(SHORT_PIECES, 120, 28));
+    let target = ("-db", db.as_path());
+    let expected = evicted_plans_report(&dir, target);
+    assert_eq!(tblastn(&dir, target, 2, &[]), expected, "2 threads");
+    let variables = [
+        ("LOSAT_X_TBNKEEPFEW", "0"),
+        ("LOSAT_X_STATS", "1"),
+        ("LOSAT_X_TBNPAGES", "0"),
+    ];
+    let (report, ring) = run_tblastn(&dir, target, 16, &variables[..2]);
+    assert_eq!(report, expected, "LOSAT_X_TBNKEEPFEW=0, 16 threads");
+    let (report, whole) = run_tblastn(&dir, target, 16, &variables);
+    assert_eq!(report, expected, "the whole store, 16 threads");
+    assert_eq!(plans_made(&whole), SHORT_PIECES as u64, "the whole store");
+    let made = plans_made(&ring);
+    assert!(
+        made > SHORT_PIECES as u64,
+        "the ring evicts pages: {made} plans made"
+    );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775 (above). The same
+// subjects as `-subject`.
+#[test]
+fn reports_with_evicted_plans_of_a_subject_file_are_the_one_thread_report() {
+    let dir = temp_dir("subject");
+    let fasta = dir.join("pieces.fna");
+    std::fs::write(&fasta, pieces(SHORT_PIECES, 120, 28)).unwrap();
+    evicted_plans_report(&dir, ("-subject", &fasta));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The one-thread report of `target`, after the checks that a run at 4 threads uses the ring and
+/// that it and the run with `LOSAT_X_TBNPAGES=0` give the same report.
+fn evicted_plans_report(dir: &Path, target: (&str, &Path)) -> Vec<u8> {
+    let expected = tblastn(dir, target, 1, &[]);
+    assert!(!expected.is_empty(), "the search must report hits");
+    let (reach, reach_text) = reach_dir(dir, "ring");
+    let report = tblastn(dir, target, 4, &[("LOSAT_X_REACH", &reach_text)]);
+    assert_eq!(report, expected, "{target:?}: 4 threads");
+    for name in ["LOSAT_X_TBNSSIDE", "LOSAT_X_TBNPAGES"] {
+        assert!(reached(&reach, name), "{target:?}: {name} was reached");
+    }
+    let report = tblastn(dir, target, 4, &[("LOSAT_X_TBNPAGES", "0")]);
+    assert_eq!(
+        report, expected,
+        "{target:?}: LOSAT_X_TBNPAGES=0, 4 threads"
+    );
+    expected
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775 (above). Fewer pages
@@ -214,7 +221,7 @@ fn reports_with_evicted_plans_are_the_one_thread_report() {
 #[test]
 fn reports_with_the_kept_plans_of_300_subjects_are_the_one_thread_report() {
     let dir = temp_dir("few");
-    let (_, db) = database(&dir, "pieces", &pieces(300, 600, 400));
+    let db = database(&dir, "pieces", &pieces(300, 600, 400));
     let target = ("-db", db.as_path());
     let expected = tblastn(&dir, target, 1, &[]);
     assert!(!expected.is_empty(), "the search must report hits");
@@ -239,7 +246,7 @@ fn a_long_sequence_with_600_short_ones_is_translated_once_per_search() {
         fasta.push(b'\n');
     }
     fasta.extend_from_slice(&pieces(600, 600, 400));
-    let (_, db) = database(&dir, "genome", &fasta);
+    let db = database(&dir, "genome", &fasta);
     let target = ("-db", db.as_path());
     let expected = tblastn(&dir, target, 1, &[]);
     assert!(!expected.is_empty(), "the search must report hits");

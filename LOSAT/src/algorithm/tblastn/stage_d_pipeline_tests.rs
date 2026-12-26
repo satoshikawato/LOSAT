@@ -3708,7 +3708,7 @@ fn a_panicking_redo_match_propagates_and_the_pool_stays_usable() {
 // search stands for what the thread keeps: after the flow it is gone (kept with `=0`), after the
 // serial loop the thread keeps frames whatever the switch says. 40 subjects of 300 bases: a chunk
 // of the flow at two threads may hold 376 bases (one subject), so no subject runs its units on
-// the pool and each plan gives its frames back on the thread that made it.
+// the pool and each plan gives its buffers back on the thread that made it.
 #[test]
 fn the_flow_frees_what_its_loop_kept_and_the_serial_loop_keeps_it() {
     use crate::algorithm::tblastn::search_seed::XPlanBuffers;

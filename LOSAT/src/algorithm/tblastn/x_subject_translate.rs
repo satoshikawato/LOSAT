@@ -320,12 +320,13 @@ pub(super) fn x_plan_fields_difference(
     tables: &XSubjectPlan,
     reference: &XSubjectPlan,
 ) -> Option<String> {
-    // Every field by name, so that a field added to a plan has to be compared here. `own` says only
-    // where the buffers go.
+    // Every field by name, so that a field added to a plan has to be compared here. `own` and
+    // `touched` say only where the buffers go.
     let XSubjectPlan {
         frames,
         buffers:
             XPlanBuffers {
+                touched: _,
                 residues,
                 units,
                 ranges,
@@ -399,9 +400,16 @@ fn x_frame_capacity(length: usize) -> usize {
 // the subject. No NCBI counterpart for the reuse (graduated 2026-10-27; the switch was
 // `LOSAT_X_TBNFRAMEREUSE`): a thread gives the buffers of a dropped plan made for one use to its
 // next such plan. The values written are the same.
-/// The most residue bytes a thread keeps for its next plan (a subject of 786 kb; with glibc
-/// residues of `X_MAPPED_FRAME` bytes or more have a larger capacity and are not kept).
-const X_KEPT_RESIDUES: usize = 1536 << 10;
+/// A thread keeps residues of fewer bytes for its next plan: those of every packed subject whose
+/// plan for one use has residues (`x_units_translate`). Longer ones (a search that keeps the plan,
+/// or a subject read by its letters) are, while a `-db` stream is open, idle buffers of
+/// `utils::x_mapped::X_BYTES` before and after.
+const X_KEPT_BYTES: usize = 6 * X_MAPPED_FRAME;
+
+/// A thread's kept buffers of more bytes than this are freed when they are more than twice those
+/// of the next plan, so that a thread done with the long subjects of a database does not hold
+/// their pages through the short ones; lists of more bytes (many masks) are not kept.
+const X_KEPT_ANYWAY: usize = 1536 << 10;
 
 thread_local! {
     /// The buffers this thread keeps between the subject plans it makes for one use.
@@ -412,7 +420,7 @@ thread_local! {
 /// Frees the buffers this thread keeps for its next plan, at the end of its loop over the chunks
 /// of the subject flow (`x_oid_flow::x_loop_free`, LOSAT_X_TBNLOOPFREE).
 #[cfg(feature = "parallel")]
-pub(super) fn x_free_kept_frames() {
+pub(super) fn x_free_kept_buffers() {
     drop(X_KEPT_BUFFERS.try_with(std::cell::Cell::take));
 }
 
@@ -427,43 +435,49 @@ pub(super) fn x_kept_residues() -> usize {
 
 /// The buffers of a plan of `length` residue bytes, which the caller writes, every one of them. A
 /// plan for one use (`own`) takes those this thread kept, their bytes not cleared; a plan a
-/// search keeps has new ones of its own size. Residues of `X_MAPPED_FRAME` bytes or more are,
-/// while a `-db` stream is open, an idle buffer of `utils::x_mapped::X_BYTES` that touched at most
-/// twice their bytes, if it holds one (its pages resident). Where the buffer is too small, a new
-/// one of `x_frame_capacity`.
+/// search keeps has new ones of its own size.
 fn x_plan_buffers(own: bool, length: usize) -> XPlanBuffers {
     let mut buffers = if own {
         X_KEPT_BUFFERS.take()
     } else {
         XPlanBuffers::EMPTY
     };
-    let residues = &mut buffers.residues;
-    if length >= X_MAPPED_FRAME && x_frames_pooled() {
-        *residues = crate::utils::x_mapped::X_BYTES
-            .x_take_near(length)
-            .unwrap_or_default();
+    if buffers.touched + buffers.list_bytes() > X_KEPT_ANYWAY.max(2 * length) {
+        buffers = XPlanBuffers::EMPTY;
     }
+    if length >= X_KEPT_BYTES && x_frames_pooled() {
+        if let Some(idle) = crate::utils::x_mapped::X_BYTES.x_take_near(length) {
+            buffers.residues = idle;
+        }
+    }
+    let residues = &mut buffers.residues;
     if residues.capacity() < length {
         // Freed first: none of its bytes is read again.
         *residues = Vec::new();
         *residues = Vec::with_capacity(x_frame_capacity(length));
+        if !own && length < X_KEPT_BYTES {
+            // A search keeps up to `KEEP_LIMIT` of such plans. glibc shrinks a mapped block where
+            // it is (`mremap`), so it stays a mapping of its own and takes address space for its
+            // bytes only.
+            residues.shrink_to(length);
+        }
+        buffers.touched = 0;
     }
     residues.resize(length, 0);
+    buffers.touched = buffers.touched.max(length);
     buffers
 }
 
 /// Takes the buffers of a dropped plan: those of a plan for one use (`own`) stay with this thread
-/// for its next `x_plan_buffers` when their residues are within `X_KEPT_RESIDUES`. While a `-db`
-/// stream is open, residues of a capacity of `X_MAPPED_FRAME` bytes or more go to
-/// `utils::x_mapped::X_BYTES` (which frees the idle buffers beyond its bound). The rest is freed.
+/// for its next `x_plan_buffers` within `X_KEPT_BYTES` and `X_KEPT_ANYWAY`. While a `-db` stream is
+/// open, residues of `X_KEPT_BYTES` or more go to `utils::x_mapped::X_BYTES` (which frees the idle
+/// buffers beyond its bound). The rest is freed.
 pub(super) fn x_drop_buffers(mut buffers: XPlanBuffers, own: bool) {
-    let keep = own && buffers.residues.capacity() <= X_KEPT_RESIDUES;
-    if buffers.residues.capacity() >= X_MAPPED_FRAME && x_frames_pooled() {
-        crate::utils::x_mapped::X_BYTES.give(&mut buffers.residues);
-    }
-    if keep {
+    if own && buffers.touched < X_KEPT_BYTES && buffers.list_bytes() <= X_KEPT_ANYWAY {
         // A thread that is ending keeps nothing.
         let _ = X_KEPT_BUFFERS.try_with(|kept| kept.set(buffers));
+    } else if buffers.touched >= X_KEPT_BYTES && x_frames_pooled() {
+        crate::utils::x_mapped::X_BYTES.give(&mut buffers.residues);
     }
 }
 
@@ -904,8 +918,8 @@ fn x_units_on() -> bool {
 }
 
 // No NCBI counterpart for the rule: NCBI translates the six frames of every subject into one
-// buffer (blast_engine.c:772-775). A frame of `X_MAPPED_FRAME` bytes or more is mapped when it is
-// made and unmapped when its plan is dropped (`x_frame_capacity`); on a genome database that is
+// buffer (blast_engine.c:772-775). Made for one use, that buffer is mapped and unmapped for each
+// chromosome (`x_frame_capacity`, above `X_KEPT_BYTES`); on a genome database that is
 // six fresh frames of up to 83 MB per chromosome, made by one thread before the units of the
 // chromosome start, and their pages are faulted in and returned again (human genome, one protein,
 // 16 threads: 5.2 GiB at most, most of it the frames of the chromosomes searched at the same
@@ -914,8 +928,8 @@ fn x_units_on() -> bool {
 /// made for its use alone (a search that keeps no plan of it: no `XSubjectSide`, or one whose
 /// limit of kept plans refuses it, `XSubjectSide::keeps`) is made
 /// without residues (`x_packed_lean_plan`): with the switch, when its first frame has
-/// `X_MAPPED_FRAME` bytes or more (the frames that are mapped on Linux with glibc; the rule is the
-/// same everywhere).
+/// `X_MAPPED_FRAME` bytes or more (a thread keeps the buffers of the shorter ones between plans,
+/// `X_KEPT_BYTES`; the rule is the same everywhere).
 pub(super) fn x_units_translate(length: usize) -> bool {
     x_units_on() && length / 3 + 2 >= X_MAPPED_FRAME
 }

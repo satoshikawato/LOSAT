@@ -1458,10 +1458,11 @@ Rebuilding less:
   stays advisory: no reader waits for another.
   The plan (`XSubjectPlan`) has one form in every tblastn search, with the switch and with `=0`: its
   six frames lie one after another in one buffer, as in NCBI's `BLAST_GetAllTranslations`, beside one
-  list of units and one of ranges. A plan a search keeps has buffers of exactly its size, and
-  dropping it frees them (residues of 1 MiB or more are mapped, or in a `-db` search an idle buffer of
-  `utils::x_mapped::X_BYTES` that touched at most twice their bytes); a plan made for one use has its
-  thread's kept buffers (`TBNFRAMEREUSE`).
+  list of units and one of ranges. A plan a search keeps has buffers of exactly its size, residues of
+  1 MiB or more in a mapping of their own (glibc), and dropping it frees them; a plan made for one use
+  has its thread's kept buffers (`TBNFRAMEREUSE`). Residues of 6 MiB or more (a subject of 3.1 Mb) have
+  a mapping that is longer than they are, and in a `-db` search an idle buffer of
+  `utils::x_mapped::X_BYTES` that touched at most twice their bytes, as the frames of 1 MiB had before.
   Byte identity: every plan is built from the subject in the same way with or without the ring, and
   every residue and both sentinels of each frame are written before the plan is read (lib tests
   `x_buffers_of_a_dropped_plan_make_the_next_plan_for_one_use`,
@@ -6307,8 +6308,10 @@ Scheduling (each value computed by one thread with the original function; order 
 - TBNFRAMEREUSE (graduated 2026-10-27, in the set since 2026-10-22 (#340), added 2026-10-19 with `TBNKEEPFEW`; no
   variable; always on; `tblastn/x_subject_translate.rs` `x_plan_buffers`, `x_drop_buffers`) tblastn (speed): a subject plan made for one use (one the search does
   not keep) gives its buffers (the residues of its six frames, its units and their ranges) when it is dropped to the next
-  such plan of its thread, which writes every residue without clearing them first. A thread keeps one set, of at most
-  1.5 MiB of residues (residues of 1 MiB or more are mapped with glibc and are not kept). Before, every plan allocated and
+  such plan of its thread, which writes every residue without clearing them first. A thread keeps one set, of less
+  than 6 MiB of residues (every plan for one use that has residues, `TBNUNITXLATE`; 1.5 MiB in frames of at most
+  256 KiB until the plan became one buffer, #2374) and at most 1.5 MiB of lists; a set of more than 1.5 MiB is freed
+  when it is more than twice the next plan. Before, every plan allocated and
   zero-filled six new frames: with `TBNKEEPFEW` a search of many subjects makes a plan per subject
   and query batch, and the allocations and zero fills were the 0.2-0.4 % that `TBNKEEPFEW` alone
   lost at one thread and side by side. The unit test `x_buffers_of_a_dropped_plan_make_the_next_plan_for_one_use` checks that
@@ -7328,8 +7331,8 @@ Scheduling (each value computed by one thread with the original function; order 
   genome with `hsap_b4.faa` (4 batches) at 32 threads 4,743 -> 4,751 MiB (-40 per round, 5 of 8: no change beyond the
   rounds' spread of -227 to +227); time x0.991 / 0.999 / 0.999 / 0.998 (dev against itself x0.995 / 1.001), minor
   faults +5 % on the 4-batch human search (its buffers made once per batch). The units' codons count in
-  `[X_STATS] TBNXLATESIMD`. Subjects with shorter frames keep the frames of their plans (those of 256 KiB or less reused
-  by `TBNFRAMEREUSE`). With `LOSAT_X_STATS=1` `[X_STATS] TBNUNITXLATE plans= units= residues= buffers= freed=`
+  `[X_STATS] TBNXLATESIMD`. Subjects with shorter frames keep the residues of their plans (reused by
+  `TBNFRAMEREUSE`). With `LOSAT_X_STATS=1` `[X_STATS] TBNUNITXLATE plans= units= residues= buffers= freed=`
   counts the plans without residues, the units' residues, and the buffers made and freed (every buffer made is
   freed at the end of its batch's preliminary stage). Measured 2026-10-23/24 on the workstation (physical cores
   of node 1 with their HT siblings idle, `--membind=1`, cores warmed 3 s before each run, pairs with the order
@@ -8696,7 +8699,7 @@ Scheduling (each value computed by one thread with the original function; order 
   thread that asks for it while another thread reads it waits for that read. With more than one thread it is read
   into a buffer that glibc maps (taken from `utils::x_mapped::X_BYTES` when it holds one) and its store is that
   buffer cut to the 2-bit data; at one thread it is read into the heap. While a
-  stream is open, the residues (1 MiB or more) of a dropped subject plan go to `X_BYTES` (idle bound
+  stream is open, the residues (6 MiB or more) of a dropped subject plan go to `X_BYTES` (idle bound
   `LOSAT_X_POOLIDLE`), and the next frames and long reads take them with their pages resident. A read that fails
   after the check fails its query batch with the check's error, after the reports of the batches before. Every
   read packs the stored bytes as the copy did, so every report is the same (the frozen NCBI `-db` fixtures hold the

@@ -373,6 +373,8 @@ pub(super) struct XUnit {
 /// The heap buffers of a plan.
 #[derive(Default)]
 pub(super) struct XPlanBuffers {
+    /// The most bytes `residues` has held: its resident ones (`x_subject_translate::x_plan_buffers`).
+    pub touched: usize,
     /// The frames' bytes one after another; empty for a plan without residues
     /// (`x_subject_translate::x_packed_lean_plan`).
     pub residues: Vec<u8>,
@@ -386,58 +388,72 @@ pub(super) struct XPlanBuffers {
 // NCBI calls WordFinder frame by frame and, within a frame, chunk by chunk.
 impl XPlanBuffers {
     pub(super) const EMPTY: Self = Self {
+        touched: 0,
         residues: Vec::new(),
         units: Vec::new(),
         ranges: Vec::new(),
     };
 
-    /// The units of `calls` (index of the frame, chunk, scan ranges), the lists at their size.
-    fn set_units<R: AsRef<[(i32, i32)]>>(
-        &mut self,
-        calls: impl Iterator<Item = (usize, TranslatedChunk, R)> + Clone,
-    ) {
-        let (units, ranges) = calls
-            .clone()
-            .fold((0, 0), |(units, ranges), (_, _, unit_ranges)| {
-                (units + 1, ranges + unit_ranges.as_ref().len())
-            });
-        self.units.clear();
-        self.units.reserve_exact(units);
-        self.ranges.clear();
-        self.ranges.reserve_exact(ranges);
-        for (frame, chunk, unit_ranges) in calls {
-            let first = self.ranges.len();
-            self.ranges.extend_from_slice(unit_ranges.as_ref());
-            self.units.push(XUnit {
-                frame,
-                chunk,
-                ranges: first..self.ranges.len(),
-            });
-        }
+    /// Adds the unit of `chunk` of frame `frame`, which scans `ranges`.
+    fn push_unit(&mut self, frame: usize, chunk: TranslatedChunk, ranges: &[(i32, i32)]) {
+        let first = self.ranges.len();
+        self.ranges.extend_from_slice(ranges);
+        self.units.push(XUnit {
+            frame,
+            chunk,
+            ranges: first..self.ranges.len(),
+        });
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:261-274
     /// The units of `frames` without soft masking: each chunk has one range, [0, its length].
     pub(super) fn set_unmasked_units(&mut self, frames: &XFrames) {
-        self.set_units(frames.iter().enumerate().flat_map(|(index, frame)| {
-            x_unmasked_chunks(frame.aa_len)
-                .map(move |chunk| (index, chunk, [(0, chunk.ncbi_length)]))
-        }));
+        let calls = || {
+            frames.iter().enumerate().flat_map(|(index, frame)| {
+                x_unmasked_chunks(frame.aa_len).map(move |chunk| (index, chunk))
+            })
+        };
+        let count = calls().count();
+        self.units.clear();
+        self.units.reserve_exact(count);
+        self.ranges.clear();
+        self.ranges.reserve_exact(count);
+        for (index, chunk) in calls() {
+            self.push_unit(index, chunk, &[(0, chunk.ncbi_length)]);
+        }
     }
 
-    /// The units of `frames` whose chunks and scan ranges `calls` gives, frame by frame.
+    /// The units of `frames` whose chunks and scan ranges `calls` gives, frame by frame: a frame's
+    /// lists are freed before the next frame's are made, so a subject of many ranges holds them
+    /// once.
     pub(super) fn set_masked_units(
         &mut self,
         frames: &XFrames,
-        calls: impl FnMut(&XFrame) -> Result<Vec<(TranslatedChunk, Vec<(i32, i32)>)>>,
+        mut calls: impl FnMut(&XFrame) -> Result<Vec<(TranslatedChunk, Vec<(i32, i32)>)>>,
     ) -> Result<()> {
-        let calls = frames.iter().map(calls).collect::<Result<Vec<_>>>()?;
-        self.set_units(calls.iter().enumerate().flat_map(|(index, calls)| {
-            calls
-                .iter()
-                .map(move |(chunk, ranges)| (index, *chunk, ranges.as_slice()))
-        }));
+        self.units.clear();
+        self.ranges.clear();
+        for (index, frame) in frames.iter().enumerate() {
+            let calls = calls(frame)?;
+            // The masks of a subject give each frame about as many ranges: room for this frame's
+            // and those to come, so that the lists do not move as they grow.
+            let frames_left = frames.len() - index;
+            let ranges: usize = calls.iter().map(|(_, ranges)| ranges.len()).sum();
+            self.units.reserve_exact(calls.len() * frames_left);
+            self.ranges.reserve_exact(ranges * frames_left);
+            for (chunk, ranges) in calls {
+                self.push_unit(index, chunk, &ranges);
+            }
+        }
+        self.units.shrink_to_fit();
+        self.ranges.shrink_to_fit();
         Ok(())
+    }
+
+    /// The bytes of the two lists.
+    pub(super) fn list_bytes(&self) -> usize {
+        std::mem::size_of::<XUnit>() * self.units.capacity()
+            + std::mem::size_of::<(i32, i32)>() * self.ranges.capacity()
     }
 }
 
@@ -872,7 +888,8 @@ impl TranslationPages {
 ///
 /// With `LOSAT_X_TBNPAGES` (EXPERIMENT) this value is a page of `PAGE_SUBJECTS` subjects of a ring
 /// (`TranslationPages::Ring`, `first`), and its plans live while the page is in the ring or a
-/// reader pins it (to the end of the search only where every page has a cell); the pages share the search's limit (`budget`).
+/// reader pins it (to the end of the search only where every page has a cell); the pages share the
+/// search's limit (`budget`).
 ///
 /// Batches can reach a subject at the same time. Whether its plan is kept is
 /// decided by one of them while the others wait, and its bytes are added to

@@ -4650,6 +4650,7 @@ fn a_domain_sections_prefetch_is_the_batchs_with_one_round_and_none_with_rounds(
     let section = |prefetch| DomainResults {
         lists: &[],
         gapped_k: None,
+        moved_lengths: None,
         scope_next: None,
         before_prefetch: prefetch == DomainPrefetch::None,
         db_walk: None,
@@ -4689,6 +4690,7 @@ fn a_call_whose_formats_read_no_subject_resolves_them_only_where_its_own_limit_p
     reports.domain_results = Some(DomainResults {
         lists: &[],
         gapped_k: None,
+        moved_lengths: None,
         scope_next: None,
         before_prefetch: true,
         db_walk: None,

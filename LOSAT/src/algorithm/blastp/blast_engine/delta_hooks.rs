@@ -33,6 +33,7 @@ use crate::core::psi::{create_pssm_from_cdd, validate_cd_msa};
 use crate::report::pairwise::PairwiseDatabase;
 use crate::seqdb::rps::CdProfileFiles;
 use crate::seqid::model::{Dbtag, ObjectId, ParsedSeqId};
+use crate::stats::setup::ContextEffLengths;
 
 /// deltablast's own part of a run: its options, and, once the first domain search needs them, the
 /// domain database with the files of its profiles. Shared by the rounds of every query through
@@ -232,6 +233,7 @@ pub(super) struct CddDomains {
     valid: bool,
     list: Option<BlastpHitList>,
     gapped_k: Option<f64>,
+    moved_lengths: Option<ContextEffLengths>,
 }
 
 impl CddDomains {
@@ -245,6 +247,12 @@ impl CddDomains {
     /// `CCmdLineBlastXMLReportData::GetKappa`).
     pub(super) fn gapped_k(&self) -> Option<&f64> {
         self.gapped_k.as_ref()
+    }
+
+    /// The query's effective lengths where the domain search's traceback set-up computed them at
+    /// the moved Lambda (`rps_hooks::RpsSearched::moved_lengths`).
+    pub(super) fn moved_lengths(&self) -> Option<ContextEffLengths> {
+        self.moved_lengths
     }
 }
 
@@ -630,19 +638,25 @@ impl DeltaRun {
         // matrix) fails for the batch whatever its queries' validity, an `.aux` without a matrix
         // name with each query's error and reader messages (`rps_hooks::rps_search`), and the
         // RPS engine searches no invalid query.
-        let (lists, gapped_ks) = side.search(queries, range_length, pool, diagnostics)?;
+        let (lists, gapped_ks, moved_lengths) =
+            side.search(queries, range_length, pool, diagnostics)?;
         let mut lists = lists.into_iter();
         let mut gapped_ks = gapped_ks.into_iter();
         let mut domains = Vec::with_capacity(queries.len());
-        for (letters, valid) in letters.into_iter().zip(valid) {
+        for (query, (letters, valid)) in letters.into_iter().zip(valid).enumerate() {
             let list = lists.next().flatten().filter(|_| valid);
             let gapped_k = gapped_ks.next().filter(|_| valid);
+            let moved_lengths = moved_lengths
+                .iter()
+                .find(|&&(moved, _)| moved == query)
+                .map(|&(_, lengths)| lengths);
             domains.push(CddDomains {
                 side: Arc::clone(&side),
                 letters,
                 valid,
                 list,
                 gapped_k,
+                moved_lengths,
             });
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:89-90
@@ -781,6 +795,7 @@ impl DeltaRun {
             valid,
             list: _,
             gapped_k: _,
+            moved_lengths: _,
         } = domains;
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:95-97
         // A query whose letters give no Karlin-Altschul parameters has no Seq-align set in the
@@ -892,6 +907,14 @@ fn bioseq_query(record: &FastaRecord, letters: &[u8]) -> FastaRecord {
     bioseq
 }
 
+/// A batch's domain search (`PrelimOnly::Domain`): each query's hit list and gapped K, and the
+/// queries' moved effective lengths.
+type DomainSearched = (
+    Vec<Option<BlastpHitList>>,
+    Vec<f64>,
+    Vec<(usize, ContextEffLengths)>,
+);
+
 impl DomainSide {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:195-215
     /// The domain search of the queries `queries`, one batch (`PrelimOnly::Domain`): the final
@@ -904,7 +927,7 @@ impl DomainSide {
         range_length: Option<usize>,
         pool: &crate::utils::threading::SearchPool<'_>,
         diagnostics: &mut (dyn std::io::Write + Send),
-    ) -> Result<(Vec<Option<BlastpHitList>>, Vec<f64>)> {
+    ) -> Result<DomainSearched> {
         let records: Vec<FastaRecord> = queries.iter().map(|query| query.record.clone()).collect();
         let inputs: Vec<FastaRecord> = queries.iter().map(|query| query.input.clone()).collect();
         let placements: Option<Vec<seq_range::RecordPlacement>> =
@@ -927,6 +950,7 @@ impl DomainSide {
         };
         let mut lists = Vec::new();
         let mut gapped_k = Vec::new();
+        let mut moved_lengths = Vec::new();
         run_resolved_in_pool(
             self.args.clone(),
             &records,
@@ -938,6 +962,7 @@ impl DomainSide {
             Some(PrelimOnly::Domain {
                 lists: &mut lists,
                 gapped_k: &mut gapped_k,
+                moved_lengths: &mut moved_lengths,
             }),
             &BlastpRanges {
                 input_records: &inputs,
@@ -952,7 +977,7 @@ impl DomainSide {
             &BlastpReports::prelim_only(false),
             super::x_lookup_ahead::XAheadBlock::none(),
         )?;
-        Ok((lists, gapped_k))
+        Ok((lists, gapped_k, moved_lengths))
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:151-165

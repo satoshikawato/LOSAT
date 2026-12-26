@@ -81,13 +81,16 @@ pub(crate) fn rps_rescale_pssm(
     }
     let mut probs = vec![0.0f64; (max_score - min_score + 1) as usize];
     let recip_length = 1.0 / rows.len() as f64;
+    // Each letter's share of a row, the same for every row, and the letters on each side of X.
+    let shares = query_probabilities.map(|probability| recip_length * probability);
+    let end = alphabet.min(BLASTAA_SIZE);
+    let sides = [0..X_LETTER.min(end), (X_LETTER + 1).min(end)..end];
     for row in rows {
-        for (j, &score) in row.iter().enumerate().take(alphabet) {
-            if j == X_LETTER {
-                continue;
-            }
-            if score >= min_score {
-                probs[(score - min_score) as usize] += recip_length * query_probabilities[j];
+        for side in &sides {
+            for (&score, &share) in row[side.clone()].iter().zip(&shares[side.clone()]) {
+                if score >= min_score {
+                    probs[(score - min_score) as usize] += share;
+                }
             }
         }
     }

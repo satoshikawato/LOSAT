@@ -3803,16 +3803,17 @@ pub(crate) fn check(
     // load by its Seq-align id throws (`ParsedSubject::lookup_throws`, the one owner of that
     // throw; not where deltablast's domain database of `-show_domain_hits` serves the id, whose
     // Bioseq enters the kept scope: `ParsedSubject::loaded_by_domain`, refused below by
-    // `own_record_of_another_batch`): decision XT-X7-2c-6's take needs a load that succeeds (NCBI's load of the reporting
-    // batch puts the sequence's Bioseq into the kept scope, which then takes it for that query).
-    // Where the load throws, nothing enters that scope: the reporting batch's reports load the
-    // sequence as one that no query holds (`db_subject::HitLoads`, `FormatThrow`: a catch, a stop
-    // or LOSAT's refusal of that throw), and the later batch searches and reports its own query.
-    // Nothing is noted (probe of line PS item PS-FQB-O3 with `pdbdual`, NCBI BLAST+ 2.17.0: with
-    // the prefetch off, outfmt 5 writes the first query's `Hit` of the sequence as its catch and
-    // the later query's report as its own). Before the note of the sequence's first lookup
-    // (`first_report`, below): the lookup that throws resolves no Bioseq that the kept scope could
-    // hold for the id, so the later batch's lookup, among the queries read by then, is the first.
+    // `own_record_of_another_batch`): decision XT-X7-2c-6's take needs a load that succeeds (NCBI's
+    // load of the reporting batch puts the sequence's Bioseq into the kept scope, which then takes
+    // it for that query). Where the load throws, nothing enters that scope: the reporting batch's
+    // reports load the sequence as one that no query holds (`db_subject::HitLoads`, `FormatThrow`:
+    // a catch, a stop or LOSAT's refusal of that throw), and the later batch searches and reports
+    // its own query. Nothing is noted (probe of line PS item PS-FQB-O3 with `pdbdual`, NCBI BLAST+
+    // 2.17.0: with the prefetch off, outfmt 5 writes the first query's `Hit` of the sequence as its
+    // catch and the later query's report as its own). Before the note of the sequence's first
+    // lookup (`first_report`, below): the lookup that throws resolves no Bioseq that the kept scope
+    // could hold for the id, so the later batch's lookup, among the queries read by then, is the
+    // first.
     if batch == BatchOfFind::Later
         && matches!(named, Named::Database(_))
         && subject.lookup_throws().is_some()
@@ -4020,8 +4021,8 @@ fn scopes_pssm_refusal(
 /// query is then not the `-db` record (NCBI writes the domain sequence's title as that query's, or
 /// stops where that sequence is shorter than the query). Of an earlier batch, outfmt 5 alone shows
 /// that query, which its scope holds first, and does not ask here (its find is noted); beside it,
-/// the reports whose scope holds one batch show the domain sequence, not the query's bytes. Asked only where `check` refuses otherwise: it reads the
-/// sequence's letters.
+/// the reports whose scope holds one batch show the domain sequence, not the query's bytes. Asked
+/// only where `check` refuses otherwise: it reads the sequence's letters.
 fn own_record_of_another_batch(
     named: Named<'_>,
     (subject, ordinal): (&ParsedSubject, u32),

@@ -8040,7 +8040,7 @@ fn search_database(
         output_formats,
         within,
     );
-    database.give_back(held);
+    held.give_back(database);
     searched
 }
 

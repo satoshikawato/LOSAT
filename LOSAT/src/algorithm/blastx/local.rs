@@ -1723,7 +1723,7 @@ fn search_database(
         archive,
         outputs,
     );
-    database.give_back(held);
+    held.give_back(database);
     searched
 }
 

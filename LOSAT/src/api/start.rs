@@ -176,7 +176,7 @@ pub(crate) struct CallStart {
     /// search of a `-db` and read by its later ones (`run`'s groups and reruns, the batches of
     /// `run_batches`), as the command line's run opens its database once for all its batches.
     /// `AssertUnwindSafe`: a search takes its database out of its slot and gives it back after it
-    /// (`BlastpDatabase::open_held`, `give_back`), so a search that panics drops the database it
+    /// (`common::held_database::HeldDatabase::open`, `give_back`), so a search that panics drops the database it
     /// read and the slot holds only a database that no search was reading.
     databases: std::panic::AssertUnwindSafe<super::held::HeldDatabases>,
     /// The call's thread pool of `-num_threads` threads (`utils::threading::HeldPool`), which

@@ -27,6 +27,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 
 use crate::algorithm::common::database::{self as shared, ReportedHeader};
+use crate::algorithm::common::held_database::{HeldDatabase, SearchDatabase};
 use crate::algorithm::common::x_db_stream::XDbStream;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
@@ -44,32 +45,11 @@ const PROGRAM: &str = "TBLASTN";
 
 /// The TBLASTN database of a call (line LIB-SESSION `Held`, `api::held::HeldDatabases`): opened
 /// by the call's first search and read by each later one (`TblastnDatabase::open_held`).
-///
-/// Reuse proof (`seqdb::held` for the opened `SeqDb`): of a `TblastnDatabase`'s fields, `db` gets
-/// its search state back before each later search; `name` is the opening's; `formatter_reads`
-/// holds the answers of the Seq-id check and the statistics (`FormatterReads::read`), database
-/// data that every read gives again, its errors read again (an error is not kept); `taxdb` (the
-/// run's taxonomy reads, their records and posts, what `after_calls` and `keeping_scope` set) is
-/// made again for each search, as a fresh opening makes it.
-#[derive(Default)]
-pub(crate) struct HeldTblastn {
-    opened: Option<OpenedTblastn>,
-}
-
-/// The held database and what a later search starts from (`HeldTblastn`).
-struct OpenedTblastn {
-    /// `None` while a search reads it (`TblastnDatabase::open_held`, `give_back`), and after a
-    /// search whose opening failed after the open (the next search opens the database again).
-    database: Option<TblastnDatabase>,
-    /// The database's search state right after its opening (`SeqDb::search_state`).
-    state: crate::seqdb::held::SearchState,
-    /// The opening's writes, which each later search writes again where it would open it.
-    writes: crate::report::archive::DiagnosticWrites,
-}
+pub(crate) type HeldTblastn = HeldDatabase<TblastnDatabase>;
 
 /// The database of a `-db` search: the opened database and its name as NCBI keeps it
 /// (`TblastnArgs::database_name`: the `-db` value without white space at its ends).
-pub(super) struct TblastnDatabase {
+pub(crate) struct TblastnDatabase {
     pub(crate) db: SeqDb,
     name: Vec<u8>,
     /// The taxonomy database of the run, opened by the XML2 and JSON formats and by the
@@ -80,6 +60,36 @@ pub(super) struct TblastnDatabase {
     /// (`batch_prefetch`), and the numbers the statistics read (`SeqDb::statistics`: a total
     /// that is not positive reads the length of OID 0 there, line RG T8n).
     formatter_reads: shared::FormatterReads,
+}
+
+impl SearchDatabase for TblastnDatabase {
+    const SEQTYPE: SeqType = SeqType::Nucleotide;
+
+    fn db(&self) -> &SeqDb {
+        &self.db
+    }
+
+    fn db_mut(&mut self) -> &mut SeqDb {
+        &mut self.db
+    }
+
+    fn db_name(&self) -> &[u8] {
+        &self.name
+    }
+
+    fn taxdb_mut(&mut self) -> &mut shared::TaxdbRun {
+        &mut self.taxdb
+    }
+
+    /// The type has no field of its own beside the shared ones.
+    fn begin_own_fields(&mut self) {
+        let Self {
+            db: _,
+            name: _,
+            taxdb: _,
+            formatter_reads: _,
+        } = self;
+    }
 }
 
 impl TblastnDatabase {
@@ -173,7 +183,7 @@ impl TblastnDatabase {
         mask: Option<&crate::blastinput::db_mask::DbMaskOption>,
         diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
     ) -> Result<Self> {
-        let mut db = shared::open_database(name, SeqType::Nucleotide, settings, PROGRAM)?;
+        let mut db = shared::open_database(name, Self::SEQTYPE, settings, PROGRAM)?;
         shared::restrict_database(&mut db, name, list, mask, diagnostics, PROGRAM, PROGRAM)?;
         Ok(Self {
             db,
@@ -184,15 +194,9 @@ impl TblastnDatabase {
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:188-194
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:213-219
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_db_adapter.cpp:125-148
-    /// The database of the search in `held` (line LIB-SESSION `Held`): the one opened by an
-    /// earlier search of the call, as the search state that the opening left (`seqdb::held`),
-    /// with the opening's writes written again to `stream` (as messages of the archive `archive`)
-    /// where this search opens it; else `open_restricted`, kept in `held` for the later searches.
-    /// NCBI's application makes one `CLocalDbAdapter` of one `CSeqDB` for its run, which every
-    /// query batch's search and the PSSM's search read (its sequence source, `m_SeqSrc`, made
-    /// once).
+    /// The database of the search in `held` (line LIB-SESSION `Held`, [`HeldDatabase::open`]): the
+    /// one opened by an earlier search of the call, as a fresh opening, else `open_restricted`,
+    /// kept in `held` for the later searches. `stream` and `archive` take the opening's writes.
     pub(super) fn open_held(
         held: &mut HeldTblastn,
         name: &[u8],
@@ -202,41 +206,10 @@ impl TblastnDatabase {
         stream: &mut dyn std::io::Write,
         archive: Option<&crate::report::archive::ArchiveHandle>,
     ) -> Result<Self> {
-        use crate::report::archive::RunDiagnostics;
-        if let Some(opened) = held.opened.as_mut() {
-            if let Some(mut database) = opened.database.take() {
-                // One call searches one `-db` (`api::held`).
-                debug_assert!(database.name == name, "a held database of another -db");
-                database.db.begin_search(&opened.state);
-                database.taxdb = shared::TaxdbRun::default();
-                opened
-                    .writes
-                    .write_again(&mut RunDiagnostics::new(stream, archive))?;
-                return Ok(database);
-            }
-        }
-        let mut writes = crate::report::archive::DiagnosticWrites::default();
-        let database = Self::open_restricted(
-            name,
-            settings,
-            list,
-            mask,
-            &mut RunDiagnostics::keeping(stream, archive, &mut writes),
-        )?;
-        held.opened = Some(OpenedTblastn {
-            state: database.db.search_state(),
-            writes,
-            database: None,
-        });
-        Ok(database)
-    }
-
-    /// Gives the database back to `held` after its search (`open_held`), for the call's later
-    /// searches.
-    pub(super) fn give_back(self, held: &mut HeldTblastn) {
-        if let Some(opened) = held.opened.as_mut() {
-            opened.database = Some(self);
-        }
+        // No opening is made before the search: BLASTN's mixer sizes no batch of this program.
+        held.open(name, stream, archive, |diagnostics, _| {
+            Self::open_restricted(name, settings, list, mask, diagnostics)
+        })
     }
 
     /// The reads of the database where NCBI makes its formatter (`shared::FormatterReads::read`:

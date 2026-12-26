@@ -1860,7 +1860,7 @@ fn search_database(
         SubjectSource::Database(&database),
         outputs,
     );
-    database.give_back(held);
+    held.give_back(database);
     searched
 }
 

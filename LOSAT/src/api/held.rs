@@ -8,10 +8,11 @@
 //! (`ReportOutputs::search_spans_apart`) and each query batch of `api::run_batches`. NCBI's
 //! application opens one `CSeqDB` and one `CLocalDbAdapter` per run, which each query batch reads.
 //!
-//! Each program's database type has its slot, typed (no `Any`); the slot is filled by the
+//! Each program's database type has its slot, typed (no `Any`), of the one held type
+//! (`algorithm::common::held_database::HeldDatabase`); the slot is filled by the
 //! program's own opening of its database, the one function that opens it for the command line too
 //! (`blastp`'s `open_search_database`). What a search changes in a held database is given back
-//! its opening's values before the next search (`seqdb::held`, and each slot's reuse proof), so
+//! its opening's values before the next search (`seqdb::held`, `held_database`'s reuse proof), so
 //! each search reads it as a fresh opening.
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:173-220

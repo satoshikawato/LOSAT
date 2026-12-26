@@ -9794,6 +9794,15 @@ impl TaxdbRun {
         }
     }
 
+    /// Starts a later search of a held database ([`super::held_database::HeldDatabase::open`]):
+    /// the run made again as the opening made it, with its prefix of the posts.
+    pub(crate) fn begin_search(&mut self) {
+        *self = TaxdbRun {
+            app: self.app,
+            ..TaxdbRun::default()
+        };
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:112-147
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:126
     // The search applications set their prefix in `Init`; blast_formatter's sets none.

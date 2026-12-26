@@ -53,7 +53,7 @@
 //! `x_titles_allow_blocks` and its siblings) read the database again for each search and keep
 //! nothing; what their reads note (the UTF-8 posts, the title caches' models) is search state
 //! above. The answers of the reads at the formatter (`common::database::FormatterReads`: whether
-//! the database has parsed Seq-ids, its statistics) are kept by the program's held type and are
+//! the database has parsed Seq-ids, its statistics) are kept by the program's database type and are
 //! the same for every search; an error is not kept, so a later search meets it again.
 
 use super::SeqDb;

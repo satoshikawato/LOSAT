@@ -437,14 +437,6 @@ pub(crate) fn asks_name_blockers(id: &ParsedSeqId) -> bool {
     only_name_lookup(id).is_some_and(|(_, prefix)| prefix.is_some())
 }
 
-/// Calls `emit` with each key of the held id `id` by which a lookup finds it: its own
-/// (`defline_set::scope_keys`) and those that [`weak_keys`] gives for the ids that match it weakly
-/// (the keys that [`ScopeIndex::add`] holds of it).
-pub(crate) fn held_keys(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
-    scope_keys_with(id, &mut emit);
-    for_each_kind_key(id, emit);
-}
-
 /// Calls `emit` with each key of `id` that `weak_keys` gives for the ids that find it.
 fn for_each_kind_key(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
     if let Some((own, _)) = version_keys(id) {

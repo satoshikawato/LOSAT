@@ -1151,12 +1151,6 @@ impl ScopeNotes {
                 .is_some_and(|found| found.any_in(queries))
     }
 
-    /// Whether the scope of the searched query `query` finds a query for the sequence `ordinal`,
-    /// by either kind of id.
-    fn finds_at(&self, query: usize, ordinal: u32) -> bool {
-        self.generated.contains(&(query, ordinal)) || self.of(query, ordinal).is_some()
-    }
-
     fn scope_finds(&self, queries: impl IntoIterator<Item = usize>, ordinal: u32) -> ScopeFinds {
         if self.is_empty() {
             return ScopeFinds::default();
@@ -1171,7 +1165,6 @@ impl ScopeNotes {
         ScopeFinds {
             every: any && every,
             generated,
-            ..ScopeFinds::default()
         }
     }
 

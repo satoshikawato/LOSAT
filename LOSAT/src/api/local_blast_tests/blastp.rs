@@ -8,10 +8,10 @@ use super::lib_child_support;
 use super::support::{
     assert_all_failed_call_ends_run, assert_failed_alone_as_alone, assert_formats_as_alone,
     assert_later_batch_find_as_alone, assert_later_receivers_as_alone, assert_observer_ranges,
-    assert_refusals_as_alone, assert_refused_beside_outfmt_5, assert_tabular_ranges,
-    db_search_volumes, field, fixture_letters, pdbnorm_1ab8_letters, read_records, reader_records,
-    run_formats, run_formats_with, search_refusing, search_refusing_posts, temp_path,
-    with_padded_first_record, Run, TempFasta,
+    assert_receivers_as_alone, assert_refusals_as_alone, assert_refused_beside_outfmt_5,
+    assert_tabular_ranges, db_search_volumes, field, fixture_letters, pdbnorm_1ab8_letters,
+    read_records, reader_records, run_formats, run_formats_with, search_refusing,
+    search_refusing_posts, temp_path, with_padded_first_record, Run, TempFasta,
 };
 use crate::algorithm::blastp::BlastpArgs;
 use crate::api::local_blast::{run_local_blastp, FormatOutput, OutputSink, ReportOutputs};
@@ -2210,6 +2210,147 @@ fn a_later_formats_own_run_resets_its_scope_after_each_batch() {
             "{name}: {refusals:?}"
         );
     }
+}
+
+/// Runs the test `test` in a child process with the damaged taxonomy database `taxdb` (under
+/// `tests/seqdb/taxdb`) as `BLASTDB`; whether this is that child (`lib_child_support::in_child`).
+fn in_taxdb_child(test: &str, taxdb: &str) -> bool {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb");
+    let taxdb = directory.join(taxdb).display().to_string();
+    lib_child_support::in_child(module_path!(), test, &[("BLASTDB", taxdb.as_str())])
+}
+
+/// psiblast of `tm_psi_q1.faa` on tm_psi with one and with two rounds, with and without the PSSM
+/// file of `-out_pssm`: each format's receiver holds the taxonomy text `text` as often as its run
+/// alone writes it, and the lines beside the receivers are every format's. The runs alone of
+/// outfmt 8, 6 and 0 with two rounds write it once each (NCBI BLAST+ 2.17.0; review R-2426 of
+/// 2026-12-26, M2): outfmt 8's at the loads of round 1's PSSM, the others' at round 1's prefetch.
+fn assert_pssm_texts_as_alone(text: &str) {
+    let file = TempFasta(temp_path("pssm_texts.pssm"));
+    let path = file.0.display().to_string();
+    for (rounds, saves) in [("1", false), ("2", false), ("1", true), ("2", true)] {
+        let mut argv = vec![
+            "losat",
+            "psiblast",
+            "-query",
+            "tests/db_search/tm_psi_q1.faa",
+            "-db",
+            "tests/db_search/tm_psi",
+            "-num_iterations",
+            rounds,
+        ];
+        if saves {
+            argv.extend_from_slice(&["-out_pssm", &path]);
+        }
+        for formats in [["8", "6"], ["8", "0"], ["6", "8"], ["6", "0"], ["8", "9"]] {
+            let (refused, later) = assert_receivers_as_alone(&argv, &formats);
+            let what = format!("{rounds} rounds, -out_pssm {saves}, outfmt {formats:?}");
+            assert_eq!(refused, [None, None], "{what}");
+            for (outfmt, receiver) in formats.iter().zip(&later) {
+                // Outfmt 8 and 9 read the subjects for a PSSM only.
+                let reads = !matches!(*outfmt, "8" | "9") || rounds == "2" || saves;
+                assert_eq!(
+                    String::from_utf8_lossy(receiver).matches(text).count(),
+                    usize::from(reads),
+                    "{what}: outfmt {outfmt}'s receiver"
+                );
+            }
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:283-308
+// The loads of the database sequences for psiblast's next PSSM post the text of a damaged
+// taxonomy database where the format's reports loaded none before: that is a line of the runs of
+// the formats of that throw answer, not of every format's (`ReportedPrefetch::add_pssm_texts`).
+// `taxdb.bti` with a wrong magic number, whose text comes once per process.
+#[test]
+fn a_formats_receiver_holds_the_wrong_magic_text_of_its_own_pssms_loads() {
+    let test = "a_formats_receiver_holds_the_wrong_magic_text_of_its_own_pssms_loads";
+    if in_taxdb_child(test, "bad_magic") {
+        assert_pssm_texts_as_alone("Tax database file has wrong magic number.");
+    }
+}
+
+// The same with an offset past the end of `taxdb.btd`, whose text comes at each load of the
+// sequence of that taxid that the scope does not hold.
+#[test]
+fn a_formats_receiver_holds_the_offset_text_of_its_own_pssms_loads() {
+    let test = "a_formats_receiver_holds_the_offset_text_of_its_own_pssms_loads";
+    if in_taxdb_child(test, "offset_last_past_end") {
+        assert_pssm_texts_as_alone("Offset error at end of taxdb file");
+    }
+}
+
+// Three rows of NCBI BLAST+ 2.17.0 with two rounds, after outfmt 8: outfmt 6's receiver with the
+// lines of every format's run holds the text as often as the row's standard error:
+// `db.x7.ps.w.ngb.lo.it2.f6` and `db.ldo.ps.q1late.it2.6` once (the second row's run stops at the
+// second query's prefetch, and the call refuses outfmt 6 with that run's error), and
+// `db.tm.psi.cachegi.it2.6` six times.
+#[test]
+fn outfmt_6_after_8_holds_the_pssm_rows_wrong_magic_text_once() {
+    let test = "outfmt_6_after_8_holds_the_pssm_rows_wrong_magic_text_once";
+    if !in_taxdb_child(test, "bad_magic") {
+        return;
+    }
+    let text = "Tax database file has wrong magic number.";
+    let database = db_search_volumes(&["x7w/r4ngb_lo_t"]);
+    let later = assert_later_receivers_as_alone(
+        &[
+            "losat",
+            "psiblast",
+            "-query",
+            "tests/db_search/x7w/q_r4ngb.fa",
+            "-db",
+            &database,
+            "-parse_deflines",
+            "-max_target_seqs",
+            "1",
+            "-num_iterations",
+            "2",
+        ],
+        &["8", "6"],
+    );
+    assert_eq!(String::from_utf8_lossy(&later[1]).matches(text).count(), 1);
+    let database = db_search_volumes(&["multidb/lda", "multidb/ldq"]);
+    let (refused, later) = assert_receivers_as_alone(
+        &[
+            "losat",
+            "psiblast",
+            "-query",
+            "tests/db_search/multidb/mix2_q.faa",
+            "-db",
+            &database,
+            "-evalue",
+            "1e-10",
+            "-num_iterations",
+            "2",
+        ],
+        &["8", "6"],
+    );
+    assert!(refused[0].is_none() && refused[1].is_some(), "{refused:?}");
+    assert_eq!(String::from_utf8_lossy(&later[1]).matches(text).count(), 1);
+}
+
+#[test]
+fn outfmt_6_after_8_holds_the_pssm_rows_six_offset_texts() {
+    let test = "outfmt_6_after_8_holds_the_pssm_rows_six_offset_texts";
+    if !in_taxdb_child(test, "offset_last_past_end") {
+        return;
+    }
+    let argv = [
+        "losat",
+        "psiblast",
+        "-query",
+        "tests/db_search/tm_cache_q.faa",
+        "-db",
+        "tests/db_search/tm_cache_gi",
+        "-num_iterations",
+        "2",
+    ];
+    let later = assert_later_receivers_as_alone(&argv, &["8", "6"]);
+    let own = String::from_utf8_lossy(&later[1]);
+    assert_eq!(own.matches("Offset error at end of taxdb file").count(), 6);
 }
 
 /// blastp's command line of q0 (`t5/hd_q0.faa`) on `database` with NCBI's rows' `-evalue 1e-5

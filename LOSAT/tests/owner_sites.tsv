@@ -267,7 +267,7 @@ db-u32	LOSAT/src/writedb/writer.rs	as i32	2	2
 db-u32	LOSAT/src/writedb/writer.rs	as u32	3	3	
 direct-io	LOSAT/src/algorithm/blastp/x_query_blocks.rs	stdout	1	1	
 direct-io	LOSAT/src/algorithm/blastx/web.rs	stderr	1	1	
-direct-io	LOSAT/src/algorithm/psiblast/pssm.rs	file-create	1	1	
+direct-io	LOSAT/src/algorithm/psiblast/pssm.rs	file-create	2	1	#2391: descriptor_metadata opens a macOS name under /dev/fd to ask which descriptor's pipe it is (the open duplicates the descriptor); nothing is written through it, so no owner of a written file fits
 direct-io	LOSAT/src/algorithm/psiblast/pssm.rs	stderr	1	1	
 direct-io	LOSAT/src/algorithm/psiblast/pssm.rs	stdout	1	1	
 direct-io	LOSAT/src/algorithm/tblastx/stage_dump.rs	file-create	1	1	

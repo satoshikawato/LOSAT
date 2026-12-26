@@ -69,10 +69,10 @@ class Missing:
 
 
 def git(root: Path, *args: str) -> str:
-    done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    done = subprocess.run(["git", "-C", str(root), *args], capture_output=True)
     if done.returncode != 0:
-        raise GitError(f"git {' '.join(args)}: {done.stderr.strip()}")
-    return done.stdout
+        raise GitError(f"git {' '.join(args)}: {done.stderr.decode('utf-8', 'replace').strip()}")
+    return done.stdout.decode("utf-8", "replace")
 
 
 def is_promotion(root: Path, sha: str, tree: str, dev: str) -> bool:
@@ -86,7 +86,7 @@ def missing(root: Path, main: str, dev: str) -> list[Missing]:
     if git(root, "rev-parse", "--is-shallow-repository").strip() == "true":
         raise GitError("the clone is shallow, so the common history of the branches is not known")
     listed = git(root, "log", "--first-parent", "--reverse", "--format=%H%x00%T%x00%ct%x00%s", main, f"^{dev}")
-    # Not splitlines(): it also splits at characters that a subject may hold, such as U+2028.
+    # Not splitlines(): it also splits at what a subject may hold: U+2028, a carriage return.
     rows = [line.split("\0", 3) for line in listed.split("\n") if line]
     return [
         Missing(sha, int(merged), subject)

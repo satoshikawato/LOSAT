@@ -28,12 +28,12 @@ Usage:
                          [--release TAG --date YYYY-MM-DD]
       `gh` reads the newest release (GH_TOKEN in a workflow); --release and --date give it instead
   check_release_texts.py --new-tag TAG [--root .] [--ref origin/main]
-      before a new tag is pushed: the local tag is annotated and is on the release source of a commit
-      of `main` (scripts/release_source.py). The files at the tag, which nobody can correct later,
-      agree with it: the packages' versions, the pages, the section of CHANGELOG.md, and the record,
-      whose line `Status:` links the record on `main`. `vX.Y.Z-<n>`, a second tag of a release, is
-      held to the same but for that line. A pushed tag `v*` can be neither moved nor deleted (the
-      repository's ruleset "release tags")
+      before a new tag is pushed: the local tag is annotated and is on the release source of a
+      commit of `main` (scripts/release_source.py). The files at the tag, which nobody can correct
+      later, agree with it: the packages' versions, the pages, the section of CHANGELOG.md, and the
+      record, whose line `Status:` links the record on `main`. `vX.Y.Z-<n>`, a second tag of a
+      release, may differ from `vX.Y.Z` in `.github/` only, as the PyPI run asks. A pushed tag `v*`
+      can be neither moved nor deleted (the repository's ruleset "release tags")
 
 Exit status: 0 agreement, 1 a disagreement, 2 the release or the repository could not be read.
 """
@@ -67,6 +67,11 @@ PACKAGES = (
     ("web/packages/losat/package.json", rf'^  "version": "({VERSION})"'),
     ("web/app/package.json", rf'^    "losat": "({VERSION})"'),
     ("packaging/bioconda/meta.yaml.template", rf'set version = "({VERSION})"'),
+    ("LOSAT/Cargo.lock", rf'^name = "losat"\nversion = "({VERSION})"'),
+    ("python/Cargo.lock", rf'^name = "losat"\nversion = "({VERSION})"'),
+    ("python/Cargo.lock", rf'^name = "pylosat"\nversion = "({VERSION})"'),
+    ("web/adapter/Cargo.lock", rf'^name = "losat"\nversion = "({VERSION})"'),
+    ("web/package-lock.json", rf'^    "packages/losat": {{\n      "version": "({VERSION})"'),
 )
 # The pages that users read, and how a page names the current release: an archive, the crate, the
 # program's own version line, a link to a file of the release's tag, or that it is published.
@@ -167,6 +172,13 @@ def new_tag_problems(repo: Repository, tag: str) -> list[str]:
     at_tag = manifest_version(tagged)
     if at_tag != version:
         problems.append(f"tag {tag} is on a commit whose {MANIFEST} has version {at_tag}")
+    if further:
+        # The texts are those of the release's tag, which was checked before its own push.
+        tags = (f"refs/tags/{release}", f"refs/tags/{tag}")
+        changed = repo.git("diff", "--name-only", *tags, "--", ".", ":(exclude).github")
+        if changed:
+            problems.append(f"tag {tag} differs from {release} outside .github/: {', '.join(changed.split())}")
+        return problems
     problems += package_problems(tagged, at_tag) + page_problems(tagged, release, {version})
     if not changelog_sections(tagged).get(version):
         problems.append(f"CHANGELOG.md has no section [{release}] at the tag")
@@ -174,7 +186,7 @@ def new_tag_problems(repo: Repository, tag: str) -> list[str]:
     status = record_status(tagged, path)
     if status is None:
         problems.append(f"{path} is missing at the tag, or has no line `Status:`")
-    elif not further and (f"{RECORDS_ON_MAIN}/{release}.md" not in status or "not published" in status):
+    elif f"{RECORDS_ON_MAIN}/{release}.md" not in status or "not published" in status:
         problems.append(
             f"{path}: at the tag the status is that of the tag for good: it links "
             f"{RECORDS_ON_MAIN}/{release}.md and does not say `not published`"

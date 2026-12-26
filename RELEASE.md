@@ -33,10 +33,10 @@ these are the steps around them.
    from the promotion to the tag.
 2. Promote `dev` to `main` (`CONTRIBUTING.md`, "Branches and auto-merge") and keep `main` frozen until
    the tag ("Publish" below).
-3. Before the tag, in `dev` or by a pull request into `main` that changes nothing but documents: the
-   release record, `CHANGELOG.md` and the pages (the table's rows "step 3"). `SECURITY.md` waits for
-   step 7. The files at the tag can never be corrected, so the record's status line does not say
-   that the release is not published yet. It is
+3. Before the tag, in `dev` before step 2 or after it by a pull request into `main` that changes
+   nothing but documents: the release record, `CHANGELOG.md` and the pages (the table's rows "step
+   3"). `SECURITY.md` waits for step 7. The files at the tag can never be corrected, so the record's
+   status line does not say that the release is not published yet. It is
 
    `Status: the record as of the tag; the publication and later corrections are in
    [the record on main](https://github.com/satoshikawato/LOSAT/blob/main/docs/release/vX.Y.Z.md).`
@@ -58,10 +58,12 @@ these are the steps around them.
    repository's ruleset "release tags"). `v0.2.0` is the one lightweight tag, and it stays as it is.
 5. The maintainer opens the draft release and publishes it.
 6. PyPI, then crates.io ("Publish" below).
-7. The same day, one pull request into `main` writes the publication into the texts of the table: the
-   status line (`published on GitHub on <date>`, the tag, the commit of `main`, which is the tag's
-   parent), the date in `CHANGELOG.md`, and the version in `SECURITY.md`. Then `main` is merged into
-   `dev` (`CONTRIBUTING.md`, "Changes that go to `main` first").
+7. The same day, after both uploads of step 6 have passed (a fix that the PyPI upload needs goes
+   into `main` before this step: its tag may differ from `vX.Y.Z` in `.github/` only), one pull
+   request into `main` writes the publication into the texts of the table: the status line
+   (`published on GitHub on <date>`, the tag, the commit of `main`, which is the tag's parent), the
+   date in `CHANGELOG.md`, and the version in `SECURITY.md`. Then `main` is merged into `dev`
+   (`CONTRIBUTING.md`, "Changes that go to `main` first").
 8. `gh workflow run main-release-state.yml --ref main` passes. It runs `scripts/check_release_texts.py`,
    which compares the texts with the newest published release; the same run repeats every day.
 

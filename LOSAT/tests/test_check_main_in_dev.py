@@ -131,10 +131,23 @@ class Branches(unittest.TestCase):
     def test_subject_with_a_line_separator(self) -> None:
         self.git("switch", "-q", "main")
         self.commit("other", 60)
-        self.git("commit", "-q", "--allow-empty", "-m", "fix \u2028 and more", hours=59)
+        self.git("commit", "-q", "--allow-empty", "-m", "fix \u2028 and\r more", hours=59)
         code, output = self.check()
         self.assertEqual(code, 1)
         self.assertIn("2 change(s)", output)
+
+    def test_dev_commit_for_the_next_promotion(self) -> None:
+        """CONTRIBUTING.md, step 1 of the promotion: `--dev <sha> --max-hours 0`."""
+        self.pull_request(8, "dev", "work", 60)
+        self.git("switch", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge pull request #9 from owner/promote/x", "dev", hours=50)
+        self.pull_request(10, "dev", "more", 40)
+        self.assertEqual(self.check("--max-hours", "0")[0], 0)
+        self.pull_request(11, "main", "fix", 5)
+        self.assertEqual(self.check("--max-hours", "0")[0], 1)
+        self.git("switch", "-q", "dev")
+        self.git("merge", "-q", "--no-ff", "-m", "main into dev", "main", hours=4)
+        self.assertEqual(self.check("--max-hours", "0")[0], 0)
 
     def test_promotion_is_not_missing(self) -> None:
         self.pull_request(8, "dev", "work", 60)

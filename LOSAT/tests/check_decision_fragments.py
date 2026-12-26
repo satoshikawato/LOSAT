@@ -23,7 +23,8 @@ Checks:
   the merge commit it checked out): every fragment that is not at the base is named `<number>.md`,
   or is a file that `--main <commit>` holds with the same content (the pull request merges `main`
   into dev, and the fragment came with a pull request into `main`; CONTRIBUTING.md, "Changes that
-  go to `main` first"), and the main files take no new entry. For each Product Decision record at the base, the header's
+  go to `main` first"), and the main files take no new entry. For each Product Decision record at
+  the base, the header's
   `- Date:` field (its version list) may not hold more version entries, more exception
   introductions (`exception N,`) or more lines than at the base; check_pd_numbers.py's functions
   read it. Its body, from its first heading (`## ` to `###### `) on, may not hold more such

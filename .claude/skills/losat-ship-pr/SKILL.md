@@ -19,11 +19,11 @@ contains.
   instruction asks for "`main` への PR"; the app branch `feature/losat-web-gui-app` is merged
   into `feature/losat-web-gui` at the end of each app session (README rule 1), not into `dev`.
 - Promotion: once a week (`CONTRIBUTING.md`, "Branches and auto-merge": the release line opens it)
-  or when the Owner asks, a branch `promote/<date>` at the `dev` commit to promote, which has `main`
-  in its history, and one PR from it to `main`. It contains no change of its own (not `dev` itself
-  as the head: each merge into `dev` would restart its Platform checks); they run on it once for the
-  batch, and auto-merge merges it when they pass (when it changes `.github/` or 3,000 or more files,
-  see Merge below).
+  or when the Owner asks, a branch `promote/<date>` at the `dev` commit to promote, which has
+  every change of `main` (`python3 scripts/check_main_in_dev.py --dev <sha> --max-hours 0`), and one
+  PR from it to `main`. It contains no change of its own (not `dev` itself as the head: each merge
+  into `dev` would restart its Platform checks); they run on it once for the batch, and auto-merge
+  merges it when they pass (when it changes `.github/` or 3,000 or more files, see Merge below).
 - Before the promotion, only these go to `main`: a change that the Owner names for it, the texts and
   figures of a release, a `.github/`-only fix after its tag, and Dependabot's security updates. One
   PR into `main` from a branch at `origin/main` (a change that `dev` has: a port, `(port of #<n>)` in
@@ -134,8 +134,8 @@ without `--base` it checks only the fragments' names and form.
 - A push that changes the PR's files under `.github/` turns auto-merge off
   (`auto-merge-recheck.yml`). Only the Owner turns it on again: ask, and do not arm it yourself.
 - The promotion PR (`promote/<date>` to `main`) is opened as a draft, and the Owner marks it ready;
-  it merges by auto-merge unless the Owner turns that off (when it changes `.github/` or 3,000 or more
-  files, a maintainer merges it or dispatches Auto-merge).
+  it merges by auto-merge unless the Owner turns that off (when it changes `.github/` or 3,000 or
+  more files, a maintainer merges it or dispatches Auto-merge).
 - A PR that changes agent instructions, skills, settings, product decisions (`docs/product_decisions/`),
   or `AGENTS.md` waits for the Owner's merge.
 

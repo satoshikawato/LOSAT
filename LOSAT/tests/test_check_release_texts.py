@@ -41,6 +41,10 @@ def texts(version: str = "0.2.1", date: str = DATE) -> dict[str, str]:
         "web/packages/losat/package.json": f'{{\n  "name": "losat",\n  "version": "{version}"\n}}\n',
         "web/app/package.json": f'{{\n  "version": "0.0.0",\n  "dependencies": {{\n    "losat": "{version}"\n  }}\n}}\n',
         "packaging/bioconda/meta.yaml.template": f'{{% set version = "{version}" %}}\n',
+        "LOSAT/Cargo.lock": f'[[package]]\nname = "losat"\nversion = "{version}"\n',
+        "python/Cargo.lock": f'name = "losat"\nversion = "{version}"\n\nname = "pylosat"\nversion = "{version}"\n',
+        "web/adapter/Cargo.lock": f'[[package]]\nname = "losat"\nversion = "{version}"\n',
+        "web/package-lock.json": f'{{\n    "packages/losat": {{\n      "version": "{version}",\n    }}\n}}\n',
         "CHANGELOG.md": f"# Changelog\n\n## [Unreleased]\n\n## [v{version}] - {date}\n\n## [v0.1.0] - Initial\n",
         "SECURITY.md": f"LOSAT v{version} is published. Fixes go to the latest\nminor version (currently `v{minor}.x`).\n",
         "README.md": f"Version line `BLASTN (LOSAT {version})`.\n",
@@ -127,6 +131,10 @@ class Release(unittest.TestCase):
             ("web/packages/losat/package.json", "0.2.1", "0.2.0", "version 0.2.0"),
             ("web/app/package.json", '"losat": "0.2.1"', '"losat": "0.2.0"', "version 0.2.0"),
             ("packaging/bioconda/meta.yaml.template", "0.2.1", "0.2.0", "version 0.2.0"),
+            ("LOSAT/Cargo.lock", "0.2.1", "0.2.0", "version 0.2.0"),
+            ("python/Cargo.lock", '"pylosat"\nversion = "0.2.1"', '"pylosat"\nversion = "0.2.0"', "version 0.2.0"),
+            ("web/adapter/Cargo.lock", "0.2.1", "0.2.0", "version 0.2.0"),
+            ("web/package-lock.json", "0.2.1", "0.2.0", "version 0.2.0"),
             ("README.md", "0.2.1", "0.2.0", "README.md:1"),
             ("LOSAT/README.md", "0.2.1", "0.2.0", "LOSAT/README.md:1"),
             (INSTALLATION, "losat-0.2.1.crate", "losat-0.2.0.crate", f"{INSTALLATION}:2"),
@@ -267,9 +275,19 @@ class Release(unittest.TestCase):
                 self.assertEqual((code, len(problems)), (1, 1), problems)
                 self.assertIn(part, problems[0])
 
-    def test_further_tag_of_a_release_has_the_published_record(self) -> None:
-        self.tag_source("v0.2.1-1")
+    def test_further_tag_differs_from_the_release_in_github_only(self) -> None:
+        self.git("tag", "-f", "-a", "-m", "x", "v0.2.1", "main")
+        self.commit({".github/workflows/python-wheels.yml": "fixed\n"})
+        self.git("switch", "-q", "--detach", "main")
+        self.git("commit", "-q", "--allow-empty", "-m", "release source")
+        self.git("tag", "-a", "-m", "x", "v0.2.1-1")
+        self.git("switch", "-q", "main")
         self.assertEqual(self.new_tag("v0.2.1-1"), (0, []))
+        self.commit({"SECURITY.md": "written after the publication\n"})
+        self.git("tag", "-a", "-m", "x", "v0.2.1-2")
+        code, problems = self.new_tag("v0.2.1-2")
+        self.assertEqual((code, len(problems)), (1, 1), problems)
+        self.assertIn("differs from v0.2.1 outside .github/: SECURITY.md", problems[0])
 
     def test_release_source_is_asked_of_the_script(self) -> None:
         with self.assertRaises(checker.ReadError):

@@ -536,20 +536,27 @@ pub struct PairwiseHit {
     pub sum_n: Option<SumN>,
     /// The columns (0-based) of `subject_seq` whose letter is a stored gap character (`-`,
     /// NCBIstdaa 0, which makeblastdb stores for a `-` of a protein FASTA): residues of the
-    /// subject that the row shows as the letter of a gap. In blast_formatter also a column that
-    /// the Seq-align gives the row past the end of the Bioseq read for it, which the row shows as
-    /// `-`: from the fills of `AlnMap::whole_aln_row` for a row of width 1 whose letters cannot
-    /// hold `-` (`RowSequence::gap_letters` unset), else from the scan of its letters
-    /// (`stored_gap_columns` there). Empty when the subject holds none.
-    /// NCBI counts the coordinates of the rows by the Dense-seg, where these columns are
-    /// residues (`write_hsp_rows`).
+    /// subject that the row shows as the letter of a gap. In blast_formatter and BLASTX's search
+    /// also a column that the Seq-align gives the row past the end of the Bioseq read for it,
+    /// which the row shows as `-`. blast_formatter takes them from the fills of
+    /// `AlnMap::whole_aln_row` for a row of width 1 whose letters cannot hold `-`
+    /// (`RowSequence::gap_letters` unset), else from the scan of its letters (`stored_gap_columns`
+    /// there, `row_letters::shown_gap_columns`). BLASTX's search marks them column by column as it
+    /// builds the row (`row_letters::shown_subject_letter` past a shorter holder's end,
+    /// `blastx::report`). Empty when the subject holds none. BLASTN's search leaves them empty:
+    /// only its rows' masks read such columns, which it scans for as it places them
+    /// (`blastn::pairwise::shown_rows_gaps`: a found query's letters, a shorter holder's, a
+    /// database subject's NCBI4na 0 in the HSP's range). NCBI counts the coordinates of the rows
+    /// by the Dense-seg, where these columns are residues (`write_hsp_rows`).
     pub subject_stored_gaps: crate::report::row_letters::ColumnRuns,
     /// The columns (0-based) of `query_seq` whose letter is the gap residue of the query (`-` of
     /// ncbieaa, 0 of ncbistdaa, which a PSSM query of `-in_pssm` can hold): residues of the query
     /// that the row shows as the letter of a gap, as `subject_stored_gaps` are the subject's.
     /// In blast_formatter also a column that the Seq-align gives the row past the end of the
     /// Bioseq read for it, as for `subject_stored_gaps` (the fills of `AlnMap::whole_aln_row`, or
-    /// `stored_gap_columns` there). Empty when the query holds none.
+    /// `stored_gap_columns` there). Empty when the query holds none; in BLASTN's search, as for
+    /// `subject_stored_gaps` (`shown_rows_gaps` there: also the query record's end, for an HSP
+    /// outside its context).
     pub query_stored_gaps: crate::report::row_letters::ColumnRuns,
     /// How the reports compare the letters of `query_seq` (`row_letters::QueryCase`): a record's
     /// row, whose lower case is a mask, or a PSSM query's Bioseq letters as they are.

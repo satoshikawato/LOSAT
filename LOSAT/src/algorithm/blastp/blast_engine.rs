@@ -3257,7 +3257,7 @@ pub(crate) fn set_row_masks(
     pairs: &crate::seqid::relation::RowPairs,
     mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
 ) {
-    use crate::report::query_anchored::LocRow;
+    use crate::report::query_anchored::{shown_residue, LocRow};
     let mut masks = crate::report::query_anchored::HspMasks::default();
     for hit in hits {
         if html_masks.is_some() {
@@ -3284,10 +3284,7 @@ pub(crate) fn set_row_masks(
                 // A `-` is a residue at a column of `query_stored_gaps` (a PSSM query's gap
                 // residue, or in blast_formatter a column that the Seq-align gives the row past
                 // the end of the Bioseq read for it).
-                move |column: usize| {
-                    crate::report::query_anchored::holds_residue(row.as_bytes()[column])
-                        || query_stored.contains(column as u32)
-                },
+                shown_residue(row.as_bytes(), query_stored),
                 (hit.hit.q_start, hit.hit.q_end),
                 1,
             )
@@ -3307,10 +3304,7 @@ pub(crate) fn set_row_masks(
             LocRow::of_ends(
                 row.as_bytes(),
                 // A stored `-` is a residue of the subject (`PairwiseHit::subject_stored_gaps`).
-                move |column: usize| {
-                    crate::report::query_anchored::holds_residue(row.as_bytes()[column])
-                        || subject_stored.contains(column as u32)
-                },
+                shown_residue(row.as_bytes(), subject_stored),
                 (hit.hit.s_start, hit.hit.s_end),
                 width,
             )

@@ -7,10 +7,14 @@
 //! a set of sequences without ambiguity codes the tabular rows of `-db` are those of
 //! `-subject` with the same records (NCBI scans a subject set as a database; the two differ
 //! only where makeblastdb has replaced an ambiguity code by a random base). That the bytes
-//! equal NCBI BLAST+ `blastn -db` is the business of the campaign's comparison runs.
+//! equal NCBI BLAST+ `blastn -db` is the business of the campaign's comparison runs; the
+//! exception is the NCBI-frozen rows `db.x73.bn.dbsm.*`, which one test here reads.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+mod temp_support;
+use temp_support::empty_home;
 
 fn fasta(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -142,6 +146,70 @@ fn a_database_search_gives_the_same_report_at_every_thread_count() {
     );
     assert!(!pairwise.contains("Posted date:  Unknown"), "{pairwise}");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Line RG-KB item dbsm: the NCBI-frozen rows `db.x73.bn.dbsm.*`
+// (`tests/db_search_manifest/blastn.x73.tsv`, `tests/db_search/kbx73/dbsm1`, `dbsm2`): a query
+// found as the masked database's record, whose subject row shows the found letters and then `-`
+// past their end at positions that the Seq-align's row holds (on the minus strand, rows `a2m`,
+// `-` in every column). NCBI places a stored DUST mask there (`-db_soft_mask`), so `-html` draws
+// its font tag on those `-` columns. The db_search rows run on ws only; here each runs at one and
+// four threads and writes the bytes that NCBI froze.
+#[test]
+fn a_found_rows_database_masks_past_its_letters_are_ncbis() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest =
+        std::fs::read_to_string(root.join("tests/db_search_manifest/blastn.x73.tsv")).unwrap();
+    let mut lines = manifest.lines().filter(|line| !line.starts_with('#'));
+    let columns: Vec<&str> = lines.next().unwrap().split('\t').collect();
+    let column = |name: &str| columns.iter().position(|c| *c == name).unwrap();
+    let (id, db, query, extra, format, rc) = (
+        column("row_id"),
+        column("db"),
+        column("query"),
+        column("extra_args"),
+        column("outfmt"),
+        column("rc"),
+    );
+    let frozen = root.join("tests/fixtures/db_search");
+    let home = temp_dir("dbsm");
+    let mut rows = 0;
+    for line in lines.filter(|line| line.starts_with("db.x73.bn.dbsm.")) {
+        let cells: Vec<&str> = line.split('\t').collect();
+        let row = cells[id];
+        assert_eq!(cells[rc], "0", "{row}");
+        assert!(!frozen.join(format!("{row}.err")).exists(), "{row}");
+        let frozen_out = std::fs::read(frozen.join(format!("{row}.out"))).unwrap();
+        let expected = losat::wording::losat_output_bytes(&frozen_out);
+        for threads in [1, 4] {
+            let mut command = losat();
+            empty_home(&mut command, &home);
+            let output = command
+                .current_dir(root)
+                .env_remove("BLASTDB")
+                .arg("blastn")
+                .args(["-db", cells[db], "-query", cells[query]])
+                .args(cells[extra].split_whitespace())
+                .args(["-outfmt", cells[format]])
+                .args(["-num_threads", &threads.to_string()])
+                .output()
+                .expect("run LOSAT");
+            let what = format!("{row} threads {threads}");
+            assert!(
+                output.status.success(),
+                "{what}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(output.stderr.is_empty(), "{what}: standard error");
+            assert!(
+                output.stdout[..] == expected[..],
+                "{what}: the bytes of NCBI differ"
+            );
+        }
+        rows += 1;
+    }
+    assert_eq!(rows, 6);
+    let _ = std::fs::remove_dir_all(home);
 }
 
 // LOSAT_X_BNDECODE (`src/seqdb/volume.rs` `x_blastna_by_byte`): a database sequence's BLASTNA

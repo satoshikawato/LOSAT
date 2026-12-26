@@ -1001,7 +1001,7 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
             interval_tree: &mut subject_scratch.x_tree,
             gap_scratch,
             greedy_align_scratch: &mut subject_scratch.greedy_align_scratch,
-            x_helper_scratch: Some(&mut subject_scratch.x_ahead_scratch),
+            x_may_have_helpers: true,
             prelim_hits,
         },
     )

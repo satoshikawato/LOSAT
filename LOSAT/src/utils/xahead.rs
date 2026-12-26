@@ -28,8 +28,8 @@
 //! evaluates later indexes itself.
 //!
 //! What the owner does at the loop's end, while helpers finish their last value, depends on the
-//! entry: `with_helpers` ends a rayon scope, whose wait may run any other job of the pool;
-//! `with_blocking_helpers` (the BLASTN traceback) blocks, so a loop inside a pool task starts no
+//! entry: `with_helpers` (BLASTX) ends a rayon scope, whose wait may run any other job of the pool;
+//! `with_blocking_helpers` (both loops of BLASTN) blocks, so a loop inside a pool task starts no
 //! other task on top of itself.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850,3918-3919,4045-4046,4087-4088
@@ -510,6 +510,13 @@ impl<R> Drop for Finish<'_, R> {
 /// Runs `body` (the ordered loop) on this thread while one helper per scratch
 /// runs on the other threads of the pool this thread belongs to. Without a
 /// pool, or with `ahead == None`, this is just `body()`.
+#[cfg_attr(
+    all(not(feature = "parallel"), not(test)),
+    expect(
+        dead_code,
+        reason = "its caller is the parallel subject flow of BLASTX"
+    )
+)]
 pub(crate) fn with_helpers<R, S, T>(
     ahead: Option<&Ahead<R>>,
     scratches: impl IntoIterator<Item = S>,
@@ -557,9 +564,10 @@ where
     body()
 }
 
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850,3918-3919,4087-4088
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:375,404-405,509-512,600-601
-/// `body` is this loop, run in the NCBI order on the calling thread; the helpers only evaluate
-/// values ahead.
+/// `body` is one of these loops, run in the NCBI order on the calling thread; the helpers only
+/// evaluate values ahead.
 /// `with_helpers` whose owner runs no pool job (`xitems::x_beside`): up to `helpers` helpers join
 /// one after the other as threads of the pool become idle, each with a scratch that it makes when
 /// it starts and drops when it ends; after `body` no helper starts any more and this thread blocks

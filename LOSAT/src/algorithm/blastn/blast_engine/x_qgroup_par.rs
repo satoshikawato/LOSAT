@@ -89,20 +89,18 @@
 //!
 //! A `-db` search's traceback (`database::traceback_listed`) runs these per-query stages inside its
 //! parallel iterator over the listed sequences. Nesting cannot hang: the owner of a stage (`run`)
-//! and of a traceback's look-ahead or speculative batch runs no pool job while it waits; it blocks
-//! until the items other threads took have ended (`utils/xitems.rs`). A query's task runs without
-//! helpers, makes no pool call and waits for nothing, so it ends; so does a slot of a speculative
-//! batch; and a look-ahead helper ends with its owner's loop, which never waits on the pool. The
-//! preliminary loop's look-ahead helpers are waited for in the pool (`xahead::with_helpers`), where
-//! the owner may run another job: each is finite or such a helper of a loop on another thread.
+//! and of a loop's look-ahead helpers or speculative batch runs no pool job while it waits; it
+//! blocks until the items other threads took have ended (`utils/xitems.rs`). A query's task runs
+//! without helpers, makes no pool call and waits for nothing, so it ends; so does a slot of a speculative
+//! batch; and a look-ahead helper ends with its owner's loop, which never waits on the pool.
 //!
 //! With `LOSAT_X_STATS`, `main` prints `[X_STATS] QGROUPPAR` when a stage was counted: `prelim=`
 //! and `traceback=` the stages run per query (from the start or after a cut), `prelim_queries=` and
 //! `traceback_queries=` their query tasks, `owner=` the times `plan` kept the owner loop, `uncut=`
-//! the preliminary stages under LOSAT_X_BNQGANY that ran to their end on the owner, `cut=` those
-//! cut for an idle thread whose rest ran per query, `cut_queries=` their tasks, `posts=` the jobs
-//! that asked for an idle thread (`x_ask.rs`) and `helper_items=` the tasks after a cut that
-//! another thread than the owner ran. With `LOSAT_WASI_THREADS_DEBUG=1` each stage run per query
+//! the preliminary stages under LOSAT_X_BNQGANY that ran to their end on the owner (those with too
+//! few queries to be cut included), `cut=` those cut for an idle thread whose rest ran per query,
+//! `cut_queries=` their tasks, `posts=` the jobs that asked for an idle thread (`x_ask.rs`) and
+//! `helper_items=` the tasks after a cut that another thread than the owner ran. With `LOSAT_WASI_THREADS_DEBUG=1` each stage run per query
 //! prints `[losat-thread-stage] program=blastn stage=prelim_queries|traceback_queries`. In the
 //! per-query form the `[TIMING]` steps inside the stages (alignment, purge passes, re-evaluation,
 //! final tree) are sums over the threads, while `gapped_extend` and `traceback_prune` stay the
@@ -160,8 +158,8 @@ static CUT: AtomicU64 = AtomicU64::new(0);
 static CUT_QUERIES: AtomicU64 = AtomicU64::new(0);
 static HELPER_ITEMS: AtomicU64 = AtomicU64::new(0);
 
-/// Counts a preliminary stage that could have been cut for an idle thread and ran to its end on
-/// its owner thread.
+/// Counts a preliminary stage under LOSAT_X_BNQGANY that ran to its end on its owner thread: no
+/// thread was idle, or its list has too few queries to ask.
 pub(super) fn count_uncut() {
     crate::utils::xreach::x_reach!("LOSAT_X_QGROUPPAR", false);
     UNCUT.fetch_add(1, Ordering::Relaxed);
@@ -345,6 +343,16 @@ enum Choice {
     Owner,
     /// The queries as tasks on the pool.
     Queries,
+}
+
+/// The fewest queries with HSPs that `choose` can run as tasks: with fewer than four, one has more
+/// than a quarter of the HSPs.
+pub(super) fn least_queries(ahead_possible: bool) -> usize {
+    if ahead_possible {
+        4
+    } else {
+        2
+    }
 }
 
 fn choose(census: &Census, ahead_possible: bool) -> Choice {

@@ -35,7 +35,7 @@ use super::{
     COMPRESSION_RATIO,
 };
 use crate::algorithm::blastn::interval_tree::x_group_grid_cells;
-use crate::utils::xahead::{with_helpers, Ahead};
+use crate::utils::xahead::{with_blocking_helpers, Ahead};
 use std::sync::atomic::AtomicU64;
 
 /// The HSP list of one subject chunk of an ungapped (`-ungapped`) search, made from its initial
@@ -211,20 +211,20 @@ pub(super) struct GappedPrelim<'a> {
 }
 
 /// What the gapped preliminary loop over one list works on and fills: the interval tree, the
-/// scratch of its score-only calls, the scratch list of the look-ahead helpers (`None` for a query
-/// group task, which runs without helpers) and the list that the hits it keeps go to. The owner's
-/// tree, greedy scratch, helper list and hit list come from the subject's scratch
-/// (`SubjectScratch`), its gap scratch from `prelim_subject::prelim_chunk_hits`; a query group
-/// task's tree and scratch come from its state, its list from the task.
+/// scratch of its score-only calls, whether it may have look-ahead helpers (not a query group task)
+/// and the list that the hits it keeps go to. The owner's tree, greedy scratch and hit list come
+/// from the subject's scratch (`SubjectScratch`), its gap scratch from
+/// `prelim_subject::prelim_chunk_hits`; a query group task's tree and scratch come from its state,
+/// its list from the task.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3830-3831,4084-4088
-/// NCBI's loop works on its `tree`, the `gap_align` of its call and its `hsp_list`; the helpers'
-/// scratch has no NCBI counterpart (scheduling only).
+/// NCBI's loop works on its `tree`, the `gap_align` of its call and its `hsp_list`; the helpers
+/// have no NCBI counterpart (scheduling only).
 pub(super) struct GappedListState<'s> {
     pub(super) interval_tree: &'s mut BlastIntervalTree,
     pub(super) gap_scratch: &'s mut GapAlignScratch,
     pub(super) greedy_align_scratch: &'s mut GreedyAlignScratch,
-    pub(super) x_helper_scratch: Option<&'s mut Vec<(GapAlignScratch, GreedyAlignScratch)>>,
+    pub(super) x_may_have_helpers: bool,
     pub(super) prelim_hits: &'s mut Vec<PrelimHit>,
 }
 
@@ -235,7 +235,7 @@ impl GappedListState<'_> {
             interval_tree: &mut *self.interval_tree,
             gap_scratch: &mut *self.gap_scratch,
             greedy_align_scratch: &mut *self.greedy_align_scratch,
-            x_helper_scratch: self.x_helper_scratch.as_deref_mut(),
+            x_may_have_helpers: self.x_may_have_helpers,
             prelim_hits: &mut *self.prelim_hits,
         }
     }
@@ -374,10 +374,10 @@ pub(super) fn x_prelim_extend(
 }
 
 /// The preliminary gapped loop over one list of ungapped hits in score order: the chunk's on the
-/// owner, or the rest of it after a cut that keeps the owner loop (both with the look-ahead
-/// helpers, whose scratch `x_helper_scratch` holds), or one query's (LOSAT_X_QGROUPPAR, no
-/// helpers). Returns the alignments run, the hits the tree held and, when `ask` found an idle
-/// thread, the index of the first hit left (`None` when the loop reached the list's end).
+/// owner, or the rest of it after a cut that keeps the owner loop (both may have look-ahead
+/// helpers), or one query's (LOSAT_X_QGROUPPAR, no helpers). Returns the alignments run, the hits
+/// the tree held and, when `ask` found an idle thread, the index of the first hit left (`None`
+/// when the loop reached the list's end).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850
 /// Look-ahead for the preliminary loop. When the conditions below do not hold,
@@ -425,7 +425,7 @@ pub(super) fn gapped_score_list(
         interval_tree,
         gap_scratch,
         greedy_align_scratch,
-        x_helper_scratch,
+        x_may_have_helpers,
         prelim_hits,
     } = state;
     let mut dbg_containment_skipped = 0usize;
@@ -440,7 +440,7 @@ pub(super) fn gapped_score_list(
         blastn_trace_enabled,
         x_ungapped.len(),
     )
-    .filter(|_| x_helper_scratch.is_some())
+    .filter(|_| x_may_have_helpers)
     .map(Ahead::new);
     if x_ahead_window.is_some() {
         crate::utils::xreach::x_reach!("LOSAT_X_AHEAD", x_ahead.is_some());
@@ -448,22 +448,18 @@ pub(super) fn gapped_score_list(
     if x_greedy_spec && x_ahead_window.is_some() {
         crate::utils::xreach::x_reach!("LOSAT_X_GREEDYSPEC", x_ahead.is_some());
     }
-    let mut x_no_helpers = Vec::new();
-    let x_helper_scratch = x_helper_scratch.unwrap_or(&mut x_no_helpers);
-    if x_ahead.is_some() {
-        while x_helper_scratch.len() + 1 < num_threads {
-            x_helper_scratch.push((GapAlignScratch::new(), GreedyAlignScratch::new()));
-        }
-    }
-    let x_helpers = x_helper_scratch
-        .iter_mut()
-        .map(|(gap, greedy)| XAheadScratch { gap, greedy });
+    let x_new_scratch = || (GapAlignScratch::new(), GreedyAlignScratch::new());
+    let x_helper_compute =
+        |x_index: usize, (gap, greedy): &mut (GapAlignScratch, GreedyAlignScratch)| {
+            x_prelim_compute(x_index, &mut XAheadScratch { gap, greedy })
+        };
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850,4087-4088
-    // `with_helpers` runs the closure on this thread. The closure is the port of this NCBI loop, in
-    // NCBI order; the other threads of the pool only evaluate values ahead (`utils/xahead.rs`).
+    // `with_blocking_helpers` runs the closure on this thread. The closure is the port of this NCBI
+    // loop, in NCBI order; the other threads of the pool only evaluate values ahead
+    // (`utils/xahead.rs`).
     // Process each ungapped hit in score order
-    let x_stopped = with_helpers(x_ahead.as_ref(), x_helpers, &x_prelim_compute, || {
+    let x_prelim_loop = || {
         for (idx, uh) in ungapped_hits.iter().enumerate() {
             // No NCBI counterpart (scheduling only): an idle thread of the pool ends the loop here;
             // the caller runs the hits left per query (`cut_rest`).
@@ -808,7 +804,14 @@ pub(super) fn gapped_score_list(
             prelim_hits.push(prelim_hit);
         }
         None
-    });
+    };
+    let x_stopped = with_blocking_helpers(
+        x_ahead.as_ref(),
+        num_threads.saturating_sub(1),
+        &x_new_scratch,
+        &x_helper_compute,
+        x_prelim_loop,
+    );
     // No NCBI counterpart: LOSAT_X_STATS work counters (xstats feature); they do not change any
     // value NCBI computes.
     if let Some(x_ahead) = x_ahead.as_ref() {
@@ -968,7 +971,7 @@ fn cut_rest(
                     interval_tree: tree,
                     gap_scratch: gap,
                     greedy_align_scratch: greedy,
-                    x_helper_scratch: None,
+                    x_may_have_helpers: false,
                     prelim_hits: &mut out,
                 },
             );
@@ -1015,10 +1018,12 @@ pub(super) fn gapped_hsp_list(
         ..
     } = gapped;
     let &PrelimBatch {
+        blastn_trace_enabled,
         verbose,
         query_contexts,
         query_concat_length,
         parallel_pool,
+        x_ahead_window,
         x_qgroup_batch,
         timing_ref,
         ..
@@ -1032,7 +1037,7 @@ pub(super) fn gapped_hsp_list(
         interval_tree,
         gap_scratch,
         greedy_align_scratch,
-        x_helper_scratch,
+        x_may_have_helpers,
         prelim_hits,
     } = state;
     // Debug counters for containment analysis
@@ -1089,7 +1094,7 @@ pub(super) fn gapped_hsp_list(
                         interval_tree: tree,
                         gap_scratch: gap,
                         greedy_align_scratch: greedy,
-                        x_helper_scratch: None,
+                        x_may_have_helpers: false,
                         prelim_hits: &mut out,
                     },
                 );
@@ -1135,23 +1140,35 @@ pub(super) fn gapped_hsp_list(
             (s_len + 1) as i32,               // s_max
         );
         // EXPERIMENT (LOSAT_X_BNQGANY): a list that was not counted for the query tasks above asks
-        // for an idle thread, unless it holds one query's hits only.
+        // for an idle thread, unless it has too few queries to run per query. (A loop with helpers
+        // over two or three queries keeps its last hits, fewer than two windows, to itself.)
         let x_demand = x_qgroup_batch && x_qgroup_par::any() && x_census.is_none();
         if x_demand && !reuse_prelim_hits {
             crate::utils::xreach::x_reach!("LOSAT_X_BNQGANY", true);
         }
+        let x_least = x_qgroup_par::least_queries(
+            x_ahead_window_for(
+                x_ahead_window,
+                reuse_prelim_hits,
+                blastn_trace_enabled,
+                ungapped_hits.len(),
+            )
+            .is_some(),
+        );
+        let mut x_queries: Vec<u32> = Vec::new();
         let x_asks = x_demand
-            && ungapped_hits.first().is_some_and(|first| {
-                let query = first.query_idx(query_contexts);
-                ungapped_hits
-                    .iter()
-                    .any(|hit| hit.query_idx(query_contexts) != query)
+            && ungapped_hits.iter().any(|hit| {
+                let query = hit.query_idx(query_contexts);
+                if !x_queries.contains(&query) {
+                    x_queries.push(query);
+                }
+                x_queries.len() == x_least
             });
         let mut state = GappedListState {
             interval_tree,
             gap_scratch,
             greedy_align_scratch,
-            x_helper_scratch,
+            x_may_have_helpers,
             prelim_hits,
         };
         let (calls, skipped, x_stopped) = x_ask::with_ask(x_asks, |ask| {

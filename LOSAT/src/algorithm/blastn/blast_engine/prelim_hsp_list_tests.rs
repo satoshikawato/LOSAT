@@ -285,7 +285,6 @@ struct Scratch {
     tree: BlastIntervalTree,
     gap: GapAlignScratch,
     greedy: GreedyAlignScratch,
-    helpers: Vec<(GapAlignScratch, GreedyAlignScratch)>,
     list: Vec<PrelimHit>,
 }
 
@@ -295,7 +294,6 @@ impl Scratch {
             tree: BlastIntervalTree::new(0, 1, 0, 1),
             gap: GapAlignScratch::new(),
             greedy: GreedyAlignScratch::new(),
-            helpers: Vec::new(),
             list: Vec::new(),
         }
     }
@@ -313,7 +311,7 @@ impl Scratch {
             interval_tree: &mut self.tree,
             gap_scratch: &mut self.gap,
             greedy_align_scratch: &mut self.greedy,
-            x_helper_scratch: Some(&mut self.helpers),
+            x_may_have_helpers: true,
             prelim_hits: &mut self.list,
         }
     }

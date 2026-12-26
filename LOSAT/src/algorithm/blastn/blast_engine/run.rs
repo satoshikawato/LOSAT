@@ -4041,16 +4041,10 @@ struct SubjectScratch {
     ungapped_hits: Vec<UngappedHit>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:356-357
     greedy_align_scratch: GreedyAlignScratch,
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:356-357
-    // Every look-ahead helper has its own scratch, as each NCBI call has the `gap_align` structure
-    // that holds its working memory. A helper never uses the caller's scratch. Reuse only.
-    // No NCBI counterpart: scratch memory of the preliminary stage's look-ahead helpers (the
-    // traceback's make their own while they run).
-    x_ahead_scratch: Vec<(GapAlignScratch, GreedyAlignScratch)>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:509-512
     // No NCBI counterpart: the scratch of the speculative traceback batches, one pair per thread
     // of the pool, kept with the rest of this scratch so that each subject's traceback reuses it
-    // instead of making it again. Reuse only, as `x_ahead_scratch`.
+    // instead of making it again. Reuse only.
     x_spec_scratch: Vec<(GapAlignScratch, GreedyAlignScratch)>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:184-198
     seq_ranges_scratch: Vec<(i32, i32)>,
@@ -4104,9 +4098,6 @@ impl SubjectScratch {
             ungapped_hits: Vec::new(),
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:356-357
             greedy_align_scratch: GreedyAlignScratch::new(),
-            // No NCBI counterpart: the helper scratch list starts empty and is filled when helpers are used;
-            // it does not change any value NCBI computes.
-            x_ahead_scratch: Vec::new(),
             x_spec_scratch: Vec::new(),
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:184-198
             seq_ranges_scratch: Vec::new(),

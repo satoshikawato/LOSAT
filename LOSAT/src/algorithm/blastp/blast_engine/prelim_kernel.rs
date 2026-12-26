@@ -462,6 +462,8 @@ impl BlastpPrelimKernel<'_> {
         // with the block's byte table (BLOSUM62's, or another matrix's: item SC2c). The macro's
         // closure is a type of its own, so the loops of the closure above keep their own
         // instances.
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1155
+        let b_config = blastp::x_ungapped_sent::bfilter::config();
         macro_rules! x_candidate_sent {
             ($sent_query:expr, $sent_subject:expr) => {
                 |query_offset: i32,
@@ -492,6 +494,14 @@ impl BlastpPrelimKernel<'_> {
                         .expect("NCBI BLAST two-hit subject offset must be non-negative");
                     let q_right_off = usize::try_from(query_offset)
                         .expect("NCBI BLAST two-hit query offset must be non-negative");
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:588-606
+                    if b_config.mode != 0 && blastp::x_ungapped_sent::bfilter::reject(
+                        b_config, $sent_query, $sent_subject, s_left_off,
+                        s_right_off, q_right_off, x_drop, cutoff, diag_entry,
+                        subject_offset + subject_diag_offset,
+                    ) {
+                        return;
+                    }
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1158
                     // (`x_ungapped_sent::two_hit`)
                     // SAFETY: x_drop is a context's X-drop, which `XSentQuery::new` (or `new_of`)

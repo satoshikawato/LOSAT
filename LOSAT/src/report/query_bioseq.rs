@@ -69,10 +69,12 @@ pub struct ReadSource<'r> {
 }
 
 impl<'r> QueryRecordRef<'r> {
-    /// The query record `record` as the FASTA reader read it.
+    /// The query record `record` as the FASTA reader read it; a repeated query whose record holds
+    /// its own Bioseq but for the ids (`FastaRecord::own_bioseq_ids`: a record under its old and
+    /// its new defline, `gi|77|gb|X.1|NMA` then `gi|77|gb|X.1|`), as that Bioseq.
     pub fn of(record: &'r crate::record::FastaRecord) -> Self {
         QueryRecordRef {
-            believed: record.believed(),
+            believed: record.own_bioseq_ids(),
             own: record.seq_loc_believed(),
             local_id: &record.local_id,
             title: &record.title,
@@ -3906,11 +3908,20 @@ pub(crate) fn check(
             (named.of_several(), to),
         )
         // A query that NCBI reads as an earlier one, also where the caller holds its own record
-        // (as in `span_holder`).
+        // (as in `span_holder`), but where that has the earlier one's title and letters.
         .and_then(|holder| {
-            match crate::blastinput::query_batch::QueryScopes::repeat(Some(*scopes), holder) {
-                Some(_) => Err(NotNoted::NoHolder),
-                None => Ok(holder),
+            let repeat = crate::blastinput::query_batch::QueryScopes::repeat(Some(*scopes), holder);
+            let alike = |first: usize| {
+                record(holder)
+                    .zip(record(first))
+                    .is_some_and(|(held, first)| {
+                        held.title == first.title
+                            && held.letters.eq_ignore_ascii_case(first.letters)
+                    })
+            };
+            match repeat {
+                Some(repeat) if !alike(repeat.first_input) => Err(NotNoted::NoHolder),
+                _ => Ok(holder),
             }
         })
     });

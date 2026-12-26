@@ -6,7 +6,7 @@
 //! NCBI takes the handles that one id matches from a set (`CSeq_id_Handle::TMatches`), ordered by
 //! the packed number, then by the address of the handle's info: an accession that packs comes
 //! before the others, whose order is not determined. LOSAT writes those in the order in which the
-//! run reads them (Owner-delegated, decision D16 of line RG-XT item pp-names-distinct-bioseq).
+//! run reads them (Owner-delegated, decision D18 of line RG-XT item pp-names-distinct-bioseq).
 //!
 //! A handle's text is its info's first Seq-id's but for what the handle keeps of its own
 //! (`mask_handle::handle_seq_id`): a packed GenBank, EMBL or DDBJ id has the type of the first id

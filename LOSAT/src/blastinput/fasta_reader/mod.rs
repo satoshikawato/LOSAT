@@ -217,6 +217,9 @@ pub struct UncutSource {
     /// id), whose best NCBI's reader gives the query's Seq-loc whatever the scope holds
     /// (`FastaRecord::seq_loc_believed`); `None` for every other record.
     pub own_ids: Option<Option<std::sync::Arc<believed::BelievedIds>>>,
+    /// Whether that record of its own has the earlier record's title and letters, so that the
+    /// record holds its own Bioseq too, but for the ids (`FastaRecord::own_bioseq_ids`).
+    pub own_alike: bool,
 }
 
 /// The parts of a record that only the BLAST archive writes.
@@ -288,14 +291,12 @@ impl RecordSource {
     }
 
     fn set_letters(&mut self, letters: Vec<u8>, own_runs: Option<Vec<(i32, i32)>>) {
-        let own_ids = self
-            .uncut
-            .as_deref()
-            .and_then(|uncut| uncut.own_ids.clone());
+        let kept = self.uncut.as_deref();
         self.uncut = Some(std::sync::Arc::new(UncutSource {
             letters: Some(letters),
             own_runs,
-            own_ids,
+            own_ids: kept.and_then(|uncut| uncut.own_ids.clone()),
+            own_alike: kept.is_some_and(|uncut| uncut.own_alike),
         }));
     }
 
@@ -310,6 +311,14 @@ impl RecordSource {
         }
     }
 
+    /// Notes that a repeated query's own record has the earlier record's title and letters
+    /// (`UncutSource::own_alike`).
+    #[cold]
+    #[inline(never)]
+    pub fn note_own_alike(&mut self) {
+        std::sync::Arc::make_mut(self.uncut.get_or_insert_with(Default::default)).own_alike = true;
+    }
+
     /// The `uncut` of the record cut from the one of this source, whose letters are `letters`:
     /// the kept whole letters, else `letters`, with a repeated query's own ids.
     fn kept_whole(&self, letters: &[u8]) -> std::sync::Arc<UncutSource> {
@@ -319,6 +328,7 @@ impl RecordSource {
                 letters: Some(letters.to_vec()),
                 own_runs: None,
                 own_ids: kept.and_then(|uncut| uncut.own_ids.clone()),
+                own_alike: kept.is_some_and(|uncut| uncut.own_alike),
             }),
         }
     }
@@ -333,6 +343,7 @@ impl RecordSource {
                 let own_ids = uncut.own_ids.clone()?;
                 Some(std::sync::Arc::new(UncutSource {
                     own_ids: Some(own_ids),
+                    own_alike: uncut.own_alike,
                     ..UncutSource::default()
                 }))
             }),
@@ -370,6 +381,20 @@ impl FastaRecord {
         match self.source.as_deref()?.own_ids() {
             Some(own) => own.filter(|ids| ids.shown),
             None => self.believed(),
+        }
+    }
+
+    /// The Seq-ids of the record's own Bioseq in NCBI's scope where the record holds the rest of
+    /// it: `believed`, but for a repeated query with the title and letters of its earlier record
+    /// (`UncutSource::own_alike`) its own ids.
+    pub(crate) fn own_bioseq_ids(&self) -> Option<&believed::BelievedIds> {
+        let uncut = self
+            .source
+            .as_deref()
+            .and_then(|source| source.uncut.as_deref());
+        match uncut.is_some_and(|uncut| uncut.own_alike) {
+            true => self.seq_loc_believed(),
+            false => self.believed(),
         }
     }
 

@@ -2386,6 +2386,8 @@ impl RepeatQuery {
     ) {
         let own_runs = record.archive_lowercase_runs();
         let first_letters = first.archive_letters();
+        let alike = record.title == first.title
+            && record.archive_letters().eq_ignore_ascii_case(first_letters);
         self.set_up_parts(
             &mut record.title,
             &mut record.sequence,
@@ -2398,6 +2400,9 @@ impl RepeatQuery {
             first_letters,
             own_runs,
         );
+        if let Some(source) = record.source.as_deref_mut().filter(|_| alike) {
+            source.note_own_alike();
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1102-1134 (the request's

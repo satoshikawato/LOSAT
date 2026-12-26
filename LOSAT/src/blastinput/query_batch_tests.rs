@@ -3175,6 +3175,30 @@ fn a_later_query_of_another_type_after_two_of_its_accession_is_refused_in_a_tabl
     assert_eq!(refusal(&[one, other], batch, true), None);
 }
 
+// Review RVPPOE E4: a repeated query is a Bioseq of its own in NCBI's scope too, which a sequence of
+// its other id is found as. Its view holds that Bioseq where it has the earlier one's title and
+// letters (a record under its old and its new defline).
+#[test]
+fn a_repeated_query_s_view_holds_its_own_bioseq_where_only_the_ids_differ() {
+    use super::RepeatQuery;
+    let own_ids = |defline: &str| {
+        let fasta = format!(">gi|77|gb|KCW91010.1|NMA t\nMKVL\n>gi|77|gb|KCW91010.1| {defline}\n");
+        let records = parsed_records(fasta.as_bytes());
+        let repeat = RepeatQuery {
+            past_end: None,
+            first_input: 0,
+            first_length: 4,
+        };
+        let mut view = records[1].clone();
+        repeat.set_up_view(&mut view, &records[0], false);
+        assert_eq!(view.believed(), records[0].believed());
+        view.own_bioseq_ids() == records[1].believed()
+    };
+    assert!(own_ids("t\nMKvl"));
+    assert!(!own_ids("t\nMKV"));
+    assert!(!own_ids("u\nMKVL"));
+}
+
 // Reviews RVPPOE E3 and RVPPOC N4: the records that an input read once keeps for the later ones.
 #[test]
 fn each_first_record_of_a_handle_is_kept_for_a_later_one_of_its_key() {

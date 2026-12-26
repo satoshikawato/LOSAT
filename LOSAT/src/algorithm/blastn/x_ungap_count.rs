@@ -73,8 +73,8 @@ pub(crate) fn extend_hit_ungapped_exact_counted(
     // a build with overflow checks.
     let x = x_dropoff.wrapping_neg();
     // (a word of a `-db_soft_mask` range that ends in the last packed byte's letters past the
-    // sequence can start at its length)
-    debug_assert!(q_off < q_seq.len() && s_off.div_ceil(4) <= s_seq_packed.len());
+    // sequence starts at its length at most: a lookup word has 4 letters or more)
+    debug_assert!(q_off < q_seq.len() && s_off <= subject_len);
     debug_assert!(subject_len.div_ceil(4) <= s_seq_packed.len());
     let q = q_seq.as_ptr();
     let s = s_seq_packed.as_ptr();
@@ -105,7 +105,7 @@ pub(crate) fn extend_hit_ungapped_exact_counted(
     let s_start = s_off - (q_off - q_start);
 
     // Extend to the right: min(q_avail, s_avail) steps at most.
-    let right = (q_seq.len() - q_off).min(subject_len.saturating_sub(s_off));
+    let right = (q_seq.len() - q_off).min(subject_len - s_off);
     let mut q_end = q_off;
     sum = 0;
     let mut x_current = x;

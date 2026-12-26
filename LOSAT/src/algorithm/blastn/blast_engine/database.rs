@@ -194,8 +194,9 @@ fn x_done_kept_block(block: StageBlock<'_>, kept: &mut Vec<u8>) -> Result<(), Se
 /// The stored bytes of a database sequence that its block holds (`x_read_block`): those of its
 /// first job, the chunk of `MAX_DBSEQ_LEN` letters at its start (`MAX_DBSEQ_LEN / 4` bytes), and
 /// the byte after it that the chunk's scans and extensions read (`SubjectChunk::packed_range`). A
-/// block of several sequences (each shorter than the block's cut) and a sequence of up to 5,000,003
-/// letters are read whole, in one read, as before.
+/// block of several sequences (each shorter than the block's cut) and a sequence whose stored bytes
+/// and ambiguity data are no more than these (none of more than 5,000,003 letters) are read whole,
+/// in one read, as before.
 const FIRST_JOB_BYTES: u64 = (crate::core::subject_split::MAX_DBSEQ_LEN / 4 + 1) as u64;
 
 /// No NCBI counterpart (where LOSAT keeps its bytes; NCBI lends its mapping of the volume,

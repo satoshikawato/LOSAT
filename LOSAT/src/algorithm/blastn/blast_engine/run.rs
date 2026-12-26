@@ -659,9 +659,9 @@ impl SubjectChunk {
     ///
     /// Returned as the stored bytes `[start, end)` of the subject (`stored`: its number of stored
     /// bytes), which `SubjectPacked::bytes` gives (the one owner of where a subject's bytes are):
-    /// a slice, or for a long database sequence's chunk past its block's first job a read of the
-    /// chunk's bytes into its job scratch's buffer (`prelim_subject::prelim_chunk_hits`), as
-    /// NCBI's chunk is read from its mapping where the chunk starts.
+    /// a slice of the subject, or for a long database sequence's chunk past its block's first job a
+    /// slice of its job scratch's buffer (`prelim_subject::prelim_chunk_hits`), which is read one
+    /// job's bytes at a time.
     #[inline(always)]
     fn packed_range(&self, stored: usize, ranges: &[(i32, i32)]) -> (usize, usize) {
         let reach = ranges.iter().fold(self.length, |reach, &(_, right)| {

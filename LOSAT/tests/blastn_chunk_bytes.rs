@@ -324,7 +324,9 @@ fn reads_of(stats: &str) -> u64 {
 /// of each task, of the MegaBLAST index (`-use_index`) and of 1 and 16 threads equal those of
 /// the block read whole (`LOSAT_X_BNREAD=0`) and (but the index's) the copies' rows, and
 /// `LOSAT_X_STATS` shows the reads (`[X_STATS] BNREAD reads=`). `three` is not read past its first
-/// job where the index has no seed of the query in it (`IndexSeeds::has_seeds`; `pad`).
+/// job where the index has no seed of the query in it (`IndexSeeds::has_seeds`; `pad`). The word
+/// finder of a window below 0 (an imported search strategy's `WindowSize`,
+/// `neg_window::neg_chunk_hits`) gets the same bytes: its rows are the whole read's and the copies'.
 #[test]
 fn chunks_past_the_first_job_read_their_bytes_as_the_whole_block() {
     let dir = unique_dir("losat-blastn-bnread");
@@ -376,6 +378,33 @@ fn chunks_past_the_first_job_read_their_bytes_as_the_whole_block() {
     let (rows, stats) = run_with(&args, &[("LOSAT_X_STATS", "1")]);
     if !rows.is_empty() || reads_of(&stats) != 0 {
         failed.push(format!("a sequence without seeds:\n{rows}{stats}"));
+    }
+    // The command line takes no window below 0: the strategy is exported with 40 and edited.
+    let strategy = dir.join("window.ss").to_str().unwrap().to_string();
+    for task in ["megablast", "blastn"] {
+        let mut args = vec!["blastn", "-query", &q, "-db", db, "-task", task];
+        args.extend(["-dust", "no", "-evalue", "1e-5", "-window_size", "40"]);
+        args.extend(["-export_search_strategy", &strategy, "-outfmt", OUTFMT]);
+        run_with(&args, &[]);
+        let text = std::fs::read_to_string(&strategy).unwrap();
+        let (head, tail) = text.split_at(text.find("\"WindowSize\"").expect("the window"));
+        let edited = tail.replacen("value integer 40", "value integer -40", 1);
+        assert_ne!(edited, tail, "{text}");
+        std::fs::write(&strategy, format!("{head}{edited}")).unwrap();
+        let mut args = vec!["blastn", "-import_search_strategy", &strategy, "-db", db];
+        args.extend(["-outfmt", OUTFMT]);
+        let (whole, _) = run_with(&args, &[("LOSAT_X_BNREAD", "0")]);
+        let (got, stats) = run_with(&args, &[("LOSAT_X_STATS", "1")]);
+        if got != whole || got != expected {
+            let rows = row_diff(&expected, &got);
+            let same = got == whole;
+            failed.push(format!(
+                "{task} window -40 (as the whole read: {same}):\n{rows}"
+            ));
+        }
+        if reads_of(&stats) == 0 {
+            failed.push(format!("{task} window -40: no chunk read in\n{stats}"));
+        }
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }

@@ -1885,8 +1885,9 @@ Rebuilding less:
   row within 0.2 % of dev in max RSS and instructions, wall 1.00x (n = 5; `=0` against dev spreads 0.7 % in RSS and
   0.4 % in instructions on these rows).
 - `LOSAT_X_BNREAD=1` (BLASTN `-db`, every task, memory; in the strict set since 2026-12-26, from the pull request that
-  added it (#2411, which holds its measurements): on unless it is `0`; acts on a database sequence longer than its first
-  job, 5,000,003 letters) the preliminary stage reads a long sequence's bytes where its jobs need them instead of
+  added it (#2411, which holds its measurements): on unless it is `0`; acts on a database sequence whose stored
+  bytes and ambiguity data pass 1,250,001 bytes: every one of more than 5,000,003 letters, and one near that length
+  with ambiguity data) the preliminary stage reads a long sequence's bytes where its jobs need them instead of
   keeping the whole sequence and its ambiguity data. Its block holds the first job's bytes, at most 1,250,001
   (`blastn/blast_engine/database.rs` `x_read_block`), until the sequence is done, and a later chunk takes its own from
   its job scratch's buffer (`run.rs` `SubjectScratch::chunk_bytes`), read there one job's bytes at a time
@@ -1894,7 +1895,7 @@ Rebuilding less:
   lends the mapped volume and each job sees its chunk (`seqsrc_seqdb.cpp:323-328, 375`; `blast_engine.c:243-250`). Every
   block check stays at the block, and a failed read of a later chunk is its block's error; what fails differently is in
   `docs/decisions/OWNER_DECISIONS.d/2411.md`. `=0` reads every block whole, as before, and no chunk reads; blocks of
-  several sequences and shorter sequences are read as before at both values. With `LOSAT_X_STATS=1`,
+  several sequences and the other sequences are read as before at both values. With `LOSAT_X_STATS=1`,
   `[X_STATS] BNREAD reads=<n> bufs_high=<n>` counts the file reads of chunks past a first job and the most chunk buffers
   in use at once (not the first jobs' bytes that the blocks hold, nor the buffers that idle scratches keep). Tests:
   `blast_engine/database_stage_read_tests.rs` and `tests/blastn_chunk_bytes.rs`.

@@ -364,9 +364,10 @@ impl<'a> TabularSubjects<'a> {
         }
     }
 
-    /// The query Bioseq that NCBI's scope finds for subject `s_idx` in the report of the call's
-    /// query `q_idx` (`report::query_bioseq::FoundFrom::of`; a `-subject` record's by its subject
-    /// index, line RG-XT item X7-6).
+    /// The query Bioseq that NCBI's scope finds for subject `s_idx` in the report of the rows'
+    /// query `q_idx` (`report::query_bioseq::FoundFrom::of`, which `of_occurrences` renumbers for
+    /// a table of pattern occurrences; a `-subject` record's by its subject index, line RG-XT item
+    /// X7-6).
     pub(super) fn seen_at(
         &self,
         q_idx: usize,

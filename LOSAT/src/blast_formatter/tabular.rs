@@ -6515,7 +6515,9 @@ impl<'r> LetterCache<'r> {
     /// of each row, before the display writes anything of the alignment; with the anchored
     /// views' line length `line_length`, the insertions' reads of each block of lines,
     /// `x_DoFills`), the Bioseq of the request of row `row` being `key(row)` (none for a
-    /// database sequence or a query location: no read throws there). Each row reads through its
+    /// database sequence or a query location: no read throws there). `database(row, (from, to))`
+    /// makes each read of such a row's letters, whose failure is LOSAT's error: a row after the
+    /// read that throws is never read. Each row reads through its
     /// own vector (`CAlnVec::x_GetSeqVector`), made at its first read from its Bioseq's sequence
     /// map and kept for all the row's reads, as the `CAlnVec` keeps it, so that the throw of the
     /// map's constructor or of a read is NCBI's exception at the row (`LetterEnd::Exception`); a
@@ -6537,6 +6539,7 @@ impl<'r> LetterCache<'r> {
         aln: &AlnMap<'_>,
         scope: &ScopeBioseqs<'_, 'r>,
         key: impl Fn(usize) -> Option<BioseqKey>,
+        mut database: impl FnMut(usize, (u64, u64)) -> Result<()>,
         line_length: Option<usize>,
         codes: &GeneticCodes,
     ) -> Result<Option<GroupEnd>> {
@@ -6575,7 +6578,11 @@ impl<'r> LetterCache<'r> {
                     vector.size().map(u64::from)
                 }
             };
-            let letters = letter_range(row, plus, from, to, || size).map_or(0, |(from, to)| {
+            let range = letter_range(row, plus, from, to, || size);
+            if let (None, Some(range)) = (key(row), range) {
+                database(row, range)?;
+            }
+            let letters = range.map_or(0, |(from, to)| {
                 usize::try_from(to.wrapping_sub(from).wrapping_add(1)).unwrap_or(usize::MAX)
             });
             if aln.width(row) != 3 {

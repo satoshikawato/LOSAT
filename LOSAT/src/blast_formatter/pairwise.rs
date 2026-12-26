@@ -3471,6 +3471,60 @@ impl CheckedExtents {
     }
 }
 
+/// The letters of the subject sources' database sequences that `validate_object_hits` has read,
+/// so that the writer's reads of them do not fail: the one owner of those reads, for the rows of
+/// an HSP and for those that a group's display reads (`LetterCache::display_end`).
+struct DatabaseReads<'d> {
+    db: Option<&'d crate::seqdb::SeqDb>,
+    /// By subject source: the protein is read (whole, as the writers read it).
+    proteins: Vec<bool>,
+    nucleotides: CheckedExtents,
+}
+
+impl<'d> DatabaseReads<'d> {
+    /// Nothing read yet of the database `db` for `sources` subject sources.
+    fn new(db: Option<&'d crate::seqdb::SeqDb>, sources: usize) -> Self {
+        DatabaseReads {
+            db,
+            proteins: vec![false; sources],
+            nucleotides: CheckedExtents::new(sources),
+        }
+    }
+
+    /// Reads the letters `from..=to` of the sequence `ordinal` of subject source `source`, as
+    /// far as it goes, where they are not read yet.
+    fn read(&mut self, source: usize, ordinal: u32, (from, to): (u64, u64)) -> Result<()> {
+        let db_err = |error| crate::algorithm::common::database::database_error(error, PROGRAM);
+        let Some(db) = self.db else {
+            return Ok(());
+        };
+        if db.seqtype() == SeqType::Protein {
+            if !self.proteins[source] {
+                db.read_sequence(ordinal).map_err(db_err)?;
+                self.proteins[source] = true;
+            }
+            return Ok(());
+        }
+        let read = self.nucleotides.get(source);
+        if read.is_some_and(|(lo, hi)| lo <= from && to <= hi) {
+            return Ok(());
+        }
+        let ambiguity = db
+            .nucleotide_ambiguity(ordinal, RebuildDna::Na8)
+            .map_err(db_err)?;
+        let length = ambiguity.length();
+        let lo = usize::try_from(from).map_or(length, |from| from.min(length));
+        let hi = usize::try_from(to).map_or(length, |to| to.saturating_add(1).min(length));
+        if lo < hi {
+            db.loader_iupac_range_with(ordinal, lo, hi, &ambiguity)
+                .map_err(db_err)?;
+        }
+        let read = read.map_or((from, to), |(lo, hi)| (lo.min(from), hi.max(to)));
+        self.nucleotides.set(source, read);
+        Ok(())
+    }
+}
+
 /// The query rows of the other molecule than the subjects' or the section's rows'
 /// (`other_query_rows`) of each query that has any, by its index, in the queries' order: asked once, before the object's first byte
 /// (`validate_object_hits`), and read by the writer (`of_query`). None in a report whose
@@ -3613,8 +3667,7 @@ fn validate_object_hits<'r>(
     // groups are read as their display reads them (`LetterCache::display_end`,
     // `section_group_ends`).
     let mut unread_sections: Vec<bool> = vec![false; planned.len()];
-    let mut checked_prot: Vec<bool> = vec![false; sources.len()];
-    let mut checked_nucl = CheckedExtents::new(sources.len());
+    let mut database_reads = DatabaseReads::new(db, sources.len());
     let mut zero_len_queries: Vec<bool> = vec![false; planned.len()];
     // The table's values that the reads below find are the writer's (`build_query_hits`).
     let table_unused = RefCell::new(Vec::new());
@@ -3653,6 +3706,10 @@ fn validate_object_hits<'r>(
     for (q, pq) in planned.iter().enumerate() {
         // Whether the reads of the query's HSPs read their letters (`ended`).
         let reads_letters = ended != Some(q);
+        // The first read of a database sequence of the query's query-anchored section that fails:
+        // the error of a section whose groups read every letter; in one of `unread_sections` the
+        // groups' own reads decide (`section_group_ends` below).
+        let mut database_unread = None;
         let mut unread = Vec::new();
         table_unused.borrow_mut().clear();
         table_unread.borrow_mut().clear();
@@ -3790,6 +3847,8 @@ fn validate_object_hits<'r>(
                     &aln,
                     scope,
                     |at| keys.get(at).copied().flatten(),
+                    // Read below where the HSP is not skipped.
+                    |_, _| Ok(()),
                     None,
                     codes,
                 )? {
@@ -3798,7 +3857,7 @@ fn validate_object_hits<'r>(
                 }
             }
             // The HSP's subject is read where its rows are (a database's below).
-            let reads_rows = checks && !skipped;
+            let mut reads_rows = checks && !skipped;
             match *source {
                 _ if !reads_rows => {}
                 // Read whole above.
@@ -3806,36 +3865,14 @@ fn validate_object_hits<'r>(
                 // Read for its scores alone above.
                 SubjectSource::NoBioseq(_) => {}
                 SubjectSource::Database { ordinal, .. } => {
-                    if let (Some((from, to)), Some(db)) = (range, db) {
-                        if db.seqtype() == SeqType::Protein {
-                            if !checked_prot[source_at] {
-                                db.read_sequence(ordinal).map_err(db_err)?;
-                                checked_prot[source_at] = true;
-                            }
-                        } else {
-                            let covers = checked_nucl
-                                .get(source_at)
-                                .is_some_and(|(lo, hi)| lo <= from && to <= hi);
-                            if !covers {
-                                let ambiguity = db
-                                    .nucleotide_ambiguity(ordinal, RebuildDna::Na8)
-                                    .map_err(db_err)?;
-                                let length = ambiguity.length();
-                                let lo =
-                                    usize::try_from(from).map_or(length, |from| from.min(length));
-                                let hi = usize::try_from(to)
-                                    .map_or(length, |to| to.saturating_add(1).min(length));
-                                if lo < hi {
-                                    db.loader_iupac_range_with(ordinal, lo, hi, &ambiguity)
-                                        .map_err(db_err)?;
-                                }
-                                let read = match checked_nucl.get(source_at) {
-                                    Some((old_lo, old_hi)) => (old_lo.min(from), old_hi.max(to)),
-                                    None => (from, to),
-                                };
-                                checked_nucl.set(source_at, read);
-                            }
+                    if let Some(Err(error)) =
+                        range.map(|range| database_reads.read(source_at, ordinal, range))
+                    {
+                        if view == PairwiseView::Pairwise {
+                            return Err(error);
                         }
+                        database_unread.get_or_insert(error);
+                        reads_rows = false;
                     }
                 }
             }
@@ -3883,6 +3920,14 @@ fn validate_object_hits<'r>(
             }
             if core.length == 0 {
                 zero_len_queries[q] = true;
+            }
+        }
+        // The block's query is one of its section's Bioseqs (read again, once, for a section
+        // without hits below).
+        if let Some(error) = database_unread {
+            unread_sections[q] = unread_sections[q] || !check_read((0, pq.block))?;
+            if !unread_sections[q] {
+                return Err(error);
             }
         }
         if !table_unread.borrow().is_empty() {
@@ -4123,13 +4168,27 @@ fn validate_object_hits<'r>(
                         )
                     },
                     |aln| -> Result<Option<GroupEnd>> {
-                        // A group whose every Bioseq reads whole reads; else its display ends
-                        // where a read throws, or reads every letter it shows, which the writer
-                        // reads of the Bioseqs' maps (`HeldLetters`), or is refused
-                        // (`LetterCache::display_end`).
+                        // The database sequence of a row, which its display reads as far as it
+                        // goes (NCBI BLAST+ writes the group of a query that does not read whole
+                        // without a read of the subject's letters: rows `psothercut_*`).
+                        let database_of = |row: usize| match aln.seq_key(row) {
+                            SeqKey::Subject(s_idx) => {
+                                let at = *pq.runs.get(s_idx as usize)? as usize;
+                                match sources[at] {
+                                    SubjectSource::Database { ordinal, .. } => Some((at, ordinal)),
+                                    _ => None,
+                                }
+                            }
+                            SeqKey::Query | SeqKey::Row(_) => None,
+                        };
+                        // A group whose every row is a Bioseq that reads whole reads; else its
+                        // display ends where a read throws, or reads every letter it shows, which
+                        // the writer reads of the Bioseqs' maps (`HeldLetters`) and of the
+                        // database, or is refused (`LetterCache::display_end`).
                         let mut whole = true;
                         for row in 0..aln.num_rows() {
                             whole = whole
+                                && database_of(row).is_none()
                                 && match bioseq_of(aln.seq_key(row)) {
                                     Some(BioseqKey::Query(at)) => check_read((0, at))?,
                                     Some(BioseqKey::Subject(at)) => check_read((1, at))?,
@@ -4143,6 +4202,10 @@ fn validate_object_hits<'r>(
                             aln,
                             scope,
                             |row| bioseq_of(aln.seq_key(row)),
+                            |row, letters| match database_of(row) {
+                                Some((at, ordinal)) => database_reads.read(at, ordinal, letters),
+                                None => Ok(()),
+                            },
                             anchored_lines,
                             codes,
                         )

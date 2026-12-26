@@ -1993,12 +1993,17 @@ fn display_end_is_none_where_every_row_reads() {
     let mut buffers = MapBuffers::default();
     let aln = AlnMap::new_in(&denseg, &mut buffers).expect("a two-row Dense-seg");
     let codes = GeneticCodes::new(1, 1);
+    let database_rows = std::cell::RefCell::new(Vec::new());
     let end = |keys: [Option<usize>; 2]| {
         letters
             .display_end(
                 &aln,
                 &scope,
                 |row| keys[row].map(BioseqKey::Query),
+                |row, _| {
+                    database_rows.borrow_mut().push(row);
+                    Ok(())
+                },
                 None,
                 &codes,
             )
@@ -2006,8 +2011,11 @@ fn display_end_is_none_where_every_row_reads() {
     };
     assert_eq!(end([Some(0), Some(0)]), None);
     assert_eq!(end([Some(0), Some(1)]), Some(GroupEnd::Prepare));
+    // The throw of row 0 ends the display before the database's row is read.
     assert_eq!(end([Some(1), None]), Some(GroupEnd::Prepare));
+    assert!(database_rows.borrow().is_empty());
     assert_eq!(end([Some(0), None]), None);
+    assert!(database_rows.borrow().contains(&1));
 }
 
 // D64-insreads round 1 (line WQA, agent I-D64ins1c, 2026-12-23; web-qa-20261119/fix-d64xn/
@@ -2088,6 +2096,7 @@ fn display_end_is_the_block_of_an_insertion_whose_read_throws() {
                 &aln,
                 &scope,
                 |row| Some(BioseqKey::Query([0, subject][row])),
+                |_, _| Ok(()),
                 line,
                 &codes,
             )
@@ -2162,6 +2171,7 @@ fn a_read_past_a_packed_seq_data_is_refused_where_the_display_makes_it() {
             &aln,
             &scope,
             |row| Some(BioseqKey::Query(row)),
+            |_, _| Ok(()),
             None,
             &codes,
         )

@@ -75,3 +75,11 @@ mix_na_4a1	-archive in/mix_na.asn -outfmt 4 -num_alignments 1
 bn_other_0	-archive in/bn_other.asn -outfmt 0
 bn_other_1	-archive in/bn_other.asn -outfmt 1
 bn_other_3	-archive in/bn_other.asn -outfmt 3
+# Rows psothercut_i20_0 to psothercut_i20_6 (line WQA item D64-insreads, agent I-2331m9b of ad-WQA-110, 2026-12-26): NCBI BLAST+ 2.17.0 blast_formatter, the official release build run on ws, every run under unshare -cn with BLAST_USAGE_REPORT=false, twice identical. in/db/psothercut_i20: in/db/psother_i20 (row psotheri20_1) with its .psq file cut to its first byte (truncate -s 1), so that the subject's letters do not read; in/psothercut_i20.asn: in/ps_other_i20.asn with that database's name. The display's read of the PSSM query of the molecule other throws before any read of the subject's letters: NCBI writes the reports it writes of the whole database.
+psothercut_i20_0	-archive in/psothercut_i20.asn -outfmt 0
+psothercut_i20_1	-archive in/psothercut_i20.asn -outfmt 1
+psothercut_i20_2	-archive in/psothercut_i20.asn -outfmt 2
+psothercut_i20_3	-archive in/psothercut_i20.asn -outfmt 3
+psothercut_i20_4	-archive in/psothercut_i20.asn -outfmt 4
+psothercut_i20_5	-archive in/psothercut_i20.asn -outfmt 5
+psothercut_i20_6	-archive in/psothercut_i20.asn -outfmt 6

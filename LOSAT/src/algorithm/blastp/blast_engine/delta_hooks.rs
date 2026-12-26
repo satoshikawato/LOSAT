@@ -910,8 +910,8 @@ fn bioseq_query(record: &FastaRecord, letters: &[u8]) -> FastaRecord {
 /// `rps_hooks::batch_report_error`: NCBI's own, or LOSAT's refusal of a step of it) ends the run
 /// as itself (NCBI's exception: exit status 255 and its archive, `cli::exit_on_native_error`, not
 /// a LOSAT error that names it twice), after the lines of the domain database's OID list where
-/// the failed read built it (a read of a header that its alias files filter,
-/// [`crate::seqdb::SeqDb::take_cerr`]; none for a failure before that, a profile's letters;
+/// the failed read built it (a read of a header,
+/// `common::database::failed_search_posts`; none for a failure before that, a profile's letters;
 /// probes of line DBID dlz-alias-sl). Its batch error holds no read's posts
 /// (`ErrorAfterBatchReports::of_batch`). Any other error as it is.
 fn domain_search_error(
@@ -924,7 +924,7 @@ fn domain_search_error(
         Ok(failure) => failure,
         Err(error) => return Ok(error),
     };
-    crate::report::diag_log::Posts::cerr(seqdb.take_cerr()).write(diagnostics, archive)?;
+    crate::algorithm::common::database::failed_search_posts(seqdb).write(diagnostics, archive)?;
     Ok(failure.error)
 }
 

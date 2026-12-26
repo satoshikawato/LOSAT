@@ -1771,7 +1771,7 @@ pub struct SeqDb {
     /// without a list does at its first use (`SeqDb::check_or_find_oid`), a filtered header
     /// read among them: the volumes of the alias files hold it too, and mark it where such a
     /// read fails (`Volume::set_oid_list_mark`, `SeqDb::take_cerr`).
-    oid_list_set_up: Arc<AtomicBool>,
+    oid_list_set_up: Arc<oid_list::OidListMark>,
     /// Whether a list was applied (`SeqDb::restrict`): NCBI's `CSeqDB` then scans the totals.
     list_applied: bool,
     /// Whether the alias files make NCBI's `CSeqDB` scan the totals without a list (an
@@ -2498,20 +2498,36 @@ impl SeqDb {
     /// and that failed among them (`Volume::set_oid_list_mark`: NCBI's `GetHdr` and `GetSeqIDs`
     /// build the list before they filter the lines, so its lines come before the read's error).
     pub fn take_cerr(&self) -> Vec<Vec<u8>> {
-        if self.oid_list_built() {
+        if self.oid_list_set_up.is_built() || self.oid_list_fails_scan {
             self.take_all_cerr()
         } else {
             Vec::new()
         }
     }
 
-    /// Whether NCBI's OID list of this database was built by now ([`SeqDb::take_cerr`]'s rule):
-    /// rpsblast's batch that fails at a header read reads it for its RPS search's own build
-    /// (`BlastpDatabase::failed_batch_posts`).
-    pub fn oid_list_built(&self) -> bool {
-        self.oid_list_set_up
-            .load(std::sync::atomic::Ordering::Relaxed)
-            || self.oid_list_fails_scan
+    /// Whether NCBI's search of this database built its OID list by now: its constructor, its
+    /// first request of OIDs ([`SeqDb::set_up_search_oid_list`]) or a read of a header that
+    /// failed; not a build that LOSAT's own lookups made ([`SeqDb::build_oid_list`]).
+    pub fn search_built_oid_list(&self) -> bool {
+        self.oid_list_set_up.is_searched() || self.oid_list_fails_scan
+    }
+
+    /// The lines of a search that failed, before its error: every line not taken yet where NCBI's
+    /// search built the list before the failure ([`SeqDb::search_built_oid_list`]), none where it
+    /// failed before (a set-up error). `common::database::failed_search_posts` writes them.
+    pub fn take_failed_search_cerr(&self) -> Vec<Vec<u8>> {
+        if self.search_built_oid_list() {
+            self.take_all_cerr()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Whether a read of a header of this database failed since the last call: the RPS batch that
+    /// fails for it built the list of its own opening of the database there
+    /// (`common::database::failed_rps_read_posts`).
+    pub fn take_failed_header_read(&self) -> bool {
+        self.oid_list_set_up.take_failed_read()
     }
 
     /// [`SeqDb::take_cerr`] of a search's database, which builds its OID list at its first
@@ -3331,7 +3347,7 @@ impl SeqDb {
                 u64::from(num_oids),
                 alias::BitSetSpecial::None,
             ),
-            oid_list_set_up: Arc::new(AtomicBool::new(false)),
+            oid_list_set_up: Arc::default(),
             list_applied: false,
             alias_scanned: false,
             alias_range: (0, num_oids),

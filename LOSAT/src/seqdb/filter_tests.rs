@@ -1356,7 +1356,7 @@ fn approx_nucleotide_length_is_ncbis_narrowing_in_64_bits_and_totals_add_it() {
 /// alias file's `NSEQ` and `LENGTH` covering its list (`Volume::set_oid_list_mark`; rows of line
 /// DBID dlz-alias-sl).
 #[test]
-fn a_failed_filtered_header_read_marks_the_oid_list_built() {
+fn a_failed_header_read_marks_the_oid_list_of_the_search() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/dlz");
     let db = crate::seqdb::SeqDb::open(
         dir.join("dpigsl").to_str().unwrap(),
@@ -1374,6 +1374,33 @@ fn a_failed_filtered_header_read_marks_the_oid_list_built() {
         matches!(error, crate::seqdb::SeqDbError::Ncbi(_)),
         "{error:?}"
     );
-    assert_eq!(db.take_cerr(), lines);
+    assert!(db.take_failed_header_read());
+    assert!(!db.take_failed_header_read(), "once per failed read");
+    assert_eq!(db.take_failed_search_cerr(), lines);
     assert!(db.take_cerr().is_empty());
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+/// A build of the OID list by a lookup of LOSAT's own (`SeqDb::build_oid_list`) is not one of
+/// NCBI's search: a search that fails after it owes no line (`SeqDb::take_failed_search_cerr`),
+/// nor does an RPS batch (`SeqDb::take_failed_header_read`); the search's first request of OIDs
+/// owes them (`BATCH_SIZE=1` rpstblastn with a hit, then an empty query: line DBID dlz-alias-sl).
+#[test]
+fn a_lookups_build_of_the_oid_list_owes_a_failed_search_no_line() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/dlz");
+    let db = crate::seqdb::SeqDb::open(
+        dir.join("dpigsl").to_str().unwrap(),
+        crate::seqdb::SeqType::Protein,
+    )
+    .unwrap();
+    let lines = db.oid_list_cerr().to_vec();
+    assert!(!lines.is_empty());
+    assert!(!db.build_oid_list().unwrap());
+    assert!(!db.search_built_oid_list());
+    assert!(db.take_failed_search_cerr().is_empty());
+    assert!(!db.take_failed_header_read());
+    db.set_up_search_oid_list();
+    assert!(!db.take_failed_header_read());
+    assert_eq!(db.take_failed_search_cerr(), lines);
+    assert!(db.take_failed_search_cerr().is_empty(), "once per build");
 }

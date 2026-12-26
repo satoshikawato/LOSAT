@@ -952,7 +952,7 @@ fn round_call_error(
     let database = subject_source.database();
     if let Some(database) = database {
         database
-            .failed_batch_posts(args.domain_formatter.is_some())
+            .failed_batch_posts(args.domain_formatter.is_some(), true)
             .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:262, 572-576
@@ -1988,6 +1988,16 @@ fn search_delta_batch(
             ),
             super::x_lookup_ahead::XAheadBlock::none(),
         );
+        // The first query's search makes the first request: its lines (`start_posts`) come before
+        // the later queries' profile inputs and before the search's error, none where the search
+        // failed before the request (`SeqDb::search_built_oid_list`; NCBI 2.17.0, case B2 of
+        // review 1 of line DBID dlz-alias-sl).
+        let requested = searched.is_ok()
+            || (subject_source.database())
+                .is_some_and(|database| database.seqdb().search_built_oid_list());
+        if let Some(posts) = start_posts.take().filter(|_| requested) {
+            posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+        }
         let searched = match searched {
             Ok(searched) => searched.expect("a round's call is not of the preliminary stage only"),
             Err(error) => {
@@ -2029,9 +2039,6 @@ fn search_delta_batch(
     // domain database, whose RPS step takes the query's hit list of the batch's domain search
     // (`BlastpReports::domain_results`): NCBI formats the results of that search
     // (`CDeltaBlast::GetDomainResults`), which `CDeltaBlast::Run` has made by now.
-    if let Some(posts) = start_posts {
-        posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
-    }
     let mut domain_held = Vec::with_capacity(sections * ids.len());
     // `-db`, whose loader the scope asks after a domain loader of its own.
     let scope_side = delta.scope_domain();

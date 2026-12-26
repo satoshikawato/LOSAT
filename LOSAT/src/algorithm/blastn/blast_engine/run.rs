@@ -9513,13 +9513,11 @@ fn add_batch_to_scopes<'a>(
 fn batch_search_start(source: SubjectSource<'_>, searched: &Result<QueryBatch>) -> Posts {
     match source {
         SubjectSource::Database(database) => {
-            crate::algorithm::common::database::batch_search_start(
-                &database.db,
-                match searched {
-                    Ok(batch) => batch.searched,
-                    Err(_) => database.db.oid_list_built(),
-                },
-            )
+            use crate::algorithm::common::database::{batch_search_start, failed_search_posts};
+            match searched {
+                Ok(batch) => batch_search_start(&database.db, batch.searched),
+                Err(_) => failed_search_posts(&database.db),
+            }
         }
         SubjectSource::Prepared(_) => Posts::new(),
     }

@@ -1770,7 +1770,7 @@ fn emptied_seqidlist_clears_the_search_reads_failure_of_the_alias_gi_list() {
     // The search's request of OIDs meets the failure: the list stays unbuilt
     // (`SeqDb::set_up_search_oid_list`; line DBID dlz-alias-sl).
     db.set_up_search_oid_list();
-    assert!(!db.oid_list_built());
+    assert!(!db.search_built_oid_list());
     assert!(db.volumes()[0].open_sequence_file().is_err());
     let bytes = std::fs::read(idlist.join("u_gi.txt")).unwrap();
     let mut warns = Vec::new();

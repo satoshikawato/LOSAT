@@ -12,7 +12,6 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use super::file::DbFile;
@@ -1706,9 +1705,9 @@ impl SeqDb {
         if let Some(failure) = &self.oid_list_error {
             return Err(failure.to_error());
         }
-        let set_up = self.oid_list_set_up.load(Ordering::Relaxed);
+        let set_up = self.oid_list_set_up.is_built();
         if !set_up {
-            self.oid_list_set_up.store(true, Ordering::Relaxed);
+            self.oid_list_set_up.build();
         }
         Ok(set_up)
     }
@@ -1720,13 +1719,13 @@ impl SeqDb {
     // 2.17.0, probes of line DBID dlz-alias-sl: blastp, psiblast, deltablast and tblastn on a
     // first-use alias file over a volume without its sequence file).
     /// NCBI's build of the OID list at a search's first request of OIDs: marks the list built
-    /// (`oid_list_set_up`, which [`SeqDb::take_cerr`] reads), unless an alias file's OID list
+    /// (`oid_list_set_up`, which [`SeqDb::take_failed_search_cerr`] reads), unless an alias file's OID list
     /// file fails (`oid_list_error`: NCBI's build throws there, and the search's reads meet that
     /// failure, [`SeqDb::fail_search_reads_with_oid_list`]). The one mark of a search that starts
     /// ([`SeqDb::start_search_scan`]) and of the stop of one that NCBI meets after its request.
     pub fn set_up_search_oid_list(&self) {
         if self.oid_list_error.is_none() {
-            self.oid_list_set_up.store(true, Ordering::Relaxed);
+            self.oid_list_set_up.search();
         }
     }
 
@@ -2719,7 +2718,7 @@ impl SeqDb {
                 .shortest
                 .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
         };
-        self.oid_list_set_up.store(true, Ordering::Relaxed);
+        self.oid_list_set_up.search();
         // The scan is that of `included_length` when it visited every included OID.
         self.set_included_length((scan.count == filter.count()).then_some(scan.searchable_total));
         self.filter = Some(Box::new(filter));

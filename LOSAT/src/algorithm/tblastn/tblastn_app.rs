@@ -72,12 +72,15 @@ fn batch_failure(error: anyhow::Error) -> std::result::Result<anyhow::Error, any
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:300-313
-/// The search's first request of OIDs where its read failed (`search_read`, a sequence file that
-/// cannot be opened, `first_database_read`): it builds the OID list, so the alias files' lines
-/// come before the error (`CallReads::write_failed`); OID 0's length and the subject-length error
-/// come before the request (NCBI 2.17.0, probes of line DBID dlz-alias-sl). Nothing without `-db`.
-fn request_search_oids(search_read: bool, database: Option<&TblastnDatabase>) {
-    if let (true, Some(database)) = (search_read, database) {
+/// The first request of OIDs of a batch's search where it reached it (`searched`): it builds the
+/// OID list, so the alias files' lines come before the error of a batch that fails after it
+/// (`CallReads::write_failed`). Said where the loop takes a batch, in the batches' order (they are
+/// searched ahead): a batch with a valid context that was searched, one that failed after its
+/// set-up, a sequence file that cannot be opened (`first_database_read`); not the set-up's
+/// errors, OID 0's length among them, which come before the request (NCBI 2.17.0, probes of line
+/// DBID dlz-alias-sl). Nothing without `-db`.
+fn request_search_oids(searched: bool, database: Option<&TblastnDatabase>) {
+    if let (true, Some(database)) = (searched, database) {
         database.db.set_up_search_oid_list();
     }
 }
@@ -3173,6 +3176,8 @@ fn search(
                 // of its setup.
                 match x_searched_here {
                     Ok(report) => {
+                        let searched = report.3.iter().any(|&valid| valid);
+                        request_search_oids(searched, database);
                         // The batch's set-up has written its `EffectiveSearchSpace` option, which
                         // the next batch's search strategy request holds.
                         if let Some(strategy) = args.strategy.as_ref() {
@@ -3227,14 +3232,18 @@ fn search(
                         ));
                         break;
                     }
-                    Err(error) => match batch_failure(error) {
-                        Ok(failure) => {
-                            reads.fetched_before_failure(&range);
-                            failed = Some((range, failure));
-                            break;
+                    Err(error) => {
+                        let set_up = error.is::<super::stage_d_pipeline::SetupEngineError>();
+                        request_search_oids(!set_up, database);
+                        match batch_failure(error) {
+                            Ok(failure) => {
+                                reads.fetched_before_failure(&range);
+                                failed = Some((range, failure));
+                                break;
+                            }
+                            Err(error) => return Err(error),
                         }
-                        Err(error) => return Err(error),
-                    },
+                    }
                 }
             };
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:283-293

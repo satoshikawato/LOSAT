@@ -199,28 +199,34 @@ impl BlastpDatabase {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:250-262
     /// NCBI's lines of the OID list builds that a batch (or round) failing after the reports of
     /// those before made before its error, after its reader messages and its request's posts:
-    /// the database's where its constructor built the list or the batch built it at a read of a
-    /// header that the alias files filter, which failed ([`SeqDb::take_cerr`]; a failure before
-    /// the list's first use, a set-up error, writes none); rpsblast's, those of the batch's RPS
-    /// search, which opens the database again (`RpsBatchPosts::start`, every batch) and builds
-    /// its list at the read of a hit's Seq-ids, where that read failed (`RpsBatchPosts::read`;
-    /// the run's database marks its list built there); none for a domain section of deltablast's
+    /// the database's where the search built the list before it failed
+    /// (`common::database::failed_search_posts`; a set-up error writes none); rpsblast's, those of
+    /// the batch's RPS search, which opens the database again (`RpsBatchPosts::start`, every
+    /// batch whose search starts, `searched`) and builds its list at the read of a hit's Seq-ids,
+    /// where that read failed (`failed_rps_read_posts`); none for a domain section of deltablast's
     /// `-show_domain_hits` (`domain`), which makes no search (as `report_prep`'s batch posts).
     /// Probes of line DBID dlz-alias-sl (NCBI 2.17.0: a first-use alias file whose list throws
     /// at a header read).
-    pub(super) fn failed_batch_posts(&self, domain: bool) -> crate::report::diag_log::Posts {
+    pub(super) fn failed_batch_posts(
+        &self,
+        domain: bool,
+        searched: bool,
+    ) -> crate::report::diag_log::Posts {
+        use crate::algorithm::common::database::{
+            failed_rps_read_posts, failed_search_posts, rps_batch_posts,
+        };
         if domain {
             return Default::default();
         }
-        match self.rps_units {
-            Some(_) => {
-                let read = self.db.oid_list_built();
-                crate::algorithm::common::database::rps_batch_posts(&self.db, read, false)
-                    .joined()
-                    .0
-            }
-            None => crate::report::diag_log::Posts::cerr(self.db.take_cerr()),
+        if self.rps_units.is_none() {
+            return failed_search_posts(&self.db);
         }
+        let mut posts = match searched {
+            true => rps_batch_posts(&self.db, false, false).start,
+            false => Default::default(),
+        };
+        posts.append(&failed_rps_read_posts(&self.db));
+        posts
     }
 
     /// The taxonomy database's lookups back to a run's start (`shared::TaxdbRun::restart`), the

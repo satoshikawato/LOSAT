@@ -4835,36 +4835,33 @@ fn read_failure_loads(
 /// The posts of the search start of a batch taken by `run_batch_loop` (`taken`): the search's
 /// first request of the database's OIDs, NCBI's lines of the alias files' id lists where it builds
 /// the OID list there (the run's first batch NCBI searches, `TblastxBatch::searched`; a failed one
-/// where its search made the request, `SeqDb::oid_list_built`: `search_query_batch` marks it after
-/// the set-up, whose failures come without them, NCBI 2.17.0 probe `tx.nsh` of line DBID
+/// where its search made the request, `common::database::failed_search_posts`:
+/// `search_query_batch` marks it after the set-up, whose failures come without them, NCBI 2.17.0 probe `tx.nsh` of line DBID
 /// dlz-alias-sl; none after; `common::database::batch_search_start`). A database whose sequences could not
 /// be read (`Subjects::Unreadable`) has them where its batch fails at the search's read
 /// (`SubjectsUnreadable`: a sequence file that cannot be opened, after the request), not where the
 /// setup's read of OID 0's length fails it (`first_oid_read_fails`, before the request), nor at
 /// a setup check before (NCBI 2.17.0, probes of line DBID dlz-alias-sl). None without a database.
 fn batch_search_start(subjects: &RunSubjects<'_>, taken: &Result<TblastxBatch>) -> Posts {
-    let (db, searched) = match (subjects.subjects, &subjects.shown) {
-        (Subjects::Unreadable, ShownSubjects::Database { database, .. }) => (
-            taken
-                .as_ref()
-                .err()
-                .filter(|error| {
-                    error.is::<SubjectsUnreadable>() && !database.first_oid_read_fails()
-                })
-                .map(|_| &database.db),
-            true,
-        ),
-        (other, _) => {
-            let db = other.seqdb();
-            let searched = match taken {
-                Ok(batch) => batch.searched,
-                Err(_) => db.is_some_and(crate::seqdb::SeqDb::oid_list_built),
-            };
-            (db, searched)
+    use crate::algorithm::common::database::{batch_search_start, failed_search_posts};
+    let db = match (subjects.subjects, &subjects.shown) {
+        (Subjects::Unreadable, ShownSubjects::Database { database, .. }) => {
+            let reached = (taken.as_ref().err()).is_some_and(|error| {
+                error.is::<SubjectsUnreadable>() && !database.first_oid_read_fails()
+            });
+            if !reached {
+                return Posts::new();
+            }
+            database.db.set_up_search_oid_list();
+            Some(&database.db)
         }
+        (other, _) => other.seqdb(),
     };
-    db.map(|db| crate::algorithm::common::database::batch_search_start(db, searched))
-        .unwrap_or_default()
+    match (db, taken) {
+        (None, _) => Posts::new(),
+        (Some(db), Ok(batch)) => batch_search_start(db, batch.searched),
+        (Some(db), Err(_)) => failed_search_posts(db),
+    }
 }
 
 /// Reads the reported sequences (or their lengths alone when no report reads letters) of one

@@ -8924,16 +8924,23 @@ fn search_after_formatter(
     // The stopping batch's reader messages, NCBI's posts of the bytes replaced in its request
     // (released after the reports of the batches before, or written alone), the lines of the
     // database's OID list where the batch's search made its first request of OIDs before its
-    // failure (psiblast's read of a sequence file, `psiblast_stop_at_invalid_query`;
-    // `SeqDb::take_cerr`, none for the other stops), its error.
+    // failure (psiblast's read of a sequence file, `psiblast_stop_at_invalid_query`; none for the
+    // other stops), its error.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:250-262
+    // rpsblast's batch whose set-up fails (`QueryBatches::stop_batch`, its queries all without
+    // letters, or the query splitter's environment) opens the database for its RPS search first:
+    // its lines where that open builds the OID list, the first batch or a later one (NCBI 2.17.0,
+    // probes `e3e`, `e3ae`, `e3c` of O4-9 and O4-10 of line RG-F3).
     if let Some((warnings, error)) = batches.stop {
         write_batch_messages(&args, outputs, (Some(warnings.as_slice()), &error))?;
         if let Some(database) = database {
-            crate::report::diag_log::Posts::cerr(database.seqdb().take_cerr())
+            database
+                .failed_batch_posts(
+                    args.domain_formatter.is_some(),
+                    batches.stop_batch.is_some(),
+                )
                 .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
         }
-        let stop_batch = batches.stop_batch.is_some();
-        write_rps_stop_posts(&args, database, stop_batch, outputs.diagnostics)?;
         return Err(error);
     }
     Ok(())
@@ -8991,7 +8998,7 @@ fn write_failed_batch(
     write_batch_messages(args, outputs, (Some(messages), &failure.error))?;
     if let Some(database) = database {
         database
-            .failed_batch_posts(args.domain_formatter.is_some())
+            .failed_batch_posts(args.domain_formatter.is_some(), true)
             .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
     }
     // NCBI's warning of its first read of a UTF8String header, where the failed batch
@@ -9017,28 +9024,6 @@ fn write_failed_batch(
     };
     for posts in utf8.iter().chain([&titled, &failure.prefetch_posts]) {
         posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
-    }
-    Ok(())
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:250-262
-/// rpsblast's batch whose set-up fails (`stop_batch`: `QueryBatches::stop_batch`, its queries all
-/// without letters, or the query splitter's environment) opens the database for its RPS search
-/// first: its lines where that open builds the OID list (`common::database::RpsBatchPosts::start`),
-/// the first batch or a later one (NCBI 2.17.0, probes `e3e`, `e3ae`, `e3c` of O4-9 and O4-10 of
-/// line RG-F3).
-fn write_rps_stop_posts(
-    args: &ResolvedBlastpArgs,
-    database: Option<&database::BlastpDatabase>,
-    stop_batch: bool,
-    diagnostics: &mut dyn Write,
-) -> Result<()> {
-    if let Some(database) = database.filter(|database| {
-        stop_batch && args.domain_formatter.is_none() && database.rps_units().is_some()
-    }) {
-        crate::algorithm::common::database::rps_batch_posts(database.seqdb(), false, false)
-            .start
-            .write(diagnostics, args.archive.as_ref())?;
     }
     Ok(())
 }
@@ -10332,10 +10317,12 @@ fn preliminary_search_error(
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:300-313
         // The lines of the database's OID list where the failed search's first request of OIDs
         // built it (`SeqDb::start_search_scan`; a read of the search that fails, none for a
-        // failure of the set-up before, nor for RPS-BLAST's files, which ask no OIDs of it):
-        // after the request's posts, before the error (probes of line DBID dlz-alias-sl).
+        // failure of the set-up before), or of RPS-BLAST's opening of the database for the batch,
+        // which comes before it reads its files: after the request's posts, before the error
+        // (probes of line DBID dlz-alias-sl).
         if let Some(database) = subject_source.database() {
-            crate::report::diag_log::Posts::cerr(database.seqdb().take_cerr())
+            database
+                .failed_batch_posts(args.domain_formatter.is_some(), true)
                 .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
         }
         Ok(())
@@ -10922,10 +10909,19 @@ fn reports_then_batch_error(
         return error;
     }
     let messages = reports.reader_warnings.get(searched_end).map(Vec::as_slice);
-    if let Err(ended) = write_batch_messages(args, outputs, (messages, &error)) {
-        return ended;
+    let written = write_batch_messages(args, outputs, (messages, &error)).and_then(|()| {
+        // The lines of the OID list builds that the failed batch made, as `write_failed_batch`.
+        if let Some(database) = subject_source.database() {
+            database
+                .failed_batch_posts(args.domain_formatter.is_some(), true)
+                .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+        }
+        Ok(())
+    });
+    match written {
+        Ok(()) => error,
+        Err(ended) => ended,
     }
-    error
 }
 
 /// The query records of a run (`records`), the input records of one batch among them

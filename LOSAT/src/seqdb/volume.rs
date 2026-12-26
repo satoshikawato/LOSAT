@@ -44,7 +44,7 @@ pub struct Volume {
     read_failure: Option<super::oid_list::OidListError>,
     /// The database's mark of NCBI's OID list (`SeqDb::oid_list_set_up`, `m_OidListSetup`),
     /// which a volume of alias files holds (`Volume::set_oid_list_mark`), none elsewhere.
-    oid_list_mark: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    oid_list_mark: Option<std::sync::Arc<super::oid_list::OidListMark>>,
 }
 
 /// A list's rule for the definition lines of a volume's sequences, with the volume's `OIDStart` in
@@ -1431,9 +1431,9 @@ impl Volume {
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2302-2316
     /// The encoded `Blast-def-line-set` of the sequence `oid` (volume-relative;
-    /// `with_header_record`'s).
+    /// `read_header_record`'s: a read again for a post, after NCBI's own).
     pub fn header_bytes(&self, oid: u32) -> Result<Vec<u8>, SeqDbError> {
-        self.with_header_record(oid, |record, _| Ok(record.to_vec()))
+        self.read_header_record(oid, |record, _| Ok(record.to_vec()))
     }
 
     /// `read` of the encoded `Blast-def-line-set` of the sequence `oid` (volume-relative) and the
@@ -1446,9 +1446,11 @@ impl Volume {
         read: impl FnOnce(&[u8], &Path) -> Result<T, SeqDbError>,
     ) -> Result<T, SeqDbError> {
         self.read_header_record(oid, read)
+            .map_err(|error| self.failed_header_read(error))
     }
 
-    /// `with_header_record`'s read of the record.
+    /// `with_header_record`'s read of the record, also LOSAT's own reads that NCBI does not make,
+    /// whose failure marks nothing.
     fn read_header_record<T>(
         &self,
         oid: u32,
@@ -1599,21 +1601,19 @@ impl Volume {
     // before the error, at a first use of the list (probes of line DBID dlz-alias-sl: blastp,
     // psiblast, rpsblast, rpstblastn, tblastn and deltablast on a first-use alias file).
     /// Gives the volume the database's mark of its OID list (`SeqDb::set_tree_oids`), which a
-    /// failed filtered read of a header sets (`Volume::failed_filtered_read`).
-    pub(super) fn set_oid_list_mark(
-        &mut self,
-        mark: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    ) {
+    /// failed read of a header sets (`Volume::failed_header_read`).
+    pub(super) fn set_oid_list_mark(&mut self, mark: std::sync::Arc<super::oid_list::OidListMark>) {
         self.oid_list_mark = Some(mark);
     }
 
-    /// The `error` of a read of a header that the volume filters (`filtered_mask`), after the mark
-    /// that NCBI built the OID list before it (`set_oid_list_mark`). Only a failed read comes
-    /// here: a read that succeeds tests nothing for the mark.
+    /// The `error` of a read of a header (one that cannot be read or decoded, or whose lines the
+    /// volume cannot filter), after the mark that NCBI built the OID list before it
+    /// (`set_oid_list_mark`). Only a failed read comes here: a read that succeeds tests nothing
+    /// for the mark.
     #[cold]
-    fn failed_filtered_read(&self, error: SeqDbError) -> SeqDbError {
+    fn failed_header_read(&self, error: SeqDbError) -> SeqDbError {
         if let Some(mark) = &self.oid_list_mark {
-            mark.store(true, std::sync::atomic::Ordering::Relaxed);
+            mark.fail_read();
         }
         error
     }
@@ -1822,8 +1822,7 @@ impl Volume {
     /// [`Volume::filtered_mask`] for a read of the sequence `oid` (volume-relative): LOSAT's
     /// refusal (`no_line_kept`) where a seqid rule keeps no line.
     fn line_mask(&self, oid: u32, set: &crate::seqid::DeflineSet) -> Result<Vec<bool>, SeqDbError> {
-        self.filtered_mask(oid, set)
-            .map_err(|error| self.failed_filtered_read(error))?
+        self.filtered_mask(oid, set)?
             .ok_or_else(|| self.no_line_kept(oid))
     }
 
@@ -1860,7 +1859,7 @@ impl Volume {
         let set = self.with_header_record(oid, decode_full)?;
         let kept = self
             .filtered_mask(oid, &set)
-            .map_err(|error| self.failed_filtered_read(error))?
+            .map_err(|error| self.failed_header_read(error))?
             .is_some_and(|mask| {
                 mask.iter()
                     .zip(&set.deflines)
@@ -1909,7 +1908,7 @@ impl Volume {
     /// no list's rule and no erasure of model lines, as NCBI reads the volume searched bare
     /// (`SeqDb::read_stored_header_of_oid`).
     pub fn stored_header(&self, oid: u32) -> Result<VolumeHeader, SeqDbError> {
-        self.with_header_record(oid, |record, path| {
+        self.read_header_record(oid, |record, path| {
             match decode_deflines_as(record, path, oid, true) {
                 Err(error) if error.is_parsed_seqids() => {
                     decode_full(record, path).map(VolumeHeader::Parsed)
@@ -1929,7 +1928,8 @@ impl Volume {
         if !self.filters_lines() {
             return Ok(false);
         }
-        let set = self.with_header_record(oid, decode_full)?;
+        // Not NCBI's read through the alias files, so its failure marks nothing.
+        let set = self.read_header_record(oid, decode_full)?;
         let memb_kept = self.memb_mask(&set)?;
         let Some(mask) = self.list_mask(oid, &set, memb_kept.as_deref())? else {
             return Ok(true);
@@ -1994,7 +1994,7 @@ impl Volume {
     /// not applied (`SeqDb::has_parsed_seqids`, which checks the stored first header of each
     /// volume).
     pub(super) fn stored_deflines(&self, oid: u32) -> Result<Vec<Defline>, SeqDbError> {
-        self.with_header_record(oid, |record, path| {
+        self.read_header_record(oid, |record, path| {
             decode_deflines_as(record, path, oid, false)
         })
     }
@@ -2462,6 +2462,7 @@ impl Volume {
                     path,
                     decode_deflines_as(record, path, oid, want_taxid),
                 )
+                .map_err(|error| self.failed_header_read(error))
             },
             visit,
         )
@@ -2484,6 +2485,7 @@ impl Volume {
             &|oid| self.defline_taxids(oid),
             &|oid, record, path| {
                 self.kept_lines(oid, record, path, decode_defline_taxids(record, path, oid))
+                    .map_err(|error| self.failed_header_read(error))
             },
             visit,
         )

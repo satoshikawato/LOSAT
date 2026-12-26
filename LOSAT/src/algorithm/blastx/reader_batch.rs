@@ -243,8 +243,14 @@ pub(crate) fn set_up_error(
     };
     match subject_parameters(&prepared, &mut params, options, numbers, None)
         .err()
-        .or_else(|| subjects.sequence_file_read_error())
-    {
+        .or_else(|| {
+            // The search's read, after its first request of OIDs (`search::search_core`).
+            let error = subjects.sequence_file_read_error()?;
+            if let Some(db) = subjects.seqdb() {
+                db.set_up_search_oid_list();
+            }
+            Some(error)
+        }) {
         Some(error) => BatchSetUp::Fails(error),
         None => BatchSetUp::Searched,
     }

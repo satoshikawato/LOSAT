@@ -922,8 +922,8 @@ struct DiagHashTable {
     #[cfg(debug_assertions)]
     x_last_fresh: bool,
     // No NCBI counterpart: the state of a chunk searched without the one-thread table's history
-    // (`diag_spec.rs`): its chains in the order their cells were made, and the chunk's table
-    // operations for the check in ordinal order. `None` for every other search (NCBI's table).
+    // (`diag_spec.rs`): its chains in the order their cells were made, and what the check in
+    // ordinal order needs of the chunk. `None` for every other search (NCBI's table).
     spec: Option<Box<diag_spec::Spec>>,
 }
 
@@ -1049,7 +1049,7 @@ impl DiagHashTable {
             }
         }
         // No NCBI counterpart: a chunk searched without the one-thread history makes its cells at
-        // the chains' tails and logs the insert (`diag_spec.rs`); with `spec` off this is one test.
+        // the chains' tails (`diag_spec.rs`); with `spec` off this is one test.
         if self.spec.is_some() {
             return self.insert_spec(bucket, diag, level, hit_len, hit_saved, s_off, window_size);
         }

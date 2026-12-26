@@ -1,8 +1,8 @@
 //! LOSAT_X_RPSPAIR (class always, no LOSAT_X_REACH mark): rpsblast, rpstblastn and deltablast (its
-//! CDD domain search) write the same report, messages and exit status with the two-hit step of
+//! CDD domain search) write the same report, messages and exit status with the pair extension of
 //! `rps_search/x_pair.rs` (the default) as with `LOSAT_X_RPSPAIR=0`, on one and two threads; with
 //! LOSAT_X_STATS the default prints `[X_STATS] RPSPAIR extensions=N` with N above zero (when the
-//! binary has the `xstats` feature) and `=0` prints no such line, so the new step ran.
+//! binary has the `xstats` feature) and `=0` prints no such line, so the new extension ran.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -108,7 +108,7 @@ fn check(name: &str, args: &str) {
 }
 
 #[test]
-fn rpsblast_report_is_the_same_with_the_pair_step_on_and_off() {
+fn rpsblast_report_is_the_same_with_the_pair_extension_on_and_off() {
     check(
         "rpsblast",
         "rpsblast -db {FIX}/db_search/delta/deltatest -query {FIX}/db_search/delta/q_serpin.faa \
@@ -117,7 +117,7 @@ fn rpsblast_report_is_the_same_with_the_pair_step_on_and_off() {
 }
 
 #[test]
-fn rpstblastn_report_is_the_same_with_the_pair_step_on_and_off() {
+fn rpstblastn_report_is_the_same_with_the_pair_extension_on_and_off() {
     check(
         "rpstblastn",
         "rpstblastn -db {FIX}/db_search/delta/deltatest -query {FIX}/fasta/rps/nq.fna",
@@ -125,7 +125,7 @@ fn rpstblastn_report_is_the_same_with_the_pair_step_on_and_off() {
 }
 
 #[test]
-fn deltablast_report_is_the_same_with_the_pair_step_on_and_off() {
+fn deltablast_report_is_the_same_with_the_pair_extension_on_and_off() {
     check(
         "deltablast",
         "deltablast -db {FIX}/db_search/delta/dbs -rpsdb {FIX}/db_search/delta/deltatest \

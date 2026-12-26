@@ -33,7 +33,7 @@ use crate::seqdb::rps::{RPS_BUCKET_BITS, RPS_BUCKET_SIZE, RPS_WORDSIZE};
 /// zeroed one comes from the allocator's zeroed pages (`vec![0u32; n]`, `calloc`), as NCBI's.
 ///
 /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:57-60
-pub(super) trait RpsDiag {
+trait RpsDiag {
     fn last_hit(&self) -> i32;
     fn flag(&self) -> bool;
     fn set(&mut self, last_hit: i32, flag: bool);
@@ -266,8 +266,8 @@ impl RpsWordScratch {
 /// (`word_finder_full`, out of line) and the bucket-sliding finder's multi-pass fallback (a scan of
 /// more than `MAX_SCAN_HITS` hits, `run_sliding_multipass`) read them as `RpsRows` in every search.
 ///
-/// LOSAT_X_RPSPAIR (`x_pair`, default on) picks the two-hit step of every finder below once here;
-/// `=0` runs the step before it.
+/// LOSAT_X_RPSPAIR (`x_pair`, default on) picks the extension of a pair of hits for every two-hit
+/// finder below once here; `=0` runs `pssm_extend_two_hit`.
 pub(crate) fn word_finder(
     params: &RpsWordParams<'_>,
     scratch: &mut RpsWordScratch,
@@ -281,8 +281,8 @@ pub(crate) fn word_finder(
     }
 }
 
-/// `word_finder` with the two-hit step `PAIR` (`x_pair::take_pair` and `x_pair::extend_pair`)
-/// or the one before it.
+/// `word_finder` with a pair of hits extended by `x_pair::extend_pair` (`PAIR`) or by
+/// `pssm_extend_two_hit`.
 #[inline(always)]
 fn word_finder_with<const PAIR: bool>(
     params: &RpsWordParams<'_>,
@@ -433,36 +433,6 @@ fn two_hit_block<R: PssmRows, const PAIR: bool>(
         let s = s_place(hit_entry) as i32;
         let diag_coord = (q.wrapping_sub(s).wrapping_add(diag_base) & diag_mask) as usize;
         let entry = &mut table[diag_coord];
-        if PAIR {
-            let here = s.wrapping_add(s_diag_offset);
-            let Some(last) = x_pair::take_pair(entry, here, window) else {
-                continue;
-            };
-            let query_offset = q_base + q;
-            let subject_offset = s_base + s;
-            let hit = x_pair::extend_pair(
-                rows,
-                subject,
-                last.wrapping_sub(diag_offset) + wordsize,
-                subject_offset,
-                query_offset,
-                params.dropoff,
-            );
-            pairs += 1;
-            if hit.ungapped_data.score >= params.cutoff {
-                init_hsps.push(RpsInitHsp {
-                    q_off: query_offset,
-                    s_off: subject_offset,
-                    ungapped: hit.ungapped_data,
-                });
-            }
-            if hit.right_extend {
-                entry.set(hit.s_last_off - (wordsize - 1) + diag_offset, true);
-            } else {
-                entry.set(here, false);
-            }
-            continue;
-        }
         if entry.flag() {
             if s + s_diag_offset < entry.last_hit() {
                 continue;
@@ -481,15 +451,28 @@ fn two_hit_block<R: PssmRows, const PAIR: bool>(
             }
             let query_offset = q_base + q;
             let subject_offset = s_base + s;
-            let hit = pssm_extend_two_hit(
-                rows,
-                subject,
-                s_base + last_hit + wordsize,
-                subject_offset,
-                query_offset,
-                params.dropoff,
-                wordsize,
-            );
+            let first_end = s_base + last_hit + wordsize;
+            let hit = if PAIR {
+                pairs += 1;
+                x_pair::extend_pair(
+                    rows,
+                    subject,
+                    first_end,
+                    subject_offset,
+                    query_offset,
+                    params.dropoff,
+                )
+            } else {
+                pssm_extend_two_hit(
+                    rows,
+                    subject,
+                    first_end,
+                    subject_offset,
+                    query_offset,
+                    params.dropoff,
+                    wordsize,
+                )
+            };
             if hit.ungapped_data.score >= params.cutoff {
                 init_hsps.push(RpsInitHsp {
                     q_off: query_offset,

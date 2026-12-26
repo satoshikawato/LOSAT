@@ -1,16 +1,15 @@
-//! LOSAT_X_RPSPAIR (speed, default on): the two-hit step of RPS-BLAST's word finder
-//! (`wordfinder::two_hit_block`) with the diagonal entry's update as one test and one unconditional
-//! store of a select (`take_pair`) and the extension of a pair (`extend_pair`) for RPS-BLAST's
-//! fixed word of three letters: the word's three scores are read once, the turning point is chosen
-//! from them, and the walk to the left takes them again instead of reading the rows a second time;
-//! it then walks two letters a step. The walk to the right is `pssm_extend_right`, the one
+//! LOSAT_X_RPSPAIR (speed, default on): the extension of a pair of hits (`extend_pair`) in the
+//! two-hit step of RPS-BLAST's word finder (`wordfinder::two_hit_block`), for RPS-BLAST's fixed
+//! word of three letters: the word's three scores are read once, the turning point is chosen from
+//! them, and the walk to the left takes them again instead of reading the rows a second time; it
+//! then walks two letters a step. The walk to the right is `pssm_extend_right`, the one
 //! `pssm_extend_two_hit` calls, with its bound and NCBI's step past the rows
 //! (`PssmRows::past_end`), so the kernel is the same for every row type (`RpsRowsWhole`, `RpsRows`
 //! of an alias `Lc`), on the sliding, full-table and multipass finders. `LOSAT_X_RPSPAIR=0` runs
-//! `pssm_extend_two_hit` and the branches before.
+//! `pssm_extend_two_hit`.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1104-1157 (two-hit
-//! extension), :986-1017 (left walk), :938-975 (right walk), :331-426 (`s_BlastRPSWordFinder_TwoHit`)
+//! extension), :986-1017 (left walk), :938-975 (right walk)
 //!
 //! Why the result is the reference's.
 //! * Turning point. The reference adds the word's scores `a`, `b`, `c` in order and keeps the
@@ -26,14 +25,9 @@
 //!   only where the left walk reached the first hit (`left >= s_turn - first_end`); the score is
 //!   the larger of the two walks' best scores, the right one 0 where it does not walk, as the
 //!   reference's.
-//! * Diagonal entry. `take_pair` gives the entry and the decision of the reference's two
-//!   branches: a flagged entry restarts at `here` unless `here` is before its last hit; an
-//!   unflagged one restarts at a distance of the window or more, does nothing under the word size,
-//!   and otherwise extends with its last hit (the entry unchanged until the extension sets it).
 
 use std::sync::OnceLock;
 
-use super::wordfinder::RpsDiag;
 use crate::algorithm::blastp::extension::{BlastpTwoHitUngappedResult, BlastpUngappedData};
 use crate::algorithm::pssm_search::rows::PssmRows;
 use crate::algorithm::pssm_search::ungapped::pssm_extend_right;
@@ -43,33 +37,6 @@ use crate::seqdb::rps::RPS_WORDSIZE;
 pub(super) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_RPSPAIR"))
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:383-410
-/// The diagonal entry of a hit at `here` (`s + diag_offset`): the entry after the reference's
-/// branches and, where the reference extends, the entry's last hit (`Some`).
-#[inline(always)]
-pub(super) fn take_pair(entry: &mut u32, here: i32, window: i32) -> Option<i32> {
-    let raw = *entry;
-    let last = raw.last_hit();
-    let distance = here.wrapping_sub(last);
-    let flagged = raw.flag();
-    let restart = if flagged {
-        here >= last
-    } else {
-        distance >= window
-    };
-    let extend = !flagged & !restart & (distance >= RPS_WORDSIZE as i32);
-    // The reference's `entry.set(here, false)` where it restarts, else the entry as read, as one
-    // unconditional store of a select (`if restart { .. } else { raw }`): `set(here, false)` writes
-    // `(here as u32 & 0x7fff_ffff) | (u32::from(false) << 31)` (`RpsDiag for u32`,
-    // `wordfinder.rs`), which is `here as u32 & 0x7fff_ffff`, and `raw` is the entry's own bits.
-    *entry = if restart {
-        here as u32 & 0x7fff_ffff
-    } else {
-        raw
-    };
-    extend.then_some(last)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1104-1157

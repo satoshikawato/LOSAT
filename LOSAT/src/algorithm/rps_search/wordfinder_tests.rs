@@ -478,12 +478,12 @@ fn bucket_sliding_ring_matches_full_table_for_two_hit_and_one_hit() {
     }
 }
 
-/// LOSAT_X_RPSPAIR: the two-hit step of `x_pair` gives the initial HSPs of the step before it
+/// LOSAT_X_RPSPAIR: `x_pair::extend_pair` gives the initial HSPs of `pssm_extend_two_hit`
 /// (`=0`), in the same order, on the full table, the bucket-sliding ring and its multi-pass
 /// fallback, with tables kept from query to query, for the rows of a whole file and of an alias
 /// `Lc` below and above them.
 #[test]
-fn the_pair_step_gives_the_hits_of_the_step_before() {
+fn extend_pair_gives_the_hits_of_the_general_extension() {
     use super::super::RpsPastRows;
     use std::sync::atomic::AtomicBool;
     let (rows, cells, pv, overflow, q1, q2) = sliding_fixture();

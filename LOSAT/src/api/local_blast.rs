@@ -904,10 +904,11 @@ impl std::fmt::Display for FormatsAllFailed {
 impl std::error::Error for FormatsAllFailed {}
 
 /// The mark of an error of a format's own writer with which the format's run alone ends alike
-/// (PLAN_X72H rule 5 of line RG-XT X7-2h, `AloneExact`): the exception of NCBI's object stream at a
-/// string of the query or of the run that a document cannot write (outfmt 5's header, a report of
-/// outfmt 13 or 14 outside its `Hit`s: `report::blast_xml::writer::RunEnding`), which the run of
-/// the format alone meets at the same byte, whatever the call's other formats read. In a call's
+/// (PLAN_X72H rule 5 of line RG-XT X7-2h, `AloneExact`): the exception of NCBI's XML object stream at
+/// a string of the query or of the run that a document cannot write (outfmt 5's header, a report of
+/// outfmt 14 outside its `Hit`s: `report::blast_xml::writer::RunEnding`), or the engine error of
+/// psiblast's archive of a PSSM search with `-subject` (`report_write`'s `psi_archive`), which the
+/// run of the format alone meets at the same byte, whatever the call's other formats read. In a call's
 /// shared search (`FormatRefusal::Diverges`) such an error fails the call, or the format alone, at
 /// once (`FormatRefusal::check`), so that the call is not searched again for it (the 6,560 ordinary
 /// variants of GRCA's gate whose own outfmt 5 or 14 meets a UTF-8 or Latin-1 query title, where

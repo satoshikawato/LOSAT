@@ -839,15 +839,16 @@ impl<'a> ReportOutputs<'a> {
     ///    fails the call at the format's place, or the format alone, at once. An error of the
     ///    shared search itself (no format's check gives one back) diverges every format that it
     ///    did not refuse.
-    /// 2. The formats that fail the call, in the call's order (`CallDiverging::order`; before the
-    ///    format whose own error failed the call, where one did), each in its run alone: the first
+    /// 2. The diverged formats that fail the call, in the call's order (`CallDiverging::order`),
+    ///    each in its run alone; where a format's own error failed the call, only those before that
+    ///    format, and with them those there that the search takes after it (`end_alone`). The first
     ///    whose run alone fails gives the call's error, else the own error that failed it. In a
     ///    search of a call that takes its formats in another order than its searches do
     ///    (`FailsCallAt`: `api::run`'s searches of its groups), that error is noted at its format's
     ///    place there, by which that call orders the errors of its searches (`SpanCalls`). Where
     ///    the call fails, the diverged formats whose end or posts the call still takes from their
-    ///    runs alone take them then too (`end_rest_alone`: the search's first format, whose posts
-    ///    are the call's, and each archive).
+    ///    runs alone take them then too (`end_rest_alone`: the first format of the call's first
+    ///    search, whose posts are the call's, and each archive).
     /// 3. Else the formats that fail alone, in their order, each in its run alone, which writes
     ///    the format or refuses it (`FormatRefusal::Refused`); each later diverged format's posts
     ///    are its receiver's (`later_warnings`; none in a later search, whose formats write their
@@ -1187,9 +1188,10 @@ impl<'a> ReportOutputs<'a> {
     ///
     /// A format's own error (`AloneExact`, or a failed write of its writer) ended the shared
     /// search at once. A format that fails the call, that the call has before that one and that
-    /// the search had not come to (`search_order`) takes its run alone, whose error comes first. One
-    /// that the search had come to does not: where it would have failed alone only in a later
-    /// query batch, the call's error is the own error (L2 of
+    /// the search takes after it (`search_order`) takes its run alone, whose error comes first,
+    /// whatever the search had written of it in earlier batches. One that the search takes before
+    /// it, and was writing without an error, does not: where its run alone would fail only later
+    /// (in a later query batch or round), the call's error is the own error (L2 of
     /// `docs/decisions/OWNER_DECISIONS.d/2285.md`). A format that fails alone, and one that the
     /// call has after the own error, is left as the search left it.
     fn end_alone(
@@ -1213,7 +1215,7 @@ impl<'a> ReportOutputs<'a> {
             places
         };
         // 2. The formats that fail the call, in the call's order, before the format whose own
-        // error failed it, those that the shared search had not come to among them.
+        // error failed it, those that the shared search takes after that one among them.
         let mut before = usize::MAX;
         if let Some((at, _)) = failed {
             before = call.order(at);

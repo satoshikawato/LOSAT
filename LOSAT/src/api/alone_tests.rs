@@ -817,7 +817,7 @@ fn a_later_search_of_a_failed_call_runs_no_format_for_its_posts() {
 
 // A call whose shared search takes the formats of its two scope spans apart
 // (`ReportOutputs::search_apart`: outfmt 5, and the others) and ends at a format's own error: the
-// formats that the search had not come to, and that the call has before that one, take their runs
+// formats that the search takes after that one, and that the call has before it, take their runs
 // alone, those of the later search among them, which the error kept from running (outfmt 5 in
 // `[6, 5, 7]`, whose alone error is the call's, as dev gave it). No other format is searched
 // again: not one that the call has after the error, and not one of the first search where the error

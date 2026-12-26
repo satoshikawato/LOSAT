@@ -1129,6 +1129,9 @@ pub(crate) struct OfQuery<'a> {
     q_idx: usize,
     /// `ReportSequences::query_protein` and `subject_proteins`, read once for the section.
     found: FoundMolecules<'a>,
+    /// The subject that is the query's own Bioseq (`Hsps::set_query_bioseq`), where the caller
+    /// gives it (`set_query_bioseq`).
+    query_bioseq: Option<u32>,
 }
 
 impl<'a> OfQuery<'a> {
@@ -1140,7 +1143,15 @@ impl<'a> OfQuery<'a> {
                 query: sequences.query_protein(q_idx),
                 subjects: sequences.subject_proteins(q_idx),
             },
+            query_bioseq: None,
         }
+    }
+
+    /// Gives the subject that is the query's own Bioseq in the section `hsps`
+    /// (`Hsps::set_query_bioseq`), whose letters the query's rows read past the query's
+    /// (`letters`).
+    pub(crate) fn set_query_bioseq(&mut self, hsps: &Hsps) {
+        self.query_bioseq = hsps.query_bioseq;
     }
 
     /// Whether NCBI's scope finds the query's and each subject's Bioseq a protein, where the
@@ -1151,9 +1162,24 @@ impl<'a> OfQuery<'a> {
 }
 
 impl Sequences for OfQuery<'_> {
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:226-258
+    /// The letters of `seq`. A query that repeats the Seq-id of an earlier, longer record has that
+    /// record's Bioseq (`query_batch::RepeatQuery`), of which the query's record holds its own
+    /// interval alone: where the merge puts positions of the subject that is the same Bioseq
+    /// (`query_bioseq`) in the query's row, those past the interval are read from that Bioseq.
     fn letters(&self, seq: SeqKey, from: u64, to: u64, out: &mut Vec<u8>) {
         match seq {
-            SeqKey::Query => self.sequences.query_letters(self.q_idx, from, to, out),
+            SeqKey::Query => {
+                let first = out.len();
+                self.sequences.query_letters(self.q_idx, from, to, out);
+                if let Some(own) = self.query_bioseq {
+                    if ((out.len() - first) as u64) < (to + 1).saturating_sub(from) {
+                        out.truncate(first);
+                        self.sequences
+                            .subject_letters(self.q_idx, own, from, to, out);
+                    }
+                }
+            }
             SeqKey::Subject(s_idx) => self
                 .sequences
                 .subject_letters(self.q_idx, s_idx, from, to, out),

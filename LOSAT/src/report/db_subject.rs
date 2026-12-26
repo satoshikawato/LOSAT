@@ -7243,9 +7243,10 @@ impl ParsedSubject {
     /// a report's query-anchored section tells apart the query Bioseqs that NCBI's scope finds in
     /// its subjects' places (`report::pairwise::found_record` copies one query's record for each
     /// such subject, with that subject's skipped id), as `CAlnMix` tells them by their Bioseq
-    /// handles. Two queries of one scope never share all their Seq-ids where a subject is found
-    /// as either: a Seq-align id that several of them hold finds none of them
-    /// (`query_bioseq::NotNoted::NoHolder`). `None` for a database sequence's record (also a
+    /// handles. Subjects found with the same Seq-ids are one Bioseq: a Seq-align id that several
+    /// queries of one scope hold finds the first added of them alone
+    /// (`query_bioseq::OfSeveral::FirstAdded`), so no two queries that share all their Seq-ids are
+    /// both found. `None` for a database sequence's record (also a
     /// holder's and one that only writes a query's title, `set_described_as`).
     pub(crate) fn record_bioseq_ids(&self) -> Option<&[ParsedSeqId]> {
         if !self.record {

@@ -395,6 +395,11 @@ pub(crate) struct ScopeNotes {
     /// RG item X7-3). Apart from `pairs` and `by_ordinal`: the sequence's heading, `Length=`,
     /// rows and loads stay its own.
     described: rustc_hash::FxHashMap<(usize, u32), Arc<FoundBioseq>>,
+    /// The pairs of `pairs` whose query repeats the Seq-id of an earlier record of its scope
+    /// (`query_batch::RepeatQuery`) and whose Bioseq is that record's, the one that the scope finds
+    /// for the query's own Seq-id too ([`FoundShown::own_id_holder`]): the query's own Bioseq
+    /// ([`FoundShown::of_with_own_in`]). Empty in a run without such a query.
+    own_by_repeat: rustc_hash::FxHashSet<(usize, u32)>,
 }
 
 /// Why [`FoundShown::note_found`] does not note a sequence that the scope finds as a query: the
@@ -559,11 +564,15 @@ impl FoundShown {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:210-226
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:226-258
     /// The query Bioseq that the notes `notes` (one scope's, [`FoundShown::notes_of`]) hold for
     /// the searched query `query` and the database sequence `ordinal`, with whether it is that
-    /// query's own (line RG item X7-3): the one Bioseq made for the query (`made`), which
-    /// `CAlnMix` tells apart from the others by its handle, so that the query-anchored section of
-    /// that query has it on both rows (`query_anchored::Hsps::set_query_bioseq`).
+    /// query's own (line RG item X7-3): the Bioseq that the scope finds for the query's own
+    /// Seq-id, which `CAlnMix` tells apart from the others by its handle, so that the
+    /// query-anchored section of that query has it on both rows
+    /// (`query_anchored::Hsps::set_query_bioseq`). It is the one made for the query (`made`), or
+    /// for a query that repeats the Seq-id of an earlier record of its scope that record's
+    /// (`ScopeNotes::own_by_repeat`).
     fn of_with_own_in<'s>(
         &'s self,
         notes: &'s ScopeNotes,
@@ -571,7 +580,8 @@ impl FoundShown {
         ordinal: u32,
     ) -> Option<(&'s FoundBioseq, bool)> {
         let found = notes.pairs.get(&(query, ordinal))?;
-        let own = matches!(self.made.get(&query), Some(Some(own)) if Arc::ptr_eq(found, own));
+        let own = matches!(self.made.get(&query), Some(Some(own)) if Arc::ptr_eq(found, own))
+            || (!notes.own_by_repeat.is_empty() && notes.own_by_repeat.contains(&(query, ordinal)));
         Some((Arc::as_ref(found), own))
     }
 
@@ -703,7 +713,7 @@ impl FoundShown {
         protein: bool,
     ) -> Result<(), NotNoted> {
         self.note_found(
-            query,
+            (query, None),
             ordinal,
             reported,
             None,
@@ -720,11 +730,13 @@ impl FoundShown {
     /// finds an own-id query past `scope` (`true` vs `false`, review 2 of line XT item X7-2a-1,
     /// N3) or finds a searched query weakly when `scope` found a skipped query by its own id
     /// (`false` vs `true`). A find of several records: as `several` says ([`OfSeveral`]); noted
-    /// into the notes that `to` names ([`NoteTo`]).
+    /// into the notes that `to` names ([`NoteTo`]). `repeat`: where the query repeats the Seq-id
+    /// of an earlier record of its scope (`QueryScopes::repeat`), the span of that scope, in which
+    /// its own Seq-id's Bioseq is looked up ([`Self::own_id_holder`]).
     #[allow(clippy::too_many_arguments)]
     fn note_found<'r>(
         &mut self,
-        query: usize,
+        (query, repeat): (usize, Option<std::ops::Range<usize>>),
         ordinal: u32,
         (keys, reported): (
             &crate::seqid::relation::ReportedKeys,
@@ -740,17 +752,60 @@ impl FoundShown {
         (several, to): (OfSeveral, NoteTo),
     ) -> Result<(), NotNoted> {
         let first = span.start;
-        let (holder, weak) =
-            self.span_holder(span, known, (&record, skipped), several, |holders| {
-                (holders.found(keys), reported)
-            })?;
+        let (holder, weak) = self.span_holder(
+            span,
+            known.clone(),
+            (&record, skipped),
+            several,
+            |holders| (holders.found(keys), reported),
+        )?;
         if expected_weak.is_some_and(|scope_weak| scope_weak != weak) {
             return Err(NotNoted::NoHolder);
         }
+        let own_by_repeat = match repeat {
+            Some(scope) if holder != query => {
+                self.own_id_holder(query, scope, known, (&record, skipped))? == holder
+            }
+            _ => false,
+        };
         let record = |holder| holder_record(holder, first, &record, skipped);
         let made = self.holder_bioseq((holder, weak), reported, &record, protein)?;
-        self.note_in(to, made, |notes, made| notes.add_pair(query, ordinal, made));
+        self.note_in(to, made, |notes, made| {
+            notes.add_pair(query, ordinal, made);
+            if own_by_repeat {
+                notes.own_by_repeat.insert((query, ordinal));
+            }
+        });
         Ok(())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:462-463
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:226-258
+    /// The holder (as [`Self::span_holder`] numbers them) that NCBI's scope finds for the own
+    /// Seq-id of the searched query `query`, the best choice of its ids, which its Seq-loc and its
+    /// Seq-aligns' query row carry: for a query that repeats an earlier record's Seq-id
+    /// (`query_batch::RepeatQuery`), that record, the first added ([`SpanHolders::first_added`]);
+    /// every other query finds itself and is not asked. `CAlnMix` keys a row's sequence by the
+    /// Bioseq so found, so a reported sequence that the scope finds as the same record has the
+    /// query's own Bioseq. `Err` where the rule does not determine it: the caller then notes no
+    /// find and LOSAT's refusal stays.
+    #[cold]
+    fn own_id_holder<'r>(
+        &mut self,
+        query: usize,
+        span: std::ops::Range<usize>,
+        known: std::ops::Range<usize>,
+        (record, skipped): (
+            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+            &SkippedOf<'_, 'r>,
+        ),
+    ) -> Result<usize, NotNoted> {
+        let own = record(query)
+            .and_then(|query| query.believed)
+            .ok_or(NotNoted::NoHolder)?;
+        self.span_holders(span, known, (record, skipped))?
+            .first_added(&own.best, (record, skipped))
+            .ok_or(NotNoted::NoHolder)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
@@ -3878,6 +3933,10 @@ pub(crate) fn check(
     let notes =
         run.shows() && found_load_effect(run, subject).is_none() && !throws_in_read && !kept;
     let noted = notes.then(|| {
+        // The scope in which the query's own Seq-id finds an earlier record (`own_id_holder`):
+        // the find's, not the queries held at the sequence's first lookup (`several_span`).
+        let repeat = crate::blastinput::query_batch::QueryScopes::repeat(Some(scopes), query)
+            .map(|_| span.clone());
         let span = seen.several_span(
             (span, first),
             run.known.clone(),
@@ -3886,7 +3945,7 @@ pub(crate) fn check(
             keys,
         );
         seen.note_found(
-            query,
+            (query, repeat),
             ordinal,
             (keys, subject.alignment_id()),
             (batch != BatchOfFind::Later).then(|| found.weak()),

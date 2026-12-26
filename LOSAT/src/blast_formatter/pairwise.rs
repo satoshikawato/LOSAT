@@ -3902,9 +3902,9 @@ fn validate_object_hits<'r>(
             // the checks below ask the same merge before the object's first byte. `other_rows`
             // can have its rows (`other_query_rows` reads such a Bioseq as no protein,
             // `QueryEntry::found_protein`), but the checks and the writer read the unreadable query
-            // first (`archive_section_hsps`, `query_anchored`'s `merge_error`). The refusal names the program run, blast_formatter, as
-            // the writer's (`UnreadableQuery::program`) and its other refusals do, not the
-            // archive's program.
+            // first (`archive_section_hsps`, `query_anchored`'s `merge_error`). The refusal names
+            // the program run, blast_formatter, as the writer's (`UnreadableQuery::program`) and
+            // its other refusals do, not the archive's program.
             let unreadable = unread_queries[q].then_some(PROGRAM);
             if !has_self_hit
                 && !check_frees

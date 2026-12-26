@@ -9608,3 +9608,95 @@ fn check_lets_an_earlier_batchs_query_through_where_it_is_the_sequences_own_reco
         refused(checked(&own, &call, letters, true));
     }
 }
+
+// A query that repeats the Seq-id of an earlier record of its batch (`query_batch::RepeatQuery`):
+// NCBI's scope finds the earlier record for the query's own Seq-id
+// (`blast_fasta_input.cpp:462-463`) as for a reported sequence with that id, and `CAlnMix` keys
+// both rows by that one Bioseq (`alnseq.cpp:226-258`): the find is the query's own
+// (`FoundShown::of_with_own`), also where the earlier record is one that a `-query_loc` range skips.
+// A find of another query, and of another version of the query's id, is not.
+#[test]
+fn a_find_of_the_record_whose_id_the_query_repeats_is_the_querys_own() {
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    let read = |fasta: &[u8]| {
+        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    // What the outfmt 1 to 4 report of the searched query `query` finds for the sequence `id`: the
+    // found record's length and whether it is the query's own. The first record is skipped where
+    // `skip`.
+    let found = |fasta: &[u8], skip: bool, id: &str, query: usize| {
+        let input = read(fasta);
+        let skipped: Vec<bool> = (0..input.len()).map(|at| skip && at == 0).collect();
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
+        scopes.add_batch(&input, &skipped, 0).unwrap();
+        let searched = &input[usize::from(skip)..];
+        let first = QueryRecordRef::of(&input[0]);
+        let skipped = |_: usize| SpanSkipped {
+            records: vec![SkippedRecord {
+                number: 0,
+                after: 0,
+                record: first,
+            }],
+            covers: usize::MAX,
+        };
+        let skipped: &SkippedOf<'_, '_> = if skip { &skipped } else { &no_skipped };
+        let writers = blastp_writers(vec![FoundWriter::Anchored]);
+        let mut seen = FoundShown::default();
+        check(
+            &mut seen,
+            &db_record(&[(id, "subject", None)]),
+            Named::Database(&|| crate::seqdb::Oid::of_unrestricted(5)),
+            (query, 1),
+            &ReportedHsps {
+                num_ident: 1,
+                ranges: &Vec::new,
+                minus: false,
+            },
+            &BatchQueries::Shown(&scopes),
+            &SeenRun {
+                can_show: true,
+                known: 0..usize::MAX,
+                record: &|h| searched.get(h).map(QueryRecordRef::of),
+                skipped,
+                protein: true,
+                writers: Some(&writers),
+                shown: Default::default(),
+                taxdb: false,
+                loads_found: false,
+                load_texts: false,
+                found: NOT_COMPARED,
+                other_batches: None,
+            },
+            "BLASTP",
+        )
+        .unwrap();
+        let found = seen.numbered_from(0).of_with_own(query, 1);
+        found.map(|(bioseq, own)| (bioseq.length(), own))
+    };
+    let repeated = b">gb|AAQ00001.1| one\nMKVLA\n>gb|AAQ00001.1| repeat\nMKV\n\
+        >gb|AAQ00002.1| other\nMKVL\n";
+    let id = "gb|AAQ00001.1|";
+    assert_eq!(found(repeated, false, id, 0), Some((5, true)));
+    assert_eq!(found(repeated, false, id, 1), Some((5, true)));
+    assert_eq!(found(repeated, false, id, 2), Some((5, false)));
+    assert_eq!(
+        found(repeated, false, "gb|AAQ00002.1|", 1),
+        Some((4, false))
+    );
+    // The first record skipped by the range: the searched queries are the second and the third.
+    assert_eq!(found(repeated, true, id, 0), Some((5, true)));
+    assert_eq!(found(repeated, true, id, 1), Some((5, false)));
+    // Two versions of an id, the second one repeated: each version is a Bioseq of its own.
+    let versions = b">gb|AAQ00001.1| one\nMKVLA\n>gb|AAQ00001.2| two\nMKVL\n\
+        >gb|AAQ00001.2| repeat\nMKV\n";
+    for (query, own) in [(0, true), (1, false), (2, false)] {
+        assert_eq!(found(versions, false, id, query), Some((5, own)), "{query}");
+    }
+    for (query, own) in [(0, false), (1, true), (2, true)] {
+        let id = "gb|AAQ00001.2|";
+        assert_eq!(found(versions, false, id, query), Some((4, own)), "{query}");
+    }
+}

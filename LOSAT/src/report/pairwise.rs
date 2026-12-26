@@ -7836,8 +7836,9 @@ fn write_anchored_section<W: Write>(
     // The query's and each subject's rows take the molecule of the Bioseq that NCBI's scope finds
     // for its Seq-id (`ReportSequences::query_protein`, `subject_proteins`, `CAlnMixSeq::m_IsAA`),
     // read once for the section; the searches' query keeps the program's.
-    let of_query = super::query_anchored::OfQuery::new(sequences, q_idx);
+    let mut of_query = super::query_anchored::OfQuery::new(sequences, q_idx);
     let mut hsps = hsps_of(sequences);
+    of_query.set_query_bioseq(&hsps);
     hsps.set_found(of_query.molecules());
     // A query whose sequence the display cannot read (`UnreadableQuery`): NCBI merges its HSPs
     // as a nucleotide query's (its Bioseq is not a protein), then each merged frame's display

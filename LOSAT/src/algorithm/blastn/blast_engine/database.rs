@@ -2361,6 +2361,9 @@ pub(super) struct ReportedSubjects {
     /// answer: a `Hit` whose lookup throws, a subject that no report loads), which the refusals,
     /// the names and the taxonomy reads take.
     pub(super) loads: HitLoads,
+    /// The refusal of outfmt 5 in a call where its own walk of the reports may show another record
+    /// than `loads`, which the call's reports write.
+    pub(super) run_walk_refusal: Option<shared::RunWalkRefusal>,
 }
 
 /// The hit lists of `hit_list` that the reports show (its first `hsplist_count`).
@@ -2821,20 +2824,6 @@ fn run_reads(
     shared::RunReads::new(loads, prefetch, &spans, key, ordinals.len()).reads(reports)
 }
 
-/// The reports of `hit_lists` that list the sequence `ordinal`, each with its query, which numbers
-/// it (`shared::ShownHolders::loads_of_both`).
-#[cold]
-fn queries_listing(hit_lists: &[Option<BlastnHitList>], ordinal: usize) -> Vec<(usize, usize)> {
-    let lists = |hit_list: &BlastnHitList| {
-        (hit_list.hsplist_array.iter())
-            .any(|hsp_list| !hsp_list.hsps.is_empty() && hsp_list.oid as usize == ordinal)
-    };
-    (hit_lists.iter().enumerate())
-        .filter(|(_, hit_list)| hit_list.as_ref().is_some_and(lists))
-        .map(|(query, _)| (query, query))
-        .collect()
-}
-
 /// The subject with parsed Seq-ids of the ordinal id `ordinal` in `titles`.
 fn titled_parsed(titles: &DatabaseTitles, ordinal: usize) -> Option<&ParsedSubject> {
     match titles.get(&u32::try_from(ordinal).ok()?) {
@@ -2968,27 +2957,11 @@ pub(super) fn reported_subjects(
         (&loads.held_loads(0..hit_lists.len()), walk),
         (gapped, format, seen),
     );
-    let db = &database.db;
-    // The lookups that the batches' loads meet (`shared::PrefetchLookups`): the checks follow
-    // the batches' prefetches, each subject's those before the prefetch of its batch.
-    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
-    // The holders whose records the writers write for subjects (`shared::ShownHolders`); the rows
-    // read a shorter holder's letters to its end (`pairwise::context_rows_into`).
-    let holders = shared::ShownHolders::new(
-        db,
-        (crate::blastinput::app::Program::Blastn, Some(writers)),
-        database.program,
-        lookups,
-    );
-    let loads = match run_loads {
-        None => loads,
-        Some(run) => holders.loads_of_both(
-            (loads, run),
-            &|ordinal| titled_parsed(titles, ordinal),
-            &|ordinal| queries_listing(&*hit_lists, ordinal),
-            seen,
-        ),
-    };
+    let run_walk_refusal = run_loads.and_then(|run| {
+        shared::RunWalkRefusal::of((&database.db, database.program), &loads, &run, |ordinal| {
+            titled_parsed(titles, ordinal)
+        })
+    });
     // How the scopes of the queries that report each subject find a query for it (by ordinal id;
     // `FoundFrom::scope_finds`).
     let seen_all: std::collections::HashMap<u32, crate::report::query_bioseq::ScopeFinds> =
@@ -3058,6 +3031,18 @@ pub(super) fn reported_subjects(
     // Whether `taxdb.bti` is on the search path, looked up at the first sequence with parsed
     // Seq-ids that outfmt 0 shows.
     let taxdb_found = std::sync::OnceLock::new();
+    let db = &database.db;
+    // The lookups that the batches' loads meet (`shared::PrefetchLookups`): the checks follow
+    // the batches' prefetches, each subject's those before the prefetch of its batch.
+    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
+    // The holders whose records the writers write for subjects (`shared::ShownHolders`); the rows
+    // read a shorter holder's letters to its end (`pairwise::context_rows_into`).
+    let holders = shared::ShownHolders::new(
+        db,
+        (crate::blastinput::app::Program::Blastn, Some(writers)),
+        database.program,
+        lookups,
+    );
     // The parts of the subjects, by rank, that the reports read of their holders.
     let holder_parts = std::sync::OnceLock::<Vec<shared::LoadedParts>>::new();
     let record = |&ordinal: &u32| -> Result<Reported> {
@@ -3203,6 +3188,7 @@ pub(super) fn reported_subjects(
         parsed,
         sources,
         loads,
+        run_walk_refusal,
     })
 }
 

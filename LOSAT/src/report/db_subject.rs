@@ -6831,7 +6831,7 @@ impl ParsedSubject {
     }
 
     /// Whether this is the record of a Bioseq without definition lines (`of_record`: a `-subject`
-    /// record, a query), whose `stitle`, `salltitles` and `staxids` are `N/A`.
+    /// record, a query), whose `staxids` is `N/A`.
     pub(crate) fn is_record(&self) -> bool {
         self.record
     }
@@ -9812,9 +9812,10 @@ impl FormatThrow {
 /// The walks of a call's loads in a program whose formats share one (`HitLoads::of_noted`: BLASTN
 /// and TBLASTX). NCBI keeps the scope of outfmt 5 for the run and empties every other format's
 /// after each query batch, so a call of both has two walks, each with its own scope's finds: the
-/// call's one, of one batch's scope, and outfmt 5's own beside it (`beside`): where the two give
-/// other records for a subject, the reports write outfmt 5's where no other report shows the
-/// difference ([`HitLoads::of_both_walks`]).
+/// call's one, of one batch's scope, whose loads the reports write, and outfmt 5's own beside it
+/// (`beside`): where the two may give other records for a subject ([`HitLoads::apart_from`]),
+/// outfmt 5 is refused in the call (`common::database::RunWalkRefusal`), and its
+/// run alone writes it (`api::alone`).
 #[derive(Clone, Copy, Debug)]
 pub struct CallWalks {
     /// The formats' answer to a throw, for the call's walk.
@@ -10415,24 +10416,6 @@ impl PrefetchRecord {
         Some(answers[at].load)
     }
 
-    /// Takes the answers of `other` for the subject `key` in place of these
-    /// (`HitLoads::take_answer`).
-    fn take(&mut self, other: &Self, key: usize) {
-        let answers = other.of_key(key).to_vec();
-        let key = Self::key(key);
-        self.one.remove(&key);
-        self.several.remove(&key);
-        match answers[..] {
-            [] => {}
-            [answer] => {
-                self.one.insert(key, answer);
-            }
-            _ => {
-                self.several.insert(key, answers);
-            }
-        }
-    }
-
     /// This record with each subject's key renamed by `key` (`HitLoads::renamed`).
     fn renamed(self, key: impl Fn(usize) -> Option<usize>) -> Self {
         let rename = |old: u32| key(old as usize).map(Self::key);
@@ -10668,9 +10651,6 @@ pub struct HitLoads {
     /// The found subjects for whose Seq-align id the run's scope kept another sequence from an
     /// earlier load ([`HitLoads::kept_instead`]).
     kept_instead: rustc_hash::FxHashMap<usize, DbSequence>,
-    /// The subjects that outfmt 5's own walk beside these loads shows apart
-    /// ([`HitLoads::apart`], written by [`HitLoads::of_both_walks`] alone).
-    apart: rustc_hash::FxHashMap<usize, Option<DbSequence>>,
     throws: std::collections::HashMap<usize, crate::ncbi_exception::NcbiException>,
     /// Keys whose throw ended a report or the run (`AfterThrow::EndsReport` / `EndsRun`,
     /// distinguishing `bioseq_load_throws` in XML2/JSON, which writes the `Hit` and goes on).
@@ -12874,9 +12854,6 @@ impl HitLoads {
             kept_instead: (self.kept_instead.into_iter())
                 .filter_map(|(old, holder)| Some((key(old)?, holder)))
                 .collect(),
-            apart: (self.apart.into_iter())
-                .filter_map(|(old, holder)| Some((key(old)?, holder)))
-                .collect(),
             throws: self
                 .throws
                 .into_iter()
@@ -13275,32 +13252,17 @@ impl HitLoads {
         self.kept_instead.get(&key).copied()
     }
 
-    /// The subject `key` for which outfmt 5's own walk and that of the formats beside it give
-    /// records that one of those formats writes apart ([`HitLoads::of_both_walks`]), with the other
-    /// sequence that one of the two shows; `Some(None)` where LOSAT does not know which.
-    pub fn apart(&self, key: usize) -> Option<Option<DbSequence>> {
-        self.apart.get(&key).copied()
-    }
-
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
-    /// These loads (of formats that keep one batch's scope) and `run`, outfmt 5's own of the same
-    /// reports, as one answer of the call, whose reports write one record for a subject. Where the
-    /// two give one record for it in each scope of these loads that reports it
-    /// ([`HitLoads::record_scopes`] of `reports(key)`), these loads' answer stays. Where they
-    /// do not, outfmt 5's is taken, if no other report writes another value for that scope's record
-    /// (`differs(key, run, scope)`: the holder and line of each, `None` for the subject's own
-    /// record); else the subject is noted as shown apart ([`HitLoads::apart`]), as where one of the
-    /// two gives no record that LOSAT knows (a lookup that throws, that gives nothing or an unknown
-    /// sequence). Not asked where outfmt 5 shows a query in every report of the subject. The call's
-    /// record alone is left of these loads where an answer is taken ([`HitLoads::merged`]: BLASTN's
-    /// and TBLASTX's writers read no scope's).
-    pub(crate) fn of_both_walks(
-        mut self,
-        mut run: HitLoads,
-        reports: &dyn Fn(usize) -> Vec<usize>,
-        differs: &dyn Fn(usize, WrittenHolder, WrittenHolder) -> bool,
-    ) -> Self {
-        let mut keys: Vec<usize> = [&self, &run]
+    /// The first subject, by key, of which outfmt 5's own walk `run` and these loads (of formats
+    /// that keep one batch's scope) of the same reports may show other records, with the other
+    /// sequence that one of the two shows where LOSAT knows it; `None` where the two give one
+    /// record for every subject, so that the reports of both kinds of formats can be written from
+    /// these loads. One of them is a subject for whose id outfmt 5's scope kept another sequence
+    /// than the query that it finds ([`HitLoads::kept_instead`]), and one whose record LOSAT does
+    /// not know in one of the two (a lookup that throws or gives nothing, an unknown sequence); not
+    /// one that outfmt 5 shows as a query in every report.
+    pub(crate) fn apart_from(&self, run: &HitLoads) -> Option<(usize, Option<DbSequence>)> {
+        let mut keys: Vec<usize> = [self, run]
             .into_iter()
             .flat_map(|loads| {
                 (loads.shown.keys().chain(loads.throws.keys()))
@@ -13309,79 +13271,30 @@ impl HitLoads {
             })
             .copied()
             .filter(|key| !run.found_only.contains(key))
+            .chain(run.kept_instead.keys().copied())
             .collect();
         keys.sort_unstable();
         keys.dedup();
-        let mut taken = Vec::new();
-        for key in keys {
-            let shown = run.merged();
+        let shown = run.merged();
+        let named = |loads: ScopeLoads<'_>, key| match loads.load(key) {
+            HitLoad::Shown(shown) => shown.holder().or(shown.named()),
+            _ => None,
+        };
+        keys.into_iter().find_map(|key| {
+            if let Some(holder) = run.kept_instead(key) {
+                return Some((key, Some(holder)));
+            }
+            // Each scope's record is asked by its first report.
+            let scopes = self.scoped.scopes.iter().map(|&(first, _)| first as usize);
             let written = shown.record(key);
-            let mut other = false;
-            let mut apart = None;
-            for scope in self.record_scopes(key, reports(key).into_iter()) {
-                let own = scope.record(key);
-                if (written.is_some() && own == written) || scope.load(key) == shown.load(key) {
-                    continue;
-                }
-                other = true;
-                let alike =
-                    matches!((written, own), (Some(run), Some(own)) if !differs(key, run, own));
-                if !alike {
-                    let named = |loads: ScopeLoads<'_>| match loads.load(key) {
-                        HitLoad::Shown(shown) => shown.holder().or(shown.named()),
-                        _ => None,
-                    };
-                    apart = Some(named(shown).or(named(scope)));
-                    break;
-                }
-            }
-            match apart {
-                Some(holder) => {
-                    self.apart.insert(key, holder);
-                }
-                None if other => taken.push(key),
-                None => {}
-            }
-        }
-        for &key in &taken {
-            self.take_answer(&mut run, key);
-        }
-        if !taken.is_empty() {
-            self.scoped = CallScopes {
-                end: self.scoped.end,
-                ..CallScopes::default()
-            };
-        }
-        self.kept_instead = run.kept_instead;
-        self
-    }
-
-    /// Takes `run`'s answer for the subject `key` in the call's record ([`HitLoads::of_both_walks`]).
-    fn take_answer(&mut self, run: &mut HitLoads, key: usize) {
-        fn moved<V, S: std::hash::BuildHasher>(
-            to: &mut std::collections::HashMap<usize, V, S>,
-            from: &mut std::collections::HashMap<usize, V, S>,
-            key: usize,
-        ) {
-            to.remove(&key);
-            to.extend(from.remove(&key).map(|value| (key, value)));
-        }
-        moved(&mut self.throws, &mut run.throws, key);
-        moved(&mut self.shown, &mut run.shown, key);
-        moved(&mut self.placed, &mut run.placed, key);
-        moved(&mut self.written, &mut run.written, key);
-        moved(&mut self.described, &mut run.described, key);
-        moved(&mut self.rows, &mut run.rows, key);
-        for (to, from) in [
-            (&mut self.stops_report, &run.stops_report),
-            (&mut self.unread, &run.unread),
-            (&mut self.read_alone, &run.read_alone),
-            (&mut self.loader_holds, &run.loader_holds),
-        ] {
-            to.remove(&key);
-            to.extend(from.get(&key));
-        }
-        self.prefetched.take(&run.prefetched, key);
+            std::iter::once(self.merged())
+                .chain(self.record_scopes(key, std::iter::once(0).chain(scopes)))
+                .find(|scope| {
+                    (written.is_none() || scope.record(key) != written)
+                        && scope.load(key) != shown.load(key)
+                })
+                .map(|scope| (key, named(shown, key).or(named(scope, key))))
+        })
     }
 
     /// Whether the record writers write, for the subject `key`, the record of the other sequence
@@ -13729,7 +13642,7 @@ impl HitLoads {
     }
 
     /// These loads where the lookup of the subject `key` throws `exception` in a report
-    /// ([`HitLoads::thrown`]; the test of [`HitLoads::of_both_walks`]).
+    /// ([`HitLoads::thrown`]; the test of [`HitLoads::apart_from`]).
     #[cfg(test)]
     pub(crate) fn throwing(
         mut self,
@@ -13978,9 +13891,9 @@ impl HitLoads {
     }
 }
 
-/// The record that the writers write for a subject ([`HitLoads::of_both_walks`]): the holder and its line,
-/// or `None` for the subject's own.
-pub(crate) type WrittenHolder = Option<(DbSequence, usize)>;
+/// The record that the writers write for a subject ([`ScopeLoads::record`]): the holder and its
+/// line, or `None` for the subject's own.
+type WrittenHolder = Option<(DbSequence, usize)>;
 
 /// The answers of [`HitLoads`] that a check of a subject's record reads
 /// (`common::database::ShownHolders::shown`, `shown_bioseq::Written`): those of the scope of a

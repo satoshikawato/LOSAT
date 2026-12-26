@@ -6208,6 +6208,9 @@ impl BatchReports<'_> {
                 if run_end_only && reported_subjects.loads.prefetches(reported.len()) {
                     return Ok(());
                 }
+                if let Some(refusal) = &reported_subjects.run_walk_refusal {
+                    refusal.refuse(&mut outputs.formats)?;
+                }
                 // The texts of the reads, made before the hits named the subjects by rank, by
                 // rank as the writers name them.
                 query_reads = crate::report::query_warnings::reads_by_rank(

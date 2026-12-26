@@ -991,6 +991,9 @@ pub(crate) struct ReportedSubjects {
     /// rank): the refusals, the names (`blast_xml`'s `XmlSubjects`) and the taxonomy reads
     /// (`read_taxids`) take it.
     pub(crate) loads: HitLoads,
+    /// The refusal of outfmt 5 in a call where its own walk of the reports may show another record
+    /// than `loads`, which the call's reports write.
+    pub(crate) run_walk_refusal: Option<shared::RunWalkRefusal>,
 }
 
 /// What the XML2 and JSON reports of the reported hits `ordered` (in report order, subjects named
@@ -1055,9 +1058,10 @@ fn hit_loads(
 }
 
 /// The walks of the loads of a call's reports ([`hit_loads`], with its arguments), as the call's
-/// formats keep their scopes (`walks`, `db_subject::CallWalks`): the call's one, each with the finds
-/// of its own scope, and where `beside` (`CallWalks::walks_beside`) outfmt 5's own, whose reports are the call's first loads after
-/// `before` too: outfmt 5's reports are one call (`report_stream::Off::Format`).
+/// formats keep their scopes (`walks`, `db_subject::CallWalks`), each with the finds of its own
+/// scope: the call's one, and where `beside` (`CallWalks::walks_beside`) outfmt 5's own, whose
+/// reports are the call's first loads after `before` too: outfmt 5's reports are one call
+/// (`report_stream::Off::Format`).
 #[inline(never)]
 fn call_loads(
     db: &SeqDb,
@@ -1114,17 +1118,6 @@ fn found_keys(
         }
     }
     found
-}
-
-/// The reports of the hits `ordered` (each a query's, in report order, as [`hit_loads`] numbers
-/// them) that list the sequence `ordinal`, each with its query (`shared::ShownHolders::loads_of_both`).
-#[cold]
-fn reports_listing(ordered: &[TblastxHsp], ordinal: usize) -> Vec<(usize, usize)> {
-    (ordered.chunk_by(|a, b| a.hit.q_idx == b.hit.q_idx))
-        .enumerate()
-        .filter(|(_, hits)| hits.iter().any(|hsp| hsp.hit.s_idx as usize == ordinal))
-        .map(|(report, hits)| (report, hits[0].hit.q_idx as usize))
-        .collect()
 }
 
 /// The subject with parsed Seq-ids of the ordinal id `ordinal` in `titles`.
@@ -1561,24 +1554,11 @@ pub(crate) fn reported_subjects(
     } else {
         drop(walk);
     }
-    // The lookups that the batches' loads meet (`shared::PrefetchLookups`).
-    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
-    // The holders whose records the writers write for subjects (`shared::ShownHolders`).
-    let holders = shared::ShownHolders::new(
-        &database.db,
-        (crate::blastinput::app::Program::Tblastx, Some(writers)),
-        database.program,
-        lookups,
-    );
-    let loads = match run_loads {
-        None => loads,
-        Some(run) => holders.loads_of_both(
-            (loads, run),
-            &|ordinal| titled_parsed(titles, ordinal),
-            &|ordinal| reports_listing(ordered, ordinal),
-            seen,
-        ),
-    };
+    let run_walk_refusal = run_loads.and_then(|run| {
+        shared::RunWalkRefusal::of((&database.db, database.program), &loads, &run, |ordinal| {
+            titled_parsed(titles, ordinal)
+        })
+    });
     // How the scopes of the queries that report each subject find a query for it (by ordinal id;
     // `FoundFrom::scope_finds`).
     let seen_all: std::collections::HashMap<u32, crate::report::query_bioseq::ScopeFinds> =
@@ -1616,6 +1596,15 @@ pub(crate) fn reported_subjects(
     let mut reaches = None;
     let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
     let mut sources = Vec::new();
+    // The holders whose records the writers write for subjects (`shared::ShownHolders`).
+    // The lookups that the batches' loads meet (`shared::PrefetchLookups`).
+    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
+    let holders = shared::ShownHolders::new(
+        &database.db,
+        (crate::blastinput::app::Program::Tblastx, Some(writers)),
+        database.program,
+        lookups,
+    );
     // Whether a report reads the aligned strings (`shared::LoadedParts`), and the parts of the
     // subjects, by rank, that the reports read of their holders.
     let strings = writers.reads_aligned_rows();
@@ -1811,6 +1800,7 @@ pub(crate) fn reported_subjects(
         parsed,
         sources,
         loads,
+        run_walk_refusal,
     })
 }
 

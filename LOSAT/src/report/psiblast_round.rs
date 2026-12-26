@@ -591,8 +591,8 @@ impl QuerySections for RoundSections<'_> {
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4590-4610
     /// `BlastpSections::alignment_id_texts`.
-    fn alignment_id_texts(&self, s_idx: u32) -> Option<[Vec<u8>; 2]> {
-        self.config.unconverted.is_some().then(|| {
+    fn alignment_id_texts(&self, s_idx: u32, throws: bool) -> Option<[Vec<u8>; 2]> {
+        throws.then(|| {
             super::subject_alignment_id_texts(self.parsed_subjects, self.subject_oids, s_idx)
         })
     }

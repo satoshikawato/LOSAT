@@ -2505,7 +2505,8 @@ fn plan_std_align(
         return Ok(());
     }
     if sort.sorts() {
-        return sorted_std_reads(align, at, tblastx, failed);
+        let written = view == PairwiseView::Pairwise;
+        return sorted_std_reads(align, at, (tblastx, written), failed);
     }
     let table_reads = s_idx < num_descriptions;
     if table_reads && !*range_failed {
@@ -2576,14 +2577,15 @@ fn run_parsed(shown: &SourceShown, id: &ParsedSeqId) -> Option<Arc<ParsedSubject
 /// `at`-th) that fail, which the sort and the report reach in their own order
 /// (`sorted_conversions`), into `failed`: the stops of its rows' ranges (`std_range_stops`, into
 /// `range_failures`), then its conversion to a Dense-seg (TBLASTX's `tblastx`): its stop (into
-/// `failures`) or a conversion that LOSAT does not write (into `unsupported`). The one owner of
-/// these for the plan (`plan_std_align`) and for the hits that the report reads
+/// `failures`), one with a row without letters that the report writes (`written`, outfmt 0's:
+/// `gap_piece`, into `gap_pieces`) or one that LOSAT does not write (into `unsupported`). The one
+/// owner of these for the plan (`plan_std_align`) and for the hits that the report reads
 /// (`sorted_read_hits`). (Inlined: read per Std-seg Seq-align of a sorted query.)
 #[inline(always)]
 fn sorted_std_reads(
     align: &ReadAlign<'_>,
     at: usize,
-    tblastx: bool,
+    (tblastx, written): (bool, bool),
     failed: &mut SortFailures,
 ) -> Result<()> {
     if let Some(stops) = std_range_stops(align)? {
@@ -2592,6 +2594,9 @@ fn sorted_std_reads(
     match align.dense_seg(tblastx) {
         Ok(_) => {}
         Err(ReadStop::Stop(stop)) => failed.failures.push((at, stop)),
+        Err(ReadStop::Unsupported(_)) if written && gap_piece(align, tblastx).is_some() => {
+            failed.gap_pieces.push(at)
+        }
         Err(ReadStop::Unsupported(what)) => failed.unsupported.push((at, what)),
     }
     Ok(())
@@ -3629,7 +3634,7 @@ fn validate_object_hits<'r>(
             // its hit.
             let source_at = pq.runs[pq.subject_of(i) as usize] as usize;
             let source = &sources[source_at];
-            // A subject that no Bioseq holds: its scores alone are read (`no_bioseq_hit`); its
+            // A subject that no Bioseq holds: its scores alone are read (`rowless_hit`); its
             // alignment display reads none (it throws at the subject's handle first), so a stop
             // of a read that only the display makes is skipped as `display_only` says.
             if matches!(source, SubjectSource::NoBioseq(_)) {
@@ -3643,8 +3648,17 @@ fn validate_object_hits<'r>(
             // (`print_object`'s plan stops at those the table reads and at the first that the
             // alignments shown read): one of a subject that no part of the report reads is
             // never converted, under a sort it is the sort's or the display's.
-            let ds = match align.dense_seg(translated == Some(Translated::Tblastx)) {
+            let tblastx = translated == Some(Translated::Tblastx);
+            let ds = match align.dense_seg(tblastx) {
                 Ok(ds) => ds,
+                // The display throws at its row without letters: its scores alone are read
+                // (`rowless_hit`).
+                Err(ReadStop::Unsupported(_))
+                    if view == PairwiseView::Pairwise && gap_piece(align, tblastx).is_some() =>
+                {
+                    hsp_scores(align, table_sink, readers).map_err(table_err)?;
+                    continue;
+                }
                 Err(ReadStop::Stop(Stop::Exception(_))) if s_idx as usize >= pq.unread_from => {
                     continue
                 }
@@ -4174,11 +4188,17 @@ fn build_query_hits<'r>(
             continue;
         }
         if matches!(source, SubjectSource::NoBioseq(_)) {
-            out.push(no_bioseq_hit(align, q_idx, s_idx, &context, scratch).map_err(read_stop)?);
+            out.push(rowless_hit(align, q_idx, s_idx, &context, scratch).map_err(read_stop)?);
             continue;
         }
-        let ds = match align.dense_seg(translated == Some(Translated::Tblastx)) {
+        let tblastx = translated == Some(Translated::Tblastx);
+        let ds = match align.dense_seg(tblastx) {
             Ok(ds) => ds,
+            // `validate_object_hits` refused it for the views other than outfmt 0.
+            Err(ReadStop::Unsupported(_)) if gap_piece(align, tblastx).is_some() => {
+                out.push(rowless_hit(align, q_idx, s_idx, &context, scratch).map_err(read_stop)?);
+                continue;
+            }
             Err(ReadStop::Stop(Stop::Exception(_))) if rank as usize >= pq.unread_from => {
                 out.push(unconverted_hit(align, q_idx, s_idx, &context, None));
                 continue;
@@ -4398,19 +4418,26 @@ fn sorted_table_scores_refusal() -> anyhow::Error {
 
 /// Under `-sorthits` or `-sorthsps` above 0, the reads of one query's sort that fail
 /// (`sorted_conversions`' inputs, by index in its Seq-aligns, in that order): the Std-segs that
-/// do not convert with their stops, the rows whose ranges do not read (`std_range_stops`) and the
-/// conversions that LOSAT does not write.
+/// do not convert with their stops, the rows whose ranges do not read (`std_range_stops`), the
+/// conversions that LOSAT does not write and those with a row without letters that it does.
 #[derive(Clone, Default)]
 struct SortFailures {
     failures: Vec<(usize, Stop)>,
     range_failures: Vec<(usize, [Option<Stop>; 2])>,
     /// Refused only where the sort or the report reaches that conversion (`sorted_conversions`).
     unsupported: Vec<(usize, &'static str)>,
+    /// Std-segs with a row without letters whose HSPs outfmt 0 writes (`gap_piece`): they convert
+    /// for the sort and the display, and end the report only where their ranges are read
+    /// (`range_failures`).
+    gap_pieces: Vec<usize>,
 }
 
 impl SortFailures {
     fn is_empty(&self) -> bool {
-        self.failures.is_empty() && self.range_failures.is_empty() && self.unsupported.is_empty()
+        self.failures.is_empty()
+            && self.range_failures.is_empty()
+            && self.unsupported.is_empty()
+            && self.gap_pieces.is_empty()
     }
 }
 
@@ -6057,7 +6084,7 @@ struct PlannedReads<'p, 'a> {
 
 /// Who reads the scores of an HSP's Seq-align other than the alignment display (`display_only`):
 /// `None`, no part of the report (the HSPs that the alignment display writes: `pairwise_hit`,
-/// `no_bioseq_hit`, `empty_rows_hit`, whose scores that another part reads `validate_object_hits`
+/// `rowless_hit`, `empty_rows_hit`, whose scores that another part reads `validate_object_hits`
 /// refused); else the plan of its query and its index there (`validate_object_hits`), asked only
 /// where the read stops.
 type ScoreReaders<'r, 'p, 'a> = Option<(&'r PlannedReads<'p, 'a>, usize)>;
@@ -6586,10 +6613,44 @@ fn std_range_stops(align: &ReadAlign<'_>) -> Result<Option<[Option<Stop>; 2]>> {
     Ok(stops.iter().any(Option::is_some).then_some(stops))
 }
 
+/// The one-based ends of row `row` of `align`, 0 where its range does not read.
+fn row_ends(align: &ReadAlign<'_>, row: usize) -> (usize, usize) {
+    align
+        .row_range(row)
+        .map_or((0, 0), |(from, to)| (from as usize + 1, to as usize + 1))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3956-3966
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4577-4640
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:716-754
+/// How outfmt 0 shows a Std-seg Seq-align that converts to a Dense-seg (TBLASTX's `tblastx`) one
+/// of whose rows has no letters (the Seq-align of a gap's Std-seg that
+/// `PrepareBlastUngappedSeqalign` makes), `None` for any other: `x_PrepareRowData` meets the row
+/// in the HSP's own `try` before its heading, so NCBI's line `...alignment skipped` stands in its
+/// place; with `-html`, `x_CalcUrlLinksParams` reads the subject row's start before the first
+/// alignment, outside a `try`, and ends the report there. (The query-anchored views merge the
+/// row: refused, `ReadAlign::dense_seg`.)
+#[cold]
+#[inline(never)]
+fn gap_piece(align: &ReadAlign<'_>, tblastx: bool) -> Option<PairwiseEdge> {
+    if align.variant() != "std" {
+        return None;
+    }
+    let ds = align.converted_dense_seg(tblastx).ok()?;
+    match ds.rows_with_letters() {
+        [true, true] => None,
+        [false, true] => Some(PairwiseEdge::NullbSkipTranslate),
+        [_, false] => Some(PairwiseEdge::NullbEmptySubjectRow {
+            left: pair_plus(ds.strands, ds.first_minus)[1],
+        }),
+    }
+}
+
 /// The values that the sort `sort` of `-sorthits` or `-sorthsps` reads of each of one query's
 /// Seq-aligns `aligns` (`SortValues`, in their order; TBLASTX's `tblastx`): a Std-seg of
-/// `failed`'s `failures` or `unsupported` (by index, in that order) carries its rows' ends, with
-/// the length of its conversion where only LOSAT's writing fails (a row without letters: not
+/// `failed`'s `failures`, `unsupported` or `gap_pieces` (by index, in that order) carries its rows'
+/// ends, with the length of its conversion where it has one (a row without letters: not
 /// `SortValues::unconverted`), and the rows of its `range_failures` (by index, in that order)
 /// that do not read are marked (`SortValues::unread_rows`), as are scores that stop
 /// (`SortValues::unread_scores`; a form that LOSAT does not read as NCBI is refused). The one
@@ -6604,11 +6665,13 @@ fn sort_values(
         failures,
         range_failures,
         unsupported,
+        gap_pieces,
     } = failed;
     let mut scratch = HspScratch::new();
     let mut values = Vec::with_capacity(aligns.len());
     let mut failed = failures.iter().map(|(at, _)| *at).peekable();
     let mut not_written = unsupported.iter().map(|(at, _)| *at).peekable();
+    let mut gaps = gap_pieces.iter().copied().peekable();
     let mut unread = range_failures.iter().peekable();
     for (i, align) in aligns.iter().enumerate() {
         let (scores, unread_scores) = match align.scores() {
@@ -6621,49 +6684,46 @@ fn sort_values(
             .map_or([false; 2], |(_, stops)| {
                 stops.each_ref().map(Option::is_some)
             });
-        let (length, query, subject, unconverted, untranslated) =
-            if failed.next_if_eq(&i).is_some() | not_written.next_if_eq(&i).is_some() {
-                // The ends of a row that does not read are never read (`unread_rows`).
-                let range = |row: usize| {
-                    align
-                        .row_range(row)
-                        .map_or((0, 0), |(from, to)| (from as usize + 1, to as usize + 1))
-                };
-                // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1489
-                // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:834-841
-                // A Std-seg that LOSAT does not write because a row has no letters (a gap's
-                // Std-seg of `PrepareBlastUngappedSeqalign`) converts for the sort: its empty
-                // locations are starts of -1 and `CAlnMap` reads its columns, translated where
-                // TBLASTX's are (`kTranslation`, `-sorthits 3`); that row throws only in the
-                // description table's `GetSeqRange` (NCBI BLAST+ 2.17.0: in/bfsh_txq.asn and
-                // in/bfsh_txs.asn under `-sorthits 3`, line RG-KB item bfsh-sorthits3-rowempty;
-                // in/cat_tx_bx.asn under `-sorthsps 3`, line RG-F3 4C23).
-                match align.std_alignment_length(tblastx) {
-                    Ok(length) => (length, range(0), range(1), false, false),
-                    Err(_) => {
-                        // TBLASTX: where only the translation of the Dense-seg throws,
-                        // `GetAlignmentLength` without `kTranslation` reads the Dense-seg's columns
-                        // (NCBI BLAST+ 2.17.0, a TBLASTX archive followed by a BLASTX one under
-                        // `-sorthsps 3`, line RG-F3 4C20).
-                        let plain = tblastx
-                            .then(|| align.std_alignment_length(false).ok())
-                            .flatten();
-                        (
-                            plain.unwrap_or(0),
-                            range(0),
-                            range(1),
-                            true,
-                            plain.is_some(),
-                        )
-                    }
+        let (length, query, subject, unconverted, untranslated) = if failed.next_if_eq(&i).is_some()
+            | not_written.next_if_eq(&i).is_some()
+            | gaps.next_if_eq(&i).is_some()
+        {
+            // The ends of a row that does not read are never read (`unread_rows`).
+            let range = |row: usize| row_ends(align, row);
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1489
+            // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:834-841
+            // A Std-seg one of whose rows has no letters (a gap's Std-seg of
+            // `PrepareBlastUngappedSeqalign`) converts for the sort: its empty locations are starts of -1 and `CAlnMap` reads its columns, translated where
+            // TBLASTX's are (`kTranslation`, `-sorthits 3`); that row throws only in the
+            // description table's `GetSeqRange` (NCBI BLAST+ 2.17.0: in/bfsh_txq.asn and
+            // in/bfsh_txs.asn under `-sorthits 3`, line RG-KB item bfsh-sorthits3-rowempty;
+            // in/cat_tx_bx.asn under `-sorthsps 3`, line RG-F3 4C23).
+            match align.std_alignment_length(tblastx) {
+                Ok(length) => (length, range(0), range(1), false, false),
+                Err(_) => {
+                    // TBLASTX: where only the translation of the Dense-seg throws,
+                    // `GetAlignmentLength` without `kTranslation` reads the Dense-seg's columns
+                    // (NCBI BLAST+ 2.17.0, a TBLASTX archive followed by a BLASTX one under
+                    // `-sorthsps 3`, line RG-F3 4C20).
+                    let plain = tblastx
+                        .then(|| align.std_alignment_length(false).ok())
+                        .flatten();
+                    (
+                        plain.unwrap_or(0),
+                        range(0),
+                        range(1),
+                        true,
+                        plain.is_some(),
+                    )
                 }
-            } else {
-                let ds = align.dense_seg(tblastx).map_err(read_stop)?;
-                let (length, query, subject) = scratch
-                    .columns(&ds)
-                    .map_err(|what| read_stop(ReadStop::Unsupported(what)))?;
-                (length, query, subject, false, false)
-            };
+            }
+        } else {
+            let ds = align.dense_seg(tblastx).map_err(read_stop)?;
+            let (length, query, subject) = scratch
+                .columns(&ds)
+                .map_err(|what| read_stop(ReadStop::Unsupported(what)))?;
+            (length, query, subject, false, false)
+        };
         values.push(SortValues {
             bits: scores.bit_score,
             evalue: scores.evalue,
@@ -6889,7 +6949,8 @@ fn sorted_read_hits<'a>(
         }
         previous = Some(id);
         if align.variant() == "std" {
-            sorted_std_reads(&align, aligns.len(), tblastx, &mut failed).ok()?;
+            // The order is the same whether the report writes a row without letters or not.
+            sorted_std_reads(&align, aligns.len(), (tblastx, true), &mut failed).ok()?;
         }
         s_idxs.push(hits - 1);
         aligns.push(align);
@@ -6934,7 +6995,8 @@ fn sorted_read_hits<'a>(
 /// BLAST+ 2.17.0 with crafted TBLASTX archives, line RG-F3 4C12-4C14, and with a `seq_hspnum`,
 /// line WQA item D43); scores that only the display reads do not end the report (`hsp_scores`).
 /// `inputs` holds the query's Seq-aligns (`aligns`) with their runs (`s_idxs`), and `failures`,
-/// `range_failures` and `unsupported` (`failed`).
+/// `range_failures` and `unsupported` (`failed`). Its `gap_pieces` convert: the report ends at one
+/// only where a read of its ranges does (`range_failures`), and the display writes it.
 fn sorted_conversions(
     inputs: SortInputs<'_, '_>,
     (num_descriptions, num_alignments): (usize, usize),
@@ -6951,6 +7013,7 @@ fn sorted_conversions(
         failures,
         range_failures,
         unsupported,
+        gap_pieces: _,
     } = failed;
     let values = sort_values(aligns, failed, (sort, tblastx))?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1530
@@ -7155,16 +7218,18 @@ fn unconverted_hit(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1952-1981
-/// The hit of a Seq-align whose subject no Bioseq holds (`SubjectSource::NoBioseq`): NCBI's
-/// display skips each of its HSPs before it converts the Seq-align
-/// (`report::pairwise::DatabaseHeading::loaded`) and its query-anchored display leaves them out
+/// The hit of a Seq-align whose rows the report does not show: one with a row without letters
+/// (`gap_piece`, whose edge it takes), or one whose subject no Bioseq holds
+/// (`SubjectSource::NoBioseq`): NCBI's display skips each of its HSPs before it converts the
+/// Seq-align (`report::pairwise::DatabaseHeading::loaded`) and its query-anchored display leaves them out
 /// (`report::pairwise::finds_no_bioseq`), so the report reads its Seq-align scores alone (the
 /// description line), not its rows. Its length and the ends of its rows are the Seq-align's
 /// columns and its rows' ranges (`HspScratch::columns`), which NCBI's `-sorthits` columns and its
 /// HSP sorts read (`GetAlignmentLength`, `GetSeqRange` need no Bioseq); a Seq-align that does not
 /// convert keeps 0 there: without a sort NCBI never converts it, and under one
-/// `sorted_conversions` stops at it.
-fn no_bioseq_hit(
+/// `sorted_conversions` stops at it. A row without letters has the ends 0 (`row_ends`, as
+/// `sort_values`).
+fn rowless_hit(
     align: &ReadAlign<'_>,
     q_idx: u32,
     s_idx: u32,
@@ -7172,13 +7237,24 @@ fn no_bioseq_hit(
     scratch: &mut HspScratch,
 ) -> std::result::Result<PairwiseHit, ReadStop> {
     // `validate_object_hits` refused the scores that a part of the report other than the
-    // alignment display reads (which reads none of this subject's).
+    // alignment display reads (which shows no row of this HSP).
     let (scores, raw_score, sum_n, _) = hsp_scores(align, context.table, None)?;
-    let (length, (q_start, q_end), (s_start, s_end)) = align
-        .dense_seg(context.translated == Some(Translated::Tblastx))
-        .ok()
-        .and_then(|ds| scratch.columns(&ds).ok())
-        .unwrap_or_default();
+    let tblastx = context.translated == Some(Translated::Tblastx);
+    let mut edge = PairwiseEdge::default();
+    let (length, (q_start, q_end), (s_start, s_end)) = match align.dense_seg(tblastx) {
+        Ok(ds) => scratch.columns(&ds).unwrap_or_default(),
+        Err(_) => match gap_piece(align, tblastx) {
+            Some(gap) => {
+                edge = gap;
+                (
+                    align.std_alignment_length(tblastx)?,
+                    row_ends(align, 0),
+                    row_ends(align, 1),
+                )
+            }
+            None => Default::default(),
+        },
+    };
     let mut hit = PairwiseHit::from(Hit {
         identity: 0.0,
         length,
@@ -7207,6 +7283,7 @@ fn no_bioseq_hit(
     hit.subject_length = Some(context.subject_length);
     hit.subject_title = crate::blastinput::fasta_reader::hit_subject_title(context.title);
     hit.comp_adjust_method = u8::try_from(scores.comp_adjustment_method).ok();
+    hit.edge = edge;
     hit.sum_n = sum_n;
     hit.seqalign_num_ident = scores.num_ident;
     Ok(hit)

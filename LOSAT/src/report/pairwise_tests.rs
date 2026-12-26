@@ -2714,12 +2714,12 @@ impl IdTextsDatabase {
     ) {
         let texts = |a: &[u8], b: &[u8]| Some([a.to_vec(), b.to_vec()]);
         assert_eq!(
-            sections.alignment_id_texts(0),
+            sections.alignment_id_texts(0, true),
             texts(b"AB000001", b"AB000001.1"),
             "{program}"
         );
         assert_eq!(
-            sections.alignment_id_texts(1),
+            sections.alignment_id_texts(1, true),
             texts(b"BL_ORD_ID:9", b"BL_ORD_ID:9"),
             "{program}"
         );

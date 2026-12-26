@@ -820,9 +820,10 @@ pub(crate) trait QuerySections: Sync {
     /// The Seq-id text (`CSeq_id::GetSeqIdString`) of aligned subject `s_idx`'s Seq-align id
     /// without and with its version, which the `-html` pairwise report compares with the last
     /// subject whose Dense-segs it made (`html_links_densegs`). `None` (the default) where the
-    /// report's Dense-segs never throw (`subject_densegs` makes nothing there): then that pass
-    /// makes none for the subject.
-    fn alignment_id_texts(&self, _s_idx: u32) -> Option<[Vec<u8>; 2]> {
+    /// report's Dense-segs never throw (`throws`: whether one of the query's HSPs does by its
+    /// edge, `densegs_end`; `subject_densegs` makes nothing there): then that pass makes none for
+    /// the subject.
+    fn alignment_id_texts(&self, _s_idx: u32, _throws: bool) -> Option<[Vec<u8>; 2]> {
         None
     }
 
@@ -1012,6 +1013,37 @@ pub(crate) fn alignment_start<S: QuerySections, W: ReportWrite>(
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4577-4640
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:716-754
+/// The end of the run at the first of a subject's HSPs `hits` whose Dense-seg throws when it is
+/// made outside NCBI's per-HSP `try`: one whose Std-segs do not convert
+/// (`PairwiseEdge::NullbStdSegLengths`; blast_formatter's, with its exception `unconverted`), or,
+/// but where the Dense-segs are merged (`merges`), one whose subject row has no letters, whose
+/// start the `-html` links read (`PairwiseEdge::NullbEmptySubjectRow`).
+pub(crate) fn densegs_end<W: ReportWrite>(
+    writer: &mut W,
+    hits: &[&PairwiseHit],
+    merges: bool,
+    unconverted: Option<&crate::ncbi_exception::NcbiException>,
+) -> io::Result<()> {
+    use super::pairwise::{EmptyRowsStop, PairwiseEdge};
+    for hit in hits {
+        let error = match (hit.edge, unconverted) {
+            (PairwiseEdge::NullbStdSegLengths, _) => io::Error::other(EmptyRowsStop::StdSegLengths),
+            (PairwiseEdge::NullbEmptySubjectRow { left }, _) if !merges => {
+                super::serial::seqalign::aln_vec_row_gaps_only(1, left).into_io_error()
+            }
+            (edge, Some(exception)) if edge.as_unconverted().is_some() => {
+                return unconverted_end(writer, exception)
+            }
+            _ => continue,
+        };
+        writer.flush()?;
+        return Err(error);
+    }
+    Ok(())
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4590-4610
 /// The Dense-segs that the `-html` pairwise report (outfmt 0) makes of the HSPs of the aligned
 /// subjects of the query (`group`), in their order, before its first alignment, for the
@@ -1030,22 +1062,24 @@ fn html_links_densegs<S: QuerySections, W: ReportWrite>(
     if sections.merges_alignments() {
         return Ok(());
     }
-    let unconverted_err = sections.unconverted();
+    let unconverted = sections.unconverted();
+    let aligned = group.aligned(sections.num_alignments());
+    let throws = unconverted.is_some()
+        || aligned.iter().any(|s_idx| {
+            let empty = |hit: &&PairwiseHit| hit.edge.empty_subject_row();
+            group.subject_hits[s_idx].iter().any(empty)
+        });
     let mut last: [Vec<u8>; 2] = Default::default();
-    for &s_idx in group.aligned(sections.num_alignments()) {
-        let Some(texts) = sections.alignment_id_texts(s_idx) else {
+    for &s_idx in aligned {
+        let Some(texts) = sections.alignment_id_texts(s_idx, throws) else {
             continue;
         };
         let [id, versioned] = &last;
         if !id.is_empty() && !versioned.is_empty() && *id == texts[0] && *versioned != texts[1] {
             continue;
         }
+        densegs_end(writer, &group.subject_hits[&s_idx], false, unconverted)?;
         sections.subject_densegs(writer, group, s_idx)?;
-        if let Some(exception) = unconverted_err {
-            if unconverted_at(group, s_idx).is_some() {
-                return unconverted_end(writer, exception);
-            }
-        }
         last = texts;
     }
     Ok(())

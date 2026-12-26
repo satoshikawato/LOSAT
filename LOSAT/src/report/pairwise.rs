@@ -598,8 +598,9 @@ pub(crate) enum PairwiseEdge {
     /// `CAlnVec::TranslateNAToAA` throws inside outfmt 0's per-HSP `try` block, writing
     /// `alignment skipped` with `subject_skipped_id` without emitting the heading yet.
     /// `blast_formatter` sets it where the same `try` throws for an archive's Seq-align: its
-    /// scores do not read (`GetAlnScores`, showalign.cpp:1941-1984; `hsp_scores` `None`), or the
-    /// display cannot translate its row (`untranslatable`).
+    /// scores do not read (`GetAlnScores`, showalign.cpp:1941-1984; `hsp_scores` `None`), the
+    /// display cannot translate its row (`untranslatable`), or its query row alone has no letters
+    /// (`blast_formatter::pairwise`'s `gap_piece`).
     NullbSkipTranslate,
     /// TBLASTN `-in_pssm -window_size 0` `-db`, negative frame, every subject residue in the
     /// trailing `Sub` segment (`NullbReport::subject_row_empty`): `GetSeqRange` on row 1 throws
@@ -608,13 +609,14 @@ pub(crate) enum PairwiseEdge {
     /// `CAlnException::eInvalidDenseg` in `x_PreProcessSeqAlign` (`left` true for `rem == 2` /
     /// `x_GetSeqLeftSeg`, false for `rem in {0, 1}` / `x_GetSeqRightSeg`), plain outfmt 0 skips
     /// the HSP inside its per-HSP `try` block, and outfmt 1-4 merges the query segment without a
-    /// subject row.
+    /// subject row. `blast_formatter` sets it for an archive's Std-seg Seq-align whose subject row
+    /// has no letters (`gap_piece`; `left`: that row is on the plus strand), in outfmt 0 only.
     NullbEmptySubjectRow { left: bool },
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948
     /// `blast_formatter`: a Std-seg Seq-align of an archive that NCBI cannot convert to a Dense-seg
     /// (`PairwiseConfig::unconverted`), past the description table, or one that no part of the
-    /// report reads (also one that only LOSAT does not write, a row without letters, whose length
-    /// the sorts still read): the hit carries its query and subject only. The alignment display throws at
+    /// report reads (in outfmt 1-4 also one with a row without letters, which LOSAT does not write
+    /// there and whose length the sorts still read): the hit carries its query and subject only. The alignment display throws at
     /// the first such HSP of its aligned subjects (`x_pairwise_par::unconverted_at`).
     Unconverted,
     /// `blast_formatter`: an `Unconverted` HSP whose Std-seg converts to a Dense-seg where only
@@ -633,6 +635,11 @@ impl PairwiseEdge {
         } else {
             Self::Unconverted
         }
+    }
+
+    /// Whether the HSP's subject row has no letters (`NullbEmptySubjectRow`).
+    pub(crate) fn empty_subject_row(self) -> bool {
+        matches!(self, Self::NullbEmptySubjectRow { .. })
     }
 
     /// `Some(untranslated)` for an HSP that the report never converts (`unconverted`), `None`
@@ -683,7 +690,7 @@ impl PairwiseHit {
     /// (`PairwiseEdge::QueryLeftOfRecord` for BLASTN class N, or `PairwiseEdge::NullbSkipTranslate`
     /// / `PairwiseEdge::NullbEmptySubjectRow` for TBLASTN `-in_pssm -window_size 0`;
     /// `NullbSkipTranslate` also for `blast_formatter`'s Seq-aligns whose scores do not read or
-    /// whose row the display cannot translate).
+    /// whose row the display cannot translate, and both for its rows without letters).
     #[inline]
     pub(crate) fn skips_pairwise_hsp(&self) -> bool {
         matches!(
@@ -1954,7 +1961,7 @@ fn write_database_subject_alignments_part<W: Write>(
 /// one HSP skipped inside NCBI's per-HSP `try` block before `x_PrintDefLine`
 /// (`PairwiseHit::skips_pairwise_hsp`: BLASTN class N `QueryLeftOfRecord`, TBLASTN
 /// `NullbSkipTranslate`, or `blast_formatter`'s `NullbSkipTranslate` where `GetAlnScores` throws
-/// or the row cannot be translated). Each skipped HSP writes NCBI's `...alignment skipped` line without
+/// or the row cannot be translated, or either edge where a row has no letters). Each skipped HSP writes NCBI's `...alignment skipped` line without
 /// starting a heading or updating `previousId`; the first non-skipped HSP writes the heading
 /// (and sets `previousId`), and a later skipped HSP leaves `previousId` unchanged so subsequent
 /// non-skipped HSPs do not repeat the heading. Handles split parts (`part.start > first_shown`)
@@ -5494,13 +5501,9 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4590-4610
-    // Only a report with HSPs that NCBI cannot convert (`unconverted`) throws in the `-html`
-    // Dense-segs, so ordinary reports skip allocating Seq-id texts.
-    fn alignment_id_texts(&self, s_idx: u32) -> Option<[Vec<u8>; 2]> {
-        self.config
-            .unconverted
-            .is_some()
-            .then(|| subject_alignment_id_texts(self.parsed_subjects, self.subject_oids, s_idx))
+    // Ordinary reports skip allocating Seq-id texts (`throws`).
+    fn alignment_id_texts(&self, s_idx: u32, throws: bool) -> Option<[Vec<u8>; 2]> {
+        throws.then(|| subject_alignment_id_texts(self.parsed_subjects, self.subject_oids, s_idx))
     }
 
     fn view(&self) -> PairwiseView {
@@ -7214,10 +7217,9 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4590-4610
-    // Only a report with HSPs that NCBI cannot convert (`unconverted`) throws in the `-html`
-    // Dense-segs, so ordinary reports skip allocating Seq-id texts.
-    fn alignment_id_texts(&self, s_idx: u32) -> Option<[Vec<u8>; 2]> {
-        self.config.unconverted.is_some().then(|| {
+    // Ordinary reports skip allocating Seq-id texts (`throws`).
+    fn alignment_id_texts(&self, s_idx: u32, throws: bool) -> Option<[Vec<u8>; 2]> {
+        throws.then(|| {
             subject_alignment_id_texts(
                 &self.report.parsed_subjects,
                 self.report.subject_oids.as_deref(),
@@ -8023,10 +8025,9 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4590-4610
-    // Only a report with HSPs that NCBI cannot convert (`unconverted`) throws in the `-html`
-    // Dense-segs, so ordinary reports skip allocating Seq-id texts.
-    fn alignment_id_texts(&self, s_idx: u32) -> Option<[Vec<u8>; 2]> {
-        self.config.unconverted.is_some().then(|| {
+    // Ordinary reports skip allocating Seq-id texts (`throws`).
+    fn alignment_id_texts(&self, s_idx: u32, throws: bool) -> Option<[Vec<u8>; 2]> {
+        throws.then(|| {
             subject_alignment_id_texts(
                 &self.report.parsed_subjects,
                 self.report.subject_oids.as_deref(),
@@ -8485,29 +8486,15 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
             return Ok(());
         }
         let merges = self.merges_alignments();
-        for hit in &group.subject_hits[&s_idx] {
-            match hit.edge {
-                PairwiseEdge::NullbStdSegLengths => {
-                    writer.flush()?;
-                    return Err(io::Error::other(EmptyRowsStop::StdSegLengths));
-                }
-                PairwiseEdge::NullbEmptySubjectRow { left } if !merges => {
-                    writer.flush()?;
-                    return Err(
-                        super::serial::seqalign::aln_vec_row_gaps_only(1, left).into_io_error()
-                    );
-                }
-                _ => {}
-            }
-        }
-        Ok(())
+        let hits = &group.subject_hits[&s_idx];
+        super::x_pairwise_par::densegs_end(writer, hits, merges, None)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4590-4610
     // Only reports carrying a NULLB Dense-seg / CAlnVec throw edge (`has_nullb_denseg_edge`) can
     // throw in `subject_densegs`, so ordinary reports skip allocating Seq-id texts.
-    fn alignment_id_texts(&self, s_idx: u32) -> Option<[Vec<u8>; 2]> {
-        (self.has_nullb_denseg_edge || self.config.unconverted.is_some())
+    fn alignment_id_texts(&self, s_idx: u32, throws: bool) -> Option<[Vec<u8>; 2]> {
+        (throws || self.has_nullb_denseg_edge)
             .then(|| subject_alignment_id_texts(self.parsed_subjects, self.subject_oids, s_idx))
     }
 
@@ -9084,12 +9071,12 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4590-4610
     // Only `-subject`'s Dense-segs throw (`remaps`, the test of `subject_densegs`) or a report
-    // with HSPs that NCBI cannot convert (`unconverted`, blast_formatter's, `-db` or `-subject`),
-    // so other reports give no texts and make none. The texts are of the subjects as the
-    // alignments read them (`database_parsed`), a database sequence without parsed Seq-ids
-    // `BL_ORD_ID:<oid>` (its OIDs), as BLASTN's and TBLASTN's.
-    fn alignment_id_texts(&self, s_idx: u32) -> Option<[Vec<u8>; 2]> {
-        (self.remaps() || self.config.unconverted.is_some()).then(|| {
+    // with HSPs whose edges do (`throws`, blast_formatter's, `-db` or `-subject`), so other reports
+    // give no texts and make none. The texts are of the subjects as the alignments read them
+    // (`database_parsed`), a database sequence without parsed Seq-ids `BL_ORD_ID:<oid>` (its
+    // OIDs), as BLASTN's and TBLASTN's.
+    fn alignment_id_texts(&self, s_idx: u32, throws: bool) -> Option<[Vec<u8>; 2]> {
+        (throws || self.remaps()).then(|| {
             subject_alignment_id_texts(
                 self.database_parsed(),
                 self.database.and_then(|(_, _, _, _, oids)| oids),

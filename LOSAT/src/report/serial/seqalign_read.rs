@@ -358,7 +358,9 @@ impl PairDenseg {
     /// The Dense-seg where each row has letters (`rows_with_letters`), else LOSAT's refusal: the
     /// Dense-seg of a Dense-seg or Dense-diags Seq-align, whose rows' ranges NCBI's reports read
     /// through `CDense_seg` (not modelled), and the Dense-seg of Std-segs that `ReadAlign::dense_seg`
-    /// gives to the reports that read a row of gaps only otherwise (the pairwise report).
+    /// gives to the reports that read a row of gaps only otherwise (the pairwise report, whose
+    /// outfmt 0 then writes the HSP by `converted_dense_seg`, `blast_formatter::pairwise`'s
+    /// `gap_piece`).
     #[inline]
     pub(crate) fn with_letters(self) -> Result<Self, ReadStop> {
         if self.rows_with_letters() == [true, true] {
@@ -841,7 +843,8 @@ impl<'a> ReadAlign<'a> {
     /// `PrepareBlastUngappedSeqalign` makes of a TBLASTX HSP): for the reports whose reads of
     /// that row are NCBI's exceptions, the tabular formats' `CAlnMap` reads
     /// (`tabular_seqalign::RowPlan::gaps_only_read`) and the XML and JSON reports' `GetSeqRange`
-    /// of the Std-seg ("Row is empty"), read before any other of the row.
+    /// of the Std-seg ("Row is empty"), read before any other of the row, and outfmt 0's
+    /// (`blast_formatter::pairwise`'s `gap_piece`).
     #[inline]
     pub(crate) fn converted_dense_seg(
         &self,

@@ -3483,7 +3483,8 @@ test('the query list: one Tab stop; the keys move the focus beyond the drawn row
   await expect(item(147)).toBeInViewport();
   // The query has no hits: its page is so short that its end may be above where the page was.
   const end = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
-  expect(await page.evaluate(() => window.scrollY)).toBe(Math.min(chosenAt, end));
+  // To a px: Firefox ends the page at a fraction of one.
+  expect(Math.abs((await page.evaluate(() => window.scrollY)) - Math.min(chosenAt, end))).toBeLessThan(1);
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   await expect(item(148)).toHaveAttribute('aria-pressed', 'true');

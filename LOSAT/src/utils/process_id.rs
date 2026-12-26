@@ -15,9 +15,10 @@ pub(crate) fn process_id() -> u32 {
 }
 
 /// 0 on the Wasm targets, which have no process id: Rust's `std::process::id()` panics there
-/// ("unsupported", `library/std/src/sys/pal/wasip1/os.rs:131` of 1.92 on `wasm32-wasip1` and
-/// `wasm32-wasip1-threads`). A Wasm command is one process in its host, and the makers' other
-/// parts of the name (a time stamp, a counter) and `create_new` keep its names apart.
+/// ("unsupported" on `wasm32-wasip1` and `wasm32-wasip1-threads`,
+/// Rust 1.92: library/std/src/sys/pal/wasip1/os.rs:131). A Wasm command is one process in its host,
+/// and the makers' other parts of the name (a time stamp, a counter) and `create_new` keep its
+/// names apart.
 #[cfg(target_family = "wasm")]
 pub(crate) fn process_id() -> u32 {
     0

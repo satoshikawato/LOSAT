@@ -991,6 +991,9 @@ pub(super) struct ReportedPrefetch {
     /// makes their report, other than those that the calls of their reports wrote
     /// (`BlastpDatabase::check_held_in`), for the writer (`held_report::KeptRecords`).
     pub(super) made_records: Vec<crate::algorithm::blastp::held_report::MadeRecord>,
+    /// Whether the call's walk of `-db` makes the report that a domain section's arrival made
+    /// before the call's prefetch (`CallReads::held_made_first`, `made_first_walk`).
+    makes_first: bool,
     /// Whether the first format's held database reports make their lookups at their arrival
     /// (`read_taxids`' `opens` off).
     pub(super) held_reads: bool,
@@ -1022,6 +1025,20 @@ pub(super) struct ReportedPrefetch {
 }
 
 impl ReportedPrefetch {
+    /// The walk of `-db` that a failure of the call after this prefetch carries to the domain
+    /// section whose arrival made its report (`ErrorAfterBatchReports::with_made_first_walk`);
+    /// `None` where the walk makes no such report.
+    pub(super) fn made_first_walk(
+        &self,
+    ) -> Option<crate::algorithm::blastp::held_report::MadeFirstWalk> {
+        self.makes_first.then(|| {
+            crate::algorithm::blastp::held_report::MadeFirstWalk::of(
+                self.hit_loads().made(),
+                &self.made_records,
+            )
+        })
+    }
+
     /// The records that the reports of the formats of throw answer `answer` write for subjects
     /// and those that the reports of some query batches only write (`shown_records`,
     /// `scoped_records`): the call's with one answer.
@@ -1311,8 +1328,9 @@ impl DomainRecords {
 /// round's outcome. Also returned: what the XML2 and JSON reports do at each subject's `Hit`
 /// (`ListedTitles::hit_loads`), for the writer. Where the call's walk makes the report that a
 /// domain section's arrival made before its prefetch (`CallReads::held_made_first`), that walk
-/// goes to `made_first_walk` once made, for a failure of the call after it
-/// (`ErrorAfterBatchReports::with_made_first_walk`).
+/// goes to `made_first_walk` where the function fails after it made it (`WalkOnFailure`), and the
+/// returned prefetch gives it for a failure of the call after that
+/// (`ReportedPrefetch::made_first_walk`, `ErrorAfterBatchReports::with_made_first_walk`).
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:767-772
 pub(super) fn prefetch_reported_subjects(
@@ -1556,12 +1574,17 @@ pub(super) fn prefetch_reported_subjects(
     // one that the call of its report wrote is refused (`BlastpDatabase::check_held_in`), which
     // also gives the records that the loads give them, for the writer (`KeptRecords`).
     let made_records = held_made_records(prep, (&call_reads, hit_loads, &arrival), held_of)?;
-    if call_reads.held_made_first && held_of == crate::algorithm::blastp::held_report::HeldOf::Db {
-        *made_first_walk = Some(crate::algorithm::blastp::held_report::MadeFirstWalk {
-            made: hit_loads.made().to_vec(),
-            records: made_records.clone(),
-        });
-    }
+    let makes_first =
+        call_reads.held_made_first && held_of == crate::algorithm::blastp::held_report::HeldOf::Db;
+    let on_failure = if makes_first {
+        Some(crate::algorithm::blastp::held_report::WalkOnFailure {
+            made: hit_loads.made(),
+            records: &made_records,
+            carried: made_first_walk,
+        })
+    } else {
+        None
+    };
     // The subject of a held report's `Hit`: one of the call's (its rank), or one that the calls
     // before handed on (its place in `held_in`).
     let held_hit = |key: &crate::report::db_subject::HeldKey| match *key {
@@ -2281,6 +2304,7 @@ pub(super) fn prefetch_reported_subjects(
                 .collect()
         },
     );
+    std::mem::forget(on_failure);
     Ok(ReportedPrefetch {
         subject_reads,
         title_posts,
@@ -2297,6 +2321,7 @@ pub(super) fn prefetch_reported_subjects(
         answer_records,
         held_arrivals,
         made_records,
+        makes_first,
         held_reads,
         domain,
         dropped_loads,

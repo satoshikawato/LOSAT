@@ -14826,7 +14826,7 @@ fn prefetch_call<'a>(
         posts.append(&mut prefetched.posts);
         crate::blastinput::app::ErrorAfterBatchReports::with_made_first_walk(
             crate::blastinput::app::ErrorAfterBatchReports::after_prefetch(error, &mut posts),
-            made_first_walk.take(),
+            prefetched.made_first_walk(),
         )
     })?;
     let refused_alone = refusals.into_alone();

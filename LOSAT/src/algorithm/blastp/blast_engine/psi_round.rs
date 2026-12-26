@@ -1637,8 +1637,10 @@ enum FailedCall {
 /// (`next`, prefetched; else the one that `error` carries, which the failed round-1 call made
 /// before it failed, `ErrorAfterBatchReports::made_first_walk`, also where its batch's prefetch
 /// stopped it before any report, `CallReads::stop_makes_first`; none where a section's call
-/// failed, before any round-1 call), then the failed call's error. LOSAT's other refusals are
-/// returned as they are, without the sections.
+/// failed, before any round-1 call), then the failed call's error. Where no walk is there and the
+/// run holds a report with `-db` `Hit`s, the sections are not reported, whatever the error
+/// (`reports_sections`): the failed call's error comes alone. LOSAT's other refusals are returned
+/// as they are, without the sections.
 fn phase_error(
     error: anyhow::Error,
     sections: Vec<(
@@ -1658,12 +1660,10 @@ fn phase_error(
         FailedCall::Section => None,
         FailedCall::Round(query) => failed_db_walk(&error, query),
     };
-    report_sections_first(
-        sections,
-        next.or(failed_walk),
-        (run, domain, scope_records),
-        outputs,
-    )?;
+    let walk = next.or(failed_walk);
+    if reports_sections(walk, run.xml2_carries) {
+        report_sections_first(sections, walk, (run, domain, scope_records), outputs)?;
+    }
     match failed {
         FailedCall::Section => {
             domain_call_error(error, domain.expect("the domain sections' calls"), outputs)
@@ -1672,6 +1672,22 @@ fn phase_error(
             round_call_error(error, run.args, 1, &[], run.subject_source, outputs)
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-417
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
+/// Whether a failing phase of a deltablast batch reports the batch's domain sections before its
+/// error (`phase_error`), with the walk `walk` of `-db` that it has for them: the arrival of the
+/// batch's first section makes the XML2 or JSON report of the query before, which the run holds
+/// (`carries`, `HeldCarries::keeps_hits`), and only that walk loads and checks the report's `-db`
+/// `Hit`s. Without a walk such a report would be written with `Hit`s that nothing has checked, so
+/// the sections are left out; a run that holds none (another format, the first batch, a report
+/// without `-db` `Hit`s) needs no walk.
+fn reports_sections(
+    walk: Option<NextDbWalk<'_>>,
+    carries: &crate::algorithm::blastp::held_report::HeldCarries,
+) -> bool {
+    walk.is_some() || !carries.keeps_hits(crate::algorithm::blastp::held_report::HeldOf::Db)
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-417,490-504
@@ -1684,7 +1700,9 @@ fn phase_error(
 /// crashes on an empty taxonomy database, LOSAT's refusals made after a batch's reports), or
 /// NCBI's own error (`NativeError`: its read of `PRE_FETCH_SEQS_LIMIT` at round 1's prefetch,
 /// whose domain sections read none, `BlastpReports::results_prefetched`; the reader's errors of
-/// that prefetch, `batch_pass`). A refusal of LOSAT's that is neither is returned without the
+/// that prefetch, `batch_pass`; and the domain database's reader's error at the record that its
+/// loader serves for the id of a `-db` `Hit`, `report_prep::call_domain_records`, where NCBI's
+/// prefetch warns and its run goes on but LOSAT's ends). A refusal of LOSAT's that is neither is returned without the
 /// batch's sections.
 fn fails_after_sections(error: &anyhow::Error) -> bool {
     error.is::<ErrorAfterBatchReports>() || error.is::<crate::cli::NativeError>()

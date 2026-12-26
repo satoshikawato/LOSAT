@@ -351,6 +351,48 @@ fn a_domain_section_takes_the_walk_of_its_query_s_failed_call() {
     assert!(failed_db_walk(&anyhow::anyhow!("stop"), 1).is_none());
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-417 (cited at
+// `reports_sections`).
+// Line PS (deltablast -show_domain_hits with rounds and -outfmt 13 to 16, a failure that comes
+// before any walk of `-db`): the first section's arrival would make the report that the run holds,
+// whose `-db` `Hit`s no walk has checked, so the sections are left out. With a walk, or where the
+// run holds no `-db` `Hit` (nothing, a report without `Hit`s, a domain section's `Hit`s alone),
+// they are reported.
+#[test]
+fn a_failure_without_a_walk_leaves_a_held_report_s_unchecked_hits_unwritten() {
+    use crate::algorithm::blastp::held_report::tests::search;
+    use crate::algorithm::blastp::held_report::{HeldCarries, HeldOf, HeldSearch};
+    let holds = |searches: Vec<HeldSearch>| {
+        let carries = HeldCarries::default();
+        carries.put_kept(1, searches);
+        carries
+    };
+    let no_hits = || HeldSearch {
+        hits: Vec::new(),
+        ..search(false)
+    };
+    let domain = || HeldSearch {
+        of: HeldOf::Domain,
+        ..search(false)
+    };
+    let walk: Option<NextDbWalk<'_>> = Some((1, (&[], &[])));
+    for carries in [
+        HeldCarries::default(),
+        holds(vec![no_hits()]),
+        holds(vec![domain(), no_hits()]),
+    ] {
+        assert!(reports_sections(None, &carries));
+        assert!(reports_sections(walk, &carries));
+    }
+    for carries in [
+        holds(vec![search(false)]),
+        holds(vec![domain(), no_hits(), search(true)]),
+    ] {
+        assert!(!reports_sections(None, &carries));
+        assert!(reports_sections(walk, &carries));
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-417,490-504 (cited at
 // `fails_after_sections`).
 // Line PS (deltablast -show_domain_hits with rounds; NCBI BLAST+ 2.17.0 writes the batch's domain

@@ -8,9 +8,11 @@
 //! `multidb/ldp`) and `db.ps15b5.pfx.*` of `tests/db_search_manifest/deltablast.ps15b5.tsv`, in
 //! LOSAT's words (`losat::wording::losat_output_bytes`). Where NCBI crashes on an empty taxonomy
 //! database after domain sections (rows `db.ps15b5.dsf.tx.*.reject`), LOSAT writes those sections,
-//! the first bytes of NCBI's run without a taxonomy database, then refuses.
+//! the first bytes of NCBI's run without a taxonomy database, then refuses. Where the failure comes
+//! before LOSAT has loaded the `-db` Hits of a held JSON or XML2 report, neither that report nor the
+//! section that makes it is written.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The domain database of the rows `db.ps15b5.dsf.*` but `db.ps15b5.dsf.tx.*`, and of the rows
@@ -205,4 +207,94 @@ fn the_sections_before_ncbi_s_crash_on_an_empty_taxonomy_database_come_before_th
         };
         assert_row(root, (row, Some(cut)), &run, LOSAT_REFUSAL);
     }
+}
+
+/// A temporary directory of this test, removed when it is dropped (also when an assertion fails).
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "losat-deltablast-round-failure-{tag}-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("a temporary directory");
+        TempDir(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn a_held_report_whose_hits_are_not_loaded_is_not_written_before_the_error() {
+    // Two random sequences, a database of both and a query of each. The second query's hit,
+    // lcl|888, is also a sequence of the domain database dlz/dg2, whose record of it is damaged
+    // here: the tag of its title (byte 156 of the header file) is an octet string's. LOSAT stops
+    // there with the reader's error, before it loads the Hit of the first query's held JSON report,
+    // whose id (lcl|a2) is the second query's: NCBI BLAST+ 2.17.0 warns, goes on and writes that
+    // Hit with the query's title. LOSAT writes the document's first lines alone, as NCBI's begins,
+    // not the Hit with a title that it has not checked.
+    const A: &str =
+        "SSDGTTFDPLVEDGSDRTTREFQWFNHVLYEMCYCCQRKNVGPEHQGKPNNAPHRHWKNMHWSMYEKCDYCGDYLRPNGHQE\
+                     IASIRMPA";
+    const B: &str =
+        "LFWHWHKHVFCERCCCYGGERITERCNYPRKMWTINWQMHCMTRYIELHHKWNWDVWEHDRRDSDRTYFDGARKFNTCIHPQ\
+                     YLCYCCCL";
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = TempDir::new("held");
+    let write = |name: &str, bytes: &[u8]| {
+        std::fs::write(dir.0.join(name), bytes).expect("writes an input");
+    };
+    write(
+        "main.faa",
+        format!(">lcl|a2 main record of a2\n{A}\n>lcl|888 main record of 888\n{B}\n").as_bytes(),
+    );
+    write(
+        "q.faa",
+        format!(">lcl|q1 first query\n{A}\n>lcl|a2 second query\n{B}\n").as_bytes(),
+    );
+    for entry in std::fs::read_dir(root.join("tests/db_search/dlz")).expect("the fixtures") {
+        let path = entry.expect("a fixture").path();
+        if path.file_stem().is_some_and(|stem| stem == "dg2") {
+            let mut bytes = std::fs::read(&path).expect("reads a fixture");
+            if path.extension().is_some_and(|extension| extension == "phr") {
+                assert_eq!(&bytes[156..165], b"\x1a\x07dom loc", "the title of lcl|888");
+                bytes[156] = 0x04;
+            }
+            let name = path.file_name().and_then(|name| name.to_str());
+            write(name.expect("a fixture's name"), &bytes);
+        }
+    }
+    let made = Command::new(env!("CARGO_BIN_EXE_losat"))
+        .current_dir(&dir.0)
+        .args(["makeblastdb", "-in", "main.faa", "-dbtype", "prot"])
+        .args(["-parse_seqids", "-out", "main"])
+        .output()
+        .expect("runs losat makeblastdb");
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    let run = Run {
+        inputs: ("main", "q.faa", "dg2"),
+        prefetch_limit: None,
+        blastdb: None,
+        args: &[
+            "-parse_deflines",
+            "-num_iterations",
+            "2",
+            "-evalue",
+            "1e-10",
+            "-outfmt",
+            "15",
+        ],
+    };
+    let (stdout, code) = deltablast(&dir.0, &run);
+    assert_eq!(String::from_utf8_lossy(&stdout), "{\n\"BlastOutput2\": [\n");
+    assert_eq!(code, EXCEPTION);
 }

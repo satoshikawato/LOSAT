@@ -48,6 +48,9 @@ def cli(copies,q):
     if copies>32:opts['LOSAT_X_BPCACHE_MIN']='20000'
     b.measure(inp,{'A':b.base,'B10':b.fixed(10000),'B20':b.fixed(20000),'cap':('newbin',opts)})
 try:
-    for n in (12,80,640):diag(n)
-    for n,q in ((12,1024),(80,1024),(12,4096)):cli(n,q)
+    if sys.argv[1]=='confirm-large':
+        cli(80,4096)
+    else:
+        for n in (12,80,640):diag(n)
+        for n,q in ((12,1024),(80,1024),(12,4096)):cli(n,q)
 finally:b.pack()

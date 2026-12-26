@@ -37,7 +37,7 @@ jobs:
           merge-multiple: true
       - name: Run
         env:
-          SCENARIO: recheck
+          SCENARIO: confirm-large
           BLAST_USAGE_REPORT: 'false'
         run: |
           cp ram/selection.json .
@@ -48,6 +48,6 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: logs-recheck
+          name: logs-confirm-large
           path: out/
           retention-days: 10

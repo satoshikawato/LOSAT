@@ -819,19 +819,6 @@ pub(crate) struct KeptFind {
     handle: Vec<u8>,
     /// The query found for it: its number in the run's scope.
     query: usize,
-    /// The end of the queries that the scope held at that lookup, those of the batch that reported
-    /// the sequence and of the batches before it.
-    held: usize,
-}
-
-impl KeptFind {
-    /// Of the finds `finds`, those of the first batch that has one: a later batch of the same
-    /// search may hold the query that one of these changes, so what it found is not known yet.
-    pub(crate) fn of_first_batch(mut finds: Vec<KeptFind>) -> Vec<KeptFind> {
-        let first = finds.iter().map(|find| find.held).min();
-        finds.retain(|find| Some(find.held) == first);
-        finds
-    }
 }
 
 /// The stop of a search of batches read ahead (blastp's, psiblast's one round), before any report
@@ -3363,7 +3350,6 @@ impl QueryScopes {
     /// repeat of the query found (`Meets::Repeat`). A handle keeps its first find.
     pub(crate) fn keep_finds(&mut self, finds: Vec<KeptFind>) {
         for find in finds {
-            debug_assert!(find.query < find.held);
             if !(self.adding.kept.iter()).any(|kept| kept.handle == find.handle) {
                 self.adding.kept.push(find);
             }
@@ -3984,13 +3970,8 @@ impl QueryScopes {
         }
         let held = self.batch_records_of(first)?.end;
         let mut handle = Vec::new();
-        (query < held && crate::seqid::relation::query_handle_into(id, &mut handle)).then_some(
-            KeptFind {
-                handle,
-                query,
-                held,
-            },
-        )
+        (query < held && crate::seqid::relation::query_handle_into(id, &mut handle))
+            .then_some(KeptFind { handle, query })
     }
 
     /// The records of the batch of the searched query `query`, by their numbers in the run's scope:

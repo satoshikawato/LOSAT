@@ -12801,6 +12801,10 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
     // after the first reads the batches again from the call's first: the scopes' queries too
     // (`FoundShown::walk_again`), not as far as an earlier walk read them.
     let mut walked = false;
+    // The finds that the walk told by which NCBI reads a later batch's query. A call of several
+    // batches is walked to the end of the first batch that tells one: what the batches after it
+    // show depends on it, and the run reads and searches them again.
+    let mut told = Vec::new();
     let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
                 _: crate::report::query_bioseq::FormatWalk|
      -> Result<()> {
@@ -12855,9 +12859,15 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
                     &batch_run,
                 )?;
                 checked = checked.max(batch.searched.end);
+                told = titles.take_finds_kept();
+                if !told.is_empty() {
+                    return Ok(());
+                }
             }
         }
-        titles.refuse_ids_of_queries(hit_lists, checked..hit_lists.len(), scopes, &run)
+        titles.refuse_ids_of_queries(hit_lists, checked..hit_lists.len(), scopes, &run)?;
+        told = titles.take_finds_kept();
+        Ok(())
     };
     // Where every format has now failed alone, the call ends here
     // (`query_bioseq::ended_if_all_failed`), by the refusal's exit, as each format's run alone
@@ -12870,27 +12880,22 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = titles.first_reports().clone();
     }
-    // The finds by which NCBI reads a later batch's query: a call of the rounds is one batch's, and
-    // the rounds read the later batches after it; every other call searched all batches together,
-    // whose checks after the find were of queries that NCBI reads otherwise, so its run is read
-    // again before any other end of these checks.
-    let kept = titles.take_finds_kept();
-    if !kept.is_empty() {
+    crate::report::query_bioseq::ended_if_all_failed(judged, &*refusals)?;
+    // The finds told: a call of the rounds is one batch's, and the rounds read the later batches
+    // after it; every other call searched all batches together, so its run is read again.
+    if !told.is_empty() {
         match reports.record_hits.filter(|_| all_queries.is_some()) {
             Some(run) => run
                 .finds_kept
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .extend(kept),
+                .extend(told),
             None => {
-                return Err(crate::blastinput::query_batch::ReadAgain {
-                    finds: crate::blastinput::query_batch::KeptFind::of_first_batch(kept),
-                }
-                .into())
+                return Err(crate::blastinput::query_batch::ReadAgain { finds: told }.into());
             }
         }
     }
-    crate::report::query_bioseq::ended_if_all_failed(judged, &*refusals)
+    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-866

@@ -3013,7 +3013,7 @@ fn the_run_s_scope_reads_a_later_query_as_the_query_that_it_keeps_for_its_id() {
     // none, nor does one that did not hold the query found at that lookup.
     assert!(none.later_batch_holds(0, id));
     let find = none.find_to_keep(0, id, 0).expect("the find of query 0");
-    assert_eq!((find.query, find.held), (0, 1));
+    assert_eq!(find.query, 0);
     assert_eq!(none.find_to_keep(0, id, 1), None);
     let mut unfollowed = scopes(false);
     read(&mut unfollowed, 0, 5);
@@ -3038,18 +3038,12 @@ fn the_run_s_scope_reads_a_later_query_as_the_query_that_it_keeps_for_its_id() {
     assert!(!searching.later_batch_holds(0, id));
     assert_eq!(read(&mut searching, 2, 5), [2, 4, 5, 4]);
     assert_eq!(repeats(&searching), expected);
-    // A handle keeps its first find; of a search of all batches, the first batch's finds stay.
-    let later = KeptFind {
+    // A handle keeps its first find.
+    again.keep_finds(vec![KeptFind {
         query: 1,
-        held: 2,
         ..find.clone()
-    };
-    again.keep_finds(vec![later.clone()]);
-    assert_eq!(again.adding.kept, [find.clone()]);
-    assert_eq!(
-        KeptFind::of_first_batch(vec![later, find.clone()]),
-        [find.clone()]
-    );
+    }]);
+    assert_eq!(again.adding.kept, [find]);
     // A scope of one batch keeps none.
     let batch = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP").with_finds_kept(true);
     assert!(!batch.finds_kept);

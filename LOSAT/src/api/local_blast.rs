@@ -1085,8 +1085,11 @@ pub trait FormatObserver {
     /// The values of NCBI's description table (`-sorthits`) of each subject of the final hit list
     /// (`ReportOutputs::hits`), in the order of the subjects' first HSPs, whatever the formats and
     /// `-num_descriptions` are. The call comes once for a hit list, after it, with
-    /// `ReportOutputs::hits` and `wants_subject_scores` only, and not in a PHI-BLAST call, whose
-    /// queries have a table per pattern occurrence.
+    /// `ReportOutputs::hits` and `wants_subject_scores` only. In a PHI-BLAST call, whose queries
+    /// have a table per pattern occurrence, the values are those of each occurrence's table, made
+    /// by the same functions over the occurrence's HSPs (`SubjectScores::occurrence`), in the order
+    /// of the hit list's occurrences (`phi_occurrences`); psiblast's outfmt 0 writes only their
+    /// Max Score and E value (it does not take `-sorthits`).
     fn subject_scores(&mut self, _scores: Vec<SubjectScores>) {}
 
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:537-543
@@ -1121,6 +1124,14 @@ pub trait FormatObserver {
     /// of each HSP of the call's hit list (`ReportOutputs::hits`), by its index there. The call
     /// comes before the hit list is handed over, only in a PHI-BLAST call.
     fn phi_occurrences(&mut self, _occurrences: Vec<u32>) {}
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2136-2196
+    /// psiblast's PHI-BLAST search (`-phi_pattern`): the 1-based positions of the pattern's
+    /// occurrences in the searched query `query` (the `q_idx` of its HSPs), every one of them,
+    /// those without HSPs included, as outfmt 0 writes them (`at position(s)` and `Significant
+    /// alignments for pattern occurrence N at position P`). It comes for each searched query of
+    /// a PHI-BLAST call, before `phi_occurrences`.
+    fn phi_pattern_positions(&mut self, _query: usize, _positions: Vec<u64>) {}
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1970-1973

@@ -6564,12 +6564,12 @@ fn a_later_round_whose_ids_the_scope_resolved_leaves_the_loaders_registrants_alo
     assert_eq!(walk.read(&s), HitLoad::Loaded);
 }
 
-// Line DBID hr-2 (design `R/hr/DESIGN_hr.md` 3.3; NCBI's `CSeqDBVol::GetBioseq`, seqdbvol.cpp
-// 1305-1470): where the loads of a subject's Seq-align id give another database sequence, the
-// record writers write that sequence's Bioseq, loaded by one of its definition lines (the
-// B-line): the loader's `m_Ids` gives the first of its lines that holds the handle. LOSAT writes
-// it only where every load of the subject gives that sequence by that line, and no load throws or
-// gives the subject itself (`HitLoads::writes_shown_records`).
+// Line DBID hr-2 (design `R/hr/DESIGN_hr.md` 3.3; NCBI's `CSeqDBVol::GetBioseq`,
+// seqdbvol.cpp:1305-1470): where the loads of a subject's Seq-align id give another database
+// sequence, the record writers write that sequence's Bioseq, loaded by one of its definition lines
+// (the B-line): the loader's `m_Ids` gives the first of its lines that holds the handle. LOSAT
+// writes it only where every load of the subject gives that sequence by that line, and no load
+// throws or gives the subject itself (`HitLoads::writes_shown_records`).
 #[test]
 fn the_writers_take_the_holder_where_every_load_gives_it_by_one_line() {
     let failure = || {

@@ -1713,7 +1713,7 @@ impl Volume {
     // accession guide's warning about an id (`oid_mask::is_predicted`) is posted at each of NCBI's
     // header reads that is not served by its cache of filtered headers (seqdbvol.cpp:1977-1988, a
     // cache of the main thread): LOSAT does not count those reads and refuses such an id. NCBI
-    // decodes the whole header before it removes a line (seqdbvol.cpp:1993, then 2057), and its
+    // decodes the whole header before it removes a line (seqdbvol.cpp:1993, 2057), and its
     // decoder writes an error for each byte it reads as '#' in a line it then removes too (probe b1
     // of line RG D1b-2): refused as the bytes of a kept line are where they are read.
     /// Which definition lines of the sequence `oid` (volume-relative), decoded as `set`, the reads
@@ -2674,6 +2674,16 @@ pub struct AmbiguityRun {
     pub ncbi4na: u8,
 }
 
+impl AmbiguityRun {
+    /// Whether `runs` hold the NCBI4na code 0, the only one whose IUPAC letter is the gap
+    /// character `-` (`NCBI4NA_TO_IUPAC`): the letters read through runs hold no `-` otherwise.
+    /// The one test of it, for a database's stored runs (`NucleotideAmbiguity::holds_gap_code`)
+    /// and a packed subject's (`PackedNucleotide::holds_gap_code_in`).
+    pub fn hold_gap_code(runs: &[Self]) -> bool {
+        runs.iter().any(|run| run.ncbi4na & 0xF == 0)
+    }
+}
+
 // NCBI reference (598d8ae6): c++/include/objtools/data_loaders/blastdb/bdbloader.hpp:67
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150
 /// The bases of a slice of NCBI's data loader (`kSequenceSliceSize`; fixed slices, its default),
@@ -2793,7 +2803,7 @@ impl NucleotideAmbiguity {
     /// character `-` (`NCBI4NA_TO_IUPAC`): the letters that the readers give of the sequence
     /// hold no `-` otherwise.
     pub fn holds_gap_code(&self) -> bool {
-        self.runs.iter().any(|run| run.ncbi4na & 0xF == 0)
+        AmbiguityRun::hold_gap_code(&self.runs)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:119-150

@@ -33,6 +33,8 @@ sha256sum bin/{base,trial,diag}
 case "$suite" in
     g1) python3 -u scripts/general_bench.py "$@" --out results-g1 ;;
     g2) python3 -u scripts/general_split.py "$@" --out results-g2 ;;
-    compat) python3 -u scripts/general_compat.py results-compat ;;
-    *) echo 'Use g1, g2 or compat' >&2; exit 2 ;;
+    g3) python3 -u scripts/general_split.py "$@" --refine --reps 7 --out results-g3 ;;
+    g4) python3 -u scripts/general_size.py "$@" ;;
+    compat) python3 -u scripts/general_compat.py "results-compat-${GENERAL_VARIANT:-gd}" ;;
+    *) echo 'Use g1, g2, g3, g4 or compat' >&2; exit 2 ;;
 esac

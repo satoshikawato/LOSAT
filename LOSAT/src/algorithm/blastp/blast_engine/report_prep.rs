@@ -1383,6 +1383,18 @@ pub(super) fn prefetch_reported_subjects(
                 &batch_scope,
             )
         });
+    let domain_side = args
+        .delta
+        .as_deref()
+        .and_then(super::DeltaRun::scope_domain);
+    if let (Some(span), Some(titles), Some(side), Some(database)) = (
+        &prefetch_stop,
+        listed_titles,
+        domain_side.as_deref(),
+        database,
+    ) {
+        titles.refuse_unposted_stop(prefetched_ranks(span.clone()), (side.database(), database))?;
+    }
     let reported_lists = &hit_lists[..prefetch_stop
         .as_ref()
         .map_or(hit_lists.len(), |span| span.start)];

@@ -14052,10 +14052,8 @@ fn search_call<'a>(
     let reads = database::CallTitles::new(database, &query_batches);
     let mut listed_titles = reads.titles(listed_subjects.as_ref(), &hit_lists, x_listed_lean)?;
     let domain_side = args.delta.as_deref().and_then(DeltaRun::scope_domain);
-    if let (Some(titles), Some(side), Some(database)) =
-        (listed_titles.as_mut(), domain_side.as_deref(), database)
-    {
-        titles.note_domain_loads((side.database(), database));
+    if let (Some(titles), Some(side)) = (listed_titles.as_mut(), domain_side.as_deref()) {
+        titles.note_domain_loads(side.database());
     }
     if let (true, Some(titles)) = (timing_enabled, &listed_titles) {
         titles.x_print_shown();

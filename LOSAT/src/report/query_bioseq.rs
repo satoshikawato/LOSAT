@@ -5004,9 +5004,9 @@ pub trait CaughtLengthRead {
 
     /// The length that NCBI writes after the `catch` of the load of `subject`, whose own length
     /// is `own` (`ParsedSubject::thrown_length`): the domain database is asked only where the
-    /// scope reads the length (`ParsedSubject::bioseq_load_throws`).
+    /// scope reads the length (`ParsedSubject::throw_keeps_length`).
     fn thrown(&self, subject: &ParsedSubject, own: usize, program: &str) -> anyhow::Result<usize> {
-        let domain = if subject.bioseq_load_throws() {
+        let domain = if subject.throw_keeps_length() {
             self.domain_length(subject.alignment_id(), program)?
         } else {
             None

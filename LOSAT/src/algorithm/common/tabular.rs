@@ -179,7 +179,7 @@ impl<'a> FailedValues<'a> {
             thrown: Some((
                 subject.alignment_gi(),
                 exception,
-                subject.bioseq_load_throws(),
+                subject.throw_keeps_length(),
             )),
             empty_handle: false,
         }

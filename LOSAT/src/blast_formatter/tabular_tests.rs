@@ -3186,8 +3186,8 @@ fn a_name_that_several_loaded_sequences_match_takes_the_last_loaded() {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
 /// Review 15 of PR #2182, H1: the title of a line of the description table is that of the first
 /// added of the loaded Bioseqs of the display id, whose first answer stays (rows `d75_two2_0`,
-/// `d75_abc_0`, `d75_ttb_0`, `d75_tte_0`); a protein, and an order that is not modelled, only
-/// where nothing depends on them.
+/// `d75_abc_0`, `d75_ttb_0`, `d75_tte_0`), of a protein too; in an order that is not modelled only
+/// where nothing depends on it.
 #[test]
 fn a_display_id_finds_the_first_added_of_the_loaded_bioseqs() {
     let shared = "genbank { accession \"AB000013\", version 2 }";
@@ -3240,7 +3240,7 @@ fn a_display_id_finds_the_first_added_of_the_loaded_bioseqs() {
     ));
     assert_eq!(
         answers(&texts("aa", "iupacaa"), &[0, 1, 2], &[2], false),
-        [Described::Unsure(vec![BioseqKey::Subject(0)])]
+        [by(0)]
     );
 }
 

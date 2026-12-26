@@ -2147,7 +2147,13 @@ fn display_end_is_the_block_of_an_insertion_whose_read_throws() {
         raw("c2300", 3200, 2300),
     ]);
     let queries = query_entries_of(&value, count);
-    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
+    let scope = ScopeBioseqs::new(
+        &queries,
+        &[],
+        ScopeIndex::default(),
+        &LoaderRun::default(),
+        false,
+    );
     let letters = LetterCache::new(PAIRWISE_FORMATS);
     let pair = PairDenseg::new(
         &[0, 0, -1, 100, 100, 2000],
@@ -2228,7 +2234,13 @@ fn a_read_past_a_packed_seq_data_is_refused_where_the_display_makes_it() {
         crate::blast_formatter::tabular::read_bioseq_map(bioseq(1), "a query Bioseq"),
         Err(LetterEnd::Refusal(_))
     ));
-    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
+    let scope = ScopeBioseqs::new(
+        &queries,
+        &[],
+        ScopeIndex::default(),
+        &LoaderRun::default(),
+        false,
+    );
     let letters = LetterCache::new(PAIRWISE_FORMATS);
     let end = |starts: &[i64], lens: &[u32], codes: GeneticCodes| {
         let pair = PairDenseg::new(

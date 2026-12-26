@@ -3171,8 +3171,8 @@ pub(super) enum Described {
 /// What NCBI's scope has found of an object without a database when a description table looks a
 /// hit's title up again, by the display id of the hit's Bioseq: the Bioseqs loaded so far, of
 /// which it finds the first added (`ScopeBioseqs::request_bioseqs`), and the answer that it keeps
-/// for each id (NCBI BLAST+ 2.17.0 on 900 generated archives; rows `d75_two2_0`, `d75_abc_0`,
-/// `d75_ttb_0`, `d75_tte_0`).
+/// for each id (NCBI BLAST+ 2.17.0 on 900 generated archives of nucleotides and 300 of proteins;
+/// rows `d75_two2_0`, `d75_abc_0`, `d75_ttb_0`, `d75_tte_0`).
 #[derive(Default)]
 pub(super) struct DisplayFinds {
     /// Whether the scope has query Bioseqs (the queries are no locations).
@@ -3331,9 +3331,9 @@ impl DisplayFinds {
         if own_bioseq.place() == other.place() {
             return Ok(Described::Own);
         }
-        // Not probed: a hit that is a query Bioseq, a find by a weak match, a protein.
+        // Not probed: a find by a weak match.
         let weak = !with_handle_key(display, |handle| holds_handle(other, handle)).unwrap_or(false);
-        if is_query(own) || weak || bioseq_protein(own_bioseq) || bioseq_protein(other) {
+        if weak {
             return Ok(Described::Unsure(vec![found]));
         }
         Ok(Described::By(found))

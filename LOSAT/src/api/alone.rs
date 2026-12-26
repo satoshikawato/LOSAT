@@ -1054,7 +1054,7 @@ pub(super) fn archive_end_group(
     joined: usize,
     archive: usize,
 ) -> usize {
-    super::run::grouped(command, numbers, false)
+    super::run::grouped(command, numbers, None, false)
         .iter()
         .take_while(|own| !own.contains(&archive))
         .flatten()

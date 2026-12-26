@@ -166,8 +166,13 @@ fn push_table(
     };
     let q_idx = query[0].hit.q_idx;
     let indexed: Vec<_> = query.iter().enumerate().collect();
-    let Some(group) = QueryGroup::sorted(&indexed, &[], joins, report.sort, (report.tblastx, &[]))
-    else {
+    let Some(group) = QueryGroup::sorted(
+        &indexed,
+        &[],
+        joins,
+        report.sort,
+        (report.tblastx, crate::report::hit_sort::GivenScores::NONE),
+    ) else {
         return;
     };
     let columns = SortColumns {
@@ -200,7 +205,11 @@ fn push_table(
 fn table_row(hsps: &[&PairwiseHit], columns: SortColumns) -> TableRow {
     let shown = pairwise::shown_hsp(hsps);
     let (max_score, e_value) = pairwise::table_scores(shown);
-    let values = SortColumnValues::of(hsps, shown, columns);
+    let values = SortColumnValues::of(
+        hsps,
+        columns,
+        (crate::report::hit_sort::GivenScores::NONE, None),
+    );
     TableRow {
         max_score,
         total_score: pairwise::total_bits(hsps),

@@ -2000,7 +2000,7 @@ fn write_held(
             }
             sink.hit(&hit, |hsp_sink| {
                 for owned in &data.hsps[h.hsps.clone()] {
-                    owned.write(hsp_sink, &data)?;
+                    owned.write(hsp_sink, &data, conflicted)?;
                 }
                 match &h.thrown {
                     Some(exception) => Err(CaughtException(exception.clone()).into()),
@@ -2446,7 +2446,7 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
                 Some(subject) => self.group_hsp(align, row, subject, &mut data)?,
                 None => OwnedHsp::caught(align)?,
             };
-            hsp.write(hsp_sink, &data)?;
+            hsp.write(hsp_sink, &data, false)?;
         }
         self.scratch = data;
         Ok(())
@@ -2673,14 +2673,17 @@ impl OwnedHsp {
         }
     }
 
-    /// Writes the HSP, its rows and edit operations in `data`, through `hsp_sink`.
+    /// Writes the HSP, its rows and edit operations in `data`, through `hsp_sink`; as `caught`
+    /// writes it where NCBI's scope gets no Bioseq of its query (`conflicted`,
+    /// `HeldPlace::conflicted`), which a held report knows only after its HSPs are made.
     fn write(
         &self,
         hsp_sink: &mut crate::report::blast_xml::writer::HspSink<'_>,
         data: &HitData,
+        conflicted: bool,
     ) -> Result<()> {
         let hsp = self.as_xml_hsp(data);
-        if self.caught {
+        if self.caught || conflicted {
             hsp_sink.caught_hsp(&hsp)
         } else {
             hsp_sink.hsp(&hsp)

@@ -636,6 +636,7 @@ pub trait HitWrite {
 
 /// The HSP-level call of a structured writer behind `HspSink`.
 pub trait HspWrite {
+    /// Writes `hsp` with its alignment, also where `reads_alignment` is false (`HspSink::hsp`).
     fn hsp(&mut self, hsp: &XmlHsp<'_>) -> Result<()>;
 
     /// Writes `hsp` as the `catch`'s `Hsp` (`write_caught_hsp`, numbered as the others)
@@ -932,7 +933,10 @@ impl<'a> HspSink<'a> {
         Self { inner }
     }
 
-    /// Writes one `Hsp` with its alignment (s_SeqAlignSetToXMLHsps, blastxml_format.cpp:107-339).
+    /// Writes one `Hsp` with its alignment (s_SeqAlignSetToXMLHsps, blastxml_format.cpp:107-339),
+    /// whatever the `Hit`: no writer turns it into the `catch`'s. The caller asks first
+    /// (`unaligned`, `reads_alignment`, or the Seq-align's own ids) and gives an HSP that NCBI
+    /// catches to `caught_hsp`.
     pub fn hsp(&mut self, hsp: &XmlHsp<'_>) -> Result<()> {
         self.inner.hsp(hsp)
     }
@@ -951,9 +955,9 @@ impl<'a> HspSink<'a> {
     /// coordinates, frames and rows): not in outfmt 5's `Hit` of a subject whose lookup throws,
     /// nor in the `Hit` of a subject whose Bioseq NCBI's scope does not get (`XmlHit::unloaded`,
     /// outfmt 5, XML2 and JSON), whose HSPs NCBI writes with their Seq-align scores alone
-    /// (`write_caught_hsp`). The program then
-    /// hands each HSP as `XmlHsp::unaligned` (`HspSink::unaligned`), and reads nothing of the
-    /// subject for it (its letters, its rows, the checks of its rows).
+    /// (`write_caught_hsp`). The program then hands each HSP as `XmlHsp::unaligned`
+    /// (`HspSink::unaligned`), and reads nothing of the subject for it (its letters, its rows,
+    /// the checks of its rows).
     pub fn reads_alignment(&self) -> bool {
         self.inner.reads_alignment()
     }
@@ -1087,8 +1091,9 @@ impl HitWrite for Xml5Hits<'_> {
 }
 
 /// The HSP level of outfmt 5. `thrown`: the `Hit`'s subject's lookup throws
-/// (`XmlHit::lookup_throws`) or its Bioseq handle is empty (`XmlHit::unloaded`), so each HSP's
-/// reads in NCBI's `try` throw too (`write_caught_hsp`).
+/// (`XmlHit::lookup_throws`) or its Bioseq handle is empty (`XmlHit::unloaded`), so the reads in
+/// NCBI's `try` of each HSP of that subject throw too: the answer of `reads_alignment`, by which
+/// the caller gives such an HSP to `caught_hsp` (`HspSink::hsp`).
 struct Xml5Hsps<'a, 'o> {
     run: &'a XmlRun<'a>,
     masks: &'a [QueryMask],

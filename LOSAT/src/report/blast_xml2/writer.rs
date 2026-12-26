@@ -601,7 +601,7 @@ struct Xml2Hits<'a, 'p, E> {
     run: &'a XmlRun<'a>,
     params: &'a Xml2Run,
     /// The scope gets no Bioseq for the query that it dropped (`Xml2Run::query_dropped`, not
-    /// `XmlQuery::found`): every `Hsp` is the `catch`'s, as for a subject that it does not get.
+    /// `XmlQuery::found`): no `Hit` reads its alignments (`Xml2Hsps::unloaded`).
     query_unloaded: bool,
     masks: &'a [crate::report::blast_xml::QueryMask],
     scratch: &'a mut Scratch,
@@ -748,8 +748,8 @@ struct Xml2Hsps<'a, E> {
     scratch: &'a mut Scratch,
     hsps: i32,
     /// The scope gets no Bioseq for the hit's subject (`XmlHit::unloaded`) or for the query
-    /// (`Xml2Hits::query_unloaded`): each `Hsp` is the `catch`'s
-    /// (`blast_xml::writer::write_caught_hsp`).
+    /// (`Xml2Hits::query_unloaded`): the answer of `reads_alignment`, by which the caller gives
+    /// each such HSP to `caught_hsp` (`HspSink::hsp`).
     unloaded: bool,
 }
 

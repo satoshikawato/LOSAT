@@ -3284,7 +3284,7 @@ impl<'db> Subjects<'db> {
 
     /// The subject index of the Seq-align subject id `id` where an id equal to it was found
     /// before.
-    fn known(&mut self, id: &ParsedSeqId) -> Option<usize> {
+    pub(super) fn known(&mut self, id: &ParsedSeqId) -> Option<usize> {
         if let Some(at) = self.last {
             if self.keys[at].0 == *id {
                 return Some(self.keys[at].1);
@@ -5295,9 +5295,9 @@ pub(super) enum Located<'r> {
 /// the Seq-id (`id_scope::ScopeIndex::finds`, in `subject_ids`, the scope index of `subjects` that
 /// the caller made for the scope's lookups too, `scope_index`) is the query itself. A Seq-id that
 /// neither holds is `Located::Elsewhere`. Refused in the formats `format`: a sequence with taxids
-/// where the taxonomy database's lookups throw (`TaxdbRun::load_throws`), with a title that the reader
-/// repairs, a database sequence without a parsed definition line, and a Seq-id that names several
-/// `-subject` Bioseqs.
+/// where the taxonomy database's lookups throw (`TaxdbRun::load_throws`), with a title that the
+/// reader repairs, a database sequence without a parsed definition line, and a Seq-id that names
+/// several `-subject` Bioseqs.
 pub(super) fn located_queries<'r>(
     inputs: &ScopeInputs<'_>,
     subjects: &[Bioseq<'r>],

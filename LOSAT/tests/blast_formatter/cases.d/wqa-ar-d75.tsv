@@ -108,3 +108,11 @@ d75_sra3r_15	-archive in/d75_sra3r.asn -outfmt 15
 # Rows d75_dbv_* (line WQA-AR item D75, review round 8 of PR #2182, H2, frozen by ad-WQA-AR-64, 2026-12-26; the conditions of the rows above, but unshare -rn): in/d75_dbv.asn is in/db_h1g2.asn with the subjects of the two Seq-aligns `gb|AB000013|` and `gb|AB000013.1|`, which match; the databases hold `gb|AB000013.2|` alone, so the second one finds nothing and NCBI asks its servers (REFUSED_ROWS). NCBI writes its HSP without letters.
 d75_dbv_5	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_dbv.asn -outfmt 5
 d75_dbv_15	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_dbv.asn -outfmt 15
+# Rows d75_huge2_*, d75_huge2r_*, d75_w_* and d75_sra1*_*a0 (line WQA-AR item D75, review round 9 of PR #2182, M2 and H2, frozen by ad-WQA-AR-64, 2026-12-26; the conditions of the rows d75_sra1_*). d75_huge2.asn: the Bioseq `gb|AB000011.1|` declares 4294967295 letters, so its length throws, `gb|AB000011.2|` is sound, and the hit's two Seq-aligns name `.1` and then the id without a version: NCBI's catch of the Hit goes on to the HSPs, each of which asks for its own ids. d75_huge2r.asn: the reverse. d75_w.asn: the database in/db/d75_w (makeblastdb 2.17.0 -parse_seqids) holds `gb|AB000013.1|` and `.2`, 21 letters longer, and the Seq-aligns name `gb|AB000013|` (finds `.1`) and `gb|AB000013.2|`: one hit of two sequences. With -num_alignments 0 the formats 0 to 4 write the hits of d75_sra1.asn and d75_sra1r.asn, whose alignments are refused (REFUSED_ROWS d75_sra1_0).
+d75_huge2_5	BL2SEQ_LEGACY=1 -archive in/d75_huge2.asn -outfmt 5
+d75_huge2r_5	BL2SEQ_LEGACY=1 -archive in/d75_huge2r.asn -outfmt 5
+d75_huge2r_16	BL2SEQ_LEGACY=1 -archive in/d75_huge2r.asn -outfmt 16
+d75_w_5	-archive in/d75_w.asn -outfmt 5
+d75_w_15	-archive in/d75_w.asn -outfmt 15
+d75_sra1_0a0	-archive in/d75_sra1.asn -outfmt 0 -num_alignments 0
+d75_sra1r_3a0	-archive in/d75_sra1r.asn -outfmt 3 -num_alignments 0

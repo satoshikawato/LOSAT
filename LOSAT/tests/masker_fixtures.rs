@@ -2188,6 +2188,41 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "www.ncbi.nlm.nih.gov",
         losat_err: "a subject id that names no -subject Bioseq of the request, or several",
     },
+    // A hit of which a -subject Bioseq holds the id of one Seq-align (`tag id -5`) and none that of
+    // the other (`tag str "-5"`), whose ids match: NCBI shows the one's alignment and skips the
+    // other's.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_sra1_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "and none holds that of another",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_sra1_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "and none holds that of another",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_sra1r_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "and none holds that of another",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_sra1r_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "and none holds that of another",
+    },
     // The second Seq-align of a hit, `gb|AB000013.1|`, whose id matches the first one's,
     // `gb|AB000013|`: the database holds version 2 alone, so NCBI asks its servers for it; without
     // the prefetch, which asks for every id first, only the hit's own reads do.

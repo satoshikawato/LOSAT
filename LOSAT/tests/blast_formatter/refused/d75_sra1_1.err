@@ -1,0 +1,1 @@
+Error: the pairwise and query-anchored output formats (0 to 4) of a BLAST archive with the alignments of a hit in which a Bioseq holds the subject id of one Seq-align and none holds that of another (a local or SRA Seq-id), whose alignment alone NCBI BLAST+ skips are not supported by LOSAT's BLAST_FORMATTER

@@ -731,7 +731,8 @@ struct SourceShown {
 /// the hits' writer groups. `shows` is the database, whether the subjects are protein, whether
 /// the taxonomy database was found, and `-show_gis`; `table` the sort, whether the program is
 /// TBLASTX and `-num_descriptions` (`described_sources`); `psi_task` whether every hit counts as
-/// shown (`refuse_shown_titles`).
+/// shown (`refuse_shown_titles`); `num_alignments` the hits whose alignments the report shows
+/// (`refuse_mixed_hits`).
 fn shown_sources(
     planned: &[PlannedQuery<'_>],
     subjects: &mut Subjects<'_>,
@@ -739,7 +740,7 @@ fn shown_sources(
     inputs: &ObjectInputs<'_>,
     shows: (Option<&crate::seqdb::SeqDb>, bool, bool, bool),
     table: (ReportSort, bool, usize),
-    psi_task: bool,
+    (psi_task, num_alignments): (bool, usize),
 ) -> Result<Vec<SourceShown>> {
     let (db, protein_subjects, taxdb_found, show_gis) = shows;
     let mut records = BioseqRecords::of(
@@ -771,6 +772,7 @@ fn shown_sources(
     let sources = &subjects.sources;
     refuse_description_lines(planned, sources, &shown, db, protein_subjects)?;
     refuse_no_bioseq_lines(planned, sources, table, protein_subjects)?;
+    refuse_mixed_hits(planned, subjects, (table.0, table.1, num_alignments))?;
     refuse_writer_groups(planned, &shown)?;
     Ok(shown)
 }
@@ -1544,7 +1546,7 @@ pub(super) fn print_object(
                 inputs,
                 (db, protein_subjects, taxdb_found, formatting.show_gis),
                 table,
-                psi_task,
+                (psi_task, formatting.counts.num_alignments),
             )?;
             // The texts of the loads of the database subjects at the prefetch (`tabular`'s rule);
             // the subjects that it does not load (PRE_FETCH_SEQS_LIMIT, or Seq-aligns that NCBI
@@ -2329,6 +2331,51 @@ fn refuse_no_bioseq_lines(
                 )))
             }
             None => {}
+        }
+    }
+    Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2004
+/// Refuses a query's report that shows the alignments (`shows`: the sort, whether the program is
+/// TBLASTX, `-num_alignments`; `shown_aligns`) of a hit of which a sequence holds the subject of
+/// one Seq-align and none that of another whose id matches (`SubjectSource::NoBioseq`): NCBI's
+/// display asks its scope for each Seq-align's own id and skips those that find nothing, where
+/// LOSAT's writers ask for the hit's first (rows d75_sra1_0, d75_sra1r_1). The description table
+/// alone shows such a hit once, as NCBI's does. A Seq-align at which the display throws ends what
+/// it shows (`PlannedQuery::end`). Without a subject that no sequence holds, one pass over the
+/// sources.
+fn refuse_mixed_hits(
+    planned: &[PlannedQuery<'_>],
+    subjects: &mut Subjects<'_>,
+    shows: (ReportSort, bool, usize),
+) -> Result<()> {
+    let unheld: Vec<bool> = subjects
+        .sources
+        .iter()
+        .map(|source| matches!(source, SubjectSource::NoBioseq(_)))
+        .collect();
+    if !unheld.contains(&true) {
+        return Ok(());
+    }
+    // Only a hit of ids that differ has two subjects.
+    for pq in planned.iter().filter(|pq| pq.ids_differ) {
+        let end = pq.end.as_ref().map(|end| end.0);
+        let mixed = shown_aligns(pq, shows)
+            .into_iter()
+            .take_while(|&i| Some(i) != end)
+            .any(|i| {
+                let own = pq.aligns[i].seq_id(1).ok();
+                let own = own.and_then(|id| subjects.known(id));
+                let hit = pq.runs[pq.align_s_idx[i] as usize] as usize;
+                own.is_some_and(|own| unheld[own] != unheld[hit])
+            });
+        if mixed {
+            return Err(refused(
+                "the alignments of a hit in which a Bioseq holds the subject id of one Seq-align \
+                 and none holds that of another (a local or SRA Seq-id), whose alignment alone \
+                 NCBI BLAST+ skips",
+            ));
         }
     }
     Ok(())

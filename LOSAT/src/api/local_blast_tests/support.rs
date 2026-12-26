@@ -554,6 +554,7 @@ pub(super) fn search_called_to(
         query_end,
         subject,
         id_scope,
+        ..
     } = crate::api::input::read_search_inputs(
         program,
         &command,

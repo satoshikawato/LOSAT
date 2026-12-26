@@ -1167,6 +1167,39 @@ fn the_scope_finds_the_first_added_of_two_unequal_subject_bioseqs_of_one_id() {
     // added one's (probe archive `xo`).
     assert_eq!(finds(&[0, 11], "lcl|b"), Ok(Some(Finds::One(1))));
     assert_eq!(finds(&[0, 11], "gb||LOCUSY"), Ok(Some(Finds::One(0))));
+    // Without the prefetch that later one is the answer where the run asks its own id first
+    // (review 13 of PR #2182, H2, archive in/d75_xlr.asn): several, for a weak match too.
+    let finds_at_reads = |at: &[usize], id: &str| {
+        let subjects: Vec<Bioseq<'_>> = at.iter().map(|&at| bioseqs[at]).collect();
+        let id = seq_id_from_text(
+            id.as_bytes(),
+            crate::seqid::accguide::parse_flags::ANY_RAW,
+            &mut |_| {},
+        )
+        .unwrap();
+        let made = OwnHandleFinds {
+            at_reads: true,
+            ..OwnHandleFinds::default()
+        };
+        subject_finds(
+            &scope_index(&subjects, |_, _, _| {}),
+            &subjects,
+            &made,
+            &OwnKeys::of(&id),
+            &id,
+            NameBlockers::Unknown,
+        )
+    };
+    for (at, id, found) in [
+        (&[0, 11][..], "gb||LOCUSY", Finds::Several),
+        (&[0, 11], "lcl|b", Finds::One(1)),
+        (&[11, 0], "gb||LOCUSY", Finds::One(0)),
+        (&[0, 1, 2], "gb||LOCUSY", Finds::One(0)),
+        (&[3, 4], "gb|AB000011|", Finds::One(0)),
+        (&[3, 12], "gb|AB000011|", Finds::Several),
+    ] {
+        assert_eq!(finds_at_reads(at, id), Ok(Some(found)), "{at:?} {id}");
+    }
     // One Bioseq of the id: found, as before.
     assert_eq!(finds_first_id_of(&[6], 6), Ok(Some(Finds::One(0))));
     assert_eq!(finds_first_id_of(&[6, 6], 6), Ok(Some(Finds::One(0))));

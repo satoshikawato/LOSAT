@@ -27,10 +27,10 @@ use rustc_hash::FxHashSet;
 
 use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
-    database_load, formatter_matrix, load_texts_of, prefetch_object, prefetches, read_bioseq,
-    read_bioseq_map, row_keys, BioseqKey, BioseqRecords, LetterCache, LetterEnd, LoadsAt,
-    ObjectInputs, QueryEntry, QueryLetters, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs,
-    SubjectRead, SubjectSource, Subjects, TitlesRead,
+    database_load, formatter_matrix, load_texts_of, prefetch_object, read_bioseq, read_bioseq_map,
+    row_keys, BioseqKey, BioseqRecords, LetterCache, LetterEnd, LoadsAt, ObjectInputs, QueryEntry,
+    QueryLetters, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs, SubjectRead, SubjectSource,
+    Subjects, TitlesRead,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -1036,7 +1036,7 @@ pub(super) fn print_object(
     let subject_bioseqs = request.subject.bioseqs();
     let (queries, subject_ids) =
         super::tabular::indexed_queries(inputs, &request.queries, &subject_bioseqs, sets.len())?;
-    let scope = ScopeBioseqs::of_object(
+    let mut scope = ScopeBioseqs::of_object(
         inputs,
         &queries,
         &subject_bioseqs,
@@ -1053,7 +1053,7 @@ pub(super) fn print_object(
     // `read_bioseq_map`.)
     let prefetches = prefetch_limit
         .as_ref()
-        .is_ok_and(|limit| prefetches(*limit, sets));
+        .is_ok_and(|limit| scope.prefetches(*limit, sets));
     let prefetch = prefetches
         .then(|| prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None))
         .transpose()?
@@ -1446,8 +1446,9 @@ pub(super) fn print_object(
         let ids_shared = matching.take();
         let query_length = lookups.entry(&queries, block).length;
         let how = ((view, ids_shared, described), query_length, formatting);
+        let subjects_found = (&subjects, scope.at_reads());
         let hits_shown = (&runs[..], &run_ids[..], &joined);
-        let (held_in_hits, refusal) = hits_as_shown(hits_shown, &subjects, sort_inputs, how);
+        let (held_in_hits, refusal) = hits_as_shown(hits_shown, subjects_found, sort_inputs, how);
         // As every error of the plan: the deferred tables before it first (NCBI's table of
         // this query and of the earlier ones comes before the rows or the sort's joins).
         if held_in_hits || refusal.is_err() {
@@ -3101,9 +3102,12 @@ fn write_query_range(
 /// `hits_of_one_subject` of one query's plan (its hits' sources and own Seq-align ids, and the
 /// Bioseqs joined to them), then `refuse_another_line_in_hits`: under a sort its hits are in the
 /// order of `sorted_order`, and the join of two is the one that `sorted_join_shows` finds.
+/// Without the prefetch (`at_reads`, `ScopeBioseqs::at_reads`) a subject in two hits is refused
+/// also where the report does not show both (row `d75_jh2_1sh1d1a1_np`): the hit that is not
+/// shown is not looked up, and another id may find another Bioseq for the one that is.
 fn hits_as_shown(
     (runs, run_ids, joined): (&[u32], &[&ParsedSeqId], &JoinedBioseqs<'_>),
-    subjects: &Subjects<'_>,
+    (subjects, at_reads): (&Subjects<'_>, bool),
     inputs: SortInputs<'_, '_>,
     ((view, ids_shared, described), query_length, formatting): (
         (PairwiseView, bool, usize),
@@ -3119,7 +3123,7 @@ fn hits_as_shown(
         let groups = sorted_order(inputs)?;
         let join = ids_shared
             && sorted_join_shows(&groups, inputs, (shown, query_length), |id| {
-                !anchored || !subjects.finds_no_bioseq(id)
+                !anchored || subjects.surely_held(id, at_reads)
             });
         let order = groups
             .iter()
@@ -3129,8 +3133,12 @@ fn hits_as_shown(
     };
     let (held_in_hits, refusal) =
         hits_of_one_subject(hits, &subjects.sources, views, (ids_shared, shown), sorted);
-    let refusal =
-        refusal.and_then(|()| refuse_another_line_in_hits(subjects, runs, run_ids, formatting));
+    let refusal = refusal.and_then(|()| {
+        if at_reads && held_in_hits && subjects.in_two_hits((runs, run_ids), joined.hit_sources()) {
+            refuse_bioseq_in_hits(anchored, inputs.sort)?;
+        }
+        refuse_another_line_in_hits(subjects, runs, run_ids, formatting)
+    });
     (held_in_hits, refusal)
 }
 
@@ -3268,7 +3276,7 @@ fn refuse_hit_of_another_line(
 /// Whether one subject is in several of a query's hits: `hit_sources` gives (hit, source) pairs,
 /// each hit's first Seq-align's (`PlannedQuery::runs`) and the `-subject` Bioseqs shown in it
 /// (`JoinedBioseqs::hit_sources`), or those of them that a sequence holds.
-fn bioseq_in_hits(hit_sources: impl IntoIterator<Item = (usize, u32)>) -> bool {
+pub(super) fn bioseq_in_hits(hit_sources: impl IntoIterator<Item = (usize, u32)>) -> bool {
     let mut in_hits: Vec<(u32, usize)> = hit_sources
         .into_iter()
         .map(|(hit, source)| (source, hit))

@@ -166,3 +166,10 @@ d75_lcrs_13	-archive in/d75_lcrs.asn -outfmt 13 -out @OUT@/l
 d75_lcrs_15	-archive in/d75_lcrs.asn -outfmt 15
 d75_lcrs_6sl	-archive in/d75_lcrs.asn -outfmt "6 qseqid slen evalue"
 d75_neg1_6q	-archive in/d75_neg1.asn -outfmt "6 qseqid evalue bitscore"
+# Rows d75_*_np from d75_xlr_5_np on (line WQA-AR item D75, review round 13 of PR #2182, H2 M1 M3), frozen by I-D75Z7B of ad-WQA-AR-66, 2026-12-27; the conditions of the rows d75_sra1_*. Without the prefetch NCBI's report looks each subject up at its reads, whose order decides which Bioseq an id finds. d75_xlr.asn: d75_xl.asn whose first Seq-align names `lcl|two`: `gb||LOCUSY` then finds that second copy. In nb_aba_jh2.asn the hit past the first is not looked up. d75_g.asn (the database in/db/d75_g, makeblastdb 2.17.0 -parse_seqids, holds `gnl|FOO|AbC1`) names it and then `gnl|FOO|abc1`; d75_wr.asn is d75_w.asn with `gb|AB000013.2|` first: the hit's Bioseq answers for both ids. d75_u1.asn (the database in/db/d75_lc): two SRA ids that match and that no sequence holds, `lcl|abc1` and `lcl|AbC1`, apart in the archive and joined by the sort: NCBI shows no row. Refused (REFUSED_ROWS in masker_fixtures.rs): d75_xlr_5_np, d75_xlr_6_np, d75_jh2_1sh1d1a1_np.
+d75_xlr_5_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_xlr.asn -outfmt 5
+d75_xlr_6_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_xlr.asn -outfmt "6 sseqid stitle slen sseq"
+d75_jh2_1sh1d1a1_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/nb_aba_jh2.asn -outfmt 1 -sorthits 1 -num_descriptions 1 -num_alignments 1
+d75_g_5_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_g.asn -outfmt 5
+d75_wr_15_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_wr.asn -outfmt 15
+d75_u1_1sh1d0a2_np	PRE_FETCH_SEQS_LIMIT=0 -archive in/d75_u1.asn -outfmt 1 -sorthits 1 -num_descriptions 0 -num_alignments 2

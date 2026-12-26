@@ -1,0 +1,1 @@
+Error: the structured XML and JSON output formats (5, 13, 14, 15 and 16) of a BLAST archive with a subject id that names no -subject Bioseq of the request, or several are not supported by LOSAT's BLAST_FORMATTER

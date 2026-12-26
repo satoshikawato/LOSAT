@@ -2294,6 +2294,31 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "a subject written under a Seq-id that another Bioseq of the request holds",
     },
+    // Without the prefetch the order of the report's reads decides which Bioseq an id finds.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_xlr_5_np",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a subject id that names no -subject Bioseq of the request, or several",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_xlr_6_np",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a subject id that names no -subject Bioseq of the request, or several",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_jh2_1sh1d1a1_np",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
+    },
     // A subject that no sequence holds as the reference of the SAM records.
     RefusedRow {
         program: "blast_formatter",

@@ -1114,8 +1114,16 @@ fn subject_finds(
             }
             // A handle that several Bioseqs hold is taken as the first added one's, whether the
             // others are equal to it or not (the add order, `subject_holding_own_handle`).
-            if !held.iter().any(|&(other, _)| one_handle(other, id_held)) {
-                held.push((id_held, at));
+            match held.iter().find(|&&(other, _)| one_handle(other, id_held)) {
+                None => held.push((id_held, at)),
+                Some(&(_, first))
+                    if made.at_reads
+                        && has_another_handle(bioseq, id_held)
+                        && subjects[first].value().value != bioseq.value().value =>
+                {
+                    return Ok(Some(Finds::Several));
+                }
+                Some(_) => {}
             }
         }
     }
@@ -1157,7 +1165,9 @@ fn subject_finds(
 /// depends on `index`, `subjects` and the id's handle alone, so it is made once for each handle
 /// and kept in `made` for the other lookups of the id (review 4 of PR #2182, M-A: the places of
 /// one id that many `-subject` copies hold); the walk stops at the first holder that gives
-/// `Several` and takes the least holder, in any order of `own_holders`.
+/// `Several` and takes the least holder, in any order of `own_holders`. `Several` also in a report
+/// without the prefetch (`made.at_reads`) where a later copy holds another id, by which the run
+/// can have found it first.
 fn subject_holding_own_handle(
     index: &ScopeIndex,
     subjects: &[Bioseq<'_>],
@@ -1175,7 +1185,18 @@ fn subject_holding_own_handle(
                 return Some(Finds::Several);
             }
         }
-        first.map(Finds::One)
+        let first = first?;
+        let found_by_another = made.at_reads
+            && index.own_holders(own).any(|at| {
+                at != first
+                    && holds_handle(subjects[at], handle)
+                    && has_another_handle(subjects[at], id)
+            });
+        Some(if found_by_another {
+            Finds::Several
+        } else {
+            Finds::One(first)
+        })
     };
     with_handle_key(id, |handle| made.get_or_make(handle, || make(handle)))
         .unwrap_or(Some(Finds::Several))
@@ -1186,21 +1207,31 @@ fn holds_handle(bioseq: Bioseq<'_>, handle: &[u8]) -> bool {
     bioseq.ids().any(|held| has_handle(held, handle))
 }
 
+/// Whether an id of `bioseq` has another handle than `id`.
+fn has_another_handle(bioseq: Bioseq<'_>, id: &ParsedSeqId) -> bool {
+    bioseq.ids().any(|held| !one_handle(held, id))
+}
+
 /// What [`subject_holding_own_handle`] gave for each id that several `-subject` Bioseqs of one
 /// scope index hold, by its handle's bytes, which decide its own keys too (two handles of one own
 /// key, such as `lcl id 5` and `lcl str "5"`, are kept apart): made for the lookups of one index
 /// and its Bioseqs, which no lookup changes (`ScopeBioseqs::own_finds`, `located_queries`), so
 /// that each id's holders are walked once however many places ask it.
 #[derive(Default)]
-pub(super) struct OwnHandleFinds(RefCell<FxHashMap<Box<[u8]>, Option<Finds>>>);
+pub(super) struct OwnHandleFinds {
+    by_handle: RefCell<FxHashMap<Box<[u8]>, Option<Finds>>>,
+    /// Whether the lookups are those of a report without the prefetch
+    /// ([`ScopeBioseqs::at_reads`]).
+    at_reads: bool,
+}
 
 impl OwnHandleFinds {
     /// The answer kept for `handle`, else `make`'s, kept.
     fn get_or_make(&self, handle: &[u8], make: impl FnOnce() -> Option<Finds>) -> Option<Finds> {
-        let kept = self.0.borrow().get(handle).copied();
+        let kept = self.by_handle.borrow().get(handle).copied();
         kept.unwrap_or_else(|| {
             let made = make();
-            self.0.borrow_mut().insert(handle.into(), made);
+            self.by_handle.borrow_mut().insert(handle.into(), made);
             made
         })
     }
@@ -1669,6 +1700,29 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             .collect();
         scope.bioseqs_found = bioseqs_found;
         scope
+    }
+
+    /// Whether the prefetch reads the object's Seq-aligns ([`prefetches`]), kept for the lookups
+    /// ([`at_reads`](Self::at_reads)); asked before the first of them.
+    pub(super) fn prefetches(
+        &mut self,
+        limit: Option<i32>,
+        sets: &[std::ops::Range<usize>],
+    ) -> bool {
+        let prefetches = prefetches(limit, sets);
+        self.own_finds.at_reads = !prefetches;
+        prefetches
+    }
+
+    /// Whether NCBI's report looks its subjects up one by one at its reads, without the prefetch:
+    /// their order, which LOSAT does not model, decides which Bioseq an id finds. So the lookups
+    /// go no further than an answer that no order changes: of the copies of an id, one that
+    /// another id can find first is refused (`subject_holding_own_handle`), as is a Bioseq in two
+    /// hits also where the report does not show both (`Subjects::in_two_hits`); the id of a
+    /// handle of two texts refuses no join (`Subjects::surely_held`), and a further id of a hit
+    /// is the hit's where its own lookup is refused (`Subjects::index_in_hit`).
+    pub(super) fn at_reads(&self) -> bool {
+        self.own_finds.at_reads
     }
 
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:186-215
@@ -3250,6 +3304,8 @@ pub(super) struct Subjects<'db> {
     /// The subject index that the first id of each handle found, of the ids that a database
     /// finds by their text (`text_key`).
     by_handle: FxHashMap<FoundKey, usize>,
+    /// The ids that another text of their handle answered (`handle_answer`).
+    other_texts: FxHashSet<ParsedSeqId>,
     /// The subject index of each sequence (`SubjectSource::sequence`).
     by_sequence: FxHashMap<ScopeSequence, usize>,
     /// Index in `keys` of the most recently matched subject id (consecutive HSPs of one subject).
@@ -3322,6 +3378,7 @@ impl<'db> Subjects<'db> {
     /// The subject index that an id of the handle `key` of `id` (`text_key`) found before.
     fn handle_answer(&mut self, key: Option<&FoundKey>, id: &ParsedSeqId) -> Option<usize> {
         let &index = self.by_handle.get(key?)?;
+        self.other_texts.insert(id.clone());
         Some(self.note_found_id(index, id))
     }
 
@@ -3360,6 +3417,32 @@ impl<'db> Subjects<'db> {
             }
         }
         Ok(index)
+    }
+
+    /// `index_of` for `id`, a further id of the hit of the subject `hit` whose first Seq-align
+    /// names `first`, which matches it. Where the lookup is refused in a report without the
+    /// prefetch (`ScopeBioseqs::at_reads`), the hit's Bioseq, which the scope holds by then: of
+    /// one handle with `first`, or an accession without a version (rows `d75_g_5_np`,
+    /// `d75_wr_15_np`; `gb|AB000013.1|` after `gb|AB000013|` is refused, row `d75_dbv_5`).
+    pub(super) fn index_in_hit(
+        &mut self,
+        inputs: &ObjectInputs<'db>,
+        scope: &ScopeBioseqs<'_, '_>,
+        id: &ParsedSeqId,
+        (first, hit): (&ParsedSeqId, Option<usize>),
+    ) -> Result<usize> {
+        let found = self.index_of(inputs, scope, id);
+        let Some(hit) = hit.filter(|_| found.is_err() && scope.at_reads()) else {
+            return found;
+        };
+        let accession =
+            |id: &ParsedSeqId| id.textseq().is_some_and(|text| text.accession.is_some());
+        let versioned = |id: &ParsedSeqId| id.textseq().is_some_and(|text| text.version.is_some());
+        if one_handle(id, first) || (accession(id) && accession(first) && !versioned(id)) {
+            Ok(hit)
+        } else {
+            found
+        }
     }
 
     /// `index_of` for a row that shows nothing of its subject (`TabularSpec::shows_no_subject`):
@@ -3629,6 +3712,37 @@ impl<'db> Subjects<'db> {
         let read = self.key_at.get(id).map(|&at| self.keys[at].1);
         read.or_else(|| self.unread_at.get(id).copied())
             .is_some_and(|index| matches!(self.sources[index], SubjectSource::NoBioseq(_)))
+    }
+
+    /// Whether the Seq-align subject id `id`, found before, is surely that of a subject that a
+    /// sequence holds: not one that no Bioseq holds (`finds_no_bioseq`), and in a report without
+    /// the prefetch (`at_reads`, `ScopeBioseqs::at_reads`) no id that the database finds by its
+    /// text (`text_key`) where the object names its handle by another text too, whose lookup may
+    /// come first (row `d75_u1_1sh1d0a2_np`).
+    pub(super) fn surely_held(&self, id: &ParsedSeqId, at_reads: bool) -> bool {
+        let mut found = self.key_at.keys().chain(self.unread_at.keys());
+        !self.finds_no_bioseq(id)
+            && !(at_reads
+                && self.db_readers.is_some()
+                && asks_no_server(id)
+                && found.any(|other| other != id && one_handle(other, id)))
+    }
+
+    /// Whether one subject that a sequence holds is in two of a query's hits (`runs`, their first
+    /// sources, of the ids `run_ids`; `joined`, the hits and sources of the Bioseqs joined to
+    /// them), whatever the report shows of them. An id that another text of its handle answered
+    /// is not counted: its own text finds another subject, or none.
+    pub(super) fn in_two_hits(
+        &self,
+        (runs, run_ids): (&[u32], &[&ParsedSeqId]),
+        joined: impl Iterator<Item = (usize, u32)>,
+    ) -> bool {
+        let own = runs.iter().zip(run_ids).enumerate();
+        let own = own.filter(|&(_, (_, id))| !self.other_texts.contains(*id));
+        let hits = own.map(|(hit, (&source, _))| (hit, source)).chain(joined);
+        super::pairwise::bioseq_in_hits(hits.filter(|&(_, source)| {
+            !matches!(self.sources[source as usize], SubjectSource::NoBioseq(_))
+        }))
     }
 
     /// `source_of` of a Seq-align subject id `id` that the prefetch loads ([`kept_or_refused`]).
@@ -4818,7 +4932,7 @@ pub(super) fn print_object(
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
     }
-    let scope = ScopeBioseqs::of_object(
+    let mut scope = ScopeBioseqs::of_object(
         inputs,
         &queries,
         &subject_bioseqs,
@@ -4838,7 +4952,7 @@ pub(super) fn print_object(
     // The sequence maps that the prefetch makes, and the subjects whose length then throws in
     // the rows' subject block (`MadeMaps::length_throws`).
     let mut made = MadeMaps::new(queries.len(), subject_bioseqs.len());
-    let prefetches = prefetches(prefetch_limit, sets);
+    let prefetches = scope.prefetches(prefetch_limit, sets);
     let prefetch = prefetches
         .then(|| {
             prefetch_object(
@@ -6510,7 +6624,7 @@ impl MadeMaps {
 /// Whether `BlastFormatter_PreFetchSequenceData` reads the object's Seq-aligns (`s_PreFetchSeqs`):
 /// unless `PRE_FETCH_SEQS_LIMIT` (`limit`, `None` unset) is 0 or below the count of the
 /// Seq-aligns of `sets` (`INT_MAX` always loads).
-pub(super) fn prefetches(limit: Option<i32>, sets: &[std::ops::Range<usize>]) -> bool {
+fn prefetches(limit: Option<i32>, sets: &[std::ops::Range<usize>]) -> bool {
     let seq_aligns: usize = sets.iter().map(|set| set.len()).sum();
     match limit {
         None | Some(i32::MAX) => true,

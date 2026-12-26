@@ -464,15 +464,16 @@ pub(super) fn search_refusing_posts_with(
     (called.result, called.sinks, called.refused, called.posts)
 }
 
-/// The library call of `argv` with `formats` (the first one the argv's, each later one failing
-/// alone, as LOSAT Web's calls are), whose receivers take each format's lines
-/// (`ReportOutputs::later_warnings`): the first format's receiver holds lines of the call's
-/// diagnostics; those without them are the lines that the run of every format writes, and those
-/// with a format's receiver are the lines of that format's run alone (multisets of lines). The
-/// second format's run alone writes a line beside the first format's (the case is pinned). Gives
-/// each format's receiver.
+/// [`assert_receivers_as_alone`] of a call that writes every format, whose second format's run
+/// alone writes a line beside the first format's (the case is pinned). Gives each format's
+/// receiver.
 pub(super) fn assert_later_receivers_as_alone(argv: &[&str], formats: &[&str]) -> Vec<Vec<u8>> {
-    let later = assert_receivers_as_alone(argv, formats);
+    let (refused, later) = assert_receivers_as_alone(argv, formats);
+    assert_eq!(
+        refused,
+        vec![None; formats.len()],
+        "outfmt {formats:?}: the call refuses nothing"
+    );
     assert!(
         formats.len() < 2 || !later[1].is_empty(),
         "outfmt {formats:?}: outfmt {} gives a line of its own",
@@ -481,9 +482,16 @@ pub(super) fn assert_later_receivers_as_alone(argv: &[&str], formats: &[&str]) -
     later
 }
 
-/// [`assert_later_receivers_as_alone`], where the second format's run alone may write no line
-/// beside the first format's.
-pub(super) fn assert_receivers_as_alone(argv: &[&str], formats: &[&str]) -> Vec<Vec<u8>> {
+/// The library call of `argv` with `formats` (the first one the argv's, each later one failing
+/// alone, as LOSAT Web's calls are), whose receivers take each format's lines
+/// (`ReportOutputs::later_warnings`): the first format's receiver holds lines of the call's
+/// diagnostics; those without them are the lines that the run of every format writes, and those
+/// with a format's receiver are the lines of that format's run alone (multisets of lines), which
+/// ends as the call ends that format. Gives each format's refusal and receiver.
+pub(super) fn assert_receivers_as_alone(
+    argv: &[&str],
+    formats: &[&str],
+) -> (Vec<Option<String>>, Vec<Vec<u8>>) {
     let marked: Vec<(&str, bool)> = formats
         .iter()
         .enumerate()
@@ -493,11 +501,6 @@ pub(super) fn assert_receivers_as_alone(argv: &[&str], formats: &[&str]) -> Vec<
     let called = search_called(argv, &marked, false, Some(&mut later), None);
     let what = format!("outfmt {formats:?}");
     assert_eq!(called.result, Ok(()), "{what}: the call");
-    assert_eq!(
-        called.refused,
-        vec![None; formats.len()],
-        "{what}: the call refuses nothing"
-    );
     let lines = |bytes: &[u8]| -> Vec<String> {
         let mut lines: Vec<String> = bytes
             .split_inclusive(|&byte| byte == b'\n')
@@ -516,7 +519,11 @@ pub(super) fn assert_receivers_as_alone(argv: &[&str], formats: &[&str]) -> Vec<
     }
     for (at, &outfmt) in formats.iter().enumerate() {
         let (result, _, _, alone) = search_refusing_posts(argv, &[(outfmt, false)]);
-        assert_eq!(result, Ok(()), "{what}: outfmt {outfmt} alone");
+        assert_eq!(
+            called.refused[at],
+            result.err(),
+            "{what}: outfmt {outfmt} refused as its run alone"
+        );
         let mut expected = shared.clone();
         expected.extend(lines(&later[at]));
         expected.sort();
@@ -526,7 +533,7 @@ pub(super) fn assert_receivers_as_alone(argv: &[&str], formats: &[&str]) -> Vec<
             "{what}: outfmt {outfmt} alone as the search's lines with its receiver"
         );
     }
-    later
+    (called.refused, later)
 }
 
 /// The call of `argv` whose first batch's query hits a sequence that outfmt 6's and 0's prefetch
@@ -541,7 +548,12 @@ pub(super) fn assert_once_per_process_warning_as_alone(argv: &[&str], later_batc
             .count()
     };
     for formats in [&["8", "6"][..], &["8", "0"], &["8", "6", "11"]] {
-        let receivers = assert_receivers_as_alone(argv, formats);
+        let (refused, receivers) = assert_receivers_as_alone(argv, formats);
+        assert_eq!(
+            refused,
+            vec![None; formats.len()],
+            "{argv:?}, outfmt {formats:?}: the call refuses nothing"
+        );
         for (outfmt, receiver) in formats.iter().zip(&receivers) {
             assert_eq!(
                 posts(receiver),

@@ -1,0 +1,10 @@
+# Rows u11_* (line RG-XT unit U11, agent U11A of ad-RG-XT-111, 2026-12-23): NCBI BLAST+ 2.17.0 blast_formatter on ws (env_blast, the conda build), every NCBI run under env -i, timeout 60 and unshare -rn, in this directory, with NCBI_CONFIG_PATH = this directory and BLAST_USAGE_REPORT=false, by remaining-gaps-20261112/X/xt/x7/x7hc/lead111/U11/u11frz.sh. The archives were written the same way by NCBI BLAST+ 2.17.0's own searches in this directory: in/u11_bn_s.asn by `blastn -query ../db_search/pd_range_q.fna -subject ../db_search/pd_range_q.fna -parse_deflines -outfmt 11`, in/u11_bp_s.asn by the same blastp with ../db_search/pd_range_q.faa, in/u11_bn_edge.asn by `blastn -query ../db_search/pd_range_edge_q.fna -subject ../db_search/pd_range_q.fna -parse_deflines -outfmt 11`. Every query and subject record has a range in its first word (`rq:10-40`, `neg:c40-10`, `ref|NM_000001.1:10-40`, `z:0-5`, ...): its Bioseq has the generated id and the Seq-hist alignment to the defline's id (CFastaReader::xCreateAlignment), which the formatter reads and its -outfmt 11 writes back.
+u11_bn_s_0	-archive in/u11_bn_s.asn -outfmt 0
+u11_bn_s_6	-archive in/u11_bn_s.asn -outfmt 6
+u11_bn_s_11	-archive in/u11_bn_s.asn -outfmt 11
+u11_bp_s_0	-archive in/u11_bp_s.asn -outfmt 0
+u11_bp_s_6	-archive in/u11_bp_s.asn -outfmt 6
+u11_bp_s_11	-archive in/u11_bp_s.asn -outfmt 11
+u11_bn_edge_0	-archive in/u11_bn_edge.asn -outfmt 0
+u11_bn_edge_6	-archive in/u11_bn_edge.asn -outfmt 6
+u11_bn_edge_11	-archive in/u11_bn_edge.asn -outfmt 11

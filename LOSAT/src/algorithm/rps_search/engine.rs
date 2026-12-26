@@ -852,6 +852,8 @@ impl RpsRun<'_> {
                     self.sorts_results,
                 );
                 crate::algorithm::blastp::hsp::hit_list_to_seqalign_scores(hit_list);
+                // The list leaves with an exact array; the one it grew in stays the worker's.
+                scratch.trace.keep_exact(hit_list);
             }
             Ok(traced)
         };

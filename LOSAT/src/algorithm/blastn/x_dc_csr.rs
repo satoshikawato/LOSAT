@@ -363,6 +363,14 @@ impl<'a> XPacked<'a> {
         std::mem::size_of_val(self.bits)
     }
 
+    /// The words of presence bits (even elements, one for 64 cells: `cell`'s is bit `cell % 64` of
+    /// element `(cell >> 6) << 1`) with their ranks between them, for the tile scan, which reads a
+    /// tile's bits in one loop (`two_stage_scan`'s `XTileReads::bits`).
+    #[inline(always)]
+    pub(crate) fn x_bits(self) -> &'a [u64] {
+        self.bits
+    }
+
     /// Whether `cell` has a run: its presence bit, `x_rank`'s test without the count. For a scan
     /// that drops a word without hits before it calls out (`two_stage_scan`'s `x_scan_csr!`).
     #[inline(always)]

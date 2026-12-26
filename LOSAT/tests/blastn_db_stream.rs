@@ -9,8 +9,8 @@
 //! with the blocks of LOSAT_X_BNDBCUT and of 1 MiB) with the report at one thread, and read the
 //! sides of the switch's decision (`LOSAT_X_REACH`) to show that the window ran at 2 threads and
 //! more and not at one. One test does the same for `LOSAT_X_BNQGANY` (the gapped stages of the
-//! sequences the stream's blocks search, per query on the pool, and the traceback's listed
-//! sequences claimed most kept HSPs first, `src/algorithm/blastn/blast_engine/x_qgroup_par.rs`).
+//! sequences the stream's blocks search and the traceback traces, per query on the pool,
+//! `src/algorithm/blastn/blast_engine/x_qgroup_par.rs`).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413,1553-1554
 
@@ -404,9 +404,9 @@ fn a_database_of_volumes_reports_with_the_window_are_the_reports_with_rounds() {
 // pool searches the database's sequences in parallel, so the switch's own side runs at every
 // thread count above one; with `=0` it marks nothing. With three queries one of them always holds
 // more than a quarter of a sequence's HSPs, so each sequence's stages keep the owner loop
-// (`x_qgroup_par::choose`): what runs here is the traceback's claim of the listed sequences by
-// weight and the gate inside the stream's blocks (the per-query stages of subjects searched in
-// parallel: `LOSAT/tests/blastn_qgroup_par.rs`).
+// (`x_qgroup_par::choose`): what runs here is the gate inside the stream's blocks and the parallel
+// traceback (the per-query stages of subjects searched in parallel:
+// `LOSAT/tests/blastn_qgroup_par.rs`).
 #[test]
 fn reports_with_every_subject_per_query_are_the_reports_without() {
     const QGANY_OFF: (&str, &str) = ("LOSAT_X_BNQGANY", "0");

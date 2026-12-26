@@ -1755,9 +1755,8 @@ pub struct SeqDb {
     printed_total_length: u64,
     /// The sum of the volumes' lengths (`CSeqDBVolSet::GetVolumeSetLength`).
     volume_set_length: u64,
-    /// `SeqDb::included_length` of a `filter`, made at its first use (none before). Only the
-    /// schedules of the parallel searches read it (`SeqDb::set_included_length`).
-    #[cfg(any(test, feature = "parallel"))]
+    /// `SeqDb::included_length` of a `filter`, made at its first use (none before). The
+    /// schedules of the searches read it (`SeqDb::set_included_length`).
     included_length: OnceLock<u64>,
     /// The walks of the alias tree, with the exception of each one whose value does not
     /// convert (`check_alias_values`).
@@ -3331,7 +3330,6 @@ impl SeqDb {
             printed_num_seqs: counts.num_seqs,
             printed_total_length: total_length,
             volume_set_length: total_length,
-            #[cfg(any(test, feature = "parallel"))]
             included_length: OnceLock::new(),
             alias_totals: alias::AliasTotals::default(),
             all_bits_shape: alias::BitSetShape::new(

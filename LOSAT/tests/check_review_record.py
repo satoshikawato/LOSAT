@@ -14,7 +14,8 @@ needs this line in its description (Owner, 2026-12-26):
 The line is written after a review by someone other than the author of the change. The check reads
 that the record is there, not how good the review was:
 - The last such line counts, outside HTML comments and fenced or indented code blocks. Any number of
-  findings but 0 fails.
+  findings but 0 fails. Fences are read line by line, not as Markdown: a record in a fenced block of a
+  list whose lines are not aligned may count.
 - The commit is the pull request's head or an ancestor of it, and the pull request's change of
   .github/ (merge base with the base branch against the commit, file by file) is the same at both.
   Pushes of other files and merges of the base branch keep the record. A merge that brings a change

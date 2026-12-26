@@ -57,6 +57,11 @@ impl<'a> SeqMap<'a> {
         self.protein
     }
 
+    /// The map's segments, in order.
+    pub(super) fn pieces(&self) -> &[Piece<'a>] {
+        &self.pieces
+    }
+
     /// The coding that `CAlnVec`'s vector of the Bioseq reads its letters in: ncbieaa for a
     /// protein, else IUPACna (`SeqVector::target`).
     fn vector_coding(&self) -> u32 {

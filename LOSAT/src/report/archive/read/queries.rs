@@ -958,43 +958,56 @@ impl LetterSink for Lines<'_> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:732-797
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:867-916
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:502-521
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:1162-1207
 /// The read of a subject Bioseq by the search setup of NCBI's formatter in its scan mode
-/// (`SetupSubjects_OMF`: `GetBlastSequence` of the whole Bioseq, its vector's size from its
-/// sequence map, `seq_vector::SeqMap`, then each letter from the first, in NCBI4na for a search
-/// of nucleotide subjects, in NCBIstdaa for one of proteins, `protein`): the map's throws, a
-/// Bioseq of 0 letters (`SubjectSetup::Empty`, the setup's warning), the exceptions of the read
-/// of all its letters (`letters_in`: its fills, from the first letter, are the setup's:
-/// `of6_slen_short` of agent E3, 2026-11-27, `reference out of range of Seq-inst data: 1024`; a
-/// coding that does not convert, `of6_c_*`: `Incompatible sequence codings: 8 -> 4`), then for a
+/// (`SetupSubjects_OMF`: `GetBlastSequence` of the location of the subject `asker`, as many
+/// letters as it declares, in the Bioseq `found` that its scope finds for the location's Seq-id:
+/// `asker` itself, or an earlier one of the same Seq-id; the letters from the first, in NCBI4na
+/// for a search of nucleotide subjects, in NCBIstdaa for one of proteins, `protein`): the throws
+/// of the found one's sequence map (`seq_vector::SeqMap`), a location of 0 letters
+/// (`SubjectSetup::Empty`, the setup's warning; the found one's map is not made for it unless it
+/// has 0 letters too), the exceptions of the read of the location's letters (`letters_in`: where
+/// the found one ends before them, `cannot locate segment at <its length>`; its fills, from the
+/// first letter, are the setup's: `of6_slen_short` of agent E3, 2026-11-27, `reference out of
+/// range of Seq-inst data: 1024`; a coding that does not convert, `of6_c_*`: `Incompatible sequence codings: 8 -> 4`), then for a
 /// protein the residues past NCBIstdaa's 28 codes (`invalid_residues`, `of6_s_*`).
 pub(crate) fn check_setup_letters(
-    bioseq: Bioseq<'_>,
+    asker: Bioseq<'_>,
+    found: Bioseq<'_>,
     protein: bool,
 ) -> Result<SubjectSetup, RenderError> {
-    let length = seq_vector::SeqMap::of(bioseq)?.length()?;
+    let asked = asker.length();
+    if asked == Some(0) && found.length() != asked {
+        return Ok(SubjectSetup::Empty);
+    }
+    let map = seq_vector::SeqMap::of(found)?;
+    // A location of `kInvalidSeqPos` letters is as long as the Bioseq that it is read from.
+    let length = match asked.map(seq_length).transpose()? {
+        Some(length) if length != INVALID_SEQ_POS => length,
+        _ => map.length()?,
+    };
     if length == 0 {
         return Ok(SubjectSetup::Empty);
     }
-    let inst = bioseq.value().field(member::bioseq::INST);
     letters_in(
-        inst,
+        map.pieces(),
         length,
         if protein { NCBISTDAA } else { NCBI4NA },
         &mut Checks,
     )?;
     if protein {
-        invalid_residues(inst, length)?;
+        invalid_residues(map.pieces(), length)?;
     }
     Ok(SubjectSetup::Read)
 }
 
-/// What the setup of NCBI's formatter does with a subject Bioseq that it reads
+/// What the setup of NCBI's formatter does with a subject's location that it reads
 /// (`check_setup_letters`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SubjectSetup {
     /// Its letters, for the search.
     Read,
-    /// None: a Bioseq of 0 letters (`size() == 0`, `CBlastException::eInvalidArgument`), which
+    /// None: a location of 0 letters (`size() == 0`, `CBlastException::eInvalidArgument`), which
     /// the setup skips with its warning `Subject sequence contains no data`.
     Empty,
 }
@@ -1008,23 +1021,23 @@ const INVALID_RESIDUES: ThrowSite = ThrowSite {
     function: Some("BLAST::ncbi::blast::GetSequenceProtein"),
 };
 
-/// `GetSequenceProtein`'s check of the letters of a protein's map up to `length` (which read in
-/// NCBIstdaa, `check_setup_letters`): a letter whose code is past NCBIstdaa's 28 (an ncbieaa
+/// `GetSequenceProtein`'s check of the letters of a protein's map `pieces` up to `length` (which
+/// read in NCBIstdaa, `check_setup_letters`): a letter whose code is past NCBIstdaa's 28 (an ncbieaa
 /// letter other than `A`-`Z`, `-` and `*`, an IUPACaa letter other than `A`-`Z`, an NCBIstdaa
 /// code past 27; probes `of6_s_*` of agent E3, 2026-11-27) throws `Invalid residues found at
 /// positions` with the first 20 positions (`,... (only first 20 shown)` past them). Gaps read as
 /// code 0 (`-`), a residue.
-fn invalid_residues(inst: V<'_>, length: u32) -> Result<(), RenderError> {
+fn invalid_residues(pieces: &[Piece<'_>], length: u32) -> Result<(), RenderError> {
     const SHOWN: usize = 20;
     let mut positions: Vec<u64> = Vec::new();
     let mut more = false;
     let mut position = 0u64;
-    for piece in sequence_map(inst, length)? {
+    for piece in pieces {
         if position >= u64::from(length) {
             break;
         }
         let needed = (position + u64::from(piece.length())).min(u64::from(length)) - position;
-        if let Piece::Data(data, _) = piece {
+        if let Piece::Data(data, _) = *piece {
             let (bytes, _) = data_bytes(data);
             let source = coding(data.choice().0);
             let valid = |code: u8| match source {
@@ -1140,21 +1153,25 @@ fn append_letters(
     protein: bool,
     out: &mut impl LetterSink,
 ) -> Result<(), RenderError> {
-    letters_in(inst, length, if protein { NCBIEAA } else { IUPACNA }, out)
+    letters_in(
+        &sequence_map(inst, length)?,
+        length,
+        if protein { NCBIEAA } else { IUPACNA },
+        out,
+    )
 }
 
-/// [`append_letters`] in the coding `target`: ncbieaa or NCBIstdaa for a protein (whose letters
-/// are written as ncbieaa), IUPACna or NCBI4na for a nucleotide (written as IUPACna); the coding
+/// [`append_letters`] of the sequence map `pieces` in the coding `target`: ncbieaa or NCBIstdaa
+/// for a protein (whose letters are written as ncbieaa), IUPACna or NCBI4na for a nucleotide (written as IUPACna); the coding
 /// sets the number of the throw of a coding that does not convert.
 fn letters_in(
-    inst: V<'_>,
+    pieces: &[Piece<'_>],
     length: u32,
     target: u32,
     out: &mut impl LetterSink,
 ) -> Result<(), RenderError> {
     let protein = matches!(target, NCBIEAA | NCBISTDAA);
-    let pieces = sequence_map(inst, length)?;
-    out.reserve(written_letters(&pieces, length));
+    out.reserve(written_letters(pieces, length));
     let mut position = 0u32;
     for piece in pieces {
         if position >= length {
@@ -1172,7 +1189,7 @@ fn letters_in(
             ));
         };
         let needed = end.min(length) - position;
-        match piece {
+        match *piece {
             Piece::Gap(_) if out.checks_only() => {}
             Piece::Gap(_) => {
                 let gap =

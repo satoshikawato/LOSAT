@@ -21,6 +21,8 @@ use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::Path;
 
+use rustc_hash::FxHashMap;
+
 use super::archive_out;
 use super::formatter_options::FormatterOptions;
 use super::formatting::{extract_formatting, sam_check};
@@ -51,7 +53,7 @@ use crate::report::archive::read::{
     seq_align_id, Archive, ArchiveReader, Message, Search, Severity, Stop,
 };
 use crate::report::archive::writer::FLUSH_BYTES;
-use crate::report::db_subject::Shown;
+use crate::report::db_subject::{handle_key, HandleKey, Shown};
 use crate::report::ostream::{ObjectPieces, ReportStream, ReportWrite, Site};
 use crate::report::query_warnings::{write_posts_part, HitPosts, PartCarry};
 use crate::report::run_files::OpenFiles;
@@ -1872,18 +1874,20 @@ fn check_subjects(subject: &Subject) -> anyhow::Result<()> {
 /// (`BL2SEQ_LEGACY` unset, `s_InitializeSubject`): `MakeSeqSrc` sets up the subjects
 /// (`SetupSubjects_OMF`), which reads each subject Bioseq whole, in order
 /// (`queries::check_setup_letters`, by the program's subject molecule, `GetSubjectEncoding`;
-/// the programs for which that function aborts set up nothing here). A Bioseq of 0 letters is
-/// skipped with the warning `<id> <title>: Subject sequence contains no data` (`GetSeqIdString`
-/// of the id that `FindBestChoice` with `BestRank` picks, the first title; probes `of6_s_empty`,
-/// `of6_e_*` of agent E3, 2026-11-27). The first exception (rethrown at the setup with its
-/// message, `NCBI_RETHROW_SAME`: at line 793 a `CBlastException`, at 797 any other) is the
-/// report of the chain (`ReportAll`) in a `CBlastException` `eSeqSrcInit`, NCBI's engine error
-/// (exit status 3), in every output format, before the object's first byte (probes
-/// `of6_slen_huge`, `of6_slen_short`, `of8_slen_big`, `of6_s_*`, `of6_c_*`, `of6_e_nodata`); a
-/// read that LOSAT does not reproduce is refused (`Err`, before any warning). A Bioseq that
-/// declares 4294967295 letters and reads (a delta whose segments resolve) ends there at its
-/// length (`query_length`), the same way. The warnings of the Bioseqs before NCBI's end, and
-/// that end.
+/// the programs for which that function aborts set up nothing here), by its Seq-id: the letters
+/// and the title are those of the first added Bioseq that holds it ([`found_subject`]). A Bioseq
+/// of 0 letters is skipped with the warning `<id> <title>: Subject sequence contains no data`
+/// (`GetSeqIdString` of the id that `FindBestChoice` with `BestRank` picks, the found one's first
+/// title; probes `of6_s_empty`, `of6_e_*` of agent E3, 2026-11-27). An XML or JSON document
+/// has the one formatter of its first object, and sets up no subject of the objects after it.
+/// The first exception (rethrown at the setup with its message, `NCBI_RETHROW_SAME`: at line 793 a
+/// `CBlastException`, at 797 any other) is the report of the chain (`ReportAll`) in a
+/// `CBlastException` `eSeqSrcInit`, NCBI's engine error (exit status 3), in every output format,
+/// before the object's first byte (probes `of6_slen_huge`, `of6_slen_short`, `of8_slen_big`,
+/// `of6_s_*`, `of6_c_*`, `of6_e_nodata`); a read that LOSAT does not reproduce is refused (`Err`,
+/// before any warning). A Bioseq that declares 4294967295 letters and reads (a delta whose segments
+/// resolve) ends there at its length (`query_length`), the same way. The warnings of the Bioseqs
+/// before NCBI's end, and that end.
 fn setup_subjects(
     subject: &Subject,
     program: EProgram,
@@ -1910,8 +1914,15 @@ fn setup_subjects(
             return Ok((warnings, None))
         }
     };
-    for (index, bioseq) in subject.bioseqs().into_iter().enumerate() {
-        let end: anyhow::Error = match check_setup_letters(bioseq, protein) {
+    let bioseqs = subject.bioseqs();
+    let mut added = FxHashMap::default();
+    for (index, &bioseq) in bioseqs.iter().enumerate() {
+        let found = if bioseqs.len() > 1 {
+            found_subject(&mut added, &bioseqs, index)
+        } else {
+            bioseq
+        };
+        let end: anyhow::Error = match check_setup_letters(bioseq, found, protein) {
             // The location of the subject is `0` to `length - 1` of its declared length
             // (`s_ConvertSubjects2TSeqLocVector`): after a read, `GetLength` of one that declares
             // 4294967295 letters (`kInvalidSeqPos`) throws (`query_length`).
@@ -1927,7 +1938,7 @@ fn setup_subjects(
                     crate::seqid::label::content(id, false, &mut warnings);
                     warnings.push(b' ');
                 }
-                warnings.extend_from_slice(bioseq.title().unwrap_or_default());
+                warnings.extend_from_slice(found.title().unwrap_or_default());
                 warnings.extend_from_slice(b": Subject sequence contains no data\n");
                 continue;
             }
@@ -1954,6 +1965,31 @@ fn setup_subjects(
         return Ok((warnings, Some(end)));
     }
     Ok((warnings, None))
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:231-246
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1389-1431
+/// The Bioseq that NCBI's scope of the `-subject` Bioseqs `bioseqs` finds for the location of the
+/// one at `at` (the id that `FindBestChoice` with `BestRank` picks): the first added that holds
+/// the id's handle, whatever place the id has in it, itself where no earlier one does. `added`
+/// holds the first Bioseq of each handle before `at`; the ones after it are never found, as the
+/// one at `at` holds the id.
+fn found_subject<'a>(
+    added: &mut FxHashMap<HandleKey, usize>,
+    bioseqs: &[Bioseq<'a>],
+    at: usize,
+) -> Bioseq<'a> {
+    let best = bioseqs[at].best_id();
+    let mut found = at;
+    for id in bioseqs[at].ids() {
+        if let Some(handle) = handle_key(id) {
+            let first = *added.entry(handle).or_insert(at);
+            if best.is_some_and(|best| std::ptr::eq(best, id)) {
+                found = first;
+            }
+        }
+    }
+    bioseqs[found]
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:231-255

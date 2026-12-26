@@ -1175,6 +1175,141 @@ fn a_sequence_that_another_ones_line_answers_in_one_batchs_scope_alone_is_refuse
     }
 }
 
+// Line RG-XT item X7-2g-R3, review RV_R3FI J1 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`, `n1.faa` of
+// `h/lead137/RVR3FI/probe`): a self-search of a merged database beside unmerged ones. The first
+// query is found for `sp|P0C001.1|AAA_HUMAN` in outfmt 5's scope alone, and the merged record, which
+// holds that id too, answers `gb|AAQ00001.1|`: by that sequence's own lookup, in every scope.
+#[test]
+fn a_merged_record_that_a_sequences_own_lookup_gives_is_written_beside_outfmt_5() {
+    let test = "a_merged_record_that_a_sequences_own_lookup_gives_is_written_beside_outfmt_5";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let (two, three) = ("sp|P0C001.1|AAA_HUMAN two", "gb|AAQ00001.1| three");
+    for program in ["blastp", "blastn", "tblastx"] {
+        eprintln!("{program}");
+        let whole = drawn(program != "blastp", 11);
+        let own = if program == "blastp" { "XP" } else { "NM" };
+        let merged = format!("ref|{own}_000001.1| merged record\x01{two}\x01{three}");
+        let queries = [(two, whole.clone()), ("lcl|q plain", whole.clone())];
+        let merged = [(merged.as_str(), whole.clone())];
+        let (second, third) = ([(two, whole.clone())], [(three, whole.clone())]);
+        let both = [second[0].clone(), third[0].clone()];
+        let unmerged = [
+            vec![(&second[..], &[][..]), (&third[..], &[][..])],
+            vec![(&both[..], &[][..])],
+        ];
+        for unmerged in unmerged {
+            let mut databases = vec![(&merged[..], &[][..])];
+            databases.extend(unmerged);
+            one_query_batches(program, &queries, &databases, &[], |argv| {
+                let mut others = vec![
+                    ("6 qseqid sseqid slen stitle", "\tmerged record\n"),
+                    ("7", "\nq\t"),
+                ];
+                if program == "blastp" {
+                    others.push(("11", "AAQ00001"));
+                }
+                let table = search_refusing(argv, &[(others[0].0, false)]).1.remove(0);
+                let table = String::from_utf8_lossy(&table);
+                let mut rows = table.lines().filter(|row| row.starts_with("q\t"));
+                assert!(rows.all(|row| row.ends_with("\tmerged record")), "{table}");
+                assert_beside_outfmt_5(argv, &others);
+            });
+        }
+    }
+}
+
+// Line RG-XT item X7-2g-R3, J1's fix (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`, `h/lead137/R3FK/probe`,
+// inputs `T` and `U`): the lookup of `gb|AAQ00007.1|` gives the first database's record in every
+// scope, but outfmt 5's scope of the run does not load that record by its own id, which the first
+// query has, so that the data loader still holds the id of a record loaded before it: another
+// sequence of the id (`gb|AAQ00003.1|`'s), or the sequence itself, loaded for `gb|AAQ00003.1|` of a
+// second line. The table shows the first database's record.
+#[test]
+fn a_holder_that_another_load_may_hide_in_outfmt_5s_scope_is_refused_beside_it() {
+    let test = "a_holder_that_another_load_may_hide_in_outfmt_5s_scope_is_refused_beside_it";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    const TABLE: &str = "6 qseqid sseqid slen stitle";
+    let whole = drawn(false, 11);
+    let holder = "gb|AAQ00005.1| five\x01gb|AAQ00007.1| seven";
+    for (second, third) in [
+        (
+            "gb|AAQ00003.1| tee\x01gb|AAQ00007.1| seven",
+            "gb|AAQ00007.1| seven",
+        ),
+        (
+            "gb|AAQ00007.1| seven\x01gb|AAQ00003.1| three",
+            "gb|AAQ00003.1| three",
+        ),
+    ] {
+        let records = [holder, second, third].map(|title| [(title, whole.clone())]);
+        let databases = records.each_ref().map(|record| (&record[..], &[][..]));
+        let queries = [
+            ("gb|AAQ00005.1| other letters", drawn(false, 99)),
+            ("lcl|q plain", whole.clone()),
+        ];
+        one_query_batches("blastp", &queries, &databases, &[], |argv| {
+            let (table, sinks, _) = search_refusing(argv, &[(TABLE, false)]);
+            assert_eq!(table, Ok(()), "{second}");
+            let table = String::from_utf8_lossy(&sinks[0]);
+            assert_eq!(table.matches("\tfive\n").count(), 2, "{table}");
+            for formats in [["5", TABLE], [TABLE, "5"]] {
+                let formats = formats.map(|outfmt| (outfmt, false));
+                assert!(search_refusing(argv, &formats).0.is_err(), "{second}");
+            }
+        });
+    }
+}
+
+// Line RG-XT item X7-2g-R3, review RV_R3FI J2 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`, `m1.faa`): the
+// first query reports a sequence whose lookup gives a merged record, and the second query is that
+// sequence's own record. NCBI's scope of outfmt 5 keeps the merged record for the id in the second
+// and third batches; LOSAT wrote the query there, exit status 0. Refused, in outfmt 5 alone and
+// beside a table, which finds the query in its batch alone.
+#[test]
+fn a_later_batchs_own_record_that_a_merged_record_answers_is_refused_in_outfmt_5() {
+    let test = "a_later_batchs_own_record_that_a_merged_record_answers_is_refused_in_outfmt_5";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let two = "sp|P0C001.1|AAA_HUMAN two";
+    for program in ["blastp", "blastn", "tblastx"] {
+        eprintln!("{program}");
+        let whole = drawn(program != "blastp", 11);
+        let own = if program == "blastp" { "XP" } else { "NM" };
+        let merged = format!("ref|{own}_000001.1| merged record\x01{two}");
+        let merged = [(merged.as_str(), whole.clone())];
+        let second = [(two, whole.clone())];
+        let queries = [
+            ("lcl|q0 earlier", whole.clone()),
+            (two, whole.clone()),
+            ("lcl|q plain", whole.clone()),
+        ];
+        let databases = [(&merged[..], &[][..]), (&second[..], &[][..])];
+        one_query_batches(program, &queries, &databases, &[], |argv| {
+            let table = "6 qseqid sseqid slen stitle";
+            assert_eq!(search_refusing(argv, &[(table, false)]).0, Ok(()));
+            for formats in [&["5"][..], &["5", table], &[table, "5"]] {
+                let formats: Vec<_> = formats.iter().map(|&outfmt| (outfmt, false)).collect();
+                let refusal = search_refusing(argv, &formats)
+                    .0
+                    .expect_err("the kept lookup");
+                assert!(
+                    refusal.contains("in outfmt 5 where a later query batch"),
+                    "{refusal}"
+                );
+            }
+        });
+        // Without the merged record the later query is the sequence that outfmt 5 shows.
+        one_query_batches(program, &queries, &databases[1..], &[], |argv| {
+            assert_beside_outfmt_5(argv, &[("6 qseqid sseqid", "\nq\tsp|P0C001.1|")]);
+        });
+    }
+}
+
 // Line RG-XT item X7-2g-R3, review RV_R3FI H6 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`, `lc.faa`):
 // outfmt 5 under `-query_loc` shows an earlier batch's query that is the sequence's own record as
 // that query's Bioseq, whose title has no last period, as without the range. (The first query is

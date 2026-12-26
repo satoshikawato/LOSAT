@@ -10541,6 +10541,9 @@ impl FoundSubjects {
 /// With the reports that NCBI's run reaches ([`HitLoads::reaches`]).
 #[derive(Debug, Default)]
 pub struct HitLoads {
+    /// Whether the walk of these loads keeps one scope over the run's batches, as NCBI's formatter
+    /// does for outfmt 5, or may ([`HitLoads::keeps_run_scope`]).
+    keeps_run_scope: bool,
     throws: std::collections::HashMap<usize, crate::ncbi_exception::NcbiException>,
     /// Keys whose throw ended a report or the run (`AfterThrow::EndsReport` / `EndsRun`,
     /// distinguishing `bioseq_load_throws` in XML2/JSON, which writes the `Hit` and goes on).
@@ -11285,6 +11288,7 @@ impl HitLoads {
         scopes: Option<rustc_hash::FxHashSet<usize>>,
     ) -> Self {
         let mut loads = HitLoads {
+            keeps_run_scope: walk.keeps_scope || walk.other.is_some(),
             found: FoundSubjects::new(call.found.iter().copied()),
             domain: call.domain.clone(),
             ..HitLoads::default()
@@ -12733,6 +12737,7 @@ impl HitLoads {
     pub fn renamed(self, key: impl Fn(usize) -> Option<usize>) -> Self {
         debug_assert!(self.made.is_empty() && self.held_out.is_empty());
         HitLoads {
+            keeps_run_scope: self.keeps_run_scope,
             throws: self
                 .throws
                 .into_iter()
@@ -13108,6 +13113,13 @@ impl HitLoads {
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:749-1096 (cited at
     // `report::shown_bioseq`: every record writer reads the Bioseq of the scope's handle)
+    /// Whether these loads are those of outfmt 5, whose scope NCBI keeps for the run (where the
+    /// call walks each throw answer's loads apart, [`FormatAnswers`], those of outfmt 5's answer
+    /// alone), or LOSAT does not know that they are not.
+    pub fn keeps_run_scope(&self) -> bool {
+        self.keeps_run_scope
+    }
+
     /// Whether the record writers write, for the subject `key`, the record of the other sequence
     /// that its loads give (`HitLoad::Shown`): the run's formats write such records
     /// (`writes_shown`), every load of the subject gives

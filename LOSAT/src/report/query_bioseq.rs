@@ -307,6 +307,12 @@ pub struct FoundShown {
     /// The run's first reports of the sequences that the scope finds as queries
     /// ([`FirstReports`]), noted by [`check`] and read by [`FoundShown::several_span`].
     first_reports: FirstReports,
+    /// By ordinal id, the last searched query that reports a sequence before the batch of the query
+    /// that has its Seq-align id, in the run's scope of outfmt 5, where that query is the sequence's
+    /// own record and `check` let the sequence through ([`own_record_of_another_batch`]): true only
+    /// where that scope's loads give the sequence itself ([`ScopeFinds::before_own_query`]). The
+    /// queries of that batch and later ones have higher numbers.
+    before_own_query: rustc_hash::FxHashMap<u32, usize>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057
@@ -624,14 +630,16 @@ impl FoundShown {
     /// finds, and of the description lines that write a found query's title
     /// ([`FoundFrom::described_query`], which a run with no find may hold alone); it asks these
     /// notes also where a call before noted a sequence that the run's scope alone finds
-    /// ([`FirstReports`], [`FoundFrom::run_scope_alone_finds`]).
+    /// ([`FirstReports`], [`FoundFrom::run_scope_alone_finds`]), and where a sequence is reported
+    /// before the batch of its own query ([`ScopeFinds::before_own_query`]).
     pub fn numbered_from(&self, first: usize) -> FoundFrom<'_> {
         let any = |notes: &ScopeNotes| {
             !notes.is_empty() || notes.describes_any() || !notes.as_itself.is_empty()
         };
         let asks = any(&self.notes)
             || self.run_notes.as_deref().is_some_and(any)
-            || !self.first_reports.run_scope_alone.is_empty();
+            || !self.first_reports.run_scope_alone.is_empty()
+            || !self.before_own_query.is_empty();
         FoundFrom {
             seen: asks.then_some(self),
             first,
@@ -1197,7 +1205,7 @@ impl ScopeNotes {
         ScopeFinds {
             every: any && every,
             generated,
-            run_unfound: false,
+            ..ScopeFinds::default()
         }
     }
 
@@ -1667,13 +1675,16 @@ impl<'a> FoundFrom<'a> {
             return ScopeFinds::default();
         };
         let queries = queries.into_iter().map(|query| self.first + query);
-        if seen.first_reports.run_scope_alone.is_empty() {
+        let asks_run = !seen.first_reports.run_scope_alone.is_empty();
+        let last = seen.before_own_query.get(&ordinal);
+        if !asks_run && last.is_none() {
             return notes.scope_finds(queries, ordinal);
         }
         let queries: Vec<usize> = queries.collect();
         let run = seen.notes_of(crate::blastinput::query_batch::QueryScopeSpan::Run);
         ScopeFinds {
-            run_unfound: queries.iter().any(|&query| !run.finds_at(query, ordinal)),
+            run_unfound: asks_run && queries.iter().any(|&query| !run.finds_at(query, ordinal)),
+            before_own_query: last.is_some_and(|last| queries.iter().any(|query| query <= last)),
             ..notes.scope_finds(queries, ordinal)
         }
     }
@@ -1718,6 +1729,11 @@ pub struct ScopeFinds {
     /// [`FoundFrom::run_scope_alone_finds`] (`false`, not asked, where the run's scope has found
     /// nothing alone).
     pub run_unfound: bool,
+    /// Some reporting query is of a batch before that of the query that has the sequence's Seq-align
+    /// id, the sequence's own record: where the run's scope of outfmt 5 shows another sequence
+    /// there, it keeps that one for the id in the later query's batch and after it, where LOSAT
+    /// shows the query.
+    pub before_own_query: bool,
 }
 
 /// The frame that NCBI's tabular formatter computes for a translated subject whose Bioseq handle
@@ -4054,12 +4070,13 @@ fn check_finds(
     // such a report (`EarlierFind::Several`, lead decision ad-RG-XT-78). Every other find keeps
     // the refusal of the batch's scope (`refuse_id_of_a_query`), as outfmt 5 alone does, but that
     // of one query of another batch that is the sequence's own record
-    // (`own_record_of_another_batch`): a later batch's, which every report shows as the sequence
-    // itself, passes with nothing noted, and an earlier batch's is noted as that record gives it
-    // (`FoundShown::note_own_record`: under `-query_loc`, whose searched records are cut, and where
-    // the caller no longer holds the searched query): outfmt 5 writes that query's Bioseq, whose
-    // title has no last period. A later batch's query found by the Seq-align id itself is that only
-    // where no query that NCBI's scope holds at the sequence's first lookup finds it
+    // (`own_record_of_another_batch`). A later batch's passes with no pair noted: every report shows
+    // the sequence itself where its loads give it, and `ShownHolders::shown` refuses outfmt 5's where
+    // they do not (`ScopeFinds::before_own_query`). An earlier batch's is noted as that record gives
+    // it (`FoundShown::note_own_record`: under `-query_loc`, whose searched records are cut, and
+    // where the caller no longer holds the searched query): outfmt 5 writes that query's Bioseq,
+    // whose title has no last period. A later batch's query found by the Seq-align id itself is that
+    // only where no query that NCBI's scope holds at the sequence's first lookup finds it
     // (`FoundShown::held_at_first_lookup`), else NCBI searches that held query in its place.
     let held_takes_later = later_span.is_some_and(|span| {
         seen.held_at_first_lookup(
@@ -4078,9 +4095,12 @@ fn check_finds(
         .flatten();
     if let Some((item, own)) = own {
         let own = own.titles_read(titles_read());
-        if batch == BatchOfFind::Later
-            || seen.note_own_record(to, (query, ordinal), (item, own), run.protein)
-        {
+        if batch == BatchOfFind::Later {
+            let last = seen.before_own_query.entry(ordinal).or_insert(query);
+            *last = (*last).max(query);
+            return Ok(());
+        }
+        if seen.note_own_record(to, (query, ordinal), (item, own), run.protein) {
             return Ok(());
         }
     }

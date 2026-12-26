@@ -2292,7 +2292,7 @@ fn a_generated_id_find_is_noted_for_the_holders() {
     let partial = ScopeFinds {
         every: false,
         generated: true,
-        run_unfound: false,
+        ..ScopeFinds::default()
     };
     assert_eq!(seen.scope_finds([0, 1], 3), partial);
     assert_eq!(seen.scope_finds([0], 3), ScopeFinds::default());
@@ -2300,7 +2300,7 @@ fn a_generated_id_find_is_noted_for_the_holders() {
     let every = ScopeFinds {
         every: true,
         generated: true,
-        run_unfound: false,
+        ..ScopeFinds::default()
     };
     assert_eq!(seen.scope_finds([1], 3), every);
     assert!(seen.finds(3));

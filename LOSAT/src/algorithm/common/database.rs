@@ -4823,6 +4823,29 @@ impl<'a> HeaderReader<'a> {
         )
     }
 
+    /// The OIDs of every sequence that a lookup of the Seq-id `id` finds, with those under its keys
+    /// in another letter case (`SeqidLookup::case_folded_oids`, `SeqidLookup::case_variant_oids`):
+    /// the sequences that can hold `id` or its handle. LOSAT's own scan, whose version checks note
+    /// nothing. `None` where a search fails.
+    fn id_oids(&self, id: &crate::seqid::ParsedSeqId) -> Option<Vec<u32>> {
+        let lookup = match self.lookup.get() {
+            Some(lookup) => lookup,
+            None => {
+                let _ = self.lookup.set(self.db.seqid_lookup().ok()?);
+                self.lookup.get()?
+            }
+        };
+        let search = || -> std::result::Result<Vec<u32>, SeqDbError> {
+            let mut oids = lookup.seqid_to_oids(id, true)?;
+            oids.extend(lookup.case_folded_oids(id)?);
+            oids.extend(lookup.case_variant_oids(id)?);
+            Ok(oids)
+        };
+        let oids = search();
+        let _ = lookup.take_utf8();
+        oids.ok()
+    }
+
     /// The sequences that `lookup` finds for the Seq-align id of `subject` under its keys in
     /// another letter case, LOSAT's own searches (version 5: the upper-case key of an id without
     /// a text accession, the other keys of a name or a `pir` or `prf` id), with what tells which
@@ -6617,9 +6640,11 @@ impl<'d> ShownHolders<'d> {
     /// where the writers are not given; line DBID hr-2a, review 3 of phase B, M1: rows
     /// `db.hr2.*.gmi3.*`), a holder that the scope
     /// of a query of `queries` finds (NCBI's data
-    /// loader may not load it), a holder of an id for which the run's scope of outfmt 5 alone finds
-    /// a query (`FoundFrom::run_scope_alone_finds`), where that scope finds none for the subject in
-    /// some report (`finds.run_unfound`), the lines of `holder_lines`, the light `slen` that a report
+    /// loader may not load it), in the loads of outfmt 5 (`HitLoads::keeps_run_scope`) a holder of
+    /// an id for which the run's scope alone finds a query (`FoundFrom::run_scope_alone_finds`),
+    /// where that scope finds none for the subject in some report (`finds.run_unfound`) and its own
+    /// lookup does not surely give the holder (`ShownHolders::given_by_own_lookup`), and a holder of
+    /// a subject reported before the batch of its own query (`finds.before_own_query`), the lines of `holder_lines`, the light `slen` that a report
     /// of a batch without the prefetch reads where the sequences that may hold the Seq-align id
     /// differ in length (`one_length_for_id`), a holder of a length that the program's rows do not
     /// write as NCBI (`HolderLength`), a holder whose own Seq-align id is the subject's in other
@@ -6648,16 +6673,20 @@ impl<'d> ShownHolders<'d> {
             shown_holder_refusal(self.db.oid(ordinal), subject, holder, why, self.program)
         };
         let record = self.holder_record(holder)?;
-        // The call's loads are those of one batch's scope. Outfmt 5 beside its formats keeps the
-        // run's scope, which loads nothing of a sequence that it finds as an earlier batch's query
-        // (line RG-XT item X7-2g-R3, review RV_R3FI H4).
-        let keeps_run_scope = || {
-            self.writers
-                .is_none_or(crate::report::query_bioseq::FoundWriters::keeps_run_scope)
-        };
-        if finds.run_unfound
-            && keeps_run_scope()
+        let keeps_run_scope = loads.loads().keeps_run_scope();
+        // NCBI's scope keeps its first answer for an id (`x_InitBioseq_Info`): the holder, also
+        // where a later batch's query has that id (line RG-XT item X7-2g-R3, review RV_R3FI J2).
+        if keeps_run_scope && finds.before_own_query {
+            return Err(refuse(HOLDER_BEFORE_OWN_QUERY));
+        }
+        // The walk leaves out the loads of what one batch's scope finds. Outfmt 5's scope of the
+        // run also loads nothing of a sequence that it finds as an earlier batch's query (line
+        // RG-XT item X7-2g-R3, review RV_R3FI H4): refused where the holder may come of such a load
+        // and not of the subject's own lookup (J1).
+        if keeps_run_scope
+            && finds.run_unfound
             && queries.run_scope_alone_finds(record.deflines().iter().flat_map(|line| &line.ids))
+            && !self.given_by_own_lookup((ordinal, subject), (&record, holder, line), queries)
         {
             return Err(interim_refusal(
                 self.db.oid(ordinal),
@@ -6759,6 +6788,50 @@ impl<'d> ShownHolders<'d> {
             }
         };
         Ok(Some(bioseq))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-939
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:229-286, 379-462
+    // The places that answer an id are cited at `report::db_subject::ScopeWalk`.
+    /// Whether the scope of outfmt 5 gives the sequence `holder` by its line `line` (its record
+    /// `record`) for the subject `ordinal` (`subject`) whichever of the loads of the walk it leaves
+    /// out, those by an id that it finds as a query (`FoundFrom::run_scope_alone_finds` of
+    /// `queries`): the subject's own lookup gives the holder, its Bioseq there is of the same line,
+    /// no such load made that Bioseq by another id of the line, and the data loader can hold the
+    /// subject's Seq-align id of no other sequence. Such a sequence is one that has the id
+    /// too, or the subject itself where another sequence has another of its ids, which the holder
+    /// has not (the lookup of that sequence's id then loads the subject). `false` where LOSAT
+    /// cannot list them.
+    fn given_by_own_lookup(
+        &self,
+        (ordinal, subject): (u32, &crate::report::db_subject::ParsedSubject),
+        (record, holder, line): (
+            &crate::report::db_subject::ParsedSubject,
+            crate::seqdb::DbSequence,
+            usize,
+        ),
+        queries: crate::report::query_bioseq::FoundFrom<'_>,
+    ) -> bool {
+        let set = record.defline_set();
+        if !subject.lookup_gives_holder(holder)
+            || set.bioseq_defline(&subject.loader_id()) != Some(line)
+            || queries.run_scope_alone_finds(set.deflines[line].ids.iter())
+        {
+            return false;
+        }
+        let reader = HeaderReader::new(self.db, false);
+        let own = self.db.oid(ordinal).get();
+        let held = self.db.oid(holder.ordinal()).get();
+        let id = subject.alignment_id();
+        let ids = subject.deflines().iter().flat_map(|line| &line.ids);
+        reader
+            .id_oids(id)
+            .is_some_and(|oids| oids.iter().all(|&oid| oid == own || oid == held))
+            && ids.filter(|&other| other != id).all(|other| {
+                reader
+                    .id_oids(other)
+                    .is_some_and(|oids| oids.contains(&held) || oids.iter().all(|&oid| oid == own))
+            })
     }
 
     /// Whether a report of the run writes a value that differs between the holder's record
@@ -6996,6 +7069,11 @@ fn shown_holder_reason(
         String::from_utf8_lossy(&subject.alignment_fasta())
     )
 }
+
+/// The reason of `shown_holder_refusal` for a subject that outfmt 5 reports, as its holder, before
+/// the batch of the query that has its Seq-align id (`report::query_bioseq::ScopeFinds`): outfmt 5
+/// alone refuses it too.
+pub(crate) const HOLDER_BEFORE_OWN_QUERY: &str = "in outfmt 5 where a later query batch's query has the subject's Seq-align id (NCBI's scope of outfmt 5, which holds the queries of the whole run, keeps that sequence for the id in that query's batch and after it)";
 
 /// The reason of the interim refusal (`interim_refusal`) of a holder that the scope of a query
 /// batch loads and the run's scope of outfmt 5 does not

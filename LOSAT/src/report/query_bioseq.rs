@@ -3900,11 +3900,21 @@ pub(crate) fn check(
     };
     let unfollowed = later_own_id || (later_handle && find.is_none());
     seen.finds_kept.extend(find);
+    // The run's scope may take an earlier batch's query beside the reporting batch's own that the
+    // keys find (`several_span`): one batch's scope does not hold it, as of several queries.
+    let batch = match (&noted, batch) {
+        (Some(Ok(holder)), BatchOfFind::Reporting)
+            if !scopes.batch_span_of(query).contains(holder) =>
+        {
+            BatchOfFind::Untold
+        }
+        _ => batch,
+    };
     if matches!(noted, Some(Ok(_))) && !unfollowed {
         if !earlier_batch(
             named,
             run,
-            || batch == BatchOfFind::Earlier,
+            || matches!(batch, BatchOfFind::Earlier | BatchOfFind::Untold),
             |batch| {
                 seen.notes_at(to).of(query, ordinal).is_none_or(|bioseq| {
                     batch
@@ -3925,8 +3935,7 @@ pub(crate) fn check(
         {
             return Ok(());
         }
-        let find = EarlierFind::SeqAlign { weak: found.weak() };
-        return Err(named.earlier_batch_refusal(subject, program, find));
+        return Err(named.earlier_batch_refusal(subject, program, earlier_find(found, batch)));
     }
     // A find that is not noted (a weak find that NCBI's exact rule does not surely take, one
     // whose holder the caller does not have or whose tabular ids LOSAT refuses, a sequence that
@@ -3960,15 +3969,7 @@ pub(crate) fn check(
     }
     let beside = || matches!(batch, BatchOfFind::Earlier | BatchOfFind::Untold);
     if earlier_batch(named, run, beside, |_| true) {
-        let weak = found.weak();
-        let find = match batch {
-            BatchOfFind::Untold => EarlierFind::Several {
-                display: false,
-                weak,
-            },
-            _ => EarlierFind::SeqAlign { weak },
-        };
-        return Err(named.earlier_batch_refusal(subject, program, find));
+        return Err(named.earlier_batch_refusal(subject, program, earlier_find(found, batch)));
     }
     match named {
         Named::Database(oid) => {
@@ -3987,6 +3988,19 @@ pub(crate) fn check(
             )
         }
         Named::Record(id) => Err(crate::seqid::id_scope::subject_find_refusal(id, program)),
+    }
+}
+
+/// The find of an earlier batch's query, or of queries of batches that the scope does not tell
+/// (`batch`), by the Seq-align id (`found`), as `check`'s refusals beside outfmt 5 name it.
+fn earlier_find(found: crate::seqid::relation::Found, batch: BatchOfFind) -> EarlierFind {
+    let weak = found.weak();
+    match batch {
+        BatchOfFind::Untold => EarlierFind::Several {
+            display: false,
+            weak,
+        },
+        _ => EarlierFind::SeqAlign { weak },
     }
 }
 
@@ -4131,7 +4145,16 @@ fn seq_align_find(
     let found = finds.found(keys)?;
     let batch = scopes.batch_of_find(query, found);
     let of_batch = match batch {
-        BatchOfFind::Reporting => false,
+        // The reporting batch's own query: those formats walk that batch's queries alone, as an
+        // earlier batch's, which the id may match by its name (`QueryIndex::found_beside_weak`),
+        // is not in their scope.
+        BatchOfFind::Reporting => {
+            let span = match one_batch() {
+                true => scopes.batch_span_of(query),
+                false => scopes.span_of(query),
+            };
+            return Some((found, span, batch));
+        }
         BatchOfFind::Earlier => alone && one_batch(),
         BatchOfFind::Later | BatchOfFind::Untold => one_batch(),
     };

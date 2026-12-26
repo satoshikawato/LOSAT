@@ -1785,7 +1785,7 @@ pub(super) fn finish_ungapped_prelim(
     } = batch;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2645-2668
     // The subject again, unpacked (BLASTNA, without sentinel bytes). A database
-    // sequence has none here: the preliminary search's caller reads it again, for
+    // sequence has none here: the preliminary search's caller unpacks it, for
     // the sequences that keep an HSP, and finishes the list itself
     // (`x_ungapped_database_stage`, lazily as NCBI does).
     let mut x_subject_vec: Vec<u8>;

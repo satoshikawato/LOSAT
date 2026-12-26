@@ -76,7 +76,7 @@ pub(super) struct SpecialStatistics<'a> {
 struct UngappedStage<'a> {
     database: &'a database::BlastnDatabase,
     excluded: Option<crate::algorithm::common::database::FetchExcluded<'a>>,
-    /// The first error of reading a database sequence again (`BlastnDatabase::with_blastna`) or of
+    /// The first error of unpacking a database sequence (`BlastnDatabase::with_blastna`) or of
     /// its fetch (`database::fetch_refusal`): the one of the smallest ordinal stays.
     error: std::sync::Mutex<Option<(u32, anyhow::Error)>>,
 }
@@ -297,7 +297,13 @@ impl SubjectPasses<'_> {
             let mut found =
                 passes.search_subject::<UNGAPPED>(s_idx, subject, state, scan.as_ref(), None);
             if let Some(stage) = ungapped {
-                passes.x_ungapped_database_stage(stage, s_idx as u32, &mut found.1);
+                passes.x_ungapped_database_stage(
+                    stage,
+                    s_idx as u32,
+                    subject,
+                    &mut state.1.db_masks,
+                    &mut found.1,
+                );
             }
             found
         }
@@ -413,11 +419,12 @@ impl SubjectPasses<'_> {
 
     /// The finish of a database sequence's HSP list in an `-ungapped` search (the other instance never
     /// calls it), when its HSP list is not empty only: a sequence that the fetch excludes
-    /// (`stage.excluded`) loses its HSPs unread; any other is read again, unpacked (BLASTNA), and
-    /// re-evaluated there with the word cutoffs and spaces it was searched with (`self.prelim_batch`:
-    /// the batch's, or `special_subject`'s copy with the subject's own). A read error, or a header
-    /// that the fetch cannot read (`database::fetch_refusal`), goes to `stage.error` (the one of the
-    /// smallest ordinal stays) and the sequence has no HSPs.
+    /// (`stage.excluded`) loses its HSPs unread; any other is unpacked (BLASTNA) from the block that
+    /// it was searched in (`subject.block`, `BlastnDatabase::with_blastna`; `masks` holds the masks
+    /// of that block) and re-evaluated there with the word cutoffs and spaces it was searched with
+    /// (`self.prelim_batch`: the batch's, or `special_subject`'s copy with the subject's own). A read
+    /// error, or a header that the fetch cannot read (`database::fetch_refusal`), goes to
+    /// `stage.error` (the one of the smallest ordinal stays) and the sequence has no HSPs.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1480,1490-1493
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2651-2665
@@ -425,6 +432,8 @@ impl SubjectPasses<'_> {
         &self,
         stage: &UngappedStage<'_>,
         ordinal: u32,
+        subject: BlastnSubjectRef<'_>,
+        masks: &mut crate::seqdb::MaskBlock,
         hits: &mut Vec<PrelimHit>,
     ) {
         // The preliminary stage's word cutoffs and spaces (`Blast_HSPListReevaluateUngapped` and the
@@ -455,9 +464,14 @@ impl SubjectPasses<'_> {
                 hits.clear();
                 return Ok(());
             }
+            let Some(block) = subject.block else {
+                anyhow::bail!(
+                    "LOSAT internal error: database sequence {ordinal} was searched without its block"
+                );
+            };
             stage
                 .database
-                .with_blastna(ordinal, self.db_hard_mask, |s_blastna| {
+                .with_blastna(block, ordinal, self.db_hard_mask, masks, |s_blastna| {
                     ungapped_subject_stage(
                         hits,
                         s_blastna,
@@ -654,7 +668,13 @@ impl SubjectPasses<'_> {
                                         Some(&scan),
                                         None,
                                     );
-                                    self.x_ungapped_database_stage(stage, ordinal, &mut found.1);
+                                    self.x_ungapped_database_stage(
+                                        stage,
+                                        ordinal,
+                                        subject,
+                                        &mut state.1.db_masks,
+                                        &mut found.1,
+                                    );
                                     found
                                 }
                                 (Some(special), stage) => crate::stats::setup::apart(|| {
@@ -690,7 +710,13 @@ impl SubjectPasses<'_> {
                                 Some(&scan),
                                 None,
                             );
-                            self.x_ungapped_database_stage(stage, ordinal, &mut found.1);
+                            self.x_ungapped_database_stage(
+                                stage,
+                                ordinal,
+                                subject,
+                                &mut state.1.db_masks,
+                                &mut found.1,
+                            );
                             found
                         })
                     }
@@ -720,7 +746,7 @@ impl SubjectPasses<'_> {
                 {
                     self.fetched_utf8.note(0, at);
                 }
-                // An ungapped search's first error of reading a sequence again, after the
+                // An ungapped search's first error of unpacking a sequence, after the
                 // blocks' own.
                 searched.and_then(|()| {
                     match ungapped.as_ref().and_then(|stage| {

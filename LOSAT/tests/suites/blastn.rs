@@ -100,6 +100,8 @@ mod blastn_subject_store;
 mod blastn_subject_stream;
 #[path = "../blastn_tab_par.rs"]
 mod blastn_tab_par;
+#[path = "../blastn_ungapped_db.rs"]
+mod blastn_ungapped_db;
 #[path = "../blastn_window_masker.rs"]
 mod blastn_window_masker;
 #[path = "../blastn_xml_stream.rs"]

@@ -48,6 +48,23 @@ blastn -query hlq.fna -db hl -db_hard_mask 11 -task blastn-short -evalue 1e-5 -o
 
 `dbmask_prot_hard_long.<program>.<mode>.6.out`: NCBI BLAST+ 2.17.0's rows (`-outfmt "6 std nident positive btop"`) of `tests/protein_db_hard_long.rs` (series NP, M4b-3d): `-db_hard_mask 21` on five protein sequences: `phl_lr_mid` (5,000,300 aa, masks `[10, 20)` and `[5_000_250, 5_000_280)` — a > 5,000,000 hard range in the middle), `phl_lr_po` (5,000,300 aa, masks `[620, 650)`, `[50, 80)`, `[5_000_250, 5_000_280)` — out-of-order masks combined with a > 5,000,000 hard range), `phl_lr_plain` (5,000,300 aa, no masks — unmasked > 5,000,000 sibling), `phl_po` (400 aa, out-of-order masks `[250, 280)`, `[100, 130)`, `[320, 340)`), and `phl_ow` (240 aa, overlapping masks with a one-word short chunk whose HSP merges with a later chunk). The test writes `phl.faa`, `phl_masks.asnt`, `phlq.faa`, and `phlq.fna`; `DBMASK_PROT_HARD_LONG_DIR=<dir>` keeps them. Frozen from official NCBI BLAST+ 2.17.0 (`-num_threads 1`, matching `-num_threads 4`). A second test in the same file checks decision B-d on `overlap_past_list`: `po_last` (static `LastRangeOverlap` refusal), `po_ow_last` (dynamic `last_range_overlap_merge_refusal`), and `lr_last` (a > 5,000,000-residue final hard range merging within its own range with `DBSEQ_CHUNK_OVERLAP = 100`).
 
+`ungapped_db.<case>.6.out`: NCBI BLAST+ 2.17.0's rows of `tests/blastn_ungapped_db.rs` (line SPD-RM, RM-1): `blastn
+-ungapped` on a database of two volumes (`-max_file_sz 64000`) of 600 sequences of 500 to 799 letters, every fourth a
+copy of one of four queries, most copies with ambiguity codes inside the match and a third with a mask, whose letters the
+re-evaluation of the preliminary stage reads (`Blast_HSPListReevaluateUngapped`). The test writes `ug.fna`,
+`ug_masks.asnt` and `ugq.fna` with a fixed PRNG; `UNGAPPED_DB_DIR=<dir>` keeps them. Frozen with NCBI's own makeblastdb
+and blastn (`F="6 qseqid sseqid length nident mismatch qstart qend sstart send evalue score"`,
+`P="-query ugq.fna -db ug -ungapped -evalue 1e-10 -num_threads 1"`):
+
+```
+makeblastdb -in ug.fna -dbtype nucl -out ug -max_file_sz 64000 -mask_data ug_masks.asnt
+blastn $P -task blastn -outfmt "$F" > ungapped_db.w11.6.out
+blastn $P -task megablast -outfmt "$F" > ungapped_db.megablast.6.out
+blastn $P -task blastn -db_hard_mask 11 -outfmt "$F" > ungapped_db.hard.6.out
+```
+
+NCBI's rows at `-num_threads 4` are the same.
+
 `phi_long.<case>.6.out`: NCBI BLAST+ 2.17.0's rows of `tests/psiblast_phi_long.rs` (line PS, item PS8a-2): psiblast
 `-phi_pattern` (`W-C-x(2)-H-W`) on subjects longer than NCBI's part of 5,000,000 residues, searched in overlapping
 parts: a pattern where the second part starts (`phl_5m1`), in the overlap of two parts (`phl_ov`, its hit counted in

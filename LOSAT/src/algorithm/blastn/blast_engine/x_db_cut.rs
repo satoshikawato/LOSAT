@@ -82,7 +82,7 @@ use crate::utils::threading::SearchPool;
 
 use super::{
     block_subject, search_blocks_of, search_read_error, BlastnDatabase, BlastnSubjectRef,
-    BLOCK_BYTES,
+    PrelimBlock, BLOCK_BYTES,
 };
 
 // No NCBI counterpart: reads the LOSAT_X_BNDBCUT switch once; it does not change any value NCBI
@@ -178,8 +178,12 @@ pub(super) fn x_one_thread_error(database: &BlastnDatabase, error: anyhow::Error
         };
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
         let stopped = block.stopped_at_negative();
+        let lent = PrelimBlock {
+            range,
+            sequences: &block,
+        };
         for i in 0..block.len() {
-            if let Err(first) = block_subject(&block, &range, i) {
+            if let Err(first) = block_subject(&lent, i) {
                 return search_read_error(first, program);
             }
         }

@@ -82,8 +82,8 @@ use crate::utils::threading::SearchPool;
 
 use super::super::x_bnstream::{search_in_order_bounded, WaitingBound};
 use super::{
-    block_subject, search_read_error, BlastnDatabase, BlastnSubjectRef, XWaitingBytes, XWorker,
-    BLOCK_BYTES,
+    block_subject, search_read_error, BlastnDatabase, BlastnSubjectRef, PrelimBlock, XWaitingBytes,
+    XWorker, BLOCK_BYTES,
 };
 
 /// No NCBI counterpart (scheduling only): whether LOSAT_X_BNDBSTREAM is on (a strict-set switch:
@@ -260,11 +260,15 @@ where
             .map_err(|error| search_read_error(error, program))?;
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
         let stopped = block.stopped_at_negative();
+        let lent = PrelimBlock {
+            range,
+            sequences: &block,
+        };
         let mut kept = Vec::new();
         for j in 0..block.len() {
             let ordinal = range.first_ordinal + j as u32;
-            let subject = block_subject(&block, &range, j)
-                .map_err(|error| search_read_error(error, program))?;
+            let subject =
+                block_subject(&lent, j).map_err(|error| search_read_error(error, program))?;
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1432
             if subject.length == 0 {
                 continue;

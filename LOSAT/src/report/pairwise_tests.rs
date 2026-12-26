@@ -2544,7 +2544,7 @@ fn the_heading_of_a_subject_n_record_asks_the_hits_list() {
     use crate::report::db_subject::ParsedSubject;
     use crate::report::html_ids::HtmlReport;
     use crate::report::x_pairwise_par::HeadingStarts;
-    use crate::seqid::{ObjectId, ParsedSeqId};
+    use crate::seqid::{model::ObjectId, ParsedSeqId};
     let id = ParsedSeqId::Local(ObjectId::Str(b"Subject_1".to_vec()));
     let record = ParsedSubject::of_record(
         &BelievedIds::new(

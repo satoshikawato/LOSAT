@@ -207,11 +207,11 @@ FC7E7BB5154DA1'H
           },
           {
             id str "e_value",
-            value real { 200000000000000, 10, -43 }
+            value real { 2, 10, -29 }
           },
           {
             id str "bit_score",
-            value real { 111900000000000, 10, -12 }
+            value real { 1119, 10, -1 }
           },
           {
             id str "num_ident",

@@ -673,11 +673,12 @@ impl Batches<'_> {
             None
         } else {
             let mut counted = counted;
-            let batch = &self.inputs.query[range.clone()];
-            let skipped = &self.skipped[range.clone()];
             if let (Some(scopes), Some(counted), Some(dust)) =
                 (self.run_scopes.as_mut(), counted.as_mut(), self.dust)
             {
+                // A PSSM or an alignment query has no records, and no scope of the run.
+                let batch = &self.inputs.query[range.clone()];
+                let skipped = &self.skipped[range.clone()];
                 let masks = |letters: &[u8]| dust.masks(letters);
                 // A call of the library's batches writes no request (`-export_search_strategy`).
                 let read = (&masks as &dyn Fn(&[u8]) -> bool, false);

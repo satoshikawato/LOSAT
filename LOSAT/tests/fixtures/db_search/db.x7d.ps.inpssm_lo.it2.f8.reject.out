@@ -1,0 +1,147 @@
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "psiblast",
+          data int 10
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "dbf.fa",
+          data bool FALSE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 636
+        },
+        {
+          id str "blast_score",
+          value int 636
+        },
+        {
+          id str "e_value",
+          value real { 305535952009509, 10, -106 }
+        },
+        {
+          id str "bit_score",
+          value real { 249553479371345, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 120
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 1
+        },
+        {
+          id str "num_positives",
+          value int 120
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 1, 10, 2 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 1,
+        ids {
+          local str "Query_1",
+          local str "kcz1"
+        },
+        starts {
+          0,
+          0
+        },
+        lens {
+          120
+        },
+        strands {
+          unknown,
+          unknown
+        }
+      }
+    },
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 607
+        },
+        {
+          id str "blast_score",
+          value int 607
+        },
+        {
+          id str "e_value",
+          value real { 696296877910295, 10, -102 }
+        },
+        {
+          id str "bit_score",
+          value real { 238382691669741, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 115
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 1
+        },
+        {
+          id str "num_positives",
+          value int 115
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 963333333333333, 10, -13 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 1,
+        ids {
+          local str "Query_1",
+          local str "Query_1"
+        },
+        starts {
+          5,
+          0
+        },
+        lens {
+          115
+        },
+        strands {
+          unknown,
+          unknown
+        }
+      }
+    }
+  }
+}

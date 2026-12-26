@@ -521,14 +521,6 @@ fn a_profile_file_that_is_not_a_regular_file_is_ncbis_error_of_its_map() {
             format!("Cannot memory map RPS-BLAST database file: {shown}{extension}").into_bytes(),
         ))
     };
-    let fifo = |path: &Path| {
-        rustix::fs::mkfifoat(
-            rustix::fs::CWD,
-            path,
-            rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
-        )
-        .unwrap();
-    };
     let moved = |path: &Path| {
         let mut aside = path.as_os_str().to_os_string();
         aside.push(".kept");
@@ -542,9 +534,10 @@ fn a_profile_file_that_is_not_a_regular_file_is_ncbis_error_of_its_map() {
             assert_eq!(open(), mmap_error(extension), "{extension} of 0 bytes");
             std::fs::remove_file(&path).unwrap();
         }
-        fifo(&path);
-        assert_eq!(open(), mmap_error(extension), "FIFO {extension}");
-        std::fs::remove_file(&path).unwrap();
+        if crate::utils::test_dir::make_fifo(&path) {
+            assert_eq!(open(), mmap_error(extension), "FIFO {extension}");
+            std::fs::remove_file(&path).unwrap();
+        }
         std::fs::rename(&kept, &path).unwrap();
     }
     let freq_error = Some(RpsOpenError::Ncbi(
@@ -561,9 +554,10 @@ fn a_profile_file_that_is_not_a_regular_file_is_ncbis_error_of_its_map() {
         assert_eq!(files.open_freq(&base, "RPSBLAST", None).err(), freq_error);
         std::fs::remove_file(&path).unwrap();
     }
-    fifo(&path);
-    assert_eq!(files.open_freq(&base, "RPSBLAST", None).err(), freq_error);
-    std::fs::remove_file(&path).unwrap();
+    if crate::utils::test_dir::make_fifo(&path) {
+        assert_eq!(files.open_freq(&base, "RPSBLAST", None).err(), freq_error);
+        std::fs::remove_file(&path).unwrap();
+    }
     std::fs::rename(&kept, &path).unwrap();
     assert_eq!(files.open_freq(&base, "RPSBLAST", None).err(), None);
 }

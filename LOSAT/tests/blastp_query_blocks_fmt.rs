@@ -2684,7 +2684,9 @@ fn a_failed_block_batch_writes_no_message_of_a_later_query() {
 /// outfmt 5's run scope, the loads before a prefetch stop) and the run's numbering of the found
 /// queries (X7). Every blastp row with `BATCH_SIZE` (454 at this writing) is the probe that found
 /// them; it runs on ws through `db_search_fixtures.check_row`, its debug runs being too long for CI.
-const PROBE_ROWS: [(&str, &str); 9] = [
+/// The last row is not of that probe: its second batch loads, after the title that posts, a subject
+/// that NCBI's data source may still hold from the first batch (`seqdb::BlobCache`).
+const PROBE_ROWS: [(&str, &str); 10] = [
     ("blastp.hlb.tsv", "db.hlb.bp.o3.b1.0"),
     ("blastp.hr2.tsv", "db.hr2.bp.f1.0"),
     ("blastp.ldo.tsv", "db.ldo.bp.query2.5"),
@@ -2694,6 +2696,7 @@ const PROBE_ROWS: [(&str, &str); 9] = [
     ("blastp.x7.tsv", "db.x7.bp.case2.b1.f6.reject"),
     ("blastp.x7.tsv", "db.x7.bp.tax.b1.f5.reject"),
     ("blastp.x7.tsv", "db.x7.bp.tax.n2.f5"),
+    ("blastp.tchar.tsv", "db.tchar.blastp.slot.6t"),
 ];
 
 /// The rejection rows of the same probe whose blocks of one batch write, by decision X-98-1, the
@@ -2732,7 +2735,7 @@ const X_98_1_ROWS: [(&str, &str, usize); 22] = [
     ("blastp.pfo.tsv", "db.pfo.bp.xml.held.type.b1.5", 1),
     ("blastp.tchar.tsv", "db.tchar.blastp.fam.aba.r6t", 2),
     ("blastp.tchar.tsv", "db.tchar.blastp.h1.vol.r6t", 1),
-    ("blastp.tchar.tsv", "db.tchar.blastp.slot.r6t", 1),
+    ("blastp.tchar.tsv", "db.tchar.blastp.slot.r6t", 2),
 ];
 
 // The rows of `PROBE_ROWS` and `X_98_1_ROWS` in blocks of one batch (`LOSAT_X_BPQBLOCK=1`) and in

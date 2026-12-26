@@ -1221,10 +1221,9 @@ pub(super) struct OwnHandleFinds {
     /// ([`prefetches`]): their order, which LOSAT does not model, decides which Bioseq an id
     /// finds. So the lookups go no further than an answer that no order changes: of the copies of
     /// an id, one that another id can find first is refused (`subject_holding_own_handle`), as is
-    /// a Bioseq in two hits also where the report does not show both (`Subjects::in_two_hits`); a
-    /// further id of a hit is the hit's where its own lookup is refused
-    /// (`Subjects::index_in_hit`). Only the join of two hits by a sort goes by the order of the
-    /// reads (`Subjects::unheld_at_reads`).
+    /// a Bioseq in two hits also where the report does not show both (`Subjects::in_two_hits`).
+    /// Two go by the order of the reads: a further id of a hit (`Subjects::index_in_hit`) and the
+    /// join of two hits by a sort (`Subjects::unheld_at_reads`).
     pub(super) at_reads: bool,
 }
 
@@ -2980,30 +2979,113 @@ impl<'r> QueryLookups<'r> {
         // only a key's first sequence (`ScopeIndex`), so the loads are walked here in their order:
         // only those that the id matches weakly hold an id that `loaded_find` takes, as no load
         // holds the id itself.
-        let mut held: Vec<(&ParsedSeqId, usize)> = Vec::new();
-        for (at, &from) in self.loaded.iter().enumerate() {
-            for id_held in self.ids(scope, subjects, from) {
-                if self.loaded_finds(scope, subjects, std::slice::from_ref(id_held), id)?
-                    && !held.iter().any(|&(other, _)| one_handle(other, id_held))
-                {
-                    held.push((id_held, at));
-                }
-            }
-        }
-        // None that the exact rule of the pair takes: the scope finds no load (`loaded_find`).
-        if held.is_empty() {
+        let loaded = self.loaded.iter().enumerate().flat_map(|(at, &from)| {
+            let ids = self.ids(scope, subjects, from).iter();
+            ids.map(move |id_held| (at, id_held))
+        });
+        let finds = |id_held: &ParsedSeqId| {
+            self.loaded_finds(scope, subjects, std::slice::from_ref(id_held), id)
+        };
+        Ok(loaded_choice(loaded, finds)?.map(|at| self.loaded[at]))
+    }
+
+    /// The loaded sequence that NCBI's scope of a report without the prefetch gives for `id`, a
+    /// further Seq-align subject id of a hit: the answer that it keeps for the id's handle, else
+    /// of the sequences loaded so far (`loaded_sequence`; without a database `found_bioseq`).
+    /// `None` where none matches it, for a query Bioseq's id, whose data source comes first, and
+    /// for an id whose own keys join handles that NCBI does not match (`own_key_joins_unlinked`).
+    fn loaded_subject(
+        &mut self,
+        scope: &ScopeBioseqs<'_, 'r>,
+        subjects: &Subjects<'_>,
+        id: &ParsedSeqId,
+        database: bool,
+    ) -> std::result::Result<Option<LoadedFrom>, Cow<'static, str>> {
+        if own_key_joins_unlinked(id) || scope.queries_holding(id).is_some() {
             return Ok(None);
         }
-        // NCBI walks those ids in their handles' order and takes each one that the id before
-        // is not better than (`weak_match_choice`).
-        match weak_match_choice(&held) {
-            Some(at) => Ok(Some(self.loaded[at])),
-            None => Err(Cow::Borrowed(
-                "a query id that two loaded database sequences match, by an accession without a \
-                 version, where NCBI BLAST+'s choice between them depends on memory addresses",
-            )),
+        self.load_subjects(scope, subjects);
+        // Not for a local id, whose key joins two handles (`lcl id 5` and `lcl str "5"`).
+        let key = FoundKey::of(id).filter(|_| !matches!(id, ParsedSeqId::Local(_)));
+        if let Some(key) = &key {
+            if let Some(&at) = self.subject_found.get(key) {
+                let held = !matches!(subjects.sources[at], SubjectSource::NoBioseq(_));
+                return Ok(held.then_some(LoadedFrom::Subject(at)));
+            }
+        }
+        if !database {
+            return Ok(found_bioseq(scope, &subjects.sources, id)?.map(LoadedFrom::Subject));
+        }
+        if let Some(&at) = key.as_ref().and_then(|key| self.found.get(key)) {
+            let held = self.entry(scope.queries, at).found();
+            return Ok(held.then(|| match at.checked_sub(scope.queries.len()) {
+                Some(row) => LoadedFrom::Row(row),
+                None => LoadedFrom::Query(at),
+            }));
+        }
+        self.loaded_sequence(scope, &subjects.sources, id)
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882, 919-938
+/// The `-subject` Bioseq, as a subject index, that NCBI's scope finds for `id` among those that
+/// the Seq-aligns found so far (`sources`): the one that holds it, else by a weak match
+/// (`loaded_choice`); of the holders of one handle the first added (NCBI BLAST+ 2.17.0, rows
+/// `d75_two2_5_np`, `d75_bare_5_np`).
+fn found_bioseq(
+    scope: &ScopeBioseqs<'_, '_>,
+    sources: &[SubjectSource],
+    id: &ParsedSeqId,
+) -> std::result::Result<Option<usize>, Cow<'static, str>> {
+    let mut found: Vec<(usize, usize)> = sources
+        .iter()
+        .enumerate()
+        .filter_map(|(index, source)| match source {
+            SubjectSource::Bioseq(at) => Some((*at, index)),
+            _ => None,
+        })
+        .collect();
+    found.sort_unstable();
+    let subjects = scope.subjects;
+    let ids = || {
+        let found = found.iter();
+        found.flat_map(move |&(at, index)| subjects[at].ids().map(move |id| (index, id)))
+    };
+    if let Some((index, _)) = ids().find(|(_, held)| one_handle(held, id)) {
+        return Ok(Some(index));
+    }
+    let registered = || subjects.iter().flat_map(|bioseq| bioseq.ids());
+    loaded_choice(ids(), |held| {
+        let held = std::slice::from_ref(held);
+        match scope.with_blockers(|blockers| loaded_find(held, registered, id, blockers)) {
+            LoadedFind::Found => Ok(true),
+            LoadedFind::NotFound => Ok(false),
+            LoadedFind::Unsure => Err(subject_unsure()),
+        }
+    })
+}
+
+/// The holder that NCBI's scope takes for an id that no loaded sequence holds itself, of `loaded`
+/// (the ids of the loaded sequences, each with its holder): NCBI walks those that the id `finds`
+/// in their handles' order and takes each one that the id before is not better than
+/// (`weak_match_choice`), with the first holder of each handle. `None` where it finds none.
+fn loaded_choice<'a, T: Copy + PartialEq>(
+    loaded: impl Iterator<Item = (T, &'a ParsedSeqId)>,
+    finds: impl Fn(&ParsedSeqId) -> std::result::Result<bool, Cow<'static, str>>,
+) -> std::result::Result<Option<T>, Cow<'static, str>> {
+    let mut held: Vec<(&ParsedSeqId, T)> = Vec::new();
+    for (at, id_held) in loaded {
+        if finds(id_held)? && !held.iter().any(|&(other, _)| one_handle(other, id_held)) {
+            held.push((id_held, at));
         }
     }
+    if held.is_empty() {
+        return Ok(None);
+    }
+    weak_match_choice(&held).map(Some).ok_or(Cow::Borrowed(
+        "a query id that two loaded database sequences match, by an accession without a \
+         version, where NCBI BLAST+'s choice between them depends on memory addresses",
+    ))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:258
@@ -3270,6 +3352,15 @@ enum Note {
     Unread,
 }
 
+/// What a report shows of the subject of an id (`Subjects::source_for`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    /// The subject, or something that depends on it.
+    Subject,
+    /// Nothing (`TabularSpec::shows_no_subject`).
+    Nothing,
+}
+
 /// The object's subjects in the order of their loads (the prefetch's pass, `Subjects::prefetch`,
 /// then the rows' first Seq-align of each), with the Seq-align subject ids
 /// found for each, and the database's lookup and header reader kept open for the object.
@@ -3402,52 +3493,95 @@ impl<'db> Subjects<'db> {
         Ok(index)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
     /// `index_of` for `id`, a further id of the hit of the subject `hit` whose first Seq-align
-    /// names `first`, which matches it. Where the lookup is refused in a report without the
-    /// prefetch (`OwnHandleFinds::at_reads`), the hit's Bioseq, which the scope holds by then: of
-    /// one handle with `first`, or an accession without a version (rows `d75_g_5_np`,
-    /// `d75_wr_15_np`; `gb|AB000013.1|` after `gb|AB000013|` is refused, row `d75_dbv_5`).
-    pub(super) fn index_in_hit(
+    /// names `first`, which matches it. Without the prefetch (`OwnHandleFinds::at_reads`) an id
+    /// not known yet is first asked of the sequences loaded so far
+    /// (`QueryLookups::loaded_subject`), as a row's query id is: rows `d75_v12a_5_np`,
+    /// `d75_v12b_5_np`, `d75_abc_5_np`, `d75_name_5_np`.
+    pub(super) fn index_in_hit<'r>(
+        &mut self,
+        inputs: &ObjectInputs<'db>,
+        scope: &ScopeBioseqs<'_, 'r>,
+        id: &ParsedSeqId,
+        (first, hit): (&ParsedSeqId, Option<usize>),
+        lookups: &mut QueryLookups<'r>,
+    ) -> Result<usize> {
+        if scope.own_finds.at_reads && self.known(id).is_none() {
+            scope.note_handles([id]);
+            // The scope keeps the answer of a handle's first text (`handle_answer`).
+            let text_key = Self::text_key(inputs, id);
+            if text_key.is_some_and(|key| self.by_handle.contains_key(&key)) {
+                return self.index_of(inputs, scope, id);
+            }
+            let loaded = lookups
+                .loaded_subject(scope, self, id, inputs.database.is_some())
+                .map_err(|what| {
+                    let what = what.replacen("a query id", "a subject id", 1);
+                    refused_in(inputs.formats(), &what)
+                })?;
+            let query = match loaded {
+                Some(LoadedFrom::Subject(index)) => {
+                    let index = self.note_found_id(index, id);
+                    self.keep(id, index);
+                    None
+                }
+                Some(LoadedFrom::Query(at)) => Some(&scope.queries[at]),
+                Some(LoadedFrom::Row(at)) => Some(&lookups.rows[at]),
+                // Another text of the hit's own handle, whose answer the scope keeps.
+                None => {
+                    if let Some(hit) = hit.filter(|_| one_handle(id, first)) {
+                        self.keep(id, hit);
+                    }
+                    None
+                }
+            };
+            if let Some(query) = query {
+                self.keep_query(inputs, scope, id, query)?;
+            }
+        }
+        self.index_of(inputs, scope, id)
+    }
+
+    /// Keeps for `id` the database sequence of `query`, a query location or a row's query, which
+    /// can be no subject yet: found then by its own first id, and refused where that finds
+    /// another.
+    fn keep_query(
         &mut self,
         inputs: &ObjectInputs<'db>,
         scope: &ScopeBioseqs<'_, '_>,
         id: &ParsedSeqId,
-        (first, hit): (&ParsedSeqId, Option<usize>),
-    ) -> Result<usize> {
-        let found = self.index_of(inputs, scope, id);
-        let Some(hit) = hit.filter(|_| found.is_err() && scope.own_finds.at_reads) else {
-            return found;
-        };
-        let accession =
-            |id: &ParsedSeqId| id.textseq().is_some_and(|text| text.accession.is_some());
-        let versioned = |id: &ParsedSeqId| id.textseq().is_some_and(|text| text.version.is_some());
-        if one_handle(id, first) || (accession(id) && accession(first) && !versioned(id)) {
-            Ok(hit)
-        } else {
-            found
+        query: &QueryEntry<'_>,
+    ) -> Result<()> {
+        let sequence = query.scope_sequence();
+        if let Some(&index) = self.by_sequence.get(&sequence) {
+            let index = self.note_found_id(index, id);
+            self.keep(id, index);
+            return Ok(());
         }
+        let source = self.loaded_source(inputs, scope, &query.located_ids[0])?;
+        if source.sequence(scope) != sequence {
+            return Err(refused_in(inputs.formats(), SCOPE_ELSEWHERE));
+        }
+        self.admit(inputs, scope, id, source, false).map(|_| ())
     }
 
     /// `index_of` for a row that shows nothing of its subject (`TabularSpec::shows_no_subject`):
-    /// where no Bioseq of a request without a database holds `id`, a subject without one
-    /// (`SubjectSource::NoBioseq`) also where NCBI asks its servers for `id`, whose answer the row
-    /// would not show (row `d75_neg1_6q`).
+    /// in a request without a database, a subject without a Bioseq (`SubjectSource::NoBioseq`)
+    /// also where NCBI asks its servers for `id`, or several Bioseqs hold it: the row shows
+    /// neither the answer nor the pick (rows `d75_neg1_6q`, `d75_xlr_6q_np`). Kept apart from
+    /// the ids that a row reads (`index_unread`).
     fn index_unshown(
         &mut self,
         inputs: &ObjectInputs<'db>,
         scope: &ScopeBioseqs<'_, '_>,
         id: &ParsedSeqId,
     ) -> Result<usize> {
-        if self.known(id).is_none()
-            && inputs.database.is_none()
-            && scope.holds_none(id, inputs.formats())?
-        {
-            if let Some(source) = SubjectSource::unheld(id) {
-                scope.note_handles([id]);
-                return self.admit(inputs, scope, id, source, false);
-            }
+        if inputs.database.is_some() {
+            return self.index_of(inputs, scope, id);
         }
-        self.index_of(inputs, scope, id)
+        scope.note_handles([id]);
+        self.index_apart(inputs, scope, id, Shown::Nothing)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1082-1084
@@ -3471,6 +3605,17 @@ impl<'db> Subjects<'db> {
         scope: &ScopeBioseqs<'_, '_>,
         id: &ParsedSeqId,
     ) -> Result<usize> {
+        self.index_apart(inputs, scope, id, Shown::Subject)
+    }
+
+    /// `index_unread`, of an id of which the report shows `shown`.
+    fn index_apart(
+        &mut self,
+        inputs: &ObjectInputs<'db>,
+        scope: &ScopeBioseqs<'_, '_>,
+        id: &ParsedSeqId,
+        shown: Shown,
+    ) -> Result<usize> {
         if let Some(index) = self.known(id) {
             return Ok(index);
         }
@@ -3482,7 +3627,7 @@ impl<'db> Subjects<'db> {
             None => {
                 let (source, _) = inputs
                     .loaders
-                    .unregistered(|| self.source_of(inputs, scope, id))?;
+                    .unregistered(|| self.source_for(inputs, scope, id, shown))?;
                 self.subject_index(inputs, scope, id, source, Note::Unread)?
             }
         };
@@ -3769,10 +3914,10 @@ impl<'db> Subjects<'db> {
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
     /// The length that NCBI's `sequence::GetLength` gives for the Seq-align subject id `id` of the
-    /// subject `s_idx` that no Bioseq holds, though the database has a sequence of this text: the
-    /// scope keeps the first text's answer for the handle (`text_key`), and asks the loader for a
-    /// length by the id's own text (rows `d75_lcrs_13`, `d75_lcrs_15`,
-    /// `d75_lcrs_6sl`).
+    /// subject `s_idx` where another text of its handle made that subject: the scope keeps the
+    /// first text's answer for the handle (`text_key`), and asks the loader for a length by the
+    /// id's own text (rows `d75_lcrs_13`, `d75_lcrs_15`, `d75_lcrs_6sl`; `d75_lc_6sl_np`, where
+    /// it finds none: 4294967295). `None`: the subject's own.
     pub(super) fn text_length(
         &mut self,
         inputs: &ObjectInputs<'db>,
@@ -3780,16 +3925,17 @@ impl<'db> Subjects<'db> {
         s_idx: usize,
         id: &ParsedSeqId,
     ) -> Result<Option<i64>> {
-        match &self.sources[s_idx] {
-            SubjectSource::NoBioseq(subject) if subject.alignment_id() != id => {}
+        let held = match &self.sources[s_idx] {
+            SubjectSource::NoBioseq(subject) if subject.alignment_id() != id => false,
+            SubjectSource::Database { .. } if self.other_texts.contains(id) => true,
             _ => return Ok(None),
-        }
+        };
         let (source, _) = inputs
             .loaders
             .unregistered(|| self.source_of(inputs, scope, id))?;
         match source {
             SubjectSource::Database { .. } => Ok(Some(source_facts(inputs, scope, &source)?.1)),
-            _ => Ok(None),
+            _ => Ok(held.then_some(i64::from(u32::MAX))),
         }
     }
 
@@ -3839,6 +3985,18 @@ impl<'db> Subjects<'db> {
         scope: &ScopeBioseqs<'_, '_>,
         id: &ParsedSeqId,
     ) -> Result<(SubjectSource, bool)> {
+        self.source_for(inputs, scope, id, Shown::Subject)
+    }
+
+    /// `source_of` of an id of which the report shows `shown`: without a database, of nothing
+    /// shown, a miss and several holders are no refusal (`index_unshown`).
+    fn source_for(
+        &mut self,
+        inputs: &ObjectInputs<'db>,
+        scope: &ScopeBioseqs<'_, '_>,
+        id: &ParsedSeqId,
+        shown: Shown,
+    ) -> Result<(SubjectSource, bool)> {
         // The id's own keys, made once for both data sources.
         let own = OwnKeys::of(id);
         let source = match scope.queries_holding_own(&own, id) {
@@ -3864,8 +4022,13 @@ impl<'db> Subjects<'db> {
                     {
                         Some(Finds::One(at)) => SubjectSource::Bioseq(at),
                         // Built on the miss path alone.
-                        None => SubjectSource::no_bioseq(id).ok_or_else(unheld)?,
-                        Some(Finds::Several) => return Err(unheld()),
+                        None if shown == Shown::Subject => {
+                            SubjectSource::no_bioseq(id).ok_or_else(unheld)?
+                        }
+                        Some(Finds::Several) if shown == Shown::Subject => return Err(unheld()),
+                        None | Some(Finds::Several) => {
+                            SubjectSource::unheld(id).ok_or_else(unheld)?
+                        }
                     }
                 }
                 Some((name, db)) => {
@@ -6222,8 +6385,10 @@ impl<'p> PrePass<'p, '_, '_> {
             }
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-898
-        // `slen` without the subject block asks for the length by the row's id (`text_length`).
-        if no_bioseq && spec.light_length() {
+        // `slen` without the subject block asks for the length by the row's id (`text_length`),
+        // for a held subject where neither the prefetch nor the letters made its Bioseq handle.
+        let no_handle = scope.own_finds.at_reads && !reads_letters(spec, self.blastn);
+        if (no_bioseq || no_handle) && spec.light_length() {
             if let Some(length) = subjects
                 .text_length(self.inputs, self.scope, s_idx, id)
                 .map_err(RowEnd::Refusal)?

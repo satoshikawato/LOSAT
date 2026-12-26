@@ -73,6 +73,9 @@ struct Slots<'a> {
     lengths: SubjectLengths,
     /// By subject index, its first slot.
     first_of_source: Vec<Option<usize>>,
+    /// The subject ranges of the records of each slot whose name is not its Seq-align id, where
+    /// `SEQ` writes the subject's letters (`refuse_names_of_others`).
+    letters_read: BTreeMap<usize, Vec<Range<usize>>>,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:750-755, 2460-2466
@@ -220,9 +223,21 @@ pub(super) fn print_object(
                 .loaders
                 .note_subject_read(&subjects.sources[source], SubjectRead::Loads);
             let slot = slots.slot_of(subject_id, source, &subjects, &scope, spec)?;
+            let dense_seg = align.pair_dense_seg().map_err(read_stop)?;
+            if spec.sequence
+                && !spec.subject_as_reference
+                && slots.names[slot] != *subject_id
+                && !matches!(subjects.sources[source], SubjectSource::Database { .. })
+            {
+                slots
+                    .letters_read
+                    .entry(slot)
+                    .or_default()
+                    .extend(subject_range(&dense_seg));
+            }
             records.push(ReadRecord {
                 slot,
-                dense_seg: align.pair_dense_seg().map_err(read_stop)?,
+                dense_seg,
                 scores: align.sam_tags().map_err(read_stop)?,
                 // `GetAlnScores` of the sort (`SortHspByMasterStartAscending`), which reads
                 // the scores of two records of the same start only.
@@ -444,8 +459,9 @@ impl<'a> Slots<'a> {
 
     // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:183-245
     /// Refuses a slot whose written name, not the Seq-align's id, finds another Bioseq
-    /// (`Subjects::name_finds_other`) of another length, or of other letters where the records
-    /// write them: NCBI reads both by the written name (rows `d75_xid2_17sq`, `d75_xl_17`). With
+    /// (`Subjects::name_finds_other`) of another length, or of other letters in a range that the
+    /// slot's records write: NCBI reads both by the written name (rows `d75_xid2_17sq`,
+    /// `d75_xl_17`; `d75_y_17sq`, whose letters differ past the records, is written). With
     /// `SR` the subject's length is written in the `@SQ` line of the name's first slot alone. Asked
     /// after the last Seq-align, as without the prefetch a later one can find the other Bioseq.
     fn refuse_names_of_others(
@@ -454,12 +470,15 @@ impl<'a> Slots<'a> {
         scope: &ScopeBioseqs<'_, '_>,
         spec: SamSpec,
     ) -> Result<()> {
-        let letters = spec.sequence && !spec.subject_as_reference;
         for (&id, &slot) in &self.of_id {
             let name = &self.names[slot];
             if id != name
                 && subjects.name_finds_other(scope, self.sources[slot], name, |own, other| {
-                    own.length() != other.length() || (letters && !own.same_inst(other))
+                    own.length() != other.length()
+                        || self
+                            .letters_read
+                            .get(&slot)
+                            .is_some_and(|ranges| !same_letters(own, other, ranges))
                 })
                 && !(spec.subject_as_reference
                     && self.names[..slot]
@@ -492,6 +511,35 @@ impl<'a> Slots<'a> {
             length,
         }
     }
+}
+
+/// The range of the subject that the record of `dense_seg` writes; `None` without a letter.
+fn subject_range(dense_seg: &PairDenseg) -> Option<Range<usize>> {
+    let ranges = dense_seg
+        .lens()
+        .iter()
+        .enumerate()
+        .filter_map(|(at, &len)| {
+            let from = usize::try_from(dense_seg.start(2 * at + 1)).ok()?;
+            Some(from..from + len as usize)
+        });
+    ranges.reduce(|a, b| a.start.min(b.start)..a.end.max(b.end))
+}
+
+/// Whether the Bioseqs `a` and `b` hold the same letters in each of `ranges`; `false` where the
+/// letters of one that is not the other's copy cannot be read.
+fn same_letters(a: Bioseq<'_>, b: Bioseq<'_>, ranges: &[Range<usize>]) -> bool {
+    if a.same_inst(b) {
+        return true;
+    }
+    let read = |bioseq| read_bioseq(bioseq, "a -subject Bioseq").ok();
+    let (Some(a), Some(b)) = (read(a), read(b)) else {
+        return false;
+    };
+    ranges.iter().all(|range| {
+        let letters = a.get(range.clone());
+        letters.is_some() && letters == b.get(range.clone())
+    })
 }
 
 /// The letters that the records' `SEQ` fields read, kept across the queries: a Bioseq of the

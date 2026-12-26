@@ -1106,7 +1106,13 @@ impl Document {
                                 None
                             } else {
                                 let hit = (prev_id.unwrap_or(sid), first);
-                                let source = subjects.index_in_hit(&inputs, &scope, sid, hit)?;
+                                let source = subjects.index_in_hit(
+                                    &inputs,
+                                    &scope,
+                                    sid,
+                                    hit,
+                                    &mut lookups,
+                                )?;
                                 Some(source).filter(|&source| !no_bioseq(&subjects, source))
                             };
                             if own != first {

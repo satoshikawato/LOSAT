@@ -8240,7 +8240,8 @@ fn search_after_formatter(
     // The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`),
     // and the archive's listing of the records, made before the search
     // (`RunRecords::archive_queries`: the query records whose handles its lookups know).
-    let archive_queries = RunRecords::archive_queries(args.app, query_records, &batches);
+    let archive_queries =
+        RunRecords::archive_queries(args.psi_search.is_some(), query_records, &batches);
     let record_hits = RunRecords::of_run(&subjects.records, archive_queries, outputs);
     // The searches and reports of the batches up to the input record `input_done` and
     // the searched query `searched_done`; `stopped`: the PSSM files of a PSSM's stop at the last
@@ -11277,31 +11278,26 @@ impl RunRecords {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-281
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:468, 513-515, 270
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:236-242, 291-293, 361, 494
     /// The query records whose handles the archive's lookups of the run's records know
-    /// (`of_run`'s `queries`), of a run of `app` that reads `query_records` in the batches
-    /// `batches`: blastp's first archive looks the records up with the handles of the input records
-    /// of its first batch (`QueryBatches::input_span`), and that lookup fixes every later archive's
-    /// listing (`db_subject::ArchiveQueries::FirstBatch`). Not known (`Unknown`, as before line RG-KB
-    /// item 12i-d3): a run that searches no batch (`batches.starts` empty), whose stop in its first
-    /// batch leaves where NCBI's reading of that batch ended unknown, and the other programs' runs
-    /// (psiblast's and deltablast's lookups come in other loops).
+    /// (`of_run`'s `queries`), of a run that reads `query_records` in the batches
+    /// `batches`, each program's own (`ResolvedBlastpArgs::query_batch_size`; psiblast's of one
+    /// query, deltablast's too with several rounds): the first archive looks the records up with
+    /// the handles of the input records of the first batch, and that lookup fixes every later
+    /// archive's listing, those of later rounds and queries too
+    /// (`db_subject::ArchiveQueries::of_batches`). Not known: a PSSM's query (`pssm_query`:
+    /// `-in_pssm`, `-in_msa`), whose Seq-ids are not those of a FASTA record.
     fn archive_queries<'q>(
-        app: BlastpApp,
+        pssm_query: bool,
         query_records: &'q [FastaRecord],
         batches: &crate::blastinput::query_batch::QueryBatches,
     ) -> crate::report::db_subject::ArchiveQueries<'q> {
-        match app {
-            BlastpApp::Blastp if !batches.starts.is_empty() => {
-                query_records.get(batches.input_span(0)).map_or(
-                    crate::report::db_subject::ArchiveQueries::Unknown,
-                    crate::report::db_subject::ArchiveQueries::FirstBatch,
-                )
-            }
-            BlastpApp::Blastp
-            | BlastpApp::Psiblast
-            | BlastpApp::Rpsblast
-            | BlastpApp::Deltablast => crate::report::db_subject::ArchiveQueries::Unknown,
+        if pssm_query {
+            return crate::report::db_subject::ArchiveQueries::Unknown;
         }
+        crate::report::db_subject::ArchiveQueries::of_batches(query_records, batches)
     }
 }
 

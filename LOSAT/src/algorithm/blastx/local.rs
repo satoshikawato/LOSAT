@@ -221,12 +221,24 @@ fn search_records(
     app::check_search_environment(args.app().name(), true)?;
     let records_parsed = if args.parse_deflines {
         // The archive's listing of the records, made once before the search
-        // (`db_subject::archive_listed`).
-        let listing = crate::report::db_subject::ArchiveListing::of_run(
+        // (`db_subject::archive_listed`): where it is refused without the queries' handles, with
+        // those of the first reader batch.
+        let mut listing = crate::report::db_subject::ArchiveListing::of_run(
             subjects.iter().map(|record| record.believed()),
             outputs.writes_archive(),
             crate::report::db_subject::ArchiveQueries::Unknown,
         );
+        if listing.refused() {
+            if let Some(first) = first_batch_listing(
+                &subjects,
+                query_records,
+                args.lcase_masking,
+                query_range,
+                batch_size,
+            )? {
+                listing = first;
+            }
+        }
         // LOSAT's refusals of the records in outfmt 0 to 4, each such format's (`FormatRefusal`).
         RecordsParsed::of(&subjects, args.show_gis, args.app().name(), |parsed| {
             for (format, options) in outputs.formats.iter_mut().zip(&resolved) {
@@ -535,6 +547,36 @@ fn batch_shown<'a>(
         },
         _ => shown,
     }
+}
+
+/// The archive's listing of the `-subject` records `subjects` with the queries of the first batch
+/// that `reader_batches` gives of `query_records` (`report::first_batch_listing`); `None` where
+/// it gives none.
+fn first_batch_listing(
+    subjects: &[FastaRecord],
+    query_records: &[fasta_reader::FastaRecord],
+    lowercase: bool,
+    query_range: Option<SequenceRange>,
+    batch_size: usize,
+) -> Result<Option<crate::report::db_subject::ArchiveListing>> {
+    let mut listing = None;
+    reader_batches(
+        query_records,
+        &QueryEnd::Input,
+        lowercase,
+        query_range,
+        batch_size,
+        false,
+        0,
+        true,
+        crate::blastinput::query_batch::BatchCount::of_search(true, true, false, "BLASTX"),
+        &mut |batch| {
+            listing.get_or_insert_with(|| report::first_batch_listing(subjects, batch));
+            Ok(())
+        },
+        &mut |_| Ok(()),
+    )?;
+    Ok(listing)
 }
 
 /// The reader batches of `query_records` as BLASTX's reader makes them (`input_source::BatchCutter`,

@@ -151,7 +151,11 @@ pub(super) fn search_rounds(
                             crate::algorithm::blastp::held_report::HeldCarries::default();
                         let record_hits = super::RunRecords::of_run(
                             subject_source.fasta_records(),
-                            super::RunRecords::archive_queries(args.app, query_records, &batches),
+                            super::RunRecords::archive_queries(
+                                args.psi_search.is_some(),
+                                query_records,
+                                &batches,
+                            ),
                             outputs,
                         );
                         crate::utils::threading::with_search_pool(
@@ -2547,7 +2551,7 @@ fn run_queries(
     // and the archive's listing of the records, made before the rounds' searches.
     let record_hits = super::RunRecords::of_run(
         subject_source.fasta_records(),
-        super::RunRecords::archive_queries(args.app, query_records, batches),
+        super::RunRecords::archive_queries(args.psi_search.is_some(), query_records, batches),
         outputs,
     );
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506-515

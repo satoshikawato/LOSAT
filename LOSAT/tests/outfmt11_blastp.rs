@@ -374,12 +374,9 @@ fn query_blocks_do_not_change_the_archives() {
 /// the archives frozen in `tests/fixtures/outfmt11/na_<name>.out` (its `-num_threads 1` run from
 /// `LOSAT/` with `env`; standard error empty). Standard output holds NCBI's first `written`
 /// archives (LOSAT's bytes of them): those of the batches before the one LOSAT refuses.
-/// `UNSURE_FIND`: the `-subject` record `pir|AB12|` after the record `lcl|AB12|gb||AB12` in the
-/// searches other than blastp, which do not give the archive writer their query records yet
-/// (`report::db_subject::ArchiveQueries::Unknown`).
 /// `ONE_SEQUENCE`: a query and a `-subject` record of one Seq-id, which another rule refuses at
 /// the batch of that query (`b20_qqn_s3a`: the query of the second batch, after the first batch's
-/// archive). rpsblast takes no `-subject`, so its refusal cannot be reached.
+/// archive).
 struct Kept {
     name: &'static str,
     program: &'static str,
@@ -394,7 +391,6 @@ struct Kept {
     written: usize,
 }
 
-const UNSURE_FIND: &str = "only by a name alone on the line of the Bioseq";
 const ONE_SEQUENCE: &str = "a query and a subject record have the Seq-id";
 
 const fn kept(
@@ -437,58 +433,212 @@ const KEPT_REFUSALS: &[Kept] = &[
             ONE_SEQUENCE,
         )
     },
-    kept(
-        "ps_q_s1",
-        "psiblast",
+];
+
+/// A `-parse_deflines -outfmt 11` run of another program with the `-subject` records of `na_s1`
+/// (line RG-KB item 12i-d3), whose archives equal NCBI BLAST+ 2.17.0's frozen in
+/// `tests/fixtures/outfmt11/na_<name>.out` (three equal `-num_threads 1` runs from `LOSAT/` with
+/// `env`; exit status 0, standard error empty).
+struct Listed {
+    name: &'static str,
+    program: &'static str,
+    env: &'static [(&'static str, &'static str)],
+    query: &'static str,
+    subject: &'static str,
+    /// Arguments after `-parse_deflines`.
+    extra: &'static [&'static str],
+}
+
+const fn listed(
+    name: &'static str,
+    program: &'static str,
+    env: &'static [(&'static str, &'static str)],
+    query: &'static str,
+    subject: &'static str,
+    extra: &'static [&'static str],
+) -> Listed {
+    Listed {
+        name,
+        program,
+        env,
+        query,
+        subject,
+        extra,
+    }
+}
+
+const DOMAINS: &[&str] = &["-rpsdb", "tests/db_search/delta/deltatest"];
+
+/// One nucleotide query (78 letters) a batch.
+const NUCL_BATCH_OF_ONE: (&str, &str) = ("BATCH_SIZE", "60");
+
+/// Of each program: `pir|AB12|` listed as the record of the name alone before it; the same where
+/// the query `gb|AB34|NAMEX` is read in the second batch only (`qqn`: both archives keep the first
+/// one's listing); and listed as itself where the first batch reads that query (`qnq`), also where
+/// `-query_loc` skips it (`lnq`: its 3 letters end before the range).
+const LISTED: &[Listed] = &[
+    listed("ps_q_s1", "psiblast", &[], "na_q.faa", "na_s1.faa", &[]),
+    listed("ps_qqn_s1", "psiblast", &[], "na_qqn.faa", "na_s1.faa", &[]),
+    listed("ps_qnq_s1", "psiblast", &[], "na_qnq.faa", "na_s1.faa", &[]),
+    listed(
+        "dl_q_s1",
+        "deltablast",
         &[],
         "na_q.faa",
         "na_s1.faa",
-        UNSURE_FIND,
+        DOMAINS,
     ),
-    Kept {
-        extra: &["-rpsdb", "tests/db_search/delta/deltatest"],
-        ..kept(
-            "dl_q_s1",
-            "deltablast",
-            &[],
-            "na_q.faa",
-            "na_s1.faa",
-            UNSURE_FIND,
-        )
-    },
-    kept(
-        "bx_nq_s1",
+    listed(
+        "dl_b20_qqn_s1",
+        "deltablast",
+        &[BATCH_OF_ONE],
+        "na_qqn.faa",
+        "na_s1.faa",
+        DOMAINS,
+    ),
+    listed(
+        "dl_b20_qnq_s1",
+        "deltablast",
+        &[BATCH_OF_ONE],
+        "na_qnq.faa",
+        "na_s1.faa",
+        DOMAINS,
+    ),
+    listed("bx_nq_s1", "blastx", &[], "na_nq.fna", "na_s1.faa", &[]),
+    listed(
+        "bx_b60_nqqn_s1",
+        "blastx",
+        &[NUCL_BATCH_OF_ONE],
+        "na_nqqn.fna",
+        "na_s1.faa",
+        &[],
+    ),
+    listed(
+        "bx_b60_nqnq_s1",
+        "blastx",
+        &[NUCL_BATCH_OF_ONE],
+        "na_nqnq.fna",
+        "na_s1.faa",
+        &[],
+    ),
+    listed(
+        "bx_nlnq_s1",
         "blastx",
         &[],
-        "na_nq.fna",
+        "na_nlnq.fna",
         "na_s1.faa",
-        UNSURE_FIND,
+        &["-query_loc", "7-78"],
     ),
-    kept(
-        "tn_q_ns1",
+    listed("tn_q_ns1", "tblastn", &[], "na_q.faa", "na_ns1.fna", &[]),
+    listed(
+        "tn_b20_qqn_ns1",
+        "tblastn",
+        &[BATCH_OF_ONE],
+        "na_qqn.faa",
+        "na_ns1.fna",
+        &[],
+    ),
+    listed(
+        "tn_b20_qnq_ns1",
+        "tblastn",
+        &[BATCH_OF_ONE],
+        "na_qnq.faa",
+        "na_ns1.fna",
+        &[],
+    ),
+    listed(
+        "tn_lnq_ns1",
         "tblastn",
         &[],
-        "na_q.faa",
+        "na_lnq.faa",
         "na_ns1.fna",
-        UNSURE_FIND,
+        &["-query_loc", "5-26"],
     ),
-    kept(
-        "tx_nq_ns1",
+    listed("tx_nq_ns1", "tblastx", &[], "na_nq.fna", "na_ns1.fna", &[]),
+    listed(
+        "tx_b60_nqqn_ns1",
+        "tblastx",
+        &[NUCL_BATCH_OF_ONE],
+        "na_nqqn.fna",
+        "na_ns1.fna",
+        &[],
+    ),
+    listed(
+        "tx_b60_nqnq_ns1",
+        "tblastx",
+        &[NUCL_BATCH_OF_ONE],
+        "na_nqnq.fna",
+        "na_ns1.fna",
+        &[],
+    ),
+    listed(
+        "tx_nlnq_ns1",
         "tblastx",
         &[],
-        "na_nq.fna",
+        "na_nlnq.fna",
         "na_ns1.fna",
-        UNSURE_FIND,
+        &["-query_loc", "7-78"],
     ),
-    kept(
-        "bn_nq_ns1",
+    listed("bn_nq_ns1", "blastn", &[], "na_nq.fna", "na_ns1.fna", &[]),
+    listed(
+        "bn_b60_nqqn_ns1",
+        "blastn",
+        &[NUCL_BATCH_OF_ONE],
+        "na_nqqn.fna",
+        "na_ns1.fna",
+        &[],
+    ),
+    listed(
+        "bn_b60_nqnq_ns1",
+        "blastn",
+        &[NUCL_BATCH_OF_ONE],
+        "na_nqnq.fna",
+        "na_ns1.fna",
+        &[],
+    ),
+    listed(
+        "bn_nlnq_ns1",
         "blastn",
         &[],
-        "na_nq.fna",
+        "na_nlnq.fna",
         "na_ns1.fna",
-        UNSURE_FIND,
+        &["-query_loc", "7-78"],
     ),
 ];
+
+#[test]
+fn name_alone_listings_of_the_other_programs_are_those_of_their_first_batch() {
+    for case in LISTED {
+        let ncbi = std::fs::read(
+            engine()
+                .join("tests/fixtures/outfmt11")
+                .join(format!("na_{}.out", case.name)),
+        )
+        .unwrap_or_default();
+        assert!(
+            ncbi.starts_with(b"Blast4-archive ::="),
+            "{}: NCBI's archive is frozen",
+            case.name
+        );
+        let want = crate::outfmt11_blastx::expected_losat_bytes(ncbi);
+        let query = input(case.query);
+        let subject = input(case.subject);
+        let mut args = vec!["-query", &query, "-subject", &subject, "-parse_deflines"];
+        args.extend_from_slice(case.extra);
+        args.extend_from_slice(&["-outfmt", "11"]);
+        for threads in ["1", "4"] {
+            let output = run_program(case.program, case.env, &args, threads);
+            let label = format!("{} threads {threads}", case.name);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(0), "{label}: {stderr}");
+            assert!(
+                output.stdout == want,
+                "{label}: {}",
+                crate::outfmt11_blastx::first_difference(&output.stdout, &want)
+            );
+        }
+    }
+}
 
 #[test]
 fn name_alone_listings_that_the_run_does_not_decide_stay_refused() {

@@ -3786,21 +3786,34 @@ fn run_in_pool(
     sizes: LoopBatchSizes,
 ) -> Result<()> {
     let query_records = query_runs.records;
-    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
     let input = query_runs.input;
     let filtered_empty = match &subjects.shown {
         ShownSubjects::Database { database, .. } => database.filtered_empty(),
         ShownSubjects::Fasta { .. } => false,
     };
     // The archive's listing of the `-subject` records, made once before the search
-    // (`db_subject::archive_listed`); the reports' refusal of the archive raises its refusal.
+    // (`db_subject::archive_listed`) with the handles of the input records of the first batch, cut
+    // as `run_batch_loop` cuts it; the reports' refusal of the archive raises its refusal.
+    // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:137, 176-178, 198
     let listing = match &subjects.shown {
-        ShownSubjects::Fasta { records, .. } => crate::report::db_subject::ArchiveListing::of_run(
-            records.iter().map(FastaRecord::believed),
-            outputs.writes_archive(),
-            crate::report::db_subject::ArchiveQueries::Unknown,
-        ),
-        ShownSubjects::Database { .. } => crate::report::db_subject::ArchiveListing::default(),
+        ShownSubjects::Fasta { records, .. } if outputs.writes_archive() => {
+            let (first_end, _) = BatchCount::next_batch(
+                batch_count(&args, subjects, outputs).as_mut(),
+                &|record| query_runs.input_records[record].believed_shared(),
+                &input.input_lengths,
+                &input.skipped,
+                0,
+                sizes.current(),
+            );
+            crate::report::db_subject::ArchiveListing::of_run(
+                records.iter().map(FastaRecord::believed),
+                true,
+                crate::report::db_subject::ArchiveQueries::first_batch(
+                    &query_runs.input_records[..first_end],
+                ),
+            )
+        }
+        _ => crate::report::db_subject::ArchiveListing::default(),
     };
     let reports = BatchReports {
         record_hits: std::cell::RefCell::default(),
@@ -4050,8 +4063,7 @@ fn writes_debug_output() -> bool {
 
 /// NCBI's reader's count of the query records into the batches of a run (`BatchCount`), with
 /// the scope of `run_batch_loop`'s `QueryScopes` (`None` without `-parse_deflines`). The pipe's
-/// plan (`x_pipe_plan`) reads it.
-#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+/// plan (`x_pipe_plan`) and the archive's listing read it.
 fn batch_count(
     args: &TblastxArgs,
     subjects: &RunSubjects<'_>,

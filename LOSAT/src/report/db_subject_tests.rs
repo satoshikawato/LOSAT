@@ -9896,7 +9896,7 @@ fn a_name_alone_is_listed_by_the_handles_of_the_subject_records_and_the_first_ba
     for first_batch in [&local[..], &local[..0], &both[..1]] {
         let listing = archive_listed(
             &[Some(&name), Some(&pir)],
-            ArchiveQueries::FirstBatch(first_batch),
+            ArchiveQueries::first_batch(first_batch),
         );
         assert_eq!(listing.others(), &[(1, 0)]);
         assert!(listing.check("BLASTP").is_ok());
@@ -9909,7 +9909,7 @@ fn a_name_alone_is_listed_by_the_handles_of_the_subject_records_and_the_first_ba
         (vec![Some(&name), Some(&pir)], &blocking[..]),
         (vec![Some(&name), Some(&pir)], &both[..]),
     ] {
-        let listing = archive_listed(&records, ArchiveQueries::FirstBatch(first_batch));
+        let listing = archive_listed(&records, ArchiveQueries::first_batch(first_batch));
         assert!(listing.lists_own(), "{listing:?}");
     }
     // Handles not known: refused.
@@ -9925,7 +9925,7 @@ fn a_name_alone_is_listed_by_the_handles_of_the_subject_records_and_the_first_ba
     let v1 = believed(vec![text_id("gb|LOCUSV.1|")]);
     let unversioned = believed(vec![text_id("gb|LOCUSV|")]);
     for queries in [
-        ArchiveQueries::FirstBatch(&blocking),
+        ArchiveQueries::first_batch(&blocking),
         ArchiveQueries::Unknown,
     ] {
         let listing = archive_listed(&[Some(&v1), Some(&unversioned)], queries);

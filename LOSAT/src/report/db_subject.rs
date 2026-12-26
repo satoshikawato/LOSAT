@@ -8565,7 +8565,7 @@ pub fn archive_listed(
     };
     // The handles' unpacked accessions at the run's first archive, made only where a record's
     // lookup asks them.
-    let handles = match queries {
+    let handles = match &queries {
         ArchiveQueries::FirstBatch(first_batch)
             if records
                 .iter()
@@ -8577,11 +8577,7 @@ pub fn archive_listed(
                     .iter()
                     .flatten()
                     .copied()
-                    .chain(
-                        first_batch
-                            .iter()
-                            .filter_map(crate::blastinput::fasta_reader::FastaRecord::believed),
-                    )
+                    .chain(first_batch.iter().copied())
                     .flat_map(|ids| ids.ids.iter())
                     .filter_map(crate::seqid::mask_handle::unpacked_accession),
             ))
@@ -8681,16 +8677,48 @@ pub fn archive_listed(
 /// The query records whose handles NCBI's process holds at the run's first archive, whose
 /// lookups of the run's `-subject` records fix every archive's listing (`archive_listed`), where
 /// they decide a `pir` or `prf` accession's name match (`seqid::relation::NameBlockers`).
-#[derive(Clone, Copy, Debug)]
+///
+/// Every program with `-subject` has blastp's loop: it reads a batch of its own size into the one
+/// scope, searches it and writes its archive (psiblast its first round's, deltablast after its
+/// domain search, which makes no handle of a domain's Seq-ids), so the first batch is cut by each
+/// program's own sizes and the rest is common.
+#[derive(Clone, Debug)]
 pub enum ArchiveQueries<'q> {
     /// Not known to the caller: a lookup that they decide is refused (`UNSURE_FIND`).
     Unknown,
-    /// The input records that the run's first query batch reads, in input order (each with the
-    /// ids that `-parse_deflines` read of it, `FastaRecord::believed`; a record without them
-    /// holds no text Seq-id): NCBI's reader adds each record that it reads to the scope
+    /// The ids that `-parse_deflines` read (`FastaRecord::believed`) of the input records that the
+    /// run's first query batch reads, those that `-query_loc` skips among them (a record without
+    /// ids holds no text Seq-id): NCBI's reader adds each record that it reads to the scope
     /// (`CBlastFastaInputSource::x_FastaToSeqLoc`), one batch at a time, before the batch's
     /// archive.
-    FirstBatch(&'q [crate::blastinput::fasta_reader::FastaRecord]),
+    FirstBatch(Vec<&'q crate::blastinput::fasta_reader::believed::BelievedIds>),
+}
+
+impl<'q> ArchiveQueries<'q> {
+    /// `FirstBatch` of the input records `records`, all those that the first batch reads.
+    pub fn first_batch(records: &'q [crate::blastinput::fasta_reader::FastaRecord]) -> Self {
+        Self::FirstBatch(
+            records
+                .iter()
+                .filter_map(crate::blastinput::fasta_reader::FastaRecord::believed)
+                .collect(),
+        )
+    }
+
+    /// Those of a run that read the FASTA records `input` in the batches `batches`: the input
+    /// records of its first batch (`QueryBatches::input_span`); `Unknown` for a run that searches
+    /// no batch, whose stop in its first batch leaves where NCBI's reading of it ended unknown.
+    pub(crate) fn of_batches(
+        input: &'q [crate::blastinput::fasta_reader::FastaRecord],
+        batches: &crate::blastinput::query_batch::QueryBatches,
+    ) -> Self {
+        if batches.starts.is_empty() {
+            return Self::Unknown;
+        }
+        input
+            .get(batches.input_span(0))
+            .map_or(Self::Unknown, Self::first_batch)
+    }
 }
 
 /// `archive_listed`'s answer for a run's `-subject` records: the records that the archive lists in
@@ -8759,6 +8787,12 @@ impl ArchiveListing {
     /// The records listed in another's place, each with that record, in ascending order.
     pub fn others(&self) -> &[(usize, usize)] {
         &self.others
+    }
+
+    /// Whether the listing is refused (`check`): with `ArchiveQueries::Unknown`, where the
+    /// queries' handles may decide it.
+    pub(crate) fn refused(&self) -> bool {
+        self.refusal.is_some()
     }
 
     /// Whether the archive lists each record as itself, without a refusal (`own`'s answer).

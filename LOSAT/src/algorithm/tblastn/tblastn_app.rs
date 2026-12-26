@@ -2625,13 +2625,6 @@ fn search(
     }
     app::check_search_environment("TBLASTN", database.is_none())?;
     let subjects = subject_records;
-    // The archive's listing of the `-subject` records, made once before the search
-    // (`db_subject::archive_listed`); `refuse_parsed_records` raises its refusal.
-    let listing = crate::report::db_subject::ArchiveListing::of_run(
-        subjects.iter().map(FastaRecord::believed),
-        outputs.writes_archive(),
-        crate::report::db_subject::ArchiveQueries::Unknown,
-    );
     // The search reads the residues of the subject records in place (NCBI's subjects stay in the
     // reader's records, `CBlastQueryVector`); they are not copied for it. EXPERIMENT
     // (LOSAT_X_TBNSTORE): or from their packed form.
@@ -2790,6 +2783,20 @@ fn search(
             &resolved,
             outputs,
         ),
+    );
+    // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:220-221, 275-277, 295
+    // The archive's listing of the `-subject` records, made once before the search
+    // (`db_subject::archive_listed`) with the handles of the first batch's queries;
+    // `refuse_parsed_records` raises its refusal. The Seq-ids of a PSSM's query (`-in_pssm`) are
+    // not those of a FASTA record.
+    let listing = crate::report::db_subject::ArchiveListing::of_run(
+        subjects.iter().map(FastaRecord::believed),
+        outputs.writes_archive(),
+        if pssm.is_some() {
+            crate::report::db_subject::ArchiveQueries::Unknown
+        } else {
+            crate::report::db_subject::ArchiveQueries::of_batches(input_records, &batches)
+        },
     );
     // `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT item
     // X7-6): resolved once the queries are read, before any batch is searched; a refusal stops

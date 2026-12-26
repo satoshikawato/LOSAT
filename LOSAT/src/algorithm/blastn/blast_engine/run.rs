@@ -9221,6 +9221,43 @@ struct LoopBatch<'a> {
     last: bool,
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-279, 305
+/// The archive's listing of the `-subject` records `subjects`, made once before the search
+/// (`db_subject::archive_listed`) with the handles of the input records of the first batch, cut as
+/// `next_loop_batch` cuts it (`count`: the loop's, before its first record; `batch_size`: the
+/// first batch's, before the mixer sees any extension); the run's refusal of the archive raises
+/// its refusal. A streamed reading has no Seq-ids to give (`Queries::believed`).
+fn first_batch_listing(
+    subjects: &[FastaRecord],
+    queries: &x_query_stream::Queries<'_>,
+    query_input: &QueryInput,
+    mut count: Option<BatchCount>,
+    batch_size: u32,
+) -> crate::report::db_subject::ArchiveListing {
+    let first_batch: Vec<_> = if count.is_none() {
+        Vec::new()
+    } else {
+        let (end, _) = BatchCount::next_batch(
+            count.as_mut(),
+            &|record| queries.believed(record),
+            &query_input.input_lengths,
+            &query_input.skipped,
+            0,
+            batch_size,
+        );
+        (0..end)
+            .filter_map(|record| queries.believed(record))
+            .collect()
+    };
+    crate::report::db_subject::ArchiveListing::of_run(
+        subjects.iter().map(FastaRecord::believed),
+        true,
+        crate::report::db_subject::ArchiveQueries::FirstBatch(
+            first_batch.iter().map(std::ops::Deref::deref).collect(),
+        ),
+    )
+}
+
 /// Reads or slices the next batch for `run_in_pool`'s batch loop.
 #[allow(clippy::too_many_arguments)]
 fn next_loop_batch<'a>(
@@ -10345,16 +10382,6 @@ fn run_in_pool(
         mut sizes,
     } = prolog;
     let subject_metadata = source.metadata();
-    // The archive's listing of the `-subject` records, made once before the search
-    // (`db_subject::archive_listed`); the run's refusal of the archive raises its refusal.
-    let listing = match source {
-        SubjectSource::Prepared(prepared) => crate::report::db_subject::ArchiveListing::of_run(
-            prepared.records.iter().map(FastaRecord::believed),
-            outputs.writes_archive(),
-            crate::report::db_subject::ArchiveQueries::Unknown,
-        ),
-        SubjectSource::Database(_) => crate::report::db_subject::ArchiveListing::default(),
-    };
     let mut titles = database::DatabaseTitles::new();
     // What the reports show of the reported database sequences (`database::parsed_shown`), made
     // once for the run: its batches and reports take it (`ReportSubjects::parsed`).
@@ -10379,6 +10406,16 @@ fn run_in_pool(
     let subject_records = matches!(source, SubjectSource::Prepared(_));
     let xml = output_formats.contains(&BlastnOutputFormat::Xml);
     let mut query_scopes = blastn_query_scopes(&args, &queries, subject_records, &output_formats);
+    let listing = match source {
+        SubjectSource::Prepared(prepared) if outputs.writes_archive() => first_batch_listing(
+            &prepared.records,
+            &queries,
+            query_input,
+            BatchCount::of(query_scopes.as_ref()),
+            batching.batch_size,
+        ),
+        _ => crate::report::db_subject::ArchiveListing::default(),
+    };
     // The query Bioseqs that NCBI's scope finds for reported sequences (`report::query_bioseq`),
     // noted at each batch's refusal of a sequence with the id of a query of its scope (below).
     let mut query_bioseqs = crate::report::query_bioseq::FoundShown::default();

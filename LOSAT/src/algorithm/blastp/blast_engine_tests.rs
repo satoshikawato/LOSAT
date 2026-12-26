@@ -4719,15 +4719,24 @@ fn a_batchs_one_prefetch_fails_for_every_call_where_one_calls_subject_fails_it()
     assert_eq!(others(&[false]), [false]);
 }
 
-// Line RG-KB item 12i-d3: blastp's archive listing takes the handles of the input records that the
-// run's first batch reads (`QueryBatches::input_span`), those of a later batch none (NCBI's reader
-// reads one batch at a time); a run that searches no batch, and the other programs, give `Unknown`.
+// Line RG-KB item 12i-d3: the archive listing of blastp, psiblast and deltablast takes the handles
+// of the input records that the run's first batch reads (`QueryBatches::input_span`), those of a
+// later batch none (NCBI's reader reads one batch at a time); a run that searches no batch, and one
+// of a PSSM's query, give `Unknown`.
 #[test]
 fn the_archive_queries_are_the_input_records_of_the_first_batch() {
     use crate::blastinput::query_batch::QueryBatches;
     use crate::report::db_subject::ArchiveQueries;
     let records: Vec<FastaRecord> = (0..5)
-        .map(|index| FastaRecord::new(format!("q{index}"), b"", b"MKV"))
+        .map(|index| {
+            let id = crate::seqid::parse::seq_id_from_text(
+                format!("lcl|q{index}").as_bytes(),
+                crate::seqid::accguide::parse_flags::ANY_RAW,
+                &mut |_| {},
+            )
+            .expect("a Seq-id");
+            FastaRecord::new(format!("q{index}"), b"", b"MKV").believing(vec![id])
+        })
         .collect();
     let batches = |starts: Vec<(usize, usize)>, input_done: usize| QueryBatches {
         warnings: vec![Vec::new(); records.len()],
@@ -4741,27 +4750,24 @@ fn the_archive_queries_are_the_input_records_of_the_first_batch() {
         stop_set_up: None,
         xml_refusals: Vec::new(),
     };
-    let first = |app: BlastpApp, batches: &QueryBatches| match RunRecords::archive_queries(
-        app, &records, batches,
+    let first = |pssm_query: bool, batches: &QueryBatches| match RunRecords::archive_queries(
+        pssm_query, &records, batches,
     ) {
         ArchiveQueries::FirstBatch(read) => {
-            assert!(std::ptr::eq(read.as_ptr(), records.as_ptr()));
+            for (read, record) in read.iter().zip(&records) {
+                assert!(std::ptr::eq(*read, record.believed().expect("ids")));
+            }
             Some(read.len())
         }
         ArchiveQueries::Unknown => None,
     };
-    // Two batches, the first of the input records 0 to 2 (one of them not searched), and one
-    // batch that ends at the run's last searched record.
+    // Two batches, the first of the input records 0 to 2 (one of them not searched), one batch
+    // that ends at the run's last searched record, and psiblast's batches of one query.
     let two = batches(vec![(0, 0), (3, 2)], 5);
-    assert_eq!(first(BlastpApp::Blastp, &two), Some(3));
-    assert_eq!(first(BlastpApp::Blastp, &batches(vec![(0, 0)], 4)), Some(4));
-    // A run that stops in its first batch.
-    assert_eq!(first(BlastpApp::Blastp, &batches(Vec::new(), 0)), None);
-    for app in [
-        BlastpApp::Psiblast,
-        BlastpApp::Rpsblast,
-        BlastpApp::Deltablast,
-    ] {
-        assert_eq!(first(app, &two), None);
-    }
+    assert_eq!(first(false, &two), Some(3));
+    assert_eq!(first(false, &batches(vec![(0, 0)], 4)), Some(4));
+    assert_eq!(first(false, &batches(vec![(0, 0), (1, 1)], 2)), Some(1));
+    // A run that stops in its first batch, and a PSSM's query.
+    assert_eq!(first(false, &batches(Vec::new(), 0)), None);
+    assert_eq!(first(true, &two), None);
 }

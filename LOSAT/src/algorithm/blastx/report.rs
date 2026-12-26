@@ -427,6 +427,27 @@ pub(crate) fn refuse_archived_records(
     listing.check(options.app.name())
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:218, 259-261, 284
+/// The archive's listing of the `-subject` records `subjects` with the handles of the query
+/// records of the run's first reader batch `batch`, those that `-query_loc` skips among them
+/// (`db_subject::archive_listed`): made where the listing without them is refused
+/// (`ArchiveListing::refused`), once the reader gives that batch.
+pub(crate) fn first_batch_listing(
+    subjects: &[FastaRecord],
+    batch: &[FastaRecord],
+) -> crate::report::db_subject::ArchiveListing {
+    crate::report::db_subject::ArchiveListing::of_run(
+        subjects.iter().map(FastaRecord::believed),
+        true,
+        crate::report::db_subject::ArchiveQueries::FirstBatch(
+            super::input::scope_records(batch)
+                .into_iter()
+                .filter_map(|(believed, _, _)| believed)
+                .collect(),
+        ),
+    )
+}
+
 /// The records of a subject set whose ids `-parse_deflines` read, by subject index: as subjects
 /// (`db_subject::parsed_records`), with what the tabular rows show of each (`None`: shown as a
 /// record without the option).

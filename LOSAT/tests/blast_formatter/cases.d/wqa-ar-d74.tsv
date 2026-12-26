@@ -191,3 +191,8 @@ d74_lsu_0s1	-archive in/d74_lsu.asn -outfmt 0 -sorthits 1
 d74_lst_3	-archive in/d74_lst.asn -outfmt 3
 d74_lsq_3	-archive in/d74_lsq.asn -outfmt 3
 d74_lordh_3d	-archive in/d74_lordh.asn -outfmt 3 -num_descriptions 0
+# Rows d74_lbad_3d to d74_lbad_3ds1 (2026-12-26): NCBI BLAST+ 2.17.0 blast_formatter as above (two runs, identical), a list string that is no GI (gi:abc) where the report has neither a description table nor a heading (-outfmt 1 and 3, -num_descriptions 0): the alignment display reads the strings without a conversion, so NCBI writes the report (d74_lbad_3d, _1d). d74_lsub_1ds1: in/d74_lsub.asn is in/d74_lsu.asn with the list string gi:abc, one hit a query, so the sort of -sorthits compares none and converts nothing. Refused (REFUSED_ROWS): d74_lbad_3ds1, two hits, whose comparison converts the string and throws.
+d74_lbad_3d	-archive in/d74_lbad.asn -outfmt 3 -num_descriptions 0
+d74_lbad_1d	-archive in/d74_lbad.asn -outfmt 1 -num_descriptions 0
+d74_lsub_1ds1	-archive in/d74_lsub.asn -outfmt 1 -num_descriptions 0 -sorthits 1
+d74_lbad_3ds1	-archive in/d74_lbad.asn -outfmt 3 -num_descriptions 0 -sorthits 1

@@ -56,7 +56,8 @@ pub struct ParsedSubject {
     target: u32,
     /// The definition line whose title the description line of a pairwise report writes: the
     /// line of the Bioseq that its second lookup, by the display id, gives (`described_by`; the
-    /// target but where a holder's record names another, [`HitLoads::described_line`]).
+    /// target but where a holder's record names another, [`HitLoads::described_line`], or where
+    /// the hit's list chooses another, [`Self::under_hit_lists`]).
     described: u32,
     /// The record of another Bioseq whose title the description line writes, and whether that
     /// Bioseq is a protein, where its second lookup, by the display id, finds a Bioseq that LOSAT

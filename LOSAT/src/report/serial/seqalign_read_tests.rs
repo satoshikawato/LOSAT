@@ -1130,3 +1130,29 @@ fn a_seq_aligns_list_is_its_gi_scores_else_its_ext() {
     let gis = [score("gi:gi:0042", 0), score("use_this_gi", 7)].join(", ");
     assert_eq!(list(&gis), [&b"gi:42"[..], b"gi:7"]);
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:811-905
+/// `display_scores` keeps an `ext` string that is no GI, `scores` and the table's reads convert it
+/// (R-D74r10 M1; NCBI BLAST+ 2.17.0, rows d74_lbad_3d and d74_lbad_3ds1).
+#[test]
+fn only_the_displays_scores_keep_a_list_string_that_is_no_gi() {
+    let read = |string: &str| {
+        let align = value(&format!(
+            "Seq-align ::= {{ type partial, dim 2, score {{ {{ id str \"score\", value int 9 }} }}, \
+             segs denseg {{ dim 2, numseg 1, ids {{ local str \"q\", local str \"s\" }}, \
+             starts {{ 0, 0 }}, lens {{ 4 }} }}, ext {{ {{ type str \"use_this_seqid\", data {{ {{ \
+             label str \"SEQIDS\", data strs {{ \"{string}\" }} }} }} }} }} }}"
+        ));
+        let set = [V::new(named::SEQ_ALIGN, &align)];
+        let aligns = read_set(&set, false);
+        let display = aligns[0].display_scores().unwrap();
+        assert!(display.listed && display.score == 9);
+        let scores = aligns[0].scores();
+        assert!(scores.as_ref().is_ok_and(|scores| *scores == display) || scores.is_err());
+        let table = aligns[0].table_checked_scores(&mut TableValues::default());
+        (scores.is_ok(), table.is_ok())
+    };
+    assert_eq!(read("gi:abc"), (false, false));
+    assert_eq!(read("gi:42"), (true, true));
+    assert_eq!(read("seqid:A"), (true, true));
+}

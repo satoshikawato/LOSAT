@@ -582,7 +582,20 @@ impl<'a> ReadAlign<'a> {
     /// tabular formats, but a `gi:` score that is no number throws there and is refused, as is a
     /// string of the `ext`'s list that does not convert (`check_ext_gis`).
     pub(crate) fn scores(&self) -> Result<AlnScores, ReadStop> {
-        self.scores_of::<false>(&mut TableValues::default())
+        let mut scores = self.scores_of::<false>(&mut TableValues::default())?;
+        scores.listed |= self.check_ext_gis(ListReads::Scores)?;
+        Ok(scores)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:862-905
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1957-1968
+    /// [`Self::scores`] as the alignment display reads them: by the `GetAlnScores` that keeps the
+    /// strings of the `ext`'s list as they are, so one that does not convert stops nothing here
+    /// (the heading that matches the list converts them: `PlannedQuery::lists_choose_lines`).
+    pub(crate) fn display_scores(&self) -> Result<AlnScores, ReadStop> {
+        let mut scores = self.scores_of::<false>(&mut TableValues::default())?;
+        scores.listed |= self.align.member(member::seq_align::EXT.index()).is_some();
+        Ok(scores)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:862-905
@@ -701,10 +714,13 @@ impl<'a> ReadAlign<'a> {
         &self,
         table: &mut TableValues,
     ) -> Result<AlnScores, ReadStop> {
-        self.scores_of::<true>(table)
+        let mut scores = self.scores_of::<true>(table)?;
+        scores.listed |= self.check_ext_gis(ListReads::Scores)?;
+        self.check_ext_gis(ListReads::Table)?;
+        Ok(scores)
     }
 
-    /// [`Self::scores`]; with `TABLE`, the scores that `table_scores` reads too, of the own list
+    /// [`Self::scores`] without the `ext`'s list; with `TABLE`, the scores that `table_scores` reads too, of the own list
     /// and, where it has no score of a string id, of the first segment's, into `table`.
     #[inline(always)]
     fn scores_of<const TABLE: bool>(&self, table: &mut TableValues) -> Result<AlnScores, ReadStop> {
@@ -721,10 +737,6 @@ impl<'a> ReadAlign<'a> {
         if let Some(list) = self.own_scores() {
             let (has_score, own_named) = read_scores_of::<TABLE>(list, &mut scores, table)?;
             if has_score {
-                scores.listed |= self.check_ext_gis(ListReads::Scores)?;
-                if TABLE {
-                    self.check_ext_gis(ListReads::Table)?;
-                }
                 return Ok(scores);
             }
             named = own_named;
@@ -735,10 +747,6 @@ impl<'a> ReadAlign<'a> {
             } else {
                 read_scores_of::<TABLE>(list, &mut scores, table)?;
             }
-        }
-        scores.listed |= self.check_ext_gis(ListReads::Scores)?;
-        if TABLE {
-            self.check_ext_gis(ListReads::Table)?;
         }
         Ok(scores)
     }

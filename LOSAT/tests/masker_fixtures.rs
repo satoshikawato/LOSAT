@@ -2988,6 +2988,16 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "a use_this_seqid string that NCBI BLAST+ cannot convert to a GI",
     },
+    // The same string where the sort of -sorthits compares two hits: the scores that it reads
+    // convert the string, and NCBI's report ends there.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_lbad_3ds1",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "Cannot convert string 'abc' to Int8",
+        losat_err: "a use_this_seqid string that NCBI BLAST+ cannot convert to a GI",
+    },
     // A use_this_seqid list, written by hand, on a database sequence without parsed Seq-ids
     // (in/d74_lord.asn): NCBI drops its heading, whose id gnl|BL_ORD_ID|0 the list does not name.
     RefusedRow {

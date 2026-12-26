@@ -30,8 +30,10 @@
   organism report (`-outfmt 18`) show by the `use_this_seqid` list of the hit's own Seq-align, as NCBI BLAST+ 2.17.0
   does. From the archive of any `-seqidlist` search, the `-outfmt 0` heading of a sequence with several definition
   lines shows the listed ones, where LOSAT wrote all of them; a hit of several HSPs of an ungapped search shows them
-  all, as NCBI's does. A description line that such a list chooses has the id and the title of the listed line.
+  all, as NCBI's does. A description line that such a list chooses has the id and the title of the listed line (the
+  title of a query that has the listed id, as NCBI BLAST+ does).
   Archives with `use_this_gi` scores are written too, where LOSAT refused them, and `gi:N` scores choose lines, where
   LOSAT ignored them. Refused, in archives edited by hand: such a list on a sequence of a database without parsed
-  Seq-ids, a hit whose description line and heading read different lists, and a list string that is no GI, on which
-  NCBI's report throws: the last also in the tabular, XML and JSON formats, where LOSAT wrote the hit.
+  Seq-ids, a hit whose description line and heading read different lists, and a list string that is no GI where NCBI BLAST+
+  converts it to one: in the description table, a heading, the sort of `-sorthits` and `-sorthsps`, the organism report
+  and the tabular, XML and JSON formats, where LOSAT wrote the hit.

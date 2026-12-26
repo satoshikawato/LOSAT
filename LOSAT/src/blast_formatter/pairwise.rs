@@ -5029,7 +5029,7 @@ fn check_deferred(
     for q in 0..planned.len() {
         let pq = &mut planned[q];
         if !std::mem::take(&mut pq.sort_unchecked)
-            || !(pq.aligns.iter()).any(|align| matches!(align.scores(), Err(ReadStop::Stop(_))))
+            || !pq.aligns.iter().any(|align| align.scores().is_err())
         {
             continue;
         }
@@ -6625,7 +6625,7 @@ fn display_only(align: &ReadAlign<'_>, readers: ScoreReaders<'_, '_, '_>) -> boo
     };
     let pq = plan.pq;
     if plan.sorts {
-        return !(pq.sort_unchecked && matches!(align.scores(), Err(ReadStop::Stop(_))));
+        return !(pq.sort_unchecked && align.scores().is_err());
     }
     let s_idx = pq.align_s_idx[at];
     let run_first = pq.align_s_idx.partition_point(|&s| s < s_idx);
@@ -6732,6 +6732,11 @@ fn stopped_scores(
     match read {
         Ok(scores) => shown_scores(scores),
         Err(stop) if display_skips(&stop, align, readers) => Ok(UNREAD),
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:862-905
+        // The display converts no string of the `ext`'s list; another form stops it again.
+        Err(ReadStop::Unsupported(_)) if display_only(align, readers) => {
+            shown_scores(align.display_scores()?)
+        }
         Err(stop) => Err(stop),
     }
 }
@@ -7138,7 +7143,7 @@ fn std_range_stops(align: &ReadAlign<'_>) -> Result<Option<[Option<Stop>; 2]>> {
 /// `failed`'s `failures` or `unsupported` (by index, in that order) that does not convert carries
 /// its rows' ends, and the rows of its `range_failures` (by index, in that order) that do not read
 /// are marked (`SortValues::unread_rows`), as are scores that stop (`SortValues::unread_scores`; a
-/// form that LOSAT does not read as NCBI is refused). The one builder of these values for the
+/// form that LOSAT does not read as NCBI is refused where a comparator reads it: `scores_stop`). The one builder of these values for the
 /// sort, its description table and the hits that the report reads (`sorted_order`,
 /// `sorted_conversions`).
 fn sort_values(
@@ -7159,8 +7164,7 @@ fn sort_values(
     for (i, align) in aligns.iter().enumerate() {
         let (scores, unread_scores) = match align.scores() {
             Ok(scores) => (scores, false),
-            Err(ReadStop::Stop(_)) => (UNREAD_SCORES, true),
-            Err(other) => return Err(read_stop(other)),
+            Err(_) => (UNREAD_SCORES, true),
         };
         let unread_rows = unread
             .next_if(|(at, _)| *at == i)

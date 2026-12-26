@@ -1,0 +1,4 @@
+q1	Unknown	N/A	abc1	abc1	0	
+q2	Unknown	N/A	gnl|SRA|-5	SRA:-5	0	
+q2	Unknown	N/A	gnl|SRA|-5;AbC1	SRA:-5;AbC1	0	
+q2	Unknown	N/A	gnl|SRA|-5;AbC1;gnl|SRA|-5	SRA:-5;AbC1;SRA:-5	0	

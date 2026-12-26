@@ -786,7 +786,9 @@ fn described_by_others(
                 (Some(own), Described::Unsure(holders)) => {
                     if !holders.iter().all(|&other| same_title(own, other, scope)) {
                         return Err(refused(
-                            "a subject whose printed Seq-id finds another Bioseq of the request,                              where LOSAT does not know which of their titles NCBI BLAST+ writes                              in the description table",
+                            "a subject whose printed Seq-id finds another Bioseq of the request, \
+                             where LOSAT does not know which of their titles NCBI BLAST+ writes \
+                             in the description table",
                         ));
                     }
                 }

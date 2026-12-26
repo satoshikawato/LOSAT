@@ -1293,7 +1293,7 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
       );
     }
 
-    /** A source of three records in two files, 32 and 7 bytes, and its revisions, each read by the fake scanner. */
+    /** Two sources, of three records and of one, 33 and 6 bytes, and their revisions, each read by the fake scanner. */
     async function indexed(File_ = File, deps: Partial<DataServiceDeps> = {}) {
       const { data } = service(deps);
       const ids: string[] = [];

@@ -1761,6 +1761,26 @@ describe('ResultsBrowser', () => {
     expect(found('')).toHaveLength(3);
   });
 
+  it('finds queries among those with hits without reading the names of the others', async () => {
+    const { results } = setup();
+    await results.open('r1');
+    await settle();
+    const found = (queryText: string, queriesWithHitsOnly: boolean) => {
+      results.setFilters({ queryText, queriesWithHitsOnly });
+      return results.state.get().queries.map((q) => q.id);
+    };
+    expect(found('Q', false)).toEqual(['q0', 'q1']);
+    const decode = vi.spyOn(TextDecoder.prototype, 'decode');
+    try {
+      expect(found('Q', true)).toEqual(['q0']);
+      expect(found('q1', true)).toEqual([]);
+      const read = decode.mock.results.map((result) => String(result.value));
+      expect(read.filter((text) => text.includes('q1'))).toEqual([]);
+    } finally {
+      decode.mockRestore();
+    }
+  });
+
   it('opens a run on its first query with hits, its first subject and HSP, and reads the HSP as written', async () => {
     const { results } = setup();
     await results.open('r1');

@@ -1122,12 +1122,14 @@ export class ResultsBrowser {
     const records = runInputRecords(loaded.run, 'query');
     if (records.count > 0) {
       const { shownIds } = loaded.run.record;
-      const found = text === '' ? undefined : queriesWithText(records, text, shownIds);
+      // All names in one search; only the names of the queries with hits, one by one, where those alone are listed.
+      const found = text === '' || filters.queriesWithHitsOnly ? undefined : queriesWithText(records, text, shownIds);
       for (let qIdx = 0; qIdx < records.count; qIdx++) {
         const group = loaded.index.queries.get(qIdx);
         if (filters.queriesWithHitsOnly && group === undefined) continue;
         if (found !== undefined && found[qIdx] !== 1) continue;
         const id = recordName(recordId(records, qIdx), 'query', qIdx, shownIds);
+        if (found === undefined && text !== '' && !id.toLowerCase().includes(text)) continue;
         entries.push({ qIdx, id, length: records.lengths[qIdx]!, subjects: group?.subjects.length ?? 0, hsps: group?.hspCount ?? 0 });
       }
       return entries;

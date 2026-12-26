@@ -72,18 +72,6 @@ jobs:
       matrix:
         include: [{"label": "pilot", "args": "--suite pilot --reps 5"}, {"label": "check", "args": "--suite test"}, {"label": "limits", "args": "--suite limits"}, {"label": "extra", "args": "--suite extra"}, {"label": "panels", "args": "--suite panels"}, {"label": "scale0", "args": "--suite scale --shard 0 --shards 2 --reps 5"}, {"label": "scale1", "args": "--suite scale --shard 1 --shards 2 --reps 5"}, {"label": "larger", "args": "--suite large --only 0,1 --reps 2"}, {"label": "large-db", "args": "--suite large --only 2,3 --reps 0 --modes dev,auto,force"}, {"label": "large-both", "args": "--suite large --only 4,5 --reps 0 --modes dev,auto,force"}, {"label": "max-near", "args": "--suite giant --only 0 --reps 0 --modes dev,auto,force"}, {"label": "max-diverse", "args": "--suite giant --only 1 --reps 0 --modes dev,auto"}]
     name: ${{ matrix.label }}
-          path: ${{ matrix.label }}
-          retention-days: 5
-  experiments:
-    needs: build
-    runs-on: ubuntu-22.04
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      max-parallel: 8
-      matrix:
-        include: [{"label": "check", "args": "--suite test"}, {"label": "limits", "args": "--suite limits"}, {"label": "max0", "args": "--suite giant --shard 0 --shards 2 --reps 0 --modes dev,auto,off,split,force"}, {"label": "max1", "args": "--suite giant --shard 1 --shards 2 --reps 0 --modes dev,auto,off,split,force"}, {"label": "large0", "args": "--suite large --shard 0 --shards 6 --reps 2 --modes dev,auto,off,split,force"}, {"label": "large1", "args": "--suite large --shard 1 --shards 6 --reps 2 --modes dev,auto,off,split,force"}, {"label": "large2", "args": "--suite large --shard 2 --shards 6 --reps 0 --modes dev,auto,off,split,force"}, {"label": "large3", "args": "--suite large --shard 3 --shards 6 --reps 0 --modes dev,auto,off,split,force"}, {"label": "large4", "args": "--suite large --shard 4 --shards 6 --reps 0 --modes dev,auto,off,split,force"}, {"label": "large5", "args": "--suite large --shard 5 --shards 6 --reps 0 --modes dev,auto,off,split,force"}, {"label": "panels0", "args": "--suite panels --shard 0 --shards 2"}, {"label": "extra0", "args": "--suite extra --shard 0 --shards 2"}, {"label": "panels1", "args": "--suite panels --shard 1 --shards 2"}, {"label": "extra1", "args": "--suite extra --shard 1 --shards 2"}, {"label": "scale0", "args": "--suite scale --shard 0 --shards 4 --reps 5"}, {"label": "scale1", "args": "--suite scale --shard 1 --shards 4 --reps 5"}, {"label": "scale2", "args": "--suite scale --shard 2 --shards 4 --reps 5"}, {"label": "scale3", "args": "--suite scale --shard 3 --shards 4 --reps 5"}]
-    name: ${{ matrix.label }}
     steps:
       - uses: actions/checkout@v4
         with:

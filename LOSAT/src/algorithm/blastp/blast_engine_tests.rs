@@ -4654,14 +4654,19 @@ fn a_domain_sections_prefetch_is_the_batchs_with_one_round_and_none_with_rounds(
         before_prefetch: prefetch == DomainPrefetch::None,
         db_walk: None,
         prefetch,
+        db_read: None,
     };
+    assert!(reports.results_prefetched());
     reports.domain_results = Some(section(DomainPrefetch::Batch(2)));
     assert_eq!(reports.batch_seq_aligns(|| 1), 2);
+    assert!(reports.results_prefetched());
     for limit in [None, Some(1), Some(i32::MAX)] {
         assert_eq!(reports.prefetch_limit(limit), limit);
     }
     reports.domain_results = Some(section(DomainPrefetch::None));
     assert_eq!(reports.batch_seq_aligns(|| 1), 1);
+    // NCBI reads no `PRE_FETCH_SEQS_LIMIT` for it (`refuse_prefetch_environment`).
+    assert!(!reports.results_prefetched());
     for limit in [None, Some(1), Some(i32::MAX)] {
         assert_eq!(reports.prefetch_limit(limit), Some(0));
     }
@@ -4693,6 +4698,7 @@ fn a_call_whose_formats_read_no_subject_resolves_them_only_where_its_own_limit_p
         before_prefetch: true,
         db_walk: None,
         prefetch: DomainPrefetch::None,
+        db_read: None,
     });
     assert!(!resolves(reports.prefetch_limit(None)));
     assert!(!resolves(reports.prefetch_limit(Some(1))));

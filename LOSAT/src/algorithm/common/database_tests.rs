@@ -1221,6 +1221,7 @@ fn a_failed_header_read_keeps_the_posts_of_the_seq_aligns_before_it() {
             utf8: None,
             title_reads,
             prefetch_posts: Default::default(),
+            made_first_walk: None,
         })
     };
     // The reads of the batch's Seq-aligns before the first read of the failed one, then it.
@@ -1363,6 +1364,7 @@ fn a_prefetch_stop_posts_its_seq_align_reads_and_refuses_a_posting_load_before_i
             utf8: None,
             title_reads,
             prefetch_posts: Default::default(),
+            made_first_walk: None,
         })
     };
     // OID 1's title tag cannot be read: its header record posts nothing (`title_posts_at`).

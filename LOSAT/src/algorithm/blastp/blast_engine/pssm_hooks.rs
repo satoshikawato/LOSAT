@@ -368,7 +368,7 @@ pub(super) fn pssm_prelim(
     let x_dropoff = x_drop_raw_score(args.x_drop_ungapped_bits, &karlin.ungapped, 1.0);
     let x_drops = psi_gapped_x_dropoffs(args, &karlin);
     crate::core::x_drop::check_gapped_x_dropoffs(
-        args.app.name(),
+        args.program_name(),
         (args.x_drop_gapped_bits, args.x_drop_final_bits),
         x_drops,
         (args.scoring.gap_open, args.scoring.gap_extend),
@@ -446,7 +446,7 @@ pub(super) fn pssm_prelim(
                     statistics.option_space,
                     false,
                     run.gapped_params,
-                    args.app.name(),
+                    args.program_name(),
                 ) {
                     Ok(lengths) => lengths,
                     Err(overflow) => {
@@ -564,7 +564,7 @@ pub(super) fn pssm_prelim(
     };
     searched?;
     subject_space_overflow.check()?;
-    window_past.check(args.app.name())
+    window_past.check(args.program_name())
 }
 
 /// The traceback of a PSSM search: mode 0's (`pssm_search::traceback0`), or the position-based
@@ -764,7 +764,7 @@ fn pssm_redo_matrix_info(
     let Some(info) = PosMatrixInfo::new(query, freq_ratios, &sbp, factor, kbp_psi) else {
         anyhow::bail!(
             "a PSSM whose position-based scaling for {no_ka_reason} gives no Karlin-Altschul parameters (NCBI BLAST+ 2.17.0 goes on with a Lambda of -1) is not supported by LOSAT's {}",
-            args.app.name()
+            args.program_name()
         );
     };
     Ok(Some(info))

@@ -3122,6 +3122,18 @@ run (`BLAST Database error`, exit status 2), and with `PRE_FETCH_SEQS_LIMIT=0` e
 lookup that fails on a file, but that `GetLength` succeeds (`slen`, the XML2 and JSON `Hit_len`). `pdbchain/q_dual2.faa`
 (the `alt` record's letters, then the duplicated record's, those of `ids/pdup_q.faa`) with `-evalue 1e-10` and `BATCH_SIZE=1` reports the first batch before the
 second's prefetch stops; `q_dual.fna` and `q_dual2.fna` are the nucleotide queries of the same letters.
+`pdbchain/pdbdualdomok` (line PS, PS-FQB-O3, 2026-12-26; rows `db.fqb.o3.dl.domok.*`; `make_pdbchain.py`) is a DELTABLAST
+domain database of one profile, `pdb|1AB1|A` `dom ok`, 240 letters that hit no query, whose load does not throw. With
+`-db pdbdual -show_domain_hits` NCBI's scope asks the domain database's loader first, so the dual record's `Hit` is `dom ok`
+and nothing throws; without it (or with `pdbdualdom`, whose record of the id throws too) the dual record's load throws.
+`pdbchain/pdbdualu` and `pdbchain/pdbdualdomnu` (line PS, PS-FQB-O3, 2026-12-27; rows `db.fqb.o3.dl.u8.*`;
+`make_pdbchain.py`) are copies of `pdbdual` and of the domain database `pdbdualdomn` with one title stored as a UTF8String
+(`first`; `dom notkept`, the record that the domain lookup of `pdb|1AB1|A` gives and its loader does not keep): NCBI
+posts its warning (803.10) once in a run and goes on as without it.
+`pdbchain/pdbv5ids` and `pdbchain/pdbv5noids` (line PS, PS-FQB-O3, 2026-12-27; rows `db.fqb.o3.dl.v5.*`;
+`make_pdbchain.py`) are version 5 databases, the first with Seq-ids (`pdb|1AB1|A`, `gb|AB600003.1|`), the second, one
+sequence, without: searched together, the lookup of an accession fails (`DB contains no accession info.`), unless a
+domain database, asked first with `-show_domain_hits`, serves the id or throws for it; `pdbdualdomn` gives only its length.
 `pdbchain/pdbdualx` (line DBID pf9b, review 2 of item pfoff-9, M1; rows `db.pdbchain.pf9b.*`) holds `pdbdual`'s first two
 records and X, the line `pdb|1AB1|C` `other` rewritten to `pdb 1AB1` chain 65 without a chain-id, of 200 other letters;
 `pdbchain/pdbndualx` is its nucleotide database (back-translated), `q_dualx.faa` and `q_dualx.fna` the queries of X's
@@ -3935,6 +3947,18 @@ ends with the profile files' error (exit status 3) before any lookup: `tests/del
 `idlist/dt_sqffn` over `delta/deltatest` without it, whose id list's line NCBI writes once, for the domain search: the PSSM
 input's lookup, which would write it again, comes after the files. dev before the item exited 1 with the exception's text,
 before the profile files (probes in `blastdb-ids-20261021/R/ad124/inv/pig/`).
+
+`zq8.faa` (`lcl|zzq`, then `lcl|zz8`, whose domain hit is `dg2`'s `lcl|888 ^A gi|888`, taxid 9606) against `pg2` with
+`-rpsdb tests/db_search/dlz/dg2 -show_domain_hits -num_iterations 0` (one batch of both queries, each formatted with no prefetch
+before the batch's round 1): rows `db.ps15b5.dsf.tx.*` of `tests/db_search_manifest/deltablast.ps15b5.tsv`. With
+`BLASTDB=tests/seqdb/taxdb/btd_empty` NCBI crashes where it looks the taxid 9606 up in the empty `taxdb.btd`: in `lcl|zz8`'s
+domain section with `staxid` (after `lcl|zzq`'s, 186 bytes), else at round 1's prefetch of `-db`'s `gi|888` (after both
+sections, 326 bytes); LOSAT writes those sections, then refuses. The near rows run without a taxonomy database.
+
+`qz2.faa` (line PS, PS-FQB-O3, 2026-12-26): `zq.faa`'s query, then `lcl|Query_2` with the title and letters of `pg`'s record of that id.
+With `-outfmt 5`, whose scope NCBI keeps for the run, and one query per batch (rows `db.fqb.o3.dl.own.*`), the second query shows
+`pg`'s record where the domain database has no sequence of the id (`dm2`), and `wdom2`'s `lcl|Query_2` (`dom q2`, other letters)
+where `wdom2` is the domain database, as its loader is asked first; LOSAT refuses the latter by name.
 
 ## `x7s7/`: `-subject` records whose ids NCBI takes for one sequence (line DBID item S7)
 

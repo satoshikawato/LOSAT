@@ -71,6 +71,8 @@ mod db_tool_own_output_failures;
 mod db_unreadable_files;
 #[path = "../default_bundle.rs"]
 mod default_bundle;
+#[path = "../deltablast_round_failure_sections.rs"]
+mod deltablast_round_failure_sections;
 #[path = "../entry_names.rs"]
 mod entry_names;
 #[path = "../exit_reports.rs"]

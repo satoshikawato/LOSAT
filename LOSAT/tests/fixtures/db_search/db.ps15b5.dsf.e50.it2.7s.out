@@ -1,0 +1,26 @@
+# DELTABLAST 2.17.0+
+# Query: mix2_u qp1 of ids/noacc_v5 (no accession table)
+# Database: tests/db_search/multidb/ldl tests/db_search/multidb/ldp
+# 0 hits found
+# DELTABLAST 2.17.0+
+# Iteration: 1
+# Query: mix2_u qp1 of ids/noacc_v5 (no accession table)
+# Database: tests/db_search/multidb/ldl tests/db_search/multidb/ldp
+# Fields: query id, subject id, subject length, evalue
+# 2 hits found
+mix2_u	loadord	140	3.01e-101
+mix2_u	loadord	140	3.01e-101
+# DELTABLAST 2.17.0+
+# Iteration: 2
+# Query: mix2_u qp1 of ids/noacc_v5 (no accession table)
+# Database: tests/db_search/multidb/ldl tests/db_search/multidb/ldp
+# Fields: query id, subject id, subject length, evalue
+# 2 hits found
+mix2_u	loadord	140	3.01e-101
+mix2_u	loadord	140	3.01e-101
+
+Search has CONVERGED!
+# DELTABLAST 2.17.0+
+# Query: P69905.2 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Homo sapiens] >P69906.2 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Pan paniscus] >P69907.2 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Pan troglodytes]
+# Database: tests/db_search/multidb/ldl tests/db_search/multidb/ldp
+# 0 hits found

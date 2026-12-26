@@ -3699,6 +3699,117 @@ impl ListedTitles<'_> {
         })
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-424
+    /// deltablast's `-show_domain_hits` where `-rpsdb` is not `-db`: what the scope's load of the
+    /// Seq-align id of each subject whose load from `-db` throws
+    /// (`ParsedSubject::load_throws_by_id`) does, NCBI's scope asking the domain database's
+    /// loader first. Where that loader serves a sequence, `-db`'s load is never made and nothing
+    /// throws (`ParsedSubject::loaded_by_domain`); where that loader's own lookup or load throws,
+    /// the scope asks no other, and its throw is the subject's
+    /// (`ParsedSubject::thrown_by_domain`, where it is not the same one as `-db`'s); else
+    /// `-db`'s throw stays, and where the domain database's lookup gives a sequence that its
+    /// loader does not serve, the length read by the id succeeds
+    /// (`ParsedSubject::length_by_domain`). Made once, where the titles are read, so that the
+    /// batch's prefetch (`prefetch_stop`), the reports' loads (`HitLoads`) and the find
+    /// of a later batch's query (`query_bioseq::check`) all read the one answer; it is asked as
+    /// if the run had posted NCBI's warning of a UTF8String header, on which the answer does not
+    /// depend, so that it stays the one that `domain_shown` gets after the post (a post that is
+    /// still due there or at the prefetch's stop is refused: `loader_shown`,
+    /// `refuse_unposted_stop`). A lookup whose files do not open, a header that cannot be read
+    /// and a find that LOSAT cannot tell throw nothing here, so that `domain_shown` refuses them.
+    pub(super) fn note_domain_loads(&mut self, domain: &BlastpDatabase) {
+        use crate::report::db_subject::{FoundInstead, LookupFailure};
+        use shared::LoaderOid;
+        let db = domain.seqdb();
+        let mut lookup = None;
+        for subject in self.parsed.iter_mut().flatten() {
+            if !subject.load_throws_by_id() {
+                continue;
+            }
+            let Ok(lookup) = lookup.get_or_insert_with(|| db.seqid_lookup()) else {
+                *subject = Arc::new(subject.loaded_by_domain());
+                continue;
+            };
+            let answer = {
+                let loader_id = subject.loader_id();
+                let id = subject.alignment_id();
+                match shared::loader_oid(db, lookup, id, &loader_id, true) {
+                    Ok(LoaderOid::NotFound) => continue,
+                    Ok(LoaderOid::NotKept) => subject.length_by_domain(),
+                    Ok(LoaderOid::LookupFails(error)) => {
+                        let found = match lookup.throws_on_id(id) {
+                            Some(exception) => FoundInstead::ThrowsOnId(exception),
+                            None => FoundInstead::Failed(LookupFailure::of_error(&error)),
+                        };
+                        if subject.found() == Some(&found) {
+                            continue;
+                        }
+                        subject.thrown_by_domain(Some(found))
+                    }
+                    Ok(LoaderOid::Kept(kept)) => {
+                        match kept.header.into_bioseq(db, kept.ordinal, &loader_id) {
+                            Ok((_, read)) if read.throws => {
+                                if subject.bioseq_load_throws() {
+                                    continue;
+                                }
+                                subject.thrown_by_domain(None)
+                            }
+                            Ok((_, read)) if read.sure().is_some_and(|read| !read.bioseq) => {
+                                subject.length_by_domain()
+                            }
+                            Ok(_) | Err(_) => subject.loaded_by_domain(),
+                        }
+                    }
+                    Ok(LoaderOid::LookupUtf8(_) | LoaderOid::HeaderUtf8(_)) | Err(_) => {
+                        subject.loaded_by_domain()
+                    }
+                }
+            };
+            *subject = Arc::new(answer);
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:397-414
+    /// LOSAT's refusal where the prefetch of a batch of the subjects of ranks `ranks` stops the
+    /// run (`prefetch_stop`) and the domain database's loader (`-show_domain_hits`), which NCBI's
+    /// scope asks first, reads a header that holds a UTF8String for one of them while the run has
+    /// not posted NCBI's warning of it: NCBI posts it there, before its error, and LOSAT models
+    /// no post of that loader (`loader_shown` refuses the same where the batch goes on).
+    pub(super) fn refuse_unposted_stop(
+        &self,
+        ranks: impl IntoIterator<Item = usize>,
+        (domain, main): (&BlastpDatabase, &BlastpDatabase),
+    ) -> Result<()> {
+        use shared::LoaderOid;
+        let db = domain.seqdb();
+        if db.utf8_posted() || main.seqdb().utf8_posted() {
+            return Ok(());
+        }
+        let Ok(lookup) = db.seqid_lookup() else {
+            return Ok(());
+        };
+        for rank in ranks {
+            let Some(subject) = self.parsed_subject(rank) else {
+                continue;
+            };
+            let id = subject.alignment_id();
+            if let Ok(LoaderOid::LookupUtf8(_) | LoaderOid::HeaderUtf8(_)) =
+                shared::loader_oid(db, &lookup, id, &subject.loader_id(), false)
+            {
+                return Err(shared::parsed_refusal(
+                    self.oid(rank),
+                    "has a Seq-align id for which the domain database (-rpsdb) reads a header \
+                     that holds a UTF8String, whose warning NCBI BLAST+ posts before its prefetch \
+                     stops with a BLAST Database error (deltablast -show_domain_hits)",
+                    self.program,
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// `domain_shown`'s subjects without its asks of the run's `LoaderAnswers`, for the batch's
     /// prefetch pass (`blast_engine::call_share`), which leaves the subjects of a later call of
     /// the batch that the domain loader serves out of `-db`'s pass before that call's report asks

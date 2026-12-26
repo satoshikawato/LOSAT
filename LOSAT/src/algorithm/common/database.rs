@@ -2256,6 +2256,7 @@ fn header_read_error(
             utf8: utf8.cloned(),
             title_reads: read.into_iter().collect(),
             prefetch_posts: Default::default(),
+            made_first_walk: None,
         })
     } else {
         database_error(error, program)
@@ -13501,7 +13502,7 @@ pub(crate) fn ordinal_seqid(db: &SeqDb, ordinal: u32) -> crate::seqid::ParsedSeq
 }
 
 /// The Seq-id `gnl|BL_ORD_ID|n`.
-fn bl_ord_id(n: u32) -> crate::seqid::ParsedSeqId {
+pub(crate) fn bl_ord_id(n: u32) -> crate::seqid::ParsedSeqId {
     crate::seqid::ParsedSeqId::General(crate::seqid::model::Dbtag {
         db: b"BL_ORD_ID".to_vec(),
         tag: crate::seqid::model::ObjectId::Id(n as i32),
@@ -14760,6 +14761,7 @@ fn prefetch_stop(
         utf8: None,
         title_reads: Vec::new(),
         prefetch_posts: Default::default(),
+        made_first_walk: None,
     })
 }
 

@@ -3626,6 +3626,105 @@ fn the_domain_loaders_take_the_answers_of_the_one_x_get_oid_front_end() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+/// deltablast's `-show_domain_hits`: the load of `pdbdual`'s `pdb|1AB1|A` from `-db` throws. Where
+/// the domain database's loader serves a record of that id (`pdbdualnorm`), the scope never makes
+/// that load: neither the prefetch's stop nor a held report's `Hit` nor a later query's find sees a
+/// throw (`ListedTitles::note_domain_loads`). Where the domain database's own load of the id throws
+/// (`pdbdualdom`), or it does not serve the id (`pdbdualdomn`), the throw stays. So does the throw of
+/// an id that no database can look up, and a lookup of `-db` that fails on a file keeps its throw but
+/// takes the length that the domain database's lookup gives (`ParsedSubject::throw_keeps_length`).
+#[test]
+fn a_sequence_that_the_domain_database_serves_does_not_throw() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/pdbchain");
+    let open = |name: &str| {
+        let path = dir.join(name).to_str().unwrap().to_owned();
+        BlastpDatabase::open(&path, &ApplicationSettings::default(), "DELTABLAST")
+            .unwrap_or_else(|error| panic!("{name}: {error:#}"))
+    };
+    let main = open("pdbdual");
+    let mut hits = BlastpHitList::new(10);
+    for oid in [0, 1] {
+        hits.update(BlastpHspList {
+            oid,
+            query_index: 0,
+            hsps: vec![test_hsp(0, 60)],
+            best_evalue: 1e-5,
+        });
+    }
+    let mut hit_lists = vec![Some(hits)];
+    let listed = ListedSubjects::read(&main, &mut hit_lists, &mut []).unwrap();
+    // How many of the subjects throw, at the prefetch, by the lookup and as a held report's `Hit`.
+    let throws = |domain: Option<&str>| {
+        let mut titles = listed.read_titles(&main, &hit_lists, &[0]).unwrap();
+        if let Some(domain) = domain {
+            titles.note_domain_loads(&open(domain));
+        }
+        let parsed = || titles.parsed.iter().flatten();
+        let held = (0..titles.parsed.len())
+            .filter_map(|rank| titles.held_hit(rank, &HitLoads::default()).subject)
+            .filter(|subject| subject.lookup_throws().is_some())
+            .count();
+        (
+            parsed().filter(|it| it.prefetch_stops().is_some()).count(),
+            parsed().filter(|it| it.lookup_throws().is_some()).count(),
+            held,
+        )
+    };
+    assert_eq!(throws(None), (1, 1, 1));
+    assert_eq!(throws(Some("pdbdualnorm")), (0, 0, 0));
+    for domain in ["pdbdualdom", "pdbdualdomn"] {
+        assert_eq!(throws(Some(domain)), (1, 1, 1), "{domain}");
+    }
+    // The first subject of one database's hit, after the domain database's answer.
+    let subject = |main: &str, oid: u32, domain: Option<&str>| {
+        let main = open(main);
+        let mut hits = BlastpHitList::new(10);
+        hits.update(BlastpHspList {
+            oid,
+            query_index: 0,
+            hsps: vec![test_hsp(0, 60)],
+            best_evalue: 1e-5,
+        });
+        let mut hit_lists = vec![Some(hits)];
+        let listed = ListedSubjects::read(&main, &mut hit_lists, &mut []).unwrap();
+        let mut titles = listed.read_titles(&main, &hit_lists, &[0]).unwrap();
+        if let Some(domain) = domain {
+            titles.note_domain_loads(&open(domain));
+        }
+        let subject = titles.parsed.iter().flatten().next().cloned();
+        subject.expect("a sequence with parsed Seq-ids")
+    };
+    // `pdbtagdual`'s text tag, whose lookup throws on the id in any database: the throw stays, so
+    // that the prefetch fails at it and does not stop at a later sequence.
+    for domain in [None, Some("pdbdualdomn"), Some("pdbdualdomok")] {
+        let tag = subject("pdbtagdual", 1, domain);
+        assert!(tag.prefetch_fails(), "{domain:?}");
+        assert!(tag.lookup_throws().is_some(), "{domain:?}");
+        assert!(!tag.throw_keeps_length(), "{domain:?}");
+    }
+    // `pdb|1AB1|A` of a version 5 database beside one without ids: `-db`'s lookup fails on a file.
+    // Where the domain database's lookup gives a sequence that its loader does not serve
+    // (`pdbdualdomn`), the throw stays and the length is read; where the domain database's own
+    // load throws (`pdbdualdom`), that is the throw.
+    let pair = format!("pdbv5ids {}", dir.join("pdbv5noids").display());
+    for (domain, message, length) in [
+        (None, "DB contains no accession info.", false),
+        (Some("pdbdualdomn"), "DB contains no accession info.", true),
+        (Some("pdbdualdom"), crate::seqdb::NO_TARGET_IN_HEADERS, true),
+    ] {
+        let failed = subject(&pair, 0, domain);
+        assert_eq!(
+            failed.prefetch_stops(),
+            Some(message.as_bytes()),
+            "{domain:?}"
+        );
+        assert_eq!(failed.throw_keeps_length(), length, "{domain:?}");
+    }
+    let served = subject(&pair, 0, Some("pdbdualnorm"));
+    assert!(served.lookup_throws().is_none() && !served.throw_keeps_length());
+}
+
 #[test]
 fn a_domain_section_whose_carried_hit_throws_first_is_refused_by_the_program_named() {
     // deltablast's domain section (`others_made`: its report's `-db` `Hit`s were made before

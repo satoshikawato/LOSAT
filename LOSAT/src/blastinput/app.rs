@@ -175,6 +175,10 @@ pub(crate) struct ErrorAfterBatchReports {
     /// reports, `run_call`; line RG item X7-1r), written after the posts of `title_reads`;
     /// empty elsewhere.
     pub(crate) prefetch_posts: crate::report::diag_log::Posts,
+    /// deltablast's walk of `-db` that the failing call made before it failed, where it makes the
+    /// report that a domain section formatted before the failure made
+    /// (`blastp::MadeFirstWalk`, `with_made_first_walk`); `None` elsewhere.
+    pub(crate) made_first_walk: Option<crate::algorithm::blastp::MadeFirstWalk>,
 }
 
 impl ErrorAfterBatchReports {
@@ -187,6 +191,7 @@ impl ErrorAfterBatchReports {
             utf8: None,
             title_reads: Vec::new(),
             prefetch_posts: Default::default(),
+            made_first_walk: None,
         }
     }
 
@@ -199,6 +204,7 @@ impl ErrorAfterBatchReports {
             utf8: None,
             title_reads: Vec::new(),
             prefetch_posts: Default::default(),
+            made_first_walk: None,
         }
     }
 
@@ -300,6 +306,26 @@ impl ErrorAfterBatchReports {
                 {
                     failure.prefetch_posts = posts.remove(at).1;
                 }
+                anyhow::Error::new(failure)
+            }
+            Err(error) => error,
+        }
+    }
+
+    /// `error` with deltablast's walk `walk` of `-db` that its call made before it failed
+    /// (`made_first_walk`), where it is an `ErrorAfterBatchReports` and the call made one.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn with_made_first_walk(
+        error: anyhow::Error,
+        walk: Option<crate::algorithm::blastp::MadeFirstWalk>,
+    ) -> anyhow::Error {
+        let Some(walk) = walk else {
+            return error;
+        };
+        match error.downcast::<ErrorAfterBatchReports>() {
+            Ok(mut failure) => {
+                failure.made_first_walk = Some(walk);
                 anyhow::Error::new(failure)
             }
             Err(error) => error,

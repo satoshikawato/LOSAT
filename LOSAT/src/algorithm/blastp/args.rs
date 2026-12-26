@@ -880,8 +880,11 @@ pub struct ResolvedBlastpArgs {
 }
 
 impl ResolvedBlastpArgs {
-    /// Program name for LOSAT's refusal messages: `"DELTABLAST"` during `deltablast`'s domain
-    /// search (`RpsSearch::domain_search`), otherwise `self.app.name()`.
+    /// Program name for LOSAT's refusal messages, the program the user ran: `"DELTABLAST"` in
+    /// `deltablast`'s domain search (`RpsSearch::domain_search`, an rpsblast call) and in the
+    /// domain sections of `-show_domain_hits`, which report its arguments
+    /// (`DeltaRun::domain_reports`), otherwise `self.app.name()`. A call's refusals take their
+    /// word from here.
     pub(crate) fn program_name(&self) -> &'static str {
         self.rps_search
             .as_deref()

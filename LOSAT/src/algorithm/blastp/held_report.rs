@@ -308,6 +308,27 @@ impl HeldCarries {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-417,489-491
+/// The walk of `-db` that a call made before it failed, where its walk makes the report that a
+/// domain section's arrival made before the call's prefetch (`HeldCarry::made_first`): its made
+/// reports and their records (`HitLoads::made`, `ReportedPrefetch::made_records`). With rounds
+/// NCBI formats a batch's domain sections before the batch's round 1 is prefetched, so the
+/// failure of that prefetch, or of a step after it, comes after them; it carries the walk
+/// (`ErrorAfterBatchReports::made_first_walk`) to the section that makes the report
+/// (`psi_round::section_db_walk`).
+pub(crate) struct MadeFirstWalk {
+    pub(crate) made: Vec<HeldMade>,
+    pub(crate) records: Vec<MadeRecord>,
+}
+
+impl std::fmt::Debug for MadeFirstWalk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MadeFirstWalk")
+            .field("made", &self.made)
+            .finish_non_exhaustive()
+    }
+}
+
 /// The record that a held report's `Hit` writes where NCBI makes the report: the subject's own,
 /// a holder's, another sequence whose Bioseq the `Hit`'s load gave and whose record LOSAT
 /// writes (`ShownInstead::written`: the holder and its line), or that of the query that the

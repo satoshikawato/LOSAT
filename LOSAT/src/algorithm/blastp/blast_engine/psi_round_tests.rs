@@ -284,13 +284,97 @@ fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
         dropped: None,
         next: None,
     };
-    let reports = section.reports(&batches, &[], scope_records, None);
+    let reports = section.reports(&batches, &[], scope_records, (None, None));
     assert!(reports.psi_round.is_none());
     assert!(reports.xml2_carries.is_some());
     assert_eq!(
         reports.held_of(),
         crate::algorithm::blastp::held_report::HeldOf::Domain
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-417,489-491 (cited at
+// `phase_error`).
+// Line PS (deltablast -show_domain_hits -num_iterations 2 of two queries, the second's `-db`
+// prefetch failing with `DB contains no accession info.`; NCBI BLAST+ 2.17.0 writes the second's
+// domain section, whose arrival makes the first query's held XML2 and JSON report, before it
+// fails): the walk of `-db` that the failed call made before it failed is the one that its query's
+// section makes that report with (`failed_db_walk`, `section_db_walk`); a section of another
+// query takes none, nor does a failure whose call made none or one of another kind.
+#[test]
+fn a_domain_section_takes_the_walk_of_its_query_s_failed_call() {
+    use crate::algorithm::blastp::held_report::{HeldCarries, MadeFirstWalk};
+    use crate::report::db_subject::HeldMade;
+    let carries = HeldCarries::default();
+    let record_hits = super::super::RunRecords::default();
+    let section = |query: usize| DomainCall {
+        query,
+        ordinal: query,
+        formatted: 0,
+        query_input: seq_range::QueryInput::default(),
+        subject_placements: seq_range::Placements::default(),
+        lists: &[],
+        gapped_k: None,
+        xml2_carries: &carries,
+        scope_next: None,
+        record_hits: &record_hits,
+        apart: &[],
+        followed: false,
+        before_prefetch: true,
+        prefetch: super::super::DomainPrefetch::Batch(0),
+        batch_others: super::super::BatchOthers::default(),
+    };
+    let made = HeldMade {
+        at: 0,
+        hits: Vec::new(),
+        answers: Vec::new(),
+        thrown: None,
+        exception: None,
+        made_first: true,
+    };
+    let failed = |walk: Option<MadeFirstWalk>| {
+        ErrorAfterBatchReports::with_made_first_walk(
+            ErrorAfterBatchReports::of_batch(1, anyhow::anyhow!("stop")).into(),
+            walk,
+        )
+    };
+    let error = failed(Some(MadeFirstWalk {
+        made: vec![made.clone()],
+        records: Vec::new(),
+    }));
+    let walk = failed_db_walk(&error, 1);
+    let (walk_made, walk_records) = section_db_walk(&section(1), walk).expect("its query's walk");
+    assert_eq!(walk_made, std::slice::from_ref(&made));
+    assert!(walk_records.is_empty());
+    assert!(section_db_walk(&section(0), walk).is_none());
+    assert!(failed_db_walk(&failed(None), 1).is_none());
+    assert!(failed_db_walk(&anyhow::anyhow!("stop"), 1).is_none());
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-417,490-504 (cited at
+// `fails_after_sections`).
+// Line PS (deltablast -show_domain_hits with rounds; NCBI BLAST+ 2.17.0 writes the batch's domain
+// sections, then stops at round 1's prefetch with its own error: exit status 255 where
+// `PRE_FETCH_SEQS_LIMIT=abc`, exit status 2 where a load fails, as in this test's
+// `DB contains no accession info.`): NCBI's own error of a batch's round 1, alone or as a failure
+// after the batch's reports, and LOSAT's refusal made after the batch's reports follow the
+// batch's domain sections; LOSAT's other refusals are returned without the sections.
+#[test]
+fn ncbi_s_own_error_of_round_one_follows_the_domain_sections() {
+    let native = || crate::cli::NativeError {
+        exit: 2,
+        message: b"BLAST Database error: DB contains no accession info.\n".to_vec(),
+    };
+    assert!(fails_after_sections(&native().into()));
+    assert!(fails_after_sections(
+        &ErrorAfterBatchReports::of_batch(1, native().into()).into()
+    ));
+    assert!(fails_after_sections(
+        &ErrorAfterBatchReports::of_batch(1, anyhow::anyhow!("a refusal")).into()
+    ));
+    assert!(!fails_after_sections(&anyhow::anyhow!(
+        "this is not supported by LOSAT's deltablast"
+    )));
 }
 
 // Line PS, PS15b-7 (deltablast -show_domain_hits -num_iterations 0 with batches of several

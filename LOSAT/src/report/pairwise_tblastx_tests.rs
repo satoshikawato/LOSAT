@@ -536,6 +536,7 @@ fn html_description_rows_are_ncbis() {
                 crate::report::db_subject::AfterThrow::SkipsAlignment { html: true },
             )),
             &crate::report::db_subject::HitLoads::default(),
+            0,
             None,
         )
         .unwrap();
@@ -600,6 +601,7 @@ fn description_table_shows_the_linked_set_column() {
         ),
         None,
         &crate::report::db_subject::HitLoads::default(),
+        0,
         None,
     )
     .unwrap();
@@ -673,6 +675,7 @@ fn sorthits_adds_the_total_cover_and_identity_columns() {
         ),
         None,
         &crate::report::db_subject::HitLoads::default(),
+        0,
         None,
     )
     .unwrap();
@@ -728,6 +731,7 @@ fn sorthits_adds_the_total_cover_and_identity_columns() {
         ),
         None,
         &crate::report::db_subject::HitLoads::default(),
+        0,
         None,
     )
     .unwrap();
@@ -778,6 +782,7 @@ fn sorthits_adds_the_total_cover_and_identity_columns() {
         ),
         None,
         &crate::report::db_subject::HitLoads::default(),
+        0,
         None,
     )
     .unwrap();
@@ -833,6 +838,7 @@ fn sorthits_refuses_a_last_total_wider_than_its_column() {
             ),
             None,
             &crate::report::db_subject::HitLoads::default(),
+            0,
             None,
         )
         .map(|()| out)
@@ -899,6 +905,7 @@ fn sorthits_refuses_a_given_cover_or_identity_wider_than_its_column() {
             ),
             None,
             &crate::report::db_subject::HitLoads::default(),
+            0,
             None,
         )
         .map(|()| String::from_utf8(out).unwrap())
@@ -1032,6 +1039,7 @@ fn sorthits_widens_the_identity_column_and_refuses_an_identity_outside_int() {
             ),
             None,
             &crate::report::db_subject::HitLoads::default(),
+            0,
             None,
         )
         .map(|()| String::from_utf8(out).unwrap())
@@ -1455,6 +1463,7 @@ fn a_title_of_unknown_encoding_is_unknown_and_its_alignments_are_skipped() {
         ),
         None,
         &crate::report::db_subject::HitLoads::default(),
+        0,
         None,
     )
     .unwrap();
@@ -1572,6 +1581,7 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
         ),
         None,
         &loads,
+        0,
         None,
     )
     .unwrap();
@@ -1615,6 +1625,7 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
         ),
         Some((&report, AfterThrow::SkipsAlignment { html: true })),
         &loads,
+        0,
         None,
     )
     .unwrap_err();
@@ -1651,6 +1662,137 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
         b"Sequence with id NM_100001 no longer exists in database...alignment skipped\n\
           Sequence with id NM_100001 no longer exists in database...alignment skipped\n"
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513-515
+// A subject that one query's load throws at (prefetch off) and the scope of another query's batch
+// finds as that query (psiblast reads one query per batch) is described and aligned in that
+// query's report as NCBI's scope gives it, the found query's: not `Unknown`, and its `-html` row
+// does not end the run (`HitLoads::thrown_in`, `HitLoads::describes_thrown_in`), whatever the
+// order of the two reports.
+#[test]
+fn a_subject_found_as_its_reports_query_is_described_where_another_reports_load_throws() {
+    use crate::report::db_subject::{
+        AfterThrow, CallReads, FoundInstead, HitLoads, LookupFailure, PairwiseReads, ParsedSubject,
+        ReportKeys, ReportRead, RunThrow,
+    };
+    let subject = |accession: &[u8], throws: bool| {
+        let subject = ParsedSubject::new(crate::seqid::DeflineSet {
+            deflines: vec![crate::seqid::BlastDefline {
+                title: Some(b"ntitle".to_vec()),
+                ids: vec![crate::seqid::ParsedSeqId::Other(
+                    crate::seqid::model::TextseqId {
+                        accession: Some(accession.to_vec()),
+                        version: Some(1),
+                        ..Default::default()
+                    },
+                )],
+                ..Default::default()
+            }],
+            utf8: false,
+        })
+        .unwrap();
+        Some(Arc::new(if throws {
+            subject.found_instead(Some(FoundInstead::Failed(LookupFailure::ncbi(
+                crate::seqdb::tax_files::NO_ACCESSION_INFO,
+            ))))
+        } else {
+            subject
+        }))
+    };
+    // 0 loads, 1 throws where a report loads it.
+    let parsed = vec![subject(b"NM_100000", false), subject(b"NM_100001", true)];
+    let first = tblastx_hit(1);
+    let mut second = tblastx_hit(1);
+    second.hit.s_idx = 1;
+    let hits: std::collections::HashMap<u32, Vec<&PairwiseHit>> =
+        [(0, vec![&first]), (1, vec![&second])]
+            .into_iter()
+            .collect();
+    let titles: std::collections::HashMap<u32, Vec<u8>> =
+        [(0, b"ntitle".to_vec()), (1, b"ntitle".to_vec())]
+            .into_iter()
+            .collect();
+    let registry = crate::report::formatter_registry::InitConfig::of(Some("blastn"), None).unwrap();
+    let links = Arc::new(crate::report::html_ids::HtmlLinks {
+        registry,
+        db_name: Vec::new(),
+        nucleotide: true,
+        ncbirc: Default::default(),
+    });
+    let report = crate::report::html_ids::HtmlReport::new(&links, []);
+    // The table of the report of `query`, plain or with `-html`.
+    let table = |loads: &HitLoads, query: usize, html: bool| {
+        let mut out = Vec::new();
+        let written = write_blastn_description_table(
+            &mut out,
+            &[0, 1],
+            true,
+            &hits,
+            GivenRows::none(),
+            &titles,
+            &parsed,
+            &[],
+            false,
+            false,
+            None,
+            &mut crate::report::query_warnings::ReportHooks::new(
+                &mut crate::report::query_warnings::no_places,
+                false,
+            ),
+            html.then_some((&report, AfterThrow::SkipsAlignment { html: true })),
+            loads,
+            query,
+            None,
+        );
+        (written.is_ok(), String::from_utf8(out).unwrap())
+    };
+    for found in [0, 1] {
+        // Two queries' reports, each of its own batch, read one by one; the scope of the batch of
+        // report `found` finds subject 1 as its query, the other report's load throws.
+        let reads = || {
+            ReportKeys::Pairwise(PairwiseReads {
+                hits: vec![vec![0], vec![1]],
+                described: vec![0, 1],
+                aligned: 2,
+            })
+        };
+        let read = |batch| ReportRead {
+            one_by_one: true,
+            batch: Some(batch),
+            prefetch_fails: false,
+        };
+        let call = CallReads {
+            found: [(found, 1)].into_iter().collect(),
+            ..CallReads::default()
+        };
+        let loads = HitLoads::of_call(
+            crate::report::db_subject::LoadsBefore::none(),
+            Some(RunThrow::every_row(AfterThrow::SkipsAlignment {
+                html: false,
+            })),
+            vec![(read(0), reads()), (read(1), reads())],
+            |key| parsed[key].as_deref(),
+            |_, _| 0,
+            (&call, crate::report::db_subject::NO_HOLDER_LINES),
+        );
+        let other = 1 - found;
+        assert!(loads.thrown(1).is_some(), "found {found}");
+        assert!(loads.thrown_in(found, 1).is_none() && loads.thrown_in(other, 1).is_some());
+        assert!(!loads.describes_thrown_in(found, 1) && loads.describes_thrown_in(other, 1));
+        // The heading and the end of the alignments (`QuerySections::thrown`).
+        assert!(thrown_load(&loads, &parsed, found, 1).is_none());
+        assert!(thrown_load(&loads, &parsed, other, 1).is_some());
+        let (_, plain) = table(&loads, found, false);
+        assert!(plain.contains("\nNM_100001.1 ntitle "), "{plain:?}");
+        assert!(!plain.contains("Unknown"), "{plain:?}");
+        let (_, plain) = table(&loads, other, false);
+        assert!(plain.contains("\nNM_100001.1 Unknown "), "{plain:?}");
+        // With `-html` the other report's row ends the run there; the found query's does not.
+        assert!(table(&loads, found, true).0);
+        assert!(!table(&loads, other, true).0);
+    }
 }
 
 /// A BLASTP pairwise report written a window of queries at a time (the rows of a caller that

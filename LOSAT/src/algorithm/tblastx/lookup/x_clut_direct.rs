@@ -5784,10 +5784,10 @@ struct XBxReturns {
 /// header, idle bound `x_pool_idle_bytes`): a run takes its arena from here and gives it back
 /// when it is dropped, after the fill (where the hits are made anew, one that this bound would free
 /// then returns its pages during the fill instead, `x_bx_pay`), so that a build maps, touches and
-/// unmaps no arena an earlier build left. Each mapped once per build (a run per thread, all threads on one table at K = 1),
-/// they cost BLASTX-fast of 800 cDNAs x 8 yeast proteins at 32 threads 1.46 s against 0.86 s with
-/// glibc's arenas reused (node 1, 2026-12-01): each map and unmap waits for every thread's page
-/// faults and stops them (sys 2.73 s against 1.89).
+/// unmaps no arena an earlier build left. Each mapped once per build (a run per thread, all threads
+/// on one table at K = 1), they cost BLASTX-fast of 800 cDNAs x 8 yeast proteins at 32 threads
+/// 1.46 s against 0.86 s with glibc's arenas reused (node 1, 2026-12-01): each map and unmap waits
+/// for every thread's page faults and stops them (sys 2.73 s against 1.89).
 static X_BX_ARENAS: Mutex<crate::utils::x_mapped::XIdle<XBxArena>> =
     Mutex::new(crate::utils::x_mapped::XIdle::new());
 
@@ -6254,11 +6254,11 @@ fn x_bx_run(units: &[u8], state: u8, from: &mut usize, block: usize) -> std::ops
 
 // No NCBI counterpart: memory only (`X_BX_GROUPS`).
 /// Before pass 2 of a build whose hits are made anew: the arenas that `X_BX_ARENAS` would free when
-/// they are given back after it return their pages while it fills the hits, and the idle ones that
-/// those gives would free are freed now, so that the build's peak holds neither. The pool's own
-/// rule decides, on the gives in their order (`XBucketChunks`' drop, in task order), so that the
-/// arenas it lends the next build are those it would keep anyway. Another build's give or take in
-/// between can change what the pool keeps: memory only.
+/// they are given back after it return their pages while it fills the hits, so that the build's
+/// peak is not all the chunks and all the hits; the idle ones that those gives would free are freed
+/// now, before it. The pool's own rule decides, on the gives in their order (`XBucketChunks`' drop,
+/// in task order), so that the arenas it lends the next build are those it would keep anyway.
+/// Another build's give or take in between can change what the pool keeps: memory only.
 fn x_bx_pay(workers: &mut [Option<XBxWorker>]) {
     let mut stores: Vec<&mut XBxChunkStore> = workers
         .iter_mut()

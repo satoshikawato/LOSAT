@@ -8452,16 +8452,17 @@ Scheduling (each value computed by one thread with the original function; order 
   keeps `i32` ones and their own pool, `Wide`), and its bucket fill keeps no record: each append goes as it is made to
   64-entry chunks of its bucket, cut from one arena that is mapped as the record was, so a build's page faults are
   the record's (`x_bx_buckets_on`, `XBucketChunks`). A build holds the arena and the `u16` hits (6 bytes an append;
-  the record and the `i32` hits held 8) and a table half its hits. On 64-bit Linux with glibc a part's chunks are cut
-  separately for 16 groups of consecutive buckets (`X_BX_GROUPS`), from slabs of 32 MiB, kept between builds within
-  `LOSAT_X_POOLIDLE`; where the hits are made anew, an arena past that bound goes back to the system group by group
-  while the hits fill (`x_bx_pay`), and the build then holds less than both. Peak `RssAnon` at 16 threads, dev d955d8dfe ->
+  the record and the `i32` hits held 8) and a table half its hits. Peak `RssAnon` at 16 threads, dev d955d8dfe ->
   5e0915ae9 (NCBI): Trinity x four_human_proteins 61.3 -> 51.3 (37.0), dmel200 cDNAs x Swiss-Prot 91.9 -> 74.7
   (56.6), Trinity x Swiss-Prot 71.9 -> 63.3 (57.2), ABRicate's call x AMRProt 40.9 -> 30.6 (33.9), EDL933 x AMRProt
   101.7 -> 97.6 MiB (124.4); time x0.96-0.99, at 1 thread x0.96-0.98 with 2.6-3.9 MiB less (ws, 3 rounds; the
   default path and blastp-fast / tblastn-fast at 1 and 8 threads: instructions x1.0000-1.0005, cycles within the
   null arm). The table equals `x_buckets_on`'s with its offsets narrowed (unit tests
   `pooled_flat_tables_equal_the_unpooled_ones_on_kept_vectors`, `blastx_tables_take_u16_offsets_up_to_their_letters`).
+  Since #2310, on 64-bit Linux with glibc, a part's chunks are cut separately for 16 groups of consecutive buckets
+  (`X_BX_GROUPS`), from slabs of 32 MiB, kept between builds within `LOSAT_X_POOLIDLE`; where the hits are made anew,
+  an arena past that bound goes back to the system group by group while the hits fill (`x_bx_pay`), and the build then
+  holds less than both.
   Since line NP SC9d / SC9e (2026-11-14) the tables built in parts (`LOSAT_X_BXBUILDPAR`) take their vectors
   from the same pool, and the pool keeps only vectors that a pool thread's arena would keep: on Linux with
   glibc a vector of more than its largest mmap threshold (32 MiB) is left to its table and returned to the system

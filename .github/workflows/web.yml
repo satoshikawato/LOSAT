@@ -549,11 +549,11 @@ jobs:
           path: ${{ runner.temp }}/npm-package/
           retention-days: 7
       # One process per reactor, at once (`--engines`): the serial reactor runs each search with 1
-      # thread, the threaded one with 1, 2 and 4, and both compare with the CLI's outputs of the
-      # search, which the first process to come to it runs (`--native-outputs`). In one process,
-      # one reactor after the other, the step took 11.6 min (p50 of 69 runs, 2026-11-12/13; serial
-      # 43 %, threaded 57 %) and was the longest path of the workflow in 46 of them. The first
-      # process to fail ends the step and stops the other.
+      # thread, the threaded one with 1, 2 and 4, and a process reads the CLI's outputs of a
+      # search that the other has already run (`--native-outputs`). In one process, one reactor
+      # after the other, the step took 11.6 min (p50 of 69 runs, 2026-11-12/13; serial 43 %,
+      # threaded 57 %) and was the longest path of the workflow in 46 of them. The first process
+      # to fail ends the step and stops the other.
       # The package carries each module compressed with gzip (build/reactors.ts, engineFile); the
       # modules that V-ABI runs are those files decompressed.
       - name: V-ABI (quick suite) on the package's reactors

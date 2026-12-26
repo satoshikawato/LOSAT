@@ -15,7 +15,7 @@
 // The searches come from web/adapter/tools/v_abi_cases.py; where a frozen SHA-256
 // exists (Gate A, the Stage G matrix, NCBI's fixtures) the output must match it as well, for a
 // search with `"frozen_prefix"` after the frozen path prefix is put back (`toFrozen`): every search
-// runs, the results are written, and one that differs then ends the process with status 1. A
+// runs, the results are written (`--out`), and one that differs then ends the process with status 1. A
 // search marked `"expect": "failure"` must fail in the CLI's run of the argv's own -outfmt (its
 // `"outfmt"`, else outfmt 0) and in the ABI with the same error, and stream 3 then the error must
 // be that run's standard error, byte for byte (abi_v2.md §5, §7; line WQA's sweep, D3 review,
@@ -628,12 +628,14 @@ function nativeOutputs(native, search, scratch) {
   return { outputs, stderr, status, own, failedStreams };
 }
 
-// `nativeOutputs` for the processes of one suite (`--native-outputs DIR`, one process per reactor): the first process
-// that comes to a search writes what the CLI gave into the folder, and the others read it there instead of running the
-// CLI again. The folder is the suite's own, made for one CLI and one state of the checkout.
+// `nativeOutputs` for the processes of one suite (`--native-outputs DIR`, one process per reactor): a process writes what
+// the CLI gave for a search into the folder, and one that comes to the search later reads it there instead of running
+// the CLI again. Processes that come to it at the same time each run the CLI, as each does for the runs of a tool.
+// The folder is the suite's own: a name in it stands for the CLI's file and the search, not for the files that it reads.
 function suiteNativeOutputs(native, search, scratch, directory) {
   if (directory === undefined) return nativeOutputs(native, search, scratch);
-  const file = path.join(directory, sha256(JSON.stringify(search)));
+  suiteNativeOutputs.cli ??= sha256(fs.readFileSync(native));
+  const file = path.join(directory, sha256(JSON.stringify([suiteNativeOutputs.cli, search])));
   if (fs.existsSync(file)) return v8.deserialize(fs.readFileSync(file));
   const expected = nativeOutputs(native, search, scratch);
   // Written whole under a name of this process first: another process never reads a part of it.

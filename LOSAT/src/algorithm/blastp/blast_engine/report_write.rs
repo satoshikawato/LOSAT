@@ -2313,8 +2313,8 @@ pub(super) fn write_custom_tabular(
             held: view.held.reads_pairs().then_some((
                 view.held.found_records(),
                 &batch_length as &dyn Fn(_, _) -> _,
-                None,
             )),
+            rows_query: None,
         },
         _ => tabular::TabularSubjects::Records {
             records: subject_records,

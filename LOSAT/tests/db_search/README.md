@@ -4241,7 +4241,20 @@ reported sequence found as a query by its own or weak id shows that query's whol
   201-240 `AT` repeated, which DUST masks), `gb|AAQ00004.<v>| plain` (100 random bases, 300 in `same`), in versions 1
   then 2 (`m1p2`, `same`) or 2 then 1 (`m2p1`), then `>lcl|rep reports` (bases 61-150 of `sn_sevd.fa`). NCBI's `blastn`
   binds the display ID `gb|AAQ00004|` to the masked query at the batch's set-up, whatever its version (rows
-  `db.qlo.bn.sub.dust.*`; LOSAT refuses `m1p2`).
+  `db.qlo.bn.sub.dust.*`; LOSAT refuses `m1p2`). `qnn_dust_two.fna`: versions 1 (200 bases) and 2 (220), both masked,
+  then `rep`: NCBI's archive holds its warning (1202.17) for the second (row `db.qlo.bn.sub.dust.two.f11.reject`).
+  `qnn_dust_twoacc.fna` against `sn_twosubj.fa` (the record of `sn_sevd.fa` and `>gi|91012|emb|CAA11111| other subject`,
+  its first 470 bases with three changed): `>gb|AAQ00004.1|emb|CAA11111.1| masked` and `>gb|AAQ00004.2| plain`, 300 bases
+  each, then `rep` (row `db.qlo.bn.sub.dust.twoacc.f17sr.reject`: one `@SQ` line of NCBI's for both records).
+- `sp_sevd_one.fa`: `>gb|KCW91004| subject own title`, the letters of `sp_sevd.fa`, a record with one ID.
+  `qpp_sevd_onerep.faa`: `gb|KCW91004.1| other` (120 other letters), the record itself, `rep` (rows
+  `db.qlo.{bp,ps}.sub.sevd.onerep.f0`: every report shows the record's own title).
+- `qnn_twotrees.fna`, `qpp_twotrees.faa`: `>ref|AAQ00004.1| ref` and `>gb|AAQ00004.1| gb` (`KCW91004`; random letters, the
+  second record the shorter), then `rep`: two sequences of one accession and version for NCBI, which LOSAT reads as one and
+  a repeat of it; it refuses the reports that show the second (rows `db.qlo.{bn,bp}.sub.trees.f0.reject`).
+- `qnn_pirown_late.fna`: the records of `qnn_pirown.fna` with `pir||KCPIR7 other` first (199 bases, 180 of them the
+  record's): in query batches of one, SAM's second record is the repeat's, with the first query's length in NCBI's
+  (row `db.qlo.bn.sub.sam.pirlate.f17.reject`).
 - `sn_sevd.{nhr,nin,nnd,nni,nog,nsd,nsi,nsq}`: the database of `sn_sevd.fa` (rows `db.qlo.bn.sam.*`), made with NCBI BLAST+
   2.17.0:
 

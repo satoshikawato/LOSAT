@@ -423,3 +423,9 @@ pub(crate) unsafe fn two_hit_in<const TAIL: usize, Q: XQueryCode, const W: usize
 #[cfg(test)]
 #[path = "x_ungapped_sent_tests.rs"]
 mod tests;
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:886-921,1089-1158
+#[path = "left.rs"]
+pub(crate) mod left;
+#[path = "walk.rs"]
+pub(crate) mod left_walk;

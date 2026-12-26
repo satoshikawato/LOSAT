@@ -3,7 +3,7 @@
 
 Each LEFT record already encodes an ordered sequence in one worker. Only the
 records, never events inside one record or the CLI output, are put in the
-canonical (first query, OID, chunk) order. Missing or duplicate keys invalidate
+canonical ((call number << 32) | first query, OID, chunk) order. Missing or duplicate keys invalidate
 a stream comparison. Each SHA-256 stream contains decimal, tab-separated
 qbase, oid, chunk, events, stage digest followed by LF, without a header.
 """
@@ -70,15 +70,32 @@ def summarize(path):
     raw = path.with_suffix("") if path.suffix == ".gz" else path
     case, threads, mode = raw.stem.rsplit(".", 2)
     totals, rows, timing = {}, [], []
+    call = 0
+    sizes = []
+    count = 0
     with (gzip.open if path.suffix == ".gz" else open)(path, "rt", errors="replace") as src:
         for n, line in enumerate(src, 1):
             if line.startswith("LEFT "):
                 try:
-                    rows.append(record(line, totals))
+                    r=record(line, totals)
+                    # A process may make multiple complete run_call searches,
+                    # each with a local qbase of zero. The end-of-call timing
+                    # marker is printed after its workers join.
+                    assert 0<=r[0]<2**32
+                    rows.append(((call<<32)|r[0], *r[1:]))
+                    count+=1
                 except (KeyError, ValueError, TypeError) as err:
                     raise ValueError(f"{path}:{n} malformed LEFT record: {err}") from err
             elif line.startswith("[TIMING] "):
                 timing.append(line.rstrip())
+                if line.startswith("[TIMING] blastp_total:"):
+                    sizes.append(count)
+                    count=0
+                    call+=1
+    if count:
+        raise ValueError("unterminated block")
+    if not sizes:
+        raise ValueError("no timing block")
 
     rows.sort(key=lambda r: r[:3])
     digests = [hashlib.sha256() for _ in STAGES]
@@ -99,7 +116,7 @@ def summarize(path):
             for sha, value in zip(digests, fields[4:]):
                 sha.update(prefix + value + b"\n")
     summary = dict(kind="diag", case=case, threads=int(threads), mode=mode,
-                   subjects=len(rows), blocks=nblocks, events=events,
+                   subjects=len(rows), blocks=nblocks, events=events, call_sizes=sizes,
                    duplicate_keys=duplicates, valid_keys=bool(rows) and not duplicates,
                    timing=reduce_timing(timing),
                    **{k+"_sha": v.hexdigest() for k, v in zip(STAGES, digests)})

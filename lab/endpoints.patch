@@ -1,0 +1,33 @@
+--- a/LOSAT/src/algorithm/blastp/left.rs
++++ b/LOSAT/src/algorithm/blastp/left.rs
+@@ -34,6 +34,7 @@
+     result: u64,
+     reads: [u64; 2],
+     zeros: [u64; 2],
++    outside: [u64; 2],
+     right: u64,
+     saved: u64,
+     widths: [u64; 9],
+@@ -114,8 +115,8 @@
+         self.right += h.right_extend as u64;
+     }
+     pub fn emit(&self, base: u64, oid: usize, chunk: bool, init: u64, late: u64) {
+-        eprintln!("LEFT qbase={} oid={} chunk={} events={} hash={} result={} init={} late={} active={} pre={} right={} saved={} reads={:?} zeros={:?} widths={:?} cells={:?} gap={:?} ll={:?} rl={:?} vector={} issued={} used={} tail={} nonempty={} ns={:?} sampled={} measured={} skipped={} nearcut={:?} workerbytes={} auditbytes={}",
+-        base,oid,chunk as u8,self.events,self.hash,self.result,init,late,self.active as u8,self.pre,self.right,self.saved,self.reads,self.zeros,self.widths,self.cells,self.gap,self.ll,self.rl,self.vector,self.issued,self.used,self.tail,self.nonempty,self.ns,self.sampled,self.measured,self.skipped,self.eq,std::mem::size_of::<Batch>()+std::mem::size_of::<[Answer;8]>(),std::mem::size_of::<Audit>());
++        eprintln!("LEFT qbase={} oid={} chunk={} events={} hash={} result={} init={} late={} active={} pre={} right={} saved={} reads={:?} zeros={:?} outside={:?} widths={:?} cells={:?} gap={:?} ll={:?} rl={:?} vector={} issued={} used={} tail={} nonempty={} ns={:?} sampled={} measured={} skipped={} nearcut={:?} workerbytes={} auditbytes={}",
++        base,oid,chunk as u8,self.events,self.hash,self.result,init,late,self.active as u8,self.pre,self.right,self.saved,self.reads,self.zeros,self.outside,self.widths,self.cells,self.gap,self.ll,self.rl,self.vector,self.issued,self.used,self.tail,self.nonempty,self.ns,self.sampled,self.measured,self.skipped,self.eq,std::mem::size_of::<Batch>()+std::mem::size_of::<[Answer;8]>(),std::mem::size_of::<Audit>());
+     }
+ }
+ 
+@@ -371,6 +372,11 @@
+                 audit.rl[bucket(r)] += 1;
+                 audit.reads[0] += a.steps as u64;
+                 audit.reads[1] += r as u64;
++                // A prior bounded reference counted internal query separators
++                // but could not visit the two external padding positions.
++                audit.outside[0] += (a.steps > p.q.min(p.s)) as u64;
++                audit.outside[1] += (p.q as usize + r as usize == q.padded.len()-1
++                    || p.s as usize + r as usize == s.aa_seq.len()-1) as u64;
+                 if a.steps > 0 {
+                     let z = (p.q + 1 - a.steps) as usize;
+                     audit.zeros[0] +=

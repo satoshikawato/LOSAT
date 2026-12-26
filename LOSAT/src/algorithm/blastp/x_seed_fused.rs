@@ -2474,17 +2474,13 @@ const X_PACK_LANES: [[u8; X_DIAG_LANES]; 256] = {
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 #[inline]
-unsafe fn x_cell_avx2_defer<H: XHit, F>(
+unsafe fn x_cell_avx2_defer_pack<H: XHit>(
     hits: &[H],
     s: i32,
     table: &mut XDiagTable<'_>,
     test: XDiagTest,
-    candidate: &mut F,
     buffer: &mut Vec<i32>,
-) -> u32
-where
-    F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
-{
+) -> usize {
     use std::arch::x86_64::*;
     let mut batches = hits.chunks_exact(X_DIAG_LANES);
     // Room for a full register past the last candidate (each batch stores eight lanes).
@@ -2507,6 +2503,26 @@ where
     }
     // The first `packed` values were stored above.
     buffer.set_len(packed);
+    packed
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-606
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn x_cell_avx2_defer<H: XHit, F>(
+    hits: &[H],
+    s: i32,
+    table: &mut XDiagTable<'_>,
+    test: XDiagTest,
+    candidate: &mut F,
+    buffer: &mut Vec<i32>,
+) -> u32
+where
+    F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
+{
+    let packed = x_cell_avx2_defer_pack(hits, s, table, test, buffer);
+    let batches = hits.chunks_exact(X_DIAG_LANES);
     for &query_offset in buffer.iter() {
         let entry = table.entry(query_offset, s);
         // The batch stored a candidate's old value back, and no later batch of the cell touches
@@ -2592,17 +2608,13 @@ unsafe fn x_batch_avx2_at(
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 #[inline]
-unsafe fn x_cell_avx2_defer_masked<H: XHit, F>(
+unsafe fn x_cell_avx2_defer_masked_pack<H: XHit>(
     hits: &[H],
     s: i32,
     table: &mut XDiagTable<'_>,
     test: XDiagTest,
-    candidate: &mut F,
     buffer: &mut Vec<i32>,
-) -> u32
-where
-    F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
-{
+) -> usize {
     use std::arch::x86_64::*;
     let mut batches = hits.chunks_exact(X_DIAG_LANES);
     // Room for a full register past the last candidate (each batch stores eight lanes).
@@ -2673,6 +2685,25 @@ where
     }
     // The first `packed` values were stored above.
     buffer.set_len(packed);
+    packed
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-606
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn x_cell_avx2_defer_masked<H: XHit, F>(
+    hits: &[H],
+    s: i32,
+    table: &mut XDiagTable<'_>,
+    test: XDiagTest,
+    candidate: &mut F,
+    buffer: &mut Vec<i32>,
+) -> u32
+where
+    F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
+{
+    let packed = x_cell_avx2_defer_masked_pack(hits, s, table, test, buffer);
     for &query_offset in buffer.iter() {
         let entry = table.entry(query_offset, s);
         // The batch stored a candidate's old value back, and no other batch of the cell touches
@@ -4424,3 +4455,90 @@ pub(crate) use crate::algorithm::common::x_context_table::XContextTable;
 #[cfg(test)]
 #[path = "x_seed_fused_tests.rs"]
 mod tests;
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-606
+// Each hit in one cell has its own query coordinate in the ring. All calls
+// finish before ANY test of the next cell. The slices and entries never escape.
+#[cfg(target_arch = "x86_64")]
+#[inline(never)]
+pub(crate) fn x_left_cells<K: XCell, F>(
+    lookup: &BlastAaLookupTable<K>,
+    subject: &[u8],
+    len: usize,
+    diag: &mut [DiagStruct],
+    mask: i32,
+    offset: i32,
+    window: i32,
+    word: i32,
+    sample: bool,
+    mut run: F,
+) -> bool
+where
+    F: FnMut(&[i32], i32, &mut [DiagStruct], &[u64; 9]),
+{
+    if !x_avx2_available() {
+        return false;
+    }
+    let mode = x_bp_table_mode(x_diag_mode(), lookup);
+    if !matches!(mode, XDiagMode::Avx2DeferMasked | XDiagMode::Avx2Defer) {
+        return false;
+    }
+    let table = &mut XDiagTable::new(diag, mask);
+    let test = XDiagTest {
+        diag_offset: offset,
+        window,
+        word_size: word,
+        prefetch: X_PREFETCH_DISTANCE,
+    };
+    let mut counts = XDiagCounts::default();
+    let mut buf = X_DEFER_BUFFER.take();
+    // No NCBI counterpart. Only sampled audit subjects allocate last-seen offsets.
+    let mut seen = if sample {
+        vec![-1i32; mask as usize + 1]
+    } else {
+        Vec::new()
+    };
+    x_scan_cells_with::<true, _, _>(lookup, subject, len, |s, hits| {
+        let mut gap = [0u64; 9];
+        if sample {
+            for hit in hits {
+                let slot = &mut seen[table.coord(hit.q(), s)];
+                if *slot >= 0 {
+                    let d = s - *slot;
+                    gap[match d {
+                        0 => 0,
+                        1 => 1,
+                        2 => 2,
+                        3 => 3,
+                        4..=7 => 4,
+                        8..=15 => 5,
+                        16..=39 => 6,
+                        40 => 7,
+                        _ => 8,
+                    }] += 1;
+                }
+                *slot = s;
+            }
+        }
+        // SAFETY: AVX2 was tested above. The same cell and deferred storage
+        // are used by the existing masked and scalar-tail implementations.
+        if mode == XDiagMode::Avx2DeferMasked {
+            unsafe {
+                x_cell_avx2_defer_masked_pack(hits, s, table, test, &mut buf);
+            }
+        } else {
+            unsafe {
+                x_cell_avx2_defer_pack(hits, s, table, test, &mut buf);
+            }
+            let tail = hits.chunks_exact(X_DIAG_LANES).remainder();
+            if !tail.is_empty() {
+                x_test_batch_scalar(tail, s, table, test, &mut |q, _, _, _, _| buf.push(q));
+            }
+        }
+        counts.add_cell(hits.len(), buf.len() as u32);
+        run(&buf, s, table.entries, &gap);
+    });
+    X_DEFER_BUFFER.set(buf);
+    counts.add_to_totals();
+    true
+}

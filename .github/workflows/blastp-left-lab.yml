@@ -1,4 +1,4 @@
-name: BLASTP left walk lab
+name: BLASTP left boundary accounting
 on:
   push:
     branches: ['codex/blastp-left-avx2-bc779711']
@@ -19,17 +19,12 @@ env:
   NCBI_DONT_USE_LOCAL_CONFIG: "1"
   BLAST_USAGE_REPORT: "false"
 jobs:
-  compile:
+  endpoints:
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        binary: [trial, tests]
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ matrix.binary == 'base' && 'bc779711c311b1d1b5e439bf2683e20cf88654fe' || github.sha }}
           persist-credentials: false
           sparse-checkout: |
             LOSAT
@@ -42,68 +37,8 @@ jobs:
             docs/agents
             docs/manual/src
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
-        if: matrix.binary != 'ncbi'
         with:
           toolchain: 1.92.0
-      - name: Build
-        run: |
-          set -eu
-          git rev-parse HEAD
-          git status --porcelain
-          git apply --check lab/left.patch
-          git apply lab/left.patch
-          git diff --stat
-          lscpu
-          case '${{ matrix.binary }}' in
-            ncbi)
-              f=ncbi-blast-2.17.0+-x64-linux.tar.gz
-              curl --retry 3 -fsSL "https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/2.17.0/$f" -o "$f"
-              echo "3888112d8207831aa47371d93583c601f058f88b5db22dc782438b039a3a411b  $f" | sha256sum -c -
-              tar xzf "$f" --strip-components=2 ncbi-blast-2.17.0+/bin/blastp ncbi-blast-2.17.0+/bin/makeblastdb
-              ./blastp -version ;;
-            tests)
-              rustc -Vv
-              cargo test --manifest-path LOSAT/Cargo.toml --locked --lib left_walk -- --nocapture
-              cargo test --manifest-path LOSAT/Cargo.toml --locked --lib x_ungapped_sent -- --nocapture
-              cargo test --manifest-path LOSAT/Cargo.toml --locked --lib x_seed_fused
-              cargo test --manifest-path LOSAT/Cargo.toml --locked --lib blastx::x_seed_diag ;;
-            *)
-              rustc -Vv
-              grep -rnE 'is_x86_feature_detected!\("avx512|target_feature\(enable = "avx512' LOSAT/src | head -100 || :
-              cargo build --manifest-path LOSAT/Cargo.toml --release --locked --bin losat
-              f=${{ matrix.binary }}
-              cp LOSAT/target/release/losat $f
-              sha256sum $f
-              objdump -dCw "$f" | awk '/^[[:xdigit:]]+ </{f=$0} /vpgather|vpm[a-z]*sd|vpcmpgtd/{if(f~/left_walk|::left::cell/)print f,$0}' | head -40 || true
-              objdump -dCw "$f" | awk '/^[[:xdigit:]]+ </{f=$0} /:[[:space:]]+62 / {ev++; a[f]++} /%ymm/{y++} END{print "evex",ev+0, "ymm",y+0; for (i in a)print i,a[i]}' ;;
-          esac
-      - uses: actions/upload-artifact@v4
-        if: matrix.binary != 'tests'
-        with:
-          name: cli-${{ matrix.binary }}
-          path: |
-            base
-            trial
-            blastp
-            makeblastdb
-          retention-days: 7
-
-  run:
-    needs: compile
-    if: success()
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        panel: ['main1', 'main2', 'main3', 'main4', 'main5', 'AP027078', 'AP027131', 'real', 'biased', 'auditO', 'auditS', 'auditV1', 'auditV2', 'maincheck', 'db', 'one', 'many', 'q2', 'd2', 'both', 'short0', 'short1', 'short2', 'ramdev', 'ramO', 'ramS', 'ramV1', 'ramV2']
-    timeout-minutes: 65
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            LOSAT/tests/fasta
-            lab
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
@@ -111,21 +46,26 @@ jobs:
           pattern: cli-*
           merge-multiple: true
           path: bin
-      - uses: actions/download-artifact@v4
-        with:
-          name: cli-trial
-          path: bin
-      - name: Run
+      - name: Count external pads separately in the audit
         run: |
           set -eu
+          git rev-parse HEAD
+          git status --porcelain
+          sha256sum -c lab/left.sources
+          git apply --check lab/endpoints.patch
+          git apply lab/endpoints.patch
+          rustc -Vv
+          cargo build --manifest-path LOSAT/Cargo.toml --release --locked --bin losat
+          cp LOSAT/target/release/losat bin/trial
           chmod +x bin/*
           export PATH="$PWD/bin:$PATH"
           sha256sum bin/*
-          lscpu
-          bash lab/panel.sh "${{ matrix.panel }}"
+          python3 -u lab/run.py main 4 auditV1
+          python3 -u lab/run.py real 4 auditV1
+          python3 -u lab/run.py native 4 auditV1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: results-${{ matrix.panel }}
-          path: result/
+          name: endpoints
+          path: result/*.diag.json
           retention-days: 14

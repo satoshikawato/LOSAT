@@ -462,6 +462,96 @@ impl BlastpPrelimKernel<'_> {
         // with the block's byte table (BLOSUM62's, or another matrix's: item SC2c). The macro's
         // closure is a type of its own, so the loops of the closure above keep their own
         // instances.
+
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-606
+        use blastp::x_ungapped_sent::left;
+        let left_cfg = left::config();
+        let mut left_log = left::Audit::default();
+        left_log.phase = s_idx;
+        macro_rules! left_scan {
+            ($sq:expr,$ss:expr,$table:expr) => {{
+                let mut done = false;
+                #[cfg(target_arch = "x86_64")]
+                if left_cfg.mode != 0 && window == 40 && word_size == 3 && !args.ungapped {
+                    let ctx = |a: i32, diff: i32| {
+                        let (idx, base) = x_context_table.get_with_start(a).unwrap_or_else(|| {
+                            let k = blastp_context_idx_for_query_offset_with_bounds(
+                                contexts.as_slice(),
+                                context_lookup_bounds,
+                                a,
+                            );
+                            (k, contexts[k].frame_base)
+                        });
+                        if (a.wrapping_sub(diff) as u32) < base as u32 {
+                            None
+                        } else {
+                            Some((x_dropoff_per_context[idx], word_cutoff_scores[idx]))
+                        }
+                    };
+                    macro_rules! perform {
+                        ($check:literal) => {
+                            blastp::x_seed_fused::x_left_cells(
+                                $table,
+                                subject_sequence,
+                                subject.aa_len,
+                                &mut scratch.diag_array,
+                                diag_mask,
+                                subject_diag_offset,
+                                window,
+                                word_size,
+                                $check && s_idx % 251 == 0,
+                                |hits, b, diag, gaps| {
+                                    left::cell::<$check>(
+                                        left_cfg,
+                                        $sq,
+                                        $ss,
+                                        hits,
+                                        b,
+                                        diag,
+                                        diag_mask,
+                                        subject_diag_offset,
+                                        gaps,
+                                        &mut left_log,
+                                        ctx,
+                                        |q, s, h| {
+                                            let u = &h.ungapped_data;
+                                            blastp_save_init_hsp(
+                                                &mut init_hsps,
+                                                u.q_start,
+                                                u.s_start,
+                                                q,
+                                                s,
+                                                u.length,
+                                                u.score,
+                                            );
+                                        },
+                                    );
+                                },
+                            )
+                        };
+                    }
+                    done = if left_cfg.audit {
+                        perform!(true)
+                    } else {
+                        perform!(false)
+                    };
+                    left_log.active = done;
+                }
+                if !done {
+                    blastp::x_seed_fused::x_scan_two_hit(
+                        $table,
+                        subject_sequence,
+                        subject.aa_len,
+                        &mut scratch.diag_array,
+                        diag_mask,
+                        subject_diag_offset,
+                        window,
+                        word_size,
+                        x_candidate_sent!($sq, $ss),
+                    );
+                }
+            }};
+        }
         macro_rules! x_candidate_sent {
             ($sent_query:expr, $sent_subject:expr) => {
                 |query_offset: i32,
@@ -496,7 +586,9 @@ impl BlastpPrelimKernel<'_> {
                     // (`x_ungapped_sent::two_hit`)
                     // SAFETY: x_drop is a context's X-drop, which `XSentQuery::new` (or `new_of`)
                     // checked.
-                    let extended = unsafe {
+                    let extended = if left_cfg.audit && (left_log.events.wrapping_add(s_idx as u64) & 31)==0 {
+                        left::probe($sent_query,$sent_subject,query_offset,subject_offset,last_hit,x_drop,&mut left_log)
+                    } else {unsafe {
                         blastp::x_ungapped_sent::two_hit(
                             $sent_query,
                             $sent_subject,
@@ -505,7 +597,7 @@ impl BlastpPrelimKernel<'_> {
                             q_right_off,
                             x_drop,
                         )
-                    };
+                    }};
                     let Some(ungapped_hit) = extended else {
                         return;
                     };
@@ -529,6 +621,10 @@ impl BlastpPrelimKernel<'_> {
                         );
                     } else {
                         diag_entry.set_last_hit(subject_offset + subject_diag_offset);
+                    }
+                    if left_cfg.audit {
+                        left_log.record(query_offset,subject_offset,last_hit,x_drop,cutoff,
+                            &ungapped_hit,diag_entry,subject_diag_offset);
                     }
                 }
             };
@@ -743,29 +839,9 @@ impl BlastpPrelimKernel<'_> {
                     x_candidate,
                 );
             } else if let Some((sent_query, sent_subject, aa_lookup)) = x_sent16 {
-                blastp::x_seed_fused::x_scan_two_hit(
-                    aa_lookup,
-                    subject_sequence,
-                    subject.aa_len,
-                    &mut scratch.diag_array,
-                    diag_mask,
-                    subject_diag_offset,
-                    window,
-                    word_size,
-                    x_candidate_sent!(sent_query, sent_subject),
-                );
+                left_scan!(sent_query, sent_subject, aa_lookup);
             } else if let Some((sent_query, sent_subject, aa_lookup)) = x_sent {
-                blastp::x_seed_fused::x_scan_two_hit(
-                    aa_lookup,
-                    subject_sequence,
-                    subject.aa_len,
-                    &mut scratch.diag_array,
-                    diag_mask,
-                    subject_diag_offset,
-                    window,
-                    word_size,
-                    x_candidate_sent!(sent_query, sent_subject),
-                );
+                left_scan!(sent_query, sent_subject, aa_lookup);
             } else {
                 match &lookup {
                     BlastpRuntimeLookup::Aa(aa_lookup) => blastp::x_seed_fused::x_scan_two_hit(
@@ -878,6 +954,11 @@ impl BlastpPrelimKernel<'_> {
         // lists in `subject_result`, with the subject's letters and word cutoffs made above. An
         // ungapped search (`-ungapped`) takes `ungapped_subject` instead: its HSPs are the ungapped
         // hits (decision D2 of task O4b: the one place where the mode enters the kernel).
+        let left_initial = if left_cfg.audit {
+            left::digest(format!("{:?}", init_hsps).as_bytes())
+        } else {
+            0
+        };
         let scanned = ScannedSubject {
             subject,
             subject_sequence,
@@ -895,6 +976,20 @@ impl BlastpPrelimKernel<'_> {
                 self.tree_without_end
                     .store(true, std::sync::atomic::Ordering::Relaxed);
             }
+        }
+        if left_cfg.audit {
+            let mut late = 0u64;
+            for (qi, list) in &subject_result.x_compact_hsp_lists {
+                late = late.wrapping_mul(1099511628211)
+                    ^ left::digest(format!("{} {:?}", qi, list.hsps).as_bytes());
+            }
+            left_log.emit(
+                args.first_query_ordinal as u64 + self.x_trace_query_base as u64,
+                s_idx,
+                chunk,
+                left_initial,
+                late,
+            );
         }
     }
 

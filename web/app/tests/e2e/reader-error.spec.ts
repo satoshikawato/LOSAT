@@ -10,13 +10,14 @@
 // error of an earlier batch (two records of one id) comes first, as on the command line. A query of comment lines only is a batch without a query: the
 // card says that it has no sequence, and the run ends with NCBI's error (`Empty CBlastQueryVector`, `Empty sequence list` in LOSAT's words).
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
+import { REPOSITORY } from './support/harness-server';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
-import { openFiles, openParameters, openSearch, paste, pickRun, program, settled, submit, waitStatus } from './support/search';
+import { openFiles, openParameters, openSearch, paste, pickRun, program, result, settled, submit, waitStatus } from './support/search';
 
 test.setTimeout(180_000);
 
@@ -36,6 +37,11 @@ function letters(alphabet: string, seed: number, length: number): string {
 }
 
 const DNA = letters('ACGT', 7, 300);
+/** A small protein database, `pdb`. */
+const DATABASE = join(REPOSITORY, 'LOSAT/tests/archive_replaced/db');
+const DATABASE_FILES = readdirSync(DATABASE)
+  .filter((name) => name.startsWith('pdb.'))
+  .map((name) => join(DATABASE, name));
 const SUBJECT = `>s1 subject\n${DNA}\n`;
 const NOT_PLAUSIBLE = (line: number) =>
   `LOSAT query error: FASTA input: Near line ${line}, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.`;
@@ -52,13 +58,18 @@ const WARNING = 'A run that reaches this error fails there, as the command line 
 const REMEDY = (own?: string) =>
   ` The records searched before it keep their results; the records read together with it have none (PSI-BLAST reads one record at a time). Correct that line${own === undefined ? '' : ` (${own})`} to search this input.`;
 
-/** The native CLI's run of `words` (program first) on the inputs as query.fa and subject.fa, one thread. */
-function nativeRun(words: readonly string[], query: string, subject: string): { status: number | null; stdout: string; stderr: string } {
+/** The native CLI's run of `words` (program first) on the inputs as query.fa and subject.fa (or on `source`), one thread. */
+function nativeRun(
+  words: readonly string[],
+  query: string,
+  subject: string,
+  source: readonly string[] = ['-subject', 'subject.fa'],
+): { status: number | null; stdout: string; stderr: string } {
   mkdirSync(test.info().outputPath(), { recursive: true });
   const directory = mkdtempSync(join(test.info().outputPath(), 'native-'));
   writeFileSync(join(directory, 'query.fa'), query);
   writeFileSync(join(directory, 'subject.fa'), subject);
-  const args = [words[0]!, '-query', 'query.fa', '-subject', 'subject.fa', ...words.slice(1), '-num_threads', '1'];
+  const args = [words[0]!, '-query', 'query.fa', ...source, ...words.slice(1), '-num_threads', '1'];
   const result = spawnSync(NATIVE!, args, { cwd: directory, maxBuffer: 1 << 28 });
   return { status: result.status, stdout: result.stdout.toString('utf8'), stderr: result.stderr.toString('utf8') };
 }
@@ -100,14 +111,14 @@ test("a query whose reader fails on a later record runs, and the run ends with t
 
 // BLASTP reads 10000 letters a batch: ten records of 1100 fill the first. A record whose ids meet q1's
 // in part (`gi|5|lcl|q1` after `q1`) in the first batch ends the command line there under
-// -parse_deflines, before it reads the record of the second batch whose Seq-id is a database-ordinal
-// id (`gnl|BL_ORD_ID|1`) that the reader refuses; the Web read every record before the run and failed
+// -parse_deflines, before it reads the record of the second batch whose Seq-id is a Geninfo import
+// id (`gim|1`) that the reader refuses; the Web read every record before the run and failed
 // with the second error (review of line WQA's D7, L1). Two records named q1 are searched as NCBI BLAST+
 // searches them (line RG-KB item 7d): they no longer end the run.
 test('under -parse_deflines an error of an earlier query batch comes before the reader\'s error of a later one', async ({ page }, testInfo) => {
   test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine reads no ids of the deflines: the engine build runs this test');
   const protein = letters('ACDEFGHIKLMNPQRSTVWY', 11, 1100);
-  const names = ['q1', 'gi|5|lcl|q1', ...Array.from({ length: 9 }, (_, i) => `q${i + 3}`), 'gnl|BL_ORD_ID|1'];
+  const names = ['q1', 'gi|5|lcl|q1', ...Array.from({ length: 9 }, (_, i) => `q${i + 3}`), 'gim|1'];
   const query = names.map((name) => `>${name}\n${protein}\n`).join('');
   const subject = `>s1\n${protein.slice(0, 300)}\n`;
   const message =
@@ -135,6 +146,56 @@ test('under -parse_deflines an error of an earlier query batch comes before the 
   const cli = nativeRun(['blastp', '-parse_deflines', '-outfmt', '6'], query, subject);
   expect(cli.status).toBe(1);
   expect(cli.stderr).toBe(`Error: ${message}\n`);
+});
+
+// A query `gnl|BL_ORD_ID|n` under -parse_deflines (line WQA-AR item D76-QORD, 2026-12-26): a -subject run searches it, and a
+// -db run refuses it, as the command line does; the card's check follows the subject's source.
+test('a query named as a database ordinal is searched with -subject and refused with -db', async ({ page }, testInfo) => {
+  test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine reads no ids of the deflines: the engine build runs this test');
+  const protein = letters('ACDEFGHIKLMNPQRSTVWY', 11, 200);
+  const query = ['q1', 'gnl|BL_ORD_ID|7 second', 'q3'].map((name) => `>${name}\n${protein}\n`).join('');
+  const subject = `>s1\n${protein}\n`;
+  const message = 'the query Seq-id gnl|BL_ORD_ID|7 of -parse_deflines names a database ordinal';
+  await program(page, 'blastp');
+  await paste(page, 'subject', subject);
+  await paste(page, 'query', query);
+  await openParameters(page);
+  await page.getByTestId('param-extra').fill('-parse_deflines');
+  await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  const { output } = await result(page, 1, 6);
+  expect(output).toContain('gnl|BL_ORD_ID|7\ts1\t');
+  expect(output).toContain('q3\ts1\t');
+  // Read after the run, so that the check is the one under -parse_deflines.
+  const check = page.getByTestId('query-source-0-check');
+  await expect(check).toHaveAttribute('data-check', 'ok');
+  await expect(check).not.toHaveAttribute('data-reader-error');
+  await expect(page.getByTestId('query-source-0-summary')).toHaveText('3 records · 600 aa');
+
+  await page.getByTestId('subject-source-database').check();
+  await page.getByTestId('subject-db-files-input').setInputFiles(DATABASE_FILES);
+  await expect(page.getByTestId('subject-db-selected')).toContainText('pdb');
+  await expect(check).toHaveAttribute('data-reader-error', '', { timeout: 30_000 });
+  await expect(check).toContainText(WARNING);
+  await expect(check).toContainText(message);
+  await expect(await failedRun(page, 2)).toContainText(message);
+
+  await page.getByTestId('tab-search').click();
+  await page.getByTestId('subject-source-fasta').check();
+  await expect(check).not.toHaveAttribute('data-reader-error', { timeout: 30_000 });
+  if (NATIVE === undefined) {
+    testInfo.annotations.push({ type: 'skip', description: `The CLI's outputs: ${NO_NATIVE_REASON}` });
+    return;
+  }
+  const words = ['blastp', '-parse_deflines', '-outfmt', '6'];
+  const cli = nativeRun(words, query, subject);
+  expect(cli.status).toBe(0);
+  expect(output).toBe(cli.stdout);
+  const refused = nativeRun(words, query, subject, ['-db', join(DATABASE, 'pdb')]);
+  expect(refused.status).toBe(1);
+  expect(refused.stderr).toContain(message);
+  expect(refused.stdout).toBe('');
 });
 
 // A reader's error in a later query batch (line WQA's D28, 2026-11-27): BLASTP reads 10000 letters a batch, so ten records

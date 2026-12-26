@@ -142,7 +142,11 @@ class DefinitionLines {
 /** The -html line of "more sequence titles" that a heading of more than 8 definition lines has (LOSAT `html_ids::more_titles`). */
 const MORE_TITLES = 'title="Other sequence titles"';
 
-/** `html` without its tags, to compare with the words that NCBI writes; not for text that goes into a page as HTML. */
+/**
+ * `html` without its tags (each `<` to the next `>`; a `<` without one stays), only to compare text with; not for
+ * text that goes into a page as HTML. A scan and not `replace(/<[^>]*>/g, '')`, which gives the same text but is an
+ * open alert of the nightly CodeQL run (js/incomplete-multi-character-sanitization).
+ */
 export function withoutTags(html: string): string {
   let text = '';
   let from = 0;

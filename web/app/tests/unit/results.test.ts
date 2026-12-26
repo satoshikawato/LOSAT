@@ -11,8 +11,9 @@ import { Store } from '../../src/application/store';
 import { hspTable, out0Range, out6Range, frame, subjectSpan } from '../../src/domain/hsp-table';
 import { commandWords, ncbiCommandWords, type CommandInputs } from '../../src/domain/argv';
 import { recordName, subjectLength } from '../../src/domain/dataset';
-import { MadeOutfmt0Indexer, withoutTags } from '../../src/domain/made-outfmt0';
+import { MadeOutfmt0Indexer } from '../../src/domain/made-outfmt0';
 import { headingTitle } from '../../src/domain/outfmt0';
+import { htmlShownText } from '../../src/domain/outfmt0-html';
 import { shownScores, splitOutfmt6Row } from '../../src/domain/outfmt6';
 import {
   buildResultIndex,
@@ -1034,9 +1035,7 @@ describe('ResultsBrowser: the headings and sections of the subjects past the sto
 
 /** Text of HTML as a user reads it: tags out, entities decoded, white space as one space. */
 function shownText(html: string): string {
-  return unescapeHtml(withoutTags(html.split(/<!--[\s\S]*?-->/).join('')))
-    .replace(/\s+/g, ' ')
-    .trim();
+  return htmlShownText(html).replace(/\s+/g, ' ').trim();
 }
 function unescapeHtml(text: string): string {
   return text.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');

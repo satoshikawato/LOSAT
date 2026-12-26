@@ -54,6 +54,14 @@ function record(q: number, s: number, rank: number, coords: readonly [number, nu
 
 const indexOf = (records: readonly HspSummary[]) => buildResultIndex(hspTable(records.map((r, index) => ({ ...r, index }))));
 
+describe('withoutTags', () => {
+  it('takes out each `<` to the next `>` and keeps a `<` that no `>` follows', () => {
+    expect(withoutTags('a<b>c</b>d<e')).toBe('acd<e');
+    expect(withoutTags('<<a\nb>>x<>')).toBe('>x');
+    expect(withoutTags('no tag > here')).toBe('no tag > here');
+  });
+});
+
 describe('the made outfmt 0 text: index', () => {
   const s1 = heading('s1 first subject') + section([1, 50], [101, 150]) + section([60, 80], [300, 280], 'Plus/Minus');
   const s0 = heading('s0 other') + section([5, 45], [1, 41]);

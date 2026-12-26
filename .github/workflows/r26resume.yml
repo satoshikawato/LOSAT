@@ -1,0 +1,61 @@
+name: Repeat interrupted protein comparison
+on:
+  push:
+    branches: ['codex/redo-exact-bc779711-r26']
+    paths:
+      - '.github/workflows/r26resume.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  trial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [close]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            LOSAT/src
+            LOSAT/tests/fixtures/wording
+            LOSAT/tests/fasta
+            scripts/r26
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51941658401
+          github-token: ${{ github.token }}
+          pattern: r26-*
+          merge-multiple: true
+          path: bin
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51935485448
+          github-token: ${{ github.token }}
+          name: ncbi-linux
+      - name: Check binaries and run paired trials
+        run: |
+          set -euo pipefail
+          ln -s bin build
+          sha256sum -c bin/*.sha256
+          f=ncbi-blast-2.17.0+-x64-linux.tar.gz
+          echo "3888112d8207831aa47371d93583c601f058f88b5db22dc782438b039a3a411b  $f" | sha256sum -c -
+          tar xzf "$f" ncbi-blast-2.17.0+/bin
+          mkdir -p datasets
+          for delay in 0 20 40 80; do
+            sleep "$delay"
+            if python3 scripts/r26/datasets/proteomes.py --out datasets --download; then break; fi
+          done
+          bash scripts/r26/run.sh "${{ matrix.part }}"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paired-retry-${{ matrix.part }}
+          path: |
+            results/
+            work/*/*.json
+            work/*/make.log
+          retention-days: 5

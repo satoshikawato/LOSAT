@@ -140,3 +140,10 @@ sh1_ids_far_3	-archive in/sh1_ids_far.asn -outfmt 3
 sh1_ids_far_4h	-archive in/sh1_ids_far.asn -outfmt 4 -html
 sh1_ids_far_5	-archive in/sh1_ids_far.asn -outfmt 5
 sh1_ids_far_15	-archive in/sh1_ids_far.asn -outfmt 15
+# Rows sh1_ids_cut_* (#2271, its dev merge with D64-insreads, I-2271m9b of ad-WQA-115, 2026-12-27): NCBI BLAST+ 2.17.0 on ws (two runs identical, unshare -cn); inputs by web-qa-20261119/wqa115/I-2271m9b/mk_cut.py: in/sh1_ids_apart.asn (cut_late, cut_other) or in/sh1_ids_far.asn (cut_far) with a query of 3000 letters whose data holds the first 1100, and three Seq-aligns: AAA00001.1 first, another subject between (BBB00002.1; in cut_far AAA00001.2), AAA00001 last. NCBI reads a row in runs of 1024 letters from its start, so a Seq-align from the query letter 1200 does not read: AAA00001 in cut_late and cut_far, BBB00002.1 in cut_other. The sort puts AAA00001 beside AAA00001.1 as one hit (in cut_far with AAA00001.2, whose id AAA00001 matches too), and -num_alignments counts the hits after that: 1 shows AAA00001 too (its line "alignment skipped" in cut_late and cut_far), 2 shows BBB00002.1 (skipped in cut_other). -sorthsps 1 alone leaves the hits apart: AAA00001 is not shown and none of its letters is read.
+sh1_ids_cut_late_sh1na1	-archive in/sh1_ids_cut_late.asn -outfmt 0 -sorthits 1 -num_alignments 1
+sh1_ids_cut_late_hs1na1	-archive in/sh1_ids_cut_late.asn -outfmt 0 -sorthsps 1 -num_alignments 1
+sh1_ids_cut_late_1sh1na1	-archive in/sh1_ids_cut_late.asn -outfmt 1 -sorthits 1 -num_alignments 1
+sh1_ids_cut_other_sh1na1	-archive in/sh1_ids_cut_other.asn -outfmt 0 -sorthits 1 -num_alignments 1
+sh1_ids_cut_other_sh1na2	-archive in/sh1_ids_cut_other.asn -outfmt 0 -sorthits 1 -num_alignments 2
+sh1_ids_cut_far_sh1na1	-archive in/sh1_ids_cut_far.asn -outfmt 0 -sorthits 1 -num_alignments 1

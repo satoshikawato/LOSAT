@@ -1868,11 +1868,13 @@ impl Resolver<'_, '_> {
                     // it: the check above finds it on the stack (NCBI's error, which the removal
                     // before a build ignores as NCBI's `DeleteBlastDb` does). LOSAT goes on as
                     // NCBI does and ends at an alias file that a restart finds on the stack twice
-                    // already: the pass from its second entry met no alias file beside the one
-                    // naming it, and NCBI repeats that pass without end. Twice, not once: the top
-                    // alias file is pushed under its normalised resolved name (`resolve_in`),
-                    // which may be spelled otherwise than this find, and the passes repeat their
-                    // spellings only from an alias file that a restart found.
+                    // already: no alias file between its two entries lies beside the one naming
+                    // it (the pass from the second entry would have ended there), and NCBI
+                    // repeats that pass without end. Twice, not once: a link of the cycle that
+                    // lies beside the alias file naming it is found on the stack only by the pass
+                    // after the one that pushed it. How the top alias file is spelled
+                    // (`resolve_in` normalises it) does not matter: the passes repeat their
+                    // spellings from the first alias file that a restart found.
                     let entered = self
                         .recurse
                         .iter()

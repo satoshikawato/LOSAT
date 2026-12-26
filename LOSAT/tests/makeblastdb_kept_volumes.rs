@@ -456,8 +456,9 @@ fn a_volume_found_nowhere_leaves_the_old_alias_file_as_ncbi_does() {
 /// referenced in alias file (<b>/db).`. That message is not matched to NCBI's: line WQA-LOG's
 /// Owner-delegated reading (its decision 274) of the Owner's Q-RGCUT=A of 2026-12-04 (a failed run
 /// ends with an exit status other than 0, the failure's form is not matched to NCBI's) takes such a
-/// message over a hand-edited database as no new item. On 46f91d27d6 the restart refused every alias file found on the
-/// stack, and the build stopped with exit status 255 before it removed or wrote a file.
+/// message over a hand-edited database as no new item. On 46f91d27d6 the restart refused every
+/// alias file found on the stack, and the build stopped with exit status 255 before it removed or
+/// wrote a file.
 #[test]
 fn a_cycle_of_alias_files_with_one_beside_the_one_naming_it_ends_as_ncbi_s() {
     let guard = unique_dir("mkdb-kept-restart-cycle");

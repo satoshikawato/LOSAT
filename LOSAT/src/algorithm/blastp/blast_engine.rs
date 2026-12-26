@@ -15377,7 +15377,7 @@ fn report_call(
         kept,
         phi_messages,
         phi_result_warnings,
-        prefetched,
+        mut prefetched,
         subject_start_exception,
         subject_accessions,
         records_parsed,
@@ -15696,7 +15696,7 @@ fn report_call(
     }
     // The batch prefetch posts of the other answer of `s_PreFetchSeqs`, which only a later
     // format whose batches prefetch by it writes (`LaterLines::Own`'s `by_other`).
-    for (answer, posts) in prefetched.other_posts {
+    for (answer, posts) in std::mem::take(&mut prefetched.other_posts) {
         crate::report::query_warnings::with_other_answer(&mut query_posts, answer, posts);
     }
     let mut warning_lines: Option<&[crate::report::diag_log::Posts]> = Some(&query_posts);
@@ -16023,6 +16023,7 @@ fn report_call(
             && error.is::<crate::cli::NativeError>()
     });
     if output_result.is_ok() || ended_by_load {
+        prefetched.add_pssm_texts(outputs);
         pssm_posts_after.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
     }
     output_result?;

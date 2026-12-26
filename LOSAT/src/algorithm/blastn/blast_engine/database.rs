@@ -329,6 +329,9 @@ struct WrittenBatch {
     /// query of the batch before its first `Hit` (`shared::XmlCuts`), taken with `note`; `None`
     /// for any other first format.
     cuts: Option<Vec<bool>>,
+    /// The record of outfmt 5's own walk beside the call's (`TaxdbRun::loads_before_beside`), and
+    /// the reports that the XML stream of outfmt 5, not the first format, cuts so.
+    beside: Option<(crate::report::db_subject::LoadsBefore, Vec<bool>)>,
 }
 
 /// The length and the ambiguity runs of the database sequences that one report call wrote
@@ -552,12 +555,12 @@ impl BlastnDatabase {
         mut self,
         keeps: bool,
         separate_xml2: bool,
-        record_keeps: Option<bool>,
+        record_keeps: Vec<Option<bool>>,
     ) -> Self {
         self.taxdb.set_keeps_scope(keeps);
         self.db.set_formatter_keeps_scope(keeps);
         self.taxdb.set_separate_xml2(separate_xml2);
-        self.taxdb.set_record_keeps_scope([record_keeps]);
+        self.taxdb.set_record_keeps_scope(record_keeps);
         self.taxdb.set_single_round_scope(true);
         self
     }
@@ -916,6 +919,10 @@ impl BlastnDatabase {
                     .loads_before(crate::report::db_subject::FormatAnswers::FIRST, Some(start)),
                 note: Some((start, rows)),
                 cuts: xml_first.then(|| (0..count).map(cut).collect()),
+                beside: self
+                    .taxdb
+                    .loads_before_beside(start)
+                    .map(|before| (before, (0..count).map(cut).collect())),
             };
         }
     }
@@ -934,28 +941,70 @@ impl BlastnDatabase {
     /// batch's reports that NCBI's XML stream cuts before their hits load nothing
     /// (`before_batch`'s `cuts`, `shared::XmlCuts`). `seen`: the query Bioseqs that the scopes
     /// find for the reported subjects, in the numbering of `hit_lists` (a found subject was not
-    /// loaded).
+    /// loaded). Outfmt 5's own walk beside the call's is noted in its own record with the finds of
+    /// the run's scope and outfmt 5's rows and cuts.
     fn note_written(
         &self,
         titles: &DatabaseTitles,
         hit_lists: &[Option<BlastnHitList>],
+        ((loads, walk), beside): (WalkedLoads<'_>, Option<WalkedLoads<'_>>),
+        reads: (
+            bool,
+            shared::PrefetchFormat,
+            crate::report::query_bioseq::FoundFrom<'_>,
+        ),
+    ) {
+        let (note, cuts, cuts_beside) = {
+            let mut written = self.written_batch.lock().expect("the written batch");
+            (
+                written.note.take(),
+                written.cuts.take(),
+                written.beside.take().map(|(_, cuts)| cuts),
+            )
+        };
+        let Some((start, rows)) = note else {
+            return;
+        };
+        let held = |loads: &HitLoads| loads.held_loads(0..hit_lists.len());
+        let record = crate::report::db_subject::FormatAnswers::FIRST;
+        let hits = (titles, hit_lists);
+        self.note_walk(
+            (record, start),
+            hits,
+            (&held(loads), walk),
+            (rows, cuts),
+            reads,
+        );
+        if let Some((loads, walk)) = beside {
+            let (gapped, format, seen) = reads;
+            let seen = seen.in_scope(crate::blastinput::query_batch::QueryScopeSpan::Run);
+            self.note_walk(
+                (crate::report::db_subject::CallWalks::BESIDE, start),
+                hits,
+                (&held(loads), walk),
+                (SubjectFetch::Every, cuts_beside),
+                (gapped, format, seen),
+            );
+        }
+    }
+
+    /// Notes one walk of the batch `start` in the run's record `record`
+    /// (`BlastnDatabase::note_written`).
+    fn note_walk(
+        &self,
+        (record, start): (usize, usize),
+        (titles, hit_lists): (&DatabaseTitles, &[Option<BlastnHitList>]),
         (held, walk): (
             &[&crate::report::db_subject::HeldLoad],
             Option<crate::report::db_subject::WalkIds>,
         ),
+        (rows, cuts): (SubjectFetch, Option<Vec<bool>>),
         (gapped, format, seen): (
             bool,
             shared::PrefetchFormat,
             crate::report::query_bioseq::FoundFrom<'_>,
         ),
     ) {
-        let (note, cuts) = {
-            let mut written = self.written_batch.lock().expect("the written batch");
-            (written.note.take(), written.cuts.take())
-        };
-        let Some((start, rows)) = note else {
-            return;
-        };
         let cut = |query: usize| {
             cuts.as_ref()
                 .is_some_and(|cuts| cuts.get(query).copied().unwrap_or(false))
@@ -963,7 +1012,7 @@ impl BlastnDatabase {
         let cuts = shared::XmlCuts::of(cuts.is_some(), &cut);
         let batch = [0..hit_lists.len()];
         self.taxdb.note_loaded_with(
-            crate::report::db_subject::FormatAnswers::FIRST,
+            record,
             start,
             || {
                 Self::loaded_subjects(
@@ -2686,6 +2735,19 @@ pub(super) fn after_throw(
     )
 }
 
+/// The walks of the loads of a call's reports (`db_subject::CallWalks`), of the formats
+/// `output_formats` with the call's answer to a throw ([`after_throw`]).
+pub(super) fn call_walks(
+    output_formats: &[BlastnOutputFormat],
+    others: &[&str],
+    html: bool,
+) -> crate::report::db_subject::CallWalks {
+    crate::report::db_subject::CallWalks::of(
+        after_throw(output_formats, others, html),
+        (output_formats.iter()).map(|format| format.format_throw(html)),
+    )
+}
+
 /// How the pairwise reports of the run's formats `output_formats` read each query's subjects
 /// (`QueryGroup::read_order`): as the first pairwise format's view reads them
 /// (`PairwiseView::reading` of `-sorthits` and `-sorthsps` `sort` and the run's numbers
@@ -2776,6 +2838,43 @@ pub(super) fn hit_loads<'p>(
     )
 }
 
+/// The loads of a walk with its `m_Ids` ([`hit_loads`]), for the run's record of the batch
+/// (`BlastnDatabase::note_written`).
+type WalkedLoads<'l> = (&'l HitLoads, Option<crate::report::db_subject::WalkIds>);
+
+/// Outfmt 5's own walk of the reports of `hit_lists` beside the call's ([`hit_loads`];
+/// `db_subject::CallWalks`), after its own record of the run's loads (`WrittenBatch::beside`), with
+/// the finds of the run's scope.
+#[cold]
+#[inline(never)]
+fn beside_loads(
+    database: &BlastnDatabase,
+    titles: &DatabaseTitles,
+    hit_lists: &[Option<BlastnHitList>],
+    prefetch: &shared::BatchPrefetch,
+    (placements, ungapped): (&crate::blastinput::seq_range::Placements, bool),
+    seen: crate::report::query_bioseq::FoundFrom<'_>,
+) -> (HitLoads, Option<crate::report::db_subject::WalkIds>) {
+    let recorded = (database.written_batch.lock().expect("the written batch"))
+        .beside
+        .as_ref()
+        .map(|(before, _)| before.clone())
+        .unwrap_or_default();
+    hit_loads(
+        hit_lists,
+        prefetch,
+        (crate::report::db_subject::CallWalks::beside_throw(), None),
+        placements,
+        ungapped,
+        (
+            recorded.with_calls_before(database.taxdb.unrecorded_calls()),
+            &database.db,
+        ),
+        |ordinal| titled_parsed(titles, ordinal),
+        seen.in_scope(crate::blastinput::query_batch::QueryScopeSpan::Run),
+    )
+}
+
 /// What NCBI's run reads of each reported subject of the final hit lists `hit_lists` (named by
 /// rank; `ordinals`, their ordinal ids, by which the walk `loads` answers), whose batches
 /// prefetch as `prefetch` (`shared::RunReads::reads`, for `reported_subjects`, which asks it
@@ -2853,8 +2952,8 @@ pub(super) fn reported_subjects(
         shared::PrefetchFormat,
         &crate::report::query_bioseq::FoundWriters<'_>,
     ),
-    (after, pairwise): (
-        crate::report::db_subject::FormatThrow,
+    (walks, pairwise): (
+        impl Into<crate::report::db_subject::CallWalks>,
         Option<crate::report::pairwise::PairwiseReading>,
     ),
     placements: &crate::blastinput::seq_range::Placements,
@@ -2908,10 +3007,16 @@ pub(super) fn reported_subjects(
         .expect("the written batch")
         .before
         .clone();
+    let walks = walks.into();
+    let mut beside = (walks.beside).then(|| {
+        let shift = (placements, !gapped);
+        beside_loads(database, titles, hit_lists, &prefetch, shift, seen)
+    });
+    let seen = seen.in_scope(walks.scope);
     let (loads, walk) = hit_loads(
         hit_lists,
         &prefetch,
-        (after, pairwise),
+        (walks.throw, pairwise),
         placements,
         !gapped,
         (
@@ -2927,13 +3032,16 @@ pub(super) fn reported_subjects(
     database.note_written(
         titles,
         hit_lists,
-        (&loads.held_loads(0..hit_lists.len()), walk),
+        (
+            (&loads, walk),
+            (beside.as_mut()).map(|(loads, walk)| (&*loads, walk.take())),
+        ),
         (gapped, format, seen),
     );
     // How the scopes of the queries that report each subject find a query for it (by ordinal id;
-    // `FoundFrom::scope_finds`), also where the run's scope of outfmt 5 alone finds one.
+    // `FoundFrom::scope_finds`).
     let seen_all: std::collections::HashMap<u32, crate::report::query_bioseq::ScopeFinds> =
-        if seen.shows_any() {
+        if seen.any() {
             ordinals
                 .iter()
                 .map(|&ordinal| {
@@ -3010,7 +3118,8 @@ pub(super) fn reported_subjects(
         (crate::blastinput::app::Program::Blastn, Some(writers)),
         database.program,
         lookups,
-    );
+    )
+    .beside(beside.as_ref().map(|(loads, _)| loads));
     // The parts of the subjects, by rank, that the reports read of their holders.
     let holder_parts = std::sync::OnceLock::<Vec<shared::LoadedParts>>::new();
     let record = |&ordinal: &u32| -> Result<Reported> {

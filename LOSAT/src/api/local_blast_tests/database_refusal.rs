@@ -1099,15 +1099,13 @@ fn every_hsp_of_a_pair_reads_the_sequence_beside_outfmt_5_in_tblastx() {
 // `hd.faa`): two databases, of which the second's sequence `lcl|hq7` has a second line `lcl|x9`, the
 // id of the first's sequence. The table's scope of one batch loads `lcl|hq7` for the second query,
 // and its record then answers `lcl|x9` for the third (`slen` 120); outfmt 5's scope of the run finds
-// the first query for `lcl|hq7`, loads nothing, and shows `lcl|x9` itself (`Hit_len` 110). A call
-// makes its loads once, so it refuses the pair in outfmt 5 beside the table, with the words that say
-// so: a format that fails alone is outfmt 5, and the table writes as its command line alone. (A call
-// that runs such a format apart, PR #2285, writes both.) With the first query of `lcl|hq7`'s letters
-// (`hc.faa`) the table alone refuses, and so does the call.
+// the first query for `lcl|hq7`, loads nothing, and shows `lcl|x9` itself (`Hit_len` 110). BLASTP
+// makes the loads of each apart, each with the finds of its own scope, so the call writes both. With
+// the first query of `lcl|hq7`'s letters (`hc.faa`) the table alone refuses, and so does the call.
 #[test]
-fn a_sequence_that_another_ones_line_answers_in_one_batchs_scope_alone_is_refused_in_outfmt_5() {
+fn a_sequence_that_another_ones_line_answers_in_one_batchs_scope_alone_beside_outfmt_5() {
     let test =
-        "a_sequence_that_another_ones_line_answers_in_one_batchs_scope_alone_is_refused_in_outfmt_5";
+        "a_sequence_that_another_ones_line_answers_in_one_batchs_scope_alone_beside_outfmt_5";
     if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
         return;
     }
@@ -1147,29 +1145,16 @@ fn a_sequence_that_another_ones_line_answers_in_one_batchs_scope_alone_is_refuse
             assert_eq!(xml, Ok(()), "{title}: outfmt 5 alone");
             let xml = String::from_utf8_lossy(&xml_sinks[0]);
             assert!(xml.contains("<Hit_len>110</Hit_len>"), "{title}: {xml}");
-            let (table, table_sinks, _) = search_refusing(argv, &[(TABLE, false)]);
+            let (table, _, _) = search_refusing(argv, &[(TABLE, false)]);
             assert_eq!(table.is_ok(), writes, "{title}: the table alone: {table:?}");
             for formats in [["5", TABLE], [TABLE, "5"]] {
-                let refusal = search_refusing(argv, &formats.map(|outfmt| (outfmt, false)))
-                    .0
-                    .expect_err("one record of loads for two scopes");
-                if !writes {
-                    assert_eq!(Some(refusal), table.clone().err(), "{title}");
+                let formats = formats.map(|outfmt| (outfmt, false));
+                if writes {
+                    assert_formats_as_alone(argv, &formats);
                     continue;
                 }
-                assert!(
-                    refusal
-                        .contains("in outfmt 5 beside a format whose scope holds one query batch"),
-                    "{title}: {refusal}"
-                );
-                let alone = formats.map(|outfmt| (outfmt, true));
-                let (call, sinks, refused) = search_refusing(argv, &alone);
-                assert_eq!(call, Ok(()), "{title}: each format fails alone");
-                let at = usize::from(formats[0] == "5");
-                assert!(refused[at].is_none() && refused[1 - at].is_some());
-                assert!(sinks[at] == table_sinks[0], "the table as alone");
-                let table = String::from_utf8_lossy(&sinks[at]);
-                assert!(table.contains("q\tx9\t120\n"), "{table}");
+                let refusal = search_refusing(argv, &formats).0.err();
+                assert_eq!(refusal, table.clone().err(), "{title}");
             }
         });
     }
@@ -1220,47 +1205,202 @@ fn a_merged_record_that_a_sequences_own_lookup_gives_is_written_beside_outfmt_5(
     }
 }
 
-// Line RG-XT item X7-2g-R3, J1's fix (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`, `h/lead137/R3FK/probe`,
-// inputs `T` and `U`): the lookup of `gb|AAQ00007.1|` gives the first database's record in every
-// scope, but outfmt 5's scope of the run does not load that record by its own id, which the first
-// query has, so that the data loader still holds the id of a record loaded before it: another
-// sequence of the id (`gb|AAQ00003.1|`'s), or the sequence itself, loaded for `gb|AAQ00003.1|` of a
-// second line. The table shows the first database's record.
+/// The table of the tests of the loads of two scopes.
+const HOLDER_TABLE: &str = "6 qseqid sseqid slen stitle";
+
+/// Outfmt 5 and the table `HOLDER_TABLE` of the command line `argv` (`program`), whose own scopes
+/// show other records for one sequence: each alone writes NCBI's bytes, which hold `xml` and
+/// `table`. BLASTP, which makes each format's loads apart, writes the call of both as alone; the
+/// programs that make a call's loads once refuse it.
+fn assert_apart_beside_outfmt_5(program: &str, argv: &[&str], xml: &str, table: &str) {
+    for (outfmt, text) in [("5", xml), (HOLDER_TABLE, table)] {
+        let (alone, sinks, _) = search_refusing(argv, &[(outfmt, false)]);
+        // TBLASTX's table refuses some of these holders alone too.
+        if program == "tblastx" && outfmt == HOLDER_TABLE && alone.is_err() {
+            continue;
+        }
+        assert_eq!(alone, Ok(()), "{program}: {outfmt} alone");
+        let report = String::from_utf8_lossy(&sinks[0]);
+        assert!(report.contains(text), "{program}: {text}: {report}");
+    }
+    for formats in [["5", HOLDER_TABLE], [HOLDER_TABLE, "5"]] {
+        let formats = formats.map(|outfmt| (outfmt, false));
+        if program == "blastp" {
+            assert_formats_as_alone(argv, &formats);
+            continue;
+        }
+        let refusal = search_refusing(argv, &formats).0.expect_err(program);
+        assert!(
+            refusal.contains("in outfmt 5 beside a format whose scope holds one query batch"),
+            "{program}: {refusal}"
+        );
+    }
+}
+
+// Line RG-XT item X7-2g-R3, J1's fix and review RV_R3FK L1 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`,
+// `h/lead137/R3FK/probe`, inputs `T` and `U`, and `one.py blastp "7.5 3.7 5" "5o p"`): the first
+// query has an id of a record that the table's scope loads for `gb|AAQ00007.1|` or for
+// `gb|AAQ00005.1|`, and outfmt 5's scope of the run gives that query for it and loads nothing: it
+// shows another sequence of the id, or the sequence itself, where the table shows that record; in
+// the third case the table shows the sequence itself and outfmt 5 another one.
 #[test]
-fn a_holder_that_another_load_may_hide_in_outfmt_5s_scope_is_refused_beside_it() {
-    let test = "a_holder_that_another_load_may_hide_in_outfmt_5s_scope_is_refused_beside_it";
+fn a_holder_that_one_scope_alone_loads_beside_outfmt_5() {
+    let test = "a_holder_that_one_scope_alone_loads_beside_outfmt_5";
     if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
         return;
     }
-    const TABLE: &str = "6 qseqid sseqid slen stitle";
-    let whole = drawn(false, 11);
-    let holder = "gb|AAQ00005.1| five\x01gb|AAQ00007.1| seven";
-    for (second, third) in [
+    let (five, seven) = ("gb|AAQ00005.1| five", "gb|AAQ00007.1| seven");
+    let (three, tee) = ("gb|AAQ00003.1| three", "gb|AAQ00003.1| tee");
+    let two = |first: &str, second: &str| format!("{first}\x01{second}");
+    for (titles, xml, table) in [
         (
-            "gb|AAQ00003.1| tee\x01gb|AAQ00007.1| seven",
-            "gb|AAQ00007.1| seven",
+            [two(five, seven), two(tee, seven), seven.to_string()],
+            "<Hit_def>tee &gt;gb|AAQ00007.1| seven</Hit_def>",
+            "\tfive\n",
+        ),
+        // Outfmt 5 alone, which shows the second record itself, refuses it in every program.
+        (
+            [two(five, seven), two(seven, three), three.to_string()],
+            "",
+            "\tfive\n",
         ),
         (
-            "gb|AAQ00007.1| seven\x01gb|AAQ00003.1| three",
-            "gb|AAQ00003.1| three",
+            [two(seven, five), two(tee, seven), five.to_string()],
+            "<Hit_def>tee &gt;gb|AAQ00007.1| seven</Hit_def>",
+            "\tseven\n",
         ),
     ] {
-        let records = [holder, second, third].map(|title| [(title, whole.clone())]);
+        for program in ["blastp", "blastn", "tblastx"] {
+            eprintln!("{program} {titles:?}");
+            let nucleotide = program != "blastp";
+            let whole = drawn(nucleotide, 11);
+            let records = titles.each_ref().map(|title| [(&title[..], whole.clone())]);
+            let databases = records.each_ref().map(|record| (&record[..], &[][..]));
+            let queries = [
+                ("gb|AAQ00005.1| other letters", drawn(nucleotide, 99)),
+                ("lcl|q plain", whole.clone()),
+            ];
+            one_query_batches(program, &queries, &databases, &[], |argv| {
+                if !xml.is_empty() {
+                    assert_apart_beside_outfmt_5(program, argv, xml, table);
+                    return;
+                }
+                for formats in [&["5"][..], &["5", HOLDER_TABLE], &[HOLDER_TABLE, "5"]] {
+                    let formats: Vec<_> = formats.iter().map(|&outfmt| (outfmt, false)).collect();
+                    assert!(search_refusing(argv, &formats).0.is_err(), "{program}");
+                }
+            });
+        }
+    }
+}
+
+// Line RG-XT item X7-2g-R3 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`, `h/lead137/R3FL/probe`): no query has
+// a sequence's id. The scope that outfmt 5 keeps for the run shows, for `gb|AAQ00007.1|` of the
+// second batch, the record that the first batch loaded, and the table's, emptied after each batch,
+// the record that the data loader holds now: LOSAT wrote outfmt 5's in the table too, exit status 0.
+#[test]
+fn a_record_of_an_earlier_batch_is_kept_in_outfmt_5s_scope_alone() {
+    let test = "a_record_of_an_earlier_batch_is_kept_in_outfmt_5s_scope_alone";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let titles = [
+        "gb|AAQ00007.1| seven",
+        "gb|AAQ00009.1| nine\x01gb|AAQ00007.1| seven",
+    ];
+    for program in ["blastp", "blastn", "tblastx"] {
+        let whole = drawn(program != "blastp", 11);
+        let records = titles.map(|title| [(title, whole.clone())]);
         let databases = records.each_ref().map(|record| (&record[..], &[][..]));
-        let queries = [
-            ("gb|AAQ00005.1| other letters", drawn(false, 99)),
-            ("lcl|q plain", whole.clone()),
-        ];
-        one_query_batches("blastp", &queries, &databases, &[], |argv| {
-            let (table, sinks, _) = search_refusing(argv, &[(TABLE, false)]);
-            assert_eq!(table, Ok(()), "{second}");
-            let table = String::from_utf8_lossy(&sinks[0]);
-            assert_eq!(table.matches("\tfive\n").count(), 2, "{table}");
-            for formats in [["5", TABLE], [TABLE, "5"]] {
-                let formats = formats.map(|outfmt| (outfmt, false));
-                assert!(search_refusing(argv, &formats).0.is_err(), "{second}");
-            }
+        let queries = [("lcl|q1 plain", whole.clone()), ("lcl|q plain", whole)];
+        one_query_batches(program, &queries, &databases, &[], |argv| {
+            let table = "\tnine\n";
+            assert_apart_beside_outfmt_5(program, argv, "<Hit_def>seven</Hit_def>", table);
         });
+    }
+}
+
+// The same in ONE database (`wk0.py` of `h/lead137/R3FL/probe`): `sp|P00001.1|NAME_B` and
+// `sp||NAME_B`, which NCBI's scope takes for one another weakly where it reads the subjects one by
+// one (`PRE_FETCH_SEQS_LIMIT=0`).
+#[test]
+fn a_weak_match_of_an_earlier_batch_is_kept_in_outfmt_5s_scope_alone() {
+    let test = "a_weak_match_of_an_earlier_batch_is_kept_in_outfmt_5s_scope_alone";
+    let settings = [("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "0")];
+    if !lib_child_support::in_child(module_path!(), test, &settings) {
+        return;
+    }
+    for program in ["blastp", "blastn"] {
+        let nucleotide = program != "blastp";
+        let (one, two) = (drawn(nucleotide, 11), drawn(nucleotide, 12));
+        let records = [
+            ("sp|P00001.1|NAME_B one", one.clone()),
+            ("sp||NAME_B two", two.clone()),
+        ];
+        let queries = [("lcl|q1 plain", one), ("lcl|q plain", two)];
+        one_query_batches(program, &queries, &[(&records, &[])], &[], |argv| {
+            let xml = search_refusing(argv, &[("5", false)]).1.remove(0);
+            let xml = String::from_utf8_lossy(&xml);
+            assert_eq!(xml.matches("<Hit_def>one</Hit_def>").count(), 2, "{xml}");
+            let table = "\ttwo\n";
+            assert_apart_beside_outfmt_5(program, argv, "<Hit_def>one</Hit_def>", table);
+        });
+    }
+}
+
+// Line RG-XT item X7-2g-R3, review RV_R3FK L2 (NCBI BLAST+ 2.17.0, `BATCH_SIZE=1`, `a.py` and `k3.py`
+// of `h/lead137/RVR3FK/probe`): self-searches of a merged database beside unmerged ones whose record
+// both scopes show: a PDB entry of two chains, one id in three databases, and the merged database
+// after the unmerged one.
+#[test]
+fn a_merged_record_that_both_scopes_show_beside_outfmt_5() {
+    let test = "a_merged_record_that_both_scopes_show_beside_outfmt_5";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let (two, three) = ("sp|P0C001.1|AAA_HUMAN two", "gb|AAQ00001.1| three");
+    let (a, b) = ("pdb|1ABC|A Chain A, three", "pdb|1ABC|B Chain B, other");
+    for program in ["blastp", "blastn", "tblastx"] {
+        let nucleotide = program != "blastp";
+        let own = if nucleotide { "NM" } else { "XP" };
+        let (whole, other) = (drawn(nucleotide, 11), drawn(nucleotide, 12));
+        let merged = |third: &str| format!("ref|{own}_000001.1| merged record\x01{two}\x01{third}");
+        let second = format!("{b}\x01ref|{own}_000002.1| second");
+        let (chains, whole_ids) = (merged(a), merged(three));
+        let (w, o) = (|| whole.clone(), || other.clone());
+        for (query, databases) in [
+            (
+                two,
+                vec![
+                    vec![(&chains[..], w()), (&second[..], o())],
+                    vec![(a, w()), (b, o())],
+                    vec![(two, w())],
+                ],
+            ),
+            (
+                two,
+                vec![
+                    vec![(&whole_ids[..], w())],
+                    vec![(three, w())],
+                    vec![(three, w())],
+                    vec![(two, w())],
+                ],
+            ),
+            (
+                three,
+                vec![vec![(two, w()), (three, w())], vec![(&whole_ids[..], w())]],
+            ),
+        ] {
+            eprintln!("{program} {databases:?}");
+            let databases: Vec<_> = (databases.iter())
+                .map(|records| (&records[..], &[][..]))
+                .collect();
+            let queries = [(query, w()), ("lcl|q plain", w())];
+            one_query_batches(program, &queries, &databases, &[], |argv| {
+                let others = [(HOLDER_TABLE, "\tmerged record\n"), ("7", "\nq\t")];
+                assert_beside_outfmt_5(argv, &others);
+            });
+        }
     }
 }
 
@@ -1303,6 +1443,25 @@ fn a_later_batchs_own_record_that_a_merged_record_answers_is_refused_in_outfmt_5
                 );
             }
         });
+        // Where no later batch reports the sequence, outfmt 5 shows the merged record once (review
+        // RV_R3FK L4): the first query is the reverse complement.
+        if program == "blastn" {
+            let complement = |letter: &u8| match letter {
+                b'A' => b'T',
+                b'C' => b'G',
+                b'G' => b'C',
+                _ => b'A',
+            };
+            let mut queries = queries.clone();
+            queries[0].1 = whole.iter().rev().map(complement).collect();
+            let minus = ["-strand", "minus"];
+            one_query_batches(program, &queries, &databases, &minus, |argv| {
+                let (xml, sinks, _) = search_refusing(argv, &[("5", false)]);
+                assert_eq!(xml, Ok(()), "no later batch reports the sequence");
+                let xml = String::from_utf8_lossy(&sinks[0]);
+                assert_eq!(xml.matches("<Hit_def>merged record").count(), 2, "{xml}");
+            });
+        }
         // Without the merged record the later query is the sequence that outfmt 5 shows.
         one_query_batches(program, &queries, &databases[1..], &[], |argv| {
             assert_beside_outfmt_5(argv, &[("6 qseqid sseqid", "\nq\tsp|P0C001.1|")]);

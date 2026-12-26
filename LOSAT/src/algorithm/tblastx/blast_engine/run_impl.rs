@@ -1401,7 +1401,7 @@ fn open_search_database(
             .keeping_scope(
                 keeps_scope,
                 separate_xml2,
-                crate::report::db_subject::FormatThrow::record_keeps_scope(
+                crate::report::db_subject::FormatThrow::records_keep_scope(
                     outputs.formats.iter().map(|format| format.outfmt),
                 ),
             )
@@ -6174,10 +6174,14 @@ impl BatchReports<'_> {
                     ),
                     (shown, prefetch_format, &found_writers(&formats, false)),
                     (
-                        super::super::database::after_throw(
+                        crate::report::db_subject::CallWalks::of_outfmts(
                             outputs.formats.iter().map(|format| format.outfmt),
                             outputs.other_outfmts,
-                            self.args.html_links.is_some(),
+                            (
+                                crate::blastinput::app::Program::Tblastx,
+                                crate::report::archive::options::RequestKind::Tblastx,
+                                self.args.html_links.is_some(),
+                            ),
                         ),
                         // The pairwise reports' reads (as `run_batch_loop`'s).
                         super::super::database::pairwise_reading(

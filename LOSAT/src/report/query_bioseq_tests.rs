@@ -9280,8 +9280,7 @@ fn check_keeps_the_refusal_of_a_later_batchs_query_found_weakly() {
 // letters) or the same (the default table of the sequence's own record, the Seq-annots): no
 // comparison is made (review RV_R3FI, whose H1 to H4 are what comparisons left out). The walk that
 // notes each scope apart then gives outfmt 5 the query and the others nothing (NCBI BLAST+ 2.17.0:
-// `h/lead137/R3FI/pb`), and keeps the sequence's id as one for which outfmt 5 loads nothing
-// (`FoundFrom::run_scope_alone_finds`). Outfmt 5 alone notes the query as before.
+// `h/lead137/R3FI/pb`). Outfmt 5 alone notes the query as before.
 #[test]
 fn check_always_takes_an_earlier_batchs_query_apart_beside_outfmt_5() {
     use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
@@ -9373,16 +9372,6 @@ fn check_always_takes_an_earlier_batchs_query_apart_beside_outfmt_5() {
             assert!(split.is_ok(), "{split:?}");
             assert!(!found(&seen.notes) && seen.run_notes.as_deref().is_some_and(found));
             assert!(seen.notes.as_itself.is_empty());
-            // An id of a loaded record that the sequence's id finds, and one that it does not; a
-            // later call holds the id with the run's first reports, before it notes anything.
-            let mut later = FoundShown::default();
-            later.with_first_reports(seen.first_reports().clone());
-            for view in [seen.numbered_from(0), later.numbered_from(0)] {
-                let asked = |id: &str| view.run_scope_alone_finds(believed(id).ids.iter());
-                assert!(asked("lcl|V3A") && !asked("lcl|v3b"));
-            }
-            assert!(!seen.numbered_from(0).scope_finds([2], 0).run_unfound);
-            assert!(later.numbered_from(0).scope_finds([2], 0).run_unfound);
         };
     let own = db_record(&[("lcl|v3a", "first query", None)]);
     let others = [

@@ -3533,7 +3533,43 @@ impl ListedTitles<'_> {
         hit_lists: &[Option<BlastpHitList>],
         prefetched: &[Vec<usize>],
     ) -> std::collections::HashSet<(usize, usize)> {
-        let seen = self.seen();
+        self.found_keys_in(QueryScopeSpan::Batch, hit_lists, prefetched)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+    /// The loads `reads` of a call (of the lists `hit_lists`) as outfmt 5's own walk makes them
+    /// where the call keeps the run's scope's finds apart from one batch's (`keeps_scopes_apart`):
+    /// without the subjects that the run's scope finds as queries ([`ListedTitles::found_keys`]
+    /// in its notes), and those of deltablast's domain database (`CallReads::domain`). `None` where
+    /// one scope's finds are every format's.
+    pub(super) fn run_scope_reads(
+        &self,
+        hit_lists: &[Option<BlastpHitList>],
+        reads: &crate::report::db_subject::CallReads,
+    ) -> Option<crate::report::db_subject::CallReads> {
+        if !self.keeps_scopes_apart() {
+            return None;
+        }
+        let mut found = self.found_keys_in(QueryScopeSpan::Run, hit_lists, &reads.prefetched);
+        let domain = reads
+            .found
+            .iter()
+            .filter(|(_, rank)| reads.domain.contains(rank));
+        found.extend(domain.copied());
+        Some(crate::report::db_subject::CallReads {
+            found,
+            ..reads.clone()
+        })
+    }
+
+    /// [`ListedTitles::found_keys`] in the notes of the scope `scope` (`FoundFrom::in_scope`).
+    fn found_keys_in(
+        &self,
+        scope: QueryScopeSpan,
+        hit_lists: &[Option<BlastpHitList>],
+        prefetched: &[Vec<usize>],
+    ) -> std::collections::HashSet<(usize, usize)> {
+        let seen = self.seen().in_scope(scope);
         let mut found = std::collections::HashSet::new();
         if !seen.any() {
             return found;
@@ -6087,7 +6123,7 @@ impl ListedTitles<'_> {
             return Ok(shown_records);
         }
         if fetched {
-            let seen = self.seen();
+            let seen = self.seen().in_scope(loads.scope());
             let holders = database.map(|database| {
                 // The holders of the reports of every batch (`shared::PrefetchLookups::unknown`).
                 shared::ShownHolders::new(
@@ -6222,7 +6258,8 @@ impl ListedTitles<'_> {
         ),
     ) -> Result<Option<crate::report::shown_bioseq::ShownBioseq>> {
         let ordinal = self.listed.ordinals[rank];
-        holders.shown(loads, rank, (ordinal, subject), flags, self.seen())
+        let seen = self.seen().in_scope(loads.loads().scope());
+        holders.shown(loads, rank, (ordinal, subject), flags, seen)
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at

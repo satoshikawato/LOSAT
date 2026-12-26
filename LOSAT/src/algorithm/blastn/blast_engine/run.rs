@@ -6992,7 +6992,7 @@ fn open_search_database(
             .keeping_scope(
                 keeps_scope,
                 separate_xml2,
-                crate::report::db_subject::FormatThrow::record_keeps_scope(
+                crate::report::db_subject::FormatThrow::records_keep_scope(
                     outputs.formats.iter().map(|format| format.outfmt),
                 ),
             );
@@ -12303,7 +12303,7 @@ fn write_reports_untimed(
                     &found_writers(output_formats, false),
                 ),
                 (
-                    database::after_throw(
+                    database::call_walks(
                         output_formats,
                         outputs.other_outfmts,
                         args.html_links.is_some(),

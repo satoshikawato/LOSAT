@@ -3277,6 +3277,16 @@ impl ScopeWalk {
         batch_scope.cached(handle, self.before.notes, *loads)
     }
 
+    /// The other sequence that the scope kept for the run (outfmt 5's) gave for the Seq-align id
+    /// of `subject` at an earlier load ([`HitLoads::kept_instead`]).
+    fn kept_instead(&self, subject: &ParsedSubject) -> Option<DbSequence> {
+        let resolved = self.cached(subject.id_handle().filter(|_| self.keeps_scope)?)?;
+        match Self::answer(subject, Some(resolved)) {
+            HitLoad::Shown(shown) => shown.holder().or(shown.named()),
+            _ => None,
+        }
+    }
+
     /// Whether the run has loaded more than [`BLOBS_KEPT`] blob ids, so that NCBI may have dropped
     /// one and loads it again where a read reaches it.
     fn many_blobs(&self) -> bool {
@@ -9637,6 +9647,22 @@ impl FormatThrow {
         }
     }
 
+    /// Whether each record of the loads of a run of the formats `outfmts` keeps earlier batches'
+    /// scopes ([`Self::record_keeps_scope`]), in a program with one walk for a call's formats: the
+    /// call's record, and outfmt 5's own where another format stands beside it ([`CallWalks`]).
+    pub fn records_keep_scope<T: AsRef<[u8]>>(
+        outfmts: impl IntoIterator<Item = T> + Clone,
+    ) -> Vec<Option<bool>> {
+        let mut records = vec![Self::record_keeps_scope(outfmts.clone())];
+        if records[0].is_none() {
+            let mut keeps = outfmts.into_iter().map(Self::outfmt_keeps_scope);
+            if let Some(first) = keeps.next() {
+                records.extend(keeps.any(|keeps| keeps != first).then_some(Some(true)));
+            }
+        }
+        records
+    }
+
     /// The answer of two formats of one run: a refusal by either refuses, a format that reads
     /// nothing leaves the other's answer, and of two that write, the one that loads more after the
     /// throw (a subject is loaded where some report loads it), at the rows that either loads at,
@@ -9789,6 +9815,89 @@ impl FormatThrow {
             FormatThrow::Refused(why) => FormatThrow::Refused(why),
             FormatThrow::Unread | FormatThrow::Writes(_) => self,
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+/// The walks of a call's loads in a program whose formats share one (`HitLoads::of_noted`: BLASTN
+/// and TBLASTX). NCBI keeps the scope of outfmt 5 for the run and empties every other format's
+/// after each query batch, so a call of both has two walks, each with its own scope's finds: the
+/// call's one, of one batch's scope, whose records the reports write, and outfmt 5's own beside it
+/// (`beside`), which has to show the same ones ([`HitLoads::shown_apart`]).
+#[derive(Clone, Copy, Debug)]
+pub struct CallWalks {
+    /// The formats' answer to a throw, for the call's walk.
+    pub throw: FormatThrow,
+    /// The scope that the call's walk keeps, whose finds it leaves out of its loads.
+    pub(crate) scope: crate::blastinput::query_batch::QueryScopeSpan,
+    /// Whether outfmt 5's own walk goes beside it.
+    pub beside: bool,
+}
+
+impl CallWalks {
+    /// The record of the run's loads (`common::database::TaxdbRun::loads_before`) of outfmt 5's own
+    /// walk beside the call's ([`FormatThrow::records_keep_scope`]).
+    pub const BESIDE: usize = FormatAnswers::FIRST + 1;
+
+    /// The walks of a call whose formats answer `formats`, each its own, and `throw` together.
+    pub fn of(throw: FormatThrow, formats: impl IntoIterator<Item = FormatThrow>) -> Self {
+        use crate::blastinput::query_batch::QueryScopeSpan;
+        let (mut run, mut batch) = (false, false);
+        for format in formats {
+            match format.keeps_scope() {
+                _ if format == FormatThrow::Unread => {}
+                Some(true) => run = true,
+                _ => batch = true,
+            }
+        }
+        let beside = run && batch;
+        CallWalks {
+            throw: match throw {
+                FormatThrow::Writes(run) if beside => FormatThrow::Writes(RunThrow {
+                    keeps_scope: false,
+                    ..run
+                }),
+                throw => throw,
+            },
+            scope: if run && !batch {
+                QueryScopeSpan::Run
+            } else {
+                QueryScopeSpan::Batch
+            },
+            beside,
+        }
+    }
+
+    /// [`CallWalks::of`] of the `-outfmt` values `outfmts` of `program`'s run in `app`'s
+    /// application, whose throw answer is the call's (`FormatThrow::of_search` with `others`).
+    pub fn of_outfmts<O: AsRef<[u8]>>(
+        outfmts: impl IntoIterator<Item = O> + Clone,
+        others: &[&str],
+        (program, app, html): (
+            crate::blastinput::app::Program,
+            crate::report::archive::options::RequestKind,
+            bool,
+        ),
+    ) -> Self {
+        let throw = FormatThrow::of_outfmts(outfmts.clone(), program, app, html)
+            .of_search(others, program, app, html);
+        let formats = outfmts.into_iter();
+        Self::of(
+            throw,
+            formats.map(|outfmt| FormatThrow::of_outfmt(outfmt, program, app, html)),
+        )
+    }
+
+    /// Outfmt 5's own answer, of its walk beside the call's.
+    pub fn beside_throw() -> FormatThrow {
+        FormatThrow::Writes(RunThrow::every_row(AfterThrow::WritesHit))
+    }
+}
+
+/// The one walk of formats that answer alike.
+impl From<FormatThrow> for CallWalks {
+    fn from(throw: FormatThrow) -> Self {
+        Self::of(throw, [throw])
     }
 }
 
@@ -10541,9 +10650,11 @@ impl FoundSubjects {
 /// With the reports that NCBI's run reaches ([`HitLoads::reaches`]).
 #[derive(Debug, Default)]
 pub struct HitLoads {
-    /// Whether the walk of these loads keeps one scope over the run's batches, as NCBI's formatter
-    /// does for outfmt 5, or may ([`HitLoads::kept_for_run`]).
-    keeps_run_scope: bool,
+    /// The scope that the walk of these loads keeps ([`HitLoads::scope`]).
+    scope: crate::blastinput::query_batch::QueryScopeSpan,
+    /// The found subjects for whose Seq-align id the run's scope kept another sequence from an
+    /// earlier load ([`HitLoads::kept_instead`]).
+    kept_instead: rustc_hash::FxHashMap<usize, DbSequence>,
     throws: std::collections::HashMap<usize, crate::ncbi_exception::NcbiException>,
     /// Keys whose throw ended a report or the run (`AfterThrow::EndsReport` / `EndsRun`,
     /// distinguishing `bioseq_load_throws` in XML2/JSON, which writes the `Hit` and goes on).
@@ -11288,7 +11399,11 @@ impl HitLoads {
         scopes: Option<rustc_hash::FxHashSet<usize>>,
     ) -> Self {
         let mut loads = HitLoads {
-            keeps_run_scope: walk.keeps_scope || walk.other.is_some(),
+            scope: if walk.keeps_scope {
+                crate::blastinput::query_batch::QueryScopeSpan::Run
+            } else {
+                crate::blastinput::query_batch::QueryScopeSpan::Batch
+            },
             found: FoundSubjects::new(call.found.iter().copied()),
             domain: call.domain.clone(),
             ..HitLoads::default()
@@ -11523,6 +11638,7 @@ impl HitLoads {
                     for key in keys.keys() {
                         if call.found(report, key) {
                             found_keys.insert(key);
+                            loads.note_kept_instead(walk, key, parsed(key));
                         } else if !cached {
                             counted.insert(key);
                         } else {
@@ -11609,6 +11725,7 @@ impl HitLoads {
                 // held, nothing thrown (`CallReads::found`).
                 if call.found(report, first) {
                     found_keys.extend(keys);
+                    loads.note_kept_instead(walk, first, Some(subject));
                     continue;
                 }
                 let bioseq_only = subject.bioseq_load_throws();
@@ -12737,7 +12854,10 @@ impl HitLoads {
     pub fn renamed(self, key: impl Fn(usize) -> Option<usize>) -> Self {
         debug_assert!(self.made.is_empty() && self.held_out.is_empty());
         HitLoads {
-            keeps_run_scope: self.keeps_run_scope,
+            scope: self.scope,
+            kept_instead: (self.kept_instead.into_iter())
+                .filter_map(|(old, holder)| Some((key(old)?, holder)))
+                .collect(),
             throws: self
                 .throws
                 .into_iter()
@@ -13113,11 +13233,49 @@ impl HitLoads {
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:749-1096 (cited at
     // `report::shown_bioseq`: every record writer reads the Bioseq of the scope's handle)
-    /// Whether these loads are those of outfmt 5, whose scope NCBI keeps for the run (where the
-    /// call walks each throw answer's loads apart, [`FormatAnswers`], those of outfmt 5's answer
-    /// alone), or LOSAT does not know that they are not.
-    pub fn kept_for_run(&self) -> bool {
-        self.keeps_run_scope
+    /// The scope that the walk of these loads keeps: the run's for outfmt 5's own walk, else one
+    /// query batch's. The finds that the reports of these loads read are that scope's.
+    pub(crate) fn scope(&self) -> crate::blastinput::query_batch::QueryScopeSpan {
+        self.scope
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1769-1785
+    /// Notes the subject `key` (`subject`) that the reporting scope finds as a query
+    /// ([`CallReads::found`]) where the walk's scope resolved its Seq-align id to another sequence
+    /// before (`ScopeWalk::kept_instead`).
+    fn note_kept_instead(&mut self, walk: &ScopeWalk, key: usize, subject: Option<&ParsedSubject>) {
+        if let Some(holder) = subject.and_then(|subject| walk.kept_instead(subject)) {
+            self.kept_instead.insert(key, holder);
+        }
+    }
+
+    /// The other sequence that NCBI's scope of outfmt 5 shows for the subject `key` in a report
+    /// whose scope finds a query for its Seq-align id: that scope keeps its first answer for an
+    /// id, here a sequence that an earlier batch loaded for it.
+    pub fn kept_instead(&self, key: usize) -> Option<DbSequence> {
+        self.kept_instead.get(&key).copied()
+    }
+
+    /// The other sequence that these loads (one batch's scope) or `run`, outfmt 5's own walk of
+    /// the same reports, give for the subject `key` where the two show other records for it.
+    /// `None` where both show one, where outfmt 5 shows a query in every report of the subject,
+    /// and where these loads alone tell none (the subject is refused for them); `Some(None)` where
+    /// LOSAT does not know which other one.
+    pub fn shown_apart(&self, run: &HitLoads, key: usize) -> Option<Option<DbSequence>> {
+        if run.found_only.contains(&key) {
+            return None;
+        }
+        let holder = |loads: &HitLoads| loads.written.get(&key).copied().flatten();
+        let (own, other) = (self.shown.get(&key), run.shown.get(&key));
+        if own.is_some() && !self.writes_shown_records(key) {
+            return None;
+        }
+        if own.is_some() == other.is_some() && holder(self) == holder(run) {
+            return None;
+        }
+        let named =
+            |shown: Option<&ShownInstead>| shown.and_then(|shown| shown.holder().or(shown.named()));
+        Some(named(other).or(named(own)))
     }
 
     /// Whether the record writers write, for the subject `key`, the record of the other sequence

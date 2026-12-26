@@ -307,12 +307,6 @@ pub struct FoundShown {
     /// The run's first reports of the sequences that the scope finds as queries
     /// ([`FirstReports`]), noted by [`check`] and read by [`FoundShown::several_span`].
     first_reports: FirstReports,
-    /// By ordinal id, the last searched query that reports a sequence before the batch of the query
-    /// that has its Seq-align id, in the run's scope of outfmt 5, where that query is the sequence's
-    /// own record and `check` let the sequence through ([`own_record_of_another_batch`]): true only
-    /// where that scope's loads give the sequence itself ([`ScopeFinds::before_own_query`]). The
-    /// queries of that batch and later ones have higher numbers.
-    before_own_query: rustc_hash::FxHashMap<u32, usize>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057
@@ -347,12 +341,6 @@ pub struct FoundShown {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FirstReports {
     first: rustc_hash::FxHashMap<u64, usize>,
-    /// The keys (`ReportedKeys`, own and weak) of the Seq-align ids of the sequences that the run's
-    /// scope of outfmt 5 found as an earlier batch's query where one batch's scope found none
-    /// ([`check`] of a walk that notes each scope apart): the formats of one batch's scope load a
-    /// sequence for such an id, outfmt 5 none ([`FoundFrom::run_scope_alone_finds`]). Kept with the
-    /// run's first reports, as a load of a call before gives a later call's sequences their holder.
-    run_scope_alone: rustc_hash::FxHashSet<u64>,
 }
 
 impl FirstReports {
@@ -368,12 +356,6 @@ impl FirstReports {
         let first = self.first.entry(key).or_insert(query);
         *first = (*first).min(query);
         *first
-    }
-
-    /// Notes the Seq-align id of the keys `keys` in `run_scope_alone`.
-    fn note_run_scope_alone(&mut self, keys: &crate::seqid::relation::ReportedKeys) {
-        self.run_scope_alone
-            .extend(keys.own.iter().chain(&keys.weak));
     }
 
     /// The queries that the scope holds at the first lookup of a sequence that the searched query
@@ -540,16 +522,6 @@ impl FoundShown {
         }
     }
 
-    /// Whether the run's scope's notes ([`FoundShown::run_notes`]) hold a find of the sequence
-    /// `ordinal` in the report of the run's searched query `query` and the call's (one batch's)
-    /// none.
-    fn run_scope_alone_at(&self, query: usize, ordinal: u32) -> bool {
-        self.run_notes
-            .as_deref()
-            .is_some_and(|run| run.finds_at(query, ordinal))
-            && !self.notes.finds_at(query, ordinal)
-    }
-
     /// Where `check`'s walk notes the finds of the sequence `named` for the reports `writers`
     /// ([`NoteTo`], decision KB-65-PERFMT): a walk that notes each scope apart
     /// (`FoundWriters::split`, of one scope's formats, [`check`]) into its scope's notes, the run's
@@ -628,18 +600,12 @@ impl FoundShown {
 
     /// The view of a call whose queries are the run's searched queries from `first`: of these
     /// finds, and of the description lines that write a found query's title
-    /// ([`FoundFrom::described_query`], which a run with no find may hold alone); it asks these
-    /// notes also where a call before noted a sequence that the run's scope alone finds
-    /// ([`FirstReports`], [`FoundFrom::run_scope_alone_finds`]), and where a sequence is reported
-    /// before the batch of its own query ([`ScopeFinds::before_own_query`]).
+    /// ([`FoundFrom::described_query`], which a run with no find may hold alone).
     pub fn numbered_from(&self, first: usize) -> FoundFrom<'_> {
         let any = |notes: &ScopeNotes| {
             !notes.is_empty() || notes.describes_any() || !notes.as_itself.is_empty()
         };
-        let asks = any(&self.notes)
-            || self.run_notes.as_deref().is_some_and(any)
-            || !self.first_reports.run_scope_alone.is_empty()
-            || !self.before_own_query.is_empty();
+        let asks = any(&self.notes) || self.run_notes.as_deref().is_some_and(any);
         FoundFrom {
             seen: asks.then_some(self),
             first,
@@ -1671,43 +1637,10 @@ impl<'a> FoundFrom<'a> {
         queries: impl IntoIterator<Item = usize>,
         ordinal: u32,
     ) -> ScopeFinds {
-        let (Some(seen), Some(notes)) = (self.seen, self.notes()) else {
+        let Some(notes) = self.notes() else {
             return ScopeFinds::default();
         };
-        let queries = queries.into_iter().map(|query| self.first + query);
-        let asks_run = !seen.first_reports.run_scope_alone.is_empty();
-        let last = seen.before_own_query.get(&ordinal);
-        if !asks_run && last.is_none() {
-            return notes.scope_finds(queries, ordinal);
-        }
-        let queries: Vec<usize> = queries.collect();
-        let run = seen.notes_of(crate::blastinput::query_batch::QueryScopeSpan::Run);
-        ScopeFinds {
-            run_unfound: asks_run && queries.iter().any(|&query| !run.finds_at(query, ordinal)),
-            before_own_query: last.is_some_and(|last| queries.iter().any(|query| query <= last)),
-            ..notes.scope_finds(queries, ordinal)
-        }
-    }
-
-    /// Whether the run's scope of outfmt 5 found, in this call or one before, an earlier batch's
-    /// query for a sequence whose Seq-align id finds one of `ids`, where one batch's scope found
-    /// none ([`FirstReports`]): the formats of one batch's scope load a sequence for that id, which
-    /// may be the one that holds `ids`, and outfmt 5 loads nothing for it
-    /// (`common::database::ShownHolders::shown`).
-    pub(crate) fn run_scope_alone_finds<'i>(
-        &self,
-        mut ids: impl Iterator<Item = &'i crate::seqid::model::ParsedSeqId>,
-    ) -> bool {
-        let Some(seen) = self.seen else {
-            return false;
-        };
-        let alone = &seen.first_reports.run_scope_alone;
-        !alone.is_empty()
-            && ids.any(|id| {
-                let mut found = false;
-                crate::seqid::relation::held_keys(id, |key| found |= alone.contains(&key));
-                found
-            })
+        notes.scope_finds(queries.into_iter().map(|query| self.first + query), ordinal)
     }
 }
 
@@ -1724,16 +1657,6 @@ pub struct ScopeFinds {
     /// found query's record in its batch, which `check` lets through only where every report
     /// writes it as the sequence's own (`FoundWriters::generated_effect`).
     pub generated: bool,
-    /// The run's scope finds no query in the report of some reporting query: outfmt 5 writes there
-    /// what that scope's loads give, which are not the call's loads where
-    /// [`FoundFrom::run_scope_alone_finds`] (`false`, not asked, where the run's scope has found
-    /// nothing alone).
-    pub run_unfound: bool,
-    /// Some reporting query is of a batch before that of the query that has the sequence's Seq-align
-    /// id, the sequence's own record: where the run's scope of outfmt 5 shows another sequence
-    /// there, it keeps that one for the id in the later query's batch and after it, where LOSAT
-    /// shows the query.
-    pub before_own_query: bool,
 }
 
 /// The frame that NCBI's tabular formatter computes for a translated subject whose Bioseq handle
@@ -3794,10 +3717,6 @@ pub(crate) fn check(
                     program,
                 )?;
             }
-            if seen.run_scope_alone_at(query, ordinal) {
-                let keys = subject.reported_keys();
-                seen.first_reports.note_run_scope_alone(keys);
-            }
             // psiblast's and deltablast's next or saved PSSM, made after the round's reports,
             // reads the found query's letters in the scope of each format's command line alone:
             // outfmt 5's the run's, every other format's its batch's; LOSAT makes one PSSM per
@@ -4071,8 +3990,8 @@ fn check_finds(
     // the refusal of the batch's scope (`refuse_id_of_a_query`), as outfmt 5 alone does, but that
     // of one query of another batch that is the sequence's own record
     // (`own_record_of_another_batch`). A later batch's passes with no pair noted: every report shows
-    // the sequence itself where its loads give it, and `ShownHolders::shown` refuses outfmt 5's where
-    // they do not (`ScopeFinds::before_own_query`). An earlier batch's is noted as that record gives
+    // what its loads give, and where that is another sequence, `ShownHolders::shown` refuses outfmt 5's
+    // report that finds the query (`HitLoads::kept_instead`). An earlier batch's is noted as that record gives
     // it (`FoundShown::note_own_record`: under `-query_loc`, whose searched records are cut, and
     // where the caller no longer holds the searched query): outfmt 5 writes that query's Bioseq,
     // whose title has no last period. A later batch's query found by the Seq-align id itself is that
@@ -4096,8 +4015,6 @@ fn check_finds(
     if let Some((item, own)) = own {
         let own = own.titles_read(titles_read());
         if batch == BatchOfFind::Later {
-            let last = seen.before_own_query.entry(ordinal).or_insert(query);
-            *last = (*last).max(query);
             return Ok(());
         }
         if seen.note_own_record(to, (query, ordinal), (item, own), run.protein) {

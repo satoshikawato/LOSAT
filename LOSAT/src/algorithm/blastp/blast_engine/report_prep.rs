@@ -3309,6 +3309,11 @@ fn answer_hit_loads(
             _ => Default::default(),
         },
         Some(titles) => {
+            // Outfmt 5's own walk leaves out what its scope of the run finds.
+            let run_reads = (after_throw.keeps_scope() == Some(true))
+                .then(|| titles.run_scope_reads(reported_lists, call_reads))
+                .flatten();
+            let call_reads = run_reads.as_ref().unwrap_or(call_reads);
             titles.hit_loads(
                 // The batches numbered from the call's first input record (psiblast's rounds of a
                 // query, one batch, share it).

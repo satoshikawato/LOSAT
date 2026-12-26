@@ -15,8 +15,9 @@
 //!
 //! LOSAT's BLASTN (series NP, M4a-2a and M4a-2b), BLASTP and BLASTX (series NP, M4b) search with
 //! `-db_soft_mask` and `-db_hard_mask`, as do TBLASTN and TBLASTX (M4b PR 2); they refuse the
-//! databases of `SeqDb::check_search_masks` and, with `-db_hard_mask`, a searched sequence of a
-//! `HardMaskShape` (`ResolvedMask::check_losat_limits`). psiblast, rpsblast and rpstblastn have
+//! databases of `SeqDb::check_search_masks`, with `-db_hard_mask` a searched sequence of a
+//! `HardMaskShape`, and with `-db_soft_mask` (BLASTN also with `-db_hard_mask`) a sequence whose
+//! scan reads outside its own data (`ResolvedMask::check_losat_limits`). psiblast, rpsblast and rpstblastn have
 //! neither option, as in NCBI.
 
 use crate::wording::{DATABASE_ERROR, OPTIONS_ERROR};
@@ -40,9 +41,10 @@ use crate::utils::os_bytes::os_str_bytes;
 /// The two options of a program whose database arguments support masking (BLASTN).
 #[derive(Debug, Clone, Default)]
 pub struct DbMaskArgs {
-    /// `-db_soft_mask`.
+    /// `-db_soft_mask` (refused for masks whose scan reads outside a sequence:
+    /// `ResolvedMask::check_losat_limits`).
     pub db_soft_mask: Option<OsString>,
-    /// `-db_hard_mask` (refused for the masks of `HardMaskShape`: `ResolvedMask::check_losat_limits`).
+    /// `-db_hard_mask` (refused for those too, and for the masks of `HardMaskShape`).
     pub db_hard_mask: Option<OsString>,
 }
 
@@ -307,6 +309,8 @@ impl ResolvedMask {
     /// mask in the protein and translated programs), for a search whose scan is `scan`
     /// (`HardMaskShape::of_scan`). The protein programs' walk visits every searched sequence and
     /// keeps the sequences that the search starts on a new table (`ResolvedMask::hard_starts`).
+    /// With `-db_soft_mask`, and in BLASTN with `-db_hard_mask`, also the first sequence whose scan
+    /// reads outside its own data (`first_past_scan`).
     pub fn check_losat_limits(&self, db: &SeqDb, program: &str, scan: HardScan) -> Result<()> {
         self.check_losat_limits_where(db, program, scan, &|_| true)
     }
@@ -465,8 +469,11 @@ impl ResolvedMask {
 
     /// LOSAT's refusal of a search whose scan of the sequence of OID `oid` (volume `volume`) reads
     /// past its letters (`past`, [`first_past_scan`]): rule 3 of AGENTS.md, as `PastEnd` and
-    /// `WordPastEnd` (NCBI reads another sequence's letters, its own ambiguity data or memory past
-    /// the mapping there), in the text of [`ResolvedMask::mask_refusal`].
+    /// `WordPastEnd`, in the text of [`ResolvedMask::mask_refusal`]. NCBI reads outside the
+    /// sequence's own data there: in BLASTN and the protein programs another sequence's letters or
+    /// unmapped memory, in the translated programs another reading frame's letters or memory outside
+    /// the translation. Just past the right limit TBLASTX's NCBI output can be deterministic; it is
+    /// refused as `WordPastEnd` is.
     fn past_scan_refusal(
         &self,
         oid: u32,

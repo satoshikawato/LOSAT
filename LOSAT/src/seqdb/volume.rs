@@ -1997,7 +1997,7 @@ impl Volume {
     /// [`Volume::nucleotide_length`] reads lies between them; `None` for a sequence whose length
     /// that read would not give (offsets out of order, past the end of the sequence file, or a
     /// length that may pass a signed 32-bit length), where `nucleotide_length` reports the error.
-    /// No read of the sequence file. For the masks' walk of `-db_hard_mask` (`SeqDb::
+    /// No read of the sequence file. For the walk of the database's masks (`SeqDb::
     /// first_searched_masks`, review 2 S4 of M4a-2b), which reads the last byte only where the
     /// refusal differs within the bounds.
     pub fn nucleotide_length_bounds(

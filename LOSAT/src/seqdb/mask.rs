@@ -851,7 +851,7 @@ impl SeqDb {
     /// decide (review 2 S4 of M4a-2b: three reads per sequence were most of the walk), and the
     /// sequence's place in the database ([`MaskedSequence`]). No NCBI
     /// counterpart: a check of the masks before the search for LOSAT's refusals
-    /// (`blastinput::db_mask`, series NP, M4a-2b), with `-db_hard_mask` only. The masks are read
+    /// (`blastinput::db_mask`, series NP, M4a-2b), with either mask option. The masks are read
     /// 4,096 sequences at a time (`SeqDb::read_mask_block`); a sequence whose masks or length
     /// cannot be read ends the walk without a finding (the search meets that read error first,
     /// as `searches_a_blob_of`).

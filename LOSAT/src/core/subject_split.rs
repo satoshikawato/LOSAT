@@ -95,7 +95,7 @@ pub enum ScanReach {
 // NCBI scans a range `[left, right)` only where `right - left` is at least the word (computed
 // here in `i64`: NCBI's `Int4` view of the stored values, widened, never wraps), and reads its
 // letters `[left, right)`. A BLASTN sequence is the packed bytes of the mapped volume
-// (seqsrc_seqdb.cpp:362): past its last byte lie its ambiguity data and the next sequence's.
+// (seqsrc_seqdb.cpp:375): past its last byte lie its ambiguity data and the next sequence's.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:525-526
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1098-1101
 // A protein sequence (one `NULLB` before and after each in the `.psq`) and a translated frame

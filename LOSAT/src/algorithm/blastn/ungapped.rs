@@ -30,9 +30,9 @@ pub struct ReevaluatedUngapped {
 ///
 /// `subject` has no sentinel bytes. An HSP can pass its end: a `-db_hard_mask` chunk, or a
 /// `-db_soft_mask` word, that ends in the last packed byte's letters past the sequence. NCBI then
-/// reads the sentinel after the last letter, which scores `INT4_MIN / 2` against every query
-/// letter: the sum starts over there and the best stretch stays, or is dropped if it is below the
-/// cutoff. The walk here ends at the last letter, which gives the same HSP.
+/// reads the sentinel after the last letter, which scores half the smallest Int4 against every
+/// query letter: the sum starts over there and the best stretch stays, or is dropped if it is below
+/// the cutoff. The walk here ends at the last letter, which gives the same HSP.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:1122-1127
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:676-735

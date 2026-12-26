@@ -2238,14 +2238,7 @@ pub(super) fn prefetch_reported_subjects(
     // (`TaxdbRun::as_answer_run`; line WQA's walk F2, piece (d), open points 2 and 3).
     let mut other_posts = Vec::new();
     if let (Some(other), Some(database)) = (other_reads.as_ref(), database) {
-        use crate::report::query_bioseq::FormatRefusals as _;
         for (answer, of) in (answers.answers().iter().enumerate()).filter(|(_, of)| of.by_other) {
-            // The runs alone of formats that failed ended there.
-            if answer_formats(&answers, format_plans.len(), answer)
-                .all(|format| refusals.refused(format))
-            {
-                continue;
-            }
             // The answer's reports read the subjects one by one as its first format does, whose
             // walk is the answer's (`call_hit_loads`); none where the call's held reports make
             // the loads (`held_reads`, as the call's own reads).
@@ -2258,30 +2251,15 @@ pub(super) fn prefetch_reported_subjects(
                         (report_at(format), rows_at(format), of.throw),
                     )
                 });
-            let posts = database.as_answer_run(
-                (answer, answer_keeps_scope(outputs, &answers, answer)),
-                || {
-                    other_answer_prefetch_posts(
-                        prep,
-                        (other, &walks[answer], one_by_one),
-                        &batch_seq_aligns,
-                        reports_unchanged_by_load_throws,
-                    )
-                },
-            );
-            match posts {
-                Ok(posts) => other_posts.push((answer, posts)),
-                // A stop or a refusal there ends the runs alone of those formats only.
-                Err(error) => {
-                    let (Ok((_, error)) | Err(error)) =
-                        crate::algorithm::common::database::batch_loads_failure(0..0, error);
-                    let mut refusal = crate::report::query_bioseq::SharedRefusal::of(error);
-                    for format in answer_formats(&answers, format_plans.len(), answer) {
-                        if !refusals.refused(format) {
-                            refusals.check(format, Err(refusal.own()))?;
-                        }
-                    }
-                }
+            let own_run = (answer, answer_keeps_scope(outputs, &answers, answer));
+            let reads = (other, &walks[answer], one_by_one);
+            let unchanged = reports_unchanged_by_load_throws;
+            let posts = database.as_answer_run(own_run, || {
+                other_answer_prefetch_posts(prep, reads, &batch_seq_aligns, unchanged)
+            });
+            let formats = answer_formats(&answers, format_plans.len(), answer);
+            if let Some(posts) = posts_or_refusals(refusals, formats, posts)? {
+                other_posts.push((answer, posts));
             }
         }
     }
@@ -2875,6 +2853,30 @@ pub(super) fn answer_formats(
     answer: usize,
 ) -> impl Iterator<Item = usize> + '_ {
     (0..formats).filter(move |&format| answers.answer_of(format) == answer)
+}
+
+/// The posts `posts` of the run alone of the formats `formats` (`other_answer_prefetch_posts`), or,
+/// where it stops or LOSAT refuses it, the refusal of those formats that have not failed
+/// (`FormatRefusals::check`): the others go on; the error where it fails the call.
+fn posts_or_refusals<T>(
+    refusals: &mut crate::report::query_bioseq::HeldRefusals<'_, '_>,
+    formats: impl Iterator<Item = usize>,
+    posts: Result<T>,
+) -> Result<Option<T>> {
+    use crate::report::query_bioseq::FormatRefusals as _;
+    let error = match posts {
+        Ok(posts) => return Ok(Some(posts)),
+        Err(error) => error,
+    };
+    let (Ok((_, error)) | Err(error)) =
+        crate::algorithm::common::database::batch_loads_failure(0..0, error);
+    let mut refusal = crate::report::query_bioseq::SharedRefusal::of(error);
+    for format in formats {
+        if !refusals.refused(format) {
+            refusals.check(format, Err(refusal.own()))?;
+        }
+    }
+    Ok(None)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314

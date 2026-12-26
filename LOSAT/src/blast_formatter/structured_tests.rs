@@ -322,7 +322,7 @@ fn a_data_source_answers_from_the_bioseqs_that_the_scope_touched_first() {
     let [g, unversioned, s, x, y] = [G, UNVERSIONED, S, X, Y].map(first_id);
     let mut store = EarlierStore::default();
     assert_eq!(store.add(&[bioseq(&[S])]), 0);
-    let found = store.found([s], []);
+    let (found, _) = store.found([s], []);
     let earlier = found.queries(&[]);
     let finds = |sources: &ScopeSources<'_>, id| {
         let [first, second] = sources.single_finds(&OwnKeys::of(id), id);
@@ -492,7 +492,7 @@ fn a_seq_id_that_a_subject_answered_finds_no_later_query() {
     let key = ScopeHandle::of(id).unwrap();
     let mut store = EarlierStore::default();
     store.add(&[query]);
-    let found = store.found([id], []);
+    let (found, _) = store.found([id], []);
     let loaders = LoaderRun::default();
     let sources = ScopeSources::new(
         &store,
@@ -529,7 +529,7 @@ fn an_error_object_adds_the_queries_of_the_object_before_it_again() {
     let [five, six] = [0, 1].map(|at| Bioseq::of(V::new(named::BIOSEQ, &values[at])));
     let [id5, id6] = [five, six].map(|bioseq| bioseq.ids().next().unwrap());
     let look_up = |store: &EarlierStore, id: &ParsedSeqId| {
-        let found = store.found([id], []);
+        let (found, _) = store.found([id], []);
         let loaders = LoaderRun::default();
         let own = (&[][..], store.len());
         let touched = TouchedBioseqs::default();

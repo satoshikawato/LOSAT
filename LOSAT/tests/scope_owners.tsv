@@ -76,7 +76,8 @@ not-a-site	ScopeBioseqs::with_query_ids	a constructor: it builds an owner, it as
 not-a-site	ScopeBioseqs::of_object	a constructor: it builds an owner, it asks nothing (`ScopeBioseqs::new` with the object's loaders and the `load_names` of its database, queries and result sets, a test of their ids' text; line RG-KB item 12i-d2)	feature/rg-kb-12id2
 not-a-site	ScopeBioseqs::carry_untitled_ties	a setter of the note of later untitled -subject holders (the scope of an XML2/JSON object seeded with the note of the objects before, as NCBI keeps one scope there, c++/src/app/blast/blast_formatter.cpp:481-487); it asks nothing (the note is made by the row lookup and read by made_titles, which count)	#2021
 not-a-site	ScopeBioseqs::untitled_ties	a getter of that note, kept for the next XML2/JSON object; it asks nothing	#2021
-not-a-site	ScopeBioseqs::own_keys	a getter of the own keys of a Seq-id that the object's lookups made (`SubjectScope::own_keys`), else made now (`OwnKeys::of`); it asks nothing	#2021
+not-a-site	ScopeBioseqs::own_keys	a getter of the own keys of a Seq-id that the object's lookups made (`Handles::own_keys`), else made now (`OwnKeys::of`); it asks nothing	#2021
+not-a-site	ScopeBioseqs::id_entry	a getter of the own keys and the handle number of a Seq-id that the object's table holds (`Handles::read`), else made now; it asks nothing (the lookups that take the entry count where they are made)	#2021
 not-a-site	AnchoredBatchScopes::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	GeneratedQueries::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	QueryScopes::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-

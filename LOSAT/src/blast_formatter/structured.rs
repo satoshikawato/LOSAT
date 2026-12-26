@@ -28,10 +28,10 @@ use super::pairwise::{covered_program, UNCOVERED_PROGRAM};
 use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
-    object_queries, prefetch_object, row_keys, shown_of, start_handles_of, BioseqKey, KeptAnswers,
-    LetterCache, LetterEnd, LoaderRun, MadeMaps, ObjectInputs, PrefetchAligns, PrefetchRead,
-    QueryBinds, QueryEntry, QueryIds, QueryLookups, QueryPick, RowIds, ScopeBioseqs, ScopeHandle,
-    ScopeInputs, SubjectRead, SubjectSource, Subjects,
+    object_queries, prefetch_object, row_keys, shown_of, start_handles_of, BioseqKey, Handles,
+    KeptAnswers, LetterCache, LetterEnd, LoaderRun, MadeMaps, ObjectInputs, PrefetchAligns,
+    PrefetchRead, QueryBinds, QueryEntry, QueryIds, QueryLookups, QueryPick, RowIds, ScopeBioseqs,
+    ScopeHandle, ScopeInputs, SubjectRead, SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -1124,7 +1124,9 @@ impl Document {
         // query Bioseqs that they find (with the held reports' queries) and the query data
         // sources of those and of the object's own query Bioseqs ([`ScopeSources`]).
         let mut lookup_ids: Vec<&ParsedSeqId> = Vec::new();
-        let earlier_found = if self.obj1_queries.is_some() {
+        // With them the object's one table of Seq-ids and handles ([`Handles`]), which its queries,
+        // its scope's adds and its replay read after.
+        let (earlier_found, table) = if self.obj1_queries.is_some() {
             lookup_ids.extend(request_queries.bioseqs().iter().flat_map(|b| b.ids()));
             lookup_ids.extend(request_queries.seq_locs().filter_map(seq_loc_id));
             align_ids(alignments, !self.head.formatter.gapped, &mut lookup_ids);
@@ -1132,7 +1134,7 @@ impl Document {
             self.earlier
                 .found(lookup_ids.iter().copied().chain(held_ids), held_at)
         } else {
-            EarlierFound::default()
+            Default::default()
         };
         let earlier = earlier_found.queries(&obj1_bioseqs);
         let read = PrefetchRead::of(prefetch_limit, sets, alignments, inputs.formats());
@@ -1217,15 +1219,14 @@ impl Document {
             // lookup again): the first of object 1's queries whose scope found it
             // (`QueryEntry::found`) and whose location `compare` finds the same.
             let mut obj1_entries: Option<(Vec<QueryEntry<'_>>, MatchIndex)> = None;
-            let bioseqs = request_queries.bioseqs();
+            let bioseqs = &own_bioseqs.bioseqs;
             let mut entries = Vec::with_capacity(bioseqs.len());
             // The own Bioseqs whose query is another Bioseq of the scope: the object's query
             // data source holds them all the same, so a lookup of another of their Seq-ids finds
             // them (rows `wkfl3_L2Ggpi_*`), as queries without a result set, after the rest.
             let mut unshown = Vec::new();
-            for bioseq in bioseqs {
-                let kept =
-                    (bioseq.ids().next()).and_then(|id| Some((id, query_scope.located(id)?)));
+            for (&bioseq, &[first, best]) in bioseqs.iter().zip(&own_bioseqs.ids) {
+                let kept = first.and_then(|id| Some((id, query_scope.located(id)?)));
                 if let (Some((id, (kept, taken))), Some(obj1)) = (kept, self.obj1_queries.as_ref())
                 {
                     // A `-subject` Bioseq that object 1's location took: the scope's kept handle.
@@ -1267,10 +1268,9 @@ impl Document {
                 // (rows `wkfl3_ds1_*` to `wkfl3_ds4_*`): the query is the one of a location that
                 // the Bioseq gives; of the best id alone, which the HSPs' rows ask, a query
                 // without a result set.
-                let [first, best] = QueryEntry::request_bioseq_ids(bioseq);
                 let of_subject = |id: Option<&ParsedSeqId>| {
                     let id = id.filter(|_| is_xml2)?;
-                    let subject = *subject_bioseqs.get(self.bindings.bound_subject(id)?)?;
+                    let subject = *subject_bioseqs.get(self.bindings.bound_subject(id, &table)?)?;
                     Some(QueryEntry::new(subject, self.head.believe).at_location(id))
                 };
                 if first != best {
@@ -1283,19 +1283,19 @@ impl Document {
                 }
                 // XML2/JSON: a Seq-id that an earlier lookup bound finds the bound Bioseq
                 // (`ScopeBindings`; cell `H10`).
-                let bound = (bioseq.best_id())
-                    .and_then(|id| self.bindings.bound(id))
+                let bound = (best.filter(|_| is_xml2))
+                    .and_then(|id| self.bindings.bound(id, &table))
                     .and_then(|at| earlier.get(at));
-                if let Some(bound) = bound.filter(|_| is_xml2) {
+                if let Some(bound) = bound {
                     entries.push(QueryEntry::new(bound, self.head.believe));
                     unshown.push(QueryEntry::new(bioseq, self.head.believe));
                     continue;
                 }
                 // Priority-1 Bioseq from object 1 beats later priority-9 `AddScope` Bioseqs
                 // in XML2/JSON (`blast_formatter.cpp:486`).
-                let resolved = (bioseq.best_id())
-                    .filter(|_| is_xml2)
-                    .and_then(|id| query_scope.obj1_finds(&OwnKeys::of(id), id))
+                let resolved = best
+                    .filter(|_| query_sources.is_some())
+                    .and_then(|id| query_scope.obj1_finds(&table.own_keys(id), id))
                     .and_then(|at| obj1_bioseqs.get(at).copied());
                 let own = QueryEntry::new(bioseq, self.head.believe);
                 entries.push(match resolved {
@@ -1351,6 +1351,7 @@ impl Document {
                     &subject_bioseqs,
                     inputs.loaders,
                     load_names,
+                    table,
                     |at| ids[at],
                 ),
                 ids,
@@ -1363,6 +1364,7 @@ impl Document {
                     &subject_bioseqs,
                     inputs.loaders,
                     load_names,
+                    table,
                     |at| {
                         if at >= own_queries {
                             return queries[at].seq_ids();
@@ -1993,7 +1995,7 @@ impl Document {
         for (at, report) in held.iter_mut().enumerate() {
             let bound = (report.query.seq_id.as_ref())
                 .filter(|_| report.query.location.is_none())
-                .and_then(|id| bindings.bound(id));
+                .and_then(|id| bindings.answers.query(&ScopeHandle::of(id)?)?.one());
             if let (Some(bound), HeldSet::Kept { query, .. }) = (bound, &mut report.set) {
                 if !matches!(query, HeldQuery::Earlier(p) if *p == bound) {
                     *query = HeldQuery::Earlier(bound);
@@ -2104,7 +2106,7 @@ impl Document {
             .filter(|query| query.location.is_none())
             .filter_map(|query| query.seq_id.as_ref());
         let found = if one_scope {
-            self.earlier.found(stale_ids, Vec::new())
+            self.earlier.found(stale_ids, Vec::new()).0
         } else {
             EarlierFound::default()
         };
@@ -2188,7 +2190,7 @@ impl Document {
             .map(Queries::bioseqs)
             .unwrap_or_default();
         let (held_ids, held_at) = held_lookups(&reports);
-        let found = self.earlier.found(held_ids, held_at);
+        let (found, _) = self.earlier.found(held_ids, held_at);
         let earlier = found.queries(&obj1_bioseqs);
         let sources = (self.writer.is_xml2() && self.obj1_queries.is_some()).then(|| {
             let made = self.head.subjects.iter().flat_map(Subject::bioseqs);
@@ -2460,24 +2462,21 @@ impl ScopeBindings {
     }
 
     /// The position in the [`EarlierStore`] of the query Bioseq that the handle of `id` is bound
-    /// to, if bound to one that the archive decides (the report of a query bound to another is
-    /// refused, [`HeldPlace::of`]).
-    fn bound(&self, id: &ParsedSeqId) -> Option<usize> {
+    /// to (`table`: of the object, [`Handles::key_of`]), if bound to one that the archive decides
+    /// (the report of a query bound to another is refused, [`HeldPlace::of`]).
+    fn bound(&self, id: &ParsedSeqId, table: &Handles) -> Option<usize> {
         if self.answers.is_empty() {
             return None;
         }
-        match self.answers.query(&ScopeHandle::of(id)?)? {
-            QueryPick::One(at) => Some(at),
-            QueryPick::ByAddress => None,
-        }
+        self.answers.query(&table.key_of(id)?)?.one()
     }
 
     /// The `-subject` Bioseq (its position) that the handle of `id` is bound to, if to one.
-    fn bound_subject(&self, id: &ParsedSeqId) -> Option<usize> {
+    fn bound_subject(&self, id: &ParsedSeqId, table: &Handles) -> Option<usize> {
         if self.answers.is_empty() {
             return None;
         }
-        self.answers.subject(&ScopeHandle::of(id)?)
+        self.answers.subject(&table.key_of(id)?)
     }
 }
 
@@ -2742,6 +2741,8 @@ impl<'a, 'k> QueryScope<'a, 'k> {
 /// positions that `QueryScope::binds` reads).
 struct OwnQueries<'a> {
     bioseqs: Vec<Bioseq<'a>>,
+    /// The two Seq-ids of each (`QueryEntry::request_bioseq_ids`), read once.
+    ids: Vec<QueryIds<'a>>,
     base: usize,
     places: std::cell::OnceCell<FxHashMap<usize, usize>>,
 }
@@ -2749,6 +2750,9 @@ struct OwnQueries<'a> {
 impl<'a> OwnQueries<'a> {
     fn new(bioseqs: Vec<Bioseq<'a>>, base: usize) -> Self {
         OwnQueries {
+            ids: (bioseqs.iter())
+                .map(|&bioseq| QueryEntry::request_bioseq_ids(bioseq))
+                .collect(),
             bioseqs,
             base,
             places: std::cell::OnceCell::new(),
@@ -2795,10 +2799,10 @@ impl<'a> OwnQueries<'a> {
     where
         'a: 'q,
     {
-        let own = (self.bioseqs.get(q)).filter(|_| entry.result_id().is_some());
-        match own {
-            Some(&bioseq) => QueryEntry::request_bioseq_ids(bioseq),
-            None => entry.seq_ids(),
+        let ids = entry.seq_ids();
+        match self.ids.get(q).filter(|_| ids[1].is_some()) {
+            Some(&own) => own,
+            None => ids,
         }
     }
 }
@@ -3287,17 +3291,23 @@ impl EarlierStore {
 
     /// The Bioseqs of the store that the ids `ids` find (every Bioseq of a key that a lookup
     /// of the id reads: its own keys and its weak keys, `ScopeIndex::finds`), and those at the
-    /// positions `held`, each once, in order, with the values of objects 2..N's expanded.
+    /// positions `held`, each once, in order, with the values of objects 2..N's expanded; and the
+    /// table of the ids, each made and asked of the store once.
     fn found<'i>(
         &self,
         ids: impl IntoIterator<Item = &'i ParsedSeqId>,
         held: impl IntoIterator<Item = usize>,
-    ) -> EarlierFound {
+    ) -> (EarlierFound, Handles) {
+        let mut table = Handles::default();
         let mut at: Vec<usize> = held.into_iter().collect();
         let mut keys = Vec::new();
         for id in ids {
+            let (entry, new) = table.note(id);
+            if !new {
+                continue;
+            }
             keys.clear();
-            keys.extend_from_slice(OwnKeys::of(id).keys());
+            keys.extend_from_slice(entry.own.keys());
             weak_keys(id, &mut keys);
             for &key in &keys {
                 if let Some(first) = self.index.first_holder(key) {
@@ -3314,7 +3324,7 @@ impl EarlierStore {
             .filter_map(|&p| Some((p, self.values.get(p.checked_sub(obj1)?)?))))
         .map(|(p, (ty, value))| (p, *ty, value.expand()))
         .collect();
-        EarlierFound { at, values }
+        (EarlierFound { at, values }, table)
     }
 }
 

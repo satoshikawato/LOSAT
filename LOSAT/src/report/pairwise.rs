@@ -4217,6 +4217,10 @@ pub fn write_blastp_pairwise_report<W: crate::report::ostream::ReportWrite>(
 /// do, `x_pairwise_par::query_windows`): the epilog with its last query (the prolog is the
 /// search's, `write_blastp_pairwise_report`). `anchored`: the sequences of the query-anchored
 /// sections (`config.view` of outfmt 1 to 4; `None` for outfmt 0).
+///
+/// Not inlined into blast_formatter's one call per range of queries: inlined there, the serial
+/// writer and its parts per subject stay calls of their own.
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub fn write_blastp_pairwise_window<W: crate::report::ostream::ReportWrite>(
     hits: &[PairwiseHit],

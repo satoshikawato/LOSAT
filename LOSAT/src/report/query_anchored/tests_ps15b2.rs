@@ -365,9 +365,10 @@ fn a_failed_merge_of_a_query_row_of_the_other_molecule_is_refused() {
     assert_eq!(refusal.failure, MergeFailure::Crash);
     assert_eq!(
         error.to_string(),
-        "-outfmt 1 to 4 with a protein alignment whose query id names a nucleotide query \
-         sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge the query's \
-         alignments (it mixes the nucleotide sequence's rows with protein rows there, and crashes)"
+        "-outfmt 1 to 4 with a query id that names a nucleotide sequence where the program or the \
+         subjects call for a protein sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 \
+         cannot merge the query's alignments (it reads the query's rows as nucleotide rows there, \
+         and crashes)"
     );
     assert_eq!(early.to_string(), error.to_string());
     let protein = UnreadableMergeRefusal {
@@ -375,7 +376,8 @@ fn a_failed_merge_of_a_query_row_of_the_other_molecule_is_refused() {
         failure: MergeFailure::Wraps,
     };
     assert!(protein.to_string().contains(
-        "with a blastn alignment whose query id names a protein query sequence is not supported"
+        "with a query id that names a protein sequence where the program or the subjects call for \
+         a nucleotide sequence is not supported"
     ));
 }
 

@@ -3277,9 +3277,10 @@ fn object_rows(
 }
 
 /// Whether the untranslated rows of the query `query` are nucleotide rows, in an object of a
-/// BLASTN report (`nucleotide`) or another program's: its Bioseq is no protein
-/// (`QueryEntry::found_protein`, `CAlnMixSeq::m_IsAA`), so a minus-strand HSP of a blastn query of
-/// the molecule `other` is written (rows `6i_bnfoth_*`).
+/// BLASTN report (`nucleotide`) or another program's. A BLASTN report's are, whatever its
+/// Bioseq's molecule, so a minus-strand HSP of a query of the molecule `other` or `aa` is written
+/// (rows `6i_bnfoth_*`, `6i_bnfaa_*`, `6i_bnfq0aa_*`). Another program's are where its Bioseq is no
+/// protein (`QueryEntry::found_protein`, `CAlnMixSeq::m_IsAA`).
 fn nucleotide_rows(query: &QueryEntry<'_>, nucleotide: bool) -> bool {
     // In a protein report a query of `other` with protein letters keeps BLASTP's rows: each read
     // of it throws, and that writer shows its alignments without them (`protein_rows`).
@@ -3288,7 +3289,7 @@ fn nucleotide_rows(query: &QueryEntry<'_>, nucleotide: bool) -> bool {
             .bioseq()
             .is_some_and(|bioseq| matches!(read_query_bioseq(bioseq, true), Ok(None)))
     };
-    !query.found_protein() && (nucleotide || query.nucleotide() || !unreadable())
+    nucleotide || (!query.found_protein() && (query.nucleotide() || !unreadable()))
 }
 
 /// Whether the object's HSPs are written by BLASTP's writer: untranslated protein rows (`rows`

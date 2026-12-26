@@ -178,6 +178,7 @@ struct HspMeta {
 
 /// The HSPs of one query's section in the order of its Seq-align set after the sort and the
 /// prune of the report (`PruneSeqalign`): each with its subject's key and its segments.
+#[derive(Clone)]
 pub(crate) struct Hsps {
     segments: Vec<Segment>,
     /// The subject starts of `segments` that 32 bits do not hold, by segment index (empty for
@@ -1743,20 +1744,20 @@ impl std::fmt::Display for UnreadableMergeRefusal {
                  LOSAT's {program} where NCBI BLAST+ 2.17.0 cannot merge the query's alignments \
                  (it reads such a query as a nucleotide sequence there, and {end})"
             ),
-            MergeOf::QueryRow { protein: true } => write!(
-                f,
-                "-outfmt 1 to 4 with a blastn alignment whose query id names a protein query \
-                 sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge the \
-                 query's alignments (it mixes the protein's rows with nucleotide rows there, and \
-                 {end})"
-            ),
-            MergeOf::QueryRow { protein: false } => write!(
-                f,
-                "-outfmt 1 to 4 with a protein alignment whose query id names a nucleotide query \
-                 sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge the \
-                 query's alignments (it mixes the nucleotide sequence's rows with protein rows \
-                 there, and {end})"
-            ),
+            MergeOf::QueryRow { protein } => {
+                let (found, wanted) = if *protein {
+                    ("protein", "nucleotide")
+                } else {
+                    ("nucleotide", "protein")
+                };
+                write!(
+                    f,
+                    "-outfmt 1 to 4 with a query id that names a {found} sequence where the \
+                     program or the subjects call for a {wanted} sequence is not supported by \
+                     LOSAT where NCBI BLAST+ 2.17.0 cannot merge the query's alignments (it reads \
+                     the query's rows as {found} rows there, and {end})"
+                )
+            }
         }
     }
 }
@@ -1803,9 +1804,21 @@ pub(crate) fn merge_stop(hsps: &Hsps) -> io::Result<Option<MergeStop>> {
             // A section with query rows of the other molecule than the subjects' or the section's
             // rows' (blast_formatter's `Hsps::set_other_query_row`; a search marks none): the
             // writer's refusal of its merge (`merge_error`), one text for this check and the
-            // writer (also for its null row below).
+            // writer (also for its null row below). Where the merge stops on the query's own Bioseq
+            // whatever the molecule of its rows, that Bioseq is the cause, not the mark
+            // (blast_formatter row `6i_tna700oth_1`: kb12h_tn_a700_db_1's query of the molecule
+            // `other`).
             Err(error) if !hsps.other_queries.is_empty() && MergeFailure::of(&error).is_some() => {
-                return Err(merge_error(hsps, error))
+                let unmarked = Hsps {
+                    other_queries: Vec::new(),
+                    ..hsps.clone()
+                };
+                return match aln_mix::merge(&unmarked, indices) {
+                    Err(aln_mix::MixError::NcbiAborts | aln_mix::MixError::NcbiNullSecondRow) => {
+                        Ok(Some(MergeStop::Aborts))
+                    }
+                    _ => Err(merge_error(hsps, error)),
+                };
             }
             // Else a match of the query's own Bioseq's row alone that comes to a row the merge left
             // without a start has NCBI write through a null row (SIGSEGV; blast_formatter row

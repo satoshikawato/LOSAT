@@ -1,0 +1,11 @@
+# Rows of review R-6IR-11 (item 6i, agent 6I-R18 of ad-RG-F3-107, 2026-12-26; remaining-gaps-20261112/F/f3/tmp/s107/6ir18/RECORD.md). NCBI BLAST+ 2.17.0, the official release build on the local machine, tools/ncbi.sh there, each twice (runs equal). 6i_bnfaa_*, 6i_bnfq0aa_*: a blastn archive with minus-strand HSPs (in/6h_bnf.asn) whose query Bioseqs, all or the first, are proteins ("mol na"/ncbi2na made "mol aa"/ncbieaa): NCBI writes the whole report. 6i_tna700oth_1, 6i_tno1oth_1: the second query Bioseq of in/kb12h_tn_a700_db.asn and in/kb12h_tn_o1_db.asn made "mol other"/iupacna: NCBI crashes (SIGSEGV) on both; the merge of the first stops on the query's own Bioseq among its subjects whatever its molecule, the second's on the nucleotide query row alone (refused/).
+6i_tna700oth_1	-archive in/6i_tna700oth.asn -outfmt 1
+6i_tno1oth_1	-archive in/6i_tno1oth.asn -outfmt 1
+6i_bnfaa_0	-archive in/6i_bnfaa.asn -outfmt 0
+6i_bnfaa_1	-archive in/6i_bnfaa.asn -outfmt 1
+6i_bnfaa_2	-archive in/6i_bnfaa.asn -outfmt 2
+6i_bnfaa_4	-archive in/6i_bnfaa.asn -outfmt 4
+6i_bnfq0aa_0	-archive in/6i_bnfq0aa.asn -outfmt 0
+6i_bnfq0aa_1	-archive in/6i_bnfq0aa.asn -outfmt 1
+6i_bnfq0aa_2	-archive in/6i_bnfq0aa.asn -outfmt 2
+6i_bnfq0aa_4	-archive in/6i_bnfq0aa.asn -outfmt 4

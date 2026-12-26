@@ -1543,10 +1543,7 @@ fn query_row_masks<R: Fn(usize) -> bool>(
     // row, as `IsPositiveStrand` reads it. A stored `-` is a residue of the query (in order).
     let query_row = crate::report::query_anchored::LocRow::of_ends(
         letters,
-        |column: usize| {
-            crate::report::query_anchored::holds_residue(letters[column])
-                || stored.contains(column as u32)
-        },
+        crate::report::query_anchored::shown_residue(letters, stored),
         ends,
         3,
     );

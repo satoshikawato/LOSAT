@@ -1433,12 +1433,12 @@ fn a_tblastn_or_tblastx_query_of_the_other_molecule_is_marked() {
     assert_eq!(rows(Translated::Tblastx), [other(true), vec![], vec![]]);
 }
 
-/// Untranslated rows are nucleotide rows where the query's Bioseq is no protein
-/// (`nucleotide_rows`): one of the molecule `other` too, so BLASTN's minus-strand HSPs of it are
-/// written. In a protein report one of `other` with protein letters keeps the protein rows, whose
+/// A BLASTN report's untranslated rows are nucleotide rows whatever the query's Bioseq
+/// (`nucleotide_rows`), so its minus-strand HSPs of one of the molecule `other` or `aa` are
+/// written; another report's are where the Bioseq is no protein. In a protein report one of `other` with protein letters keeps the protein rows, whose
 /// writer shows its alignments without the letters.
 #[test]
-fn rows_of_a_query_of_the_molecule_other_are_nucleotide_rows() {
+fn rows_are_nucleotide_rows_by_the_report_and_the_query() {
     let (value, count) = parse_query_bioseqs(&[
         query_seq("q1", "nucleotide", false),
         query_seq("q2", "other", false).replace("mol na", "mol other"),
@@ -1448,7 +1448,7 @@ fn rows_of_a_query_of_the_molecule_other_are_nucleotide_rows() {
     let queries = query_entries_of(&value, count);
     let rows =
         |nucleotide: bool| [0, 1, 2, 3].map(|at: usize| nucleotide_rows(&queries[at], nucleotide));
-    assert_eq!(rows(true), [true, true, false, true]);
+    assert_eq!(rows(true), [true; 4]);
     assert_eq!(rows(false), [true, true, false, false]);
 }
 

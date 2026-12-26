@@ -333,6 +333,18 @@ jobs:
           x_seed_fused::tests x_seed_diag::tests x_seed_fused_clut::tests
           tblastx::x_scan_byte::tests tblastx::x_scan_bf::tests
           x_pair_seed::latest::tests
+      # The one block buffer that a BLASTP search with `-db` keeps in a build without threads
+      # (LOSAT_X_BPDBKEEP, #2397): the default takes it, and it stops at a damaged length where a
+      # new buffer per block stops. The native `cargo test` runs only the build with threads. Same
+      # build as the step above.
+      - name: BLASTP block buffer tests on wasm32-wasip1
+        working-directory: LOSAT
+        env:
+          CARGO_TARGET_WASM32_WASIP1_RUNNER: node ${{ github.workspace }}/web/tools/wasi-test-runner.mjs
+        run: >-
+          cargo test --locked --lib --target wasm32-wasip1 --no-default-features --
+          a_search_of_blocks_takes_the_kept_path_by_default
+          the_kept_buffer_stops_at_a_negative_length_as_a_new_one
       # The WASI command line leaves ABI v1 out (feature `no-web-abi-v1`, line RG item K4i-3d), so it
       # compiles fewer items than the builds above: an item that only v1 had and that other code now
       # needs, or one that v1 alone used and that is left unused, fails here before a release build.

@@ -762,7 +762,6 @@ fn the_first_lines_format_after_one_of_a_line_apart_writes_to_its_receiver_alone
         stderr.write_all(b"search\n").unwrap();
         shared_posts.set(false);
         stderr.write_all(b"report\n").unwrap();
-        drop(stderr);
         mask.restore(&mut outputs);
         assert!(!outputs.later_search());
         let messages = [&b"no\n"[..], b"no\n", b"pssm\n"].map(<[u8]>::to_vec);

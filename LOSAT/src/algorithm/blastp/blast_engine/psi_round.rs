@@ -3051,7 +3051,7 @@ fn run_queries(
                 // ancillary data (`RoundOutcome::last`; from round 1's alignments that is the PSSM that
                 // round searched). One round saves it after the batch (`batch_last`).
                 // Its reads' warnings are lines of each format's run, a line apart's too, which saves
-                // no file here; psiblast makes no such PSSM.
+                // no file here; psiblast saves no such PSSM.
                 let last_saved = match last_candidate {
                     Some((last, warnings)) if delta.is_some() && first_round_alignments => {
                         let messages = vec![warnings.bytes(); outputs.formats.len().max(1)];

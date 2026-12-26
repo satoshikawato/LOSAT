@@ -68,6 +68,21 @@ pub struct ReadSource<'r> {
     pub titles_read: bool,
 }
 
+/// The queries that NCBI reads as an earlier one (`query_batch::RepeatQuery`), each still a Bioseq
+/// of its own in NCBI's scope, with what the reports of the run show of a query found for a
+/// sequence: where such queries and their earlier one alone share the accession of a sequence and
+/// no report shows what tells them apart, the earlier one is written whichever NCBI finds
+/// ([`FoundShown::joined_first`]).
+#[derive(Debug, Default)]
+struct JoinedQueries {
+    /// Each such query with its earlier one, by their numbers in the run, ascending.
+    queries: Vec<(usize, usize)>,
+    /// Whether a report shows more of a found query's Seq-ids than its accession.
+    ids_shown: bool,
+    /// Whether a report shows a found query's title, letters or length.
+    record_shown: bool,
+}
+
 impl<'r> QueryRecordRef<'r> {
     /// The query record `record` as the FASTA reader read it; a repeated query whose record holds
     /// its own Bioseq but for the ids (`FastaRecord::own_bioseq_ids`: a record under its old and
@@ -328,6 +343,12 @@ pub struct FoundShown {
     /// (`query_batch::KeptFind`), which the program takes to the run's scope before it reads that
     /// batch ([`FoundShown::take_finds_kept`]). Empty in an ordinary run.
     finds_kept: Vec<crate::blastinput::query_batch::KeptFind>,
+    /// By subject index, the query as which the first report of a `-subject` record showed it:
+    /// NCBI's scope, kept for the run, keeps that find for every later report ([`check`]).
+    records_shown: rustc_hash::FxHashMap<u32, usize>,
+    /// The queries of the scopes that NCBI reads as an earlier one, for a find among them alone
+    /// ([`JoinedQueries`]); empty in a run without them.
+    joined: JoinedQueries,
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057
@@ -854,6 +875,76 @@ impl FoundShown {
         self.notes.describes_any()
     }
 
+    /// Notes the queries of `scopes` that NCBI reads as an earlier one, for the reports `writers`
+    /// (`joined`).
+    fn note_joined(
+        &mut self,
+        scopes: &crate::blastinput::query_batch::QueryScopes,
+        writers: Option<&FoundWriters<'_>>,
+    ) {
+        use crate::blastinput::query_batch::QueryScopes;
+        let repeats = QueryScopes::repeats_in(Some(scopes), 0..usize::MAX);
+        if repeats.len() != self.joined.queries.len() {
+            let earlier = repeats
+                .iter()
+                .map(|(query, repeat)| (*query, repeat.first_input));
+            self.joined.queries = earlier.collect();
+        }
+        let shown = |of: fn(&FoundWriter<'_>) -> bool| {
+            writers.is_none_or(|writers| writers.writers.iter().any(of))
+        };
+        self.joined.ids_shown = shown(FoundWriter::shows_found_ids);
+        self.joined.record_shown = shown(FoundWriter::shows_found_record);
+    }
+
+    /// The earlier query of the queries of `holders` with an own key of the reported id `id`, where
+    /// all others of them are read as it and the reports show nothing by which they differ
+    /// ([`JoinedQueries`]).
+    fn joined_first<'r>(
+        joined: &JoinedQueries,
+        holders: &SpanHolders,
+        id: &crate::seqid::model::ParsedSeqId,
+        record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+    ) -> Option<usize> {
+        use crate::seqid::relation::OwnKeys;
+        if joined.queries.is_empty() || joined.ids_shown {
+            return None;
+        }
+        let own = OwnKeys::of(id);
+        let shares = |held: &crate::seqid::model::ParsedSeqId| {
+            (OwnKeys::of(held).keys().iter()).any(|key| own.keys().contains(key))
+        };
+        let accessions = |query: QueryRecordRef<'r>| -> Vec<(Vec<u8>, Option<i32>)> {
+            (query.scope_ids().iter().filter_map(|id| id.textseq()))
+                .filter_map(|text| {
+                    Some((text.accession.as_ref()?.to_ascii_uppercase(), text.version))
+                })
+                .collect()
+        };
+        let mut first: Option<(usize, Vec<_>)> = None;
+        for &holder in &holders.holders {
+            let query = record(holder)?;
+            if !query.scope_ids().iter().any(shares) {
+                continue;
+            }
+            let Some((earlier, held)) = &first else {
+                first = Some((holder, accessions(query)));
+                continue;
+            };
+            let read_as = (joined
+                .queries
+                .binary_search_by_key(&holder, |&(query, _)| query))
+            .map(|at| joined.queries[at].1);
+            if read_as != Ok(*earlier)
+                || accessions(query) != *held
+                || (joined.record_shown && query.reads_as_earlier())
+            {
+                return None;
+            }
+        }
+        first.map(|(holder, _)| holder)
+    }
+
     /// The query of `span` that NCBI's scope finds by `find` of the span's queries (what their
     /// keys find, the id looked up, and whether that id matches another query of them weakly,
     /// `QueryIndex::found_beside_weak`: the walk of the matching handles then takes one or none)
@@ -882,10 +973,13 @@ impl FoundShown {
         ),
     ) -> Result<(usize, bool), NotNoted> {
         use crate::seqid::relation::Found;
+        let joined = std::mem::take(&mut self.joined);
         let holders = self.span_holders(span, known, (record, skipped))?;
         // A query found weakly is written as one found by its own id where NCBI's exact rule of
         // the pair takes it, else LOSAT keeps its refusal (decision XT-X7-2b-2).
-        let (holder, weak) = match find(&holders.index) {
+        let (found, id, beside) = find(&holders.index);
+        let weakly = found.is_some_and(crate::seqid::relation::Found::weak);
+        let picked = match (found, id, beside) {
             (Some(Found::Query { weak: false, .. }), id, true) => holders
                 .first_added(id, (record, skipped))
                 .map(|item| (item, false))
@@ -903,13 +997,21 @@ impl FoundShown {
                 .map(|item| (item, weak))
                 .ok_or(NotNoted::NoHolder),
             _ => Err(NotNoted::NoHolder),
-        }?;
+        }
         // A query that NCBI reads as an earlier one is still a Bioseq of its own in the scope,
         // whose record the caller holds in the earlier one's view: its find is not written.
-        match record(holder) {
+        .and_then(|(holder, weak)| match record(holder) {
             Some(found) if found.reads_as_earlier() => Err(NotNoted::NoHolder),
             _ => Ok((holder, weak)),
-        }
+        });
+        let picked = match (picked, found) {
+            (Err(refused), Some(_)) if !weakly => Self::joined_first(&joined, holders, id, record)
+                .map(|holder| (holder, false))
+                .ok_or(refused),
+            (picked, _) => picked,
+        };
+        self.joined = joined;
+        picked
     }
 
     /// What `find` of the queries of `span` finds ([`SpanHolders`], as [`Self::span_holder`]
@@ -1755,6 +1857,35 @@ pub(crate) enum FoundWriter<'s> {
     /// `query_batch::SubjectFinds::resolve` reads; `archive::RunRequests::with_found`, line RG-XT
     /// item X7-6c); a display find changes nothing.
     SubjectArchive,
+}
+
+impl FoundWriter<'_> {
+    /// Whether the report shows more of a found query's Seq-ids than its accession.
+    fn shows_found_ids(&self) -> bool {
+        use crate::report::tabular::TabularField::*;
+        match self {
+            FoundWriter::Pairwise | FoundWriter::Anchored | FoundWriter::Annots => false,
+            FoundWriter::Table(spec) => spec.is_some_and(|spec| {
+                (spec.fields.iter()).any(|field| {
+                    matches!(
+                        field,
+                        SubjectSeqId
+                            | SubjectAllSeqIds
+                            | SubjectGi
+                            | SubjectAllGis
+                            | SubjectAllAccessions
+                    )
+                })
+            }),
+            _ => true,
+        }
+    }
+
+    /// Whether the report shows a found query's title, letters or length: every report but the
+    /// tables of the default fields and the Seq-annots.
+    fn shows_found_record(&self) -> bool {
+        !matches!(self, FoundWriter::Table(None) | FoundWriter::Annots)
+    }
 }
 
 /// Whether the call's round makes psiblast's or deltablast's next or saved PSSM
@@ -3764,6 +3895,7 @@ pub(crate) fn check(
             };
         }
     };
+    seen.note_joined(scopes, run.writers);
     let keys = subject.reported_keys();
     let finds = scopes.of_query(query);
     let alone = run.writers.is_some_and(|writers| writers.alone);
@@ -3839,10 +3971,9 @@ pub(crate) fn check(
         Named::Database(_) if run.shows() && found_load_effect(run, subject).is_none() => scopes
             .dust_bound((query, first), subject.alignment_id())
             .filter(|_| !several_kept_refused(named, run, batch)),
-        // A `-subject` record that a report of an earlier batch showed as a query.
-        Named::Record(_) if run.shows() => {
-            scopes.record_shown(subject.alignment_id(), first < query)
-        }
+        // A `-subject` record that a report before showed as a query.
+        Named::Record(_) if run.shows() => (seen.records_shown.get(&ordinal).copied())
+            .or_else(|| scopes.record_shown(subject.alignment_id())),
         _ => None,
     };
     if let Some(holder) = bound {
@@ -3932,6 +4063,7 @@ pub(crate) fn check(
             scopes.find_to_keep(first, subject.alignment_id(), holder)
         }
         Some(Ok(holder)) if matches!(named, Named::Record(_)) => {
+            seen.records_shown.entry(ordinal).or_insert(holder);
             scopes.record_find_to_keep(subject.alignment_id(), holder)
         }
         _ => None,

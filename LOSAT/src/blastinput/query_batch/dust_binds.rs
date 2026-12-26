@@ -98,17 +98,38 @@ pub(super) fn bound_before(scope: &QueryScope, handle: &[u8], own_keys: &[u64]) 
     let first = own_keys
         .iter()
         .find_map(|&key| scope.index.first_holder(key))?;
-    let accession = AccessionForm::of(handle)?.accession_key();
-    scope
-        .handles
-        .held_beside(first, &accession)
+    let form = AccessionForm::of(handle)?;
+    let accession = form.accession_key();
+    // A `-subject` record's handle exists before the queries: the first batch's DUST binds it.
+    let of_record = scope.is_records(&accession, handle);
+    let holder = || {
+        let before = crate::seqid::relation::HandlesBefore {
+            store: None,
+            below: 0,
+        };
+        scope.handles.first_holder(before, Some(handle), first)
+    };
+    (scope.handles.held_beside(first, &accession))
         .filter(|&(record, _)| scope.masked_named.has(record))
-        .find(|(_, held)| {
-            AccessionForm::of(held)
-                .and_then(|held| held.nameless())
-                .is_some_and(|nameless| nameless == handle)
+        .find(|&(record, held)| {
+            let Some(held) = AccessionForm::of(held) else {
+                return false;
+            };
+            held.nameless().is_some_and(|nameless| nameless == handle)
+                || (of_record
+                    && record < scope.first_batch
+                    && held.reverse_matches(&form)
+                    && holder().is_none_or(|holder| holder > record))
         })
         .map(|(record, _)| record)
+}
+
+impl QueryScope {
+    /// Whether a `-subject` record has the handle `handle`, of the accession `accession`.
+    fn is_records(&self, accession: &(u8, Vec<u8>), handle: &[u8]) -> bool {
+        (self.record_handles.get(accession))
+            .is_some_and(|handles| handles.iter().any(|held| held == handle))
+    }
 }
 
 /// A record of the batch that shares an accession with another of its scope.
@@ -198,16 +219,68 @@ impl QueryScopes {
         if !self.follows_dust_of_batches() {
             return;
         }
+        let of_record = |id: &crate::seqid::ParsedSeqId| {
+            let mut form = Vec::new();
+            !self.adding.record_handles.is_empty()
+                && crate::seqid::relation::query_handle_into(id, &mut form)
+                && AccessionForm::of(&form).is_some_and(|form| {
+                    self.adding
+                        .record_handles
+                        .contains_key(&form.accession_key())
+                })
+        };
         let binds = query.believed().is_some_and(|believed| {
-            believed
-                .ids
-                .iter()
-                .any(|id| binds_nameless(id) && !self.nameless_taken(id, record))
+            (believed.ids.iter())
+                .any(|id| binds_nameless(id) && !self.nameless_taken(id, record) || of_record(id))
         });
         let (from, to) = self.reading.interval(query.seq().len());
         if binds && masked(from..to) {
             self.adding.masked_named.note(record);
         }
+    }
+
+    /// The `-subject` records' Seq-ids `ids` exist in NCBI's scope before the first query: DUST
+    /// binds such a handle too (`bound_before`). For a run where a query has a record's accession.
+    pub(crate) fn note_record_handles<'s>(
+        &mut self,
+        ids: impl Iterator<Item = &'s crate::seqid::ParsedSeqId>,
+    ) {
+        if !self.follows_dust_of_batches() || !self.adding.record_handles.is_empty() {
+            return;
+        }
+        for id in ids {
+            let mut handle = Vec::new();
+            if crate::seqid::relation::query_handle_into(id, &mut handle) {
+                if let Some(form) = AccessionForm::of(&handle) {
+                    let held = (self.adding.record_handles)
+                        .entry(form.accession_key())
+                        .or_default();
+                    held.push(handle);
+                }
+            }
+        }
+    }
+
+    /// Whether DUST of a batch after the first may have bound the `-subject` record's id `id`: to
+    /// a masked query, unless a report looked the record up before, which LOSAT does not follow.
+    pub(super) fn dust_may_bind(&self, id: &crate::seqid::ParsedSeqId) -> bool {
+        let mut handle = Vec::new();
+        if self.adding.masked_named.is_empty()
+            || !crate::seqid::relation::query_handle_into(id, &mut handle)
+        {
+            return false;
+        }
+        let own = crate::seqid::relation::OwnKeys::of(id);
+        let first = (own.keys().iter()).find_map(|&key| self.adding.index.first_holder(key));
+        let (Some(first), Some(form)) = (first, AccessionForm::of(&handle)) else {
+            return false;
+        };
+        (self
+            .adding
+            .handles
+            .held_beside(first, &form.accession_key()))
+        .filter(|&(record, _)| self.adding.masked_named.has(record))
+        .any(|(_, held)| AccessionForm::of(held).is_some_and(|held| held.reverse_matches(&form)))
     }
 
     /// Whether the run's scope has the id `id` of the record `record`, without its name, resolved

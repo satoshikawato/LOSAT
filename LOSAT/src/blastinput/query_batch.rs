@@ -852,6 +852,10 @@ pub(crate) struct QueryScope {
     /// Of BLASTN's run's scope: the records that DUST masked, for the later batches' queries that
     /// they are read as (`QueryScopes::note_dusted`).
     masked_named: dust_binds::MaskedNamed,
+    /// Of BLASTN's run's scope: the handles of the `-subject` records by their accession, where a
+    /// query has one's (`QueryScopes::note_record_handles`), and the end of the run's first batch.
+    record_handles: rustc_hash::FxHashMap<(u8, Vec<u8>), Vec<Vec<u8>>>,
+    first_batch: usize,
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057
@@ -2107,8 +2111,17 @@ impl SubjectFinds {
             }
             // A run that no report shows the record in has each query as itself (the archive
             // writes every record).
-            let checked = scopes.is_some_and(|scopes| scopes.record_finds || looks_none_up);
-            if checked && !archive && display.is_none() && (later.is_some() || typed.is_some()) {
+            let checked = scopes.is_some_and(|scopes| scopes.shown_checked);
+            let bound = || {
+                later.is_some()
+                    && scopes.is_some_and(|scopes| scopes.dust_may_bind(subject.alignment_id()))
+            };
+            if checked
+                && !archive
+                && display.is_none()
+                && (later.is_some() || typed.is_some())
+                && !bound()
+            {
                 resolved.finds.push(index);
                 resolved.named.push(subject.alignment_id().clone());
                 resolved.unshown.push(index);
@@ -2337,6 +2350,9 @@ pub(crate) struct QueryScopes {
     /// Whether the program reads a later batch as the finds of the `-subject` records reported
     /// before it have it (`with_record_finds`).
     record_finds: bool,
+    /// Whether the program's check of the reported `-subject` records refuses those that it
+    /// follows only unshown (`SubjectFinds::unfollowed`): the programs of `with_record_finds`.
+    shown_checked: bool,
     /// Whether the finds kept are those that an earlier walk of the run's reports told, which the
     /// next walk tells again (`keep_finds_ahead`).
     finds_ahead: bool,
@@ -3445,6 +3461,7 @@ impl QueryScopes {
             whole_run_handles: crate::seqid::relation::QueryHandles::default(),
             finds_kept: false,
             record_finds: false,
+            shown_checked: false,
             finds_ahead: false,
             read_ahead: false,
             views_applied: false,
@@ -3589,14 +3606,15 @@ impl QueryScopes {
         self
     }
 
-    /// With `kept` and the run's span: the program reads each batch as the finds of the `-subject`
+    /// With `follows` and the run's span: the program reads each batch as the finds of the `-subject`
     /// records that the reports before it told have it (`record_find_to_keep`): BLASTN's, whose
     /// loop reads a batch after the reports' checks of the one before, and blastp's and one-round
-    /// psiblast's, which read all batches so before the search (`record_finds_to_expect`). Not
-    /// where a report writes the Seq-align id alone (outfmt 8, 9 and 12), which looks no record up:
-    /// the later query then is itself to NCBI (review RVPPOE E1).
-    pub(crate) fn with_record_finds(mut self, kept: bool) -> Self {
-        self.record_finds = kept && self.span == QueryScopeSpan::Run;
+    /// psiblast's, which read all batches so before the search (`record_finds_to_expect`). Without
+    /// `looked_up`, where a report writes the Seq-align id alone (outfmt 8, 9 and 12), which looks
+    /// no record up, the later query is itself to NCBI (review RVPPOE E1).
+    pub(crate) fn with_record_finds(mut self, follows: bool, looked_up: bool) -> Self {
+        self.shown_checked = follows && self.span == QueryScopeSpan::Run;
+        self.record_finds = self.shown_checked && looked_up;
         self
     }
 
@@ -4180,6 +4198,7 @@ impl QueryScopes {
         self.input_records += records_read;
         if first_batch && !self.after_calls {
             self.first_end = self.input_records;
+            self.adding.first_batch = self.first_end;
         }
         match self.span {
             QueryScopeSpan::Run => {
@@ -4508,25 +4527,21 @@ impl QueryScopes {
     }
 
     /// The query as which a report of an earlier batch showed the `-subject` record of the
-    /// Seq-align id `id` (`record_kept`); in a run read by finds that its reports have yet to tell
-    /// (`record_finds_to_expect`), where `reported`: a report before showed the record.
-    pub(crate) fn record_shown(
-        &self,
-        id: &crate::seqid::ParsedSeqId,
-        reported: bool,
-    ) -> Option<usize> {
-        (reported || !self.finds_ahead)
-            .then(|| self.record_kept(id))
-            .flatten()
+    /// Seq-align id `id` (`record_kept`); `None` in a run read by finds that its reports have yet
+    /// to tell (`record_finds_to_expect`).
+    pub(crate) fn record_shown(&self, id: &crate::seqid::ParsedSeqId) -> Option<usize> {
+        (!self.finds_ahead).then(|| self.record_kept(id)).flatten()
     }
 
     /// The query as which the scope keeps the `-subject` record of the Seq-align id `id`
     /// (`record_find_to_keep`), if any.
     pub(crate) fn record_kept(&self, id: &crate::seqid::ParsedSeqId) -> Option<usize> {
-        let follows = self.record_finds && !self.adding.kept.is_empty();
         let mut handle = Vec::new();
-        (follows && crate::seqid::relation::query_handle_into(id, &mut handle))
-            .then(|| self.adding.kept.get(&handle).copied())
+        (self.record_finds && crate::seqid::relation::query_handle_into(id, &mut handle))
+            .then(|| {
+                let own = crate::seqid::relation::OwnKeys::of(id);
+                kept_query(Some(&self.adding), Some(&handle), own.keys())
+            })
             .flatten()
     }
 

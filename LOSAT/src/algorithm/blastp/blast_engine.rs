@@ -8010,10 +8010,10 @@ fn blastp_query_scopes(
                 database.is_none()
                     && args.psi_rounds.is_none()
                     && args.delta.is_none()
-                    && args.psi_search.is_none()
-                    && crate::blastinput::query_batch::outfmts_look_records_up(
-                        outputs.formats.iter().map(|format| format.outfmt),
-                    ),
+                    && args.psi_search.is_none(),
+                crate::blastinput::query_batch::outfmts_look_records_up(
+                    outputs.formats.iter().map(|format| format.outfmt),
+                ),
             )
             // A search of outfmt 5 alone reads a later batch by the finds of the reports before it
             // (`kept_finds::Settling`, `psi_round::search_rounds`).
@@ -13061,7 +13061,7 @@ fn check_subject_finds(
         });
         (scopes.first() + query, lists.map(|hsp_list| hsp_list.oid))
     });
-    if let Some(refusal) = finds.unfollowed(shown, !can_show, args.app.name()) {
+    if let Some(refusal) = finds.unfollowed((scopes.first(), shown), !can_show, args.app.name()) {
         return Err(refusal);
     }
     let mut seen = crate::report::query_bioseq::FoundShown::default();

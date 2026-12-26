@@ -9447,10 +9447,10 @@ fn blastn_query_scopes(
                 _ => false,
             }))
             .with_record_finds(
-                subject_records
-                    && !(found_writers(formats, true).writers.iter()).any(|writer| {
-                        matches!(writer, crate::report::query_bioseq::FoundWriter::Annots)
-                    }),
+                subject_records,
+                !(found_writers(formats, true).writers.iter()).any(|writer| {
+                    matches!(writer, crate::report::query_bioseq::FoundWriter::Annots)
+                }),
             )
             .with_finds_kept(
                 !subject_records
@@ -10019,7 +10019,7 @@ fn check_batch_subject_finds(
         let records = lists.filter_map(|hsp_list| Some(hsp_list.hsps.first()?.s_idx));
         (start + query, records)
     });
-    if let Some(refusal) = finds.unfollowed(shown, ranged, program) {
+    if let Some(refusal) = finds.unfollowed((start, shown), ranged, program) {
         return Err(refusal);
     }
     let searched = batch_records.searched();
@@ -10362,6 +10362,23 @@ impl SubjectFindRun {
             }
         }
         Ok(())
+    }
+
+    /// Gives the scope the Seq-ids of the `-subject` records, which NCBI's scope holds before the
+    /// first query, where a read met one that it finds as a query (`resolve`).
+    fn hand_record_handles(
+        &self,
+        source: SubjectSource<'_>,
+        query_scopes: Option<&mut crate::blastinput::query_batch::QueryScopes>,
+        args: &BlastnArgs,
+    ) {
+        let differs = (args.id_scope.as_deref()).is_some_and(|scope| scope.differs());
+        if let (SubjectSource::Prepared(prepared), Some(scopes), true) =
+            (source, query_scopes, differs)
+        {
+            let records = prepared.records.iter().filter_map(FastaRecord::believed);
+            scopes.note_record_handles(records.flat_map(|ids| &ids.ids));
+        }
     }
 
     /// The queries whose Bioseqs the `-subject` archive of a report call writes in the places of
@@ -10884,6 +10901,7 @@ fn run_in_pool(
         // checks before its set-up, which gives NCBI's error of the subjects first, before the
         // search. The batch's repeats (line RG-KB item 7d): `add_batch_to_scopes`.
         let mut scope_warnings = Vec::new();
+        subject_finds.hand_record_handles(source, query_scopes.as_mut(), &args);
         let (mut scope_refusal, repeats) = add_batch_to_scopes(
             query_scopes.as_mut(),
             queries,

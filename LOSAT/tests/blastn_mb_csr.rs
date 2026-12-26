@@ -16,6 +16,9 @@
 //! the other side of that form too.
 //! The packed heads count their presence bits with x86-64's popcnt where the CPU has it
 //! (`LOSAT_X_BNPOPCNT`); its `=0` (`count_ones`) gives the same report.
+//! The serial scan of a packed head takes each word's bit into a mask with one branch per tile
+//! (`LOSAT_X_BNSCANTILE`, its side on one thread where the table is packed CSR, the reference side
+//! on chains); its `=0` gives the same report.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -26,6 +29,9 @@ const SWITCH: &str = "LOSAT_X_MBCSR";
 const SWITCH_OFF: (&str, &str) = ("LOSAT_X_MBCSR", "0");
 /// The query prefetch of the loop over the offset pairs (`LOSAT_X_MBHITPF`, strict set).
 const HIT_PREFETCH_OFF: (&str, &str) = ("LOSAT_X_MBHITPF", "0");
+/// The serial scan of a packed head with one branch per tile of words (`LOSAT_X_BNSCANTILE`, strict set).
+const SCAN_TILE: &str = "LOSAT_X_BNSCANTILE";
+const SCAN_TILE_OFF: (&str, &str) = ("LOSAT_X_BNSCANTILE", "0");
 /// The bit counts of the packed heads with x86-64's popcnt (`LOSAT_X_BNPOPCNT`, strict set).
 const POPCNT_OFF: (&str, &str) = ("LOSAT_X_BNPOPCNT", "0");
 
@@ -170,6 +176,20 @@ fn check(dir: &TestDir, copies: usize, taken: bool) {
                 report == expected,
                 "{what} threads {threads}: popcnt off differs"
             );
+            let (report, _) = search(query, subjects, threads, &[SCAN_TILE_OFF]);
+            assert!(
+                report == expected,
+                "{what} threads {threads}: the tile scan off differs"
+            );
+            if threads == 1 {
+                // one thread scans serially: the tile scan where the table is packed CSR, the
+                // scan of the chains where it is not
+                assert_eq!(
+                    reach.sides(SCAN_TILE),
+                    (taken, !taken),
+                    "{what} threads 1: the tile scan's side"
+                );
+            }
         }
     }
 }
@@ -199,16 +219,48 @@ fn a_word_is_tested_once_on_a_packed_table_of_4_11_cells() {
     std::fs::write(&subject, format!(">mg\n{}\n", &genome[..2_000_000]))
         .expect("write the subject");
     let subjects = ("-subject", subject.as_path());
-    let (expected, _) = search_task("blastn", &query, subjects, 1, &[("LOSAT_X_BNPVONCE", "0")]);
+    // the reference: on one thread with both switches off, the serial scan with the presence
+    // vector in front of the head's bits
+    let (expected, _) = search_task(
+        "blastn",
+        &query,
+        subjects,
+        1,
+        &[("LOSAT_X_BNPVONCE", "0"), SCAN_TILE_OFF],
+    );
     assert!(!expected.is_empty(), "no hits");
     for threads in [1, 4, 8, 16] {
         let reach = reach_support::Reach::new("pvonce");
         let (report, _) = search_task("blastn", &query, subjects, threads, &[reach.var()]);
         assert!(report == expected, "threads {threads}: default differs");
+        // One thread scans serially, where the tile scan (LOSAT_X_BNSCANTILE) tests each word once
+        // in the head's bits for every packed head, so this switch has nothing to choose there; the
+        // strip scan of 2+ threads keeps its own test of each word.
+        let side = if threads == 1 {
+            (false, false)
+        } else {
+            (true, false)
+        };
         assert_eq!(
             reach.sides("LOSAT_X_BNPVONCE"),
-            (true, false),
+            side,
             "threads {threads}: the side"
         );
+        if threads == 1 {
+            assert_eq!(
+                reach.sides("LOSAT_X_BNSCANTILE"),
+                (true, false),
+                "threads 1: the tile scan's side"
+            );
+            let reach = reach_support::Reach::new("pvonce-serial");
+            let vars = [reach.var(), SCAN_TILE_OFF];
+            let (report, _) = search_task("blastn", &query, subjects, threads, &vars);
+            assert!(report == expected, "threads 1, tile scan off: differs");
+            assert_eq!(
+                reach.sides("LOSAT_X_BNPVONCE"),
+                (true, false),
+                "threads 1, tile scan off: the side"
+            );
+        }
     }
 }

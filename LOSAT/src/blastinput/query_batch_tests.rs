@@ -3082,8 +3082,8 @@ fn the_run_s_scope_reads_a_later_query_as_the_query_that_it_keeps_for_its_id() {
     // of the id, or where the scope keeps the find.
     let run = records.concat();
     assert_eq!(none.finds_to_expect(&run, |_| true), [find]);
-    assert_eq!(none.finds_to_expect(&run, |_| false), []);
-    assert_eq!(again.finds_to_expect(&run, |_| true), []);
+    assert!(none.finds_to_expect(&run, |_| false).is_empty());
+    assert!(again.finds_to_expect(&run, |_| true).is_empty());
     // A scope of one batch keeps none.
     let batch = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP").with_finds_kept(true);
     assert!(!batch.finds_kept);

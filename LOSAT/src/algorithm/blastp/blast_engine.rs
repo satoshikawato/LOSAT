@@ -3260,7 +3260,7 @@ pub(crate) fn set_row_masks(
     pairs: &crate::seqid::relation::RowPairs,
     mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
 ) {
-    use crate::report::query_anchored::LocRow;
+    use crate::report::query_anchored::{shown_residue, LocRow};
     let mut masks = crate::report::query_anchored::HspMasks::default();
     for hit in hits {
         if html_masks.is_some() {
@@ -3287,10 +3287,7 @@ pub(crate) fn set_row_masks(
                 // A `-` is a residue at a column of `query_stored_gaps` (a PSSM query's gap
                 // residue, or in blast_formatter a column that the Seq-align gives the row past
                 // the end of the Bioseq read for it).
-                move |column: usize| {
-                    crate::report::query_anchored::holds_residue(row.as_bytes()[column])
-                        || query_stored.contains(column as u32)
-                },
+                shown_residue(row.as_bytes(), query_stored),
                 (hit.hit.q_start, hit.hit.q_end),
                 1,
             )
@@ -3310,10 +3307,7 @@ pub(crate) fn set_row_masks(
             LocRow::of_ends(
                 row.as_bytes(),
                 // A stored `-` is a residue of the subject (`PairwiseHit::subject_stored_gaps`).
-                move |column: usize| {
-                    crate::report::query_anchored::holds_residue(row.as_bytes()[column])
-                        || subject_stored.contains(column as u32)
-                },
+                shown_residue(row.as_bytes(), subject_stored),
                 (hit.hit.s_start, hit.hit.s_end),
                 width,
             )
@@ -5564,8 +5558,10 @@ fn open_search_database(
                 )
             };
             let database = database.with_mt_stop_at_negative(mt_stop);
+            // rpsblast: its search units read the statistics where the formatter reads the
+            // database (`rps_hooks::with_units`, `make_formatter`).
             let database = if rps {
-                rps_hooks::with_units(resolved, database)?
+                rps_hooks::with_units(resolved, database)
             } else {
                 database
             };
@@ -5593,17 +5589,6 @@ fn open_search_database(
                     !rps && args.dbsize.is_some_and(|size| size > 0),
                     resolved.program_name(),
                 )?;
-            }
-            // rpsblast: what the application and each batch's RPS set-up set in the options
-            // handle, which the requests of the archive and of the search strategy hold.
-            if let (Some(rps), Some(handle)) = (
-                resolved.rps_search.as_deref(),
-                args.archive
-                    .as_ref()
-                    .map(crate::report::archive::ArchiveHandle::options)
-                    .or_else(|| args.strategy.as_ref().map(|strategy| strategy.options())),
-            ) {
-                rps_hooks::note_handle_sets(handle, rps, resolved, &database)?;
             }
             Some(database)
         }
@@ -7961,9 +7946,22 @@ fn make_formatter(
     }
     // Where NCBI makes the formatter, LOSAT reads the first headers of the database, for every
     // caller (`BlastpDatabase::read_at_formatter`): a search that ended before reads none (line
-    // D35-E1).
+    // D35-E1). rpsblast's search units are built there, from the statistics read (line WQA-LOG
+    // item D35-RPSOID0).
     if let Some(database) = database {
         database.read_at_formatter()?;
+        // rpsblast: what the application and each batch's RPS set-up set in the options handle,
+        // which the requests of the archive and of the search strategy hold (written batch by
+        // batch, after this point): the database's length is its search units'.
+        if let (Some(rps), Some(handle)) = (
+            args.rps_search.as_deref(),
+            args.archive
+                .as_ref()
+                .map(crate::report::archive::ArchiveHandle::options)
+                .or_else(|| args.strategy.as_ref().map(|strategy| strategy.options())),
+        ) {
+            rps_hooks::note_handle_sets(handle, rps, args, database)?;
+        }
     }
     Ok(Formatter { batch_size })
 }
@@ -10164,6 +10162,7 @@ fn write_reports_without_queries(
                     global: false,
                     table_values: Vec::new(),
                     seq_scores: Vec::new(),
+                    row_ranges: Vec::new(),
                     strandless_query_rows: Vec::new(),
                     unlettered_segments: Vec::new(),
                     seq_align_ids: Vec::new(),
@@ -12661,9 +12660,28 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
             crate::report::query_bioseq::found_letters(database.seqdb(), ordinal)
         })
     };
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+    // deltablast's domain database of `-show_domain_hits`, whose loader the scope asks before
+    // `-db`'s, asked as `refuse_dropped_hits` asks it; its lookups are opened at the first ask.
+    let side = args.delta.as_deref().and_then(DeltaRun::scope_domain);
+    let side_lookups = std::cell::OnceCell::new();
+    let domain_answers = |subject: &crate::report::db_subject::ParsedSubject| {
+        side.as_deref().is_some_and(|side| {
+            side_lookups
+                .get_or_init(|| {
+                    crate::report::query_bioseq::ScopeLookups::of(side.database().seqdb())
+                })
+                .database(
+                    crate::report::query_bioseq::DOMAIN_DATABASE_SEQUENCE,
+                    database.map(database::BlastpDatabase::seqdb),
+                )
+                .answers(subject)
+        })
+    };
     let other_batches = crate::report::query_bioseq::OtherBatches {
         record: &other_record,
         letters: &other_letters,
+        domain: &domain_answers,
     };
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`). A walk
     // after the first reads the batches again from the call's first: the scopes' queries too

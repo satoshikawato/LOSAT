@@ -443,11 +443,11 @@ impl QuerySections for RoundSections<'_> {
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:458-461
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1530
-    /// `BlastpSections::seq_scores`: blast_formatter sorts an archive's psiblast round as any
+    /// `BlastpSections::given_scores`: blast_formatter sorts an archive's psiblast round as any
     /// other report (`CBlastFormat::PrintOneResultSet`), `-sorthits 3` by the `seq_` scores of
     /// its Seq-aligns; a search's rounds carry none.
-    fn seq_scores(&self) -> &[(u32, [f64; 2])] {
-        &self.config.seq_scores
+    fn given_scores(&self) -> crate::report::hit_sort::GivenScores<'_> {
+        self.config.given_scores()
     }
 
     /// `BlastpSections::joins`.
@@ -519,10 +519,7 @@ impl QuerySections for RoundSections<'_> {
                 // `blast_formatter` takes a row from its subject's first Seq-align's scores in a
                 // round as in any other report (`x_GetScoreInfoForTable`); a search's rounds
                 // carry none (`table_values` empty).
-                crate::report::pairwise::GivenRows::of(
-                    &self.config.table_values,
-                    &group.subject_hit_indices,
-                ),
+                crate::report::pairwise::GivenRows::of(self.config, &group.subject_hit_indices),
                 false,
                 // psiblast does not hand `-sorthits` to the formatter (psiblast_app.cpp:502):
                 // its `config.sort` sorts nothing; blast_formatter hands its own

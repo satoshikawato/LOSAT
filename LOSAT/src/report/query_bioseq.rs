@@ -3299,11 +3299,20 @@ pub(crate) struct SeenRun<'s, 'r> {
 /// the run, `query_batch::BatchOfFind::Earlier` and `Later`): the record that the run's scope
 /// numbers `item` (`record(item)`, whole under `-query_loc`) and the letters of the database
 /// sequence `ordinal` as [`compare_found`] reads them (`letters(ordinal)`, [`found_letters`]), to
-/// tell whether that query is the sequence's own record (`own_record`).
+/// tell whether that query is the sequence's own record (`own_record`), and whether a data loader
+/// that the scope asks before the database's answers the sequence's Seq-align id
+/// (`domain(subject)`, [`ScopeDatabase::answers`] of deltablast's domain database of
+/// `-show_domain_hits`; [`no_domain`] in every other run).
 #[derive(Clone, Copy)]
 pub(crate) struct OtherBatches<'s, 'r> {
     pub record: &'s dyn Fn(usize) -> Option<QueryRecordRef<'r>>,
     pub letters: &'s dyn Fn(u32) -> Option<Vec<u8>>,
+    pub domain: &'s dyn Fn(&ParsedSubject) -> bool,
+}
+
+/// `OtherBatches::domain` of a run whose scope asks no data loader before the database's.
+pub(crate) fn no_domain(_: &ParsedSubject) -> bool {
+    false
 }
 
 /// `SeenRun::found`: how the query record found by the generated id of a reported sequence
@@ -4002,8 +4011,13 @@ fn scopes_pssm_refusal(
 /// 2.17.0): a self-search of more than one batch against a database made of the query file
 /// writes every format (blastp, blastn, tblastx, psiblast). A record that differs (another title,
 /// ids, letters, a taxid), a weak find and a find of several queries keep LOSAT's refusal
-/// (`refuse_id_of_a_query`, `earlier_batch_refusal`). Asked only where `check` refuses
-/// otherwise: it reads the sequence's letters.
+/// (`refuse_id_of_a_query`, `earlier_batch_refusal`), and so does a sequence whose Seq-align id
+/// deltablast's domain database of `-show_domain_hits` answers (`other.domain`): its loader comes
+/// before `-db`'s (`deltablast_app.cpp:252-256`), so NCBI's scope takes the domain database's
+/// Bioseq for the id, or its load throws, and what the scope keeps for the later query is not the
+/// `-db` record (NCBI writes the domain sequence's title as that query's, or stops where that
+/// sequence is shorter than the query). Asked only where `check` refuses otherwise: it reads the
+/// sequence's letters.
 fn own_record_of_another_batch(
     named: Named<'_>,
     (subject, ordinal): (&ParsedSubject, u32),
@@ -4020,6 +4034,7 @@ fn own_record_of_another_batch(
     };
     (other.record)(item)
         .is_some_and(|record| own_record(subject, record, || (other.letters)(ordinal)))
+        && !(other.domain)(subject)
 }
 
 /// Whether the query record `record` (read under `-parse_deflines`) is the database sequence
@@ -5425,6 +5440,16 @@ impl ScopeDatabase<'_, '_> {
             let _ = lookup.take_utf8();
         }
         served
+    }
+
+    /// Whether this database, deltablast's domain database of `-show_domain_hits`, may answer the
+    /// Seq-align id of the `-db` sequence `subject` before `-db`'s loader is asked: it gives a
+    /// sequence, its load throws, or LOSAT cannot tell ([`Self::serves`]).
+    pub(crate) fn answers(&self, subject: &ParsedSubject) -> bool {
+        !matches!(
+            self.serves(subject.alignment_id(), LoaderLoads::Domain),
+            Ok(Served::Nothing)
+        )
     }
 
     /// [`Self::serves`] before LOSAT's own lookups drop their notes.

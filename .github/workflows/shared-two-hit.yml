@@ -4,83 +4,29 @@ on:
     branches: [codex/shared-two-hit-f99197f5]
 permissions:
   contents: read
-env:
-  MALLOC_ARENA_MAX: '2'
-  RUST_MIN_STACK: '8388608'
-  NCBI_DONT_USE_NCBIRC: '1'
-  NCBI_DONT_USE_LOCAL_CONFIG: '1'
-  CARGO_PROFILE_RELEASE_LTO: 'off'
-  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
-  CARGO_PROFILE_RELEASE_DEBUG: '0'
-  CARGO_TERM_COLOR: never
 jobs:
-  build:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+  source:
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 8
-      - run: rustup toolchain install 1.92.0 --profile minimal && rustup default 1.92.0
-      - uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            LOSAT/target
-          key: shared2-f99197f5-rust192-base1
-      - run: |
-          cd LOSAT
-          rustc -Vv
-          touch src/algorithm/blastp/blast_engine.rs
-          cargo build --release --locked --bin losat
-          cp target/release/losat ../newbin
-          cd ..
-          git restore --source=f99197f51284984ddf2a02e3b1b6c914ca8bd052 -- LOSAT/src
-          cd LOSAT
-          touch src/algorithm/blastp/blast_engine.rs
-          cargo build --release --locked --bin losat
-          cp target/release/losat ../devbin
-          cd ..
-          sha256sum devbin newbin
-      - uses: actions/upload-artifact@v4
-        with:
-          name: engines
-          path: |
-            devbin
-            newbin
-          retention-days: 5
-  experiments:
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 65
-    strategy:
-      fail-fast: false
-      matrix:
-        include: [{"label": "pilot-0-0", "args": "--suite pilot --shards 1 --shard 0 --reps 2"}, {"label": "test-0-0", "args": "--suite test --shards 1 --shard 0 "}, {"label": "scale-0-0", "args": "--suite scale --shards 2 --shard 0 --only 0,1,2,3 --reps 2"}, {"label": "scale-1-0", "args": "--suite scale --shards 2 --shard 1 --only 0,1,2,3 --reps 2"}]
-    name: ${{ matrix.label }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
+          ref: f99197f51284984ddf2a02e3b1b6c914ca8bd052
           sparse-checkout: |
-            shared_probe
+            LOSAT/src
+            LOSAT/build
+            LOSAT/tests/fixtures/wording
+            LOSAT/examples
             LOSAT/tests/fasta
-      - uses: actions/download-artifact@v4
-        with:
-          name: engines
+            LOSAT/tests/db_search/delta
       - run: |
-          chmod +x devbin newbin
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ncbi-blast+
-          blastp -version
-          lscpu | head -26
-          cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max
-      - run: python3 -u shared_probe/bench.py ${{ matrix.args }} | tee results.log
-        shell: bash
+          git rev-parse HEAD
+          git ls-files -s LOSAT > source.manifest
+          tar czf shared-dev.tgz LOSAT source.manifest
+          sha256sum shared-dev.tgz
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
-          name: results-${{ matrix.label }}
-          path: results.log
-          retention-days: 7
+          name: source
+          path: shared-dev.tgz
+          retention-days: 1

@@ -3551,8 +3551,9 @@ fn a_domain_section_hit_whose_db_load_throws_is_the_catch_where_every_format_cat
     );
     // The section's answer, by the call's `-outfmt` values (`outfmts`, as `search_delta_batch`
     // gives each to `LoaderAnswers`), `PRE_FETCH_SEQS_LIMIT` (`limit`: `Some(0)`, no prefetch;
-    // `None`, the prefetch of the first format's batches where NCBI prefetches for it), the batch's scope at its prefetch and whether the report is the
-    // batch's last: the number of subjects shown and the caught ranks.
+    // `None`, the prefetch of the first format's batches where NCBI prefetches for it), the
+    // batch's scope at its prefetch and whether the report is the batch's last: the number of
+    // subjects shown and the caught ranks.
     let shown = |outfmts: &[&str], limit: Option<i32>, scope: &QueryIndex, last_report: bool| {
         let answers = std::sync::Mutex::new(LoaderAnswers::default());
         {
@@ -3562,9 +3563,12 @@ fn a_domain_section_hit_whose_db_load_throws_is_the_catch_where_every_format_cat
                 false,
                 LastReport::of(outfmts.iter().map(FormatThrow::is_xml2)),
             );
-            answers.catch_sections(outfmts.iter().map(|outfmt| {
-                FormatThrow::of_outfmt(outfmt, Program::Blastp, RequestKind::Deltablast, false)
-            }));
+            answers.catch_sections(
+                outfmts.iter().map(|outfmt| {
+                    FormatThrow::of_outfmt(outfmt, Program::Blastp, RequestKind::Deltablast, false)
+                }),
+                false,
+            );
         }
         let formats: Vec<shared::PrefetchFormat> = (outfmts.iter())
             .map(|outfmt| {
@@ -3655,22 +3659,26 @@ fn a_domain_section_hit_whose_db_load_throws_is_the_catch_where_every_format_cat
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-387
-/// deltablast's `-show_domain_hits` domain section `Hit` written as the catch of `-db`'s load
-/// (`pdbdualdomh`'s dual record, OID 1, Seq-align id `pdb|1AB1|A`), where the run loads another
-/// sequence of the domain database that holds the id (OID 2, whose second definition line is
-/// `pdb|1AB1|A`): NCBI's domain loader answers every id of the sequences that it has loaded before
-/// its lookup, so that NCBI shows OID 2 for the id (NCBI BLAST+ 2.17.0, `PRE_FETCH_SEQS_LIMIT=0
-/// deltablast -db pdbdual -rpsdb pdbdualdomh -show_domain_hits -query q_domh_dn.faa -outfmt "6
-/// qseqid sseqid slen evalue"`: the second query's row `qdn pdb|1AB1|A 220 2.14e-150`, rc 0), and
-/// LOSAT refuses it: OID 2 loaded before the `Hit` in its section
-/// (`ListedTitles::refuse_loaded_catch`) or by an earlier section (`LoaderAnswers::domain_loads`),
-/// or, where the batch's prefetch runs, anywhere in the section; and after a catch, a `-db`
-/// subject of the id (`ListedTitles::domain_shown`; `q_dn.faa`, whose `-db` row is NCBI's `qdn
-/// pdb|1AB1|A 220 1.1`). The catch stays where OID 2 is loaded after the `Hit`, where the format
-/// loads no Bioseq (outfmt 8, `slen` alone), and where no loaded sequence has the id
-/// (`pdbdualdomn`).
+/// deltablast's `-show_domain_hits`, a `Hit` written as the catch of a load of its Seq-align id
+/// `pdb|1AB1|A` that throws, where another sequence of either database holds the id
+/// (`ListedTitles::refuse_held_catch`): NCBI's loader answers every id of the sequences that it
+/// has loaded before its lookup, so that NCBI shows that sequence once the run has loaded it, and
+/// LOSAT refuses the run whether it loads the sequence or not, and when.
+///
+/// - The domain section's `Hit` (`section_shown`) of the dual record (OID 1) of `pdbdualdomh`,
+///   whose OID 2 holds the id in its second definition line (NCBI BLAST+ 2.17.0,
+///   `PRE_FETCH_SEQS_LIMIT=0 deltablast -db pdbdual -rpsdb pdbdualdomh -show_domain_hits -query
+///   q_domh_dn.faa -outfmt "6 qseqid sseqid slen evalue"`: the second query's row `qdn pdb|1AB1|A
+///   220 2.14e-150`, rc 0): OID 2 before the `Hit`, after it, in no section, and with the prefetch.
+/// - The same with the holder in `-db`: `pdbdualx`, whose OID 2 has the id alone.
+/// - The main report's `Hit` (`domain_shown`) of `-db`'s dual record whose load by the domain
+///   database throws alike: the holder in the domain database (`pdbdualx` as such) and in `-db`.
+///
+/// The catch stays where no other sequence holds the id (`pdbdualdomn`, `pdbdualdom`: the record
+/// that the lookup gives is no other holder), and where the run loads no Bioseq (outfmt 8, `slen`
+/// alone, with no PSSM).
 #[test]
-fn a_domain_section_catch_is_refused_where_a_loaded_domain_sequence_holds_its_id() {
+fn a_catch_is_refused_where_another_sequence_of_either_database_holds_its_id() {
     use crate::blastinput::app::Program;
     use crate::report::archive::options::RequestKind;
     use crate::report::db_subject::FormatThrow;
@@ -3682,11 +3690,12 @@ fn a_domain_section_catch_is_refused_where_a_loaded_domain_sequence_holds_its_id
         BlastpDatabase::open(&path, &ApplicationSettings::default(), "DELTABLAST")
             .unwrap_or_else(|error| panic!("{path}: {error:#}"))
     };
-    let (domain, other, main) = (
+    let (held, alone, throws) = (
         open_db("pdbdualdomh"),
         open_db("pdbdualdomn"),
-        open_db("pdbdual"),
+        open_db("pdbdualdom"),
     );
+    let (main, main_held) = (open_db("pdbdual"), open_db("pdbdualx"));
     // One query's hit list of the sequences `oids`, in their order.
     let listed_hits = |oids: &[u32]| {
         let mut hit_list = BlastpHitList::new(10);
@@ -3705,105 +3714,116 @@ fn a_domain_section_catch_is_refused_where_a_loaded_domain_sequence_holds_its_id
         let format = shared::PrefetchFormat::of(number.parse().expect("number"), false);
         shared::BatchPrefetch::at(limit, format, 1, 0, &[], (|_| 0, |_| false))
     };
-    // A batch of one query whose domain section lists `oids` of `domain`: the OIDs of the caught
-    // `Hit`s. Where `held`, a query of the batch's scope at its prefetch has the dual record's id.
+    // The answers of a run of `outfmt`, `pssm_reads` where a PSSM reads its subjects.
+    let run = |outfmt: &str, pssm_reads: bool| {
+        let mut answers = LoaderAnswers::default();
+        let xml2 = FormatThrow::is_xml2(outfmt);
+        answers.next_batch(false, false, LastReport::of([xml2]));
+        let format =
+            FormatThrow::of_outfmt(outfmt, Program::Blastp, RequestKind::Deltablast, false);
+        answers.catch_sections([format], pssm_reads);
+        std::sync::Mutex::new(answers)
+    };
+    // The domain section of one query that lists `oids` of `domain`: the OIDs of the caught
+    // `Hit`s. With the prefetch (`limit` `None`), a query of the batch's scope there has the dual
+    // record's id.
     let section = |answers: &std::sync::Mutex<LoaderAnswers>,
-                   (domain, oids): (&BlastpDatabase, &[u32]),
-                   (outfmt, limit): (&str, Option<i32>),
-                   held: bool|
+                   (domain, main): (&BlastpDatabase, &BlastpDatabase),
+                   oids: &[u32],
+                   (outfmt, limit): (&str, Option<i32>)|
      -> Result<Vec<u32>> {
-        {
-            let mut answers = answers.lock().expect("answers");
-            let xml2 = FormatThrow::is_xml2(outfmt);
-            answers.next_batch(false, false, LastReport::of([xml2]));
-            answers.catch_sections([FormatThrow::of_outfmt(
-                outfmt,
-                Program::Blastp,
-                RequestKind::Deltablast,
-                false,
-            )]);
-        }
         let mut hit_lists = listed_hits(oids);
         let listed = ListedSubjects::read(domain, &mut hit_lists, &mut []).unwrap();
         let titles = listed.read_titles(domain, &hit_lists, &[0]).unwrap();
-        let order: Vec<u32> = ListedTitles::reported_ranks(&hit_lists)
-            .map(|rank| listed.ordinals[rank])
-            .collect();
-        assert_eq!(order, oids);
         let mut scope = QueryIndex::default();
-        if held {
+        if limit.is_none() {
             let rank = listed.ordinals.iter().position(|&oid| oid == 1);
             let dual = titles.parsed[rank.expect("the dual record")].as_deref();
             let id = dual.expect("parsed").alignment_id();
             scope = QueryIndex::of_shown([(0, id)]);
         }
-        let mut loads = Vec::new();
         titles
             .section_shown(
                 &hit_lists,
-                (domain, &main),
-                &mut loads,
+                (domain, main),
+                &mut Vec::new(),
                 (answers, &prefetch(outfmt, limit)),
                 (true, &|| scope.clone()),
             )
             .map(|(_, caught)| caught.iter().map(|&rank| listed.ordinals[rank]).collect())
     };
-    // The batch's main report of `-db`'s dual record (OID 1), after its section.
-    let main_report = |answers: &std::sync::Mutex<LoaderAnswers>, domain: &BlastpDatabase| {
+    // The main report of `-db`'s dual record (OID 1), without the prefetch: the subjects shown.
+    let main_report = |answers: &std::sync::Mutex<LoaderAnswers>,
+                       (domain, main): (&BlastpDatabase, &BlastpDatabase),
+                       outfmt: &str| {
         let mut hit_lists = listed_hits(&[1]);
-        let listed = ListedSubjects::read(&main, &mut hit_lists, &mut []).unwrap();
-        let titles = listed.read_titles(&main, &hit_lists, &[0]).unwrap();
-        let mut loads = Vec::new();
+        let listed = ListedSubjects::read(main, &mut hit_lists, &mut []).unwrap();
+        let titles = listed.read_titles(main, &hit_lists, &[0]).unwrap();
         titles
             .domain_shown(
                 &hit_lists,
                 (&[], &[]),
-                (domain, &main),
-                &mut loads,
-                (answers, &prefetch("15", Some(0))),
+                (domain, main),
+                &mut Vec::new(),
+                (answers, &prefetch(outfmt, Some(0))),
                 false,
             )
-            .map(|(shown, ordinals)| (shown.len(), ordinals.len()))
+            .map(|(shown, ordinals)| shown.len() + ordinals.len())
     };
-    let run = || std::sync::Mutex::new(LoaderAnswers::default());
-    let refused = |error: anyhow::Error| {
+    let refused = |error: anyhow::Error, place: &str| {
         let words = error.to_string();
-        assert!(
-            words.contains(
-                "has a Seq-align id that sequence 2 of the domain database (-rpsdb), which the run \
-                 loads, also holds (deltablast -show_domain_hits"
-            ),
-            "{words}"
+        let expected = format!(
+            "has a Seq-align id that sequence 2 of {place} also holds (deltablast \
+             -show_domain_hits"
         );
+        assert!(words.contains(&expected), "{words}");
     };
-    let table = "6 qseqid sseqid slen evalue";
-    for outfmt in ["15", "5", table] {
+    let (of_domain, of_main) = ("the domain database (-rpsdb)", "-db");
+    for outfmt in ["15", "5", "6 qseqid sseqid slen evalue"] {
         let off = (outfmt, Some(0));
-        // OID 2 before the `Hit`, in its section and in an earlier batch's.
-        refused(section(&run(), (&domain, &[2, 1]), off, false).unwrap_err());
-        let answers = run();
-        let first = section(&answers, (&domain, &[2]), off, false).unwrap();
-        assert!(first.is_empty(), "{outfmt}: {first:?}");
-        refused(section(&answers, (&domain, &[1]), off, false).unwrap_err());
-        // After it: the catch, then the refusal of `-db`'s sequence of the id.
-        let answers = run();
-        let caught = section(&answers, (&domain, &[1, 2]), off, false).unwrap();
+        // The section's call of `refuse_held_catch`: the domain database, then `-db`.
+        for oids in [&[2, 1][..], &[1, 2], &[1]] {
+            let answers = run(outfmt, false);
+            let error = section(&answers, (&held, &main), oids, off).unwrap_err();
+            refused(error, of_domain);
+        }
+        let answers = run(outfmt, false);
+        let error = section(&answers, (&alone, &main_held), &[1], off).unwrap_err();
+        refused(error, of_main);
+        // The main report's call of it (`domain_shown`'s answer to a load that throws).
+        for (databases, place) in [
+            ((&main_held, &main), of_domain),
+            ((&throws, &main_held), of_main),
+        ] {
+            let error = main_report(&run(outfmt, false), databases, outfmt).unwrap_err();
+            refused(error, place);
+        }
+        // No other holder: the catch, and `-db`'s `Hit` of the id after it.
+        let answers = run(outfmt, false);
+        let caught = section(&answers, (&alone, &main), &[2, 1], off).unwrap();
         assert_eq!(caught, [1], "{outfmt}");
-        refused(main_report(&answers, &domain).unwrap_err());
-        // A domain database whose loaded sequence does not have the id.
-        let answers = run();
-        let caught = section(&answers, (&other, &[2, 1]), off, false).unwrap();
-        assert_eq!(caught, [1], "{outfmt}");
-        assert_eq!(main_report(&answers, &other).unwrap(), (0, 0), "{outfmt}");
+        assert_eq!(main_report(&answers, (&alone, &main), outfmt).unwrap(), 0);
+        let answers = run(outfmt, false);
+        assert_eq!(main_report(&answers, (&throws, &main), outfmt).unwrap(), 0);
     }
-    // The prefetch, which a query of its scope keeps from the `Hit`, loads OID 2 before the report.
-    refused(section(&run(), (&domain, &[1, 2]), ("15", None), true).unwrap_err());
-    let caught = section(&run(), (&other, &[1, 2]), ("15", None), true).unwrap();
+    // The prefetch, which a query of its scope keeps from the `Hit`.
+    let on = ("15", None);
+    let error = section(&run("15", false), (&held, &main), &[1, 2], on).unwrap_err();
+    refused(error, of_domain);
+    let caught = section(&run("15", false), (&alone, &main), &[1, 2], on).unwrap();
     assert_eq!(caught, [1]);
-    // Formats that load no Bioseq.
+    // Formats that load no Bioseq (`LoaderAnswers::bioseq_loads`), without and with a PSSM's reads.
     for outfmt in ["8", "6 qseqid slen"] {
-        let caught = section(&run(), (&domain, &[2, 1]), (outfmt, Some(0)), false).unwrap();
+        let off = (outfmt, Some(0));
+        let caught = section(&run(outfmt, false), (&held, &main), &[2, 1], off).unwrap();
         assert_eq!(caught, [1], "{outfmt}");
+        let error = section(&run(outfmt, true), (&held, &main), &[2, 1], off).unwrap_err();
+        refused(error, of_domain);
+        let databases = (&main_held, &main);
+        let shown = main_report(&run(outfmt, false), databases, outfmt).unwrap();
+        assert_eq!(shown, 0, "{outfmt}");
+        let error = main_report(&run(outfmt, true), databases, outfmt).unwrap_err();
+        refused(error, of_domain);
     }
 }
 
@@ -3884,12 +3904,15 @@ fn a_domain_section_hit_that_the_scope_finds_as_a_query_is_no_domain_load() {
                 false,
                 LastReport::of(["15"].map(FormatThrow::is_xml2)),
             );
-            answers.catch_sections([FormatThrow::of_outfmt(
-                "15",
-                Program::Blastp,
-                RequestKind::Deltablast,
+            answers.catch_sections(
+                [FormatThrow::of_outfmt(
+                    "15",
+                    Program::Blastp,
+                    RequestKind::Deltablast,
+                    false,
+                )],
                 false,
-            )]);
+            );
         }
         let format = shared::PrefetchFormat::of(15, false);
         let prefetch = shared::BatchPrefetch::at(Some(0), format, 1, 0, &[], (|_| 0, |_| false));

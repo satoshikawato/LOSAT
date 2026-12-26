@@ -3777,10 +3777,11 @@ pub(super) fn reads_records_by_rank(format_plans: &[BlastpReport]) -> bool {
 /// it, and a domain section's subjects that the scope asks `-db`'s loader for (asked with whether
 /// the call's report is in the batch's last report, made after NCBI drops the batch, a query of
 /// the batch's trailing joined run, `BlastpReports::made_after_drop`, and with the query records
-/// of the batch's scope at its prefetch, `ListedTitles::section_shown`). The domain loader's loads of both go to the run's record
-/// (`DroppedQueries::note_domain_loads`), which the end of a run's one batch checks its dropped
-/// queries against. With them, the ranks of a domain section's subjects whose `-db` load throws
-/// and after which NCBI's run of each format of the call alone goes on (`database::SectionShown`).
+/// of the batch's scope at its prefetch, `ListedTitles::section_shown`). The domain loader's loads
+/// of both go to the run's record (`DroppedQueries::note_domain_loads`), which the end of a run's
+/// one batch checks its dropped queries against. With them, the ranks of a domain section's
+/// subjects whose `-db` load throws and after which NCBI's run of each format of the call alone
+/// goes on (`database::SectionShown`).
 fn call_domain_records(
     prep: &ReportPrep<'_, '_>,
     (listed_titles, reported_lists): (

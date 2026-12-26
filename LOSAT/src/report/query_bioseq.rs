@@ -5652,6 +5652,13 @@ pub(crate) enum LoaderLoads {
     /// does not give is `-db`'s loader's to answer), which no record holds
     /// (`Unsure::DomainReports`).
     DomainReports,
+    /// Any load of a deltablast run with `-show_domain_hits`, for an id whose own ask registers
+    /// nothing: the `Hit` written as the catch of the id's load that throws
+    /// (`ListedTitles::refuse_held_catch`), and [`ScopeDatabase::answers`]. As `OtherBatches`
+    /// (`Unsure::OtherBatch`), but the sequence that the lookup gives first for the id is no other
+    /// holder where all its ids have the id's handle: only the id's own ask looks it up, whose
+    /// load the loader does not keep or which throws. By another of its ids the run can load it.
+    AnyOfRun,
 }
 
 impl Served {
@@ -5729,10 +5736,12 @@ impl ScopeDatabase<'_, '_> {
 
     /// Whether this database, deltablast's domain database of `-show_domain_hits`, may answer the
     /// Seq-align id of the `-db` sequence `subject` before `-db`'s loader is asked: it gives a
-    /// sequence, its load throws, or LOSAT cannot tell ([`Self::serves_loading`]).
+    /// sequence, its load throws, or LOSAT cannot tell ([`Self::serves_loading`]), also where
+    /// another of its sequences holds the id, which a load of the run registers
+    /// (`LoaderLoads::AnyOfRun`): the caller's run is of several query batches or rounds.
     pub(crate) fn answers(&self, subject: &ParsedSubject) -> bool {
         !matches!(
-            self.serves_loading(subject.alignment_id(), LoaderLoads::Domain),
+            self.serves_loading(subject.alignment_id(), LoaderLoads::AnyOfRun),
             Ok((Served::Nothing, _))
         )
     }
@@ -5822,7 +5831,7 @@ impl ScopeDatabase<'_, '_> {
         // do (`DroppedQueries::refuse_batch_loads`, from the answer's `DomainAsk`).
         if matches!(
             loads,
-            LoaderLoads::OtherBatches | LoaderLoads::DomainReports
+            LoaderLoads::OtherBatches | LoaderLoads::DomainReports | LoaderLoads::AnyOfRun
         ) {
             if let Some(unsure) = self.other_holder(holders, id, served.given(), loads)? {
                 return Ok((Served::Unsure(unsure), None));
@@ -5927,9 +5936,11 @@ impl ScopeDatabase<'_, '_> {
     /// database's loads in a run of one batch are checked at its end,
     /// `DroppedQueries::refuse_batch_loads`). A Seq-id that no pure key names (a `giim` id)
     /// counts every sequence the lookups give.
-    /// `Unsure::OtherBatch` (`loads` `OtherBatches`) or
-    /// `Unsure::DomainReports` (`DomainReports`) of that sequence, `Unsure::LookupFails` where those lookups fail; `Err`: the read of a header
-    /// fails.
+    /// With `loads` `AnyOfRun` the sequence left out is not `served` but the first that the lookup
+    /// gives for `id`, and only where each of its ids has that handle.
+    /// `Unsure::OtherBatch` (`loads` `OtherBatches`, `AnyOfRun`) or `Unsure::DomainReports`
+    /// (`DomainReports`) of that sequence, `Unsure::LookupFails` where those lookups fail; `Err`:
+    /// the read of a header fails.
     fn other_holder(
         &self,
         lookup: &crate::seqdb::lookup::SeqidLookup<'_>,
@@ -5941,23 +5952,38 @@ impl ScopeDatabase<'_, '_> {
         if matches!(key, Ok(None)) {
             return Ok(None);
         }
-        let Ok(oids) = lookup.seqid_to_oids(id, true).and_then(|mut oids| {
+        let Ok((first, oids)) = lookup.seqid_to_oids(id, true).and_then(|mut oids| {
+            let first = oids.first().copied();
             oids.extend(case_holders(lookup, id)?);
-            Ok(oids)
+            Ok((first, oids))
         }) else {
             return Ok(Some(Unsure::LookupFails));
+        };
+        let left_out = match (loads, first, &key) {
+            (LoaderLoads::AnyOfRun, Some(first), Ok(Some(key))) => {
+                match self.seqdb.read_header(self.seqdb.ordinal_of(first))? {
+                    crate::seqdb::SequenceHeader::Parsed(set) => set
+                        .ids()
+                        .all(|id| crate::seqid::relation::has_handle(id, key))
+                        .then_some(first),
+                    crate::seqdb::SequenceHeader::Ordinal(_) => None,
+                }
+            }
+            (LoaderLoads::AnyOfRun, ..) => None,
+            _ => served,
         };
         // `-db`'s loads of the domain reports: every other holder, as LOSAT records none of them;
         // follow-up: exact answer from the run-wide m_Ids record on Scope::loads(), item dlzmid,
         // line DBID. The loads of a run of one batch (`AfterSearch`, `Domain`) are checked at its
-        // end (`served` asks this for `OtherBatches` and `DomainReports` alone).
+        // end (`served` asks this for `OtherBatches`, `DomainReports` and `AnyOfRun` alone).
         let unsure = match loads {
             LoaderLoads::DomainReports => Unsure::DomainReports,
-            LoaderLoads::OtherBatches | LoaderLoads::AfterSearch | LoaderLoads::Domain => {
-                Unsure::OtherBatch
-            }
+            LoaderLoads::OtherBatches
+            | LoaderLoads::AnyOfRun
+            | LoaderLoads::AfterSearch
+            | LoaderLoads::Domain => Unsure::OtherBatch,
         };
-        Ok(self.handle_holder(&key, oids, served)?.map(unsure))
+        Ok(self.handle_holder(&key, oids, left_out)?.map(unsure))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-388

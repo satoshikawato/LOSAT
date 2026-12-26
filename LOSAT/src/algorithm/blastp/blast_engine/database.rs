@@ -2736,28 +2736,9 @@ pub(super) struct LoaderAnswers {
     /// `ListedTitles::throw_caught`).
     section_catch: bool,
     /// Whether the run of a format of the call loads a reported subject's Bioseq
-    /// (`FormatThrow::loads_bioseq`, set with `section_catch`).
+    /// (`FormatThrow::loads_bioseq`), or a PSSM of the run reads one whatever the formats (set
+    /// with `section_catch`).
     bioseq_loads: bool,
-    /// Where `section_catch`, the OIDs of the domain database's sequences that the run has loaded
-    /// (`LoaderAnswers::note_domain_loads`), whose ids its loader answers before its lookup
-    /// (`m_Ids`, for the whole run).
-    domain_loads: std::collections::BTreeSet<u32>,
-    /// The run's domain section `Hit`s written as the catch of `-db`'s load (`throw_caught`).
-    caught: Vec<CaughtHit>,
-}
-
-/// A domain section's `Hit` written as the catch of `-db`'s load of its Seq-align id
-/// (`ListedTitles::section_shown`), against which later loads of the domain database are checked
-/// (`LoaderAnswers::note_domain_loads`).
-#[derive(Debug)]
-struct CaughtHit {
-    /// The domain database's sequence and the Seq-align id of the `Hit`.
-    oid: crate::seqdb::Oid,
-    id: crate::seqid::ParsedSeqId,
-    /// The query batch of the section (`LoaderAnswers::batch`).
-    batch: u32,
-    /// Whether the batch's prefetch runs before the section.
-    batch_load: bool,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2399
@@ -3006,57 +2987,19 @@ impl LoaderAnswers {
     /// report write it. NCBI's pairwise reports, the default
     /// outfmt 6, 7 and 10 (whose `saccver` reads NCBI's null accession) and the tables whose rows
     /// read the Bioseq after the subject block end there, so a call of one of them refuses the
-    /// `Hit` (`loader_throws_reason`).
+    /// `Hit` (`loader_throws_reason`). `pssm_reads`: whether the run makes a PSSM of reported
+    /// subjects, the next round's or the one that `-save_pssm_after_last_round` saves
+    /// (`bioseq_loads`).
     pub(super) fn catch_sections(
         &mut self,
         formats: impl IntoIterator<Item = crate::report::db_subject::FormatThrow>,
+        pssm_reads: bool,
     ) {
-        (self.section_catch, self.bioseq_loads) = (true, false);
+        (self.section_catch, self.bioseq_loads) = (true, pssm_reads);
         for format in formats {
             self.section_catch &= format.goes_on_after_bioseq_throw();
             self.bioseq_loads |= format.loads_bioseq();
         }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:266-272
-    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-387
-    /// Records the loads `loads` (OIDs) of a call's reports by the loader of the domain database
-    /// `domain`, in a run that writes the catch of a domain section's `Hit` (`section_catch`) and
-    /// where NCBI makes them: a report loads the Bioseq, or the batch's prefetch runs
-    /// (`batch_load`). Each load registers every id of its sequence, which the loader then answers
-    /// before its lookup. LOSAT's refusal where one of them holds the id of a `Hit` already
-    /// written as the catch, and the prefetch that makes it may come before that `Hit`'s report:
-    /// the `Hit`'s own batch's, or, for a report kept until the next batch's results come
-    /// (`LastReport::NextBatch`), the next one's.
-    fn note_domain_loads(
-        &mut self,
-        loads: &[u32],
-        batch_load: bool,
-        domain: &BlastpDatabase,
-        program: &str,
-    ) -> Result<()> {
-        if !self.section_catch || !(self.bioseq_loads || batch_load) {
-            return Ok(());
-        }
-        if batch_load {
-            let kept = self.last_report == LastReport::NextBatch;
-            let open: Vec<&CaughtHit> = (self.caught.iter())
-                .filter(|hit| match hit.batch == self.batch {
-                    true => hit.batch_load || kept,
-                    false => kept && hit.batch + 1 == self.batch,
-                })
-                .collect();
-            let asked: Vec<_> = (open.iter())
-                .map(|hit| (&hit.id, Some(hit.oid.get())))
-                .collect();
-            if let Some((hit, holder)) =
-                domain_holder(domain, &asked, loads.iter().copied(), program)?
-            {
-                return Err(domain_holder_refusal(open[hit].oid, holder, program));
-            }
-        }
-        self.domain_loads.extend(loads);
-        Ok(())
     }
 
     /// Records that `ask` answered the Seq-align id `id` and, where the domain database answers,
@@ -3223,48 +3166,6 @@ fn served_bioseq_ids<'s>(
 /// the limit, none does.
 fn prefetch_runs(batch_prefetch: &shared::BatchPrefetch, queries: usize) -> bool {
     (0..queries).any(|query| batch_prefetch.prefetches(query))
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-387
-/// The first of the Seq-align ids `asked` (each with the sequence of `domain` that the loader's
-/// lookup gives for it, if any), by its index, that another of the loaded sequences `loads` (OIDs)
-/// of the domain database `domain` holds, with that sequence (`ScopeDatabase::loaded_holder`).
-fn domain_holder(
-    domain: &BlastpDatabase,
-    asked: &[(&crate::seqid::ParsedSeqId, Option<u32>)],
-    loads: impl IntoIterator<Item = u32>,
-    program: &str,
-) -> Result<Option<(usize, u32)>> {
-    use crate::report::query_bioseq::{ScopeDatabase, Unsure, DOMAIN_DATABASE_SEQUENCE};
-    let holder = ScopeDatabase {
-        sequence: DOMAIN_DATABASE_SEQUENCE,
-        seqdb: &domain.db,
-        lookup: None,
-        indexed: None,
-        other_database: None,
-    }
-    .loaded_holder(asked, loads)
-    .map_err(|error| shared::database_error(error, program))?;
-    Ok(holder.and_then(|(ask, unsure)| match unsure {
-        Unsure::Loaded(oid) => Some((ask, oid)),
-        _ => None,
-    }))
-}
-
-/// LOSAT's refusal of the reported sequence `oid` whose Seq-align id the loaded sequence `holder`
-/// of the domain database holds too (`domain_holder`), in a run that writes the catch of a domain
-/// section's `Hit`.
-fn domain_holder_refusal(oid: crate::seqdb::Oid, holder: u32, program: &str) -> anyhow::Error {
-    shared::parsed_refusal(
-        oid,
-        &format!(
-            "has a Seq-align id that sequence {holder} of the domain database (-rpsdb), which the \
-             run loads, also holds (deltablast -show_domain_hits: NCBI BLAST+ can show that \
-             sequence in its place, as the domain database's data loader gives a loaded sequence \
-             for each id that it holds, before its lookup)"
-        ),
-        program,
-    )
 }
 
 /// Where a call, or the rounds' epilog, makes held reports (`BlastpDatabase::check_held_in`): the
@@ -3763,7 +3664,7 @@ impl ListedTitles<'_> {
         let batch_prefetches =
             (0..hit_lists.len()).all(|query| !batch_prefetch.loads_one_by_one(query));
         let prefetch_runs = prefetch_runs(batch_prefetch, hit_lists.len());
-        let shown = self.domain_walk(
+        self.domain_walk(
             hit_lists,
             (prefetched, after),
             (domain, main),
@@ -3772,8 +3673,16 @@ impl ListedTitles<'_> {
                 let ordinal = match answer.served {
                     Some(LoaderShown::Bioseq(bioseq)) => bioseq.ordinal(),
                     Some(LoaderShown::Ordinal(sequence)) => sequence.ordinal,
-                    // `domain_walk` gives no load that throws.
-                    Some(LoaderShown::Throws) | None => self.listed.ordinals[answer.rank],
+                    // The `Hit` is written as the catch of the load, no sequence's ask.
+                    Some(LoaderShown::Throws) => {
+                        return match answers.bioseq_loads || prefetch_runs {
+                            true => {
+                                self.refuse_held_catch((answer.rank, answer.id), (domain, main))
+                            }
+                            false => Ok(()),
+                        }
+                    }
+                    None => self.listed.ordinals[answer.rank],
                 };
                 let ask = LoaderAsk {
                     section: false,
@@ -3793,38 +3702,7 @@ impl ListedTitles<'_> {
                 let asked = (answer.rank, (answer.id, held), ask);
                 self.joined_ask(&mut answers, asked, (domain, main))
             },
-        )?;
-        answers.note_domain_loads(loads, prefetch_runs, domain, self.program)?;
-        if !answers.caught.is_empty() {
-            // After a domain section `Hit` written as the catch of its load: a subject whose id a
-            // loaded domain sequence holds, other than the one that the domain loader gives for it
-            // (none where it serves nothing), can be that sequence in NCBI's reports.
-            let mut ranks = Self::reported(hit_lists);
-            ranks.extend(prefetched.iter().chain(after).flatten().copied());
-            let served: std::collections::HashMap<usize, u32> = (shown.0.iter())
-                .map(|(rank, bioseq)| (*rank, domain.seqdb().oid(bioseq.ordinal()).get()))
-                .collect();
-            let by_rank = Self::queries_by_rank(hit_lists, prefetched, after);
-            let asked: Vec<_> = (ranks.into_iter())
-                .filter(|rank| {
-                    let queries = || by_rank.get(rank).into_iter().flatten().copied();
-                    self.queries_finding(queries, *rank).is_none()
-                })
-                .filter_map(|rank| Some((rank, self.parsed.get(rank)?.as_ref()?)))
-                .collect();
-            let ids: Vec<_> = (asked.iter())
-                .map(|(rank, subject)| (subject.alignment_id(), served.get(rank).copied()))
-                .collect();
-            let loaded = answers.domain_loads.iter().copied();
-            if let Some((ask, holder)) = domain_holder(domain, &ids, loaded, self.program)? {
-                return Err(domain_holder_refusal(
-                    self.oid(asked[ask].0),
-                    holder,
-                    self.program,
-                ));
-            }
-        }
-        Ok(shown)
+        )
     }
 
     /// `domain_shown`'s subjects without its asks of the run's `LoaderAnswers`, for the batch's
@@ -3967,9 +3845,16 @@ impl ListedTitles<'_> {
                 &mut faults,
                 Some(&mut *loads),
             )?;
-            // A load that throws serves no sequence and is no ask of `answered`: the arms below
-            // write its catch or refuse.
-            if !matches!(served, Some(LoaderShown::Throws)) {
+            // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2160-2173
+            // The domain loader's build throws, which ends the scope's walk there: where the
+            // subject's own load by `-db`'s loader throws alike (the same exception of the same
+            // build, `ParsedSubject::bioseq_load_throws`), every format's catch of the walk is
+            // that of the own load, which the subject's record writes (its length the domain
+            // database's first, `ParsedSubject::caught_length`); `answered` then refuses it where
+            // another sequence holds the id (`refuse_held_catch`). Else it is refused below.
+            if !matches!(served, Some(LoaderShown::Throws))
+                || subject.is_some_and(|subject| subject.bioseq_load_throws())
+            {
                 answered(DomainAnswer {
                     rank,
                     id,
@@ -3981,12 +3866,6 @@ impl ListedTitles<'_> {
             match served {
                 Some(LoaderShown::Bioseq(bioseq)) => shown.push((rank, bioseq)),
                 Some(LoaderShown::Ordinal(sequence)) => ordinals.push((rank, sequence)),
-                // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2160-2173
-                // The domain loader's build throws, which ends the scope's walk there: where the
-                // subject's own load by `-db`'s loader throws alike (the same exception of the
-                // same build, `ParsedSubject::bioseq_load_throws`), every format's catch of the
-                // walk is that of the own load, which the subject's record writes (its length
-                // the domain database's first, `ParsedSubject::caught_length`).
                 Some(LoaderShown::Throws)
                     if subject.is_some_and(|subject| subject.bioseq_load_throws()) => {}
                 Some(LoaderShown::Throws) => {
@@ -4036,12 +3915,12 @@ impl ListedTitles<'_> {
     /// loads the id (`throw_caught`: `batch_prefetch`; `prefetch_scope` gives the
     /// query records of the batch's scope at its prefetch, asked once and only where a prefetch
     /// runs); LOSAT refuses it otherwise
-    /// (`loader_throws_reason`), and where another sequence of the domain database that the run
-    /// has loaded by then holds the id, which NCBI's scope then shows (`refuse_loaded_catch`; NCBI
-    /// BLAST+ 2.17.0 with `pdbdualdomh`: the row `qdn pdb|1AB1|A 220 2.14e-150` where the first
-    /// query's section loaded that sequence, rc 0). Each hit that a loader answers is an ask of the run's `answers`
-    /// (`LoaderAnswers`), refused where one of its handle shows another sequence (`joined_ask`),
-    /// where the section's prefetch (`batch_prefetch`) runs a load of the batch
+    /// (`loader_throws_reason`), and where another sequence of either database holds the id, which
+    /// NCBI's scope shows once the run has loaded it (`refuse_held_catch`; NCBI BLAST+ 2.17.0 with
+    /// `pdbdualdomh`: the row `qdn pdb|1AB1|A 220 2.14e-150` where the first query's section
+    /// loaded that sequence, rc 0). Each hit that a loader answers is an ask of the run's
+    /// `answers` (`LoaderAnswers`), refused where one of its handle shows another sequence
+    /// (`joined_ask`), where the section's prefetch (`batch_prefetch`) runs a load of the batch
     /// (`LoaderAsk::batch_load`); `last_report`, whether the section is part of the batch's last
     /// report (`LoaderAsk::last_report`).
     /// The OIDs of the domain database sequences whose blobs the domain loader reads for the
@@ -4061,8 +3940,6 @@ impl ListedTitles<'_> {
         // NCBI's run of each format of the call alone goes on after the `Hit` whose load throws
         // (`LoaderAnswers::catch_sections`; `throw_caught`, below).
         let catches = answers.section_catch;
-        // The domain loader's loads by the subject that makes them (`refuse_loaded_catch`).
-        let mut loads_of = Vec::new();
         let held_at_prefetch = std::cell::OnceCell::new();
         let mut shown = Vec::new();
         let mut caught = Vec::new();
@@ -4114,11 +3991,7 @@ impl ListedTitles<'_> {
             // The domain loader's load of the blob registers its ids, where its build does not
             // throw (`DroppedQueries::note_domain_loads`).
             if let Some(blob) = read.taxonomy() {
-                let oid = domain.seqdb().oid(blob).get();
-                loads.push(oid);
-                if catches {
-                    loads_of.push((rank, oid));
-                }
+                loads.push(domain.seqdb().oid(blob).get());
             }
             if matches!(subject.alignment_id(), crate::seqid::ParsedSeqId::Giim(_))
                 || matches!(
@@ -4213,6 +4086,9 @@ impl ListedTitles<'_> {
                         held_at_prefetch.get_or_init(prefetch_scope)
                     }) =>
                 {
+                    if answers.bioseq_loads || batch_load {
+                        self.refuse_held_catch((rank, id), (domain, main))?;
+                    }
                     caught.push(rank)
                 }
                 Some(LoaderShown::Throws) => {
@@ -4231,60 +4107,60 @@ impl ListedTitles<'_> {
                 .unwrap_or(0);
             return Err(shared::batch_loads_error(query, error));
         }
-        self.refuse_loaded_catch(
-            hit_lists,
-            (&caught, &loads_of),
-            &mut answers,
-            (domain, batch_load),
-        )?;
-        answers.note_domain_loads(loads, batch_load, domain, self.program)?;
         Ok((shown, caught))
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:266-272
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-387
-    /// LOSAT's refusal of a domain section's `Hit` written as the catch of `-db`'s load (`caught`,
-    /// `section_shown`) where another sequence of the domain database `domain` that the run has
-    /// loaded by then holds its id: its loader answers the ids of its loads before its lookup, so
-    /// that NCBI writes that sequence. The loads: the earlier calls' (`LoaderAnswers::domain_loads`)
-    /// and the section's own (`loads`, by rank): every one where the batch's prefetch runs
-    /// (`batch_load`), else those of the `Hit`s before it, as each report loads its `Hit`s in
-    /// their order, where a format loads them at all. The others are recorded for the later loads
-    /// (`LoaderAnswers::note_domain_loads`, `domain_shown`).
-    fn refuse_loaded_catch(
+    /// LOSAT's refusal of the subject of rank `rank`, whose `Hit` is written as the catch of a load
+    /// of its Seq-align id `id` that throws (`domain_walk`, `section_shown`), where another
+    /// sequence of the domain database `domain` or of `-db` (`main`) holds the id: each load
+    /// registers every id of its sequence for the whole run, which the loader answers before its
+    /// lookup, so that NCBI writes that sequence once the run has loaded it. Which sequences NCBI
+    /// has loaded by the `Hit` depends on the order of the reports, the prefetch and the PSSMs'
+    /// reads, so that the holder alone decides (`ScopeDatabase::serves_loading`,
+    /// `LoaderLoads::AnyOfRun`). Without a refusal no load of the run gives a sequence for the id
+    /// later either, so a later `-db` subject of the id is its own walk's.
+    fn refuse_held_catch(
         &self,
-        hit_lists: &[Option<BlastpHitList>],
-        (caught, loads): (&[usize], &[(usize, u32)]),
-        answers: &mut LoaderAnswers,
-        (domain, batch_load): (&BlastpDatabase, bool),
+        (rank, id): (usize, &crate::seqid::ParsedSeqId),
+        (domain, main): (&BlastpDatabase, &BlastpDatabase),
     ) -> Result<()> {
-        if caught.is_empty() {
-            return Ok(());
-        }
-        let order: Vec<usize> = Self::reported_ranks(hit_lists).collect();
-        let place = |rank: usize| order.iter().position(|&reported| reported == rank);
-        for &rank in caught {
-            let Some(subject) = self.parsed.get(rank).and_then(Option::as_ref) else {
-                continue;
+        use crate::report::query_bioseq::{
+            LoaderLoads, ScopeLookups, Served, Unsure, DATABASE_SEQUENCE, DOMAIN_DATABASE_SEQUENCE,
+        };
+        for (sequence, place, database, other) in [
+            (
+                DOMAIN_DATABASE_SEQUENCE,
+                "the domain database (-rpsdb)",
+                domain,
+                main,
+            ),
+            (DATABASE_SEQUENCE, "-db", main, domain),
+        ] {
+            let lookups = ScopeLookups::of(database.seqdb());
+            let (served, _) = lookups
+                .database(sequence, Some(other.seqdb()))
+                .serves_loading(id, LoaderLoads::AnyOfRun)
+                .map_err(|error| shared::database_error(error, self.program))?;
+            let holder = match served {
+                Served::Unsure(Unsure::OtherBatch(oid)) => {
+                    format!("sequence {oid} of {place} also holds")
+                }
+                Served::Unsure(_) => {
+                    format!("another sequence of {place} may hold, which LOSAT cannot tell")
+                }
+                Served::Nothing | Served::Kept(_) | Served::Throws(_) => continue,
             };
-            let (oid, id) = (self.oid(rank), subject.alignment_id());
-            let own = (loads.iter())
-                .filter(|&&(load, _)| {
-                    batch_load || (answers.bioseq_loads && place(load) < place(rank))
-                })
-                .map(|&(_, oid)| oid);
-            let loaded = answers.domain_loads.iter().copied().chain(own);
-            if let Some((_, holder)) =
-                domain_holder(domain, &[(id, Some(oid.get()))], loaded, self.program)?
-            {
-                return Err(domain_holder_refusal(oid, holder, self.program));
-            }
-            let batch = answers.batch;
-            answers.caught.push(CaughtHit {
-                oid,
-                id: id.clone(),
-                batch,
-                batch_load,
-            });
+            return Err(shared::parsed_refusal(
+                self.oid(rank),
+                &format!(
+                    "has a Seq-align id that {holder} (deltablast -show_domain_hits: NCBI BLAST+ \
+                     can show that sequence in its place, as a database's data loader gives a \
+                     sequence that it has loaded for each id that it holds, before its lookup)"
+                ),
+                self.program,
+            ));
         }
         Ok(())
     }

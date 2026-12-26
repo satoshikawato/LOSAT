@@ -2141,6 +2141,7 @@ fn search_delta_batch(
                         args.html.is_some(),
                     )
                 }),
+            !one_round || plan.save_last,
         );
     }
     let scope_next = scope_side

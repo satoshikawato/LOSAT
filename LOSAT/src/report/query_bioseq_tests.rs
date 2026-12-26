@@ -7023,6 +7023,41 @@ fn pdbdual_dual(pdbdual: &crate::seqdb::SeqDb) -> ParsedSubject {
     ParsedSubject::new(set).unwrap()
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-387
+/// `ScopeDatabase::answers` of `pdbdualnorm`'s record `pdb|1AB1|A` (OID 1): `pdbdualdomn`'s lookup
+/// gives `dom notkept` for the id, which the loader does not keep and which has no other id, so
+/// that `-db`'s record is NCBI's; `pdbdualdomh` holds the id in its third record too (OID 2), which
+/// the domain loader gives for it once another batch has loaded that record (NCBI BLAST+ 2.17.0,
+/// `BATCH_SIZE=1 deltablast -db pdbdualnorm -rpsdb pdbdualdomh -show_domain_hits -parse_deflines
+/// -outfmt 5`: `dom second` in the report of the query `pdb|1AB1|A`). Guards `answers`'
+/// `LoaderLoads::AnyOfRun` and the sequence that it leaves out in `other_holder`: only one whose
+/// ids all have the id's handle, not the third record for its `gb|AB600003.1|`.
+#[test]
+fn a_domain_database_answers_an_id_that_another_of_its_sequences_holds() {
+    let norm = open_protein_db("pdbchain/pdbdualnorm");
+    let record = pdbdual_dual(&norm);
+    assert_eq!(record.alignment_fasta(), b"pdb|1AB1|A");
+    for (name, answers) in [
+        ("pdbchain/pdbdualdomn", false),
+        ("pdbchain/pdbdualdomh", true),
+    ] {
+        let seqdb = open_protein_db(name);
+        let lookups = ScopeLookups::of(&seqdb);
+        let domain = lookups.database(DOMAIN_DATABASE_SEQUENCE, Some(&norm));
+        assert_eq!(domain.answers(&record), answers, "{name}");
+        let serves = |id: &crate::seqid::ParsedSeqId, loads| domain.serves(id, loads).unwrap();
+        let id_of_record = record.alignment_id();
+        assert_eq!(serves(id_of_record, LoaderLoads::Domain), Served::Nothing);
+        if answers {
+            let held = Served::Unsure(Unsure::OtherBatch(2));
+            assert_eq!(serves(id_of_record, LoaderLoads::AnyOfRun), held);
+            let first = id("gb|AB600003.1|");
+            assert_eq!(serves(&first, LoaderLoads::OtherBatches), Served::Kept(2));
+            assert_eq!(serves(&first, LoaderLoads::AnyOfRun), held);
+        }
+    }
+}
+
 /// `DroppedReport::hit` where the load of the Seq-align id by deltablast's `-show_domain_hits`
 /// domain database throws (`Served::Throws` with `LoaderLoads::Domain`; line PS item PS-FQB-O3,
 /// rows `db.fqb.o3.dl.dom.it1.15` and `db.fqb.o3.dl.doms.it1.15`, NCBI BLAST+ 2.17.0): the domain

@@ -601,8 +601,11 @@ impl<'a> TabularSubjects<'a> {
                 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
                 // `HitLoads::thrown_in`)
                 // NCBI's scope asks its loader for a subject that it holds as no query
-                // (`values_for`), and that lookup throws before it gives any Bioseq: the catch
-                // comes before a holder.
+                // (`values_for`); where that load throws, the row is the catch's. The order of
+                // this test and the holder's below decides nothing: a subject with a throw in the
+                // call has no holder in a report that LOSAT writes
+                // (`HitLoads::writes_shown_records_in`), though NCBI's scope, where it holds the
+                // holder already, asks no loader and writes the holder's row.
                 let q_idx = rows_query.unwrap_or(q_idx);
                 if let (Some(exception), Some(subject)) = (
                     loads.thrown_in(q_idx, s_idx),

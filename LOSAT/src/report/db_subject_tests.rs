@@ -1548,7 +1548,9 @@ fn a_held_report_that_throws_ends_the_run_at_the_next_arrival() {
     assert!(early.made()[0].made_first && early.made()[0].at == 0);
     assert_eq!(early.carried(0), HitLoad::Throws);
     assert!(!early.prefetches(0) && early.run_ended());
-    assert_eq!(early.load(2), HitLoad::Unread);
+    // No report names the stop's subject, so the walk's record of that prefetch alone tells that
+    // it did not load it (`HitLoads::load` answers for the subjects of the reports).
+    assert_eq!(early.prefetched((Some(1), 2)), None);
     // Without a throw there the stop's prefetch follows the making.
     let quiet = CallReads {
         held_in: vec![carried(1)],

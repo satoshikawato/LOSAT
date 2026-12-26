@@ -1528,6 +1528,17 @@ fn section_db_walk<'p>(
         .map(|(_, walk)| walk)
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-417,490-504
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:756-788
+/// Whether NCBI's run ends with the error `error` of round 1's prefetch of a deltablast batch with
+/// rounds (`search_delta_batch`), after it formatted the batch's domain sections: a failure after
+/// the batch's reports (`ErrorAfterBatchReports`: the stop of the prefetch, or LOSAT's refusal
+/// where NCBI crashes on an empty taxonomy database) or NCBI's own error (`NativeError`). LOSAT's
+/// other refusals are neither.
+fn fails_after_sections(error: &anyhow::Error) -> bool {
+    error.is::<ErrorAfterBatchReports>() || error.is::<crate::cli::NativeError>()
+}
+
 /// The query of a prefetched `-db` call `next` and its walk's made reports with their records
 /// (`section_db_walk`).
 fn call_db_walk<'p>(
@@ -2221,13 +2232,14 @@ fn search_delta_batch(
         outputs.formats.iter().map(|format| format.outfmt),
     );
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-423,489-490
-    // The error that stops round 1's prefetch (`batch_pass`, `prefetch_call`), which ends the
-    // phases: with one round it comes before every report of the batch (its prefetch is the
-    // batch's first step after `SavePssmToFile`); with rounds NCBI has formatted the batch's
-    // domain sections before `DoPsiBlastIterations` prefetches round 1's results, so the sections'
-    // reports (made from what round 1's prefetch made before it stopped, `section_db_walk`: the
-    // stopped call is kept for its walk) come first and the error after them, with its posts
-    // (`round_call_error`).
+    // The error of round 1's prefetch (`batch_pass`, `prefetch_call`), which ends the phases, and
+    // the call that met it. With one round it comes before every report of the batch (its prefetch
+    // is the batch's first step after `SavePssmToFile`). With rounds NCBI has formatted the
+    // batch's domain sections before `DoPsiBlastIterations` prefetches round 1's results: where
+    // NCBI's run ends at that prefetch (`fails_after_sections`), the sections' reports come first,
+    // made from what the prefetch made before it stopped (`section_db_walk`: the stopped call is
+    // kept for its walk), and the error after them, with its posts (`round_call_error`). Any other
+    // error, LOSAT's own refusals of the call, comes before them (`sections_first`, below).
     let mut round_stop: Option<(anyhow::Error, Option<DeltaCall<'_>>)> = None;
     'phases: for domain_phase in phases {
         if domain_phase {
@@ -2407,7 +2419,16 @@ fn search_delta_batch(
                 .take();
             Some((call.query, walk?))
         });
-    if !one_round {
+    // Whether the sections that rounds format before round 1's prefetch are reported: always where
+    // that prefetch did not fail; where it did, only for NCBI's own stop (`fails_after_sections`)
+    // whose walk of `-db` LOSAT has, a call prefetched before it or the stopped call's. The held
+    // report that a section's arrival makes takes its `-db` `Hit`s from that walk, which has
+    // checked them (`BlastpDatabase::check_held_in`): without it the report could show other bytes
+    // than NCBI's before the refusal, in the formats that hold reports, so no section is reported.
+    let sections_first = round_stop.as_ref().is_none_or(|(error, _)| {
+        fails_after_sections(error) && (!prefetched.is_empty() || stop_walk.is_some())
+    });
+    if !one_round && sections_first {
         for (call, searched, done) in domain_sections.by_ref() {
             reported_query = Some((call.query, true));
             let domain = domain_reports.as_ref().expect("the domain sections' calls");
@@ -2432,9 +2453,9 @@ fn search_delta_batch(
             }
         }
     }
-    // The stop of round 1's prefetch, after the sections that rounds format before it (one round
-    // has none before it); `round_call_error` passes on an error that is not
-    // `ErrorAfterBatchReports` (`batch_pass`'s) as it is.
+    // The error of round 1's prefetch: NCBI's stop after the sections that rounds format before it
+    // (one round has none before it), any other error without them (`sections_first`);
+    // `round_call_error` passes on an error that is not `ErrorAfterBatchReports` as it is.
     if let Some((error, _)) = round_stop {
         return Err(round_call_error(
             error,

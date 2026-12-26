@@ -26,6 +26,10 @@ thread_local! {
     static ACTIVE: Cell<Option<(usize,usize)>> = const { Cell::new(None) };
 }
 
+pub(crate) fn dense() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LOSAT_SEED_MODE").as_deref() == Ok("dense"))
+}
 pub(crate) fn stats() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("LOSAT_TILE_STATS").is_some())
@@ -226,10 +230,20 @@ pub(super) fn feed<K: XCell, C: FnMut(i32, &[K::Hit])>(
             for &at in &p.lists[table][range] {
                 send((at >> 32) as i32, (at as u32) as usize);
             }
-        } else {
+        } else if !dense() {
             for (s, &key) in p.keys[range].iter().enumerate() {
                 if present(&lookup.pv, usize::from(key)) {
                     send(s as i32, usize::from(key));
+                }
+            }
+        } else {
+            for (s, &key) in p.keys[range].iter().enumerate() {
+                // x_layout_pass sets the presence bit iff the cell is nonempty.
+                // Use the count already adjacent to the hit list instead of a
+                // second dependent load. Codes outside the backbone stay absent.
+                let k = usize::from(key);
+                if lookup.backbone.get(k).is_some_and(|c| c.count() != 0) {
+                    send(s as i32, k);
                 }
             }
         }

@@ -38,6 +38,8 @@ TUNE_SEED, EVAL_SEED = 26122517, 26122641
 
 # (input type, DB letters, queries, seed/length, modes) on one host.
 CASES = {
+    "adjust": [("short",400_000,2000,TUNE_SEED, MAIN+" g100 t40 d40 f40 g40")],
+    "holdout": [("short",50_000_000,2000,EVAL_SEED, MAIN+" g100")],
     "pilot": [("short", 400_000, 2000, TUNE_SEED, "dev t100 d100 ctl50 ctl100 t40 d40")],
     "tune": [("short", 400_000, 2000, TUNE_SEED, MAIN + " ctl20 ctl40 t40 d40 f40"),
              ("short", 400_000, 800, TUNE_SEED, SMALL)],
@@ -129,7 +131,7 @@ def prepare(folder, style, target, nq, seed):
 def settings(mode, kib):
     if mode in ("dev", "off"):
         return {}
-    match = re.fullmatch(r"(ctl|t|d|f)(20|40|50|60|100)", mode)
+    match = re.fullmatch(r"(ctl|t|d|f|g)(20|40|50|60|100)", mode)
     if match is None:
         raise ValueError(f"Unknown mode {mode}")
     label, width = match.groups()
@@ -138,8 +140,8 @@ def settings(mode, kib):
     if label != "ctl":
         batches = {"20": 1, "40": 2, "50": 1, "60": 3, "100": 5}[width]
         opts.update(LOSAT_TILE_BATCHES=str(batches), LOSAT_TILE_KIB=str(kib))
-    if label in ("d", "f"):
-        opts["LOSAT_SEED_MODE"] = {"d": "direct", "f": "buffer"}[label]
+    if label in ("d", "f", "g"):
+        opts["LOSAT_SEED_MODE"] = {"d": "direct", "f": "buffer", "g":"dense"}[label]
     return opts
 
 
@@ -263,7 +265,7 @@ def workload(args, spec, index, log, samples):
         tied = set()
         for m in modes:
             other = "t"+m[1:]
-            if m.startswith(("d", "f")) and other in retained and abs(mid(m)/mid(other)-1) <= .02:
+            if m.startswith(("d", "f","g")) and other in retained and abs(mid(m)/mid(other)-1) <= .02:
                 tied.update((other, m))
         if tied:
             log("near_tie", modes=sorted(tied), relative_threshold=.02, extra_rounds=2)

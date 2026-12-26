@@ -74,7 +74,10 @@ def subjects(source, length):
 
 def sha(path):
     with path.open("rb") as inp:
-        return hashlib.file_digest(inp, "sha256").hexdigest()
+        h=hashlib.sha256()
+        while chunk:=inp.read(262144):
+            h.update(chunk)
+        return h.hexdigest()
 
 
 def main():

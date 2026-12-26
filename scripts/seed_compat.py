@@ -31,7 +31,7 @@ SEED = 524703
 RNG = random.Random(SEED)
 EXTRA = "6 qseqid sseqid pident length mismatch gapopen qstart qend sstart send evalue bitscore score qseq sseq btop"
 CHANNELS = ("output", "stdout", "stderr")
-MATRIX = ["dev", "off", "split", "whole", "tile", "direct", "buffer"]
+MATRIX = ["dev", "off", "split", "whole", "tile", "direct", "buffer", "dense"]
 BASE_ENV = {k: v for k, v in os.environ.items()
             if not k.startswith("LOSAT_") and k not in ("BATCH_SIZE", "CHUNK_SIZE", "OVERLAP_CHUNK_SIZE")}
 BASE_ENV.update(LC_ALL="C", BLAST_USAGE_REPORT="false")
@@ -84,11 +84,11 @@ def prepare(name, queries, subjects):
 def configs(mode, panel, width):
     if mode in ("dev", "off", "ncbi"):
         return {}
-    tile = mode in ("tile", "direct", "buffer")
+    tile = mode in ("tile", "direct", "buffer", "dense")
     env = dict(LOSAT_X_BPQBLOCK=str(width * 10000 if mode == "split" else panel),
                LOSAT_X_BPLKPAHEAD="0", LOSAT_X_BPLK16="1",
                LOSAT_TILE_BATCHES=str(width if tile else 0), LOSAT_TILE_KIB="64")
-    if mode in ("direct", "buffer"):
+    if mode in ("direct", "buffer", "dense"):
         env["LOSAT_SEED_MODE"] = mode
     return env
 
@@ -169,7 +169,7 @@ def check(name, data, fmt="6", nt=4, flags=(), panel=40000, width=2, extra_env=N
     for mode in ["ncbi", *MATRIX]:
         env = {**(extra_env or {}), **configs(mode, panel, width)}
         outputs[mode] = execute(name, mode, opts, env)
-        if mode not in ("direct", "buffer", "tile"):
+        if mode not in ("direct", "buffer", "dense", "tile"):
             continue
         if name == "tiny":
             env["LOSAT_SEED_TRACE"] = "1"
@@ -186,7 +186,7 @@ def check(name, data, fmt="6", nt=4, flags=(), panel=40000, width=2, extra_env=N
             issues.append([name, "instrumented-output-diff", mode])
         if expect is True and not active:
             issues.append([name, "route-not-reached", mode])
-        if expect is False and mode in ("direct", "buffer") and active:
+        if expect is False and mode in ("direct", "buffer", "dense") and active:
             issues.append([name, "expected-fallback", mode])
         if mode == "direct" or (not active and expect is True):
             log("route", name=name, mode=mode, diagnostic=lines[:6])

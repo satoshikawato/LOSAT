@@ -15,6 +15,7 @@ fn mode() -> Option<&'static str> {
     match std::env::var("LOSAT_SEED_MODE").as_deref() {
         Ok("direct") => Some("direct"),
         Ok("buffer") => Some("buffer"),
+        Ok("dense") => Some("dense"),
         _ => None,
     }
 }
@@ -222,6 +223,13 @@ pub(in crate::algorithm::blastp::blast_engine) fn run(
         .map(|t| be::blastp_offset_array_size(t.table.longest_chain()))
         .max()
         .unwrap();
+    // All paired searches use full subjects and the two-hit fused
+    // scanner, which does not touch the one-hit offset pair array.
+    let offsets = if panel::dense() && pair.is_some() {
+        0
+    } else {
+        offsets
+    };
     let make = || BlastpSubjectScratch::new(offsets, max_diag, window, outer.total_query_span);
     let views: Vec<_> = tiles
         .iter()

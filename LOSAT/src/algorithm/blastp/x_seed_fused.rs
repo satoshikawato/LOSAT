@@ -419,6 +419,10 @@ thread_local! {
     /// (see [`x_bp_table_ratio`]).
     static X_BP_CHOICE: std::cell::Cell<(usize, usize, usize, u64)> =
         const { std::cell::Cell::new((0, 0, 0, 0)) };
+    // Keep the other member of a shared pair. A cache miss otherwise
+    // recounts every cell every time the block changes lanes.
+    static X_BP_PAIR: std::cell::Cell<(usize, usize, usize, u64)> =
+        const { std::cell::Cell::new((0, 0, 0, 0)) };
 }
 
 // No NCBI counterpart: counters of LOSAT_X_BPMASKEDMIN for its timing line: the (thread, table)
@@ -464,6 +468,13 @@ fn x_bp_table_ratio<K: XCell>(table: &BlastAaLookupTable<K>) -> (u64, bool) {
         let (a, b, c, ratio) = choice.get();
         if (a, b, c) == key {
             return (ratio, false);
+        }
+        if panel::selected().is_some() && panel::dense() {
+            let other = X_BP_PAIR.replace(choice.get());
+            if (other.0, other.1, other.2) == key {
+                choice.set(other);
+                return (other.3, false);
+            }
         }
         let (hits, used) = K::x_hits_and_used(&table.backbone);
         let ratio = (hits * 100).checked_div(used).unwrap_or(0);
@@ -1165,6 +1176,27 @@ pub(crate) fn x_scan_two_hit<K: XCell, F>(
     // only on tables with enough hits per cell; chosen before the per-hit loop's test, which the
     // tables it gives the per-hit loop take too.
     let mode = x_bp_table_mode(x_diag_mode(), lookup);
+    // Per-hit loops normally do not collect XDiagCounts. Keep all extra
+    // work outside the performance trials, including on non-AVX2 targets.
+    if mode == XDiagMode::PerHit && panel::stats() {
+        let bf = x_hit_bf_for(true, diag_offset, subject_length, window, word_size);
+        let (mut cells, mut nhits, mut called) = (0u64, 0u64, 0u64);
+        let mut traced = |q, s, l, d, e: &mut DiagStruct| {
+            called += 1;
+            candidate(q, s, l, d, e);
+        };
+        x_scan_cells_bf(lookup, subject, subject_length, |s, hits| {
+            cells += 1;
+            nhits += hits.len() as u64;
+            if let Some(bf) = bf {
+                x_cell_per_hit_bf(hits, s, table, test, bf, &mut traced)
+            } else {
+                x_cell_per_hit(hits, s, table, test, &mut traced)
+            }
+        });
+        panel::count(cells, nhits, called);
+        return;
+    }
     // EXPERIMENT (LOSAT_X_BPHITBF): the per-hit loop with the branch-free two-hit test, where it
     // gives the reference's outcomes (module header).
     if let Some(bf) = x_hit_bf_for(

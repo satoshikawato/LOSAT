@@ -13,76 +13,78 @@ env:
   NCBI_DONT_USE_LOCAL_CONFIG: "1"
   BLAST_USAGE_REPORT: "false"
 jobs:
-  compile:
-    strategy:
-      fail-fast: false
-      matrix:
-        binary: [base, trial]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
+  paired:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 235
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ matrix.binary == 'base' && '1a24070532011a6c28fa619834aa948bf57392e0' || github.sha }}
+          path: baseline
+          ref: 1a24070532011a6c28fa619834aa948bf57392e0
+          persist-credentials: false
+          sparse-checkout: LOSAT
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: paired
           persist-credentials: false
           sparse-checkout: |
             LOSAT
+            scripts
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
           toolchain: 1.92.0
       - run: |
-          git rev-parse HEAD
           rustc -Vv
-          cargo build --manifest-path LOSAT/Cargo.toml --release --locked --bin losat
-          cp LOSAT/target/release/losat ${{ matrix.binary }}
-          sha256sum ${{ matrix.binary }}
+          lscpu
+          cat /sys/fs/cgroup/cpu.max || true
+          mkdir -p paired/bin
+          for src in paired baseline; do
+            git -C "$src" rev-parse HEAD
+            cargo build --manifest-path "$src/LOSAT/Cargo.toml" --release --locked --bin losat
+          done
+          cp baseline/LOSAT/target/release/losat paired/bin/base
+          cp paired/LOSAT/target/release/losat paired/bin/trial
+          sha256sum paired/bin/*
       - uses: actions/upload-artifact@v4
         with:
-          name: cli-${{ matrix.binary }}
-          path: ${{ matrix.binary }}
+          name: paired-binaries
+          path: paired/bin/
           retention-days: 7
-  run:
-    needs: compile
-    runs-on: ubuntu-24.04
-    timeout-minutes: 210
-    strategy:
-      fail-fast: false
-      matrix:
-        case: [compat, pilot, tune, large, large40, scaleq, scaledb, proper, real, previous]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@v5
         with:
-          persist-credentials: false
-          sparse-checkout: |
-            LOSAT/tests/fasta
-            LOSAT/tests/fixtures/wording
-            LOSAT/src
-            scripts
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: cli-*
-          merge-multiple: true
-          path: bin
-      - run: |
-          chmod +x bin/base bin/trial
-          python3 --version
-          git rev-parse HEAD
-          sha256sum bin/*
-          lscpu
-          cat /sys/fs/cgroup/cpu.max
-          if [[ '${{ matrix.case }}' == compat ]]; then
-            f=ncbi-blast-2.17.0+-x64-linux.tar.gz
-            curl --retry 3 -fsSL "https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/2.17.0/$f" -o "$f"
-            echo "3888112d8207831aa47371d93583c601f058f88b5db22dc782438b039a3a411b  $f" | sha256sum -c -
-            tar xzf "$f" ncbi-blast-2.17.0+/bin/blastp ncbi-blast-2.17.0+/bin/makeblastdb
-            export NCBI_BIN="$PWD/ncbi-blast-2.17.0+/bin"
-            python3 -u scripts/seed_compat.py
-          else
-            python3 -u scripts/seed_bench.py '${{ matrix.case }}'
-          fi
+          python-version: '3.12'
+      - name: Compare alternatives on tuning data
+        working-directory: paired
+        run: python3 -u scripts/seed_bench.py adjust
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: results-${{ matrix.case }}
-          path: results/
+          name: adjusted
+          path: paired/results/
+          retention-days: 14
+      - name: Check reference output
+        if: success() || failure()
+        working-directory: paired
+        run: |
+          f=ncbi-blast-2.17.0+-x64-linux.tar.gz
+          curl --retry 3 -fsSL "https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/2.17.0/$f" -o "$f"
+          echo "3888112d8207831aa47371d93583c601f058f88b5db22dc782438b039a3a411b  $f" | sha256sum -c -
+          tar xzf "$f" ncbi-blast-2.17.0+/bin/blastp ncbi-blast-2.17.0+/bin/makeblastdb
+          export NCBI_BIN="$PWD/ncbi-blast-2.17.0+/bin"
+          python3 -u scripts/seed_compat.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: paired-compat
+          path: paired/results/compat/
+          retention-days: 14
+      - name: Independent large evaluation
+        if: success() || failure()
+        working-directory: paired
+        run: python3 -u scripts/seed_bench.py holdout
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: held-out
+          path: paired/results/
           retention-days: 14

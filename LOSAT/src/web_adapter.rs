@@ -1035,11 +1035,9 @@ pub use crate::report::tabular::field_names;
 // before the reader's error, and the error, which the run meets in its batch. What the run writes
 // of the records (`RecordFiles`: the BLAST archive, the search strategy) sets what its reader keeps.
 // The archive that a run does not ask for is read with the run's reader, which keeps the deflines
-// for it and does not refuse its records: LOSAT's refusal of those records in the archive
-// (`archive_records_refusal`) fails it alone.
+// for it.
 pub use crate::api::input::{
-    archive_records_refusal, parse_deflines_of, read_query_records, read_search_inputs,
-    set_id_scope, RecordFiles,
+    parse_deflines_of, read_query_records, read_search_inputs, set_id_scope, RecordFiles,
 };
 // The ids of the reading of both inputs under `-parse_deflines` (`InputRecords::id_scope`), which a
 // run of them keeps as the command line keeps its readers' (`set_id_scope`, line RG-XT item X7-6).

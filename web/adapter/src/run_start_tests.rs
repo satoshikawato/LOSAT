@@ -3995,106 +3995,59 @@ fn psiblast_phi_pattern_errors_are_the_cli_s() {
 }
 
 // A record with a range in its first word under `-parse_deflines` (`>rs:3-20`), as the subject, the
-// query or both: the CLI's reader of the argv's own `-outfmt 11` refuses it as it reads, the reader
-// of the argv's `-outfmt 6` reads it, so the default run is the CLI's run of the argv (status 0,
-// outfmt 6) with its archive discarded (stream 9 (13, 3), no stream 13) and the error of the argv's
-// own `-outfmt 11` on stream 3: LOSAT's refusal of the records (`archive_records_refusal`), as for
-// an archive that LOSAT refuses before the search (D-W1a-6). The argv's own `-outfmt 11` fails the
-// run with that refusal, as the CLI does.
+// query or both (line RG-XT unit U11): the CLI's `-outfmt 11` writes it with its generated id and the
+// Seq-hist alignment to the defline's id, as NCBI BLAST+ 2.17.0 does, so the default run is the CLI's
+// run of the argv (status 0, outfmt 6) and its archive (stream 13) is the argv's own `-outfmt 11`,
+// with nothing on stream 3 and no signal; psiblast's archive too (one round, `-subject`). LOSAT
+// refused such an archive before (D-W1a-6c).
 #[test]
-fn a_ranged_seq_id_runs_without_its_refused_archive() {
-    use super::tests::{registered_streams, try_registered_streams};
-    let words = |outfmt: &'static str| {
-        [
-            "blastn",
-            "-query",
-            "q",
-            "-subject",
-            "s",
-            "-parse_deflines",
-            "-outfmt",
-            outfmt,
-        ]
-    };
-    let good: &[u8] = b">s1 x\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTT\n";
-    let ranged: &[u8] = b">rs:3-20 ranged\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTT\n";
-    for (query, subject, role) in [
-        (good, ranged, "subject"),
-        (ranged, good, "query"),
-        (ranged, ranged, "subject"),
-    ] {
-        let error = try_registered_streams(&words("11"), query, subject).unwrap_err();
-        assert_eq!(
-            error,
-            format!(
-                "a {role} Seq-id with a range under -parse_deflines in the BLAST archive is not \
-                 supported by LOSAT's BLASTN"
-            )
-        );
-        let streams = registered_streams(&words("6"), query, subject);
-        assert!(!streams.contains_key(&STREAM_ARCHIVE), "{role}: stream 13");
-        assert_eq!(
-            signals(&streams),
-            [(STREAM_ARCHIVE, STREAM_DIAGNOSTICS)],
-            "{role}"
-        );
-        assert_eq!(
-            text(&streams[&STREAM_DIAGNOSTICS]),
-            format!("Error: {error}\n"),
-            "{role}: stream 3"
-        );
-        assert!(
-            streams.get(&6).is_some_and(|rows| !rows.is_empty()),
-            "{role}: stream 6"
-        );
+fn a_ranged_seq_id_writes_its_archive() {
+    use super::tests::registered_streams;
+    let nucleotides = "ACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTT";
+    let protein = "MKVLAAGIVGLLLAAGCSSSKEETPAAEKTEAPAAEAPKAEAPKAEAPKA";
+    for (program, letters) in [("blastn", nucleotides), ("psiblast", protein)] {
+        let words = |outfmt: &'static str| {
+            [
+                program,
+                "-query",
+                "q",
+                "-subject",
+                "s",
+                "-parse_deflines",
+                "-outfmt",
+                outfmt,
+            ]
+        };
+        let good = format!(">s1 x\n{letters}\n");
+        let ranged = format!(">rs:3-20 ranged\n{letters}\n");
+        for (query, subject, role) in [
+            (&good, &ranged, "subject"),
+            (&ranged, &good, "query"),
+            (&ranged, &ranged, "both"),
+        ] {
+            let own = registered_streams(&words("11"), query.as_bytes(), subject.as_bytes());
+            let archive = text(&own[&STREAM_CUSTOM]);
+            assert!(
+                archive.contains("hist {") && archive.contains("local str \"rs\""),
+                "{program} {role}: {archive}"
+            );
+            let streams = registered_streams(&words("6"), query.as_bytes(), subject.as_bytes());
+            assert_eq!(
+                streams.get(&STREAM_ARCHIVE),
+                own.get(&STREAM_CUSTOM),
+                "{program} {role}: stream 13"
+            );
+            assert!(signals(&streams).is_empty(), "{program} {role}");
+            assert!(
+                streams.get(&STREAM_DIAGNOSTICS).is_none_or(Vec::is_empty),
+                "{program} {role}: stream 3"
+            );
+            assert!(
+                streams.get(&6).is_some_and(|rows| !rows.is_empty()),
+                "{program} {role}: stream 6"
+            );
+        }
     }
-    // psiblast's archive of two rounds, in a search of its own (§7), searches nothing: its error is
-    // the refusal of the argv's own `-outfmt 11`, not that of its search (NCBI's `Empty reference
-    // for CSearchDatabase` of a `-subject` run of two rounds).
-    let words = |outfmt: &'static str| {
-        [
-            "psiblast",
-            "-query",
-            "q",
-            "-subject",
-            "s",
-            "-parse_deflines",
-            "-num_iterations",
-            "2",
-            "-outfmt",
-            outfmt,
-        ]
-    };
-    let letters = "MKVLAAGIVGLLLAAGCSSSKEETPAAEKTEAPAAEAPKAEAPKAEAPKA";
-    let good = format!(">s1 x\n{letters}\n");
-    let ranged = format!(">rs:3-20 ranged\n{letters}\n");
-    let error =
-        try_registered_streams(&words("11"), ranged.as_bytes(), good.as_bytes()).unwrap_err();
-    assert_eq!(
-        error,
-        "a query Seq-id with a range under -parse_deflines in the BLAST archive is not supported \
-         by LOSAT's PSIBLAST"
-    );
-    let streams = registered_streams(&words("6"), ranged.as_bytes(), good.as_bytes());
-    assert!(
-        !streams.contains_key(&STREAM_ARCHIVE),
-        "psiblast: stream 13"
-    );
-    assert_eq!(
-        signals(&streams),
-        [(STREAM_ARCHIVE, STREAM_DIAGNOSTICS)],
-        "psiblast"
-    );
-    let diagnostics = text(&streams[&STREAM_DIAGNOSTICS]);
-    assert!(
-        diagnostics.ends_with(&format!("Error: {error}\n"))
-            && !diagnostics.contains("CSearchDatabase"),
-        "psiblast: stream 3\n{diagnostics}"
-    );
-    assert!(
-        streams.get(&6).is_some_and(|rows| !rows.is_empty()),
-        "psiblast: stream 6"
-    );
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:1301-1381 (cited at

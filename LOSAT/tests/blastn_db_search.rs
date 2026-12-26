@@ -267,12 +267,13 @@ fn the_by_byte_decode_gives_the_reports_of_the_decode_by_base() {
     }
     let query = dir.join("queries.fna");
     std::fs::write(&query, queries).unwrap();
-    let search = |vars: &[(&str, &str)]| -> Vec<u8> {
+    let search_with = |vars: &[(&str, &str)], extra: &[&str], threads: &str| -> Vec<u8> {
         let output = losat()
             .arg("blastn")
             .arg("-query")
             .arg(&query)
-            .args(["-db", &db, "-outfmt", "6 std sseq", "-num_threads", "1"])
+            .args(["-db", &db, "-outfmt", "6 std sseq", "-num_threads", threads])
+            .args(extra)
             .envs(vars.iter().copied())
             .output()
             .expect("run LOSAT");
@@ -283,6 +284,7 @@ fn the_by_byte_decode_gives_the_reports_of_the_decode_by_base() {
         );
         output.stdout
     };
+    let search = |vars: &[(&str, &str)]| search_with(vars, &[], "1");
     let mut reports = Vec::new();
     for whole in [&[][..], &[("LOSAT_X_BNTBRANGE", "0")][..]] {
         let by_byte = search(whole);
@@ -310,6 +312,31 @@ fn the_by_byte_decode_gives_the_reports_of_the_decode_by_base() {
         reports[0] == reports[1],
         "the traceback on the ranges differs from LOSAT_X_BNTBRANGE=0's"
     );
+    // The packed bytes that the traceback decodes from the file a piece at a time give the report
+    // of the sequence read whole (`LOSAT_X_BNREAD=0`), also where the short pad of the ranges makes
+    // alignments meet a fence, and in the re-evaluation of an ungapped search.
+    let fences = [
+        ("LOSAT_X_BNTBRANGEMIN", "0"),
+        ("LOSAT_X_BNTBRANGEPAD", "16"),
+    ];
+    for extra in [&[][..], &["-ungapped"][..]] {
+        let whole = search_with(&[("LOSAT_X_BNREAD", "0")], extra, "1");
+        assert!(!whole.is_empty(), "{extra:?}: no row");
+        for vars in [&[][..], &fences[..]] {
+            for threads in ["1", "8"] {
+                assert!(
+                    search_with(vars, extra, threads) == whole,
+                    "{vars:?} {extra:?} at {threads} threads differs from LOSAT_X_BNREAD=0's"
+                );
+            }
+        }
+        let mut held = fences.to_vec();
+        held.push(("LOSAT_X_BNREAD", "0"));
+        assert!(
+            search_with(&held, extra, "1") == whole,
+            "{extra:?}: LOSAT_X_BNREAD=0 with fences differs"
+        );
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

@@ -1,0 +1,87 @@
+name: SW14 platform probe
+on:
+  push:
+    branches: [probe/sw14-platform]
+permissions:
+  contents: read
+jobs:
+  windows:
+    name: ${{ matrix.id }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {id: windows-head, ref: ''}
+          - {id: windows-dev, ref: a8c5ffa2f1cb6d6e000ba03421069b27dfc579fe}
+    runs-on: windows-2025
+    timeout-minutes: 300
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: probe
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tree
+          ref: ${{ matrix.ref }}
+      - run: git config --show-origin --get-all core.autocrlf; cd tree && git log -1 --format=%H && git ls-files --eol LOSAT/src | awk '{print $1, $2, $3}' | sort | uniq -c
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: 1.92.0
+      - run: cd tree/LOSAT && cargo build --release --bin losat --locked
+      - run: bash probe/probe/cr.sh "$PWD/tree/LOSAT/target/release/losat.exe"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.id == 'windows-head'
+        with:
+          name: losat-exe-head
+          path: tree/LOSAT/target/release/losat.exe
+          retention-days: 5
+      - name: rows
+        if: matrix.id == 'windows-head'
+        run: cd tree && bash ../probe/probe/rows.sh python "$PWD/LOSAT/target/release/losat.exe" ../out 1 4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && matrix.id == 'windows-head'
+        with:
+          name: probe-windows
+          path: out/
+          retention-days: 5
+  linux:
+    name: ${{ matrix.id }}
+    strategy:
+      fail-fast: false
+      matrix:
+        id: [linux-rows, linux-cargo]
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: 1.92.0
+          components: clippy, rustfmt
+      - name: rows
+        if: matrix.id == 'linux-rows'
+        run: |
+          (cd LOSAT && cargo build --release --bin losat --locked)
+          bash probe/rows.sh python3 "$PWD/LOSAT/target/release/losat" "$RUNNER_TEMP/out" 1
+      - name: library_examples with 1.92.0 and the newest stable
+        if: matrix.id == 'linux-cargo'
+        run: |
+          cd LOSAT
+          cargo test --locked --test common library_examples
+          rm -rf target
+          rustup toolchain install stable --profile minimal --no-self-update
+          rm -f ../rust-toolchain.toml
+          cargo +stable --version
+          cargo +stable test --locked --test common library_examples
+      - name: clippy
+        if: matrix.id == 'linux-cargo'
+        run: cd LOSAT && cargo +1.92.0 clippy --locked --all-targets --all-features -- -D warnings
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && matrix.id == 'linux-rows'
+        with:
+          name: probe-linux
+          path: ${{ runner.temp }}/out/
+          retention-days: 5

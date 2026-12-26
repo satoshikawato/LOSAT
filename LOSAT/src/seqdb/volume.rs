@@ -3733,8 +3733,9 @@ fn stored_bases_of(whole_bytes: u64, last: u8) -> u64 {
 // Of a sequence of no byte NCBI's whole bytes are -1 and it reads the count from the byte before
 // the sequence: its length is negative (`ncbi_nucleotide_length`).
 /// The bases of a nucleotide of `stored` packed bytes whose last one is `last` (`stored_bases_of`
-/// its whole bytes and last byte), 0 where it holds no byte (`last` `None`). Where it places ambiguity entries (`ambiguity_entry`) a length of 0
-/// is NCBI's negative one: no offset lies inside the sequence, each is NCBI's `Int4`.
+/// its whole bytes and last byte), 0 where it holds no byte (`last` `None`). Where it places
+/// ambiguity entries (`ambiguity_entry`) a length of 0 is NCBI's negative one: no offset lies
+/// inside the sequence, each is NCBI's `Int4`.
 #[inline(always)]
 fn stored_bases(stored: u64, last: Option<u8>) -> u64 {
     last.map_or(0, |last| stored_bases_of(stored - 1, last))

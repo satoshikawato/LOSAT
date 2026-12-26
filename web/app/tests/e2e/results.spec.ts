@@ -3477,12 +3477,13 @@ test('the query list: one Tab stop; the keys move the focus beyond the drawn row
   await expect(item(147)).toBeFocused();
   await list.evaluate((element) => (element.scrollTop -= 90));
   await expect(item(147)).not.toBeInViewport();
-  // The queries without hits have a short page, which ends above where it was.
-  const shortY = await page.evaluate(() => window.scrollY);
+  const chosenAt = await page.evaluate(() => window.scrollY);
   await page.keyboard.press('Enter');
   await expect(item(147)).toHaveAttribute('aria-pressed', 'true');
   await expect(item(147)).toBeInViewport();
-  expect(await page.evaluate(() => window.scrollY)).toBe(shortY);
+  // The query has no hits: its page is so short that its end may be above where the page was.
+  const end = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
+  expect(await page.evaluate(() => window.scrollY)).toBe(Math.min(chosenAt, end));
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   await expect(item(148)).toHaveAttribute('aria-pressed', 'true');

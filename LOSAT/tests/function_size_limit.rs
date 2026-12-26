@@ -50,9 +50,10 @@ const LIMIT: usize = 1000;
 /// they merge: from 2026-12-24 to 12-26, three times two of them that each kept the bounds made a
 /// function one line too long on dev, and the pull requests that ran the test failed until a repair
 /// was merged (#2311, #2351, #2378; Owner, 2026-12-26). A function that is already in the margin may
-/// stay as long as it is, also under another name or in another file (`without_margin`). Two pull
-/// requests that add up to 20 lines each to one function no longer clash; larger ones or more of
-/// them still can, and so can one that lowers a cap to less than `MARGIN` above the function's
+/// stay as long as it is, also under another name or in another file (`without_margin`); one that
+/// takes the name of a shorter function that goes away in its file is compared with that one. Two
+/// pull requests that add up to 20 lines each to one function no longer clash; larger ones or more
+/// of them still can, and so can one that lowers a cap to less than `MARGIN` above the function's
 /// length.
 const MARGIN: usize = 20;
 
@@ -125,7 +126,7 @@ fn bound(f: &Function, functions: &[Function], caps: &[(&str, &str, usize)]) -> 
 /// longer than at `base`. The functions of one name in one file are compared by their order in
 /// length. Where a file has more of a name than at `base`, one of them is new there (added, moved
 /// or renamed); such a function passes when the source has no more functions of its length or
-/// longer than at `base`.
+/// longer in the margin than at `base`. A longer one that its cap leaves the margin does not count.
 fn without_margin(
     head: &[Function],
     base: &[Function],
@@ -133,7 +134,7 @@ fn without_margin(
 ) -> Vec<String> {
     let mut found = Vec::new();
     for f in head.iter().filter(|f| !f.test) {
-        let (most, bound) = bound(f, head, caps);
+        let (most, words) = bound(f, head, caps);
         if f.lines + MARGIN <= most {
             continue;
         }
@@ -148,7 +149,9 @@ fn without_margin(
         let rank = now.iter().position(|&g| g == (f.lines, f.line));
         let was = rank.and_then(|rank| before.get(rank)).map(|g| g.0);
         let as_long = |functions: &[Function]| {
-            let long = |g: &&Function| !g.test && g.lines >= f.lines;
+            let long = |g: &&Function| {
+                !g.test && g.lines >= f.lines && g.lines + MARGIN > bound(g, functions, caps).0
+            };
             functions.iter().filter(long).count()
         };
         let moved = now.len() > before.len() && as_long(head) <= as_long(base);
@@ -159,7 +162,7 @@ fn without_margin(
         let was = was.map_or("new".to_string(), |was| format!("{was} at the base"));
         let room = most.saturating_sub(MARGIN);
         found.push(format!(
-            "LOSAT/src/{file}:{line} {name} {lines} lines, {was} ({bound}; in a pull request {room})"
+            "LOSAT/src/{file}:{line} {name} {lines} lines, {was} ({words}; in a pull request {room})"
         ));
     }
     found
@@ -876,13 +879,21 @@ fn a_lengthened_function_keeps_the_margin() {
     assert_eq!(margin(&base, &head), expected);
 }
 
-/// The rows of `without_margin` for files of functions, with a cap of 1,500 for `a.rs` `big`.
-fn margin(base: &[(&str, &[(&str, usize)])], head: &[(&str, &[(&str, usize)])]) -> Vec<String> {
-    let scan = |files: &[(&str, &[(&str, usize)])]| {
+/// A file's path, and the name and length of each of its functions.
+type Lengths<'a> = (&'a str, &'a [(&'a str, usize)]);
+
+/// The rows of `without_margin` for files of functions.
+fn margin_of(base: &[Lengths], head: &[Lengths], caps: &[(&str, &str, usize)]) -> Vec<String> {
+    let scan = |files: &[Lengths]| {
         let files: Vec<_> = files.iter().map(|(path, of)| file(path, of)).collect();
         scan_sources(&files)
     };
-    without_margin(&scan(head), &scan(base), &[("a.rs", "big", 1500)])
+    without_margin(&scan(head), &scan(base), caps)
+}
+
+/// `margin_of` with a cap of 1,500 for `a.rs` `big`.
+fn margin(base: &[Lengths], head: &[Lengths]) -> Vec<String> {
+    margin_of(base, head, &[("a.rs", "big", 1500)])
 }
 
 #[test]
@@ -951,6 +962,29 @@ fn a_longer_or_an_added_function_gets_no_room_from_another_one() {
             margin(&base, &[("a.rs", &[("big", big), ("big", 990)])]),
             [expected]
         );
+    }
+}
+
+#[test]
+fn a_function_that_its_cap_leaves_the_margin_takes_no_place_of_a_moved_one() {
+    let caps = [
+        ("a.rs", "big", 1500),
+        ("a.rs", "new", 1453),
+        ("a.rs", "long", 1120),
+    ];
+    let rows = |base: &[(&str, usize)], head: &[(&str, usize)]| {
+        margin_of(&[("a.rs", base)], &[("a.rs", head)], &caps).len()
+    };
+    // `old` is renamed while another function grows past its length: as its cap allows, with a cap
+    // of its own from now on, and as an added one with a cap. With one line more, that function is
+    // in the margin too, and both fail.
+    let base = [("old", 1452), ("big", 1446)];
+    assert_eq!(rows(&base, &[("new", 1452), ("big", 1456)]), 0);
+    assert_eq!(rows(&base, &[("new", 1452), ("big", 1480)]), 0);
+    assert_eq!(rows(&base, &[("new", 1452), ("big", 1481)]), 2);
+    for base in [&[("old", 990), ("long", 970)][..], &[("old", 990)]] {
+        assert_eq!(rows(base, &[("go", 990), ("long", 1100)]), 0);
+        assert_eq!(rows(base, &[("go", 990), ("long", 1101)]), 2);
     }
 }
 

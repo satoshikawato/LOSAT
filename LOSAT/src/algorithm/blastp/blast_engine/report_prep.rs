@@ -1386,30 +1386,7 @@ pub(super) fn prefetch_reported_subjects(
     // queries `span` (`shared::PrefetchQueries`, made only where the batch stops):
     // `ReportPrep::batch_scope`.
     let batch_scope = |span: &std::ops::Range<usize>| prep.batch_scope(span, false);
-    let prefetch_stop = listed_titles
-        .as_ref()
-        .filter(|_| batches_prefetch)
-        .and_then(|titles| {
-            titles.prefetch_stop(
-                database?,
-                batch_ranges,
-                (batch_prefetch, ranges.batch_base()),
-                prefetched_ranks,
-                &batch_scope,
-            )
-        });
-    let domain_side = args
-        .delta
-        .as_deref()
-        .and_then(super::DeltaRun::scope_domain);
-    if let (Some(span), Some(titles), Some(side), Some(database)) = (
-        &prefetch_stop,
-        listed_titles,
-        domain_side.as_deref(),
-        database,
-    ) {
-        titles.refuse_unposted_stop(prefetched_ranks(span.clone()), (side.database(), database))?;
-    }
+    let prefetch_stop = call_prefetch_stop(prep, &prefetched_ranks, &batch_scope)?;
     let reported_lists = &hit_lists[..prefetch_stop
         .as_ref()
         .map_or(hit_lists.len(), |span| span.start)];
@@ -2436,6 +2413,41 @@ pub(super) fn run_answers(
             by_other: by_other(format),
         }
     }))
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:284-288
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-770
+/// The searched queries of the first batch of the call whose prefetch stops the run
+/// (`ListedTitles::prefetch_stop`), of the ranks that the prefetch of a batch reads
+/// (`prefetched_ranks`) and the queries of its scope (`batch_scope`), both by the batch's searched
+/// queries; `None` where no batch's prefetch does. LOSAT's refusal where deltablast's domain
+/// database posts a warning before that stop (`ListedTitles::refuse_unposted_stop`).
+fn call_prefetch_stop(
+    prep: &ReportPrep<'_, '_>,
+    prefetched_ranks: &dyn Fn(Range<usize>) -> Vec<usize>,
+    batch_scope: &dyn Fn(&Range<usize>) -> crate::seqid::relation::QueryIndex,
+) -> Result<Option<Range<usize>>> {
+    let (Some(titles), Some(database), true) =
+        (prep.listed_titles, prep.database, prep.batches_prefetch)
+    else {
+        return Ok(None);
+    };
+    let stop = titles.prefetch_stop(
+        database,
+        prep.batch_ranges,
+        (prep.batch_prefetch, prep.ranges.batch_base()),
+        prefetched_ranks,
+        batch_scope,
+    );
+    let domain_side = prep
+        .args
+        .delta
+        .as_deref()
+        .and_then(super::DeltaRun::scope_domain);
+    if let (Some(span), Some(side)) = (&stop, domain_side.as_deref()) {
+        titles.refuse_unposted_stop(prefetched_ranks(span.clone()), (side.database(), database))?;
+    }
+    Ok(stop)
 }
 
 /// The posts of the scope's alias id lists of each batch of `prefetch_reported_subjects`, by

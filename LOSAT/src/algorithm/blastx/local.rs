@@ -1050,11 +1050,11 @@ fn write_run(
         // a run of the archive alone does not make (`diag_log::Posts::first_format`), saved only
         // where the archive is the first format, as in the other programs.
         if let Some(handle) = archive {
-            let first = resolved
-                .iter()
-                .zip(refusals.iter())
-                .find(|(_, refusal)| !refusal.refused());
-            handle.set_muted(first.is_some_and(|(options, _)| options.outfmt != 11));
+            let first = crate::api::local_blast::FormatRefusal::first_live(
+                refusals.iter().map(|refusal| &**refusal),
+            )
+            .and_then(|at| resolved.get(at));
+            handle.set_muted(first.is_some_and(|options| options.outfmt != 11));
         }
         // A database: the batch's reported sequences, and its hit lists named by their ranks.
         let scope = || batch_scopes.of_batch(queries);
@@ -1148,14 +1148,28 @@ fn write_run(
         // later search of the call the batch counts as warned: the call's first format, an
         // earlier search's, wrote them (`later_search`).
         let mut warned = later_search;
+        // A first format that diverged in the call's shared search writes none of the batch's
+        // warnings (its run alone writes them, `FormatRefusal::Diverged`): the later formats keep
+        // theirs for their receivers from that batch on, as the other programs read
+        // `ReportOutputs::keeps_later_query_warnings` at each batch.
+        let keeps_later = keeps_later
+            || (later.is_some()
+                && crate::api::local_blast::FormatRefusal::first_live(
+                    refusals.iter().map(|refusal| &**refusal),
+                )
+                .is_some_and(|at| refusals[at].diverged()));
         for (index, ((writer, options), refusal)) in writers
             .iter_mut()
             .zip(resolved)
             .zip(refusals.iter_mut())
             .enumerate()
         {
-            // A format that failed alone writes nothing more.
+            // A format that failed alone writes nothing more. One that diverged in the call's
+            // shared search counts as warned: its run alone writes its warnings
+            // (`FormatRefusal::Diverged`), and the formats after it keep theirs for their
+            // receivers, as after a structured first format.
             if refusal.refused() {
+                warned |= refusal.diverged();
                 continue;
             }
             // The warnings that a format other than the archive writes are not the archive's
@@ -1427,7 +1441,11 @@ fn write_run(
     let epilog_formats = archive.map(crate::report::archive::ArchiveHandle::formats);
     let mut held = refusals.borrow_mut();
     let refusals = &mut **held;
-    let first = refusals.iter().position(|refusal| !refusal.refused());
+    // A format that diverged in the call's shared search keeps its place: its run alone writes
+    // its epilog's warnings (`FormatRefusal::first_live`).
+    let first = crate::api::local_blast::FormatRefusal::first_live(
+        refusals.iter().map(|refusal| &**refusal),
+    );
     for (index, ((writer, options), refusal)) in writers
         .iter_mut()
         .zip(resolved)

@@ -410,6 +410,10 @@ pub(super) fn psi_archive_fails(
 /// path, `x_Process_SearchDb` is not reached). With `-phi_pattern` (item PS8b) the archives of the
 /// rounds after round 1 are written with PHI-BLAST's options handle (`opts_hndl`): round 1's
 /// `EffectiveSearchSpace` and no composition-based mode (`RoundOutcome::phi_handle`).
+/// That engine error is the archive's own, of its options alone, with which its run alone ends
+/// alike at the same round (`api::local_blast::AloneExact`): in a call of several formats it fails
+/// the call at the archive's place, or the archive alone, at once, and the archive is not searched
+/// again.
 fn psi_archive(
     args: &ResolvedBlastpArgs,
     reports: &BlastpReports<'_>,
@@ -420,8 +424,10 @@ fn psi_archive(
     let pssm = match (args.psi_search.as_deref(), karlin) {
         (Some(psi), Some(karlin)) => {
             if psi_archive_fails(args, reports, database) {
-                return Err(crate::blastinput::app::engine_error(
-                    "Empty reference for CSearchDatabase.",
+                return Err(crate::api::local_blast::AloneExact::error(
+                    crate::blastinput::app::engine_native_error(
+                        b"Empty reference for CSearchDatabase.",
+                    ),
                 ));
             }
             let object = psi

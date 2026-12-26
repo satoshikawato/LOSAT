@@ -543,17 +543,28 @@ impl ReportedStore {
         Ok(Self { shown, engine })
     }
 
-    /// Its letters at the places of a subject of `length` bases (`PackedNucleotide::placed`): a
-    /// holder's of another length, whose letters the rows read at the subject's places
-    /// (`common::database::ShownHolders::check_length`).
-    fn placed(&self, length: usize) -> Self {
-        let shown = Arc::new(self.shown.placed(length));
-        let engine = if Arc::ptr_eq(&self.shown, &self.engine) {
-            Arc::clone(&shown)
-        } else {
-            Arc::new(self.engine.placed(length))
-        };
-        Self { shown, engine }
+    /// A holder's store (another sequence's, whose record NCBI writes for a subject: `self`) for
+    /// the subject whose own store is `own`: the rows read the holder's letters, the engine's
+    /// counts the subject's own (`own.engine`), as NCBI's re-evaluation of the subject's HSPs read
+    /// the subject itself before any report looked its Seq-align id up (the Seq-align's
+    /// `num_ident` and `num_positives`, `report::engine_counts`; the `nident` of a tabular row
+    /// without the rows, `report::SubjectLetters::engine_identities`), whatever the call's formats.
+    fn holding(self, own: &Self) -> Self {
+        Self {
+            shown: self.shown,
+            engine: Arc::clone(&own.engine),
+        }
+    }
+
+    /// Its letters that the rows read at the places of a subject of `length` bases
+    /// (`PackedNucleotide::placed`): a holder's of another length, whose letters the rows read at
+    /// the subject's places (`common::database::ShownHolders::check_length`); the engine's letters
+    /// are the subject's own (`holding`).
+    fn placed(self, length: usize) -> Self {
+        Self {
+            shown: Arc::new(self.shown.placed(length)),
+            engine: self.engine,
+        }
     }
 }
 
@@ -1660,17 +1671,26 @@ pub(crate) fn reported_subjects(
         )?;
         lengths.push(length);
         // The rows read a holder's letters at the subject's places (`ReportedStore::placed`),
-        // which hold them to the shorter end.
+        // which hold them to the shorter end; the engine's counts are the subject's own
+        // (`ReportedStore::holding`).
         let (letters, store) = match store {
             Some(store) if read_ordinal != ordinal => {
                 let subject_length =
                     shared::x_nucleotide_length(&database.db, ordinal, database.program)?;
+                let own = stores
+                    .and_then(|stores| stores.get(&ordinal))
+                    .with_context(|| {
+                        format!(
+                            "database sequence {} was not read",
+                            database.db.oid(ordinal)
+                        )
+                    })?;
                 if subject_length == store.shown.len() {
-                    (subject_length, Some(store))
+                    (subject_length, Some(store.holding(own)))
                 } else {
                     placed = true;
                     let letters = subject_length.min(store.shown.len());
-                    (letters, Some(store.placed(subject_length)))
+                    (letters, Some(store.placed(subject_length).holding(own)))
                 }
             }
             store => (length as usize, store),

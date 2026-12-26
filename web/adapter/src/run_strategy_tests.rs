@@ -729,6 +729,107 @@ fn a_strategy_file_that_another_run_file_names_is_the_command_lines_file() {
     }
 }
 
+/// The strategy files of line RG-XT U1b's probes (`first_batch_inputs`; NCBI BLAST+ 2.17.0's and
+/// LOSAT's command line's, size and SHA-256): tblastx `-outfmt 14 -max_target_seqs 1 -num_threads 1
+/// -out o -export_search_strategy L`, whose XML2 report ends the run at the first batch's first hit
+/// (the subject title's UTF-8 bytes, NCBI's exception): the first batch's request alone, of two
+/// batches of queries as of one. With `-logfile L` too, the run's error comes after the request,
+/// which covers the log's posts before it (NCBI's 14,950 bytes, the same up to its exception, which
+/// LOSAT's command line gives in its own words: 12,144 bytes).
+const STRATEGY_FIRST_BATCH: (usize, &str) = (
+    11_607,
+    "01c33596848b0b3b8fb1894b6039a26cadd27f956ad031f1df23018b9d82e4b4",
+);
+const LOGFILE_FIRST_BATCH: (usize, &str) = (
+    12_144,
+    "462759dd2d03d2916d843287119e9851216f3838517de24610140d37e45381ae",
+);
+
+/// The queries `q1` to `q<count>` of line RG-XT U1b's probes, each the first 6,000 letters of
+/// `tests/fasta/LC738868.fasta` (tblastx's first batch takes two of them, the third is a batch of
+/// its own), and the subject `s1 café subject` of the first 6,000 letters of `LC738869.fasta`, in
+/// lines of 60 letters.
+fn first_batch_inputs(count: usize) -> (Vec<u8>, Vec<u8>) {
+    let letters = |name: &str| -> Vec<u8> {
+        fasta(name)
+            .split(|&byte| byte == b'\n')
+            .filter(|line| !line.starts_with(b">"))
+            .flat_map(|line| line.iter().copied().filter(u8::is_ascii_alphabetic))
+            .take(6_000)
+            .collect()
+    };
+    let record = |title: &[u8], letters: &[u8]| {
+        let mut record = [b">", title, b"\n"].concat();
+        for line in letters.chunks(60) {
+            record.extend_from_slice(line);
+            record.push(b'\n');
+        }
+        record
+    };
+    let query = letters("LC738868.fasta");
+    let queries = (1..=count)
+        .flat_map(|number| record(format!("q{number}").as_bytes(), &query))
+        .collect();
+    let subject = record("s1 café subject".as_bytes(), &letters("LC738869.fasta"));
+    (queries, subject)
+}
+
+/// A run whose own format ends it in the first query batch (tblastx's XML2, `-outfmt 14`, at a hit
+/// whose subject title holds UTF-8 bytes) writes the command line's strategy file, whatever the
+/// run's other formats would search after that batch (line RG-XT U1b: the call's strategy file is
+/// what its first format's command line writes): the first batch's request alone, where the queries
+/// make two batches as where they make one (NCBI BLAST+ 2.17.0's file, `STRATEGY_FIRST_BATCH`), and
+/// with `-logfile` naming the file too, the run's error after that request (`LOGFILE_FIRST_BATCH`).
+/// The run's error and its standard error are those of the run of one batch.
+#[test]
+fn a_run_that_its_own_format_ends_in_the_first_batch_writes_that_batchs_request_alone() {
+    let row = |option: &str, (size, sha): (usize, &str)| {
+        vec![("L".to_string(), option.to_string(), size, sha.to_string())]
+    };
+    let cases = [
+        (
+            &["-export_search_strategy", "L"][..],
+            row("export_search_strategy", STRATEGY_FIRST_BATCH),
+        ),
+        (
+            &["-logfile", "L", "-export_search_strategy", "L"][..],
+            row("export_search_strategy", LOGFILE_FIRST_BATCH),
+        ),
+    ];
+    for (words, expected) in cases {
+        let argv = [
+            &[
+                "tblastx", "-query", "q.fna", "-subject", "s.fna", "-outfmt", "14",
+            ][..],
+            &["-max_target_seqs", "1", "-num_threads", "1"],
+            words,
+        ]
+        .concat();
+        // The error comes after NCBI's first request: the check of the words takes the argv.
+        validate(&argv).unwrap();
+        let runs: Vec<(String, Vec<u8>)> = [2, 3]
+            .into_iter()
+            .map(|count| {
+                let (query, subject) = first_batch_inputs(count);
+                let (result, streams) = run_inputs_of(&argv, &query, &subject);
+                let error = result.unwrap_err();
+                assert!(
+                    error.contains("Failed to convert symbol to requested encoding"),
+                    "{argv:?} of {count} queries: {error}"
+                );
+                assert_eq!(
+                    labeled_files(&streams),
+                    expected,
+                    "{argv:?} of {count} queries"
+                );
+                let diagnostics = streams.get(&STREAM_DIAGNOSTICS).cloned();
+                (error, diagnostics.unwrap_or_default())
+            })
+            .collect();
+        assert_eq!(runs[0], runs[1], "{argv:?}");
+    }
+}
+
 /// The names that the command line cannot open are NCBI's error, at once (no file): also, read
 /// against the run's files as `-logfile` is (line RG item F1w-r2), a name in a folder that they do
 /// not have (`out/s.asn`, `a/b/../s.asn`) or in a file of them, and a folder of them (the query's

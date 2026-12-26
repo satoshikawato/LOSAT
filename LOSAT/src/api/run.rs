@@ -484,6 +484,13 @@ impl FormatObserver for RangeRecorder {
             .resize(self.parts.current() + 1, vec![Vec::new(); reports]);
     }
 
+    fn round_again(&mut self, nth: usize) {
+        self.parts.round_again(nth);
+        // The round's report of a format's run alone starts its subjects' headings again.
+        self.heading_start.fill(None);
+        self.heading.fill(None);
+    }
+
     fn rounds_converged(&mut self, query: usize) {
         self.parts.rounds_converged(query);
     }
@@ -1544,7 +1551,19 @@ pub fn run(
                     hits: None,
                     observer: None,
                 };
-                let result = run_local(command, inputs, &mut outputs, &mut start);
+                // Each format that the search cannot serve takes its run alone, of a copy of the
+                // call's command made for it (`alone::alone_command`; `search_formats_alone`):
+                // that of the first format of the first search writes the call's PSSM files.
+                let mut command = Some(command);
+                let result = outputs.search_formats_alone(&mut |place, outputs| {
+                    let command = match place {
+                        None => command.take().expect("the call's search runs once"),
+                        Some(place) => {
+                            alone::alone_command(start.command(), place == 0 && ordinal == 0)
+                        }
+                    };
+                    run_local(command, inputs, outputs, &mut start).map(drop)
+                });
                 let refused: Vec<Option<(u64, anyhow::Error)>> = group
                     .iter()
                     .zip(outputs.formats.iter_mut())
@@ -1769,6 +1788,9 @@ fn collect_one(
         positions.iter().map(|_| CountingWriter::new()).collect();
     let mut recorder = RangeRecorder::new(writers.iter().map(|w| w.position.clone()).collect());
     let mut collected: Vec<Arc<Vec<PairwiseHit>>> = Vec::new();
+    // The first search of the call (no later search's `-html` posts), whose first format's run
+    // alone writes the call's PSSM files (`alone::alone_command`).
+    let first_search = html_posts.is_none();
     let result = {
         let mut on_hits = |hits| collected.push(hits);
         let mut outputs = ReportOutputs {
@@ -1795,7 +1817,17 @@ fn collect_one(
             hits: Some(&mut on_hits),
             observer: Some(&mut recorder),
         };
-        let result = run_local(command, inputs, &mut outputs, start);
+        // Each format that the search cannot serve takes its run alone, of a copy of the call's
+        // command made for it (`alone::alone_command`; `search_formats_alone`): that of the first
+        // format of the first search writes the call's PSSM files.
+        let mut command = Some(command);
+        let result = outputs.search_formats_alone(&mut |place, outputs| {
+            let command = match place {
+                None => command.take().expect("the call's search runs once"),
+                Some(place) => alone::alone_command(start.command(), place == 0 && first_search),
+            };
+            run_local(command, inputs, outputs, &mut *start).map(drop)
+        });
         let refused: Vec<Option<(u64, anyhow::Error)>> = positions
             .iter()
             .zip(outputs.formats.iter_mut())

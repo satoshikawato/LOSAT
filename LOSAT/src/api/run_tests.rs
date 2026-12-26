@@ -1804,7 +1804,12 @@ fn psiblast_archive_after_formats_0_to_4_joins_and_saves_the_handlers_lines_of_i
 // (`PhiRounds::handler`): the archive after format 18 saves the lines of the archive alone, and
 // formats whose handler lines differ (0 and 6 with `-line_length`) resolve to different search
 // options, as the second handler's lines are those of the run's first format. The case of the
-// row `db.phi.b.mts3.it2.6`.
+// row `db.phi.b.mts3.it2.6`. That error of the call's shared search diverges both formats, each
+// its run alone (line RG-XT X7-2h unit U1b, `ReportOutputs::search_formats_alone`; the call failed
+// before): each report, with its rows' places in the records of the rounds that the first run
+// alone gave (`FormatObserver::round_again`: the later run alone's rows of round 1 were put in
+// round 2 and faulted, "HSP 0 was reported twice"), the records and the call's diagnostics are
+// those of each format's call alone.
 #[test]
 fn psiblast_pattern_rounds_keep_the_handlers_lines_of_the_archive_alone() {
     let query_name = "tests/fasta/psiblast/tk.faa";
@@ -1829,14 +1834,29 @@ fn psiblast_pattern_rounds_keep_the_handlers_lines_of_the_archive_alone() {
                 "{options:?} [18, 11]: the archive"
             );
         } else {
-            let error = run_collect(&search, inputs, &["0", "6"])
-                .err()
-                .map(|error| error.to_string())
-                .unwrap_or_default();
-            assert!(
-                error.contains("different search options"),
-                "{options:?} [0, 6]: {error}"
-            );
+            let both = run_collect(&search, inputs, &["0", "6"]).unwrap();
+            for (at, outfmt) in ["0", "6"].into_iter().enumerate() {
+                let alone = run_collect(&search, inputs, &[outfmt]).unwrap();
+                let (report, own) = (&both.reports[at], &alone.reports[0]);
+                assert!(
+                    report.bytes == own.bytes,
+                    "{options:?} [0, 6]: outfmt {outfmt}"
+                );
+                assert_eq!(
+                    (&report.spans, &report.subject_headings),
+                    (&own.spans, &own.subject_headings),
+                    "{options:?} [0, 6]: the places of outfmt {outfmt}'s rows"
+                );
+                // The records are the first run alone's, outfmt 0's.
+                if at == 0 {
+                    assert_eq!(both.hsps, alone.hsps, "{options:?} [0, 6]: the records");
+                    assert_eq!(
+                        String::from_utf8_lossy(&both.diagnostics),
+                        String::from_utf8_lossy(&alone.diagnostics),
+                        "{options:?} [0, 6]: the call's diagnostics"
+                    );
+                }
+            }
         }
     }
 }

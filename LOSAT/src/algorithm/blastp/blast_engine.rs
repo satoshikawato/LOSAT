@@ -6243,10 +6243,9 @@ fn run_local_formats(
 /// database. The steps are `run`'s and `search_cli`'s, in their order; what differs is what they
 /// read: the records are read already, and the outputs are the caller's. An archive (outfmt 11)
 /// ends as the command line's does (`ReportOutputs::finish_archive`). A later format whose
-/// batches' prefetch stops where the call's first format goes on (`api::alone::AloneStop`) gets
-/// the error of its run alone, made by its search alone (`ReportOutputs::alone_stop_errors`)
-/// before the archive ends, so that the error archive of a call that fails with it is that
-/// error's.
+/// batches' prefetch stops where the call's first format goes on fails with LOSAT's refusal of
+/// that stop, which in a call of several formats of the library or LOSAT Web diverges the format
+/// (`run_local_database_call`).
 /// Outfmt 5 and the formats whose scope holds one query batch are searched apart where a later
 /// batch reads a record that meets an earlier batch's (`ReportOutputs::search_spans_apart`).
 pub fn run_local_database(
@@ -6284,14 +6283,13 @@ pub fn run_local_database(
     )
 }
 
-/// [`run_local_database`] of the call's formats together. A later format whose error is its run
-/// alone's (`api::alone::AloneStop`) gets the error of its search alone
-/// (`ReportOutputs::alone_stop_errors`), of the call's arguments as the call's search left them:
-/// they are copied only for such a format (PLAN_X72H rule 4 of line RG-XT X7-2h: a call of
-/// several formats copied them before its search). Every field that the call's search sets in them
-/// (the task's case, the archive's handle, the database handler's writes, the matrix's search
-/// path) the search alone sets again before it reads it, so the copy searches as the arguments
-/// given to the call do.
+/// [`run_local_database`] of the call's formats together. A later format whose batches prefetch
+/// by the other answer and stop where the call's first format goes on fails with LOSAT's refusal
+/// of that stop (`report_prep::other_stop_error`); in a call of several formats of the library
+/// or LOSAT Web the refusal diverges the format, and its run alone gives its error
+/// (`ReportOutputs::search_formats_alone`, line RG-XT X7-2h unit U1b: the one owner of a format's
+/// run alone, which took over `alone_stop_errors`). The call's arguments are not copied for it
+/// (PLAN_X72H rule 4).
 fn run_local_database_call(
     mut args: BlastpArgs,
     query_records: &[FastaRecord],
@@ -6330,14 +6328,7 @@ fn run_local_database_call(
         archive.as_ref(),
         no_query,
         |mut args, outputs| {
-            let called = search_database(&mut args, query_records, query_end, &settings, outputs);
-            // The search alone of such a format makes no strategy file: the call's is the call's
-            // (`run_records`).
-            outputs.alone_stop_errors(called, &mut |alone: &mut ReportOutputs<'_>| {
-                let mut own = args.clone();
-                own.strategy = None;
-                run_local_database_call(own, query_records, query_end, settings.clone(), alone)
-            })
+            search_database(&mut args, query_records, query_end, &settings, outputs)
         },
     )
 }

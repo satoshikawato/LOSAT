@@ -407,7 +407,26 @@ impl Posts {
     /// is written; the archive alone's (`archive_alone`) only its handle saves. The lines of
     /// `cerr` are written with the archive's handle muted; the first
     /// format's own posts (`first_format`) with its hold suspended (`ArchiveHandle::unheld`).
+    /// No post writes nothing (`write_posts` is not entered).
+    #[inline(always)]
     pub fn write(
+        &self,
+        diagnostics: &mut dyn std::io::Write,
+        archive: Option<&crate::report::archive::ArchiveHandle>,
+    ) -> std::io::Result<()> {
+        if self.0.is_empty() {
+            return Ok(());
+        }
+        self.write_posts(diagnostics, archive)
+    }
+
+    // No NCBI counterpart: how LOSAT compiles `write`.
+    /// [`Posts::write`] of one post or more, out of line: a run's queries mostly post nothing,
+    /// and a write of no post then costs the check of `write` where it is called, not the entry
+    /// and the return of this function, whose registers change with any code inlined into it
+    /// (the release of a request mark's strategy requests among them).
+    #[inline(never)]
+    fn write_posts(
         &self,
         diagnostics: &mut dyn std::io::Write,
         archive: Option<&crate::report::archive::ArchiveHandle>,

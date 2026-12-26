@@ -126,6 +126,31 @@ pub(crate) fn run_ending_exception(
     crate::cli::NativeError::exception(exception).into()
 }
 
+/// The exception that ends the run after a document's posts (`DocumentPosts::ends_run`), and
+/// whether the run of the format alone ends with it alike (`own`): NCBI's object stream's throw at
+/// a string of the query or of the run (outfmt 5's header; a report of outfmt 14 outside its
+/// `Hit`s, `serial::xml::XmlThrow::in_hit`), which every run of the format meets at the same byte
+/// (`api::local_blast::AloneExact`); not a `Hit`'s strings, which a call reads as its model of the
+/// subjects does, nor an exception of the making of a report.
+#[derive(Clone, Debug)]
+pub struct RunEnding {
+    pub exception: crate::ncbi_exception::NcbiException,
+    pub own: bool,
+}
+
+impl RunEnding {
+    /// The run's error (`run_ending_exception`), marked as the format's own where it is
+    /// (`AloneExact`).
+    pub(crate) fn error(&self) -> anyhow::Error {
+        match self.own {
+            true => crate::api::local_blast::AloneExact::error(crate::cli::NativeError::exception(
+                &self.exception,
+            )),
+            false => run_ending_exception(&self.exception),
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:768-778,877-886 (cited at
 // `blast_xml2::Xml2Document::failed`), 877-888
 /// The outcome `written` of one query's structured report (`StructuredXml::query` of
@@ -177,7 +202,7 @@ pub struct DocumentPosts {
     /// The exception that ends the run after these posts: of NCBI's XML stream (the BLAST XML
     /// header, a 14 side file) or of the making of a 13 or 14 side file's report
     /// (`Xml2Document::failed`) (`run_ending_exception`).
-    pub ends_run: Option<Box<crate::ncbi_exception::NcbiException>>,
+    pub ends_run: Option<Box<RunEnding>>,
     /// A write of a side file of outfmt 13 or 14 that failed while its report was written in parts
     /// (`blast_xml2::framing::Xml2Document::report_part`): these posts are those NCBI made before
     /// the failing write, and the run ends with this error after them, at any part of the report
@@ -719,7 +744,12 @@ impl StructuredXml for BlastXmlWriter {
             let header = out.len();
             if let Some(thrown) = write_header(out, run, query, &mut self.posts.posts)? {
                 // No `Iteration` and no `Hit` of the query is made: the run ends after the posts.
-                self.posts.ends_run = Some(Box::new(thrown.exception()));
+                // The header's strings are the query's and the run's: the format's own
+                // (`RunEnding::own`).
+                self.posts.ends_run = Some(Box::new(RunEnding {
+                    exception: thrown.exception(),
+                    own: true,
+                }));
                 return Ok(());
             }
             // `serial_xml_start`, then the `<BlastOutput_iterations>` line: two insertions into

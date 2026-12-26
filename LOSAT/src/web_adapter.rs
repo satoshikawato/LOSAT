@@ -986,8 +986,18 @@ pub fn report_counts_of(
 // psiblast's archive that shares a search of rounds with other formats, through the one owner of a
 // format's run alone in a call (`api::alone`): whether it joins the search (`joined_archives_of`),
 // how it ended (`joined_ends`) and its run alone (`rerun_archives`), which `web/adapter` runs for
-// LOSAT Web's archive as `api::run` does for a joined archive.
-pub use crate::api::alone::{joined_archives_of, joined_ends, rerun_archives};
+// LOSAT Web's archive as `api::run` does for a joined archive; and the command of the run alone of
+// a format that a search cannot serve (`alone_command`, for `ReportOutputs::search_formats_alone`,
+// which LOSAT Web's searches run as `api::run`'s).
+pub use crate::api::alone::{alone_command, joined_archives_of, joined_ends, rerun_archives};
+
+/// The error of a format's run alone whose command LOSAT Web's adapter could not make again (its
+/// argv parsed again for that run, `alone_command`): the text `text`, as the engine's own errors of
+/// a text come (`anyhow::Error::msg`), for the run alone's result and the format's refusal, whose
+/// error type `web/adapter` does not name.
+pub fn alone_command_error(text: String) -> anyhow::Error {
+    anyhow::Error::msg(text)
+}
 
 // The searches: each program's `run_local` over records in memory and its `run_local_database`
 // over the database of `-db` (opened by name with the run's application settings, as the command

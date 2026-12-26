@@ -1,0 +1,372 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "tblastn",
+      service "plain",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "Query_1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">qn nohit"
+                  }
+                }
+              },
+              title "qn nohit"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 86,
+              seq-data ncbieaa "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQD
+NLSGAEKAVQVKVKALPDAQFEVVHSLAKWKRQQIAAALE"
+            }
+          }
+        }
+      },
+      subject database "tests/db_search/tchar/tc_pst_n",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "DbGeneticCode",
+          value integer 1
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "LongestIntronLength",
+          value integer 0
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFilteringWindow",
+          value integer 12
+        },
+        {
+          name "SegFilteringLocut",
+          value real { 22, 10, -1 }
+        },
+        {
+          name "SegFilteringHicut",
+          value real { 25, 10, -1 }
+        },
+        {
+          name "WordThreshold",
+          value integer 13
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 12816
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 316936950551052, 10, -15 },
+        k { 128838682224677, 10, -15 },
+        h { 34710455588068, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 12816",
+      "Effective search space used: 12816",
+      "Length adjustment: 14"
+    }
+  }
+}
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "tblastn",
+      service "plain",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "Query_2"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">qh held and pst1"
+                  }
+                }
+              },
+              title "qh held and pst1"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 140,
+              seq-data ncbieaa "PKQIVFGCVLTYRWCFRSCCVWKIIAQKAIEGRWCQSQDMTWVLLQ
+DSYKAMELNQNYGRDSGCYNNLKCASNCRWCLRCMDIVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDI
+GENTGMFRLGFPKFIG"
+            }
+          }
+        }
+      },
+      subject database "tests/db_search/tchar/tc_pst_n",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "DbGeneticCode",
+          value integer 1
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "LongestIntronLength",
+          value integer 0
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFilteringWindow",
+          value integer 12
+        },
+        {
+          name "SegFilteringLocut",
+          value real { 22, 10, -1 }
+        },
+        {
+          name "SegFilteringHicut",
+          value real { 25, 10, -1 }
+        },
+        {
+          name "WordThreshold",
+          value integer 13
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 20787
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 424
+          },
+          {
+            id str "blast_score",
+            value int 424
+          },
+          {
+            id str "e_value",
+            value real { 346698852832408, 10, -74 }
+          },
+          {
+            id str "bit_score",
+            value real { 167932852469002, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 80
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 80
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 576428571428571, 10, -13 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_2",
+              local str "Query_2"
+            },
+            loc {
+              int {
+                from 0,
+                to 79,
+                strand unknown,
+                id local str "Query_2"
+              },
+              int {
+                from 0,
+                to 239,
+                strand plus,
+                id local str "Query_2"
+              }
+            }
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 329
+          },
+          {
+            id str "blast_score",
+            value int 329
+          },
+          {
+            id str "e_value",
+            value real { 641921645991517, 10, -60 }
+          },
+          {
+            id str "bit_score",
+            value real { 131338892756853, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 60
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 60
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 433571428571429, 10, -13 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_2",
+              local str "pst1"
+            },
+            loc {
+              int {
+                from 80,
+                to 139,
+                strand unknown,
+                id local str "Query_2"
+              },
+              int {
+                from 0,
+                to 179,
+                strand plus,
+                id local str "pst1"
+              }
+            }
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 32906457416163, 10, -14 },
+        k { 140817966019587, 10, -15 },
+        h { 522815157525469, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 20787",
+      "Effective search space used: 20787",
+      "Length adjustment: 17"
+    }
+  },
+  messages {
+    {
+      code 2,
+      message "Error: (803.7) [tblastn] Blast-def-line-set.E.title Bad char
+ [0xE9] in string at byte 55 fam one"
+    }
+  }
+}

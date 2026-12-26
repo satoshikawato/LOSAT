@@ -811,6 +811,73 @@ fn title_posts_and_held_refusals_are_those_of_the_batches_the_run_reaches() {
     assert_eq!(refusal.to_string(), "failed batch 4");
 }
 
+// Line RG-XT X7-2h unit U1b, with U10's held refusals: the posts of the titles that the failed
+// batch's Seq-aligns read, and of its loads, are the failed batch's (`fail_titles`: written with
+// its messages before its error, `write_failed`), not a reported batch's (`take_title_posts`);
+// LOSAT's refusal of them is raised where the run reaches that batch. A batch whose prefetch
+// stopped holds its own there already (`stop_titles`): `fail_titles` of a batch without an entry
+// changes nothing, nor does that of a run without a failed batch (`None`).
+#[test]
+fn the_failed_batchs_title_posts_are_its_own_and_its_refusal_comes_where_the_run_reaches_it() {
+    let reads = |titled: Vec<(usize, Result<shared::TitlePosts>)>| CallReads {
+        database: None,
+        excluded: None,
+        notes: BTreeMap::new(),
+        utf8: shared::CallUtf8::default(),
+        titled: std::sync::Mutex::new(titled),
+        failed_titled: std::sync::Mutex::new(None),
+        title_prefetch: false,
+        title_loads: Default::default(),
+    };
+    let posts = || {
+        Ok(shared::TitlePosts {
+            seq_aligns: Default::default(),
+            loads: Ok(Default::default()),
+        })
+    };
+    let firsts = |kept: Vec<(usize, crate::report::diag_log::Posts)>| {
+        kept.into_iter().map(|(first, _)| first).collect::<Vec<_>>()
+    };
+    let failed = |call: &CallReads<'_>| {
+        (call.failed_titled.lock().unwrap().as_ref()).map(|(first, posts)| (*first, posts.is_ok()))
+    };
+    // The batch of query 2 failed after its Seq-aligns read their titles: its posts are its own.
+    let call = reads(vec![(0, posts()), (2, posts()), (4, posts())]);
+    call.fail_titles(Some(2));
+    assert_eq!(failed(&call), Some((2, true)));
+    assert_eq!(
+        firsts(call.take_title_posts(|first| first <= 2).unwrap()),
+        [0]
+    );
+    assert_eq!(failed(&call), Some((2, true)));
+    // Its held refusal comes where the run reaches it, and not where a report's load ended the
+    // run in a batch before it.
+    let call = reads(vec![(0, posts()), (2, Err(anyhow::anyhow!("batch 2")))]);
+    call.fail_titles(Some(2));
+    let refusal = call.take_title_posts(|first| first <= 2).unwrap_err();
+    assert_eq!(refusal.to_string(), "batch 2");
+    let call = reads(vec![(0, posts()), (2, Err(anyhow::anyhow!("batch 2")))]);
+    call.fail_titles(Some(2));
+    assert_eq!(
+        firsts(call.take_title_posts(|first| first < 2).unwrap()),
+        [0]
+    );
+    // The batch whose prefetch stopped (`stop_titles` took its entry): nothing changes.
+    let call = reads(vec![(0, posts())]);
+    *call.failed_titled.lock().unwrap() = Some((2, Ok(Default::default())));
+    call.fail_titles(Some(2));
+    assert_eq!(failed(&call), Some((2, true)));
+    assert_eq!(
+        firsts(call.take_title_posts(|first| first <= 2).unwrap()),
+        [0]
+    );
+    // A run without a failed batch: nothing changes, every batch's posts are reported ones.
+    let call = reads(vec![(0, posts()), (2, posts())]);
+    call.fail_titles(None);
+    assert_eq!(failed(&call), None);
+    assert_eq!(firsts(call.take_title_posts(|_| true).unwrap()), [0, 2]);
+}
+
 // Line RG-XT unit U10 (K-N and review RV_U10 F1, F2, `reported_subjects`): what NCBI's run reads
 // of each rank, the most that a query that reports it reads, each query asking with its batch's
 // first query (whether the run reaches that batch, `HitLoads::prefetches` there); a query in no

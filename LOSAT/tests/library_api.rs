@@ -4130,10 +4130,12 @@ fn psiblast_held_and_table_call_without_prefetch() {
 // writes outfmt 15 and 6. NCBI's run of outfmt 15 alone makes the JSON report's `Hit` of that
 // sequence at its epilog, after the formatter emptied the scope: the load there throws and the
 // `Hit` is the catch's (`{"id": "pdb|1AB1|A"}`, its length only); its run of outfmt 6 writes the
-// found query's row. One search cannot make both answers: the call searches the two formats
-// apart, each as its run alone, and writes for each format the bytes of LOSAT's command line of
-// that format alone: the test compares the call with those bytes, not with NCBI's (whose outfmt 15
-// differs in the program's version line).
+// found query's row. One search cannot make both answers (the call was refused before any byte
+// until #2221 and line RG-XT X7-2h unit U1b): the call searches the two formats apart, each as its
+// run alone (`api::alone`), and writes for each format, in either order, the bytes of a call of
+// that format alone, which are those of LOSAT's command line of that format alone: the test
+// compares the call with those bytes, not with NCBI's (whose outfmt 15 differs in the program's
+// version line).
 #[test]
 fn a_psiblast_call_of_outfmt_15_and_6_writes_each_format_alone_where_a_found_query_load_throws() {
     const LETTERS: &str = "MNQDKEFGQDAYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM";
@@ -4142,28 +4144,41 @@ fn a_psiblast_call_of_outfmt_15_and_6_writes_each_format_alone_where_a_found_que
     let (records, none) = read_inputs(&search, fasta.as_bytes(), b"").unwrap();
     assert!(none.is_empty());
     let db = engine_tests("db_search/pdbchain/pdbdual");
-    let outcome = run_collect(&search, Inputs::database(&records, &db), &["15", "6"])
-        .unwrap_or_else(|error| panic!("the call: {error}"));
-    let json = String::from_utf8_lossy(&outcome.reports[0].bytes);
-    assert!(json.contains("\"id\": \"pdb|1AB1|A\""), "{json}");
+    let inputs = || Inputs::database(&records, &db);
     let directory = TempPath::keep_on_failure(temp_path("pdb_load_15_6"));
     std::fs::create_dir_all(&directory).unwrap();
     let query = directory.join("q.faa");
     std::fs::write(&query, &fasta).unwrap();
-    for (format, report) in ["15", "6"].into_iter().zip(&outcome.reports) {
-        let cli = command(env!("CARGO_BIN_EXE_losat"))
-            .args(["psiblast", "-parse_deflines", "-db", db.as_str(), "-query"])
-            .arg(&query)
-            .args(["-outfmt", format])
-            .output()
-            .unwrap();
-        assert!(cli.status.success(), "outfmt {format}: {cli:?}");
-        assert!(!cli.stdout.is_empty(), "outfmt {format}");
-        assert_eq!(
-            String::from_utf8_lossy(&report.bytes),
-            String::from_utf8_lossy(&cli.stdout),
-            "outfmt {format}"
-        );
+    for formats in [["15", "6"], ["6", "15"]] {
+        let outcome = run_collect(&search, inputs(), &formats)
+            .unwrap_or_else(|error| panic!("{formats:?}: {error}"));
+        assert_eq!(outcome.reports.len(), formats.len(), "{formats:?}");
+        for (&format, report) in formats.iter().zip(&outcome.reports) {
+            let alone = run_collect(&search, inputs(), &[format]).unwrap();
+            assert!(!alone.reports[0].bytes.is_empty(), "{format}");
+            assert!(
+                report.bytes == alone.reports[0].bytes,
+                "{formats:?}: format {format} of the call differs from the call with that format \
+                 alone"
+            );
+            if format == "15" {
+                let json = String::from_utf8_lossy(&report.bytes);
+                assert!(json.contains("\"id\": \"pdb|1AB1|A\""), "{json}");
+            }
+            let cli = command(env!("CARGO_BIN_EXE_losat"))
+                .args(["psiblast", "-parse_deflines", "-db", db.as_str(), "-query"])
+                .arg(&query)
+                .args(["-outfmt", format])
+                .output()
+                .unwrap();
+            assert!(cli.status.success(), "outfmt {format}: {cli:?}");
+            assert!(!cli.stdout.is_empty(), "outfmt {format}");
+            assert_eq!(
+                String::from_utf8_lossy(&report.bytes),
+                String::from_utf8_lossy(&cli.stdout),
+                "{formats:?}: outfmt {format}"
+            );
+        }
     }
 }
 
@@ -4264,10 +4279,12 @@ fn a_database_fails_as_on_the_command_line() {
 /// `-parse_deflines`, the inputs of the frozen row `db.x72c.ps.own_lcl.p2d.f15`), so NCBI's scope
 /// finds that query for the reported sequence and BLAST XML shows it, but the XML2 and JSON reports
 /// are made after NCBI drops the query and show the database's sequence: the two cannot both be
-/// exact in one call. The library can request several formats in one call (the command line writes
-/// one stream per call, so no row reaches this).
+/// exact in one search. The library can request several formats in one call (the command line
+/// writes one stream per call, so no row reaches this): each format that the call's search cannot
+/// serve is its run alone (line RG-XT X7-2h unit U1b, `api::alone`; the call was refused until
+/// then), so every format of these calls is that of a call of it alone.
 #[test]
-fn a_psiblast_call_with_xml2_and_another_format_refuses_a_found_query() {
+fn a_psiblast_call_with_xml2_and_another_format_writes_each_format_alone_for_a_found_query() {
     let query = engine_tests("db_search/kb12c/qpp_own_lcl_2.faa");
     let db = engine_tests("db_search/kb12c/kcp");
     let search = validate(Program::Psiblast, &["-evalue", "1e-10", "-parse_deflines"]).unwrap();
@@ -4280,9 +4297,10 @@ fn a_psiblast_call_with_xml2_and_another_format_refuses_a_found_query() {
         let outcome = run_collect(&search, inputs(), formats).unwrap();
         assert!(!outcome.reports[0].bytes.is_empty(), "{formats:?}");
     }
-    // The table with the XML2 or JSON report, in either order: written, and each format's bytes
-    // are those of the call with that format alone (the pairwise report is refused by the dropped
-    // hits' own check, `refuse_dropped_hits`).
+    // The table with the XML2 or JSON report, in either order, and the XML2 or JSON report with
+    // BLAST XML, which shows the query that NCBI's scope finds for the sequence: written, and each
+    // format's bytes are those of the call with that format alone (the pairwise report is refused
+    // by the dropped hits' own check, `refuse_dropped_hits`).
     for formats in [
         ["15", "6"],
         ["6", "15"],
@@ -4290,6 +4308,9 @@ fn a_psiblast_call_with_xml2_and_another_format_refuses_a_found_query() {
         ["11", "16"],
         ["15", "7"],
         ["7", "15"],
+        ["15", "5"],
+        ["5", "15"],
+        ["16", "5"],
     ] {
         let outcome = run_collect(&search, inputs(), &formats).unwrap();
         assert_eq!(outcome.reports.len(), formats.len(), "{formats:?}");
@@ -4313,18 +4334,6 @@ fn a_psiblast_call_with_xml2_and_another_format_refuses_a_found_query() {
                 );
             }
         }
-    }
-    // The XML2 or JSON report with BLAST XML, which shows the query that NCBI's scope finds for
-    // the sequence, in either order: refused after the search, with the words of the refusal.
-    for formats in [["15", "5"], ["5", "15"], ["16", "5"]] {
-        let error = run_collect(&search, inputs(), &formats).unwrap_err();
-        let text = error.to_string();
-        assert!(
-            text.starts_with("-outfmt 13 to 16 with another format, where NCBI BLAST+'s scope")
-                && text.contains("finds a query for a reported database sequence")
-                && text.contains("this is not supported by LOSAT's PSIBLAST"),
-            "{formats:?}: {text}"
-        );
     }
 }
 

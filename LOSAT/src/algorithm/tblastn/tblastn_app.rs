@@ -3904,6 +3904,7 @@ fn search(
                     .as_ref()
                     .is_none_or(|reported| reported.loads.prefetches(first))
         };
+        reads.fail_titles(failed.as_ref().map(|(range, _)| range.start));
         // The posts before each query's report: NCBI's posts of the bytes replaced in the search
         // strategy request of each reported batch follow the reader's messages of the batch, in
         // its first query (`query_warnings::query_posts`).

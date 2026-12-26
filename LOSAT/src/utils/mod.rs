@@ -57,10 +57,10 @@ pub mod threading;
 pub mod winmask;
 pub(crate) mod x87;
 pub(crate) mod x_frame;
-// No NCBI counterpart: the score-only packed-nucleotide X-drop kernel (cited in the module).
 pub mod x_logclone;
 pub(crate) mod x_mapped;
 pub(crate) mod x_order;
+// No NCBI counterpart: the score-only packed-nucleotide X-drop kernel (cited in the module).
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod x_xdrop_ntso;
 // No NCBI counterpart: where the arrays of a lookup table lie (cited in the module).

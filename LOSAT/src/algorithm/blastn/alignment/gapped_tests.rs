@@ -2597,8 +2597,9 @@ fn x_drops_near_2_31_keep_ncbis_values_until_a_sum_leaves_int4() {
 // scalar port of `s_BlastAlignPackedNucl`, on both instances the CPU runs (SSE4.1, AVX), both
 // directions, related and unrelated sequences, ambiguity codes and the gap letter in the query,
 // several scores, gap costs and X-drops (some past what the 8-bit lanes hold: the kernel declines
-// them), and one long related pair whose band crosses the rows' first size (the rows move down,
-// `NtSoRows::room`). One set of rows serves every call and must be all zero after each.
+// them), queries of nearly one letter (many equal best scores: NCBI keeps the first cell), and long
+// related pairs whose band crosses the rows' first size (the rows move down, `NtSoRows::room`). In a
+// debug build each block also asserts that it loads inside its buffers. One set of rows serves every call and must be all zero after each.
 #[cfg(target_arch = "x86_64")]
 #[test]
 fn ntso_kernel_gives_the_scalar_ports_results() {
@@ -2609,6 +2610,7 @@ fn ntso_kernel_gives_the_scalar_ports_results() {
         if is_x86_feature_detected!("avx2")
             && is_x86_feature_detected!("bmi1")
             && is_x86_feature_detected!("lzcnt")
+            && is_x86_feature_detected!("popcnt")
         {
             levels.push(2u8);
         }
@@ -2657,8 +2659,10 @@ fn ntso_kernel_gives_the_scalar_ports_results() {
             20 + next(300) as usize
         };
         let related = long || next(3) != 0;
+        let low = case % 9 == 4;
         let q: Vec<u8> = (0..len)
             .map(|_| match next(60) {
+                2.. if low && next(10) != 0 => 1,
                 0 => 4 + next(11) as u8,
                 1 if !long => 15,
                 _ => next(4) as u8,

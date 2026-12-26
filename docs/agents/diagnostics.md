@@ -787,7 +787,7 @@ keep the batch order, so no value changes. Timings are in its entry below.
 What runs per target:
 
 - x86_64: the vector X-drop DP (SSE4.1 or AVX 128-bit; the 256-bit kernels with AVX2;
-  the `DPW128` kernels), the AVX2 builds of the greedy rows and of the Newton kernels where the CPU has AVX2,
+  the `DPW128` kernels; blastn's score-only kernel `DPNTSO`), the AVX2 builds of the greedy rows and of the Newton kernels where the CPU has AVX2,
   the delayed megablast lookup fill (`MBDELAY`) with the prefetch instruction.
 - wasm32 (built with simd128): the simd128 X-drop DP (the `DPW128` kernels replace the first kernel),
   the batched megablast lookup fill (`MBBATCH`) instead of `MBDELAY`, the Dekker product in
@@ -927,17 +927,20 @@ Same values, faster computation:
   x1.011 (4 pairs, 0.993-1.015; user x1.000, instructions x0.9995); blastp sp4 `-subject` x1.000 (6),
   yeast `-db` x1.001 (4); user-space instructions x0.970-0.9995 in every cell.
 - `LOSAT_X_DPNTSO=1` (x86-64 with SSSE3 and SSE4.1, speed; in the strict set from the pull request that
-  added it, 2026-12-26; `=0` returns to `xdrop_align`'s kernels) blastn's preliminary gapped stage
+  added it, 2026-12-27; `=0` returns to `xdrop_align`'s kernels) blastn's preliminary gapped stage
   runs the score-only extension of a packed subject (`s_BlastAlignPackedNucl`) on its own 8-bit
   kernel (`utils/x_xdrop_ntso.rs`) in every task that extends by dynamic programming (blastn,
-  blastn-short, rmblastn, dc-megablast). The shared kernel sets up for tracebacks, fences and any
-  alphabet: it copies the query letters, keeps two H rows and clears its buffers around each call,
-  and one hit of this stage is two calls of a few dozen rows. This one updates one H row in place, loads the letters
-  from the query, and leaves every lane outside the band 0, so nothing is cleared. The lanes compute
-  the same values (the argument is at the head of the file); a unit test compares it with the scalar
-  NCBI loop on both instances (SSE4.1, AVX2), and `tests/blastn_dp_ntso.rs` compares whole reports
-  with `=0`. `LOSAT_X_STATS=1` prints `[X_STATS] DPNTSO calls= declined=` (calls it ran, calls it
-  handed to `xdrop_align` because the 8-bit lanes cannot hold their X-drop or gap costs).
+  blastn-short, rmblastn, dc-megablast, megablast with `-no_greedy`). The shared kernel sets up for
+  tracebacks, fences and any alphabet: it copies the query letters, keeps two H rows and clears its
+  buffers around each call, and one hit of this stage is two calls of a few dozen rows. This one
+  updates one H row in place, loads the letters from the query, and leaves every lane outside the band
+  0, so nothing is cleared. The lanes compute the same values (the argument is at the head of the
+  file); a unit test compares it with the scalar NCBI loop on both instances (SSE4.1, AVX2), and
+  `tests/blastn_dp_ntso.rs` compares whole reports with `=0`. `LOSAT_X_STATS=1` prints
+  `[X_STATS] DPNTSO calls= declined=`: the calls it ran, and the calls it handed to `xdrop_align`
+  because the 8-bit lanes cannot hold their X-drop, gap costs or largest score. `LOSAT_X_DPNO8=1` turns
+  it off and `LOSAT_X_DPNOAVX=1` keeps it on SSE4.1, as they do for the shared kernels;
+  `LOSAT_X_DPCAPTURE` records its calls only with `LOSAT_X_DPNTSO=0`.
   Instructions against `=0` (same binary, one thread, reports equal): rmblastn of 800 queries against a
   synthetic nucleotide database x0.583; LvMJNV x MeenMJNV rmblastn x0.973, blastn x0.863, blastn 1/-2 x0.790,
   megablast (greedy, does not run it) x0.998.

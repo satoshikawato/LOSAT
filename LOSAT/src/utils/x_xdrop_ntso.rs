@@ -1,10 +1,11 @@
 //! No NCBI counterpart (a vector form of one NCBI loop): the score-only X-drop extension of
 //! `s_BlastAlignPackedNucl` on 8-bit lanes, for the preliminary gapped stage of blastn (every task
-//! that runs the dynamic-programming extension: blastn, blastn-short, rmblastn, dc-megablast).
+//! that runs the dynamic-programming extension: blastn, blastn-short, rmblastn, dc-megablast, and
+//! megablast with `-no_greedy`).
 //! x86_64 only (SSSE3 and SSE4.1: 16-lane blocks; AVX2: a band wider than 16 cells runs 32-lane
 //! blocks first).
 //!
-//! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3033-3194
+//! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3033-3245
 //!
 //! What it computes. The same recurrence and value representation as the blocks of the 8-bit
 //! kernels (`x_xdrop_avx2.rs` `block8`/`block8x`, `xdrop_simd.rs` `align_body8`), so the argument
@@ -69,20 +70,27 @@ static RAMP: [[u8; 32]; 9] = {
 };
 
 /// No NCBI counterpart: whether this kernel runs (`LOSAT_X_DPNTSO`, strict set, on unless `=0`,
-/// and a CPU with SSSE3 and SSE4.1), read once. 2: the AVX encoding; 1: SSE4.1; 0: off.
+/// and a CPU with SSSE3 and SSE4.1), read once. 2: the AVX encoding; 1: SSE4.1; 0: off. The timing
+/// aids of the shared kernels hold here too: `LOSAT_X_DPNO8` (no 8-bit kernel) turns it off and
+/// `LOSAT_X_DPNOAVX` keeps it on SSE4.1.
 pub(crate) fn level() -> u8 {
     use std::sync::OnceLock;
     static LEVEL: OnceLock<u8> = OnceLock::new();
     *LEVEL.get_or_init(|| {
-        if !crate::utils::xswitch::on("LOSAT_X_DPNTSO") {
+        if !crate::utils::xswitch::on("LOSAT_X_DPNTSO")
+            || std::env::var_os("LOSAT_X_DPNO8").is_some()
+        {
             return 0;
         }
         if !(is_x86_feature_detected!("ssse3") && is_x86_feature_detected!("sse4.1")) {
             return 0;
         }
-        if is_x86_feature_detected!("avx2")
+        // every feature `align_avx` enables
+        if std::env::var_os("LOSAT_X_DPNOAVX").is_none()
+            && is_x86_feature_detected!("avx2")
             && is_x86_feature_detected!("bmi1")
             && is_x86_feature_detected!("lzcnt")
+            && is_x86_feature_detected!("popcnt")
         {
             2
         } else {
@@ -149,7 +157,7 @@ impl NtSoRows {
         self.e.resize(n, 0);
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3176-3180
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3206-3214
     // `XdropScratch::x_room` on these rows: where NCBI grows `score_array`, the band
     // `first .. b_size` moves down to lane 0 when it starts in the upper half of the rows, else
     // the rows grow. Returns the lanes moved.
@@ -167,6 +175,23 @@ impl NtSoRows {
             self.grow(lanes - d);
         }
         d
+    }
+
+    /// No NCBI counterpart (debug assertion): whether a block of `n` lanes from lane `b0` loads its
+    /// letters inside `query` or the padded copy, and its cells and the next block's diagonal
+    /// inside the rows. A letter read outside would change no result (its lane is masked or
+    /// dropped), so no comparison of results can see one.
+    fn x_inside<const REV: bool>(&self, query: &[u8], qp: *const u8, b0: usize, n: usize) -> bool {
+        let from = if REV {
+            (qp as usize).wrapping_sub(b0 + n - 1)
+        } else {
+            (qp as usize).wrapping_add(b0)
+        };
+        let letters = [query, &self.q[..]].iter().any(|buffer| {
+            let start = buffer.as_ptr() as usize;
+            start <= from && from + n <= start + buffer.len()
+        });
+        letters && PAD + b0 + 2 * n - 1 <= self.h.len() && PAD + b0 + n <= self.e.len()
     }
 
     /// The `n` letters of `query` from index `from` on, 0 outside `query`, copied to `self.q`.
@@ -240,11 +265,12 @@ unsafe fn pmax32(w: W, kb15: W) -> W {
     let c = _mm256_shuffle_epi8(p, kb15);
     _mm256_max_epu8(p, _mm256_permute2x128_si256::<0x08>(c, c))
 }
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3074-3194
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3074-3245
 /// The score-only extension of `s_BlastAlignPackedNucl`: rows are the `subject_len` bases of the
 /// packed subject (backward from its end when `reverse_sequence`, else forward from byte
 /// `subject_byte_offset + 1`), columns the `query_len` query letters after `query_offset` (or
-/// backward). Returns `(b_offset, a_offset, best_score, cells)` as the scalar port does, or None
+/// backward). Returns `(b_offset, a_offset, best_score, cells)` as the scalar port does (`cells` is
+/// counted in tests and with the `xstats` feature only, else 0; the callers do not use it), or None
 /// when the 8-bit lanes cannot hold the call (the caller then runs `xdrop_align`).
 #[inline]
 pub(crate) fn align(
@@ -262,6 +288,16 @@ pub(crate) fn align(
     subject_byte_offset: isize,
     level: u8,
 ) -> Option<(usize, usize, i32, u64)> {
+    // The value-range test of the shared 8-bit kernels (`fits_8bit` of `xdrop_simd.rs`; the room for
+    // the largest score is tested in `body`), before the call so that a call the lanes cannot hold
+    // costs a few instructions, and the bound of the prefix maximum (head of this file).
+    let goe = gap_open.checked_add(gap_extend)?;
+    if !(1..=8).contains(&gap_extend) || gap_open < 0 {
+        return None;
+    }
+    if x_drop.max(goe) as i64 + goe as i64 + 1 > 127 {
+        return None;
+    }
     // SAFETY: `level` is `level()` (or a test's choice not above it): the CPU has the features of
     // the instance called.
     unsafe {
@@ -443,14 +479,9 @@ unsafe fn body<const REV: bool, const W32: bool>(
         return Some((0, 0, 0, 0));
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3063-3074
-    let goe = gap_open.checked_add(gap_extend)?;
-    if gap_extend < 1 || gap_open < 0 || gap_extend > 8 {
-        return None;
-    }
+    // (`align` has tested that `x + goe + 1` fits 7 bits and `gap_extend` is 1 to 8)
+    let goe = gap_open + gap_extend;
     let x = x_drop.max(goe);
-    if x as i64 + goe as i64 + 1 > 127 {
-        return None;
-    }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3125-3134
     // The packed bytes of the rows: backward from the last (the extension starts on a byte
     // boundary, blast_gapalign.c:2975-2984), forward from byte `subject_byte_offset + 1`.
@@ -612,7 +643,7 @@ unsafe fn body<const REV: bool, const W32: bool>(
         }};
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3120-3185
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3120-3242
     let mut a = 0usize;
     let mut bits = 0u32;
     loop {
@@ -664,6 +695,7 @@ unsafe fn body<const REV: bool, const W32: bool>(
         // 15 is the row gap entering the block; it takes part in the prefix maximum as lane 0.
         macro_rules! blk16 {
             ($t:expr, $hp:ident, $carry:ident) => {{
+                debug_assert!(rows.x_inside::<REV>(query, qp, b0, 16));
                 let s = if REV {
                     _mm_shuffle_epi8($t, _mm_shuffle_epi8(ldx(qp.wrapping_sub(b0 + 15)), revx))
                 } else {
@@ -709,6 +741,7 @@ unsafe fn body<const REV: bool, const W32: bool>(
             let mut hpw = ld32(h.add(b0).sub(1));
             let mut carryw = _mm256_setzero_si256();
             loop {
+                debug_assert!(rows.x_inside::<REV>(query, qp, b0, 32));
                 let idx = if REV {
                     _mm256_shuffle_epi8(
                         _mm256_permute4x64_epi64::<0x4E>(ld32(qp.wrapping_sub(b0 + 31))),
@@ -769,6 +802,7 @@ unsafe fn body<const REV: bool, const W32: bool>(
             hi = lo;
             b0 += 16;
         }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3229-3234
         // the rest of the band, then the row-gap extension past it (to `limit`, while the row gap
         // entering the block is not below the threshold)
         while b0 < bend || (b0 < limit && _mm_extract_epi8::<15>(carry) >= best - x) {
@@ -783,10 +817,12 @@ unsafe fn body<const REV: bool, const W32: bool>(
             }
             b0 += 16;
         }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3203-3204
         if lo == 0 {
             // no cell of the row survived: every lane is 0 again
             break;
         }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3170-3171,3216-3222,3237-3241
         first = lo_b + lo.trailing_zeros() as usize;
         b_size = hi_b + (32 - hi.leading_zeros()) as usize;
         b_size += (b_size < limit) as usize;
